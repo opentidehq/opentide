@@ -25,6 +25,8 @@ mod matched;
 #[cfg(verus_keep_ghost)]
 mod meaning;
 mod once;
+#[cfg(verus_keep_ghost)]
+mod once_proof;
 mod outline;
 mod same;
 mod stats;

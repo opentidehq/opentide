@@ -22,15 +22,15 @@ use super::arithmetic::negated_number;
 #[cfg(verus_keep_ghost)]
 use super::expr_proof::{
     chain_so_far, lemma_beside_aggregates, lemma_chain_end, lemma_chain_next, lemma_chain_start,
-    lemma_condition_value, lemma_opaque, lemma_placed, lemma_same_chain, lemma_same_state,
-    lemma_span, lemma_unread, lemma_untyped,
+    lemma_condition_value, lemma_opaque, lemma_opaque_box, lemma_placed, lemma_same_chain,
+    lemma_same_state, lemma_span, lemma_unread, lemma_untyped,
 };
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    agrees_cast, calendar, cast_named, casts, chain_step, cols_of, column_of, everywhere, fits,
-    gives_chain, gives_column, gives_constant, gives_each, gives_expr, gives_opaque, gives_some,
-    keeps, known_of, lemma_absent, lemma_first, lemma_leading, named_type, negates, refused,
-    representable, said_single, spans, typed,
+    agrees_cast, agrees_interval, calendar, cast_named, casts, chain_step, cols_of, column_of,
+    everywhere, fits, gives_chain, gives_column, gives_constant, gives_each, gives_expr,
+    gives_opaque, gives_some, keeps, known_of, lemma_absent, lemma_first, lemma_leading,
+    named_type, negates, refused, representable, said_single, spans, typed,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
@@ -386,17 +386,40 @@ pub fn whole(n: i64) -> Term {
 }
 
 /// A box of a call that nothing but its arguments decides.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        r.name@ == name@,
+        r.args@ == args@.map_values(|x: Term| Argument::Of(x)),
+        r.why is Unsupported,
+        r.reads == Some(Depends::Args),
+        r.same_answer == Some(Repeats::Always),
+        r.on_failure == Some(OnFailure::Missing),
+)]
 pub fn pure(name: &str, args: Vec<Term>) -> Boxed {
     let mut given = Vec::with_capacity(args.len());
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == args@,
+            given@ =~= args@.take(iter.index() as int).map_values(|x: Term| Argument::Of(x)),
+    ))]
     for arg in args {
         given.push(Argument::Of(arg));
+        proof! { assert(args@.take(iter.index() as int + 1) =~= args@.take(iter.index() as int).push(arg)); }
     }
+    proof! { assert(args@.take(args@.len() as int) =~= args@); }
     pure_of(name, given)
 }
 
 /// A box of a call that nothing but its arguments decides, each already said.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        r.name@ == name@,
+        r.args == args,
+        r.why is Unsupported,
+        r.reads == Some(Depends::Args),
+        r.same_answer == Some(Repeats::Always),
+        r.on_failure == Some(OnFailure::Missing),
+)]
 pub fn pure_of(name: &str, args: Vec<Argument>) -> Boxed {
     let mut of = Boxed::new(name, Why::Unsupported, args);
     of.reads = Some(Depends::Args);
@@ -406,12 +429,22 @@ pub fn pure_of(name: &str, args: Vec<Argument>) -> Boxed {
 }
 
 /// The values of some expressions, each in turn.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        r@ == of@.map_values(|x: Val| x.term),
+)]
 pub fn terms(of: Vec<Val>) -> Vec<Term> {
     let mut terms = Vec::with_capacity(of.len());
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == of@,
+            terms@ =~= of@.take(iter.index() as int).map_values(|x: Val| x.term),
+    ))]
     for one in of {
         terms.push(one.term);
+        proof! { assert(of@.take(iter.index() as int + 1) =~= of@.take(iter.index() as int).push(one)); }
     }
+    proof! { assert(of@.take(of@.len() as int) =~= of@); }
     terms
 }
 
@@ -447,7 +480,10 @@ pub(super) fn ecs_ty(name: &str) -> Ty {
 
 /// Whether an expression stands by itself, with no parentheses and no `+`
 /// around it.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        r == (expr.at.start == expr.outer.start && expr.at.end == expr.outer.end),
+)]
 pub fn is_bare(expr: &Expr) -> bool {
     expr.at.start == expr.outer.start && expr.at.end == expr.outer.end
 }
@@ -464,7 +500,12 @@ pub fn in_32_bits(of: &Term) -> Predicate {
 #[verus_verify]
 impl Lower<'_> {
     /// The text of a part of the query.
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    // unproved(library): `str::get`.
+    #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r@ == meaning::source_at(self.text@, at),
+    ))]
     pub fn of(&self, at: ByteSpan) -> String {
         self.text
             .get(at.start..at.end)
@@ -484,9 +525,7 @@ impl Lower<'_> {
     }
 
     /// The value of a string.
-    // unproved(pending #5242)
     #[expect(clippy::unused_self, reason = "one of the readers of an expression")]
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             match r {
@@ -767,14 +806,12 @@ impl Lower<'_> {
             }
             return r;
         };
-        self.function(&function, alone(of), expr.at, stands)
+        self.function(&function, std::slice::from_ref(of), expr.at, stands)
     }
 
     /// Something whose value the query's text does not give: a parameter, a
     /// part that is too deep, a name or a text that does not read. A box of its
     /// text, which takes the event's row where it may read a column.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             gives_opaque(*self, r, *expr),
@@ -788,8 +825,11 @@ impl Lower<'_> {
         if expr.has_parameter {
             of.why = Why::Unresolved;
         }
+        proof_decl! { let ghost boxed = of; }
+        let term = Term::boxed(of);
+        proof! { lemma_opaque_box(*self, *expr, boxed, term); }
         Val {
-            term: Term::boxed(of),
+            term,
             ty: Ty::Unknown,
             one: false,
         }
@@ -842,15 +882,14 @@ impl Lower<'_> {
     }
 
     /// The nanoseconds of a span a query writes, where it always has as many.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             r matches Some(n) ==> expr.says is Interval || expr.says is Text,
             r matches Some(n) ==> (expr.says is Interval ==> meaning::interval_value(*expr)
                     == Value::Duration(n as int)),
-            r is None && expr.says is Interval && representable(meaning::span_of(*expr))
-                ==> meaning::span_of(*expr) is None || calendar(meaning::span_of(*expr)),
+            r is None && expr.says is Interval && agrees_interval(*expr) && representable(
+                meaning::span_of(*expr),
+            ) ==> meaning::span_of(*expr) is None || calendar(meaning::span_of(*expr)),
     )]
     pub(super) fn fixed_span(&self, expr: &Expr) -> Option<i64> {
         match self.span(expr) {
@@ -860,8 +899,6 @@ impl Lower<'_> {
     }
 
     /// The span a query writes, as an interval or in a text.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             spans(*expr, r),
@@ -886,9 +923,19 @@ impl Lower<'_> {
     }
 }
 
-/// The function that a conversion's type stands for.
+/// Whether a name after `::` is one of the conversions' types.
 // unproved(library): the catalog of the types.
 #[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == cast_named(to@),
+)]
+fn is_cast_type(to: &str) -> bool {
+    Catalog::cached().cast_type(to).is_some()
+}
+
+/// The function that a conversion's type stands for, the name being in lower
+/// case as a query's is read.
 #[verus_spec(r =>
     ensures
         match r {
@@ -897,20 +944,35 @@ impl Lower<'_> {
         },
 )]
 fn cast_function(to: &str) -> Option<String> {
-    Catalog::cached()
-        .cast_type(to)
-        .map(|row| row.function.clone())
-}
-
-/// One expression as a call's arguments.
-// unproved(library): `std::slice::from_ref`.
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    ensures
-        r@ == seq![*of],
-)]
-fn alone(of: &Expr) -> &[Expr] {
-    std::slice::from_ref(of)
+    if !is_cast_type(to) {
+        return None;
+    }
+    let name = if to == "bool" || to == "boolean" {
+        "to_boolean"
+    } else if to == "int" || to == "integer" {
+        "to_integer"
+    } else if to == "keyword" || to == "string" {
+        "to_string"
+    } else if to == "date" || to == "datetime" {
+        "to_datetime"
+    } else if to == "date_period" {
+        "to_dateperiod"
+    } else if to == "time_duration" {
+        "to_timeduration"
+    } else if to == "geo_point" {
+        "to_geopoint"
+    } else if to == "geo_shape" {
+        "to_geoshape"
+    } else if to == "cartesian_point" {
+        "to_cartesianpoint"
+    } else if to == "cartesian_shape" {
+        "to_cartesianshape"
+    } else {
+        let mut name = "to_".to_owned();
+        name.push_str(to);
+        return Some(name);
+    };
+    Some(name.to_owned())
 }
 
 /// A list, or nothing where it is empty.
@@ -1047,19 +1109,19 @@ fn type_of_items(items: &[Json], ty: Ty) -> Ty {
 
 #[cfg(test)]
 mod tests {
-    use super::alone;
-    use opentide_core::ByteSpan;
-    use opentide_esql::reading::{Expr, Says};
+    use super::cast_function;
+    use opentide_esql::Catalog;
 
     #[test]
-    fn one_expression_is_a_list_of_it() {
-        let of = Expr {
-            at: ByteSpan::new(0, 1),
-            outer: ByteSpan::new(0, 1),
-            says: Says::Null,
-            has_name: false,
-            has_parameter: false,
-        };
-        assert_eq!(alone(&of), std::slice::from_ref(&of));
+    fn every_type_of_the_catalog_casts_by_its_function() {
+        for row in &Catalog::cached().types {
+            assert_eq!(
+                cast_function(&row.name).as_deref(),
+                Some(row.function.as_str()),
+                "{}",
+                row.name
+            );
+        }
+        assert_eq!(cast_function("nothing"), None);
     }
 }
