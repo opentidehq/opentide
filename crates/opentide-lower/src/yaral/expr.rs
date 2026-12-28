@@ -13,10 +13,12 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Text, Value};
+use opentide_semantics::value::{Text, Value, one};
 use opentide_yaral::reading::{Call, Kind, Operator, Part, Write};
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use super::boxes::{box_value, readable, simple};
 #[cfg(verus_keep_ghost)]
 use super::columns::reads;
 #[cfg(verus_keep_ghost)]
@@ -31,13 +33,16 @@ use super::{Ctx, Lowering, NEST};
 use crate::form::Value as _;
 use crate::form::{Constant, Predicate, Term, Why};
 #[cfg(verus_keep_ghost)]
-use crate::made::{dressed, lemma_dressed_term, plainly, says_term, term_opens};
+use crate::made::lemma_dressed;
+#[cfg(verus_keep_ghost)]
+use crate::made::{dressed, lemma_dressed_term, plainly, says, says_term, term_opens};
 use crate::seal::Connective;
 #[cfg(verus_keep_ghost)]
 use crate::told::fields::lemma_open_term_taken;
 #[cfg(verus_keep_ghost)]
 use crate::told::{
-    gives, lemma_constant_worth, lemma_plain_gives, lemma_text_worth, second, value_in, worth,
+    gives, lemma_constant_worth, lemma_plain_gives, lemma_text_worth, lemma_truth_tells, second,
+    tells, true_when, value_in, worth,
 };
 use crate::words::Truth;
 
@@ -224,19 +229,6 @@ impl Lowering<'_, '_> {
         made.at(self.session.place(at), self.session.via())
     }
 
-    /// A test nobody here lowers.
-    pub(super) fn boxed_truth(&mut self, expr: &Part, ctx: Ctx) -> Predicate {
-        self.boxed_as(expr, "yaral", ctx)
-    }
-
-    /// A test nobody here lowers, whose reason has a name.
-    // unproved(pending #5246)
-    pub(super) fn boxed_as(&mut self, expr: &Part, name: &str, ctx: Ctx) -> Predicate {
-        let at = expr.at;
-        let term = self.boxed_term(expr, name, Why::Unsupported, ctx);
-        Predicate::truth(term).at(self.session.place(at), self.session.via())
-    }
-
     /// A value.
     // unproved(pending #5246)
     pub(super) fn value(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Term {
@@ -301,6 +293,91 @@ impl Lowering<'_, '_> {
             _ => return self.boxed_term(expr, "yaral", Why::Unsupported, ctx),
         };
         made.at(self.session.place(at), self.session.via())
+    }
+}
+
+#[verus_verify]
+impl Lowering<'_, '_> {
+    /// A test nobody here lowers. Where the host answers boxes as the meaning
+    /// says, it holds as the meaning's box of the part does (`box_holds`).
+    #[verus_spec(r =>
+        ensures
+            simple(*expr) ==> grows(*old(self), *final(self)),
+            forall|q: Asked, w: World, s: Scope|
+                #![trigger fits(*final(self), ctx, q, w, s), box_value(q, "yaral"@, *expr, false)]
+                fits(*final(self), ctx, q, w, s) && simple(*expr) && readable(
+                    *old(self),
+                    ctx,
+                    q,
+                    *expr,
+                    false,
+                ) ==> true_when(
+                    w,
+                    r,
+                    s,
+                    one(box_value(q, "yaral"@, *expr, false)) == Value::Bool(true),
+                ),
+    )]
+    pub(super) fn boxed_truth(&mut self, expr: &Part, ctx: Ctx) -> Predicate {
+        self.boxed_as(expr, "yaral", ctx)
+    }
+
+    /// A test nobody here lowers, whose reason has a name.
+    #[verus_spec(r =>
+        ensures
+            simple(*expr) ==> grows(*old(self), *final(self)),
+            forall|q: Asked, w: World, s: Scope|
+                #![trigger fits(*final(self), ctx, q, w, s), box_value(q, name@, *expr, false)]
+                fits(*final(self), ctx, q, w, s) && simple(*expr) && readable(
+                    *old(self),
+                    ctx,
+                    q,
+                    *expr,
+                    false,
+                ) ==> true_when(
+                    w,
+                    r,
+                    s,
+                    one(box_value(q, name@, *expr, false)) == Value::Bool(true),
+                ),
+    )]
+    pub(super) fn boxed_as(&mut self, expr: &Part, name: &str, ctx: Ctx) -> Predicate {
+        let at = expr.at;
+        let term = self.boxed_term(expr, name, Why::Unsupported, ctx);
+        proof_decl! { let ghost asked = term; }
+        let made = Predicate::truth(term);
+        proof_decl! { let ghost first = made; }
+        let r = made.at(self.session.place(at), self.session.via());
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope|
+                #![trigger fits(*self, ctx, q, w, s), box_value(q, name@, *expr, false)]
+                fits(*self, ctx, q, w, s) && simple(*expr) && readable(
+                    *old(self),
+                    ctx,
+                    q,
+                    *expr,
+                    false,
+                ) implies true_when(
+                w,
+                r,
+                s,
+                one(box_value(q, name@, *expr, false)) == Value::Bool(true),
+            ) by {
+                let v = box_value(q, name@, *expr, false);
+                assert(worth(w, asked, s, v));
+                assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
+                    w,
+                    p,
+                    s,
+                    one(v) == Value::Bool(true),
+                ) by {
+                    lemma_dressed(r.formal(), first.formal(), p);
+                    let x = p->Truth_0;
+                    lemma_truth_tells(w, x, s, v);
+                }
+            }
+        }
+        r
     }
 }
 
