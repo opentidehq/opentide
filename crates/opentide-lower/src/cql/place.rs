@@ -2,8 +2,9 @@
 //! names of what is open, and the box of a form that no page gives a meaning.
 //!
 //! What is proved: each of these has the value, or holds, that `meaning` says, wherever
-//! the row is `seen`. A box is asked of the event, of the text of the form and
-//! of the elements that are looked at, so its answer is the same wherever it stands.
+//! the row is `seen`. A box is asked of the row, of the text of the form, of the rest
+//! of the event and of the elements that are looked at, so its answer is the same
+//! wherever it stands.
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
@@ -32,10 +33,13 @@ use crate::told::{
 use crate::words::{Depends, OnFailure, Repeats};
 
 #[cfg(verus_keep_ghost)]
-use super::meaning::{Asked, field, form_args, open_name, other, source_at, unsaid, unsaid_value};
+use super::meaning::{
+    Asked, Layout, event_args, field, form_args, open_name, other, read, source_at, unsaid,
+    unsaid_value,
+};
 #[cfg(verus_keep_ghost)]
 use super::seen::{Place, lemma_answer_settled, lemma_element, lemma_seen};
-use super::{Columns, Lowerer};
+use super::{Columns, Event, KEPT, Lowerer};
 
 verus! {
 
@@ -49,6 +53,42 @@ impl Lowerer<'_> {
     pub(in crate::cql) open spec fn as_before(self, was: Self) -> bool {
         self.query == was.query && self.depth == was.depth
     }
+}
+
+} // verus!
+
+verus! {
+
+/// How many values a box is told of the event beside its row.
+spec fn event_count(cols: Layout) -> int {
+    (if cols.no_time {
+        0int
+    } else {
+        1
+    }) + (if cols.changed {
+        0int
+    } else {
+        2
+    }) + (if cols.event is Kept {
+        1int
+    } else {
+        0
+    })
+}
+
+/// Where each part of what a box is told stands.
+proof fn lemma_form_args(q: Asked, at: ByteSpan)
+    ensures
+        form_args(q, at).len() == 2 + event_count(q.cols) + q.cols.around.len(),
+        form_args(q, at)[1] == Value::Str(source_at(q.query, at)),
+        forall|i: int|
+            2 <= i < 2 + event_count(q.cols) ==> #[trigger] form_args(q, at)[i] == event_args(q)[i
+                - 2],
+        forall|j: int|
+            0 <= j < q.cols.around.len() ==> #[trigger] form_args(q, at)[2 + event_count(q.cols)
+                + j] == field(q, q.cols.around[j]),
+{
+    assert(event_args(q).len() == event_count(q.cols));
 }
 
 } // verus!
@@ -79,11 +119,107 @@ impl Lowerer<'_> {
         Unknown::new(&id, &self.because(name))
     }
 
-    /// What a box of a form is told: the event, the text of the form, and the elements
-    /// that are looked at.
+    /// What a box is told of the event beside its row, as `event_args` of `meaning`
+    /// lists it.
     #[verus_spec(r =>
         ensures
-            r@.len() == 2 + cols.layout().around.len(),
+            r@.len() == event_count(cols.layout()),
+            forall|q: Asked, w: World, s: Scope, i: int|
+                #![trigger self.place(*cols).sees(q, w, s), r@[i]]
+                self.place(*cols).sees(q, w, s) && 0 <= i < r@.len() ==> {
+                    r@[i] matches Argument::Of(t) && plainly(t.formal()) && worth(w, t, s, event_args(q)[i])
+                },
+    )]
+    fn told_of_event(&self, cols: &Columns, at: ByteSpan) -> Vec<Argument> {
+        proof! { reveal_strlit("$event"); }
+        let mut r = Vec::new();
+        if !cols.no_time {
+            let of = self.column_of_row("$time", at);
+            proof! {
+                assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                    implies worth(w, of, s, read(q, "$time"@)) by {
+                    lemma_seen(self.place(*cols), q, w, s);
+                }
+            }
+            r.push(Argument::Of(of));
+        }
+        if !cols.changed {
+            let arrived = self.column_of_row("$arrived", at);
+            let id = self.column_of_row("$id", at);
+            proof! {
+                assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                    implies worth(w, arrived, s, read(q, "$arrived"@)) && worth(w, id, s, read(q, "$id"@)) by {
+                    lemma_seen(self.place(*cols), q, w, s);
+                }
+            }
+            r.push(Argument::Of(arrived));
+            r.push(Argument::Of(id));
+        }
+        if matches!(cols.event, Event::Kept) {
+            let of = self.column_of_row(KEPT, at);
+            proof! {
+                assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                    implies worth(w, of, s, read(q, "$event"@)) by {
+                    lemma_seen(self.place(*cols), q, w, s);
+                    assert(KEPT@ =~= "$event"@);
+                }
+            }
+            r.push(Argument::Of(of));
+        }
+        r
+    }
+
+    /// What a box is told of the elements that are looked at, the outermost first.
+    #[verus_spec(r =>
+        ensures
+            r@.len() == cols.layout().around.len(),
+            forall|q: Asked, w: World, s: Scope, i: int|
+                #![trigger self.place(*cols).sees(q, w, s), r@[i]]
+                self.place(*cols).sees(q, w, s) && 0 <= i < r@.len() ==> {
+                    r@[i] matches Argument::Of(t) && plainly(t.formal()) && worth(w, t, s, field(q, cols.layout().around[i]))
+                },
+    )]
+    fn told_of_around(&self, cols: &Columns, at: ByteSpan) -> Vec<Argument> {
+        let mut r = Vec::new();
+        let mut next = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                next <= cols.elements@.len(),
+                cols.layout().around.len() == cols.elements@.len(),
+                r@.len() == next,
+                forall|q: Asked, w: World, s: Scope, i: int|
+                    #![trigger self.place(*cols).sees(q, w, s), r@[i]]
+                    self.place(*cols).sees(q, w, s) && 0 <= i < r@.len() ==> {
+                        r@[i] matches Argument::Of(t) && plainly(t.formal()) && worth(w, t, s, field(q, cols.layout().around[i]))
+                    },
+            decreases cols.elements@.len() - next
+        ))]
+        while next < cols.elements.len() {
+            proof! { super::lemma_around(*cols, next as int); }
+            if let Some(element) = cols.element(&cols.elements[next].name) {
+                let of = plain_term(&self.s, Term::element(element), at);
+                proof! {
+                    let name = cols.layout().around[next as int];
+                    assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                        implies worth(w, of, s, field(q, name)) by {
+                        assert forall|x: means::Term| #[trigger] says_term(of.formal(), x) implies gives(w, x, s, field(q, name)) by {
+                            lemma_element(self.place(*cols), q, w, s, name);
+                            lemma_plain_gives(w, x, s, field(q, name));
+                        }
+                    }
+                }
+                r.push(Argument::Of(of));
+            }
+            next += 1;
+        }
+        r
+    }
+
+    /// What a box of a form is told: the row, the text of the form, the rest of the
+    /// event, and the elements that are looked at.
+    #[verus_spec(r =>
+        ensures
+            r@.len() == 2 + event_count(cols.layout()) + cols.layout().around.len(),
             r@[0] is Row,
             forall|q: Asked, w: World, s: Scope, i: int|
                 #![trigger self.place(*cols).sees(q, w, s), r@[i]]
@@ -97,44 +233,29 @@ impl Lowerer<'_> {
         let text = plain_term(&self.s, written, at);
         proof_decl! { let ghost first = text; }
         let mut r = vec![Argument::Row, Argument::Of(text)];
+        let mut events = self.told_of_event(cols, at);
+        proof_decl! { let ghost heads = events@; }
+        r.append(&mut events);
+        let mut around = self.told_of_around(cols, at);
+        proof_decl! { let ghost rest = around@; }
+        r.append(&mut around);
         proof! {
-            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
-                implies worth(w, first, s, form_args(q, at)[1]) by {
-                lemma_text_worth(w, first, s, source_at(self.query@, at));
-            }
-        }
-        let mut next = 0;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                next <= cols.elements@.len(),
-                cols.layout().around.len() == cols.elements@.len(),
-                r@.len() == 2 + next,
-                r@[0] is Row,
-                forall|q: Asked, w: World, s: Scope, i: int|
-                    #![trigger self.place(*cols).sees(q, w, s), r@[i]]
-                    self.place(*cols).sees(q, w, s) && 1 <= i < r@.len() ==> {
-                        r@[i] matches Argument::Of(t) && plainly(t.formal()) && worth(w, t, s, form_args(q, at)[i])
-                    },
-            decreases cols.elements@.len() - next
-        ))]
-        while next < cols.elements.len() {
-            proof! { super::lemma_around(*cols, next as int); }
-            if let Some(element) = cols.element(&cols.elements[next].name) {
-                let of = plain_term(&self.s, Term::element(element), at);
-                proof! {
-                    let name = cols.layout().around[next as int];
-                    assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
-                        implies worth(w, of, s, form_args(q, at)[2 + next]) by {
-                        assert(form_args(q, at)[2 + next] == field(q, name));
-                        assert forall|x: means::Term| #[trigger] says_term(of.formal(), x) implies gives(w, x, s, field(q, name)) by {
-                            lemma_element(self.place(*cols), q, w, s, name);
-                            lemma_plain_gives(w, x, s, field(q, name));
-                        }
-                    }
+            assert forall|q: Asked, w: World, s: Scope, i: int|
+                #![trigger self.place(*cols).sees(q, w, s), r@[i]]
+                self.place(*cols).sees(q, w, s) && 1 <= i < r@.len() implies {
+                    r@[i] matches Argument::Of(t) && plainly(t.formal()) && worth(w, t, s, form_args(q, at)[i])
+                } by {
+                lemma_form_args(q, at);
+                let head = 2 + heads.len();
+                if i == 1 {
+                    lemma_text_worth(w, first, s, source_at(self.query@, at));
+                } else if i < head {
+                    assert(r@[i] == heads[i - 2]);
+                } else {
+                    assert(r@[i] == rest[i - head]);
+                    assert(form_args(q, at)[i] == field(q, q.cols.around[i - head]));
                 }
-                r.push(Argument::Of(of));
             }
-            next += 1;
         }
         r
     }

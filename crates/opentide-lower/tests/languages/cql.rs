@@ -318,6 +318,45 @@ fn what_would_be_ignored_is_a_box() {
 /// own text, so it has one answer for an event and no value where it fails.
 #[test]
 fn a_form_is_a_box_of_the_event_and_its_text() {
+    for (query, name, text) in [
+        (r"a=/(?<n>x)\k<n>/", "regex", r"a=/(?<n>x)\k<n>/"),
+        ("b := [1]", "expression", "[1]"),
+    ] {
+        let found = the_box(query, name);
+        assert_eq!(found["reads"], "args", "{found}");
+        assert_eq!(found["same_answer"], "always", "{found}");
+        assert_eq!(found["on_failure"], "missing", "{found}");
+        assert_eq!(found["args"][1]["const"], text, "{found}");
+    }
+}
+
+/// The row leaves out the module's own columns, so a box is told the event's time,
+/// arrival and id beside it, and the event as it was sent where a column keeps it.
+#[test]
+fn a_box_is_told_the_rest_of_the_event() {
+    for (query, told) in [
+        ("b := [1]", &["$time", "$arrived", "$id"][..]),
+        ("drop(@timestamp) | b := [1]", &["$arrived", "$id"]),
+        ("count() | b := [1]", &[]),
+        (
+            r#"lowercase(a) | b := [1] | "x""#,
+            &["$time", "$arrived", "$id", "$event"],
+        ),
+    ] {
+        let found = the_box(query, "expression");
+        let columns: Vec<&str> = found["args"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .skip(2)
+            .filter_map(|arg| arg["field"].as_str())
+            .collect();
+        assert_eq!(columns, told, "{query}: {found}");
+    }
+}
+
+/// The first box of that name in the module of a query.
+fn the_box(query: &str, name: &str) -> Value {
     fn boxed<'a>(of: &'a Value, name: &str) -> Option<&'a Value> {
         match of {
             Value::Object(_) if of["box"] == name => Some(of),
@@ -326,17 +365,8 @@ fn a_form_is_a_box_of_the_event_and_its_text() {
             _ => None,
         }
     }
-    for (query, name, text) in [
-        (r"a=/(?<n>x)\k<n>/", "regex", r"a=/(?<n>x)\k<n>/"),
-        ("b := [1]", "expression", "[1]"),
-    ] {
-        let made: Value = serde_json::from_str(&module(query)).unwrap_or_default();
-        let found = boxed(&made, name).cloned().unwrap_or_default();
-        assert_eq!(found["reads"], "args", "{found}");
-        assert_eq!(found["same_answer"], "always", "{found}");
-        assert_eq!(found["on_failure"], "missing", "{found}");
-        assert_eq!(found["args"][1]["const"], text, "{found}");
-    }
+    let made: Value = serde_json::from_str(&module(query)).unwrap_or_default();
+    boxed(&made, name).cloned().unwrap_or_default()
 }
 
 /// A dropped `@timestamp` has no value. It is not read as a column of that name.

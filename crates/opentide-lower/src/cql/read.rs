@@ -26,7 +26,7 @@ use crate::esql::value::stored;
 use crate::form::Value as _;
 use crate::form::{Constant, Duration, Term};
 #[cfg(verus_keep_ghost)]
-use crate::made::{each, says_term, terms_say};
+use crate::made::{each, plainly, says_term, terms_say};
 use crate::placed::{plain_term, term};
 #[cfg(verus_keep_ghost)]
 use crate::told::{lemma_constant_worth, lemma_get_named, lemma_plain_gives, worth};
@@ -341,10 +341,11 @@ impl Lowerer<'_> {
     /// A column of the row.
     #[verus_spec(r =>
         ensures
+            plainly(r.formal()),
             forall|q: Asked, w: World, s: Scope| #![trigger worth(w, r, s, read(q, name@))]
                 q.row == s.row ==> worth(w, r, s, read(q, name@)),
     )]
-    fn column_of_row(&self, name: &str, at: ByteSpan) -> Term {
+    pub(super) fn column_of_row(&self, name: &str, at: ByteSpan) -> Term {
         let made = Term::field(name, None);
         proof_decl! { let ghost asked = made; }
         let r = plain_term(&self.s, made, at);

@@ -160,12 +160,33 @@ pub open spec fn other(q: Asked, name: Text) -> bool {
 /// What a query's text has at a place.
 pub uninterp spec fn source_at(query: Text, at: ByteSpan) -> Text;
 
-/// What a box of a form is told: the event, the text of the form, and the
-/// elements that are looked at.
+/// What a box of a form is told of the event beside its row, which leaves out the
+/// module's own columns. LogScale may answer two events apart that differ only in
+/// their time, in when they arrived or in their id, so a box is told these. A free
+/// search reads the event as it was sent, so a box is told that too where a column
+/// keeps it. A dropped `@timestamp` takes the time away, and rows that are no longer
+/// the events have no arrival and no id.
+pub open spec fn event_args(q: Asked) -> Seq<Value> {
+    (if q.cols.no_time {
+        Seq::empty()
+    } else {
+        seq![read(q, "$time"@)]
+    }) + (if q.cols.changed {
+        Seq::empty()
+    } else {
+        seq![read(q, "$arrived"@), read(q, "$id"@)]
+    }) + (if q.cols.event is Kept {
+        seq![read(q, "$event"@)]
+    } else {
+        Seq::empty()
+    })
+}
+
+/// What a box of a form is told: the row, the text of the form, the rest of the
+/// event, and the elements that are looked at.
 pub open spec fn form_args(q: Asked, at: ByteSpan) -> Seq<Value> {
-    seq![Value::Map(visible(q.row)), Value::Str(source_at(q.query, at))] + q.cols.around.map_values(
-        |name: Text| field(q, name),
-    )
+    seq![Value::Map(visible(q.row)), Value::Str(source_at(q.query, at))] + event_args(q)
+        + q.cols.around.map_values(|name: Text| field(q, name))
 }
 
 /// "A box": a form that no page gives a meaning. Whether it holds is for
