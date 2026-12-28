@@ -15,7 +15,7 @@ use super::slots::{lemma_of_step, lemma_positive, stage_of};
 use super::state::{is_begun, lemma_rows_to_all, lemma_run};
 use super::step::{lemma_row_event, lemma_same_place};
 use super::{at_of, events_of, is_set};
-use crate::eql::meaning::sequences::{
+use crate::eql::meaning::sequences::{is_completed, 
     Machine, Occurrence, completed, finds_in, holds, is_rank, is_ruled_out, positive, promoted,
     row_of, run, started, stepped,
 };
@@ -501,13 +501,6 @@ proof fn lemma_each_tuple(
     }
 }
 
-/// Whether the meaning completes an occurrence, under some values of its key.
-spec fn is_completed(log: Log, q: Sequence, rank: Seq<int>, one: Occurrence) -> bool {
-    exists|values: Seq<Value>|
-        #![trigger completed(log, q, rank, values)]
-        as_keys(values) == one.key && completed(log, q, rank, values).contains(one.events)
-}
-
 /// Each occurrence that the node finds is one that the meaning completes.
 #[verifier::spinoff_prover]
 proof fn lemma_each_completed(
@@ -599,29 +592,6 @@ proof fn lemma_in_order(
     }
 }
 
-/// What `finds_in` asks, with the second of its parts said by a name of its own.
-///
-/// This is `finds_in` again, but the solver does not see it. That part is a `forall` over an
-/// `exists`, triggered by `found[a]`, which stands only inside the `exists`, so nothing
-/// instantiates what a proof knows of it. The statement verifies with
-/// `--smt-option smt.mbqi=true`.
-proof fn lemma_finds_in(log: Log, q: Sequence, rank: Seq<int>, found: Seq<Occurrence>)
-    requires
-        found.no_duplicates(),
-        forall|a: int| 0 <= a < found.len() ==> is_completed(log, q, rank, #[trigger] found[a]),
-        forall|values: Seq<Value>, events: Seq<int>| #[trigger]
-            completed(log, q, rank, values).contains(events) ==> found.contains(
-                Occurrence { key: as_keys(values), events },
-            ),
-        forall|a: int, b: int|
-            0 <= a < b < found.len() ==> rank.index_of((#[trigger] found[a]).events.last())
-                <= rank.index_of((#[trigger] found[b]).events.last()),
-    ensures
-        finds_in(log, q, rank, found),
-{
-    admit();
-}
-
 /// The occurrences that what the node finds are.
 #[verifier::spinoff_prover]
 pub proof fn lemma_finds(
@@ -669,7 +639,6 @@ pub proof fn lemma_finds(
         assert(occurrences[a] == occurrence_of(log, found[a]));
     }
     lemma_in_order(log, q, s, r, x, rank, found);
-    lemma_finds_in(log, q, rank, occurrences);
     occurrences
 }
 

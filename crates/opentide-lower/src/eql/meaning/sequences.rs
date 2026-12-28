@@ -532,6 +532,18 @@ pub open spec fn completed(log: Log, sequence: Sequence, rank: Seq<int>, values:
     )
 }
 
+/// Whether an occurrence is a sequence of its key, under one order of the events.
+pub open spec fn is_completed(
+    log: Log,
+    sequence: Sequence,
+    rank: Seq<int>,
+    one: Occurrence,
+) -> bool {
+    exists|values: Seq<Value>|
+        #![trigger completed(log, sequence, rank, values)]
+        as_keys(values) == one.key && completed(log, sequence, rank, values).contains(one.events)
+}
+
 /// Whether these are the sequences of every key, under one order of the events:
 /// "Sequences are in the order in which they ended". Two that end on one event are in
 /// either order.
@@ -543,13 +555,7 @@ pub open spec fn finds_in(
 ) -> bool {
     &&& found.no_duplicates()
     &&& forall|a: int|
-        0 <= a < found.len() ==> exists|values: Seq<Value>|
-            as_keys(values) == (#[trigger] found[a]).key && #[trigger] completed(
-                log,
-                sequence,
-                rank,
-                values,
-            ).contains(found[a].events)
+        0 <= a < found.len() ==> is_completed(log, sequence, rank, #[trigger] found[a])
     &&& forall|values: Seq<Value>, events: Seq<int>| #[trigger]
         completed(log, sequence, rank, values).contains(events) ==> found.contains(
             Occurrence { key: as_keys(values), events },
