@@ -4,13 +4,36 @@
 //! Verus: pending #5241
 
 use opentide_eql::reading::{Expr, Key, Term as Written};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::decimal;
+use vstd::prelude::*;
 
 use super::condition::fields_in;
+#[cfg(verus_keep_ghost)]
+use super::nodes::{
+    apart_from, apart_from_one, held, is_apart_from, is_same_time, lemma_apart, lemma_order_said,
+    lemma_side_gives, name_of_step, order_said, row_at, tells_always, time_column,
+};
 use super::parts::{alternative, conjuncts};
 use super::{Work, in_category};
 use crate::esql::value::stored;
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Choice, Op, Order, Plan, Predicate, Term, Why};
-use crate::words::{Dir, MissingKey, Place, Truth};
+use crate::index::test;
+#[cfg(verus_keep_ghost)]
+use crate::made::nodes::says_order;
+#[cfg(verus_keep_ghost)]
+use crate::made::{says, says_term};
+#[cfg(verus_keep_ghost)]
+use crate::told::{lemma_all_tells, lemma_plain_gives, tells, tests};
+use crate::words::{Dir, MissingKey, Place};
 
 /// The keys of a sequence or a sample.
 pub(super) struct By {
@@ -85,45 +108,175 @@ impl Work<'_, '_> {
         }
         plan
     }
+}
 
+#[verus_verify]
+impl Work<'_, '_> {
     /// Whether a row is of another time than those of some steps.
-    // unproved(pending #5241)
+    #[verus_spec(r =>
+        requires
+            forall|i: int| 0 <= i < steps@.len() ==> (#[trigger] steps@[i] matches Some(n) ==> n < usize::MAX),
+        ensures
+            tells_always(r.formal(), apart_from(time_column(self.context), steps@)),
+    )]
+    #[expect(clippy::too_many_lines, reason = "most of it is the proof of the loop")]
     pub(super) fn at_other_times(&self, steps: &[Option<usize>]) -> Predicate {
         let time = self.time();
-        let each = steps.iter().flatten().map(|n| {
-            let other = Term::field(&time, Some(&(n + 1).to_string()));
-            let own = Term::field(&time, None);
-            let same = Predicate::test(own, Op::Eq(None), vec![other], Truth::False);
-            Predicate::not(same)
-        });
-        Predicate::all(each.collect())
+        let mut each: Vec<Predicate> = Vec::new();
+        proof_decl! { let ghost mut seen = Seq::<usize>::empty(); }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= steps@.len(),
+                time@ == time_column(self.context),
+                forall|k: int| 0 <= k < steps@.len() ==> (#[trigger] steps@[k] matches Some(n) ==> n < usize::MAX),
+                each@.len() == seen.len(),
+                forall|k: int| 0 <= k < each@.len() ==> tells_always(
+                    (#[trigger] each@[k]).formal(),
+                    apart_from_one(time@, seen[k] as int),
+                ),
+                forall|k: int| 0 <= k < seen.len() ==> steps@.take(i as int).contains(Some(#[trigger] seen[k])),
+                forall|j: int| 0 <= j < i ==> (#[trigger] steps@[j] matches Some(n) ==> seen.contains(n)),
+            decreases steps@.len() - i,
+        ))]
+        while i < steps.len() {
+            proof_decl! { let ghost was = seen; }
+            if let Some(n) = steps[i] {
+                let other = Term::field(&time, Some(&step_name(n + 1)));
+                let own = Term::field(&time, None);
+                proof_decl! { let ghost (theirs, mine) = (other, own); }
+                let same = test(own, Op::Eq(None), vec![other]);
+                proof_decl! { let ghost equal = same; }
+                let apart = Predicate::not(same);
+                proof_decl! { let ghost holds = apart_from_one(time@, n as int); }
+                proof! {
+                    assert forall|p: means::Predicate, w: World, at: Scope|
+                        #![trigger says(apart.formal(), p), tells(w, p, at, holds(w, at))]
+                        says(apart.formal(), p) implies tells(w, p, at, holds(w, at)) by {
+                        let q = *p->Not_0;
+                        assert(says(equal.formal(), q));
+                        assert(tests(q, mine, Op::Eq(None), seq![theirs]));
+                        let t = q->Test_0;
+                        let (a, b) = (held(at.row, time@), held(row_at(at, n as int), time@));
+                        assert(says_term(mine.formal(), t.test));
+                        lemma_plain_gives(w, t.test, at, a);
+                        assert(says_term(seq![theirs][0].formal(), t.values[0]));
+                        lemma_side_gives(w, t.values[0], at, time@, name_of_step(n as int), b);
+                        lemma_apart(w, t, at, a, b);
+                    }
+                    assert(tells_always(apart.formal(), holds));
+                    seen = seen.push(n);
+                }
+                each.push(apart);
+                proof! {
+                    assert(steps@.take(i + 1) =~= steps@.take(i as int).push(Some(n)));
+                    assert forall|k: int| 0 <= k < seen.len() implies steps@.take(i + 1).contains(Some(#[trigger] seen[k])) by {
+                        if k < was.len() {
+                            let j = steps@.take(i as int).index_of(Some(was[k]));
+                            assert(steps@.take(i + 1)[j] == Some(seen[k]));
+                        } else {
+                            assert(steps@.take(i + 1)[i as int] == Some(seen[k]));
+                        }
+                    }
+                    assert forall|j: int| 0 <= j < i + 1 implies (#[trigger] steps@[j] matches Some(m) ==> seen.contains(m)) by {
+                        if j < i {
+                            if let Some(m) = steps@[j] {
+                                let k = was.index_of(m);
+                                assert(seen[k] == m);
+                            }
+                        } else {
+                            assert(seen[was.len() as int] == n);
+                        }
+                    }
+                }
+            } else {
+                proof! {
+                    assert(steps@.take(i + 1) =~= steps@.take(i as int).push(None));
+                    assert forall|k: int| 0 <= k < seen.len() implies steps@.take(i + 1).contains(Some(#[trigger] seen[k])) by {
+                        let j = steps@.take(i as int).index_of(Some(seen[k]));
+                        assert(steps@.take(i + 1)[j] == Some(seen[k]));
+                    }
+                }
+            }
+            i += 1;
+        }
+        proof_decl! { let ghost parts = each@; }
+        let r = Predicate::all(each);
+        proof! {
+            let time = time_column(self.context);
+            assert forall|p: means::Predicate, w: World, at: Scope|
+                #![trigger says(r.formal(), p), tells(w, p, at, apart_from(time, steps@)(w, at))]
+                says(r.formal(), p) implies tells(w, p, at, apart_from(time, steps@)(w, at)) by {
+                let ps = p->All_0;
+                let hold = Seq::new(parts.len(), |k: int| !is_same_time(w, held(at.row, time), held(row_at(at, seen[k] as int), time)));
+                assert forall|k: int| 0 <= k < ps.len() implies tells(w, #[trigger] ps[k], at, hold[k]) by {
+                    assert(says(parts[k].formal(), ps[k]));
+                    assert(tells(w, ps[k], at, apart_from_one(time, seen[k] as int)(w, at)));
+                }
+                lemma_all_tells(w, ps, at, hold);
+                assert((forall|k: int| 0 <= k < hold.len() ==> hold[k]) == is_apart_from(w, at, time, steps@)) by {
+                    if forall|k: int| 0 <= k < hold.len() ==> hold[k] {
+                        assert forall|j: int| 0 <= j < steps@.len() && (#[trigger] steps@[j]) is Some implies !is_same_time(
+                            w, held(at.row, time), held(row_at(at, steps@[j]->0 as int), time)) by {
+                            let k = seen.index_of(steps@[j]->0);
+                            assert(hold[k]);
+                        }
+                    }
+                    if is_apart_from(w, at, time, steps@) {
+                        assert forall|k: int| 0 <= k < hold.len() implies hold[k] by {
+                            assert(steps@.take(i as int).contains(Some(seen[k])));
+                            let j = steps@.take(i as int).index_of(Some(seen[k]));
+                            assert(steps@[j] is Some);
+                        }
+                    }
+                }
+            }
+        }
+        r
     }
 
     /// The column of the time.
-    // unproved(pending #5241)
+    #[verus_spec(r =>
+        ensures
+            r@ == time_column(self.context),
+    )]
     pub(super) fn time(&self) -> String {
         match self.context.timestamp {
-            None | Some("@timestamp") => "$time".to_owned(),
-            Some(other) => stored(other),
+            Some(other) if other != "@timestamp" => stored(other),
+            _ => "$time".to_owned(),
         }
     }
 
     /// The order of the events: their time, and the field that breaks ties. The events
     /// that lack that field are first or last among those of their time.
-    // unproved(pending #5241)
+    #[verus_spec(r =>
+        ensures
+            forall|o: means::Choice<Seq<means::OrderKey>>| #[trigger]
+                says_order(r.formal(), o) ==> o == means::Choice::Set(order_said(self.context, untied)),
+    )]
     pub(super) fn ordered(&self, untied: Place) -> Order {
         let mut keys = vec![(
             Term::field(&self.time(), None),
-            Dir::Asc.into(),
-            Place::First.into(),
+            Choice::of(Dir::Asc),
+            Choice::of(Place::First),
         )];
+        proof_decl! { let ghost first = keys@[0]; }
         if let Some(name) = self.context.tiebreaker {
             let by = Term::field(&stored(name), None);
-            keys.push((by, Dir::Asc.into(), untied.into()));
+            keys.push((by, Choice::of(Dir::Asc), Choice::of(untied)));
         }
-        Order(keys)
+        let r = Order(keys);
+        proof! {
+            assert forall|o: means::Choice<Seq<means::OrderKey>>| #[trigger]
+                says_order(r.formal(), o) implies o == means::Choice::Set(order_said(self.context, untied)) by {
+                lemma_order_said(r, self.context, untied, o);
+            }
+        }
+        r
     }
+}
 
+impl Work<'_, '_> {
     /// The keys of a step: those of the whole query first, then its own.
     // unproved(pending #5241)
     pub(super) fn keys(&self, shared: &[Key], own: &[Key]) -> By {
@@ -217,6 +370,18 @@ impl Work<'_, '_> {
     }
 }
 
+/// The name of a step: its number, from 1.
+#[verus_spec(r =>
+    ensures
+        r@ == decimal(n as nat),
+)]
+pub(super) fn step_name(n: usize) -> String {
+    let mut out = String::new();
+    super::value::decimal(n as u64, &mut out);
+    proof! { assert(out@ =~= decimal(n as nat)); }
+    out
+}
+
 /// Asks each step with an event for the keys that one of them needs: Elasticsearch takes the
 /// `?` of a key only where each of them has it.
 // unproved(pending #5241)
@@ -295,11 +460,19 @@ pub(super) fn may_be_missing(shared: &[Key], terms: &[Written]) -> bool {
     any_optional(shared) || terms.iter().any(|term| any_optional(&term.by))
 }
 
-// unproved(pending #5241)
+/// What an event without a key does: it has the key "none" where a key may be missing.
+#[verus_spec(r =>
+    ensures
+        r.formal() == if optional {
+            MissingKey::Same.formal()
+        } else {
+            MissingKey::Drop.formal()
+        },
+)]
 pub(super) fn missing_key(optional: bool) -> Choice<MissingKey> {
     if optional {
-        MissingKey::Same.into()
+        Choice::of(MissingKey::Same)
     } else {
-        MissingKey::Drop.into()
+        Choice::of(MissingKey::Drop)
     }
 }

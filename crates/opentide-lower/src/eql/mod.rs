@@ -10,6 +10,8 @@ mod machine;
 pub mod meaning;
 #[cfg(verus_keep_ghost)]
 mod mirrors;
+#[cfg(verus_keep_ghost)]
+mod nodes;
 mod parts;
 #[cfg(verus_keep_ghost)]
 mod read;

@@ -2,22 +2,46 @@
 //!
 //! Verus: pending #5241
 use opentide_core::ByteSpan;
+use opentide_core::duration::decimal_u64;
 use opentide_eql::reading::{Key, Length, Sequence as Matched, Term as Written};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+use vstd::prelude::*;
 
 use super::Work;
+#[cfg(verus_keep_ghost)]
+use super::nodes::{
+    Turned, apart_from, around, count_said, held, is_apart_from, is_asked, is_numbered,
+    is_same_time, is_turned, lemma_asked_forbidden, lemma_asked_only, lemma_asked_only_after,
+    lemma_both_there, lemma_numbered, lemma_open_span, lemma_stated_span, lemma_ties, lemma_turned,
+    may_follow, name_of_step, nanos_said, open_named, order_said, place_of, present_before,
+    present_from, row_at, tells_always, tie_column, time_column, until_said, where_of,
+};
 use super::parts::{conjuncts, is_shared, open_or, too_deep};
 use super::steps::{
     By, KeyAsked, KeyedCategory, any_optional, may_be_missing, missing_key, name_of, need_alike,
-    of_keys, optional_key,
+    of_keys, optional_key, step_name,
 };
-use crate::esql::value::{DAY, stored};
+use crate::esql::value::stored;
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{
     Argument, Boxed, Choice, Duration, Keys, Limit, Plan, Predicate, Sequence, Step, Term, Value,
     Why, int, list, object,
 };
+#[cfg(verus_keep_ghost)]
+use crate::made::{each as each_of, put_in, says};
+#[cfg(verus_keep_ghost)]
+use crate::told::{lemma_any_tells, lemma_literal_tells, lemma_open_tells, second, tells, there};
 use crate::words::{
     BoxRows, Edge, Edges, JoinKind, ListKey, MissingKey, PickKind, Place, StepTies, Truth,
 };
+#[cfg(verus_keep_ghost)]
+use opentide_mir::json;
 
 /// The most runs Elasticsearch takes of a step.
 const MOST_RUNS: i64 = 100;
@@ -97,22 +121,28 @@ impl Work<'_, '_> {
         };
         self.placed(events, term.at)
     }
+}
 
-    /// A step with what is asked of it beside the others.
-    // unproved(pending #5241)
-    fn beside(&self, step: Step, terms: &[Written], n: usize) -> Step {
-        if terms[n].missing {
-            return self.forbidden(step, terms, n);
-        }
-        let before = terms[..n].iter().rposition(|t| !t.missing);
-        match self.follows(before) {
-            Some(follows) => step.only(follows),
-            None => step,
-        }
-    }
-
+#[verus_verify]
+impl Work<'_, '_> {
     /// The steps one after the other, as far apart as `maxspan` lets them.
-    // unproved(pending #5241)
+    #[verus_spec(r =>
+        ensures
+            is_turned(
+                r.formal(),
+                Turned {
+                    steps: steps@,
+                    order: order_said(self.context, Place::Last),
+                    language: self.lower.s.follows().says().language,
+                    within: match within {
+                        Some(within) => Some(*within),
+                        None => None,
+                    },
+                    missing: missing_key,
+                    last_missing,
+                },
+            ),
+    )]
     fn in_turn(
         &self,
         steps: Vec<Step>,
@@ -120,34 +150,81 @@ impl Work<'_, '_> {
         missing_key: Option<Choice<MissingKey>>,
         last_missing: bool,
     ) -> Plan {
-        let within = within.map(|written| {
-            let within = match nanoseconds(written) {
-                Some(length) => Limit::stated(Duration(length)),
-                None => Limit::any(&self.lower.unknown("maxspan", None), None),
-            };
-            (within, Edge::Stays.into())
-        });
+        proof_decl! {
+            let ghost language = self.lower.s.follows().says().language;
+            let ghost taken = steps@;
+        }
+        let within = match within {
+            Some(written) => {
+                let limit = match nanoseconds(written) {
+                    Some(length) => {
+                        let limit = Limit::stated(Duration(length));
+                        proof! { lemma_stated_span(limit.formal(), *written, language); }
+                        limit
+                    }
+                    None => {
+                        let why = self.lower.s.followed().unknown("maxspan");
+                        let limit = Limit::any(&why, None);
+                        proof! { lemma_open_span(limit.formal(), why, *written, language); }
+                        limit
+                    }
+                };
+                Some((limit, Choice::of(Edge::Stays)))
+            }
+            None => None,
+        };
         let keyed = missing_key.is_some();
-        let ties = self.lower.unknown("ties", None);
-        let mut plan = Plan::sequence(
-            steps,
-            Sequence {
-                order: self.ordered(Place::Last),
-                ties: Choice::open(&ties, StepTies::Pick, StepTies::Apart),
-                within,
-                pick: PickKind::Pending.into(),
-                missing_key,
-            },
-        );
+        let why = self.lower.s.followed().unknown("ties");
+        let ties = Choice::open(&why, StepTies::Pick, StepTies::Apart);
+        proof! { lemma_ties(ties.formal(), why, language); }
+        let order = self.ordered(Place::Last);
+        proof_decl! { let ghost (order_of, ties_of) = (order.formal(), ties.formal()); }
+        let of = Sequence {
+            order,
+            ties,
+            within,
+            pick: Choice::of(PickKind::Pending),
+            missing_key,
+        };
+        proof_decl! {
+            let ghost limits = match &of.within {
+                Some((within, edge)) => Some((within.formal(), edge.formal())),
+                None => None,
+            };
+            let ghost lacking = match &of.missing_key {
+                Some(missing) => Some(missing.formal()),
+                None => None,
+            };
+            let ghost pick = of.pick.formal();
+        }
+        let mut plan = Plan::sequence(steps, of);
+        proof_decl! { let ghost first = plan.formal(); }
         if keyed {
             plan = plan.with("list_key", ListKey::Each);
         }
+        proof_decl! { let ghost second = plan.formal(); }
         if last_missing {
             plan = plan.with("settled", false);
         }
+        proof! {
+            lemma_turned(
+                first,
+                second,
+                plan.formal(),
+                each_of(taken),
+                order_of,
+                ties_of,
+                pick,
+                limits,
+                lacking,
+                last_missing,
+            );
+        }
         plan
     }
+}
 
+impl Work<'_, '_> {
     /// Whether no sequence of a module says what a sequence finds.
     // unproved(pending #5241)
     fn not_said(&self, sequence: &Matched, terms: &[Written]) -> bool {
@@ -210,41 +287,179 @@ impl Work<'_, '_> {
         let plan = Plan::boxed(of, vec![self.source()], BoxRows::Any);
         self.placed(plan, at)
     }
+}
 
+#[verus_verify]
+impl Work<'_, '_> {
     /// Whether a row can follow that of the step before it: of two events of one
     /// time of which one lacks the field that breaks ties, Elasticsearch may miss
     /// the second. `None` where no field breaks ties, or no step is before it.
-    // unproved(pending #5241)
+    #[verus_spec(r =>
+        requires
+            before matches Some(n) ==> n < usize::MAX,
+        ensures
+            r is Some <==> self.context.tiebreaker is Some && before is Some,
+            r matches Some(p) ==> tells_always(
+                p.formal(),
+                may_follow(
+                    time_column(self.context),
+                    tie_column(self.context)->0,
+                    before->0 as int,
+                    open_named(self.lower.s.follows().says().language, "tiebreaker"@),
+                ),
+            ),
+    )]
     fn follows(&self, before: Option<usize>) -> Option<Predicate> {
-        let (name, n) = (self.context.tiebreaker?, before?);
-        let step = (n + 1).to_string();
-        let has = |side| Predicate::present(Term::field(&stored(name), side));
+        let (Some(name), Some(n)) = (self.context.tiebreaker, before) else {
+            return None;
+        };
+        let steps = [Some(n)];
+        let other_time = self.at_other_times(&steps);
+        let step = step_name(n + 1);
+        let column = stored(name);
+        let own = Term::field(&column, None);
+        let theirs = Term::field(&column, Some(&step));
+        proof_decl! { let ghost (mine_of, their_of) = (own, theirs); }
+        let has = vec![Predicate::present(own), Predicate::present(theirs)];
+        proof_decl! { let ghost both = has@; }
+        let both_have = Predicate::all(has);
         let found = Predicate::literal(Truth::True);
         let missed = Predicate::literal(Truth::False);
-        Some(Predicate::some_of(vec![
-            self.at_other_times(&[before]),
-            Predicate::all(vec![has(None), has(Some(&step))]),
-            Predicate::open(&self.lower.unknown("tiebreaker", None), found, missed),
-        ]))
+        proof_decl! { let ghost (yes, no) = (found, missed); }
+        let unknown = self.lower.s.followed().unknown("tiebreaker");
+        let either = Predicate::open(&unknown, found, missed);
+        let of = vec![other_time, both_have, either];
+        proof_decl! { let ghost parts = of@; }
+        let r = Predicate::some_of(of);
+        proof! {
+            let time = time_column(self.context);
+            let tie = tie_column(self.context)->0;
+            let open = open_named(self.lower.s.follows().says().language, "tiebreaker"@);
+            let holds = may_follow(time, tie, n as int, open);
+            assert forall|p: means::Predicate, w: World, at: Scope|
+                #![trigger says(r.formal(), p), tells(w, p, at, holds(w, at))]
+                says(r.formal(), p) implies tells(w, p, at, holds(w, at)) by {
+                let ps = p->Any_0;
+                assert(says(parts[0].formal(), ps[0]));
+                assert(says(parts[1].formal(), ps[1]));
+                assert(says(parts[2].formal(), ps[2]));
+                let apart = is_apart_from(w, at, time, steps@);
+                assert(apart == !is_same_time(w, held(at.row, time), held(row_at(at, n as int), time))) by {
+                    assert(steps@ =~= seq![Some(n)]);
+                    assert(steps@[0] is Some);
+                }
+                assert(tells(w, ps[0], at, apart_from(time, steps@)(w, at)));
+                let (a, b) = (held(at.row, tie), held(row_at(at, n as int), tie));
+                lemma_both_there(w, ps[1], at, both, mine_of, their_of, tie, name_of_step(n as int), a, b);
+                let q = ps[2]->Open_0;
+                let of = q.candidates->0;
+                assert(says(yes.formal(), of[0]));
+                assert(says(no.formal(), of[1]));
+                lemma_literal_tells(w, Truth::True, at);
+                lemma_literal_tells(w, Truth::False, at);
+                lemma_open_tells(w, q, at, true, false);
+                let hold = seq![apart, there(a) && there(b), !second(w.env, open)];
+                assert(tells(w, ps[2], at, hold[2]));
+                lemma_any_tells(w, ps, at, hold);
+                assert((exists|i: int| 0 <= i < hold.len() && hold[i]) == holds(w, at)) by {
+                    if holds(w, at) {
+                        assert(hold[0] || hold[1] || hold[2]);
+                    }
+                }
+            }
+        }
+        Some(r)
     }
 
-    /// The step of a missing event. It is looked for by time alone, so one at
-    /// the time of an event beside it is not between them.
-    // unproved(pending #5241)
-    fn forbidden(&self, step: Step, terms: &[Written], n: usize) -> Step {
-        let step = step.forbidden().with("ties", StepTies::Apart);
-        // The field that breaks ties does not put it between them either. A step
-        // that finds nothing has no time, so these are the nearest that find an
-        // event. Of a step of several, a forbidden step reads the last row,
-        // which is the one beside it on this side.
-        let before = terms[..n].iter().rposition(|t| !t.missing);
-        let after = terms[n..].iter().position(|t| !t.missing).map(|k| n + k);
-        match self.context.tiebreaker {
-            Some(_) => step.only(self.at_other_times(&[before, after])),
+    /// A step with what is asked of it beside the others.
+    #[verus_spec(r =>
+        requires
+            n < terms@.len(),
+        ensures
+            is_asked(
+                step.formal(),
+                r.formal(),
+                terms@[n as int].missing,
+                where_of(
+                    time_column(self.context),
+                    tie_column(self.context),
+                    open_named(self.lower.s.follows().says().language, "tiebreaker"@),
+                    terms@,
+                    n as int,
+                ),
+            ),
+    )]
+    fn beside(&self, step: Step, terms: &[Written], n: usize) -> Step {
+        if terms[n].missing {
+            return self.forbidden(step, terms, n);
+        }
+        let before = last_present(terms, n);
+        proof_decl! { let ghost given = step.formal(); }
+        match self.follows(before) {
+            Some(follows) => {
+                proof_decl! { let ghost meets = follows.formal(); }
+                let r = step.only(follows);
+                proof! { lemma_asked_only(given, meets, r.formal()); }
+                r
+            }
             None => step,
         }
     }
 
+    /// The step of a missing event. It is looked for by time alone, so one at
+    /// the time of an event beside it is not between them.
+    #[verus_spec(r =>
+        requires
+            n < terms@.len(),
+        ensures
+            is_asked(
+                step.formal(),
+                r.formal(),
+                true,
+                match tie_column(self.context) {
+                    Some(_) => Some(apart_from(time_column(self.context), around(terms@, n as int))),
+                    None => None,
+                },
+            ),
+    )]
+    fn forbidden(&self, step: Step, terms: &[Written], n: usize) -> Step {
+        proof_decl! { let ghost given = step.formal(); }
+        let step = step.forbidden();
+        proof_decl! { let ghost one = step.formal(); }
+        let step = step.with("ties", StepTies::Apart);
+        proof_decl! { let ghost two = step.formal(); }
+        // The field that breaks ties does not put it between them either. A step
+        // that finds nothing has no time, so these are the nearest that find an
+        // event. Of a step of several, a forbidden step reads the last row,
+        // which is the one beside it on this side.
+        let before = last_present(terms, n);
+        let after = next_present(terms, n);
+        match self.context.tiebreaker {
+            Some(_) => {
+                let steps = [before, after];
+                proof! {
+                    broadcast use vstd::slice::group_slice_axioms;
+                    assert(steps@ =~= seq![before, after] && terms@.len() == terms.len());
+                }
+                let apart = self.at_other_times(&steps);
+                proof_decl! { let ghost meets = apart.formal(); }
+                let r = step.only(apart);
+                proof! {
+                    assert(steps@ =~= around(terms@, n as int));
+                    lemma_asked_forbidden(given, one, two, r.formal());
+                    lemma_asked_only_after(given, two, meets, r.formal(), apart_from(time_column(self.context), steps@));
+                }
+                r
+            }
+            None => {
+                proof! { lemma_asked_forbidden(given, one, two, two); }
+                step
+            }
+        }
+    }
+}
+
+impl Work<'_, '_> {
     /// The events of the first step, by a name, and the first of all that have its
     /// keys: Elasticsearch looks for `until` after that one.
     // unproved(pending #5241)
@@ -257,6 +472,56 @@ impl Work<'_, '_> {
         let first = keyed.keep(Limit::stated(1), Keys::None, self.ordered(Place::Last));
         (events, Some(first))
     }
+}
+
+/// The last step before step `n` that has an event.
+#[verus_spec(r =>
+    requires
+        n <= terms@.len(),
+    ensures
+        place_of(r) == present_before(terms@, n as int),
+        r matches Some(m) ==> m < n,
+)]
+fn last_present(terms: &[Written], n: usize) -> Option<usize> {
+    let mut i = n;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= n <= terms@.len(),
+            present_before(terms@, i as int) == present_before(terms@, n as int),
+        decreases i,
+    ))]
+    while i > 0 {
+        if !terms[i - 1].missing {
+            return Some(i - 1);
+        }
+        i -= 1;
+    }
+    None
+}
+
+/// The first step from step `n` on that has an event.
+#[verus_spec(r =>
+    requires
+        n <= terms@.len(),
+    ensures
+        place_of(r) == present_from(terms@, n as int),
+        r matches Some(m) ==> m < terms@.len(),
+)]
+fn next_present(terms: &[Written], n: usize) -> Option<usize> {
+    let mut i = n;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= i <= terms@.len(),
+            present_from(terms@, i as int) == present_from(terms@, n as int),
+        decreases terms@.len() - i,
+    ))]
+    while i < terms.len() {
+        if !terms[i].missing {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
 }
 
 /// The steps that are matched: `until [..] with runs=n` is that many steps less
@@ -301,10 +566,24 @@ fn pair_up(steps: &[By], until: Option<&By>) -> bool {
 }
 
 /// The nanoseconds of a `maxspan`.
-// unproved(pending #5241)
+#[verus_spec(r =>
+    ensures
+        r matches Some(n) ==> nanos_said(*length) == Some(n as int),
+        r is None ==> nanos_said(*length) is None,
+)]
 fn nanoseconds(length: &Length) -> Option<i64> {
-    let count: i64 = length.count.parse().ok()?;
-    let unit = length.unit.as_deref()?;
+    proof! {
+        reveal_strlit("ms");
+        reveal_strlit("s");
+        reveal_strlit("m");
+        reveal_strlit("h");
+        reveal_strlit("d");
+    }
+    let count: i64 = count_of(length.count.as_str())?;
+    let Some(unit) = &length.unit else {
+        return None;
+    };
+    let unit = unit.as_str();
     let unit = if unit == "ms" {
         1_000_000
     } else if unit == "s" {
@@ -312,13 +591,36 @@ fn nanoseconds(length: &Length) -> Option<i64> {
     } else if unit == "m" {
         60_000_000_000
     } else if unit == "h" {
-        DAY / 24
+        3_600_000_000_000
     } else if unit == "d" {
-        DAY
+        86_400_000_000_000
     } else {
         return None;
     };
     count.checked_mul(unit)
+}
+
+/// The count of a `maxspan`, as `str::parse::<i64>` reads it.
+#[verus_spec(r =>
+    ensures
+        r matches Some(n) ==> count_said(text@) == Some(n as int),
+        r is None ==> count_said(text@) is None,
+)]
+fn count_of(text: &str) -> Option<i64> {
+    let mut all = text.chars();
+    if let Some('-') = all.next() {
+        let digits = all.as_str();
+        proof! { assert(digits@ =~= text@.drop_first()); }
+        // A second sign is none that `str::parse` takes.
+        let mut after = digits.chars();
+        if let Some('+') = after.next() {
+            return None;
+        }
+        let n = decimal_u64(digits)?;
+        0_i64.checked_sub_unsigned(n)
+    } else {
+        i64::try_from(decimal_u64(text)?).ok()
+    }
 }
 
 /// Some events but for one.
@@ -330,23 +632,84 @@ fn but_for(events: Plan, one: Plan) -> Plan {
 }
 
 /// A step by its number, from 1, and how many times it stands.
-// unproved(pending #5241)
+#[verus_spec(r =>
+    requires
+        n < usize::MAX,
+    ensures
+        is_numbered(r.formal(), n as int, events.formal(), by@, runs),
+)]
 fn numbered(n: usize, events: Plan, by: Vec<Term>, runs: Option<i64>) -> Step {
-    let step = Step::new(&(n + 1).to_string(), events, by);
-    match runs {
+    proof_decl! { let ghost (input, keys) = (events.formal(), by@); }
+    let step = Step::new(&step_name(n + 1), events, by);
+    proof_decl! { let ghost first = step.formal(); }
+    let step = match runs {
         Some(runs) if runs > 1 => step.with("times", int(runs)),
         _ => step,
-    }
+    };
+    proof! { lemma_numbered(first, step.formal(), n as int, input, keys, runs); }
+    step
 }
 
 /// A sequence that ends before some events of its key.
-// unproved(pending #5241)
+#[verus_spec(r =>
+    ensures
+        put_in(plan.formal(), "until"@, until_said(events.formal(), by@), r.formal()),
+)]
 fn with_until(plan: Plan, events: Plan, by: Vec<Term>) -> Plan {
-    let by = list(by.into_iter().map(Value::json).collect());
+    proof_decl! { let ghost (input, keys) = (events.formal(), by@); }
+    let mut all = Vec::with_capacity(by.len());
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == keys,
+            all@.len() == iter.index(),
+            forall|i: int| 0 <= i < all@.len() ==> json(#[trigger] all@[i]) == keys[i].formal(),
+    ))]
+    for term in by {
+        all.push(term.json());
+    }
+    let by = list(all);
+    proof! { assert(json(by)->List_0 =~= each_of(keys)->List_0); }
     let until = object(vec![
         ("input", events.json()),
         ("by", by),
         ("edges", Edges::RightOpen.json()),
     ]);
+    proof! { assert(json(until)->Object_0 =~= until_said(input, keys)->Object_0); }
     plan.with("until", until)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::count_of;
+
+    /// `count_of` reads what `str::parse::<i64>` reads.
+    #[test]
+    fn a_count_is_read_as_str_parse_reads_it() {
+        for text in [
+            "",
+            "0",
+            "007",
+            "5",
+            "+5",
+            "-5",
+            "-0",
+            "+",
+            "-",
+            "++5",
+            "-+5",
+            "+-5",
+            "--5",
+            "1.5",
+            "1e3",
+            " 5",
+            "5 ",
+            "9223372036854775807",
+            "9223372036854775808",
+            "-9223372036854775808",
+            "-9223372036854775809",
+            "18446744073709551616",
+        ] {
+            assert_eq!(count_of(text), text.parse::<i64>().ok(), "{text:?}");
+        }
+    }
 }
