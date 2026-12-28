@@ -173,6 +173,14 @@ pub open spec fn narrowing(
         admits(w.module, w.env) ==> #[trigger] drops(w, c, here, language, indices, entries)
 }
 
+/// Whether what a lowering says beside its module is what another one says.
+pub open spec fn beside_module(a: Lowered, b: Lowered) -> bool {
+    &&& b.left_out == a.left_out
+    &&& b.gave_up == a.gave_up
+    &&& b.mended == a.mended
+    &&& b.unread == a.unread
+}
+
 /// Whether a module is another one that reads of each source only the events that no
 /// clause holds for. With no exclusion it is the other one. What the module's language
 /// says is whether the clauses are asked beside a query of Lucene.
@@ -505,6 +513,8 @@ proof fn lemma_same_but_plans(a: formal::Json, b: formal::Json, m: means::Module
     ensures
         entries@.len() == 0 ==> r == Ok::<Lowered, String>(lowered),
         r matches Ok(it) ==> narrowed(lowered.module@, it.module@, entries@, indices@),
+        r matches Ok(it) ==> beside_module(lowered, it),
+        r is Ok ==> forall|k: int| 0 <= k < entries@.len() ==> meaning::sent_within((#[trigger] entries@[k]).1, 16),
 )]
 #[expect(clippy::too_many_lines, reason = "the proof stands with what it is of")]
 pub fn filtered(
@@ -520,40 +530,9 @@ pub fn filtered(
         lucene: says_lucene(&draft),
         ecs: !indices.is_empty() && crate::kuery::indices_are_ecs(indices),
     };
-    let mut tests: Vec<Predicate> = Vec::new();
-    let mut names: Vec<&Entry> = Vec::new();
-    let mut i = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            i <= entries@.len(),
-            tests@.len() == i,
-            names.len() == i,
-            forall|k: int, w: World, at: Scope|
-                #![trigger true_when(w, tests@[k], at, meaning::holds(meaning::Asked { env: w.env, own: w.module.tokenizers, lucene: read.lucene, ecs: read.ecs, row: at.row }, entries@[k].1))]
-                0 <= k < i && admits(w.module, w.env) ==> true_when(w, tests@[k], at, meaning::holds(meaning::Asked { env: w.env, own: w.module.tokenizers, lucene: read.lucene, ecs: read.ecs, row: at.row }, entries@[k].1)),
-        decreases entries@.len() - i
-    ))]
-    while i < entries.len() {
-        let (entry, clause) = &entries[i];
-        let Some(test) = read.clause(clause, 16) else {
-            return Err("an exclusion's filter is not one that deploy writes".to_owned());
-        };
-        names.push(entry);
-        proof_decl! { let ghost was = tests@; }
-        tests.push(test);
-        proof! {
-            assert forall|k: int, w: World, at: Scope|
-                #![trigger true_when(w, tests@[k], at, meaning::holds(meaning::Asked { env: w.env, own: w.module.tokenizers, lucene: read.lucene, ecs: read.ecs, row: at.row }, entries@[k].1))]
-                0 <= k < i + 1 && admits(w.module, w.env) implies true_when(w, tests@[k], at, meaning::holds(meaning::Asked { env: w.env, own: w.module.tokenizers, lucene: read.lucene, ecs: read.ecs, row: at.row }, entries@[k].1)) by {
-                if k < i {
-                    assert(tests@[k] == was[k]);
-                } else {
-                    assert(clauses::asked_of(w, read.lucene, read.ecs, at.row) == meaning::Asked { env: w.env, own: w.module.tokenizers, lucene: read.lucene, ecs: read.ecs, row: at.row });
-                }
-            }
-        }
-        i += 1;
-    }
+    let Some((names, tests)) = read_entries(&read, entries) else {
+        return Err("an exclusion's filter is not one that deploy writes".to_owned());
+    };
     proof_decl! { let ghost given = tests@; }
     let excluded = Excluded::of(&names, tests);
     let draft = over_module(draft, &excluded);
@@ -615,6 +594,64 @@ pub fn filtered(
     })
 }
 
+/// Each exclusion's entry, and the test of the events that its clause holds for. `None`
+/// just where a clause is none that deploy writes, or has more than 16 `bool`s in one
+/// another.
+#[verus_spec(r =>
+    ensures
+        r is Some == (forall|k: int| 0 <= k < entries@.len() ==> meaning::sent_within((#[trigger] entries@[k]).1, 16)),
+        r matches Some((names, tests)) ==> {
+            &&& names@.len() == entries@.len()
+            &&& tests@.len() == entries@.len()
+            &&& forall|k: int| 0 <= k < entries@.len() ==> *(#[trigger] names@[k]) == entries@[k].0
+            &&& forall|k: int, w: World, at: Scope|
+                #![trigger true_when(w, tests@[k], at, meaning::holds(meaning::Asked { env: w.env, own: w.module.tokenizers, lucene: read.lucene, ecs: read.ecs, row: at.row }, entries@[k].1))]
+                0 <= k < entries@.len() && admits(w.module, w.env) ==> true_when(w, tests@[k], at, meaning::holds(meaning::Asked { env: w.env, own: w.module.tokenizers, lucene: read.lucene, ecs: read.ecs, row: at.row }, entries@[k].1))
+        },
+)]
+fn read_entries<'e>(
+    read: &Clauses,
+    entries: &'e [(Entry, Filter)],
+) -> Option<(Vec<&'e Entry>, Vec<Predicate>)> {
+    let mut tests: Vec<Predicate> = Vec::new();
+    let mut names: Vec<&Entry> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= entries@.len(),
+            tests@.len() == i,
+            names@.len() == i,
+            forall|k: int| 0 <= k < i ==> meaning::sent_within((#[trigger] entries@[k]).1, 16),
+            forall|k: int| 0 <= k < i ==> *(#[trigger] names@[k]) == entries@[k].0,
+            forall|k: int, w: World, at: Scope|
+                #![trigger true_when(w, tests@[k], at, meaning::holds(meaning::Asked { env: w.env, own: w.module.tokenizers, lucene: read.lucene, ecs: read.ecs, row: at.row }, entries@[k].1))]
+                0 <= k < i && admits(w.module, w.env) ==> true_when(w, tests@[k], at, meaning::holds(meaning::Asked { env: w.env, own: w.module.tokenizers, lucene: read.lucene, ecs: read.ecs, row: at.row }, entries@[k].1)),
+        decreases entries@.len() - i
+    ))]
+    while i < entries.len() {
+        let (entry, clause) = &entries[i];
+        let Some(test) = read.clause(clause, 16) else {
+            return None;
+        };
+        names.push(entry);
+        proof_decl! { let ghost was = tests@; }
+        tests.push(test);
+        proof! {
+            assert forall|k: int, w: World, at: Scope|
+                #![trigger true_when(w, tests@[k], at, meaning::holds(meaning::Asked { env: w.env, own: w.module.tokenizers, lucene: read.lucene, ecs: read.ecs, row: at.row }, entries@[k].1))]
+                0 <= k < i + 1 && admits(w.module, w.env) implies true_when(w, tests@[k], at, meaning::holds(meaning::Asked { env: w.env, own: w.module.tokenizers, lucene: read.lucene, ecs: read.ecs, row: at.row }, entries@[k].1)) by {
+                if k < i {
+                    assert(tests@[k] == was[k]);
+                } else {
+                    assert(clauses::asked_of(w, read.lucene, read.ecs, at.row) == meaning::Asked { env: w.env, own: w.module.tokenizers, lucene: read.lucene, ecs: read.ecs, row: at.row });
+                }
+            }
+        }
+        i += 1;
+    }
+    Some((names, tests))
+}
+
 /// The module `lowered` of a Falco condition with the exclusions of its rule: each
 /// entry, and the exception that deploy sends for it. `definitions` are the rule's.
 ///
@@ -624,6 +661,7 @@ pub fn filtered(
 #[verus_spec(r =>
     ensures
         r matches Ok(it) ==> excepted_rows(lowered.module@, it.module@, *definitions, exceptions_of(entries@)),
+        r matches Ok(it) ==> beside_module(lowered, it),
 )]
 #[expect(clippy::too_many_lines, reason = "the proof stands with what it is of")]
 pub fn excepted(
