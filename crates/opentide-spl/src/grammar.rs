@@ -10,7 +10,7 @@
 
 use crate::parser::expr::{ADDITIVE, AND, COMPARISON, MULTIPLICATIVE, NEGATION, OR};
 use crate::syntax::SyntaxKind as K;
-use opentide_parse::{Tok, touching};
+use opentide_parse::{Lexeme, Tok, tokens_in, touching};
 use vstd::prelude::*;
 
 pub mod pipeline;
@@ -30,6 +30,16 @@ pub open spec fn on(t: Seq<Tok>, i: int, kind: K) -> bool {
 /// Whether a rule from `i` to `end` read a token.
 pub open spec fn ahead(t: Seq<Tok>, i: int, end: int) -> bool {
     0 <= i < end <= t.len()
+}
+
+/// The kinds no rule sees: white space, comments, and the end's own kind.
+pub open spec fn unread() -> ISet<u16> {
+    ISet::new(|k: u16| k == K::WHITESPACE.code() || k == K::COMMENT.code() || k == K::EOF.code())
+}
+
+/// The tokens a parse of `source`, cut into `lexemes`, reads.
+pub open spec fn tokens(source: Seq<char>, lexemes: Seq<Lexeme>) -> Seq<Tok> {
+    tokens_in(source, lexemes, unread())
 }
 
 /// How many tokens are left at `i`.

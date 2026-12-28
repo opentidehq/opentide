@@ -19,7 +19,7 @@ use crate::grammar::pipeline as gp;
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::{CompletedMarker, Marker, Parser};
 #[cfg(verus_keep_ghost)]
-use opentide_parse::{group_follows, touching};
+use opentide_parse::{Cursor, group_follows, touching};
 use vstd::prelude::*;
 
 verus! {
@@ -1317,14 +1317,69 @@ fn group(p: &mut Parser<'_>, stop_by: bool) {
     p.exit();
 }
 
-/// How many levels of `max_depth` a subsearch costs: a level of it is
+/// Enters the levels of `max_depth` a subsearch costs: a level of it is
 /// a pipeline, a stage, a command and a term, a few KB of stack in a debug
-/// build, so a 1 MB stack holds fewer of them than of groups.
-const SUBSEARCH_WEIGHT: u32 = SUBSEARCH_WEIGHT_LEVELS;
+/// build, so a 1 MB stack holds fewer of them than of groups. `false` when a limit is hit.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+    ensures
+        ready(*final(p)),
+        final(p)@.follows(old(p)@),
+        r ==> final(p)@.pos == old(p)@.pos && final(p)@.kept(old(p)@) && final(p)@.depth
+            == old(p)@.depth + SUBSEARCH_WEIGHT_LEVELS,
+        !r ==> final(p)@.cut() && final(p)@.left() < old(p)@.left(),
+)]
+fn enter_subsearch(p: &mut Parser<'_>) -> bool {
+    let mut entered = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            old(p)@.live(),
+            p@.follows(old(p)@),
+            p@.pos == old(p)@.pos,
+            p@.kept(old(p)@),
+            0 <= entered <= SUBSEARCH_WEIGHT_LEVELS,
+            p@.depth == old(p)@.depth + entered,
+        decreases SUBSEARCH_WEIGHT_LEVELS - entered,
+    ))]
+    while entered < SUBSEARCH_WEIGHT_LEVELS {
+        if !p.enter() {
+            leave(p, entered);
+            return false;
+        }
+        entered += 1;
+    }
+    true
+}
 
-/// `[ pipeline ]`; `None` when a limit is hit. Trusted: the pipeline has no reader yet
-/// ([`g::subsearch`]).
-#[verus_verify(external_body)]
+/// Leaves as many `levels`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.quiet(Cursor { depth: final(p)@.depth, ..old(p)@ }),
+        old(p)@.depth >= levels ==> final(p)@.depth == old(p)@.depth - levels,
+)]
+fn leave(p: &mut Parser<'_>, levels: u32) {
+    let mut left = levels;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            left <= levels,
+            p@ == (Cursor { depth: p@.depth, ..old(p)@ }),
+            old(p)@.depth >= levels ==> p@.depth == old(p)@.depth - (levels - left),
+        decreases left,
+    ))]
+    while left > 0 {
+        p.exit();
+        left -= 1;
+    }
+}
+
+/// `[ pipeline ]`; `None` when a limit is hit.
 #[verus_spec(r =>
     requires
         ready(*old(p)),
@@ -1338,22 +1393,14 @@ const SUBSEARCH_WEIGHT: u32 = SUBSEARCH_WEIGHT_LEVELS;
     decreases old(p)@.left(), 0nat,
 )]
 pub(super) fn subsearch(p: &mut Parser<'_>) -> Option<CompletedMarker> {
-    for entered in 0..SUBSEARCH_WEIGHT {
-        if !p.enter() {
-            for _ in 0..entered {
-                p.exit();
-            }
-            return None;
-        }
+    if !enter_subsearch(p) {
+        return None;
     }
-    let m = p.start();
-    p.bump();
+    let m = begin(p, K::L_BRACKET);
     pipeline(p, Context::Subsearch);
     close(p, K::R_BRACKET, "missing `]`");
-    let done = m.complete(p, K::SUBSEARCH.raw());
-    for _ in 0..SUBSEARCH_WEIGHT {
-        p.exit();
-    }
+    let done = end(p, m, K::SUBSEARCH);
+    leave(p, SUBSEARCH_WEIGHT_LEVELS);
     Some(done)
 }
 

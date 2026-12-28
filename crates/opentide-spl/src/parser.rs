@@ -16,26 +16,45 @@ use crate::grammar as g;
 use crate::grammar::pipeline as gp;
 use crate::lexer::lex;
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
-use opentide_parse::{CompletedMarker, Grammar, Input, Marker, Parse, Parser, TokenSet, build};
+use opentide_parse::{
+    CompletedMarker, Grammar, Input, Lexeme, Marker, Parse, Parser, TokenSet, build,
+};
 #[cfg(verus_keep_ghost)]
-use opentide_parse::{Cursor, Tok, group_follows};
+use opentide_parse::{
+    Cursor, Tok, eof_of, group_follows, kinds_of, lemma_tokens_in, limited, tiled, tokens_of,
+    unread,
+};
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
 
-/// The parser's input: `source`'s lexemes, which tile it (`lex`'s `ensures`).
-#[verus_verify]
-fn input(source: &str, grammar: Grammar) -> Input<'_> {
-    Input::new(source, lex(source), grammar)
+/// `source`'s lexemes. Trusted to be a function of the text (`lexemes_of`); that they tile it is
+/// what `lex` proves.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r@ == lexemes_of(source@),
+        tiled(r@, source.spec_bytes()),
+)]
+fn lexemes(source: &str) -> Vec<Lexeme> {
+    lex(source)
 }
 
 /// Nesting (groups, subsearches) deeper than this is one error: the floor
 /// of `crates/opentide-analysis/tests/deep_queries.rs`, which tree-sitter
 /// met and `NESTING_CEILING` caps.
+#[verus_verify]
 pub const MAX_DEPTH: u32 = 1_024;
 
 /// The cost of one subsearch in levels of [`MAX_DEPTH`] (see `parser/search.rs`).
+#[verus_verify]
 pub(crate) const SUBSEARCH_WEIGHT_LEVELS: u32 = 4;
 
 /// What the toolkit needs to know of SPL's kinds.
+#[verus_spec(ensures
+    GRAMMAR.eof.0 == K::EOF.code(),
+    unread(GRAMMAR) == g::unread(),
+)]
 pub const GRAMMAR: Grammar = Grammar {
     eof: K::EOF.raw(),
     error: K::ERROR.raw(),
@@ -52,26 +71,56 @@ pub(super) enum Context {
 }
 
 /// Parses `source`: the lossless tree and its errors.
+// unproved(rowan: a tree over what `read` gives)
 pub fn parse(source: &str) -> (SyntaxNode, Parse) {
-    let input = input(source, GRAMMAR);
-    let mut p = Parser::new(&input);
+    let parse = read(source);
+    (SyntaxNode::new_root(parse.green.clone()), parse)
+}
+
+/// Reads `source`: its errors say whether the grammar accepts the tokens of its lexemes.
+#[verus_spec(r =>
+    ensures
+        verdict(r, source@, g::tokens(source@, lexemes_of(source@))),
+)]
+fn read(source: &str) -> Parse {
+    let grammar = GRAMMAR;
+    let input = Input::new(source, lexemes(source), grammar);
+    proof! {
+        lemma_tokens_in(source@, lexemes_of(source@), g::unread());
+        reveal(lexed);
+    }
+    source_file(source, &input)
+}
+
+/// `SourceFile = Pipeline`, in a text that ends in no backslash.
+#[verus_spec(r =>
+    requires
+        eof_of(*input).0 == K::EOF.code(),
+        lexed(tokens_of(*input)),
+    ensures
+        verdict(r, source@, tokens_of(*input)),
+)]
+fn source_file(source: &str, input: &Input<'_>) -> Parse {
+    let mut p = Parser::new(input);
     let root = p.start();
     pipeline(&mut p, Context::Query);
-    if ends_in_an_escape(&input) {
+    if ends_in_an_escape(source, input) {
         p.error_with_advice(
             "the query ends in a backslash, which has nothing to escape: write it twice",
         );
     }
-    root.complete(&mut p, K::SOURCE_FILE.raw());
-    let parse = build(&input, p.finish());
-    (SyntaxNode::new_root(parse.green.clone()), parse)
+    end(&mut p, root, K::SOURCE_FILE);
+    build(input, p.finish())
 }
 
 /// Whether the last word ends in a backslash that no pair took. Splunk refuses such a query
 /// (`path=C:\dir\`, #5106); a blank after the backslash would save it, but what is deployed is the
-/// query trimmed.
-fn ends_in_an_escape(input: &Input<'_>) -> bool {
-    let source = input.source().trim_end();
+/// query trimmed. Trusted to be a function of the text (`escapes_nothing`): Verus has no contract
+/// for the text functions it calls.
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r == escapes_nothing(source@))]
+fn ends_in_an_escape(source: &str, input: &Input<'_>) -> bool {
+    let source = source.trim_end();
     source.ends_with('\\')
         && crate::lexer::escaped_at(source.as_bytes(), source.len())
         && input
@@ -375,7 +424,7 @@ fn stages(p: &mut Parser<'_>, ctx: Context) {
 )]
 fn stage(p: &mut Parser<'_>, ctx: Context) {
     if !eat(p, K::PIPE) {
-        unread(p, ctx);
+        skip_unread(p, ctx);
     } else if !at_end(p, ctx) {
         command_stage(p, false);
     } else if matches!(ctx, Context::Subsearch) {
@@ -397,7 +446,7 @@ fn stage(p: &mut Parser<'_>, ctx: Context) {
         final(p)@.fails(old(p)@),
         old(p)@.halted || final(p)@.left() < old(p)@.left(),
 )]
-fn unread(p: &mut Parser<'_>, ctx: Context) {
+fn skip_unread(p: &mut Parser<'_>, ctx: Context) {
     proof! {
         reveal(lexed);
         lemma_kinds();
@@ -566,6 +615,24 @@ fn is_known_command(word: &str) -> bool {
 verus! {
 
 broadcast use group_follows;
+
+/// The lexemes of `source`: what `lexemes` returns.
+pub uninterp spec fn lexemes_of(source: Seq<char>) -> Seq<Lexeme>;
+
+/// Whether `source` ends in a backslash with nothing to escape: what `ends_in_an_escape` returns.
+pub uninterp spec fn escapes_nothing(source: Seq<char>) -> bool;
+
+/// What the errors of `parse` say of `source`, whose tokens are `t`.
+pub open spec fn verdict(parse: Parse, source: Seq<char>, t: Seq<Tok>) -> bool {
+    let accepted = gp::accepts(t) && !escapes_nothing(source);
+    if parse.errors@.len() == 0 {
+        // No error: the grammar accepts, whatever the limits did.
+        accepted
+    } else {
+        // An error: the grammar refuses, or an error says which limit was hit.
+        !accepted || limited(kinds_of(parse.errors@))
+    }
+}
 
 /// No token has the kind that stands for the end.
 #[verifier::opaque]
