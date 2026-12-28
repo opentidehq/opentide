@@ -531,6 +531,7 @@ proof fn lemma_one_grew(was: Lowering, is: Lowering, input: int)
         0 <= input < was.inputs@.len(),
         is.inputs@ == was.inputs@.update(input, is.inputs@[input]),
         input_grows(was.inputs@[input], is.inputs@[input]),
+        is.session.source() == was.session.source(),
         is.search == was.search,
         is.profile == was.profile,
         is.placeholders == was.placeholders,

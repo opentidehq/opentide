@@ -8,7 +8,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::Scope;
+use opentide_semantics::env::{Ask, Reply, Scope};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
@@ -30,7 +30,7 @@ use super::meaning::fields::{
     column_value, field_value, looked, prefix, record, seen, step_of, whole,
 };
 #[cfg(verus_keep_ghost)]
-use super::meaning::held;
+use super::meaning::{counted, held};
 #[cfg(verus_keep_ghost)]
 use super::spelled::{
     Said, below_root, ends_repeated, own_name, read_name, walked, without_graph, written_as,
@@ -315,6 +315,27 @@ pub(super) open spec fn fits_variables(
         )
 }
 
+/// The column that has the number of a `#` variable.
+pub(super) open spec fn count_column(name: Text) -> Text {
+    "$count."@ + name
+}
+
+/// In the groups, the row has the number of each `#` variable.
+pub(super) open spec fn fits_counts(ctx: Ctx, q: Asked, w: World, at: Scope) -> bool {
+    ctx is Grouped ==> forall|name: Text|
+        #![trigger counted(q, name)]
+        gives(w, means::Term::Field(count_column(name), None), at, counted(q, name))
+}
+
+/// The host answers a box as the meaning says the vendor does, by its name and
+/// what it is told, and does not fail.
+pub(super) open spec fn answers_boxes(q: Asked, w: World) -> bool {
+    forall|ask: Ask|
+        ask.inputs.len() == 0 ==> #[trigger] (w.env.boxes)(ask) == Reply::Gives(
+            (q.said)(ask.call.name, ask.args),
+        )
+}
+
 /// Whether a part is asked of what a place of the module sees: the same
 /// answers, run and query, each variable's rows from where the meaning says,
 /// and under each column that the lowering reads the value that the meaning
@@ -325,6 +346,9 @@ pub(super) open spec fn fits(l: Lowering, ctx: Ctx, q: Asked, w: World, at: Scop
     &&& q.now == w.run.now
     &&& q.search == l.search
     &&& q.grouped == (ctx is Grouped)
+    &&& q.query == l.session.source()
+    &&& answers_boxes(q, w)
+    &&& fits_counts(ctx, q, w, at)
     &&& l.profile.says().language == "yaral"@
     &&& forall|i: int|
         0 <= i < l.inputs@.len() ==> comes_from(
@@ -341,6 +365,7 @@ pub(super) open spec fn fits(l: Lowering, ctx: Ctx, q: Asked, w: World, at: Scop
 /// Whether a lowering is the one it was, with every column it had and maybe
 /// more.
 pub(super) open spec fn grows(was: Lowering, is: Lowering) -> bool {
+    &&& is.session.source() == was.session.source()
     &&& is.search == was.search
     &&& is.profile == was.profile
     &&& is.placeholders == was.placeholders

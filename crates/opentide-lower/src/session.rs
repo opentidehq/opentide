@@ -540,6 +540,11 @@ impl Session<'_> {
     #[rustfmt::skip]
     verus! {
 
+/// The text of the query.
+pub closed spec fn source(self) -> Seq<char> {
+    self.text@
+}
+
 /// What it left out so far.
 pub closed spec fn set_aside(self) -> Seq<LeftOut> {
     self.left_out@
