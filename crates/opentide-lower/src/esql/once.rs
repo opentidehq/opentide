@@ -7,11 +7,12 @@
 //! result has over the arguments themselves, also for one without a value.
 //! [`held_as`] says what `held` gives and [`lemma_held`] what that is worth;
 //! `bound`'s own contract takes a result that is right wherever each element
-//! holds a list that begins with what is held. That the list of a held result
-//! begins with its value is trusted, at `mapped_one`.
+//! holds a list that begins with what is held.
 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::{get, member};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::form::exactly;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Fate, Scope, Stop, each};
 #[cfg(verus_keep_ghost)]
@@ -36,16 +37,19 @@ use vstd::prelude::*;
 
 use opentide_mir::{Json, Kind as Is};
 
+#[cfg(verus_keep_ghost)]
+use super::once_proof::lemma_mapped_one;
 use super::value::Val;
 #[cfg(verus_keep_ghost)]
 use crate::called::lemma_calls;
 use crate::fill::is_small;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Constant, Term, copy, under};
+use crate::form::{Constant, Term, copy, put, under};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
-    call_json, each as each_formal, lemma_call, lemma_read_term, lemma_there, lemma_under, plainly,
+    call_json, each as each_formal, lemma_call, lemma_json, lemma_read_term, lemma_there, lemma_under,
+    plainly,
     put_in, says_term,
 };
 #[cfg(verus_keep_ghost)]
@@ -90,11 +94,13 @@ pub open spec fn heads(of: Value, v: Value) -> bool {
     of is List && item(of, Value::Int(0)) == v
 }
 
-/// Whether a term, as JSON writes it, has such a list wherever it stands.
+/// Whether a term, as JSON writes it, has such a list wherever it stands as an
+/// argument of a call: at the first part of any place.
 pub open spec fn stays_heads(w: World, of: formal::Json, at: Scope, v: Value) -> bool {
     forall|here: Scope, x: means::Term|
         #![trigger says_term(of, x), elsewhere(here, at)]
-        elsewhere(here, at) && says_term(of, x) ==> (term(w, x, here) matches Ok(u) && heads(u, v))
+        elsewhere(here, at) && says_term(of, x) ==> (term(w, x, here.part(0)) matches Ok(u)
+            && heads(u, v))
 }
 
 /// What is mapped over for a held argument, as JSON writes it: a list of the one
@@ -285,7 +291,7 @@ proof fn lemma_element_get(w: World, name: Text, r: Term, at: Scope, v: Value)
 
 /// `get` of a list and of 0 is the first of the list.
 #[verifier::spinoff_prover]
-proof fn lemma_get_call(e: Env, of: Value, inner: spec_fn(int, Value) -> Fate<Value>)
+pub(super) proof fn lemma_get_call(e: Env, of: Value, inner: spec_fn(int, Value) -> Fate<Value>)
     requires
         of is List,
     ensures
@@ -298,7 +304,7 @@ proof fn lemma_get_call(e: Env, of: Value, inner: spec_fn(int, Value) -> Fate<Va
 }
 
 /// A constant or an element has its value.
-proof fn lemma_read_plainly(w: World, x: means::Term, at: Scope, v: Value)
+pub(super) proof fn lemma_read_plainly(w: World, x: means::Term, at: Scope, v: Value)
     requires
         match x {
             means::Term::Const(c) => v == c,
@@ -344,13 +350,16 @@ proof fn lemma_list_heads(w: World, r: Term, of: Term, at: Scope, v: Value)
 {
     assert forall|here: Scope, x: means::Term|
         #![trigger says_term(r.formal(), x), elsewhere(here, at)]
-        elsewhere(here, at) && says_term(r.formal(), x) implies (term(w, x, here) matches Ok(u)
-        && heads(u, v)) by {
+        elsewhere(here, at) && says_term(r.formal(), x) implies (term(w, x, here.part(0)) matches Ok(
+        u,
+    ) && heads(u, v)) by {
         let args = seq![of.formal()];
         lemma_named("list"@, args, x);
         let xs = lemma_read_of("list"@, args, x);
         assert(says_term(args[0], xs[0]));
-        let inside = here.part(0);
+        let stands = here.part(0);
+        assert(elsewhere(stands, at));
+        let inside = stands.part(0);
         assert(elsewhere(inside, at));
         assert(worth(w, of, inside, v));
         assert(gives(w, xs[0], inside, v));
@@ -360,8 +369,8 @@ proof fn lemma_list_heads(w: World, r: Term, of: Term, at: Scope, v: Value)
         }
         let list_of = means::Function::List;
         assert(x == means::Term::Call(list_of, xs, false));
-        lemma_call_term(w, list_of, xs, false, here);
-        let each_of = nth_term(w, xs, here);
+        lemma_call_term(w, list_of, xs, false, stands);
+        let each_of = nth_term(w, xs, stands);
         lemma_each(1, each_of);
         assert(each_of(0) == Ok::<Value, Stop>(v));
         assert(each(xs.len(), each_of)->Ok_0 =~= seq![v]);
@@ -599,6 +608,7 @@ proof fn lemma_lists_value(
     let list_of = means::Function::List;
     let in_z = in_y.part(0);
     assert(elsewhere(in_z, at));
+    assert(elsewhere(in_y, at));
     assert(term(w, z, in_z) matches Ok(u) && heads(u, kept));
     let list = term(w, z, in_z)->Ok_0;
     lemma_call_term(w, list_of, zs, false, in_y);
@@ -743,21 +753,37 @@ proof fn lemma_map_read(
     (make, xs)
 }
 
-/// The name of the element of the argument at a place.
-/// It is its digits after `once`, which `std` writes and Verus does not say.
-// unproved(library): the digits `to_string` writes.
-#[verus_verify(external_body)]
+} // verus!
+/// The name of the element of the argument at a place: its digits after
+/// `once`.
+#[verus_verify]
 #[verus_spec(r =>
     ensures
         r@ == once_name(place as int),
 )]
 fn name_of(place: usize) -> String {
-    let mut name = String::from("once");
-    name.push_str(&place.to_string());
+    let mut name = "once".to_owned();
+    push_digits(&mut name, place);
     name
 }
 
-} // verus!
+/// The decimal digits of a number, written after what is there.
+#[verus_verify]
+#[verus_spec(
+    ensures
+        final(out)@ == old(out)@ + decimal(number as nat),
+    decreases number,
+)]
+fn push_digits(out: &mut String, number: usize) {
+    if number >= 10 {
+        push_digits(out, number / 10);
+    }
+    #[expect(clippy::cast_possible_truncation, reason = "a digit fits a byte")]
+    let digit = (b'0' + (number % 10) as u8) as char;
+    out.push(digit);
+    proof! { assert(final(out)@ =~= old(out)@ + decimal(number as nat)); }
+}
+
 /// Arguments, each large one as what the element that holds it has, and those
 /// that are held, to write around the result (`bound`).
 #[verus_verify]
@@ -1158,12 +1184,12 @@ fn listed(of: Term) -> Term {
 }
 
 /// The list that a term is the first of, where that list maps a list of one
-/// argument. It keeps what else the term says, such as its place.
+/// argument. It keeps the place of the term.
 ///
-/// The contract holds of a term that this crate writes: one with no `lists`,
-/// whose place is the constant 0 as `first` writes it.
-// unproved(pending #5242)
-#[verus_verify(external_body)]
+/// It gives one only for a term that says no more than its function, its
+/// arguments and its place, and whose second argument is the constant 0 and
+/// nothing else, as [`first`] writes it.
+#[verus_verify]
 #[verus_spec(r =>
     ensures
         r matches Some(list) ==> forall|w: World, term: Term, at: Scope, v: Value|
@@ -1175,32 +1201,94 @@ fn listed(of: Term) -> Term {
             ),
 )]
 fn mapped_one(of: &Json) -> Option<Json> {
-    let [list, place] = arguments(of, "get")? else {
-        return None;
-    };
-    let [source] = arguments(list, "list_map")? else {
-        return None;
-    };
-    let is_first = matches!(under(place, "const")?.kind, Is::Int(0));
-    if !is_first || arguments(source, "list")?.len() != 1 {
+    let args = arguments(of, "get")?;
+    let keys = ["call", "args", "at"];
+    if args.len() != 2 || !only_keys(of, keys.as_slice()) {
         return None;
     }
-    let mut list = copy(list);
-    let (Is::Object(members), Is::Object(said)) = (&mut list.kind, &of.kind) else {
+    let (list, place) = (&args[0], &args[1]);
+    let sources = arguments(list, "list_map")?;
+    if sources.len() != 1 || arguments(&sources[0], "list")?.len() != 1 {
         return None;
+    }
+    let constant = ["const"];
+    let is_first = match under(place, "const") {
+        Some(value) => matches!(value.kind, Is::Int(0)),
+        None => false,
     };
+    if !is_first || !only_keys(place, constant.as_slice()) {
+        return None;
+    }
+    let mut mapped = copy(list);
+    if let Some(at) = under(of, "at") {
+        // A key twice is no module.
+        if under(&mapped, "at").is_some() {
+            return None;
+        }
+        put(&mut mapped, "at", copy(at));
+    }
+    proof! {
+        assert(keys@.map_values(|k: &str| k@) =~= seq!["call"@, "args"@, "at"@]);
+        assert(constant@.map_values(|k: &str| k@) =~= seq!["const"@]);
+        let written = get(json(*of), "args"@)->Some_0->List_0;
+        assert(written =~= seq![json(*list), json(*place)]);
+        let source = get(json(*list), "args"@)->Some_0->List_0;
+        assert(source =~= seq![json(sources@[0])]);
+        lemma_mapped_one(json(*of), json(*list), json(*place), json(sources@[0]), json(mapped));
+    }
+    Some(mapped)
+}
+
+/// Whether a term is an object with no key but these.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r ==> exactly(json(*of), keys@.map_values(|k: &str| k@)),
+)]
+fn only_keys(of: &Json, keys: &[&str]) -> bool {
+    let Is::Object(members) = &of.kind else {
+        return false;
+    };
+    proof! { lemma_json(*of); }
     let mut i = 0;
-    while i < said.len() {
-        if said[i].0 != "call" && said[i].0 != "args" {
-            // A key twice is no module.
-            if members.iter().any(|(key, _)| *key == said[i].0) {
-                return None;
-            }
-            members.push((said[i].0.clone(), copy(&said[i].1)));
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= members@.len(),
+            forall|m: int|
+                0 <= m < i ==> keys@.map_values(|k: &str| k@).contains(
+                    #[trigger] members@[m].0@,
+                ),
+        decreases members@.len() - i,
+    ))]
+    while i < members.len() {
+        let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i < members@.len(),
+                k <= keys@.len(),
+            decreases keys@.len() - k,
+        ))]
+        while k < keys.len() && members[i].0.as_str() != keys[k] {
+            k += 1;
+        }
+        if k == keys.len() {
+            return false;
+        }
+        proof! {
+            assert(keys@.map_values(|k: &str| k@)[k as int] == members@[i as int].0@);
         }
         i += 1;
     }
-    Some(list)
+    proof! {
+        reveal(form::exactly);
+        let of_them = json(*of)->Object_0;
+        assert forall|m: int| 0 <= m < of_them.len() implies keys@.map_values(
+            |k: &str| k@,
+        ).contains((#[trigger] of_them[m]).0) by {
+            assert(of_them[m].0 == members@[m].0@);
+        }
+    }
+    true
 }
 
 /// The arguments of a term that calls a function.
@@ -1347,7 +1435,7 @@ proof fn lemma_wraps(
                     elsewhere(there, here) && says_term(holds.formal(), x) implies (term(
                     w,
                     x,
-                    there,
+                    there.part(0),
                 ) matches Ok(u) && heads(u, kept[n])) by {
                     assert(elsewhere(there, at));
                 }
@@ -1441,9 +1529,10 @@ proof fn lemma_zero(r: Term)
 #[cfg(test)]
 mod tests {
     use opentide_mir::Kind as Is;
+    use opentide_parse::ByteSpan;
 
     use super::{first, mapped_one, name_of};
-    use crate::form::{Term, under};
+    use crate::form::{Constant, Term, under};
 
     #[test]
     fn an_element_is_named_by_the_digits_of_its_place() {
@@ -1464,5 +1553,33 @@ mod tests {
         assert!(matches!(call.map(|call| &call.kind), Some(Is::Str(name)) if name == "list_map"));
         let other = Term::call("get", vec![Term::element("v"), first()]);
         assert!(mapped_one(other.draft()).is_none());
+    }
+
+    /// The first of a mapped list of one argument.
+    fn of_one(index: Term) -> Term {
+        let source = Term::call("list", vec![Term::text("a")]);
+        let mapped = Term::call("list_map", vec![source])
+            .with("as", "v")
+            .with("do", Term::element("v"));
+        Term::call("get", vec![mapped, index])
+    }
+
+    #[test]
+    fn a_list_keeps_the_place_of_the_term_it_is_taken_from() {
+        let placed = of_one(first()).at(ByteSpan { start: 1, end: 2 }, &[]);
+        let list = mapped_one(placed.draft());
+        assert!(list.is_some_and(|list| under(&list, "at").is_some()));
+    }
+
+    /// A term that says more than its function, its arguments and its place, or
+    /// whose second argument is not the plain 0, is left as it is.
+    #[test]
+    fn a_term_that_says_more_keeps_its_own_list() {
+        let each = of_one(first()).with("lists", "each");
+        assert!(mapped_one(each.draft()).is_none());
+        let second = of_one(Term::constant(Constant::Int(1)));
+        assert!(mapped_one(second.draft()).is_none());
+        let placed = of_one(first().at(ByteSpan { start: 1, end: 2 }, &[]));
+        assert!(mapped_one(placed.draft()).is_none());
     }
 }

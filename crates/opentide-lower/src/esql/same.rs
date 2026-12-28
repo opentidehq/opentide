@@ -401,7 +401,7 @@ fn same_operator(a: Compare, b: Compare) -> bool {
 /// Whether two parts of the query, in the expression `of`, are written the same
 /// and have one value: a `?` without a name or a number is another value each
 /// time.
-// unproved(pending #5242)
+// unproved(library): `str::get` and `str::find`.
 #[verus_verify(external_body)]
 fn written_same(text: &str, of: &Expr, a: ByteSpan, b: ByteSpan) -> bool {
     let (Some(a), Some(b)) = (text.get(a.start..a.end), text.get(b.start..b.end)) else {
@@ -425,14 +425,37 @@ fn has_anonymous(written: &str) -> bool {
 }
 
 /// Whether two texts differ in the case of ASCII letters at most.
-// unproved(library): `str::eq_ignore_ascii_case`.
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         r == (fold(Case::Ascii, a@) == fold(Case::Ascii, b@)),
 )]
 fn any_case(a: &str, b: &str) -> bool {
-    a.eq_ignore_ascii_case(b)
+    lowered(a) == lowered(b)
+}
+
+/// A text with the letters from A to Z as those from a to z.
+#[verus_spec(r =>
+    ensures
+        r@ == fold(Case::Ascii, a@),
+)]
+fn lowered(a: &str) -> String {
+    let mut out = String::new();
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == a@,
+            out@ =~= fold(Case::Ascii, a@.take(iter.index() as int)),
+    ))]
+    for c in a.chars() {
+        let small = if 'A' <= c && c <= 'Z' {
+            (c as u8 + 32) as char
+        } else {
+            c
+        };
+        out.push(small);
+        proof! { assert(a@.take(iter.index() as int + 1) =~= a@.take(iter.index() as int).push(c)); }
+    }
+    proof! { assert(a@.take(a@.len() as int) =~= a@); }
+    out
 }
 
 #[cfg(test)]
