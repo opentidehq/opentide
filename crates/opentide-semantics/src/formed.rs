@@ -618,7 +618,9 @@ pub open spec fn lengths_well(rule: Alert) -> bool {
 /// The rules of the alert level.
 pub open spec fn alert_well(m: Module, rule: Alert) -> bool {
     &&& rule.unit is Group <==> rule.group_by.len() > 0
-    &&& lengths_well(rule)
+    &&& lengths_well(
+        rule,
+    )
     // "`missing_key` is required where `by` has a term."
     &&& rule.suppression matches Some(of) ==> keyed_well(of.1)
     &&& !(rule.schedule.timing is Stream) ==> rule.schedule.lookback is Some
