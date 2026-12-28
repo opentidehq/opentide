@@ -112,8 +112,11 @@ impl Lowering<'_> {
         let mut later: Vec<String> = items.iter().rev().map(same).collect();
         for item in items {
             // One function of one field, written twice, has only its last
-            // column.
-            if later.pop().is_some_and(|of| later.contains(&of)) {
+            // column. What has no function, such as a macro, is none twice.
+            if later
+                .pop()
+                .is_some_and(|of| !of.is_empty() && later.contains(&of))
+            {
                 self.session.leave_out(
                     item.at.span,
                     "the same function is asked for again, which replaces it",

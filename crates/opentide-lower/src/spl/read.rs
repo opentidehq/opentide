@@ -463,6 +463,10 @@ fn compared(of: &Node, sign: K, sides: &[Node], places: &Places<'_>) -> Says {
     let (sign, written) = match sign {
         K::IN_KW | K::IN_LOWER_KW => {
             let tested = one(left);
+            // It may name any values, and is no empty list.
+            if right.kind() == K::MACRO_CALL {
+                return Says::AmongMacro(tested, called(right));
+            }
             let values = right.children().map(|v| expr(&v, places).0);
             return Says::Among(tested, values.collect());
         }
