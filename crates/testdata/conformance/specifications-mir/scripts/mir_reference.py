@@ -1519,22 +1519,23 @@ class Run:
             rows = [(r, p) for r, p in rows if self.holds(agg["where"], Scope(r, outer))]
         if kind == "count" and "of" not in agg:
             return len(rows)
+        if kind in ("first", "last") and turn:
+            rows = sorted(rows, key=lambda x: turn[id(x[0])])
+        pairs = [(self.term(agg["of"], Scope(r, outer)), r) for r, _ in rows]
+        if agg.get("elements") == "each":  # a made list as it is, as a function of lists reads it
+            pairs = [(v, r) for value, r in pairs for v in listed(value)]
+        pairs = [(one_value(v), r) for v, r in pairs]
+        # The order is evaluated for each value, a missing one too, and may fail the run there.
+        place = lambda pair: self.sort_key(agg.get("order", []), Scope(pair[1], outer, elements={"value": pair[0]}))  # noqa: E731
+        placed = [(place(pair), pair) for pair in pairs]
         if kind in ("first", "last"):
-            rows = sorted(rows, key=lambda x: turn[id(x[0])]) if turn else rows
-            rows = sorted(rows, key=lambda x: self.sort_key(agg["order"], Scope(x[0], outer)))
-            values = [self.term(agg["of"], Scope(r, outer)) for r, _ in rows]
-            if agg.get("elements") == "each":  # a made list as it is, as a function of lists reads it
-                values = [x for v in values for x in listed(v)]
-            values = [one_value(v) for v in values]
+            values = [v for _, (v, _) in sorted(placed, key=lambda x: x[0])]
             values = [v for v in values if v is not MISSING] if agg.get("skip_missing", True) else values
             return values[0 if kind == "first" else -1] if values else MISSING
-        pairs = [(self.term(agg["of"], Scope(r, outer)), r) for r, _ in rows]
-        if agg.get("elements") == "each":
-            pairs = [(v, r) for value, r in pairs for v in listed(value)]
-        pairs = [(v, r) for v, r in ((one_value(v), r) for v, r in pairs) if v is not MISSING]
+        placed = [(at, pair) for at, pair in placed if pair[0] is not MISSING]
         if kind in ("list", "set"):
-            place = lambda pair: self.sort_key(agg.get("order", []), Scope(pair[1], outer, elements={"value": pair[0]}))  # noqa: E731
-            pairs = sorted(self.in_turn(pairs), key=place)
+            placed = sorted(self.in_turn(placed), key=lambda x: x[0])
+        pairs = [pair for _, pair in placed]
         values = [v for v, _ in pairs]
         once: dict = {}
         for v in values:
