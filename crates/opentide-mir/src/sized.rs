@@ -6,6 +6,8 @@ use std::cmp::Ordering;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::exact::RealFunction;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::number as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::fits;
@@ -153,11 +155,6 @@ pub fn ceil(v: &Value) -> Value {
 
 verus! {
 
-/// Whether two values are numbers, so that a power may be of them.
-pub open(crate) spec fn both_numbers(a: Value, b: Value) -> bool {
-    formal::number(value_of(a)) is Some && formal::number(value_of(b)) is Some
-}
-
 /// A power that does not fit an `int` never does again.
 proof fn lemma_away(x: int, y: nat, more: nat)
     requires
@@ -271,11 +268,12 @@ fn raised(x: i64, y: i64) -> Option<i64> {
 }
 
 /// The power of an `int` to an `int` that is not negative; `None` for others,
-/// which no whole number gives.
+/// which `crate::real` computes.
 #[verus_spec(r =>
     ensures
         r matches Some(r) ==> value_of(r) == formal::power(value_of(*a), value_of(*b)),
-        r is None ==> both_numbers(*a, *b),
+        r is None ==> formal::power(value_of(*a), value_of(*b))
+            == formal::real_call(RealFunction::Pow, value_of(*a), value_of(*b)),
 )]
 pub fn power(a: &Value, b: &Value) -> Option<Value> {
     let (Some(x), Some(y)) = (number(a), number(b)) else {

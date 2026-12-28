@@ -296,6 +296,7 @@ opentide-esql = 55
 opentide-falco = 20
 opentide-kql = 13
 opentide-lower = 95
+opentide-mir = 7
 opentide-spl = 2
 
 # Source files of the verified crates that hold no proof and carry no

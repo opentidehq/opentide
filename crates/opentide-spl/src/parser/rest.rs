@@ -14,7 +14,7 @@ use super::stats::{
     at_call, at_field, at_name, at_option, at_quoted_name, at_stage_end, command_option,
     glued_rest, kw, name_leaf, named_field, option_name, option_value,
 };
-use super::{at_word, close, eat, is, kind, leaf, on, reserved};
+use super::{at_word, begin, close, eat, end, is, kind, leaf, on, reserved};
 #[cfg(verus_keep_ghost)]
 use super::{eats, ready, tried};
 #[cfg(verus_keep_ghost)]
@@ -36,31 +36,6 @@ verus! {
 broadcast use group_follows;
 
 } // verus!
-
-/// Whether `word` is a command: one with a rule anywhere, or one the catalog
-/// knows. Such a word starts a command, not a field, where both could.
-pub(super) fn is_known_command(word: &str) -> bool {
-    is_rest_command(word)
-        || super::table::is_table_command(word)
-        || is_catalogued(word)
-        || matches!(
-            word,
-            "search"
-                | "where"
-                | "eval"
-                | "tstats"
-                | "mstats"
-                | "stats"
-                | "eventstats"
-                | "streamstats"
-                | "sistats"
-                | "chart"
-                | "timechart"
-                | "sichart"
-                | "sitimechart"
-                | "geostats"
-        )
-}
 
 /// Whether `word` has a rule of its own in this module.
 #[verus_spec(r => ensures r == gr::named(word@))]
@@ -338,6 +313,56 @@ fn at_output(p: &Parser<'_>) -> bool {
     kw(p, "output") || kw(p, "outputnew")
 }
 
+/// `output` or `outputnew` and what a `lookup` gives back, when one is here.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, gr::outputs(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 31nat,
+)]
+fn outputs(p: &mut Parser<'_>) {
+    if at_output(p) {
+        let word = if kw(p, "output") {
+            K::OUTPUT_KW
+        } else {
+            K::OUTPUTNEW_KW
+        };
+        p.bump_as(word.raw());
+        proof_decl! { let ghost mid = p@; }
+        lookup_fields(p, true, false);
+        proof! {
+            let t = old(p)@.toks;
+            let i = old(p)@.pos;
+            if !p@.cut() {
+                assert(mid.pos == i + 1);
+                assert(mid.toks == t);
+                assert(gr::outputs(t, i) == gr::columns(t, i + 1, true, false));
+            }
+        }
+    }
+}
+
+/// A lookup's table, its fields and what it gives back.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, gr::looked_up(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 39nat,
+)]
+fn looked_up(p: &mut Parser<'_>) {
+    // A macro or a subsearch may stand for the fields too.
+    let stands = on(p, 0, K::MACRO_TOKEN) || on(p, 0, K::L_BRACKET);
+    if !table(p) {
+        p.error("expected a lookup table");
+    }
+    lookup_fields(p, false, stands);
+    outputs(p);
+}
+
 /// `lookup [options] table field [as alias], ... [output|outputnew fields]`:
 /// no argument at all keeps every row.
 #[verus_spec(
@@ -351,31 +376,17 @@ fn at_output(p: &Parser<'_>) -> bool {
     decreases old(p)@.left(), 40nat,
 )]
 fn lookup(p: &mut Parser<'_>) {
-    let m = p.start();
-    p.bump_as(K::LOOKUP_KW.raw());
+    let m = begin(p, K::LOOKUP_KW);
     if !at_stage_end(p) {
         options(p);
-        // A macro or a subsearch may stand for the fields too.
-        let stands = on(p, 0, K::MACRO_TOKEN) || on(p, 0, K::L_BRACKET);
-        if !table(p) {
-            p.error("expected a lookup table");
-        }
-        lookup_fields(p, false, stands);
-        if at_output(p) {
-            let word = if kw(p, "output") {
-                K::OUTPUT_KW
-            } else {
-                K::OUTPUTNEW_KW
-            };
-            p.bump_as(word.raw());
-            lookup_fields(p, true, false);
-        }
+        looked_up(p);
     }
-    m.complete(p, K::LOOKUP_COMMAND.raw());
+    end(p, m, K::LOOKUP_COMMAND);
 }
 
 /// `a as b, c`: lookup fields with commas and options anywhere; stops at `output`. Before it
 /// there must be a field, unless something stood for them.
+#[cfg_attr(verus_keep_ghost, verus_verify(spinoff_prover))]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -438,24 +449,16 @@ fn lookup_fields(p: &mut Parser<'_>, outputs: bool, stands: bool) {
     }
 }
 
-/// `a as b`: a field of the table, and the event's. `false`, with nothing read, when none starts
-/// here.
-#[verus_spec(r =>
+/// `as name` after a field of a `lookup`, when it is here.
+#[verus_spec(
     requires
         ready(*old(p)),
     ensures
         ready(*final(p)),
-        tried(final(p)@, old(p)@, r, gr::matched(old(p)@.toks, old(p)@.pos)),
-        r ==> final(p)@.left() < old(p)@.left(),
-        final(p)@.cut() || r == gr::column_at(old(p)@.toks, old(p)@.pos),
+        final(p)@.reads(old(p)@, gr::renamed(old(p)@.toks, old(p)@.pos)),
     decreases old(p)@.left(), 21nat,
 )]
-fn lookup_field(p: &mut Parser<'_>) -> bool {
-    let item = p.start();
-    if !column(p) {
-        item.abandon(p);
-        return false;
-    }
+fn column_alias(p: &mut Parser<'_>) {
     if kw(p, "as") {
         let alias = p.start();
         p.bump_as(K::AS_KW.raw());
@@ -466,13 +469,63 @@ fn lookup_field(p: &mut Parser<'_>) -> bool {
         }
         alias.complete(p, K::LOOKUP_ALIAS.raw());
     }
+}
+
+/// `a as b`: a field of the table, and the event's. `false`, with nothing read, when none starts
+/// here.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        tried(final(p)@, old(p)@, r, gr::matched(old(p)@.toks, old(p)@.pos)),
+        r ==> final(p)@.left() < old(p)@.left(),
+        final(p)@.cut() || r == gr::column_at(old(p)@.toks, old(p)@.pos),
+    decreases old(p)@.left(), 22nat,
+)]
+fn lookup_field(p: &mut Parser<'_>) -> bool {
+    let item = p.start();
+    if !column(p) {
+        item.abandon(p);
+        return false;
+    }
+    column_alias(p);
     item.complete(p, K::LOOKUP_FIELD.raw());
     true
+}
+
+/// The options and subsearches after the table of an `inputlookup`, and its `where`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, gr::limited(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 31nat,
+)]
+fn limited(p: &mut Parser<'_>) {
+    limits(p);
+    filtered(p);
+}
+
+/// The table of an `inputlookup` and what follows it.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, gr::led_limited(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 36nat,
+)]
+fn led_limited(p: &mut Parser<'_>) {
+    led_table(p);
+    limited(p);
 }
 
 /// `inputlookup [options] table [options|subsearch]* [where terms]`. With
 /// no table it is accepted only as the first stage of a search, and only
 /// when nothing follows it in the stage.
+#[cfg_attr(verus_keep_ghost, verus_verify(spinoff_prover))]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -484,15 +537,12 @@ fn lookup_field(p: &mut Parser<'_>) -> bool {
     decreases old(p)@.left(), 40nat,
 )]
 fn inputlookup(p: &mut Parser<'_>, first: bool) {
-    let m = p.start();
-    p.bump_as(K::INPUTLOOKUP_KW.raw());
+    let m = begin(p, K::INPUTLOOKUP_KW);
     // `inputlookup` alone, as the first stage, is the one form with no table.
     if !(first && at_stage_end(p)) {
-        led_table(p);
-        limits(p);
-        filtered(p);
+        led_limited(p);
     }
-    m.complete(p, K::INPUTLOOKUP_COMMAND.raw());
+    end(p, m, K::INPUTLOOKUP_COMMAND);
 }
 
 /// The options and subsearches after the table of an `inputlookup`.
@@ -557,11 +607,39 @@ fn limits(p: &mut Parser<'_>) {
 fn filtered(p: &mut Parser<'_>) {
     if kw(p, "where") {
         p.bump_as(K::WHERE_KW.raw());
-        if !search::starts_expression(p) {
-            p.error("expected a search term");
+        proof_decl! { let ghost mid = p@; }
+        lookup_terms(p);
+        proof! {
+            let t = old(p)@.toks;
+            let i = old(p)@.pos;
+            if !p@.cut() {
+                assert(mid.pos == i + 1);
+                assert(mid.toks == t);
+                assert(w::keyword(t, i, "where"@));
+                assert(gr::filtered(t, i) == gr::lookup_terms(t, i + 1));
+            }
+            assert(p@.follows(old(p)@));
+            assert(p@.level(old(p)@));
+            assert(p@.reads(old(p)@, gr::filtered(t, i)));
         }
-        search::search_expression_of_lookup(p);
     }
+}
+
+/// The terms after that `where`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, gr::lookup_terms(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 29nat,
+)]
+fn lookup_terms(p: &mut Parser<'_>) {
+    proof! { reveal(super::lexed); }
+    if !search::starts_expression(p) {
+        p.error("expected a search term");
+    }
+    search::search_expression_of_lookup(p);
 }
 
 /// `outputlookup [options] table [options]`.
@@ -945,7 +1023,40 @@ fn arguments(p: &mut Parser<'_>, filters: bool, fields: bool, clause: bool) {
     }
 }
 
+/// An argument that is a call.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        old(p)@.cut() || w::call(old(p)@.toks, old(p)@.pos),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gr::called(old(p)@.toks, old(p)@.pos, fields)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 24nat,
+)]
+fn called(p: &mut Parser<'_>, fields: bool) {
+    if fields {
+        let call = p.start();
+        leaf(p, K::IDENTIFIER, K::IDENT);
+        p.bump();
+        if on(p, 0, K::MACRO_TOKEN) {
+            search::macro_call(p);
+            close(p, K::R_PAREN, "missing `)`");
+        } else if on(p, 0, K::TEMPLATE_NAME) {
+            leaf(p, K::IDENTIFIER, K::TEMPLATE_NAME);
+            close(p, K::R_PAREN, "missing `)`");
+        } else {
+            glued_rest(p);
+        }
+        call.complete(p, K::FUNCTION_CALL.raw());
+    } else {
+        expr::name_or_call(p);
+    }
+}
+
 /// One argument, in quotes too where a field is compared or set.
+#[cfg_attr(verus_keep_ghost, verus_verify(spinoff_prover))]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -968,23 +1079,7 @@ fn argument(p: &mut Parser<'_>, filters: bool, fields: bool) {
     } else if (quoted || at_name(p)) && before_unequal(p) {
         comparison(p);
     } else if at_call(p) {
-        if fields {
-            let call = p.start();
-            leaf(p, K::IDENTIFIER, K::IDENT);
-            p.bump();
-            if on(p, 0, K::MACRO_TOKEN) {
-                search::macro_call(p);
-                close(p, K::R_PAREN, "missing `)`");
-            } else if on(p, 0, K::TEMPLATE_NAME) {
-                leaf(p, K::IDENTIFIER, K::TEMPLATE_NAME);
-                close(p, K::R_PAREN, "missing `)`");
-            } else {
-                glued_rest(p);
-            }
-            call.complete(p, K::FUNCTION_CALL.raw());
-        } else {
-            expr::name_or_call(p);
-        }
+        called(p, fields);
     } else {
         word(p);
     }
@@ -1039,6 +1134,7 @@ fn word(p: &mut Parser<'_>) {
 
 /// `startswith=(EventCode=4781)`, `endswith=event="create_user"`: a search
 /// filter, else any option's value (`startswith="text"`, `eval(...)`).
+#[cfg_attr(verus_keep_ghost, verus_verify(spinoff_prover))]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -1195,6 +1291,7 @@ fn formatted(p: &mut Parser<'_>) {
         p@.cut() || r == gr::ends_format_name(p@.toks, p@.pos),
 )]
 fn ends_format_name(p: &Parser<'_>) -> bool {
+    proof! { reveal(super::lexed); }
     p.at_eof()
         || on(p, 0, K::EQ)
         || on(p, 0, K::PIPE)
