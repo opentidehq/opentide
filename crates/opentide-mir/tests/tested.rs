@@ -2,9 +2,10 @@
 //!
 //! Verus: out of scope (rule 1): tests
 
-use opentide_mir::{Comparison, Operator, Testing, Value, test, to_json};
-use opentide_semantics::truth::Truth;
-use opentide_semantics::words::{As, Case, Elements, Quantor, Wildcards};
+use opentide_mir::{
+    As, Case, Comparison, Elements, Operator, Quantor, Testing, Truth, Value, Wildcards, test,
+    to_json,
+};
 
 fn plain(op: Operator) -> Testing {
     Testing {

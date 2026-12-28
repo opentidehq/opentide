@@ -1072,7 +1072,9 @@ fn command_class(word: &str) -> (Class, Spelling) {
     match crate::parser::folded(word).as_ref() {
         // `head`'s argument is an expression: `head (count > 5)`.
         "eval" | "where" | "head" => (Class::Expr, plain),
-        "search" => (Class::Search, plain),
+        // One assignment of `eval`.
+        "fieldformat" => (Class::Expr, plain),
+        "search" | "metasearch" => (Class::Search, plain),
         "stats" | "eventstats" | "streamstats" | "sistats" | "chart" | "timechart" | "sichart"
         | "sitimechart" | "geostats" => (Class::Agg, plain),
         "tstats" | "mstats" => (
@@ -1106,8 +1108,7 @@ fn command_class(word: &str) -> (Class, Spelling) {
                 ..plain
             },
         ),
-        "table" | "fillnull" | "mvexpand" | "makemv" | "join" | "lookup" | "outputlookup"
-        | "foreach" | "spath" | "tail" => (
+        "table" | "fillnull" | "mvexpand" | "makemv" | "outputlookup" | "spath" | "tail" => (
             Class::Generic,
             Spelling {
                 narrow_words: true,
@@ -1122,11 +1123,27 @@ fn command_class(word: &str) -> (Class, Spelling) {
                 ..plain
             },
         ),
-        "tojson" => (
+        "tojson" | "join" | "lookup" | "foreach" => (
             Class::Generic,
             Spelling {
                 narrow_words: true,
                 field_calls: true,
+                ..plain
+            },
+        ),
+        "convert" | "addtotals" | "addcoltotals" | "filldown" | "fieldsummary" => (
+            Class::Generic,
+            Spelling {
+                call_words: true,
+                field_calls: true,
+                ..plain
+            },
+        ),
+        "inputcsv" => (
+            Class::Generic,
+            Spelling {
+                call_words: true,
+                search_where: true,
                 ..plain
             },
         ),
@@ -1157,7 +1174,7 @@ struct Spelling {
     narrow_words: bool,
     /// `where` starts a search (tstats, inputlookup); elsewhere it is a name.
     search_where: bool,
-    /// `tojson` takes a field in a call, where a wildcard may stand: `auto(user*)`.
+    /// What looks like a call holds fields, which may have a wildcard: `auto(user*)`, `sum(*)`.
     field_calls: bool,
     /// `rex` takes a pattern without quotes, `(?<user>\w+)`: its parentheses are no call's, and its
     /// `<` and `>` compare nothing.
@@ -1334,7 +1351,7 @@ impl Modes<'_> {
             }
             // A directive's text goes on to its `)`, past blanks and macros, and a `(` alone is of it.
             K::TERM_TEXT_TOKEN | K::MACRO_TOKEN | K::L_PAREN if f.directive => raw = true,
-            K::L_PAREN => raw = f.open_paren(start),
+            K::L_PAREN => raw = f.open_paren(start, tail(source, end)),
             K::R_PAREN => {
                 if f.directive {
                     f.directive = false;
@@ -1595,7 +1612,7 @@ impl Frame {
     /// Opens a parenthesis at `start`; returns whether the next token is a
     /// directive's raw text.
     // unproved(pending #5394)
-    fn open_paren(&mut self, start: usize) -> bool {
+    fn open_paren(&mut self, start: usize, rest: &str) -> bool {
         let f = self;
         if f.filter == Filter::Due {
             f.filter = Filter::Open;
@@ -1642,7 +1659,14 @@ impl Frame {
                     Paren::Search
                 }
                 Class::Search => Paren::Search,
-                _ if f.spelling.field_calls || f.spelling.patterns => Paren::Search,
+                _ if f.spelling.patterns => Paren::Search,
+                _ if f.spelling.field_calls
+                    && !f.name_after_operator
+                    && f.prev_word != "eval"
+                    && !starts_template(rest) =>
+                {
+                    Paren::Search
+                }
                 _ => Paren::Expr,
             }
         } else {
@@ -1652,6 +1676,16 @@ impl Frame {
         f.parens.push(paren);
         false
     }
+}
+
+/// Whether a call holds a `<<FIELD>>` of `foreach` in its first name: `ctime(x_<<FIELD>>)`. It reads
+/// to the next parenthesis at most, so a query is read once.
+// unproved(pending #5394)
+fn starts_template(rest: &str) -> bool {
+    let name = rest
+        .split(|c: char| matches!(c, '(' | ')' | '[' | ']' | '|' | ',' | '"') || is_blank(c))
+        .next();
+    name.is_some_and(|name| name.contains("<<"))
 }
 
 /// The length in bytes of `word`'s first character (0 for an empty word).
@@ -1808,10 +1842,12 @@ fn context(modes: &mut Modes<'_>, pos: usize) -> (bool, Ctx) {
     let after_operator = f.prev.is_some_and(|(k, _)| {
         matches!(k, K::EQ | K::EQ2 | K::NE | K::LT | K::GT | K::LE | K::GE) && compares(k)
     });
-    // A comma may end an option's value: then it is no compound value.
+    // A comma may end an option's value: then it is no compound value. Nor is the condition of
+    // `startswith=eval(like(a, "x%") AND b=1)`.
     let after_equals = f.prev.is_some_and(|(k, _)| {
         matches!(k, K::EQ | K::NE | K::LT | K::GT | K::LE | K::GE) && compares(k)
-    }) && !(f.agg && f.ends_before_comma(source, pos));
+    }) && !(f.agg && f.ends_before_comma(source, pos))
+        && !(f.filter == Filter::Due && tail(source, pos).starts_with("eval("));
     let ctx = Ctx {
         not_search: f.class != Class::Search,
         after_operator,

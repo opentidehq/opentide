@@ -1411,6 +1411,7 @@ pub proof fn lemma_box_says(
         ),
     ensures
         box_node_says(of, j, p),
+        sets is None ==> p->Opaque_sets is None,
 {
     lemma_box_keys(of);
     lemma_box_node(of.says(), inputs, rows, sets, j);

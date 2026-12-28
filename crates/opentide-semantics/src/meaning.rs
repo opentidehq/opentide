@@ -765,24 +765,61 @@ pub open spec fn written(w: World, columns: Seq<Text>, rows: Seq<Seq<Term>>, at:
     )
 }
 
-/// The columns a box answers with, of those it `sets`.
-pub open spec fn added(v: Value, names: Option<Seq<Text>>) -> Record {
+/// The columns of an answer; none where it is no map.
+pub open spec fn columns_of(v: Value) -> Record {
     match one(v) {
-        Value::Map(r) => match names {
-            Some(names) => r.filter(|c: (Text, Value)| names.contains(c.0)),
-            None => r,
-        },
+        Value::Map(r) => r,
         _ => Seq::empty(),
+    }
+}
+
+/// What an answer for a row sets: each column of `sets`, "of which one that the
+/// answer lacks is `missing`". Where `sets` is left out, all that it has.
+pub open spec fn added(v: Value, names: Option<Seq<Text>>) -> Record {
+    match names {
+        Some(names) => Seq::new(
+            names.len(),
+            |i: int| (names[i], value_at(columns_of(v), names[i])),
+        ),
+        None => columns_of(v),
+    }
+}
+
+/// Whether a row of one of some tables has a column: a value there that is not
+/// `missing`.
+pub open spec fn some_row_has(inputs: Seq<Table>, name: Text) -> bool {
+    exists|i: int, k: int|
+        0 <= i < inputs.len() && 0 <= k < inputs[i].len() && !(#[trigger] value_at(
+            inputs[i][k].row,
+            name,
+        ) is Missing)
+}
+
+/// The columns of a row of an answer to all inputs. "An answer's other columns
+/// are not in the table, except with `rows: any` those that a row of its inputs
+/// has."
+pub open spec fn kept_of_answer(v: Value, names: Option<Seq<Text>>, inputs: Seq<Table>) -> Record {
+    match names {
+        Some(names) => columns_of(v).filter(
+            |c: (Text, Value)| names.contains(c.0) || some_row_has(inputs, c.0),
+        ),
+        None => columns_of(v),
     }
 }
 
 /// The rows a box gives from all of its inputs together.
 #[verifier::opaque_outside_module]
-pub open spec fn said_of_all(says: Reply, inputs: Seq<Table>) -> Fate<Table> {
+pub open spec fn said_of_all(says: Reply, names: Option<Seq<Text>>, inputs: Seq<Table>) -> Fate<
+    Table,
+> {
     match says {
         Reply::Gives(v) => Ok(
             present_rows(v).map_values(
-                |r: Value| Tuple { row: added(r, None), behind: behind(inputs.flatten()) },
+                |r: Value|
+                    Tuple {
+                        row: kept_of_answer(r, names, inputs),
+                        behind: behind(inputs.flatten()),
+                    },
             ),
         ),
         Reply::Fails(OnFailure::Fail) => Err(Stop::Run),
@@ -790,7 +827,8 @@ pub open spec fn said_of_all(says: Reply, inputs: Seq<Table>) -> Fate<Table> {
     }
 }
 
-/// What a box makes of one row; `may_drop` where it "may drop" one.
+/// What a box makes of one row; `may_drop` where it "may drop" one. A call that
+/// fails with `missing` leaves the row, with the columns of `sets` `missing`.
 #[verifier::opaque_outside_module]
 pub open spec fn said_of_one(
     says: Reply,
@@ -801,9 +839,53 @@ pub open spec fn said_of_one(
     match says {
         Reply::Gives(Value::Missing) if may_drop => Ok(Seq::empty()),
         Reply::Gives(v) => Ok(seq![Tuple { row: over(t.row, added(v, names)), ..t }]),
-        Reply::Fails(OnFailure::Missing) => Ok(seq![t]),
+        Reply::Fails(OnFailure::Missing) => Ok(
+            seq![Tuple { row: over(t.row, added(Value::Missing, names)), ..t }],
+        ),
         Reply::Fails(OnFailure::Drop) => Ok(Seq::empty()),
         Reply::Fails(OnFailure::Fail) => Err(Stop::Run),
+    }
+}
+
+/// A call that fails with `missing` leaves the row with its events, "every
+/// column of `sets`" `missing` and every other column as it was.
+proof fn lemma_a_failed_call_leaves_missing(may_drop: bool, names: Seq<Text>, t: Tuple, c: Text)
+    ensures
+        said_of_one(Reply::Fails(OnFailure::Missing), may_drop, Some(names), t) matches Ok(all)
+            && all.len() == 1 && all[0].behind == t.behind && value_at(all[0].row, c) == (
+        if names.contains(c) {
+            Value::Missing
+        } else {
+            value_at(t.row, c)
+        }),
+{
+    reveal(said_of_one);
+    let set = added(Value::Missing, Some(names));
+    crate::kept_columns::lemma_over(t.row, set, c);
+    lemma_holds_named(set, c);
+    crate::demand::lemma_place(set, c);
+    assert forall|i: int| 0 <= i < names.len() implies (#[trigger] set[i]).0 == names[i] by {}
+    if names.contains(c) {
+        let i = choose|i: int| 0 <= i < names.len() && names[i] == c;
+        assert(set[i].0 == c);
+    }
+}
+
+/// A record holds a name exactly when one of its columns has it.
+proof fn lemma_holds_named(r: Record, c: Text)
+    ensures
+        holds(r, c) == exists|i: int| 0 <= i < r.len() && (#[trigger] r[i]).0 == c,
+    decreases r.len(),
+{
+    if r.len() > 0 {
+        let rest = r.drop_last();
+        lemma_holds_named(rest, c);
+        crate::demand::lemma_place(rest, c);
+        if holds(rest, c) {
+            let i = choose|i: int| 0 <= i < rest.len() && (#[trigger] rest[i]).0 == c;
+            assert(r[i] == rest[i]);
+        }
+        assert forall|i: int| 0 <= i < rest.len() implies #[trigger] r[i] == rest[i] by {}
     }
 }
 
@@ -827,6 +909,7 @@ pub open spec fn answered(
             Err(stop) => Err(stop),
             Ok(args) => said_of_all(
                 reply(w.env, Ask { call, args, inputs, site: at.site }),
+                names,
                 inputs,
             ),
         }

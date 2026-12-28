@@ -17,7 +17,7 @@ use crate::hunt::Met;
 use crate::module::{Agg, Choice, Function};
 use crate::past::{Known, Opened, Past};
 use crate::quick::{is_far, is_quick};
-use crate::read::characters;
+use crate::read::{characters, finite};
 use crate::schedule::Trace;
 use crate::table::Line;
 use crate::value::Value;
@@ -190,12 +190,39 @@ pub(crate) fn find_groups(
     budget.spend((sum / 64).saturating_add(moved))
 }
 
-/// Whether nothing nests too deep in what the caller gives.
+/// Whether what the caller gives in a value can stand: it nests no deeper than
+/// `room`, and no double in it is a NaN or an infinity, which no value is.
 #[verus_spec(r =>
     ensures
-        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Range) || why == Ended::Lacks(Lacks::Depth),
+    decreases room, 1nat,
 )]
-pub(crate) fn check_rows(of: &Vec<Row>) -> Result<(), Ended> {
+fn sound(of: &Value, room: usize) -> Result<(), Ended> {
+    match of {
+        Value::Real(bits) if !finite(*bits) => Err(Ended::Lacks(Lacks::Range)),
+        Value::List(all) => {
+            if room == 0 {
+                return Err(Ended::Lacks(Lacks::Depth));
+            }
+            sound_all(all, room - 1)
+        }
+        Value::Map(all) => {
+            if room == 0 {
+                return Err(Ended::Lacks(Lacks::Depth));
+            }
+            sound_row(all, room - 1)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The same of some values.
+#[verus_spec(r =>
+    ensures
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Range) || why == Ended::Lacks(Lacks::Depth),
+    decreases room, 2nat,
+)]
+fn sound_all(of: &Vec<Value>, room: usize) -> Result<(), Ended> {
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -203,9 +230,46 @@ pub(crate) fn check_rows(of: &Vec<Row>) -> Result<(), Ended> {
         decreases of@.len() - i,
     ))]
     while i < of.len() {
-        if bytes_of_row(&of[i], MOST_NESTED).is_none() {
-            return Err(Ended::Lacks(Lacks::Depth));
-        }
+        sound(&of[i], room)?;
+        i += 1;
+    }
+    Ok(())
+}
+
+/// The same of a map or a row.
+#[verus_spec(r =>
+    ensures
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Range) || why == Ended::Lacks(Lacks::Depth),
+    decreases room, 2nat,
+)]
+fn sound_row(of: &Vec<(String, Value)>, room: usize) -> Result<(), Ended> {
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        sound(&of[i].1, room)?;
+        i += 1;
+    }
+    Ok(())
+}
+
+/// The same of some rows.
+#[verus_spec(r =>
+    ensures
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Range) || why == Ended::Lacks(Lacks::Depth),
+)]
+fn check_rows(of: &Vec<Row>) -> Result<(), Ended> {
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        sound_row(&of[i], MOST_NESTED)?;
         i += 1;
     }
     Ok(())
@@ -214,7 +278,7 @@ pub(crate) fn check_rows(of: &Vec<Row>) -> Result<(), Ended> {
 /// The same, of the events, the tables and the answers.
 #[verus_spec(r =>
     ensures
-        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Range) || why == Ended::Lacks(Lacks::Depth),
 )]
 pub(crate) fn check_given(t: &Trace, env: &Environment) -> Result<(), Ended> {
     let mut i: usize = 0;
@@ -224,9 +288,7 @@ pub(crate) fn check_given(t: &Trace, env: &Environment) -> Result<(), Ended> {
         decreases t.events@.len() - i,
     ))]
     while i < t.events.len() {
-        if bytes_of_row(&t.events[i].fields, MOST_NESTED).is_none() {
-            return Err(Ended::Lacks(Lacks::Depth));
-        }
+        sound_row(&t.events[i].fields, MOST_NESTED)?;
         i += 1;
     }
     let mut k: usize = 0;
@@ -246,7 +308,7 @@ pub(crate) fn check_given(t: &Trace, env: &Environment) -> Result<(), Ended> {
 /// The same, of the boxes.
 #[verus_spec(r =>
     ensures
-        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Range) || why == Ended::Lacks(Lacks::Depth),
 )]
 fn check_boxes(of: &Vec<(String, Answers)>) -> Result<(), Ended> {
     let mut i: usize = 0;
@@ -265,7 +327,7 @@ fn check_boxes(of: &Vec<(String, Answers)>) -> Result<(), Ended> {
 /// The same, of the answers to open values.
 #[verus_spec(r =>
     ensures
-        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Range) || why == Ended::Lacks(Lacks::Depth),
 )]
 fn check_open(of: &Vec<(String, Answer)>) -> Result<(), Ended> {
     let mut i: usize = 0;
@@ -276,7 +338,7 @@ fn check_open(of: &Vec<(String, Answer)>) -> Result<(), Ended> {
     ))]
     while i < of.len() {
         match &of[i].1 {
-            Answer::Is(v) => check_value(v)?,
+            Answer::Is(v) => sound(v, MOST_NESTED)?,
             Answer::Nth(_) => {}
         }
         i += 1;
@@ -284,26 +346,14 @@ fn check_open(of: &Vec<(String, Answer)>) -> Result<(), Ended> {
     Ok(())
 }
 
-/// The same, of a value.
-#[verus_spec(r =>
-    ensures
-        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
-)]
-fn check_value(of: &Value) -> Result<(), Ended> {
-    match bytes(of, MOST_NESTED) {
-        Some(_) => Ok(()),
-        None => Err(Ended::Lacks(Lacks::Depth)),
-    }
-}
-
 /// The same, of a box's answers.
 #[verus_spec(r =>
     ensures
-        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Range) || why == Ended::Lacks(Lacks::Depth),
 )]
 fn check_answers(of: &Answers) -> Result<(), Ended> {
     match &of.otherwise {
-        Some(v) => check_value(v)?,
+        Some(v) => sound(v, MOST_NESTED)?,
         None => {}
     }
     let mut i: usize = 0;
@@ -314,9 +364,8 @@ fn check_answers(of: &Answers) -> Result<(), Ended> {
     ))]
     while i < of.cases.len() {
         let (args, v) = &of.cases[i];
-        if bytes_of_all(args, MOST_NESTED).is_none() || bytes(v, MOST_NESTED).is_none() {
-            return Err(Ended::Lacks(Lacks::Depth));
-        }
+        sound_all(args, MOST_NESTED)?;
+        sound(v, MOST_NESTED)?;
         i += 1;
     }
     Ok(())
