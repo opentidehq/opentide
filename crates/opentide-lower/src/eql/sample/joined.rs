@@ -181,9 +181,9 @@ proof fn lemma_row_read(
 }
 
 /// The part of a draft that says what a key that may be missing does.
-pub(in crate::eql) open(in crate::eql) spec fn missing_json(missing: Option<Choice<MissingKey>>) -> Option<
-    formal::Json,
-> {
+pub(in crate::eql) open(in crate::eql) spec fn missing_json(
+    missing: Option<Choice<MissingKey>>,
+) -> Option<formal::Json> {
     match missing {
         Some(c) => Some(c.formal()),
         None => None,
@@ -207,11 +207,9 @@ pub(in crate::eql) open(in crate::eql) spec fn says_of(log: Log, q: Sample) -> S
 }
 
 /// Which events each step finds.
-pub(in crate::eql) open(in crate::eql) spec fn holds_of(
-    log: Log,
-    w: World,
-    asks: Seq<Asks>,
-) -> Seq<spec_fn(int) -> bool> {
+pub(in crate::eql) open(in crate::eql) spec fn holds_of(log: Log, w: World, asks: Seq<Asks>) -> Seq<
+    spec_fn(int) -> bool,
+> {
     Seq::new(asks.len(), |n: int| |i: int| asks[n](w, log.events[i].row))
 }
 
@@ -385,8 +383,8 @@ proof fn lemma_rows_read(
                 MissingKey::Drop
             },
         forall|n: int|
-            0 <= n < q.terms@.len() && says_of(work.log_of(w), q)[n].len() == 0 ==> (s.missing is Same
-                || s.missing is Drop),
+            0 <= n < q.terms@.len() && says_of(work.log_of(w), q)[n].len() == 0 ==> (
+            s.missing is Same || s.missing is Drop),
     ensures
         is_read(work.log_of(w), q, s, rd, holds_of(work.log_of(w), w, asks)),
 {
@@ -499,9 +497,7 @@ pub(in crate::eql) proof fn lemma_sample_run(
         ties_j == StepTies::Together.formal(),
         pick_j == PickKind::One.formal(),
         forall|o: means::Choice<Seq<means::OrderKey>>| #[trigger]
-            says_order(order_j, o) ==> o == means::Choice::Set(
-                seq![up_by("$time"@, Place::First)],
-            ),
+            says_order(order_j, o) ==> o == means::Choice::Set(seq![up_by("$time"@, Place::First)]),
         is_node(
             first,
             "sequence"@,

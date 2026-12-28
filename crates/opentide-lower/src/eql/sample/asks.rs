@@ -150,8 +150,13 @@ pub(in crate::eql) proof fn lemma_step_known(
         is_step_of_sample(was, q, optional, n, by, entry, input, numbered),
 {
     assert(before.context == was.context);
-    assert forall|w: World, row: Record| admits(w.module, w.env) && #[trigger] entry(w, row)
-        implies was.step_asks(q.terms@[n], by, optional, false)(w, row) by {
+    assert forall|w: World, row: Record|
+        admits(w.module, w.env) && #[trigger] entry(w, row) implies was.step_asks(
+        q.terms@[n],
+        by,
+        optional,
+        false,
+    )(w, row) by {
         assert(before.log_of(w) == was.log_of(w));
     }
     assert forall|w: World, row: Record|
@@ -166,7 +171,8 @@ pub(in crate::eql) proof fn lemma_step_known(
     )) == is_of_step(was.log_of(w), q.by@, q.terms@, n, row) by {
         assert(before.log_of(w) == was.log_of(w));
         assert(none_rewritten(q.by@, q.terms@)) by {
-            assert forall|j: int| 0 <= j < q.terms@.len() && !q.terms@[j].missing implies !is_rewritten(
+            assert forall|j: int|
+                0 <= j < q.terms@.len() && !q.terms@[j].missing implies !is_rewritten(
                 q.by@,
                 #[trigger] q.terms@[j],
             ) by {}
