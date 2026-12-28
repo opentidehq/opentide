@@ -183,13 +183,7 @@ pub(super) proof fn lemma_no_count(
     p: means::Predicate,
 )
     requires
-        compares(
-            r.formal(),
-            counted.formal(),
-            Op::Gt,
-            each(seq![zero]),
-            Truth::False.formal(),
-        ),
+        compares(r.formal(), counted.formal(), Op::Gt, each(seq![zero]), Truth::False.formal()),
         says(r.formal(), p),
         worth(w, counted, at, Value::Missing),
         forall|w: World, at: Scope| #[trigger] worth(w, zero, at, Value::Int(0)),
@@ -219,13 +213,7 @@ pub(super) proof fn lemma_above_none(
     p: means::Predicate,
 )
     requires
-        compares(
-            r.formal(),
-            counted.formal(),
-            Op::Gt,
-            each(seq![zero]),
-            Truth::False.formal(),
-        ),
+        compares(r.formal(), counted.formal(), Op::Gt, each(seq![zero]), Truth::False.formal()),
         says(r.formal(), p),
         worth(w, counted, at, Value::Int(n as int)),
         forall|w: World, at: Scope| #[trigger] worth(w, zero, at, Value::Int(0)),
@@ -351,10 +339,7 @@ pub(super) proof fn lemma_union_typed(cols: meaning::Columns, of: Expr, c: Call)
         of.says == Says::Call(c),
         c.name@ == "mv_union"@,
         c.args@.len() == 2,
-        meaning::type_of(cols, c.args@[0]) is Null ==> meaning::type_of(
-            cols,
-            c.args@[1],
-        ) is Null,
+        meaning::type_of(cols, c.args@[0]) is Null ==> meaning::type_of(cols, c.args@[1]) is Null,
     ensures
         meaning::type_of(cols, of) == meaning::type_of(cols, c.args@[0]),
 {
@@ -483,13 +468,7 @@ pub(super) open spec fn united(t: United) -> bool {
 
 /// `MV_UNION` gives what `meaning` does.
 #[verifier::spinoff_prover]
-pub(super) proof fn lemma_mv_union(
-    l: Lower<'_>,
-    args: Seq<Expr>,
-    stands: Stands,
-    t: United,
-    r: Val,
-)
+pub(super) proof fn lemma_mv_union(l: Lower<'_>, args: Seq<Expr>, stands: Stands, t: United, r: Val)
     requires
         gives_each(l, t.given, args, stands),
         t.given.len() > 0,
@@ -605,8 +584,12 @@ proof fn lemma_mv_union_at(
     assert forall|here: Scope|
         #![trigger elsewhere(here, at)]
         elsewhere(here, at) && (forall|i: int|
-            0 <= i < t.given.len() ==> worth(w, (#[trigger] t.now[i]).term, here, values[i]))
-            implies worth(w, t.body, here, v) by {
+            0 <= i < t.given.len() ==> worth(
+                w,
+                (#[trigger] t.now[i]).term,
+                here,
+                values[i],
+            )) implies worth(w, t.body, here, v) by {
         assert forall|i: int| 0 <= i < t.parts.len() implies worth(
             w,
             #[trigger] t.parts[i],
@@ -632,13 +615,8 @@ proof fn lemma_mv_union_at(
         );
         let kept = different(flat);
         assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
-            call(
-                w.env,
-                means::Function::ListDistinct,
-                seq![Value::List(flat)],
-                false,
-                inner,
-            ) == Ok::<Value, Stop>(Value::List(kept)) by {
+            call(w.env, means::Function::ListDistinct, seq![Value::List(flat)], false, inner)
+                == Ok::<Value, Stop>(Value::List(kept)) by {
             lemma_distinct_call(w.env, Value::List(flat), inner);
         }
         lemma_call_worth(
@@ -1594,7 +1572,9 @@ pub(super) proof fn lemma_ranks_more(before: Rank, after: Rank, of: Seq<Val>, i:
     }
     if before is Own {
         if after is Own {
-            assert forall|j: int| 0 <= j < more.len() implies own_order((#[trigger] more[j]).ty) by {
+            assert forall|j: int| 0 <= j < more.len() implies own_order(
+                (#[trigger] more[j]).ty,
+            ) by {
                 if j < i {
                     assert(more[j] == some[j]);
                 }
@@ -1662,8 +1642,7 @@ pub(super) open spec fn furthest(name: Text, t: Furthest) -> bool {
     &&& ranks(t.how, t.given)
     &&& held_as(t.given, t.now, t.held)
     &&& t.checks.len() == t.now.len()
-    &&& forall|i: int|
-        0 <= i < t.now.len() ==> asks_there(#[trigger] t.checks[i], t.now[i].term)
+    &&& forall|i: int| 0 <= i < t.now.len() ==> asks_there(#[trigger] t.checks[i], t.now[i].term)
     &&& t.parts.len() == t.now.len()
     &&& forall|i: int|
         0 <= i < t.now.len() ==> (#[trigger] t.parts[i]).formal() == t.now[i].term.formal()
@@ -1845,14 +1824,14 @@ proof fn lemma_extreme_typed(
         assert(r.ty is Null) by {
             if !(r.ty is Null) {
                 assert(all_are(given, Ty::Int)) by {
-                    assert forall|i: int| 0 <= i < given.len() implies (#[trigger] given[i]).ty is Null
-                        || given[i].ty == Ty::Int by {
+                    assert forall|i: int| 0 <= i < given.len() implies (
+                    #[trigger] given[i]).ty is Null || given[i].ty == Ty::Int by {
                         assert(given[i].ty == types[i]);
                     }
                 }
                 assert(all_are(given, Ty::Bool)) by {
-                    assert forall|i: int| 0 <= i < given.len() implies (#[trigger] given[i]).ty is Null
-                        || given[i].ty == Ty::Bool by {
+                    assert forall|i: int| 0 <= i < given.len() implies (
+                    #[trigger] given[i]).ty is Null || given[i].ty == Ty::Bool by {
                         assert(given[i].ty == types[i]);
                     }
                 }
@@ -2064,7 +2043,8 @@ proof fn lemma_extreme_at(
                 assert(why.name() == ids[k]);
                 if fixed && !second(q.env, ids[k]) {
                     let j = choose|j: int|
-                        0 <= j < types.len() && ((#[trigger] types[j]) is Ip || types[j] is Version);
+                        0 <= j < types.len() && ((#[trigger] types[j]) is Ip
+                            || types[j] is Version);
                     if j < k {
                         assert(own_order(t.given[j].ty));
                     }
@@ -2085,8 +2065,12 @@ proof fn lemma_extreme_at(
     assert forall|here: Scope|
         #![trigger elsewhere(here, at)]
         elsewhere(here, at) && (forall|i: int|
-            0 <= i < t.given.len() ==> worth(w, (#[trigger] t.now[i]).term, here, values[i]))
-            implies worth(w, t.body, here, got) by {
+            0 <= i < t.given.len() ==> worth(
+                w,
+                (#[trigger] t.now[i]).term,
+                here,
+                values[i],
+            )) implies worth(w, t.body, here, got) by {
         assert forall|i: int| 0 <= i < n implies worth(w, #[trigger] t.parts[i], here, values[i])
             && worth(w, t.asked[i], here, values[i]) && plainly(t.asked[i].formal()) by {
             assert(worth(w, t.now[i].term, here, values[i]));
@@ -2096,8 +2080,12 @@ proof fn lemma_extreme_at(
             let other = answer(w.env, shouted(name), values);
             lemma_upper_extreme(name);
             assert(other == answered);
-            assert forall|x: means::Term| #[trigger]
-                says_term(t.boxed.formal(), x) implies gives(w, x, here, other) by {
+            assert forall|x: means::Term| #[trigger] says_term(t.boxed.formal(), x) implies gives(
+                w,
+                x,
+                here,
+                other,
+            ) by {
                 lemma_asks_worth(w, x, shouted(name), t.asked, here, values);
             }
             assert(worth(w, t.boxed, here, got));
@@ -2263,29 +2251,29 @@ proof fn lemma_checks_tell(
     let n = values.len();
     let holds = forall|i: int| 0 <= i < n ==> there(#[trigger] values[i]);
     let hold = Seq::new(n, |i: int| there(values[i]));
-        let ps = p->All_0;
-        assert forall|i: int| 0 <= i < ps.len() implies tells(w, #[trigger] ps[i], here, hold[i]) by {
-            assert(says(t.checks[i].formal(), ps[i]));
-            assert(asks_there(t.checks[i], t.now[i].term));
-            let x = ps[i]->Present_0;
-            assert(worth(w, t.parts[i], here, values[i]));
-            assert(worth(w, t.now[i].term, here, values[i]));
-            lemma_present_tells(w, x, here, values[i]);
-        }
-        lemma_all_tells(w, ps, here, hold);
-        assert((forall|i: int| 0 <= i < hold.len() ==> hold[i]) == holds) by {
-            if holds {
-                assert forall|i: int| 0 <= i < hold.len() implies hold[i] by {
-                    assert(there(values[i]));
-                }
+    let ps = p->All_0;
+    assert forall|i: int| 0 <= i < ps.len() implies tells(w, #[trigger] ps[i], here, hold[i]) by {
+        assert(says(t.checks[i].formal(), ps[i]));
+        assert(asks_there(t.checks[i], t.now[i].term));
+        let x = ps[i]->Present_0;
+        assert(worth(w, t.parts[i], here, values[i]));
+        assert(worth(w, t.now[i].term, here, values[i]));
+        lemma_present_tells(w, x, here, values[i]);
+    }
+    lemma_all_tells(w, ps, here, hold);
+    assert((forall|i: int| 0 <= i < hold.len() ==> hold[i]) == holds) by {
+        if holds {
+            assert forall|i: int| 0 <= i < hold.len() implies hold[i] by {
+                assert(there(values[i]));
             }
-            if forall|i: int| 0 <= i < hold.len() ==> hold[i] {
-                assert forall|i: int| 0 <= i < n implies there(#[trigger] values[i]) by {
-                    assert(hold[i]);
-                }
+        }
+        if forall|i: int| 0 <= i < hold.len() ==> hold[i] {
+            assert forall|i: int| 0 <= i < n implies there(#[trigger] values[i]) by {
+                assert(hold[i]);
             }
         }
     }
+}
 
 /// What the lowering sorts is the values of all the lists, in order.
 #[verifier::spinoff_prover]
@@ -2298,8 +2286,9 @@ proof fn lemma_sorted_worth(w: World, t: Furthest, here: Scope, values: Seq<Valu
             0 <= i < values.len() ==> worth(w, t.parts[i], here, values[i]),
         there(values[0]),
         forall|k: int|
-            0 <= k < meaning::all_values(values).len() ==> !(
-            (#[trigger] meaning::all_values(values)[k]) is Missing),
+            0 <= k < meaning::all_values(values).len() ==> !((#[trigger] meaning::all_values(
+                values,
+            )[k]) is Missing),
         made_call(t.all, means::Function::ListConcat, t.parts),
         made_call(t.sorted, means::Function::ListSort, seq![t.all]),
     ensures
@@ -2309,52 +2298,52 @@ proof fn lemma_sorted_worth(w: World, t: Furthest, here: Scope, values: Seq<Valu
     hide(sorted);
     let items = meaning::all_values(values);
     let lists = values.map_values(|v: Value| listed(v));
-        assert(there(values[0]));
-        lemma_present(values[0]);
-        assert(lists[0] == listed(values[0]));
-        lemma_flatten_some(lists);
-        assert(items == lists.flatten());
-        lemma_present_all(items);
-        assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
-            call(w.env, means::Function::ListConcat, values, false, inner) == Ok::<Value, Stop>(
-                Value::List(items),
-            ) by {
-            lemma_concat_call(w.env, values, inner);
-        }
-        assert forall|i: int| 0 <= i < t.parts.len() implies worth(
-            w,
-            #[trigger] t.parts[i],
-            here,
-            values[i],
-        ) by {}
-        lemma_call_worth(
-            w,
-            t.all,
-            means::Function::ListConcat,
-            t.parts,
-            here,
-            values,
+    assert(there(values[0]));
+    lemma_present(values[0]);
+    assert(lists[0] == listed(values[0]));
+    lemma_flatten_some(lists);
+    assert(items == lists.flatten());
+    lemma_present_all(items);
+    assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
+        call(w.env, means::Function::ListConcat, values, false, inner) == Ok::<Value, Stop>(
             Value::List(items),
-        );
-        let ordered = sorted(items, by_keys());
-        assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
-            call(w.env, means::Function::ListSort, seq![Value::List(items)], false, inner) == Ok::<
-                Value,
-                Stop,
-            >(Value::List(ordered)) by {
-            lemma_sort_call(w.env, Value::List(items), inner);
-            assert((|a: Value, b: Value| keys(key(a), key(b))) =~= by_keys());
-        }
-        lemma_call_worth(
-            w,
-            t.sorted,
-            means::Function::ListSort,
-            seq![t.all],
-            here,
-            seq![Value::List(items)],
-            Value::List(ordered),
-        );
+        ) by {
+        lemma_concat_call(w.env, values, inner);
     }
+    assert forall|i: int| 0 <= i < t.parts.len() implies worth(
+        w,
+        #[trigger] t.parts[i],
+        here,
+        values[i],
+    ) by {}
+    lemma_call_worth(
+        w,
+        t.all,
+        means::Function::ListConcat,
+        t.parts,
+        here,
+        values,
+        Value::List(items),
+    );
+    let ordered = sorted(items, by_keys());
+    assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
+        call(w.env, means::Function::ListSort, seq![Value::List(items)], false, inner) == Ok::<
+            Value,
+            Stop,
+        >(Value::List(ordered)) by {
+        lemma_sort_call(w.env, Value::List(items), inner);
+        assert((|a: Value, b: Value| keys(key(a), key(b))) =~= by_keys());
+    }
+    lemma_call_worth(
+        w,
+        t.sorted,
+        means::Function::ListSort,
+        seq![t.all],
+        here,
+        seq![Value::List(items)],
+        Value::List(ordered),
+    );
+}
 
 /// Where all are there, the first or the last of them in order is what
 /// `meaning` takes.
@@ -2383,23 +2372,23 @@ proof fn lemma_picked_worth(w: World, name: Text, t: Furthest, here: Scope, valu
     let n = values.len();
     let items = meaning::all_values(values);
     let best = extreme(items, greatest);
-        lemma_sorted_worth(w, t, here, values);
+    lemma_sorted_worth(w, t, here, values);
     let ordered = sorted(items, by_keys());
     lemma_pick(items, greatest);
     let end: int = if greatest {
-            -1
-        } else {
-            0
-        };
-        let taken = seq![Value::List(ordered), Value::Int(end)];
-        assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
-            call(w.env, means::Function::Get, taken, false, inner) == Ok::<Value, Stop>(best) by {
-            lemma_end_call(w.env, ordered, end, inner);
-        }
-        assert(end == end_place(name));
-        assert(worth(w, t.place, here, Value::Int(end_place(name))));
-        lemma_call_worth(w, t.picked, means::Function::Get, seq![t.sorted, t.place], here, taken, best);
+        -1
+    } else {
+        0
+    };
+    let taken = seq![Value::List(ordered), Value::Int(end)];
+    assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
+        call(w.env, means::Function::Get, taken, false, inner) == Ok::<Value, Stop>(best) by {
+        lemma_end_call(w.env, ordered, end, inner);
     }
+    assert(end == end_place(name));
+    assert(worth(w, t.place, here, Value::Int(end_place(name))));
+    lemma_call_worth(w, t.picked, means::Function::Get, seq![t.sorted, t.place], here, taken, best);
+}
 
 proof fn lemma_flatten_some<T>(of: Seq<Seq<T>>)
     requires
@@ -2420,8 +2409,8 @@ proof fn lemma_present_all(items: Seq<Value>)
 {
     reveal(Seq::filter);
     if items.len() > 0 {
-        assert forall|k: int| 0 <= k < items.drop_last().len() implies !(
-        (#[trigger] items.drop_last()[k]) is Missing) by {
+        assert forall|k: int| 0 <= k < items.drop_last().len() implies !((
+        #[trigger] items.drop_last()[k]) is Missing) by {
             assert(items.drop_last()[k] == items[k]);
         }
         lemma_present_all(items.drop_last());
@@ -2539,7 +2528,10 @@ proof fn lemma_pick(items: Seq<Value>, greatest: bool)
             assert(out[0] == x);
             assert(by(prev[0], x) is After);
             lemma_key_turn(key(prev[0]), key(x));
-            assert forall|i: int| 0 <= i < items.len() implies not_after(out[0], #[trigger] out[i]) by {
+            assert forall|i: int| 0 <= i < items.len() implies not_after(
+                out[0],
+                #[trigger] out[i],
+            ) by {
                 if i > 0 {
                     assert(out[i] == prev[i - 1]);
                 }
@@ -2548,7 +2540,10 @@ proof fn lemma_pick(items: Seq<Value>, greatest: bool)
             assert(out[0] == prev[0]);
             lemma_not_after_on(prev[0], prev[k - 1], x);
             lemma_key_turn(key(prev[0]), key(x));
-            assert forall|i: int| 0 <= i < items.len() implies not_after(out[0], #[trigger] out[i]) by {
+            assert forall|i: int| 0 <= i < items.len() implies not_after(
+                out[0],
+                #[trigger] out[i],
+            ) by {
                 if i < k {
                     assert(out[i] == prev[i]);
                 } else if i > k {
@@ -2566,7 +2561,10 @@ proof fn lemma_pick(items: Seq<Value>, greatest: bool)
             assert(by(prev[n - 1], x) is After);
             assert(not_after(x, prev[n - 1]));
             lemma_key_turn(key(prev[n - 1]), key(x));
-            assert forall|i: int| 0 <= i < items.len() implies not_after(#[trigger] out[i], out.last()) by {
+            assert forall|i: int| 0 <= i < items.len() implies not_after(
+                #[trigger] out[i],
+                out.last(),
+            ) by {
                 if i < k {
                     assert(out[i] == prev[i]);
                 } else if i > k {
@@ -2576,7 +2574,10 @@ proof fn lemma_pick(items: Seq<Value>, greatest: bool)
         } else {
             assert(out.last() == x);
             assert(not_after(prev.last(), x));
-            assert forall|i: int| 0 <= i < items.len() implies not_after(#[trigger] out[i], out.last()) by {
+            assert forall|i: int| 0 <= i < items.len() implies not_after(
+                #[trigger] out[i],
+                out.last(),
+            ) by {
                 if i < n {
                     assert(out[i] == prev[i]);
                     lemma_not_after_on(prev[i], prev.last(), x);
@@ -2619,10 +2620,8 @@ proof fn lemma_end_call(
         items.len() > 0,
         end == 0 || end == -1,
     ensures
-        call(e, means::Function::Get, seq![Value::List(items), Value::Int(end)], false, inner) == Ok::<
-            Value,
-            Stop,
-        >(
+        call(e, means::Function::Get, seq![Value::List(items), Value::Int(end)], false, inner)
+            == Ok::<Value, Stop>(
             if end == 0 {
                 items[0]
             } else {

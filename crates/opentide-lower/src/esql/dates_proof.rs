@@ -59,11 +59,7 @@ pub(super) proof fn lemma_part_call(first: Term, r: Term, part: DatePart, args: 
         plainly(r.formal()),
         const_of(r) is None,
         column_in(r) is None,
-        made_call(
-            r,
-            means::Function::DatePart { part, zone: means::Choice::Set("UTC"@) },
-            args,
-        ),
+        made_call(r, means::Function::DatePart { part, zone: means::Choice::Set("UTC"@) }, args),
 {
     function_names!();
     reveal_strlit("part");
@@ -75,14 +71,7 @@ pub(super) proof fn lemma_part_call(first: Term, r: Term, part: DatePart, args: 
     reveal_strlit("const");
     reveal_strlit("row");
     lemma_calls("date_part"@, each(args));
-    lemma_one_option(
-        first.formal(),
-        "date_part"@,
-        each(args),
-        "part"@,
-        part.formal(),
-        r.formal(),
-    );
+    lemma_one_option(first.formal(), "date_part"@, each(args), "part"@, part.formal(), r.formal());
     assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
     x matches means::Term::Call(g, xs, false) && g == (means::Function::DatePart {
         part,
@@ -150,16 +139,19 @@ pub(super) proof fn lemma_format_call(first: Term, r: Term, format: Text, args: 
 /// What a part of a time is, and of nothing else.
 pub(super) open spec fn part_of(v: Value, part: DatePart) -> Value {
     match one(v) {
-        Value::Time(at) => Value::Int(
-            opentide_semantics::function::date_part(at, part, "UTC"@),
-        ),
+        Value::Time(at) => Value::Int(opentide_semantics::function::date_part(at, part, "UTC"@)),
         _ => Value::Missing,
     }
 }
 
 /// A function of one value, which gives nothing but of a time.
 #[verifier::spinoff_prover]
-proof fn lemma_part_value(e: Env, part: DatePart, v: Value, inner: spec_fn(int, Value) -> Fate<Value>)
+proof fn lemma_part_value(
+    e: Env,
+    part: DatePart,
+    v: Value,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
     ensures
         call(
             e,
@@ -254,12 +246,7 @@ pub(super) proof fn lemma_dated_argument(
         agrees_date_value(c.args@[i], meaning::value(q, c.args@[i])),
     ensures
         plainly(read.term.formal()),
-        stays_worth(
-            w,
-            read.term,
-            at,
-            meaning::converted(Ty::Time, meaning::value(q, c.args@[i])),
-        ),
+        stays_worth(w, read.term, at, meaning::converted(Ty::Time, meaning::value(q, c.args@[i]))),
 {
     hide(meaning::value);
     hide(meaning::type_of);
@@ -416,7 +403,12 @@ proof fn lemma_extract_at(
     }
     let got = meaning::value(q, e);
     assert(got == part_of(cv, part));
-    assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(w, r.term, here, got) by {
+    assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(
+        w,
+        r.term,
+        here,
+        got,
+    ) by {
         assert(worth(w, read.term, here, cv));
         assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
             call(
@@ -583,7 +575,12 @@ proof fn lemma_named_at(
     let cv = meaning::converted(Ty::Time, v);
     lemma_named_meant(q, e, c, format);
     let got = meaning::value(q, e);
-    assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(w, r.term, here, got) by {
+    assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(
+        w,
+        r.term,
+        here,
+        got,
+    ) by {
         assert(worth(w, read.term, here, cv));
         assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
             call(

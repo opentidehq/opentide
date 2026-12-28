@@ -1156,8 +1156,7 @@ pub(super) open spec fn agrees_list_types(cols: meaning::Columns, of: Expr) -> b
             &&& !(meaning::type_of(cols, c.args@[0]) is Null)
         }
         &&& c.name@ == "greatest"@ || c.name@ == "least"@ ==> {
-            &&& forall|i: int|
-                0 <= i < c.args@.len() ==> !written_only(#[trigger] c.args@[i])
+            &&& forall|i: int| 0 <= i < c.args@.len() ==> !written_only(#[trigger] c.args@[i])
             &&& forall|i: int, j: int|
                 0 <= i < c.args@.len() && 0 <= j < c.args@.len() && !(meaning::type_of(
                     cols,
@@ -1211,8 +1210,7 @@ pub(super) open spec fn fixed_order(q: Asked, c: Call, i: int) -> bool {
 pub(super) open spec fn opened_order(q: Asked, c: Call, i: int) -> bool {
     &&& 0 <= i < c.args@.len()
     &&& meaning::type_of(q.cols, c.args@[i]) is Unknown
-    &&& forall|j: int|
-        0 <= j < i ==> !(meaning::type_of(q.cols, #[trigger] c.args@[j]) is Unknown)
+    &&& forall|j: int| 0 <= j < i ==> !(meaning::type_of(q.cols, #[trigger] c.args@[j]) is Unknown)
     &&& second(q.env, meaning::mapping_id(q, c.args@[i]))
 }
 
@@ -1240,10 +1238,7 @@ pub(super) open spec fn agrees_furthest(q: Asked, c: Call) -> bool {
     let present_all = forall|i: int| 0 <= i < values.len() ==> there(#[trigger] values[i]);
     &&& forall|i: int, j: int|
         0 <= i < j < c.args@.len() && meaning::type_of(q.cols, #[trigger] c.args@[i]) is Unknown
-            && #[trigger] fixed_order(q, c, j) ==> second(
-            q.env,
-            meaning::mapping_id(q, c.args@[i]),
-        )
+            && #[trigger] fixed_order(q, c, j) ==> second(q.env, meaning::mapping_id(q, c.args@[i]))
     &&& meaning_boxes(q, c) ==> present_all && !(meaning::call_box(q, c, values) is List)
     &&& !meaning_boxes(q, c) && present_all ==> {
         &&& forall|k: int|
@@ -1266,8 +1261,10 @@ pub(super) open spec fn agrees_sort(q: Asked, c: Call) -> bool {
     let v = meaning::value(q, c.args@[0]);
     let t = meaning::type_of(q.cols, c.args@[0]);
     &&& v is Missing || (v is List && there(v))
-    &&& t is Ip || t is Version || (t is Unknown && second(q.env, meaning::mapping_id(q, c.args@[0])))
-        ==> c.args@.len() == 1 && there(v)
+    &&& t is Ip || t is Version || (t is Unknown && second(
+        q.env,
+        meaning::mapping_id(q, c.args@[0]),
+    )) ==> c.args@.len() == 1 && there(v)
 }
 
 /// An `MV_SLICE` of one value is a list of one in the module, and the value
