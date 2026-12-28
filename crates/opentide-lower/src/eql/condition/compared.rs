@@ -46,7 +46,9 @@ use crate::eql::meaning::conditions::{has_null as nulls_within, is_condition as 
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::{are_picks, literal_in, names_a_field, reads, type_in};
 #[cfg(verus_keep_ghost)]
-use crate::eql::meaning::{Asked, asked, column_of, is_mapped, open_name, read_as, value_of};
+use crate::eql::meaning::{
+    Asked, asked, column_of, is_mapped, kind as column_kind, open_name, read_as, value_of,
+};
 #[cfg(verus_keep_ghost)]
 use crate::eql::value::of_a_kind;
 use crate::eql::value::{Literal, Reading};
@@ -63,13 +65,15 @@ use crate::indexed::{
 #[cfg(verus_keep_ghost)]
 use crate::told::{lemma_literal_tells, true_when};
 #[cfg(verus_keep_ghost)]
-use crate::told::{second, worth};
+use crate::told::{second, there, worth};
 use crate::words::Truth;
 #[cfg(verus_keep_ghost)]
 use opentide_core::ByteSpan;
 use opentide_eql::reading::{Expr, Says, Sign};
 #[cfg(verus_keep_ghost)]
 use opentide_eql::reading::{lemma_parts_smaller, parts_of};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Env;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
@@ -366,7 +370,7 @@ impl Lower<'_> {
         literal: Option<Literal>,
     ) -> Cond {
         match literal {
-            Some(literal) if self.asks_index(left, &literal) => {
+            Some(literal) if self.asks_index(left, sign, &literal) => {
                 proof_decl! { let ghost written = literal.means(); }
                 let r = self.of_field(left, right, sign, literal);
                 proof! { lemma_field_values_answer(*old(self), r, *left, sign, *right, written); }
@@ -376,43 +380,69 @@ impl Lower<'_> {
         }
     }
 
-    /// Whether the index is asked of a field that every event's index has, and
-    /// of a literal that is not rounded, nor a text read as a `double`.
+    /// Whether the index is asked of a field, and of a literal that is not
+    /// rounded, nor a text read as a `double`. Of an optional field, which no
+    /// index may have, it is `==` or `!=` of what the index reads as a value.
     #[verus_spec(r =>
         ensures
-            r ==> asked_field(*left) && !(literal.means() is Null) && !is_minus_zero_written(
+            r ==> left.says is Field && !(literal.means() is Null) && !is_minus_zero_written(
                 literal.means(),
             ),
             forall|q: Asked, w: World, at: Scope|
                 #![trigger self.fits(q, w, at)]
-                r && self.fits(q, w, at) ==> read_plainly(number_kind(q, *left), literal.means()),
+                r && self.fits(q, w, at) ==> read_plainly(number_kind(q, *left), literal.means())
+                    && askable(q, *left, sign, literal.means()),
     )]
-    fn asks_index(&self, left: &Expr, literal: &Literal) -> bool {
-        matches!(
-            left.says,
-            Says::Field {
-                optional: false,
-                ..
+    fn asks_index(&self, left: &Expr, sign: Sign, literal: &Literal) -> bool {
+        let Says::Field { name, optional } = &left.says else {
+            return false;
+        };
+        if matches!(literal, Literal::Null) || is_minus_zero(literal) {
+            return false;
+        }
+        proof! {
+            assert forall|q: Asked, w: World, at: Scope| #![trigger self.fits(q, w, at)]
+                self.fits(q, w, at) implies number_kind(q, *left) == field_kind(
+                    q,
+                    name@,
+                    type_in(q, *left),
+                ) && type_in(q, *left) == column_kind(read_as(q.renamed, name@), q.ecs) by {
+                lemma_field_kind(q, *left);
+                reveal_with_fuel(type_in, 2);
             }
-        ) && !matches!(literal, Literal::Null)
-            && !is_minus_zero(literal)
-            && match self.kind(left) {
-                Kind::Float => false,
-                Kind::Double => !matches!(literal, Literal::Text(_)),
-                _ => true,
+        }
+        if *optional {
+            if !matches!(sign, Sign::Eq | Sign::Ne) {
+                return false;
             }
+            match self.ty(self.stands_for(name)) {
+                Ty::Unknown | Ty::Text => {}
+                Ty::Int | Ty::Long | Ty::Double => {
+                    if matches!(literal, Literal::Text(_)) {
+                        return false;
+                    }
+                }
+                _ => return false,
+            }
+        }
+        match self.kind(left) {
+            Kind::Float => false,
+            Kind::Double => !matches!(literal, Literal::Text(_)),
+            _ => true,
+        }
     }
 
     /// Some value of the field meets the literal, and `!=` when none is equal.
     #[verus_spec(r =>
         requires
-            asked_field(*left),
+            left.says is Field,
             !(literal.means() is Null),
             !is_minus_zero_written(literal.means()),
             is_sound(literal),
             forall|q: Asked, w: World, at: Scope|
                 #![trigger old(self).fits(q, w, at)]
-                old(self).fits(q, w, at) ==> read_plainly(number_kind(q, *left), literal.means()),
+                old(self).fits(q, w, at) ==> read_plainly(number_kind(q, *left), literal.means())
+                    && askable(q, *left, sign, literal.means()),
         ensures
             followed(*old(self), *final(self)),
             forall|q: Asked, w: World, at: Scope|
@@ -448,7 +478,6 @@ impl Lower<'_> {
         let of = self.value(left);
         let readings = self.readings(&of, &literal);
         proof_decl! { let ghost read = *self; }
-        proof! { lemma_field_read(start, read, *left); }
         if matches!(sign, Sign::Eq | Sign::Ne) {
             let is = equal(&of, &literal, readings);
             proof_decl! { let ghost last = is; }
@@ -501,6 +530,8 @@ impl Lower<'_> {
                 ) by {
                 assert(start.fits(q, w, at));
                 assert(read.fits(q, w, at));
+                assert(askable(q, *left, sign, written));
+                lemma_field_read(start, read, *left);
                 let (name, ty) = (field_name(*left), type_in(q, *left));
                 let v = value_of(q, name);
                 assert(worth(w, of.term, at, v));
@@ -1408,6 +1439,18 @@ spec fn is_minus_zero_written(of: Written) -> bool {
     of matches Written::Real(bits, _) && bits == 0x8000_0000_0000_0000u64
 }
 
+/// What may be asked of the index beside a field: anything of one that every
+/// event's index has, and of an optional one only what finds nothing where no
+/// index has it.
+spec fn askable(q: Asked, of: Expr, sign: Sign, literal: Written) -> bool {
+    of.says matches Says::Field { optional, .. } && (optional ==> {
+        let ty = type_in(q, of);
+        &&& sign is Eq || sign is Ne
+        &&& ty is Unknown || ty is Text || (ty is Int || ty is Long || ty is Double) && !(
+        literal is Text)
+    })
+}
+
 /// Whether a field of a kind reads a literal as it is: no `float` rounds it, and
 /// no `double` reads a text.
 spec fn read_plainly(kind: meaning::conditions::Kind, of: Written) -> bool {
@@ -1564,7 +1607,10 @@ proof fn lemma_field_values_answer(
     of: Written,
 )
     requires
-        asked_field(left),
+        left.says is Field,
+        forall|q: Asked, w: World, at: Scope|
+            #![trigger old.fits(q, w, at)]
+            old.fits(q, w, at) ==> askable(q, left, sign, of),
         !(of is Null),
         !is_minus_zero_written(of),
         literal_in(right) == Some(of),
@@ -1585,8 +1631,8 @@ proof fn lemma_field_values_answer(
     ) by {
         assert(old.merged.is_of(whole));
         assert(!boxed_run(q, left, sign, right) && !twice_box(q, whole, left, sign, right));
-        lemma_field_values(q, whole, old.asking, left, sign, right, of);
         assert(old.fits(q, w, at));
+        lemma_field_values(q, whole, old.asking, left, sign, right, of);
     }
 }
 
@@ -1601,7 +1647,7 @@ proof fn lemma_field_values(
     of: Written,
 )
     requires
-        asked_field(left),
+        askable(q, left, sign, of),
         !(of is Null),
         !is_minus_zero_written(of),
         literal_in(right) == Some(of),
@@ -1621,10 +1667,101 @@ proof fn lemma_field_values(
     hide(mapped_in);
     hide(found);
     lemma_field_unboxed(q, whole, left, sign, right, of);
-    assert(mapped_in(q, left)) by {
-        lemma_field_bare(q, left);
+    if mapped_in(q, left) {
+        lemma_field_beside(q, at, left, sign, right, of);
+    } else {
+        lemma_field_unmapped(q, left, sign, right, of);
     }
-    lemma_field_beside(q, at, left, sign, right, of);
+}
+
+/// An optional field that no index has: `==` finds nothing and `!=` everything,
+/// which is what its index finds of a value that is not there.
+proof fn lemma_field_unmapped(q: Asked, left: Expr, sign: Sign, right: Expr, of: Written)
+    requires
+        askable(q, left, sign, of),
+        !mapped_in(q, left),
+        !(of is Null),
+        !is_minus_zero_written(of),
+        literal_in(right) == Some(of),
+    ensures
+        !mapped_in(q, right),
+        meaning::conditions::constants(
+            q,
+            meaning::conditions::constant(q, left),
+            sign,
+            meaning::conditions::planned(q, right),
+        ) == Some(found(q, left, sign, of)),
+{
+    lemma_field_bare(q, left);
+    lemma_null_written(right);
+    assert(!names_a_field(right)) by {
+        lemma_literal_no_name(right);
+    }
+    lemma_no_field(q, right);
+    assert(!planned_null(right));
+    assert(!(right.says is Null));
+    assert(meaning::conditions::planned(q, right) == itself(of));
+    assert(!(itself(of) is Missing));
+    assert(meaning::conditions::constant(q, left) == MeansValue::Missing) by {
+        lemma_absent_constant(q, left);
+    }
+    lemma_nothing(q, field_name(left), type_in(q, left), of);
+    assert(sign is Eq || sign is Ne);
+    assert(field_kind(q, field_name(left), type_in(q, left)) is Float ==> type_in(
+        q,
+        left,
+    ) is Double);
+}
+
+/// The value of a field that no index has, as of a constant.
+proof fn lemma_absent_constant(q: Asked, of: Expr)
+    requires
+        of.says is Field,
+        !there(value_of(q, field_name(of))),
+    ensures
+        meaning::conditions::constant(q, of) == MeansValue::Missing,
+{
+    lemma_field_bare(q, of);
+    reveal_with_fuel(meaning::values::computed, 2);
+    reveal_with_fuel(meaning::values::reads, 2);
+}
+
+/// What is not there is equal to nothing.
+proof fn lemma_compared_missing(e: Env, own: Map<Seq<char>, Seq<char>>, v: MeansValue)
+    requires
+        !there(v),
+    ensures
+        forall|other: MeansValue| !#[trigger] compared(e, own, means::Op::Eq, v, other),
+{
+}
+
+/// A value that is not there is what no reading of such a literal finds.
+proof fn lemma_nothing(q: Asked, name: Seq<char>, ty: Ty, of: Written)
+    requires
+        !there(value_of(q, name)),
+        !(of is Null),
+        ty is Unknown || ty is Text || (ty is Int || ty is Long || ty is Double) && !(of is Text),
+    ensures
+        !is_literal(
+            q.env,
+            q.own,
+            value_of(q, name),
+            ty,
+            itself(of),
+            meaning::conditions::readings(q, name, ty, of),
+        ),
+{
+    let v = value_of(q, name);
+    let all = meaning::conditions::readings(q, name, ty, of);
+    lemma_compared_missing(q.env, q.own, v);
+    assert forall|i: int| 0 <= i < all.len() implies !is_one(
+        q.env,
+        q.own,
+        v,
+        ty,
+        itself(of),
+        #[trigger] all[i],
+    ) by {}
 }
 
 /// No other box is made of it.
@@ -1637,7 +1774,7 @@ proof fn lemma_field_unboxed(
     of: Written,
 )
     requires
-        asked_field(left),
+        left.says is Field,
         !(of is Null),
         !is_minus_zero_written(of),
         literal_in(right) == Some(of),
@@ -1679,11 +1816,12 @@ proof fn lemma_literal_no_name(of: Expr)
 /// What a field is by its signs and its names.
 proof fn lemma_field_bare(q: Asked, of: Expr)
     requires
-        asked_field(of),
+        of.says is Field,
     ensures
         literal_in(of) is None,
         names_a_field(of),
-        mapped_in(q, of),
+        mapped_in(q, of) == (of.says matches Says::Field { name, optional } && (!optional
+            || is_mapped(q, name@))),
         !meaning::conditions::is_product(of),
         meaning::conditions::bare(q, of) == of,
         meaning::conditions::signed_field(of) == Some((of, false)),
@@ -1703,7 +1841,7 @@ proof fn lemma_field_beside(
     of: Written,
 )
     requires
-        asked_field(left),
+        left.says is Field,
         !(of is Null),
         literal_in(right) == Some(of),
     ensures
