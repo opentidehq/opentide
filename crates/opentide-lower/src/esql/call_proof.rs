@@ -131,8 +131,8 @@ pub(super) open spec fn types_of(of: Seq<Val>) -> Seq<Ty> {
 /// Whether a template has a hole for each of so many arguments, no more and no
 /// fewer, or for the rest of them.
 pub(super) open spec fn takes_every(t: formal::Json, n: nat) -> bool {
-    (exists|hole: Hole| #[trigger] has(t, hole) && hole is Rest) || ((forall|hole: Hole|
-        #[trigger] has(t, hole) ==> number(hole) <= n) && (n == 0 || exists|hole: Hole| #[trigger]
+    (exists|hole: Hole| #[trigger] has(t, hole) && hole is Rest) || ((forall|hole: Hole| #[trigger]
+        has(t, hole) ==> number(hole) <= n) && (n == 0 || exists|hole: Hole| #[trigger]
         has(t, hole) && number(hole) == n))
 }
 
