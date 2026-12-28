@@ -12,8 +12,9 @@
 use super::values::{
     all_stars, are_picks, as_double, calc_of, computed, index_finds, index_holds, is_below,
     is_field, is_numeric, literal_in, matches_all, names_a_field, negated, number_written,
-    one_text_in, reads, real_literal, run_from, run_reads, run_values, same_number, script_finds,
-    script_holds, signed, stops, to_float, too_long, type_in, type_of_written, worked, zero_signed,
+    one_text_in, patterns_in, reads, real_literal, run_from, run_reads, run_values, same_number,
+    script_finds, script_holds, signed, stops, to_float, too_long, type_in, type_of_written,
+    union_of, unsaid_regex, worked, zero_signed,
 };
 #[cfg(verus_keep_ghost)]
 use super::{Asked, asked, is_float, is_mapped, kind, open_name, read_as, unread, value_of};
@@ -1574,7 +1575,7 @@ pub open spec fn one_value(values: Seq<Expr>) -> bool {
 
 /// Whether a list is a box in an `or`: `in` of one value makes `==` of it there.
 pub open spec fn ored_box(q: Asked, whole: Expr, how: How, of: Expr, values: Seq<Expr>) -> bool {
-    &&& how is In && !is_field(unplussed(of))
+    &&& how is In && !is_field(bare(q, of))
     &&& is_ored(whole) && one_value(values)
     &&& exists|i: int|
         0 <= i < values.len() && another_in_a_list(q, unplussed(of), #[trigger] values[i])
@@ -1638,19 +1639,14 @@ pub open spec fn false_of_null(how: How, among: Seq<Written>) -> bool {
     let all = |is: spec_fn(Text) -> bool|
         forall|i: int|
             0 <= i < among.len() ==> (#[trigger] among[i] matches Written::Text(p) && is(p));
-    let some = |is: spec_fn(Text) -> bool|
-        exists|i: int|
-            0 <= i < among.len() && (#[trigger] among[i] matches Written::Text(p) && is(p));
     match how {
         How::In | How::InFold => false,
         How::Is | How::LikeFold => all(|p: Text| all_stars(p)),
         How::Like => all(|p: Text| all_stars(p) || exact(p)),
         // The expressions of a list are one expression.
-        How::Regex => some(|p: Text| matches_all(p)) || (among.len() > 0 && (
-        among[0] matches Written::Text(first) && one_text_in(first) is Some && all(
-            |p: Text| one_text_in(p) == one_text_in(first),
-        ))),
-        How::RegexFold => some(|p: Text| matches_all(p)),
+        How::Regex => matches_all(union_of(patterns_in(among))) || among.len() == 1 && (
+        among[0] matches Written::Text(p) && one_text_in(p) is Some),
+        How::RegexFold => matches_all(union_of(patterns_in(among))),
     }
 }
 
@@ -1681,25 +1677,28 @@ pub open spec fn all_rounded(q: Asked, of: Expr, among: Seq<Written>) -> Seq<Wri
     among.map_values(|w: Written| rounded_to(number_kind(q, of), w))
 }
 
-/// A list asked of a field: "a literal beside such a field is rounded", and minus
-/// zero is found as by `==`.
+/// A list asked of a field: "a literal beside such a field is rounded". No field
+/// holds a minus zero, so the one in a list finds nothing.
 pub open spec fn finds_in_field(q: Asked, how: How, field: Expr, among: Seq<Written>) -> bool {
     match field.says {
         Says::Field { name, .. } => {
             let v = value_of(q, name@);
-            let doubles = type_in(q, field) is Double;
             let kind = field_kind(q, name@, type_in(q, field));
-            let own = among.map_values(|w: Written| indexed_as(kind, w));
-            let minus = |w: Written|
-                doubles && (w matches Written::Real(bits, _) && bits == 0x8000_0000_0000_0000u64);
-            index_finds(q, how, v, own.filter(|w: Written| !minus(w))) || (exists|i: int|
-                0 <= i < own.len() && minus(#[trigger] own[i])) && some_value(
-                v,
-                beside_minus_zero(Sign::Eq),
-            )
+            // Only `in` reads a literal as the field's type: the others take texts.
+            let own = if how is In {
+                among.map_values(|w: Written| indexed_as(kind, w))
+            } else {
+                among
+            };
+            index_finds(q, how, v, own.filter(|w: Written| !written_minus(w)))
         },
         _ => false,
     }
+}
+
+/// Whether a literal is minus zero.
+pub open spec fn written_minus(of: Written) -> bool {
+    of matches Written::Real(bits, _) && bits == 0x8000_0000_0000_0000u64
 }
 
 /// Whether what is looked for, which reads a mapped field, is among the
@@ -1734,6 +1733,37 @@ pub open spec fn boxed_list(q: Asked, whole: Expr, how: How, of: Expr, values: S
     ) && !is_condition(of))
 }
 
+/// What a list asks about: the field it is, or what a script computes.
+pub open spec fn listed_side(q: Asked, of: Expr) -> Expr {
+    if bare(q, of).says is Field {
+        bare(q, of)
+    } else {
+        of
+    }
+}
+
+/// Whether no node says `in` of a number: of a kind nobody gave, a field's mapping
+/// says which number minus zero is, and a script may round a fraction.
+pub open spec fn unsaid_number(kind: Kind, field: bool, of: Written) -> bool {
+    kind is Unknown && if field {
+        written_minus(of)
+    } else {
+        of matches Written::Real(bits, _) && scaled(bits) % (two_to(1074) as int) != 0
+    }
+}
+
+/// Whether a list that a page gives an answer to is a box, but for one in an `or`
+/// ([`ored_box`]).
+pub open spec fn listed_box(q: Asked, how: How, of: Expr, values: Seq<Expr>) -> bool {
+    let side = listed_side(q, of);
+    let field = side.says is Field;
+    let among = listed_literals(values);
+    ||| how is In && exists|i: int|
+        0 <= i < among.len() && unsaid_number(number_kind(q, side), field, #[trigger] among[i])
+    ||| (how is Regex || how is RegexFold) && !matches_all(union_of(patterns_in(among)))
+        && unsaid_regex(how is RegexFold, field, patterns_in(among))
+}
+
 /// A list beside what is known when the query is planned: `v`.
 pub open spec fn listed_constant(
     q: Asked,
@@ -1766,7 +1796,8 @@ pub open spec fn listing(q: Asked, whole: Expr, c: Expr) -> Option<bool>
 {
     match c.says {
         Says::Among { of, negated, how, values } => {
-            if boxed_list(q, whole, how, *of, values@) {
+            if boxed_list(q, whole, how, *of, values@) || listed_box(q, how, *of, values@)
+                && !ored_box(q, whole, how, *of, values@) {
                 Some(asked(q, text_of_how(how), c.at) != negated)
             } else if how is In && forall|i: int|
                 0 <= i < values@.len() ==> listed_null(#[trigger] values@[i]) {

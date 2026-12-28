@@ -1,2 +1,1 @@
-- **EQL:** an optional field in a list that no index has is read as `null`, as Elasticsearch reads it:
-  `not 5 in (?gone)` no longer finds every event.
+- **`opentide explain query` reads an optional field in an EQL list as `null`** ([#5241](https://github.com/opentidehq/opentide/issues/5241)). Elasticsearch takes such a field only where no index has it: `not 5 in (?gone)` finds nothing, and no longer every event.
