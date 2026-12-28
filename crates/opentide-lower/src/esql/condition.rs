@@ -1166,6 +1166,7 @@ fn may_be_one(a: &Written, b: &Written) -> bool {
 }
 
 /// Whether two texts read as something, and as the same.
+// unproved(pending #5242)
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 fn one_of_both<T: PartialEq>(a: Option<T>, b: Option<T>) -> bool {
     a.is_some() && a == b
