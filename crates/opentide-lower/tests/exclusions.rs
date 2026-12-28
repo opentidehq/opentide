@@ -308,10 +308,14 @@ fn a_term_of_a_large_number_takes_away_what_elasticsearch_would_match() {
         (r#""9007199254740993.0""#, "process.pid = 9007199254740993"),
         // A JSON number is read as its double, written as briefly as it can be.
         ("9007199254740993.0", "process.pid = 9007199254740992"),
-        ("1.152921504606847e+18", "process.pid = 1152921504606847000"),
     ] {
         assert_eq!(taken(ECS, &pid(value)), not(expected), "{value}");
     }
+    // Past 2 to the 53rd, Java's writing of it decides: only the index says.
+    assert_eq!(
+        taken(ECS, &pid("1.152921504606847e+18")),
+        r#"not ((<term(process.pid, "1.152921504606847E18"), not computed>, else false), else false)"#
+    );
     // Where the mapping is not known, a `double` field may read it as another number.
     assert_eq!(
         taken(OWN, &pid(r#""9007199254740993.0""#)),
@@ -422,5 +426,43 @@ fn a_fraction_is_compared_as_java_writes_it() {
         let clause = term("process.name", &format!(r#""value":{value}"#));
         let expected = format!(r#"process.name = "{text}""#);
         assert_eq!(taken(ECS, &clause), not(&expected), "{clause}");
+    }
+}
+
+#[test]
+fn a_large_number_that_a_field_may_read_as_another_is_left_to_the_index() {
+    // Past the least of 64 bits, and past 2 to the 53rd and not written whole.
+    for value in [r#""-9223372036854775809""#, "1e19", "-9007199254740994.0"] {
+        let clause = term("my.field", &format!(r#""value":{value}"#));
+        let page = taken(OWN, &clause);
+        assert!(page.contains("<term(my.field, "), "{clause}: {page}");
+        assert!(!page.contains("my.field = "), "{clause}: {page}");
+    }
+    for value in ["1e19", "-9007199254740994.0"] {
+        let clause = term("process.pid", &format!(r#""value":{value}"#));
+        let page = taken(ECS, &clause);
+        assert!(page.contains("<term(process.pid, "), "{clause}: {page}");
+    }
+}
+
+#[test]
+fn a_letter_of_two_forms_is_left_to_the_index_in_a_field_cut_into_words() {
+    for clause in [
+        term("message", r#""value":"ſ""#),
+        like("message", r#""value":"*ς*""#),
+    ] {
+        let page = taken(ECS, &clause);
+        assert!(page.contains("not computed"), "{clause}: {page}");
+    }
+}
+
+#[test]
+fn a_field_cut_into_words_has_no_token_past_255_characters() {
+    let long = "a".repeat(256);
+    for clause in [
+        term("message", &format!(r#""value":"{long}""#)),
+        like("message", &format!(r#""value":"*{long}*""#)),
+    ] {
+        assert_eq!(taken(ECS, &clause), not("false"), "{clause}");
     }
 }

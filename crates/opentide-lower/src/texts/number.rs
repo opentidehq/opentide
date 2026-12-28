@@ -519,6 +519,76 @@ pub(crate) fn cut(text: &str) -> Cutting {
     }
 }
 
+/// Whether the double of some bits is past 2 to the 53rd, on either side of 0.
+#[verus_spec(r =>
+    ensures
+        r == (scaled(bits) > 0x20_0000_0000_0000 * two_to(1074) || scaled(bits) < -(0x20_0000_0000_0000 * two_to(1074))),
+)]
+pub(crate) fn past_whole(bits: u64) -> bool {
+    let size = bits & 0x7fff_ffff_ffff_ffff;
+    proof! {
+        assert(bits & 0x7fff_ffff_ffff_ffff == bits % 0x8000_0000_0000_0000) by (bit_vector);
+        assert(two_to(52) == 0x10_0000_0000_0000 && two_to(63) == 0x8000_0000_0000_0000) by (compute_only);
+        assert(two_to(1) == 2 && two_to(2) == 4) by (compute_only);
+        let power = (bits as nat / two_to(52) % 2048) as nat;
+        let digits = bits as nat % two_to(52);
+        assert(power == size / 0x10_0000_0000_0000 && digits == size % 0x10_0000_0000_0000) by {
+            assert(bits / 0x10_0000_0000_0000 % 2048 == (bits % 0x8000_0000_0000_0000) / 0x10_0000_0000_0000) by (bit_vector);
+            assert(bits % 0x10_0000_0000_0000 == (bits % 0x8000_0000_0000_0000) % 0x10_0000_0000_0000) by (bit_vector);
+        }
+        let unit = two_to(1074) as int;
+        lemma_two_to_grows(0, 1074);
+        let end = 0x20_0000_0000_0000 * unit;
+        let magnitude: int = if power == 0 {
+            digits as int
+        } else {
+            ((two_to(52) + digits) * two_to((power - 1) as nat)) as int
+        };
+        assert(scaled(bits) == magnitude || scaled(bits) == -magnitude);
+        if power == 0 {
+            assert(magnitude <= end) by (nonlinear_arith)
+                requires
+                    magnitude == digits,
+                    digits < 0x10_0000_0000_0000,
+                    end == 0x20_0000_0000_0000 * unit,
+                    unit >= 1,
+            ;
+        } else if power <= 1075 {
+            lemma_two_to_grows((power - 1) as nat, 1074);
+            let p = two_to((power - 1) as nat) as int;
+            assert(magnitude <= end) by (nonlinear_arith)
+                requires
+                    magnitude == (0x10_0000_0000_0000 + digits) * p,
+                    digits < 0x10_0000_0000_0000,
+                    0 <= p <= unit,
+                    end == 0x20_0000_0000_0000 * unit,
+            ;
+        } else if power == 1076 {
+            lemma_two_to(1074, 1);
+            assert(magnitude > end <==> digits > 0) by (nonlinear_arith)
+                requires
+                    magnitude == (0x10_0000_0000_0000 + digits) * (unit * 2),
+                    digits >= 0,
+                    end == 0x20_0000_0000_0000 * unit,
+                    unit >= 1,
+            ;
+        } else {
+            lemma_two_to(1074, 2);
+            lemma_two_to_grows(1076, (power - 1) as nat);
+            let p = two_to((power - 1) as nat) as int;
+            assert(magnitude > end) by (nonlinear_arith)
+                requires
+                    magnitude == (0x10_0000_0000_0000 + digits) * p,
+                    digits >= 0,
+                    p >= unit * 4,
+                    end == 0x20_0000_0000_0000 * unit,
+                    unit >= 1,
+            ;
+        }
+    }
+    size > 0x4340_0000_0000_0000
+}
+
 /// Whether the double of some bits has no fraction.
 #[verus_spec(r =>
     ensures
@@ -760,6 +830,15 @@ pub closed spec fn past_all(text: Text) -> bool {
             digits_value(digits) >= first * ten_to((-shift) as nat)
         }
     }
+}
+
+/// No empty text is a number past 64 bits.
+pub proof fn lemma_past_is_written(text: Text)
+    requires
+        past_all(text),
+    ensures
+        text.len() > 0,
+{
 }
 
 /// How a field of whole numbers reads a number that is written with a fraction or an

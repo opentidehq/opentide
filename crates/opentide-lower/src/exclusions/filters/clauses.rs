@@ -20,7 +20,7 @@ use opentide_semantics::module as means;
 use opentide_semantics::text::{Piece, fold, glob};
 use opentide_semantics::unicode::Mapping;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::unicode::{simple_fold, unicode_lower};
+use opentide_semantics::unicode::{one_to_one, simple_fold, unicode_lower};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value, column, listed, one};
 #[cfg(verus_keep_ghost)]
@@ -58,8 +58,9 @@ use crate::lucene::meaning::of_wildcards;
 use crate::lucene::{self, is_wildcard, many_digits};
 #[cfg(verus_keep_ghost)]
 use crate::made::{Reads as _, case_says, op_says, plainly, says, says_term};
-use crate::texts::address::is_odd_address;
-use crate::texts::number::is_past;
+#[cfg(verus_keep_ghost)]
+use crate::texts::number::lemma_past_is_written;
+use crate::texts::number::{Cutting, cut, is_past, past_whole};
 #[cfg(verus_keep_ghost)]
 use crate::told::{
     alike, each_worth, gives, lemma_all_tells, lemma_box_of, lemma_box_of_event,
@@ -683,7 +684,6 @@ fn text_of_value(value: &Filter) -> String {
 
 /// The text of a number that is not a whole one, as Java's `Double.toString` writes
 /// it (JDK 19 and later), which is what Elasticsearch compares.
-// unproved(vendor): how Java writes a number is Java's
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
@@ -794,13 +794,43 @@ fn same_boolean(of: &Term, is: bool) -> Predicate {
     r
 }
 
-/// Whether every character of a text could be one of a token: not a capital
-/// letter, but for one from A to Z where case is ignored.
+/// Whether a text could be a token's: not too long, and no capital letter, but for
+/// one from A to Z where case is ignored.
 #[verus_spec(r =>
     ensures
         r == meaning::in_token_case(text@, caseless),
 )]
 fn in_token_case(text: &str, caseless: bool) -> bool {
+    let all = spelled::characters(text);
+    if all.len() > 255 {
+        return false;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= all@.len(),
+            all@ == text@,
+            text@.len() <= 255,
+            forall|k: int| 0 <= k < i ==> one_to_one(Mapping::Lower, #[trigger] text@[k]) == text@[k] || caseless && text@[k] as u32 <= 0x7f,
+        decreases all@.len() - i
+    ))]
+    while i < all.len() {
+        let c = all[i];
+        if spelled::mapped(Mapping::Lower, c) != c && !(caseless && c.is_ascii()) {
+            proof! { assert(!(one_to_one(Mapping::Lower, text@[i as int]) == text@[i as int] || caseless && text@[i as int] as u32 <= 0x7f)); }
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Whether a text has a letter in lower case that case folding takes for another.
+#[verus_spec(r =>
+    ensures
+        r == meaning::two_formed(text@),
+)]
+fn two_formed(text: &str) -> bool {
     let all = spelled::characters(text);
     let mut i = 0;
     proof! { reveal(simple_fold); }
@@ -808,19 +838,19 @@ fn in_token_case(text: &str, caseless: bool) -> bool {
         invariant
             i <= all@.len(),
             all@ == text@,
-            forall|k: int| 0 <= k < i ==> simple_fold(#[trigger] text@[k]) == text@[k] || caseless && text@[k] as u32 <= 0x7f,
+            forall|k: int| 0 <= k < i ==> !(one_to_one(Mapping::Lower, #[trigger] text@[k]) == text@[k] && simple_fold(text@[k]) != text@[k]),
         decreases all@.len() - i
     ))]
     while i < all.len() {
         let c = all[i];
         proof! { reveal(simple_fold); }
-        if spelled::mapped(Mapping::Fold, c) != c && !(caseless && c.is_ascii()) {
-            proof! { assert(!(simple_fold(text@[i as int]) == text@[i as int] || caseless && text@[i as int] as u32 <= 0x7f)); }
-            return false;
+        if spelled::mapped(Mapping::Lower, c) == c && spelled::mapped(Mapping::Fold, c) != c {
+            proof! { assert(one_to_one(Mapping::Lower, text@[i as int]) == text@[i as int] && simple_fold(text@[i as int]) != text@[i as int]); }
+            return true;
         }
         i += 1;
     }
-    true
+    false
 }
 
 /// Whether a token of the field is the text, which the index does not analyze.
@@ -837,18 +867,68 @@ fn token(of: &Term, text: &str, caseless: bool, wild: bool, sent: &str) -> Predi
         let name = if wild { "wildcard" } else { "term" };
         return asked(name, of, sent);
     }
-    if words::whole(text) && in_token_case(text, caseless) {
-        words::found(of, text, false)
-    } else {
+    if !words::whole(text) || !in_token_case(text, caseless) {
         // A token is one word, as it is written.
-        let r = Predicate::literal(Truth::False);
-        proof! {
-            assert forall|w: World, at: Scope| #[trigger] true_when(w, r, at, false) by {
-                lemma_literal_tells(w, Truth::False, at);
-            }
-        }
-        r
+        return nothing();
     }
+    if two_formed(text) {
+        let name = if wild { "wildcard" } else { "term" };
+        return asked(name, of, sent);
+    }
+    words::found(of, text, false)
+}
+
+/// What holds of no event.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope| #[trigger] true_when(w, r, at, false),
+)]
+fn nothing() -> Predicate {
+    let r = Predicate::literal(Truth::False);
+    proof! {
+        assert forall|w: World, at: Scope| #[trigger] true_when(w, r, at, false) by {
+            lemma_literal_tells(w, Truth::False, at);
+        }
+    }
+    r
+}
+
+/// Whether a value is a number past 2 to the 53rd that is not written as a whole
+/// one.
+#[verus_spec(r =>
+    ensures
+        r == meaning::past_exact(*value),
+)]
+fn past_exact(value: &Filter) -> bool {
+    match value {
+        Filter::Float(x) => past_whole(x.to_bits()),
+        _ => false,
+    }
+}
+
+/// Whether only the index can say what a value is to a field whose type nobody
+/// gave.
+#[verus_spec(r =>
+    requires
+        text@ == text_of(meaning::written(*value)),
+    ensures
+        r == meaning::unsure_of(*value),
+)]
+fn unsure(value: &Filter, text: &str) -> bool {
+    if !matches!(value, Filter::Str(_)) {
+        return past_exact(value);
+    }
+    if kuery::is_left_to_index(text) {
+        return true;
+    }
+    // Past the least of 64 bits, the nearest double is that least one.
+    let all = spelled::characters(text);
+    proof! {
+        if past_all(text@) {
+            lemma_past_is_written(text@);
+        }
+    }
+    is_past(text) && !all.is_empty() && all[0] == '-'
 }
 
 /// The same with `case_insensitive`, which finds a boolean too.
@@ -913,7 +993,7 @@ fn any_term(of: &Term, value: &Filter, text: &str, caseless: bool) -> Predicate 
         }
         return r;
     }
-    if is_odd_address(text) {
+    if unsure(value, text) {
         return asked("term", of, text);
     }
     let Some((is, readings)) = literal_for(value, Ty::Unknown) else {
@@ -1035,15 +1115,21 @@ fn typed_term(of: &Term, ty: Ty, value: &Filter, text: &str, caseless: bool) -> 
     if !read || refused {
         return asked("term", of, text);
     }
-    if matches!(ty, Ty::Int | Ty::Long) && is_past(text) {
+    // A `long` field reads a large number as Java writes it, and an `integer`
+    // one reads a text as the nearest double.
+    if matches!(ty, Ty::Long) && past_exact(value)
+        || matches!(ty, Ty::Int)
+            && matches!(value, Filter::Str(_))
+            && matches!(cut(text), Cutting::Whole(_))
+    {
+        return asked("term", of, text);
+    }
+    if matches!(ty, Ty::Int | Ty::Long)
+        && !matches!(value, Filter::Float(_))
+        && kuery::is_no_whole(text)
+    {
         // No whole number of 64 bits is it.
-        let r = Predicate::literal(Truth::False);
-        proof! {
-            assert forall|w: World, at: Scope| #[trigger] true_when(w, r, at, false) by {
-                lemma_literal_tells(w, Truth::False, at);
-            }
-        }
-        return r;
+        return nothing();
     }
     // A `float` keeps 24 bits of a number.
     if matches!(ty, Ty::Double) && many_digits(text) {
@@ -1383,17 +1469,36 @@ fn token_like(of: &Term, texts: &[String], pattern: &str, caseless: bool) -> Pre
     let Some(like) = words::like(of, texts) else {
         return asked("wildcard", of, pattern);
     };
-    if each_in_token_case(texts, caseless) {
-        like
+    if !each_in_token_case(texts, caseless) {
+        nothing()
+    } else if some_two_formed(texts) {
+        asked("wildcard", of, pattern)
     } else {
-        let r = Predicate::literal(Truth::False);
-        proof! {
-            assert forall|w: World, at: Scope| #[trigger] true_when(w, r, at, false) by {
-                lemma_literal_tells(w, Truth::False, at);
-            }
-        }
-        r
+        like
     }
+}
+
+/// Whether some text has a letter that two forms of are folded together.
+#[verus_spec(r =>
+    ensures
+        r == exists|i: int| 0 <= i < deep(texts@).len() && meaning::two_formed(#[trigger] deep(texts@)[i]),
+)]
+fn some_two_formed(texts: &[String]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= texts.len(),
+            forall|k: int| 0 <= k < i ==> !meaning::two_formed(#[trigger] deep(texts@)[k]),
+        decreases texts.len() - i
+    ))]
+    while i < texts.len() {
+        proof! { assert(deep(texts@)[i as int] == texts@[i as int]@); }
+        if two_formed(&texts[i]) {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 /// Whether every text is empty.
@@ -1545,13 +1650,19 @@ spec fn meaning_token(
             seq![v, Value::Str(sent)],
         )
     } else {
-        whole_word(text) && meaning::in_token_case(text, caseless) && worded(
-            w.env,
-            w.module.tokenizers,
-            v,
-            text,
-            false,
-        )
+        whole_word(text) && meaning::in_token_case(text, caseless) && if meaning::two_formed(text) {
+            says_so(
+                w.env,
+                if wild {
+                    "wildcard"@
+                } else {
+                    "term"@
+                },
+                seq![v, Value::Str(sent)],
+            )
+        } else {
+            worded(w.env, w.module.tokenizers, v, text, false)
+        }
     }
 }
 
@@ -1564,10 +1675,13 @@ spec fn meaning_token_like(w: World, v: Value, pattern: Text, caseless: bool) ->
         a_word(w.env, w.module.tokenizers, v)
     } else if never_in_a_word(texts) is None {
         says_so(w.env, "wildcard"@, seq![v, Value::Str(pattern)])
+    } else if exists|i: int|
+        0 <= i < texts.len() && !meaning::in_token_case(#[trigger] texts[i], caseless) {
+        false
+    } else if exists|i: int| 0 <= i < texts.len() && meaning::two_formed(#[trigger] texts[i]) {
+        says_so(w.env, "wildcard"@, seq![v, Value::Str(pattern)])
     } else {
-        (forall|i: int|
-            0 <= i < texts.len() ==> meaning::in_token_case(#[trigger] texts[i], caseless))
-            && like_word(w.env, w.module.tokenizers, v, texts)
+        like_word(w.env, w.module.tokenizers, v, texts)
     }
 }
 
