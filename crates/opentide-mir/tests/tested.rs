@@ -2,7 +2,7 @@
 //!
 //! Verus: out of scope (rule 1): tests
 
-use opentide_mir::{Comparison, Operator, Testing, Value, test};
+use opentide_mir::{Comparison, Operator, Testing, Value, test, to_json};
 use opentide_semantics::truth::Truth;
 use opentide_semantics::words::{As, Case, Elements, Quantor, Wildcards};
 
@@ -33,6 +33,15 @@ fn text(s: &str) -> Value {
 
 fn list(of: &[&str]) -> Value {
     Value::List(of.iter().map(|s| text(s)).collect())
+}
+
+fn name(of: Elements) -> &'static str {
+    match of {
+        Elements::Any => "any",
+        Elements::All => "all",
+        Elements::Whole => "whole",
+        Elements::Single => "single",
+    }
 }
 
 /// What a test gives: `+`, `-` or `?`.
@@ -252,6 +261,102 @@ fn a_list_is_tested_as_its_option_says() {
     );
     assert_eq!(gives(of(Elements::Any, any), &text("a"), Vec::new()), '-');
     assert_eq!(gives(of(Elements::Any, all), &text("a"), Vec::new()), '+');
+}
+
+/// "With none, there is nothing to compare: `any` is false and `all` true,
+/// whatever the tested value is."
+#[test]
+fn a_test_without_values_is_decided_whatever_is_tested() {
+    let tested = [
+        text("a"),
+        list(&[]),
+        list(&["a"]),
+        list(&["a", "b"]),
+        Value::Missing,
+    ];
+    for v in &tested {
+        for elements in [
+            Elements::Any,
+            Elements::All,
+            Elements::Whole,
+            Elements::Single,
+        ] {
+            for (matches, gave, negated) in [(Quantor::Any, '-', '+'), (Quantor::All, '+', '-')] {
+                let mut of = Testing {
+                    elements,
+                    matches,
+                    ..plain(Operator::Eq)
+                };
+                assert_eq!(
+                    gives(of, v, Vec::new()),
+                    gave,
+                    "{} {}",
+                    to_json(v),
+                    name(elements)
+                );
+                of.negated = true;
+                assert_eq!(
+                    gives(of, v, Vec::new()),
+                    negated,
+                    "{} {}",
+                    to_json(v),
+                    name(elements)
+                );
+            }
+        }
+    }
+}
+
+/// What counts as missing on either side: under `single` a list of several is,
+/// and an empty list never is.
+#[test]
+fn both_sides_are_missing_as_the_option_counts_lists() {
+    let of = |elements| Testing {
+        elements,
+        both_missing: Truth::True,
+        missing: Truth::False,
+        ..plain(Operator::Eq)
+    };
+    let (two, none) = (|| list(&["a", "b"]), || list(&[]));
+    for elements in [Elements::Any, Elements::All, Elements::Whole] {
+        assert_eq!(gives(of(elements), &two(), vec![Value::Missing]), '-');
+    }
+    assert_eq!(
+        gives(of(Elements::Single), &two(), vec![Value::Missing]),
+        '+'
+    );
+    assert_eq!(
+        gives(of(Elements::Single), &Value::Missing, vec![two()]),
+        '+'
+    );
+    assert_eq!(gives(of(Elements::Single), &two(), vec![two()]), '+');
+    for elements in [
+        Elements::Any,
+        Elements::All,
+        Elements::Whole,
+        Elements::Single,
+    ] {
+        assert_eq!(
+            gives(of(elements), &Value::Missing, vec![none()]),
+            '-',
+            "{}",
+            name(elements)
+        );
+        assert_eq!(
+            gives(of(elements), &none(), vec![Value::Missing]),
+            '-',
+            "{}",
+            name(elements)
+        );
+    }
+    // A list of one missing value is that value, also in a list.
+    let one_missing = || Value::List(vec![Value::Missing]);
+    assert_eq!(
+        gives(of(Elements::Whole), &Value::Missing, vec![one_missing()]),
+        '+'
+    );
+    let within = Value::List(vec![text("a"), one_missing()]);
+    assert_eq!(gives(of(Elements::Any), &Value::Missing, vec![within]), '+');
 }
 
 #[test]
