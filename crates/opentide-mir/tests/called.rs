@@ -94,6 +94,7 @@ fn a_text_that_is_no_json_fails_as_the_call_says() {
         "[1,]",
         "[1 2]",
         "{\"a\" 1}",
+        "{\"a\":1 \"b\":2}",
         "\"a",
         "1 2",
         // A name twice, also where the values are the same or it stands deeper.
@@ -246,15 +247,27 @@ fn a_map_of_named_groups_may_hold_none_or_an_empty_text() {
     assert_eq!(of("k(?<v>[0-9]*)", "k", missing, false), "{\"v\":\"\"}");
     // A match in which no group holds anything is still a match.
     assert_eq!(of("x(?<v>[0-9])?", "x", missing, false), "{}");
-    assert_eq!(of("x(?<v>[0-9])?", "x x1", missing, true), "[{},{\"v\":\"1\"}]");
+    assert_eq!(
+        of("x(?<v>[0-9])?", "x x1", missing, true),
+        "[{},{\"v\":\"1\"}]"
+    );
     // A pattern that names no group.
     assert_eq!(of("x", "x", missing, false), "{}");
     assert_eq!(of("x", "7", empty, false), "{}");
     assert_eq!(of("x", "7", missing, false), "null");
+    // Every name, not the first two.
+    let three = of("(?<a>.)(?<b>.)(?<c>.)", "xyz", missing, false);
+    assert_eq!(three, "{\"a\":\"x\",\"b\":\"y\",\"c\":\"z\"}");
 }
 
 #[test]
 fn each_match_of_named_groups_is_read_in_oniguruma() {
-    let got = names_of("(?<k>[a-z])", Dialect::Oniguruma, "a b", NoMatch::Missing, true);
+    let got = names_of(
+        "(?<k>[a-z])",
+        Dialect::Oniguruma,
+        "a b",
+        NoMatch::Missing,
+        true,
+    );
     assert_eq!(got, "[{\"k\":\"a\"},{\"k\":\"b\"}]");
 }

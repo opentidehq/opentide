@@ -2,7 +2,7 @@
 //!
 //! Two things RFC 8259 leaves to a reader are settled: an object may name a
 //! member twice, and both are kept here, for a module's form ([`crate::form`])
-//! and `parse_json` ([`crate::json::parses`]) refuse it by them; and a `\u` escape that is half
+//! and `parse_json` (`json::parses`) refuse it by them; and a `\u` escape that is half
 //! of a surrogate pair writes no character, so its text is not JSON.
 
 use vstd::prelude::*;

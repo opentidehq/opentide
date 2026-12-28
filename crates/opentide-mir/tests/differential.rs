@@ -315,17 +315,6 @@ fn changed(of: &Json, change: &dyn Fn(Json) -> Json) -> Json {
     }
 }
 
-/// The columns of each row and alert of a result.
-fn rows_of(result: &mut Json) -> impl Iterator<Item = &mut Map<String, Json>> {
-    result
-        .as_object_mut()
-        .into_iter()
-        .flat_map(|parts| parts.values_mut())
-        .filter_map(Json::as_array_mut)
-        .flatten()
-        .filter_map(|row| row["columns"].as_object_mut())
-}
-
 /// A part of a module as the case's environment answers it, where it is open.
 fn answered<'a>(of: &'a Json, case: &'a Json) -> &'a Json {
     let Some(name) = of["id"].as_str() else {
