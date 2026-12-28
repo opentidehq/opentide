@@ -3,10 +3,32 @@
 //! It is read from Elastic's reference pages and measured against Elasticsearch
 //! 9.5.6, never from the translation, which is proved to say the same.
 //!
-//! The event is the document: where the index holds something else (a number it
-//! rounded or cut short, the one value of a `constant_keyword` field that the
-//! document leaves out, the sign of a zero, which a `double` field keeps and a
-//! comparison does not), what the document has is compared.
+//! The event is the document. Where the index holds something else, what the
+//! document has is compared, and Elasticsearch can answer otherwise:
+//!
+//! - a value of another kind than its field: a number or a boolean in a field of
+//!   texts, which the index keeps as a text, and a text in a field of numbers or
+//!   booleans, which it reads as one (`"22"`, `"false"`, and `""` as false);
+//! - a number that the index rounds (in a `float`) or cuts (`1.5` is 1 in a
+//!   field of whole numbers), and the sign of a zero, which `double` and `float`
+//!   keep and a comparison does not;
+//! - a number of four digits in a `date` field, which the index reads as a year;
+//! - a value past `ignore_above`, which the index does not hold;
+//! - the one value of a `constant_keyword` field that the document leaves out.
+//!
+//! Four limits are of the functions that Kibana's meaning shares, in a field cut
+//! into words or of addresses:
+//!
+//! - the analyzer lowers a token letter by letter, and a module's test of words
+//!   folds case: `İstanbul` has the token `istanbul`, which a module does not
+//!   find by `istanbul` or `i*`, and `ſam` is found by `sam` and `*s*`, where
+//!   Elasticsearch finds nothing;
+//! - a module's regular expression takes only ASCII letters and digits for those
+//!   of a word: `stra*e` does not find `Straße`;
+//! - a word of more than 255 characters is cut into several tokens, which the
+//!   index finds and a module does not;
+//! - an IPv4 address that a document writes as IPv6 (`::ffff:10.9.9.9`) is the
+//!   IPv4 one to the index, and not to a module.
 //!
 //! Only ghost code: a normal build has none of it.
 
@@ -20,7 +42,7 @@ use crate::indexed::{Stands, Written, boolean_in, is_literal, itself, text_of};
 use crate::kuery::Mapped;
 #[cfg(verus_keep_ghost)]
 use crate::kuery::meaning::{
-    a_word, column_of, constant, cut_in, event, finds_no_whole, kind, left_to_index, like_word,
+    column_of, constant, cut_in, event, finds_no_whole, kind, left_to_index, like_word,
     literal_of, never_in_a_word, past_all, stands_for, whole_word, worded, words_of,
 };
 #[cfg(verus_keep_ghost)]
@@ -458,7 +480,10 @@ pub open spec fn typed_term(q: Asked, v: Value, ty: Ty, value: Json, caseless: b
         // A `float` has "24" significant bits, "7.22" digits.
         asked(q, false, v, text)
     } else if exists|i: int|
-        0 <= i < all.len() && ((#[trigger] all[i]) is Unread || all[i] is Moment) {
+        0 <= i < all.len() && ((#[trigger] all[i]) is Unread || all[i] is Moment
+            || all[i] is Beyond) {
+        // A time that no module can write, such as the year 1000, is one that a
+        // document can have, and was measured to be found.
         asked(q, false, v, text)
     } else {
         is_literal(q.env, q.own, v, ty, itself(of), all)
@@ -582,8 +607,9 @@ pub open spec fn token_like(q: Asked, v: Value, pattern: Text, caseless: bool) -
     if texts.len() == 1 {
         token(q, v, texts[0], caseless, true, pattern)
     } else if forall|i: int| 0 <= i < texts.len() ==> (#[trigger] texts[i]).len() == 0 {
-        // `*` alone asks for a token.
-        a_word(q.env, q.own, v)
+        // `*` alone asks for a token, which `日本` and `😀` have and a module's
+        // test of a word does not see.
+        asked(q, true, v, pattern)
     } else if never_in_a_word(texts) is None {
         asked(q, true, v, pattern)
     } else if exists|i: int| 0 <= i < texts.len() && !in_token_case(#[trigger] texts[i], caseless) {
