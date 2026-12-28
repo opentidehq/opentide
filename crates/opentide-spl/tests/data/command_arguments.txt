@@ -1199,3 +1199,273 @@
 - | makeresults | rex mode=sed "|a"
 - | search path=C:\d\ b=1
 - | tstats count where path=C:\d\ b=1
+# join, the lookups, foreach, spath, tojson, the appends, convert and inputcsv.
++ | inputcsv "a b"
+- | inputcsv a b
+- | inputcsv append=t
++ | inputcsv dispatch=1 events=0 strict=t t
+- | inputcsv max=1
+- | inputcsv max=1 where a=1
+- | inputcsv nope=1 t
++ | inputcsv t
+- | inputcsv t nope=1
+- | inputcsv t start=x
++ | inputcsv t where a=1
+- | inputcsv t where max=1
+- | inputcsv t,b
++ | inputlookup append="yes" l.csv
+- | inputlookup append=t append=t l.csv
+- | inputlookup events=t l.csv
+- | inputlookup key_field=a l.csv
++ | inputlookup l.csv max=2
+- | inputlookup l.csv nope=1
+- | inputlookup l.csv where "max"=1
++ | inputlookup l.csv where (max=1)
++ | inputlookup l.csv where NOT max=1 NOT start=1
++ | inputlookup l.csv where a=1 max=1
+- | inputlookup l.csv where a=1 max=1 max=2
+- | inputlookup l.csv where a=1 max=x
+- | inputlookup l.csv where append=t strict=t
+- | inputlookup l.csv where max=1
++ | inputlookup l.csv where max=1 "a b"
+- | inputlookup l.csv where max=1 AND start=1
++ | inputlookup l.csv where max>1
++ | inputlookup l.csv where nope=1
++ | inputlookup l.csv | inputlookup append=t l2.csv
+- | inputlookup l.csv | inputlookup l2.csv
+- | inputlookup max= 1 l.csv
++ | inputlookup max=+1 l.csv
++ | inputlookup max=1 l.csv
+- | inputlookup max=1 l.csv where a=1 max=2
+- | inputlookup max=1 max=2 l.csv
+- | inputlookup max=x l.csv
+- | inputlookup nope=1 l.csv
++ | inputlookup start=0 l.csv
+- | inputlookup strict=x l.csv
+- | inputlookup where a=1
+- | inputlookup where=t l.csv
++ | makeresults | append [inputcsv t]
++ | makeresults | append [inputlookup l.csv]
++ | makeresults | append [search a | inputlookup l.csv]
++ | makeresults | append [search a]
+- | makeresults | append [search a] , maxtime=5
++ | makeresults | append [search a] [search b]
+- | makeresults | append [search a] a
++ | makeresults | append [search a] maxtime=5 [search a]
++ | makeresults | append [search a],
++ | makeresults | append [| inputlookup l.csv]
++ | makeresults | append extendtimerange=t maxtime=1 maxout=2 timeout=3 [search a]
+- | makeresults | append maxtime = 5 [search a]
++ | makeresults | append maxtime=+5 [search a]
+- | makeresults | append maxtime=5
++ | makeresults | append maxtime=5 [search a]
+- | makeresults | append maxtime=5 maxtime=6 [search a]
+- | makeresults | append maxtime=x [search a]
+- | makeresults | append nope=t [search a]
+- | makeresults | append override=t [search a]
+- | makeresults | append search a
+- | makeresults | appendcols [search a] maxtime=5
+- | makeresults | appendcols a [search a]
++ | makeresults | appendcols maxout=5 timeout=3 [search a]
++ | makeresults | appendcols override=t [search a]
+- | makeresults | appendcols override=x [search a]
+- | makeresults | appendcols overwrite=t [search a]
++ | makeresults | appendpipe [stats count]
+- | makeresults | appendpipe [stats count] a
+- | makeresults | appendpipe maxtime=5 [stats count]
+- | makeresults | appendpipe run_in_preview=t
++ | makeresults | appendpipe run_in_preview=t [stats count]
+- | makeresults | appendpipe run_in_preview=x [stats count]
++ | makeresults | convert "ctime( a)"
++ | makeresults | convert "ctime(a)"
+- | makeresults | convert "ctime(a)b"
+- | makeresults | convert "foo(a)"
+- | makeresults | convert a
+- | makeresults | convert a=b
+- | makeresults | convert as b
++ | makeresults | convert auto(*)
++ | makeresults | convert ctime
+- | makeresults | convert ctime (a)
+- | makeresults | convert ctime as b
+- | makeresults | convert ctime ctime
++ | makeresults | convert ctime("a b")
+- | makeresults | convert ctime() num()
++ | makeresults | convert ctime(*) as x*
++ | makeresults | convert ctime(*) num(a)
++ | makeresults | convert ctime(a)
+- | makeresults | convert ctime(a) as
+- | makeresults | convert ctime(a) as "*"
++ | makeresults | convert ctime(a) as "b c"
++ | makeresults | convert ctime(a) as as
+- | makeresults | convert ctime(a) as b as=c
+- | makeresults | convert ctime(a) as b c
++ | makeresults | convert ctime(a) as b, num(c)
++ | makeresults | convert ctime(a) as x ctime(b) as x
++ | makeresults | convert ctime(a) as, b
+- | makeresults | convert ctime(a) b
+- | makeresults | convert ctime(a) num("a")
+- | makeresults | convert ctime(a) num(a)
+- | makeresults | convert ctime(a)"x"
+- | makeresults | convert ctime(a)as b
+- | makeresults | convert ctime(a)b
++ | makeresults | convert ctime(a)x(b)
+- | makeresults | convert ctime(a*) as b
++ | makeresults | convert ctime(a*) as b*
+- | makeresults | convert ctime(a,b)
++ | makeresults | convert ctime(sum(a))
+- | makeresults | convert foo(a)
+- | makeresults | convert nope=1 ctime(a)
+- | makeresults | convert timeformat = x ctime(a)
++ | makeresults | convert timeformat="%Y" ctime(a)
+- | makeresults | convert timeformat=a timeformat=b ctime(a)
++ | makeresults | foreach a [eval b=1]
+- | makeresults | foreach fieldstr=x fieldstr=y a [eval b=1]
++ | makeresults | foreach itemstr = x a [eval b=1]
+- | makeresults | foreach itemstr=x a [eval b=1]
+- | makeresults | foreach itemstr=x mode=multifield a [eval b=1]
++ | makeresults | foreach itemstr=x mode=multivalue a [eval b=1]
++ | makeresults | foreach matchseg3=x a [eval b=1]
++ | makeresults | foreach mode = nope a [eval b=1]
++ | makeresults | foreach mode=MULTIFIELD a [eval b=1]
++ | makeresults | foreach mode=auto_collections iterstr=x a [eval b=1]
++ | makeresults | foreach mode=json_array a [eval b=1]
+- | makeresults | foreach mode=json_array a b [eval b=1]
++ | makeresults | foreach mode=json_array itemstr=x a [eval b=1]
++ | makeresults | foreach mode=multifield a b [eval b=1]
+- | makeresults | foreach mode=multifield itemstr="" a [eval b=1]
++ | makeresults | foreach mode=multivalue "a b" [eval b=1]
++ | makeresults | foreach mode=multivalue a [eval b=1]
+- | makeresults | foreach mode=multivalue a b [eval b=1]
+- | makeresults | foreach mode=multivalue a x=y [eval b=1]
++ | makeresults | foreach mode=multivalue a* [eval b=1]
+- | makeresults | foreach mode=multivalue nope=1 a [eval b=1]
+- | makeresults | foreach mode=nope a [eval b=1]
++ | makeresults | foreach nope=1 a [eval b=1]
+- | makeresults | inputcsv append=f t
++ | makeresults | inputcsv append=t t
+- | makeresults | inputcsv t
++ | makeresults | inputlookup append=1 l.csv
+- | makeresults | inputlookup append=f l.csv
+- | makeresults | inputlookup append=no l.csv
++ | makeresults | inputlookup append=t l.csv
+- | makeresults | inputlookup l.csv
++ | makeresults | inputlookup l.csv append=true
++ | makeresults | join MAX=1 a [search b=1]
++ | makeresults | join a [search b=1]
+- | makeresults | join a b=c [search b=1]
+- | makeresults | join earlier=t a [search b=1]
+- | makeresults | join keepsingle=t a [search b=1]
+- | makeresults | join left=L a [search b=1]
+- | makeresults | join left=L left=L right=R [search b=1]
+- | makeresults | join left=L right="" a [search b=1]
++ | makeresults | join left=L right=R a [search b=1]
+- | makeresults | join left=L right=R a where L.a=R.a [search b=1]
+- | makeresults | join left=L right=R a=b [search b=1]
+- | makeresults | join left=L right=R where 1 = R.a [search b=1]
+- | makeresults | join left=L right=R where L.a = 1 [search b=1]
++ | makeresults | join left=L right=R where L.a = R.a [search b=1]
+- | makeresults | join left=L right=R where L.a= R.a [search b=1]
+- | makeresults | join left=L right=R where L.a=1 [search b=1]
++ | makeresults | join left=L right=R where L.a=R.a [search b=1]
++ | makeresults | join left=L right=R where L.a=R.a type=left [search b=1]
++ | makeresults | join left=L right=R where L.a=R.a, L.b=R.b [search b=1]
+- | makeresults | join left=L right=R where L.a=x [search b=1]
+- | makeresults | join left=L right=R where R.a=L.a [search b=1]
+- | makeresults | join left=L right=R where l.a=r.a [search b=1]
+- | makeresults | join max = 1 a [search b=1]
++ | makeresults | join max=+1 a [search b=1]
+- | makeresults | join max=-1 a [search b=1]
++ | makeresults | join max=0 a [search b=1]
+- | makeresults | join max=1 max=2 a [search b=1]
+- | makeresults | join max=x a [search b=1]
+- | makeresults | join overwrite=x a [search b=1]
+- | makeresults | join right=R a [search b=1]
++ | makeresults | join strict=t a [search b=1]
+- | makeresults | join type= a [search b=1]
++ | makeresults | join type=Left a [search b=1]
+- | makeresults | join type=left a type=left [search b=1]
+- | makeresults | join type=right a [search b=1]
+- | makeresults | join usetime=f earlier=f a [search b=1]
++ | makeresults | join usetime=t earlier=t a [search b=1]
+- | makeresults | join usetime=t usetime=f a [search b=1]
+- | makeresults | join where L.a=R.a [search b=1]
++ | makeresults | join where L.a=R.a left=L right=R [search b=1]
++ | makeresults | join where a [search b=1]
+- | makeresults | join where a=b [search b=1]
+- | makeresults | lookup event_time_field=a event_time_field=b l a
++ | makeresults | lookup l a local=t
+- | makeresults | lookup l a output b local=x
+- | makeresults | lookup l a output b update=t update=f
+- | makeresults | lookup l a update=x
++ | makeresults | lookup local = x l a
+- | makeresults | lookup local="" l a
+- | makeresults | lookup local=t l a local=t
++ | makeresults | lookup local=t update=f l a
+- | makeresults | lookup local=x l a
+- | makeresults | outputlookup append=t append=t l2.csv
++ | makeresults | outputlookup append=t l2.csv
++ | makeresults | outputlookup create_context="" l2.csv
+- | makeresults | outputlookup create_context=APP l2.csv
++ | makeresults | outputlookup create_context=app l2.csv
+- | makeresults | outputlookup keyfield=a l2.csv
+- | makeresults | outputlookup l2.csv create_context=x
+- | makeresults | outputlookup l2.csv nope=1
++ | makeresults | outputlookup l2.csv,append=t
+- | makeresults | outputlookup local=t l2.csv
+- | makeresults | outputlookup max = 1 l2.csv
++ | makeresults | outputlookup max=+1 l2.csv
+- | makeresults | outputlookup max=x l2.csv
+- | makeresults | outputlookup nope=1 l2.csv
++ | makeresults | outputlookup output_format=x l2.csv
++ | makeresults | spath
++ | makeresults | spath "a b"
++ | makeresults | spath a
+- | makeresults | spath a ""
+- | makeresults | spath a b
++ | makeresults | spath a input=b
+- | makeresults | spath a nope=b
++ | makeresults | spath a.b{}
++ | makeresults | spath input=x
++ | makeresults | spath nope=b
++ | makeresults | spath nope=b output=x
+- | makeresults | spath output = x path=a
++ | makeresults | spath output=""
+- | makeresults | spath output=x
+- | makeresults | spath output=x ""
++ | makeresults | spath output=x a
+- | makeresults | spath output=x input=y
++ | makeresults | spath output=x nope=b
++ | makeresults | spath output=x path=a
+- | makeresults | spath path = a
++ | makeresults | spath path="a b"
+- | makeresults | spath path=a b
+- | makeresults | spath path=a path=b
++ | makeresults | tojson
++ | makeresults | tojson "a=1" b
++ | makeresults | tojson "auto( a )"
+- | makeresults | tojson "auto(a)b"
++ | makeresults | tojson "sum(a)" a
+- | makeresults | tojson "sum(a)" sum(a)
+- | makeresults | tojson * *
++ | makeresults | tojson A a
+- | makeresults | tojson a a
++ | makeresults | tojson a b
++ | makeresults | tojson a* a
+- | makeresults | tojson a= b
+- | makeresults | tojson auto (a )
++ | makeresults | tojson auto (a)
+- | makeresults | tojson auto( a )
++ | makeresults | tojson auto()
+- | makeresults | tojson auto(a) auto("a")
++ | makeresults | tojson auto(a) nope(a)
++ | makeresults | tojson auto(a) str(b)
+- | makeresults | tojson auto(a)*
+- | makeresults | tojson auto(a)b
++ | makeresults | tojson auto(a)str(b)
++ | makeresults | tojson default_type= num a
+- | makeresults | tojson fill_null = t a
+- | makeresults | tojson fill_null=t fill_null=t a
+- | makeresults | tojson fill_null=x
++ | makeresults | tojson nope(a) a
+- | makeresults | tojson nope=1 a
++ | makeresults | tojson output_field=o a b include_internal=t
