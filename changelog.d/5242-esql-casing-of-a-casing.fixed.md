@@ -1,0 +1,1 @@
+**ES|QL compares what is under every `TO_LOWER` and `TO_UPPER`** ([#5242](https://github.com/opentidehq/opentide/issues/5242)). `TO_UPPER(TO_LOWER(s)) == "K"` computed the inner call first, so a letter past ASCII, such as the Kelvin sign, could match where Elasticsearch does not.

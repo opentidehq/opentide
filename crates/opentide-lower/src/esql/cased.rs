@@ -21,12 +21,25 @@ const IN_THE_OTHER_CASE: &str = "no text in one letter case is equal to one in t
 
 #[verus_verify]
 impl Lower<'_> {
-    /// What `TO_LOWER` or `TO_UPPER` reads, where an expression is a call of one,
-    /// and whether it is the first.
+    /// What a call of `TO_LOWER` or `TO_UPPER` reads under every such call, and
+    /// whether the outer one is the first: the engine compares that
+    /// (`unwrapCase`).
+    // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub(super) fn cased<'e>(&self, of: &'e Expr) -> Option<(&'e Expr, bool)> {
+        let (mut read, lower) = self.casing(of)?;
+        while let Some((inner, _)) = self.casing(read) {
+            read = inner;
+        }
+        Some((read, lower))
+    }
+
+    /// The argument of a call of `TO_LOWER` or `TO_UPPER`, and whether it is the
+    /// first.
     // unproved(pending #5242)
     #[expect(clippy::unused_self, reason = "one of the conditions")]
     #[cfg_attr(verus_keep_ghost, verifier::external)]
-    pub(super) fn cased<'e>(&self, of: &'e Expr) -> Option<(&'e Expr, bool)> {
+    fn casing<'e>(&self, of: &'e Expr) -> Option<(&'e Expr, bool)> {
         let Says::Call(call) = &of.says else {
             return None;
         };
