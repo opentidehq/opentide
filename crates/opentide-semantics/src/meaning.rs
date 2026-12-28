@@ -606,10 +606,12 @@ pub open spec fn reached(
             ),
         ),
         // "From included, to excluded."
-        Reach::Between(from, to) => match (term(w, from, at.part(0)), term(w, to, at.part(1))) {
-            (Err(stop), _) => Err(stop),
-            (_, Err(stop)) => Err(stop),
-            (Ok(from), Ok(to)) => Ok(
+        Reach::Between(from, to) => match both(
+            term(w, from, at.part(0)),
+            term(w, to, at.part(1)),
+        ) {
+            Err(stop) => Err(stop),
+            Ok((from, to)) => Ok(
                 nodes::source(w.run.events, names, clock, from, to, Edges::RightOpen),
             ),
         },
@@ -1016,7 +1018,7 @@ pub open spec fn table(w: World, p: Plan, at: Scope) -> Fate<Table>
                 ).flatten(),
             ),
         },
-        Plan::Hop { input, time, size, step, origin, partial, start, end } => match (
+        Plan::Hop { input, time, size, step, origin, partial, start, end } => match both(
             table(w, *input, at.part(0)),
             match origin {
                 Some(origin) => term(w, origin, own.part(0)),
@@ -1024,9 +1026,8 @@ pub open spec fn table(w: World, p: Plan, at: Scope) -> Fate<Table>
                 None => Ok(Value::Time(0)),
             },
         ) {
-            (Err(stop), _) => Err(stop),
-            (_, Err(stop)) => Err(stop),
-            (Ok(rows), Ok(origin)) => match one(origin) {
+            Err(stop) => Err(stop),
+            Ok((rows, origin)) => match one(origin) {
                 Value::Time(origin) => nodes::hop(
                     rows,
                     |at: Scope| term(w, time, at),
@@ -1124,6 +1125,11 @@ pub open spec fn table(w: World, p: Plan, at: Scope) -> Fate<Table>
             *input,
             at.part(0),
         ) {
+            // The state it begins with stands beside its rows.
+            Err(Stop::Row) => match set(Seq::empty(), sets(w, state), own.part(1)) {
+                Err(stop) => Err(stop),
+                Ok(_) => Err(Stop::Row),
+            },
             Err(stop) => Err(stop),
             Ok(rows) => nodes::scan(
                 e,
@@ -1136,15 +1142,12 @@ pub open spec fn table(w: World, p: Plan, at: Scope) -> Fate<Table>
                 own,
             ),
         },
-        Plan::Fill { input, keys, axis, from, to, step, set, on_empty } => match (
+        Plan::Fill { input, keys, axis, from, to, step, set, on_empty } => match both(
             table(w, *input, at.part(0)),
-            term(w, from, own.part(0)),
-            term(w, to, own.part(1)),
+            both(term(w, from, own.part(0)), term(w, to, own.part(1))),
         ) {
-            (Err(stop), _, _) => Err(stop),
-            (_, Err(stop), _) => Err(stop),
-            (_, _, Err(stop)) => Err(stop),
-            (Ok(rows), Ok(from), Ok(to)) => nodes::fill(
+            Err(stop) => Err(stop),
+            Ok((rows, (from, to))) => nodes::fill(
                 rows,
                 keys,
                 axis,
@@ -1169,13 +1172,12 @@ pub open spec fn table(w: World, p: Plan, at: Scope) -> Fate<Table>
                 own,
             ),
         },
-        Plan::Join { kind, left, right, on, missing, list, condition, names, clash } => match (
+        Plan::Join { kind, left, right, on, missing, list, condition, names, clash } => match both(
             table(w, *left, at.part(0)),
             table(w, *right, at.part(1)),
         ) {
-            (Err(stop), _) => Err(stop),
-            (_, Err(stop)) => Err(stop),
-            (Ok(a), Ok(b)) => {
+            Err(stop) => Err(stop),
+            Ok((a, b)) => {
                 let side = |first: bool|
                     KeyedBy {
                         terms: Seq::new(
@@ -1208,7 +1210,7 @@ pub open spec fn table(w: World, p: Plan, at: Scope) -> Fate<Table>
                 )
             },
         },
-        Plan::Sequence { steps: of, order, until, missing, .. } => match (
+        Plan::Sequence { steps: of, order, until, missing, .. } => match both(
             steps(w, of, at.part(0)),
             match until {
                 None => Ok(None),
@@ -1218,9 +1220,8 @@ pub open spec fn table(w: World, p: Plan, at: Scope) -> Fate<Table>
                 },
             },
         ) {
-            (Err(stop), _) => Err(stop),
-            (_, Err(stop)) => Err(stop),
-            (Ok(found), Ok(until)) => sequence(
+            Err(stop) => Err(stop),
+            Ok((found, until)) => sequence(
                 e,
                 sequence_of(e, p, found, ordering(w, order), until, missing_key(w, missing)),
                 w.run.times(),
@@ -1263,6 +1264,11 @@ pub open spec fn table(w: World, p: Plan, at: Scope) -> Fate<Table>
             ),
         },
         Plan::Opaque { call, inputs, rows, sets } => match tables(w, inputs, at) {
+            // What it is asked once stands beside its inputs.
+            Err(Stop::Row) if rows is Any => match arguments(w, call.args, own) {
+                Err(stop) => Err(stop),
+                Ok(_) => Err(Stop::Row),
+            },
             Err(stop) => Err(stop),
             Ok(found) => answered(w, call, found, rows, sets, own),
         },
