@@ -802,39 +802,61 @@ impl Lower<'_, '_> {
         // the page says of a query, or is one of the whole text, or asks for the
         // words between its separators wherever one text has them, or the event.
         let cut = scan::cut(&parts);
-        let first = self.in_a_row(of, &parts, case, at);
-        let second = if cut.is_empty() {
-            self.in_a_row(of, &parts, case, at)
-        } else {
-            self.in_a_row(of, &cut, case, at)
-        };
-        let third = self.anywhere(of, term, case, at);
-        let fourth = if cut.is_empty() {
-            self.in_a_row(of, &parts, case, at)
-        } else {
-            self.in_any_order(of, &cut, case, at)
-        };
-        let fifth = if cut.is_empty() {
-            self.in_a_row(of, &parts, case, at)
-        } else {
-            self.in_any_text(of, &cut, case, at)
-        };
+        let all = self.readings(of, term, &parts, &cut, case, at);
         let why = unknown("wildcard_separators");
-        let all = vec![first, second, third, fourth, fifth];
         proof_decl! { let ghost given = all@; }
         let r = self.one_of(&why, all, at);
         proof! {
             assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, by_words(q, of, term@, case.case(q))) by {
                 let k = case.case(q);
-                let hold = seq![
-                    meaning::in_a_row(q, of, terms(parts@), k),
-                    if cut@.len() == 0 { meaning::in_a_row(q, of, terms(parts@), k) } else { meaning::in_a_row(q, of, terms(cut@), k) },
-                    meaning::anywhere(q, of, term@, k),
-                    if cut@.len() == 0 { meaning::in_a_row(q, of, terms(parts@), k) } else { meaning::in_any_order(q, of, terms(cut@), k) },
-                    if cut@.len() == 0 { meaning::in_a_row(q, of, terms(parts@), k) } else { meaning::in_any_text(q, of, terms(cut@), k) },
-                ];
-                assert(given =~= seq![first, second, third, fourth, fifth]);
+                let hold = heard(q, of, terms(parts@), terms(cut@), term@, k);
                 assert(each_when(w, given, s, hold));
+                lemma_by_words(q, of, term@, terms(parts@), terms(cut@), k);
+            }
+        }
+        r
+    }
+
+    /// The readings of a pattern that is not of one word, in the order in which
+    /// `by_words` picks among them.
+    #[verus_spec(r =>
+        requires
+            !(of is Text),
+            parts.len() > 0,
+        ensures
+            r@.len() == 5,
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> each_when(w, r@, s, heard(q, of, terms(parts@), terms(cut@), term@, case.case(q))),
+    )]
+    fn readings(
+        &self,
+        of: Searched,
+        term: &[Letter],
+        parts: &[Vec<Letter>],
+        cut: &[Vec<Letter>],
+        case: Letters,
+        at: ByteSpan,
+    ) -> Vec<Predicate> {
+        let first = self.in_a_row(of, parts, case, at);
+        let second = if cut.is_empty() {
+            self.in_a_row(of, parts, case, at)
+        } else {
+            self.in_a_row(of, cut, case, at)
+        };
+        let third = self.anywhere(of, term, case, at);
+        let fourth = if cut.is_empty() {
+            self.in_a_row(of, parts, case, at)
+        } else {
+            self.in_any_order(of, cut, case, at)
+        };
+        let fifth = if cut.is_empty() {
+            self.in_a_row(of, parts, case, at)
+        } else {
+            self.in_any_text(of, cut, case, at)
+        };
+        let r = vec![first, second, third, fourth, fifth];
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies each_when(w, r@, s, heard(q, of, terms(parts@), terms(cut@), term@, case.case(q))) by {
+                assert(r@ =~= seq![first, second, third, fourth, fifth]);
             }
         }
         r
@@ -1305,6 +1327,70 @@ pub open spec fn by_words(q: Asked, of: Searched, term: Seq<Letter>, case: Case)
             meaning::in_any_text(q, of, cut, case)
         }
     }
+}
+
+/// What each reading of a pattern of several words says, in the order of `by_words`.
+spec fn heard(
+    q: Asked,
+    of: Searched,
+    parts: Seq<Seq<Letter>>,
+    cut: Seq<Seq<Letter>>,
+    term: Seq<Letter>,
+    case: Case,
+) -> Seq<bool> {
+    let row = meaning::in_a_row(q, of, parts, case);
+    seq![
+        row,
+        if cut.len() == 0 {
+            row
+        } else {
+            meaning::in_a_row(q, of, cut, case)
+        },
+        meaning::anywhere(q, of, term, case),
+        if cut.len() == 0 {
+            row
+        } else {
+            meaning::in_any_order(q, of, cut, case)
+        },
+        if cut.len() == 0 {
+            row
+        } else {
+            meaning::in_any_text(q, of, cut, case)
+        },
+    ]
+}
+
+/// `by_words` of such a pattern is the reading that is picked.
+proof fn lemma_by_words(
+    q: Asked,
+    of: Searched,
+    term: Seq<Letter>,
+    parts: Seq<Seq<Letter>>,
+    cut: Seq<Seq<Letter>>,
+    case: Case,
+)
+    requires
+        parts == meaning::segments(term, term.len()),
+        parts.len() > 0,
+        !(forall|i: int| 0 <= i < parts.len() ==> meaning::one_word(#[trigger] parts[i])),
+        cut == meaning::begun(meaning::ended(meaning::all_words(parts))),
+    ensures
+        by_words(q, of, term, case) == heard(q, of, parts, cut, term, case)[meaning::picks(
+            q,
+            meaning::open_name("wildcard_separators"@),
+            5,
+        )],
+{
+    // Only which reading is picked is looked at, not what a reading says.
+    hide(meaning::segments);
+    hide(meaning::one_word);
+    hide(meaning::all_words);
+    hide(meaning::ended);
+    hide(meaning::begun);
+    hide(meaning::anywhere);
+    hide(meaning::in_a_row);
+    hide(meaning::in_any_order);
+    hide(meaning::in_any_text);
 }
 
 /// `free_letters` behind what its quotes are.
