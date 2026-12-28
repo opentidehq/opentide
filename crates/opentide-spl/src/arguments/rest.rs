@@ -161,9 +161,10 @@ impl Word<'_> {
     /// The name and the value of a word with a `=` outside of its quotes.
     // unproved(pending #5394)
     fn option(&self) -> Option<(Cow<'_, str>, Cow<'_, str>)> {
-        let mut quoted = false;
+        let (mut quoted, mut escaped) = (false, false);
         let at = self.text.bytes().position(|b| {
-            quoted ^= b == b'"';
+            quoted ^= b == b'"' && !escaped;
+            escaped = quoted && b == b'\\' && !escaped;
             b == b'=' && !quoted
         })?;
         let (name, rest) = self.text.split_at(at);

@@ -753,10 +753,20 @@ fn what_looks_like_a_call_holds_fields_in_the_commands_of_fields() {
         "index=a | addtotals row=t col=t labelfield=a label=b sum(*) a",
     ]);
     assert_eq!(texts("index=a | convert ctime(`m`)", "MACRO_CALL"), ["`m`"]);
+    // A name with a `<<FIELD>>` is one name.
+    for (query, name) in [
+        ("index=a | foreach a* [ convert ctime(<<FIELD>>) ]", "<<FIELD>>"),
+        ("index=a | foreach a* [ convert ctime(<<FIELD>>) as x num(b) ]", "<<FIELD>>"),
+        ("index=a | foreach a* [ convert ctime(x_<<MATCHSTR>>) ]", "x_<<MATCHSTR>>"),
+    ] {
+        assert_clean(&[query]);
+        assert!(texts(query, "IDENTIFIER").iter().any(|n| n == name), "{query}");
+    }
     assert_refused(&[
         ("index=a | convert ctime(`m` x)", PARSE, "missing `)`", "x"),
         ("index=a | convert ctime(a b)", PARSE, "missing `)`", "b"),
         ("index=a | convert ctime(`m`", PARSE, "is never closed", "("),
+        ("index=a | convert ctime(<<FIELD>>,b)", PARSE, "missing `)`", ","),
         // Elsewhere a call is an expression's.
         ("index=a | foo sum(*)", PARSE, "unexpected '*'", "*"),
         ("index=a | collect sum(*)", PARSE, "unexpected '*'", "*"),

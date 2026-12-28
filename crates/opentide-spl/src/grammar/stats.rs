@@ -5,7 +5,7 @@
 //! the grammar does not say: `crate::arguments` and `crate::types` do.
 
 use super::words::{
-    bare_boolean, call, comma_run, command_option, field, identifier, keyword, name_end, option,
+    call, comma_run, command_option, field, identifier, keyword, name_end, option,
     option_name_end, option_value, prefix_clause, stage_end,
 };
 use super::{

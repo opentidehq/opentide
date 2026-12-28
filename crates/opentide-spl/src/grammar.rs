@@ -15,6 +15,7 @@ use vstd::prelude::*;
 
 pub mod rest;
 pub mod stats;
+pub mod table;
 pub mod words;
 
 verus! {

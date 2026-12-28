@@ -975,6 +975,9 @@ fn argument(p: &mut Parser<'_>, filters: bool, fields: bool) {
             if on(p, 0, K::MACRO_TOKEN) {
                 search::macro_call(p);
                 close(p, K::R_PAREN, "missing `)`");
+            } else if on(p, 0, K::TEMPLATE_NAME) {
+                leaf(p, K::IDENTIFIER, K::TEMPLATE_NAME);
+                close(p, K::R_PAREN, "missing `)`");
             } else {
                 glued_rest(p);
             }

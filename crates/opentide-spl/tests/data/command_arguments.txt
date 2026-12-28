@@ -1469,3 +1469,17 @@
 + | makeresults | tojson nope(a) a
 - | makeresults | tojson nope=1 a
 + | makeresults | tojson output_field=o a b include_internal=t
++ | makeresults | delta sum(bytes) as d
++ | makeresults | delta sum(bytes)
++ | makeresults | delta sum(bytes) p=2
+- | makeresults | delta sum(bytes) b
++ | makeresults | accum sum(a)
++ | makeresults | accum sum(a) as b
+- | makeresults | accum b sum(a)
++ | makeresults | autoregress sum(a) p=1-3
++ | makeresults | autoregress sum(a) as b p=1
++ | makeresults | delta a as sum(b)
++ | makeresults | join type=left "a\"=b" [| makeresults ]
++ | makeresults | tojson "a\"=b" c
++ | inputlookup "a\"=b.csv"
++ | makeresults | delta "a\"=b"

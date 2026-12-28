@@ -3,8 +3,6 @@
 //!
 //! Verus: pending #5245
 
-use std::collections::BTreeSet;
-
 use opentide_core::ByteSpan;
 
 use crate::form::{Constant, Op, Predicate, Term};
@@ -12,7 +10,8 @@ use crate::words::{Case, Dialect, Span, Truth};
 
 use super::filter::RAW;
 use super::filter::text_test;
-use super::{Columns, Flow, Lowerer};
+use super::names::Names;
+use super::{Columns, Flow, Lowerer, wide};
 use opentide_cql::reading::Call;
 
 /// The most columns a `parseCsv()` names.
@@ -368,7 +367,7 @@ impl Lowerer<'_> {
         for (column, _) in &keys {
             flow.cols.set(column, false);
         }
-        flow.cols.open.insert(self.stage_key(at), BTreeSet::new());
+        wide::open(&mut flow.cols.open, self.stage_key(at), Names::new());
         true
     }
 

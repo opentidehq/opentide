@@ -1065,6 +1065,7 @@ const NOT_CALLS: &[&str] = &[
 
 /// The classes of the commands whose spelling decides how the rest of the
 /// stage lexes.
+// unproved(pending #5394)
 fn command_class(word: &str) -> (Class, Spelling) {
     let plain = Spelling::default();
     // A command's name is read in any case, as the parser does (#4691).
@@ -1107,11 +1108,18 @@ fn command_class(word: &str) -> (Class, Spelling) {
                 ..plain
             },
         ),
-        "table" | "rex" | "fillnull" | "mvexpand" | "makemv" | "outputlookup" | "spath"
-        | "tail" => (
+        "table" | "fillnull" | "mvexpand" | "makemv" | "outputlookup" | "spath" | "tail" => (
             Class::Generic,
             Spelling {
                 narrow_words: true,
+                ..plain
+            },
+        ),
+        "rex" => (
+            Class::Generic,
+            Spelling {
+                narrow_words: true,
+                patterns: true,
                 ..plain
             },
         ),
@@ -1168,6 +1176,9 @@ struct Spelling {
     search_where: bool,
     /// What looks like a call holds fields, which may have a wildcard: `auto(user*)`, `sum(*)`.
     field_calls: bool,
+    /// `rex` takes a pattern without quotes, `(?<user>\w+)`: its parentheses are no call's, and its
+    /// `<` and `>` compare nothing.
+    patterns: bool,
 }
 
 /// The length of a tstats prefix field (`dst=`, `*=`) at the start of `s`.
@@ -1340,7 +1351,7 @@ impl Modes<'_> {
             }
             // A directive's text goes on to its `)`, past blanks and macros, and a `(` alone is of it.
             K::TERM_TEXT_TOKEN | K::MACRO_TOKEN | K::L_PAREN if f.directive => raw = true,
-            K::L_PAREN => raw = f.open_paren(start),
+            K::L_PAREN => raw = f.open_paren(start, tail(source, end)),
             K::R_PAREN => {
                 if f.directive {
                     f.directive = false;
@@ -1601,7 +1612,7 @@ impl Frame {
     /// Opens a parenthesis at `start`; returns whether the next token is a
     /// directive's raw text.
     // unproved(pending #5394)
-    fn open_paren(&mut self, start: usize) -> bool {
+    fn open_paren(&mut self, start: usize, rest: &str) -> bool {
         let f = self;
         if f.filter == Filter::Due {
             f.filter = Filter::Open;
@@ -1648,7 +1659,12 @@ impl Frame {
                     Paren::Search
                 }
                 Class::Search => Paren::Search,
-                _ if f.spelling.field_calls && !f.name_after_operator && f.prev_word != "eval" => {
+                _ if f.spelling.patterns => Paren::Search,
+                _ if f.spelling.field_calls
+                    && !f.name_after_operator
+                    && f.prev_word != "eval"
+                    && !starts_template(rest) =>
+                {
                     Paren::Search
                 }
                 _ => Paren::Expr,
@@ -1660,6 +1676,16 @@ impl Frame {
         f.parens.push(paren);
         false
     }
+}
+
+/// Whether a call holds a `<<FIELD>>` of `foreach` in its first name: `ctime(x_<<FIELD>>)`. It reads
+/// to the next parenthesis at most, so a query is read once.
+// unproved(pending #5394)
+fn starts_template(rest: &str) -> bool {
+    let name = rest
+        .split(|c: char| matches!(c, '(' | ')' | '[' | ']' | '|' | ',' | '"') || is_blank(c))
+        .next();
+    name.is_some_and(|name| name.contains("<<"))
 }
 
 /// The length in bytes of `word`'s first character (0 for an empty word).
@@ -1811,14 +1837,15 @@ fn context(modes: &mut Modes<'_>, pos: usize) -> (bool, Ctx) {
         Reset::Value => f.prev.is_some_and(|(_, end)| end == pos),
         Reset::None | Reset::Named => false,
     };
-    let after_operator = f
-        .prev
-        .is_some_and(|(k, _)| matches!(k, K::EQ | K::EQ2 | K::NE | K::LT | K::GT | K::LE | K::GE));
+    // In a pattern only the `=` of an option is an operator.
+    let compares = |k: K| !f.spelling.patterns || k == K::EQ && f.parens.is_empty();
+    let after_operator = f.prev.is_some_and(|(k, _)| {
+        matches!(k, K::EQ | K::EQ2 | K::NE | K::LT | K::GT | K::LE | K::GE) && compares(k)
+    });
     // A comma may end an option's value: then it is no compound value.
-    let after_equals = f
-        .prev
-        .is_some_and(|(k, _)| matches!(k, K::EQ | K::NE | K::LT | K::GT | K::LE | K::GE))
-        && !(f.agg && f.ends_before_comma(source, pos));
+    let after_equals = f.prev.is_some_and(|(k, _)| {
+        matches!(k, K::EQ | K::NE | K::LT | K::GT | K::LE | K::GE) && compares(k)
+    }) && !(f.agg && f.ends_before_comma(source, pos));
     let ctx = Ctx {
         not_search: f.class != Class::Search,
         after_operator,
@@ -7919,10 +7946,13 @@ mod tests {
     /// order, after `template_at` or `compound_at` say, changes it. A deliberate change of
     /// what the lexer returns is the only reason to compute it again: #5018 did, when a comment
     /// came to end at three backticks and a macro to take blanks at its ends, as in Splunk; and
-    /// #5313, when a directive's text came to go on past blanks and macros to its `)`.
+    /// #5313, when a directive's text came to go on past blanks and macros to its `)`; and
+    /// #5186, when the parentheses of a pattern of `rex` came to be read as words. Only the
+    /// texts behind `| rex field=a ` changed then: without that prefix the hash is the same
+    /// before and after (`0x2b41_fb07_57d1_8693`).
     #[test]
     fn backticks_lex_as_they_did_when_logos_read_them() {
-        const EXPECTED: u64 = 0x396a_327b_815e_5615;
+        const EXPECTED: u64 = 0xd838_8a04_d3bd_7016;
         const PREFIXES: [&str; 12] = [
             "",
             "| eval x=",

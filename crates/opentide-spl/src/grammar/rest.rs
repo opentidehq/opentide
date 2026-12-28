@@ -203,8 +203,8 @@ pub open spec fn dataset_end(t: Seq<Tok>, i: int) -> int {
     }
 }
 
-/// `source: dataset | subsearch`, the last argument of a `join`; none when what stands for it was
-/// read (`open`).
+/// `source: dataset | subsearch`, the last argument of a `join`; it may be absent when what stands
+/// for it was read (`open`).
 pub open spec fn source(t: Seq<Tok>, i: int, open: bool) -> Option<int>
     decreases left(t, i), 20nat,
 {
@@ -219,7 +219,7 @@ pub open spec fn source(t: Seq<Tok>, i: int, open: bool) -> Option<int>
     }
 }
 
-/// `(option | "," | FIELD glued? | STRING | MACRO)* source`, after `join`; `open` once a macro was
+/// `(option | "," | FIELD glued? | NAME_IN_DOUBLE_QUOTES | MACRO)* source`, after `join`; `open` once a macro was
 /// read, which may stand for the source too.
 pub open spec fn joined(t: Seq<Tok>, i: int, open: bool) -> Option<int>
     decreases left(t, i), 30nat,
@@ -488,8 +488,8 @@ pub open spec fn outputlookup(t: Seq<Tok>, i: int) -> Option<int>
 }
 
 // ---- foreach, spath, tojson
-/// `body: subsearch`, the last argument of a `foreach`, after `any` field; none when what stands for
-/// it was read (`open`).
+/// `body: subsearch`, the last argument of a `foreach`, after `any` field; it may be absent when
+/// what stands for it was read (`open`).
 pub open spec fn body(t: Seq<Tok>, i: int, any: bool, open: bool) -> Option<int>
     decreases left(t, i), 20nat,
 {
@@ -655,12 +655,12 @@ pub open spec fn filter_option(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
-/// What is in the parentheses of a command `of_fields`, and the `)`: a macro, or what a
-/// parenthesis that touches a field's name holds.
+/// What is in the parentheses of a command `of_fields`, and the `)`: a macro, a name with a
+/// `<<FIELD>>` of `foreach`, or what a parenthesis that touches a field's name holds.
 pub open spec fn key(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 20nat,
 {
-    if on(t, i, K::MACRO_TOKEN) {
+    if on(t, i, K::MACRO_TOKEN) || on(t, i, K::TEMPLATE_NAME) {
         then(t, Some(i + 1), K::R_PAREN)
     } else {
         glued_rest(t, i)
