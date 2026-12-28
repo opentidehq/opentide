@@ -3,7 +3,7 @@
 //! Verus: out of scope (rule 1): tests.
 
 use opentide_mir::{
-    CaptureGroup, Choice, Ended, Environment, Function, Kernel, Lacks, Value, call, to_json,
+    CaptureGroup, Choice, Ended, Environment, Function, Kernel, Lacks, Term, Value, call, to_json,
 };
 use opentide_semantics::words::{Case, Dialect, NoMatch, OnFail};
 
@@ -185,4 +185,40 @@ fn all_named_groups_of_each_match() {
     );
     assert_eq!(named("7", missing, true, None), "null");
     assert_eq!(named("7", empty, true, None), "[]");
+}
+
+#[test]
+fn an_origin_is_read_like_an_argument() {
+    let bin = |of: Value, origin: Result<Value, Ended>, each_element| {
+        let f = Function::Bin {
+            width: Choice::Set(Value::Int(5)),
+            origin: Some(Box::new(Term::Now)),
+        };
+        match call(&nothing(), &f, &vec![of], each_element, Some(&origin)) {
+            Ok(v) => to_json(&v),
+            Err(Ended::Run) => "a failure".to_owned(),
+            Err(_) => "another".to_owned(),
+        }
+    };
+    let list = || Value::List(vec![Value::Int(7), Value::Int(12)]);
+    let several = || Ok(Value::List(vec![Value::Int(1), Value::Int(2)]));
+    assert_eq!(bin(Value::Int(7), Ok(Value::Int(1)), false), "6");
+    assert_eq!(bin(list(), Ok(Value::Int(1)), true), "[6,11]");
+    // A list of one is its element.
+    let one = Ok(Value::List(vec![Value::Int(1)]));
+    assert_eq!(bin(list(), one, true), "[6,11]");
+    let values: [fn() -> Value; 4] = [
+        || Value::Missing,
+        || Value::Int(7),
+        || Value::List(vec![]),
+        || Value::List(vec![Value::Int(7), Value::Int(12)]),
+    ];
+    for of in values {
+        for each_element in [false, true] {
+            let made = |origin| bin(of(), origin, each_element);
+            assert_eq!(made(Err(Ended::Run)), "a failure");
+            assert_eq!(made(Ok(Value::Missing)), "null");
+            assert_eq!(made(several()), "null");
+        }
+    }
 }

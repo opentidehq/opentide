@@ -714,14 +714,19 @@ pub open spec fn reads_lists(f: Function) -> bool {
     }
 }
 
-/// Why the `origin` of a `bin` has no value, when it has none: "`origin` is
-/// read like an argument, also where the value is `missing`". It is one term
-/// for the whole call, so `inner` gives the same for each element.
-pub open spec fn origin_stops(f: Function, inner: spec_fn(int, Value) -> Fate<Value>) -> Option<
-    Stop,
+/// What the `origin` of a `bin` gives the whole call, when it has no value to
+/// start from: "`origin` is read like an argument, also where the value is
+/// `missing`". A failure is the call's, and an origin that is `missing` or a
+/// list of several gives `missing`. It is one term for the whole call, so
+/// `inner` gives the same for each element.
+pub open spec fn origin_given(f: Function, inner: spec_fn(int, Value) -> Fate<Value>) -> Option<
+    Fate<Value>,
 > {
     match (f, inner(0, Value::Missing)) {
-        (Function::Bin { origin: Some(_), .. }, Err(stop)) => Some(stop),
+        (Function::Bin { origin: Some(_), .. }, Err(stop)) => Some(Err(stop)),
+        (Function::Bin { origin: Some(_), .. }, Ok(at)) if one(at) is Missing || one(
+            at,
+        ) is List => Some(Ok(Value::Missing)),
         _ => None,
     }
 }
@@ -798,8 +803,8 @@ pub open spec fn call(
                 ),
                 _ => args,
             };
-            if let Some(stop) = origin_stops(f, inner) {
-                Err(stop)
+            if let Some(given) = origin_given(f, inner) {
+                given
             } else if some_missing(args) {
                 Ok(Value::Missing)
             } else if reads_lists(f) || !some_list(args, 0) {

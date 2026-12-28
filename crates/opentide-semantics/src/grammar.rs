@@ -1,8 +1,8 @@
 //! The JSON a text writes (RFC 8259), read from its start.
 //!
 //! Two things RFC 8259 leaves to a reader are settled: an object may name a
-//! member twice, and both are kept here, for a module's form refuses it
-//! ([`crate::form`]) and a value takes the last; and a `\u` escape that is half
+//! member twice, and both are kept here, for a module's form ([`crate::form`])
+//! and `parse_json` ([`crate::json::parses`]) refuse it by them; and a `\u` escape that is half
 //! of a surrogate pair writes no character, so its text is not JSON.
 
 use vstd::prelude::*;

@@ -1,6 +1,6 @@
 //! Numbers and versions in the texts of a query.
 
-use opentide_mir::spelled::{characters, digits, part};
+use opentide_mir::spelled::{characters, digits, part, writes_number};
 use opentide_mir::{Value as Read, read_number};
 use vstd::prelude::*;
 
@@ -59,10 +59,7 @@ pub(crate) fn number(text: &str) -> Option<Number> {
         r == past_doubles(text@),
 )]
 pub(crate) fn is_past_doubles(text: &str) -> bool {
-    match read_number(text) {
-        Some(Read::Real(bits)) => !finite(bits),
-        _ => false,
-    }
+    writes_number(characters(text).as_slice()) && read_number(text).is_none()
 }
 
 /// Whether the bits of a double are those of a number.
@@ -204,11 +201,11 @@ fn zeros(s: &[char], from: usize) -> bool {
         r == past_all(text@),
 )]
 pub(crate) fn is_past(text: &str) -> bool {
-    if read_number(text).is_none() {
-        return false;
-    }
     let s = characters(text);
     let s = s.as_slice();
+    if !writes_number(s) {
+        return false;
+    }
     let (all, many, at) = mantissa(s);
     let power = exponent(s, at);
     // The first whole number that is.
@@ -497,7 +494,7 @@ pub closed spec fn number_in(text: Text) -> Option<Value> {
 /// Whether a text is a number past every double, `1e400`: Java reads it as infinite, so
 /// every number is before it.
 pub closed spec fn past_doubles(text: Text) -> bool {
-    formal_read(text) matches Some(Value::Real(bits)) && !is_finite(bits)
+    is_number(text) && formal_read(text) is None
 }
 
 /// The whole number of 64 bits that a sign and digits write.

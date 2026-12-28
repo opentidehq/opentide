@@ -1097,7 +1097,7 @@ pub open(crate) spec fn is_ready(
     inner: spec_fn(int, Means) -> Fate<Means>,
     left: Ready,
 ) -> bool {
-    formal::origin_stops(f, inner) is Some || formal::call(e, f, args, each_element, inner)
+    formal::origin_given(f, inner) is Some || formal::call(e, f, args, each_element, inner)
         == left_of(left, e, f, inner)
 }
 
@@ -1348,8 +1348,8 @@ broadcast proof fn lemma_others(
                 ),
                 _ => args_read(f, args),
             };
-            if let Some(stop) = formal::origin_stops(f, inner) {
-                Err(stop)
+            if let Some(given) = formal::origin_given(f, inner) {
+                given
             } else if formal::some_missing(args) {
                 Ok(Means::Missing)
             } else if formal::reads_lists(f) || !formal::some_list(args, 0) {
@@ -1682,22 +1682,30 @@ pub(crate) fn call_within(
         Function::Bin {
             origin: Some(_), ..
         },
-        Some(Err(why)),
+        Some(start),
     ) = (f, origin)
     {
-        let why = why.again();
-        proof! {
-            broadcast use lemma_others;
-            assert forall|e: Env, inner: spec_fn(int, Means) -> Fate<Means>|
-                extends(e, given_by(*g)) && is_inner(*g, *f, option_ref(origin), inner) implies is_fate(
-                *g,
-                Err(why),
-                #[trigger] formal::call(e, function_of(*f), values_of(*args), each_element, inner),
-            ) by {
-                assert(is_fate(*g, Err(why), inner(0, Means::Missing)));
+        let given = match start {
+            Ok(at) if matches!(one(at), Value::Missing | Value::List(_)) => {
+                Some(Ok(Value::Missing))
             }
+            Ok(_) => None,
+            Err(why) => Some(Err(why.again())),
+        };
+        if let Some(given) = given {
+            proof! {
+                broadcast use lemma_others;
+                assert forall|e: Env, inner: spec_fn(int, Means) -> Fate<Means>|
+                    extends(e, given_by(*g)) && is_inner(*g, *f, option_ref(origin), inner) implies is_fate(
+                    *g,
+                    given,
+                    #[trigger] formal::call(e, function_of(*f), values_of(*args), each_element, inner),
+                ) by {
+                    assert(is_fate(*g, *start, inner(0, Means::Missing)));
+                }
+            }
+            return given;
         }
-        return Err(why);
     }
     let left = ready(g, f, args, each_element)?;
     proof! {

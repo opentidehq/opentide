@@ -62,7 +62,7 @@ fn ends_well(s: &[char], at: usize) -> bool {
     ensures
         r == is_number(s@),
 )]
-fn writes_number(s: &[char]) -> bool {
+pub fn writes_number(s: &[char]) -> bool {
     proof! { assert(s@.skip(0) =~= s@); }
     let from = after_sign(s, 0);
     let end = digits(s, from);

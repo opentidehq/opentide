@@ -511,7 +511,8 @@ pub open spec fn is_number(s: Text) -> bool {
     }
 }
 
-/// The double nearest to the number a text writes.
+/// The double nearest to the number a text writes; an infinity for one beyond
+/// the greatest.
 pub uninterp spec fn read_real(s: Text) -> u64;
 
 /// Whether a number fits 64 bits with a sign.
