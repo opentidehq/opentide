@@ -1198,6 +1198,7 @@ proof fn lemma_literals_compared(
     lemma_literals_unboxed(q, whole, left, sign, right);
     lemma_literal_unnamed(left);
     lemma_literal_unnamed(right);
+    lemma_literal_no_field(left);
     lemma_plain_values(q, whole, node, left, sign, right);
     lemma_compare_answer(q, whole, node);
     lemma_comparison_planned(q, whole, node, left, sign, right, b);
@@ -1266,6 +1267,7 @@ proof fn lemma_literal_no_field(of: Expr)
         literal_in(of) is Some,
     ensures
         meaning::conditions::signed_field(of) is None,
+        !names_a_field(of),
     decreases of,
 {
     if let Says::Signed { of: x, .. } = of.says {
@@ -1293,8 +1295,10 @@ proof fn lemma_literals_unboxed(q: Asked, whole: Expr, left: Expr, sign: Sign, r
 }
 
 /// Two sides that nothing boxes and no index is asked for.
+#[verifier::rlimit(20)]
 proof fn lemma_plain_values(q: Asked, whole: Expr, node: Expr, left: Expr, sign: Sign, right: Expr)
     requires
+        !names_a_field(left),
         !boxed_run(q, left, sign, right),
         !meaning::conditions::twice_box(q, whole, left, sign, right),
         !meaning::conditions::twice_box(q, whole, right, sign, left),
@@ -1318,6 +1322,22 @@ proof fn lemma_plain_values(q: Asked, whole: Expr, node: Expr, left: Expr, sign:
     hide(meaning::conditions::minus_zero_unknown);
     hide(meaning::conditions::beside_constant);
     hide(meaning::conditions::constants);
+    hide(meaning::conditions::unsure_order);
+    hide(meaning::values::names_a_field);
+    hide(meaning::conditions::mapped_in);
+    hide(meaning::conditions::names_on_the_way);
+    hide(constant_of);
+    hide(literal_in);
+    lemma_fieldless_sure(q, left, sign, right);
+}
+
+proof fn lemma_fieldless_sure(q: Asked, left: Expr, sign: Sign, right: Expr)
+    requires
+        !names_a_field(left),
+    ensures
+        !meaning::conditions::unsure_order(q, left, sign, right),
+{
+    hide(meaning::values::names_a_field);
 }
 
 proof fn lemma_numbers(q: Asked, a: MeansValue, sign: Sign, b: MeansValue, order: Ordering)

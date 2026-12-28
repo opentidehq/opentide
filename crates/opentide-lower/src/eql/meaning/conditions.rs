@@ -1109,55 +1109,112 @@ pub open spec fn of_values(
     }
 }
 
-/// Whether a part of a condition has a `null`, a comparison or a connective.
-pub open spec fn has_logic(of: Expr) -> bool {
-    anywhere(
-        of,
-        |x: Expr|
-            match x.says {
-                Says::Null
-                | Says::Compare(..)
-                | Says::Among { .. }
-                | Says::And(_)
-                | Says::Or(_)
-                | Says::Not(_) => true,
-                _ => false,
-            },
-    )
+/// What a condition compares: the two sides, what is listed, the arguments.
+pub open spec fn operands(c: Expr) -> Seq<Expr> {
+    match c.says {
+        Says::Compare(left, _, right) => seq![*left, *right],
+        Says::Among { of, .. } => seq![*of],
+        Says::Call { args, .. } => args@,
+        _ => Seq::empty(),
+    }
 }
 
-/// "Or with null where it is `!=`, `not in`, `and`, `or` or `not`, or where a
-/// part of it has a `null`, a comparison or a connective in it."
-pub open spec fn tangled(c: Expr) -> bool {
+/// Whether a condition that is asked of an event is `null` as a value: a script
+/// finds no value of what it compares.
+pub open spec fn computes_null(q: Asked, c: Expr) -> bool {
+    exists|i: int| 0 <= i < operands(c).len() && absent(q, #[trigger] operands(c)[i])
+}
+
+/// Whether a literal other than `null` is written there.
+pub open spec fn is_written(of: Expr) -> bool {
+    literal_in(of) matches Some(w) && !(w is Null)
+}
+
+/// What a script says `null` of only where it has no value: a literal, or what
+/// names a field and neither compares nor joins.
+pub open spec fn sure_operand(of: Expr) -> bool {
+    is_written(of) || {
+        &&& names_a_field(of) && !is_condition(of) && !names_on_the_way(of)
+        &&& !has_null(of) && !anywhere(of, |x: Expr| x.says is Compare)
+        &&& !anywhere(of, is_joined())
+    }
+}
+
+/// Whether a script compares two sides without a `null` for their kinds:
+/// `(process.pid == "1") == null` holds of every event (measured). A type that
+/// nobody gave is taken to be that of a literal beside it.
+pub open spec fn alike(q: Asked, a: Expr, b: Expr) -> bool {
+    let s = type_in(q, a);
+    let t = type_in(q, b);
+    if s is Unknown || t is Unknown {
+        is_written(a) || is_written(b)
+    } else {
+        ||| s == t
+        ||| (is_whole(s) || s is Double) && (is_whole(t) || t is Double)
+        ||| s is Ip && t is Text && is_written(b)
+        ||| t is Ip && s is Text && is_written(a)
+    }
+}
+
+/// An argument of a function of texts: a text, or a field that may hold one.
+pub open spec fn texts_like(q: Asked, of: Expr) -> bool {
+    &&& sure_operand(of)
+    &&& if is_written(of) {
+        literal_in(of) matches Some(w) && w is Text
+    } else {
+        type_in(q, of) is Text || type_in(q, of) is Unknown || type_in(q, of) is Ip
+    }
+}
+
+/// A pattern that asks more than whether there is a value: `(s : "*") == null`
+/// holds of no event (measured).
+pub open spec fn plain_pattern(of: Expr) -> bool {
+    literal_in(of) matches Some(Written::Text(p)) && !all_stars(p)
+}
+
+/// The conditions whose `== null` and `!= null` are followed: a comparison other
+/// than `!=`, a list without `not`, and a function of texts, over operands whose
+/// kinds agree. Of all else they are a box.
+pub open spec fn sure_null(q: Asked, c: Expr) -> bool {
     match c.says {
-        Says::And(_) | Says::Or(_) | Says::Not(_) => true,
-        Says::Compare(left, sign, right) => sign is Ne || has_logic(*left) || has_logic(*right),
-        Says::Among { of, negated, values, .. } => negated || has_logic(*of) || exists|i: int|
-            0 <= i < values@.len() && has_logic(#[trigger] values@[i]),
-        Says::Call { args, .. } => exists|i: int|
-            0 <= i < args@.len() && has_logic(#[trigger] args@[i]),
+        Says::Compare(left, sign, right) => !(sign is Ne) && sure_operand(*left) && sure_operand(
+            *right,
+        ) && alike(q, *left, *right),
+        Says::Among { of, negated, how, values } => !negated && values@.len() > 0 && match how {
+            How::In | How::InFold => sure_operand(*of) && forall|i: int|
+                0 <= i < values@.len() ==> is_written(#[trigger] values@[i]) && alike(
+                    q,
+                    *of,
+                    values@[i],
+                ),
+            How::Is | How::Like | How::LikeFold => texts_like(q, *of) && forall|i: int|
+                0 <= i < values@.len() ==> plain_pattern(#[trigger] values@[i]),
+            _ => false,
+        },
+        Says::Call { name, args, .. } => is_predicate(name@) && forall|i: int|
+            0 <= i < args@.len() ==> texts_like(q, #[trigger] args@[i]),
         _ => false,
     }
 }
 
-/// Whether a script that reads these computes `null` for one of them.
-pub open spec fn some_null(q: Asked, of: Seq<Expr>) -> bool {
-    exists|picks: Seq<Value>, i: int|
-        are_picks(q, reads_all(of), picks) && 0 <= i < of.len() && #[trigger] each(
-            q,
-            of,
-            picks,
-        )[i] is Missing
+/// A field that every index has to have.
+pub open spec fn is_required() -> spec_fn(Expr) -> bool {
+    |x: Expr|
+        match x.says {
+            Says::Field { optional, .. } => !optional,
+            Says::Unnamed(_) => true,
+            _ => false,
+        }
 }
 
-/// Whether a condition that is asked of an event is `null` as a value: a script
-/// compares a missing value.
-pub open spec fn computes_null(q: Asked, c: Expr) -> bool {
+/// Whether `== true` and `== false` of it are followed: an `and` with a part
+/// that compares such a field, or what has no `and` in it.
+pub open spec fn followed_truth(c: Expr) -> bool {
     match c.says {
-        Says::Compare(left, _, right) => some_null(q, seq![*left, *right]),
-        Says::Among { of, .. } => some_null(q, seq![*of]),
-        Says::Call { args, .. } => some_null(q, args@),
-        _ => false,
+        Says::And(parts) => exists|i: int|
+            0 <= i < parts@.len() && ((#[trigger] parts@[i]).says is Compare
+                || parts@[i].says is Call) && anywhere(parts@[i], is_required()),
+        _ => !anywhere(c, |x: Expr| x.says is And),
     }
 }
 
@@ -1193,7 +1250,7 @@ pub open spec fn of_condition(
                 } else {
                     Some(false)
                 }
-            } else if tangled(c) {
+            } else if !sure_null(q, c) {
                 Some(asked(q, name, at))
             } else {
                 let null = answer(q, whole, c) is None || (!settled(q, whole, c) && computes_null(
@@ -1203,15 +1260,15 @@ pub open spec fn of_condition(
                 Some(null == (sign is Eq))
             },
             // Booleans in order, one combination after another: a box.
-            Says::Bool(is) => if is_order(sign) {
+            Says::Bool(is) => if is_order(sign) || !followed_truth(c) {
                 Some(asked(q, name, at))
             } else {
                 match answer(q, whole, c) {
                     Some(holds) => Some((holds == is) == (sign is Eq)),
                     // What is planned as `null` is not `true` and not `false`;
                     // what has no answer only because a part of it is, has none
-                    // here.
-                    None => if settled(q, whole, c) {
+                    // here, and only an `and` is such a thing.
+                    None => if settled(q, whole, c) || !(c.says is And) {
                         Some(sign is Ne)
                     } else {
                         None

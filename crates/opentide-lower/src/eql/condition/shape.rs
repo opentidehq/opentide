@@ -1,7 +1,6 @@
 //! What an expression of a condition looks like: the literals, fields and
 //! `null`s it has, without lowering it.
 
-use super::Left;
 use super::listed::one_text;
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning;

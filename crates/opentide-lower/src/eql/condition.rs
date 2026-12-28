@@ -26,6 +26,7 @@ mod nulls;
 mod planned;
 mod script;
 mod shape;
+mod truth;
 
 #[cfg(test)]
 use self::merged::copy_of;

@@ -306,7 +306,7 @@ impl Lower<'_> {
                     },
                 ),
     )]
-    fn false_where_mapped(&mut self, of: &Expr) -> Cond {
+    pub(super) fn false_where_mapped(&mut self, of: &Expr) -> Cond {
         let never = Predicate::literal(Truth::False);
         proof! {
             assert(truth_of(false) == Truth::False);

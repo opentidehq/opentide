@@ -10,7 +10,6 @@ use super::chain;
 use super::connected::{
     answers, every, lemma_every_of, lemma_is, lemma_negated, lemma_settled, lemma_three,
 };
-use super::kinds::{has_comparison, has_connective};
 #[cfg(verus_keep_ghost)]
 use super::renamed;
 #[cfg(verus_keep_ghost)]
@@ -23,7 +22,7 @@ use super::shape::{any_mapped, lemma_sure_mapped, lemma_unmapped};
 use super::shape::{lemma_names, listed as listed_field, named, null_before};
 #[cfg(verus_keep_ghost)]
 use super::truth_of;
-use super::{Cond, Lower, Nulls, fields_in, has_null, is_one_text, literal_of, reads_a_field};
+use super::{Cond, Lower, Nulls, fields_in, literal_of, reads_a_field};
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::Asked;
 #[cfg(verus_keep_ghost)]
@@ -283,7 +282,7 @@ impl Lower<'_> {
                 old(self).fits(q, w, at)
                     ==> true_when(w, r.holds, at, absent(q, *of) == !negate),
     )]
-    fn lacks(&mut self, of: &Expr, negate: bool) -> Cond {
+    pub(super) fn lacks(&mut self, of: &Expr, negate: bool) -> Cond {
         let field = match self.asked_field(of, Ty::Text) {
             Some(field) if matches!(field.says, Says::Field { .. }) => Some(field),
             _ => None,
@@ -505,97 +504,6 @@ impl Lower<'_> {
             _ => None,
         }
     }
-
-    /// A condition compared with a literal.
-    // unproved(pending #5241)
-    #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        requires
-            is_truth(*node),
-            !is_order(sign_of(negate)),
-        ensures
-            followed(*old(self), *final(self)),
-            forall|q: Asked, w: World, at: Scope, whole: Expr, other: Expr|
-                #![trigger answers(w, r, at, of_condition(q, whole, old(self).asking, *node, sign_of(negate), other))]
-                old(self).fits(q, w, at) && old(self).merged.is_of(whole) && literal_in(other) == Some(literal.means())
-                    ==> answers(w, r, at, of_condition(q, whole, old(self).asking, *node, sign_of(negate), other)),
-    )]
-    pub(super) fn against_truth(&mut self, node: &Expr, literal: &Literal, negate: bool) -> Cond {
-        let at = node.at;
-        // Whether it computes a truth that is not another's turned around, from
-        // parts without `null`, comparisons and connectives.
-        let plain = match &node.says {
-            Says::Call { .. } => true,
-            Says::Compare(_, sign, _) => *sign != Sign::Ne,
-            Says::Among { negated, .. } => !negated,
-            _ => false,
-        } && !node
-            .parts()
-            .into_iter()
-            .any(|part| has_null(part) || has_comparison(part) || has_connective(part));
-        let whether = match literal {
-            Literal::Bool(whether) => *whether,
-            Literal::Null if plain => {
-                // It is null where a field it reads has no value; but `==` is
-                // false, not null, where no index has the field.
-                let definite = match &node.says {
-                    Says::Compare(_, sign, _) => *sign == Sign::Eq,
-                    Says::Among { how, values, .. } => is_one_text(*how, values),
-                    _ => false,
-                };
-                let mut each = Vec::new();
-                for (name, optional) in fields_in(node) {
-                    let lacks = Predicate::not(Predicate::present(self.column(&name)));
-                    each.push(if definite && optional {
-                        Predicate::all(vec![lacks, self.mapped(&[name])])
-                    } else {
-                        lacks
-                    });
-                }
-                let is = any_of(each);
-                return Cond::sure(if negate { negated(is) } else { is });
-            }
-            _ => {
-                let asking = self.asking;
-                self.condition(node);
-                self.asking = asking;
-                let operator = if negate { "!=" } else { "==" };
-                return Cond::sure(self.boxed_part(operator));
-            }
-        };
-        let of = self.condition(node);
-        // A node of its own, since the comparison has another place.
-        let holds = Predicate::settle(self.placed(of.holds, at));
-        if matches!(node.says, Says::And(_)) {
-            // Without an answer to one of its parts there is none to the whole.
-            return Cond {
-                holds: if whether == negate {
-                    negated(holds)
-                } else {
-                    holds
-                },
-                has: of.has,
-                safe: false,
-            };
-        }
-        // Without an answer it is neither, so `== false` does not hold.
-        let is = if whether {
-            Cond {
-                holds,
-                has: of.has,
-                safe: of.safe,
-            }
-            .selects()
-        } else {
-            Cond {
-                holds: negated(holds),
-                safe: of.has.is_none(),
-                has: of.has,
-            }
-            .selects()
-        };
-        Cond::sure(if negate { negated(is) } else { is })
-    }
 }
 
 /// Whether it has a run of arithmetic that a script names on its way.
@@ -604,7 +512,7 @@ impl Lower<'_> {
         r == names_on_the_way(*node),
     decreases node,
 )]
-fn has_named_run(node: &Expr) -> bool {
+pub(super) fn has_named_run(node: &Expr) -> bool {
     if matches!(&node.says, Says::Math(_, ops) if ops.len() > 8 && ops.len() < 32) {
         return true;
     }
@@ -1437,7 +1345,7 @@ pub(super) open spec fn runs_null(q: Asked, of: Expr, picks: Seq<Value>) -> bool
 }
 
 /// Every field has a pick.
-proof fn lemma_some_picks(q: Asked, fields: Seq<(Text, bool)>)
+pub(super) proof fn lemma_some_picks(q: Asked, fields: Seq<(Text, bool)>)
     ensures
         exists|picks: Seq<Value>| #[trigger] are_picks(q, fields, picks),
     decreases fields.len(),
