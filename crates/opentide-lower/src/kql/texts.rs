@@ -16,7 +16,7 @@ use opentide_core::ByteSpan;
 use opentide_semantics::env::{Env, Fate, Scope, Stop, each, taken};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{
-    call, captured as captured_of, function, group_text, numbered_group, swapped,
+    between, call, captured as captured_of, function, group_text, numbered_group, swapped,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
@@ -27,13 +27,17 @@ use opentide_semantics::module::CaptureGroup;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{Asks, read_pattern, regex_matches, split as split_at_each};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::number::whole;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json::as_text;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, one};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::words::NoMatch;
+use opentide_semantics::words::{NoMatch, TextUnit};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::meaning::calls::{extracted, extracted_all, split_text};
+use super::meaning::calls::{cut_text, extracted, extracted_all, split_text};
 #[cfg(verus_keep_ghost)]
 use super::meaning::texts::text_of as meant;
 #[cfg(verus_keep_ghost)]
@@ -47,7 +51,7 @@ use crate::called::{lemma_calls, made_call};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
-use crate::made::{plainly, says_term};
+use crate::made::{constant_says, plainly, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::told::lemma_each;
 #[cfg(verus_keep_ghost)]
@@ -58,9 +62,10 @@ use crate::told::outcomes::{
 };
 #[cfg(verus_keep_ghost)]
 use reads::{
-    constant_text, lemma_comes_all, lemma_comes_through, lemma_made_capture,
-    lemma_made_capture_all, lemma_made_coalesce, lemma_made_replace_text, lemma_made_split,
-    lemma_of_values, lemma_single, lemma_text_worth, lemma_two, texts,
+    constant_int, constant_text, lemma_between, lemma_comes_all, lemma_comes_through,
+    lemma_int_worth, lemma_made_capture, lemma_made_capture_all, lemma_made_coalesce,
+    lemma_made_replace_text, lemma_made_split, lemma_made_substring, lemma_of_values,
+    lemma_single, lemma_text_worth, lemma_three, lemma_two, texts,
 };
 use crate::form::{Constant, Op, Predicate, Term, int, list};
 use crate::profile::Profile;
@@ -97,6 +102,33 @@ pub(super) fn or_empty(of: Term) -> Term {
 }
 
 /// `substring(of, start, count)`; `None` for a start below 0.
+// unproved(pending #5243): a start or a count that is no constant: a start that
+// may be below 0 is boxed where `cut_text` counts from the end, and what
+// `greatest` makes of a count is not shown.
+#[verus_spec(r =>
+    requires
+        plainly(of.formal()),
+        plainly(start.formal()),
+        count matches Some(c) ==> plainly(c.formal()),
+    ensures
+        constant_int(start) is Some ==> (r matches Some(x) ==> plainly(x.formal())
+            && forall|w: World, at: Scope, s: Comes|
+                #![trigger worth_any(w, of, at, s)]
+                short(s) && worth_any(w, of, at, s) && worth_any(
+                    w,
+                    start,
+                    at,
+                    just(Value::Int(constant_int(start)->0)),
+                ) ==> match count {
+                    None => worth_any(w, x, at, cut(s, constant_int(start)->0, None)),
+                    Some(c) => constant_int(c) is Some ==> worth_any(
+                        w,
+                        x,
+                        at,
+                        cut(s, constant_int(start)->0, constant_int(c)),
+                    ),
+                }),
+)]
 pub(super) fn substring(
     profile: &Profile,
     name: &str,
@@ -104,12 +136,51 @@ pub(super) fn substring(
     start: Term,
     count: Option<Term>,
 ) -> Option<Term> {
+    proof_decl! {
+        let ghost (of_was, start_was, count_was) = (of, start, count);
+        let ghost places = constant_int(start_was) is Some;
+    }
     let count = match count {
         Some(count) => not_below_0(count),
         None => Term::constant(Constant::Int(i64::from(i32::MAX))),
     };
+    proof_decl! { let ghost cut_to = count; }
     match whole_of(&start) {
-        Some(n) if n >= 0 => Some(characters_of(of, start, count)),
+        Some(n) if n >= 0 => {
+            let x = characters_of(of, start, count);
+            proof! {
+                assert forall|w: World, at: Scope, s: Comes|
+                    #![trigger worth_any(w, of_was, at, s)]
+                    short(s) && worth_any(w, of_was, at, s) && worth_any(
+                        w,
+                        start_was,
+                        at,
+                        just(Value::Int(n as int)),
+                    ) implies match count_was {
+                        None => worth_any(w, x, at, cut(s, n as int, None)),
+                        Some(c) => constant_int(c) is Some ==> worth_any(
+                            w,
+                            x,
+                            at,
+                            cut(s, n as int, constant_int(c)),
+                        ),
+                    } by {
+                    match count_was {
+                        None => {
+                            lemma_int_worth(w, cut_to, at, i32::MAX as i64);
+                            lemma_cut(w, x, of_was, start_was, cut_to, at, s, n as int, i32::MAX as int, None);
+                        },
+                        Some(c) => if constant_int(c) is Some {
+                            let m = constant_int(c)->0;
+                            let held = if m > 0 { m } else { 0 };
+                            lemma_int_worth(w, cut_to, at, held as i64);
+                            lemma_cut(w, x, of_was, start_was, cut_to, at, s, n as int, held, Some(m));
+                        },
+                    }
+                }
+            }
+            Some(x)
+        },
         Some(_) => None,
         // From the end when the start is below 0.
         None => {
@@ -128,11 +199,42 @@ pub(super) fn substring(
 }
 
 /// So many characters from a place.
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        made_call(
+            r,
+            means::Function::Substring { unit: means::Choice::Set(TextUnit::Char) },
+            seq![of, start, count],
+        ),
+)]
 fn characters_of(of: Term, start: Term, count: Term) -> Term {
-    Term::call("substring", vec![of, start, count]).with("unit", "char")
+    let given = vec![of, start, count];
+    proof_decl! { let ghost args = given@; }
+    let first = Term::call("substring", given);
+    proof_decl! { let ghost called_as = first; }
+    let r = first.with("unit", "char");
+    proof! {
+        reveal_strlit("unit");
+        reveal_strlit("row");
+        assert(args =~= seq![of, start, count]);
+        lemma_made_substring(called_as, r, args);
+    }
+    r
 }
 
 /// No text is as long as less than nothing.
+#[verus_spec(r =>
+    requires
+        plainly(count.formal()),
+    ensures
+        plainly(r.formal()),
+        constant_int(count) matches Some(n) ==> i64::MIN <= n <= i64::MAX && forall|x: means::Term| #[trigger]
+            says_term(r.formal(), x) ==> (x matches means::Term::Const(v) && constant_says(
+                Constant::Int(if n > 0 { n as i64 } else { 0 }).says(),
+                v,
+            )),
+)]
 fn not_below_0(count: Term) -> Term {
     match whole_of(&count) {
         Some(n) => Term::constant(Constant::Int(if n > 0 { n } else { 0 })),
@@ -543,6 +645,97 @@ pub(super) fn typeof_argument(of: &Expr) -> Option<ByteSpan> {
 }
 
 verus! {
+
+/// What `substring` comes to from a place that the query writes.
+pub(in crate::kql) open spec fn cut(s: Comes, start: int, count: Option<int>) -> Comes {
+    bind(s, |v: Value| just(Value::Str(cut_text(meant(v), start, count))))
+}
+
+/// Texts that no count of 32 bits cuts.
+pub(in crate::kql) open spec fn short(may: Comes) -> bool {
+    forall|f: Fate<Value>| #[trigger]
+        may(f) ==> (f matches Ok(v) ==> one(v) is Str && meant(v).len() <= i32::MAX)
+}
+
+/// `places` is the count that the call is given, `count` the one that was written.
+proof fn lemma_cut(
+    w: World,
+    x: Term,
+    of: Term,
+    start: Term,
+    held: Term,
+    at: Scope,
+    s: Comes,
+    n: int,
+    places: int,
+    count: Option<int>,
+)
+    requires
+        made_call(
+            x,
+            means::Function::Substring { unit: means::Choice::Set(TextUnit::Char) },
+            seq![of, start, held],
+        ),
+        worth_any(w, of, at, s),
+        worth_any(w, start, at, just(Value::Int(n))),
+        worth_any(w, held, at, just(Value::Int(places))),
+        short(s),
+        0 <= n <= i64::MAX,
+        0 <= places <= i64::MAX,
+        match count {
+            Some(m) => places == (if m > 0 {
+                m
+            } else {
+                0
+            }),
+            None => places == i32::MAX,
+        },
+    ensures
+        worth_any(w, x, at, cut(s, n, count)),
+{
+    let f = means::Function::Substring { unit: means::Choice::Set(TextUnit::Char) };
+    let parts = seq![s, just(Value::Int(n)), just(Value::Int(places))];
+    let more = cut(s, n, count);
+    assert forall|out: Fate<Value>| #[trigger]
+        of_each(parts, called(w.env, f, false))(out) implies more(out) by {
+        let module = called(w.env, f, false);
+        let fates = choose|fates: Seq<Fate<Value>>| #[trigger]
+            drawn(parts, fates) && out == match in_order(fates) {
+                Ok(values) => module(values),
+                Err(stop) => Err(stop),
+            };
+        assert(parts[0](fates[0]) && parts[1](fates[1]) && parts[2](fates[2]));
+        lemma_three(fates);
+        assert(s(fates[0]));
+        assert(just(Value::Int(n))(fates[1]));
+        assert(just(Value::Int(places))(fates[2]));
+        if let Ok(v) = fates[0] {
+            let values = seq![v, Value::Int(n), Value::Int(places)];
+            lemma_of_values(w.env, f, values, nothing_own());
+            let of_one = values.map_values(|v: Value| one(v));
+            assert(of_one[0] == one(v));
+            assert(of_one[1] == Value::Int(n) && of_one[2] == Value::Int(places));
+            let text = meant(v);
+            assert(whole(Value::Int(n)) == Some(n));
+            assert(places % 1 == 0 && places / 1 == places);
+            assert(whole(Value::Int(places)) == Some(places));
+            assert(group_text(as_text(one(v))) == text);
+            lemma_between(text, n, n + places);
+            assert(between(text, TextUnit::Char, n, n + places) =~= cut_text(text, n, count));
+            reveal(function);
+            assert(module(values) == Ok::<Value, Stop>(Value::Str(cut_text(text, n, count))));
+            assert(just(Value::Str(cut_text(text, n, count)))(out));
+        }
+    }
+    let given = seq![of, start, held];
+    assert forall|i: int| 0 <= i < given.len() implies worth_any(
+        w,
+        #[trigger] given[i],
+        at,
+        parts[i],
+    ) by {}
+    lemma_comes_through(w, x, f, given, at, parts, more);
+}
 
 /// Whether a pattern begins with the flag for any letter case.
 pub(in crate::kql) open spec fn flagged(pattern: Text) -> bool {

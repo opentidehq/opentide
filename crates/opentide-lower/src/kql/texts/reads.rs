@@ -2,26 +2,31 @@
 //! that a term writes, and how the calls that are made there are read.
 use opentide_semantics::canonical::{get, member};
 use opentide_semantics::env::{Env, Fate, Scope, Stop, each};
-use opentide_semantics::function::{call, function, reads_lists, some_list, some_missing};
+use opentide_semantics::function::{
+    between, call, function, length, reads_lists, some_list, some_missing,
+};
 use opentide_semantics::form;
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::World;
 use opentide_semantics::alike::lemma_word;
 use opentide_semantics::module as means;
 use opentide_semantics::module::CaptureGroup;
-use opentide_semantics::words::{Case, DateCount, DatePart, DateUnit, Dialect, NoMatch};
+use opentide_semantics::words::{
+    Case, DateCount, DatePart, DateUnit, Dialect, NoMatch, TextUnit,
+};
 use opentide_semantics::json::value_of;
 use opentide_semantics::value::{Text, Value, one};
 use opentide_semantics::words::Word;
 use vstd::prelude::*;
 
 use crate::called::{lemma_called, lemma_calls, lemma_option, made_call};
-use crate::form::{Term, Value as _};
+use crate::form::{Constant, Term, Value as _};
+use crate::made::constant_says;
 use crate::made::{Reads as _, put_in};
 use crate::made::{call_json, each as each_written, lemma_read_term, says_function, says_term};
 use crate::told::lemma_each;
 use crate::told::outcomes::drafts::{
-    lemma_call_worth_any, lemma_plain_worth_any, lemma_wider_worth_any,
+    lemma_call_worth_any, lemma_constant_worth_any, lemma_plain_worth_any, lemma_wider_worth_any,
 };
 use crate::told::outcomes::{Comes, called, drawn, in_order, just, no_own, of_each, worth_any};
 
@@ -792,6 +797,116 @@ pub(in crate::kql) proof fn lemma_text_worth(w: World, of: Term, at: Scope, text
         worth_any(w, of, at, just(Value::Str(text))),
 {
     lemma_plain_worth_any(w, of, means::Term::Const(Value::Str(text)), at);
+}
+
+/// A whole number that the query writes comes to itself.
+pub(in crate::kql) proof fn lemma_int_worth(w: World, of: Term, at: Scope, n: i64)
+    requires
+        forall|x: means::Term| #[trigger]
+            says_term(of.formal(), x) ==> (x matches means::Term::Const(v) && constant_says(
+                Constant::Int(n).says(),
+                v,
+            )),
+    ensures
+        worth_any(w, of, at, just(Value::Int(n as int))),
+{
+    lemma_constant_worth_any(w, Constant::Int(n), of, at);
+}
+
+/// A call of `substring` in characters.
+pub(in crate::kql) proof fn lemma_made_substring(first: Term, r: Term, args: Seq<Term>)
+    requires
+        first.formal() == call_json("substring"@, each_written(args)),
+        put_in(first.formal(), "unit"@, formal::Json::Str("char"@), r.formal()),
+    ensures
+        made_call(r, means::Function::Substring { unit: means::Choice::Set(TextUnit::Char) }, args),
+{
+    each_reveal!();
+    reveal_strlit("substring");
+    reveal_strlit("char");
+    reveal_strlit("unit");
+    lemma_calls("substring"@, each_written(args));
+    lemma_option(
+        first.formal(),
+        "substring"@,
+        each_written(args),
+        "unit"@,
+        formal::Json::Str("char"@),
+        r.formal(),
+    );
+    assert(value_of(formal::Json::Str("char"@)) == TextUnit::Char.word());
+    assert forall|other: TextUnit| #[trigger] other.word() == TextUnit::Char.word() implies other
+        == TextUnit::Char by {}
+    lemma_word(TextUnit::Char, formal::Json::Str("char"@));
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == (means::Function::Substring {
+        unit: means::Choice::Set(TextUnit::Char),
+    }) && crate::made::terms_say(each_written(args), xs)) by {
+        let deep = lemma_called(r.formal(), "substring"@, each_written(args), x);
+        reveal(form::function_form);
+        reveal(form::substring_form);
+    }
+}
+
+/// The characters from a place to a place.
+pub(in crate::kql) proof fn lemma_between(s: Text, start: int, stop: int)
+    requires
+        0 <= start,
+    ensures
+        ({
+            let from = if start < s.len() {
+                start
+            } else {
+                s.len() as int
+            };
+            let to = if stop < from {
+                from
+            } else if stop < s.len() {
+                stop
+            } else {
+                s.len() as int
+            };
+            between(s, TextUnit::Char, start, stop) == s.subrange(from, to)
+        }),
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        assert(s.subrange(0, 0) =~= s);
+    } else {
+        let less = s.drop_last();
+        lemma_between(less, start, stop);
+        lemma_length(less);
+        lemma_length(s);
+        let from = if start < s.len() {
+            start
+        } else {
+            s.len() as int
+        };
+        let to = if stop < from {
+            from
+        } else if stop < s.len() {
+            stop
+        } else {
+            s.len() as int
+        };
+        let before = between(less, TextUnit::Char, start, stop);
+        if start <= less.len() && s.len() <= stop {
+            assert(before.push(s.last()) =~= s.subrange(from, to));
+        } else {
+            assert(before =~= s.subrange(from, to));
+        }
+    }
+}
+
+/// A text is as long as it has characters.
+pub(in crate::kql) proof fn lemma_length(s: Text)
+    ensures
+        length(s, TextUnit::Char) == s.len(),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        lemma_length(s.drop_last());
+    }
 }
 
 } // verus!
