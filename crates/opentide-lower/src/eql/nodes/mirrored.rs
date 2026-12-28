@@ -19,8 +19,10 @@ use opentide_semantics::words::{Edge, Edges, ListKey, MissingKey, PickKind, Plac
 use vstd::prelude::*;
 
 use super::super::Context;
+use super::super::meaning::column_of;
+use super::super::meaning::read_as as renamed_as;
 use super::super::meaning::sequences::{span_of, times};
-use super::super::meaning::steps::Log;
+use super::super::meaning::steps::{Log, field_of};
 use super::super::mirrors::{
     has_read, is_not_said, is_ordered_as, is_read_by, is_read_by_until, mirrors, passes_as, stages,
 };
@@ -559,6 +561,74 @@ pub open spec fn is_asking(s: means::Step, holds: Option<Holds>) -> bool {
         Some(holds) => s.condition matches Some(p) && forall|w: World, at: Scope| #[trigger]
             holds(w, at) == holds(w, at) && tells(w, p, at, holds(w, at)),
         None => s.condition is None,
+    }
+}
+
+// What `mirrors` asks beside the tables.
+/// The machine of `pick` `pending` takes the sequence.
+proof fn lemma_waiting(s: SequenceOf, q: Matched)
+    requires
+        s.steps.len() == stages(q).len(),
+        s.times.len() == stages(q).len(),
+        forall|n: int|
+            0 <= n < stages(q).len() ==> (#[trigger] s.steps[n]).within is None
+                && s.steps[n].forbid == stages(q)[n].missing,
+        forall|n: int| 0 <= n < s.times.len() ==> #[trigger] s.times[n] == times(stages(q)[n]),
+        exists|n: int| 0 <= n < stages(q).len() && !(#[trigger] stages(q)[n]).missing,
+        s.in_order,
+        !s.reuse,
+        s.pick is Pending,
+        s.ties is Pick || s.ties is Apart,
+        s.missing is Same || s.missing is Drop,
+        !(s.list is Every),
+        !s.settled,
+        s.order.len() > 0,
+    ensures
+        is_waiting(s),
+{
+    let n = choose|n: int| 0 <= n < stages(q).len() && !(#[trigger] stages(q)[n]).missing;
+    assert(!s.steps[n].forbid);
+}
+
+/// A field of the log is the column of its name.
+proof fn lemma_field_of(log: Log, name: Text, row: Record)
+    ensures
+        field_of(log, name, row) == held(row, column_of(name)),
+{
+    assert(renamed_as(Seq::<(Text, Text)>::empty(), name) == name);
+}
+
+/// The order of the machine is the time and then the tiebreaker.
+proof fn lemma_ordered(log: Log, s: SequenceOf, r: Readings, context: Context<'_>)
+    requires
+        log.timestamp == time_field(context),
+        log.tiebreaker == match context.tiebreaker {
+            Some(name) => Some(name@),
+            None => None::<Text>,
+        },
+        s.order.len() == order_said(context, Place::Last).len(),
+        r.order.len() == s.order.len(),
+        forall|j: int|
+            0 <= j < s.order.len() ==> (#[trigger] s.order[j]).dir is Asc && s.order[j].missing
+                == if j == 0 {
+                Place::First
+            } else {
+                Place::Last
+            },
+        forall|row: Record| #[trigger] (r.order[0])(row) == held(row, time_column(context)),
+        tie_column(context) matches Some(tie) ==> forall|row: Record| #[trigger]
+            (r.order[1])(row) == held(row, tie),
+    ensures
+        is_ordered_as(log, s, r),
+{
+    assert forall|row: Record| #[trigger] (r.order[0])(row) == field_of(log, log.timestamp, row) by {
+        lemma_field_of(log, log.timestamp, row);
+    }
+    if let Some(field) = log.tiebreaker {
+        assert(s.order[1].missing is Last);
+        assert forall|row: Record| #[trigger] (r.order[1])(row) == field_of(log, field, row) by {
+            lemma_field_of(log, field, row);
+        }
     }
 }
 
