@@ -373,7 +373,8 @@ fn a_result_and_a_split_field_have_different_names() {
     }
 }
 
-/// A comma before the number of results does not make it a field.
+/// A comma before the number of results does not make it a field. With no field left, the parser
+/// says it, so any error counts.
 #[test]
 fn a_number_after_a_comma_is_still_the_number_of_results() {
     for (query, wrong) in [
@@ -388,7 +389,7 @@ fn a_number_after_a_comma_is_still_the_number_of_results() {
         ("| sort 2 , 2", false),
         ("| sort , -2", false),
     ] {
-        assert_eq!(found(query).len(), usize::from(wrong), "{query}");
+        assert_eq!(refused(query), wrong, "{query}");
     }
 }
 

@@ -65,7 +65,7 @@ fn grows_linearly(name: &str, build: impl Fn(usize) -> String) {
 
 #[test]
 fn broken_inputs_are_linear() {
-    let cases: [Case; 21] = [
+    let cases: [Case; 22] = [
         ("unclosed quotes", |n| "a=\"b ".repeat(n)),
         ("unclosed single quotes", |n| "a='b ".repeat(n)),
         ("escaped single quotes", |n| {
@@ -76,6 +76,9 @@ fn broken_inputs_are_linear() {
         ("stray brackets", |n| "a ] ".repeat(n)),
         ("open groups", |n| "(a ".repeat(n)),
         ("open subsearches", |n| "a [ search ".repeat(n)),
+        ("delimiters with no value", |n| {
+            format!("| makemv {}a", "delim ".repeat(n))
+        }),
         ("dangling operators", |n| "a AND OR ".repeat(n)),
         ("fields with no value", |n| "a= ".repeat(n)),
         ("broken stages", |n| "| ( ".repeat(n)),
@@ -122,7 +125,11 @@ fn broken_inputs_are_linear() {
 
 #[test]
 fn long_valid_inputs_are_linear() {
-    let cases: [Case; 10] = [
+    let cases: [Case; 11] = [
+        ("options of a sort", |n| {
+            let options: Vec<String> = (0..n).map(|i| format!("k{i}=1")).collect();
+            format!("| sort {} a", options.join(" "))
+        }),
         ("a search of terms", |n| "index=main a ".repeat(n)),
         ("an OR chain", |n| vec!["a=1"; n].join(" OR ")),
         ("an IN list", |n| {
