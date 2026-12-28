@@ -39,7 +39,6 @@ verus! {
 
 /// Whether a tree is that of `(Q) AND NOT (E)`: the terms of `Q`, then the `NOT` of `E`.
 pub(super) open spec fn excludes(whole: Part, query: Seq<Link>, entries: Part) -> bool {
-    &&& query.len() > 0
     &&& whole.says matches Says::And(of) && of@ == query.push(of@.last()) && (
     of@.last().part.says matches Says::Not(denied) && *denied == entries)
 }
@@ -92,6 +91,17 @@ proof fn theorem_excludes(q: Asked, whole: Part, query: Seq<Link>, entries: Part
             }
         }
     }
+}
+
+/// **Several exclusions describe an event just when one of them does**, each where it
+/// stands in the compiled query.
+proof fn theorem_any_describes(q: Asked, entries: Part)
+    requires
+        entries.says is Or,
+    ensures
+        entries.says matches Says::Or(parts) && (described(q, entries) <==> exists|i: int|
+            0 <= i < parts@.len() && holds(q, #[trigger] parts@[i], 4)),
+{
 }
 
 /// **The module of a query with its exclusions, each by its name, gives of the events that

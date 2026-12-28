@@ -20,7 +20,7 @@ use opentide_semantics::meaning::{World, table};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module::{self as means, Module};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::truth::{Truth, all};
+use opentide_semantics::truth::{Truth, all, any};
 #[cfg(verus_keep_ghost)]
 use opentide_sigma::rule::{Detection, Document, Expr, Search, What};
 
@@ -29,14 +29,14 @@ use super::detection::{
     asked_of, detections, finds_of_row, is_file, lemma_sifted_rows, reads, sifts,
 };
 #[cfg(verus_keep_ghost)]
-use super::meaning::{Asked, expression, finds, sources, too_many};
+use super::meaning::{Asked, expression, finds, pattern_of, reached, search, sources, too_many};
 #[cfg(verus_keep_ghost)]
 use crate::exclusions::apart::lemma_named_gives;
 #[cfg(verus_keep_ghost)]
 use crate::exclusions::related::same_rows;
 #[cfg(verus_keep_ghost)]
 use crate::told::exact::{
-    May, all_of, drawn, heard, joined_all, not_of, only, said_of, sifted, turned,
+    May, all_of, drawn, heard, joined_all, joined_any, not_of, only, said_of, sifted, turned,
 };
 #[cfg(verus_keep_ghost)]
 use crate::words::Dialect;
@@ -47,10 +47,8 @@ verus! {
 /// `C`, then the `not` of the selector. `C` has one part, or the parts of its own `and`.
 /// The text of the selector's pattern is left open: nothing said here depends on it.
 pub(super) open spec fn excludes(whole: Expr, query: Seq<Expr>, entries: Expr) -> bool {
-    &&& query.len() > 0
     &&& whole matches Expr::And(_, parts) && parts@ == query.push(parts@.last()) && (
     parts@.last() matches Expr::Not(_, denied) && *denied == entries)
-    &&& entries matches Expr::Selector { every: false, .. }
 }
 
 /// What `C` may say of an event: every part of it, one operator deep.
@@ -435,6 +433,90 @@ proof fn lemma_finds(q: Asked, of: Detection)
         );
         assert(theirs =~= Seq::<May>::empty());
         assert(Seq::<May>::empty() + seq![own] + theirs =~= seq![own]);
+    }
+}
+
+/// What the searches that a selector reaches may say of an event, one by one.
+pub(super) open spec fn each_describes(
+    q: Asked,
+    searches: Seq<Search>,
+    pattern: Option<String>,
+) -> Seq<May> {
+    reached(searches, pattern_of(pattern)).map_values(|n: int| search(q, searches[n].of, 0))
+}
+
+/// `any` is false just when each part is.
+proof fn lemma_none_describes(fates: Seq<Fate<Truth>>)
+    ensures
+        joined_any(fates) == Ok::<Truth, Stop>(Truth::False) <==> forall|i: int|
+            0 <= i < fates.len() ==> #[trigger] fates[i] == Ok::<Truth, Stop>(Truth::False),
+{
+    let f = |i: int| fates[i];
+    lemma_each_is(fates.len(), f);
+    if let Ok(said) = each(fates.len(), f) {
+        assert forall|i: int| 0 <= i < fates.len() implies #[trigger] fates[i] == Ok::<Truth, Stop>(
+            said[i],
+        ) by {
+            assert(f(i) == Ok::<Truth, Stop>(said[i]));
+        }
+        if any(said) == Truth::False {
+            assert forall|i: int| 0 <= i < fates.len() implies #[trigger] fates[i] == Ok::<
+                Truth,
+                Stop,
+            >(Truth::False) by {
+                assert(said.contains(said[i]));
+            }
+        } else {
+            // The part that is true or unknown.
+            let v = if said.contains(Truth::True) {
+                Truth::True
+            } else {
+                Truth::Unknown
+            };
+            let i = choose|i: int| 0 <= i < said.len() && said[i] == v;
+            assert(fates[i] == Ok::<Truth, Stop>(v));
+        }
+    } else {
+        let i = choose|i: int| 0 <= i < fates.len() && #[trigger] f(i) is Err;
+        assert(fates[i] is Err);
+    }
+}
+
+/// What each of some numbers is given, or a stop among them.
+proof fn lemma_each_is(n: nat, f: spec_fn(int) -> Fate<Truth>)
+    ensures
+        match each(n, f) {
+            Ok(said) => said.len() == n && forall|i: int|
+                0 <= i < n ==> #[trigger] f(i) == Ok::<Truth, Stop>(said[i]),
+            Err(stop) => exists|i: int| 0 <= i < n && #[trigger] f(i) == Err::<Truth, Stop>(stop),
+        },
+    decreases n,
+{
+    if n > 0 {
+        lemma_each_is((n - 1) as nat, f);
+    }
+}
+
+/// **No exclusion describes an event just when each of their searches comes to false.** The
+/// outcomes of the selector are `any` of one outcome of each search that its pattern reaches.
+proof fn theorem_any_describes(q: Asked, searches: Seq<Search>, entries: Expr)
+    requires
+        entries matches Expr::Selector { every, pattern, .. } && !every && reached(
+            searches,
+            pattern_of(pattern),
+        ).len() > 0,
+    ensures
+        entries matches Expr::Selector { pattern, .. } && forall|b: Fate<Truth>| #[trigger]
+            described(q, searches, entries)(b) <==> exists|fates: Seq<Fate<Truth>>| #[trigger]
+                drawn(each_describes(q, searches, pattern), fates) && b == joined_any(fates),
+        forall|fates: Seq<Fate<Truth>>| #[trigger]
+            joined_any(fates) == Ok::<Truth, Stop>(Truth::False) <==> forall|i: int|
+                0 <= i < fates.len() ==> #[trigger] fates[i] == Ok::<Truth, Stop>(Truth::False),
+{
+    assert forall|fates: Seq<Fate<Truth>>| #[trigger]
+        joined_any(fates) == Ok::<Truth, Stop>(Truth::False) <==> forall|i: int|
+            0 <= i < fates.len() ==> #[trigger] fates[i] == Ok::<Truth, Stop>(Truth::False) by {
+        lemma_none_describes(fates);
     }
 }
 

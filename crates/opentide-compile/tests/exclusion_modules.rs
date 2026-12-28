@@ -1195,6 +1195,51 @@ fn negated<'q>(at: &str, base: &str, negation: &str, compiled: &'q str) -> &'q s
         .unwrap_or_else(|| panic!("{at}\nnot {before:?}, the exclusions and \")\""))
 }
 
+/// The text of each entry in the compiled query.
+fn entry_texts(written: &Written) -> Vec<&str> {
+    (0..written.entries.len())
+        .map(|entry| {
+            let own = || {
+                let of = |piece: &&Piece| piece.of == Whose::Entry(entry);
+                written.pieces.iter().filter(of)
+            };
+            let start = own().map(|piece| piece.start).min().unwrap();
+            let end = own().map(|piece| piece.end).max().unwrap();
+            &written.query[start..end]
+        })
+        .collect()
+}
+
+/// `theorem_any_describes`: the exclusions together are `any` of each, so what they are any
+/// of is what each entry by itself is any of, one after the other. `any` gives the parts of
+/// a tree that is an `any`.
+fn any_of_the_entries<T: std::fmt::Debug>(
+    at: &str,
+    entries: &T,
+    written: &Written,
+    tree: impl Fn(&str) -> T,
+    any: impl Fn(&T) -> Option<Vec<T>>,
+) {
+    fn parts<T: std::fmt::Debug>(
+        of: &T,
+        any: &impl Fn(&T) -> Option<Vec<T>>,
+        into: &mut Vec<String>,
+    ) {
+        match any(of) {
+            Some(all) => all.iter().for_each(|one| parts(one, any, into)),
+            None => into.push(placeless(of)),
+        }
+    }
+    let mut together = Vec::new();
+    parts(entries, &any, &mut together);
+    let mut each = Vec::new();
+    for text in entry_texts(written) {
+        parts(&tree(text), &any, &mut each);
+    }
+    assert!(each.len() >= written.entries.len(), "{at}");
+    assert_eq!(together, each, "{at}");
+}
+
 /// Whether a part of a Lucene query surely is a clause: a text without an ASCII letter or
 /// digit may have no word.
 fn sure_clause(part: &opentide_lucene::reading::Part) -> bool {
@@ -1240,7 +1285,8 @@ fn fields(part: &opentide_lucene::reading::Part, into: &mut std::collections::BT
 /// `lucene::excluded`: `excludes`, `stands_within` of `Q`, no `only_denies` of `E`, and a
 /// list that is not `crowded`. The names in [`ONLY_DENIALS`], [`DENYING_ENTRIES`] and
 /// [`WORDLESS`] are those that fail a condition.
-fn lucene_shape(platform: PlatformId, name: &str, base: &str, compiled: &str) {
+fn lucene_shape(platform: PlatformId, name: &str, base: &str, written: &Written) {
+    let compiled = written.query.as_str();
     use opentide_lucene::Dialect;
     use opentide_lucene::reading::{Part, Role, Says, read};
     let at = format!("{name}\n{compiled}");
@@ -1268,6 +1314,12 @@ fn lucene_shape(platform: PlatformId, name: &str, base: &str, compiled: &str) {
         "{at}\nE: {:?}\n{entries:?}",
         of[1].part
     );
+    any_of_the_entries(&at, &entries, written, tree, |part| match &part.says {
+        Says::List { of, mixed: false } if of.iter().all(|one| one.role == Role::Should) => {
+            Some(of.iter().map(|one| one.part.clone()).collect())
+        }
+        _ => None,
+    });
     let only_denies = |part: &Part| {
         dialect == Dialect::CarbonBlack
             && matches!(&part.says, Says::List { of, .. } if of.iter().all(|c| c.role == Role::Not))
@@ -1286,7 +1338,8 @@ fn lucene_shape(platform: PlatformId, name: &str, base: &str, compiled: &str) {
 }
 
 /// `datadog::excluded`'s `excludes`: the parts of `Q`, and then `NOT (E)`.
-fn datadog_shape(name: &str, base: &str, compiled: &str) {
+fn datadog_shape(name: &str, base: &str, written: &Written) {
+    let compiled = written.query.as_str();
     use opentide_datadog::reading::{Part, Says, read};
     let at = format!("{name}\n{compiled}");
     let tree = |query: &str| -> Part {
@@ -1312,10 +1365,15 @@ fn datadog_shape(name: &str, base: &str, compiled: &str) {
     };
     assert_eq!(placeless(&front), placeless(&query), "{at}");
     assert_eq!(placeless(&**denied), placeless(&entries), "{at}");
+    any_of_the_entries(&at, &entries, written, tree, |part| match &part.says {
+        Says::Or(parts) => Some(parts.clone()),
+        _ => None,
+    });
 }
 
 /// `s1ql::excluded`'s `excludes`: the parts of `Q`, then the `NOT` of `E`.
-fn s1ql_shape(name: &str, base: &str, compiled: &str) {
+fn s1ql_shape(name: &str, base: &str, written: &Written) {
+    let compiled = written.query.as_str();
     use opentide_parse::ast::AstNode;
     use opentide_s1ql::ast;
     use opentide_s1ql::reading::{Part, Says, read};
@@ -1344,6 +1402,10 @@ fn s1ql_shape(name: &str, base: &str, compiled: &str) {
     };
     assert_eq!(placeless(&front), placeless(&query), "{at}");
     assert_eq!(placeless(&**denied), placeless(&entries), "{at}");
+    any_of_the_entries(&at, &entries, written, tree, |part| match &part.says {
+        Says::Any(parts) => Some(parts.clone()),
+        _ => None,
+    });
 }
 
 /// The tree of an Exabeam query that is one filter, as its lowering finds it.
@@ -1383,7 +1445,8 @@ fn looks_in_a_table(part: &opentide_exabeam::reading::Part) -> bool {
 
 /// `exabeam::excluded`: `excludes`, `joined_through`, and nothing that `looks_in` a table
 /// but in [`LOOKUPS`].
-fn exabeam_shape(name: &str, base: &str, compiled: &str) {
+fn exabeam_shape(name: &str, base: &str, written: &Written) {
+    let compiled = written.query.as_str();
     use opentide_exabeam::reading::{Link, Part, Says};
     let at = format!("{name}\n{compiled}");
     let whole = exabeam_tree(&at, compiled);
@@ -1424,6 +1487,11 @@ fn exabeam_shape(name: &str, base: &str, compiled: &str) {
     if name != TWO_NEGATIONS {
         let entries = exabeam_tree(&at, negated(&at, base, ") AND NOT (", compiled));
         assert_eq!(placeless(&denied[0]), placeless(&&entries), "{at}");
+        let tree = |entry: &str| exabeam_tree(&at, entry);
+        any_of_the_entries(&at, &entries, written, tree, |part| match &part.says {
+            Says::Or(parts) => Some(parts.clone()),
+            _ => None,
+        });
     }
 }
 
@@ -1491,16 +1559,28 @@ fn harfanglab_shape(name: &str, base: &str, written: &Written) {
     assert_eq!(placeless(&own), placeless(&searches), "{at}");
 }
 
+/// What the proofs take of the modules: the query's and the compiled query's are as drafted
+/// with every pattern read, and naming the exclusions kept the rows but in [`LOOKUPS`].
+fn premises(platform: PlatformId, name: &str, base: &str, written: &Written) {
+    let compiled = lower(platform, &written.query);
+    for lowered in [&lower(platform, base), &compiled] {
+        assert!(lowered.as_drafted, "{name}");
+        assert_eq!(lowered.unread, [""; 0], "{name}");
+    }
+    let named = named(compiled, written).unwrap();
+    assert_eq!(named.same_rows, !LOOKUPS.contains(&name), "{name}");
+}
+
 /// Holds one compiled query to the shape of its language.
 fn shape(platform: PlatformId, name: &str, base: &str, written: &Written) {
-    let compiled = &written.query;
+    premises(platform, name, base, written);
     match platform {
         PlatformId::Graylog | PlatformId::CarbonBlackCloud => {
-            lucene_shape(platform, name, base, compiled);
+            lucene_shape(platform, name, base, written);
         }
-        PlatformId::Datadog => datadog_shape(name, base, compiled),
-        PlatformId::SentinelOne => s1ql_shape(name, base, compiled),
-        PlatformId::Exabeam => exabeam_shape(name, base, compiled),
+        PlatformId::Datadog => datadog_shape(name, base, written),
+        PlatformId::SentinelOne => s1ql_shape(name, base, written),
+        PlatformId::Exabeam => exabeam_shape(name, base, written),
         PlatformId::Harfanglab => harfanglab_shape(name, base, written),
         other => panic!("{name}: no shape for {}", other.as_str()),
     }

@@ -96,6 +96,30 @@ proof fn theorem_excludes(q: Asked, whole: Part, query: Part, entries: Part)
     assert(said(q, of@[1].part, false) == said(q, entries, true));
 }
 
+/// **Several exclusions describe an event just when one of them does**, each as it is read
+/// by itself. For Carbon Black none of them is a list of nothing but `NOT`.
+proof fn theorem_any_describes(q: Asked, entries: Part)
+    requires
+        entries.says matches Says::List { of, mixed } && !mixed && !crowded(q.dialect, of@) && (
+        forall|i: int|
+            0 <= i < of@.len() ==> (#[trigger] of@[i]).role is Should && !only_denies(
+                q.dialect,
+                of@[i].part,
+            )) && of@.len() > 0,
+    ensures
+        entries.says matches Says::List { of, .. } && (holds(q, entries) <==> exists|i: int|
+            0 <= i < of@.len() && holds(q, (#[trigger] of@[i]).part)),
+{
+    if let Says::List { of, mixed } = entries.says {
+        assert(of@[0].role is Should);
+        assert(!unstated(q.dialect, of@, mixed, true));
+        assert forall|i: int| 0 <= i < of@.len() implies said(q, (#[trigger] of@[i]).part, false)
+            == said(q, of@[i].part, true) by {
+            lemma_reads_alike(q, of@[i].part);
+        }
+    }
+}
+
 /// **The module of a query with its exclusions, each by its name, gives the events that the
 /// query's own module gives and no exclusion describes, and no others.**
 ///
