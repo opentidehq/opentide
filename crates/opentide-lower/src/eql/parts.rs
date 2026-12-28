@@ -11,7 +11,10 @@ use vstd::prelude::*;
 
 use super::condition::{Settled, fields_in, literal_of, settled};
 #[cfg(verus_keep_ghost)]
-use super::meaning::steps::{bare, fields_of, is_asked, is_rewritten_part, parts_of, place};
+use super::meaning::steps::{
+    self as meaning, bare, bare_is_part, conjuncts_in, fields_of, is_asked, is_function,
+    is_rewritten_part, parts_of, place,
+};
 use super::value::{Literal, wild};
 #[cfg(verus_keep_ghost)]
 use super::written::{head, is_written_as, lemma_part_is_smaller, parts_in};
@@ -40,10 +43,13 @@ pub(super) open(super) spec fn category_of(events: Option<Box<Events>>) -> Optio
     }
 }
 
+/// The parts of a condition, each as written.
+pub(super) open(super) spec fn as_written(parts: Seq<(Expr, bool, Expr)>) -> Seq<Expr> {
+    parts.map_values(|part: (Expr, bool, Expr)| part.2)
+}
+
 } // verus!
 /// The parts of a step's condition that `and` joins, each as written.
-// unproved(pending #5241)
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         r@.len() == parts_of(*term).len(),
@@ -51,8 +57,16 @@ pub(super) open(super) spec fn category_of(events: Option<Box<Events>>) -> Optio
 )]
 pub(super) fn conjuncts(term: &Written) -> Vec<&Expr> {
     let mut all = Vec::new();
-    if let Some(condition) = term.events.as_ref().and_then(|e| e.condition.as_ref()) {
-        gather_conjuncts(condition, &mut all);
+    if let Some(events) = &term.events {
+        if let Some(condition) = &events.condition {
+            gather_conjuncts(condition, &mut all);
+        }
+    }
+    proof! {
+        assert forall|i: int| 0 <= i < all@.len() implies *#[trigger] all@[i] == parts_of(*term)[i].2 by {
+            assert(all@.map_values(|e: &Expr| *e)[i] == as_written(parts_of(*term))[i]);
+        }
+        assert(all@.map_values(|e: &Expr| *e).len() == as_written(parts_of(*term)).len());
     }
     all
 }
@@ -384,37 +398,96 @@ fn name_of_category(events: &Option<Box<Events>>) -> Option<&String> {
 }
 
 /// Adds the parts of a condition that `and` joins, also those of a part, each as written.
-// unproved(pending #5241)
-pub(super) fn gather_conjuncts<'e>(node: &'e Expr, all: &mut Vec<&'e Expr>) {
-    if let Says::And(parts) = &unwrapped(node).says {
-        for part in parts {
-            gather_conjuncts(part, all);
+#[verus_spec(
+    ensures
+        final(all)@.map_values(|e: &Expr| *e) == old(all)@.map_values(|e: &Expr| *e) + as_written(
+            meaning::conjuncts(*node),
+        ),
+    decreases *node,
+)]
+fn gather_conjuncts<'e>(node: &'e Expr, all: &mut Vec<&'e Expr>) {
+    proof_decl! { let ghost before = all@.map_values(|e: &Expr| *e); }
+    let (core, negated) = bare_of(node);
+    proof! { bare_is_part(*node); }
+    match &core.says {
+        Says::And(of) if !negated => {
+            let mut n = 0;
+            proof! { assert(all@.map_values(|e: &Expr| *e) =~= before + as_written(conjuncts_in(*of, 0))); }
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    n <= of.len(),
+                    core.says == Says::And(*of),
+                    *core == *node || decreases_to!(*node => *core),
+                    all@.map_values(|e: &Expr| *e) == before + as_written(conjuncts_in(*of, n as nat)),
+                decreases of.len() - n,
+            ))]
+            while n < of.len() {
+                proof! {
+                    lemma_part_is_smaller(*core, n as int);
+                    assert(parts_in(*core)[n as int] == of@[n as int]);
+                }
+                gather_conjuncts(&of[n], all);
+                proof! {
+                    assert(all@.map_values(|e: &Expr| *e) =~= before + as_written(
+                        conjuncts_in(*of, (n + 1) as nat),
+                    ));
+                }
+                n += 1;
+            }
         }
-    } else {
-        all.push(node);
+        _ => {
+            all.push(node);
+            proof! { assert(all@.map_values(|e: &Expr| *e) =~= before + as_written(meaning::conjuncts(*node))); }
+        }
     }
 }
 
-/// What a condition is without the `== true` and the like that stand beside it, and
-/// without a `not` of a `not`.
-// unproved(pending #5241)
-pub(super) fn unwrapped(node: &Expr) -> &Expr {
-    let (mut same, mut at, mut holds) = (node, node, true);
-    loop {
-        let (of, truth) = match &at.says {
-            Says::Not(of) => (&**of, false),
-            Says::Compare(left, sign, right) => match beside_truth(left, *sign, right) {
-                Some(inner) => inner,
-                None => return same,
-            },
-            _ => return same,
-        };
-        at = of;
-        holds = holds == truth;
-        if holds {
-            same = at;
+/// What a condition says, and whether it says the opposite of it: it is read through `not`,
+/// `== true` and the like.
+#[verus_spec(r =>
+    ensures
+        (*r.0, r.1) == bare(*e),
+    decreases *e,
+)]
+fn bare_of(e: &Expr) -> (&Expr, bool) {
+    match &e.says {
+        Says::Not(of) => {
+            let (core, negated) = bare_of(of);
+            (core, !negated)
         }
+        Says::Compare(left, sign, right) if matches!(sign, Sign::Eq | Sign::Ne) => {
+            let differs = matches!(sign, Sign::Ne);
+            match (&left.says, &right.says) {
+                (_, Says::Bool(truth)) if calls_function(left) => {
+                    let (core, negated) = bare_of(left);
+                    (core, negated != (differs == *truth))
+                }
+                (Says::Bool(truth), _) if calls_function(right) => {
+                    let (core, negated) = bare_of(right);
+                    (core, negated != (differs == *truth))
+                }
+                _ => (e, false),
+            }
+        }
+        _ => (e, false),
     }
+}
+
+/// Whether an expression is something Elasticsearch calls a function.
+#[verus_spec(r =>
+    ensures
+        r == is_function(*e),
+)]
+fn calls_function(e: &Expr) -> bool {
+    !matches!(
+        e.says,
+        Says::Field { .. }
+            | Says::Unnamed(_)
+            | Says::Bool(_)
+            | Says::Text(_)
+            | Says::Number(_)
+            | Says::Null
+    )
 }
 
 /// The condition that `== true` and the like stand beside, and whether it is to hold.
