@@ -28,7 +28,9 @@ use crate::told::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::words::As;
-use crate::words::{Case, Depends, OnFailure, Repeats, Truth, WordPart};
+use crate::words::{Case, Truth, WordPart};
+#[cfg(verus_keep_ghost)]
+use crate::words::{Depends, OnFailure, Repeats};
 use opentide_mir::spelled::characters;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Env;
