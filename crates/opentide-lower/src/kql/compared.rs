@@ -60,11 +60,14 @@ use opentide_semantics::test::{compare, compared_with, lemma_compared_alone, sai
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Quantor, Word as _};
 
+use opentide_mir::Kind as Is;
+
 use super::convert::{
     begins, beside, cast_constant, converted, has_null, is_plain_value, one_as, text_of, texts_of,
+    whole_of,
 };
 use super::types::Type;
-use crate::form::{Choice, Constant, Op, Predicate, Term};
+use crate::form::{Choice, Constant, Duration, Op, Predicate, Term};
 use crate::profile::Profile;
 use crate::words::{Case, Elements, Truth};
 
@@ -143,6 +146,13 @@ pub(super) fn related(
         Relation::AtLeast => Op::Ge,
     };
     proof! { lemma_written_op(written@, how, op); }
+    proof_decl! { let ghost given = (left, right); }
+    let (left, right) = if matches!(how, Relation::Equal | Relation::Unequal) {
+        ticks_read(profile, left, right)
+    } else {
+        (left, right)
+    };
+    proof_decl! { let ghost read = (left, right); }
     let test = compared(profile, left, op, right, written);
     proof_decl! { let ghost made = test; }
     let r = if matches!(how, Relation::Unequal) {
@@ -153,18 +163,128 @@ pub(super) fn related(
     proof! {
         assert(turned(written@, made, r));
         assert forall|q: Asked, w: World, at: Scope, a: Comes, b: Comes|
-            #![trigger asks(q, w, at), worth_any(w, left.0, at, a), worth_any(w, right.0, at, b)]
-            q.rows == profile.says().rows && asks(q, w, at) && worth_any(w, left.0, at, a) && worth_any(w, right.0, at, b)
-                && said_of(q, written@, a, left.1, b, right.1, left.0, right.0) implies may_be(
+            #![trigger asks(q, w, at), worth_any(w, given.0.0, at, a), worth_any(w, given.1.0, at, b)]
+            q.rows == profile.says().rows && asks(q, w, at) && worth_any(w, given.0.0, at, a) && worth_any(w, given.1.0, at, b)
+                && said_of(q, written@, a, given.0.1, b, given.1.1, given.0.0, given.1.0) implies may_be(
                 w,
                 r,
                 at,
-                compared_to(q, written@, a, left.1, b, right.1, constant_in(right.0)),
+                compared_to(q, written@, a, given.0.1, b, given.1.1, constant_in(given.1.0)),
             ) by {
-            lemma_compared(q, w, at, written@, left, right, made, r, a, b);
+            assert(read == given);
+            lemma_compared(q, w, at, written@, read.0, read.1, made, r, a, b);
         }
     }
     r
+}
+
+/// `==` and `!=` of a datetime or a timespan with a number compare ticks of 100
+/// ns, a datetime's from the year 1. A constant number is written as a time or a
+/// length; beside a number that is computed, the time or length is counted.
+#[verus_spec(r =>
+    requires
+        plainly(left.0.formal()),
+        plainly(right.0.formal()),
+    ensures
+        plainly(r.0.0.formal()),
+        plainly(r.1.0.formal()),
+        !counts_ticks(left.1, right.1) ==> r.0 == left && r.1 == right,
+)]
+fn ticks_read(
+    profile: &Profile,
+    left: (Term, Type),
+    right: (Term, Type),
+) -> ((Term, Type), (Term, Type)) {
+    let ((left, lt), (right, rt)) = (left, right);
+    if matches!(lt, Type::Time | Type::Span) && rt.is_number() {
+        // A real at the right is cut, as beside a whole number.
+        let (right, rt) = real_read_as(profile, Type::Long, (right, rt));
+        if right.as_constant().is_none() {
+            return ((ticks_of(&left, lt), Type::Long), (right, rt));
+        }
+        match of_ticks(&right, lt) {
+            Some(read) => ((left, lt), (read, lt)),
+            None => ((left, lt), (right, rt)),
+        }
+    } else if matches!(rt, Type::Time | Type::Span) && lt.is_number() {
+        if left.as_constant().is_none() {
+            return ((left, lt), (ticks_of(&right, rt), Type::Long));
+        }
+        match of_ticks(&left, rt) {
+            Some(read) => ((read, rt), (right, rt)),
+            None => ((left, lt), (right, rt)),
+        }
+    } else {
+        ((left, lt), (right, rt))
+    }
+}
+
+/// The ticks from the year 1 to 1970.
+const TICKS_TO_1970: i64 = 621_355_968_000_000_000;
+
+/// A constant number of ticks as a time or a length. `None` for one that is no
+/// whole number, or past what a module holds.
+// unproved(pending #5243): the meaning is being updated
+#[verus_spec(r =>
+    ensures
+        r matches Some(x) ==> plainly(x.formal()),
+)]
+fn of_ticks(number: &Term, to: Type) -> Option<Term> {
+    let time = matches!(to, Type::Time);
+    let before = if time { TICKS_TO_1970 } else { 0 };
+    let ticks = whole_ticks(number)?;
+    let nanos = ticks.checked_sub(before)?.checked_mul(100)?;
+    Some(Term::constant(if time {
+        Constant::Time(nanos)
+    } else {
+        Constant::Duration(Duration(nanos))
+    }))
+}
+
+/// A time or a length as its number of ticks.
+// unproved(pending #5243): the meaning is being updated
+#[verus_spec(r =>
+    requires
+        plainly(of.formal()),
+    ensures
+        plainly(r.formal()),
+)]
+fn ticks_of(of: &Term, from: Type) -> Term {
+    let time = matches!(from, Type::Time);
+    let length = if time {
+        let start = Term::constant(Constant::Time(0));
+        Term::call("subtract", vec![of.again(), start])
+    } else {
+        of.again()
+    };
+    let tick = Term::constant(Constant::Duration(Duration(100)));
+    let ticks = Term::call("divide", vec![length, tick]).with("result", "truncate");
+    if time {
+        let before = Term::constant(Constant::Int(TICKS_TO_1970));
+        Term::call("add", vec![ticks, before])
+    } else {
+        ticks
+    }
+}
+
+/// The whole number that a constant is: an integer, or a real without a fraction.
+// unproved(pending #5243): the meaning is being updated
+fn whole_ticks(number: &Term) -> Option<i64> {
+    if let Some(whole) = whole_of(number) {
+        return Some(whole);
+    }
+    let Some((value, None)) = number.as_constant() else {
+        return None;
+    };
+    match value.kind {
+        Is::Real(bits) if f64::from_bits(bits).fract() == 0.0 => {
+            match cast_constant(number, Type::Long) {
+                Some(Constant::Int(whole)) => Some(whole),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
 }
 
 /// Two values compared. A dynamic one is first converted to the other's type,
@@ -1342,10 +1462,16 @@ pub(super) open spec fn also(written: Text, ta: Type, tb: Type, cb: Option<Value
     }
 }
 
+/// Whether one side is a time or a timespan and the other a number.
+pub(super) open spec fn counts_ticks(ta: Type, tb: Type) -> bool {
+    ||| (ta == Type::Time || ta == Type::Span) && number_type(tb)
+    ||| (tb == Type::Time || tb == Type::Span) && number_type(ta)
+}
+
 /// Where a comparison is said of. It leaves out where the code is known to
 /// differ: a loose side beside an `int` or a `guid` and an `int` beside a loose
-/// one, `==` of an `int` and a `real` that is computed or a text, and of a time
-/// with a whole number; a constant that the conversion of a side may read as KQL
+/// one, `==` of an `int` and a `real` that is computed or a text, and of a time or a timespan
+/// with a number; a constant that the conversion of a side may read as KQL
 /// does not; a list; and two missing sides of a test of texts.
 pub(super) open spec fn said_of(
     q: Asked,
@@ -1365,9 +1491,7 @@ pub(super) open spec fn said_of(
     &&& !(ta == Type::Int && loose(tb))
     &&& !(eq && ta == Type::Int && tb == Type::Real && !has_const(right))
     &&& !(eq && ta == Type::Int && tb == Type::Str)
-    &&& !(eq && (ta == Type::Time || ta == Type::Span) && whole_type(
-        tb,
-    ))
+    &&& !(eq && counts_ticks(ta, tb))
     // Constants.
     &&& loose(ta) && !loose(tb) && ca is Some ==> read_constant(ta, tb, ca->0) is None
     &&& ta == Type::Bool && number_type(tb) && ca is Some ==> read_constant(
