@@ -602,7 +602,8 @@ impl Lowering<'_> {
             if mode != "sed" || option("max_match").is_some() {
                 return Err(table);
             }
-            let Some((regex, new, first)) = sed(inside) else {
+            // Splunk reads its backslashes before `sed` does.
+            let Some((regex, new, first)) = sed(&unescaped(inside)) else {
                 return Err(table);
             };
             let column = Column {
@@ -706,7 +707,12 @@ impl Lowering<'_> {
         if *other {
             return Err(table);
         }
-        let number = number.as_deref().or_else(|| option(of, "limit"));
+        // Splunk refuses a number beside `limit`.
+        let stated = option(of, "limit");
+        if number.is_some() && stated.is_some() {
+            return Err(table);
+        }
+        let number = number.as_deref().or(stated);
         let limit = match number.map(str::parse::<u32>) {
             None if *parts => return Err(table),
             None => Limit::by(Who::Default, 10),
@@ -780,8 +786,12 @@ impl Lowering<'_> {
         let Does::Sort(sort) = &of.does else {
             return Err(table);
         };
-        let number = sort.number.as_deref();
-        let number = number.or_else(|| of.options.first().map(|o| o.value.as_str()));
+        // `limit` wins over a number that stands by itself, wherever they are.
+        let number = match of.options.as_slice() {
+            [] => sort.number.as_deref(),
+            [one] if one.name == "limit" => Some(one.value.as_str()),
+            _ => return Err(table),
+        };
         let limit = match number.map(str::parse::<u32>) {
             None => Some(Limit::by(Who::Default, MOST_SORTED)),
             Some(Ok(0)) => None,

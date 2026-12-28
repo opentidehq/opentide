@@ -20,5 +20,5 @@ SOURCE_FILE@0..31
       WHITESPACE@24..25 " "
       IDENTIFIER@25..31
         IDENT@25..30 "count"
-        SEARCH_WORD_TOKEN@30..31 "'"
+        FIELD_WORD@30..31 "'"
 --

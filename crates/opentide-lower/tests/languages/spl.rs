@@ -176,6 +176,36 @@ fn a_field_named_by_a_value_is_a_box() {
     }
 }
 
+/// A command whose words no module says is a box as a whole: a macro nobody
+/// gave that stands for names, a word of several parts that is not all name, a
+/// wildcard to sort by, and `head` with a number beside `limit`, which Splunk
+/// refuses. `tail` has no row for `limit`.
+#[test]
+fn a_word_of_a_table_command_that_is_not_read_is_a_box() {
+    for search in [
+        "index=main | rename `names`",
+        "index=main | rename `name` as b",
+        "index=main | rename a as b `more`",
+        "index=main | table `names`",
+        "index=main | fillnull value=x\"c\" d",
+        "index=main | sort limit=2\"a\"",
+        "index=main | sort \"a\"b",
+        "index=main | sort sum(*)",
+        "index=main | sort 2 limit=1 limit=3 a",
+        "index=main | rex (?<n>x\"y\")",
+        "index=main | head 2 limit=4",
+        "index=main | head limit=4 2",
+        "index=main | dedup host user*",
+        "index=main | table sum(`m`) host",
+        "index=main | makemv delim=`m` host",
+    ] {
+        let lowered = lower(search, &Context::default()).unwrap();
+        assert_eq!(lowered.gave_up, None, "{search}");
+        let module = lowered.module.write();
+        assert!(module.contains("\"box\""), "{search}: {module}");
+    }
+}
+
 /// A test the lowering does not know is a box, never a test of something else: no term of an
 /// event has a major breaker, and what `NOT` of such a term drops is something else.
 #[test]
