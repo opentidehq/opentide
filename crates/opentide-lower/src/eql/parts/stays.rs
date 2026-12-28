@@ -5,11 +5,11 @@ use opentide_eql::reading::{Expr, How, Says, Sign};
 use opentide_semantics::value::Text;
 use vstd::prelude::*;
 
-use super::super::meaning::steps::{is_exact, is_function};
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::steps::{
-    all_alike, alike, all_same, bare, equate_in, equates, fields_after, fields_in, fields_of,
-    holds_or, holds_or_in, is_list_or, is_one_in, is_sort, is_true, says_same,
+    alike, all_alike, all_same, bare, equate_in, equates, fields_after, fields_in, fields_of,
+    holds_or, holds_or_in, is_exact, is_folded, is_function, is_list_or, is_one_in,
+    is_rewritten_part, is_sort, is_true, says_same,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::written::{lemma_part_is_smaller, parts_in};
@@ -18,6 +18,141 @@ use super::alike::{all_one_text, exact, says_the_same};
 use super::alike::{lemma_same_fields, lemma_symmetric, lemma_transitive};
 use super::{bare_of, calls_function, same_how, same_sign};
 
+/// Whether an `or` stays in a part that names a key. That is `holds_or`, but where
+/// Elasticsearch may first fold a branch away, which the meaning leaves open: there a branch
+/// that is written never to be true is left out, as measured on `k == "x" or false`.
+#[verus_spec(r =>
+    requires
+        fields_of(bare(*part).0).len() > 0,
+        holds_or(bare(*part).0) == holds_or(*part),
+    ensures
+        forall|keys: Seq<Text>|
+            keys.contains(fields_of(bare(*part).0)[0]) && !#[trigger] is_rewritten_part(
+                bare(*part).0,
+                keys,
+            ) ==> r == holds_or(*part),
+)]
+pub(super) fn stays_in(part: &Expr) -> bool {
+    let core = bare_of(part).0;
+    if let Says::Or(branches) = &core.says {
+        let folded = some_folded(branches);
+        if folded && !one_in(core) {
+            let r = !one_in_but_never(core, branches);
+            proof! {
+                let i = choose|i: int| 0 <= i < branches@.len() && is_folded_anywhere(
+                    #[trigger] branches@[i],
+                );
+                assert forall|keys: Seq<Text>| keys.contains(fields_of(*core)[0]) implies #[trigger]
+                    is_rewritten_part(*core, keys) by {
+                    assert(is_folded(branches@[i], keys));
+                }
+            }
+            return r;
+        }
+    }
+    stays_or(part)
+}
+
+/// Whether a branch is an `and` or reads no field, which Elasticsearch may fold away.
+#[verus_spec(r =>
+    ensures
+        r ==> exists|i: int|
+            0 <= i < branches@.len() && is_folded_anywhere(#[trigger] branches@[i]),
+)]
+fn some_folded(branches: &[Expr]) -> bool {
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= branches.len(),
+        decreases branches.len() - n,
+    ))]
+    while n < branches.len() {
+        let (core, negated) = bare_of(&branches[n]);
+        if (matches!(core.says, Says::And(_)) && !negated) || names_no_field(&branches[n]) {
+            proof! { assert(is_folded_anywhere(branches@[n as int])); }
+            return true;
+        }
+        n += 1;
+    }
+    false
+}
+
+/// Whether the branches that may be true say the values of one expression.
+// unproved(no-promise): asked only where the meaning leaves the answer open
+#[verus_spec(
+    requires
+        e.says == Says::Or(*branches),
+)]
+fn one_in_but_never(e: &Expr, branches: &Vec<Expr>) -> bool {
+    let of = match first_asked(e, false) {
+        Some(asked) => {
+            if names_no_field(asked) {
+                return false;
+            }
+            asked
+        }
+        None => e,
+    };
+    all_never_or_equate(branches, of, 0)
+        || all_never_or_equate(branches, of, 1)
+        || all_never_or_equate(branches, of, 2)
+}
+
+/// Whether each branch is never true or says that `of` is one of some constants of this sort.
+// unproved(no-promise): asked only where the meaning leaves the answer open
+#[expect(clippy::ptr_arg, reason = "the invariant is of the `Vec`")]
+#[verus_spec()]
+fn all_never_or_equate(branches: &Vec<Expr>, of: &Expr, sort: u8) -> bool {
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= branches.len(),
+        decreases branches.len() - n,
+    ))]
+    while n < branches.len() {
+        if !never(&branches[n], false) && !equates_to(&branches[n], false, of, sort) {
+            return false;
+        }
+        n += 1;
+    }
+    true
+}
+
+/// Whether a condition, or where it is `negated` its negation, is written never to be true:
+/// `false`, and what `not`, `and` and `or` make of it.
+// unproved(no-promise): asked only where the meaning leaves the answer open
+#[verus_spec(
+    decreases *e,
+)]
+fn never(e: &Expr, negated: bool) -> bool {
+    match &e.says {
+        Says::Bool(value) => *value == negated,
+        Says::Not(x) => never(x, !negated),
+        Says::And(of) | Says::Or(of) => {
+            let needs_all = matches!(e.says, Says::Or(_)) != negated;
+            let mut n = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    n <= of.len(),
+                    e.says == Says::And(*of) || e.says == Says::Or(*of),
+                decreases of.len() - n,
+            ))]
+            while n < of.len() {
+                proof! {
+                    lemma_part_is_smaller(*e, n as int);
+                    assert(parts_in(*e)[n as int] == of@[n as int]);
+                }
+                if never(&of[n], negated) != needs_all {
+                    return !needs_all;
+                }
+                n += 1;
+            }
+            needs_all
+        }
+        _ => false,
+    }
+}
+
 /// Whether there is an `or`, other than one that is an `in` or one condition said again, where
 /// a condition can stand.
 #[verus_spec(r =>
@@ -25,7 +160,7 @@ use super::{bare_of, calls_function, same_how, same_sign};
         r == holds_or(*e),
     decreases *e,
 )]
-pub(super) fn stays_or(e: &Expr) -> bool {
+fn stays_or(e: &Expr) -> bool {
     match &e.says {
         Says::Or(of) => {
             if one_in(e) {
@@ -163,7 +298,8 @@ fn one_in(e: &Expr) -> bool {
         }
         None => e,
     };
-    let r = equates_to(e, false, of, 0) || equates_to(e, false, of, 1) || equates_to(e, false, of, 2);
+    let r =
+        equates_to(e, false, of, 0) || equates_to(e, false, of, 1) || equates_to(e, false, of, 2);
     proof! { lemma_one_in(*e, *of, r); }
     r
 }
@@ -430,6 +566,7 @@ pub(super) fn add_fields<'e>(e: &'e Expr, all: &mut Vec<&'e String>) {
 }
 
 /// The same of each of some parts of an expression.
+#[expect(clippy::ptr_arg, reason = "the spec is of the `Vec`")]
 #[verus_spec(
     ensures
         final(all)@.map_values(|name: &String| name@) == old(all)@.map_values(|name: &String| name@)
@@ -456,6 +593,11 @@ fn add_fields_in<'e>(of: &'e Vec<Expr>, all: &mut Vec<&'e String>) {
 }
 
 verus! {
+
+/// A branch that Elasticsearch may fold away whatever the keys are.
+spec fn is_folded_anywhere(branch: Expr) -> bool {
+    bare(branch).0.says is And && !bare(branch).1 || fields_of(branch).len() == 0
+}
 
 /// What `first_asked` finds.
 spec fn asked_by(e: Expr, negated: bool) -> Option<Expr>
@@ -744,8 +886,8 @@ proof fn lemma_no_sort(e: Expr, negated: bool, of: Expr, sort: int)
             }
         },
         Says::Among { how, values, .. } => {
-            assert forall|i: int| 0 <= i < values@.len() implies (#[trigger] values@[i]).says is Null
-                && how is In || is_sort(values@[i], 0) by {}
+            assert forall|i: int| 0 <= i < values@.len() implies is_sort(#[trigger] values@[i], 0)
+                || (values@[i].says is Null && how is In) by {}
         },
         _ => {},
     }

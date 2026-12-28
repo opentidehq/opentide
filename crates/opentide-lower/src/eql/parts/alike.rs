@@ -3,10 +3,10 @@
 use opentide_eql::reading::{Calc, Expr, How, Says, Sign};
 use vstd::prelude::*;
 
-use super::super::meaning::steps::{is_exact, is_literal, is_one_value, is_same_text, mirrored};
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::steps::{
-    all_same, fields_after, fields_in, fields_of, operator_of, same_after, same_in, says_same,
+    all_same, fields_after, fields_in, fields_of, is_exact, is_literal, is_one_value, is_same_text,
+    mirrored, operator_of, same_after, same_in, says_same,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::written::{lemma_part_is_smaller, parts_in};
@@ -24,13 +24,15 @@ pub(super) fn says_the_same(a: &Expr, b: &Expr) -> bool {
         (Says::And(of), Says::And(other)) | (Says::Or(of), Says::Or(other)) => {
             of.len() == other.len() && each_says_the_same(of, other)
         }
-        (Says::Not(x), Says::Not(y)) => says_the_same(x, y),
-        (Says::Compare(left, sign, right), Says::Compare(l, s, r)) => {
-            (same_sign(*s, *sign) && says_the_same(left, l) && says_the_same(right, r))
-                || (same_sign(*s, turned(*sign))
+        (Says::Not(of), Says::Not(other)) => says_the_same(of, other),
+        (Says::Compare(left, sign, right), Says::Compare(at_left, at_sign, at_right)) => {
+            (same_sign(*at_sign, *sign)
+                && says_the_same(left, at_left)
+                && says_the_same(right, at_right))
+                || (same_sign(*at_sign, turned(*sign))
                     && (literal(left) || literal(right))
-                    && says_the_same(left, r)
-                    && says_the_same(right, l))
+                    && says_the_same(left, at_right)
+                    && says_the_same(right, at_left))
         }
         (
             Says::Among {
@@ -40,59 +42,73 @@ pub(super) fn says_the_same(a: &Expr, b: &Expr) -> bool {
                 values,
             },
             Says::Among {
-                of: o,
-                negated: n,
-                how: h,
-                values: v,
+                of: other,
+                negated: turned_down,
+                how: written,
+                values: others,
             },
         ) => {
-            if *n != *negated || !says_the_same(of, o) {
+            if *turned_down != *negated || !says_the_same(of, other) {
                 return false;
             }
-            let (one, other) = (one_value(*how, values), one_value(*h, v));
-            let as_written = same_how(*h, *how)
+            let (one, two) = (one_value(*how, values), one_value(*written, others));
+            let as_written = same_how(*written, *how)
                 && if one {
-                    other && same_text(&values[0], &v[0])
+                    two && same_text(&values[0], &others[0])
                 } else {
-                    values.len() == v.len() && each_says_the_same(values, v)
+                    values.len() == others.len() && each_says_the_same(values, others)
                 };
             as_written
-                || (one && other && {
+                || (one && two && {
                     let operator = operator(*how, &values[0]);
                     operator != 0
-                        && operator == self::operator(*h, &v[0])
-                        && same_text(&values[0], &v[0])
+                        && operator == self::operator(*written, &others[0])
+                        && same_text(&values[0], &others[0])
                 })
         }
         (Says::Null, Says::Null) => true,
-        (Says::Bool(x), Says::Bool(y)) => *x == *y,
-        (Says::Text(x), Says::Text(y)) | (Says::Number(x), Says::Number(y)) => x == y,
+        (Says::Bool(one), Says::Bool(other)) => *one == *other,
+        (Says::Text(one), Says::Text(other)) | (Says::Number(one), Says::Number(other)) => {
+            one == other
+        }
         (
             Says::Field { name, optional },
             Says::Field {
-                name: n,
-                optional: o,
+                name: other,
+                optional: second,
             },
-        ) => n == name && *o == *optional,
-        (Says::Signed { minus, of }, Says::Signed { minus: m, of: o }) => {
-            *m == *minus && says_the_same(of, o)
-        }
-        (Says::Math(first, rest), Says::Math(f, r)) => {
-            says_the_same(first, f) && rest.len() == r.len() && each_says_the_same_after(rest, r)
+        ) => other == name && *second == *optional,
+        (
+            Says::Signed { minus, of },
+            Says::Signed {
+                minus: second,
+                of: other,
+            },
+        ) => *second == *minus && says_the_same(of, other),
+        (Says::Math(first, rest), Says::Math(other, after)) => {
+            says_the_same(first, other)
+                && rest.len() == after.len()
+                && each_says_the_same_after(rest, after)
         }
         (
             Says::Call { name, folded, args },
             Says::Call {
-                name: n,
-                folded: f,
-                args: other,
+                name: written,
+                folded: second,
+                args: others,
             },
-        ) => n == name && *f == *folded && args.len() == other.len() && each_says_the_same(args, other),
+        ) => {
+            written == name
+                && *second == *folded
+                && args.len() == others.len()
+                && each_says_the_same(args, others)
+        }
         _ => false,
     }
 }
 
 /// The same of two lists of expressions, place by place.
+#[expect(clippy::ptr_arg, reason = "the spec is of the `Vec`")]
 #[verus_spec(r =>
     requires
         of@.len() == other@.len(),
@@ -117,6 +133,7 @@ fn each_says_the_same(of: &Vec<Expr>, other: &Vec<Expr>) -> bool {
 }
 
 /// The same for the operands after the first of some arithmetic, and their operators.
+#[expect(clippy::ptr_arg, reason = "the spec is of the `Vec`")]
 #[verus_spec(r =>
     requires
         of@.len() == other@.len(),
@@ -472,11 +489,7 @@ pub(super) proof fn lemma_transitive(a: Expr, b: Expr, c: Expr)
         (Says::Not(x), Says::Not(y), Says::Not(z)) => {
             lemma_transitive(*x, *y, *z);
         },
-        (
-            Says::Compare(left, sign, right),
-            Says::Compare(l, s, r),
-            Says::Compare(l2, s2, r2),
-        ) => {
+        (Says::Compare(left, sign, right), Says::Compare(l, s, r), Says::Compare(l2, s2, r2)) => {
             let first = s == sign && says_same(*left, *l) && says_same(*right, *r);
             let second = s2 == s && says_same(*l, *l2) && says_same(*r, *r2);
             if first && second {

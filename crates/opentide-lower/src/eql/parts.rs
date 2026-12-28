@@ -15,12 +15,13 @@ mod stays;
 use super::condition::{Settled, fields_in, literal_of, settled};
 #[cfg(verus_keep_ghost)]
 use super::meaning::steps::{
-    self as meaning, bare, bare_is_part, conjuncts_in, fields_of, is_asked, is_function,
-    is_rewritten_part, parts_of, place,
+    self as meaning, bare, bare_is_part, conjuncts_in, fields_of, holds_or, is_asked, is_function,
+    is_rewritten_part, parts_of, place, reads_only,
 };
 use super::value::{Literal, wild};
 #[cfg(verus_keep_ghost)]
 use super::written::{head, is_written_as, lemma_part_is_smaller, parts_in};
+use stays::{add_fields, stays_in};
 
 verus! {
 
@@ -51,6 +52,73 @@ pub(super) open(super) spec fn as_written(parts: Seq<(Expr, bool, Expr)>) -> Seq
     parts.map_values(|part: (Expr, bool, Expr)| part.2)
 }
 
+/// A part names the fields that what it says names.
+proof fn lemma_fields_of_bare(e: Expr)
+    ensures
+        fields_of(bare(e).0) == fields_of(e),
+    decreases e,
+{
+    match e.says {
+        Says::Not(x) => {
+            lemma_fields_of_bare(*x);
+        },
+        Says::Compare(left, _, right) => {
+            lemma_fields_of_bare(*left);
+            lemma_fields_of_bare(*right);
+            if right.says is Bool {
+                assert(fields_of(*left) + fields_of(*right) =~= fields_of(*left));
+            }
+            if left.says is Bool {
+                assert(fields_of(*left) + fields_of(*right) =~= fields_of(*right));
+            }
+        },
+        _ => {},
+    }
+}
+
+/// An `or` stays in a part exactly where one stays in what it says.
+proof fn lemma_holds_or_bare(e: Expr)
+    ensures
+        holds_or(bare(e).0) == holds_or(e),
+    decreases e,
+{
+    match e.says {
+        Says::Not(x) => {
+            lemma_holds_or_bare(*x);
+        },
+        Says::Compare(left, _, right) => {
+            lemma_holds_or_bare(*left);
+            lemma_holds_or_bare(*right);
+            if right.says is Bool {
+                assert(!holds_or(*right));
+            }
+            if left.says is Bool {
+                assert(!holds_or(*left));
+            }
+        },
+        _ => {},
+    }
+}
+
+/// The first place is the one that holds the name with none before it.
+proof fn lemma_place(names: Seq<Text>, name: Text, n: int)
+    requires
+        0 <= n < names.len(),
+        names[n] == name,
+        forall|i: int| 0 <= i < n ==> #[trigger] names[i] != name,
+    ensures
+        place(names, name) == n,
+    decreases n,
+{
+    if n > 0 {
+        assert(names[0] != name);
+        assert forall|i: int| 0 <= i < n - 1 implies #[trigger] names.drop_first()[i] != name by {
+            assert(names.drop_first()[i] == names[i + 1]);
+        }
+        lemma_place(names.drop_first(), name, n - 1);
+    }
+}
+
 } // verus!
 /// The parts of a step's condition that `and` joins, each as written.
 #[verus_spec(r =>
@@ -60,6 +128,7 @@ pub(super) open(super) spec fn as_written(parts: Seq<(Expr, bool, Expr)>) -> Seq
 )]
 pub(super) fn conjuncts(term: &Written) -> Vec<&Expr> {
     let mut all = Vec::new();
+    #[expect(clippy::collapsible_if, reason = "Verus reads no `let` chain")]
     if let Some(events) = &term.events {
         if let Some(condition) = &events.condition {
             gather_conjuncts(condition, &mut all);
@@ -75,9 +144,7 @@ pub(super) fn conjuncts(term: &Written) -> Vec<&Expr> {
 }
 
 /// The place of the key that a part of a step's condition names first, where the other steps
-/// are asked the part too: it names keys alone and has no `or`.
-// unproved(pending #5241)
-#[verus_verify(external_body)]
+/// are asked the part too: it names keys alone and has no `or` that stays one.
 #[verus_spec(r =>
     ensures
         ({
@@ -90,13 +157,104 @@ pub(super) fn conjuncts(term: &Written) -> Vec<&Expr> {
         }),
 )]
 pub(super) fn asked_place(part: &Expr, names: &[Option<String>]) -> Option<usize> {
-    let place_of = |name: &String| names.iter().position(|n| n.as_ref() == Some(name));
-    let fields = fields_in(part);
-    // What has an `or` is asked of its own step only.
-    if alternative(part) || fields.iter().any(|(name, _)| place_of(name).is_none()) {
+    let mut fields = Vec::new();
+    add_fields(part, &mut fields);
+    proof_decl! {
+        let ghost (core, keys) = (bare(*part).0, named(names@));
+        let ghost read = fields@.map_values(|name: &String| name@);
+        let ghost all = forall|i: int| 0 <= i < names@.len() ==> #[trigger] names@[i] is Some;
+    }
+    proof! {
+        assert(read =~= fields_of(*part));
+        lemma_fields_of_bare(*part);
+        lemma_holds_or_bare(*part);
+    }
+    if fields.is_empty() {
         return None;
     }
-    place_of(&fields.first()?.0)
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= fields.len(),
+            keys == named(names@),
+            all == (forall|i: int| 0 <= i < names@.len() ==> #[trigger] names@[i] is Some),
+            read == fields@.map_values(|name: &String| name@),
+            read == fields_of(core),
+            core == bare(*part).0,
+            all ==> forall|i: int| 0 <= i < n ==> keys.contains(#[trigger] read[i]),
+        decreases fields.len() - n,
+    ))]
+    while n < fields.len() {
+        proof! { assert(read[n as int] == fields@[n as int]@); }
+        #[expect(clippy::question_mark, reason = "the proof stands before the return")]
+        if place_of(fields[n], names).is_none() {
+            proof! {
+                assert(all ==> !reads_only(core, keys)) by {
+                    if all && reads_only(core, keys) {
+                        assert(keys.contains(fields_of(core)[n as int]));
+                    }
+                }
+            }
+            return None;
+        }
+        n += 1;
+    }
+    // What has an `or` that stays one is asked of its own step only.
+    let stays = stays_in(part);
+    let r = if stays {
+        None
+    } else {
+        place_of(fields[0], names)
+    };
+    proof! {
+        assert(read[0] == fields@[0]@);
+        if all {
+            assert(reads_only(core, keys));
+            assert(keys.contains(read[0]));
+        }
+    }
+    r
+}
+
+/// The first place of a name among the names of the keys.
+#[verus_spec(r =>
+    ensures
+        (forall|i: int| 0 <= i < names@.len() ==> #[trigger] names@[i] is Some) ==> {
+            &&& r is Some <==> named(names@).contains(name@)
+            &&& r matches Some(p) ==> p < names@.len() && p == place(named(names@), name@)
+        },
+)]
+fn place_of(name: &String, names: &[Option<String>]) -> Option<usize> {
+    proof_decl! {
+        let ghost keys = named(names@);
+        let ghost all = forall|i: int| 0 <= i < names@.len() ==> #[trigger] names@[i] is Some;
+    }
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= names.len(),
+            keys == named(names@),
+            all == (forall|i: int| 0 <= i < names@.len() ==> #[trigger] names@[i] is Some),
+            all ==> forall|i: int| 0 <= i < n ==> #[trigger] keys[i] != name@,
+        decreases names.len() - n,
+    ))]
+    while n < names.len() {
+        let found = match &names[n] {
+            Some(key) => key == name,
+            None => false,
+        };
+        if found {
+            proof! {
+                assert(keys[n as int] == name@);
+                if all {
+                    lemma_place(keys, name@, n as int);
+                }
+            }
+            return Some(n);
+        }
+        n += 1;
+    }
+    None
 }
 
 /// Whether two expressions are written alike, wherever each stands.
@@ -182,7 +340,9 @@ fn directly_in(e: &Expr) -> Vec<&Expr> {
                 }
             }
         }
-        Says::Lineage { of: Some(events), .. } => {
+        Says::Lineage {
+            of: Some(events), ..
+        } => {
             if let Some(condition) = &events.condition {
                 all.push(condition);
             }
@@ -370,6 +530,10 @@ fn same_operators(one: &[(Calc, Expr)], other: &[(Calc, Expr)]) -> bool {
 }
 
 /// Whether two lineages name the same category, or neither names one.
+#[expect(
+    clippy::ref_option,
+    reason = "the spec is of the `Option` the query has"
+)]
 #[verus_spec(r =>
     ensures
         r == (category_of(*one) == category_of(*other)),
@@ -383,6 +547,10 @@ fn same_category(one: &Option<Box<Events>>, other: &Option<Box<Events>>) -> bool
 }
 
 /// The name of the category some events are of.
+#[expect(
+    clippy::ref_option,
+    reason = "the spec is of the `Option` the query has"
+)]
 #[verus_spec(r =>
     ensures
         match r {
@@ -885,6 +1053,64 @@ mod tests {
             panic!("{source}");
         };
         events.condition.unwrap()
+    }
+
+    /// Whether a part is asked of the other steps, whose keys are `k` and `j`.
+    fn asked(part: &str) -> bool {
+        let keys = [Some("k".to_owned()), Some("j".to_owned())];
+        asked_place(&condition(part), &keys).is_some()
+    }
+
+    #[test]
+    fn a_part_is_asked_where_the_first_key_it_names_stands() {
+        let keys = [Some("k".to_owned()), None, Some("j".to_owned())];
+        let place = |part| asked_place(&condition(part), &keys);
+        assert_eq!(place("k == \"x\""), Some(0));
+        assert_eq!(place("concat(j, k) == \"qx\""), Some(2));
+        assert_eq!(place("k == a"), None);
+        assert_eq!(place("true"), None);
+    }
+
+    #[test]
+    fn an_or_stays_in_a_part_where_the_meaning_says() {
+        for part in [
+            "\"a\" > k or k < \"a\"",
+            "not startsWith(k, \"a\") or startsWith(k, \"a\") == false",
+            "k in (null) or k == \"x\"",
+            "k == 1 or k == 1 + 0",
+            "k == 1 or k == -(1 + 0)",
+            "stringContains(k : (\"a\", \"b\"), \"t\")",
+            "length(k : (\"a\", \"b\")) == 1",
+            "-(k : (\"a\", \"b\")) == 1",
+            "k + length(k : (\"a\", \"b\")) == 1",
+            "(k == 1 or k > 2) in (true)",
+            "k == (child of [x where other])",
+        ] {
+            assert!(asked(part), "{part}");
+        }
+        for part in [
+            "k == \"x\" or not (k == \"y\" or true)",
+            "not (k == \"x\" or not (k == \"y\" or true))",
+            "k in~ (\"x*\") or k like~ \"x*\"",
+            "not (k == 1 and (concat(\"a\") == \"x\" or concat(\"a\") == \"y\"))",
+            "k : 1",
+            "k : (1, 1)",
+            "k like~ (1, 1)",
+            "k : (null, null) or k == \"x\"",
+            "k in~ (1, 1) or k like~ (1, 1)",
+            "k == \"x\" or 1 == 2",
+        ] {
+            assert!(!asked(part), "{part}");
+        }
+    }
+
+    #[test]
+    fn a_branch_written_never_to_be_true_is_left_out() {
+        assert!(asked("k == \"x\" or false"));
+        assert!(asked("k == \"x\" or (k == \"y\" and false)"));
+        assert!(asked("k == \"x\" or (not true and k == \"y\")"));
+        assert!(!asked("k == \"x\" or true"));
+        assert!(!asked("k == \"x\" or (k == \"y\" and k == \"z\")"));
     }
 
     #[test]
