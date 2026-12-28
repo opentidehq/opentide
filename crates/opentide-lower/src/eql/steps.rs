@@ -31,7 +31,7 @@ use super::meaning::steps::{
     Log, asked_at, asks_same, bare, bare_is_part, conjuncts as conjuncts_said, conjuncts_in,
     field_of, fields_of, has_required, is_asked as is_asked_part, is_carried, is_event_of,
     is_of_asked, is_of_step, is_required, is_rewritten, is_rewritten_part, key_value, key_values,
-    keys_at, meets_asked, meets_carried, names_of, parts_of, place, place_of, time_of,
+    keys_at, meets_asked, meets_carried, names_of, parts_of, place, place_of, reads_only, time_of,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Asked, is_of, matches, selects, value_of};
@@ -854,10 +854,10 @@ impl Work<'_, '_> {
             is_named(by.names@, keys_at(shared, terms[step as int])),
             are_fields(shared, terms),
             are_paired(shared, terms),
-            are_asked(asked@, shared, terms),
+            are_parts(asked@, shared, terms),
         ensures
             final(self).goes_on(*old(self)),
-            drafts(r, old(self).names(), both(so_far, old(self).meets_all(shared, terms, step as int))),
+            drafts(r, old(self).names(), both(so_far, old(self).meets_entries(shared, terms, asked@, step as int))),
     )]
     pub(super) fn with_keys(
         &mut self,
@@ -885,7 +885,7 @@ impl Work<'_, '_> {
                 is_named(by.names@, keys_at(shared, terms[step as int])),
                 are_fields(shared, terms),
                 are_paired(shared, terms),
-                are_asked(asked@, shared, terms),
+                are_parts(asked@, shared, terms),
                 forall|w: World, row: Record|
                     admits(w.module, w.env) ==> #[trigger] now(w, row) == (so_far(w, row) && was.meets_others(
                         mine,
@@ -902,7 +902,7 @@ impl Work<'_, '_> {
                 let ghost before = now;
             }
             proof! {
-                assert(is_carried_as(one, shared, terms));
+                assert(is_part_as(one, shared, terms));
                 lemma_asked_key(one, shared, terms, step as int);
                 assert(by.names@[one.place as int] is Some);
             }
@@ -939,10 +939,8 @@ impl Work<'_, '_> {
             i += 1;
         }
         proof! {
-            let all = both(so_far, was.meets_all(shared, terms, step as int));
-            assert forall|w: World, row: Record| admits(w.module, w.env) implies #[trigger] now(w, row) == all(w, row) by {
-                lemma_meets_all(was, w, row, asked@, shared, terms, step as int);
-            }
+            let all = both(so_far, was.meets_entries(shared, terms, asked@, step as int));
+            assert forall|w: World, row: Record| admits(w.module, w.env) implies #[trigger] now(w, row) == all(w, row) by {}
             lemma_same(plan, names, now, all);
         }
         plan
@@ -1204,9 +1202,9 @@ fn need(terms: &[Written], keys: &mut [By], place: usize) {
                 keys_at(shared, terms@[j]),
             ),
         are_fields(shared, terms@),
-        none_rewritten(shared, terms@),
     ensures
-        are_asked(r@, shared, terms@),
+        are_parts(r@, shared, terms@),
+        none_rewritten(shared, terms@) ==> are_asked(r@, shared, terms@),
 )]
 pub(super) fn of_keys<'e>(terms: &'e [Written], keys: &[By]) -> Vec<KeyAsked<'e>> {
     let mut all: Vec<KeyAsked<'e>> = Vec::new();
@@ -1221,9 +1219,10 @@ pub(super) fn of_keys<'e>(terms: &'e [Written], keys: &[By]) -> Vec<KeyAsked<'e>
                     keys_at(shared, terms@[j]),
                 ),
             are_fields(shared, terms@),
-            none_rewritten(shared, terms@),
-            forall|k: int| 0 <= k < all@.len() ==> is_carried_as(#[trigger] all@[k], shared, terms@),
-            forall|j: int, i: int|
+            are_parts(all@, shared, terms@),
+            none_rewritten(shared, terms@) ==> forall|k: int|
+                0 <= k < all@.len() ==> is_carried_as(#[trigger] all@[k], shared, terms@),
+            none_rewritten(shared, terms@) ==> forall|j: int, i: int|
                 0 <= j < step && !terms@[j].missing && #[trigger] is_carried(shared, terms@[j], i)
                     ==> is_found(all@, shared, terms@, j, i),
         decreases terms@.len() - step,
@@ -1243,12 +1242,13 @@ pub(super) fn of_keys<'e>(terms: &'e [Written], keys: &[By]) -> Vec<KeyAsked<'e>
                     forall|m: int| 0 <= m < parts@.len() ==> *#[trigger] parts@[m] == parts_of(terms@[step as int])[m].2,
                     is_named(names@, keys_at(shared, terms@[step as int])),
                     are_fields(shared, terms@),
-                    none_rewritten(shared, terms@),
-                    forall|k: int| 0 <= k < all@.len() ==> is_carried_as(#[trigger] all@[k], shared, terms@),
-                    forall|j: int, m: int|
+                    are_parts(all@, shared, terms@),
+                    none_rewritten(shared, terms@) ==> forall|k: int|
+                        0 <= k < all@.len() ==> is_carried_as(#[trigger] all@[k], shared, terms@),
+                    none_rewritten(shared, terms@) ==> forall|j: int, m: int|
                         0 <= j < step && !terms@[j].missing && #[trigger] is_carried(shared, terms@[j], m)
                             ==> is_found(all@, shared, terms@, j, m),
-                    forall|m: int|
+                    none_rewritten(shared, terms@) ==> forall|m: int|
                         0 <= m < i && #[trigger] is_carried(shared, terms@[step as int], m)
                             ==> is_found(all@, shared, terms@, step as int, m),
                 decreases parts@.len() - i,
@@ -1269,7 +1269,10 @@ pub(super) fn of_keys<'e>(terms: &'e [Written], keys: &[By]) -> Vec<KeyAsked<'e>
                         proof! {
                             let one = all@[all@.len() - 1];
                             assert(stands_for(one, shared, terms@, step as int, i as int));
-                            assert(is_carried_as(one, shared, terms@));
+                            assert(is_part_as(one, shared, terms@));
+                            if none_rewritten(shared, terms@) {
+                                assert(is_carried_as(one, shared, terms@));
+                            }
                         }
                     }
                 }
@@ -1279,7 +1282,7 @@ pub(super) fn of_keys<'e>(terms: &'e [Written], keys: &[By]) -> Vec<KeyAsked<'e>
                         all@, shared, terms@, j, m) by {
                         lemma_still_found(before, all@, shared, terms@, j, m);
                     }
-                    if is_carried(shared, terms@[step as int], i as int) {
+                    if none_rewritten(shared, terms@) && is_carried(shared, terms@[step as int], i as int) {
                         assert(stands_for(all@[all@.len() - 1], shared, terms@, step as int, i as int));
                     }
                 }
@@ -1290,7 +1293,8 @@ pub(super) fn of_keys<'e>(terms: &'e [Written], keys: &[By]) -> Vec<KeyAsked<'e>
     }
     proof! {
         assert forall|j: int, i: int|
-            0 <= j < terms@.len() && !terms@[j].missing && #[trigger] is_carried(shared, terms@[j], i)
+            none_rewritten(shared, terms@) && 0 <= j < terms@.len() && !terms@[j].missing
+                && #[trigger] is_carried(shared, terms@[j], i)
             implies exists|k: int| 0 <= k < all@.len() && stands_for(#[trigger] all@[k], shared, terms@, j, i) by {
             assert(is_found(all@, shared, terms@, j, i));
         }
@@ -2074,9 +2078,11 @@ proof fn lemma_in_category(work: Work, r: Predicate, column: Term, key: Seq<char
 }
 
 // What is asked of the keys.
-/// Whether no step has a part that Elasticsearch may read otherwise than the meaning says.
+/// Whether no step with an event has a part that Elasticsearch may read otherwise than the
+/// meaning says.
 pub(super) open(super) spec fn none_rewritten(shared: Seq<Key>, terms: Seq<Written>) -> bool {
-    forall|j: int| 0 <= j < terms.len() ==> !is_rewritten(shared, #[trigger] terms[j])
+    forall|j: int|
+        0 <= j < terms.len() && !terms[j].missing ==> !is_rewritten(shared, #[trigger] terms[j])
 }
 
 /// Whether this is part `i` of step `j`, asked of the key it names first.
@@ -2109,6 +2115,37 @@ pub(super) open(super) spec fn is_carried_as(
             one.step as int,
             i,
         )
+}
+
+/// Whether this is a part of a step with an event, asked of the key it names first, which
+/// reads keys alone.
+pub(super) open(super) spec fn is_part_as(
+    one: KeyAsked,
+    shared: Seq<Key>,
+    terms: Seq<Written>,
+) -> bool {
+    &&& one.step < terms.len()
+    &&& !terms[one.step as int].missing
+    &&& exists|i: int|
+        0 <= i < parts_of(terms[one.step as int]).len() && #[trigger] stands_for(
+            one,
+            shared,
+            terms,
+            one.step as int,
+            i,
+        ) && reads_only(
+            parts_of(terms[one.step as int])[i].0,
+            names_of(keys_at(shared, terms[one.step as int])),
+        )
+}
+
+/// Whether each of these is such a part.
+pub(super) open(super) spec fn are_parts(
+    all: Seq<KeyAsked>,
+    shared: Seq<Key>,
+    terms: Seq<Written>,
+) -> bool {
+    forall|k: int| 0 <= k < all.len() ==> is_part_as(#[trigger] all[k], shared, terms)
 }
 
 /// Whether these are the parts that are carried, all of them and no others.
@@ -2166,6 +2203,17 @@ impl Work<'_, '_> {
             forall|j: int, i: int|
                 0 <= j < terms.len() && !terms[j].missing && is_carried(shared, terms[j], i)
                     ==> #[trigger] meets_asked(self.log_of(w), shared, terms, n, j, i, row)
+    }
+
+    /// Whether an event of step `n` meets every entry that the step does not ask itself.
+    pub(super) closed spec fn meets_entries(
+        self,
+        shared: Seq<Key>,
+        terms: Seq<Written>,
+        asked: Seq<KeyAsked>,
+        n: int,
+    ) -> Asks {
+        self.meets_others(names_of(keys_at(shared, terms[n])), asked, n, asked.len() as int)
     }
 
     /// Whether an event meets one of them, read for a step with these keys.
@@ -2295,14 +2343,17 @@ proof fn lemma_part(
     requires
         0 <= j < terms.len(),
         0 <= i < parts_of(terms[j]).len(),
+        !terms[j].missing,
         is_named(names, keys_at(shared, terms[j])),
         are_fields(shared, terms),
-        none_rewritten(shared, terms),
     ensures
         bare(parts_of(terms[j])[i].2).0 == parts_of(terms[j])[i].0,
         named(names) == names_of(keys_at(shared, terms[j])),
         forall|m: int| 0 <= m < names.len() ==> #[trigger] names[m] is Some,
-        !is_rewritten_part(parts_of(terms[j])[i].0, names_of(keys_at(shared, terms[j]))),
+        none_rewritten(shared, terms) ==> !is_rewritten_part(
+            parts_of(terms[j])[i].0,
+            names_of(keys_at(shared, terms[j])),
+        ),
 {
     let term = terms[j];
     let keys = keys_at(shared, term);
@@ -2320,11 +2371,13 @@ proof fn lemma_part(
             assert(keys_at(shared, terms[j])[m].field is Some);
         }
     }
-    assert(!is_rewritten(shared, terms[j]));
-    assert(!is_rewritten_part(conjuncts_said(condition)[i].0, names_of(keys)));
+    if none_rewritten(shared, terms) {
+        assert(!is_rewritten(shared, terms[j]));
+        assert(!is_rewritten_part(conjuncts_said(condition)[i].0, names_of(keys)));
+    }
 }
 
-/// The key that a carried part names first is in its place.
+/// The key that a part of keys alone names first is in its place.
 proof fn lemma_first_key(
     shared: Seq<Key>,
     terms: Seq<Written>,
@@ -2341,7 +2394,7 @@ proof fn lemma_first_key(
         ({
             let part = parts_of(terms[j])[i].0;
             let of = names_of(keys_at(shared, terms[j]));
-            is_asked_part(part, of) ==> {
+            reads_only(part, of) ==> {
                 let p = place(of, fields_of(part)[0]);
                 &&& 0 <= p < names.len()
                 &&& names[p] matches Some(name) && name@ == fields_of(part)[0]
@@ -2351,7 +2404,7 @@ proof fn lemma_first_key(
     let part = parts_of(terms[j])[i].0;
     let keys = keys_at(shared, terms[j]);
     let of = names_of(keys);
-    if is_asked_part(part, of) {
+    if reads_only(part, of) {
         assert(of.contains(fields_of(part)[0]));
         lemma_found(of, fields_of(part)[0]);
         let p = place(of, fields_of(part)[0]);
@@ -2363,7 +2416,7 @@ proof fn lemma_first_key(
 /// The key a carried part is read by is one of every step's.
 proof fn lemma_asked_key(one: KeyAsked, shared: Seq<Key>, terms: Seq<Written>, n: int)
     requires
-        is_carried_as(one, shared, terms),
+        is_part_as(one, shared, terms),
         are_paired(shared, terms),
         0 <= n < terms.len(),
     ensures
@@ -2371,7 +2424,8 @@ proof fn lemma_asked_key(one: KeyAsked, shared: Seq<Key>, terms: Seq<Written>, n
 {
     let j = one.step as int;
     let i = choose|i: int|
-        is_carried(shared, terms[j], i) && #[trigger] stands_for(one, shared, terms, j, i);
+        0 <= i < parts_of(terms[j]).len() && #[trigger] stands_for(one, shared, terms, j, i)
+            && reads_only(parts_of(terms[j])[i].0, names_of(keys_at(shared, terms[j])));
     let part = parts_of(terms[j])[i].0;
     let of = names_of(keys_at(shared, terms[j]));
     assert(of.contains(fields_of(part)[0]));
@@ -2468,7 +2522,7 @@ proof fn lemma_meets_each(
 }
 
 /// Asking each part that a step does not ask itself is what `meets_asked` says of all.
-proof fn lemma_meets_all(
+pub(super) proof fn lemma_meets_all(
     work: Work,
     w: World,
     row: Record,
@@ -2482,12 +2536,10 @@ proof fn lemma_meets_all(
         0 <= n < terms.len(),
         !terms[n].missing,
     ensures
-        work.meets_all(shared, terms, n)(w, row) == work.meets_others(
-            names_of(keys_at(shared, terms[n])),
-            asked,
-            n,
-            asked.len() as int,
-        )(w, row),
+        work.meets_all(shared, terms, n)(w, row) == work.meets_entries(shared, terms, asked, n)(
+            w,
+            row,
+        ),
 {
     let mine = names_of(keys_at(shared, terms[n]));
     let others = work.meets_others(mine, asked, n, asked.len() as int)(w, row);
@@ -2512,6 +2564,55 @@ proof fn lemma_meets_all(
                 i,
             ) implies #[trigger] meets_asked(work.log_of(w), shared, terms, n, j, i, row) by {
             lemma_meets_each(work, w, row, asked, shared, terms, n, j, i);
+        }
+    }
+}
+
+/// What the entries ask is the same in two states of one query that show the same log.
+pub(super) proof fn lemma_same_entries(
+    one: Work,
+    two: Work,
+    w: World,
+    row: Record,
+    shared: Seq<Key>,
+    terms: Seq<Written>,
+    asked: Seq<KeyAsked>,
+    n: int,
+)
+    requires
+        one.log_of(w) == two.log_of(w),
+    ensures
+        one.meets_entries(shared, terms, asked, n)(w, row) == two.meets_entries(
+            shared,
+            terms,
+            asked,
+            n,
+        )(w, row),
+{
+    let mine = names_of(keys_at(shared, terms[n]));
+    let len = asked.len() as int;
+    if one.meets_others(mine, asked, n, len)(w, row) {
+        assert forall|k: int| 0 <= k < len implies #[trigger] two.other_met(
+            mine,
+            asked,
+            n,
+            k,
+            w,
+            row,
+        ) by {
+            assert(one.other_met(mine, asked, n, k, w, row));
+        }
+    }
+    if two.meets_others(mine, asked, n, len)(w, row) {
+        assert forall|k: int| 0 <= k < len implies #[trigger] one.other_met(
+            mine,
+            asked,
+            n,
+            k,
+            w,
+            row,
+        ) by {
+            assert(two.other_met(mine, asked, n, k, w, row));
         }
     }
 }
@@ -2561,6 +2662,27 @@ impl Work<'_, '_> {
                     terms,
                     n,
                 )(w, row)
+            }
+    }
+}
+
+impl Work<'_, '_> {
+    /// What the plan of step `n` asks of an event where `asked` are the parts that are asked
+    /// of the keys: `event_asks` where they are all that are carried.
+    pub(super) open(super) spec fn entry_asks(
+        self,
+        shared: Seq<Key>,
+        terms: Seq<Written>,
+        n: int,
+        by: By,
+        optional: bool,
+        asked: Seq<KeyAsked>,
+    ) -> Asks {
+        |w: World, row: Record|
+            {
+                &&& self.step_asks(terms[n], by, optional, true)(w, row)
+                &&& !terms[n].missing ==> self.of_asked(shared, terms, n)(w, row)
+                    && self.meets_entries(shared, terms, asked, n)(w, row)
             }
     }
 }

@@ -140,10 +140,10 @@ pub(super) fn conjuncts(term: &Written) -> Vec<&Expr> {
     ensures
         ({
             let (core, keys) = (bare(*part).0, named(names@));
-            (forall|i: int| 0 <= i < names@.len() ==> #[trigger] names@[i] is Some)
-                && !is_rewritten_part(core, keys) ==> {
-                &&& r is Some <==> is_asked(core, keys)
+            (forall|i: int| 0 <= i < names@.len() ==> #[trigger] names@[i] is Some) ==> {
+                &&& !is_rewritten_part(core, keys) ==> (r is Some <==> is_asked(core, keys))
                 &&& r matches Some(p) ==> p < names@.len() && p == place(keys, fields_of(core)[0])
+                    && reads_only(core, keys)
             }
         }),
 )]

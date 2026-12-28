@@ -38,9 +38,9 @@ use super::steps::{
 };
 #[cfg(verus_keep_ghost)]
 use super::steps::{
-    are_asked, are_categories, are_fields, are_paired, are_taken_apart, asks_no_time, has_keys,
-    have_brackets, is_named, lemma_asks_own, lemma_is_step, needed_of, none_optional,
-    none_rewritten,
+    are_asked, are_categories, are_fields, are_paired, are_parts, are_taken_apart, asks_no_time,
+    has_keys, have_brackets, is_named, lemma_asks_own, lemma_is_step, lemma_meets_all,
+    lemma_same_entries, needed_of, none_optional,
 };
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -130,16 +130,20 @@ impl Work<'_, '_> {
             have_brackets(terms),
             are_fields(shared, terms),
             are_paired(shared, terms),
-            none_rewritten(shared, terms),
             asks_no_time(category_field(old(self).context), shared, terms, n as int),
             !optional ==> none_optional(shared, terms),
             is_named(by.names@, keys_at(shared, terms[n as int])),
             by.needed@ == needed_of(shared, terms, n as int),
             are_categories(categories@, category_field(old(self).context), shared, terms),
-            are_asked(of_keys@, shared, terms),
+            are_parts(of_keys@, shared, terms),
         ensures
             final(self).goes_on(*old(self)),
-            drafts(r, old(self).names(), old(self).event_asks(shared, terms, n as int, *by, optional)),
+            drafts(r, old(self).names(), old(self).entry_asks(shared, terms, n as int, *by, optional, of_keys@)),
+            are_asked(of_keys@, shared, terms) ==> drafts(
+                r,
+                old(self).names(),
+                old(self).event_asks(shared, terms, n as int, *by, optional),
+            ),
             forall|w: World, row: Record|
                 #![trigger old(self).event_asks(shared, terms, n as int, *by, optional)(w, row)]
                 time_of(old(self).log_of(w), row) is Some && are_taken_apart(
@@ -189,13 +193,13 @@ impl Work<'_, '_> {
             proof_decl! { let ghost asked = both(own, mid.of_asked(shared, terms, n as int)); }
             proof_with! { Ghost(shared), Ghost(terms), Ghost(asked) }
             let events = self.with_keys(events, n, by, of_keys);
-            proof! { now = both(asked, mid.meets_all(shared, terms, n as int)); }
+            proof! { now = both(asked, mid.meets_entries(shared, terms, of_keys@, n as int)); }
             proof! {
                 assert forall|w: World, row: Record| admits(w.module, w.env) implies #[trigger] now(w, row)
-                    == was.event_asks(shared, terms, n as int, *by, optional)(w, row) by {
+                    == was.entry_asks(shared, terms, n as int, *by, optional, of_keys@)(w, row) by {
                     assert(mid.log_of(w) == was.log_of(w));
                     assert(mid.of_asked(shared, terms, n as int)(w, row) == was.of_asked(shared, terms, n as int)(w, row));
-                    assert(mid.meets_all(shared, terms, n as int)(w, row) == was.meets_all(shared, terms, n as int)(w, row));
+                    lemma_same_entries(mid, was, w, row, shared, terms, of_keys@, n as int);
                 }
             }
             events
@@ -203,8 +207,18 @@ impl Work<'_, '_> {
         let r = self.placed(events, term.at);
         proof! {
             let all = was.event_asks(shared, terms, n as int, *by, optional);
-            lemma_same(events, names, now, all);
-            lemma_placed(r.formal(), events, names, all);
+            let entries = was.entry_asks(shared, terms, n as int, *by, optional, of_keys@);
+            lemma_same(events, names, now, entries);
+            lemma_placed(r.formal(), events, names, entries);
+            if are_asked(of_keys@, shared, terms) {
+                assert forall|w: World, row: Record| admits(w.module, w.env) implies #[trigger] entries(w, row)
+                    == all(w, row) by {
+                    if !terms[n as int].missing {
+                        lemma_meets_all(was, w, row, of_keys@, shared, terms, n as int);
+                    }
+                }
+                lemma_same(r, names, entries, all);
+            }
             assert forall|w: World, row: Record|
                 #![trigger was.event_asks(shared, terms, n as int, *by, optional)(w, row)]
                 time_of(was.log_of(w), row) is Some && are_taken_apart(
