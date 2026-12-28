@@ -11,6 +11,8 @@
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Ask, Reply, Scope, Stop, Table, Tuple, is_order, taken};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::{admits, nowhere};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::as_keys;
@@ -18,6 +20,8 @@ use opentide_semantics::keys::as_keys;
 use opentide_semantics::meaning::{World, table};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module::Module;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value, listed, one, over, own, value_at};
 #[cfg(verus_keep_ghost)]
@@ -47,11 +51,21 @@ use super::meaning::{Asked, Layout, field};
 use super::stages::{Event, Events};
 
 #[cfg(verus_keep_ghost)]
+pub mod aggregates;
+#[cfg(verus_keep_ghost)]
+pub mod arrays;
+#[cfg(verus_keep_ghost)]
 pub mod boxes;
+#[cfg(verus_keep_ghost)]
+pub mod branches;
+#[cfg(verus_keep_ghost)]
+pub mod bridge;
 #[cfg(verus_keep_ghost)]
 pub mod chain;
 #[cfg(verus_keep_ghost)]
 pub mod columns;
+#[cfg(verus_keep_ghost)]
+pub mod correlate;
 #[cfg(verus_keep_ghost)]
 pub mod drops;
 #[cfg(verus_keep_ghost)]
@@ -71,6 +85,8 @@ pub mod folds_count;
 #[cfg(verus_keep_ghost)]
 pub mod folds_row;
 #[cfg(verus_keep_ghost)]
+pub mod joins;
+#[cfg(verus_keep_ghost)]
 pub mod keeps;
 #[cfg(verus_keep_ghost)]
 pub mod layouts;
@@ -78,6 +94,8 @@ pub mod layouts;
 pub mod maps;
 #[cfg(verus_keep_ghost)]
 pub mod orders;
+#[cfg(verus_keep_ghost)]
+pub mod parsed;
 #[cfg(verus_keep_ghost)]
 pub mod puts;
 #[cfg(verus_keep_ghost)]
@@ -282,17 +300,33 @@ pub open spec fn logged_fields(g: Ground) -> bool {
 /// array is several fields. So no answer about an event is a map or a list in a list.
 ///
 /// And of a function of LogScale's that nothing here computes: it always answers, for a
-/// value with what a field may hold, and for rows with rows of such fields, none under
-/// a name of the module's own.
+/// value with one string ([`super::seen::vendors`]), and for rows with rows of such fields,
+/// none under a name of the module's own. A box for which something is vouched (`holds`) is
+/// left out of the last two, since it may only answer what meets that: asking for both would
+/// leave no environment (#5417).
 pub open spec fn vendors(g: Ground) -> bool {
-    &&& forall|ask: Ask| #[trigger] (g.env.boxes)(ask) is Gives
+    &&& super::seen::vendors(g.env)
     &&& forall|ask: Ask| #[trigger]
-        (g.env.boxes)(ask) matches Reply::Gives(v) ==> if ask.inputs.len() == 0 {
-            flat(v)
-        } else {
-            answers_rows(v)
-        }
-    &&& forall|id: Text| flat((#[trigger] (g.env.opened)(id)).value)
+        (g.env.boxes)(ask) matches Reply::Gives(v) ==> (ask.inputs.len() > 0
+            && ask.call.holds is None ==> answers_rows(v))
+}
+
+/// Some run of any module meets what a flow takes for granted of the vendor, so that no
+/// theorem over a flow is about nothing. (Which row, and which plans, is the caller's: the
+/// plans a world has are those of its module, and its rows are those of its events.)
+pub proof fn lemma_some_flow_is_met(m: Module)
+    ensures
+        exists|w: World|
+            w.module == m && admits(m, w.env) && vendors(ground(w)) && logged_fields(ground(w)),
+{
+    super::seen::lemma_answering(m);
+    let e = super::seen::answering(m);
+    let w = World { env: e, ..nowhere(m) };
+    assert(answers_rows(Value::Missing)) by {
+        assert(listed(Value::Missing) =~= seq![Value::Missing]);
+    }
+    assert(vendors(ground(w)));
+    assert(logged_fields(ground(w)));
 }
 
 /// The plans a session has names for, in a run of a query of LogScale's.

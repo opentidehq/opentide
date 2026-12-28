@@ -1181,6 +1181,7 @@ pub proof fn lemma_box_any(
             };
             assert((g.env.boxes)(ask) is Gives);
             let v = (g.env.boxes)(ask)->Gives_0;
+            assert(call.holds is None);
             assert(answers_rows(v));
             lemma_answered_all(w, call, found, named, own_at, v);
             let out = table(w, p, at)->Ok_0;
@@ -1307,6 +1308,7 @@ pub proof fn lemma_box_rows(
                     site: here.site,
                 };
                 assert((g.env.boxes)(ask) is Gives);
+                assert(call.holds is None);
                 assert(answers_rows(said(i)));
                 assert(fit(g, s, found[i].row));
             }

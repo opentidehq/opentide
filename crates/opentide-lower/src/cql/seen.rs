@@ -119,21 +119,10 @@ impl Place {
     }
 }
 
-/// Every sound row is seen at its place in some run of any module, where what a list
-/// function looks at is held and is one string.
-pub proof fn lemma_some_place_is_seen(m: Module, q: Asked)
-    requires
-        sound(q),
-        no_dollar_written(q.cols),
-        forall|name: Text| #[trigger]
-            q.cols.elements.contains_key(name) ==> q.held.contains_key(q.cols.elements[name])
-                && one_string(q.held[q.cols.elements[name]]),
-    ensures
-        exists|asked: Asked, w: World, s: Scope|
-            w.module == m && asked.row == q.row && asked.cols == q.cols && asked.query == q.query
-                && #[trigger] (Place { query: q.query, cols: q.cols }).sees(asked, w, s),
-{
-    let e = Env {
+/// An environment that answers each box of a module as the module allows: nothing, where
+/// nothing is vouched for, else what meets it.
+pub open spec fn answering(m: Module) -> Env {
+    Env {
         boxes: |a: Ask|
             Reply::Gives(
                 if a.call.holds is None {
@@ -143,7 +132,16 @@ pub proof fn lemma_some_place_is_seen(m: Module, q: Asked)
                 },
             ),
         ..blank()
-    };
+    }
+}
+
+/// A module admits that environment, and the vendor's answers in it are one string each.
+pub proof fn lemma_answering(m: Module)
+    ensures
+        admits(m, answering(m)),
+        vendors(answering(m)),
+{
+    let e = answering(m);
     assert forall|holds: Option<Box<Predicate>>|
         may_answer(m, holds, #[trigger] an_answer(m, holds)) by {
         match holds {
@@ -162,6 +160,24 @@ pub proof fn lemma_some_place_is_seen(m: Module, q: Asked)
     }
     assert(admits(m, e));
     assert(vendors(e));
+}
+
+/// Every sound row is seen at its place in some run of any module, where what a list
+/// function looks at is held and is one string.
+pub proof fn lemma_some_place_is_seen(m: Module, q: Asked)
+    requires
+        sound(q),
+        no_dollar_written(q.cols),
+        forall|name: Text| #[trigger]
+            q.cols.elements.contains_key(name) ==> q.held.contains_key(q.cols.elements[name])
+                && one_string(q.held[q.cols.elements[name]]),
+    ensures
+        exists|asked: Asked, w: World, s: Scope|
+            w.module == m && asked.row == q.row && asked.cols == q.cols && asked.query == q.query
+                && #[trigger] (Place { query: q.query, cols: q.cols }).sees(asked, w, s),
+{
+    let e = answering(m);
+    lemma_answering(m);
     let w = World { env: e, ..nowhere(m) };
     let asked = Asked {
         env: e,

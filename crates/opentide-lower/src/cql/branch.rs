@@ -429,3 +429,44 @@ fn merge(into: &mut Columns, arms: &[Columns]) -> bool {
     into.unsorted();
     arms.iter().all(|arm| into.lists.all_in(&arm.lists))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Columns, merge};
+
+    fn arm(number: bool, list: bool) -> Columns {
+        let mut cols = Columns::default();
+        cols.set("n", number);
+        if list {
+            cols.lists.insert("n".to_owned());
+            cols.numbers.remove("n");
+        }
+        cols
+    }
+
+    /// `laid_out` forbids a name that is both a number and an array, so a merge of branches
+    /// that disagree about it makes neither.
+    #[test]
+    fn branches_that_disagree_never_leave_a_name_a_number_and_an_array() {
+        for (first, second) in [
+            (arm(true, false), arm(false, true)),
+            (arm(false, true), arm(true, false)),
+            (arm(true, false), arm(true, true)),
+            (arm(true, true), arm(true, false)),
+            (arm(true, false), arm(true, false)),
+        ] {
+            let mut into = Columns::default();
+            merge(&mut into, &[first, second]);
+            assert!(
+                !(into.numbers.contains("n") && into.lists.contains("n")),
+                "number and array"
+            );
+        }
+        let mut into = Columns::default();
+        assert!(merge(&mut into, &[arm(false, true), arm(false, true)]));
+        assert!(into.lists.contains("n") && !into.numbers.contains("n"));
+        let mut into = Columns::default();
+        assert!(!merge(&mut into, &[arm(true, false), arm(false, true)]));
+        assert!(!into.numbers.contains("n"));
+    }
+}
