@@ -26,6 +26,7 @@ mod rank;
 mod rows;
 mod slots;
 mod state;
+mod step;
 
 verus! {
 

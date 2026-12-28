@@ -120,6 +120,18 @@ proof fn lemma_two_places(order: Seq<By>, a: Seq<Key>, b: Seq<Key>, at: int, oth
     }
 }
 
+/// No event comes before itself.
+pub proof fn lemma_not_before_itself(log: Log, i: int)
+    ensures
+        !comes_before(log, i, i),
+{
+    if is_timed(log, i) {
+        lemma_before(log, i, i);
+        let a = place_in(log, i);
+        lemma_places_order(both(), a, a, a, 2);
+    }
+}
+
 /// By that order one timed event is before another exactly when time and tiebreaker say so.
 proof fn lemma_before(log: Log, i: int, j: int)
     requires
