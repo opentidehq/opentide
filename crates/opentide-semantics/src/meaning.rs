@@ -117,6 +117,14 @@ pub open spec fn term(w: World, x: Term, at: Scope) -> Fate<Value>
                 };
             match values {
                 Ok(values) => call(w.env, f, values, each_element, inner),
+                // The point a `bin` counts from stands beside its value.
+                Err(Stop::Row) => match f {
+                    Function::Bin { origin: Some(origin), .. } => match term(w, *origin, own) {
+                        Err(stop) => Err(stop),
+                        Ok(_) => Err(Stop::Row),
+                    },
+                    _ => Err(Stop::Row),
+                },
                 Err(stop) => Err(stop),
             }
         },
@@ -316,10 +324,12 @@ pub open spec fn pred(w: World, p: Predicate, at: Scope) -> Fate<Truth>
             Ok(None) => Ok(Truth::Unknown),
             Ok(Some(said)) => Ok(all(said)),
         },
-        Predicate::Test(p) => match (term(w, p.test, at.part(0)), terms(w, p.values, at.part(1))) {
-            (Err(stop), _) => Err(stop),
-            (_, Err(stop)) => Err(stop),
-            (Ok(v), Ok(values)) => Ok(test(w.env, w.module.tokenizers, p, v, values)),
+        Predicate::Test(p) => match both(
+            term(w, p.test, at.part(0)),
+            terms(w, p.values, at.part(1)),
+        ) {
+            Err(stop) => Err(stop),
+            Ok((v, values)) => Ok(test(w.env, w.module.tokenizers, p, v, values)),
         },
         Predicate::Open(open) => match open.candidates {
             None => Ok(
