@@ -192,8 +192,9 @@ pub open spec fn items_of(a: AggregateOf, table: Table, rows: Seq<int>, at: Scop
                         Ok(v) => {
                             // "A list counts as one value unless `\"elements\": \"each\"`."
                             let values = if a.agg.each {
-                                // "Also as an element of a list."
-                                listed(one(v)).map_values(|v: Value| one(v))
+                                // "Reads a list that a function made as it is"; a
+                                // list of one is its value "also as an element".
+                                listed(v).map_values(|v: Value| one(v))
                             } else {
                                 seq![one(v)]
                             };

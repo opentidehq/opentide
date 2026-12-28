@@ -96,7 +96,7 @@ pub open(crate) spec fn to_one(r: Result<Taken, Ended>) -> Result<Seq<Item>, End
 /// The values a value counts as.
 pub open(crate) spec fn counted(v: Means, each: bool) -> Seq<Means> {
     if each {
-        listed(formal_one(v)).map_values(|v: Means| formal_one(v))
+        listed(v).map_values(|v: Means| formal_one(v))
     } else {
         seq![formal_one(v)]
     }
@@ -502,7 +502,7 @@ fn row_items(
     }
     let v = found?;
     let values = if a.each {
-        ones(&elements(one(&v)))
+        ones(&elements(&v))
     } else {
         alone(again(one(&v)))
     };
@@ -568,7 +568,7 @@ proof fn lemma_items(f: World, a: means::Aggregate, table: Table, rows: Seq<int>
                     Err(stop) => Err(stop),
                     Ok(v) => {
                         let values = if own.agg.each {
-                            listed(formal_one(v)).map_values(|v: Means| formal_one(v))
+                            listed(v).map_values(|v: Means| formal_one(v))
                         } else {
                             seq![formal_one(v)]
                         };

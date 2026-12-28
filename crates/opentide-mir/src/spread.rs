@@ -122,7 +122,7 @@ proof fn lemma_expanded(
     lists: Seq<Seq<Means>>,
 )
     requires
-        values == columns.map_values(|c: (Text, Text)| means_one(column(Means::Map(t.row), c.0))),
+        values == columns.map_values(|c: (Text, Text)| column(Means::Map(t.row), c.0)),
         lists == values.map_values(|v: Means| spread_of(v, maps)),
     ensures
         expanded(t, columns, index, missing, empty, maps) == Seq::new(
@@ -281,7 +281,7 @@ pub(crate) fn expand_row(
     proof_decl! {
         let ghost t = line_of(*of);
         let ghost names = renames_of(*columns);
-        let ghost values = names.map_values(|c: (Text, Text)| means_one(column(Means::Map(t.row), c.0)));
+        let ghost values = names.map_values(|c: (Text, Text)| column(Means::Map(t.row), c.0));
         let ghost wanted = values.map_values(|v: Means| spread_of(v, maps));
         let ghost tag = tag_of(*index);
     }
@@ -291,7 +291,7 @@ pub(crate) fn expand_row(
             lists@.len() == c,
             t == line_of(*of),
             names == renames_of(*columns),
-            values == names.map_values(|c: (Text, Text)| means_one(column(Means::Map(t.row), c.0))),
+            values == names.map_values(|c: (Text, Text)| column(Means::Map(t.row), c.0)),
             wanted == values.map_values(|v: Means| spread_of(v, maps)),
             forall|k: int| 0 <= k < c ==> values_of(#[trigger] lists@[k]) == wanted[k],
             all_missing == forall|k: int| 0 <= k < c ==> (#[trigger] values[k]) is Missing,
@@ -299,16 +299,14 @@ pub(crate) fn expand_row(
     ))]
     while c < columns.len() {
         let v = column_of_row(&of.row, characters(columns[c].0.as_str()).as_slice());
-        // "A column whose value is a list of one reads as that value."
-        let v = one(&v);
         proof! {
             assert(names[c as int] == (columns@[c as int].0@, columns@[c as int].1@));
-            assert(values[c as int] == value_of(*v));
+            assert(values[c as int] == value_of(v));
         }
         if !matches!(v, Value::Missing) {
             all_missing = false;
         }
-        lists.push(spread(v, maps));
+        lists.push(spread(&v, maps));
         c += 1;
     }
     proof! {

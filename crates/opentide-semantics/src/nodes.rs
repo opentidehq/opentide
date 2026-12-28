@@ -184,8 +184,7 @@ pub open spec fn longest(lists: Seq<Seq<Value>>) -> nat
 
 /// The rows one row gives: "one row per element of a list column; a value that
 /// is no list is one element. Several columns are read in step, the shorter
-/// ones padded with `missing`". "A column whose value is a list of one reads as
-/// that value before anything sees it."
+/// ones padded with `missing`".
 pub open spec fn expanded(
     t: Tuple,
     columns: Seq<(Text, Text)>,
@@ -194,7 +193,7 @@ pub open spec fn expanded(
     empty: DropKeep,
     maps: Maps,
 ) -> Table {
-    let values = columns.map_values(|c: (Text, Text)| one(column(Value::Map(t.row), c.0)));
+    let values = columns.map_values(|c: (Text, Text)| column(Value::Map(t.row), c.0));
     let lists = values.map_values(
         |v: Value|
             match v {
