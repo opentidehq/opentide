@@ -211,8 +211,9 @@ pub open spec fn near(kind: Text) -> bool {
     kind == "temporal"@ || kind == "temporal_ordered"@
 }
 
-/// Whether what a rule finds has a field: an event has each; what a correlation found has the
-/// fields it groups by, and, where it counts, those of the event at which it does.
+/// Whether what a rule finds can have a field: an event has each; what a correlation found has the
+/// fields it groups by, and, where it counts, may have those of the event at which it does
+/// ([`field_of_hit`]).
 pub open spec fn has_field(rules: Rules, of: Correlation, field: Text, rule: int) -> bool {
     inner(rules, of, rule) matches Some(inner) ==> {
         ||| exists|i: int|
@@ -237,10 +238,32 @@ pub open spec fn are_fields(rules: Rules, of: Correlation, names: Seq<Word>) -> 
     forall|i: int| 0 <= i < names.len() ==> is_field(rules, of, #[trigger] names[i])
 }
 
+/// What a hit has of a field. What another correlation found has the fields that it groups by.
+/// "Sigma does not say what a correlation that counts has for one that names it besides the fields
+/// it groups by: those of the event at which the count holds, or nothing" (`nested_fields`).
+pub open spec fn field_of_hit(
+    e: Env,
+    rules: Rules,
+    of: Correlation,
+    field: Text,
+    hit: Hit,
+) -> Value {
+    if (inner(rules, of, hit.rule) matches Some(inner) && !exists|i: int|
+        0 <= i < inner.group_by@.len() && (#[trigger] inner.group_by@[i]).text@ == field) && choice(
+        e,
+        "nested_fields"@,
+        2,
+    ) == 1 {
+        Value::Missing
+    } else {
+        (hit.fields)(field)
+    }
+}
+
 /// What a hit has under a name of the correlation.
-pub open spec fn under(rules: Rules, of: Correlation, name: Word, hit: Hit) -> Value {
+pub open spec fn under(e: Env, rules: Rules, of: Correlation, name: Word, hit: Hit) -> Value {
     match resolved(rules, of, name.text@, hit.rule) {
-        Some(field) => (hit.fields)(field),
+        Some(field) => field_of_hit(e, rules, of, field, hit),
         None => Value::Missing,
     }
 }
@@ -283,12 +306,12 @@ pub open spec fn element(of: Seq<Value>, place: int) -> Value {
 
 /// What a hit has as a key under a name of the correlation.
 pub open spec fn as_key(e: Env, rules: Rules, of: Correlation, name: Word, hit: Hit) -> Value {
-    element(elements(e, under(rules, of, name, hit)), (hit.key)(name.text@))
+    element(elements(e, under(e, rules, of, name, hit)), (hit.key)(name.text@))
 }
 
 /// What it has as a value that is counted.
 pub open spec fn as_counted(e: Env, rules: Rules, of: Correlation, name: Word, hit: Hit) -> Value {
-    element(elements(e, under(rules, of, name, hit)), (hit.counted)(name.text@))
+    element(elements(e, under(e, rules, of, name, hit)), (hit.counted)(name.text@))
 }
 
 /// Whether a type counts the different values of its fields.
@@ -306,12 +329,12 @@ pub open spec fn is_part(e: Env, rules: Rules, of: Correlation, whole: Hit, part
     &&& part == Hit { key: part.key, counted: part.counted, ..whole }
     &&& forall|i: int|
         0 <= i < of.group_by@.len() ==> is_place(
-            elements(e, under(rules, of, #[trigger] of.group_by@[i], whole)),
+            elements(e, under(e, rules, of, #[trigger] of.group_by@[i], whole)),
             (part.key)(of.group_by@[i].text@),
         )
     &&& counts_values(of) ==> forall|i: int|
         0 <= i < fields_of(of).len() ==> is_place(
-            elements(e, under(rules, of, #[trigger] fields_of(of)[i], whole)),
+            elements(e, under(e, rules, of, #[trigger] fields_of(of)[i], whole)),
             (part.counted)(fields_of(of)[i].text@),
         )
 }
@@ -581,7 +604,7 @@ pub open spec fn numbers(
     let values = values_in(
         hits,
         order,
-        |hit: Hit| as_a_number(e, under(rules, of, fields[0], hit)),
+        |hit: Hit| as_a_number(e, under(e, rules, of, fields[0], hit)),
     );
     let of_values = |v: Value|
         if values.len() == 0 {
@@ -702,12 +725,9 @@ pub open spec fn adds_up(kind: Text) -> bool {
 
 /// Whether an event gives a value once, however often the rules of the correlation match it. "Sigma
 /// does not say whether an event that two rules match, or two conditions of one rule, gives its
-/// value once for each group and value, or each time" (`repeated_event`). What another correlation
-/// found is no event, and always gives its own. Where one of the rules is a correlation this is not
-/// asked, so there an event that two plain rules match gives its value for each.
-pub open spec fn once(e: Env, rules: Rules, of: Correlation) -> bool {
+/// value once for each group and value, or each time" (`repeated_event`).
+pub open spec fn once(e: Env, of: Correlation) -> bool {
     &&& of.kind matches Some(kind) && adds_up(kind.text@)
-    &&& forall|n: int| 0 <= n < of.rules@.len() ==> #[trigger] inner(rules, of, n) is None
     &&& choice(e, "repeated_event"@, 2) == 1
 }
 
@@ -733,8 +753,8 @@ pub open spec fn give_the_same(e: Env, rules: Rules, of: Correlation, a: Hit, b:
         )
     &&& forall|i: int|
         0 <= i < fields_of(of).len() ==> one_value(
-            as_a_number(e, under(rules, of, #[trigger] fields_of(of)[i], a)),
-            as_a_number(e, under(rules, of, fields_of(of)[i], b)),
+            as_a_number(e, under(e, rules, of, #[trigger] fields_of(of)[i], a)),
+            as_a_number(e, under(e, rules, of, fields_of(of)[i], b)),
         )
 }
 
@@ -928,9 +948,10 @@ pub open spec fn is_compared(condition: Threshold) -> bool {
 
 /// Whether a correlation has a meaning. What nobody says anything of is a question to the product:
 /// a type that Sigma does not have, no rules, no `timespan`, a field without a name or that what
-/// another correlation finds does not have, how many events a correlation is (`event_count` of
-/// one), a `temporal_ordered` whose condition does not hold where all rules match, holds where one
-/// does, or is there while `rules` names a rule twice, and a condition without what its type needs.
+/// another correlation finds does not have, how many rows a correlation is (`event_count` of one,
+/// and the sum, average, median or percentile of its rows' values), a `temporal_ordered` whose
+/// condition does not hold where all rules match, holds where one does, or is there while `rules`
+/// names a rule twice, and a condition without what its type needs.
 pub open spec fn has_meaning(rules: Rules, of: Correlation) -> bool {
     &&& of.unread is None
     &&& of.rules@.len() > 0
@@ -954,6 +975,8 @@ pub open spec fn has_meaning(rules: Rules, of: Correlation) -> bool {
                 &&& fields == 1
                 &&& kind == "value_sum"@ || kind == "value_avg"@ || kind == "value_median"@ || (kind
                     == "value_percentile"@ && percent(of) is Some)
+                &&& forall|rule: int|
+                    0 <= rule < of.rules@.len() ==> #[trigger] inner(rules, of, rule) is None
             }
         }
     }

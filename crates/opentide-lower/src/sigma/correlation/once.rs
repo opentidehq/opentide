@@ -28,8 +28,8 @@ use super::super::unknown;
 use super::is_whole;
 #[cfg(verus_keep_ghost)]
 use super::says::{
-    by_column, has_once, have_the_same, held, nests, reads_once, rows_of, same_rows_of, same_under,
-    seen, value_column,
+    by_column, has_once, have_the_same, held, reads_once, rows_of, same_rows_of, same_under, seen,
+    value_column,
 };
 use super::{Whole, by, counted};
 use crate::called::in_a_list;
@@ -52,8 +52,7 @@ impl Whole<'_> {
     /// The rows that the numbers are taken of. An event that two rules match has a row for each,
     /// and the product adds its value up for each or once, which is asked also where one rule has
     /// two conditions, or could not match an event twice. "Once" is once for each group and value:
-    /// an alias can give two rules a field each. Where a rule is a correlation itself this is not
-    /// asked, so an event that two plain rules beside it match gives its value for each.
+    /// an alias can give two rules a field each.
     #[verus_spec(r =>
         ensures
             forall|rules: Rules, p: means::Plan|
@@ -62,7 +61,7 @@ impl Whole<'_> {
                         && reads_once(rules, *self.of, q, p),
     )]
     pub(super) fn once(&self, input: Plan) -> Plan {
-        if self.nested || !adds_up(self.kind) {
+        if !adds_up(self.kind) {
             proof! {
                 assert forall|rules: Rules, p: means::Plan|
                     #[trigger] is_whole(*self, rules) && #[trigger] says_plan(input.formal(), p)
@@ -214,18 +213,12 @@ verus! {
 /// Where no event is to count once, all rows are read.
 proof fn lemma_all_read(rules: Rules, of: Correlation, p: means::Plan)
     requires
-        nests(rules, of) || !(of.kind matches Some(kind) && correlated::adds_up(kind.text@)),
+        !(of.kind matches Some(kind) && correlated::adds_up(kind.text@)),
     ensures
         reads_once(rules, of, p, p),
 {
     assert forall|w: World, at: Scope| has_once(rules, of, w, p, #[trigger] table(w, p, at)) by {
-        assert(!correlated::once(w.env, rules, of)) by {
-            if nests(rules, of) {
-                let n = choose|n: int|
-                    0 <= n < of.rules@.len() && #[trigger] correlated::inner(rules, of, n) is Some;
-                assert(correlated::inner(rules, of, n) is Some);
-            }
-        }
+        assert(!correlated::once(w.env, of));
         if let Ok(rows) = table(w, p, at) {
             let left = Seq::new(rows.len(), |i: int| i);
             assert forall|i: int| 0 <= i < rows.len() implies #[trigger] left.contains(i) by {
@@ -470,7 +463,6 @@ proof fn lemma_one_read(
     names: Seq<Text>,
 )
     requires
-        !nests(rules, of),
         of.kind matches Some(kind) && correlated::adds_up(kind.text@),
         keeps_one(p, per),
         are_set(of, names),
@@ -510,13 +502,7 @@ proof fn lemma_one_read(
                     which,
                 );
             assert(out =~= rows_of(rows, which));
-            assert(correlated::once(e, rules, of) == (choice(e, "repeated_event"@, 2) == 1)) by {
-                assert forall|n: int| 0 <= n < of.rules@.len() implies #[trigger] correlated::inner(
-                    rules,
-                    of,
-                    n,
-                ) is None by {}
-            }
+            assert(correlated::once(e, of) == (choice(e, "repeated_event"@, 2) == 1));
             lemma_kept_are_read(e, of, names, rows, which);
         }
     }
