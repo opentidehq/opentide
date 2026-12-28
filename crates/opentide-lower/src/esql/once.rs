@@ -42,8 +42,6 @@ use crate::called::lemma_calls;
 use crate::fill::is_small;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-#[cfg(verus_keep_ghost)]
-use opentide_mir::json;
 use crate::form::{Constant, Term, copy, under};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
@@ -54,6 +52,8 @@ use crate::made::{
 use crate::told::filled::{elsewhere, stays_worth};
 #[cfg(verus_keep_ghost)]
 use crate::told::{alike, gives, lemma_each, lemma_plain_gives, worth};
+#[cfg(verus_keep_ghost)]
+use opentide_mir::json;
 
 /// An argument of more parts than this is held. One that is written out costs no
 /// level of nesting, and holding it costs several of the few that a module may
@@ -1153,7 +1153,7 @@ fn listed(of: Term) -> Term {
                 }
             }
             r
-        },
+        }
     }
 }
 

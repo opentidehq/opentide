@@ -64,10 +64,9 @@ pub(super) open spec fn alike_parts(a: Expr, b: Expr) -> bool
         (Says::Match(x, y), Says::Match(z, w)) => alike_parts(*x, *z) && alike_parts(*y, *w),
         // The tree does not hold all that these say: `same` reads it in the text
         // of the query, and `repeatable` is none of them.
-        (Says::Parameter, Says::Parameter) | (Says::Options, Says::Options) | (
-            Says::Name(None),
-            Says::Name(None),
-        ) => true,
+        (Says::Parameter, Says::Parameter)
+        | (Says::Options, Says::Options)
+        | (Says::Name(None), Says::Name(None)) => true,
         (Says::InQuery(x, n, _), Says::InQuery(y, m, _)) => n == m && alike_parts(*x, *y),
         _ => false,
     }

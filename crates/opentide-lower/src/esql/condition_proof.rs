@@ -20,10 +20,12 @@ use super::meaning::{self, Asked};
 use super::value::Val;
 use crate::form::Chosen as _;
 use crate::form::{Constant, Op, Predicate, Term, Value as _};
-use crate::made::{compares, dressed, each, lemma_plain_options, lemma_test, put_in, says, says_term, Reads as _};
+use crate::made::{
+    Reads as _, compares, dressed, each, lemma_plain_options, lemma_test, put_in, says, says_term,
+};
 use crate::told::exact::{
-    as_known, comes_to, lemma_dressed_may, lemma_literal_comes, lemma_not_only, lemma_present_comes,
-    lemma_truth_comes, only,
+    as_known, comes_to, lemma_dressed_may, lemma_literal_comes, lemma_not_only,
+    lemma_present_comes, lemma_truth_comes, only,
 };
 use crate::told::filled::{elsewhere, stays_truth, stays_worth};
 use crate::told::{gives, lemma_constant_worth, lemma_plain_gives, there, worth};
@@ -41,13 +43,7 @@ pub(super) proof fn lemma_kept(before: Lower<'_>, after: Lower<'_>, q: Asked, w:
 }
 
 /// Where a draft is, and how it was written, changes nothing of what it comes to.
-pub(super) proof fn lemma_stays_dressed(
-    w: World,
-    r: Predicate,
-    of: Predicate,
-    at: Scope,
-    t: Truth,
-)
+pub(super) proof fn lemma_stays_dressed(w: World, r: Predicate, of: Predicate, at: Scope, t: Truth)
     requires
         dressed(r.formal(), of.formal()),
         stays_truth(w, of, at, t),
@@ -197,7 +193,11 @@ pub(super) proof fn lemma_steady(q: Asked, a: Stands, b: Stands, of: Expr)
 {
     match of.says {
         Says::List(items) => {
-            assert forall|i: int| 0 <= i < items@.len() implies steady(q, b, (#[trigger] items@[i]).1) by {
+            assert forall|i: int| 0 <= i < items@.len() implies steady(
+                q,
+                b,
+                (#[trigger] items@[i]).1,
+            ) by {
                 lemma_steady(q, a, b, items@[i].1);
             }
         },
@@ -207,22 +207,38 @@ pub(super) proof fn lemma_steady(q: Asked, a: Stands, b: Stands, of: Expr)
         Says::IsNull(x, _) => lemma_steady(q, a, b, *x),
         Says::Chain(first, rest) => {
             lemma_steady(q, a, b, *first);
-            assert forall|i: int| 0 <= i < rest@.len() implies steady(q, b, (#[trigger] rest@[i]).1) by {
+            assert forall|i: int| 0 <= i < rest@.len() implies steady(
+                q,
+                b,
+                (#[trigger] rest@[i]).1,
+            ) by {
                 lemma_steady(q, a, b, rest@[i].1);
             }
         },
         Says::Call(c) => {
-            assert forall|i: int| 0 <= i < c.args@.len() implies steady(q, b, #[trigger] c.args@[i]) by {
+            assert forall|i: int| 0 <= i < c.args@.len() implies steady(
+                q,
+                b,
+                #[trigger] c.args@[i],
+            ) by {
                 lemma_steady(q, a, b, c.args@[i]);
             }
         },
         Says::All(parts) => {
-            assert forall|i: int| 0 <= i < parts@.len() implies steady(q, b, #[trigger] parts@[i]) by {
+            assert forall|i: int| 0 <= i < parts@.len() implies steady(
+                q,
+                b,
+                #[trigger] parts@[i],
+            ) by {
                 lemma_steady(q, a, b, parts@[i]);
             }
         },
         Says::Any(parts) => {
-            assert forall|i: int| 0 <= i < parts@.len() implies steady(q, b, #[trigger] parts@[i]) by {
+            assert forall|i: int| 0 <= i < parts@.len() implies steady(
+                q,
+                b,
+                #[trigger] parts@[i],
+            ) by {
                 lemma_steady(q, a, b, parts@[i]);
             }
         },
@@ -232,19 +248,31 @@ pub(super) proof fn lemma_steady(q: Asked, a: Stands, b: Stands, of: Expr)
         },
         Says::In(x, _, values) => {
             lemma_steady(q, a, b, *x);
-            assert forall|i: int| 0 <= i < values@.len() implies steady(q, b, #[trigger] values@[i]) by {
+            assert forall|i: int| 0 <= i < values@.len() implies steady(
+                q,
+                b,
+                #[trigger] values@[i],
+            ) by {
                 lemma_steady(q, a, b, values@[i]);
             }
         },
         Says::InQuery(x, _, _) => lemma_steady(q, a, b, *x),
         Says::InTuples(operands, _) => {
-            assert forall|i: int| 0 <= i < operands@.len() implies steady(q, b, #[trigger] operands@[i]) by {
+            assert forall|i: int| 0 <= i < operands@.len() implies steady(
+                q,
+                b,
+                #[trigger] operands@[i],
+            ) by {
                 lemma_steady(q, a, b, operands@[i]);
             }
         },
         Says::Like(like) => {
             lemma_steady(q, a, b, *like.of);
-            assert forall|i: int| 0 <= i < like.patterns@.len() implies steady(q, b, #[trigger] like.patterns@[i]) by {
+            assert forall|i: int| 0 <= i < like.patterns@.len() implies steady(
+                q,
+                b,
+                #[trigger] like.patterns@[i],
+            ) by {
                 lemma_steady(q, a, b, like.patterns@[i]);
             }
         },
@@ -268,12 +296,20 @@ pub(super) proof fn lemma_steady_under(q: Asked, a: Stands, b: Stands, of: Expr)
 {
     match of.says {
         Says::All(parts) => {
-            assert forall|i: int| 0 <= i < parts@.len() implies steady_under(q, b, #[trigger] parts@[i]) by {
+            assert forall|i: int| 0 <= i < parts@.len() implies steady_under(
+                q,
+                b,
+                #[trigger] parts@[i],
+            ) by {
                 lemma_steady_under(q, a, b, parts@[i]);
             }
         },
         Says::Any(parts) => {
-            assert forall|i: int| 0 <= i < parts@.len() implies steady_under(q, b, #[trigger] parts@[i]) by {
+            assert forall|i: int| 0 <= i < parts@.len() implies steady_under(
+                q,
+                b,
+                #[trigger] parts@[i],
+            ) by {
                 lemma_steady_under(q, a, b, parts@[i]);
             }
         },
@@ -284,20 +320,32 @@ pub(super) proof fn lemma_steady_under(q: Asked, a: Stands, b: Stands, of: Expr)
         },
         Says::In(x, _, values) => {
             lemma_steady(q, a, b, *x);
-            assert forall|i: int| 0 <= i < values@.len() implies steady(q, b, #[trigger] values@[i]) by {
+            assert forall|i: int| 0 <= i < values@.len() implies steady(
+                q,
+                b,
+                #[trigger] values@[i],
+            ) by {
                 lemma_steady(q, a, b, values@[i]);
             }
         },
         Says::InQuery(x, _, _) => lemma_steady(q, a, b, *x),
         Says::InTuples(operands, _) => {
-            assert forall|i: int| 0 <= i < operands@.len() implies steady(q, b, #[trigger] operands@[i]) by {
+            assert forall|i: int| 0 <= i < operands@.len() implies steady(
+                q,
+                b,
+                #[trigger] operands@[i],
+            ) by {
                 lemma_steady(q, a, b, operands@[i]);
             }
         },
         Says::IsNull(x, _) => lemma_steady(q, a, b, *x),
         Says::Like(like) => {
             lemma_steady(q, a, b, *like.of);
-            assert forall|i: int| 0 <= i < like.patterns@.len() implies steady(q, b, #[trigger] like.patterns@[i]) by {
+            assert forall|i: int| 0 <= i < like.patterns@.len() implies steady(
+                q,
+                b,
+                #[trigger] like.patterns@[i],
+            ) by {
                 lemma_steady(q, a, b, like.patterns@[i]);
             }
         },
@@ -328,8 +376,12 @@ pub(super) proof fn lemma_truth_same(
 {
     assert forall|q: Asked, w: World, at: Scope|
         fits(l, q, w, at) && covered(q, whole.choosing, of) && steady_under(q, whole, of)
-            && super::fits::agrees_condition(q, of)
-            implies #[trigger] stays_truth(w, r, at, said_of(q, of, whole)) by {
+            && super::fits::agrees_condition(q, of) implies #[trigger] stays_truth(
+        w,
+        r,
+        at,
+        said_of(q, of, whole),
+    ) by {
         lemma_steady_under(q, whole, stands, of);
         assert(stays_truth(w, r, at, said_of(q, of, stands)));
     }
@@ -351,8 +403,12 @@ pub(super) proof fn lemma_truth_dressed(
 {
     assert forall|q: Asked, w: World, at: Scope|
         fits(l, q, w, at) && covered(q, stands.choosing, expr) && steady_under(q, stands, expr)
-            && super::fits::agrees_condition(q, expr)
-            implies #[trigger] stays_truth(w, r, at, said_of(q, expr, stands)) by {
+            && super::fits::agrees_condition(q, expr) implies #[trigger] stays_truth(
+        w,
+        r,
+        at,
+        said_of(q, expr, stands),
+    ) by {
         assert(stays_truth(w, of, at, said_of(q, expr, stands)));
         lemma_stays_dressed(w, r, of, at, said_of(q, expr, stands));
     }
@@ -381,11 +437,21 @@ pub(super) proof fn lemma_truth_negated(
 {
     let under = Stands { under_not: true, ..stands };
     let out = Stands { under_not: false, ..stands };
-    assert forall|whole: Expr| (whole.says matches Says::Not(y) && *y == x) implies #[trigger] truth_of(l, r, whole, out) by {
+    assert forall|whole: Expr|
+        (whole.says matches Says::Not(y) && *y == x) implies #[trigger] truth_of(
+        l,
+        r,
+        whole,
+        out,
+    ) by {
         assert forall|q: Asked, w: World, at: Scope|
             fits(l, q, w, at) && covered(q, out.choosing, whole) && steady_under(q, out, whole)
-                && super::fits::agrees_condition(q, whole)
-                implies #[trigger] stays_truth(w, r, at, said_of(q, whole, out)) by {
+                && super::fits::agrees_condition(q, whole) implies #[trigger] stays_truth(
+            w,
+            r,
+            at,
+            said_of(q, whole, out),
+        ) by {
             reveal_with_fuel(super::fits::everywhere, 2);
             assert(covered(q, out.choosing, x));
             assert(super::fits::agrees_condition(q, x));
@@ -597,8 +663,12 @@ pub(super) proof fn lemma_truth_matched(
     hide(stays_truth);
     assert forall|q: Asked, w: World, at: Scope|
         fits(l, q, w, at) && covered(q, whole.choosing, expr) && steady_under(q, whole, expr)
-            && super::fits::agrees_condition(q, expr)
-            implies #[trigger] stays_truth(w, r, at, said_of(q, expr, whole)) by {
+            && super::fits::agrees_condition(q, expr) implies #[trigger] stays_truth(
+        w,
+        r,
+        at,
+        said_of(q, expr, whole),
+    ) by {
         reveal_with_fuel(super::fits::everywhere, 2);
         assert(covered(q, whole.choosing, field));
         assert(covered(q, whole.choosing, asked));
@@ -629,16 +699,20 @@ pub(super) proof fn lemma_truth_as_value(
         gives_expr(l, of, expr, stands),
         forall|w: World, at: Scope, v: Value|
             #![trigger stays_truth(w, r, at, meaning::as_truth(v))]
-            stays_worth(w, of.term, at, v) && (of.one ==> !(v is List))
-                && (one(v) is Bool || one(v) is Missing || one(v) is List)
-                ==> stays_truth(w, r, at, meaning::as_truth(v)),
+            stays_worth(w, of.term, at, v) && (of.one ==> !(v is List)) && (one(v) is Bool || one(
+                v,
+            ) is Missing || one(v) is List) ==> stays_truth(w, r, at, meaning::as_truth(v)),
     ensures
         truth_of(l, r, expr, whole),
 {
     assert forall|q: Asked, w: World, at: Scope|
         fits(l, q, w, at) && covered(q, whole.choosing, expr) && steady_under(q, whole, expr)
-            && super::fits::agrees_condition(q, expr)
-            implies #[trigger] stays_truth(w, r, at, said_of(q, expr, whole)) by {
+            && super::fits::agrees_condition(q, expr) implies #[trigger] stays_truth(
+        w,
+        r,
+        at,
+        said_of(q, expr, whole),
+    ) by {
         lemma_steady(q, whole, stands, expr);
         let v = meaning::value(q, expr);
         assert(stays_worth(w, of.term, at, v));
@@ -661,10 +735,8 @@ pub(super) proof fn lemma_stays_test(first: Predicate, r: Predicate, of: Term, y
         ),
         put_in(first.formal(), "elements"@, Elements::Single.chosen(), r.formal()),
         forall|x: means::Term| #[trigger]
-            says_term(yes.formal(), x) ==> (x matches means::Term::Const(v) && crate::made::constant_says(
-                Constant::Bool(true).says(),
-                v,
-            )),
+            says_term(yes.formal(), x) ==> (x matches means::Term::Const(v)
+                && crate::made::constant_says(Constant::Bool(true).says(), v)),
     ensures
         forall|w: World, at: Scope, v: Value|
             #![trigger stays_truth(w, r, at, meaning::as_truth(v))]
@@ -673,15 +745,12 @@ pub(super) proof fn lemma_stays_test(first: Predicate, r: Predicate, of: Term, y
 {
     assert forall|w: World, at: Scope, v: Value|
         #![trigger stays_truth(w, r, at, meaning::as_truth(v))]
-        stays_worth(w, of, at, v) && (one(v) is Bool || one(v) is Missing || one(v) is List)
-            implies stays_truth(w, r, at, meaning::as_truth(v)) by {
+        stays_worth(w, of, at, v) && (one(v) is Bool || one(v) is Missing || one(
+            v,
+        ) is List) implies stays_truth(w, r, at, meaning::as_truth(v)) by {
         let t = meaning::as_truth(v);
-        assert forall|here: Scope| #[trigger] elsewhere(here, at) implies crate::told::exact::may_be(
-            w,
-            r,
-            here,
-            only(t),
-        ) by {
+        assert forall|here: Scope| #[trigger]
+            elsewhere(here, at) implies crate::told::exact::may_be(w, r, here, only(t)) by {
             assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies comes_to(
                 w,
                 p,
@@ -715,10 +784,8 @@ proof fn lemma_tested_true(
         ),
         put_in(first.formal(), "elements"@, Elements::Single.chosen(), r.formal()),
         forall|x: means::Term| #[trigger]
-            says_term(yes.formal(), x) ==> (x matches means::Term::Const(v) && crate::made::constant_says(
-                Constant::Bool(true).says(),
-                v,
-            )),
+            says_term(yes.formal(), x) ==> (x matches means::Term::Const(v)
+                && crate::made::constant_says(Constant::Bool(true).says(), v)),
         worth(w, of, at, v),
         one(v) is Bool || one(v) is Missing || one(v) is List,
         says(r.formal(), p),
@@ -765,13 +832,8 @@ proof fn lemma_equal_true(w: World, p: means::Test, v: Value)
         p.both_missing == p.missing,
         one(v) is Bool || one(v) is Missing || one(v) is List,
     ensures
-        opentide_semantics::test::test(
-            w.env,
-            w.module.tokenizers,
-            p,
-            v,
-            seq![Value::Bool(true)],
-        ) == meaning::as_truth(v),
+        opentide_semantics::test::test(w.env, w.module.tokenizers, p, v, seq![Value::Bool(true)])
+            == meaning::as_truth(v),
 {
     reveal(opentide_semantics::test::test);
     let e = w.env;
@@ -781,7 +843,11 @@ proof fn lemma_equal_true(w: World, p: means::Test, v: Value)
     let against = opentide_semantics::test::compared_with(given, Elements::Single);
     assert(against =~= given);
     let x = one(v);
-    let tested = if x is List { Value::Missing } else { x };
+    let tested = if x is List {
+        Value::Missing
+    } else {
+        x
+    };
     let each = against.map_values(
         |a: Value| opentide_semantics::test::compare(e, own, p, tested, a),
     );

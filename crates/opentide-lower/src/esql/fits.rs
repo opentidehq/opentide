@@ -1021,7 +1021,8 @@ pub(super) open spec fn textual(v: Value) -> bool {
 /// Whether the values of a call of these functions are read alike.
 pub(super) open spec fn agrees_functions(q: Asked, of: Expr) -> bool {
     of.says matches Says::Call(c) ==> {
-        &&& has_code(c.name@) ==> !(c.kind is Aggregate)
+        &&& has_code(c.name@) ==> !(
+        c.kind is Aggregate)
         // Elasticsearch refuses `*` and a map of options there, which the
         // lowering asks the engine of (`EVAL a = SUBSTRING(*, 1)`).
         &&& has_code(c.name@) ==> forall|i: int|

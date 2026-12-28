@@ -14,6 +14,8 @@ use opentide_semantics::env::{Env, Fate, Scope, Stop, taken};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::function::rewritten;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{between, call, extreme, function, length, present, unit_len};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
@@ -22,13 +24,11 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::text::{Asks, regex_matches};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, key, keys, one, two_to};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Algorithm, Case, Dialect, TextUnit as Unit};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::function::rewritten;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{Asks, regex_matches};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -871,12 +871,7 @@ pub(super) open spec fn cuts_so(
             &&& counted ==> counted_ok(n) && worth(w, now[1].term, here, n)
             &&& written matches Some(k) ==> n == Value::Int(k)
             &&& worth(w, now[0].term, here, v)
-        } ==> worth(
-            w,
-            body,
-            here,
-            cut_kept(v, begins(v, start), length_given(counted, n)),
-        )
+        } ==> worth(w, body, here, cut_kept(v, begins(v, start), length_given(counted, n)))
 }
 
 /// Without a guard: the length is one that the query writes, or there is none.
@@ -919,12 +914,7 @@ pub(super) proof fn lemma_substring_plain(
             &&& counted ==> counted_ok(n) && worth(w, now[1].term, here, n)
             &&& written matches Some(k) ==> n == Value::Int(k)
             &&& worth(w, now[0].term, here, v)
-        } implies worth(
-        w,
-        body,
-        here,
-        cut_kept(v, begins(v, start), length_given(counted, n)),
-    ) by {
+        } implies worth(w, body, here, cut_kept(v, begins(v, start), length_given(counted, n))) by {
         let count = length_given(counted, n);
         lemma_substring_call(w, here, body, now, from, start, v, count);
         assert(cut_kept(v, begins(v, start), count) == cut(v, begins(v, start), count));
@@ -1196,7 +1186,8 @@ pub(super) proof fn lemma_substring_refused(
         k < 0,
         plainly(r.term.formal()),
     ensures
-        forall|e: Expr| #[trigger] calls(e, "substring"@, args) ==> gives_expr(before, r, e, stands),
+        forall|e: Expr| #[trigger]
+            calls(e, "substring"@, args) ==> gives_expr(before, r, e, stands),
 {
     assert forall|e: Expr| #[trigger] calls(e, "substring"@, args) implies gives_expr(
         before,
@@ -1503,7 +1494,11 @@ pub(super) proof fn lemma_substring_cut(q: Asked, c: Call, v0: Value, v2: Option
     assert forall|values: Seq<Value>|
         #![trigger meaning::substring(q, c, values)]
         values.len() == c.args@.len() && values[0] == v0 && (v2 matches Some(n) ==> values[2]
-            == n) implies meaning::substring(q, c, values) == cut_kept(v0, begins(v0, start), v2) by {
+            == n) implies meaning::substring(q, c, values) == cut_kept(
+        v0,
+        begins(v0, start),
+        v2,
+    ) by {
         match one(v0) {
             Value::Str(s) => {
                 let b = begins(v0, start);
@@ -2620,16 +2615,12 @@ pub(super) proof fn lemma_replace_made(
         Dialect::Java.formal(),
         second.formal(),
     );
-    lemma_option(
-        second.formal(),
-        "replace"@,
-        args_json,
-        "case"@,
-        case.formal(),
-        r.formal(),
-    );
+    lemma_option(second.formal(), "replace"@, args_json, "case"@, case.formal(), r.formal());
     assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
-    x matches means::Term::Call(g, xs, false) && g == swapping(case) && terms_say(args_json, xs)) by {
+    x matches means::Term::Call(g, xs, false) && g == swapping(case) && terms_say(
+        args_json,
+        xs,
+    )) by {
         let deep = lemma_called(r.formal(), "replace"@, args_json, x);
         Dialect::Java.lemma_reads();
         case.lemma_reads();
@@ -2686,13 +2677,7 @@ pub(super) proof fn lemma_replace_call(
 }
 
 /// What `meaning` says of a `REPLACE` whose pattern and new text are written.
-pub(super) proof fn lemma_replace_value(
-    q: Asked,
-    of: Expr,
-    c: Call,
-    written: Text,
-    new: Text,
-)
+pub(super) proof fn lemma_replace_value(q: Asked, of: Expr, c: Call, written: Text, new: Text)
     requires
         of.says == Says::Call(c),
         c.name@ == "replace"@,

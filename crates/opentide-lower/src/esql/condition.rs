@@ -9,13 +9,13 @@ use opentide_esql::reading::{Compare, Expr, Says};
 use opentide_mir::Kind as Is;
 
 use super::compared::equal;
-use super::expr::{Lower, Stands};
 #[cfg(verus_keep_ghost)]
 use super::condition_proof::{
-    lemma_truth_as_value, lemma_truth_dressed, lemma_truth_is_null, lemma_truth_matched,
-    lemma_truth_negated, lemma_truth_same, lemma_stays_literal, lemma_stays_not,
-    lemma_stays_present, lemma_stays_test, lemma_stays_truth_of,
+    lemma_stays_literal, lemma_stays_not, lemma_stays_present, lemma_stays_test,
+    lemma_stays_truth_of, lemma_truth_as_value, lemma_truth_dressed, lemma_truth_is_null,
+    lemma_truth_matched, lemma_truth_negated, lemma_truth_same,
 };
+use super::expr::{Lower, Stands};
 #[cfg(verus_keep_ghost)]
 use super::fits::{keeps, truth_of};
 #[cfg(verus_keep_ghost)]

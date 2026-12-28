@@ -3,6 +3,8 @@
 //!
 //! Verus: pending #5242
 
+#[cfg(verus_keep_ghost)]
+use super::fits::text_of;
 use opentide_esql::reading::Expr;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
@@ -14,8 +16,6 @@ use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{ascii_lower, fold, starts};
-#[cfg(verus_keep_ghost)]
-use super::fits::text_of;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Value;
 #[cfg(verus_keep_ghost)]
@@ -61,6 +61,7 @@ impl Lower<'_> {
             keeps(*old(self), *final(self)),
             r matches Some(v) ==> gives_call(*old(self), v, "substring"@, args@, stands),
     )]
+    #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
     pub(super) fn substring(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.is_empty() || args.len() > 3 {
             return None;
@@ -189,7 +190,7 @@ impl Lower<'_> {
                 let cases = vec![(fits, term)];
                 proof! { assert(cases@ =~= seq![(tested->0, inside)]); }
                 Term::choose(cases, None)
-            },
+            }
             None => term,
         };
         proof_decl! { let ghost body = term; }
