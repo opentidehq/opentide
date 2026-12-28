@@ -2,19 +2,26 @@
 #[cfg(verus_keep_ghost)]
 use super::super::types::Type;
 #[cfg(verus_keep_ghost)]
-use super::values::{anything_said, both_of, by_row, compared, converted, test_of};
+use super::values::{
+    anything_said, bool_text, both_of, by_box, by_row, compared_to, converted, nonzero, test_of,
+    unlike,
+};
 #[cfg(verus_keep_ghost)]
-use super::{Asked, Tabled, kept_as, loose, number_type, read};
+use super::{Asked, Tabled, kept_as, loose, number_type, read, whole_type};
 #[cfg(verus_keep_ghost)]
 use crate::told::exact::{May, all_of, any_of, not_of, only};
 #[cfg(verus_keep_ghost)]
-use crate::told::outcomes::{Comes, just};
+use crate::told::outcomes::{Comes, just, told_truth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Fate, Stop};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::number::cast;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::test::said;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{Asks, contains, ends, fold, has_word, regex_matches, starts};
+use opentide_semantics::text::{
+    Asks, contains, ends, fold, has_word, read_number, regex_matches, starts,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
@@ -22,7 +29,7 @@ use opentide_semantics::unicode::unicode_lower;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value, column, key, one};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::words::{Case, Dialect, WordPart};
+use opentide_semantics::words::{Case, Dialect, Fraction, Kind, WordPart};
 use vstd::prelude::*;
 
 verus! {
@@ -428,35 +435,123 @@ pub(in crate::kql) open spec fn of_members(
             }
 }
 
-/// `a in (…)`, `a has_any (…)` and their like: any member, or for `has_all`
-/// every one.
-pub(in crate::kql) open spec fn among(
+/// Whether a member is a null of a `dynamic` beside a `string`.
+pub(in crate::kql) open spec fn null_member(tl: Type, m: Member) -> bool {
+    tl == Type::Str && loose(m.ty) && m.value is Missing
+}
+
+/// What `in` answers of a [`null_member`]: false, for it is no text.
+///
+/// Known difference (#5624): of a `""` that the query writes KQL says true,
+/// and both are meant.
+pub(in crate::kql) open spec fn null_said(left: Option<Value>) -> May {
+    if left == Some(Value::Str(Seq::empty())) {
+        |t: Fate<Truth>| t == Ok::<Truth, Stop>(Truth::True) || t == Ok::<Truth, Stop>(Truth::False)
+    } else {
+        only(Truth::False)
+    }
+}
+
+/// Whether one member of `in` equals the left side, whose constant is `lc`.
+/// It is `==` but for three things: a null of a `dynamic` is no text; a `bool`
+/// of a `dynamic` beside a `string` is "True" or "False"; and beside a `bool`
+/// a number is cut before it is true or false.
+pub(in crate::kql) open spec fn equals_member(
+    q: Asked,
+    left: Comes,
+    tl: Type,
+    lc: Option<Value>,
+    m: Member,
+) -> May {
+    if null_member(tl, m) {
+        null_said(lc)
+    } else if tl == Type::Str && loose(m.ty) && m.value is Bool {
+        compared_to(
+            q,
+            "=="@,
+            left,
+            tl,
+            just(Value::Str(bool_text(m.value->Bool_0))),
+            Type::Str,
+            None,
+        )
+    } else if tl == Type::Bool && (m.value is Int || m.value is Real) {
+        let cut = cast(m.value, Kind::Int, None, Fraction::Cut);
+        compared_to(q, "=="@, left, tl, just(Value::Bool(nonzero(Some(cut)))), Type::Bool, None)
+    } else {
+        compared_to(q, "=="@, left, tl, just(m.value), m.ty, needle_of(m))
+    }
+}
+
+/// Whether one member of `in~` equals the left side: of a `string` or a
+/// `dynamic` as `=~`, of another type as `in` does. A `guid` KQL refuses.
+pub(in crate::kql) open spec fn folded_member(
+    q: Asked,
+    left: Comes,
+    tl: Type,
+    lc: Option<Value>,
+    m: Member,
+) -> May {
+    let folded = on_text(q, "=~"@, left, tl, just(m.value), m.ty, needle_of(m));
+    if null_member(tl, m) {
+        null_said(lc)
+    } else if tl == Type::Str || tl == Type::Dyn {
+        folded
+    } else if tl == Type::Unknown {
+        let equal = equals_member(q, left, tl, lc, m);
+        |t: Fate<Truth>| folded(t) || equal(t)
+    } else if tl == Type::Guid {
+        anything_said()
+    } else {
+        equals_member(q, left, tl, lc, m)
+    }
+}
+
+/// Where a member must be converted to be compared, a module may also answer by
+/// a box of the operator's name over the left side and the members.
+pub(in crate::kql) open spec fn set_box(
     q: Asked,
     op: Text,
     left: Comes,
     tl: Type,
     members: Members,
 ) -> May {
+    |t: Fate<Truth>|
+        exists|list: Seq<Member>| #[trigger]
+            members(Ok::<Seq<Member>, Stop>(list)) && (exists|i: int|
+                0 <= i < list.len() && unlike(tl, #[trigger] list[i].ty)) && told_truth(
+                by_box(q, op, seq![left] + list.map_values(|m: Member| just(m.value))),
+            )(t)
+}
+
+/// `a in (…)`, `a has_any (…)` and their like: any member, or for `has_all`
+/// every one. `lc` is the left side's constant.
+pub(in crate::kql) open spec fn among(
+    q: Asked,
+    op: Text,
+    left: Comes,
+    tl: Type,
+    lc: Option<Value>,
+    members: Members,
+) -> May {
     let equal = |list: Seq<Member>|
-        any_of(list.map_values(|m: Member| compared(q, "=="@, left, tl, just(m.value), m.ty)));
+        any_of(list.map_values(|m: Member| equals_member(q, left, tl, lc, m)));
     let folded = |list: Seq<Member>|
-        any_of(
-            list.map_values(
-                |m: Member| on_text(q, "=~"@, left, tl, just(m.value), m.ty, needle_of(m)),
-            ),
-        );
+        any_of(list.map_values(|m: Member| folded_member(q, left, tl, lc, m)));
     let has = |list: Seq<Member>|
         list.map_values(
             |m: Member| on_text(q, "has"@, left, tl, just(m.value), m.ty, needle_of(m)),
         );
+    let boxed = set_box(q, op, left, tl, members);
+    let or_boxed = |may: May| |t: Fate<Truth>| may(t) || boxed(t);
     if op == "in"@ {
-        of_members(members, equal)
+        or_boxed(of_members(members, equal))
     } else if op == "!in"@ {
-        not_of(of_members(members, equal))
+        or_boxed(not_of(of_members(members, equal)))
     } else if op == "in~"@ {
-        of_members(members, folded)
+        or_boxed(of_members(members, folded))
     } else if op == "!in~"@ {
-        not_of(of_members(members, folded))
+        or_boxed(not_of(of_members(members, folded)))
     } else if op == "has_any"@ {
         of_members(members, |list: Seq<Member>| any_of(has(list)))
     } else if op == "has_all"@ {
@@ -471,12 +566,15 @@ pub(in crate::kql) open spec fn among(
 /// writes this text, or none where it is no number: what `searched` in
 /// `kql/literal.rs` answers, as a module reads its constant. As measured,
 /// `4625`, `+4625`, `04625` and `0x1211` are a whole number, `0.5`, `.5` and
-/// `5e-1` one with a fraction, and `4625.0` and `4625e0` none. Nothing about it
-/// is proved.
+/// `5e-1` one with a fraction, and for `4625.0` and `4625e0` it is none, though
+/// KQL finds a `real` 4625 by them. Nothing about it is proved.
 pub(in crate::kql) uninterp spec fn number_searched(text: Text) -> Option<Value>;
 
 /// Whether one column has what a `*` looks for. A number column is found only
-/// by its whole number.
+/// by its number.
+///
+/// Known difference (#5624): a `real` column may be missed by a searched number
+/// that is written with a point or an exponent.
 pub(in crate::kql) open spec fn star_column(
     q: Asked,
     looked: Looked,
@@ -496,17 +594,32 @@ pub(in crate::kql) open spec fn star_column(
             Some(Value::Real(x)) => Some(Value::Real(x)),
             _ => None,
         };
+        // What KQL reads in the text of a number.
+        let written = match needle {
+            Some(Value::Str(s)) if ty == Type::Real && wanted is None => read_number(s),
+            _ => None,
+        };
         if needle is None {
             anything_said()
         } else {
-            test_of(
+            let found = test_of(
                 read(q, name, ty),
                 |x: Value|
                     match wanted {
                         Some(n) => only(said(!(x is Missing) && key(x) == key(n))),
                         None => only(Truth::False),
                     },
-            )
+            );
+            match written {
+                Some(n) => {
+                    let kql = test_of(
+                        read(q, name, ty),
+                        |x: Value| only(said(!(x is Missing) && key(x) == key(n))),
+                    );
+                    |t: Fate<Truth>| found(t) || kql(t)
+                },
+                None => found,
+            }
         }
     } else {
         anything_said()
