@@ -12,7 +12,7 @@ use crate::form::{
     Agg, Aggregate, Argument, Boxed, Constant, Json, Op, Plan, Predicate, Term, Why, list, under,
 };
 use crate::profile::{Given, Lowers, Profile, Row};
-use crate::words::Truth;
+use crate::words::{Case, Truth};
 
 /// A name in two parts: `string::long`.
 pub(super) fn joined_name(one: &str, other: &str) -> String {
@@ -125,6 +125,179 @@ fn bool_text(of: bool) -> String {
         "True".to_owned()
     } else {
         "False".to_owned()
+    }
+}
+
+/// Whether a value of one type has to be converted to stand beside one of
+/// another: one of several types stays, and a whole number is a number of
+/// either kind.
+pub(super) fn converts(from: Type, to: Type) -> bool {
+    !(from.is_loose() || from.is(to) || from.is_whole() && to.is_number())
+}
+
+/// The values of a list as Kusto compares them with a value of a type: each
+/// element of a constant list, and each value of another type, as one of that
+/// type. Beside a text a null is left out.
+pub(super) fn elements_as(
+    profile: &Profile,
+    values: Vec<(Term, Type)>,
+    to: Type,
+) -> Vec<(Term, Type)> {
+    let drops = matches!(to, Type::Str);
+    let mut out = Vec::with_capacity(values.len());
+    for (value, ty) in values {
+        if let Some(list) = elements_of_list(profile, &value, to, drops) {
+            put_list(list, to, &mut out);
+        } else if drops && is_null(&value) {
+            // A string is in no list for a null in it.
+        } else if converts(ty, to) {
+            out.push((one_as(profile, value, ty, to), to));
+        } else {
+            out.push((value, ty));
+        }
+    }
+    out
+}
+
+/// The elements of a constant list, each converted; `None` for any other value,
+/// and for a list that is of that type already.
+fn elements_of_list(profile: &Profile, of: &Term, to: Type, drops: bool) -> Option<Vec<Term>> {
+    let (value, None) = of.as_constant()? else {
+        return None;
+    };
+    let Is::List(all) = &value.kind else {
+        return None;
+    };
+    let mut elements = Vec::with_capacity(all.len());
+    let mut changed = false;
+    let mut i = 0;
+    while i < all.len() {
+        if drops && matches!(all[i].kind, Is::Null) {
+            changed = true;
+        } else if let Some(made) = element_as(profile, &all[i], to) {
+            elements.push(made);
+            changed = true;
+        } else {
+            elements.push(Term::constant(Constant::Json(crate::form::copy(&all[i]))));
+        }
+        i += 1;
+    }
+    changed.then_some(elements)
+}
+
+/// An element of a constant list as a value of a type; `None` where it stays.
+fn element_as(profile: &Profile, of: &Json, to: Type) -> Option<Term> {
+    let (term, from) = match &of.kind {
+        Is::Str(text) => (Term::text(text), Type::Str),
+        Is::Int(n) => (Term::constant(Constant::Int(*n)), Type::Long),
+        Is::Bool(b) => (Term::constant(Constant::Bool(*b)), Type::Bool),
+        Is::Real(bits) => (Term::constant(Constant::Real(real_of(*bits))), Type::Real),
+        _ => return None,
+    };
+    converts(from, to).then(|| one_as(profile, term, from, to))
+}
+
+/// A value of a list as one of a type: a constant where that can be told here.
+fn one_as(profile: &Profile, term: Term, from: Type, to: Type) -> Term {
+    let real = matches!((from, to), (Type::Real, Type::Str)) && term.as_constant().is_some();
+    match cast_constant(&term, to) {
+        Some(made) => Term::constant(made),
+        // Kusto writes an exponent where the row of the pair does not.
+        None if real => of_row(None, "tostring", vec![given(term)], Why::Unsupported),
+        None if matches!((from, to), (Type::Real, Type::Bool)) => {
+            let whole = converted(profile, term, from, Type::Long);
+            converted(profile, whole, Type::Long, to)
+        }
+        None => converted(profile, term, from, to),
+    }
+}
+
+/// The constant that a number or a `bool` is as another type, where the row of
+/// the pair would write an expression.
+fn cast_constant(of: &Term, to: Type) -> Option<Constant> {
+    // A time and a duration are texts in a constant, which nothing here casts.
+    let (value, _) = of.as_constant()?;
+    match (&value.kind, to) {
+        (Is::Real(bits), Type::Str) => Some(Constant::Text(real_text(*bits)?)),
+        (Is::Real(bits), Type::Int | Type::Long) => Some(Constant::Int(whole_part(*bits)?)),
+        // The fraction is cut first, which `tobool` does not do.
+        (Is::Real(bits), Type::Bool) => Some(Constant::Bool(real_of(*bits).abs() >= 1.0)),
+        (Is::Bool(b), Type::Int | Type::Long | Type::Real) => Some(Constant::Int(i64::from(*b))),
+        (Is::Int(n), Type::Bool) => Some(Constant::Bool(*n != 0)),
+        _ => None,
+    }
+}
+
+/// The number that bits are.
+fn real_of(bits: u64) -> f64 {
+    f64::from_bits(bits)
+}
+
+/// A real number without its fraction, as far as the row `real::long` casts one.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "cutting the fraction is the conversion, and the bounds hold the rest"
+)]
+fn whole_part(bits: u64) -> Option<i64> {
+    let of = real_of(bits);
+    let fits = of > -2_147_483_649.0 && of < 2_147_483_648.0;
+    fits.then_some(of as i64)
+}
+
+/// A real number as KQL writes it as a text, where Rust is known to write it the
+/// same: a smaller one has an exponent in KQL, and of a larger one it is not known.
+fn real_text(bits: u64) -> Option<String> {
+    let of = real_of(bits);
+    let plain = of == 0.0 || (1e-4..1e15).contains(&of.abs());
+    plain.then(|| format!("{of:?}"))
+}
+
+/// Adds the converted elements of a list: one constant list where they all are
+/// constants, else each a value.
+fn put_list(elements: Vec<Term>, to: Type, out: &mut Vec<(Term, Type)>) {
+    let mut constants = Vec::with_capacity(elements.len());
+    let mut i = 0;
+    while i < elements.len() {
+        let Some((value, None)) = elements[i].as_constant() else {
+            break;
+        };
+        constants.push(crate::form::copy(value));
+        i += 1;
+    }
+    if constants.len() == elements.len() {
+        let all = Term::constant(Constant::Json(list(constants)));
+        out.push((all, Type::Dyn));
+    } else {
+        for element in elements {
+            out.push((element, to));
+        }
+    }
+}
+
+/// Whether a term is the constant null.
+fn is_null(of: &Term) -> bool {
+    matches!(of.as_constant(), Some((value, None)) if matches!(value.kind, Is::Null))
+}
+
+/// [`has_null`] of values with their types.
+pub(super) fn has_null_among(values: &[(Term, Type)]) -> bool {
+    values.iter().any(|(value, _)| holds_null(value))
+}
+
+/// Whether a value of a list, or an element of a constant one, is null.
+pub(super) fn has_null(values: &[Term]) -> bool {
+    values.iter().any(holds_null)
+}
+
+/// Whether a term is the constant null or a constant list with one in it.
+fn holds_null(of: &Term) -> bool {
+    let Some((value, None)) = of.as_constant() else {
+        return false;
+    };
+    match &value.kind {
+        Is::Null => true,
+        Is::List(all) => all.iter().any(|one| matches!(one.kind, Is::Null)),
+        _ => false,
     }
 }
 
@@ -302,9 +475,68 @@ pub(super) fn member(of: Term, name: Term) -> Term {
     Term::call("get", vec![Term::call("least", vec![of]), name])
 }
 
-/// The element of a list with a number.
-pub(super) fn nth(of: Term, number: Term) -> Term {
-    Term::call("get", vec![listed(of), number])
+/// The element of a list with a number. A column that has a list of one reads as
+/// its element, so a call that is of a list makes it one again; no module can tell
+/// the two, and an array is what a query means that asks for its first element.
+/// Where they can be told apart it is a list or nothing: `get` alone would give a
+/// value that is no list for the numbers 0 and -1. What `split` gives is always a list
+/// and is not asked, as each question takes room that a module has little of.
+pub(super) fn nth(profile: &Profile, of: Term, number: Term) -> Term {
+    if !is_exact(of.draft()) {
+        Term::call("get", vec![whole_list(of), number])
+    } else if is_past_one(&number) || calls(of.draft(), "split") {
+        Term::call("get", vec![of, number])
+    } else {
+        let given = vec![given(in_a_list(of)), given(number)];
+        made(profile, "conversion", "dynamic::element", given)
+    }
+}
+
+/// The list of one value. What a row wrote once is already the first of a list of
+/// one ([`crate::fill::once`]), and that list is taken as it is.
+fn in_a_list(of: Term) -> Term {
+    match list_it_is_first_of(of.draft()) {
+        Some(all) => Term::from_json(crate::form::copy(all)),
+        None => Term::call("list", vec![of]),
+    }
+}
+
+/// The list of one that a value is the first element of: `get(all, 0)`, where
+/// `all` maps a list of one.
+fn list_it_is_first_of(of: &Json) -> Option<&Json> {
+    let [all, number] = arguments(of, "get")? else {
+        return None;
+    };
+    if !matches!(under(number, "const")?.kind, Is::Int(0)) {
+        return None;
+    }
+    let [mapped] = arguments(all, "list_map")? else {
+        return None;
+    };
+    let mut mapped = mapped;
+    while let Some([inner]) = arguments(mapped, "list_map") {
+        mapped = inner;
+    }
+    let [_] = arguments(mapped, "list")? else {
+        return None;
+    };
+    Some(all)
+}
+
+/// The arguments of a draft that is a call of this function.
+fn arguments<'j>(of: &'j Json, name: &str) -> Option<&'j [Json]> {
+    if !calls(of, name) {
+        return None;
+    }
+    match &under(of, "args")?.kind {
+        Is::List(args) => Some(args),
+        _ => None,
+    }
+}
+
+/// Whether a number is one that a value that is no list has nothing for.
+fn is_past_one(number: &Term) -> bool {
+    matches!(whole_of(number), Some(n) if n != 0 && n != -1)
 }
 
 /// `a[b]`: a member of a bag or an element of a list, by what the index is.
@@ -315,32 +547,35 @@ pub(super) fn element(profile: &Profile, object: Term, index: (Term, Type)) -> T
         let text = vec![Term::text("string")];
         let is_text = Predicate::test(is_text, Op::Eq(None), text, Truth::False);
         let named = member(object.again(), index.again());
-        Term::choose(vec![(is_text, named)], Some(nth(object, index)))
+        let numbered = nth(profile, object, index);
+        Term::choose(vec![(is_text, named)], Some(numbered))
     } else if ty.is_whole() {
-        nth(object, converted(profile, index, ty, Type::Long))
+        let index = converted(profile, index, ty, Type::Long);
+        nth(profile, object, index)
     } else {
         member(object, converted(profile, index, ty, Type::Str))
     }
 }
 
+/// A column as the values of a list: converted where its type is another than
+/// the tested value's. A null stays none, also as a text.
+pub(super) fn column(profile: &Profile, name: &str, ty: Type, to: Option<Type>) -> (Term, Type) {
+    let field = Term::field(name, None);
+    let Some(to) = to.filter(|to| converts(ty, *to)) else {
+        return (field, ty);
+    };
+    let there = Predicate::present(field.again());
+    let made = one_as(profile, field, ty, to);
+    (Term::choose(vec![(there, made)], None), to)
+}
+
 /// The aggregate that makes a list of a column's values.
-pub(super) fn set_of(name: &str, ty: Type) -> Aggregate {
-    let of = Aggregate::new(name, Agg::Set(Term::field(name, None)));
+pub(super) fn set_of(name: &str, of: Term, ty: Type) -> Aggregate {
+    let of = Aggregate::new(name, Agg::Set(of));
     if ty.is_loose() {
         of.with("elements", "each")
     } else {
         of
-    }
-}
-
-/// A value as the list it may be. A column that has a list of one reads as its
-/// element, so a call that is of a list makes it one again; no module can tell the
-/// two, and an array is what a query means that asks for its first element.
-fn listed(of: Term) -> Term {
-    if is_exact(of.draft()) {
-        of
-    } else {
-        whole_list(of)
     }
 }
 
@@ -363,14 +598,17 @@ pub(super) fn elements_of(of: Term) -> Term {
     if !is_exact(of.draft()) {
         return Term::choose(vec![(empty, none)], Some(of));
     }
-    // A bag has no element with a number, and nothing else has entries.
-    let first = Term::call("get", vec![of.again(), Term::constant(Constant::Int(0))]);
+    // A list stays as it is, also one of a single bag, which `entries` may read
+    // as the bag. A list's text begins with a bracket, and a text's with a quote.
+    let is_list = Predicate::test(
+        Term::call("to_json", vec![of.again()]),
+        Op::Prefix(Case::Exact.into()),
+        vec![Term::text("[")],
+        Truth::False,
+    );
     let entries = Term::call("entries", vec![of.again()]);
     let entries = Term::call("coalesce", vec![entries, of.again()]);
-    Term::choose(
-        vec![(Predicate::present(first), of), (empty, none)],
-        Some(entries),
-    )
+    Term::choose(vec![(is_list, of), (empty, none)], Some(entries))
 }
 
 /// Whether a list of one is told from its element: what makes a list or takes a
@@ -524,4 +762,38 @@ pub(super) fn one_row() -> Plan {
 /// A pattern without the `(?i)` before it.
 pub(super) fn without_flag(pattern: &str) -> Option<&str> {
     pattern.strip_prefix("(?i)")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{real_text, whole_part};
+
+    #[test]
+    fn a_real_is_written_without_an_exponent_where_kql_writes_none() {
+        for (of, written) in [
+            (0.0, Some("0.0")),
+            (-0.0, Some("-0.0")),
+            (0.0001, Some("0.0001")),
+            (-1.5, Some("-1.5")),
+            (999_999_999_999_999.9, Some("999999999999999.9")),
+            (1e15, None),
+            (-1e15, None),
+            (0.000_099, None),
+        ] {
+            assert_eq!(real_text(f64::to_bits(of)).as_deref(), written, "{of}");
+        }
+    }
+
+    #[test]
+    fn a_real_is_cut_to_a_whole_number_as_far_as_an_int_goes() {
+        for (of, whole) in [
+            (-1.9, Some(-1)),
+            (2_147_483_647.9, Some(2_147_483_647)),
+            (-2_147_483_648.9, Some(-2_147_483_648)),
+            (2_147_483_648.0, None),
+            (-2_147_483_649.0, None),
+        ] {
+            assert_eq!(whole_part(f64::to_bits(of)), whole, "{of}");
+        }
+    }
 }

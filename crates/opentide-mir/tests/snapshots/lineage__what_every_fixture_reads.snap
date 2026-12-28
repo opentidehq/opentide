@@ -2,6 +2,12 @@
 source: crates/opentide-mir/tests/lineage.rs
 expression: out
 ---
+a-place-in-a-map
+  reads events: m one
+  decides events: m one
+aggregate-of-a-list-of-one
+  reads events: n
+  decides events: n
 aggregates
   reads events: $time n
   decides events: $time n
@@ -152,22 +158,55 @@ alert-window-closed
 alerts-of-a-rule
   reads alerts:spray: every column
   decides alerts:spray: no column
+angles
+  reads events: no column
+  decides events: no column
 any-value-of-the-row
   reads events: every column, the whole row
   decides events: no column, the whole row
 apply
   reads events: $time k n u
   decides events: $time k u
+arguments-converted
+  reads events: l m t
+  decides events: l m t
+bin-of-the-other-kind
+  reads events: no column
+  decides events: no column
+bin-reads-its-origin
+  reads events: every column
+  decides events: n nope
+bin-without-a-width
+  reads events: nope
+  decides events: nope
+bits-past-64
+  reads events: no column
+  decides events: no column
 both-missing
   reads events: every column
   decides events: a b
+both-missing-and-an-empty-list
+  reads events: e m
+  decides events: e m
 boundaries-on-clocks
   reads events: no column
   decides events: no column
 box
   reads events: every column
   decides events: p
+box-answer-lacks-a-column
+  reads something outside
+  decides something outside
+box-answer-other-columns
+  reads something outside
+  decides something outside
+box-arguments-with-a-type
+  reads events: every column
+  decides events: $time
 box-each-row
+  reads something outside
+  decides something outside
+box-each-row-answers-null
   reads something outside
   decides something outside
 box-several-results
@@ -176,18 +215,30 @@ box-several-results
 box-some-rows
   reads something outside
   decides something outside
+box-table-answer-columns
+  reads something outside
+  decides something outside
+box-table-answers-null
+  reads something outside
+  decides something outside
 box-unresolved-rule
   reads something outside
   decides something outside
 capture-all
   reads events: l p
   decides events: l p
+capture-named-all
+  reads events: no column
+  decides events: no column
 case-and-glob
   reads events: every column
   decides events: p
 case-simple-full
   reads events: every column
   decides events: p
+cast-that-does-not-fit-fails
+  reads events: every column
+  decides events: n
 cidr
   reads events: every column
   decides events: ip
@@ -212,6 +263,9 @@ dates-in-a-format
 duration-as-text
   reads events: no column
   decides events: no column
+elements-of-a-made-list
+  reads events: a b
+  decides events: a b
 empty-list-of-values
   reads events: every column
   decides events: u
@@ -224,19 +278,34 @@ exclusion-on-a-forbidden-step
 expand
   reads events: every column, the whole row
   decides events: every column, the whole row
+expand-entries
+  reads events: every column, the whole row
+  decides events: every column, the whole row
 expand-parallel
   reads events: every column, the whole row
   decides events: every column, the whole row
 failed-run-raises-nothing
   reads events: every column
   decides events: n
+fails-before-false
+  reads events: every column
+  decides events: n
 fails-beside-false
+  reads events: every column
+  decides events: n
+fails-beside-true
   reads events: every column
   decides events: n
 fill
   reads events: $time u
   decides events: $time u
+fill-fraction-step
+  reads events: every column, the whole row
+  decides events: every column, the whole row
 fill-no-keys
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+fill-step-of-the-other-kind
   reads events: every column, the whole row
   decides events: every column, the whole row
 fill-without-a-distance
@@ -248,6 +317,15 @@ fill-without-a-start
 fill-without-an-end
   reads events: every column, the whole row
   decides events: every column, the whole row
+first-and-last-of-elements
+  reads events: $time l
+  decides events: $time l
+first-of-tied-rows-is-one-row
+  reads events: $time a
+  decides events: $time a
+format-number-edges
+  reads events: no column
+  decides events: no column
 functions-bits-and-lists
   reads events: a b nope uac
   decides events: a b nope uac
@@ -269,6 +347,9 @@ functions-types
 glob-of-like
   reads events: every column
   decides events: p
+group-key-each-of-a-list-of-null
+  reads events: l
+  decides events: l
 group-key-every
   reads events: t v
   decides events: t v
@@ -284,6 +365,9 @@ group-on-empty-none
 group-on-empty-row
   reads events: n
   decides events: n
+group-shows-a-whole-number
+  reads events: m n
+  decides events: m n
 group-two-keys-every
   reads events: t u
   decides events: t u
@@ -294,6 +378,9 @@ hop
   reads events: $time
   decides events: $time
 hop-whole-windows
+  reads events: $time
+  decides events: $time
+hop-whole-windows-without-a-limit
   reads events: $time
   decides events: $time
 join-anti
@@ -317,6 +404,9 @@ join-same
 join-where
   reads l: every column but $arrived $id $source $time; r: p u
   decides l: p u; r: p u
+json-texts
+  reads events: no column
+  decides events: no column
 keep-empty-alone
   reads events: every column
   decides events: $time u
@@ -329,6 +419,9 @@ keep-newest-per-key
 keep-ties
   reads events: every column
   decides events: n
+later-name-stands
+  reads events: a
+  decides events: a
 letter-case-of-unicode
   reads events: no column
   decides events: no column
@@ -341,6 +434,9 @@ list-among-the-values-whole
 list-distinct-first
   reads events: n t
   decides events: n t
+list-key-missing-of-a-list-of-one
+  reads events: n
+  decides events: n
 list-no-value
   reads events: every column
   decides events: ip
@@ -353,9 +449,18 @@ list-single
 list-some-value-is-not
   reads events: every column
   decides events: ip
+lists-of-one-inside-a-list
+  reads events: a g l
+  decides events: a g l
+lists-of-one-inside-aggregated-lists
+  reads events: n
+  decides events: n
 lookup-all-matches
   reads events: every column
   decides events: sid
+made-lists-are-lists
+  reads events: u
+  decides events: u
 map-drop
   reads events: every column but z
   decides events: no column
@@ -374,6 +479,12 @@ map-keep-like-own-columns
 map-reads-input
   reads events: n
   decides events: n
+maps-and-lists-as-text
+  reads events: l
+  decides events: l
+missing-inside-lists
+  reads events: no column
+  decides events: no column
 missing-ne-dropped
   reads events: every column
   decides events: user
@@ -386,18 +497,33 @@ missing-not-settled
 missing-not-three-valued
   reads events: every column
   decides events: user
+no-number-is-a-time
+  reads events: no column
+  decides events: no column
+nothing-to-compare
+  reads events: l none nope
+  decides events: l none nope
 null-is-no-column
   reads events: a a.b
   decides events: a a.b
+numbers-stay-exact
+  reads events: no column
+  decides events: no column
 numbers-that-do-not-fit
   reads events: no column
   decides events: no column
 open-any
   reads events: every column
   decides events: $time
+open-any-duration
+  reads events: every column, the whole row
+  decides events: every column, the whole row
 open-example
   reads events: every column
   decides events: $time
+open-example-as-a-value
+  reads events: no column
+  decides events: no column
 open-order
   reads events: every column
   decides events: $time
@@ -407,12 +533,24 @@ open-value
 own-columns
   reads events: every column, the whole row
   decides events: every column, the whole row
+parse-json-fails
+  reads events: every column
+  decides events: t
 path
   reads events: every column, the whole row
   decides events: every column, the whole row
 path-into-a-map
   reads events: l l.id r r.action r.b r.b.c r.x r.x.y
   decides events: l l.id r r.action r.b r.b.c r.x r.x.y
+path-max-below-min
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+plans-on-what-is-no-time
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+powers
+  reads events: no column
+  decides events: no column
 present
   reads events: every column
   decides events: user
@@ -455,6 +593,9 @@ regex-replace-empty-matches
 regex-whole
   reads events: every column
   decides events: f
+roots-and-logarithms
+  reads events: no column
+  decides events: no column
 scalar
   reads events: every column
   decides events: n
@@ -473,10 +614,19 @@ sequence-any-order
 sequence-every
   reads events: every column, the whole row
   decides events: every column, the whole row
+sequence-first-and-last-by-order
+  reads events: every column, the whole row
+  decides events: every column, the whole row
 sequence-forbidden-between
   reads events: every column, the whole row
   decides events: every column, the whole row
 sequence-forbidden-ties-apart
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+sequence-forbidden-ties-pick-first
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+sequence-forbidden-ties-pick-last
   reads events: every column, the whole row
   decides events: every column, the whole row
 sequence-forbidden-ties-together
@@ -488,9 +638,15 @@ sequence-key-each
 sequence-pending
   reads events: every column, the whole row
   decides events: every column, the whole row
+sequence-pending-forbidden-between
+  reads events: every column, the whole row
+  decides events: every column, the whole row
 sequence-pending-forbidden-last
   reads events: every column, the whole row
   decides events: every column, the whole row
+sequence-pending-row-twice
+  reads events: every column but tag, the whole row
+  decides events: every column but tag, the whole row
 sequence-pending-ruled-out
   reads events: every column, the whole row
   decides events: every column, the whole row
@@ -506,10 +662,16 @@ sequence-reuse-no
 sequence-reuse-yes
   reads events: every column, the whole row
   decides events: every column, the whole row
+sequence-row-twice
+  reads events: every column, the whole row
+  decides events: every column, the whole row
 sequence-step-within
   reads events: every column, the whole row
   decides events: every column, the whole row
 sequence-step-within-once
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+sequence-tie-broken-by-the-trace
   reads events: every column, the whole row
   decides events: every column, the whole row
 sequence-ties-apart
@@ -518,10 +680,22 @@ sequence-ties-apart
 sequence-ties-together
   reads events: every column, the whole row
   decides events: every column, the whole row
+sequence-times-in-any-order
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+sequence-times-tied-apart
+  reads events: every column, the whole row
+  decides events: every column, the whole row
 sequence-until-closed
   reads events: every column, the whole row
   decides events: every column, the whole row
 sequence-until-open
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+sequence-where-reads-the-last-of-times
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+sequence-within-of-numbers
   reads events: every column, the whole row
   decides events: every column, the whole row
 session-counted-from-the-last
@@ -533,21 +707,42 @@ session-ends
 session-first
   reads events: every column, the whole row
   decides events: every column, the whole row
+session-first-row-without-time
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+session-gap-of-the-other-kind
+  reads events: every column, the whole row
+  decides events: every column, the whole row
 session-gap-splits
   reads events: every column, the whole row
   decides events: every column, the whole row
 session-gap-stays
   reads events: every column, the whole row
   decides events: every column, the whole row
+session-over-numbers
+  reads events: every column, the whole row
+  decides events: every column, the whole row
 set-keeps-the-first
   reads events: $time u
   decides events: $time u
+source-left-out-of-one-node
+  reads events|-other: every column; events|other: every column
+  decides events|-other: no column; events|other: no column
 source-pattern
   reads logs-dns-*|-*-test: every column
   decides logs-dns-*|-*-test: no column
+split-join-reverse
+  reads events: no column
+  decides events: no column
 stdev-of-one
   reads events: n
   decides events: n
+stdev-rounded-once
+  reads events: n w
+  decides events: n w
+sum-of-nothing
+  reads events: n u
+  decides events: n u
 sum-of-times
   reads events: $time
   decides events: $time
@@ -566,9 +761,18 @@ text-operators-as-auto
 text-operators-on-a-number
   reads events: x y
   decides events: x y
+time-casts-are-exact
+  reads events: no column
+  decides events: no column
+time-with-an-offset-past-its-range
+  reads events: no column
+  decides events: no column
 trim-white-space
   reads events: no column
   decides events: no column
+type-of-a-made-list
+  reads events: one
+  decides events: one
 types-differ
   reads events: every column
   decides events: n
@@ -584,12 +788,24 @@ values-as-a-list
 values-in-the-engines-order
   reads events: u
   decides events: u
+whole-number-past-an-int-in-an-answer
+  reads events: every column
+  decides events: no column
+whole-numbers-past-an-int
+  reads events: r v
+  decides events: r v
 window-all
   reads events: every column but mean
   decides events: n
+window-counts-places
+  reads events: $time a id
+  decides events: $time a
 window-lag
   reads events: every column but prev
   decides events: $time
+window-one-order-of-tied-rows
+  reads events: $time a
+  decides events: $time a
 window-reset
   reads events: $time n
   decides events: $time n
@@ -599,6 +815,9 @@ window-rows
 window-span-closed
   reads events: $time n
   decides events: $time n
+window-span-of-the-other-kind
+  reads events: $time v
+  decides events: $time v
 window-span-open
   reads events: $time n
   decides events: $time n
@@ -608,6 +827,9 @@ window-span-rows
 window-span-ties
   reads events: $time
   decides events: $time
+window-ties-of-an-aggregate
+  reads events: every column but f l
+  decides events: $time v x
 word-all
   reads events: every column
   decides events: u
@@ -638,6 +860,9 @@ word-whole
 write-changes-nothing
   reads events: every column
   decides events: user
+wrong-typed-arguments
+  reads events: when
+  decides events: when
 zone-as-an-offset
   reads events: $time
   decides events: $time

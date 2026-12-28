@@ -29,6 +29,13 @@
 //!   recorded nowhere, the slowest + `cross_cpu_regression`): the Rust
 //!   implementation is never slower than the one it replaces.
 //!
+//! A whole machine can be slower than others of its CPU model by more than
+//! `policy.regression`, and more samples on it say the same. So a time over the
+//! last results, when nothing else fails, can be left to a second machine
+//! (`--over`, [`Outcome::leave_to_a_second_machine`]), which measures this
+//! commit beside an older one ([`super::beside`]): bench.yml's two jobs. A peak
+//! RSS does not depend on the machine's speed, and is never left to another.
+//!
 //! A relative regression must also exceed the noise floor (`noise_floor_s`,
 //! `noise_floor_rss_mib`): a 20 ms difference on a 0.2 s command is the
 //! scheduler, not the code. A measured command without a budget entry, a
@@ -648,6 +655,9 @@ pub enum Verdict {
     /// Over an absolute budget, within a waiver that names its issue:
     /// reported, not failed.
     Waived,
+    /// Slower than the base branch's last results: a second machine decides
+    /// ([`Outcome::leave_to_a_second_machine`]).
+    Undecided,
     /// Not measured: the engine has no implementation yet.
     NotImplemented,
 }
@@ -677,6 +687,10 @@ pub struct Row {
     /// noted, never failed ([`REFERENCE_RESULTS`]), so it is no reference
     /// that `--require-reference` can count.
     pub previous_advisory: bool,
+    /// Whether the median failed against the base branch's last results, and
+    /// is over the oldest of them alone too: only then does that one's commit
+    /// tell a slow machine from a slower commit ([`Left::base`]).
+    pub slower: bool,
     /// The verdict.
     pub verdict: Verdict,
     /// Why it failed, or the note it carries.
@@ -698,12 +712,62 @@ pub struct Outcome {
     pub reference: String,
     /// What the previous column compares with, if anything.
     pub previous: Option<String>,
+    /// The commit of the oldest of the last [`REFERENCE_RESULTS`] results.
+    pub oldest: Option<String>,
+}
+
+/// What a second machine is asked ([`Outcome::leave_to_a_second_machine`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Left {
+    /// The slow commands' ids.
+    pub commands: Vec<String>,
+    /// The commit to measure them at beside this one: the oldest of the last
+    /// results'. A newer one may hold the regression already, let in by a fast
+    /// machine. Each command is over this one's own time, or a change that made
+    /// it faster since would hide the regression that undoes it.
+    pub base: String,
 }
 
 impl Outcome {
     /// Whether every command passed.
     pub fn passed(&self) -> bool {
         self.failures.is_empty()
+    }
+
+    /// The run's verdict, as the summary's heading says it.
+    fn verdict(&self) -> &'static str {
+        if !self.passed() {
+            "FAILED"
+        } else if self
+            .rows
+            .iter()
+            .any(|row| row.verdict == Verdict::Undecided)
+        {
+            "slower than the last results, a second machine decides"
+        } else {
+            "passed"
+        }
+    }
+
+    /// Leaves the times over the base branch's last results to a second
+    /// machine, when they are all that failed: they are failures no more, and
+    /// what that machine is asked is returned. With any other failure nothing
+    /// changes: that one stands on every machine.
+    pub fn leave_to_a_second_machine(&mut self) -> Option<Left> {
+        let slower = self.rows.iter().filter(|row| row.slower).count();
+        if slower == 0 || slower != self.failures.len() {
+            return None;
+        }
+        let base = self.oldest.clone()?;
+        self.failures.clear();
+        let left = self.rows.iter_mut().filter(|row| row.slower);
+        let commands = left
+            .map(|row| {
+                row.verdict = Verdict::Undecided;
+                row.id.clone()
+            })
+            .collect();
+        Some(Left { commands, base })
     }
 }
 
@@ -718,7 +782,7 @@ fn fraction(value: f64, reference: f64) -> Option<f64> {
 }
 
 /// Why `previous` cannot be compared with `report`, if it cannot.
-fn incomparable(report: &Report, previous: &Report) -> Option<String> {
+pub(super) fn incomparable(report: &Report, previous: &Report) -> Option<String> {
     if previous.engine != report.engine {
         return Some(format!("engine {} != {}", previous.engine, report.engine));
     }
@@ -862,6 +926,7 @@ fn check_against(budgets: &Budgets, report: &Report, previous: &[Report]) -> Out
     let reference = reference_label(budgets, report, baseline_applies, other_cpu, &mut notes);
     let prior = prior_results(policy, report, previous, &mut notes, &mut failures);
     let previous_label = prior.label();
+    let oldest = prior.oldest().and_then(|report| report.git_sha.clone());
 
     let mut rows = Vec::new();
     for result in &report.results {
@@ -883,6 +948,7 @@ fn check_against(budgets: &Budgets, report: &Report, previous: &[Report]) -> Out
         failures,
         reference,
         previous: previous_label,
+        oldest,
     }
 }
 
@@ -970,6 +1036,11 @@ struct Prior<'a> {
 }
 
 impl Prior<'_> {
+    /// The oldest of the last [`REFERENCE_RESULTS`].
+    fn oldest(&self) -> Option<&Report> {
+        self.comparable.get(REFERENCE_RESULTS - 1).copied()
+    }
+
     /// What the previous column compares with, as the summary names it.
     fn label(&self) -> Option<String> {
         let commits = |reports: &[&Report]| {
@@ -1091,6 +1162,8 @@ struct PriorNumbers {
     /// Whether they are the median of the last [`REFERENCE_RESULTS`]
     /// results, which gate, not the last one alone, which is advisory.
     of_median: bool,
+    /// The oldest of those results' own time, where they gate.
+    oldest_s: Option<f64>,
 }
 
 /// One command's row: its budget, the last results and an accepted change
@@ -1137,6 +1210,10 @@ fn check_result(
                 Some(PriorNumbers {
                     numbers,
                     of_median: true,
+                    oldest_s: prior
+                        .oldest()
+                        .and_then(|oldest| measured_in(oldest, &result.id))
+                        .map(|oldest| oldest.median),
                 }),
                 None,
             )
@@ -1159,6 +1236,7 @@ fn check_result(
                 .map(|numbers| PriorNumbers {
                     numbers,
                     of_median: false,
+                    oldest_s: None,
                 });
             if held.is_some() && prior.comparable.len() >= REFERENCE_RESULTS {
                 notes.push(format!(
@@ -1213,6 +1291,7 @@ fn rows_of_missing_results(
                 delta_reference: None,
                 delta_previous: None,
                 previous_advisory: false,
+                slower: false,
                 verdict: Verdict::Fail,
                 reasons: vec![why],
             });
@@ -1296,6 +1375,7 @@ fn check_one(
             delta_reference: None,
             delta_previous: None,
             previous_advisory: false,
+            slower: false,
             verdict: Verdict::Pass,
             reasons: Vec::new(),
         },
@@ -1630,12 +1710,9 @@ fn check_against_previous(
     check.row.delta_previous = fraction(median, prior_median);
     check.row.previous_advisory = !prior.of_median;
     let mut misses = Vec::new();
-    if regressed(
-        median,
-        prior_median,
-        policy.regression,
-        policy.noise_floor_s,
-    ) {
+    let slower = |than: f64| regressed(median, than, policy.regression, policy.noise_floor_s);
+    if slower(prior_median) {
+        check.row.slower = prior.oldest_s.is_some_and(slower);
         misses.push(format!(
             "median {median:.3} s is {:+.1}% against {against} {prior_median:.3} s \
              (more than {:.0}%)",
@@ -1691,7 +1768,7 @@ fn percent(value: Option<f64>) -> String {
 /// deltas), the failures, and a chart of the medians against their budgets.
 pub fn summary_markdown(outcome: &Outcome, report: &Report) -> String {
     let mut out = String::new();
-    let verdict = if outcome.passed() { "passed" } else { "FAILED" };
+    let verdict = outcome.verdict();
     let base = base_branch();
     let _ = writeln!(
         out,
@@ -1731,6 +1808,9 @@ pub fn summary_markdown(outcome: &Outcome, report: &Report) -> String {
             Verdict::Pass => format!("✅ pass ({})", row.reasons.join("; ")),
             Verdict::Fail => format!("❌ {}", row.reasons.join("; ")),
             Verdict::Waived => format!("⚠️ waived: {}", row.reasons.join("; ")),
+            Verdict::Undecided => {
+                format!("🔁 a second machine decides: {}", row.reasons.join("; "))
+            }
             Verdict::NotImplemented => format!("➖ {}", row.reasons.join("; ")),
         };
         #[expect(
@@ -3243,6 +3323,109 @@ target_s = 0.03
         assert_eq!(outcome.rows[0].verdict, Verdict::Fail);
         assert!(!outcome.rows[0].previous_advisory);
         assert_eq!(outcome.previous, Some(median_label(["a", "b", "c"])));
+    }
+
+    /// Three results of 0.48 s and 80 MiB.
+    fn three_faster() -> Vec<Report> {
+        ["a", "b", "c"]
+            .iter()
+            .zip(1..)
+            .map(|(sha, age)| rust_of(sha, 0.48, 80.0, AFTER - age))
+            .collect()
+    }
+
+    /// #5586: one commit passed on one machine and was 20% slower on another of
+    /// its CPU model. A time over the last results is no failure yet: the
+    /// summary says what the second machine is asked.
+    #[test]
+    fn a_time_over_the_last_results_alone_is_left_to_a_second_machine() {
+        let slow = rust_at(0.60, 80.0, AFTER);
+        let mut outcome = check_with(&budgets(), &slow, &three_faster(), true);
+        assert!(!outcome.passed());
+        let left = Left {
+            commands: vec!["validate_clean".to_owned()],
+            base: "c".repeat(40),
+        };
+        assert_eq!(outcome.leave_to_a_second_machine(), Some(left));
+        assert!(outcome.passed());
+        assert_eq!(outcome.rows[0].verdict, Verdict::Undecided);
+        let summary = summary_markdown(&outcome, &slow);
+        assert!(
+            summary.contains("scale 1: slower than the last results, a second machine decides\n"),
+            "{summary}"
+        );
+        assert!(
+            summary.contains("| 🔁 a second machine decides: median 0.600 s is +25.0% against"),
+            "{summary}"
+        );
+    }
+
+    /// What does not depend on the machine's speed, or is over a budget that
+    /// already allows for it, fails on the first machine, and so does all that
+    /// is slower beside it.
+    #[test]
+    fn any_other_failure_is_left_to_no_other_machine() {
+        for (seconds, mib, failures) in [
+            // Over the last peak RSS (80 MiB), alone and beside a time.
+            (0.48, 90.0, 1),
+            (0.60, 90.0, 2),
+            // Over the 0.7 s target + 10% as well as the last results.
+            (0.80, 80.0, 2),
+        ] {
+            let run = rust_at(seconds, mib, AFTER);
+            let mut outcome = check_with(&budgets(), &run, &three_faster(), true);
+            let before = outcome.clone();
+            assert_eq!(before.failures.len(), failures, "{:?}", before.failures);
+            assert_eq!(outcome.leave_to_a_second_machine(), None);
+            assert_eq!(outcome, before);
+        }
+        // Nothing failed: nothing to leave.
+        let run = rust_at(0.48, 80.0, AFTER);
+        let mut outcome = check_with(&budgets(), &run, &three_faster(), true);
+        assert_eq!(outcome.leave_to_a_second_machine(), None);
+        assert!(outcome.passed());
+        // Over the target, and slower than one earlier result only: that result is
+        // advice, so no second machine hears of the run.
+        let run = rust_at(0.80, 80.0, AFTER);
+        let mut outcome = check_with(&budgets(), &run, &three_faster()[..1], true);
+        assert_eq!(outcome.failures.len(), 1, "{:?}", outcome.failures);
+        assert_eq!(outcome.leave_to_a_second_machine(), None);
+        assert!(!outcome.passed());
+        // Slower than the last result alone, which is advice.
+        let run = rust_at(0.60, 80.0, AFTER);
+        let mut outcome = check_with(&budgets(), &run, &three_faster()[..1], true);
+        assert_eq!(outcome.leave_to_a_second_machine(), None);
+        assert_eq!(outcome.rows[0].verdict, Verdict::Pass);
+    }
+
+    /// The oldest result can be from before a change that made the command
+    /// faster. Beside that commit a regression that undoes the change is no
+    /// slower, so no second machine is asked.
+    #[test]
+    fn a_time_the_oldest_result_already_took_fails_at_once() {
+        let since = |oldest: f64| {
+            [
+                rust_of("a", 0.48, 80.0, AFTER - 1),
+                rust_of("b", 0.48, 80.0, AFTER - 2),
+                rust_of("c", oldest, 80.0, AFTER - 3),
+            ]
+        };
+        let run = rust_at(0.60, 80.0, AFTER);
+        for (oldest, asked) in [(0.48, true), (0.54, true), (0.55, false), (0.65, false)] {
+            let mut outcome = check_with(&budgets(), &run, &since(oldest), true);
+            assert_eq!(outcome.failures.len(), 1, "{:?}", outcome.failures);
+            let left = outcome.leave_to_a_second_machine();
+            assert_eq!(left.is_some(), asked, "{oldest}");
+            assert_eq!(outcome.passed(), asked, "{oldest}");
+        }
+        // Results of no known commit: nothing to measure beside.
+        let unnamed = since(0.48).map(|result| Report {
+            git_sha: None,
+            ..result
+        });
+        let mut outcome = check_with(&budgets(), &run, &unnamed, true);
+        assert_eq!(outcome.leave_to_a_second_machine(), None);
+        assert!(!outcome.passed());
     }
 
     /// `--require-reference` cannot be turned off by a thin history: where a

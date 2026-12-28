@@ -179,9 +179,16 @@ pub open spec fn keys_agree(steps: Seq<Step>) -> bool {
         #[trigger] steps[j]).by.len()
 }
 
+/// "An `any` MUST NOT stand for a `list_key`, whose values depend on the node:
+/// its candidates are listed."
+pub open spec fn is_listed(list: Choice<ListKey>) -> bool {
+    list matches Choice::Open(open) ==> open.candidates is Some
+}
+
 /// "`missing_key` is required where there is a key."
 pub open spec fn keyed_well(k: Keyed) -> bool {
-    k.terms.len() > 0 ==> k.missing is Some
+    &&& k.terms.len() > 0 ==> k.missing is Some
+    &&& is_listed(k.list)
 }
 
 /// "`each`, on `group`, `join` and `sequence` only."
@@ -196,18 +203,30 @@ pub open spec fn never_every(list: Choice<ListKey>) -> bool {
     always(list, |l: ListKey| !(l is Every))
 }
 
+/// "`settled`: REQUIRED with a forbidden last step", and `true` "requires
+/// `within`".
+pub open spec fn settled_well(
+    steps: Seq<Step>,
+    settled: Option<Choice<bool>>,
+    within: Option<Choice<int>>,
+) -> bool {
+    &&& steps.len() > 0 && steps.last().forbid ==> settled is Some
+    &&& settled matches Some(of) ==> (within is Some || always_is(of, false))
+}
+
 /// The names of some aggregates.
 pub open spec fn aggregate_names(of: Seq<Aggregate>) -> Seq<Text> {
     of.map_values(|a: Aggregate| a.name)
 }
 
 /// Whether an aggregate has what it needs. "In a `window` only":
-/// `row_number`, `rank`, `lag` and `lead`.
+/// `row_number`, `rank`, `lag` and `lead`. "They read every row of it, whatever
+/// its values", so `where` is refused on them.
 pub open spec fn aggregate_well(a: Aggregate, in_window: bool) -> bool {
     match a.agg {
         Agg::Count => true,
-        Agg::RowNumber | Agg::Rank => in_window,
-        Agg::Lag(n) | Agg::Lead(n) => in_window && n > 0 && a.of is Some,
+        Agg::RowNumber | Agg::Rank => in_window && a.condition is None,
+        Agg::Lag(n) | Agg::Lead(n) => in_window && n > 0 && a.of is Some && a.condition is None,
         Agg::First | Agg::Last => a.of is Some && a.order is Some,
         Agg::Percentile(p, _) => a.of is Some && is_percent(p),
         _ => a.of is Some,
@@ -279,16 +298,34 @@ pub open spec fn plan_well(m: Module, p: Plan) -> bool {
         },
         Plan::Keep { per, .. } => keyed_well(per) && never_each(per),
         Plan::Join { on, missing, list, names, .. } => apart(names) && (on.len() > 0
-            ==> missing is Some) && never_every(list),
+            ==> missing is Some) && never_every(list) && is_listed(list),
         // "An order whose first term is a time."
-        Plan::Sequence { steps, order, in_order, reuse, within, edge, pick, missing, list, .. } => {
+        Plan::Sequence {
+            steps,
+            order,
+            in_order,
+            reuse,
+            within,
+            edge,
+            settled,
+            pick,
+            missing,
+            list,
+            ..
+        } => {
             &&& some_wanted(steps)
             &&& each_once(sequence_names(steps))
             &&& is_ordered(order)
             &&& within is Some ==> edge is Some
             &&& some_keyed(steps) ==> missing is Some
             &&& never_every(list)
+            &&& is_listed(list)
             &&& keys_agree(steps)
+            &&& settled_well(
+                steps,
+                settled,
+                within,
+            )
             // "It needs `in_order` and no `reuse`."
             &&& !never_pending(pick) ==> always_is(in_order, true) && always_is(reuse, false)
         },
@@ -324,6 +361,19 @@ pub open spec fn is_base(base: nat) -> bool {
     base == 2 || base == 8 || base == 10 || base == 16
 }
 
+/// "Refused: `width` beside `separator`, and a complement in base 10", which is
+/// the base where none is written.
+pub open spec fn number_well(
+    base: nat,
+    width: Option<nat>,
+    separator: Option<Text>,
+    negative: Negative,
+) -> bool {
+    &&& is_base(base)
+    &&& width is None || separator is None
+    &&& negative is Sign || base != 10
+}
+
 /// Of a term.
 pub open spec fn term_well(x: Term) -> bool {
     match x {
@@ -334,7 +384,8 @@ pub open spec fn term_well(x: Term) -> bool {
             &&& f matches Function::Cast { unit: Some(unit), .. } ==> unit
                 > 0
             // "`base`: 2, 8, 10, 16."
-            &&& f matches Function::FormatNumber { base, .. } ==> is_base(base)
+            &&& f matches Function::FormatNumber { base, width, separator, negative, .. }
+                ==> number_well(base, width, separator, negative)
         },
         Term::Scalar(_, _, params) => each_once(set_names(params)),
         _ => true,
@@ -546,10 +597,20 @@ pub open spec fn hours_well(of: Seq<Hours>) -> bool {
         0 <= i < of.len() ==> is_time_of_day((#[trigger] of[i]).from) && is_time_of_day(of[i].to)
 }
 
+/// "`every`, `snap` […], the `per` of a `cap` or a `guardrail` […] are above
+/// 0."
+pub open spec fn lengths_well(rule: Alert) -> bool {
+    &&& positive(rule.schedule.snap)
+    &&& rule.schedule.timing matches Timing::Every(every) ==> positive(every)
+    &&& rule.cap matches Some(cap) ==> (cap.per matches Some(per) ==> positive(per))
+    &&& forall|i: int|
+        0 <= i < rule.guardrails.len() ==> positive((#[trigger] rule.guardrails[i]).1)
+}
+
 /// The rules of the alert level.
 pub open spec fn alert_well(m: Module, rule: Alert) -> bool {
     &&& rule.unit is Group <==> rule.group_by.len() > 0
-    &&& positive(rule.schedule.snap)
+    &&& lengths_well(rule)
     &&& !(rule.schedule.timing is Stream) ==> rule.schedule.lookback is Some
     &&& rule.active matches Some(hours) ==> hours_well(hours)
     &&& forall|i: int|

@@ -6,7 +6,7 @@
 
 use vstd::prelude::*;
 
-use super::convert::{begins, beside, converted, is_plain_value, texts_of};
+use super::convert::{begins, beside, converted, has_null, is_plain_value, texts_of};
 use super::types::Type;
 use crate::form::{Choice, Constant, Op, Predicate, Term};
 use crate::profile::Profile;
@@ -227,7 +227,16 @@ pub(super) fn among(
         });
     }
     let missing = if negated { Truth::True } else { Truth::False };
-    let test = Predicate::test(left, Op::Eq(None), of, missing).written(written);
+    // A null is neither in a list with a null written in it, nor not in it. A
+    // string is never null, and a list beside one has none left.
+    let neither = !lt.is_loose() && has_null(&of);
+    let test = Predicate::test(left, Op::Eq(None), of, missing);
+    let test = if neither {
+        test.both_missing(Truth::Unknown)
+    } else {
+        test
+    };
+    let test = test.written(written);
     let test = if lt.is_loose() {
         test.elements(Elements::Any)
     } else {
