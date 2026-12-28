@@ -1304,10 +1304,8 @@ pub open spec fn one_step(
     } else {
         first
     };
-    if double || names_a_field(next) && names_a_field(first) || double_typed(q, by) || !double_typed(
-        q,
-        of,
-    ) && !(number_kind(q, of) is Unknown) {
+    if double || names_a_field(next) && names_a_field(first) || double_typed(q, by)
+        || !double_typed(q, of) && !(number_kind(q, of) is Unknown) {
         Step::Stays
     } else if divides && !names_a_field(first) {
         // "A divisor that names the field."
@@ -1351,13 +1349,12 @@ pub open spec fn run_stays(
             true
         } else if names_a_field(next) {
             names_a_field(first) || (exists|i: int|
-                0 <= i < len - 1 && names_a_field((#[trigger] ops[i]).1)) || len == 1 && op is Multiply
-                && (whole_in(first) matches Some(k) && n matches Some(n) && rounds_nothing(
-                false,
-                k,
-                n,
-            ))
-        } else if double_typed(q, next) || (literal_in(next) matches Some(w) && is_zero_written(w)) {
+                0 <= i < len - 1 && names_a_field((#[trigger] ops[i]).1)) || len == 1
+                && op is Multiply && (whole_in(first) matches Some(k) && n matches Some(n)
+                && rounds_nothing(false, k, n))
+        } else if double_typed(q, next) || (literal_in(next) matches Some(w) && is_zero_written(
+            w,
+        )) {
             true
         } else {
             &&& whole_in(next) matches Some(k)
@@ -1374,8 +1371,10 @@ pub open spec fn step_of(q: Asked, side: Expr, double: bool, n: Option<int>) -> 
     match product(side) {
         Some((divides, first, next)) => one_step(q, divides, first, next, double, n),
         None => match side.says {
-            Says::Math(first, ops) => if long_run(side) && !double && !(number_kind(q, side) is Whole)
-                && !run_stays(q, *first, ops@, n, ops@.len()) {
+            Says::Math(first, ops) => if long_run(side) && !double && !(number_kind(
+                q,
+                side,
+            ) is Whole) && !run_stays(q, *first, ops@, n, ops@.len()) {
                 Step::Asked
             } else {
                 Step::Stays

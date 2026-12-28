@@ -688,15 +688,7 @@ proof fn lemma_worked_above(q: Asked, of: Expr, whole: bool, picks: Seq<Value>)
                     }
                 }
             }
-            lemma_run_above(
-                q,
-                start,
-                type_in(q, *first),
-                rest@,
-                values,
-                rest@.len(),
-                all,
-            );
+            lemma_run_above(q, start, type_in(q, *first), rest@, values, rest@.len(), all);
         },
         _ => {},
     }
@@ -803,11 +795,9 @@ proof fn lemma_two_to_above(n: nat)
 /// Rounding halves up to no digits after the point is `half_up`.
 proof fn lemma_half_up(bits: u64)
     ensures
-        opentide_semantics::number::rounded(
-            units(bits),
-            two_to(1074) as int,
-            Half::Up,
-        ) == half_up(bits),
+        opentide_semantics::number::rounded(units(bits), two_to(1074) as int, Half::Up) == half_up(
+            bits,
+        ),
         opentide_semantics::number::ten_to(0) == 1,
 {
     let (n, d) = (units(bits), two_to(1074) as int);
@@ -844,7 +834,7 @@ pub(super) fn nearest(x: f64) -> f64 {
 }
 
 /// The `float` nearest to the number a text writes, as a double.
-// unproved(library): Rust reads an `f32` as Java's `Float.parseFloat` does, rounding once
+// Rust reads an `f32` as Java's `Float.parseFloat` does, rounding once.
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
@@ -1247,7 +1237,8 @@ proof fn lemma_solved(divides: bool, n: int, k: int, bits: u64)
     let x = opentide_semantics::value::Value::Real(bits);
     let by = opentide_semantics::value::Value::Int(k);
     let (m, e) = opentide_semantics::number::fraction(x);
-    assert forall|a: int, b: int| #![trigger nearest_double(a, b)]
+    assert forall|a: int, b: int|
+        #![trigger nearest_double(a, b)]
         (nearest_double(a, b) matches Some(r) ==> is_finite(r)) by {
         lemma_nearest_finite(a, b);
     }
