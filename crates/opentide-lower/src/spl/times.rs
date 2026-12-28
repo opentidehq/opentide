@@ -4,7 +4,8 @@
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{
-    Civil, civil, day_number, digits_value, fits, last_digits, leading, month_days, second,
+    Civil, ascii_lower, civil, day_number, digits_value, fits, fold, last_digits, leading,
+    month_days, second,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value as Held, one};
@@ -31,11 +32,11 @@ use crate::called::{
 #[cfg(verus_keep_ghost)]
 use crate::clock::{lemma_last_digits, lemma_length, ten_to};
 #[cfg(verus_keep_ghost)]
-use crate::form::{Constant, Duration, Term, Unknown, Value as _};
+use crate::form::{Argument, Boxed, Constant, Duration, Term, Unknown, Value as _};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
-    call_json, constant_says, dressed, each, lemma_dressed_term, lemma_under, open_json, put_in,
-    says_function, says_term, terms_say,
+    argument_says, box_says, call_json, constant_says, dressed, each, lemma_dressed_term,
+    lemma_under, open_json, plainly, put_in, says_function, says_term, terms_say,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::{
@@ -65,7 +66,7 @@ use opentide_semantics::number::{Operation, arithmetic, bin, down, operand};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::spelled::inner_of;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::words::{OnFail, Word as _};
+use opentide_semantics::words::{Case, OnFail, Repeats, Word as _};
 
 /// The letters of the names that a proof compares.
 #[cfg(verus_keep_ghost)]
@@ -98,6 +99,72 @@ pub(super) open spec fn a_unit(by: Unit) -> bool {
 /// A text with its capitals `A` to `Z` small.
 pub(super) open spec fn small(s: Text) -> Text {
     s.map_values(|c: char| to_ascii_lowercase(c))
+}
+
+/// A unit is read in any case of `A` to `Z`, so a text with its capitals small names the same.
+pub(super) proof fn lemma_fold_small(s: Text)
+    ensures
+        terms::unit(small(s)) == terms::unit(s),
+        fold(Case::Ascii, small(s)) == small(s),
+{
+    assert(fold(Case::Ascii, s) =~= small(s));
+    assert(fold(Case::Ascii, small(s)) =~= small(s));
+}
+
+/// A to Z in either case.
+pub(super) open spec fn letter(c: char) -> bool {
+    'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'
+}
+
+/// Small ASCII letters only.
+spec fn small_letters(s: Text) -> bool {
+    forall|i: int| 0 <= i < s.len() ==> 'a' <= #[trigger] s[i] && s[i] <= 'z'
+}
+
+/// A unit's name is of letters.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_letters(s: Text)
+    requires
+        terms::unit(s) is Some,
+    ensures
+        forall|i: int| 0 <= i < s.len() ==> letter(#[trigger] s[i]),
+{
+    let f = fold(Case::Ascii, s);
+    letters!["s" "sec" "secs" "second" "seconds" "m" "min" "mins" "minute" "minutes" "h" "hr" "hrs" "hour" "hours" "d" "day" "days" "w" "week" "weeks" "mon" "month" "months" "y" "yr" "yrs" "year" "years"];
+    assert(small_letters("s"@));
+    assert(small_letters("sec"@));
+    assert(small_letters("secs"@));
+    assert(small_letters("second"@));
+    assert(small_letters("seconds"@));
+    assert(small_letters("m"@));
+    assert(small_letters("min"@));
+    assert(small_letters("mins"@));
+    assert(small_letters("minute"@));
+    assert(small_letters("minutes"@));
+    assert(small_letters("h"@));
+    assert(small_letters("hr"@));
+    assert(small_letters("hrs"@));
+    assert(small_letters("hour"@));
+    assert(small_letters("hours"@));
+    assert(small_letters("d"@));
+    assert(small_letters("day"@));
+    assert(small_letters("days"@));
+    assert(small_letters("w"@));
+    assert(small_letters("week"@));
+    assert(small_letters("weeks"@));
+    assert(small_letters("mon"@));
+    assert(small_letters("month"@));
+    assert(small_letters("months"@));
+    assert(small_letters("y"@));
+    assert(small_letters("yr"@));
+    assert(small_letters("yrs"@));
+    assert(small_letters("year"@));
+    assert(small_letters("years"@));
+    assert(small_letters(f));
+    assert forall|i: int| 0 <= i < s.len() implies letter(#[trigger] s[i]) by {
+        assert(f[i] == ascii_lower(s[i]));
+        assert('a' <= f[i] && f[i] <= 'z');
+    }
 }
 
 /// How many an amount says: the digits at its start, one where there is none.
@@ -225,20 +292,18 @@ pub(super) proof fn lemma_unmarked_is(s: Text, many: int)
     }
 }
 
-/// The small letters at the start of a text, and that no other follows them.
+/// The letters at the start of a text, and that no other follows them.
 proof fn lemma_run(s: Text)
     ensures
         terms::run(s) <= s.len(),
-        forall|i: int| 0 <= i < terms::run(s) ==> 'a' <= #[trigger] s[i] && s[i] <= 'z',
-        terms::run(s) < s.len() ==> !('a' <= s[terms::run(s) as int] && s[terms::run(s) as int]
-            <= 'z'),
+        forall|i: int| 0 <= i < terms::run(s) ==> letter(#[trigger] s[i]),
+        terms::run(s) < s.len() ==> !letter(s[terms::run(s) as int]),
     decreases s.len(),
 {
-    if s.len() > 0 && 'a' <= s[0] && s[0] <= 'z' {
+    if s.len() > 0 && letter(s[0]) {
         let rest = s.skip(1);
         lemma_run(rest);
-        assert forall|i: int| 0 <= i < terms::run(s) implies 'a' <= #[trigger] s[i] && s[i]
-            <= 'z' by {
+        assert forall|i: int| 0 <= i < terms::run(s) implies letter(#[trigger] s[i]) by {
             if i > 0 {
                 assert(rest[i - 1] == s[i]);
             }
@@ -249,14 +314,44 @@ proof fn lemma_run(s: Text)
     }
 }
 
-/// Small letters stay as they are.
-proof fn lemma_small_stays(s: Text)
+/// Letters up to a place where they end are the letters at the start.
+proof fn lemma_run_is(s: Text, many: int)
     requires
-        forall|i: int| 0 <= i < s.len() ==> 'a' <= #[trigger] s[i] && s[i] <= 'z',
+        0 <= many <= s.len(),
+        forall|i: int| 0 <= i < many ==> letter(#[trigger] s[i]),
+        many < s.len() ==> !letter(s[many]),
     ensures
-        small(s) == s,
+        terms::run(s) == many,
 {
-    assert(small(s) =~= s);
+    lemma_run(s);
+    if terms::run(s) < many {
+        assert(letter(s[terms::run(s) as int]));
+    }
+    if terms::run(s) > many {
+        assert(letter(s[many]));
+    }
+}
+
+/// The characters up to the next sign, and that one follows them.
+proof fn lemma_unmarked(s: Text)
+    ensures
+        unmarked(s) <= s.len(),
+        forall|i: int| 0 <= i < unmarked(s) ==> !is_mark(#[trigger] s[i]),
+        unmarked(s) < s.len() ==> is_mark(s[unmarked(s) as int]),
+    decreases s.len(),
+{
+    if s.len() > 0 && !is_mark(s[0]) {
+        let rest = s.skip(1);
+        lemma_unmarked(rest);
+        assert forall|i: int| 0 <= i < unmarked(s) implies !is_mark(#[trigger] s[i]) by {
+            if i > 0 {
+                assert(rest[i - 1] == s[i]);
+            }
+        }
+        if unmarked(s) < s.len() {
+            assert(rest[unmarked(rest) as int] == s[unmarked(s) as int]);
+        }
+    }
 }
 
 /// An offset's length is one that a module holds, and a day of it is 24 hours: the
@@ -288,7 +383,7 @@ pub(super) open spec fn snap_held(on: On, at: int, by: Option<terms::Unit>) -> b
 /// What the offsets and snaps of a modifier are assumed to stay within, from an
 /// instant: each instant on the way is one that 64 bits of nanoseconds hold, each
 /// offset is [`offset_held`] and each snap [`snap_held`].
-pub(super) open spec fn held(on: On, s: Text, at: int, has_snap: bool) -> bool
+pub(super) open spec fn held(on: On, s: Text, at: int) -> bool
     decreases s.len(),
 {
     &&& fits(at)
@@ -313,15 +408,15 @@ pub(super) open spec fn held(on: On, s: Text, at: int, has_snap: bool) -> bool
         terms::unit(name) matches Some(by) ==> {
             &&& offset_held(on, at, by, signed)
             &&& terms::moved(on, at, by, signed) matches Some(next) ==> (rest.len() < s.len()
-                ==> held(on, rest, next, has_snap))
+                ==> held(on, rest, next))
         }
-    } else if s[0] == '@' && !has_snap {
+    } else if s[0] == '@' {
         let body = s.skip(1);
         let length = terms::run(body) as int;
         let rest = body.skip(length);
         &&& snap_held(on, at, terms::unit(body.take(length)))
         &&& terms::snapped(zone_of(on), at, body.take(length)) matches Some(next) ==> (rest.len()
-            < s.len() ==> held(on, rest, next, true))
+            < s.len() ==> held(on, rest, next))
     } else {
         true
     }
@@ -340,12 +435,12 @@ pub(super) open spec fn after_part(s: Text) -> Text {
 
 /// Where the meaning reads an offset at the start, the code's part has its number and
 /// its unit, and both go on with the same text.
-pub(super) proof fn lemma_offset_part(on: On, s: Text, at: int, has_snap: bool)
+pub(super) proof fn lemma_offset_part(on: On, s: Text, at: int)
     requires
         s.len() > 0,
         s[0] == '+' || s[0] == '-',
-        terms::relative(on, s, at, has_snap) is Some,
-        held(on, s, at, has_snap),
+        terms::relative(on, s, at) is Some,
+        held(on, s, at),
     ensures
         ({
             let part = first_part(s);
@@ -355,16 +450,11 @@ pub(super) proof fn lemma_offset_part(on: On, s: Text, at: int, has_snap: bool)
                 counted(part)
             };
             &&& counted(part) >= 0
-            &&& terms::unit(small(part.skip(leading(part) as int))) matches Some(by) && {
+            &&& terms::unit(part.skip(leading(part) as int)) matches Some(by) && {
                 &&& offset_held(on, at, by, signed)
                 &&& terms::moved(on, at, by, signed) matches Some(next) && {
-                    &&& terms::relative(on, after_part(s), next, has_snap) == terms::relative(
-                        on,
-                        s,
-                        at,
-                        has_snap,
-                    )
-                    &&& held(on, after_part(s), next, has_snap)
+                    &&& terms::relative(on, after_part(s), next) == terms::relative(on, s, at)
+                    &&& held(on, after_part(s), next)
                 }
             }
         }),
@@ -392,7 +482,7 @@ pub(super) proof fn lemma_offset_part(on: On, s: Text, at: int, has_snap: bool)
     let next = terms::moved(on, at, by, signed)->0;
     assert(terms::moved(on, at, by, signed) is Some);
     assert(rest.len() < s.len());
-    assert(terms::relative(on, s, at, has_snap) == terms::relative(on, rest, next, has_snap));
+    assert(terms::relative(on, s, at) == terms::relative(on, rest, next));
     assert(rest.len() > 0 ==> is_mark(rest[0]));
     let end = digits + length;
     assert forall|i: int| 0 <= i < end implies !is_mark(#[trigger] body[i]) by {
@@ -417,34 +507,23 @@ pub(super) proof fn lemma_offset_part(on: On, s: Text, at: int, has_snap: bool)
     lemma_leading_is(part, digits);
     assert(part.take(digits) =~= body.take(digits));
     assert(part.skip(digits) =~= name);
-    assert forall|i: int| 0 <= i < name.len() implies 'a' <= #[trigger] name[i] && name[i]
-        <= 'z' by {
-        assert(name[i] == tail[i]);
-    }
-    lemma_small_stays(name);
     assert(after_part(s) =~= rest);
 }
 
 /// The same of a snap.
-pub(super) proof fn lemma_snap_part(on: On, s: Text, at: int, has_snap: bool)
+pub(super) proof fn lemma_snap_part(on: On, s: Text, at: int)
     requires
         s.len() > 0,
         s[0] == '@',
-        terms::relative(on, s, at, has_snap) is Some,
-        held(on, s, at, has_snap),
+        terms::relative(on, s, at) is Some,
+        held(on, s, at),
     ensures
-        !has_snap,
         ({
             let part = first_part(s);
-            &&& snap_held(on, at, terms::unit(small(part)))
-            &&& terms::snapped(zone_of(on), at, small(part)) matches Some(next) && {
-                &&& terms::relative(on, after_part(s), next, true) == terms::relative(
-                    on,
-                    s,
-                    at,
-                    has_snap,
-                )
-                &&& held(on, after_part(s), next, true)
+            &&& snap_held(on, at, terms::unit(part))
+            &&& terms::snapped(zone_of(on), at, part) matches Some(next) && {
+                &&& terms::relative(on, after_part(s), next) == terms::relative(on, s, at)
+                &&& held(on, after_part(s), next)
             }
         }),
 {
@@ -456,7 +535,7 @@ pub(super) proof fn lemma_snap_part(on: On, s: Text, at: int, has_snap: bool)
     let next = terms::snapped(zone_of(on), at, name)->0;
     assert(terms::snapped(zone_of(on), at, name) is Some);
     assert(rest.len() < s.len());
-    assert(terms::relative(on, s, at, has_snap) == terms::relative(on, rest, next, true));
+    assert(terms::relative(on, s, at) == terms::relative(on, rest, next));
     assert(rest.len() > 0 ==> is_mark(rest[0]));
     assert forall|i: int| 0 <= i < length implies !is_mark(#[trigger] body[i]) by {}
     if length < body.len() {
@@ -464,31 +543,56 @@ pub(super) proof fn lemma_snap_part(on: On, s: Text, at: int, has_snap: bool)
     }
     lemma_unmarked_is(body, length);
     assert(first_part(s) =~= name);
-    assert forall|i: int| 0 <= i < name.len() implies 'a' <= #[trigger] name[i] && name[i]
-        <= 'z' by {
-        assert(name[i] == body[i]);
-    }
-    lemma_small_stays(name);
     assert(after_part(s) =~= rest);
 }
 
-/// A modifier that the meaning reads has no white space.
-pub(super) proof fn lemma_no_space(on: On, s: Text, at: int, has_snap: bool)
+// ---- A modifier that the meaning reads, at whatever instant
+/// Whether a part that the code read is one that it gives a term for.
+pub(super) open spec fn takes(step: Step) -> bool {
+    match step {
+        Step::Snap(by) => by matches Unit::Days(days) ==> days == 1,
+        Step::Move { minus, many, by } => by is Seconds || by is Days,
+    }
+}
+
+/// Offsets and snaps that are all read: no month in an offset, no snap to a week.
+pub(super) open spec fn parses(s: Text) -> bool
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        true
+    } else if s[0] == '+' || s[0] == '-' {
+        let body = s.skip(1);
+        let digits = leading(body) as int;
+        let length = terms::run(body.skip(digits)) as int;
+        let rest = body.skip(digits + length);
+        &&& terms::unit(body.skip(digits).take(length)) matches Some(by) && !(by is Months)
+        &&& rest.len() < s.len() && parses(rest)
+    } else if s[0] == '@' {
+        let body = s.skip(1);
+        let length = terms::run(body) as int;
+        let rest = body.skip(length);
+        &&& terms::unit(body.take(length)) matches Some(by) && (by matches terms::Unit::Days(days)
+            ==> days == 1)
+        &&& rest.len() < s.len() && parses(rest)
+    } else {
+        false
+    }
+}
+
+/// Such a text gives an instant from every instant.
+pub(super) proof fn lemma_parses(on: On, s: Text, at: int)
     requires
-        terms::relative(on, s, at, has_snap) is Some,
+        parses(s),
     ensures
-        forall|i: int| 0 <= i < s.len() ==> !is_white_space(#[trigger] s[i]),
+        terms::relative(on, s, at) is Some,
     decreases s.len(),
 {
     if s.len() > 0 {
         let body = s.skip(1);
         if s[0] == '+' || s[0] == '-' {
             let digits = leading(body) as int;
-            lemma_leading(body);
-            let tail = body.skip(digits);
-            let length = terms::run(tail) as int;
-            lemma_run(tail);
-            let rest = body.skip(digits + length);
+            let length = terms::run(body.skip(digits)) as int;
             let many: int = if digits == 0 {
                 1
             } else {
@@ -499,32 +603,64 @@ pub(super) proof fn lemma_no_space(on: On, s: Text, at: int, has_snap: bool)
             } else {
                 many
             };
-            let by = terms::unit(tail.take(length))->0;
+            let by = terms::unit(body.skip(digits).take(length))->0;
             let next = terms::moved(on, at, by, signed)->0;
-            lemma_no_space(on, rest, next, has_snap);
-            assert forall|i: int| 0 <= i < s.len() implies !is_white_space(#[trigger] s[i]) by {
-                if 1 <= i < 1 + digits {
-                    assert(is_ascii_digit(body[i - 1]));
-                } else if 1 + digits <= i < 1 + digits + length {
-                    assert(tail[i - 1 - digits] == s[i]);
-                } else if i > 0 {
-                    assert(rest[i - 1 - digits - length] == s[i]);
-                }
-            }
+            lemma_parses(on, body.skip(digits + length), next);
         } else {
             let length = terms::run(body) as int;
-            lemma_run(body);
-            let rest = body.skip(length);
             let next = terms::snapped(zone_of(on), at, body.take(length))->0;
-            lemma_no_space(on, rest, next, true);
-            assert forall|i: int| 0 <= i < s.len() implies !is_white_space(#[trigger] s[i]) by {
-                if 1 <= i < 1 + length {
-                    assert(body[i - 1] == s[i]);
-                } else if i > 0 {
-                    assert(rest[i - 1 - length] == s[i]);
-                }
-            }
+            lemma_parses(on, body.skip(length), next);
         }
+    }
+}
+
+/// A part that the code takes, before such a text, makes such a text.
+pub(super) proof fn lemma_step_parses(s: Text, step: Step)
+    requires
+        s.len() > 0,
+        says_step(step, s[0], first_part(s)),
+        takes(step),
+        parses(after_part(s)),
+    ensures
+        parses(s),
+{
+    let body = s.skip(1);
+    let end = unmarked(body) as int;
+    lemma_unmarked(body);
+    let part = first_part(s);
+    assert(part =~= body.take(end));
+    assert(after_part(s) =~= body.skip(end));
+    match step {
+        Step::Snap(by) => {
+            lemma_unit_letters(part);
+            assert forall|i: int| 0 <= i < end implies letter(#[trigger] body[i]) by {
+                assert(part[i] == body[i]);
+            }
+            lemma_run_is(body, end);
+        },
+        Step::Move { minus, many, by } => {
+            let digits = leading(part) as int;
+            lemma_leading(part);
+            let name = part.skip(digits);
+            lemma_unit_letters(name);
+            assert forall|i: int| 0 <= i < digits implies is_ascii_digit(#[trigger] body[i]) by {
+                assert(part[i] == body[i]);
+            }
+            if digits < end {
+                assert(part[digits] == body[digits]);
+            }
+            lemma_leading_is(body, digits);
+            let tail = body.skip(digits);
+            assert forall|i: int| 0 <= i < end - digits implies letter(#[trigger] tail[i]) by {
+                assert(name[i] == tail[i]);
+            }
+            if end < body.len() {
+                assert(tail[end - digits] == body[end]);
+            }
+            lemma_run_is(tail, end - digits);
+            assert(tail.take(end - digits) =~= name);
+            assert(body.skip(digits + (end - digits)) =~= after_part(s));
+        },
     }
 }
 
@@ -532,14 +668,12 @@ pub(super) proof fn lemma_no_space(on: On, s: Text, at: int, has_snap: bool)
 /// What a part of a modifier that the code read says of its sign and the text after it.
 pub(super) open spec fn says_step(step: Step, sign: char, part: Text) -> bool {
     match step {
-        Step::Snap(by) => sign == '@' && terms::unit(small(part)) == Some(step_of(by)) && a_unit(
-            by,
-        ),
+        Step::Snap(by) => sign == '@' && terms::unit(part) == Some(step_of(by)) && a_unit(by),
         Step::Move { minus, many, by } => {
             &&& minus == (sign == '-')
             &&& sign == '+' || sign == '-'
             &&& many == counted(part)
-            &&& terms::unit(small(part.skip(leading(part) as int))) == Some(step_of(by))
+            &&& terms::unit(part.skip(leading(part) as int)) == Some(step_of(by))
             &&& a_unit(by)
         },
     }
@@ -548,9 +682,9 @@ pub(super) open spec fn says_step(step: Step, sign: char, part: Text) -> bool {
 /// Where the code reads none.
 pub(super) open spec fn no_step(sign: char, part: Text) -> bool {
     if sign == '@' {
-        terms::unit(small(part)) is None
+        terms::unit(part) is None
     } else if sign == '+' || sign == '-' {
-        counted(part) > i64::MAX || terms::unit(small(part.skip(leading(part) as int))) is None
+        counted(part) > i64::MAX || terms::unit(part.skip(leading(part) as int)) is None
     } else {
         true
     }
@@ -571,8 +705,8 @@ pub(super) open spec fn asked(
     &&& of.timely(on, w)
     &&& worth(w, from, sc, Held::Time(start))
     &&& modifier.len() > 0
-    &&& terms::relative(on, modifier, start, false) is Some
-    &&& held(on, modifier, start, false)
+    &&& terms::relative(on, modifier, start) is Some
+    &&& held(on, modifier, start)
 }
 
 /// A term is the instant from which the rest of a modifier gives the wanted one.
@@ -583,12 +717,11 @@ pub(super) open spec fn stands(
     term: Term,
     rest: Text,
     cur: int,
-    snapped: bool,
     goal: int,
 ) -> bool {
     &&& worth(w, term, sc, Held::Time(cur))
-    &&& held(on, rest, cur, snapped)
-    &&& terms::relative(on, rest, cur, snapped) == Some(goal)
+    &&& held(on, rest, cur)
+    &&& terms::relative(on, rest, cur) == Some(goal)
 }
 
 /// It is one, of some instant.
@@ -600,7 +733,7 @@ pub(super) open spec fn on_way(
     rest: Text,
     goal: int,
 ) -> bool {
-    exists|cur: int, snapped: bool| #[trigger] stands(on, w, sc, term, rest, cur, snapped, goal)
+    exists|cur: int| #[trigger] stands(on, w, sc, term, rest, cur, goal)
 }
 
 /// Whether, for whoever asks what a modifier is from a term, this term is on the way
@@ -620,7 +753,7 @@ pub(super) open spec fn along(
             sc,
             term,
             rest,
-            terms::relative(on, modifier, start, false)->0,
+            terms::relative(on, modifier, start)->0,
         )
 }
 
@@ -661,18 +794,9 @@ pub(super) proof fn lemma_along_start(of: Lowering, from: Term, modifier: Text)
         sc,
         from,
         modifier,
-        terms::relative(on, modifier, start, false)->0,
+        terms::relative(on, modifier, start)->0,
     ) by {
-        assert(stands(
-            on,
-            w,
-            sc,
-            from,
-            modifier,
-            start,
-            false,
-            terms::relative(on, modifier, start, false)->0,
-        ));
+        assert(stands(on, w, sc, from, modifier, start, terms::relative(on, modifier, start)->0));
     }
 }
 
@@ -696,7 +820,7 @@ pub(super) proof fn lemma_along_unread(
     assert forall|on: On, w: World, sc: Scope, start: int|
         !#[trigger] asked(of, on, w, sc, from, modifier, start) by {
         if asked(of, on, w, sc, from, modifier, start) {
-            lemma_step_read(on, w, sc, term, rest, terms::relative(on, modifier, start, false)->0);
+            lemma_step_read(on, w, sc, term, rest, terms::relative(on, modifier, start)->0);
         }
     }
 }
@@ -761,7 +885,7 @@ pub(super) proof fn lemma_along_step(
         sc,
         made,
         after_part(rest),
-        terms::relative(on, modifier, start, false)->0,
+        terms::relative(on, modifier, start)->0,
     ) by {
         now.lemma_stays_timely(of, on, w);
         assert(now.timely(on, w));
@@ -778,7 +902,7 @@ pub(super) proof fn lemma_along_end(of: Lowering, from: Term, modifier: Text, te
                 w,
                 term,
                 sc,
-                Held::Time(terms::relative(on, modifier, start, false)->0),
+                Held::Time(terms::relative(on, modifier, start)->0),
             ),
 {
     reveal(along);
@@ -794,63 +918,49 @@ pub(super) proof fn lemma_step_read(on: On, w: World, sc: Scope, term: Term, s: 
         !no_step(s[0], first_part(s)),
         forall|by: Unit|
             #![trigger step_of(by)]
-            s[0] == '@' && terms::unit(small(first_part(s))) == Some(step_of(by)) && a_unit(by)
-                ==> by != Unit::Days(7),
+            s[0] == '@' && terms::unit(first_part(s)) == Some(step_of(by)) && a_unit(by) ==> by
+                != Unit::Days(7),
         forall|by: Unit|
             #![trigger step_of(by)]
             (s[0] == '+' || s[0] == '-') && terms::unit(
-                small(first_part(s).skip(leading(first_part(s)) as int)),
+                first_part(s).skip(leading(first_part(s)) as int),
             ) == Some(step_of(by)) && a_unit(by) ==> {
                 &&& by != Unit::Month && by != Unit::Year
-                &&& by matches Unit::Seconds(each) ==> counted(first_part(s)) * each <= i64::MAX
-                &&& by matches Unit::Days(each) ==> counted(first_part(s)) * each * 86400
+                &&& by matches Unit::Seconds(each) ==> counted(first_part(s)) * each * nanos()
+                    <= i64::MAX
+                &&& by matches Unit::Days(each) ==> counted(first_part(s)) * each * 86400 * nanos()
                     <= i64::MAX
             },
 {
-    let (cur, snapped) = choose|cur: int, snapped: bool| #[trigger]
-        stands(on, w, sc, term, s, cur, snapped, goal);
+    let cur = choose|cur: int| #[trigger] stands(on, w, sc, term, s, cur, goal);
     if s[0] == '+' || s[0] == '-' {
-        lemma_offset_part(on, s, cur, snapped);
+        lemma_offset_part(on, s, cur);
         let part = first_part(s);
         let many = counted(part);
-        let unit = terms::unit(small(part.skip(leading(part) as int)))->0;
+        let unit = terms::unit(part.skip(leading(part) as int))->0;
         match unit {
             terms::Unit::Fixed(size) => {
-                assert(size >= nanos());
                 assert(many * size >= many) by (nonlinear_arith)
                     requires
                         many >= 0,
                         size >= 1,
                 ;
                 assert forall|by: Unit| a_unit(by) && unit == #[trigger] step_of(by) implies (
-                by matches Unit::Seconds(each) ==> many * each <= i64::MAX) by {
+                by matches Unit::Seconds(each) ==> many * each * nanos() <= i64::MAX) by {
                     if let Unit::Seconds(each) = by {
-                        assert(many * each <= many * (each * nanos())) by (nonlinear_arith)
-                            requires
-                                many >= 0,
-                                each >= 0,
-                        ;
+                        assert(many * each * nanos() == many * (each * nanos()))
+                            by (nonlinear_arith);
                     }
                 }
             },
             terms::Unit::Days(size) => {
-                lemma_days(small(part.skip(leading(part) as int)));
+                lemma_days(part.skip(leading(part) as int));
                 assert(size == 1 || size == 7);
-                assert(many <= many * size * 86400 * nanos()) by (nonlinear_arith)
-                    requires
-                        many >= 0,
-                        size >= 1,
-                ;
-                assert(many * size * 86400 <= many * size * 86400 * nanos()) by (nonlinear_arith)
-                    requires
-                        many >= 0,
-                        size >= 1,
-                ;
             },
             terms::Unit::Months(_) => {},
         }
     } else if s[0] == '@' {
-        lemma_snap_part(on, s, cur, snapped);
+        lemma_snap_part(on, s, cur);
     }
 }
 
@@ -878,21 +988,20 @@ pub(super) proof fn lemma_bin_step(
         s.len() > 0,
         s[0] == '@',
         width.0 > 0,
-        terms::unit(small(first_part(s))) == Some(terms::Unit::Fixed(width.0 as int)),
+        terms::unit(first_part(s)) == Some(terms::Unit::Fixed(width.0 as int)),
         call == call_json("bin"@, each(seq![of])),
         put_in(call, "width"@, width.formal(), r.formal()),
     ensures
         on_way(on, w, sc, r, after_part(s), goal),
 {
-    let (cur, snapped) = choose|cur: int, snapped: bool| #[trigger]
-        stands(on, w, sc, of, s, cur, snapped, goal);
-    lemma_snap_part(on, s, cur, snapped);
+    let cur = choose|cur: int| #[trigger] stands(on, w, sc, of, s, cur, goal);
+    lemma_snap_part(on, s, cur);
     let size = width.0 as int;
     let next = cur - cur % size;
-    assert(terms::snapped(zone_of(on), cur, small(first_part(s))) == Some(next));
-    assert(held(on, after_part(s), next, true));
+    assert(terms::snapped(zone_of(on), cur, first_part(s)) == Some(next));
+    assert(held(on, after_part(s), next));
     lemma_bin_worth(w, sc, of, call, r, cur, width, next);
-    assert(stands(on, w, sc, r, after_part(s), next, true, goal));
+    assert(stands(on, w, sc, r, after_part(s), next, goal));
 }
 
 /// The bin of a time by a duration, from the epoch.
@@ -1028,7 +1137,7 @@ pub(super) proof fn lemma_day_step(
         on_way(on, w, sc, from, s, goal),
         s.len() > 0,
         s[0] == '@',
-        terms::unit(small(first_part(s))) == Some(unit),
+        terms::unit(first_part(s)) == Some(unit),
         unit == terms::Unit::Days(1) && format == "%Y-%m-%d"@ || unit == terms::Unit::Months(1)
             && format == "%Y-%m-01"@ || unit == terms::Unit::Months(12) && format == "%Y-01-01"@,
         forall|t: int|
@@ -1043,14 +1152,13 @@ pub(super) proof fn lemma_day_step(
     ensures
         on_way(on, w, sc, r, after_part(s), goal),
 {
-    let (cur, snapped) = choose|cur: int, snapped: bool| #[trigger]
-        stands(on, w, sc, from, s, cur, snapped, goal);
-    lemma_snap_part(on, s, cur, snapped);
+    let cur = choose|cur: int| #[trigger] stands(on, w, sc, from, s, cur, goal);
+    lemma_snap_part(on, s, cur);
     let next = start_in(zone_of(on), format, cur);
-    lemma_start_is_snap(zone_of(on), format, unit, cur, small(first_part(s)));
-    assert(held(on, after_part(s), next, true));
+    lemma_start_is_snap(zone_of(on), format, unit, cur, first_part(s));
+    assert(held(on, after_part(s), next));
     assert(worth(w, r, sc, Held::Time(next)));
-    assert(stands(on, w, sc, r, after_part(s), next, true, goal));
+    assert(stands(on, w, sc, r, after_part(s), next, goal));
 }
 
 /// Offsets: so many of a fixed length, or so many days on clocks that do not change.
@@ -1106,9 +1214,8 @@ pub(super) proof fn lemma_move_step(
     ensures
         on_way(on, w, sc, r, after_part(s), goal),
 {
-    let (cur, snapped) = choose|cur: int, snapped: bool| #[trigger]
-        stands(on, w, sc, from, s, cur, snapped, goal);
-    lemma_offset_part(on, s, cur, snapped);
+    let cur = choose|cur: int| #[trigger] stands(on, w, sc, from, s, cur, goal);
+    lemma_offset_part(on, s, cur);
     let part = first_part(s);
     let signed = if s[0] == '-' {
         -counted(part)
@@ -1170,10 +1277,10 @@ pub(super) proof fn lemma_move_step(
             },
             long == many * size,
     ;
-    assert(held(on, after_part(s), next, snapped));
+    assert(held(on, after_part(s), next));
     lemma_constant_worth(w, written, span, sc);
     lemma_sum_worth(w, sc, from, span, r, cur, long, minus, next);
-    assert(stands(on, w, sc, r, after_part(s), next, snapped, goal));
+    assert(stands(on, w, sc, r, after_part(s), next, goal));
 }
 
 /// The time a length before or after another, where 64 bits hold it.
@@ -1257,6 +1364,175 @@ proof fn lemma_sum_worth(
         assert(operand(values[0]) == Some(values[0]));
         assert(operand(values[1]) == Some(values[1]));
         lemma_time_moves(minus, at, long, next);
+    }
+}
+
+// ---- What one part makes of the way
+/// A part that the module can hold: a snap to a day, not to a week, or a length that
+/// 64 bits of nanoseconds hold.
+pub(super) open spec fn holds_part(part: Step) -> bool {
+    match part {
+        Step::Snap(by) => takes(part),
+        Step::Move { minus, many, by } => match by {
+            Unit::Seconds(each) => many * each * nanos() <= i64::MAX,
+            Unit::Days(each) => many * each * 86400 * nanos() <= i64::MAX,
+            _ => false,
+        },
+    }
+}
+
+/// The unit of a part.
+pub(super) open spec fn unit_of(part: Step) -> Unit {
+    match part {
+        Step::Snap(by) => by,
+        Step::Move { by, .. } => by,
+    }
+}
+
+/// Nobody has asked for a part that the module cannot hold.
+pub(super) proof fn lemma_gives_up(of: Lowering, from: Term, part: Step)
+    requires
+        a_unit(unit_of(part)) && (part matches Step::Move { many, .. } ==> many >= 0)
+            ==> !holds_part(part),
+    ensures
+        gives_up(of, from, part),
+{
+    reveal(gives_up);
+    assert forall|on: On, w: World, sc: Scope, rest: Text, goal: int|
+        #![trigger of.timely(on, w), on_way(on, w, sc, from, rest, goal)]
+        !(of.timely(on, w) && on_way(on, w, sc, from, rest, goal) && rest.len() > 0 && says_step(
+            part,
+            rest[0],
+            first_part(rest),
+        )) by {
+        if on_way(on, w, sc, from, rest, goal) && rest.len() > 0 && says_step(
+            part,
+            rest[0],
+            first_part(rest),
+        ) {
+            lemma_step_read(on, w, sc, from, rest, goal);
+            assert(step_of(unit_of(part)) == step_of(unit_of(part)));
+        }
+    }
+}
+
+/// `bin` carries the way on over a snap to seconds, minutes or hours.
+pub(super) proof fn lemma_bin_carries(
+    of: Lowering,
+    from: Term,
+    call: formal::Json,
+    r: Term,
+    each_of: i64,
+    width: Duration,
+)
+    requires
+        a_unit(Unit::Seconds(each_of)) ==> width.0 == each_of * 1_000_000_000,
+        call == call_json("bin"@, each(seq![from])),
+        put_in(call, "width"@, width.formal(), r.formal()),
+    ensures
+        carries(of, from, Step::Snap(Unit::Seconds(each_of)), r),
+{
+    reveal(carries);
+    let part = Step::Snap(Unit::Seconds(each_of));
+    assert forall|on: On, w: World, sc: Scope, rest: Text, goal: int|
+        #![trigger of.timely(on, w), on_way(on, w, sc, from, rest, goal)]
+        of.timely(on, w) && on_way(on, w, sc, from, rest, goal) && rest.len() > 0 && says_step(
+            part,
+            rest[0],
+            first_part(rest),
+        ) implies on_way(on, w, sc, r, after_part(rest), goal) by {
+        lemma_bin_step(on, w, sc, from, call, r, rest, width, goal);
+    }
+}
+
+/// The start of a day, a month or a year carries the way on over its snap.
+pub(super) proof fn lemma_day_carries(of: Lowering, from: Term, r: Term, by: Unit, format: Text)
+    requires
+        by == Unit::Days(1) && format == "%Y-%m-%d"@ || by == Unit::Month && format == "%Y-%m-01"@
+            || by == Unit::Year && format == "%Y-01-01"@,
+        forall|on: On, w: World, sc: Scope, t: int|
+            #![trigger of.timely(on, w), worth(w, from, sc, Held::Time(t))]
+            of.timely(on, w) && worth(w, from, sc, Held::Time(t)) && fits(t) && within_a_day(
+                terms::ahead_at(on, t),
+            ) && fits(start_in(zone_of(on), format, t)) ==> worth(
+                w,
+                r,
+                sc,
+                Held::Time(start_in(zone_of(on), format, t)),
+            ),
+    ensures
+        carries(of, from, Step::Snap(by), r),
+{
+    reveal(carries);
+    let part = Step::Snap(by);
+    assert forall|on: On, w: World, sc: Scope, rest: Text, goal: int|
+        #![trigger of.timely(on, w), on_way(on, w, sc, from, rest, goal)]
+        of.timely(on, w) && on_way(on, w, sc, from, rest, goal) && rest.len() > 0 && says_step(
+            part,
+            rest[0],
+            first_part(rest),
+        ) implies on_way(on, w, sc, r, after_part(rest), goal) by {
+        lemma_day_step(of, on, w, sc, from, r, rest, format, step_of(by), goal);
+    }
+}
+
+/// `add` and `subtract` carry the way on over an offset.
+pub(super) proof fn lemma_move_carries(
+    of: Lowering,
+    from: Term,
+    span: Term,
+    r: Term,
+    written: Constant,
+    minus: bool,
+    many: i64,
+    by: Unit,
+    length: Duration,
+)
+    requires
+        written == Constant::Duration(length),
+        forall|x: means::Term| #[trigger]
+            says_term(span.formal(), x) ==> (x matches means::Term::Const(v) && constant_says(
+                written.says(),
+                v,
+            )),
+        by matches Unit::Seconds(each) ==> {
+            &&& i64::MIN <= many * each * 1_000_000_000 <= i64::MAX ==> length.0 == many * each
+                * 1_000_000_000
+        },
+        by matches Unit::Days(each) ==> {
+            &&& i64::MIN <= many * each * 86400 * 1_000_000_000 <= i64::MAX ==> length.0 == many
+                * each * 86400 * 1_000_000_000
+        },
+        by is Seconds || by is Days,
+        forall|x: means::Term| #[trigger]
+            says_term(r.formal(), x) ==> (x matches means::Term::Call(f, xs, false) && terms_say(
+                each(seq![from, span]),
+                xs,
+            ) && says_function(
+                call_json(
+                    if minus {
+                        "subtract"@
+                    } else {
+                        "add"@
+                    },
+                    each(seq![from, span]),
+                ),
+                f,
+            )),
+    ensures
+        carries(of, from, Step::Move { minus, many, by }, r),
+{
+    reveal(carries);
+    let part = Step::Move { minus, many, by };
+    assert forall|on: On, w: World, sc: Scope, rest: Text, goal: int|
+        #![trigger of.timely(on, w), on_way(on, w, sc, from, rest, goal)]
+        of.timely(on, w) && on_way(on, w, sc, from, rest, goal) && rest.len() > 0 && says_step(
+            part,
+            rest[0],
+            first_part(rest),
+        ) implies on_way(on, w, sc, r, after_part(rest), goal) by {
+        lemma_step_read(on, w, sc, from, rest, goal);
+        lemma_move_step(on, w, sc, from, span, r, rest, written, minus, many, by, length, goal);
     }
 }
 
@@ -1973,8 +2249,22 @@ pub(super) open spec fn seconds_held(now: int, seconds: int) -> bool {
     &&& fits(now + seconds * nanos())
 }
 
+/// White space behind a text is left out once.
+pub(super) proof fn lemma_cut_once(s: Text)
+    ensures
+        terms::without_white_behind(terms::without_white_behind(s)) == terms::without_white_behind(
+            s,
+        ),
+    decreases s.len(),
+{
+    if s.len() > 0 && is_white_space(s.last()) {
+        lemma_cut_once(s.drop_last());
+    }
+}
+
 /// What the value of a word of the window is assumed to stay within, by what it is.
-pub(super) open spec fn reachable(on: On, s: Text) -> bool {
+pub(super) open spec fn reachable(on: On, value: Text) -> bool {
+    let s = terms::without_white_behind(value);
     if s == "now"@ || s == "now()"@ {
         true
     } else if s.len() > 0 && leading(s) == s.len() {
@@ -1982,18 +2272,48 @@ pub(super) open spec fn reachable(on: On, s: Text) -> bool {
     } else if terms::seconds_off(s) is Some {
         seconds_held(on.now, terms::seconds_off(s)->0)
     } else {
-        held(on, s, on.now, false)
+        held(on, s, on.now)
     }
 }
 
 /// What the theorem of [`Lowering::moment`](super::Lowering) asks: the time of a search
-/// whose run starts at a whole second, and a value that the meaning reads, with what it
-/// assumes of it.
+/// whose run starts at a whole second, and what it assumes of the value.
 pub(super) open spec fn asked_time(of: Lowering, on: On, w: World, sc: Scope, value: Text) -> bool {
     &&& of.timely(on, w)
     &&& terms::whole_run(on)
-    &&& terms::moment(on, value) is Some
     &&& reachable(on, value)
+}
+
+/// The shapes of a value that the code gives a time for are ones the meaning reads.
+pub(super) proof fn lemma_read_value(s: Text)
+    requires
+        terms::without_white_behind(s) == s,
+        ({
+            ||| s == "now"@ || s == "now()"@
+            ||| s.len() > 0 && forall|i: int| 0 <= i < s.len() ==> is_ascii_digit(#[trigger] s[i])
+            ||| s.len() > 1 && (s[0] == '+' || s[0] == '-') && forall|i: int|
+                1 <= i < s.len() ==> is_ascii_digit(#[trigger] s[i])
+            ||| s.len() > 0 && is_mark(s[0]) && parses(s)
+        }),
+    ensures
+        forall|on: On| #[trigger] terms::moment(on, s) is Some,
+{
+    assert forall|on: On| #[trigger] terms::moment(on, s) is Some by {
+        if s.len() > 0 && forall|i: int| 0 <= i < s.len() ==> is_ascii_digit(#[trigger] s[i]) {
+            lemma_leading_is(s, s.len() as int);
+        } else if s.len() > 1 && (s[0] == '+' || s[0] == '-') && forall|i: int|
+            1 <= i < s.len() ==> is_ascii_digit(#[trigger] s[i]) {
+            let tail = s.skip(1);
+            assert forall|i: int| 0 <= i < s.len() - 1 implies is_ascii_digit(
+                #[trigger] tail[i],
+            ) by {
+                assert(tail[i] == s[i + 1]);
+            }
+            lemma_leading_is(tail, s.len() - 1);
+        } else if s.len() > 0 && is_mark(s[0]) && parses(s) {
+            lemma_parses(on, s, terms::to_second(on.now));
+        }
+    }
 }
 
 /// The run's time.
@@ -2041,13 +2361,14 @@ pub(super) proof fn lemma_seconds_off(
 )
     requires
         asked_time(of, on, w, sc, value),
+        terms::without_white_behind(value) == value,
         value.len() > 1,
         value[0] == '+' || value[0] == '-',
         forall|i: int| 1 <= i < value.len() ==> is_ascii_digit(#[trigger] value[i]),
         worth(w, from, sc, Held::Time(w.run.now)),
     ensures
         asked(of, on, w, sc, from, value.push('s'), on.now),
-        terms::relative(on, value.push('s'), on.now, false) == terms::moment(on, value),
+        terms::relative(on, value.push('s'), on.now) == terms::moment(on, value),
 {
     reveal_strlit("now");
     reveal_strlit("now()");
@@ -2085,11 +2406,12 @@ pub(super) proof fn lemma_seconds_off(
     assert(body.skip(many + 1) =~= Seq::empty());
     let next = on.now + seconds * nanos();
     assert(terms::moved(on, on.now, terms::Unit::Fixed(nanos()), seconds) == Some(next));
+    assert(fold(Case::Ascii, "s"@) =~= "s"@);
     assert(terms::unit("s"@) == Some(terms::Unit::Fixed(nanos())));
-    assert(terms::relative(on, Seq::empty(), next, false) == Some(next));
-    assert(terms::relative(on, text, on.now, false) == Some(next));
-    assert(held(on, Seq::empty(), next, false));
-    assert(held(on, text, on.now, false));
+    assert(terms::relative(on, Seq::empty(), next) == Some(next));
+    assert(terms::relative(on, text, on.now) == Some(next));
+    assert(held(on, Seq::empty(), next));
+    assert(held(on, text, on.now));
 }
 
 /// Another value that the meaning reads is offsets and a snap from now.
@@ -2103,6 +2425,8 @@ pub(super) proof fn lemma_from_now(
 )
     requires
         asked_time(of, on, w, sc, value),
+        terms::without_white_behind(value) == value,
+        terms::moment(on, value) is Some,
         value != "now"@,
         value != "now()"@,
         !(value.len() > 1 && (value[0] == '+' || value[0] == '-') && forall|i: int|
@@ -2113,7 +2437,7 @@ pub(super) proof fn lemma_from_now(
         worth(w, from, sc, Held::Time(w.run.now)),
     ensures
         asked(of, on, w, sc, from, value, on.now),
-        terms::relative(on, value, on.now, false) == terms::moment(on, value),
+        terms::relative(on, value, on.now) == terms::moment(on, value),
 {
     terms::lemma_whole_run(on);
     // Digits alone are a number, which fits where the meaning's time of it does.
@@ -2146,6 +2470,66 @@ pub(super) proof fn lemma_dressed_worth(w: World, r: Term, of: Term, sc: Scope, 
         x,
         sc,
         v,
+    ) by {
+        lemma_dressed_term(r.formal(), of.formal(), x);
+    }
+}
+
+// ---- The box of a value that is not read
+/// Whether an argument is a text the query writes.
+pub(super) open spec fn is_text(of: Argument, value: Text) -> bool {
+    of matches Argument::Of(a) && plainly(a.formal()) && forall|x: means::Term| #[trigger]
+        says_term(a.formal(), x) ==> x == means::Term::Const(Held::Str(value))
+}
+
+/// Whether a term asks Splunk a word of the window, with the value as it is written. Its
+/// answer may depend on the run, so it is not `answer(env, word, [value])`.
+pub(super) open spec fn asks_word(r: Term, word: Text, value: Text) -> bool {
+    forall|x: means::Term| #[trigger]
+        says_term(r.formal(), x) ==> (x matches means::Term::Opaque(call) && call.name == word
+            && call.args == seq![means::Argument::Term(None, means::Term::Const(Held::Str(value)))]
+            && call.reads is Outside && call.repeats is Run)
+}
+
+/// The box of one text is such a term.
+pub(super) proof fn lemma_asks_word(r: Term, of: Boxed, word: Text, value: Text)
+    requires
+        of.name@ == word,
+        of.args@.len() == 1,
+        is_text(of.args@[0], value),
+        of.reads is None,
+        of.same_answer == Some(Repeats::Run),
+        forall|x: means::Term| #[trigger]
+            says_term(r.formal(), x) ==> (x matches means::Term::Opaque(call) && box_says(
+                of,
+                call,
+            )),
+    ensures
+        asks_word(r, word, value),
+{
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Opaque(call) && call.name == word && call.args == seq![
+        means::Argument::Term(None, means::Term::Const(Held::Str(value))),
+    ] && call.reads is Outside && call.repeats is Run) by {
+        let call = x->Opaque_0;
+        assert(argument_says(of.args@[0], call.args[0]));
+        assert(call.args =~= seq![
+            means::Argument::Term(None, means::Term::Const(Held::Str(value))),
+        ]);
+    }
+}
+
+/// And at its place in the query it still is.
+pub(super) proof fn lemma_dressed_asks(r: Term, of: Term, word: Text, value: Text)
+    requires
+        dressed(r.formal(), of.formal()),
+        asks_word(of, word, value),
+    ensures
+        asks_word(r, word, value),
+{
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies says_term(
+        of.formal(),
+        x,
     ) by {
         lemma_dressed_term(r.formal(), of.formal(), x);
     }

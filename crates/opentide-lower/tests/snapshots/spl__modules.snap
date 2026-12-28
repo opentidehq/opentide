@@ -1061,6 +1061,22 @@ index=main latest=now latest=-2h
 index=main earliest=-600
 {"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"name":"events","node":"source","window":{"from":{"args":[{"run":"now"},{"const":"10m","type":"duration"}],"at":[11,24],"call":"subtract"},"to":{"run":"now"}}},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}}},"profile":"spl/1"}
 
+## window: a unit is read in any case
+index=main earliest=-1D@D
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"name":"events","node":"source","window":{"from":{"args":[{"args":[{"args":[{"run":"now"},{"const":"1d","type":"duration"}],"call":"subtract"}],"call":"format_time","format":"%Y-%m-%d","zone":"UTC"}],"at":[11,25],"call":"parse_time","format":"%Y-%m-%d","zone":"UTC"},"to":{"run":"now"}}},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}}},"profile":"spl/1"}
+
+## window: several snaps are read one after another
+index=main earliest=@d@h
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"name":"events","node":"source","window":{"from":{"args":[{"args":[{"args":[{"run":"now"}],"call":"format_time","format":"%Y-%m-%d","zone":"UTC"}],"call":"parse_time","format":"%Y-%m-%d","zone":"UTC"}],"at":[11,24],"call":"bin","width":"1h"},"to":{"run":"now"}}},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}}},"profile":"spl/1"}
+
+## window: white space behind a value is left out
+index=main earliest="-3600 "
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,28],"input":{"name":"events","node":"source","window":{"from":{"args":[{"run":"now"},{"const":"1h","type":"duration"}],"at":[11,28],"call":"subtract"},"to":{"run":"now"}}},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}}},"profile":"spl/1"}
+
+## window: a value with white space in front is asked of Splunk
+index=main earliest=" -1h"
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,26],"input":{"name":"events","node":"source","window":{"from":{"args":[{"const":" -1h"}],"at":[11,26],"box":"earliest","same_answer":"run","why":"unsupported"},"to":{"run":"now"}}},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}}},"profile":"spl/1"}
+
 ## window: Earliest is a field
 index=main Earliest=-1h
 {"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,23],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,23],"case":"ascii","missing":false,"op":"eq","test":{"field":"Earliest"},"values":[{"const":"-1h"}],"written":"="}],"at":[0,23]}}},"profile":"spl/1"}

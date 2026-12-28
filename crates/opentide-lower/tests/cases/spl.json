@@ -5594,6 +5594,61 @@
     "ids": ["a", "d"]
   },
   {
+    "name": "window: a unit is read in any case",
+    "query": "index=main earliest=-1D@D",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T10:30:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "1"}, "time": "2026-12-23T23:59:59Z"},
+      {"fields": {"index": "main", "age": "2"}, "time": "2026-12-24T00:00:00Z"},
+      {"fields": {"index": "main", "age": "3"}, "time": "2026-12-25T10:00:00Z"}
+    ],
+    "ids": ["b", "c"]
+  },
+  {
+    "name": "window: several snaps are read one after another",
+    "query": "index=main earliest=@d@h",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T10:30:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "1"}, "time": "2026-12-24T23:59:59Z"},
+      {"fields": {"index": "main", "age": "2"}, "time": "2026-12-25T00:00:00Z"},
+      {"fields": {"index": "main", "age": "3"}, "time": "2026-12-25T10:10:00Z"}
+    ],
+    "ids": ["b", "c"]
+  },
+  {
+    "name": "window: white space behind a value is left out",
+    "query": "index=main earliest=\"-3600 \"",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T10:30:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "1"}, "time": "2026-12-25T09:29:59Z"},
+      {"fields": {"index": "main", "age": "2"}, "time": "2026-12-25T09:30:00Z"}
+    ],
+    "ids": ["b"]
+  },
+  {
+    "name": "window: a value with white space in front is asked of Splunk",
+    "query": "index=main earliest=\" -1h\"",
+    "covers": ["command::search"],
+    "says": "hand",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T10:30:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "1"}, "time": "2026-12-25T09:00:00Z"},
+      {"fields": {"index": "main", "age": "2"}, "time": "2026-12-25T09:45:00Z"}
+    ],
+    "environment": {"boxes": {"earliest": {"else": {"type": "time", "value": "2026-12-25T09:40:00Z"}}}},
+    "ids": ["b"]
+  },
+  {
     "name": "window: Earliest is a field",
     "query": "index=main Earliest=-1h",
     "covers": ["command::search"],

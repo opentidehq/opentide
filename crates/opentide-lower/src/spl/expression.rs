@@ -1055,7 +1055,7 @@ impl Lowering<'_> {
                 } else {
                     Term::call("bin", vec![at]).with("width", "1s")
                 };
-                let at = self.relative(at, modifier.literal()?)?;
+                let at = self.relative(at, modifier.literal()?.trim())?;
                 Val::made(at, Kind::Time).into()
             }
             ("round", [of, rest @ ..]) if rest.len() < 2 => {

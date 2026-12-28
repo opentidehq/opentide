@@ -9,10 +9,11 @@ use super::meaning::{On, zone_of};
 use super::times::{
     a_unit, after_part, along, asked, asked_time, carries, counted, first_part, gives_up, is_mark,
     lemma_along_end, lemma_along_given_up, lemma_along_start, lemma_along_step, lemma_along_unread,
-    lemma_bin_step, lemma_dates, lemma_day_step, lemma_digits_word, lemma_format_worth,
-    lemma_from_now, lemma_leading_is, lemma_move_step, lemma_no_space, lemma_now_worth,
-    lemma_one_digit, lemma_parse_worth, lemma_past, lemma_seconds_off, lemma_step_read,
-    lemma_unmarked_is, no_step, on_way, says_step, small, stands, start_in, step_of,
+    lemma_bin_carries, lemma_cut_once, lemma_dates, lemma_day_carries, lemma_digits_word,
+    lemma_fold_small, lemma_format_worth, lemma_from_now, lemma_gives_up, lemma_leading_is,
+    lemma_move_carries, lemma_now_worth, lemma_one_digit, lemma_parse_worth, lemma_past,
+    lemma_read_value, lemma_seconds_off, lemma_step_parses, lemma_unmarked_is, no_step, parses,
+    reachable, says_step, small, start_in, step_of, takes,
 };
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -30,9 +31,11 @@ use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{digits_value, fits, leading};
+use opentide_semantics::text::{digits_value, fits, fold, leading};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value as Held};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::Case;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::zone::within_a_day;
 use vstd::prelude::*;
@@ -54,6 +57,8 @@ pub(super) enum Unit {
 }
 
 #[verus_spec(r =>
+    requires
+        fold(Case::Ascii, of@) == of@,
     ensures
         match r {
             Some(by) => terms::unit(of@) == Some(step_of(by)) && a_unit(by),
@@ -132,12 +137,10 @@ fn lowered(of: &[char], from: usize, to: usize) -> String {
         match r {
             Some((many, by)) => {
                 &&& many == counted(of@)
-                &&& terms::unit(small(of@.skip(leading(of@) as int))) == Some(step_of(by))
+                &&& terms::unit(of@.skip(leading(of@) as int)) == Some(step_of(by))
                 &&& a_unit(by)
             },
-            None => counted(of@) > i64::MAX || terms::unit(
-                small(of@.skip(leading(of@) as int)),
-            ) is None,
+            None => counted(of@) > i64::MAX || terms::unit(of@.skip(leading(of@) as int)) is None,
         },
 )]
 #[expect(
@@ -177,7 +180,10 @@ fn amount(of: &str) -> Option<(i64, Unit)> {
         many = 1;
     }
     let rest = lowered(&of_chars, digits, of_chars.len());
-    proof! { assert(of@.subrange(digits as int, of@.len() as int) =~= of@.skip(digits as int)); }
+    proof! {
+        assert(of@.subrange(digits as int, of@.len() as int) =~= of@.skip(digits as int));
+        lemma_fold_small(of@.skip(digits as int));
+    }
     Some((many, unit(&rest)?))
 }
 
@@ -276,6 +282,7 @@ fn step(of: &[char], at: usize, to: usize) -> Option<(Step, usize)> {
     let part = between(of, at + 1, end);
     let step = if sign == '@' {
         let name = lowered(of, at + 1, end);
+        proof! { lemma_fold_small(of@.subrange(at + 1, end as int)); }
         let by = unit(&name)?;
         Step::Snap(by)
     } else if sign == '+' || sign == '-' {
@@ -291,37 +298,30 @@ fn step(of: &[char], at: usize, to: usize) -> Option<(Step, usize)> {
     Some((step, end))
 }
 
-/// Where the text of a modifier is without the white space around it.
+/// A text without the white space behind it: Splunk reads `"-1d "` as `-1d`, and says
+/// that white space in front is an error.
 #[verus_spec(r =>
     ensures
-        r.0 <= r.1 <= of@.len(),
-        (forall|i: int| 0 <= i < of@.len() ==> !is_white_space(#[trigger] of@[i])) ==> r.0 == 0
-            && r.1 == of@.len(),
+        r@ == terms::without_white_behind(of@),
 )]
-fn trimmed(of: &[char]) -> (usize, usize) {
-    let mut from = 0;
+fn cut_behind(of: &str) -> String {
+    let all = characters(of);
+    let mut to = all.len();
+    proof! { assert(of@.take(to as int) =~= of@); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            from <= of@.len(),
-            (forall|i: int| 0 <= i < of@.len() ==> !is_white_space(#[trigger] of@[i])) ==> from
-                == 0,
-        decreases of@.len() - from,
-    ))]
-    while from < of.len() && of[from].is_whitespace() {
-        from += 1;
-    }
-    let mut to = of.len();
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            from <= to <= of@.len(),
-            (forall|i: int| 0 <= i < of@.len() ==> !is_white_space(#[trigger] of@[i])) ==> to
-                == of@.len(),
+            all@ == of@,
+            to <= of@.len(),
+            terms::without_white_behind(of@.take(to as int)) == terms::without_white_behind(of@),
         decreases to,
     ))]
-    while to > from && of[to - 1].is_whitespace() {
+    while to > 0 && all[to - 1].is_whitespace() {
+        proof! { assert(of@.take(to as int).drop_last() =~= of@.take(to - 1)); }
         to -= 1;
     }
-    (from, to)
+    let r = between(&all, 0, to);
+    proof! { assert(of@.subrange(0, to as int) =~= of@.take(to as int)); }
+    r
 }
 
 #[verus_verify]
@@ -407,6 +407,7 @@ impl Lowering<'_> {
     #[verus_spec(r =>
         ensures
             final(self).stays(*old(self)),
+            r is Some ==> modifier@.len() > 0 && is_mark(modifier@[0]) && parses(modifier@),
             forall|on: On, w: World, sc: Scope, start: int|
                 #[trigger] asked(*old(self), on, w, sc, from, modifier@, start) ==> (r matches Some(
                     term,
@@ -414,7 +415,7 @@ impl Lowering<'_> {
                     w,
                     term,
                     sc,
-                    Held::Time(terms::relative(on, modifier@, start, false)->0),
+                    Held::Time(terms::relative(on, modifier@, start)->0),
                 )),
     )]
     pub(super) fn relative(&mut self, from: Term, modifier: &str) -> Option<Term> {
@@ -424,99 +425,75 @@ impl Lowering<'_> {
         }
         let mut at = from;
         let of = characters(modifier);
-        let (mut next, end) = trimmed(&of);
-        proof! {
-            assert forall|on: On, w: World, sc: Scope, start: int|
-                #[trigger] asked(me, on, w, sc, origin, modifier@, start) implies next == 0 && end
-                == of@.len() by {
-                lemma_no_space(on, modifier@, start, false);
-            }
-        }
-        if next == end {
+        let mut next = 0;
+        if of.is_empty() {
             return None;
         }
         proof! {
             lemma_along_start(me, origin, modifier@);
-            if next == 0 && end == of@.len() {
-                assert(of@.subrange(next as int, end as int) =~= modifier@);
-            }
+            assert(of@.skip(0) =~= modifier@);
         }
-        proof_decl! { let ghost whole = next == 0 && end == of@.len(); }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 me == *old(self),
                 origin == from,
                 self.stays(me),
-                next <= end <= of@.len(),
+                next <= of@.len(),
                 of@ == modifier@,
-                whole ==> along(me, origin, modifier@, at, of@.subrange(next as int, end as int)),
-                !whole ==> forall|on: On, w: World, sc: Scope, start: int|
-                    !#[trigger] asked(me, on, w, sc, origin, modifier@, start),
-            decreases end - next,
+                of@.len() > 0,
+                next > 0 ==> is_mark(modifier@[0]),
+                parses(of@.skip(next as int)) ==> parses(modifier@),
+                along(me, origin, modifier@, at, of@.skip(next as int)),
+            decreases of@.len() - next,
         ))]
-        while next < end {
+        while next < of.len() {
             proof_decl! {
-                let ghost rest = of@.subrange(next as int, end as int);
+                let ghost rest = of@.skip(next as int);
                 let ghost before = at;
                 let ghost now = *self;
             }
-            proof! { assert(rest[0] == of@[next as int]); }
-            let Some((part, after)) = step(&of, next, end) else {
-                proof! {
-                    if whole {
-                        lemma_along_unread(me, origin, modifier@, before, rest);
-                    }
-                }
+            proof! {
+                assert(rest[0] == of@[next as int]);
+                assert(of@.subrange(next as int, of@.len() as int) =~= rest);
+            }
+            let Some((part, after)) = step(&of, next, of.len()) else {
+                proof! { lemma_along_unread(me, origin, modifier@, before, rest); }
                 return None;
             };
+            proof! { assert(of@.subrange(after as int, of@.len() as int) =~= of@.skip(after as int)); }
             next = after;
             let Some(made) = self.one_step(at, part) else {
                 proof! {
-                    if whole {
-                        lemma_along_given_up(
-                            me,
-                            *self,
-                            origin,
-                            modifier@,
-                            before,
-                            rest,
-                            part,
-                        );
-                    }
+                    lemma_along_given_up(me, *self, origin, modifier@, before, rest, part);
                 }
                 return None;
             };
             at = made;
             proof! {
-                if whole {
-                    lemma_along_step(me, now, origin, modifier@, before, rest, part, at);
+                lemma_along_step(me, now, origin, modifier@, before, rest, part, at);
+                if parses(after_part(rest)) {
+                    lemma_step_parses(rest, part);
                 }
             }
         }
         proof! {
-            if whole {
-                assert(of@.subrange(next as int, end as int) =~= Seq::empty());
-                lemma_along_end(me, origin, modifier@, at);
-            }
+            assert(of@.skip(next as int) =~= Seq::empty());
+            lemma_along_end(me, origin, modifier@, at);
         }
         Some(at)
     }
 
     /// The term after one part of a modifier. `None` for what this does not read.
-    #[expect(clippy::too_many_lines, reason = "most of it is the proof of each arm")]
     #[verus_spec(r =>
         ensures
             final(self).stays(*old(self)),
             match r {
-                Some(term) => carries(*old(self), at, part, term),
+                Some(term) => takes(part) && carries(*old(self), at, part, term),
                 None => gives_up(*final(self), at, part),
             },
     )]
     fn one_step(&mut self, at: Term, part: Step) -> Option<Term> {
-        proof_decl! {
-            let ghost me = *self;
-            let ghost before = at;
-        }
+        proof_decl! { let ghost before = at; }
         match part {
             Step::Snap(Unit::Seconds(each)) => {
                 let width = Duration::seconds(each);
@@ -525,121 +502,34 @@ impl Lowering<'_> {
                 let call = Term::call("bin", args);
                 proof_decl! { let ghost c = call.formal(); }
                 let made = call.with("width", width);
-                proof! {
-                    reveal(carries);
-                    assert forall|on: On, w: World, sc: Scope, rest: Text, goal: int|
-                        #![trigger me.timely(on, w), on_way(on, w, sc, before, rest, goal)]
-                        me.timely(on, w) && on_way(on, w, sc, before, rest, goal) && rest.len() > 0
-                            && says_step(part, rest[0], first_part(rest)) implies on_way(
-                        on,
-                        w,
-                        sc,
-                        made,
-                        after_part(rest),
-                        goal,
-                    ) by {
-                        lemma_bin_step(on, w, sc, before, c, made, rest, width, goal);
-                    }
-                }
+                proof! { lemma_bin_carries(*self, before, c, made, each, width); }
                 Some(made)
             }
             Step::Snap(Unit::Days(each)) => {
                 if each != 1 {
-                    proof! {
-                        reveal(gives_up);
-                        assert forall|on: On, w: World, sc: Scope, rest: Text, goal: int|
-                            #![trigger self.timely(on, w), on_way(on, w, sc, before, rest, goal)]
-                            !(self.timely(on, w) && on_way(on, w, sc, before, rest, goal)
-                                && rest.len() > 0 && says_step(
-                                part,
-                                rest[0],
-                                first_part(rest),
-                            )) by {
-                            if on_way(on, w, sc, before, rest, goal) && rest.len() > 0 && says_step(
-                                part,
-                                rest[0],
-                                first_part(rest),
-                            ) {
-                                lemma_step_read(on, w, sc, before, rest, goal);
-                            }
-                        }
-                    }
+                    proof! { lemma_gives_up(*self, before, part); }
                     return None;
                 }
                 let made = self.day(at, "%Y-%m-%d");
-                proof! {
-                    reveal(carries);
-                    assert forall|on: On, w: World, sc: Scope, rest: Text, goal: int|
-                        #![trigger me.timely(on, w), on_way(on, w, sc, before, rest, goal)]
-                        me.timely(on, w) && on_way(on, w, sc, before, rest, goal) && rest.len() > 0
-                            && says_step(part, rest[0], first_part(rest)) implies on_way(
-                        on,
-                        w,
-                        sc,
-                        made,
-                        after_part(rest),
-                        goal,
-                    ) by {
-                        lemma_day_step(
-                            *self, on, w, sc, before, made, rest, "%Y-%m-%d"@,
-                            terms::Unit::Days(1), goal,
-                        );
-                    }
-                }
+                proof! { lemma_day_carries(*self, before, made, Unit::Days(1), "%Y-%m-%d"@); }
                 Some(made)
             }
             Step::Snap(Unit::Month) => {
                 let made = self.day(at, "%Y-%m-01");
-                proof! {
-                    reveal(carries);
-                    assert forall|on: On, w: World, sc: Scope, rest: Text, goal: int|
-                        #![trigger me.timely(on, w), on_way(on, w, sc, before, rest, goal)]
-                        me.timely(on, w) && on_way(on, w, sc, before, rest, goal) && rest.len() > 0
-                            && says_step(part, rest[0], first_part(rest)) implies on_way(
-                        on,
-                        w,
-                        sc,
-                        made,
-                        after_part(rest),
-                        goal,
-                    ) by {
-                        lemma_day_step(
-                            *self, on, w, sc, before, made, rest, "%Y-%m-01"@,
-                            terms::Unit::Months(1), goal,
-                        );
-                    }
-                }
+                proof! { lemma_day_carries(*self, before, made, Unit::Month, "%Y-%m-01"@); }
                 Some(made)
             }
             Step::Snap(Unit::Year) => {
                 let made = self.day(at, "%Y-01-01");
-                proof! {
-                    reveal(carries);
-                    assert forall|on: On, w: World, sc: Scope, rest: Text, goal: int|
-                        #![trigger me.timely(on, w), on_way(on, w, sc, before, rest, goal)]
-                        me.timely(on, w) && on_way(on, w, sc, before, rest, goal) && rest.len() > 0
-                            && says_step(part, rest[0], first_part(rest)) implies on_way(
-                        on,
-                        w,
-                        sc,
-                        made,
-                        after_part(rest),
-                        goal,
-                    ) by {
-                        lemma_day_step(
-                            *self, on, w, sc, before, made, rest, "%Y-01-01"@,
-                            terms::Unit::Months(12), goal,
-                        );
-                    }
-                }
+                proof! { lemma_day_carries(*self, before, made, Unit::Year, "%Y-01-01"@); }
                 Some(made)
             }
             Step::Move { minus, many, by } => self.offset(at, minus, many, by),
         }
     }
 
-    /// The term so many of a unit later, or earlier. `None` for months, and for what
-    /// does not fit 64 bits.
+    /// The term so many of a unit later, or earlier. `None` for months, and for a length
+    /// that 64 bits of nanoseconds do not hold.
     #[expect(
         clippy::question_mark,
         reason = "a proof stands between the test and the return"
@@ -648,7 +538,12 @@ impl Lowering<'_> {
         ensures
             final(self).stays(*old(self)),
             match r {
-                Some(term) => carries(*old(self), at, Step::Move { minus, many, by }, term),
+                Some(term) => takes(Step::Move { minus, many, by }) && carries(
+                    *old(self),
+                    at,
+                    Step::Move { minus, many, by },
+                    term,
+                ),
                 None => gives_up(*final(self), at, Step::Move { minus, many, by }),
             },
     )]
@@ -657,7 +552,7 @@ impl Lowering<'_> {
             let ghost before = at;
             let ghost part = Step::Move { minus, many, by };
         }
-        let length = match by {
+        let seconds = match by {
             Unit::Seconds(each) => many.checked_mul(each),
             Unit::Days(each) => {
                 let utc = match &self.zone {
@@ -674,21 +569,33 @@ impl Lowering<'_> {
             }
             _ => None,
         };
+        // A length is kept in nanoseconds.
+        let length = match seconds {
+            Some(seconds) if seconds.checked_mul(1_000_000_000).is_some() => Some(seconds),
+            _ => None,
+        };
         let Some(length) = length else {
             proof! {
-                reveal(gives_up);
-                assert forall|on: On, w: World, sc: Scope, rest: Text, goal: int|
-                    #![trigger self.timely(on, w), on_way(on, w, sc, before, rest, goal)]
-                    !(self.timely(on, w) && on_way(on, w, sc, before, rest, goal)
-                        && rest.len() > 0 && says_step(part, rest[0], first_part(rest))) by {
-                    if on_way(on, w, sc, before, rest, goal) && rest.len() > 0 && says_step(
-                        part,
-                        rest[0],
-                        first_part(rest),
-                    ) {
-                        lemma_step_read(on, w, sc, before, rest, goal);
+                if a_unit(by) && many >= 0 {
+                    match by {
+                        Unit::Seconds(each) => {
+                            assert(many * each >= 0) by (nonlinear_arith)
+                                requires
+                                    many >= 0,
+                                    each >= 0,
+                            ;
+                        }
+                        Unit::Days(each) => {
+                            assert(0 <= many * each <= many * each * 86400) by (nonlinear_arith)
+                                requires
+                                    many >= 0,
+                                    each >= 0,
+                            ;
+                        }
+                        _ => {}
                     }
                 }
+                lemma_gives_up(*self, before, part);
             }
             return None;
         };
@@ -703,22 +610,7 @@ impl Lowering<'_> {
         proof! { assert(args@ =~= seq![before, given]); }
         let made = Term::call(way, args);
         proof! {
-            reveal(carries);
-            assert forall|on: On, w: World, sc: Scope, rest: Text, goal: int|
-                #![trigger old(self).timely(on, w), on_way(on, w, sc, before, rest, goal)]
-                old(self).timely(on, w)
-                    && on_way(on, w, sc, before, rest, goal)
-                    && rest.len() > 0
-                    && says_step(
-                    part,
-                    rest[0],
-                    first_part(rest),
-                ) implies on_way(on, w, sc, made, after_part(rest), goal) by {
-                lemma_step_read(on, w, sc, before, rest, goal);
-                lemma_move_step(
-                    on, w, sc, before, given, made, rest, written, minus, many, by, length, goal,
-                );
-            }
+            lemma_move_carries(*old(self), before, given, made, written, minus, many, by, length);
         }
         Some(made)
     }
@@ -817,17 +709,23 @@ fn number(of: &[char]) -> Option<i64> {
 
 #[verus_verify]
 impl Lowering<'_> {
-    /// The time `earliest=` or `latest=` gives.
+    /// The time `earliest=` or `latest=` gives: `None` for every value that the meaning
+    /// does not read.
     #[expect(
         clippy::question_mark,
         reason = "a proof stands between the test and the return"
     )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "most of it is the proof of each branch"
+    )]
     #[verus_spec(r =>
         ensures
             final(self).stays(*old(self)),
+            forall|on: On| #[trigger] terms::moment(on, of@) is None ==> r is None,
             forall|on: On, w: World, sc: Scope|
-                #[trigger] asked_time(*old(self), on, w, sc, of@) ==> (
-                    r matches Some(term) && worth(
+                #[trigger] asked_time(*old(self), on, w, sc, of@) && terms::moment(on, of@) is Some
+                    ==> (r matches Some(term) && worth(
                     w,
                     term,
                     sc,
@@ -835,7 +733,17 @@ impl Lowering<'_> {
                 )),
     )]
     pub(super) fn moment(&mut self, of: &str) -> Option<Term> {
-        proof_decl! { let ghost me = *self; }
+        proof_decl! {
+            let ghost me = *self;
+            let ghost raw = of@;
+        }
+        let cut = cut_behind(of);
+        let of = cut.as_str();
+        proof! {
+            lemma_cut_once(raw);
+            assert forall|on: On| #[trigger] terms::moment(on, raw) == terms::moment(on, of@) by {}
+            assert forall|on: On| #[trigger] reachable(on, raw) == reachable(on, of@) by {}
+        }
         let written = characters(of);
         let signed = !written.is_empty() && (written[0] == '+' || written[0] == '-');
         // With a sign and no unit, it is so many seconds from now.
@@ -848,13 +756,14 @@ impl Lowering<'_> {
             proof! { assert(seconds@ =~= of@.push('s')); }
             let r = self.relative(now, &seconds);
             proof! {
+                lemma_read_value(of@);
                 assert forall|on: On, w: World, sc: Scope|
-                    #[trigger] asked_time(me, on, w, sc, of@) implies (
-                        r matches Some(term) && worth(
+                    #[trigger] asked_time(me, on, w, sc, raw) && terms::moment(on, raw) is Some
+                        implies (r matches Some(term) && worth(
                     w,
                     term,
                     sc,
-                    Held::Time(terms::moment(on, of@)->0),
+                    Held::Time(terms::moment(on, raw)->0),
                 )) by {
                     lemma_now_worth(w, from, sc);
                     lemma_seconds_off(me, on, w, sc, from, of@);
@@ -869,9 +778,10 @@ impl Lowering<'_> {
                 let Some(at) = seconds.checked_mul(1_000_000_000) else {
                     proof! {
                         assert forall|on: On, w: World, sc: Scope|
-                            !#[trigger] asked_time(me, on, w, sc, of@) by {
+                            !#[trigger] asked_time(me, on, w, sc, raw) by {
                             lemma_digits_word(of@);
                         }
+                        lemma_read_value(of@);
                     }
                     return None;
                 };
@@ -879,12 +789,13 @@ impl Lowering<'_> {
                 proof_decl! { let ghost said = constant; }
                 let term = Term::constant(constant);
                 proof! {
+                    lemma_read_value(of@);
                     assert forall|on: On, w: World, sc: Scope|
-                        #[trigger] asked_time(me, on, w, sc, of@) implies worth(
+                        #[trigger] asked_time(me, on, w, sc, raw) implies worth(
                         w,
                         term,
                         sc,
-                        Held::Time(terms::moment(on, of@)->0),
+                        Held::Time(terms::moment(on, raw)->0),
                     ) by {
                         lemma_digits_word(of@);
                         lemma_constant_worth(w, said, term, sc);
@@ -896,12 +807,13 @@ impl Lowering<'_> {
         if of == "now" || of == "now()" {
             let now = Term::now();
             proof! {
+                lemma_read_value(of@);
                 assert forall|on: On, w: World, sc: Scope|
-                    #[trigger] asked_time(me, on, w, sc, of@) implies worth(
+                    #[trigger] asked_time(me, on, w, sc, raw) implies worth(
                     w,
                     now,
                     sc,
-                    Held::Time(terms::moment(on, of@)->0),
+                    Held::Time(terms::moment(on, raw)->0),
                 ) by {
                     lemma_now_worth(w, now, sc);
                     terms::lemma_whole_run(on);
@@ -913,13 +825,16 @@ impl Lowering<'_> {
             proof_decl! { let ghost from = now; }
             let r = self.relative(now, of);
             proof! {
+                if r is Some {
+                    lemma_read_value(of@);
+                }
                 assert forall|on: On, w: World, sc: Scope|
-                    #[trigger] asked_time(me, on, w, sc, of@) implies (
-                        r matches Some(term) && worth(
+                    #[trigger] asked_time(me, on, w, sc, raw) && terms::moment(on, raw) is Some
+                        implies (r matches Some(term) && worth(
                     w,
                     term,
                     sc,
-                    Held::Time(terms::moment(on, of@)->0),
+                    Held::Time(terms::moment(on, raw)->0),
                 )) by {
                     lemma_now_worth(w, from, sc);
                     lemma_from_now(me, on, w, sc, from, of@);

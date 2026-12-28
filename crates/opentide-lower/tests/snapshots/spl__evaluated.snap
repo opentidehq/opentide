@@ -1,6 +1,6 @@
 ---
 source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-295 cases: 289 ran on both evaluators, 6 on the reference only
+299 cases: 293 ran on both evaluators, 6 on the reference only
      4  function RealFunction
      2  order spl:order

@@ -11,7 +11,9 @@ use super::read::quoted;
 use super::stages::MOST_OF_A_SUBSEARCH;
 use super::table::{Kind, Table, own, whole};
 #[cfg(verus_keep_ghost)]
-use super::times::{asked_time, lemma_dressed_worth};
+use super::times::{
+    asked_time, asks_word, is_text, lemma_asks_word, lemma_dressed_asks, lemma_dressed_worth,
+};
 use crate::form::{
     Agg, Aggregate, Argument, Boxed, Choice, From as Who, Keys, Limit, Op, Order, Predicate, Reach,
     Term, Why,
@@ -205,16 +207,20 @@ impl Lowering<'_> {
 
 #[verus_verify]
 impl Lowering<'_> {
-    /// The time that a term of the window gives.
+    /// The time that a term of the window gives, or the box that asks Splunk for it.
     #[verus_spec(r =>
         ensures
             final(self).stays(*old(self)),
             forall|on: On, w: World, sc: Scope|
-                #[trigger] asked_time(*old(self), on, w, sc, of.value@) ==> worth(
-                    w,
+                #[trigger] asked_time(*old(self), on, w, sc, of.value@) && terms::moment(
+                    on,
+                    of.value@,
+                ) is Some ==> worth(w, r, sc, terms::end_of(on, of.word@, of.value@)),
+            forall|on: On|
+                #[trigger] terms::moment(on, of.value@) is None ==> asks_word(
                     r,
-                    sc,
-                    terms::end_of(on, of.word@, of.value@),
+                    of.word@,
+                    of.value@,
                 ),
     )]
     fn end(&mut self, of: &When) -> Term {
@@ -223,45 +229,103 @@ impl Lowering<'_> {
         proof_decl! { let ghost moved = read; }
         let time = match read {
             Some(time) => time,
-            None => Self::unsaid(&of.word, &[of], &[]),
+            None => {
+                let by = [of];
+                proof! { assert(by@ =~= seq![of]); }
+                let inside: [String; 0] = [];
+                Self::unsaid(&of.word, &by, &inside)
+            }
         };
         proof_decl! { let ghost bare = time; }
         let r = time.at(of.at.span, &of.at.via);
         proof! {
             assert forall|on: On, w: World, sc: Scope|
-                #[trigger] asked_time(me, on, w, sc, of.value@) implies worth(
-                w,
-                r,
-                sc,
-                terms::end_of(on, of.word@, of.value@),
-            ) by {
+                #[trigger] asked_time(me, on, w, sc, of.value@) && terms::moment(
+                    on,
+                    of.value@,
+                ) is Some implies worth(w, r, sc, terms::end_of(on, of.word@, of.value@)) by {
                 assert(moved == Some(bare));
                 lemma_dressed_worth(w, r, bare, sc, terms::end_of(on, of.word@, of.value@));
+            }
+            assert forall|on: On| #[trigger] terms::moment(on, of.value@) is None implies asks_word(
+                r,
+                of.word@,
+                of.value@,
+            ) by {
+                assert(moved is None);
+                lemma_dressed_asks(r, bare, of.word@, of.value@);
             }
         }
         r
     }
 
-    /// An end of the window that is Splunk's to say, by the terms that set it and what sets it from
-    /// within the condition. It is where those terms are, so that a search nested in one is kept.
-    // unproved(pending #5244)
-    #[verus_verify(external_body)]
+    /// An end of the window that is Splunk's to say, by the terms that set it and what sets it
+    /// from within the condition. It is where those terms are, so that a nested search is kept.
+    #[verus_spec(r =>
+        ensures
+            by@.len() == 1 && by@[0].word@ == name@ && inside@.len() == 0 ==> asks_word(
+                r,
+                name@,
+                by@[0].value@,
+            ),
+    )]
     fn unsaid(name: &str, by: &[&When], inside: &[String]) -> Term {
-        let written = |t: &&When| match t.word.as_str() {
-            word if word == name => Argument::Of(Term::text(&t.value)),
-            word => Argument::Named(word.to_owned(), Term::text(&t.value)),
-        };
-        let mut args: Vec<Argument> = by.iter().map(written).collect();
-        args.extend(inside.iter().map(|text| Argument::Of(Term::text(text))));
+        let mut args: Vec<Argument> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= by@.len(),
+                args@.len() == i,
+                i > 0 && by@[0].word@ == name@ ==> is_text(args@[0], by@[0].value@),
+            decreases by@.len() - i,
+        ))]
+        while i < by.len() {
+            let t = by[i];
+            let text = Term::text(&t.value);
+            args.push(if t.word.as_str() == name {
+                Argument::Of(text)
+            } else {
+                Argument::Named(t.word.clone(), text)
+            });
+            i += 1;
+        }
+        let mut j = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                j <= inside@.len(),
+                args@.len() == by@.len() + j,
+                by@.len() > 0 && by@[0].word@ == name@ ==> is_text(args@[0], by@[0].value@),
+            decreases inside@.len() - j,
+        ))]
+        while j < inside.len() {
+            args.push(Argument::Of(Term::text(&inside[j])));
+            j += 1;
+        }
         let mut of = Boxed::new(name, Why::Unsupported, args);
         of.same_answer = Some(crate::words::Repeats::Run);
+        proof_decl! { let ghost made = of; }
         let of = Term::boxed(of);
-        let (Some(first), Some(last)) = (by.first(), by.last()) else {
+        proof! {
+            if by@.len() == 1 && by@[0].word@ == name@ && inside@.len() == 0 {
+                lemma_asks_word(of, made, name@, by@[0].value@);
+            }
+        }
+        if by.is_empty() {
             return of;
-        };
+        }
+        let (first, last) = (by[0], by[by.len() - 1]);
         let mut span = first.at.span;
-        span.end = span.end.max(last.at.span.end);
-        of.at(span, &first.at.via)
+        if last.at.span.end > span.end {
+            span.end = last.at.span.end;
+        }
+        proof_decl! { let ghost bare = of; }
+        let r = of.at(span, &first.at.via);
+        proof! {
+            if by@.len() == 1 && by@[0].word@ == name@ && inside@.len() == 0 {
+                lemma_dressed_asks(r, bare, name@, by@[0].value@);
+            }
+        }
+        r
     }
 }
 
