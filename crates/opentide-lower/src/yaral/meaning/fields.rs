@@ -483,7 +483,8 @@ pub open spec fn read_at(q: Asked, of: Seen, root: Root, under: Seq<Step>) -> Va
 
 /// What a path reads where no test says `any` or `all`: on one copy of the
 /// event. A stage's column is named by the path's names. The `seconds` of a
-/// time are those of the time where the event has no column of that name.
+/// time are those of the time: of the event's own time always, of another where
+/// the event has no column of that name.
 pub open spec fn field_value(q: Asked, path: Path) -> Value {
     let of = seen(q, path.of@);
     let steps = steps_of(path);
@@ -498,21 +499,24 @@ pub open spec fn field_value(q: Asked, path: Path) -> Value {
                 start(root),
                 under.drop_last(),
             ) == Typing::Message("google.protobuf.Timestamp"@) {
-                let raw = in_copy(
-                    of.copy,
-                    start(root),
-                    record(of),
-                    Seq::empty(),
-                    Seq::empty(),
-                    under,
-                );
-                if !(raw is Missing) {
-                    raw
-                } else {
-                    match own_column(of.from, steps.drop_last()) {
-                        Some(name) => seconds_of(looked(record(of), name)),
-                        None => seconds_of(read_at(q, of, root, under.drop_last())),
-                    }
+                match own_column(of.from, steps.drop_last()) {
+                    // The event's own time, whatever else the event has.
+                    Some(name) => seconds_of(looked(record(of), name)),
+                    None => {
+                        let raw = in_copy(
+                            of.copy,
+                            start(root),
+                            record(of),
+                            Seq::empty(),
+                            Seq::empty(),
+                            under,
+                        );
+                        if !(raw is Missing) {
+                            raw
+                        } else {
+                            seconds_of(read_at(q, of, root, under.drop_last()))
+                        }
+                    },
                 }
             } else {
                 read_at(q, of, root, under)
