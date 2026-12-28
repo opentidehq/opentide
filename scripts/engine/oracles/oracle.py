@@ -66,7 +66,14 @@ MACROS = ROOT / "scripts/engine/oracles/splunk/macros.toml"
 # Diagnostics that mean ours rejects the query's syntax.
 REJECT = {
     "kql": {"kql_parse_error", "kql_unknown_operator"},
-    "spl": {"spl_parse_error", "spl_unknown_command"},
+    # Splunk's parser also refuses what a command does not take and what has the
+    # wrong type (crates/opentide-spl/tests/oracle_probes.rs has the same codes).
+    "spl": {
+        "spl_parse_error",
+        "spl_unknown_command",
+        "spl_command_arguments",
+        "spl_type_mismatch",
+    },
     # Elastic: error-severity syntax diagnostics only. Checks Elasticsearch
     # makes after parsing (unknown functions, types, versions) are not in
     # the parser references, so they are not compared here.
