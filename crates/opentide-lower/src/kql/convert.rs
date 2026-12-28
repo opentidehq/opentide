@@ -532,6 +532,9 @@ pub(super) fn negative(profile: &Profile, term: Term, ty: Type) -> (Term, Type) 
     }
     let (term, ty) = if ty.is_loose() {
         (converted(profile, term, ty, Type::Real), Type::Real)
+    } else if matches!(ty, Type::Int) {
+        // Of an `int` that is no constant, a `long`.
+        (term, Type::Long)
     } else {
         (term, ty)
     };

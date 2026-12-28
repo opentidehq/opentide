@@ -2,6 +2,8 @@
 //!
 //! Verus: pending #5243
 
+use opentide_mir::Kind as Is;
+
 use super::convert::{converted, whole_of};
 use super::rows::{given, made};
 use super::tree::Sign;
@@ -142,9 +144,17 @@ fn row_for(sign: Sign, a: Type, b: Type) -> Option<(&'static str, Type)> {
         (Sign::Times, n, Type::Span) if n.is_number() => ("multiply", Type::Span),
         (Sign::Over, Type::Span, Type::Span) => ("divide::real", Type::Real),
         (Sign::Over, Type::Span, n) if n.is_number() => ("divide::timespan", Type::Span),
-        _ if a.is_number() && b.is_number() => of_numbers(sign, a.or(b)),
+        _ if a.is_number() && b.is_number() => of_numbers(sign, counted(a.or(b))),
         _ => return None,
     })
+}
+
+/// The type that arithmetic of a number's type gives: of two `int`s a `long`.
+const fn counted(number: Type) -> Type {
+    match number {
+        Type::Int => Type::Long,
+        other => other,
+    }
 }
 
 /// The same for two numbers, which give a number of a type.
@@ -165,7 +175,15 @@ fn never_zero(of: &Term) -> bool {
     match whole_of(of) {
         Some(n) if n != 0 => true,
         _ => match of.as_constant() {
-            Some((_, Some(kind))) => kind == "duration" || kind == "real",
+            Some((value, Some(kind))) => match &value.kind {
+                // Both zeros are the sign bit alone or nothing.
+                Is::Real(bits) => kind == "real" && bits << 1 != 0,
+                Is::Str(text) => {
+                    kind == "duration"
+                        && opentide_mir::duration(text).is_some_and(|nanos| nanos != 0)
+                }
+                _ => false,
+            },
             _ => false,
         },
     }
