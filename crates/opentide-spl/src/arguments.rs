@@ -21,6 +21,8 @@ use opentide_parse::rowan::{GreenNodeData, GreenTokenData, Language as _, NodeOr
 use crate::check::{quoted, shown};
 use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode};
 
+mod rest;
+
 /// What is wrong with a command, and where.
 struct Finding {
     code: &'static str,
@@ -70,6 +72,7 @@ pub(crate) fn collect(
             K::HEAD_COMMAND | K::TAIL_COMMAND => head(node),
             K::CATALOG_COMMAND => catalog(node),
             K::REX_COMMAND => rex(node),
+            K::JOIN_COMMAND => rest::check(node),
             K::FIELD_VALUE | K::IN_CLAUSE => {
                 let before = term.replace(node);
                 before.and_then(|before| joined_by_a_blank(before, node))

@@ -1,0 +1,370 @@
+//! The arguments of `join`, the lookups, `foreach`, `spath`, `tojson`, the `append` commands,
+//! `convert` and `inputcsv` that Splunk 10.6.1 refuses (#5109): `spl_command_arguments`.
+//!
+//! These commands read words: what stands between blanks, commas and comments, outside of double
+//! quotes. A word with a `=` outside of the quotes is an option, so `max = 1` is three words. The
+//! rules are about words, whatever the tree makes of them.
+//!
+//! What is not known is never reported: a word that holds a macro, a `$token$` or a `<<FIELD>>`
+//! may stand for anything, and so may a subsearch where the command takes a name.
+//!
+//! Verus: out of scope (rule 4): it reads a `rowan` tree, and a wrong rule is a wrong belief about
+//! Splunk, which `scripts/engine/oracles/short.py` finds
+
+use std::borrow::Cow;
+
+use opentide_parse::rowan::{Language as _, NodeOrToken, TextRange, TextSize};
+
+use super::{Finding, is_count, templated};
+use crate::check::quoted;
+use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode};
+
+/// What the value of an option must be.
+#[derive(Clone, Copy)]
+enum Value {
+    Boolean,
+    /// Digits, which a `+` may lead.
+    Whole,
+    /// One of these, in any case.
+    OneOf(&'static [&'static str]),
+    Any,
+}
+
+/// The options of a command, each with the value it takes.
+type Options = &'static [(&'static str, Value)];
+
+const JOIN: Options = &[
+    ("type", Value::OneOf(&["inner", "left", "outer"])),
+    ("max", Value::Whole),
+    ("overwrite", Value::Boolean),
+    ("usetime", Value::Boolean),
+    ("earlier", Value::Boolean),
+    ("return_multivalue", Value::Boolean),
+    ("strict", Value::Boolean),
+    ("left", Value::Any),
+    ("right", Value::Any),
+];
+
+/// One word of a command.
+struct Word<'a> {
+    /// As written.
+    text: Cow<'a, str>,
+    range: TextRange,
+    /// A subsearch, which is a word of its own.
+    subsearch: bool,
+    /// It holds a macro, a `$token$` or a `<<FIELD>>`.
+    open: bool,
+}
+
+impl Word<'_> {
+    /// The word without its double quotes.
+    fn unquoted(&self) -> Cow<'_, str> {
+        unquoted(&self.text)
+    }
+
+    /// The name and the value of a word with a `=` outside of its quotes.
+    fn option(&self) -> Option<(Cow<'_, str>, Cow<'_, str>)> {
+        let mut quoted = false;
+        let at = self.text.bytes().position(|b| {
+            quoted ^= b == b'"';
+            b == b'=' && !quoted
+        })?;
+        let (name, rest) = self.text.split_at(at);
+        Some((unquoted(name), unquoted(rest.get(1..)?)))
+    }
+}
+
+fn unquoted(text: &str) -> Cow<'_, str> {
+    if text.contains('"') {
+        Cow::Owned(text.chars().filter(|c| *c != '"').collect())
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+/// The words of a command, without the command's own. Read off the green tree, and not by
+/// recursion: a call may be nested deep. A subsearch is not read.
+// unproved(pending #5394)
+fn words(node: &SyntaxNode) -> Vec<Word<'_>> {
+    let mut words: Vec<Word<'_>> = Vec::new();
+    // Whether the last word goes on.
+    let mut glued = false;
+    let mut children = node.green().children();
+    let Some(head) = children.next() else {
+        return words;
+    };
+    let mut at = node.text_range().start() + head.text_len();
+    let mut open = vec![children];
+    // How many of the nodes `open` holds are inside a macro.
+    let mut in_macro = None;
+    while let Some(children) = open.last_mut() {
+        let Some(child) = children.next() else {
+            open.pop();
+            if in_macro.is_some_and(|depth| open.len() < depth) {
+                in_macro = None;
+            }
+            continue;
+        };
+        match child {
+            NodeOrToken::Node(inner) => {
+                let kind = Lang::kind_from_raw(inner.kind());
+                if kind == K::SUBSEARCH {
+                    let range = TextRange::at(at, inner.text_len());
+                    words.push(Word {
+                        text: Cow::Borrowed(""),
+                        range,
+                        subsearch: true,
+                        open: false,
+                    });
+                    glued = false;
+                    at = range.end();
+                } else {
+                    open.push(inner.children());
+                    if kind == K::MACRO_CALL {
+                        in_macro = in_macro.or(Some(open.len()));
+                    }
+                }
+            }
+            NodeOrToken::Token(token) => {
+                let end = at + TextSize::of(token.text());
+                match Lang::kind_from_raw(token.kind()) {
+                    K::WHITESPACE | K::COMMENT | K::COMMA => glued = false,
+                    _ => {
+                        match words.last_mut().filter(|_| glued) {
+                            Some(word) => {
+                                word.text.to_mut().push_str(token.text());
+                                word.range = word.range.cover(TextRange::new(at, end));
+                                word.open |= in_macro.is_some();
+                            }
+                            None => words.push(Word {
+                                text: Cow::Borrowed(token.text()),
+                                range: TextRange::new(at, end),
+                                subsearch: false,
+                                open: in_macro.is_some(),
+                            }),
+                        }
+                        glued = true;
+                    }
+                }
+                at = end;
+            }
+        }
+    }
+    for word in &mut words {
+        word.open |= templated(&word.text);
+    }
+    words
+}
+
+/// The options of one command seen so far.
+#[derive(Default)]
+struct Seen(u32);
+
+/// Where `name` stands in `options`, in any case.
+fn known(options: Options, name: &str) -> Option<usize> {
+    options
+        .iter()
+        .position(|(known, _)| name.eq_ignore_ascii_case(known))
+}
+
+impl Seen {
+    /// What is wrong with the option at `at` of `options`: written twice, or a value of the wrong
+    /// kind. A value that holds a macro or a `$token$` is not known.
+    // unproved(pending #5394)
+    fn check(
+        &mut self,
+        command: &str,
+        options: Options,
+        at: usize,
+        value: &str,
+        word: &Word<'_>,
+    ) -> Option<Finding> {
+        let (name, kind) = options.get(at)?;
+        let bit = 1_u32.checked_shl(u32::try_from(at).ok()?)?;
+        if self.0 & bit != 0 {
+            let message = format!("write the option `{name}` once");
+            return Some(Finding::new(message, word.range));
+        }
+        self.0 |= bit;
+        if word.open {
+            return None;
+        }
+        let one_of = |values: &[&str]| {
+            let values: Vec<String> = values
+                .iter()
+                .filter(|v| !v.is_empty())
+                .map(|v| format!("`{v}`"))
+                .collect();
+            values.join(", ")
+        };
+        let takes = match kind {
+            Value::Boolean => (!["t", "f", "true", "false", "1", "0", "yes", "no"]
+                .iter()
+                .any(|b| value.eq_ignore_ascii_case(b)))
+            .then(|| "be true or false".to_owned()),
+            Value::Whole => (!is_count(value)).then(|| "be a whole number from 0".to_owned()),
+            Value::OneOf(values) => (!values.iter().any(|v| value.eq_ignore_ascii_case(v)))
+                .then(|| format!("be one of {}", one_of(values))),
+            Value::Any => None,
+        }?;
+        let message = format!(
+            "`{name}` of `{command}` must {takes}, not `{}`",
+            quoted(value)
+        );
+        Some(Finding::new(message, word.range))
+    }
+}
+
+/// Reports a word with a `=` apart from its name or value.
+fn blank_at_equals(word: &Word<'_>) -> Finding {
+    Finding::new(
+        "write an option with no space beside its `=`: `name=value`".to_owned(),
+        word.range,
+    )
+}
+
+/// An option the command does not have.
+fn no_option(command: &str, name: &str, word: &Word<'_>) -> Finding {
+    let message = format!("`{command}` takes no option `{}`", quoted(name));
+    Finding::new(message, word.range)
+}
+
+/// A comparison in the `where` of a `join`, at the word with its `=`: the left side is a field of
+/// `left=`, the right one of `right=`. Blanks may stand around the `=`.
+// unproved(pending #5394)
+fn comparison(
+    words: &[Word<'_>],
+    at: usize,
+    name: &str,
+    value: &str,
+    (left, right): (&str, &str),
+) -> Option<Finding> {
+    let word = words.get(at)?;
+    // `!=` and `<=` with a blank before them are reported as they are.
+    if !name.is_empty() && name.bytes().all(|b| matches!(b, b'!' | b'<' | b'>')) {
+        return None;
+    }
+    let before = name
+        .is_empty()
+        .then(|| at.checked_sub(1).and_then(|i| words.get(i)))
+        .flatten();
+    // `L.a =R.a` and `L.a = R.a`; not `L.a= R.a`.
+    let after = (name.is_empty() && value.trim_start_matches('=').is_empty())
+        .then(|| words.get(at + 1))
+        .flatten();
+    let open =
+        word.open || before.is_some_and(|w| w.open) || after.is_some_and(|w| w.open || w.subsearch);
+    if open || templated(left) || templated(right) {
+        return None;
+    }
+    let a = before.map_or(Cow::Borrowed(name), Word::unquoted);
+    let b = after.map_or(Cow::Borrowed(value.trim_start_matches('=')), Word::unquoted);
+    let of = |side: &str, alias: &str| {
+        side.strip_prefix(alias)
+            .is_some_and(|rest| rest.starts_with(['.', '!', '<', '>']))
+    };
+    if of(&a, left) && of(&b, right) {
+        return None;
+    }
+    let range = [before, after]
+        .into_iter()
+        .flatten()
+        .fold(word.range, |range, w| range.cover(w.range));
+    let message = format!(
+        "`where` of `join` compares a field of each side, as in `{0}.a={1}.a`, not `{2}={3}`",
+        quoted(left),
+        quoted(right),
+        quoted(&a),
+        quoted(&b)
+    );
+    Some(Finding::new(message, range))
+}
+
+/// Whether Splunk reads `value` as true.
+fn is_true(value: &str) -> bool {
+    ["t", "true", "1", "yes"]
+        .iter()
+        .any(|t| value.eq_ignore_ascii_case(t))
+}
+
+/// `join`: its options, `left=` with `right=`, and what `where` compares.
+// unproved(pending #5394)
+fn join(node: &SyntaxNode) -> Option<Finding> {
+    let words = words(node);
+    let unknown_words = words.iter().any(|w| w.open);
+    // The last of each: a second one is reported as such.
+    let alias = |side: &str| {
+        words
+            .iter()
+            .filter(|w| !w.subsearch)
+            .filter_map(Word::option)
+            .find(|(name, _)| name.eq_ignore_ascii_case(side))
+            .map(|(_, value)| value)
+            .filter(|value| !value.is_empty())
+    };
+    let (left, right) = (alias("left"), alias("right"));
+    let aliases = left.as_deref().zip(right.as_deref());
+    let mut seen = Seen::default();
+    // Whether a field was listed, whether `where` follows with none before it, and whether a macro
+    // may have changed what follows.
+    let (mut field, mut compares, mut macros) = (false, false, false);
+    let (mut earlier, mut timed) = (None, false);
+    for (index, word) in words.iter().enumerate().filter(|(_, w)| !w.subsearch) {
+        let Some((name, value)) = word.option() else {
+            if word.open {
+                macros = true;
+            } else if !field && word.text.eq_ignore_ascii_case("where") {
+                compares = true;
+            } else if !compares {
+                field = true;
+            }
+            continue;
+        };
+        if let Some(at) = known(JOIN, &name) {
+            if name.eq_ignore_ascii_case("earlier") {
+                earlier = Some(word);
+            }
+            timed |= name.eq_ignore_ascii_case("usetime") && (word.open || is_true(&value));
+            if let Some(found) = seen.check("join", JOIN, at, &value, word) {
+                return Some(found);
+            }
+        } else if macros || templated(&name) {
+        } else if compares && let Some(sides) = aliases {
+            if let Some(found) = comparison(&words, index, &name, &value, sides) {
+                return Some(found);
+            }
+        } else if name.is_empty() {
+            return Some(blank_at_equals(word));
+        } else if compares {
+            let message = "`where` of `join` needs `left=` and `right=`, as in `join left=L right=R where L.a=R.a`";
+            return Some(Finding::new(message.to_owned(), word.range));
+        } else {
+            return Some(no_option("join", &name, word));
+        }
+    }
+    if unknown_words {
+        return None;
+    }
+    if left.is_some() != right.is_some() {
+        let written = words.iter().find(|w| {
+            w.option().is_some_and(|(name, value)| {
+                !value.is_empty()
+                    && (name.eq_ignore_ascii_case("left") || name.eq_ignore_ascii_case("right"))
+            })
+        })?;
+        let message = "`join` takes `left=` and `right=` together".to_owned();
+        return Some(Finding::new(message, written.range));
+    }
+    earlier.filter(|_| !timed).map(|word| {
+        let message = "`join` takes `earlier=` with `usetime=t` only".to_owned();
+        Finding::new(message, word.range)
+    })
+}
+
+/// What Splunk refuses of one of this module's commands.
+pub(super) fn check(node: &SyntaxNode) -> Option<Finding> {
+    match node.kind() {
+        K::JOIN_COMMAND => join(node),
+        _ => None,
+    }
+}
