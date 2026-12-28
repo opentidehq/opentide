@@ -48,7 +48,7 @@ use rows::{
     alike_read, all_there, any_number_read, called, converted_read, field_read, given_right,
     is_there, lemma_alike, lemma_all_there, lemma_as_number, lemma_cast, lemma_fields,
     lemma_nested_field, lemma_nested_time, lemma_number, lemma_plain_time, lemma_reads_field,
-    lemma_rule_number, means_str, names_set, number_read, readings, reads_term, right_at,
+    lemma_rule_number, lemma_under_settled, is_settled, means_str, names_set, number_read, readings, reads_term, right_at,
     rule_read, sets_right, time_read, under_row,
 };
 
@@ -351,6 +351,7 @@ impl Whole<'_> {
                     reads_term(w, read, readings(w.env, said, of, keys@, fields@, n)[at]) by {
                     let under = under_row(w.env, said, of, *field, n);
                     assert(reads_term(w, of_field, under));
+                    lemma_under_settled(w.env, said, of, *field, n);
                     assert(readings(w.env, said, of, keys@, fields@, n)[at] == field_read(
                         w.env,
                         of,
@@ -708,7 +709,7 @@ fn any_number(of: &Term) -> Term {
 #[verus_spec(r =>
     ensures
         forall|w: World, says: spec_fn(Record) -> Means|
-            #[trigger] reads_term(w, *of, says) ==> reads_term(w, r, number_read(w.env, says)),
+            #[trigger] reads_term(w, *of, says) && is_settled(says) ==> reads_term(w, r, number_read(w.env, says)),
 )]
 fn number(of: &Term) -> Term {
     let why = unknown("conversion");
@@ -733,7 +734,7 @@ fn number(of: &Term) -> Term {
     let r = Term::choose(cases, None);
     proof! {
         assert forall|w: World, says: spec_fn(Record) -> Means|
-            #[trigger] reads_term(w, *of, says) implies reads_term(w, r, number_read(w.env, says)) by {
+            #[trigger] reads_term(w, *of, says) && is_settled(says) implies reads_term(w, r, number_read(w.env, says)) by {
             assert(reads_term(w, a, says) && reads_term(w, b, says));
             assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies reads_row(
                 w,

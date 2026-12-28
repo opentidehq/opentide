@@ -457,6 +457,30 @@ proof fn lemma_modulo_of(
     reveal(function);
 }
 
+/// A call of it is its function of the two values, each a value of its own, or nothing
+/// where one is not there or is a list.
+proof fn lemma_two_asked(
+    e: Env,
+    f: means::Function,
+    a: Value,
+    b: Value,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
+    requires
+        of_two(f),
+    ensures
+        call(e, f, seq![a, b], false, inner) == (if some_missing(seq![one(a), one(b)])
+            || some_list(seq![one(a), one(b)], 0) {
+            Ok::<Value, Stop>(Value::Missing)
+        } else {
+            function(e, f, seq![one(a), one(b)], inner)
+        }),
+{
+    reveal(call);
+    assert(!reads_lists(f));
+    assert(seq![a, b].map_values(|v: Value| one(v)) =~= seq![one(a), one(b)]);
+}
+
 /// A call of it gives that, of any two values.
 proof fn lemma_two_called(
     e: Env,
@@ -470,13 +494,11 @@ proof fn lemma_two_called(
     ensures
         call(e, f, seq![a, b], false, inner) == Ok::<Value, Stop>(two_of(e, f, a, b)),
 {
-    let values = seq![a, b];
     let own = seq![one(a), one(b)];
+    lemma_two_asked(e, f, a, b, inner);
     lemma_one_is_settled(a);
     lemma_one_is_settled(b);
     lemma_two_alike(e, f, a, b, one(a), one(b));
-    assert(!reads_lists(f));
-    assert(values.map_values(|v: Value| one(v)) =~= own);
     assert(own[0] == one(a) && own[1] == one(b));
     if some_missing(own) {
         assert(one(a) is Missing || one(b) is Missing);
@@ -497,7 +519,6 @@ proof fn lemma_two_called(
             lemma_modulo_of(e, f, own, inner);
         }
     }
-    reveal(call);
 }
 
 proof fn lemma_two(e: Env, f: means::Function, a: Value, b: Value)

@@ -8,7 +8,7 @@ use opentide_semantics::env::{Env, Scope, Table, as_map, taken};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::keys::as_keys;
+use opentide_semantics::keys::{as_keys, lemma_ints_are_the_same_key, with_ints};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::{World, table};
 #[cfg(verus_keep_ghost)]
@@ -98,7 +98,7 @@ pub open spec fn has_group(groups: Seq<opentide_semantics::keys::Group>, v: Seq<
     exists|g: int| 0 <= g < groups.len() && results::same_key(v, (#[trigger] groups[g]).values)
 }
 
-/// Whether some row is of the group with this key.
+/// Whether some row is of the group with this key, or one that is the same.
 pub open spec fn has_row(
     s: Setting,
     k: Known,
@@ -108,7 +108,7 @@ pub open spec fn has_row(
     of: Seq<Value>,
 ) -> bool {
     exists|i: int|
-        0 <= i < before.len() && results::is_in_group(
+        0 <= i < before.len() && results::belongs(
             s,
             k,
             once,
@@ -116,6 +116,37 @@ pub open spec fn has_row(
             keys,
             of,
         )
+}
+
+/// A group of the node with its key as the row of the group shows it.
+pub open spec fn as_shown(
+    of: opentide_semantics::keys::Group,
+) -> opentide_semantics::keys::Group {
+    opentide_semantics::keys::Group {
+        values: of.values.map_values(|v: Value| with_ints(v)),
+        rows: of.rows,
+    }
+}
+
+/// What a group shows is the same key as its own, and as settled.
+proof fn lemma_as_shown(of: opentide_semantics::keys::Group)
+    ensures
+        as_keys(as_shown(of).values) == as_keys(of.values),
+        as_shown(of).values.len() == of.values.len(),
+        forall|j: int|
+            0 <= j < of.values.len() && one(of.values[j]) == of.values[j] ==> one(
+                #[trigger] as_shown(of).values[j],
+            ) == as_shown(of).values[j],
+{
+    assert forall|j: int| 0 <= j < of.values.len() implies {
+        &&& key(#[trigger] as_shown(of).values[j]) == key(of.values[j])
+        &&& one(of.values[j]) == of.values[j] ==> one(as_shown(of).values[j]) == as_shown(
+            of,
+        ).values[j]
+    } by {
+        lemma_ints_are_the_same_key(of.values[j]);
+    }
+    assert(as_keys(as_shown(of).values) =~= as_keys(of.values));
 }
 
 /// Whether these are the groups of some rows, as `results` has them, with what the
@@ -353,8 +384,11 @@ pub(super) proof fn lemma_members_of(
         results::are_members(s, k, once, before, keys, groups[g].values, groups[g].rows),
         groups[g].rows.len() > 0,
         has_row(s, k, once, before, keys, groups[g].values),
+        results::are_members(s, k, once, before, keys, as_shown(groups[g]).values, groups[g].rows),
+        has_row(s, k, once, before, keys, as_shown(groups[g]).values),
 {
     let group = groups[g];
+    lemma_as_shown(group);
     assert(group.rows.len() > 0 && rises(group.rows));
     let i = group.rows[0];
     assert(of_row(rows[i].row).contains(group.values));
@@ -369,6 +403,9 @@ pub(super) proof fn lemma_members_of(
     let m = choose|m: int| 0 <= m < all.len() && all[m] == group.values;
     assert(results::is_in_group(s, k, once, rows[i].row, keys, all[m]));
     assert(before[i].row == rows[i].row);
+    assert(results::same_key(all[m], group.values));
+    assert(results::belongs(s, k, once, before[i].row, keys, group.values));
+    assert(results::belongs(s, k, once, before[i].row, keys, as_shown(group).values));
     assert forall|j: int| 0 <= j < keys.len() implies one(#[trigger] group.values[j])
         == group.values[j] by {
         assert(one(all[m][j]) == all[m][j]);
@@ -397,6 +434,43 @@ pub(super) proof fn lemma_members_of(
             ));
             lemma_belongs(s, k, once, rows[i].row, keys, group.values);
         }
+    }
+    assert forall|i: int| 0 <= i < before.len() implies results::belongs(
+        s,
+        k,
+        once,
+        (#[trigger] before[i]).row,
+        keys,
+        as_shown(group).values,
+    ) == results::belongs(s, k, once, before[i].row, keys, group.values) by {
+        lemma_belongs_alike(s, k, once, before[i].row, keys, group.values, as_shown(group).values);
+    }
+}
+
+/// A row is of the group with one key exactly when it is of that with the same key.
+proof fn lemma_belongs_alike(
+    s: Setting,
+    k: Known,
+    once: bool,
+    row: Record,
+    keys: Seq<Named>,
+    a: Seq<Value>,
+    b: Seq<Value>,
+)
+    requires
+        as_keys(a) == as_keys(b),
+    ensures
+        results::belongs(s, k, once, row, keys, a) == results::belongs(s, k, once, row, keys, b),
+{
+    if results::belongs(s, k, once, row, keys, a) {
+        let v = choose|v: Seq<Value>| #[trigger]
+            results::is_in_group(s, k, once, row, keys, v) && results::same_key(v, a);
+        assert(results::same_key(v, b));
+    }
+    if results::belongs(s, k, once, row, keys, b) {
+        let v = choose|v: Seq<Value>| #[trigger]
+            results::is_in_group(s, k, once, row, keys, v) && results::same_key(v, b);
+        assert(results::same_key(v, a));
     }
 }
 
@@ -515,7 +589,10 @@ pub(super) proof fn lemma_run_of_group(
                 #[trigger] got[n],
             ),
         row == over(
-            over(Seq::empty(), Seq::new(names.len(), |c: int| (names[c], groups[g].values[c]))),
+            over(
+                Seq::empty(),
+                Seq::new(names.len(), |c: int| (names[c], with_ints(groups[g].values[c]))),
+            ),
             Seq::new(made.len(), |n: int| (made[n].name, got[n])),
         ),
     ensures
@@ -527,15 +604,16 @@ pub(super) proof fn lemma_run_of_group(
             keys,
             counted,
             before,
-            groups[g],
+            as_shown(groups[g]),
             got.take(counted.len() as int),
-            picked(keys, groups[g].values, got.skip(counted.len() as int)),
+            picked(keys, as_shown(groups[g]).values, got.skip(counted.len() as int)),
             row,
         ),
 {
     let q = results::asked_names(k);
     let n = counted.len() as int;
-    let group = groups[g];
+    let group = as_shown(groups[g]);
+    lemma_as_shown(groups[g]);
     let said = got.take(n);
     let shown = picked(keys, group.values, got.skip(n));
     if one_empty {
@@ -595,7 +673,8 @@ pub(super) proof fn lemma_run_of_group(
             assert(Seq::new(made.len(), |n: int| made[n].name)[m] == all_names[m]);
         }
     }
-    assert(Seq::new(names.len(), |c: int| (names[c], group.values[c])) =~= Seq::new(
+    assert(groups[g].values.len() == keys.len());
+    assert(Seq::new(names.len(), |c: int| (names[c], with_ints(groups[g].values[c]))) =~= Seq::new(
         group_names(keys).len(),
         |c: int| (group_names(keys)[c], group.values[c]),
     ));
@@ -713,13 +792,14 @@ pub proof fn lemma_group_runs(
                     )) && out[g].row == over(
                     over(
                         Seq::empty(),
-                        Seq::new(names.len(), |c: int| (names[c], groups[g].values[c])),
+                        Seq::new(names.len(), |c: int| (names[c], with_ints(groups[g].values[c]))),
                     ),
                     Seq::new(made.len(), |n: int| (made[n].name, said[n])),
                 ),
     );
     let said = Seq::new(groups.len(), |g: int| all[g].take(n));
-    let shown = Seq::new(groups.len(), |g: int| picked(keys, groups[g].values, all[g].skip(n)));
+    let as_said = groups.map_values(|group: opentide_semantics::keys::Group| as_shown(group));
+    let shown = Seq::new(groups.len(), |g: int| picked(keys, as_said[g].values, all[g].skip(n)));
     let of_row = keys_by(w.env, by_keys, values);
     assert(takes_keys(s.env, once, keys, of_row)) by {
         assert forall|row: Record| #[trigger]
@@ -751,7 +831,7 @@ pub proof fn lemma_group_runs(
         keys,
         counted,
         before,
-        #[trigger] groups[g],
+        #[trigger] as_said[g],
         said[g],
         shown[g],
         out[g].row,
@@ -767,7 +847,10 @@ pub proof fn lemma_group_runs(
                 read[n],
                 #[trigger] got[n],
             )) && out[g].row == over(
-            over(Seq::empty(), Seq::new(names.len(), |c: int| (names[c], groups[g].values[c]))),
+            over(
+                Seq::empty(),
+                Seq::new(names.len(), |c: int| (names[c], with_ints(groups[g].values[c]))),
+            ),
             Seq::new(made.len(), |n: int| (made[n].name, got[n])),
         ));
         lemma_run_of_group(
@@ -792,9 +875,12 @@ pub proof fn lemma_group_runs(
         );
     }
     assert forall|g: int, h: int| 0 <= g < h < groups.len() implies !results::same_key(
-        (#[trigger] groups[g]).values,
-        (#[trigger] groups[h]).values,
-    ) by {}
+        (#[trigger] as_said[g]).values,
+        (#[trigger] as_said[h]).values,
+    ) by {
+        lemma_as_shown(groups[g]);
+        lemma_as_shown(groups[h]);
+    }
     if one_empty {
         assert(before.len() == 0);
         assert forall|i: int, v: Seq<Value>|
@@ -805,9 +891,24 @@ pub proof fn lemma_group_runs(
                 before[i].row,
                 keys,
                 v,
-            ) implies has_group(groups, v) by {}
+            ) implies has_group(as_said, v) by {}
     } else {
         lemma_covered(s, k, once, keys, rows, before, of_row, groups);
+        assert forall|i: int, v: Seq<Value>|
+            0 <= i < before.len() && #[trigger] results::is_in_group(
+                s,
+                k,
+                once,
+                before[i].row,
+                keys,
+                v,
+            ) implies has_group(as_said, v) by {
+            assert(has_group(groups, v));
+            let g = choose|g: int|
+                0 <= g < groups.len() && results::same_key(v, (#[trigger] groups[g]).values);
+            lemma_as_shown(groups[g]);
+            assert(results::same_key(v, as_said[g].values));
+        }
     }
     if keys.len() == 0 && before.len() == 0 {
         assert(taken(w.env, on_empty->Some_0) == empty_taken(w.env));
@@ -825,7 +926,7 @@ pub proof fn lemma_group_runs(
             once,
             before,
             keys,
-            (#[trigger] groups[g]).values,
+            (#[trigger] as_said[g]).values,
         ) by {
             lemma_members_of(s, k, once, keys, rows, before, of_row, groups, g);
         }
@@ -840,20 +941,20 @@ pub proof fn lemma_group_runs(
                 keys,
                 counted,
                 before,
-                groups[g],
+                as_said[g],
                 said[g],
                 shown[g],
                 out[g].row,
             ));
             lemma_group_row_in_order(
                 group_names(keys),
-                groups[g].values,
+                as_said[g].values,
                 counted + any_names(keys),
                 said[g] + shown_anys(keys, shown[g]),
             );
         }
     }
-    (out, groups, said, shown)
+    (out, as_said, said, shown)
 }
 
 /// The row of a group has its names in order.

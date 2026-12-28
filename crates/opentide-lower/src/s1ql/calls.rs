@@ -2227,6 +2227,15 @@ proof fn lemma_passed(e: Env, own: Map<Text, Text>, t: means::Test, v: Value, x:
     }
 }
 
+/// A list of one compares as its value.
+proof fn lemma_compared_as_one(e: Env, own: Map<Text, Text>, t: means::Test, a: Value, b: Value)
+    ensures
+        compare(e, own, t, a, one(b)) == compare(e, own, t, a, b),
+{
+    lemma_one_is_settled(b);
+    reveal(compare);
+}
+
 /// What is compared with a list is its elements.
 proof fn lemma_one_list(e: Env, own: Map<Text, Text>, t: means::Test, items: Seq<Value>, of: Value)
     ensures
@@ -2253,10 +2262,39 @@ proof fn lemma_one_list(e: Env, own: Map<Text, Text>, t: means::Test, items: Seq
     let right = listed(one(of));
     if one(of) is List && one(of)->List_0.len() == 0 {
         assert(right.len() == 0);
-        assert(against =~= seq![Value::Missing]);
-        lemma_nothing_is_met(e, own, t);
+        assert(against =~= seq![one(of)]);
+        assert forall|a: Value| !(#[trigger] compare(e, own, t, a, one(of)) is True) by {
+            lemma_compared_as_one(e, own, t, a, of);
+            reveal(compare);
+            lemma_one_is_settled(of);
+        }
     } else {
-        assert(against =~= right);
+        assert(against.len() == right.len());
+        assert forall|a: Value, j: int| 0 <= j < right.len() implies #[trigger] compare(
+            e,
+            own,
+            t,
+            a,
+            against[j],
+        ) == compare(e, own, t, a, right[j]) by {
+            lemma_compared_as_one(e, own, t, a, right[j]);
+        }
+        assert forall|i: int, j: int|
+            0 <= i < items.len() && 0 <= j < right.len() implies #[trigger] compare(
+            e,
+            own,
+            t,
+            items[i],
+            right[j],
+        ) == compare(e, own, t, items[i], against[j]) by {
+            assert(compare(e, own, t, items[i], against[j]) == compare(
+                e,
+                own,
+                t,
+                items[i],
+                right[j],
+            ));
+        }
     }
 }
 

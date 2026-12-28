@@ -14,10 +14,13 @@ use crate::told::groups::{in_a_group, is_grouped, keys_by, keys_in, lemma_group_
 use crate::told::rows::within;
 use crate::words::{ListKey, MissingKey};
 use opentide_semantics::env::{Env, Scope, Table, Tuple, as_map, is_order};
-use opentide_semantics::keys::{Group, as_keys, choices, different_keys, lacks, product};
+use opentide_semantics::keys::{
+    Group, as_keys, choices, different_keys, lacks, lemma_ints_are_the_same_key, product, with_ints,
+};
 use opentide_semantics::meaning::{World, table};
 use opentide_semantics::value::{
-    Record, Text, Value, column, in_order, key, lemma_one_is_settled, one, over, with,
+    Record, Text, Value, column, in_order, key, lemma_one_is_settled, lemma_one_is_the_same_key,
+    one, over, with,
 };
 use opentide_semantics::{json as formal, module as means};
 use vstd::prelude::*;
@@ -313,44 +316,46 @@ pub open spec fn reads_column(term: formal::Json, of: Named) -> bool {
         says_term(term, x) ==> gives(w, x, here, read_raw(w.env, of, here.row))
 }
 
-/// The values of a field in a row are what a key takes one of.
+/// The values of a field in a row are those that a key takes one of, or the same as one.
 proof fn lemma_is_value(q: Asked, of: Named, v: Value)
     ensures
-        results::is_value_of(q, of, v) <==> !(v is Missing) && choices(
-            read_raw(q.env, of, q.row),
-            ListKey::Each,
-        ).contains(v),
+        results::is_value_of(q, of, v) <==> !(v is Missing) && one(v) == v && exists|n: int|
+            0 <= n < choices(read_raw(q.env, of, q.row), ListKey::Each).len() && key(
+                #[trigger] choices(read_raw(q.env, of, q.row), ListKey::Each)[n],
+            ) == key(v),
 {
     let raw = read_raw(q.env, of, q.row);
     let own = value_of(q, of);
     super::column::lemma_raw(q, of);
     assert(own == one(raw));
     let found = choices(raw, ListKey::Each);
+    lemma_one_is_settled(v);
     match own {
         Value::List(items) => {
             if items.len() == 0 {
                 assert(found =~= seq![Value::Missing]);
-                if !(v is Missing) && found.contains(v) {
-                    let n = choose|n: int| 0 <= n < found.len() && found[n] == v;
-                    assert(false);
-                }
             } else {
                 assert(found =~= items.map_values(|x: Value| one(x)));
-                if results::is_value_of(q, of, v) {
-                    let n = choose|n: int| 0 <= n < items.len() && one(#[trigger] items[n]) == v;
-                    assert(found[n] == v);
+                assert forall|n: int| 0 <= n < items.len() implies key(#[trigger] found[n]) == key(
+                    items[n],
+                ) by {
+                    lemma_one_is_the_same_key(items[n]);
                 }
-                if !(v is Missing) && found.contains(v) {
-                    let n = choose|n: int| 0 <= n < found.len() && found[n] == v;
-                    assert(one(items[n]) == v);
+                if results::is_value_of(q, of, v) {
+                    let n = choose|n: int|
+                        0 <= n < items.len() && key(#[trigger] items[n]) == key(v);
+                    assert(key(found[n]) == key(v));
+                }
+                if exists|n: int| 0 <= n < found.len() && key(#[trigger] found[n]) == key(v) {
+                    let n = choose|n: int|
+                        0 <= n < found.len() && key(#[trigger] found[n]) == key(v);
+                    assert(key(items[n]) == key(v));
                 }
             }
         },
         _ => {
             assert(found =~= seq![own]);
-            if own == v {
-                assert(found[0] == v);
-            }
+            assert(found[0] == own);
         },
     }
 }
@@ -829,7 +834,7 @@ pub proof fn lemma_listed(
             seq![read_raw(w.env, of, rows[i].row)],
         ) by {}
         assert forall|g: int| 0 <= g < groups.len() implies (#[trigger] out[g]).row == alone(
-            groups[g].values[0],
+            with_ints(groups[g].values[0]),
         ) by {
             lemma_group_has_one(w.env, of, rows, by_keys, groups, g);
             assert(crate::told::groups::is_row_of(
@@ -865,10 +870,10 @@ proof fn lemma_row_of_value(
         aggs.len() == 0,
         group.values.len() == 1,
     ensures
-        made.row == alone(group.values[0]),
+        made.row == alone(with_ints(group.values[0])),
 {
-    let v = group.values[0];
-    let set = Seq::new(names.len(), |c: int| (names[c], group.values[c]));
+    let v = with_ints(group.values[0]);
+    let set = Seq::new(names.len(), |c: int| (names[c], with_ints(group.values[c])));
     assert(set =~= alone(v));
     reveal_with_fuel(over, 2);
     assert(alone(v).drop_last() =~= Seq::empty());
@@ -948,7 +953,9 @@ proof fn lemma_listing_of_groups(
             ),
         out.len() == groups.len(),
         forall|g: int|
-            0 <= g < groups.len() ==> (#[trigger] out[g]).row == alone(groups[g].values[0]),
+            0 <= g < groups.len() ==> (#[trigger] out[g]).row == alone(
+                with_ints(groups[g].values[0]),
+            ),
     ensures
         is_listing(s, k, field, before, rows_of(s.env, Seq::empty(), out)),
         all_in_order(out),
@@ -956,13 +963,18 @@ proof fn lemma_listing_of_groups(
     let listed = rows_of(s.env, Seq::empty(), out);
     let found = values_of(listed);
     assert forall|g: int| 0 <= g < groups.len() implies {
-        &&& (#[trigger] groups[g]).values =~= seq![found[g]]
+        &&& (#[trigger] groups[g]).values =~= seq![groups[g].values[0]]
+        &&& found[g] == with_ints(groups[g].values[0])
+        &&& key(found[g]) == key(groups[g].values[0])
+        &&& one(found[g]) == found[g]
+        &&& !(found[g] is Missing)
         &&& listed[g].row == alone(found[g])
         &&& in_order(out[g].row)
     } by {
         lemma_group_has_one(s.env, of, rows, by_keys, groups, g);
         assert(listed[g].row == out[g].row);
-        lemma_alone(groups[g].values[0]);
+        lemma_ints_are_the_same_key(groups[g].values[0]);
+        lemma_alone(with_ints(groups[g].values[0]));
     }
     assert forall|n: int| 0 <= n < listed.len() implies (#[trigger] listed[n]).row == alone(
         found[n],
@@ -974,7 +986,7 @@ proof fn lemma_listing_of_groups(
         found[n],
     ) by {
         lemma_group_has_one(s.env, of, rows, by_keys, groups, n);
-        assert(groups[n].values =~= seq![found[n]]);
+        assert(found[n] == with_ints(groups[n].values[0]));
         let v = found[n];
         let i = choose|i: int|
             0 <= i < rows.len() && choices(
@@ -983,16 +995,21 @@ proof fn lemma_listing_of_groups(
             ).contains(groups[n].values[0]);
         let q_asked = asked(s, k, before[i].row);
         assert(before[i].row == rows[i].row);
+        let choose_from = choices(read_raw(s.env, of, rows[i].row), ListKey::Each);
+        let m = choose|m: int|
+            0 <= m < choose_from.len() && choose_from[m] == groups[n].values[0];
+        assert(key(choose_from[m]) == key(v));
         lemma_is_value(q_asked, of, v);
         assert(results::is_value_of(q_asked, field_of(q_asked, field), v));
     }
     assert forall|g: int, h: int| 0 <= g < h < found.len() implies key(#[trigger] found[g]) != key(
         #[trigger] found[h],
     ) by {
-        assert(groups[g].values =~= seq![found[g]]);
-        assert(groups[h].values =~= seq![found[h]]);
+        let (a, b) = (groups[g].values[0], groups[h].values[0]);
+        assert(groups[g].values =~= seq![a]);
+        assert(groups[h].values =~= seq![b]);
         assert(as_keys(groups[g].values) != as_keys(groups[h].values));
-        lemma_one_key(found[g], found[h]);
+        lemma_one_key(a, b);
     }
     assert forall|v: Value| #[trigger]
         results::is_value_among(s, k, field, before, v) implies exists|n: int|
@@ -1007,7 +1024,9 @@ proof fn lemma_listing_of_groups(
         lemma_is_value(q_asked, of, v);
         let raw = read_raw(s.env, of, rows[i].row);
         let choose_from = choices(raw, ListKey::Each);
-        let n = choose|n: int| 0 <= n < choose_from.len() && choose_from[n] == v;
+        let n = choose|n: int| 0 <= n < choose_from.len() && key(#[trigger] choose_from[n]) == key(v);
+        lemma_one_is_settled(v);
+        assert(!(choose_from[n] is Missing));
         let keys_of_row = by_keys(rows[i].row);
         let j = lemma_each_key_there(raw, n);
         assert(in_a_group(groups, keys_of_row[j]));
@@ -1015,12 +1034,14 @@ proof fn lemma_listing_of_groups(
             0 <= g < groups.len() && as_keys((#[trigger] groups[g]).values) == as_keys(
                 keys_of_row[j],
             );
-        assert(groups[g].values =~= seq![found[g]]);
-        lemma_one_key(found[g], v);
+        let a = groups[g].values[0];
+        assert(groups[g].values =~= seq![a]);
+        lemma_one_key(a, choose_from[n]);
+        assert(key(found[g]) == key(v));
     }
     assert(listed.len() == found.len());
     assert forall|i: int| 0 <= i < out.len() implies in_order((#[trigger] out[i]).row) by {
-        assert(groups[i].values =~= seq![found[i]]);
+        assert(groups[i].values =~= seq![groups[i].values[0]]);
     }
 }
 

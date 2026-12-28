@@ -257,6 +257,12 @@ proof fn lemma_passes_so(q: Asked, way: Way, how: How, v: Value, vs: Seq<Value>)
 {
     hide(crate::tested::decided);
     let (t, is, others) = (test_in(way.asks, way.to), !way.not, against(vs));
+    opentide_semantics::test::lemma_compared_some(vs, opentide_semantics::words::Elements::Any);
+    if vs.len() == 0 {
+        assert(others.len() == 0);
+        return ;
+    }
+    assert(others.len() > 0);
     let of = listed(one(v));
     let left = |a: Value| of_them(others, way.each, |c: Value| holds_beside(q, t, way.not, a, c));
     assert forall|a: Value| #[trigger]

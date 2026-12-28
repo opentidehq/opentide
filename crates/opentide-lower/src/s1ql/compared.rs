@@ -1450,6 +1450,15 @@ proof fn lemma_beside(w: World, p: means::Test, a: Value, of: Seq<Value>)
     }
 }
 
+/// A list of one meets what its value does.
+proof fn lemma_meets_one(w: World, p: means::Test, a: Value, b: Value)
+    ensures
+        meets(w, p, a, one(b)) == meets(w, p, a, b),
+{
+    lemma_one_is_settled(b);
+    reveal(compare);
+}
+
 /// The usual test against one value, which may be a list, is true when one value of the
 /// one side meets one of the other.
 proof fn lemma_one_value(w: World, p: means::Test, a: Value, b: Value)
@@ -1483,7 +1492,11 @@ proof fn lemma_one_value(w: World, p: means::Test, a: Value, b: Value)
                 reveal(compare);
             }
         } else {
-            assert(against =~= of);
+            assert(against.len() == of.len());
+            assert forall|j: int| 0 <= j < of.len() implies meets(w, p, x, #[trigger] against[j])
+                == meets(w, p, x, of[j]) by {
+                lemma_meets_one(w, p, x, of[j]);
+            }
         }
     }
     assert(!holds(Value::Missing)) by {

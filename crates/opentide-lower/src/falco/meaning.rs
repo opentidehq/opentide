@@ -1219,7 +1219,9 @@ pub open spec fn holds_beside(q: Asked, t: Test, not: bool, a: Value, c: Value) 
 
 /// Whether the values of a side stand so beside those of the other: every one or
 /// one of the side's, each beside every one or one of the others. A comparison
-/// on a field the event does not have is false, also for `!=`.
+/// on a field the event does not have is false, also for `!=`. Beside no others there is
+/// nothing to compare: every one of them holds and none does. No condition asks for every
+/// one of none, since `!=` takes one value and a modifier over no values is false.
 pub open spec fn stands(
     q: Asked,
     t: Test,
@@ -1230,12 +1232,15 @@ pub open spec fn stands(
     each: bool,
 ) -> bool {
     let of = listed(one(v));
-    &&& of.len() > 0
-    &&& of_them(
-        of,
-        every,
-        |a: Value| of_them(others, each, |c: Value| holds_beside(q, t, not, a, c)),
-    )
+    if others.len() == 0 {
+        each
+    } else {
+        of.len() > 0 && of_them(
+            of,
+            every,
+            |a: Value| of_them(others, each, |c: Value| holds_beside(q, t, not, a, c)),
+        )
+    }
 }
 
 /// Whether an operator asks every value of a side, and not one of them: `in` of

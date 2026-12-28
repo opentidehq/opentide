@@ -155,6 +155,29 @@ proof fn lemma_compared_alone(own: Value)
     test::lemma_compared_alone(own);
 }
 
+/// What a value stands for in a test has the texts of its elements, and an empty list
+/// has none.
+proof fn lemma_stands_alike(own: Value)
+    ensures
+        one(own) matches Value::List(items) && items.len() == 0 ==> stands_for(own) == seq![
+            one(own),
+        ] && as_text(one(own)) is None,
+        !(one(own) matches Value::List(items) && items.len() == 0) ==> {
+            &&& stands_for(own).len() == listed(one(own)).len()
+            &&& forall|j: int|
+                0 <= j < stands_for(own).len() ==> as_text(#[trigger] stands_for(own)[j])
+                    == as_text(listed(one(own))[j])
+        },
+{
+    lemma_one_is_settled(own);
+    if let Value::List(items) = one(own) {
+        assert forall|j: int| 0 <= j < items.len() implies as_text(one(#[trigger] items[j]))
+            == as_text(items[j]) by {
+            lemma_one_is_settled(items[j]);
+        }
+    }
+}
+
 /// Some element of one value equals some element of another exactly when the two
 /// have the same text.
 proof fn lemma_met_same(w: World, u: Value, own: Value)
@@ -175,6 +198,7 @@ proof fn lemma_met_same(w: World, u: Value, own: Value)
     let test = asking(means::Op::Eq, Case::Simple, Some(As::Str));
     let a = listed(one(u));
     let b = listed(one(one(own)));
+    lemma_stands_alike(own);
     assert forall|x: Value, y: Value|
         compare(w.env, w.module.tokenizers, test, x, y) is True <==> (as_text(x) matches Some(s)
             && as_text(y) matches Some(t) && fold(Case::Simple, s) == fold(Case::Simple, t)) by {
@@ -198,7 +222,10 @@ proof fn lemma_met_same(w: World, u: Value, own: Value)
                 #[trigger] a[i],
                 #[trigger] given[j],
             ) is True;
-        assert(0 <= j < listed(one(own)).len() && listed(one(own))[j] == given[j]);
+        assert(as_text(given[j]) is Some);
+        assert(0 <= j < listed(one(own)).len() && as_text(listed(one(own))[j]) == as_text(
+            given[j],
+        ));
         assert(as_text(listed(one(u))[i]) is Some);
     }
     if same_text(one(u), one(own)) {
@@ -209,7 +236,7 @@ proof fn lemma_met_same(w: World, u: Value, own: Value)
                 Case::Simple,
                 x,
             ) == fold(Case::Simple, y));
-        assert(0 <= j < given.len() && given[j] == listed(one(own))[j]);
+        assert(0 <= j < given.len() && as_text(given[j]) == as_text(listed(one(own))[j]));
         assert(compare(w.env, w.module.tokenizers, test, a[i], given[j]) is True);
     }
 }

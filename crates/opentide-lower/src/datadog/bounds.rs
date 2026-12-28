@@ -402,6 +402,7 @@ proof fn lemma_alone_holds(e: Env, own: Map<Text, Text>, t: means::Test, v: Valu
         t.negated == means::Choice::Set(false),
         t.missing == means::Choice::Set(Truth::False),
         t.both_missing == means::Choice::Set(Truth::False),
+        one(b) == b,
     ensures
         test(e, own, t, v, seq![b]) is True == compare(e, own, t, one(v), b) is True,
 {
@@ -410,7 +411,6 @@ proof fn lemma_alone_holds(e: Env, own: Map<Text, Text>, t: means::Test, v: Valu
     let values = seq![b];
     let against = compared_with(values, Elements::Whole);
     assert(against =~= seq![one(b)]);
-    opentide_semantics::value::lemma_one_is_settled(b);
     let each = against.map_values(|x: Value| compare(e, own, t, one(v), x));
     assert(each =~= seq![compare(e, own, t, one(v), b)]);
     assert(each.contains(each[0]));

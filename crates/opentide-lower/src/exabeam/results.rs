@@ -1019,7 +1019,7 @@ pub open spec fn is_grouped_by(
             } else {
                 forall|g: int|
                     0 <= g < found.len() ==> exists|i: int|
-                        0 <= i < before.len() && is_in_group(
+                        0 <= i < before.len() && belongs(
                             s,
                             k,
                             of.group is None,
@@ -1496,13 +1496,16 @@ pub open spec fn most_values() -> nat {
 }
 
 /// Whether a value is one of a field: "for each distinct value of the field". A list
-/// gives each of its elements.
+/// gives each of its elements. Values that are the same one, as 3 and 3.0 are, count as
+/// one, so which of them stands for it is not said.
 pub open spec fn is_value_of(q: Asked, field: Named, v: Value) -> bool {
     let own = value_of(q, field);
     &&& !(v is Missing)
+    &&& one(v) == v
     &&& match own {
-        Value::List(items) => exists|n: int| 0 <= n < items.len() && one(#[trigger] items[n]) == v,
-        _ => own == v,
+        Value::List(items) => exists|n: int|
+            0 <= n < items.len() && key(#[trigger] items[n]) == key(v),
+        _ => key(own) == key(v),
     }
 }
 

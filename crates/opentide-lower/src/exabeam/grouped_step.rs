@@ -893,7 +893,7 @@ pub(super) proof fn lemma_selected(
     );
     if !(keys.len() == 0 && before.len() == 0) {
         assert forall|g: int| 0 <= g < found.len() implies exists|i: int|
-            0 <= i < before.len() && results::is_in_group(
+            0 <= i < before.len() && results::belongs(
                 s,
                 k,
                 once,
