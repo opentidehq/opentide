@@ -1057,27 +1057,24 @@ fn limit(p: &mut Parser<'_>) {
     }
 }
 
-/// What a chart's `where` compares with: `5`, `-5`, `1e5`, `"5"`. Which of
+/// What a chart's `where` compares with: `5`, `-5`, `1e5`, `"5"`, or a plain word. Which of
 /// them is a number, the arguments' check says.
 #[verus_spec(r =>
     requires
         ready(*old(p)),
     ensures
         ready(*final(p)),
-        r ==> old(p)@.live() && final(p)@.steps(old(p)@),
-        !r ==> final(p)@ == old(p)@,
-        final(p)@.cut() || r == (g::on(old(p)@.toks, old(p)@.pos, K::NUMBER_TOKEN) || g::on(
-            old(p)@.toks,
-            old(p)@.pos,
-            K::STRING_TOKEN,
-        ) || g::on(old(p)@.toks, old(p)@.pos, K::FIELD_WORD) || g::on(
-            old(p)@.toks,
-            old(p)@.pos,
-            K::SEARCH_WORD_TOKEN,
-        )),
+        tried(
+            final(p)@,
+            old(p)@,
+            r,
+            gs::threshold(old(p)@.toks, old(p)@.pos),
+        ),
 )]
 fn threshold(p: &mut Parser<'_>) -> bool {
-    if on(p, 0, K::NUMBER_TOKEN) {
+    if at_ident(p) {
+        name_leaf(p);
+    } else if on(p, 0, K::NUMBER_TOKEN) {
         leaf(p, K::NUMBER, K::NUMBER_TOKEN);
     } else if on(p, 0, K::STRING_TOKEN) {
         leaf(p, K::STR, K::STRING_TOKEN);

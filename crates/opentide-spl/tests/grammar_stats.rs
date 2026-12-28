@@ -830,3 +830,51 @@ fn groupby_is_refused_where_splunk_refuses_it() {
         assert_refused(&[(query.as_str(), ARGUMENTS, "`groupby` is none", "groupby")]);
     }
 }
+
+#[test]
+fn a_chart_where_compares_with_a_word_where_splunk_does_not_read_it() {
+    assert_clean(&[
+        "index=a | timechart count sum(a) by b where sum > x",
+        "index=a | timechart count sum(a) by b where sum > a.b",
+        "index=a | timechart count sum(a) by b where sum < x limit=3",
+        "index=a | chart count sum(a) over c by b where sum > x",
+    ]);
+    let query = "index=a | timechart count sum(a) by b where sum > x";
+    let (root, _) = parse(query);
+    let last = root
+        .descendants()
+        .filter(|n| n.text() == "x")
+        .map(|n| format!("{:?}", n.kind()))
+        .last();
+    assert_eq!(last.as_deref(), Some("IDENTIFIER"), "{query}");
+}
+
+#[test]
+fn a_chart_where_with_one_aggregate_still_wants_a_number() {
+    let form = |word: &str| format!("`where` compares with a number, not `{word}`");
+    for word in ["x", "a.b", "inf", "nan"] {
+        let query = format!("index=a | timechart count by b where sum > {word}");
+        assert_refused(&[(query.as_str(), ARGUMENTS, &form(word), word)]);
+    }
+    for tail in [
+        "where sum",
+        "where",
+        "where sum > (x)",
+        "where sum > sum(a)",
+        "where sum > AND",
+    ] {
+        let query = format!("index=a | timechart count sum(a) by b {tail}");
+        let found = errors(&query);
+        assert!(
+            found.first().is_some_and(|(code, _, _)| code == PARSE),
+            "{query}: {found:#?}"
+        );
+    }
+    // `sum = x` is read as an option, which the command does not have.
+    assert_refused(&[(
+        "index=a | timechart count sum(a) by b where sum = x",
+        ARGUMENTS,
+        "takes no option `sum`",
+        "sum = x",
+    )]);
+}

@@ -838,7 +838,8 @@ fn filtered(
             "write `top<n>` or `bottom<n>`, such as `top5`, not `{}`",
             quoted(value)
         )
-    } else if value.parse::<f64>().is_ok() {
+    // A plain name is no number, also when it is `inf` or `nan`.
+    } else if limit.kind() != K::IDENTIFIER && value.parse::<f64>().is_ok() {
         return None;
     } else {
         format!("`where` compares with a number, not `{}`", quoted(value))

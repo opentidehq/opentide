@@ -348,7 +348,7 @@ pub open spec fn subject(t: Seq<Tok>, i: int) -> Option<int> {
     }
 }
 
-/// `("in" | "notin") FIELD | ("<" | ">") (NUMBER | STRING | WORD)`.
+/// `("in" | "notin") FIELD | ("<" | ">") threshold`.
 pub open spec fn limit(t: Seq<Tok>, i: int) -> Option<int> {
     if keyword(t, i, "in"@) || keyword(t, i, "notin"@) {
         if field(t, i + 1) {
@@ -356,12 +356,21 @@ pub open spec fn limit(t: Seq<Tok>, i: int) -> Option<int> {
         } else {
             None
         }
-    } else if (on(t, i, K::LT) || on(t, i, K::GT)) && (on(t, i + 1, K::NUMBER_TOKEN) || on(
-        t,
-        i + 1,
-        K::STRING_TOKEN,
-    ) || on(t, i + 1, K::FIELD_WORD) || on(t, i + 1, K::SEARCH_WORD_TOKEN)) {
-        Some(i + 2)
+    } else if on(t, i, K::LT) || on(t, i, K::GT) {
+        threshold(t, i + 1)
+    } else {
+        None
+    }
+}
+
+/// `NUMBER | STRING | WORD | IDENT`, what a chart's `where` compares with. A plain name is read
+/// as a name is: with several aggregates Splunk does not read the `where`.
+pub open spec fn threshold(t: Seq<Tok>, i: int) -> Option<int> {
+    if identifier(t, i) {
+        Some(name_end(t, i))
+    } else if on(t, i, K::NUMBER_TOKEN) || on(t, i, K::STRING_TOKEN) || on(t, i, K::FIELD_WORD)
+        || on(t, i, K::SEARCH_WORD_TOKEN) {
+        Some(i + 1)
     } else {
         None
     }
