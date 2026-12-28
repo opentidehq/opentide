@@ -12,13 +12,15 @@ use opentide_mir::spelled::{characters, writes_number};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::{get, member};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Env, Scope};
+use opentide_semantics::env::{Env, Scope, Stop};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::as_text;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::meaning::World;
+use opentide_semantics::meaning::{World, pred};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::spelled::lemma_pred;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::test::{compare, on_texts};
 #[cfg(verus_keep_ghost)]
@@ -34,8 +36,11 @@ use crate::form::Value as _;
 use crate::form::{Choice, From, Op, Predicate, Term, Why};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
-    Reads as _, case_says, dressed, lemma_dressed, lemma_marked, op_says, put_in, says, says_term,
+    Reads as _, case_says, dressed, each_says, lemma_dressed, lemma_marked, op_says, put_in, says,
+    says_term,
 };
+#[cfg(verus_keep_ghost)]
+use crate::placed::{each_when, lemma_each_when};
 use crate::placed::{literal, put, term};
 use crate::tested::{How, tested};
 #[cfg(verus_keep_ghost)]
@@ -45,7 +50,10 @@ use crate::told::fields::lemma_any_value;
 #[cfg(verus_keep_ghost)]
 use crate::told::many::lemma_leaves_are_flat;
 #[cfg(verus_keep_ghost)]
-use crate::told::{gives, lemma_literal_tells, lemma_row_gives, tells, there, true_when, worth};
+use crate::told::{
+    alike, gives, lemma_all_tells, lemma_any_tells, lemma_literal_tells, lemma_row_gives, tells,
+    there, true_when, worth,
+};
 use crate::words::{As, Case, Truth, Wildcards};
 
 #[cfg(verus_keep_ghost)]
@@ -57,8 +65,8 @@ pub(super) use super::compared::{number, text_test};
 use super::meaning;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
-    Asked, compared, counted, equals, field, found, free, needed_number, open_name, ordered, other,
-    parameter_text, read, sent, some_found, some_matches, text_filter, text_matches,
+    Asked, compared, counted, equals, field, found, free, holds, needed_number, open_name, ordered,
+    other, parameter_text, read, sent, some_found, some_matches, text_filter, text_matches, unsaid,
     written_number,
 };
 #[cfg(verus_keep_ghost)]
@@ -890,65 +898,383 @@ impl Lowerer<'_> {
     }
 }
 
+#[verus_verify]
 impl Lowerer<'_> {
     /// A filter as a predicate.
-    // unproved(pending #5245)
+    #[verus_spec(r =>
+        ensures
+            final(self).as_before(*old(self)),
+            forall|q: Asked, w: World, s: Scope| #[trigger] old(self).place(*cols).sees(q, w, s) ==>
+                true_when(w, r.test, s, holds(q, *filter, old(self).depth as nat)),
+            // A `not` that is read as one has two values.
+            filter.is is Not && old(self).depth < DEPTH ==>
+                forall|q: Asked, w: World, s: Scope| #[trigger] old(self).place(*cols).sees(q, w, s) ==>
+                    two_when(w, r.test, s, holds(q, *filter, old(self).depth as nat)),
+        decreases meaning::room(old(self).depth as nat),
+    )]
     pub(super) fn condition(&mut self, filter: &reading::Filter, cols: &Columns) -> Cond {
         let at = filter.at;
+        proof_decl! {
+            let ghost was = *self;
+            let ghost depth = old(self).depth as nat;
+        }
         if self.depth >= DEPTH {
-            return Cond::of(self.boxed_test(at, "filter", Why::Unsupported, cols));
+            let test = self.boxed_test(at, "filter", Why::Unsupported, cols);
+            proof! {
+                assert forall|q: Asked, w: World, s: Scope| #[trigger] was.place(*cols).sees(q, w, s)
+                    implies true_when(w, test, s, holds(q, *filter, depth)) by {
+                    assert(holds(q, *filter, depth) == unsaid(q, "filter"@, filter.at));
+                }
+            }
+            return Cond::of(test);
         }
         self.depth += 1;
         let cond = match &filter.is {
             Asks::And(parts) | Asks::Or(parts) => {
-                let mut tests = Vec::new();
-                let mut extracts = Vec::new();
-                for part in parts {
-                    let cond = self.condition(part, cols);
-                    tests.push(cond.test);
-                    extracts.extend(cond.extracts);
-                }
-                let test = if matches!(filter.is, Asks::And(_)) {
-                    Predicate::all(tests)
-                } else {
-                    Predicate::some_of(tests)
-                };
-                Cond { test, extracts }
+                let both = matches!(filter.is, Asks::And(_));
+                self.connective(parts, both, cols)
             }
             // A test that is negated adds no column.
-            Asks::Not(operand) => {
-                let of = operand.at;
-                // It is two nodes, so it counts for two.
-                self.depth += 1;
-                let inner = self.condition(operand, cols).test;
-                self.depth -= 1;
-                // A `not` under a `not` has two values already, and one
-                // node less keeps a long chain of them shallow.
-                let inner = if matches!(operand.is, Asks::Not(_)) {
-                    inner
-                } else {
-                    self.at(Predicate::settle(inner), of)
-                };
-                Cond::of(Predicate::not(inner))
-            }
+            Asks::Not(operand) => Cond::of(self.negation(operand, cols)),
             Asks::Field(field) => self.field_filter(field, cols, at),
             Asks::Free(value) => self.free_text(value, cols, at),
-            Asks::Bool(is) => Cond::of(Predicate::literal(if *is {
-                Truth::True
-            } else {
-                Truth::False
-            })),
+            Asks::Bool(is) => {
+                let test = Predicate::literal(if *is { Truth::True } else { Truth::False });
+                proof! {
+                    assert forall|w: World, s: Scope| true_when(w, test, s, *is) by {
+                        assert forall|p: means::Predicate| #[trigger] says(test.formal(), p)
+                            implies tells(w, p, s, *is) by {
+                            lemma_literal_tells(w, if *is { Truth::True } else { Truth::False }, s);
+                        }
+                    }
+                }
+                Cond::of(test)
+            }
             Asks::Deep | Asks::Broken => {
                 Cond::of(self.boxed_test(at, "filter", Why::Unsupported, cols))
             }
         };
         self.depth -= 1;
+        proof_decl! { let ghost made = cond.test; }
+        let test = put(&self.s, cond.test, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] was.place(*cols).sees(q, w, s)
+                implies true_when(w, test, s, holds(q, *filter, depth)) by {
+                assert(true_when(w, made, s, holds(q, *filter, depth)));
+            }
+            if filter.is is Not {
+                assert forall|q: Asked, w: World, s: Scope| #[trigger] was.place(*cols).sees(q, w, s)
+                    implies two_when(w, test, s, holds(q, *filter, depth)) by {
+                    assert(two_when(w, made, s, holds(q, *filter, depth)));
+                }
+            }
+        }
         Cond {
-            test: self.at(cond.test, at),
+            test,
             extracts: cond.extracts,
         }
     }
+
+    /// `not` of a filter: what is in it, one level below `not` itself.
+    #[verus_spec(r =>
+        requires
+            0 < old(self).depth <= DEPTH,
+        ensures
+            final(self).as_before(*old(self)),
+            forall|q: Asked, w: World, s: Scope| #[trigger] old(self).place(*cols).sees(q, w, s) ==>
+                two_when(w, r, s, !holds(q, *operand, (old(self).depth + 1) as nat)),
+            forall|q: Asked, w: World, s: Scope| #[trigger] old(self).place(*cols).sees(q, w, s) ==>
+                true_when(w, r, s, !holds(q, *operand, (old(self).depth + 1) as nat)),
+        decreases meaning::room((old(self).depth - 1) as nat), 0nat,
+    )]
+    fn negation(&mut self, operand: &reading::Filter, cols: &Columns) -> Predicate {
+        let of = operand.at;
+        proof_decl! {
+            let ghost was = *self;
+            let ghost below = (old(self).depth + 1) as nat;
+        }
+        // It is two nodes, so it counts for two.
+        self.depth += 1;
+        let inner = self.condition(operand, cols).test;
+        self.depth -= 1;
+        proof_decl! { let ghost given = inner; }
+        // A `not` under a `not` has two values already, and one node less
+        // keeps a long chain of them shallow. At the limit it is a box.
+        let inner = if matches!(operand.is, Asks::Not(_)) && self.depth + 1 < DEPTH {
+            proof! {
+                assert forall|q: Asked, w: World, s: Scope| #[trigger] was.place(*cols).sees(q, w, s)
+                    implies two_when(w, inner, s, holds(q, *operand, below)) by {}
+            }
+            inner
+        } else {
+            let settled = Predicate::settle(inner);
+            proof_decl! { let ghost made = settled; }
+            let r = put(&self.s, settled, of);
+            proof! {
+                assert forall|q: Asked, w: World, s: Scope| #[trigger] was.place(*cols).sees(q, w, s)
+                    implies two_when(w, r, s, holds(q, *operand, below)) by {
+                    lemma_settled(w, given, made, s, holds(q, *operand, below));
+                }
+            }
+            r
+        };
+        proof_decl! { let ghost settled = inner; }
+        let r = Predicate::not(inner);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] was.place(*cols).sees(q, w, s)
+                implies two_when(w, r, s, !holds(q, *operand, below)) && true_when(w, r, s, !holds(q, *operand, below)) by {
+                lemma_negated(w, settled, r, s, holds(q, *operand, below));
+            }
+        }
+        r
+    }
+
+    /// `and` or `or` of some filters, one level below it.
+    #[verus_spec(r =>
+        requires
+            0 < old(self).depth <= DEPTH,
+        ensures
+            final(self).as_before(*old(self)),
+            forall|q: Asked, w: World, s: Scope| #[trigger] old(self).place(*cols).sees(q, w, s) ==>
+                true_when(w, r.test, s, if both {
+                    all_hold(q, parts@, old(self).depth as nat)
+                } else {
+                    some_holds(q, parts@, old(self).depth as nat)
+                }),
+        decreases meaning::room((old(self).depth - 1) as nat), 0nat,
+    )]
+    fn connective(&mut self, parts: &[reading::Filter], both: bool, cols: &Columns) -> Cond {
+        proof_decl! {
+            let ghost was = *self;
+            let ghost depth = old(self).depth as nat;
+        }
+        let mut tests = Vec::new();
+        let mut extracts = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= parts@.len(),
+                tests@.len() == i,
+                self.as_before(was),
+                was == *old(self),
+                0 < was.depth <= DEPTH,
+                depth == was.depth,
+                forall|j: int, q: Asked, w: World, s: Scope| 0 <= j < i && #[trigger] was.place(*cols).sees(q, w, s) ==>
+                    #[trigger] true_when(w, tests@[j], s, holds(q, parts@[j], depth)),
+            decreases parts@.len() - i,
+        ))]
+        while i < parts.len() {
+            let mut cond = self.condition(&parts[i], cols);
+            tests.push(cond.test);
+            extracts.append(&mut cond.extracts);
+            i += 1;
+        }
+        proof_decl! { let ghost given = tests@; }
+        let test = if both {
+            Predicate::all(tests)
+        } else {
+            Predicate::some_of(tests)
+        };
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] was.place(*cols).sees(q, w, s)
+                implies true_when(w, test, s, if both { all_hold(q, parts@, depth) } else { some_holds(q, parts@, depth) }) by {
+                let hold = Seq::new(parts@.len(), |j: int| holds(q, parts@[j], depth));
+                assert(each_when(w, given, s, hold));
+                lemma_connected(w, test, given, both, s, hold);
+                lemma_of_each(q, parts@, depth, hold);
+            }
+        }
+        Cond { test, extracts }
+    }
 }
+
+verus! {
+
+/// Whether each of some filters holds.
+pub(super) closed spec fn all_hold(q: Asked, of: Seq<reading::Filter>, depth: nat) -> bool {
+    forall|i: int| 0 <= i < of.len() ==> holds(q, #[trigger] of[i], depth)
+}
+
+/// Whether one of them does.
+pub(super) closed spec fn some_holds(q: Asked, of: Seq<reading::Filter>, depth: nat) -> bool {
+    exists|i: int| 0 <= i < of.len() && holds(q, #[trigger] of[i], depth)
+}
+
+/// The same, told of each in turn.
+proof fn lemma_of_each(q: Asked, of: Seq<reading::Filter>, depth: nat, hold: Seq<bool>)
+    requires
+        hold.len() == of.len(),
+        forall|i: int| 0 <= i < of.len() ==> #[trigger] hold[i] == holds(q, of[i], depth),
+    ensures
+        all_hold(q, of, depth) == (forall|i: int| 0 <= i < hold.len() ==> #[trigger] hold[i]),
+        some_holds(q, of, depth) == (exists|i: int| 0 <= i < hold.len() && #[trigger] hold[i]),
+{
+    if forall|i: int| 0 <= i < hold.len() ==> #[trigger] hold[i] {
+        assert forall|i: int| 0 <= i < of.len() implies holds(q, #[trigger] of[i], depth) by {
+            assert(hold[i]);
+        }
+    }
+    if all_hold(q, of, depth) {
+        assert forall|i: int| 0 <= i < hold.len() implies #[trigger] hold[i] by {
+            assert(holds(q, of[i], depth));
+        }
+    }
+    if exists|i: int| 0 <= i < hold.len() && #[trigger] hold[i] {
+        let i = choose|i: int| 0 <= i < hold.len() && #[trigger] hold[i];
+        assert(holds(q, of[i], depth));
+    }
+    if some_holds(q, of, depth) {
+        let i = choose|i: int| 0 <= i < of.len() && holds(q, #[trigger] of[i], depth);
+        assert(hold[i]);
+    }
+}
+
+/// Whether a predicate is true or false, never unknown, and true exactly when
+/// `holds`, wherever in the module it stands.
+pub(super) closed spec fn two(w: World, p: means::Predicate, at: Scope, holds: bool) -> bool {
+    forall|here: Scope| #[trigger]
+        alike(here, at) ==> pred(w, p, here) == Ok::<Truth, Stop>(
+            if holds {
+                Truth::True
+            } else {
+                Truth::False
+            },
+        )
+}
+
+/// The same of a predicate of a draft.
+pub(super) closed spec fn two_when(w: World, of: Predicate, at: Scope, holds: bool) -> bool {
+    forall|p: means::Predicate| #[trigger] says(of.formal(), p) ==> two(w, p, at, holds)
+}
+
+/// What is settled has two values.
+proof fn lemma_settled(w: World, of: Predicate, settled: Predicate, at: Scope, holds: bool)
+    requires
+        true_when(w, of, at, holds),
+        forall|p: means::Predicate| #[trigger]
+            says(settled.formal(), p) ==> (p matches means::Predicate::Settle(q) && says(
+                of.formal(),
+                *q,
+            )),
+    ensures
+        two_when(w, settled, at, holds),
+{
+    assert forall|p: means::Predicate| #[trigger] says(settled.formal(), p) implies two(
+        w,
+        p,
+        at,
+        holds,
+    ) by {
+        let of_it = *p->Settle_0;
+        assert(tells(w, of_it, at, holds));
+        reveal(tells);
+        assert forall|here: Scope| #[trigger] alike(here, at) implies pred(w, p, here) == Ok::<
+            Truth,
+            Stop,
+        >(
+            if holds {
+                Truth::True
+            } else {
+                Truth::False
+            },
+        ) by {
+            lemma_pred(w, p, here);
+        }
+    }
+}
+
+/// `not` of what has two values has the other one.
+proof fn lemma_negated(w: World, of: Predicate, negated: Predicate, at: Scope, holds: bool)
+    requires
+        two_when(w, of, at, holds),
+        forall|p: means::Predicate| #[trigger]
+            says(negated.formal(), p) ==> (p matches means::Predicate::Not(q) && says(
+                of.formal(),
+                *q,
+            )),
+    ensures
+        two_when(w, negated, at, !holds),
+        true_when(w, negated, at, !holds),
+{
+    assert forall|p: means::Predicate| #[trigger] says(negated.formal(), p) implies two(
+        w,
+        p,
+        at,
+        !holds,
+    ) && tells(w, p, at, !holds) by {
+        let of_it = *p->Not_0;
+        assert(two(w, of_it, at, holds));
+        assert forall|here: Scope| #[trigger] alike(here, at) implies pred(w, p, here) == Ok::<
+            Truth,
+            Stop,
+        >(
+            if !holds {
+                Truth::True
+            } else {
+                Truth::False
+            },
+        ) by {
+            lemma_pred(w, p, here);
+        }
+        reveal(tells);
+    }
+}
+
+/// A list of parts that are each true when they should be.
+proof fn lemma_connected(
+    w: World,
+    made: Predicate,
+    of: Seq<Predicate>,
+    both: bool,
+    at: Scope,
+    hold: Seq<bool>,
+)
+    requires
+        each_when(w, of, at, hold),
+        forall|p: means::Predicate| #[trigger]
+            says(made.formal(), p) ==> if both {
+                p matches means::Predicate::All(ps) && each_says(of, ps)
+            } else {
+                p matches means::Predicate::Any(ps) && each_says(of, ps)
+            },
+    ensures
+        true_when(
+            w,
+            made,
+            at,
+            if both {
+                forall|j: int| 0 <= j < hold.len() ==> #[trigger] hold[j]
+            } else {
+                exists|j: int| 0 <= j < hold.len() && #[trigger] hold[j]
+            },
+        ),
+{
+    let whole = if both {
+        forall|j: int| 0 <= j < hold.len() ==> #[trigger] hold[j]
+    } else {
+        exists|j: int| 0 <= j < hold.len() && #[trigger] hold[j]
+    };
+    assert forall|p: means::Predicate| #[trigger] says(made.formal(), p) implies tells(
+        w,
+        p,
+        at,
+        whole,
+    ) by {
+        if both {
+            let ps = p->All_0;
+            lemma_each_when(w, of, ps, at, hold);
+            lemma_all_tells(w, ps, at, hold);
+            assert((forall|i: int| 0 <= i < hold.len() ==> hold[i]) == whole);
+        } else {
+            let ps = p->Any_0;
+            lemma_each_when(w, of, ps, at, hold);
+            lemma_any_tells(w, ps, at, hold);
+            assert((exists|i: int| 0 <= i < hold.len() && hold[i]) == whole);
+        }
+    }
+}
+
+} // verus!
 
 /// Where a text starts and ends without the stars at its ends.
 #[verus_spec(r =>

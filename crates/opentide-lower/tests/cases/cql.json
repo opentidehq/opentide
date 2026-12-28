@@ -16440,5 +16440,49 @@
    "a",
    "b"
   ]
+ },
+ {
+  "name": "a not under a not has two values where it is read",
+  "query": "a=1 or (b=1 (c=1 or not not not not not not not not x=1))",
+  "covers": [
+   "operator::not"
+  ],
+  "says": "hand",
+  "source": "our depth limit: the eighth `not` is past it and is a box, and seven `not`s above a box that gives nothing hold",
+  "events": [
+   {
+    "fields": {
+     "b": "1"
+    }
+   },
+   {
+    "fields": {
+     "b": "1",
+     "x": "1"
+    }
+   },
+   {
+    "fields": {
+     "x": "1"
+    }
+   },
+   {
+    "fields": {
+     "a": "1"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "d"
+  ],
+  "environment": {
+   "boxes": {
+    "filter": {
+     "else": null
+    }
+   }
+  }
  }
 ]
