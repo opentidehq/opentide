@@ -146,14 +146,7 @@ fn does(name: &str, of: &Node, first: bool, places: &Places<'_>) -> Does {
                 .and_then(|w| field(w)),
         ),
         "append" => Does::Append(appended(of, places)),
-        "join" => {
-            let names = of
-                .children()
-                .filter(|n| matches!(n.kind(), K::IDENTIFIER | K::STR))
-                .map(|n| self::name(&n))
-                .collect();
-            Does::Join(appended(of, places), names)
-        }
+        "join" => Does::Join(appended(of, places), joined(of)),
         "multisearch" => Does::Multisearch(searches(of, places)),
         "lookup" => Does::Lookup(lookup(of)),
         "inputlookup" if first => Does::Inputlookup(inputlookup(of, places)),
@@ -616,7 +609,7 @@ fn words(of: &Node) -> Vec<Word> {
             K::IDENTIFIER => WordKind::Name,
             K::STR => WordKind::Quoted,
             K::FUNCTION_CALL => WordKind::Call(match nodes(&one).as_slice() {
-                [how, field] => Some((word(how), name(field))),
+                [how, field] if field.kind() != K::MACRO_CALL => Some((word(how), name(field))),
                 _ => None,
             }),
             _ => WordKind::Other,
@@ -1032,6 +1025,19 @@ fn appended(of: &Node, places: &Places<'_>) -> Option<Pipeline> {
     Some(pipeline(&inner, places))
 }
 
+/// The fields that `join` names; none where a macro stands among them, which may be any.
+// unproved(library): it walks the parser's tree
+fn joined(of: &Node) -> Vec<String> {
+    if child(of, K::MACRO_CALL).is_some() {
+        return Vec::new();
+    }
+    of.children()
+        // `sum(x)` is a column's name.
+        .filter(|n| matches!(n.kind(), K::IDENTIFIER | K::STR | K::FUNCTION_CALL))
+        .map(|n| name(&n))
+        .collect()
+}
+
 /// The pipelines of a `multisearch`; `None` where a part is no subsearch.
 // unproved(library): it walks the parser's tree
 fn searches(of: &Node, places: &Places<'_>) -> Option<Vec<Option<Pipeline>>> {
@@ -1061,9 +1067,11 @@ fn lookup(of: &Node) -> Option<Lookup> {
             K::LOOKUP_FIELD => {
                 let Some(part) = part.as_node() else { continue };
                 let field = name(&part.children().next()?);
-                let alias = child(part, K::LOOKUP_ALIAS)
-                    .and_then(|a| a.children().next())
-                    .map_or_else(|| field.clone(), |n| name(&n));
+                let alias = child(part, K::LOOKUP_ALIAS).and_then(|a| a.children().next());
+                if alias.as_ref().is_some_and(|n| n.kind() == K::MACRO_CALL) {
+                    return None;
+                }
+                let alias = alias.map_or_else(|| field.clone(), |n| name(&n));
                 if after {
                     found.outputs.push((field, alias));
                 } else {
@@ -1073,7 +1081,7 @@ fn lookup(of: &Node) -> Option<Lookup> {
             K::IDENTIFIER | K::STR if found.name.is_none() => {
                 found.name = part.as_node().map(name);
             }
-            K::MACRO_CALL => return None,
+            K::MACRO_CALL | K::SUBSEARCH => return None,
             _ => {}
         }
     }

@@ -854,6 +854,12 @@ ours = "rejects"
 short = ['reset_after=(AND=|(a|1)=AND)']
 
 [[spl]]
+id = "spl-short-reset-glued-operator"
+reason = "A gap (#5686), as in `where`. After a closing parenthesis Splunk reads `AND` before the word glued to it (`true()ANDtrue()`); ours reads `ANDtrue` as one word."
+ours = "rejects"
+short = ['reset_after=true\(\)ANDtrue\(\)$']
+
+[[spl]]
 id = "spl-short-reset-quoted"
 reason = "A gap. A reset's condition that starts with a quote is read as one string, as Splunk's own searches write it (`\"(\"action==\\\"x\\\"\")\"`): what Splunk then refuses in it, or glued to it, is taken."
 ours = "accepts"
@@ -879,6 +885,41 @@ id = "spl-short-chart-as-over"
 reason = "A gap. After `as`, Splunk's `chart` still reads `over` as the keyword and wants its field; ours takes it for the result's name."
 ours = "accepts"
 short = ['\| chart (count|sum\(a\)) as over$']
+
+# The commands of rest.rs (#5186).
+
+[[spl]]
+id = "spl-short-join-sources"
+reason = "A `join` has one dataset or subsearch, at its end. Splunk also takes several, which is kept refused on purpose, and a comma after the last one, which is a gap."
+ours = "rejects"
+short = ['\| join (.* )?(lookup:t|\[search b\]) ']
+
+[[spl]]
+id = "spl-short-repeated-arguments"
+reason = "A gap. Splunk refuses a field written twice in `join`, and a comma or an option before the `as` of a `lookup` (\"Missing alias\"). Ours checks neither."
+ours = "accepts"
+short = [
+  '\| join (.* )?(a|true|"c d"|sum\(b\)) (.* )?\2( |$)',
+  '\| lookup ((,|local=t) )*(t|a|as|output|"c d") ((t|a|as|sum\(b\)|"c d"|,|local=t) )*?(t|a|as|sum\(b\)|"c d") ((,|local=t) )+as( ,| local=t)*$',
+]
+
+[[spl]]
+id = "spl-short-lookup-call-table"
+reason = "A gap. Splunk takes `sum(b)` for the name of a lookup's table; ours takes no parenthesis there."
+ours = "rejects"
+short = ['\| lookup (, |local=t )*sum\(b\) ']
+
+[[spl]]
+id = "spl-short-lookup-no-table"
+reason = "Kept on purpose. Splunk's parser takes a `lookup` of commas alone and an `inputlookup` of commas and options alone; ours asks for the table."
+ours = "rejects"
+short = ['\| lookup ,( ,)*$', '^\| inputlookup( ,| max=1| append=t| start=0)+$']
+
+[[spl]]
+id = "spl-short-fieldformat-no-name"
+reason = "Kept on purpose. A `fieldformat` that begins with `=` names no field; Splunk takes `= = a`."
+ours = "rejects"
+short = ['\| fieldformat = ']
 
 # The commands of fields and rows (#5186). A word is what stands between blanks and commas.
 [[spl]]
@@ -950,12 +991,6 @@ id = "spl-table-dedup-limit"
 reason = "A gap. Splunk's `dedup` takes `limit=` for the number of results; ours takes no `limit` there."
 ours = "rejects"
 short = ['^index=i \| dedup (.* )?limit=3']
-
-[[spl]]
-id = "spl-table-mvexpand-blank"
-reason = "A gap. Splunk refuses a blank inside the parentheses of `mvexpand (a)`; ours takes it."
-ours = "accepts"
-short = ['^index=i \| mvexpand \( ']
 
 [[spl]]
 id = "spl-table-rex-regex"

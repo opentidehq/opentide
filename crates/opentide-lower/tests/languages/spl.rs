@@ -847,3 +847,32 @@ fn a_multisearch_that_is_not_first_is_a_box() {
         assert!(module.contains("\"multisearch\""), "{search}: {module}");
     }
 }
+
+/// A parenthesis that touches a name is part of it: `join sum(x)` joins on the column of that
+/// name.
+#[test]
+fn a_join_by_a_column_named_like_a_call() {
+    let last = last_node("index=a | join sum(x) [ search index=b ]");
+    assert_eq!(last["node"], "join", "{last}");
+    let keys = &last["on"].as_array().unwrap()[0];
+    assert_eq!(keys[0]["args"][0]["field"], "sum(x)", "{last}");
+    assert_eq!(keys[1]["args"][0]["field"], "sum(x)", "{last}");
+}
+
+/// A macro or a subsearch may stand for any name, so what a command does is not known where one
+/// stands for a field, a table or a new name: the command is a box.
+#[test]
+fn a_macro_or_a_subsearch_for_a_name_is_a_box() {
+    for (search, command) in [
+        ("index=a | join h `m` [ search index=b ]", "join"),
+        ("index=a | lookup t k as `m` OUTPUT v", "lookup"),
+        ("index=a | lookup t k OUTPUT v as `m`", "lookup"),
+        ("index=a | lookup t k [ search b ] OUTPUT v", "lookup"),
+        ("index=a | convert ctime(`m`)", "convert"),
+        ("index=a | convert ctime(a) as `m`", "convert"),
+    ] {
+        let last = last_node(search);
+        assert_eq!(last["node"], "box", "{search}: {last}");
+        assert_eq!(last["box"], command, "{search}: {last}");
+    }
+}

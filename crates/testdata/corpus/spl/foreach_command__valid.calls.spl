@@ -1,0 +1,2 @@
+``` prod:foreach_command valid
+index=main | foreach sum(a), sum(*) true [ eval total=1 ] | foreach `fields_and_body`

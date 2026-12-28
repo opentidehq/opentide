@@ -17,7 +17,7 @@ use crate::given::{are_open, lacking, lemma_open_both, lemma_open_flat};
 #[cfg(verus_keep_ghost)]
 use crate::held::is_home;
 use crate::module::Choice;
-use crate::option::{limit, span};
+use crate::option::{limit, span_above};
 use crate::past::Past;
 #[cfg(verus_keep_ghost)]
 use crate::past::{counts_of, is_now, raised_is};
@@ -265,7 +265,7 @@ pub(crate) fn broken(
             lemma_open_flat(*w.env, all, i as int);
             lemma_open_both(*w.env, open_in(limit_of(rail.0)), open_in(span_of(rail.1)));
         }
-        let (n, per) = (limit(w.env, &rail.0)?, span(w.env, &rail.1)?);
+        let (n, per) = (limit(w.env, &rail.0)?, span_above(w.env, &rail.1)?);
         let from = i128::from(w.times.now) - i128::from(per);
         let many = match rail.2 {
             None => {

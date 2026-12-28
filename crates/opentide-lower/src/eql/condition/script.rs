@@ -2,15 +2,226 @@
 //!
 //! Verus: pending #5241
 
+#[cfg(verus_keep_ghost)]
+use crate::eql::meaning::{Asked, column_of, kind, read_as, value_of};
 use crate::eql::value::{Literal, literally};
 use crate::esql::value::Ty;
 use crate::form::{Constant, Op, Predicate, Term};
 use crate::index::{Val, pure, test};
+#[cfg(verus_keep_ghost)]
+use crate::made::{says, says_term};
 use crate::profile::{Given, Lowers};
+#[cfg(verus_keep_ghost)]
+use crate::told::{alike, gives, lemma_plain_gives, lemma_present_tells, tells, there, worth};
 use crate::words::{Case, Dialect};
 use opentide_eql::reading::{Calc, Expr, Says};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Value;
+use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use super::chain;
+#[cfg(verus_keep_ghost)]
+use super::renamed;
 use super::{Bound, Lower, calculation, element, is_minus_zero, literal_of};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+
+verus! {
+
+/// The texts of some strings.
+pub(super) open spec fn views(of: Seq<String>) -> Seq<Seq<char>> {
+    of.map_values(|s: String| s@)
+}
+
+/// The optional fields after one more is read.
+pub(super) open spec fn with_field(of: Seq<Seq<char>>, name: Seq<char>, optional: bool) -> Seq<
+    Seq<char>,
+> {
+    if optional && !of.contains(name) {
+        of.push(name)
+    } else {
+        of
+    }
+}
+
+/// An element where a column has a value, and nothing where it has none.
+pub(super) open spec fn element_or_none(
+    x: means::Term,
+    column: Seq<char>,
+    name: Seq<char>,
+) -> bool {
+    x matches means::Term::Choose(cases, other) && cases.len() == 1 && cases[0].0
+        == means::Predicate::Present(means::Term::Field(column, None), means::Choice::Set(false))
+        && cases[0].1 == means::Term::Element(name) && other is None
+}
+
+/// It gives the element or nothing.
+proof fn lemma_element_or_none(
+    w: World,
+    x: means::Term,
+    column: Seq<char>,
+    name: Seq<char>,
+    at: Scope,
+)
+    requires
+        element_or_none(x, column, name),
+        at.elements.contains_key(name),
+    ensures
+        gives(
+            w,
+            x,
+            at,
+            if there(chain::column_in(at, column)) {
+                at.elements[name]
+            } else {
+                Value::Missing
+            },
+        ),
+{
+    let of = chain::column_in(at, column);
+    let field = means::Term::Field(column, None);
+    let element = means::Term::Element(name);
+    let cases = x->Choose_0;
+    let other = x->Choose_1;
+    let v = if there(of) {
+        at.elements[name]
+    } else {
+        Value::Missing
+    };
+    assert forall|here: Scope| #[trigger] alike(here, at) implies (
+    opentide_semantics::meaning::term(w, x, here) matches Ok(u) && u == v) by {
+        opentide_semantics::spelled::lemma_choose(w, cases, other, here);
+        let first = here.part(0);
+        assert(alike(first, at));
+        assert(chain::column_in(first, column) == of);
+        lemma_plain_gives(w, field, first, of);
+        lemma_present_tells(w, field, first, of);
+        lemma_plain_gives(w, element, first, at.elements[name]);
+        reveal(tells);
+        reveal(gives);
+        assert(alike(first, first));
+        reveal_with_fuel(opentide_semantics::meaning::first_case, 3);
+    }
+    reveal(gives);
+}
+
+} // verus!
+
+/// Whether a name is among some.
+#[verus_spec(r =>
+    ensures
+        r == views(of@).contains(name@),
+)]
+fn is_among(of: &[String], name: &str) -> bool {
+    let mut n: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= of@.len(),
+            forall|i: int| 0 <= i < n ==> (#[trigger] of@[i])@ != name@,
+        decreases of@.len() - n,
+    ))]
+    while n < of.len() {
+        if of[n].as_str() == name {
+            proof! { assert(views(of@)[n as int] == name@); }
+            return true;
+        }
+        n += 1;
+    }
+    proof! {
+        if views(of@).contains(name@) {
+            let i = choose|i: int| 0 <= i < views(of@).len() && views(of@)[i] == name@;
+            assert(of@[i]@ == name@);
+        }
+    }
+    false
+}
+
+/// Gives a script one more name, for a value of a column, and reads it.
+#[verus_spec(r =>
+    ensures
+        final(bounds)@ == old(bounds)@.push(
+            if or_null {
+                Bound::OrNull(column)
+            } else {
+                Bound::Value(column)
+            },
+        ),
+        chain::columns(final(bounds)@) == chain::columns(old(bounds)@).push(column@),
+        forall|w: World, at: Scope, all: Seq<Bound>, picks: Seq<Value>, here: Scope|
+            #![trigger chain::named(w, at, all, picks, here), worth(w, r, here, picks[chain::columns(old(bounds)@).len() as int])]
+            all.len() >= final(bounds)@.len() && all.take(final(bounds)@.len() as int) == final(bounds)@ && chain::named(
+                w,
+                at,
+                all,
+                picks,
+                here,
+            ) ==> worth(w, r, here, picks[chain::columns(old(bounds)@).len() as int]),
+)]
+fn bind(bounds: &mut Vec<Bound>, column: String, or_null: bool) -> Term {
+    proof_decl! { let ghost (before, asked) = (bounds@, column@); }
+    let bound = if or_null {
+        Bound::OrNull(column.clone())
+    } else {
+        Bound::Value(column.clone())
+    };
+    proof_decl! { let ghost made = bound; }
+    bounds.push(bound);
+    // The place of the name, once there is one more: it is below `usize::MAX`.
+    let n = bounds.len() - 1;
+    let name = element(n);
+    let term = if or_null {
+        let there = Predicate::present(Term::field(&column, None));
+        let read = Term::element(&name);
+        proof_decl! { let ghost (when, then) = (there, read); }
+        let term = Term::choose(vec![(there, read)], None);
+        proof! {
+            assert forall|x: means::Term| #[trigger] says_term(term.formal(), x) implies element_or_none(x, asked, name@) by {
+                let cases = x->Choose_0;
+                assert(says(when.formal(), cases[0].0) && says_term(then.formal(), cases[0].1));
+            }
+        }
+        term
+    } else {
+        Term::element(&name)
+    };
+    proof! {
+        let after = bounds@;
+        assert(after.drop_last() =~= before);
+        assert forall|w: World, at: Scope, all: Seq<Bound>, picks: Seq<Value>, here: Scope|
+            #![trigger chain::named(w, at, all, picks, here), worth(w, term, here, picks[chain::columns(before).len() as int])]
+            all.len() >= after.len() && all.take(after.len() as int) == after && chain::named(
+                w,
+                at,
+                all,
+                picks,
+                here,
+            ) implies worth(w, term, here, picks[chain::columns(before).len() as int]) by {
+            let k = n as int;
+            assert(all[k] == all.take(after.len() as int)[k]);
+            assert(all.take(k) =~= before) by {
+                assert(all.take(k) =~= all.take(after.len() as int).take(k));
+            }
+            chain::lemma_element(w, at, all, picks, here, k);
+            let pick = picks[chain::columns(before).len() as int];
+            assert forall|x: means::Term| #[trigger] says_term(term.formal(), x) implies gives(w, x, here, pick) by {
+                if or_null {
+                    lemma_element_or_none(w, x, asked, name@, here);
+                    chain::lemma_named_picked(w, at, all, picks, here, k);
+                } else {
+                    lemma_plain_gives(w, x, here, pick);
+                }
+            }
+        }
+    }
+    term
+}
 
 /// The most terms of a run of `+` or `*`: each is a level in the module, which
 /// nests no deeper than 64.
@@ -54,9 +265,10 @@ fn made(name: &str, given: &[Val], literals: &[Option<Literal>], case: Case) -> 
     };
     if name == "substring" {
         return match literals {
-            [_, Some(Literal::Int(from))] => Some(cut(&of.term, *from, None)),
-            [_, Some(Literal::Int(from)), Some(Literal::Int(to))] => {
-                Some(cut(&of.term, *from, Some(*to)))
+            [_, from] => Some(cut(&of.term, place(from.as_ref())?, None)),
+            [_, from, to] => {
+                let (from, to) = (place(from.as_ref())?, place(to.as_ref())?);
+                Some(cut(&of.term, from, Some(to)))
             }
             _ => None,
         };
@@ -70,6 +282,16 @@ fn made(name: &str, given: &[Val], literals: &[Option<Literal>], case: Case) -> 
     None
 }
 
+/// A place of a text that the query writes. Elasticsearch keeps 32 bits of one,
+/// so a longer number is left to a box.
+// unproved(pending #5241)
+fn place(literal: Option<&Literal>) -> Option<i64> {
+    match literal {
+        Some(Literal::Int(n)) if i32::try_from(*n).is_ok() => Some(*n),
+        _ => None,
+    }
+}
+
 /// `indexOf`, from the start or from a place.
 // unproved(pending #5241)
 fn found_at(of: &Term, literals: &[Option<Literal>], case: Case) -> Option<Term> {
@@ -79,16 +301,17 @@ fn found_at(of: &Term, literals: &[Option<Literal>], case: Case) -> Option<Term>
     if what.is_empty() {
         return None;
     }
-    match rest {
-        [] => Some(place_of(of.again(), what, case)),
-        [Some(Literal::Int(from))] if *from <= 0 => Some(place_of(of.again(), what, case)),
-        [Some(Literal::Int(from))] => {
-            let rest = cut(of, *from, None);
-            let place = place_of(rest, what, case);
-            Some(Term::call("add", vec![place, whole(*from)]))
-        }
-        _ => None,
+    let from = match rest {
+        [] => 0,
+        [from] => place(from.as_ref())?,
+        _ => return None,
+    };
+    if from <= 0 {
+        return Some(place_of(of.again(), what, case));
     }
+    let rest = cut(of, from, None);
+    let found = place_of(rest, what, case);
+    Some(Term::call("add", vec![found, whole(from)]))
 }
 
 /// `between`: what stands between two texts.
@@ -230,6 +453,81 @@ impl Number {
     }
 }
 
+#[verus_verify]
+impl Lower<'_> {
+    /// A field, or in a script the value of it that is read.
+    ///
+    /// In a script the name it is read by stands for the next pick, also where
+    /// more names come after it.
+    #[verus_spec(r =>
+        ensures
+            final(self).goes_on(*old(self)),
+            final(self).asking == old(self).asking,
+            final(self).s == old(self).s,
+            final(self).merged == old(self).merged,
+            r.ty == kind(name@, old(self).of_ecs()),
+            final(self).reads.signs == old(self).reads.signs,
+            final(self).reads.places == old(self).reads.places,
+            final(self).reads.sure == (old(self).reads.sure || !optional),
+            views(final(self).reads.optional@) == with_field(
+                views(old(self).reads.optional@),
+                name@,
+                optional,
+            ),
+            old(self).reads.script is None ==> final(self).reads.script is None,
+            old(self).reads.script is None ==> forall|q: Asked, w: World, at: Scope|
+                #![trigger old(self).fits(q, w, at)]
+                old(self).fits(q, w, at) ==> worth(w, r.term, at, value_of(q, name@)),
+            old(self).reads.script matches Some(before) ==> (final(self).reads.script matches Some(
+                after,
+            ) && after@ == before@.push(after@.last()) && chain::columns(after@)
+                == chain::columns(before@).push(
+                column_of(read_as(renamed(old(self).renamed), name@)),
+            ) && (after@.last() is OrNull <==> old(self).reads.places) && !(after@.last() is SoFar)
+                && forall|w: World, at: Scope, all: Seq<Bound>, picks: Seq<Value>, here: Scope|
+                #![trigger chain::named(w, at, all, picks, here), worth(w, r.term, here, picks[chain::columns(before@).len() as int])]
+                all.len() >= after@.len() && all.take(after@.len() as int) == after@ && chain::named(
+                    w,
+                    at,
+                    all,
+                    picks,
+                    here,
+                ) ==> worth(w, r.term, here, picks[chain::columns(before@).len() as int])),
+    )]
+    fn read(&mut self, name: &str, optional: bool) -> Val {
+        if !optional {
+            self.reads.sure = true;
+        } else if !is_among(self.reads.optional.as_slice(), name) {
+            proof_decl! { let ghost before = self.reads.optional@; }
+            self.reads.optional.push(name.to_owned());
+            proof! { assert(views(self.reads.optional@) =~= views(before).push(name@)); }
+        }
+        let ty = self.ty(name);
+        let column = self.stored(name);
+        let term = match self.reads.script.take() {
+            Some(mut bounds) => {
+                let term = bind(&mut bounds, column, self.reads.places);
+                self.reads.script = Some(bounds);
+                term
+            }
+            None => {
+                let r = Term::field(&column, None);
+                proof! {
+                    assert forall|q: Asked, w: World, at: Scope|
+                        #![trigger old(self).fits(q, w, at)]
+                        old(self).fits(q, w, at) implies worth(w, r, at, value_of(q, name@)) by {
+                        assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, at, value_of(q, name@)) by {
+                            lemma_plain_gives(w, x, at, value_of(q, name@));
+                        }
+                    }
+                }
+                r
+            }
+        };
+        Val::new(term, ty)
+    }
+}
+
 impl Lower<'_> {
     /// An expression as a value.
     // unproved(pending #5241)
@@ -286,26 +584,6 @@ impl Lower<'_> {
             Term::open(&why, minus_where(below_zero(&val)), sign)
         });
         Number { val, sign }
-    }
-
-    /// A field, or in a script the value of it that is read.
-    // unproved(pending #5241)
-    fn read(&mut self, name: &str, optional: bool) -> Val {
-        if !optional {
-            self.reads.sure = true;
-        } else if !self.reads.optional.iter().any(|n| n == name) {
-            self.reads.optional.push(name.to_owned());
-        }
-        let ty = self.ty(name);
-        let column = self.stored(name);
-        let term = match &mut self.reads.script {
-            Some(bound) => {
-                bound.push(Bound::Value(column));
-                Term::element(&element(bound.len() - 1))
-            }
-            None => Term::field(&column, None),
-        };
-        Val::new(term, ty)
     }
 
     /// A run of `+` and `-`, or of `*`, `/` and `%`, from the left.
@@ -405,8 +683,8 @@ impl Lower<'_> {
                 Term::call(name, args()).with("result", "real")
             } else {
                 let why = self.unknown("whole_numbers", None);
-                let real = Term::call(name, args()).with("result", "real");
-                Term::open(&why, cut(), real)
+                let exact = Term::call(name, args()).with("result", "real");
+                Term::open(&why, cut(), exact)
             };
             return Val::new(term, ty);
         }
@@ -448,9 +726,19 @@ impl Lower<'_> {
             return self.arithmetic(calc, &left, &right, &literals);
         }
         let literals: Vec<_> = args.iter().map(literal_of).collect();
+        // A place that has no value reads as a default: a script runs also where
+        // a field of one has none.
+        let places = match name {
+            "substring" => 1,
+            "indexOf" => 2,
+            _ => args.len(),
+        };
         let mut given = Vec::new();
-        for arg in args {
+        for (n, arg) in args.iter().enumerate() {
+            let outer = self.reads.places;
+            self.reads.places = outer || n >= places;
             given.push(self.value(arg));
+            self.reads.places = outer;
         }
         let case = if folded { Case::Simple } else { Case::Exact };
         Number::plain(match made(name, &given, &literals, case) {
