@@ -323,6 +323,10 @@ pub proof fn lemma_simple()
         forall|v: Json|
             number_or_duration(v) is Some ==> #[trigger] number_or_duration(canonical(v))
                 == number_or_duration(v),
+        forall|v: Json| a_length(v) is Some ==> #[trigger] a_length(canonical(v)) == a_length(v),
+        forall|v: Json|
+            number_or_length(v) is Some ==> #[trigger] number_or_length(canonical(v))
+                == number_or_length(v),
         forall|v: Json| flags(v) is Some ==> #[trigger] flags(canonical(v)) == flags(v),
         forall|v: Json| day(v) is Some ==> #[trigger] day(canonical(v)) == day(v),
         forall|v: Json|
@@ -330,6 +334,8 @@ pub proof fn lemma_simple()
 {
     reveal(a_duration);
     reveal(number_or_duration);
+    reveal(a_length);
+    reveal(number_or_length);
     reveal(day);
 }
 
@@ -343,21 +349,26 @@ pub proof fn lemma_limits()
         forall|v: Json|
             is_plain(v) && amount(v) is Some ==> #[trigger] amount(canonical(v)) == amount(v),
         forall|v: Json|
+            is_plain(v) && extent(v) is Some ==> #[trigger] extent(canonical(v)) == extent(v),
+        forall|v: Json|
             is_plain(v) && name_option(v) is Some ==> #[trigger] name_option(canonical(v))
                 == name_option(v),
 {
     reveal(count);
     reveal(lasting);
     reveal(amount);
+    reveal(extent);
     lemma_simple();
     let a = |v: Json| natural(v);
-    let b = |v: Json| a_duration(v);
+    let b = |v: Json| a_length(v);
     let c = |v: Json| number_or_duration(v);
     let d = |v: Json| a_name(v);
+    let e = |v: Json| number_or_length(v);
     assert(forall|deep: nat| #[trigger] carries(a, a, deep));
     assert(forall|deep: nat| #[trigger] carries(b, b, deep));
     assert(forall|deep: nat| #[trigger] carries(c, c, deep));
     assert(forall|deep: nat| #[trigger] carries(d, d, deep));
+    assert(forall|deep: nat| #[trigger] carries(e, e, deep));
     assert forall|v: Json| is_plain(v) && count(v) is Some implies #[trigger] count(canonical(v))
         == count(v) by {
         lemma_limit(v, a, a, depth(canonical(v)));
@@ -370,6 +381,10 @@ pub proof fn lemma_limits()
     assert forall|v: Json| is_plain(v) && amount(v) is Some implies #[trigger] amount(canonical(v))
         == amount(v) by {
         lemma_limit(v, c, c, depth(canonical(v)));
+    }
+    assert forall|v: Json| is_plain(v) && extent(v) is Some implies #[trigger] extent(canonical(v))
+        == extent(v) by {
+        lemma_limit(v, e, e, depth(canonical(v)));
     }
     assert forall|v: Json| is_plain(v) && name_option(v) is Some implies #[trigger] name_option(
         canonical(v),

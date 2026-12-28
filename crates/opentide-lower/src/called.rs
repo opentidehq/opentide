@@ -32,6 +32,8 @@ use opentide_semantics::spelled::{inner_of, lemma_call, nth_term};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{ascii_lower, ascii_upper, find, joined, split, starts};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::unicode::unicode_lower;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, listed, one};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Case as Cased, TextUnit as Unit};
@@ -212,7 +214,7 @@ pub open spec fn holding(values: Seq<Value>, hold: spec_fn(Value) -> bool) -> in
 }
 
 /// The one element of a list of one, however deep, is itself.
-proof fn lemma_one_again(v: Value)
+pub proof fn lemma_one_again(v: Value)
     ensures
         one(one(v)) == one(v),
     decreases v,
@@ -353,6 +355,72 @@ spec fn cased(upper: bool) -> means::Function {
     } else {
         means::Function::Lower { case: means::Choice::Set(Cased::Ascii) }
     }
+}
+
+/// `lower` of every letter, as Unicode has it.
+spec fn full_lower() -> means::Function {
+    means::Function::Lower { case: means::Choice::Set(Cased::Full) }
+}
+
+/// What it gives.
+proof fn lemma_full(e: Env, v: Value, inner: spec_fn(int, Value) -> Fate<Value>)
+    ensures
+        call(e, full_lower(), seq![v], false, inner) == Ok::<Value, Stop>(
+            per_text(v, |s: Text| Value::Str(unicode_lower(s, true))),
+        ),
+{
+    reveal(call);
+    reveal(function);
+    lemma_has_text(v);
+    let own = seq![v].map_values(|v: Value| one(v));
+    assert(own =~= seq![one(v)]);
+    assert(own[0] == one(v));
+}
+
+/// `lower` with that case.
+proof fn lemma_full_made(first: Term, r: Term, args: Seq<Term>)
+    requires
+        first.formal() == call_json("lower"@, each(args)),
+        put_in(first.formal(), "case"@, Case::Full.formal(), r.formal()),
+    ensures
+        made_call(r, full_lower(), args),
+        plainly(r.formal()),
+{
+    names!();
+    letters!["case" "full" "field" "const" "row"];
+    lemma_calls("lower"@, each(args));
+    lemma_option(first.formal(), "lower"@, each(args), "case"@, Case::Full.formal(), r.formal());
+    lemma_plain_option(
+        first.formal(),
+        "lower"@,
+        each(args),
+        "case"@,
+        Case::Full.formal(),
+        r.formal(),
+    );
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == full_lower() && terms_say(
+        each(args),
+        xs,
+    )) by {
+        let deep = lemma_called(r.formal(), "lower"@, each(args), x);
+        lemma_read_full(r.formal(), each(args), deep, x->Call_0);
+    }
+}
+
+/// A `lower` that says `full` is read as that.
+proof fn lemma_read_full(j: formal::Json, args: formal::Json, deep: nat, f: means::Function)
+    requires
+        calls(j, "lower"@, args),
+        form::function_form(form::readers(deep), j) == Some(f),
+    ensures
+        get(j, "case"@) == Some(formal::Json::Str("full"@)) ==> f == full_lower(),
+{
+    names!();
+    letters!["case" "full"];
+    Case::Full.lemma_reads();
+    reveal(form::function_form);
+    reveal(form::lower_form);
 }
 
 /// `length` in bytes.
@@ -822,7 +890,7 @@ pub open spec fn comes_out(e: Env, f: means::Function, values: Seq<Value>, v: Va
 }
 
 /// Such a call is worth what its function gives.
-proof fn lemma_call_worth(
+pub proof fn lemma_call_worth(
     w: World,
     r: Term,
     f: means::Function,
@@ -932,7 +1000,7 @@ proof fn lemma_bytes_made(first: Term, r: Term, args: Seq<Term>)
         plainly(r.formal()),
         made_call(r, bare(name@)->0, args@),
 )]
-fn plain_call(name: &str, args: Vec<Term>) -> Term {
+pub(crate) fn plain_call(name: &str, args: Vec<Term>) -> Term {
     proof_decl! { let ghost given = args@; }
     let r = Term::call(name, args);
     proof! {
@@ -965,6 +1033,33 @@ pub fn in_ascii_case(of: Term, upper: bool) -> Term {
                 lemma_cased(w.env, upper, v, inner);
             }
             lemma_call_worth(w, r, cased(upper), given, at, seq![v], u);
+        }
+    }
+    r
+}
+
+/// A text in Unicode's lower case, each character as itself may become several.
+#[must_use]
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) ==> worth(w, r, at, per_text(v, |s: Text| Value::Str(unicode_lower(s, true)))),
+)]
+pub fn in_full_lower_case(of: Term) -> Term {
+    let args = vec![of];
+    proof_decl! { let ghost given = args@; }
+    let first = Term::call("lower", args);
+    proof_decl! { let ghost before = first; }
+    let r = first.with("case", Case::Full);
+    proof! {
+        lemma_full_made(before, r, given);
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) implies worth(w, r, at, per_text(v, |s: Text| Value::Str(unicode_lower(s, true)))) by {
+            let u = per_text(v, |s: Text| Value::Str(unicode_lower(s, true)));
+            let values = seq![v];
+            assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger] call(w.env, full_lower(), values, false, inner) == Ok::<Value, Stop>(u) by {
+                lemma_full(w.env, v, inner);
+            }
+            lemma_call_worth(w, r, full_lower(), given, at, seq![v], u);
         }
     }
     r
@@ -1550,6 +1645,32 @@ pub fn mapped(of: Term, name: &str, make: Term) -> Term {
     proof! {
         assert(given =~= seq![of]);
         lemma_mapped_made(a, b, r, of, name@, make);
+    }
+    r
+}
+
+/// A value in a list, and the empty list where it is `missing`: a key that no row lacks.
+#[must_use]
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) ==> worth(w, r, at, Value::List(present(seq![v]))),
+)]
+pub fn in_a_list(of: Term) -> Term {
+    proof! { names!(); }
+    let args = vec![of];
+    proof_decl! { let ghost given = args@; }
+    let r = plain_call("list", args);
+    proof! {
+        assert(given =~= seq![of]);
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) implies worth(w, r, at, Value::List(present(seq![v]))) by {
+            let vs = seq![v];
+            let made = Value::List(present(vs));
+            assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger] call(w.env, means::Function::List, vs, false, inner) == Ok::<Value, Stop>(made) by {
+                lemma_list(w.env, vs, inner);
+            }
+            lemma_call_worth(w, r, means::Function::List, given, at, vs, made);
+        }
     }
     r
 }

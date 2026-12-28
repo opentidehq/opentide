@@ -314,6 +314,154 @@ fn what_would_be_ignored_is_a_box() {
     }
 }
 
+/// A filter or a value that no page gives a meaning is a box of the event and of its
+/// own text, so it has one answer for an event and no value where it fails.
+#[test]
+fn a_form_is_a_box_of_the_event_and_its_text() {
+    for (query, name, text) in [
+        (r"a=/(?<n>x)\k<n>/", "regex", r"a=/(?<n>x)\k<n>/"),
+        ("b := [1]", "expression", "[1]"),
+    ] {
+        let found = the_box(query, name);
+        assert_eq!(found["reads"], "args", "{found}");
+        assert_eq!(found["same_answer"], "always", "{found}");
+        assert_eq!(found["on_failure"], "missing", "{found}");
+        assert_eq!(found["args"][1]["const"], text, "{found}");
+    }
+}
+
+/// An expression with a flag that LogScale has not is its box, in a filter, in a
+/// search of the whole event and in a function.
+#[test]
+fn an_unknown_flag_of_a_regular_expression_is_a_box() {
+    for query in [
+        "a=/x/z",
+        "a!=/x/z",
+        "/x/z",
+        r#"regex("x", field=a, flags=z)"#,
+    ] {
+        let module = module(query);
+        assert!(module.contains("\"box\":"), "{query}: {module}");
+        assert!(!module.contains("\"pattern\""), "{query}: {module}");
+        assert!(!module.contains("\"op\":\"regex\""), "{query}: {module}");
+    }
+    for query in ["a=/x/imdgF", r#"regex("x", field=a, flags=i)"#] {
+        assert!(!module(query).contains("\"box\":"), "{query}");
+    }
+}
+
+/// `like` takes a text: with a regular expression it is a box.
+#[test]
+fn like_with_a_regular_expression_is_a_box() {
+    let module = module("a like /x/");
+    assert!(module.contains("\"box\":\"regex\""), "{module}");
+    assert!(!module.contains("\"op\":\"regex\""), "{module}");
+}
+
+/// `(?i)` at the start is the flag `i`, and a named group is searched as a plain one.
+#[test]
+fn an_inline_flag_and_a_named_group_are_read_away() {
+    let inline = placeless("a=/(?i)x/");
+    assert!(
+        inline.is_some() && inline == placeless("a=/x/i"),
+        "{inline:?}"
+    );
+    let module = module("a=/(?<n>x)(?<m>y)/");
+    assert!(module.contains("\"(x)(y)\""), "{module}");
+}
+
+/// LogScale does not read `(?P<name>`: the expression is a box.
+#[test]
+fn a_group_named_as_python_names_one_is_a_box() {
+    for query in [
+        "a=/(?P<m>y)/",
+        r#"regex("(?P<m>y)", field=a)"#,
+        "/(?P<m>y)/",
+    ] {
+        let module = module(query);
+        assert!(module.contains("\"box\":"), "{query}: {module}");
+        assert!(!module.contains("\"op\":\"regex\""), "{query}: {module}");
+    }
+}
+
+/// The row leaves out the module's own columns, so a box is told the event's time,
+/// arrival and id beside it, and the event as it was sent where a column keeps it.
+#[test]
+fn a_box_is_told_the_rest_of_the_event() {
+    for (query, told) in [
+        ("b := [1]", &["$time", "$arrived", "$id"][..]),
+        ("drop(@timestamp) | b := [1]", &["$arrived", "$id"]),
+        ("count() | b := [1]", &[]),
+        (
+            r#"lowercase(a) | b := [1] | "x""#,
+            &["$time", "$arrived", "$id", "$event"],
+        ),
+    ] {
+        let found = the_box(query, "expression");
+        let columns: Vec<&str> = found["args"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .skip(2)
+            .filter_map(|arg| arg["field"].as_str())
+            .collect();
+        assert_eq!(columns, told, "{query}: {found}");
+    }
+}
+
+/// The first box of that name in the module of a query.
+fn the_box(query: &str, name: &str) -> Value {
+    fn boxed<'a>(of: &'a Value, name: &str) -> Option<&'a Value> {
+        match of {
+            Value::Object(_) if of["box"] == name => Some(of),
+            Value::Object(members) => members.values().find_map(|v| boxed(v, name)),
+            Value::Array(all) => all.iter().find_map(|v| boxed(v, name)),
+            _ => None,
+        }
+    }
+    let made: Value = serde_json::from_str(&module(query)).unwrap_or_default();
+    boxed(&made, name).cloned().unwrap_or_default()
+}
+
+/// A column that a later stage writes is not one of a file's.
+#[test]
+fn a_column_written_after_a_file_is_not_read_from_it() {
+    let made = module(r#"match("m.csv", field=k, column=c) | x := 1 | groupBy([x, owner])"#);
+    assert!(made.contains(r#""columns":["c","owner"]"#), "{made}");
+}
+
+/// A number column that is dropped, renamed or left out of the rows is read as a field
+/// of an event again, which holds a text: as a key, 5 and "5" are one. So is a name
+/// that only some branches make a number.
+#[test]
+fn a_name_that_holds_no_number_any_more_is_a_key_as_text() {
+    for (query, name) in [
+        ("n := 1 | drop(n) | groupBy(n)", "n"),
+        ("n := 1 | rename(n, as=m) | groupBy(n)", "n"),
+        ("n := 1 | select([a]) | groupBy(n)", "n"),
+        (
+            r#""$run0" := 1 | session(count()) | groupBy("$run0")"#,
+            "$run0",
+        ),
+        // One branch of two makes a number of it, the other a text.
+        (
+            r#"case { x=a | n := 1 ; * | n := "1.0" } | groupBy(n)"#,
+            "n",
+        ),
+    ] {
+        let made = module(query);
+        let text = format!(r#""keys":[["{name}",{{"call":"cast""#);
+        assert!(made.contains(&text), "{query}: {made}");
+    }
+}
+
+/// A dropped `@timestamp` has no value. It is not read as a column of that name.
+#[test]
+fn a_dropped_timestamp_is_not_read_as_a_column() {
+    let made = module("drop(@timestamp) | x := @timestamp | table([x])");
+    assert!(!made.contains(r#""field":"@timestamp""#), "{made}");
+}
+
 /// The module of a query as text, which is lowered without giving up.
 #[expect(
     clippy::unwrap_used,
@@ -555,6 +703,35 @@ fn a_file_without_include_needs_all_its_columns_known() {
             (&format!("{file} | owner=x"), true),
             // A stage that is not read may read every column of a row.
             (&format!("{file} | head(bogus=1) | groupBy(k)"), true),
+            // So may a form that no page gives a meaning, which reads the whole row.
+            (&format!("{file} | b := [1] | groupBy(k)"), true),
         ],
     );
+}
+
+#[test]
+fn a_number_is_one_with_a_bare_point_too() {
+    let made = module("x = .5");
+    assert!(made.contains("cql:number_equality"), "{made}");
+}
+
+#[test]
+fn a_default_that_is_a_number_bounds_an_order() {
+    let made = module("x > ?{p=5}");
+    assert!(made.contains("cql:parameter_default"), "{made}");
+    assert!(made.contains("cql:parameter_value"), "{made}");
+    // A default that is no number leaves the number open.
+    let open = module("x > ?{p=a}");
+    assert!(!open.contains("cql:parameter_default"), "{open}");
+}
+
+#[test]
+fn a_free_search_after_the_event_is_gone_asks_nothing_of_it_where_it_asks_nothing() {
+    let after = |search: &str| module(&format!("count() | {search}"));
+    // An empty text is in every row.
+    assert!(!after("\"\"").contains("\"box\":\"free text\""));
+    // A parameter with a default is the default, or `*`.
+    let either = after("?{p=a}");
+    assert!(either.contains("cql:parameter_default"), "{either}");
+    assert!(either.contains("\"box\":\"free text\""), "{either}");
 }

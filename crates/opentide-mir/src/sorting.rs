@@ -8,7 +8,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{placed, sorted};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Order, turned};
+use opentide_semantics::value::{Order, numbers, turned};
 
 #[cfg(verus_keep_ghost)]
 use crate::double::ordering;
@@ -185,6 +185,7 @@ pub(crate) fn numbers_in_order<S: Stands>(s: &S, n: usize) -> (r: Vec<usize>)
     ensures
         ints_of(r@) == sorted(first(n as nat), s.by()),
         below(ints_of(r@), n as int),
+        ordered(ints_of(r@), s.by()),
 {
     let mut out: Vec<usize> = Vec::with_capacity(n);
     let mut i: usize = 0;
@@ -207,6 +208,48 @@ pub(crate) fn numbers_in_order<S: Stands>(s: &S, n: usize) -> (r: Vec<usize>)
         i += 1;
     }
     out
+}
+
+/// Numbers that stand by their size.
+pub(crate) struct Sizes<'a> {
+    /// The numbers.
+    of: &'a Vec<usize>,
+}
+
+/// How two of some numbers stand by their size.
+pub open(crate) spec fn by_size(of: Seq<usize>) -> spec_fn(int, int) -> Order {
+    |i: int, j: int| numbers(of[i] as int, of[j] as int)
+}
+
+impl Stands for Sizes<'_> {
+    closed spec fn by(&self) -> spec_fn(int, int) -> Order {
+        by_size(self.of@)
+    }
+
+    closed spec fn many(&self) -> nat {
+        self.of@.len()
+    }
+
+    closed spec fn whole(&self) -> bool {
+        true
+    }
+
+    proof fn lemma_order(&self, i: int, j: int, k: int) {
+    }
+
+    fn stands(&self, i: usize, j: usize) -> Ordering {
+        self.of[i].cmp(&self.of[j])
+    }
+}
+
+/// The numbers of some numbers in the order of their size, those tied as they
+/// stood.
+pub(crate) fn sizes_in_order(of: &Vec<usize>) -> (r: Vec<usize>)
+    ensures
+        ints_of(r@) == sorted(first(of@.len()), by_size(of@)),
+        below(ints_of(r@), of@.len() as int),
+{
+    numbers_in_order(&Sizes { of }, of.len())
 }
 
 } // verus!

@@ -1,18 +1,17 @@
 //! `percentage()`, the set functions of arrays over rows, and
 //! `appendAggregation()`.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees
+//! Verus: pending #5245
 
 use opentide_core::ByteSpan;
-use opentide_cql::ast;
 
 use crate::form::{Agg, Aggregate, Frame, Keys, Op, Order, Plan, Predicate, Term};
 use crate::words::{DropKeep, Maps, MissingKey, OnEmpty, Truth};
 
-use super::args::{Arg, Call};
 use super::array::flat;
 use super::stats::{Folds, Source};
 use super::{DEPTH, Event, Flow, Lowerer};
+use opentide_cql::reading::{Arg, Call, Kind};
 
 /// The column that holds one element of an array, and then the values.
 const EACH: &str = "$element";
@@ -29,8 +28,8 @@ impl Lowerer<'_> {
         if !call.only(&["array", "as"]) {
             return None;
         }
-        let of = self.prefix(&call.literal(self.query, "array")?)?;
-        let out = self.prefix(&call.output(self.query)?)?;
+        let of = self.prefix(&call.literal("array")?)?;
+        let out = self.prefix(&call.output()?)?;
         Some((of, out))
     }
 
@@ -52,7 +51,7 @@ impl Lowerer<'_> {
         if !call.only(&["condition", "as"]) {
             return None;
         }
-        let name = call.output(self.query)?;
+        let name = call.output()?;
         let condition = call.get("condition")?.clone();
         let condition = self.passes(&condition, from.cols)?;
         let (total, hit) = (self.name("total"), self.name("hit"));
@@ -190,17 +189,19 @@ impl Lowerer<'_> {
         let done = self.aggregation(&function, &mut inner);
         self.depth -= 1;
         // A column that one side reads in a way of its own cannot be both.
-        let new = |name: &&String| !flow.cols.made.contains(*name);
+        let new = |name: &&String| !flow.cols.made.contains(name);
         let alike = !inner
             .cols
             .made
+            .list()
             .iter()
             .filter(new)
             .any(|n| n.starts_with('@'))
-            && inner.cols.lists.is_subset(&flow.cols.lists)
+            && inner.cols.lists.all_in(&flow.cols.lists)
             && !flow
                 .cols
                 .lists
+                .list()
                 .iter()
                 .any(|n| inner.cols.made.contains(n) && !inner.cols.lists.contains(n));
         if done.is_none() || !inner.aggregated || !alike {
@@ -208,9 +209,9 @@ impl Lowerer<'_> {
         }
         let appended = inner.plan;
         self.node(flow, at, |plan| Plan::union(vec![plan, appended]));
-        flow.cols.made.extend(inner.cols.made);
-        flow.cols.numbers.retain(|n| inner.cols.numbers.contains(n));
-        flow.cols.present.retain(|n| inner.cols.present.contains(n));
+        flow.cols.made.extend(inner.cols.made.list());
+        flow.cols.numbers.keep(&inner.cols.numbers);
+        flow.cols.present.keep(&inner.cols.present);
         flow.cols.sorted.clear();
         flow.cols.changed = true;
         flow.cols.event = Event::Lost;
@@ -219,14 +220,11 @@ impl Lowerer<'_> {
 
     /// The `function=` of `appendAggregation()` over the rows of a flow.
     fn aggregation(&mut self, function: &Arg, flow: &mut Flow) -> Option<()> {
-        let at = function.at();
-        match function.expr.as_ref()? {
-            ast::Expr::Subquery(sub) => self.pipeline(&sub.pipeline()?, flow),
-            ast::Expr::FunctionCall(call) => {
-                let call = Call::read(self.query, call);
-                self.run(&call, flow, call.at);
-            }
-            ast::Expr::Array(_) => {
+        let at = function.at;
+        match &function.expr()?.is {
+            Kind::Subquery(sub) => self.pipeline(sub.as_ref()?, flow),
+            Kind::Call(call) => self.run(call, flow, call.at),
+            Kind::Array(_) => {
                 let mut folds = Folds::default();
                 self.folded(function, &flow.cols, &mut folds)?;
                 self.grouped(flow, at, Vec::new(), None, folds);

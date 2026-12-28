@@ -6,15 +6,20 @@
 //! Proved (docs/internal/proofs.md): each function reads the rule of [`crate::grammar`] its
 //! contract names, but for a parse that hits a limit and says so.
 
-use super::{Context, SUBSEARCH_WEIGHT_LEVELS, close, eat, is, kind, leaf, on, pipeline, reserved};
+use super::{
+    Context, SUBSEARCH_WEIGHT_LEVELS, begin, close, eat, end, is, is_known_command, kind, leaf, on,
+    pipeline, reserved,
+};
 #[cfg(verus_keep_ghost)]
 use super::{eats, lemma_kinds, ready, tried};
 #[cfg(verus_keep_ghost)]
 use crate::grammar as g;
+#[cfg(verus_keep_ghost)]
+use crate::grammar::pipeline as gp;
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::{CompletedMarker, Marker, Parser};
 #[cfg(verus_keep_ghost)]
-use opentide_parse::{group_follows, touching};
+use opentide_parse::{Cursor, group_follows, touching};
 use vstd::prelude::*;
 
 verus! {
@@ -151,7 +156,8 @@ fn compared_at(p: &Parser<'_>, n: usize) -> bool {
     compares(p, n) || loose(kind(p, n)) || (on(p, n, K::IDENT) && p.nth_text(n) == "IN")
 }
 
-/// `by`, which ends the `where` of a `tstats` (any case), and is no field: `by=1` is a term.
+/// `by` or `groupby`, which ends the `where` of a `tstats` (any case), and is no field: `by=1` is
+/// a term.
 #[verus_spec(r =>
     requires
         ready(*p),
@@ -159,8 +165,13 @@ fn compared_at(p: &Parser<'_>, n: usize) -> bool {
         r ==> p@.live(),
         p@.cut() || r == g::by(p@.toks, p@.pos),
 )]
+#[inline]
 fn at_by(p: &Parser<'_>) -> bool {
-    on(p, 0, K::IDENT) && is(p.current_text(), "by") && !compared_at(p, 1)
+    if !on(p, 0, K::IDENT) {
+        return false;
+    }
+    let word = p.current_text();
+    (is(word, "by") || is(word, "groupby")) && !compared_at(p, 1)
 }
 
 /// That `by` where a term or a value should be: `a OR by b`, `a= by b`.
@@ -233,44 +244,84 @@ fn starts_term_kind(kind: K) -> bool {
         )
 }
 
-/// Whether a macro at the current token is followed by more terms (then the
-/// stage is a search that starts with the macro; alone, it is the stage).
-pub(super) fn more_terms_after_macro(p: &Parser<'_>) -> bool {
-    starts_term_kind(kind(p, 1))
+/// Whether more of the stage follows the macro at the current token: a term, a reserved word or a
+/// comma. Alone, the macro is the stage.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live(),
+        p@.cut() || r == gp::goes_on(p@.toks, p@.pos),
+)]
+pub(super) fn goes_on_after_macro(p: &Parser<'_>) -> bool {
+    let next = kind(p, 1);
+    starts_term_kind(next) || matches!(next, K::COMMA)
+}
+
+/// Whether what follows the current word makes it a field, at the head of a stage.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live(),
+        p@.cut() || r == gp::heads_comparison(p@.toks, p@.pos + 1),
+)]
+pub(super) fn heads_comparison(p: &Parser<'_>) -> bool {
+    compares(p, 1)
+        || loose(kind(p, 1))
+        || (on(p, 1, K::IDENT) && p.nth_text(1) == "IN" && on(p, 2, K::L_PAREN))
 }
 
 /// Whether a subsearch body that starts here is search terms, not a command:
 /// anything but a bare name or a macro (`[ foo ... ]` runs `foo`; `[ a=1 ]`
 /// searches).
-// unproved(pending #5186)
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live(),
+        p@.cut() || r == gp::bare(p@.toks, p@.pos),
+)]
 pub(super) fn starts_bare_head(p: &Parser<'_>) -> bool {
-    match kind(p, 0) {
-        // A macro followed by more terms starts a search; alone it is a command.
-        K::MACRO_TOKEN => more_terms_after_macro(p),
-        K::IDENT => {
-            if matches!(boolean(p), Some(K::NOT_KW)) || directive(p).is_some() {
-                return true;
-            }
-            if super::rest::is_known_command(super::folded(p.current_text()).as_ref()) {
-                return false;
-            }
-            compares(p, 1)
-                || loose(kind(p, 1))
-                || (on(p, 1, K::IDENT) && p.nth_text(1) == "IN" && on(p, 2, K::L_PAREN))
-        }
-        kind => starts_term_kind(kind),
+    if !on(p, 0, K::IDENT) {
+        return starts_term(p) && !on(p, 0, K::MACRO_TOKEN);
     }
+    matches!(boolean(p), Some(K::NOT_KW))
+        || directive(p).is_some()
+        || heads_comparison(p) && !is_known_command(p.current_text())
 }
 
 /// `search [expression]`.
-// unproved(pending #5186)
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, g::search(old(p)@.toks, old(p)@.pos + 1, false, false)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 9nat,
+)]
 pub(super) fn search_command(p: &mut Parser<'_>) {
-    let m = p.start();
-    p.bump_as(K::SEARCH_KW.raw());
+    let m = begin(p, K::SEARCH_KW);
     if starts_expression(p) {
         search_expression_plain(p);
     }
-    m.complete(p, K::SEARCH_COMMAND.raw());
+    end(p, m, K::SEARCH_COMMAND);
+}
+
+/// A macro that stands for a command, and what follows it: what its expansion makes of that, only
+/// the macro says, so it is read as terms.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, g::search(old(p)@.toks, old(p)@.pos, false, false)),
+    decreases old(p)@.left(), 8nat,
+)]
+pub(super) fn macro_stage(p: &mut Parser<'_>) {
+    search_expression(p, K::MACRO_STAGE, false, false);
 }
 
 /// Terms with no `search` keyword. A query's first stage may start with a
@@ -825,29 +876,27 @@ fn glued(p: &mut Parser<'_>) -> bool {
         } else {
             r is Other
         },
+    decreases old(p)@.left(), 4nat,
 )]
 fn after_field(p: &mut Parser<'_>, field: CompletedMarker, stop_by: bool, called: bool) -> Term {
     if called && !at_loose(p) && compared_at(p, 0) {
         p.error("a word that ends in `()` is no field: expected a name");
     }
     if compares(p, 0) {
-        let m = compared(p, field);
-        p.bump();
+        let m = compared(p, field, kind(p, 0));
         let read = comparison_value(p, stop_by);
-        m.complete(p, K::FIELD_VALUE.raw());
+        end(p, m, K::FIELD_VALUE);
         return read;
     }
     if at_loose(p) {
-        let m = compared(p, field);
-        p.bump();
+        let m = compared(p, field, kind(p, 0));
         let read = optional_value(p, stop_by);
-        m.complete(p, K::FIELD_VALUE.raw());
+        end(p, m, K::FIELD_VALUE);
         return read;
     }
     if at_in(p) {
         // After a word that can be a field, `IN` is a keyword: it wants its list.
-        let m = compared(p, field);
-        p.bump_as(K::IN_KW.raw());
+        let m = compared(p, field, K::IN_KW);
         if on(p, 0, K::L_PAREN) {
             value_list_with(p, true);
         } else if on(p, 0, K::MACRO_TOKEN) {
@@ -857,22 +906,25 @@ fn after_field(p: &mut Parser<'_>, field: CompletedMarker, stop_by: bool, called
         } else {
             p.error("expected `(` after `IN`");
         }
-        m.complete(p, K::IN_CLAUSE.raw());
+        end(p, m, K::IN_CLAUSE);
     }
     Term::Other
 }
 
-/// The word that is compared, as a `FIELD_REF`, and the node of the comparison opened before it.
+/// The word that is compared, as a `FIELD_REF`, the node of the comparison opened before it, and
+/// the operator, which is read as `kind`.
 #[verus_spec(
     requires
         ready(*old(p)),
     ensures
         ready(*final(p)),
-        final(p)@.opened(old(p)@),
+        final(p)@.steps(old(p)@),
 )]
-fn compared(p: &mut Parser<'_>, field: CompletedMarker) -> Marker {
+fn compared(p: &mut Parser<'_>, field: CompletedMarker, kind: K) -> Marker {
     let field = field.precede(p);
-    field.complete(p, K::FIELD_REF.raw()).precede(p)
+    let m = field.complete(p, K::FIELD_REF.raw()).precede(p);
+    p.bump_as(kind.raw());
+    m
 }
 
 verus! {
@@ -918,6 +970,7 @@ spec fn compares_here(at: super::Cursor) -> bool {
             final(p)@.pos,
             K::COMMA,
         ) || valued(r, old(p)@.toks, old(p)@.pos),
+    decreases old(p)@.left(), 5nat,
 )]
 fn comparison_value(p: &mut Parser<'_>, stop_by: bool) -> Term {
     if starts_value(p) && !(stop_by && at_early_by(p)) {
@@ -943,6 +996,7 @@ fn comparison_value(p: &mut Parser<'_>, stop_by: bool) -> Term {
         ready(*final(p)),
         final(p)@.follows(old(p)@),
         final(p)@.level(old(p)@),
+    decreases old(p)@.left(), 1nat,
 )]
 fn skipped(p: &mut Parser<'_>) {
     proof_decl! { let ghost begun = p@; }
@@ -987,6 +1041,7 @@ fn skipped(p: &mut Parser<'_>) {
             final(p)@.pos,
             K::COMMA,
         ) || valued(r, old(p)@.toks, old(p)@.pos),
+    decreases old(p)@.left(), 5nat,
 )]
 fn optional_value(p: &mut Parser<'_>, stop_by: bool) -> Term {
     if starts_value(p) && !(stop_by && at_early_by(p)) {
@@ -1022,6 +1077,7 @@ fn starts_value(p: &Parser<'_>) -> bool {
         ready(*final(p)),
         eats(final(p)@, old(p)@, g::value(old(p)@.toks, old(p)@.pos)),
         final(p)@.cut() || valued(r, old(p)@.toks, old(p)@.pos),
+    decreases old(p)@.left(), 4nat,
 )]
 fn value_node(p: &mut Parser<'_>) -> Term {
     let found = directive(p);
@@ -1044,6 +1100,7 @@ fn value_node(p: &mut Parser<'_>) -> Term {
         old(p)@.live() ==> final(p)@.left() < old(p)@.left(),
         final(p)@.cut() || eats(final(p)@, old(p)@, g::value(old(p)@.toks, old(p)@.pos)),
         final(p)@.cut() || valued(r, old(p)@.toks, old(p)@.pos),
+    decreases old(p)@.left(), 3nat,
 )]
 fn value(p: &mut Parser<'_>, found: Option<(K, K)>) -> Term {
     if let Some((node, keyword)) = found {
@@ -1078,6 +1135,8 @@ fn value(p: &mut Parser<'_>, found: Option<(K, K)>) -> Term {
             old(p)@,
             g::value_list(old(p)@.toks, old(p)@.pos, false),
         ),
+        old(p)@.live() ==> final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 7nat,
 )]
 pub(super) fn value_list(p: &mut Parser<'_>) {
     value_list_with(p, false);
@@ -1099,6 +1158,8 @@ pub(super) fn value_list(p: &mut Parser<'_>) {
             old(p)@,
             g::value_list(old(p)@.toks, old(p)@.pos, search),
         ),
+        old(p)@.live() ==> final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 6nat,
 )]
 fn value_list_with(p: &mut Parser<'_>, search: bool) {
     let m = p.start();
@@ -1111,6 +1172,35 @@ fn value_list_with(p: &mut Parser<'_>, search: bool) {
     m.complete(p, K::VALUE_LIST.raw());
 }
 
+/// One value of a list, when one is here.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        tried(final(p)@, old(p)@, r, g::listed_value(old(p)@.toks, old(p)@.pos, search)),
+        r ==> final(p)@.left() < old(p)@.left(),
+        final(p)@.cut() || r == (g::starts_value(old(p)@.toks, old(p)@.pos) && (search
+            || !g::directive(old(p)@.toks, old(p)@.pos) && !g::on(
+            old(p)@.toks,
+            old(p)@.pos,
+            K::L_BRACKET,
+        ))),
+    decreases old(p)@.left(), 4nat,
+)]
+fn listed_value(p: &mut Parser<'_>, search: bool) -> bool {
+    let found = directive(p);
+    if starts_value(p) && (search || found.is_none() && !on(p, 0, K::L_BRACKET)) {
+        let read = value(p, found);
+        if search && matches!(read, Term::Called) {
+            p.error("a list takes no word that ends in `()`: quote it");
+        }
+        true
+    } else {
+        false
+    }
+}
+
 /// The values of a list, and its `)`.
 #[verus_spec(
     requires
@@ -1118,6 +1208,7 @@ fn value_list_with(p: &mut Parser<'_>, search: bool) {
     ensures
         ready(*final(p)),
         final(p)@.reads(old(p)@, g::listed(old(p)@.toks, old(p)@.pos, search)),
+    decreases old(p)@.left(), 5nat,
 )]
 fn listed(p: &mut Parser<'_>, search: bool) {
     proof_decl! {
@@ -1154,12 +1245,7 @@ fn listed(p: &mut Parser<'_>, search: bool) {
     ))]
     loop {
         let comma = any && eat(p, K::COMMA);
-        let found = directive(p);
-        if starts_value(p) && (search || found.is_none() && !on(p, 0, K::L_BRACKET)) {
-            let read = value(p, found);
-            if search && matches!(read, Term::Called) {
-                p.error("a list takes no word that ends in `()`: quote it");
-            }
+        if listed_value(p, search) {
             any = true;
         } else {
             if comma && !(search && on(p, 0, K::R_PAREN)) {
@@ -1183,6 +1269,11 @@ fn listed(p: &mut Parser<'_>, search: bool) {
     ensures
         ready(*final(p)),
         tried(final(p)@, old(p)@, r, g::filter(old(p)@.toks, old(p)@.pos)),
+        r ==> final(p)@.left() < old(p)@.left(),
+        final(p)@.cut() || r == (g::on(old(p)@.toks, old(p)@.pos, K::L_PAREN) || g::filters(
+            old(p)@.toks,
+            old(p)@.pos,
+        )),
     decreases old(p)@.left(), 5nat,
 )]
 pub(super) fn filter_value(p: &mut Parser<'_>) -> bool {
@@ -1226,14 +1317,69 @@ fn group(p: &mut Parser<'_>, stop_by: bool) {
     p.exit();
 }
 
-/// How many levels of `max_depth` a subsearch costs: a level of it is
+/// Enters the levels of `max_depth` a subsearch costs: a level of it is
 /// a pipeline, a stage, a command and a term, a few KB of stack in a debug
-/// build, so a 1 MB stack holds fewer of them than of groups.
-const SUBSEARCH_WEIGHT: u32 = SUBSEARCH_WEIGHT_LEVELS;
+/// build, so a 1 MB stack holds fewer of them than of groups. `false` when a limit is hit.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+    ensures
+        ready(*final(p)),
+        final(p)@.follows(old(p)@),
+        r ==> final(p)@.pos == old(p)@.pos && final(p)@.kept(old(p)@) && final(p)@.depth
+            == old(p)@.depth + SUBSEARCH_WEIGHT_LEVELS,
+        !r ==> final(p)@.cut() && final(p)@.left() < old(p)@.left(),
+)]
+fn enter_subsearch(p: &mut Parser<'_>) -> bool {
+    let mut entered = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            old(p)@.live(),
+            p@.follows(old(p)@),
+            p@.pos == old(p)@.pos,
+            p@.kept(old(p)@),
+            0 <= entered <= SUBSEARCH_WEIGHT_LEVELS,
+            p@.depth == old(p)@.depth + entered,
+        decreases SUBSEARCH_WEIGHT_LEVELS - entered,
+    ))]
+    while entered < SUBSEARCH_WEIGHT_LEVELS {
+        if !p.enter() {
+            leave(p, entered);
+            return false;
+        }
+        entered += 1;
+    }
+    true
+}
 
-/// `[ pipeline ]`; `None` when a limit is hit. Trusted: the pipeline has no reader yet
-/// ([`g::subsearch`]).
-#[verus_verify(external_body)]
+/// Leaves as many `levels`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.quiet(Cursor { depth: final(p)@.depth, ..old(p)@ }),
+        old(p)@.depth >= levels ==> final(p)@.depth == old(p)@.depth - levels,
+)]
+fn leave(p: &mut Parser<'_>, levels: u32) {
+    let mut left = levels;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            left <= levels,
+            p@ == (Cursor { depth: p@.depth, ..old(p)@ }),
+            old(p)@.depth >= levels ==> p@.depth == old(p)@.depth - (levels - left),
+        decreases left,
+    ))]
+    while left > 0 {
+        p.exit();
+        left -= 1;
+    }
+}
+
+/// `[ pipeline ]`; `None` when a limit is hit.
 #[verus_spec(r =>
     requires
         ready(*old(p)),
@@ -1244,24 +1390,17 @@ const SUBSEARCH_WEIGHT: u32 = SUBSEARCH_WEIGHT_LEVELS;
         tried(final(p)@, old(p)@, r is Some, g::subsearch(old(p)@.toks, old(p)@.pos)),
         final(p)@.left() < old(p)@.left(),
         r is None ==> final(p)@.cut(),
+    decreases old(p)@.left(), 0nat,
 )]
 pub(super) fn subsearch(p: &mut Parser<'_>) -> Option<CompletedMarker> {
-    for entered in 0..SUBSEARCH_WEIGHT {
-        if !p.enter() {
-            for _ in 0..entered {
-                p.exit();
-            }
-            return None;
-        }
+    if !enter_subsearch(p) {
+        return None;
     }
-    let m = p.start();
-    p.bump();
+    let m = begin(p, K::L_BRACKET);
     pipeline(p, Context::Subsearch);
     close(p, K::R_BRACKET, "missing `]`");
-    let done = m.complete(p, K::SUBSEARCH.raw());
-    for _ in 0..SUBSEARCH_WEIGHT {
-        p.exit();
-    }
+    let done = end(p, m, K::SUBSEARCH);
+    leave(p, SUBSEARCH_WEIGHT_LEVELS);
     Some(done)
 }
 
@@ -1276,6 +1415,7 @@ pub(super) fn subsearch(p: &mut Parser<'_>) -> Option<CompletedMarker> {
         final(p)@.level(old(p)@),
         old(p)@.live() ==> final(p)@.left() < old(p)@.left(),
         final(p)@.cut() || eats(final(p)@, old(p)@, g::text(old(p)@.toks, old(p)@.pos + 2)),
+    decreases old(p)@.left(), 2nat,
 )]
 fn directive_clause(p: &mut Parser<'_>, node: K, keyword: K) {
     let m = p.start();
@@ -1293,6 +1433,7 @@ fn directive_clause(p: &mut Parser<'_>, node: K, keyword: K) {
     ensures
         ready(*final(p)),
         final(p)@.reads(old(p)@, g::text(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 1nat,
 )]
 pub(super) fn directive_text(p: &mut Parser<'_>) {
     proof_decl! {

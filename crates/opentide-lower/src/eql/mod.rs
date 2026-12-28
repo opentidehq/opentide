@@ -3,22 +3,31 @@
 //! `opentide_eql::reading`.
 //!
 //! Verus: pending #5241
-
 mod condition;
+#[cfg(verus_keep_ghost)]
+mod machine;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
 #[cfg(verus_keep_ghost)]
+mod mirrors;
+#[cfg(verus_keep_ghost)]
+mod nodes;
+mod parts;
+#[cfg(verus_keep_ghost)]
 mod read;
+mod sample;
+mod sequence;
+mod steps;
 pub(crate) mod value;
+#[cfg(verus_keep_ghost)]
+mod whole;
+#[cfg(verus_keep_ghost)]
+mod written;
 
-use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 use opentide_core::ByteSpan;
-use opentide_eql::reading::{
-    Asks, Events, Expr, How, Key, Length, Pipe, Query, Sample, Says, Sequence as Matched, Sign,
-    Term as Written, read,
-};
+use opentide_eql::reading::{Asks, Events, Expr, Key, Pipe, Query, Says, Term as Written, read};
 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
@@ -32,7 +41,7 @@ use opentide_semantics::module as means;
 use opentide_semantics::value::{Record, Text, Value, column, one};
 use vstd::prelude::*;
 
-use self::condition::{Lower, Settled, fields_in, literal_of, settled};
+use self::condition::{Lower, Settled, settled};
 #[cfg(verus_keep_ghost)]
 use self::condition::{asked_of, renamed};
 #[cfg(verus_keep_ghost)]
@@ -41,15 +50,14 @@ use self::meaning::{is_of, matches, selects, value_of};
 use self::read::{
     both, drafts, every, lemma_filter, lemma_placed_test, lemma_same, lemma_source, passes,
 };
-use crate::eql::value::{Literal, wild};
 #[cfg(verus_keep_ghost)]
 use crate::esql::value::doubled;
-use crate::esql::value::{DAY, stored};
+use crate::esql::value::stored;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{
-    Agg, Aggregate, Argument, Boxed, Choice, Constant, Duration, Frame, Keys, Limit, Op, Order,
-    Plan, Predicate, Sequence, Step, Term, Why, int, object,
+    Agg, Aggregate, Argument, Boxed, Constant, Frame, Keys, Limit, Op, Order, Plan, Predicate,
+    Term, Why,
 };
 use crate::index::test;
 use crate::kuery::sources;
@@ -67,9 +75,7 @@ use crate::told::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::words::Case;
-use crate::words::{
-    BoxRows, Dir, Edge, Edges, ListKey, MissingKey, PickKind, Place, StepTies, Truth,
-};
+use crate::words::{BoxRows, Dir, Place, Truth};
 
 /// What EQL means.
 static PROFILE: LazyLock<Profile> = LazyLock::new(|| {
@@ -159,22 +165,6 @@ pub fn lower(source: &str, context: Context<'_>) -> Result<Lowered, Refused> {
     };
     let plan = work.pipes(plan, of, &query.pipes);
     work.lower.s.finish_boxing(plan)
-}
-
-/// Whether a missing event stands before a step of several runs.
-// unproved(pending #5241)
-fn missing_before_runs(terms: &[Written]) -> bool {
-    let mut missing = false;
-    for term in terms {
-        if term.missing {
-            missing = true;
-        } else if missing && term.runs.is_some_and(|runs| runs > 1) {
-            return true;
-        } else {
-            missing = false;
-        }
-    }
-    false
 }
 
 /// Tells the session of every connective of a query, in the order of the query.
@@ -307,7 +297,13 @@ impl Work<'_, '_> {
     spec fn met(self, events: Events) -> read::Asks {
         |w: World, row: Record|
             matches(
-                asked_of(w, self.lower.of_ecs(), self.lower.source@, renamed(self.lower.renamed), row),
+                asked_of(
+                    w,
+                    self.lower.of_ecs(),
+                    self.lower.source@,
+                    renamed(self.lower.renamed),
+                    row,
+                ),
                 category_field(self.context),
                 events,
             )
@@ -317,7 +313,13 @@ impl Work<'_, '_> {
     spec fn in_category(self, name: Text) -> read::Asks {
         |w: World, row: Record|
             is_of(
-                asked_of(w, self.lower.of_ecs(), self.lower.source@, renamed(self.lower.renamed), row),
+                asked_of(
+                    w,
+                    self.lower.of_ecs(),
+                    self.lower.source@,
+                    renamed(self.lower.renamed),
+                    row,
+                ),
                 category_field(self.context),
                 name,
             )
@@ -327,7 +329,13 @@ impl Work<'_, '_> {
     spec fn selected(self, condition: Expr) -> read::Asks {
         |w: World, row: Record|
             selects(
-                asked_of(w, self.lower.of_ecs(), self.lower.source@, renamed(self.lower.renamed), row),
+                asked_of(
+                    w,
+                    self.lower.of_ecs(),
+                    self.lower.source@,
+                    renamed(self.lower.renamed),
+                    row,
+                ),
                 condition,
             )
     }
@@ -344,21 +352,6 @@ impl Work<'_, '_> {
 struct Work<'q, 'c> {
     lower: Lower<'q>,
     context: Context<'c>,
-}
-
-/// A condition of a step that reads nothing but one of its keys.
-struct KeyAsked<'e> {
-    step: usize,
-    place: usize,
-    name: String,
-    part: &'e Expr,
-}
-
-/// The category of a step that is one of its keys.
-struct KeyedCategory<'e> {
-    step: usize,
-    place: usize,
-    name: &'e str,
 }
 
 /// Whether a field holds a category.
@@ -384,16 +377,6 @@ fn in_category(field: Term, name: &str) -> Predicate {
         }
     }
     r
-}
-
-/// The keys of a sequence or a sample.
-struct By {
-    /// What they are.
-    terms: Vec<Term>,
-    /// Those an event has to have.
-    needed: Vec<Term>,
-    /// The field of each.
-    names: Vec<Option<String>>,
 }
 
 #[verus_verify]
@@ -493,395 +476,6 @@ impl Work<'_, '_> {
 }
 
 impl Work<'_, '_> {
-    /// The steps whose category is one of their keys: its place among them.
-    // unproved(pending #5241)
-    fn category_keys<'e>(&self, terms: &'e [Written], keys: &[By]) -> Vec<KeyedCategory<'e>> {
-        let field = self.category();
-        let mut all = Vec::new();
-        for (step, (term, by)) in terms.iter().zip(keys).enumerate() {
-            let category = term.events.as_ref().and_then(|e| e.category.as_ref());
-            let place = by.names.iter().position(|n| n.as_deref() == Some(field));
-            if let (false, Some(category), Some(place)) = (term.missing, category, place) {
-                all.push(KeyedCategory {
-                    step,
-                    place,
-                    name: &category.name,
-                });
-            }
-        }
-        all
-    }
-
-    /// The events of a step that are of the categories the other steps ask of
-    /// this key.
-    // unproved(pending #5241)
-    fn with_categories(
-        &self,
-        mut plan: Plan,
-        step: usize,
-        by: &By,
-        asked: &[KeyedCategory<'_>],
-    ) -> Plan {
-        let mut done: Vec<(usize, &str)> = Vec::new();
-        let own = asked.iter().filter(|one| one.step == step);
-        done.extend(own.map(|one| (one.place, one.name)));
-        for of in asked {
-            let key = by.names.get(of.place).and_then(Option::as_deref);
-            if let Some(key) = key
-                && !done.contains(&(of.place, of.name))
-            {
-                done.push((of.place, of.name));
-                plan = plan.filter(in_category(self.lower.column(key), of.name));
-            }
-        }
-        plan
-    }
-
-    /// Whether a row is of another time than those of some steps.
-    // unproved(pending #5241)
-    fn at_other_times(&self, steps: &[Option<usize>]) -> Predicate {
-        let time = self.time();
-        let each = steps.iter().flatten().map(|n| {
-            let other = Term::field(&time, Some(&(n + 1).to_string()));
-            let own = Term::field(&time, None);
-            let same = Predicate::test(own, Op::Eq(None), vec![other], Truth::False);
-            Predicate::not(same)
-        });
-        Predicate::all(each.collect())
-    }
-
-    /// The column of the time.
-    // unproved(pending #5241)
-    fn time(&self) -> String {
-        match self.context.timestamp {
-            None | Some("@timestamp") => "$time".to_owned(),
-            Some(other) => stored(other),
-        }
-    }
-
-    /// The order of the events: their time, and the field that breaks ties. One
-    /// without a value is before the others.
-    // unproved(pending #5241)
-    fn order(&self) -> Order {
-        let mut keys = vec![(
-            Term::field(&self.time(), None),
-            Dir::Asc.into(),
-            Place::First.into(),
-        )];
-        if let Some(name) = self.context.tiebreaker {
-            let by = Term::field(&stored(name), None);
-            keys.push((by, Dir::Asc.into(), Place::First.into()));
-        }
-        Order(keys)
-    }
-
-    /// The keys of a step: those of the whole query first, then its own.
-    // unproved(pending #5241)
-    fn keys(&self, shared: &[Key], own: &[Key]) -> By {
-        let mut by = By {
-            terms: Vec::new(),
-            needed: Vec::new(),
-            names: Vec::new(),
-        };
-        for key in shared.iter().chain(own) {
-            let term = match &key.field {
-                Some(field) => {
-                    let term = self.lower.column(&field.name);
-                    if !field.optional {
-                        by.needed.push(term.again());
-                    }
-                    by.names.push(Some(field.name.clone()));
-                    term
-                }
-                // Elasticsearch takes only fields.
-                None => {
-                    by.names.push(None);
-                    Term::boxed(Boxed::new(
-                        "by",
-                        Why::Unsupported,
-                        vec![Argument::Of(Term::text(&key.text))],
-                    ))
-                }
-            };
-            by.terms.push(term.at(key.at, &[]));
-        }
-        by
-    }
-
-    /// The events of a step, with the keys the query says each has.
-    // unproved(pending #5241)
-    fn step(&mut self, term: &Written, by: &By, optional: bool, timed: bool) -> Plan {
-        let plan = match &term.events {
-            Some(events) => self.events(events),
-            None => self.source(),
-        };
-        let plan = match self.context.timestamp {
-            // Only a sequence needs the time of its events.
-            Some(name) if timed && name != "@timestamp" => {
-                plan.filter(Predicate::present(self.lower.column(name)))
-            }
-            _ => plan,
-        };
-        if !optional || by.needed.is_empty() {
-            return plan;
-        }
-        let have = by.needed.iter().map(|key| Predicate::present(key.again()));
-        plan.filter(Predicate::all(have.collect()))
-    }
-
-    /// The events of a step that meet what the others ask of their keys.
-    // unproved(pending #5241)
-    fn with_keys(&mut self, mut plan: Plan, step: usize, by: &By, asked: &[KeyAsked<'_>]) -> Plan {
-        let mut done: Vec<(&Expr, usize)> = Vec::new();
-        for of in asked {
-            if let Some(Some(own)) = by.names.get(of.place) {
-                let says = |part: &Expr, place| place == of.place && part.same(of.part);
-                let known = done.iter().any(|&(part, place)| says(part, place));
-                done.push((of.part, of.place));
-                let mine = |one: &KeyAsked<'_>| one.step == step && says(one.part, one.place);
-                if of.step == step || known || asked.iter().any(mine) {
-                    continue;
-                }
-                self.lower.renamed = Some((of.name.clone(), own.clone()));
-                plan = plan.filter(self.lower.filter(of.part));
-                self.lower.renamed = None;
-            }
-        }
-        plan
-    }
-
-    /// A sequence that is not lowered, whole: one that only both ends rule out,
-    /// one whose steps have keys that do not pair up, which Elasticsearch refuses,
-    /// or one with a tiebreaker and a missing event before several runs.
-    // unproved(pending #5241)
-    fn unread_sequence(&mut self, sequence: &Matched, at: ByteSpan) -> Plan {
-        let of = Argument::Of(Term::text(&sequence.text));
-        let of = Boxed::new("sequence", Why::Unsupported, vec![of]);
-        let plan = Plan::boxed(of, vec![self.source()], BoxRows::Any);
-        self.placed(plan, at)
-    }
-
-    /// A sample that is not lowered: one whose steps read keys that are alike in
-    /// some and not in others, or unlike ones where one may be missing, or one that
-    /// asks something of its keys where each may be missing.
-    // unproved(pending #5241)
-    fn unread_sample(&mut self, sample: &Sample, at: ByteSpan) -> Plan {
-        let of = Argument::Of(Term::text(&sample.text));
-        let of = Boxed::new("sample", Why::Unsupported, vec![of]);
-        let plan = Plan::boxed(of, vec![self.source()], BoxRows::Any);
-        self.placed(plan, at)
-    }
-
-    /// Whether a step or `until` loses its alternatives: Elasticsearch puts what
-    /// else it asks of a step beside them, and they then need not hold.
-    // unproved(pending #5241)
-    fn loses_or(&self, sequence: &Matched, terms: &[Written]) -> bool {
-        let by = sequence.by.as_slice();
-        let step = terms.iter().enumerate().any(|(n, term)| {
-            open_or(term.events.as_ref())
-                && by.iter().chain(&term.by).all(optional_key)
-                && !self.asked_of_step(by, terms, n)
-        });
-        let until = sequence.until.as_ref();
-        step || until.is_some_and(|until| open_or(until.events.as_ref()))
-    }
-
-    /// Whether another step's category or condition is asked of step `n` too.
-    // unproved(pending #5241)
-    fn asked_of_step(&self, by: &[Key], terms: &[Written], n: usize) -> bool {
-        !terms[n].missing
-            && terms.iter().enumerate().any(|(m, term)| {
-                if m == n || term.missing {
-                    return false;
-                }
-                let keys: Vec<&str> = by.iter().chain(&term.by).map(name_of).collect();
-                let events = term.events.as_ref();
-                events.is_some_and(|e| e.category.is_some() && keys.contains(&self.category()))
-                    || conjuncts(events)
-                        .into_iter()
-                        .any(|part| is_shared(part, &keys))
-            })
-    }
-
-    /// The step of a missing event. It is looked for by time alone, so one at
-    /// the time of an event beside it is not between them.
-    // unproved(pending #5241)
-    fn forbidden(&self, step: Step, terms: &[Written], n: usize) -> Step {
-        let step = step.forbidden().with("ties", StepTies::Apart);
-        // The field that breaks ties does not put it between them either. A step
-        // that finds nothing has no time, so these are the nearest that find an
-        // event. Of a step of several, a forbidden step reads the last row,
-        // which is the one beside it on this side.
-        let before = terms[..n].iter().rposition(|t| !t.missing);
-        let after = terms[n..].iter().position(|t| !t.missing).map(|k| n + k);
-        match self.context.tiebreaker {
-            Some(_) => step.only(self.at_other_times(&[before, after])),
-            None => step,
-        }
-    }
-
-    // unproved(pending #5241)
-    fn sequence(&mut self, sequence: &Matched, at: ByteSpan) -> Plan {
-        let written = sequence.terms.as_slice();
-        let all = stages_of(sequence);
-        let terms = all.as_slice();
-        let optional = may_be_missing(&sequence.by, terms)
-            || sequence.until.iter().any(|term| any_optional(&term.by));
-        if let [first, .., last] = written
-            && first.missing
-            && last.missing
-        {
-            // Only both events together rule such a sequence out, which no
-            // forbidden step says.
-            return self.unread_sequence(sequence, at);
-        }
-        // A forbidden step reads the last row of a step of several, and the time
-        // of its first is what a missing event before it is told apart by.
-        if self.context.tiebreaker.is_some() && missing_before_runs(terms) {
-            return self.unread_sequence(sequence, at);
-        }
-        // A step that loses its alternatives reads every event.
-        if self.loses_or(sequence, terms) {
-            return self.unread_sequence(sequence, at);
-        }
-        let mut keys = Vec::new();
-        for term in terms {
-            keys.push(self.keys(&sequence.by, &term.by));
-        }
-        let last = sequence
-            .until
-            .as_ref()
-            .map(|term| self.keys(&sequence.by, &term.by));
-        if !pair_up(&keys, last.as_ref()) {
-            return self.unread_sequence(sequence, at);
-        }
-        let of_keys = of_keys(terms, &keys);
-        let categories = self.category_keys(terms, &keys);
-        let mut steps = Vec::new();
-        let mut keyed = false;
-        for (n, (term, by)) in terms.iter().zip(keys).enumerate() {
-            keyed |= !by.terms.is_empty();
-            let events = self.step(term, &by, optional, true);
-            // A missing event is not asked what the others ask of their keys.
-            let events = if term.missing {
-                events
-            } else {
-                let events = self.with_categories(events, n, &by, &categories);
-                self.with_keys(events, n, &by, &of_keys)
-            };
-            let events = self.placed(events, term.at);
-            let step = Step::new(&(n + 1).to_string(), events, by.terms);
-            let step = match term.runs {
-                Some(runs) if runs > 1 => step.with("times", int(runs)),
-                _ => step,
-            };
-            let step = if term.missing {
-                self.forbidden(step, terms, n)
-            } else {
-                step
-            };
-            steps.push(step);
-        }
-        let within = sequence.within.as_ref().map(|written| {
-            let within = match nanoseconds(written) {
-                Some(length) => Limit::stated(Duration(length)),
-                None => Limit::any(&self.lower.unknown("maxspan", None), None),
-            };
-            (within, Edge::Stays.into())
-        });
-        let last_missing = terms.last().is_some_and(|term| term.missing);
-        let ties = self.lower.unknown("ties", None);
-        let mut plan = Plan::sequence(
-            steps,
-            Sequence {
-                order: self.order(),
-                ties: Choice::open(&ties, StepTies::Pick, StepTies::Apart),
-                within,
-                pick: PickKind::Pending.into(),
-                missing_key: keyed.then(|| missing_key(optional)),
-            },
-        );
-        if keyed {
-            plan = plan.with("list_key", ListKey::Each);
-        }
-        if last_missing {
-            plan = plan.with("settled", false);
-        }
-        if let (Some(term), Some(by)) = (&sequence.until, last) {
-            // `until` is read without a value of a key too.
-            let events = self.step(term, &by, false, true);
-            let events = self.placed(events, term.at);
-            let by =
-                crate::form::list(by.terms.into_iter().map(crate::form::Value::json).collect());
-            let edge = self.lower.unknown("until", None);
-            let edges = Choice::open(&edge, Edges::Open, Edges::RightOpen);
-            let until = object(vec![
-                ("input", crate::form::Value::json(events)),
-                ("by", by),
-                ("edges", crate::form::Value::json(edges)),
-            ]);
-            plan = plan.with("until", until);
-        }
-        self.placed(plan, at)
-    }
-
-    // unproved(pending #5241)
-    fn sample(&mut self, sample: &Sample, at: ByteSpan) -> Plan {
-        let terms = sample.terms.as_slice();
-        let optional = may_be_missing(&sample.by, terms);
-        let same = same_keys(sample);
-        if !same && (optional || !unlike_keys(sample)) {
-            return self.unread_sample(sample, at);
-        }
-        let mut keys = Vec::new();
-        for term in terms {
-            keys.push(self.keys(&sample.by, &term.by));
-        }
-        let of_keys = of_keys(terms, &keys);
-        let categories = self.category_keys(terms, &keys);
-        let given = !categories.is_empty() || !of_keys.is_empty();
-        if given && keys.iter().all(|by| by.needed.is_empty()) {
-            // Where every key may be missing, how each step is written decides whether
-            // Elasticsearch asks it what another asks of a key.
-            return self.unread_sample(sample, at);
-        }
-        let mut steps = Vec::new();
-        let mut keyed = false;
-        for (n, (term, by)) in terms.iter().zip(keys).enumerate() {
-            keyed |= !by.terms.is_empty();
-            let events = self.step(term, &by, optional, false);
-            let events = self.with_categories(events, n, &by, &categories);
-            let events = self.with_keys(events, n, &by, &of_keys);
-            let events = self.placed(events, term.at);
-            let step = Step::new(&(n + 1).to_string(), events, by.terms);
-            steps.push(step);
-        }
-        let plan = Plan::sequence(
-            steps,
-            Sequence {
-                // A sample has no order: it reads events without a time too.
-                order: Order(vec![(
-                    Term::field("$time", None),
-                    Dir::Asc.into(),
-                    Place::First.into(),
-                )]),
-                ties: StepTies::Together.into(),
-                within: None,
-                pick: PickKind::One.into(),
-                missing_key: keyed.then(|| missing_key(optional)),
-            },
-        )
-        .with("in_order", false);
-        // An event is two of the steps only where their key fields differ.
-        let plan = if same { plan } else { plan.with("reuse", true) };
-        let plan = if keyed {
-            plan.with("list_key", ListKey::Each)
-        } else {
-            plan
-        };
-        self.placed(plan, at)
-    }
-
     /// `| head 5` and `| tail 5`.
     ///
     /// Sequences are in the order they ended. Of events, a pipe that is not of
@@ -930,7 +524,7 @@ impl Work<'_, '_> {
     /// The order of events, or the same from the latest.
     // unproved(pending #5241)
     fn towards(&self, latest: bool) -> Order {
-        let mut order = self.order();
+        let mut order = self.ordered(Place::First);
         for (_, dir, place) in &mut order.0 {
             *dir = towards(latest).into();
             *place = if latest { Place::Last } else { Place::First }.into();
@@ -951,254 +545,6 @@ impl Work<'_, '_> {
     }
 }
 
-/// The most runs Elasticsearch takes of a step.
-const MOST_RUNS: i64 = 100;
-
-/// The steps that are matched: `until [..] with runs=n` is that many steps less
-/// one, and then `until`.
-// unproved(pending #5241)
-fn stages_of(sequence: &Matched) -> Vec<Written> {
-    let mut all = sequence.terms.clone();
-    if let Some(until) = &sequence.until {
-        let mut one = until.clone();
-        one.runs = None;
-        // beyond: Elasticsearch refuses more than 100 runs.
-        for _ in 1..until.runs.unwrap_or(1).min(MOST_RUNS) {
-            all.push(one.clone());
-        }
-    }
-    all
-}
-
-/// The field a key is.
-// unproved(pending #5241)
-fn name_of(key: &Key) -> &str {
-    key.field.as_ref().map_or(&key.text, |field| &field.name)
-}
-
-/// `?field`: a key that an event may be without.
-// unproved(pending #5241)
-fn optional_key(key: &Key) -> bool {
-    key.field.as_ref().is_some_and(|field| field.optional)
-}
-
-/// The key fields of a step of a sample.
-fn key_set<'s>(sample: &'s Sample, term: &'s Written) -> BTreeSet<&'s str> {
-    sample.by.iter().chain(&term.by).map(name_of).collect()
-}
-
-/// Whether every step of a sample reads the same key fields.
-// unproved(pending #5241)
-fn same_keys(sample: &Sample) -> bool {
-    let mut sets = sample.terms.iter().map(|term| key_set(sample, term));
-    let first = sets.next();
-    sets.all(|set| Some(&set) == first.as_ref())
-}
-
-/// Whether no two steps of a sample read the same key fields.
-// unproved(pending #5241)
-fn unlike_keys(sample: &Sample) -> bool {
-    let mut seen = BTreeSet::new();
-    sample
-        .terms
-        .iter()
-        .all(|term| seen.insert(key_set(sample, term)))
-}
-
-/// The parts of a step's condition that `and` joins.
-// unproved(pending #5241)
-fn conjuncts(events: Option<&Events>) -> Vec<&Expr> {
-    let condition = events.and_then(|e| e.condition.as_ref());
-    match condition {
-        Some(condition) => match &condition.says {
-            Says::And(parts) => parts.iter().collect(),
-            _ => vec![condition],
-        },
-        None => Vec::new(),
-    }
-}
-
-/// Whether Elasticsearch asks a part of a step's condition of the other steps
-/// too: one that reads nothing but their keys, and has no `or`.
-// unproved(pending #5241)
-fn is_shared(part: &Expr, keys: &[&str]) -> bool {
-    let fields = fields_in(part);
-    !fields.is_empty()
-        && !alternative(part)
-        && fields.iter().all(|(name, _)| keys.contains(&name.as_str()))
-}
-
-/// Whether a list is one that Elasticsearch writes as an `or`: of `:`, `in~` and
-/// `like~` any of two or more, of `like` one with a wildcard.
-// unproved(pending #5241)
-fn several(how: How, values: &[Expr]) -> bool {
-    values.len() > 1
-        && match how {
-            How::Is | How::InFold | How::LikeFold => true,
-            How::Like => values
-                .iter()
-                .any(|v| matches!(&v.says, Says::Text(text) if wild(text))),
-            _ => false,
-        }
-}
-
-/// Whether an `or` is left in a condition as Elasticsearch rewrites it.
-// unproved(pending #5241)
-fn alternative(node: &Expr) -> bool {
-    match &node.says {
-        Says::Or(arms) => !is_one_in(arms),
-        Says::Among { how, values, .. } if several(*how, values) => true,
-        _ => node.parts().into_iter().any(alternative),
-    }
-}
-
-/// The field that `name == literal` or `name in (...)` compares.
-// unproved(pending #5241)
-fn equated(node: &Expr) -> Option<&str> {
-    let literal = |e: &Expr| literal_of(e).is_some_and(|l| l != Literal::Null);
-    match &node.says {
-        Says::Compare(left, Sign::Eq, right) => match (&left.says, &right.says) {
-            (Says::Field { name, .. }, _) if literal(right) => Some(name),
-            (_, Says::Field { name, .. }) if literal(left) => Some(name),
-            _ => None,
-        },
-        Says::Among {
-            of,
-            negated: false,
-            how: How::In,
-            ..
-        } => match &of.says {
-            Says::Field { name, .. } => Some(name),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
-/// Whether the arms of an `or` are one `in`: each is never true or an equality of
-/// one field.
-// unproved(pending #5241)
-fn is_one_in(arms: &[Expr]) -> bool {
-    let mut field = None;
-    for arm in arms {
-        if settled(arm) == Settled::Is(false) {
-            continue;
-        }
-        let Some(name) = equated(arm) else {
-            return false;
-        };
-        if *field.get_or_insert(name) != name {
-            return false;
-        }
-    }
-    true
-}
-
-/// The condition that `== true` and the like stand beside, and whether it is to hold.
-// unproved(pending #5241)
-fn beside_truth<'e>(left: &'e Expr, sign: Sign, right: &'e Expr) -> Option<(&'e Expr, bool)> {
-    let (of, truth) = match (&left.says, &right.says) {
-        (_, Says::Bool(truth)) => (left, *truth),
-        (Says::Bool(truth), _) => (right, *truth),
-        _ => return None,
-    };
-    match sign {
-        Sign::Eq => Some((of, truth)),
-        Sign::Ne => Some((of, !truth)),
-        _ => None,
-    }
-}
-
-/// Whether Elasticsearch asks a condition as alternatives and nothing else.
-// unproved(pending #5241)
-fn bare_or(node: &Expr) -> bool {
-    match &node.says {
-        Says::Or(_) => alternative(node),
-        // A part that is always true goes, and what each of the others allows may be
-        // taken out of them.
-        Says::And(parts) => {
-            let mut left = parts.iter().filter(|p| settled(p) == Settled::No);
-            left.next().is_some_and(bare_or) && left.all(bare_or)
-        }
-        Says::Not(of) => negated_or(of),
-        Says::Compare(left, sign, right) => match beside_truth(left, *sign, right) {
-            Some((of, true)) => bare_or(of),
-            Some((of, false)) => negated_or(of),
-            None => false,
-        },
-        Says::Among {
-            negated: false,
-            how,
-            values,
-            ..
-        } => several(*how, values),
-        _ => false,
-    }
-}
-
-/// The same for `not` of an expression.
-// unproved(pending #5241)
-fn negated_or(node: &Expr) -> bool {
-    match &node.says {
-        Says::And(parts) => {
-            let left = parts.iter().filter(|p| settled(p) != Settled::Is(true));
-            left.count() > 1
-        }
-        Says::Not(of) => bare_or(of),
-        Says::Compare(left, sign, right) => match beside_truth(left, *sign, right) {
-            Some((of, true)) => negated_or(of),
-            Some((of, false)) => bare_or(of),
-            None => false,
-        },
-        Says::Among {
-            negated: true,
-            how,
-            values,
-            ..
-        } => several(*how, values),
-        _ => false,
-    }
-}
-
-/// Whether the brackets name no category and ask alternatives alone.
-// unproved(pending #5241)
-fn open_or(events: Option<&Events>) -> bool {
-    events.is_some_and(|events| {
-        events.category.is_none() && events.condition.as_ref().is_some_and(bare_or)
-    })
-}
-
-/// What the steps ask of nothing but a key. Elasticsearch asks each of every
-/// step, which matters where an event has several values of the key. A missing
-/// event asks nothing.
-// unproved(pending #5241)
-fn of_keys<'e>(terms: &'e [Written], keys: &[By]) -> Vec<KeyAsked<'e>> {
-    let mut all = Vec::new();
-    for (step, (term, by)) in terms.iter().zip(keys).enumerate() {
-        if term.missing {
-            continue;
-        }
-        for part in conjuncts(term.events.as_ref()) {
-            // What has an `or` is asked of its own step only.
-            if alternative(part) {
-                continue;
-            }
-            let fields = fields_in(part);
-            let [(name, _)] = fields.as_slice() else {
-                continue;
-            };
-            let place = by.names.iter().position(|n| n.as_ref() == Some(name));
-            all.extend(place.map(|place| KeyAsked {
-                step,
-                place,
-                name: name.clone(),
-                part,
-            }));
-        }
-    }
-    all
-}
-
 /// A pipe that is not lowered.
 // unproved(pending #5241)
 fn boxed(plan: Plan, pipe: &Pipe) -> Plan {
@@ -1208,58 +554,6 @@ fn boxed(plan: Plan, pipe: &Pipe) -> Plan {
     Plan::boxed(of, vec![plan], BoxRows::Any)
 }
 
-/// Whether one of some keys may be missing (`?user.id`).
-// unproved(pending #5241)
-fn any_optional(keys: &[Key]) -> bool {
-    keys.iter()
-        .any(|key| key.field.as_ref().is_some_and(|field| field.optional))
-}
-
-/// Whether a key of the query or of one of some steps may be missing.
-// unproved(pending #5241)
-fn may_be_missing(shared: &[Key], terms: &[Written]) -> bool {
-    any_optional(shared) || terms.iter().any(|term| any_optional(&term.by))
-}
-
-/// The nanoseconds of a `maxspan`.
-// unproved(pending #5241)
-fn nanoseconds(length: &Length) -> Option<i64> {
-    let count: i64 = length.count.parse().ok()?;
-    let unit = length.unit.as_deref()?;
-    let unit = if unit == "ms" {
-        1_000_000
-    } else if unit == "s" {
-        1_000_000_000
-    } else if unit == "m" {
-        60_000_000_000
-    } else if unit == "h" {
-        DAY / 24
-    } else if unit == "d" {
-        DAY
-    } else {
-        return None;
-    };
-    count.checked_mul(unit)
-}
-
-/// Whether every step has as many keys as every other, the one after `until`
-/// too.
-// unproved(pending #5241)
-fn pair_up(steps: &[By], until: Option<&By>) -> bool {
-    let count = steps.first().or(until).map(|by| by.terms.len());
-    let mut steps = steps.iter().chain(until);
-    steps.all(|by| Some(by.terms.len()) == count)
-}
-
 const fn towards(latest: bool) -> Dir {
     if latest { Dir::Desc } else { Dir::Asc }
-}
-
-// unproved(pending #5241)
-fn missing_key(optional: bool) -> Choice<MissingKey> {
-    if optional {
-        MissingKey::Same.into()
-    } else {
-        MissingKey::Drop.into()
-    }
 }

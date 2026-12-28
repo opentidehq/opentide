@@ -629,6 +629,60 @@ impl Lower<'_, '_> {
         r
     }
 
+    /// A function that asks which networks an address is in.
+    #[verus_spec(r =>
+        ensures
+            match networks_of(f) {
+                Some(networks) => r matches Some(is) && forall|q: Asked, w: World, here: Scope, v: Value|
+                    #![trigger self.fits(q, w, here), worth(w, of, here, v)]
+                    self.fits(q, w, here) && worth(w, of, here, v)
+                        ==> true_when(w, is, here, meaning::in_one(q, v, networks)),
+                None => r is None,
+            },
+    )]
+    fn address(&self, f: Function, of: Term, at: ByteSpan) -> Option<Predicate> {
+        Some(match f {
+            Function::IsIp => {
+                let networks = ["0.0.0.0/0", "::/0"];
+                let r = self.in_one(of, &networks, at);
+                proof! { assert(networks@.map_values(|n: &str| n@) =~= seq!["0.0.0.0/0"@, "::/0"@]); }
+                r
+            }
+            Function::IsIpv4 => {
+                let networks = ["0.0.0.0/0"];
+                let r = self.in_one(of, &networks, at);
+                proof! { assert(networks@.map_values(|n: &str| n@) =~= seq!["0.0.0.0/0"@]); }
+                r
+            }
+            Function::IsIpv6 => {
+                let networks = ["::/0"];
+                let r = self.in_one(of, &networks, at);
+                proof! { assert(networks@.map_values(|n: &str| n@) =~= seq!["::/0"@]); }
+                r
+            }
+            Function::IsRfc1918 => {
+                let networks = [
+                    "10.0.0.0/8",
+                    "172.16.0.0/12",
+                    "192.168.0.0/16",
+                    "127.0.0.0/8",
+                ];
+                let r = self.in_one(of, &networks, at);
+                proof! {
+                    assert(networks@.map_values(|n: &str| n@) =~= seq!["10.0.0.0/8"@, "172.16.0.0/12"@, "192.168.0.0/16"@, "127.0.0.0/8"@]);
+                }
+                r
+            }
+            Function::IsRfc4193 => {
+                let networks = ["fc00::/7"];
+                let r = self.in_one(of, &networks, at);
+                proof! { assert(networks@.map_values(|n: &str| n@) =~= seq!["fc00::/7"@]); }
+                r
+            }
+            _ => return None,
+        })
+    }
+
     /// A function that is a test.
     #[verus_spec(r =>
         ensures
@@ -668,24 +722,6 @@ impl Lower<'_, '_> {
             Function::Bool => self.truthy_bool(of, at),
             Function::IsEmpty => self.empty(of, at),
             Function::IsBlank => self.blank(of, at),
-            Function::IsIp => {
-                let networks = ["0.0.0.0/0", "::/0"];
-                let r = self.in_one(of, &networks, at);
-                proof! { assert(networks@.map_values(|n: &str| n@) =~= seq!["0.0.0.0/0"@, "::/0"@]); }
-                r
-            }
-            Function::IsIpv4 => {
-                let networks = ["0.0.0.0/0"];
-                let r = self.in_one(of, &networks, at);
-                proof! { assert(networks@.map_values(|n: &str| n@) =~= seq!["0.0.0.0/0"@]); }
-                r
-            }
-            Function::IsIpv6 => {
-                let networks = ["::/0"];
-                let r = self.in_one(of, &networks, at);
-                proof! { assert(networks@.map_values(|n: &str| n@) =~= seq!["::/0"@]); }
-                r
-            }
             Function::InSubnet => {
                 let network = terms[1].again();
                 proof! {
@@ -696,26 +732,7 @@ impl Lower<'_, '_> {
                 }
                 self.in_subnet(of, network, at)
             }
-            Function::IsRfc1918 => {
-                let networks = [
-                    "10.0.0.0/8",
-                    "172.16.0.0/12",
-                    "192.168.0.0/16",
-                    "127.0.0.0/8",
-                ];
-                let r = self.in_one(of, &networks, at);
-                proof! {
-                    assert(networks@.map_values(|n: &str| n@) =~= seq!["10.0.0.0/8"@, "172.16.0.0/12"@, "192.168.0.0/16"@, "127.0.0.0/8"@]);
-                }
-                r
-            }
-            Function::IsRfc4193 => {
-                let networks = ["fc00::/7"];
-                let r = self.in_one(of, &networks, at);
-                proof! { assert(networks@.map_values(|n: &str| n@) =~= seq!["fc00::/7"@]); }
-                r
-            }
-            _ => return None,
+            _ => return self.address(f, of, at),
         })
     }
 
@@ -1271,6 +1288,20 @@ proof fn lemma_after(done: Text, next: Text, rest: Option<Text>)
     }
 }
 
+/// The networks that a function asks an address of. `None` for another function.
+spec fn networks_of(f: Function) -> Option<Seq<Text>> {
+    match f {
+        Function::IsIp => Some(seq!["0.0.0.0/0"@, "::/0"@]),
+        Function::IsIpv4 => Some(seq!["0.0.0.0/0"@]),
+        Function::IsIpv6 => Some(seq!["::/0"@]),
+        Function::IsRfc1918 => Some(
+            seq!["10.0.0.0/8"@, "172.16.0.0/12"@, "192.168.0.0/16"@, "127.0.0.0/8"@],
+        ),
+        Function::IsRfc4193 => Some(seq!["fc00::/7"@]),
+        _ => None,
+    }
+}
+
 /// Letter case as it is written.
 spec fn meaning_case() -> Case {
     Case::Exact
@@ -1414,6 +1445,7 @@ spec fn comes(e: Env, f: means::Function, values: Seq<Value>, v: Value) -> bool 
 }
 
 /// A function with no part of its own gives what `core` says of one that does the same.
+#[verifier::rlimit(40)]
 proof fn lemma_core(e: Env, f: means::Function, g: means::Function, values: Seq<Value>)
     requires
         closed_off(g),
@@ -2119,13 +2151,6 @@ proof fn lemma_nothing(e: Env, own: Map<Text, Text>, t: means::Test)
 {
 }
 
-/// Nothing meets what is missing.
-proof fn lemma_nothing_is_met(e: Env, own: Map<Text, Text>, t: means::Test)
-    ensures
-        forall|a: Value| !(#[trigger] compare(e, own, t, a, Value::Missing) is True),
-{
-}
-
 /// What `any` says of some.
 proof fn lemma_any_of(of: Seq<Truth>)
     ensures
@@ -2249,30 +2274,42 @@ proof fn lemma_one_list(e: Env, own: Map<Text, Text>, t: means::Test, items: Seq
 {
     hide(compare);
     let against = compared_with(seq![of], Elements::Any);
-    let each = |v: Value|
-        match one(v) {
-            Value::List(items) => if items.len() == 0 {
-                seq![Value::Missing]
-            } else {
-                items
-            },
-            v => seq![v],
-        };
-    let whole = seq![of].map_values(each);
-    assert(whole =~= seq![each(of)]);
-    assert(whole.drop_first() =~= Seq::empty());
-    assert(against =~= each(of)) by {
-        reveal_with_fuel(Seq::flatten, 2);
-        assert(whole.first() == each(of));
-        assert(each(of) + Seq::<Value>::empty() =~= each(of));
-    }
     let right = listed(one(of));
-    if one(of) is List && one(of)->List_0.len() == 0 {
-        assert(right.len() == 0);
-        assert(against =~= seq![Value::Missing]);
-        lemma_nothing_is_met(e, own, t);
-    } else {
-        assert(against =~= right);
+    if exists|i: int, j: int|
+        0 <= i < items.len() && 0 <= j < against.len() && #[trigger] compare(
+            e,
+            own,
+            t,
+            items[i],
+            against[j],
+        ) is True {
+        let (i, j) = choose|i: int, j: int|
+            0 <= i < items.len() && 0 <= j < against.len() && #[trigger] compare(
+                e,
+                own,
+                t,
+                items[i],
+                against[j],
+            ) is True;
+        super::compared::lemma_meets_elements(e, own, t, items[i], of);
+    }
+    if exists|i: int, j: int|
+        0 <= i < items.len() && 0 <= j < right.len() && #[trigger] compare(
+            e,
+            own,
+            t,
+            items[i],
+            right[j],
+        ) is True {
+        let (i, j) = choose|i: int, j: int|
+            0 <= i < items.len() && 0 <= j < right.len() && #[trigger] compare(
+                e,
+                own,
+                t,
+                items[i],
+                right[j],
+            ) is True;
+        super::compared::lemma_meets_elements(e, own, t, items[i], of);
     }
 }
 

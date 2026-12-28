@@ -10,8 +10,14 @@
 
 use crate::parser::expr::{ADDITIVE, AND, COMPARISON, MULTIPLICATIVE, NEGATION, OR};
 use crate::syntax::SyntaxKind as K;
-use opentide_parse::{Tok, touching};
+use opentide_parse::{Lexeme, Tok, tokens_in, touching};
 use vstd::prelude::*;
+
+pub mod pipeline;
+pub mod rest;
+pub mod stats;
+pub mod table;
+pub mod words;
 
 verus! {
 
@@ -26,12 +32,34 @@ pub open spec fn ahead(t: Seq<Tok>, i: int, end: int) -> bool {
     0 <= i < end <= t.len()
 }
 
+/// The kinds no rule sees: white space, comments, and the end's own kind.
+pub open spec fn unread() -> ISet<u16> {
+    ISet::new(|k: u16| k == K::WHITESPACE.code() || k == K::COMMENT.code() || k == K::EOF.code())
+}
+
+/// The tokens a parse of `source`, cut into `lexemes`, reads.
+pub open spec fn tokens(source: Seq<char>, lexemes: Seq<Lexeme>) -> Seq<Tok> {
+    tokens_in(source, lexemes, unread())
+}
+
 /// How many tokens are left at `i`.
 pub open spec fn left(t: Seq<Tok>, i: int) -> nat {
-    if 0 <= i <= t.len() {
+    if i <= t.len() {
         (t.len() - i) as nat
     } else {
         0
+    }
+}
+
+/// Where a rule from `i` ended, for the rule after it, which may be empty: never before `i`.
+pub open spec fn onward(i: int, end: Option<int>) -> Option<int> {
+    match end {
+        Some(e) => if i <= e {
+            Some(e)
+        } else {
+            None
+        },
+        None => None,
     }
 }
 
@@ -378,7 +406,9 @@ pub open spec fn opens(t: Seq<Tok>, i: int) -> bool {
 
 // ---- `where` and `eval`
 /// `expr?`, what `where` takes: a token no expression starts with ends the command there.
-pub open spec fn condition(t: Seq<Tok>, i: int) -> Option<int> {
+pub open spec fn condition(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 21nat,
+{
     if starts(t, i) {
         expr(t, i, OR as int)
     } else {
@@ -388,7 +418,7 @@ pub open spec fn condition(t: Seq<Tok>, i: int) -> Option<int> {
 
 /// `assignments: item ("," item)*`, what `eval` takes.
 pub open spec fn assignments(t: Seq<Tok>, i: int) -> Option<int>
-    decreases left(t, i),
+    decreases left(t, i), 23nat,
 {
     match item(t, i) {
         Some(e) => if ahead(t, i, e) && on(t, e, K::COMMA) {
@@ -402,7 +432,9 @@ pub open spec fn assignments(t: Seq<Tok>, i: int) -> Option<int>
 
 /// `item: assignment | expr`, the expression only where a macro leads it: the macro may stand for
 /// the assignment, its name or its start.
-pub open spec fn item(t: Seq<Tok>, i: int) -> Option<int> {
+pub open spec fn item(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 22nat,
+{
     if on(t, i, K::MACRO_TOKEN) {
         expr(t, i, OR as int)
     } else {
@@ -412,7 +444,9 @@ pub open spec fn item(t: Seq<Tok>, i: int) -> Option<int> {
 
 /// `assignment: "-"? (IDENT | DYNAMIC_NAME | TEMPLATE_NAME | STRING) "=" expr`, the `-` touching
 /// the name.
-pub open spec fn assignment(t: Seq<Tok>, i: int) -> Option<int> {
+pub open spec fn assignment(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 21nat,
+{
     let name = if on(t, i, K::MINUS) && on(t, i + 1, K::IDENT) && on(t, i + 2, K::EQ) && touching(
         t,
         i,
@@ -421,8 +455,26 @@ pub open spec fn assignment(t: Seq<Tok>, i: int) -> Option<int> {
     } else {
         i
     };
-    if assignable(t, name) && on(t, name + 1, K::EQ) {
-        expr(t, name + 2, OR as int)
+    assigned(t, name)
+}
+
+/// An assignment from its name on.
+pub open spec fn assigned(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 20nat,
+{
+    if assignable(t, i) {
+        equated(t, i + 1)
+    } else {
+        None
+    }
+}
+
+/// `"=" expr`.
+pub open spec fn equated(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 19nat,
+{
+    if on(t, i, K::EQ) {
+        expr(t, i + 1, OR as int)
     } else {
         None
     }
@@ -450,8 +502,9 @@ pub open spec fn compared(t: Seq<Tok>, i: int) -> bool {
 }
 
 /// Whether token `i` is the `by` that ends the `where` of a `tstats`, in any case: no field.
+/// `groupby` is the same word there.
 pub open spec fn by(t: Seq<Tok>, i: int) -> bool {
-    word(t, i, "by"@) && !compared(t, i + 1)
+    (word(t, i, "by"@) || word(t, i, "groupby"@)) && !compared(t, i + 1)
 }
 
 /// Whether token `i` is that `by` where a term or a value should be. Splunk looks for it between
@@ -512,7 +565,9 @@ pub open spec fn starts_search(t: Seq<Tok>, i: int) -> bool {
 ///
 /// With `stop`, a `by` after a term ends it (the `where` of a `tstats`). With `free`, in a group and
 /// in the `where` of a command, a comma may touch what it separates.
-pub open spec fn search(t: Seq<Tok>, i: int, stop: bool, free: bool) -> Option<int> {
+pub open spec fn search(t: Seq<Tok>, i: int, stop: bool, free: bool) -> Option<int>
+    decreases left(t, i), 10nat,
+{
     if starts_search(t, i) {
         terms(t, i, stop, free)
     } else {
@@ -522,7 +577,7 @@ pub open spec fn search(t: Seq<Tok>, i: int, stop: bool, free: bool) -> Option<i
 
 /// `terms: "NOT"* term ","* (("AND" | "OR")? "NOT"* term ","*)*`, where an operator is first.
 pub open spec fn terms(t: Seq<Tok>, i: int, stop: bool, free: bool) -> Option<int>
-    decreases left(t, i), 6nat,
+    decreases left(t, i), 9nat,
 {
     if connects(t, i) {
         None
@@ -533,7 +588,7 @@ pub open spec fn terms(t: Seq<Tok>, i: int, stop: bool, free: bool) -> Option<in
 
 /// `"NOT"* term ","*`, and the terms after them.
 pub open spec fn negated(t: Seq<Tok>, i: int, stop: bool, free: bool) -> Option<int>
-    decreases left(t, i), 5nat,
+    decreases left(t, i), 8nat,
 {
     if exactly(t, i, "NOT"@) {
         if starts_term(t, i + 1) || exactly(t, i + 1, "NOT"@) {
@@ -562,7 +617,7 @@ pub open spec fn negated(t: Seq<Tok>, i: int, stop: bool, free: bool) -> Option<
 
 /// `(("AND" | "OR")? negated)?`, after a term and its commas.
 pub open spec fn more_terms(t: Seq<Tok>, i: int, stop: bool, free: bool) -> Option<int>
-    decreases left(t, i), 6nat,
+    decreases left(t, i), 9nat,
 {
     if !starts_search(t, i) || stop && by(t, i) {
         Some(i)
@@ -623,7 +678,7 @@ pub open spec fn apart(t: Seq<Tok>, i: int) -> bool {
 /// `term: directive | group | subsearch | MACRO | LOOSE_OP value? | WORD after_field`. `IN` is no
 /// term: it wants a field before it.
 pub open spec fn term(t: Seq<Tok>, i: int, stop: bool) -> Option<int>
-    decreases left(t, i), 4nat,
+    decreases left(t, i), 7nat,
 {
     if stop && early_by(t, i) {
         None
@@ -639,7 +694,7 @@ pub open spec fn term(t: Seq<Tok>, i: int, stop: bool) -> Option<int>
         Some(i + 1)
     } else if loose(t, i) {
         optional_value(t, i + 1, stop)
-    } else if search_word(t, i) {
+    } else if search_word(t, i) && i < word_end(t, i) {
         after_field(t, word_end(t, i), stop, called(t, i))
     } else {
         None
@@ -648,7 +703,7 @@ pub open spec fn term(t: Seq<Tok>, i: int, stop: bool) -> Option<int>
 
 /// `group: "(" terms ")"`.
 pub open spec fn group(t: Seq<Tok>, i: int, stop: bool) -> Option<int>
-    decreases left(t, i), 3nat,
+    decreases left(t, i), 6nat,
 {
     if on(t, i, K::L_PAREN) && starts_search(t, i + 1) {
         then(t, terms(t, i + 1, stop, true), K::R_PAREN)
@@ -666,7 +721,7 @@ pub open spec fn directive(t: Seq<Tok>, i: int) -> bool {
 /// `(TEXT | "(" | MACRO | subsearch)* ")"?`: what is in a directive, to the first `)`. Splunk takes
 /// one that is left open.
 pub open spec fn text(t: Seq<Tok>, i: int) -> Option<int>
-    decreases left(t, i),
+    decreases left(t, i), 1nat,
 {
     if on(t, i, K::TERM_TEXT_TOKEN) || on(t, i, K::L_PAREN) || on(t, i, K::MACRO_TOKEN) {
         text(t, i + 1)
@@ -727,7 +782,9 @@ pub open spec fn glued_word(t: Seq<Tok>, i: int) -> bool {
 
 /// `(COMPARISON_OP value | LOOSE_OP value? | "IN" (list | MACRO))?`, after a word: with none of
 /// these the word is the term. One that is `called` is a field to a loose operator alone.
-pub open spec fn after_field(t: Seq<Tok>, i: int, stop: bool, called: bool) -> Option<int> {
+pub open spec fn after_field(t: Seq<Tok>, i: int, stop: bool, called: bool) -> Option<int>
+    decreases left(t, i), 4nat,
+{
     if called && (compares(t, i) || exactly(t, i, "IN"@)) {
         None
     } else if compares(t, i) {
@@ -758,7 +815,9 @@ pub open spec fn starts_value(t: Seq<Tok>, i: int) -> bool {
 }
 
 /// `value: directive | subsearch | MACRO | WORD`.
-pub open spec fn value(t: Seq<Tok>, i: int) -> Option<int> {
+pub open spec fn value(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 2nat,
+{
     if directive(t, i) {
         text(t, i + 2)
     } else if on(t, i, K::L_BRACKET) {
@@ -773,7 +832,9 @@ pub open spec fn value(t: Seq<Tok>, i: int) -> Option<int> {
 }
 
 /// `value?`, after a loose operator.
-pub open spec fn optional_value(t: Seq<Tok>, i: int, stop: bool) -> Option<int> {
+pub open spec fn optional_value(t: Seq<Tok>, i: int, stop: bool) -> Option<int>
+    decreases left(t, i), 3nat,
+{
     if starts_value(t, i) && !(stop && early_by(t, i)) {
         value(t, i)
     } else {
@@ -783,7 +844,9 @@ pub open spec fn optional_value(t: Seq<Tok>, i: int, stop: bool) -> Option<int> 
 
 /// `value_list: "(" ","? value (","? value)* ","? ")"`. Outside a `search` neither comma at an end is
 /// read, no directive and no subsearch.
-pub open spec fn value_list(t: Seq<Tok>, i: int, search: bool) -> Option<int> {
+pub open spec fn value_list(t: Seq<Tok>, i: int, search: bool) -> Option<int>
+    decreases left(t, i), 5nat,
+{
     if !on(t, i, K::L_PAREN) {
         None
     } else if search && on(t, i + 1, K::COMMA) {
@@ -802,27 +865,34 @@ pub open spec fn starts_listed(t: Seq<Tok>, i: int, search: bool) -> bool {
     }
 }
 
+/// One value of a list.
+pub open spec fn listed_value(t: Seq<Tok>, i: int, search: bool) -> Option<int>
+    decreases left(t, i), 3nat,
+{
+    if starts_listed(t, i, search) {
+        value(t, i)
+    } else {
+        None
+    }
+}
+
 /// `value (","? value)* ","? ")"`.
 pub open spec fn listed(t: Seq<Tok>, i: int, search: bool) -> Option<int>
-    decreases left(t, i), 1nat,
+    decreases left(t, i), 4nat,
 {
-    if !starts_listed(t, i, search) {
-        None
-    } else {
-        match value(t, i) {
-            Some(e) => if ahead(t, i, e) {
-                more_listed(t, e, search)
-            } else {
-                None
-            },
-            None => None,
-        }
+    match listed_value(t, i, search) {
+        Some(e) => if ahead(t, i, e) {
+            more_listed(t, e, search)
+        } else {
+            None
+        },
+        None => None,
     }
 }
 
 /// `(","? value)* ","? ")"`, after a value.
 pub open spec fn more_listed(t: Seq<Tok>, i: int, search: bool) -> Option<int>
-    decreases left(t, i), 2nat,
+    decreases left(t, i), 5nat,
 {
     if on(t, i, K::COMMA) {
         if search && on(t, i + 1, K::R_PAREN) {
@@ -839,10 +909,12 @@ pub open spec fn more_listed(t: Seq<Tok>, i: int, search: bool) -> Option<int>
 
 /// `filter: group | WORD COMPARISON_OP value`, what `transaction` takes after `startswith=` and
 /// `endswith=` beside an option's value; the word is no string.
-pub open spec fn filter(t: Seq<Tok>, i: int) -> Option<int> {
+pub open spec fn filter(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 7nat,
+{
     if on(t, i, K::L_PAREN) {
         group(t, i, false)
-    } else if filters(t, i) {
+    } else if filters(t, i) && i < word_end(t, i) {
         after_field(t, word_end(t, i), false, called(t, i))
     } else {
         None
@@ -855,9 +927,16 @@ pub open spec fn filters(t: Seq<Tok>, i: int) -> bool {
 }
 
 // ---- Subsearches
-/// `subsearch: "[" pipeline "]"`. Its reader is not stated yet: `parser::search::subsearch` is
-/// trusted to be a function of the tokens.
-pub uninterp spec fn subsearch(t: Seq<Tok>, i: int) -> Option<int>;
+/// `subsearch: "[" pipeline "]"`.
+pub open spec fn subsearch(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 0nat,
+{
+    if on(t, i, K::L_BRACKET) {
+        then(t, pipeline::pipeline(t, i + 1, true), K::R_BRACKET)
+    } else {
+        None
+    }
+}
 
 // ---- The levels, climbed as the parser does
 /// What may follow an operand of level `ceiling + 1` in an expression of level `level`: each

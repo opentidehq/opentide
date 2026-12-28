@@ -203,6 +203,7 @@ fn backwards(n: usize) -> Vec<usize> {
             Err(Ended::Lacks(what)) => lacking(*g, what),
             Err(_) => false,
         },
+        r is Ok && n > 1 ==> g.env.pick is Some,
 )]
 pub(crate) fn order(g: &Given<'_>, n: usize) -> Result<Vec<usize>, Ended> {
     let Some(picks) = g.env.pick else {

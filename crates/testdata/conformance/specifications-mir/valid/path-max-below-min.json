@@ -1,0 +1,25 @@
+{
+  "about": "a `path` whose `max` is below its `min` has no chain",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "path",
+        "link": {"node": "source", "name": "events"},
+        "from": {"field": "f"},
+        "to": {"field": "t"},
+        "min": 1,
+        "max": 0,
+        "as": ["first", "last", "hops"]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [{"id": "e1", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"f": 1, "t": 2}}]
+  },
+  "expect": [{"rows": []}]
+}

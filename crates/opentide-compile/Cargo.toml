@@ -114,6 +114,8 @@ toml.workspace = true
 toml_edit.workspace = true
 # The ghost specs the proofs share (splices, sorted disjoint spans).
 opentide-spec.workspace = true
+# What a module means, which the backtest's view of a rule is proved against (#5252).
+opentide-semantics.workspace = true
 
 # A deploy plan's modifiers (#3401): `cargo xtask throughput` counts it.
 [[bench]]
@@ -130,6 +132,9 @@ opentide-s1ql.workspace = true
 opentide-sigma.workspace = true
 opentide-esql.workspace = true
 opentide-yaral.workspace = true
+# The S1QL and Exabeam trees of a compiled query with exclusions, cast as their lowerings
+# cast them.
+opentide-parse.workspace = true
 # The pages' escapers, held against a Markdown parser (#2800-#2802).
 proptest.workspace = true
 pulldown-cmark.workspace = true

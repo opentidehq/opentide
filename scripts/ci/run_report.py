@@ -23,6 +23,8 @@ next release's (every open issue is on one: the orchestration skill, section 9).
 file issues do not know the next release. A milestone whose description has the line
 "Scope: locked" takes only what keeps the release from shipping: a failed run and a mutation
 report with a gap in proved code. The rest goes on the first release after it that is not locked.
+The same request gives each its type (the issues skill): a mutation report is a Task, the rest
+are Bugs.
 
 An answer GitHub refuses to give is an error here (exit 2), never "nothing failed" or
 "no issue is open". The comparison alone is optional: without it the issue is still filed.
@@ -67,6 +69,8 @@ LOCKED = re.compile(r"^scope: locked\b", re.IGNORECASE | re.MULTILINE)
 PROOF_GAP = "proved-code gap"
 #: The labels of the issues that say a run failed.
 RUN_LABELS = frozenset({LABEL, "platform-e2e"})
+#: The labels of the mutation reports: they ask for tests, so they are no bugs.
+REPORT_LABELS = frozenset({"mutants", "fuzz-mutants"})
 #: The jobs per page: GitHub answers a page of 100 of a long night's with a 502, every time.
 PAGE = 50
 #: The seconds to wait before each new try of a read.
@@ -287,8 +291,14 @@ def holds_the_release(issue: Mapping[str, Any]) -> bool:
     return bool(labels & RUN_LABELS) or PROOF_GAP in issue["title"]
 
 
+def issue_type(issue: Mapping[str, Any]) -> str:
+    """The type of an *issue* that a job filed."""
+    labels = {label["name"] for label in issue["labels"]}
+    return "Task" if labels & REPORT_LABELS else "Bug"
+
+
 def book_issues(run_gh: Gh, repo: str) -> None:
-    """Put the open issues the jobs filed without a milestone on a release's."""
+    """Put the open issues the jobs filed without a milestone on a release's, with a type."""
     open_releases = releases(
         json.loads(run_gh("api", f"repos/{repo}/milestones?state=open&per_page=100"))
     )
@@ -306,7 +316,10 @@ def book_issues(run_gh: Gh, repo: str) -> None:
         if "pull_request" not in issue:
             milestone = (following if holds_the_release(issue) else unlocked)["number"]
             path = f"repos/{repo}/issues/{issue['number']}"
-            run_gh("api", "-X", "PATCH", path, "-F", f"milestone={milestone}", "--silent")
+            run_gh(
+                "api", "-X", "PATCH", path,
+                "-F", f"milestone={milestone}", "-f", f"type={issue_type(issue)}", "--silent",
+            )  # fmt: skip
 
 
 def report(args: argparse.Namespace, run_gh: Gh, env: Mapping[str, str]) -> int:

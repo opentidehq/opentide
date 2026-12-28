@@ -4,7 +4,6 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
 47 queries: 0 with neither, 9 with a box, 45 with an open value
     40  open exabeam:field_words
      8  open exabeam:group_case
-     8  open exabeam:group_missing
      6  box key column (unresolved)
      6  open exabeam:regex_backslash
      4  open exabeam:address
@@ -18,3 +17,4 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      1  open exabeam:adjacent
      1  open exabeam:alias_beside_star
      1  open exabeam:braces
+     1  open exabeam:distinct_missing

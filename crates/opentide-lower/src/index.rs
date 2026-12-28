@@ -6,11 +6,15 @@
 //! exactly when `indexed` says so.
 
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::get;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Scope};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::formed::admits;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::type_name;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
@@ -22,7 +26,7 @@ use opentide_semantics::value::{Text, Value, listed, one};
 use vstd::prelude::*;
 
 use crate::eql::value::{Literal, Reading};
-use crate::esql::value::{Ty, address, has_every_ipv4};
+use crate::esql::value::Ty;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Constant, Op, Predicate, Term, Unknown, Why};
@@ -39,6 +43,7 @@ use crate::made::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::pattern::views;
+use crate::texts::address::{as_own, every_ipv4, is_odd_address};
 #[cfg(verus_keep_ghost)]
 use crate::told::{
     alike, answer, asks, asks_of_event, gives, lemma_all_tells, lemma_asks_worth,
@@ -119,10 +124,32 @@ impl Order {
     }
 }
 
+verus! {
+
+/// A box is no constant and no column.
+proof fn lemma_box_is_no_value(of: Boxed)
+    ensures
+        get(formal::Json::Object(of.says()), "const"@) is None,
+        get(formal::Json::Object(of.says()), "field"@) is None,
+{
+    reveal_strlit("const");
+    reveal_strlit("field");
+    reveal_strlit("box");
+    reveal_strlit("args");
+    reveal_strlit("why");
+    reveal_strlit("reads");
+    reveal_strlit("same_answer");
+    reveal_strlit("on_failure");
+    reveal_with_fuel(opentide_semantics::canonical::member, 7);
+}
+
+} // verus!
 /// A box of a call that nothing but its arguments decides.
 #[verus_spec(r =>
     ensures
         plainly(r.formal()),
+        get(r.formal(), "const"@) is None,
+        get(r.formal(), "field"@) is None,
         forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> asks(x, name@, args@),
 )]
 pub fn pure(name: &str, args: Vec<Term>) -> Term {
@@ -148,6 +175,7 @@ pub fn pure(name: &str, args: Vec<Term>) -> Term {
     proof_decl! { let ghost asked = of; }
     let r = Term::boxed(of);
     proof! {
+        lemma_box_is_no_value(asked);
         assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies asks(x, name@, given) by {
             let call = x->Opaque_0;
             assert(box_says(asked, call));
@@ -323,7 +351,7 @@ fn beside_time(of: &Term, op: Op, at: i64) -> Predicate {
         plainly(r.formal()),
         forall|w: World, here: Scope, i: nat, x: Value| #[trigger] worth(w, r, here.element(i, "t"@, x), x),
 )]
-fn element() -> Term {
+pub(crate) fn element() -> Term {
     let r = Term::element("t");
     proof! {
         assert forall|w: World, here: Scope, i: nat, x: Value| #[trigger] worth(w, r, here.element(i, "t"@, x), x) by {
@@ -341,7 +369,7 @@ fn element() -> Term {
         forall|w: World, at: Scope, v: Value, is: spec_fn(Value) -> bool|
             worth(w, *of, at, v) && #[trigger] each_is(w, each, at, v, is) ==> true_when(w, r, at, some_value(v, is)),
 )]
-fn some_is(of: &Term, each: Predicate) -> Predicate {
+pub(crate) fn some_is(of: &Term, each: Predicate) -> Predicate {
     let own = of.again();
     let some = Predicate::some(own, "t", each);
     let r = Predicate::settle(some);
@@ -449,8 +477,9 @@ fn answered(operator: &str, of: &Term, literal: &Literal) -> Predicate {
     r
 }
 
-/// A box of a comparison with a text that is some time, for the values that are
-/// times where the type of the field is not known.
+/// A box of a comparison with a text that only the index reads: where the type of the
+/// field is not known, for the values that are addresses beside a network, and for
+/// those that are times beside any other.
 #[verus_spec(r =>
     requires
         plainly(of.term.formal()),
@@ -458,9 +487,20 @@ fn answered(operator: &str, of: &Term, literal: &Literal) -> Predicate {
         forall|w: World, at: Scope, v: Value|
             admits(w.module, w.env) && #[trigger] worth(w, of.term, at, v) ==> true_when(w, r, at, index_asked(w.env, operator@, v, of.ty, itself(literal.means()))),
 )]
-pub fn boxed_at_times(operator: &str, of: &Val, literal: &Literal) -> Predicate {
+pub fn boxed_by_index(operator: &str, of: &Val, literal: &Literal) -> Predicate {
     if matches!(of.ty, Ty::Unknown) {
-        boxed_of(operator, of, "time", literal)
+        let network = match literal {
+            Literal::Text(text) => is_odd_address(text),
+            _ => false,
+        };
+        let word = if network { "ip" } else { "time" };
+        proof! {
+            reveal_strlit("ip");
+            reveal_strlit("time");
+            reveal_strlit("missing");
+            assert(word@ == indexed::asked_of(itself(literal.means())));
+        }
+        boxed_of(operator, of, word, literal)
     } else {
         boxed(operator, &of.term, literal)
     }
@@ -600,28 +640,6 @@ fn named(of: &[String]) -> Vec<String> {
     all
 }
 
-/// An address or a network as it is written of its own kind.
-// unproved(pending #5358)
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    ensures
-        r@ == own_address(of@),
-)]
-fn as_own(of: &str) -> String {
-    address(of).unwrap_or_else(|| of.to_owned())
-}
-
-/// Whether a network of IPv6 has every address of IPv4.
-// unproved(pending #5358)
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    ensures
-        r == has_every_ipv4_in(of@),
-)]
-fn every_ipv4(of: &str) -> bool {
-    has_every_ipv4(of)
-}
-
 /// Whether a value is what a literal stands for beside it.
 #[verus_spec(r =>
     requires
@@ -708,7 +726,7 @@ fn other(of: &Val, literal: &Literal, reading: Reading) -> Option<Predicate> {
             Some(in_networks(&of.term, all, matches!(of.ty, Ty::Ip)))
         }
         Reading::Span(from, to) => Some(during(&of.term, from, to)),
-        Reading::Moment(_) | Reading::Unread => Some(boxed_at_times("==", of, literal)),
+        Reading::Moment(_) | Reading::Unread => Some(boxed_by_index("==", of, literal)),
     }
 }
 
@@ -881,7 +899,7 @@ fn ranged(of: &Val, order: Order, literal: &Literal, reading: Reading) -> Option
             boxed_of(order.sign(), of, "ip", literal)
         }
         Reading::Network(_) => boxed(order.sign(), &of.term, literal),
-        Reading::Unread => boxed_at_times(order.sign(), of, literal),
+        Reading::Unread => boxed_by_index(order.sign(), of, literal),
     })
 }
 
@@ -1731,31 +1749,3 @@ proof fn lemma_beside(
 }
 
 } // verus!
-
-#[cfg(test)]
-mod tests {
-    use super::{as_own, every_ipv4};
-
-    // The proof takes both as they are.
-
-    #[test]
-    fn an_address_is_written_as_its_own_kind() {
-        for (of, own) in [
-            ("::ffff:10.0.0.1", "10.0.0.1"),
-            ("10.0.0.1", "10.0.0.1"),
-            ("10.0.0.0/8", "10.0.0.0/8"),
-        ] {
-            assert_eq!(as_own(of), own, "{of}");
-        }
-    }
-
-    #[test]
-    fn a_wide_network_has_every_ipv4_address() {
-        for wide in ["::/0", "::ffff:0:0/96"] {
-            assert!(every_ipv4(wide), "{wide}");
-        }
-        for not in ["::ffff:0:0/97", "2001:db8::/32", "10.0.0.0/8"] {
-            assert!(!every_ipv4(not), "{not}");
-        }
-    }
-}

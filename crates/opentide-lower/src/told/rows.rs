@@ -275,7 +275,7 @@ pub open spec fn directions(e: Env, of: Seq<means::OrderKey>) -> Seq<(Dir, Place
 
 /// Whether `ac` is how a stands to c, when `ab` and `bc` are how a stands to b and
 /// b to c.
-spec fn chained(ab: Order, bc: Order, ac: Order) -> bool {
+pub(crate) open spec fn chained(ab: Order, bc: Order, ac: Order) -> bool {
     &&& ab is Tied ==> ac == bc
     &&& bc is Tied ==> ac == ab
     &&& ab == bc ==> ac == ab
@@ -304,7 +304,7 @@ proof fn lemma_texts_chain(a: Text, b: Text, c: Text)
 }
 
 /// Keys turn round.
-proof fn lemma_key_turn(a: Key, b: Key)
+pub(crate) proof fn lemma_key_turn(a: Key, b: Key)
     ensures
         keys(b, a) == turned(keys(a, b)),
     decreases a, 1nat, 0nat,
@@ -351,7 +351,7 @@ proof fn lemma_maps_turn(a: Key, b: Key, i: nat)
 }
 
 /// Keys chain: what is before what is before a key is before it.
-proof fn lemma_key_chain(a: Key, b: Key, c: Key)
+pub(crate) proof fn lemma_key_chain(a: Key, b: Key, c: Key)
     ensures
         chained(keys(a, b), keys(b, c), keys(a, c)),
     decreases a, 1nat, 0nat,
@@ -403,7 +403,13 @@ proof fn lemma_maps_chain(a: Key, b: Key, c: Key, i: nat)
 }
 
 /// How the places of rows stand is an order, which a sort can go by.
-proof fn lemma_places_order(order: Seq<By>, a: Seq<Key>, b: Seq<Key>, c: Seq<Key>, n: nat)
+pub(crate) proof fn lemma_places_order(
+    order: Seq<By>,
+    a: Seq<Key>,
+    b: Seq<Key>,
+    c: Seq<Key>,
+    n: nat,
+)
     ensures
         chained(places(order, a, b, n), places(order, b, c, n), places(order, a, c, n)),
         places(order, b, a, n) == turned(places(order, a, b, n)),
@@ -439,7 +445,7 @@ proof fn lemma_places_stand(order: Seq<By>, by: Seq<(Dir, Place)>, a: Seq<Key>, 
 }
 
 /// Where `placed` puts one more item: behind the last that does not come after it.
-spec fn slot<T>(items: Seq<T>, x: T, by: spec_fn(T, T) -> Order) -> int
+pub(crate) open spec fn slot<T>(items: Seq<T>, x: T, by: spec_fn(T, T) -> Order) -> int
     decreases items.len(),
 {
     if items.len() > 0 && by(items.last(), x) is After {
@@ -450,7 +456,7 @@ spec fn slot<T>(items: Seq<T>, x: T, by: spec_fn(T, T) -> Order) -> int
 }
 
 /// `placed` puts the item in at one place, and moves none of the others.
-proof fn lemma_placed_slot<T>(items: Seq<T>, x: T, by: spec_fn(T, T) -> Order)
+pub(crate) proof fn lemma_placed_slot<T>(items: Seq<T>, x: T, by: spec_fn(T, T) -> Order)
     ensures
         0 <= slot(items, x, by) <= items.len(),
         placed(items, x, by) == items.insert(slot(items, x, by), x),
@@ -476,7 +482,11 @@ proof fn lemma_placed_slot<T>(items: Seq<T>, x: T, by: spec_fn(T, T) -> Order)
 
 /// Sorting by an order gives the same items, each once by what `of` tells them
 /// apart by, and none after a later one.
-proof fn lemma_sorted_order<T>(items: Seq<T>, by: spec_fn(T, T) -> Order, of: spec_fn(T) -> int)
+pub(crate) proof fn lemma_sorted_order<T>(
+    items: Seq<T>,
+    by: spec_fn(T, T) -> Order,
+    of: spec_fn(T) -> int,
+)
     requires
         forall|a: T, b: T| #[trigger] by(b, a) == turned(by(a, b)),
         forall|a: T, b: T, c: T|

@@ -1,0 +1,29 @@
+{
+  "about": "a missing value against `[]` is undecided: an empty list is not missing, so `both_missing` does not apply",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          ["any", {"bool": {"test": {"field": "m"}, "op": "eq", "values": [{"const": []}], "missing": false, "both_missing": true}}],
+          ["single", {"bool": {"test": {"field": "m"}, "op": "eq", "values": [{"const": []}], "elements": "single", "missing": false, "both_missing": true}}],
+          ["tested", {"bool": {"test": {"field": "e"}, "op": "eq", "values": [{"field": "m"}], "elements": "single", "missing": false, "both_missing": true}}],
+          ["several", {"bool": {"test": {"field": "m"}, "op": "eq", "values": [{"const": ["a", "b"]}], "elements": "single", "missing": false, "both_missing": true}}]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "e", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"e": []}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["e"], "columns": {"any": false, "single": false, "tested": false, "several": true}}]}]
+}

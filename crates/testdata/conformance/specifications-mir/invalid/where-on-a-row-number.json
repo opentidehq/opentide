@@ -1,0 +1,20 @@
+{
+  "about": "`row_number`, `rank`, `lag` and `lead` count places, so they read every row: no `where`",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "window",
+        "input": {"node": "source", "name": "events"},
+        "partition": [],
+        "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+        "frame": "all",
+        "aggs": [{"name": "r", "agg": "row_number", "where": {"lit": true}}]
+      }
+    },
+    "alert": null
+  },
+  "says": "should not be valid under {'required': ['where']}"
+}

@@ -1,0 +1,21 @@
+{
+  "about": "`pending` needs that `reuse` is false, whatever its open value is",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "sequence",
+        "steps": [{"name": "a", "input": {"node": "source", "name": "events"}, "by": []}],
+        "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+        "ties": "pick",
+        "within": null,
+        "pick": "pending",
+        "reuse": {"open": [true, false], "id": "test:x", "reason": "the page does not say"}
+      }
+    },
+    "alert": null
+  },
+  "says": "pending needs reuse"
+}

@@ -6,7 +6,8 @@
 //! unknown are the same to a filter, so a language whose conditions have two
 //! values says no more; one that has three states its own third.
 //!
-//! Only ghost code: a normal build has none of it.
+//! Only ghost code: a normal build has none of it, but for the check that a
+//! template is tidy (`filled`).
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::{get as canonical_get, member};
 #[cfg(verus_keep_ghost)]
@@ -48,7 +49,7 @@ use opentide_semantics::spelled::{
     lemma_field, lemma_open_pred, lemma_pred, lemma_run, nth_argument, nth_pred, nth_term,
 };
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::test::{compare, compared_with, test};
+use opentide_semantics::test::{compare, compared_with, lemma_compared_plain, test};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::{Truth, all, any};
 #[cfg(verus_keep_ghost)]
@@ -79,6 +80,7 @@ pub mod applied;
 pub mod exact;
 #[cfg(verus_keep_ghost)]
 pub mod fields;
+pub mod filled;
 #[cfg(verus_keep_ghost)]
 pub mod groups;
 #[cfg(verus_keep_ghost)]
@@ -87,6 +89,8 @@ pub mod lookup;
 pub mod many;
 #[cfg(verus_keep_ghost)]
 pub mod outcomes;
+#[cfg(verus_keep_ghost)]
+pub mod pending;
 #[cfg(verus_keep_ghost)]
 pub mod rows;
 #[cfg(verus_keep_ghost)]
@@ -665,25 +669,8 @@ pub proof fn lemma_compared(values: Seq<Value>)
         forall|i: int| 0 <= i < values.len() ==> !((#[trigger] values[i]) is List),
     ensures
         compared_with(values, Elements::Any) =~= values,
-    decreases values.len(),
 {
-    let each = |v: Value|
-        match one(v) {
-            Value::List(items) => if items.len() == 0 {
-                seq![Value::Missing]
-            } else {
-                items
-            },
-            v => seq![v],
-        };
-    if values.len() > 0 {
-        let rest = values.drop_first();
-        lemma_compared(rest);
-        assert(!(values[0] is List));
-        assert(values.map_values(each).drop_first() =~= rest.map_values(each));
-        assert(values.map_values(each).first() == seq![values[0]]);
-        assert(values =~= seq![values[0]] + rest);
-    }
+    lemma_compared_plain(values, Elements::Any);
 }
 
 /// A test holds when one of the values meets one of those it is given, none of
@@ -802,10 +789,23 @@ proof fn lemma_test_spelled(w: World, p: means::Test, v: Value, values: Seq<Valu
                 all(each)
             }
         };
-    assert(matching =~= |t: Value| beside(w, p, t, values));
+    let says = |t: Value| beside(w, p, t, values);
+    assert(matching =~= says);
     if one(v) is List && one(v)->List_0.len() == 0 {
         reveal(any);
-        assert(one(v)->List_0.map_values(|t: Value| beside(w, p, t, values)) =~= Seq::empty());
+        assert(one(v)->List_0.map_values(says) =~= Seq::empty());
+    }
+    // With no values nothing is true, whatever is tested.
+
+    if values.len() == 0 {
+        reveal(any);
+        assert forall|t: Value| #[trigger] says(t) is False by {
+            assert(values.map_values(|v: Value| compare(w.env, own, p, t, v)) =~= Seq::empty());
+        }
+        if let Value::List(items) = one(v) {
+            let each = items.map_values(says);
+            assert(!each.contains(Truth::True));
+        }
     }
 }
 

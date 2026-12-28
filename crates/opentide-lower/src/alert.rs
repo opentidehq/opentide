@@ -3,17 +3,29 @@
 //!
 //! A platform's block says it and not the query, so it is typed here and
 //! filled by whoever reads blocks (`opentide-compile`). It stays typed until
-//! [`Alert::json`]: a backtest reads the same value that a module is made of.
+//! `Alert::json`: a backtest reads the same value that a module is made of.
 //!
-//! Verus: out of scope (rule 1): each function writes the one key its name says;
-//! `opentide_mir::check`, which is proved, refuses whatever is wrong
+//! That a module has the alert level its rule says is proved: [`meaning`] says what
+//! that is.
 
 use std::time::Duration;
 
-use crate::form::{Choice, Constant, From, Json, Term, Unknown, Value, int, list, object, text};
+use vstd::prelude::*;
+
+use crate::form::{From, Unknown};
+#[cfg(verus_keep_ghost)]
+use meaning::{is_among, is_column, is_one_of, reads, shown};
+
 use crate::words::{Edges, MissingKey, PastCap, TriggerOp};
 
+pub mod meaning;
+mod written;
+
+#[cfg(verus_keep_ghost)]
+pub use written::{lemma_rule_around, says_alert};
+
 /// A setting, and who set it.
+#[verus_verify]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Setting<T> {
     /// It is this.
@@ -22,23 +34,32 @@ pub enum Setting<T> {
     Open(Unknown, Option<T>),
 }
 
+#[verus_verify]
 impl<T> Setting<T> {
     /// A key of the rule's block says it.
+    #[verus_spec(returns Self::Is(value, From::Rule))]
     pub fn rule(value: T) -> Self {
         Self::Is(value, From::Rule)
     }
 
     /// The platform's default.
+    #[verus_spec(returns Self::Is(value, From::Default))]
     pub fn default(value: T) -> Self {
         Self::Is(value, From::Default)
     }
 
     /// The platform's fixed behaviour.
+    #[verus_spec(returns Self::Is(value, From::Engine))]
     pub fn engine(value: T) -> Self {
         Self::Is(value, From::Engine)
     }
 
     /// Its value, or the example of one that is open.
+    #[verus_spec(r =>
+        ensures
+            r matches Some(value) ==> shown(*self) == Some(*value),
+            r is None ==> shown(*self) is None,
+    )]
     pub fn value(&self) -> Option<&T> {
         match self {
             Self::Is(value, _) => Some(value),
@@ -47,16 +68,8 @@ impl<T> Setting<T> {
     }
 }
 
-impl<T: Value> Setting<T> {
-    fn limit(self) -> Json {
-        match self {
-            Self::Is(value, from) => crate::form::Limit::by(from, value).json(),
-            Self::Open(why, example) => crate::form::Limit::any(&why, example).json(),
-        }
-    }
-}
-
 /// The grammar of a calendar's text.
+#[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Grammar {
     /// Five fields.
@@ -68,6 +81,7 @@ pub enum Grammar {
 }
 
 /// The times of a clock that a rule runs at.
+#[verus_verify]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Calendar {
     /// Its grammar.
@@ -81,6 +95,7 @@ pub struct Calendar {
 }
 
 /// When a rule runs.
+#[verus_verify]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum When {
     /// Again after each such time.
@@ -92,6 +107,7 @@ pub enum When {
 }
 
 /// When a rule runs, and what a run reads.
+#[verus_verify]
 #[derive(Clone)]
 pub struct Schedule {
     /// When it runs.
@@ -112,9 +128,16 @@ pub struct Schedule {
     pub ends: Option<String>,
 }
 
+#[verus_verify]
 impl Schedule {
     /// One with nothing else to say.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r.when == when && r.lookback == lookback,
+            r.delay is None && r.snap is None && r.edges is None,
+            r.reruns@.len() == 0 && r.begins is None && r.ends is None,
+    )]
     pub fn new(when: When, lookback: Option<Setting<Duration>>) -> Self {
         Self {
             when,
@@ -130,6 +153,7 @@ impl Schedule {
 }
 
 /// Which days some hours are of.
+#[verus_verify]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Days {
     /// Of the week: 1 is Monday.
@@ -139,6 +163,7 @@ pub enum Days {
 }
 
 /// Hours in which a run may alert.
+#[verus_verify]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hours {
     /// The days they start on.
@@ -152,6 +177,7 @@ pub struct Hours {
 }
 
 /// What one alert is of.
+#[verus_verify]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unit {
     /// A run.
@@ -165,6 +191,7 @@ pub enum Unit {
 }
 
 /// What happens when an alert is like an earlier one.
+#[verus_verify]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Dedup {
     /// One of the same events is not raised again.
@@ -183,6 +210,7 @@ pub enum Dedup {
 }
 
 /// What a suppression stops.
+#[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stops {
     /// The alert.
@@ -192,6 +220,7 @@ pub enum Stops {
 }
 
 /// No other alert for a while.
+#[verus_verify]
 #[derive(Clone)]
 pub struct Suppression {
     /// How long.
@@ -205,6 +234,7 @@ pub struct Suppression {
 }
 
 /// The most alerts of a run.
+#[verus_verify]
 #[derive(Clone)]
 pub struct Cap {
     /// How many.
@@ -214,6 +244,7 @@ pub struct Cap {
 }
 
 /// How many alerts turn a rule off.
+#[verus_verify]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Guardrail {
     /// More than this many.
@@ -224,10 +255,12 @@ pub struct Guardrail {
 
 /// The number of rows a trigger compares with: the largest a module can write, where
 /// it is more.
+#[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Count(pub u64);
 
 /// A rule's alert level.
+#[verus_verify]
 #[derive(Clone)]
 pub struct Alert {
     /// When it runs.
@@ -254,6 +287,7 @@ pub struct Alert {
 }
 
 /// What an alert shows under a name.
+#[verus_verify]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Shown {
     /// A column of its rows.
@@ -264,9 +298,17 @@ pub enum Shown {
     Unreachable,
 }
 
+#[verus_verify]
 impl Alert {
     /// One with nothing else to say.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r.schedule == schedule && r.unit == unit,
+            r.active@.len() == 0 && r.trigger is None && r.cap is None && r.dedup is None,
+            r.consumes is None && r.suppression is None,
+            r.guardrails@.len() == 0 && r.payload@.len() == 0,
+    )]
     pub fn new(schedule: Schedule, unit: Unit) -> Self {
         Self {
             schedule,
@@ -285,240 +327,109 @@ impl Alert {
     /// The columns that it reads of the query's result, each once: a lowering
     /// takes them for columns that the query names.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r@.no_duplicates(),
+            forall|name: Seq<char>| #[trigger] is_among(r@, name) <==> reads(*self, name),
+    )]
     pub fn columns(&self) -> Vec<&str> {
         let mut all: Vec<&str> = Vec::new();
-        let grouped = match &self.unit {
-            Unit::Group(by) => by.as_slice(),
-            Unit::Run | Unit::Row | Unit::Event => &[],
-        };
-        let same = match &self.dedup {
-            Some(Dedup::Columns(by, _) | Dedup::Open { by, .. }) => by.as_slice(),
-            Some(Dedup::Events) | None => &[],
-        };
-        let shown = self.payload.iter().filter_map(|(_, of)| match of {
-            Shown::Column(name) => Some(name),
-            Shown::Text(_) | Shown::Unreachable => None,
-        });
-        for name in grouped
-            .iter()
-            .chain(same)
-            .chain(self.consumes.iter().flatten())
-            .chain(self.suppression.iter().flat_map(|of| &of.by))
-            .chain(shown)
-        {
-            if !all.contains(&name.as_str()) {
-                all.push(name);
+        if let Unit::Group(by) = &self.unit {
+            each_once(&mut all, by);
+        }
+        match &self.dedup {
+            Some(Dedup::Columns(by, _)) => each_once(&mut all, by),
+            Some(Dedup::Open { by, .. }) => each_once(&mut all, by),
+            Some(Dedup::Events) | None => {}
+        }
+        if let Some(per) = &self.consumes {
+            each_once(&mut all, per);
+        }
+        if let Some(of) = &self.suppression {
+            each_once(&mut all, &of.by);
+        }
+        proof_decl! { let ghost before = all@; }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.payload@.len(),
+                all@.no_duplicates(),
+                forall|name: Seq<char>| #[trigger] is_among(all@, name) <==> is_among(before, name)
+                    || exists|k: int| 0 <= k < i && is_column((#[trigger] self.payload@[k]).1, name),
+            decreases self.payload@.len() - i,
+        ))]
+        while i < self.payload.len() {
+            if let Shown::Column(name) = &self.payload[i].1 {
+                once(&mut all, name);
             }
+            i += 1;
         }
         all
     }
 }
 
-fn columns(of: &[String]) -> Json {
-    list(
-        of.iter()
-            .map(|name| Term::field(name, None).json())
-            .collect(),
-    )
-}
-
-impl Value for Duration {
-    /// The longest a module can write where it is more: no two times of a trace
-    /// are further apart.
-    fn json(self) -> Json {
-        crate::form::Duration(i64::try_from(self.as_nanos()).unwrap_or(i64::MAX)).json()
-    }
-}
-
-impl Value for Count {
-    fn json(self) -> Json {
-        int(i64::try_from(self.0).unwrap_or(i64::MAX))
-    }
-}
-
-impl Value for Calendar {
-    fn json(self) -> Json {
-        let grammar = match self.grammar {
-            Grammar::Cron => "cron",
-            Grammar::Quartz => "quartz",
-            Grammar::Rrule => "rrule",
-        };
-        let zone = match self.zone {
-            Ok(name) => text(&name),
-            Err((why, example)) => {
-                crate::form::Limit::<&str>::any(&why, Some(example.as_str())).json()
-            }
-        };
-        let mut of = vec![
-            ("in", text(grammar)),
-            ("text", text(&self.text)),
-            ("zone", zone),
-        ];
-        if let Some(start) = &self.start {
-            of.push(("start", text(start)));
+/// Puts a name after some others, where it is not among them.
+#[verus_spec(
+    requires
+        old(all)@.no_duplicates(),
+    ensures
+        final(all)@.no_duplicates(),
+        forall|n: Seq<char>| #[trigger] is_among(final(all)@, n) <==> is_among(old(all)@, n) || n == name@,
+)]
+fn once<'a>(all: &mut Vec<&'a str>, name: &'a str) {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= all@.len(),
+            all@ == old(all)@,
+            all@.no_duplicates(),
+            forall|k: int| 0 <= k < i ==> (#[trigger] all@[k])@ != name@,
+        decreases all@.len() - i,
+    ))]
+    while i < all.len() {
+        if all[i] == name {
+            proof! { assert(all@[i as int]@ == name@); }
+            return;
         }
-        object(of)
+        i += 1;
     }
-}
-
-impl Value for Schedule {
-    fn json(self) -> Json {
-        let mut of = vec![match self.when {
-            When::Every(every) => ("every", every.limit()),
-            When::Times(of) => ("times", list(vec![of.json()])),
-            When::Stream => ("stream", crate::form::boolean(true)),
-        }];
-        let mut put = |key: &'static str, value: Option<Json>| {
-            if let Some(value) = value {
-                of.push((key, value));
+    all.push(name);
+    proof! {
+        assert(all@.last()@ == name@);
+        assert forall|n: Seq<char>| #[trigger] is_among(all@, n) <==> is_among(old(all)@, n) || n == name@ by {
+            if is_among(old(all)@, n) {
+                let k = choose|k: int| 0 <= k < old(all)@.len() && (#[trigger] old(all)@[k])@ == n;
+                assert(all@[k]@ == n);
             }
-        };
-        put("begins", self.begins.as_deref().map(text));
-        put("ends", self.ends.as_deref().map(text));
-        put("lookback", self.lookback.map(Setting::limit));
-        put("delay", self.delay.map(Setting::limit));
-        put("snap", self.snap.map(Setting::limit));
-        put("edges", self.edges.map(Value::json));
-        put(
-            "reruns",
-            (!self.reruns.is_empty())
-                .then(|| list(self.reruns.into_iter().map(Setting::limit).collect())),
-        );
-        object(of)
-    }
-}
-
-impl Value for Hours {
-    fn json(self) -> Json {
-        let numbers = |of: Vec<u8>| of.into_iter().map(|day| int(i64::from(day))).collect();
-        let days = match self.days {
-            Days::Week(days) => ("days", list(numbers(days))),
-            Days::Month(days, last) => {
-                let mut dates: Vec<Json> = numbers(days);
-                if last {
-                    dates.push(text("last"));
-                }
-                ("dates", list(dates))
+            if is_among(all@, n) {
+                let k = choose|k: int| 0 <= k < all@.len() && (#[trigger] all@[k])@ == n;
+                assert(k < old(all)@.len() ==> old(all)@[k]@ == n);
             }
-        };
-        object(vec![
-            days,
-            ("from", text(&self.from)),
-            ("to", text(&self.to)),
-            ("zone", text(&self.zone)),
-        ])
-    }
-}
-
-impl Value for Dedup {
-    fn json(self) -> Json {
-        let ever = || Json {
-            at: 0,
-            kind: opentide_mir::Kind::Null,
-        };
-        match self {
-            Self::Events => object(vec![("by", text("events")), ("for", ever())]),
-            Self::Columns(by, lasts) => object(vec![
-                ("by", columns(&by)),
-                ("for", lasts.map_or_else(ever, Setting::limit)),
-            ]),
-            Self::Open {
-                open_for,
-                at_most,
-                by,
-            } => object(vec![
-                ("open_for", open_for.limit()),
-                ("at_most", at_most.limit()),
-                ("by", columns(&by)),
-            ]),
         }
     }
 }
 
-impl Value for Suppression {
-    fn json(self) -> Json {
-        let missing = match self.missing_key {
-            Ok(it) => it.json(),
-            Err(why) => Choice::<MissingKey>::any(&why).json(),
-        };
-        let keyed = !self.by.is_empty();
-        let mut of = vec![
-            ("for", self.lasts.limit()),
-            ("by", columns(&self.by)),
-            (
-                "what",
-                text(match self.stops {
-                    Stops::Alert => "alert",
-                    Stops::Notification => "notification",
-                }),
-            ),
-        ];
-        if keyed {
-            of.push(("missing_key", missing));
-        }
-        object(of)
-    }
-}
-
-impl Value for Alert {
-    fn json(self) -> Json {
-        let (unit, by) = match &self.unit {
-            Unit::Run => ("run", None),
-            Unit::Row => ("row", None),
-            Unit::Event => ("event", None),
-            Unit::Group(by) => ("group", Some(columns(by))),
-        };
-        let mut of = vec![("schedule", self.schedule.json()), ("unit", text(unit))];
-        let mut put = |key: &'static str, value: Option<Json>| {
-            if let Some(value) = value {
-                of.push((key, value));
-            }
-        };
-        put("group_by", by);
-        put(
-            "active",
-            (!self.active.is_empty())
-                .then(|| list(self.active.into_iter().map(Value::json).collect())),
-        );
-        put(
-            "trigger",
-            self.trigger
-                .map(|(op, count)| object(vec![("op", op.json()), ("count", count.limit())])),
-        );
-        put(
-            "cap",
-            self.cap
-                .map(|cap| object(vec![("n", cap.n.limit()), ("past", cap.past.json())])),
-        );
-        put("dedup", self.dedup.map(Value::json));
-        put(
-            "consumes",
-            self.consumes
-                .map(|per| object(vec![("per", columns(&per))])),
-        );
-        put("suppression", self.suppression.map(Value::json));
-        put(
-            "guardrails",
-            (!self.guardrails.is_empty()).then(|| {
-                let one =
-                    |of: Guardrail| object(vec![("n", of.n.limit()), ("per", of.per.limit())]);
-                list(self.guardrails.into_iter().map(one).collect())
-            }),
-        );
-        put(
-            "payload",
-            (!self.payload.is_empty()).then(|| {
-                let one = |(name, of): (String, Shown)| {
-                    let term = match of {
-                        Shown::Column(column) => Term::field(&column, None),
-                        Shown::Text(words) => Term::constant(Constant::Text(words)),
-                        Shown::Unreachable => Term::constant(Constant::Missing),
-                    };
-                    list(vec![text(&name), term.json()])
-                };
-                list(self.payload.into_iter().map(one).collect())
-            }),
-        );
-        object(of)
+/// The same of several names, in their order.
+#[verus_spec(
+    requires
+        old(all)@.no_duplicates(),
+    ensures
+        final(all)@.no_duplicates(),
+        forall|n: Seq<char>| #[trigger] is_among(final(all)@, n) <==> is_among(old(all)@, n)
+            || is_one_of(names@, n),
+)]
+fn each_once<'a>(all: &mut Vec<&'a str>, names: &'a [String]) {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= names@.len(),
+            all@.no_duplicates(),
+            forall|n: Seq<char>| #[trigger] is_among(all@, n) <==> is_among(old(all)@, n)
+                || exists|k: int| 0 <= k < i && (#[trigger] names@[k])@ == n,
+        decreases names@.len() - i,
+    ))]
+    while i < names.len() {
+        once(all, &names[i]);
+        i += 1;
     }
 }
