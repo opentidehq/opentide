@@ -2004,6 +2004,38 @@
   ]
  },
  {
+  "name": "a field written with backticks in a text is the field without them",
+  "query": "y := lower(field=\"`a b`\") | y=abc",
+  "covers": [
+   "function::lower"
+  ],
+  "says": "hand",
+  "source": "our reading: no page says how a name in a text with backticks is read by a function that takes a field (array:'s names use them to quote a dot or a dash); the field's name is taken without them",
+  "events": [
+   {
+    "fields": {
+     "a b": "ABC"
+    }
+   },
+   {
+    "fields": {
+     "`a b`": "ABC"
+    }
+   },
+   {
+    "fields": {
+     "a b": "xyz"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
   "name": "format",
   "query": "format(\"%s-%s\", field=[a, b], as=y) | y=\"1-2\"",
   "covers": [

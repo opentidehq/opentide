@@ -1,0 +1,4 @@
+- **CQL's functions that give a text read their arguments as CrowdStrike's pages do** ([#5245](https://github.com/opentidehq/opentide/issues/5245)). `concat()`, `lower()`, `upper()`, `getField()`, `coalesce()`, `if()` and the digests (`crypto:md5`, `crypto:sha1`, `crypto:sha256`) are proved to give what their pages say, and these three answers change:
+  - A quoted name in `concat()` is a field, as its page has it. It was taken as a text.
+  - `lower(x + 1)` and `getField(x)` name no field, so they are asked of the platform instead of being guessed at.
+  - A parameter with a default, as the name of a field, is that field, or the platform's value where the parameter may be `*`.

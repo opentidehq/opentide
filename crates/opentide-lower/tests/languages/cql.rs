@@ -792,3 +792,26 @@ fn a_flag_is_true_or_false_as_written() {
         ],
     );
 }
+
+#[test]
+fn a_field_written_with_backticks_in_a_text_is_read_without_them() {
+    // The backticks are `array:`'s way to quote a name with a dot or a dash; a `field=` read through
+    // the same function names the field without them.
+    for query in [
+        r#"y := lower(field="`a b`")"#,
+        r#"y := lower("`a b`")"#,
+        r#"y := concat(field=["`a b`"])"#,
+        r#"y := concat(["`a b`", c])"#,
+        r#"y := crypto:md5(field="`a b`")"#,
+    ] {
+        let lowered = module(query);
+        assert!(lowered.contains("\"field\":\"a b\""), "{query}: {lowered}");
+        assert!(!lowered.contains("`a b`"), "{query}: {lowered}");
+    }
+    // One backtick alone is no pair, so it stays a name; so does a pair with nothing in it, which
+    // names no field (the query is asked of the platform).
+    assert!(module(r#"y := lower(field="`")"#).contains("\"field\":\"`\""));
+    assert!(module(r#"y := lower(field="``")"#).contains("\"node\":\"box\""));
+    // A name that `getField()` reads is a column's, as written.
+    assert!(module(r#"y := getField(source="`a b`")"#).contains("\"field\":\"`a b`\""));
+}
