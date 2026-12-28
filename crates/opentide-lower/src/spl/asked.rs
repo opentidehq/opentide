@@ -17,7 +17,7 @@ use super::listed::{among_said, heard_among};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{On, terms};
 #[cfg(verus_keep_ghost)]
-use super::plain::{Among, Asked, Asks, Called, Compare, Directive, Pipeline};
+use super::plain::{Among, Asked, Asks, Called, Compare, Directive};
 #[cfg(verus_keep_ghost)]
 use super::table::Table;
 #[cfg(verus_keep_ghost)]
@@ -65,6 +65,21 @@ pub(in crate::spl) open spec fn heard_asked(on: On, w: World, of: Asked, loose: 
             &&& heard_words(on, w, terms::unescaped(terms::unquoted(written@)), Case::Ascii)
         },
         Asks::Directive(d) => heard_directive(on, w, d),
+        // Subsearches follow: nothing is claimed of a condition that holds one.
+        Asks::Rows(..) => false,
+        _ => true,
+    }
+}
+
+/// Whether a condition holds no subsearch, at any depth.
+pub(in crate::spl) open spec fn no_rows(of: Asked) -> bool
+    decreases of,
+{
+    match of.asks {
+        Asks::All(parts) => forall|i: int| 0 <= i < parts@.len() ==> no_rows(#[trigger] parts@[i]),
+        Asks::Any(parts) => forall|i: int| 0 <= i < parts@.len() ==> no_rows(#[trigger] parts@[i]),
+        Asks::Not(part) => no_rows(*part),
+        Asks::Rows(..) => false,
         _ => true,
     }
 }
@@ -479,11 +494,51 @@ pub(in crate::spl) proof fn lemma_smaller(of: Asked, i: int)
 {
 }
 
-/// The pipeline that a subsearch has, where it has one.
-pub(in crate::spl) open spec fn pipeline_of(of: Option<&Pipeline>) -> Option<Pipeline> {
-    match of {
-        Some(p) => Some(*p),
-        None => None,
+/// What is taken for granted of a condition holds of none with a subsearch.
+pub(in crate::spl) proof fn lemma_heard_no_rows(on: On, w: World, of: Asked, loose: bool)
+    requires
+        heard_asked(on, w, of, loose),
+    ensures
+        no_rows(of),
+    decreases of,
+{
+    match of.asks {
+        Asks::All(parts) => {
+            assert forall|i: int| 0 <= i < parts@.len() implies no_rows(#[trigger] parts@[i]) by {
+                lemma_smaller(of, i);
+                assert(heard_asked(on, w, parts@[i], loose));
+                lemma_heard_no_rows(on, w, parts@[i], loose);
+            }
+        },
+        Asks::Any(parts) => {
+            assert forall|i: int| 0 <= i < parts@.len() implies no_rows(#[trigger] parts@[i]) by {
+                lemma_smaller(of, i);
+                assert(heard_asked(on, w, parts@[i], true));
+                lemma_heard_no_rows(on, w, parts@[i], true);
+            }
+        },
+        Asks::Not(part) => {
+            lemma_heard_no_rows(on, w, *part, true);
+        },
+        _ => {},
+    }
+}
+
+/// So anything may be said of one.
+pub(in crate::spl) proof fn lemma_unheard(me: Lowering, table: Table, r: Predicate, of: Asked)
+    requires
+        !no_rows(of),
+    ensures
+        part_said(me, table, r, of),
+{
+    assert forall|on: On, w: World, at: Scope|
+        me.fits(table, on, w, at) && heard_asked(on, w, of, me.loose) implies #[trigger] true_when(
+        w,
+        r,
+        at,
+        asked_holds(on, of, me.loose, me.negated),
+    ) by {
+        lemma_heard_no_rows(on, w, of, me.loose);
     }
 }
 
@@ -593,39 +648,6 @@ pub(in crate::spl) proof fn lemma_macro_part(
         so(on),
     ) by {
         assert(true_when(w, r, at, terms::macro_says(on, called)));
-    }
-    lemma_said_of(me, table, r, of, so);
-}
-
-pub(in crate::spl) proof fn lemma_rows_part(
-    me: Lowering,
-    table: Table,
-    r: Predicate,
-    of: Asked,
-    pipeline: Option<Pipeline>,
-    written: Text,
-)
-    requires
-        of.asks matches Asks::Rows(p, t) && p == pipeline && t@ == written,
-        forall|on: On, w: World, at: Scope|
-            me.fits(table, on, w, at) ==> #[trigger] true_when(
-                w,
-                r,
-                at,
-                terms::subsearch(on, pipeline, written),
-            ),
-    ensures
-        part_said(me, table, r, of),
-{
-    let so = |on: On| terms::subsearch(on, pipeline, written);
-    assert forall|on: On, w: World, at: Scope|
-        me.fits(table, on, w, at) && heard_asked(on, w, of, me.loose) implies #[trigger] true_when(
-        w,
-        r,
-        at,
-        so(on),
-    ) by {
-        assert(true_when(w, r, at, terms::subsearch(on, pipeline, written)));
     }
     lemma_said_of(me, table, r, of, so);
 }

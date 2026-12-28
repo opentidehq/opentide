@@ -5,8 +5,8 @@ use super::Lowering;
 use super::asked::{
     asks_alike, lemma_all_said, lemma_among_part, lemma_any_said, lemma_compare_part,
     lemma_directive_part, lemma_empty_part, lemma_macro_part, lemma_not_said, lemma_part_dressed,
-    lemma_restored, lemma_rows_part, lemma_said_alike, lemma_smaller, lemma_turned_back,
-    lemma_unread_part, lemma_word_part, part_said, pipeline_of,
+    lemma_restored, lemma_said_alike, lemma_smaller, lemma_turned_back, lemma_unheard,
+    lemma_unread_part, lemma_word_part, no_rows, part_said,
 };
 #[cfg(verus_keep_ghost)]
 use super::compared::{by_shape, compare_said, lemma_refused, lemma_signed_said};
@@ -355,7 +355,7 @@ impl Lowering<'_> {
     /// A condition of `search`, at its place. What a search keeps is one.
     #[verus_spec(r =>
         ensures
-            asks_alike(*final(self), *old(self)),
+            no_rows(*of) ==> asks_alike(*final(self), *old(self)),
             part_said(*old(self), *table, r, *of),
         decreases *of,
     )]
@@ -371,8 +371,8 @@ impl Lowering<'_> {
                         i <= all@.len(),
                         made@.len() == i,
                         of.asks matches Asks::All(of_all) && of_all == all,
-                        asks_alike(*self, *old(self)),
-                        forall|k: int|
+                        no_rows(*of) ==> asks_alike(*self, *old(self)),
+                        no_rows(*of) ==> forall|k: int|
                             0 <= k < i ==> part_said(*old(self), *table, #[trigger] made@[k], all@[k]),
                     decreases all@.len() - i,
                 ))]
@@ -380,13 +380,24 @@ impl Lowering<'_> {
                     proof_decl! { let ghost before = *self; }
                     proof! { lemma_smaller(*of, i as int); }
                     let one = self.search_test(&all[i], table);
-                    proof! { lemma_said_alike(before, *old(self), *table, one, all@[i as int]); }
+                    proof! {
+                        if no_rows(*of) {
+                            assert(no_rows(all@[i as int]));
+                            lemma_said_alike(before, *old(self), *table, one, all@[i as int]);
+                        }
+                    }
                     made.push(one);
                     i += 1;
                 }
                 proof_decl! { let ghost parts = made@; }
                 let r = Predicate::all(made);
-                proof! { lemma_all_said(*old(self), *table, r, *of, all@, parts); }
+                proof! {
+                    if no_rows(*of) {
+                        lemma_all_said(*old(self), *table, r, *of, all@, parts);
+                    } else {
+                        lemma_unheard(*old(self), *table, r, *of);
+                    }
+                }
                 r
             }
             Asks::Any(any) => {
@@ -401,8 +412,8 @@ impl Lowering<'_> {
                         i <= any@.len(),
                         made@.len() == i,
                         of.asks matches Asks::Any(of_any) && of_any == any,
-                        asks_alike(*self, inner),
-                        forall|k: int|
+                        no_rows(*of) ==> asks_alike(*self, inner),
+                        no_rows(*of) ==> forall|k: int|
                             0 <= k < i ==> part_said(inner, *table, #[trigger] made@[k], any@[k]),
                     decreases any@.len() - i,
                 ))]
@@ -410,7 +421,12 @@ impl Lowering<'_> {
                     proof_decl! { let ghost before = *self; }
                     proof! { lemma_smaller(*of, i as int); }
                     let one = self.search_test(&any[i], table);
-                    proof! { lemma_said_alike(before, inner, *table, one, any@[i as int]); }
+                    proof! {
+                        if no_rows(*of) {
+                            assert(no_rows(any@[i as int]));
+                            lemma_said_alike(before, inner, *table, one, any@[i as int]);
+                        }
+                    }
                     made.push(one);
                     i += 1;
                 }
@@ -418,11 +434,19 @@ impl Lowering<'_> {
                 self.loose = loose;
                 proof! {
                     self.lemma_flags(read);
-                    lemma_restored(*self, read, *old(self), inner);
+                    if no_rows(*of) {
+                        lemma_restored(*self, read, *old(self), inner);
+                    }
                 }
                 proof_decl! { let ghost parts = made@; }
                 let r = Predicate::some_of(made);
-                proof! { lemma_any_said(*old(self), inner, *table, r, *of, any@, parts); }
+                proof! {
+                    if no_rows(*of) {
+                        lemma_any_said(*old(self), inner, *table, r, *of, any@, parts);
+                    } else {
+                        lemma_unheard(*old(self), *table, r, *of);
+                    }
+                }
                 r
             }
             Asks::Not(one) => {
@@ -438,13 +462,19 @@ impl Lowering<'_> {
                 self.negated = !self.negated;
                 proof! {
                     self.lemma_flags(after);
-                    lemma_turned_back(*self, after, *old(self), inner);
+                    if no_rows(*of) {
+                        lemma_turned_back(*self, after, *old(self), inner);
+                    }
                 }
                 let settled = Predicate::settle(part);
                 proof_decl! { let ghost kept = settled; }
                 let r = Predicate::not(settled);
                 proof! {
-                    lemma_not_said(*old(self), inner, *table, r, *of, **one, read, kept);
+                    if no_rows(*of) {
+                        lemma_not_said(*old(self), inner, *table, r, *of, **one, read, kept);
+                    } else {
+                        lemma_unheard(*old(self), *table, r, *of);
+                    }
                 }
                 r
             }
@@ -467,7 +497,7 @@ impl Lowering<'_> {
             Asks::Rows(pipeline, written) => {
                 let p = pipeline.as_ref();
                 let r = self.subsearch(p, written, &of.at, table);
-                proof! { lemma_rows_part(*old(self), *table, r, *of, *pipeline, written@); }
+                proof! { lemma_unheard(*old(self), *table, r, *of); }
                 r
             }
             Asks::Directive(directive) => {
@@ -566,18 +596,7 @@ impl Lowering<'_> {
 
 #[verus_verify]
 impl Lowering<'_> {
-    // TEMPORARY(#5244): what it says is taken for granted until the subsearch is proved.
-    #[verus_spec(r =>
-        ensures
-            asks_alike(*final(self), *old(self)),
-            forall|on: On, w: World, at: Scope|
-                old(self).fits(*table, on, w, at) ==> #[trigger] true_when(
-                    w,
-                    r,
-                    at,
-                    terms::subsearch(on, pipeline_of(pipeline), written@),
-                ),
-    )]
+    // unproved(pending #5244): nothing is claimed of it until the next change proves it.
     #[cfg_attr(verus_keep_ghost, verifier::external_body)]
     fn subsearch(
         &mut self,
