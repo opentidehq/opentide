@@ -389,14 +389,13 @@ pub(super) fn prefix_clause(p: &mut Parser<'_>) {
     proof! {
         w::lemma_text(p@.toks, p@.pos + 2);
     }
-    let m = p.start();
-    p.bump_as(K::PREFIX_KW.raw());
+    let m = begin(p, K::PREFIX_KW);
     if eat(p, K::L_PAREN) {
         search::directive_text(p);
     } else {
         p.error("expected `(` after `PREFIX`");
     }
-    m.complete(p, K::PREFIX_CLAUSE.raw());
+    end(p, m, K::PREFIX_CLAUSE);
 }
 
 /// What follows `name=`: a call, string, number, boolean, name, wildcard,
