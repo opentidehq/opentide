@@ -8,7 +8,10 @@ use opentide_mir::Kind as Is;
 
 use super::arithmetic::within_32_bits;
 #[cfg(verus_keep_ghost)]
-use super::call_proof::{gives_term, gives_terms, lemma_boxed_gives, lemma_same_term, reads_event};
+use super::call_proof::{
+    gives_list, gives_maybe_list, gives_term, gives_terms, is_mark, lemma_boxed_gives,
+    lemma_same_term, lemma_word_of_cut, read_ty, reads_event, word_of,
+};
 use super::compared::converted;
 use super::expr::{Lower, Stands, constant, pure, pure_of, some_of_it, terms, uppercase, whole};
 #[cfg(verus_keep_ghost)]
@@ -514,33 +517,86 @@ fn reads_the_event(function: &str) -> bool {
 }
 
 /// What a row says it gives, or nothing.
+#[verus_spec(r =>
+    ensures
+        r@ == match row.gives {
+            Some(g) => g@,
+            None => Seq::<char>::empty(),
+        },
+)]
 fn gives_of(row: &Row) -> &str {
-    row.gives.as_deref().unwrap_or_default()
+    proof! { reveal_strlit(""); }
+    match &row.gives {
+        Some(gives) => gives.as_str(),
+        None => "",
+    }
+}
+
+/// Whether a mark ends the type of a row: `*`, `[` and `]`.
+#[verus_spec(r =>
+    ensures
+        r == is_mark(c),
+)]
+fn marks(c: char) -> bool {
+    c == '*' || c == '[' || c == ']'
 }
 
 /// The word of the type, without the marks of a list.
+#[verus_spec(r =>
+    ensures
+        r@ == word_of(gives@),
+)]
 fn type_word(gives: &str) -> &str {
-    gives.trim_end_matches(['*', '[', ']'])
+    let mut n = gives.unicode_len();
+    proof! { assert(gives@.take(n as int) =~= gives@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= gives@.len(),
+            word_of(gives@) == word_of(gives@.take(n as int)),
+        decreases n,
+    ))]
+    while n > 0 && marks(gives.get_char(n - 1)) {
+        proof! { lemma_word_of_cut(gives@, n as int); }
+        n -= 1;
+    }
+    proof! { assert(gives@.take(n as int).len() == n); }
+    gives.substring_char(0, n)
 }
 
 /// Whether it is a list: `[]`.
+#[verus_spec(r =>
+    ensures
+        r == gives_list(gives@),
+)]
 fn is_list(gives: &str) -> bool {
-    gives.ends_with("[]")
+    let n = gives.unicode_len();
+    n >= 2 && gives.get_char(n - 2) == '[' && gives.get_char(n - 1) == ']'
 }
 
 /// Whether it may be a list: `*`, or `[]`.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        r == gives_maybe_list(gives@),
+)]
 fn may_be_list(gives: &str) -> bool {
-    gives.ends_with('*') || gives.ends_with(']')
+    let n = gives.unicode_len();
+    n > 0 && (gives.get_char(n - 1) == '*' || gives.get_char(n - 1) == ']')
 }
 
 /// The box of a row, with the type and the number of values it gives.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        r.term == of.term,
+        r.ty == read_ty(word_of(gives@)),
+        r.one == (gives@.len() > 0 && !gives_maybe_list(gives@)),
+)]
 fn as_given(of: Val, gives: &str) -> Val {
+    let ty = Ty::read(type_word(gives));
+    let one = gives.unicode_len() > 0 && !may_be_list(gives);
     Val {
         term: of.term,
-        ty: Ty::read(type_word(gives)),
-        one: !gives.is_empty() && !may_be_list(gives),
+        ty,
+        one,
     }
 }
 

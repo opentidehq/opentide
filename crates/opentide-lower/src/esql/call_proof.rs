@@ -13,13 +13,79 @@ use super::expr::{Lower, Stands};
 use super::fits::{calls, covered, fits, gives_box, keeps, steady, written_only};
 use super::meaning::{self, Asked};
 use super::texts_proof::lemma_part;
-use super::value::Val;
+use super::value::{Ty, Val};
 use crate::form::{Term, Value as _};
 use crate::made::{plainly, says_term};
 use crate::told::filled::{elsewhere, stays_worth};
 use crate::told::{asks, gives, lemma_asks_worth, worth};
 
 verus! {
+
+/// The type a profile's row names, in the language's words.
+pub open spec fn read_ty(word: Text) -> Ty {
+    if word == "boolean"@ {
+        Ty::Bool
+    } else if word == "integer"@ {
+        Ty::Int
+    } else if word == "long"@ || word == "unsigned_long"@ {
+        Ty::Long
+    } else if word == "double"@ {
+        Ty::Double
+    } else if word == "keyword"@ {
+        Ty::Text
+    } else if word == "date"@ {
+        Ty::Time
+    } else if word == "duration"@ {
+        Ty::Span
+    } else if word == "ip"@ {
+        Ty::Ip
+    } else if word == "version"@ {
+        Ty::Version
+    } else if word == "dense_vector"@ {
+        Ty::Vector
+    } else if word == "summary"@ {
+        Ty::Summary
+    } else {
+        Ty::Unknown
+    }
+}
+
+/// The marks that end the type of a row: `*` and `[]`.
+pub(super) open spec fn is_mark(c: char) -> bool {
+    c == '*' || c == '[' || c == ']'
+}
+
+/// What a row says it gives, without the marks of a list.
+pub(super) open spec fn word_of(gives: Text) -> Text
+    decreases gives.len(),
+{
+    if gives.len() > 0 && is_mark(gives[gives.len() - 1]) {
+        word_of(gives.drop_last())
+    } else {
+        gives
+    }
+}
+
+/// Whether what a row says it gives is a list: it ends in `[]`.
+pub(super) open spec fn gives_list(gives: Text) -> bool {
+    gives.len() >= 2 && gives[gives.len() - 2] == '[' && gives[gives.len() - 1] == ']'
+}
+
+/// Whether what a row says it gives may be a list: it ends in `*` or `]`.
+pub(super) open spec fn gives_maybe_list(gives: Text) -> bool {
+    gives.len() > 0 && (gives[gives.len() - 1] == '*' || gives[gives.len() - 1] == ']')
+}
+
+/// Dropping marks that the end of a text has, one at a time, ends in its word.
+pub(super) proof fn lemma_word_of_cut(gives: Text, n: int)
+    requires
+        0 < n <= gives.len(),
+        is_mark(gives[n - 1]),
+    ensures
+        word_of(gives.take(n)) == word_of(gives.take(n - 1)),
+{
+    assert(gives.take(n).drop_last() =~= gives.take(n - 1));
+}
 
 /// The functions that read more than their arguments: the event, and the time of
 /// the run.
