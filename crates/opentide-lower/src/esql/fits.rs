@@ -414,8 +414,11 @@ pub(super) open spec fn unnarrowed(
     }
 }
 
-/// No step of a chain of `integer`s and no negation of one leaves 32 bits. The
-/// module computes with 64 and declares the bounds; `meaning` gives no value.
+/// An `integer` part holds a whole number of `integer` or nothing, as a column of
+/// an index does. The module checks the range of a sum, a difference, a product
+/// and a negation, but takes its operands to be whole: of `a + 1` over an `a`
+/// that holds 1.5 it cuts the half. A quotient and a remainder of two such
+/// numbers have 32 bits, but for the one quotient that the module tells apart.
 pub(super) open spec fn agrees_range(q: Asked, of: Expr) -> bool {
     &&& of.says matches Says::Chain(first, rest) ==> forall|i: int|
         0 <= i < rest@.len() ==> {
@@ -423,25 +426,25 @@ pub(super) open spec fn agrees_range(q: Asked, of: Expr) -> bool {
             let ta = meaning::chain_type(q.cols, of, i as nat);
             let tb = meaning::type_of(q.cols, next);
             let t = meaning::joined_type(ta, tb);
-            let raw = unnarrowed(
-                q,
-                sign,
-                meaning::chain_value(q, of, i as nat),
-                ta,
-                if i == 0 {
-                    meaning::operand_name(q.cols, *first)
-                } else {
-                    "?"@
-                },
-                meaning::value(q, next),
-                tb,
-                meaning::operand_name(q.cols, next),
-            );
-            meaning::narrow(t, raw) == raw
+            let name_a = if i == 0 {
+                meaning::operand_name(q.cols, *first)
+            } else {
+                "?"@
+            };
+            let name_b = meaning::operand_name(q.cols, next);
+            let a = meaning::chain_value(q, of, i as nat);
+            let b = meaning::value(q, next);
+            let raw = unnarrowed(q, sign, a, ta, name_a, b, tb, name_b);
+            &&& t is Int && !(sign is Over) && !(sign is Modulo) ==> raw is Int || raw is Missing
+            &&& sign is Modulo ==> meaning::narrow(t, raw) == raw
+            &&& sign is Over && !(meaning::quotient(q.env, ta, tb, name_a, name_b) is Truncate
+                && meaning::wraps(t, one(a), one(b))) ==> meaning::narrow(t, raw) == raw
         }
-    &&& of.says matches Says::Minus(x) ==> {
-        let raw = meaning::of_row(q, "operator"@, "neg"@, seq![one(meaning::value(q, *x))]);
-        meaning::narrow(meaning::type_of(q.cols, *x), raw) == raw
+    &&& of.says matches Says::Minus(x) ==> meaning::type_of(q.cols, *x) is Int && !(one(
+        meaning::value(q, *x),
+    ) is Duration) ==> {
+        let row = negation_row(q.env, q.own, q.now, one(meaning::value(q, *x)));
+        row is Int || row is Missing
     }
 }
 
