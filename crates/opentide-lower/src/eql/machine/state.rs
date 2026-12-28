@@ -16,7 +16,7 @@ use super::keys::is_key_of;
 use super::rank::lemma_place_of;
 use super::rows::{lemma_in_both, lemma_search_row};
 use super::{at_of, event_of, events_of, is_set};
-use crate::eql::meaning::sequences::{is_until, positive, run};
+use crate::eql::meaning::sequences::{is_start, is_until, positive, run};
 use crate::eql::meaning::steps::Log;
 use crate::told::pending::{
     Held, Readings, all_of, each_before, gone_through, lemma_read_in_order, none_there, of_key,
@@ -63,7 +63,8 @@ pub open spec fn is_begun(
         }
 }
 
-/// What waits, after `n` places. At each stage but the last: what the meaning holds, the node
+/// What waits, after `n` places. What waits at a stage began with an event of the first step.
+/// At each stage but the last: what the meaning holds, the node
 /// holds; and what the node holds is what the meaning holds, or an `until` has passed it and the
 /// meaning holds nothing there. A higher stage began before a lower one, so what an `until` has
 /// passed never stands above what it has not.
@@ -84,6 +85,7 @@ pub open spec fn tracks(
             &&& 0 <= j < positive(q).len() - 1
             &&& held[j].len() == j + 1
             &&& is_begun(log, x, rank, k, held[j], n)
+            &&& is_start(log, q, event_of(log, held[j][0]))
         }
     &&& forall|j: int|
         0 <= j < waiting.len() ==> match #[trigger] waiting[j] {
@@ -230,6 +232,72 @@ proof fn lemma_read_row(
     lemma_in_both(x.tables.flatten(), x.until, row);
     lemma_search_row(log, q, s, r, x, row);
     lemma_place_of(log, rank, event_of(log, row));
+}
+
+/// Where rows stand at places that go up, reading one place more adds the row that stands
+/// there, if one does.
+proof fn lemma_one_place_more(of: Seq<Entry>, at: spec_fn(Entry) -> int, n: int)
+    requires
+        forall|i: int, j: int|
+            0 <= i < j < of.len() ==> at(#[trigger] of[i]) < at(#[trigger] of[j]),
+    ensures
+        forall|row: Entry|
+            #![trigger of.contains(row)]
+            of.contains(row) && at(row) == n ==> of.filter(|e: Entry| at(e) < n + 1) == of.filter(
+                |e: Entry| at(e) < n,
+            ).push(row),
+        (forall|row: Entry| #[trigger] of.contains(row) ==> at(row) != n) ==> of.filter(
+            |e: Entry| at(e) < n + 1,
+        ) == of.filter(|e: Entry| at(e) < n),
+    decreases of.len(),
+{
+    let below = |e: Entry| at(e) < n;
+    let upto = |e: Entry| at(e) < n + 1;
+    reveal(Seq::filter);
+    if of.len() > 0 {
+        let rest = of.drop_last();
+        let last = of.last();
+        assert(of == rest.push(last));
+        assert forall|i: int, j: int| 0 <= i < j < rest.len() implies at(#[trigger] rest[i]) < at(
+            #[trigger] rest[j],
+        ) by {
+            assert(rest[i] == of[i] && rest[j] == of[j]);
+        }
+        lemma_one_place_more(rest, at, n);
+        assert forall|i: int| 0 <= i < rest.len() implies at(#[trigger] rest[i]) < at(last) by {
+            assert(rest[i] == of[i] && last == of[of.len() - 1]);
+        }
+        assert forall|row: Entry| #[trigger] of.contains(row) && row != last implies rest.contains(
+            row,
+        ) && at(row) < at(last) by {
+            let i = choose|i: int| 0 <= i < of.len() && of[i] == row;
+            assert(rest[i] == row);
+        }
+        assert forall|row: Entry| #[trigger] rest.contains(row) implies of.contains(row) by {
+            let i = choose|i: int| 0 <= i < rest.len() && rest[i] == row;
+            assert(of[i] == row);
+        }
+        assert(of.contains(last)) by {
+            assert(of[of.len() - 1] == last);
+        }
+        if at(last) <= n {
+            assert forall|i: int| 0 <= i < rest.len() implies below(#[trigger] rest[i]) && upto(
+                rest[i],
+            ) by {}
+            lemma_keeps_all(rest, below);
+            lemma_keeps_all(rest, upto);
+        }
+        assert forall|row: Entry|
+            #![trigger of.contains(row)]
+            of.contains(row) && at(row) == n implies of.filter(upto) == of.filter(below).push(
+            row,
+        ) by {
+            if row != last {
+                assert(rest.contains(row));
+                assert(at(last) > n);
+            }
+        }
+    }
 }
 
 /// A filter that every one passes keeps them all.
