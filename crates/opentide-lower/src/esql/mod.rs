@@ -28,6 +28,8 @@ mod expr_proof;
 mod filtered;
 #[cfg(verus_keep_ghost)]
 mod fits;
+#[cfg(verus_keep_ghost)]
+mod known_proof;
 mod lists;
 #[cfg(verus_keep_ghost)]
 mod lists_proof;
