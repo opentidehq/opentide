@@ -7,7 +7,7 @@
 use opentide_esql::reading::{Expr, Says, Sign};
 use opentide_semantics::canonical::{get, member};
 use opentide_semantics::env::Scope;
-use opentide_semantics::function::trimmed_start;
+use opentide_semantics::function::{trimmed_end, trimmed_start};
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::{World, pred, term, visible};
 use opentide_semantics::module as means;
@@ -23,8 +23,8 @@ use super::fits::{
     agrees_chain, agrees_chain_types, agrees_interval, agrees_number, agrees_opaque, agrees_range,
     agrees_read, bare, calendar, chain_step, cols_of, column_in, const_agrees, const_of,
     constant_truth, covered, digits_only, everywhere, fits, gives_chain, gives_constant,
-    gives_expr, gives_opaque, keeps, refused, representable, said_of, shaped, steady, steady_under,
-    takes_row, truth_of, typed, whole_literal, worth_of, written_only,
+    gives_expr, gives_opaque, keeps, refused, representable, said_of, shaped, signed_text, steady,
+    steady_under, takes_row, truth_of, typed, whole_literal, worth_of, written_only,
 };
 use super::meaning::{self, Asked};
 use super::value::{Ty, Val};
@@ -668,10 +668,12 @@ proof fn lemma_blanks(s: Text, k: int, blank: spec_fn(char) -> bool)
     }
 }
 
-/// What a span in a text is, by where its number and its unit start.
+/// What a span in a text is, by where its number and its unit start: a text
+/// with no blank at its end, and a sign before its number or not.
 pub(super) proof fn lemma_span_text(s: Text, start: int, cut: int, unit: int)
     requires
         0 <= start <= cut <= unit <= s.len(),
+        s.len() > 0 ==> !unicode_space(s.last()),
         forall|i: int| 0 <= i < start ==> unicode_space(#[trigger] s[i]),
         start < s.len() ==> !unicode_space(s[start]),
         forall|i: int| start <= i < cut ==> '0' <= #[trigger] s[i] <= '9',
@@ -679,11 +681,11 @@ pub(super) proof fn lemma_span_text(s: Text, start: int, cut: int, unit: int)
         forall|i: int| cut <= i < unit ==> unicode_space(#[trigger] s[i]),
         unit < s.len() ==> !unicode_space(s[unit]),
     ensures
-        meaning::span_text(s) == if cut == start {
-            None
-        } else {
-            meaning::span_parts(digits_value(s.subrange(start, cut)) as int, s.skip(unit))
-        },
+        cut > start ==> meaning::span_text(s) == meaning::span_parts(
+            digits_value(s.subrange(start, cut)) as int,
+            s.skip(unit),
+        ),
+        cut == start && !signed_text(s) ==> meaning::span_text(s) is None,
 {
     let rest = s.skip(start);
     assert forall|blank: spec_fn(char) -> bool|
@@ -693,6 +695,12 @@ pub(super) proof fn lemma_span_text(s: Text, start: int, cut: int, unit: int)
     ) == rest by {
         lemma_blanks(s, start, blank);
     }
+    // No blank at its end: the text is what follows its start blanks.
+    assert(trimmed_end(rest, |c: char| unicode_space(c)) == rest) by {
+        if rest.len() > 0 {
+            assert(rest.last() == s.last());
+        }
+    }
     let many = cut - start;
     assert forall|i: int| 0 <= i < many implies '0' <= #[trigger] rest[i] <= '9' by {
         assert(rest[i] == s[start + i]);
@@ -701,6 +709,13 @@ pub(super) proof fn lemma_span_text(s: Text, start: int, cut: int, unit: int)
         assert(rest[many] == s[cut]);
     }
     lemma_digits_lead(rest, many);
+    if many == 0 {
+        // The text starts with a sign or with what is no digit: no span.
+        assert(!signed_text(s) ==> !(rest.len() > 0 && (rest[0] == '-' || rest[0] == '+')));
+        assert(rest.len() > 0 ==> rest[0] == s[start]);
+        return;
+    }
+    assert(rest[0] == s[start]);
     let after = rest.skip(many);
     assert(after =~= s.skip(cut));
     assert forall|i: int| 0 <= i < unit - cut implies unicode_space(#[trigger] after[i]) by {
@@ -718,6 +733,70 @@ pub(super) proof fn lemma_span_text(s: Text, start: int, cut: int, unit: int)
         assert(after.skip(unit - cut) =~= s.skip(unit));
     }
     assert(rest.take(many) =~= s.subrange(start, cut));
+}
+
+/// A text with its blanks off at its start and then its end is the same with
+/// its end off first.
+proof fn lemma_strip_ends(s: Text, blank: spec_fn(char) -> bool)
+    ensures
+        trimmed_end(trimmed_start(trimmed_end(s, blank), blank), blank) == trimmed_end(
+            trimmed_start(s, blank),
+            blank,
+        ),
+    decreases s.len(),
+{
+    if s.len() > 0 && blank(s.last()) {
+        lemma_strip_ends(s.drop_last(), blank);
+        lemma_start_then_end(s, blank);
+    }
+}
+
+/// A last blank goes whether the start goes first or the end.
+proof fn lemma_start_then_end(s: Text, blank: spec_fn(char) -> bool)
+    requires
+        s.len() > 0,
+        blank(s.last()),
+    ensures
+        trimmed_end(trimmed_start(s, blank), blank) == trimmed_end(
+            trimmed_start(s.drop_last(), blank),
+            blank,
+        ),
+    decreases s.len(),
+{
+    reveal_with_fuel(trimmed_start, 2);
+    reveal_with_fuel(trimmed_end, 2);
+    if blank(s[0]) {
+        assert(trimmed_start(s, blank) == trimmed_start(s.skip(1), blank));
+        if s.len() > 1 {
+            lemma_start_then_end(s.skip(1), blank);
+            assert(s.skip(1).drop_last() =~= s.drop_last().skip(1));
+            assert(s.skip(1).last() == s.last());
+            assert(s.drop_last()[0] == s[0]);
+            assert(trimmed_start(s.drop_last(), blank) == trimmed_start(
+                s.drop_last().skip(1),
+                blank,
+            ));
+        } else {
+            assert(s.skip(1) =~= Seq::<char>::empty());
+            assert(s.drop_last() =~= Seq::<char>::empty());
+        }
+    } else {
+        assert(s.len() > 1);
+        assert(s.drop_last()[0] == s[0]);
+        assert(trimmed_start(s, blank) == s);
+        assert(trimmed_start(s.drop_last(), blank) == s.drop_last());
+        assert(trimmed_end(s, blank) == trimmed_end(s.drop_last(), blank));
+    }
+}
+
+/// The span of a text, and whether it has a sign, are those of the text without
+/// the blanks at its end.
+pub(super) proof fn lemma_span_text_ends(s: Text)
+    ensures
+        signed_text(s) == signed_text(trimmed_end(s, |c: char| unicode_space(c))),
+        meaning::span_text(s) == meaning::span_text(trimmed_end(s, |c: char| unicode_space(c))),
+{
+    lemma_strip_ends(s, |c: char| unicode_space(c));
 }
 
 /// The box of a part's text is what `meaning` asks, where it takes the row.
