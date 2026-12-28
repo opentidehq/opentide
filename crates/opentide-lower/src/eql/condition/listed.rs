@@ -190,6 +190,11 @@ spec fn is_listed(w: World, v: Value, below: bool, signed: bool, all: Seq<Litera
         == has_nought(all))
 }
 
+/// Whether some value of `v` is this text.
+spec fn meets_in(w: World, case: Case, v: Value, text: Seq<char>) -> bool {
+    one_meets(w.env, w.module.tokenizers, means::Op::Eq, case, v, seq![Value::Str(text)])
+}
+
 /// Whether a pattern has a wildcard.
 spec fn wild_one() -> spec_fn(String) -> bool {
     |t: String| has_wildcard(t@)
@@ -543,6 +548,111 @@ fn one_of_literals(of: Term, zeros: Option<Term>, all: &[Literal]) -> Predicate 
     }
 }
 
+/// The same of the index.
+// unproved(pending #5241)
+fn index_expressions(of: &Term, case: Case, texts: &[String]) -> Option<Predicate> {
+    // One text alone is compared with it, in either case of ASCII.
+    let one = matches!(texts, [only] if one_text(only).is_some());
+    // It makes one operator of a run of `*`, `+` and `?` before it reads
+    // the pattern, so that `**` is the text `*`, but not where it asks for one text.
+    let read: Vec<_> = if one {
+        texts.to_vec()
+    } else {
+        texts.iter().map(|t| collapsed(t)).collect()
+    };
+    let (case, texts) = if matches!(case, Case::Exact) || one {
+        (case, read)
+    } else {
+        match folded(&read)? {
+            Folded::Every(texts) => (Case::Simple, texts),
+            Folded::Written(texts) => (Case::Exact, texts),
+        }
+    };
+    let op = Op::Regex(case.into(), Dialect::Lucene, "s", Span::Whole);
+    Some(test(of.again(), op, text_terms(&texts)))
+}
+
+/// The same of a value a script has. It compares with a text where only that one
+/// matches, and else has Java read the patterns, where Java reads them as Lucene
+/// does.
+#[verus_spec(r =>
+    ensures
+        texts@.len() == 1 && one_text_in(texts@[0]@) is Some ==> r is Some && forall|
+            w: World,
+            at: Scope,
+            v: Value,
+        |
+            #![trigger worth(w, *of, at, v)]
+            worth(w, *of, at, v) ==> true_when(
+                w,
+                r->0,
+                at,
+                meets_in(
+                    w,
+                    if case is Exact {
+                        Case::Exact
+                    } else {
+                        Case::Simple
+                    },
+                    v,
+                    one_text_in(texts@[0]@)->0,
+                ),
+            ),
+        !(texts@.len() == 1 && one_text_in(texts@[0]@) is Some) ==> (r is Some <==> forall|i: int|
+            0 <= i < texts@.len() ==> !java_differs((#[trigger] texts@[i])@)),
+)]
+fn script_expressions(of: &Term, case: Case, texts: &[String]) -> Option<Predicate> {
+    let alone = if texts.len() == 1 {
+        one_text(&texts[0])
+    } else {
+        None
+    };
+    if let Some(text) = alone {
+        let folded = if matches!(case, Case::Exact) {
+            None
+        } else {
+            Some(Case::Simple)
+        };
+        let only = vec![text];
+        proof_decl! { let ghost (given, one) = (only@, text@); }
+        let same = of.again();
+        proof_decl! { let ghost copy = same; }
+        let r = among_texts(same, folded, only.as_slice());
+        proof! {
+            let said = if case is Exact {
+                Case::Exact
+            } else {
+                Case::Simple
+            };
+            assert(given.map_values(|t: String| Value::Str(t@)) =~= seq![Value::Str(one)]);
+            assert forall|w: World, at: Scope, v: Value|
+                #![trigger worth(w, *of, at, v)]
+                worth(w, *of, at, v) implies true_when(w, r, at, meets_in(w, said, v, one)) by {
+                assert(worth(w, copy, at, v));
+                assert(among(w, folded, v, given) == meets_in(w, said, v, one));
+            }
+        }
+        return Some(r);
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= texts@.len(),
+            !(texts@.len() == 1 && one_text_in(texts@[0]@) is Some),
+            forall|j: int| 0 <= j < i ==> !java_differs((#[trigger] texts@[j])@),
+        decreases texts@.len() - i,
+    ))]
+    while i < texts.len() {
+        if !in_java(&texts[i]) {
+            return None;
+        }
+        i += 1;
+    }
+    let case = Choice::of(case);
+    let op = Op::Regex(case, Dialect::Java, "", Span::Whole);
+    Some(test(of.again(), op, text_terms(texts)))
+}
+
 /// The patterns with a wildcard, and those without one.
 #[verus_spec(r =>
     ensures
@@ -856,38 +966,10 @@ impl Lower<'_> {
     // unproved(pending #5241)
     fn expressions(&self, of: &Term, case: Case, texts: &[String]) -> Option<Predicate> {
         if self.reads.script.is_none() {
-            // One text alone is compared with it, in either case of ASCII.
-            let one = matches!(texts, [only] if one_text(only).is_some());
-            // It makes one operator of a run of `*`, `+` and `?` before it reads
-            // the pattern, so that `**` is the text `*`, but not where it asks for one text.
-            let read: Vec<_> = if one {
-                texts.to_vec()
-            } else {
-                texts.iter().map(|t| collapsed(t)).collect()
-            };
-            let (case, texts) = if matches!(case, Case::Exact) || one {
-                (case, read)
-            } else {
-                match folded(&read)? {
-                    Folded::Every(texts) => (Case::Simple, texts),
-                    Folded::Written(texts) => (Case::Exact, texts),
-                }
-            };
-            let op = Op::Regex(case.into(), Dialect::Lucene, "s", Span::Whole);
-            return Some(test(of.again(), op, text_terms(&texts)));
+            index_expressions(of, case, texts)
+        } else {
+            script_expressions(of, case, texts)
         }
-        // A script compares with a text where only that one matches, and else has
-        // Java read the pattern.
-        if let [only] = texts
-            && let Some(text) = one_text(only)
-        {
-            let case = (!matches!(case, Case::Exact)).then(|| Case::Simple.into());
-            return Some(test(of.again(), Op::Eq(case), vec![Term::text(&text)]));
-        }
-        texts.iter().all(|t| in_java(t)).then(|| {
-            let op = Op::Regex(case.into(), Dialect::Java, "", Span::Whole);
-            test(of.again(), op, text_terms(texts))
-        })
     }
 
     /// Whether a value matches one of some patterns, or is one of the texts among
