@@ -69,8 +69,10 @@ pub(crate) open(crate) spec fn indexes(at: Seq<usize>, of: Seq<String>) -> bool 
     &&& forall|k: int| 0 <= k < at.len() ==> #[trigger] at[k] < of.len()
     &&& forall|i: usize| i < of.len() ==> #[trigger] at.contains(i)
     &&& forall|k: int, l: int|
-        0 <= k < l < at.len() ==> !(texts(of[#[trigger] at[k] as int]@, of[#[trigger] at[l] as int]@)
-            is After)
+        0 <= k < l < at.len() ==> !(texts(
+            of[#[trigger] at[k] as int]@,
+            of[#[trigger] at[l] as int]@,
+        ) is After)
 }
 
 /// Two texts are tied exactly when they are the same.

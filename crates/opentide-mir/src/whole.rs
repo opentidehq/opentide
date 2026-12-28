@@ -100,9 +100,11 @@ spec fn repeats_first(of: Seq<(Seq<char>, formal::Json)>, twice: Option<usize>) 
         Some(i) => {
             &&& i < of.len()
             &&& exists|a: int| 0 <= a < i && (#[trigger] of[a]).0 == of[i as int].0
-            &&& forall|a: int, b: int| 0 <= a < b < i ==> (#[trigger] of[a]).0 != (#[trigger] of[b]).0
+            &&& forall|a: int, b: int|
+                0 <= a < b < i ==> (#[trigger] of[a]).0 != (#[trigger] of[b]).0
         },
-        None => forall|a: int, b: int| 0 <= a < b < of.len() ==> (#[trigger] of[a]).0 != (#[trigger] of[b]).0,
+        None => forall|a: int, b: int|
+            0 <= a < b < of.len() ==> (#[trigger] of[a]).0 != (#[trigger] of[b]).0,
     }
 }
 

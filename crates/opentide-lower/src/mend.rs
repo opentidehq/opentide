@@ -156,8 +156,8 @@ fn plan_of<'j>(draft: &'j Json, way: &[usize]) -> Option<&'j str> {
 /// that does while no node below it does, where a node comes after those below
 /// it, in the order of the draft.
 ///
-/// The checker says where a value has the wrong form, but of a rule about what a
-/// plan means only which plan.
+/// The checker says at which character of a text the part is that breaks a rule.
+/// A draft was never a text: all its values have the same place.
 fn innermost(draft: &Json, problem: &Problem, well: &mut HashSet<String>) -> Option<Vec<usize>> {
     // A node can break this rule in a plan that is well formed, and boxing it
     // changes that plan. Every other rule is broken in no such plan.

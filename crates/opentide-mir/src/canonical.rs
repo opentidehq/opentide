@@ -174,7 +174,10 @@ spec fn in_name_order(at: Seq<usize>, of: Seq<(String, Json)>) -> bool {
 /// Whether no member stands after a later one.
 spec fn names_ordered(of: Seq<(Seq<char>, formal::Json)>) -> bool {
     forall|k: int, l: int|
-        0 <= k < l < of.len() ==> !(stand_by_name((#[trigger] of[k]).0, (#[trigger] of[l]).0) is After)
+        0 <= k < l < of.len() ==> !(stand_by_name(
+            (#[trigger] of[k]).0,
+            (#[trigger] of[l]).0,
+        ) is After)
 }
 
 /// How two members stand by their names.
@@ -239,7 +242,8 @@ proof fn lemma_in_name_order(
     assert forall|k: int| 0 <= k < at.len() implies (#[trigger] at[k]) < of.len() by {
         assert(ints_of(at)[k] == at[k]);
     }
-    assert forall|k: int| 0 <= k < at.len() implies #[trigger] by_name(items)[k] == items[at[k] as int] by {
+    assert forall|k: int| 0 <= k < at.len() implies #[trigger] by_name(items)[k]
+        == items[at[k] as int] by {
         assert(ints_of(at)[k] == at[k]);
     }
     assert forall|k: int, l: int| 0 <= k < l < by_name(items).len() implies !(stand_by_name(
@@ -324,7 +328,8 @@ proof fn lemma_still_ordered(of: Seq<(Seq<char>, formal::Json)>)
 
 /// Where one more goes among some in order: behind all that do not stand after
 /// it, and before all that do.
-proof fn lemma_splits(of: Seq<(Seq<char>, formal::Json)>, one: (Seq<char>, formal::Json)) -> (at: int)
+proof fn lemma_splits(of: Seq<(Seq<char>, formal::Json)>, one: (Seq<char>, formal::Json)) -> (at:
+    int)
     requires
         names_ordered(of),
     ensures
@@ -349,10 +354,16 @@ proof fn lemma_splits(of: Seq<(Seq<char>, formal::Json)>, one: (Seq<char>, forma
         }
         let at = lemma_splits(init, one);
         assert(init.insert(at, one).push(of.last()) =~= of.insert(at, one));
-        assert forall|k: int| 0 <= k < at implies !(stand_by_name((#[trigger] of[k]).0, one.0) is After) by {
+        assert forall|k: int| 0 <= k < at implies !(stand_by_name(
+            (#[trigger] of[k]).0,
+            one.0,
+        ) is After) by {
             assert(init[k] == of[k]);
         }
-        assert forall|k: int| at <= k < of.len() implies stand_by_name((#[trigger] of[k]).0, one.0) is After by {
+        assert forall|k: int| at <= k < of.len() implies stand_by_name(
+            (#[trigger] of[k]).0,
+            one.0,
+        ) is After by {
             if k < init.len() {
                 assert(init[k] == of[k]);
             }
@@ -360,7 +371,10 @@ proof fn lemma_splits(of: Seq<(Seq<char>, formal::Json)>, one: (Seq<char>, forma
         at
     } else {
         assert(of.insert(of.len() as int, one) =~= of.push(one));
-        assert forall|k: int| 0 <= k < of.len() implies !(stand_by_name((#[trigger] of[k]).0, one.0) is After) by {
+        assert forall|k: int| 0 <= k < of.len() implies !(stand_by_name(
+            (#[trigger] of[k]).0,
+            one.0,
+        ) is After) by {
             if k < of.len() - 1 {
                 lemma_names_chain(of[k].0, of.last().0, one.0);
                 lemma_names_chain(one.0, of.last().0, of[k].0);
@@ -372,7 +386,11 @@ proof fn lemma_splits(of: Seq<(Seq<char>, formal::Json)>, one: (Seq<char>, forma
 }
 
 /// Those of two lists, one behind the other, are those of each.
-proof fn lemma_said_add(j: formal::Json, a: Seq<(Seq<char>, formal::Json)>, b: Seq<(Seq<char>, formal::Json)>)
+proof fn lemma_said_add(
+    j: formal::Json,
+    a: Seq<(Seq<char>, formal::Json)>,
+    b: Seq<(Seq<char>, formal::Json)>,
+)
     ensures
         said(j, a + b) == said(j, a) + said(j, b),
     decreases b.len(),

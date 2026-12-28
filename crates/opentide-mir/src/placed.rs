@@ -21,8 +21,7 @@ verus! {
 /// Whether each of some values is one a module can hold, and is held by the
 /// root.
 pub(crate) open spec fn all_held(root: Json, of: Seq<&Json>) -> bool {
-    forall|k: int|
-        0 <= k < of.len() ==> sound(*#[trigger] of[k]) && holds(root, *of[k])
+    forall|k: int| 0 <= k < of.len() ==> sound(*#[trigger] of[k]) && holds(root, *of[k])
 }
 
 /// A value of a list or a member of an object is held as the whole is.
