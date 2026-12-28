@@ -16,6 +16,7 @@ use crate::check::Where;
 #[cfg(verus_keep_ghost)]
 use crate::check::named_once;
 use crate::form::{no_names, no_renames, plans_by_name, says};
+use crate::indexed::repeated;
 use crate::json::{Json, Kind};
 #[cfg(verus_keep_ghost)]
 use crate::json::{json, jsons, lemma_json, members, sized};
@@ -87,6 +88,62 @@ proof fn lemma_shallow(j: formal::Json)
 
 } // verus!
 
+verus! {
+
+/// Whether a number is that of the first member whose key an earlier one has,
+/// or none has one.
+spec fn repeats_first(of: Seq<(Seq<char>, formal::Json)>, twice: Option<usize>) -> bool {
+    match twice {
+        Some(i) => {
+            &&& i < of.len()
+            &&& exists|a: int| 0 <= a < i && (#[trigger] of[a]).0 == of[i as int].0
+            &&& forall|a: int, b: int| 0 <= a < b < i ==> (#[trigger] of[a]).0 != (#[trigger] of[b]).0
+        },
+        None => forall|a: int, b: int| 0 <= a < b < of.len() ==> (#[trigger] of[a]).0 != (#[trigger] of[b]).0,
+    }
+}
+
+} // verus!
+
+/// The first member of an object whose key an earlier one has, found by the
+/// keys in order.
+#[verus_spec(r =>
+    ensures
+        repeats_first(members(of@), r),
+)]
+fn repeated_key(of: &Vec<(String, Json)>) -> Option<usize> {
+    let mut names: Vec<String> = Vec::new();
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            names@.len() == i,
+            forall|k: int| 0 <= k < i ==> (#[trigger] names@[k])@ == of@[k].0@,
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        names.push(of[i].0.clone());
+        i += 1;
+    }
+    let r = repeated(&names);
+    proof! {
+        let all = members(of@);
+        assert(all.len() == names@.len());
+        assert forall|k: int| 0 <= k < all.len() implies (#[trigger] all[k]).0 == names@[k]@ by {
+            assert(all[k] == (of@[k].0@, json(of@[k].1)));
+        }
+        if let Some(second) = r {
+            let a = choose|a: int| 0 <= a < second && (#[trigger] names@[a])@ == names@[second as int]@;
+            assert(all[a].0 == all[second as int].0);
+        }
+        assert forall|a: int, b: int| 0 <= a < b < all.len() && (r matches Some(second) ==> b < second)
+            implies (#[trigger] all[a]).0 != (#[trigger] all[b]).0 by {
+            assert(names@[a]@ != names@[b]@);
+        }
+    }
+    r
+}
+
 /// How deep a value nests, when no object in it names a member twice; or
 /// where one does.
 #[verus_spec(r =>
@@ -138,8 +195,8 @@ fn plain_depth(j: &Json) -> Result<usize, Problem> {
                 i += 1;
             }
         }
-        Kind::Object(of) =>
-        {
+        Kind::Object(of) => {
+            let twice = repeated_key(of);
             #[cfg_attr(verus_keep_ghost, verus_spec(
                 invariant
                     i <= of@.len(),
@@ -149,6 +206,8 @@ fn plain_depth(j: &Json) -> Result<usize, Problem> {
                     depth(json(*j)) == 1 + deepest(json(*j), of@.len()),
                     depth(json(*j)) <= DEEPEST,
                     most == deepest(json(*j), i as nat),
+                    repeats_first(members(of@), twice),
+                    twice matches Some(second) ==> i <= second,
                     forall|k: int| 0 <= k < i ==> is_plain((#[trigger] members(of@)[k]).1),
                     forall|a: int, b: int|
                         0 <= a < b < i ==> (#[trigger] members(of@)[a]).0 != (#[trigger] members(of@)[b]).0,
@@ -161,23 +220,15 @@ fn plain_depth(j: &Json) -> Result<usize, Problem> {
                     lemma_deepest(json(*j), i as nat);
                     assert(members(of@)[i as int] == (of@[i as int].0@, json(of@[i as int].1)));
                 }
-                let mut k: usize = 0;
-                #[cfg_attr(verus_keep_ghost, verus_spec(
-                    invariant
-                        k <= i < of@.len(),
-                        json(*j) == formal::Json::Object(members(of@)),
-                        forall|a: int|
-                            0 <= a < k ==> (#[trigger] members(of@)[a]).0 != members(of@)[i as int].0,
-                    decreases i - k,
-                ))]
-                while k < i {
-                    if of[k].0.as_str() == of[i].0.as_str() {
+                if let Some(second) = twice {
+                    if second == i {
                         proof! {
-                            lemma_twice(json(*j), k as int, i as int);
+                            let first = choose|a: int|
+                                0 <= a < i && (#[trigger] members(of@)[a]).0 == members(of@)[i as int].0;
+                            lemma_twice(json(*j), first, i as int);
                         }
                         return Err(wrong(&of[i].1, "this key stands twice"));
                     }
-                    k += 1;
                 }
                 let n = plain_depth(&of[i].1)?;
                 if n > most {

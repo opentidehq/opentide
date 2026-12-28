@@ -315,3 +315,40 @@ pub(crate) fn once(of: &Vec<String>) -> Vec<String> {
     }
     out
 }
+
+/// The first text in a list's own order that stands earlier in it too.
+#[verus_spec(r =>
+    ensures
+        r matches Some(i) ==> {
+            &&& i < of@.len()
+            &&& exists|a: int| 0 <= a < i && (#[trigger] of@[a])@ == of@[i as int]@
+            &&& forall|a: int, b: int| 0 <= a < b < i ==> (#[trigger] of@[a])@ != (#[trigger] of@[b])@
+        },
+        r is None ==> forall|a: int, b: int| 0 <= a < b < of@.len() ==> (#[trigger] of@[a])@ != (#[trigger] of@[b])@,
+)]
+pub(crate) fn repeated(of: &Vec<String>) -> Option<usize> {
+    let at = indexed(of);
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            indexes(at@, of@),
+            i <= of@.len(),
+            forall|a: int, b: int| 0 <= a < b < i ==> (#[trigger] of@[a])@ != (#[trigger] of@[b])@,
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        let first = first_indexed(of, &at, of[i].as_str());
+        proof! { assert(lists(of@, of@[i as int]@)); }
+        if let Some(first) = first {
+            if first < i {
+                proof! { assert(of@[first as int]@ == of@[i as int]@); }
+                return Some(i);
+            }
+            proof! {
+                assert forall|a: int| 0 <= a < i implies (#[trigger] of@[a])@ != of@[i as int]@ by {}
+            }
+        }
+        i += 1;
+    }
+    None
+}
