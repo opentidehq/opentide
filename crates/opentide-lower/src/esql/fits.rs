@@ -18,11 +18,13 @@ use opentide_esql::reading::{Call, Compare, Expr, Kind, Says, Sign};
 use opentide_semantics::canonical::get;
 use opentide_semantics::env::{Env, Scope};
 use opentide_semantics::formed::admits;
+use opentide_semantics::function::trimmed_end;
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::World;
 use opentide_semantics::number::{Operation, arithmetic, divide, is_finite};
 use opentide_semantics::text::{Asks, digits_value, leading, read_number, regex_matches, starts};
 use opentide_semantics::truth::{Truth, not};
+use opentide_semantics::unicode::unicode_space;
 use opentide_semantics::value::{Text, Value, column, one};
 use opentide_semantics::words::{Case, Dialect};
 use vstd::prelude::*;
@@ -310,6 +312,7 @@ pub(super) open spec fn typed(cols: meaning::Columns, of: Expr) -> bool {
                 &&& agrees_case_types(e)
                 &&& agrees_read(e)
                 &&& agrees_interval(e)
+                &&& agrees_span_text(e)
                 &&& agrees_number(e)
                 &&& agrees_cast(e)
                 &&& agrees_substring(e)
@@ -361,10 +364,27 @@ pub(super) open spec fn fits_64(n: int) -> bool {
     -0x8000_0000_0000_0000 <= n <= 0x7fff_ffff_ffff_ffff
 }
 
+/// Whether a text is digits alone.
+pub(super) open spec fn digits_only(of: Text) -> bool {
+    forall|i: int| 0 <= i < of.len() ==> '0' <= #[trigger] of[i] <= '9'
+}
+
+/// A span in a text that ends in a blank. The lowering reads it as Elasticsearch
+/// does, without the blank, and `meaning` takes the blank for part of the unit
+/// (`EVAL a = d + "1 month "`).
+pub(super) open spec fn agrees_span_text(of: Expr) -> bool {
+    of.says matches Says::Text(Some(s)) ==> meaning::span_text(s@) == meaning::span_text(
+        trimmed_end(s@, |c: char| unicode_space(c)),
+    )
+}
+
 /// A span of months or years is a text here and a box to the lowering, one that
 /// is too long has no length there, and one of no unit is refused by the engine.
+/// So is one of a number that is not digits (`1.5 days`), of which `meaning`
+/// reads digits all the same.
 pub(super) open spec fn agrees_interval(of: Expr) -> bool {
-    of.says is Interval ==> {
+    &&& of.says matches Says::Interval(n, _) ==> n@.len() > 0 && digits_only(n@)
+    &&& of.says is Interval ==> {
         &&& meaning::span_literal(of) is Some
         &&& !calendar(meaning::span_literal(of))
         &&& representable(meaning::span_literal(of))
@@ -915,7 +935,9 @@ pub(super) open spec fn calendar(of: Option<meaning::Span>) -> bool {
 /// What the span a query writes is, by the length the lowering reads of it. It
 /// reads none of a span that is not [`representable`].
 pub(super) open spec fn spans(of: Expr, r: Option<Length>) -> bool {
-    &&& r matches Some(Length::Months(_)) ==> calendar(meaning::span_of(of))
+    &&& agrees_span_text(of) ==> (r matches Some(Length::Months(_)) ==> calendar(
+        meaning::span_of(of),
+    ))
     &&& of.says is Interval ==> (r matches Some(Length::Fixed(n)) ==> meaning::span_of(of) == Some(
         meaning::Span::Clock(n as int),
     ))
@@ -923,10 +945,11 @@ pub(super) open spec fn spans(of: Expr, r: Option<Length>) -> bool {
         meaning::Span::Days(n as int),
     ))
     &&& !(of.says is Interval || of.says is Text) ==> r is None
-    &&& r is None && of.says is Interval && representable(meaning::span_of(of))
-        ==> meaning::span_of(of) is None
-    &&& of.says is Text && representable(meaning::span_of(of)) ==> (calendar(meaning::span_of(of))
-        ==> r matches Some(Length::Months(_)))
+    &&& r is None && of.says is Interval && agrees_interval(of) && representable(
+        meaning::span_of(of),
+    ) ==> meaning::span_of(of) is None
+    &&& of.says is Text && agrees_span_text(of) && representable(meaning::span_of(of)) ==> (
+    calendar(meaning::span_of(of)) ==> r matches Some(Length::Months(_)))
 }
 
 /// A term of a list, as nothing where the list is empty.

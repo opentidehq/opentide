@@ -7,18 +7,30 @@
 
 use std::net::IpAddr;
 
-use opentide_mir::spelled::characters;
+use opentide_mir::spelled::{characters, part};
 use opentide_mir::{Kind as Is, Value as Read, read_number};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::fits::{int_of, number_says, refused, signed_digits, text_of, with_type};
+use super::expr_proof::{lemma_read_digits, lemma_span_text};
+#[cfg(verus_keep_ghost)]
+use super::fits::{
+    calendar, digits_only, fits_64, int_of, number_says, refused, representable, signed_digits,
+    text_of, with_type,
+};
+#[cfg(verus_keep_ghost)]
+use super::meaning;
+use super::same::lowered;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Constant, Term, under};
 use crate::texts::number::{double, finite};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::read_number as formal_read;
+use opentide_semantics::function::trimmed_end;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::{digits_value, read_number as formal_read};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::unicode::unicode_space;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Value;
 
@@ -327,8 +339,17 @@ fn digits_and_signs(raw: &str) -> bool {
     true
 }
 
+verus! {
+
 /// The nanoseconds of a day.
-pub const DAY: i64 = 86_400_000_000_000;
+pub exec const DAY: i64
+    ensures
+        DAY == 86_400_000_000_000,
+{
+    86_400_000_000_000
+}
+
+} // verus!
 
 /// How long a span a query writes is.
 #[verus_verify]
@@ -343,9 +364,22 @@ pub enum Length {
     Months(i64),
 }
 
+#[verus_verify]
 impl Length {
     /// Its nanoseconds, where it always has as many.
-    pub const fn fixed(self) -> Option<i64> {
+    #[verus_spec(r =>
+        ensures
+            r == match self {
+                Self::Fixed(of) => Some(of),
+                Self::Days(n) => if fits_64(n * 86_400_000_000_000) {
+                    Some((n * 86_400_000_000_000) as i64)
+                } else {
+                    None
+                },
+                Self::Months(_) => None,
+            },
+    )]
+    pub(super) const fn fixed(self) -> Option<i64> {
         match self {
             Self::Fixed(of) => Some(of),
             Self::Days(n) => n.checked_mul(DAY),
@@ -354,30 +388,196 @@ impl Length {
     }
 }
 
-/// A number and a unit: `5 minutes`.
-pub fn length(count: &str, unit: &str) -> Option<Length> {
-    let n: i64 = count.trim().parse().ok()?;
-    let fixed = |each: i64| n.checked_mul(each).map(Length::Fixed);
-    match unit.trim().to_ascii_lowercase().as_str() {
-        "millisecond" | "milliseconds" | "ms" => fixed(1_000_000),
-        "second" | "seconds" | "sec" | "s" => fixed(1_000_000_000),
-        "minute" | "minutes" | "min" | "m" => fixed(60_000_000_000),
-        "hour" | "hours" | "h" => fixed(3_600_000_000_000),
-        "day" | "days" | "d" => Some(Length::Days(n)),
-        "week" | "weeks" | "w" => n.checked_mul(7).map(Length::Days),
-        "month" | "months" | "mo" => Some(Length::Months(n)),
-        "quarter" | "quarters" | "q" => n.checked_mul(3).map(Length::Months),
-        "year" | "years" | "yr" | "y" => n.checked_mul(12).map(Length::Months),
-        _ => None,
+/// A number and a unit: `5 minutes`. The number is digits alone, and neither
+/// has a blank around it.
+#[verus_spec(r =>
+    ensures
+        r matches Some(Length::Months(_)) ==> forall|many: int|
+            calendar(#[trigger] meaning::span_parts(many, unit@)),
+        r matches Some(Length::Fixed(n)) ==> meaning::span_parts(
+            digits_value(count@) as int,
+            unit@,
+        ) == Some(meaning::Span::Clock(n as int)),
+        r matches Some(Length::Days(n)) ==> meaning::span_parts(
+            digits_value(count@) as int,
+            unit@,
+        ) == Some(meaning::Span::Days(n as int)),
+        r is None && count@.len() > 0 && digits_only(count@) && representable(
+            meaning::span_parts(digits_value(count@) as int, unit@),
+        ) ==> meaning::span_parts(digits_value(count@) as int, unit@) is None,
+        count@.len() > 0 && digits_only(count@) && representable(
+            meaning::span_parts(digits_value(count@) as int, unit@),
+        ) && calendar(meaning::span_parts(digits_value(count@) as int, unit@))
+            ==> r matches Some(Length::Months(_)),
+)]
+pub(super) fn length(count: &str, unit: &str) -> Option<Length> {
+    proof! {
+        if count@.len() > 0 && digits_only(count@) {
+            lemma_read_digits(count@);
+        }
+    }
+    if !digits(count) {
+        return None;
+    }
+    let n = match read_number(count) {
+        Some(Read::Int(n)) => n,
+        _ => return None,
+    };
+    let unit = lowered(unit);
+    let unit = unit.as_str();
+    if unit == "millisecond" || unit == "milliseconds" || unit == "ms" {
+        times(n, 1_000_000)
+    } else if unit == "second" || unit == "seconds" || unit == "sec" || unit == "s" {
+        times(n, 1_000_000_000)
+    } else if unit == "minute" || unit == "minutes" || unit == "min" || unit == "m" {
+        times(n, 60_000_000_000)
+    } else if unit == "hour" || unit == "hours" || unit == "h" {
+        times(n, 3_600_000_000_000)
+    } else if unit == "day" || unit == "days" || unit == "d" {
+        Some(Length::Days(n))
+    } else if unit == "week" || unit == "weeks" || unit == "w" {
+        match n.checked_mul(7) {
+            Some(of) => Some(Length::Days(of)),
+            None => None,
+        }
+    } else if unit == "month" || unit == "months" || unit == "mo" {
+        Some(Length::Months(n))
+    } else if unit == "quarter" || unit == "quarters" || unit == "q" {
+        match n.checked_mul(3) {
+            Some(of) => Some(Length::Months(of)),
+            None => None,
+        }
+    } else if unit == "year" || unit == "years" || unit == "yr" || unit == "y" {
+        match n.checked_mul(12) {
+            Some(of) => Some(Length::Months(of)),
+            None => None,
+        }
+    } else {
+        None
     }
 }
 
-/// A span in a text: `"5 minutes"`.
-pub fn length_of(text: &str) -> Option<Length> {
-    let text = text.trim();
-    let cut = text.find(|c: char| !c.is_ascii_digit())?;
-    let (count, unit) = text.split_at(cut);
-    length(count, unit)
+/// So many of a unit, where the nanoseconds fit.
+#[verus_spec(r =>
+    ensures
+        r == (if fits_64(n * each) {
+            Some(Length::Fixed((n * each) as i64))
+        } else {
+            None
+        }),
+)]
+fn times(n: i64, each: i64) -> Option<Length> {
+    match n.checked_mul(each) {
+        Some(of) => Some(Length::Fixed(of)),
+        None => None,
+    }
+}
+
+/// Whether a text is digits.
+#[verus_spec(r =>
+    ensures
+        r == digits_only(raw@),
+)]
+fn digits(raw: &str) -> bool {
+    let of = characters(raw);
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            of@ == raw@,
+            i <= of.len(),
+            forall|j: int| 0 <= j < i ==> '0' <= #[trigger] of@[j] <= '9',
+        decreases of.len() - i,
+    ))]
+    while i < of.len() {
+        if !matches!(of[i], '0'..='9') {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Whether a character is white space.
+// unproved(library): Unicode's `White_Space`.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == unicode_space(c),
+)]
+fn is_space(c: char) -> bool {
+    c.is_whitespace()
+}
+
+/// A span in a text: `"5 minutes"`, blanks around the number and the unit.
+#[verus_spec(r =>
+    ensures
+        ({
+            let of = meaning::span_text(trimmed_end(text@, |c: char| unicode_space(c)));
+            &&& r matches Some(Length::Months(_)) ==> calendar(of)
+            &&& representable(of) && calendar(of) ==> r matches Some(Length::Months(_))
+        }),
+)]
+pub(super) fn length_of(text: &str) -> Option<Length> {
+    let of = characters(text);
+    let mut end = of.len();
+    proof! { assert(of@.take(end as int) =~= text@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            of@ == text@,
+            end <= of.len(),
+            trimmed_end(text@, |c: char| unicode_space(c)) == trimmed_end(
+                of@.take(end as int),
+                |c: char| unicode_space(c),
+            ),
+        decreases end,
+    ))]
+    while end > 0 && is_space(of[end - 1]) {
+        proof! { assert(of@.take(end as int).drop_last() =~= of@.take(end - 1)); }
+        end -= 1;
+    }
+    let mut start = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            start <= end <= of.len(),
+            forall|j: int| 0 <= j < start ==> unicode_space(#[trigger] of@[j]),
+        decreases end - start,
+    ))]
+    while start < end && is_space(of[start]) {
+        start += 1;
+    }
+    let mut cut = start;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            start <= cut <= end <= of.len(),
+            forall|j: int| start <= j < cut ==> '0' <= #[trigger] of@[j] <= '9',
+        decreases end - cut,
+    ))]
+    while cut < end && matches!(of[cut], '0'..='9') {
+        cut += 1;
+    }
+    let mut unit = cut;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            cut <= unit <= end <= of.len(),
+            forall|j: int| cut <= j < unit ==> unicode_space(#[trigger] of@[j]),
+        decreases end - unit,
+    ))]
+    while unit < end && is_space(of[unit]) {
+        unit += 1;
+    }
+    let count = part(&of, start, cut);
+    let unit_text = part(&of, unit, end);
+    proof! {
+        lemma_span_text(of@.take(end as int), start as int, cut as int, unit as int);
+        assert(trimmed_end(of@.take(end as int), |c: char| unicode_space(c)) == of@.take(end as int));
+        assert(of@.take(end as int).subrange(start as int, cut as int) =~= count@);
+        assert(of@.take(end as int).skip(unit as int) =~= unit_text@);
+    }
+    // No number is no span, and no unit is one that `length` does not know.
+    if cut == start {
+        return None;
+    }
+    length(&count, &unit_text)
 }
 
 /// The address a text is.
@@ -620,7 +820,13 @@ pub fn grok(of: &str) -> Option<Grok> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{is_space, *};
+
+    #[test]
+    fn a_blank_is_what_unicode_calls_white_space() {
+        assert!(is_space(' ') && is_space('\u{a0}') && is_space('\u{3000}'));
+        assert!(!is_space('\u{200b}') && !is_space('_'));
+    }
 
     #[test]
     fn a_grok_pattern_is_one_expression_with_plain_groups() {

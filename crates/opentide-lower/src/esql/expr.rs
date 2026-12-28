@@ -27,10 +27,10 @@ use super::expr_proof::{
 };
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    agrees_cast, calendar, cast_named, casts, chain_step, cols_of, column_of, everywhere, fits,
-    gives_chain, gives_column, gives_constant, gives_each, gives_expr, gives_opaque, gives_some,
-    keeps, known_of, lemma_absent, lemma_first, lemma_leading, named_type, negates, refused,
-    representable, said_single, spans, typed,
+    agrees_cast, agrees_interval, calendar, cast_named, casts, chain_step, cols_of, column_of,
+    everywhere, fits, gives_chain, gives_column, gives_constant, gives_each, gives_expr,
+    gives_opaque, gives_some, keeps, known_of, lemma_absent, lemma_first, lemma_leading,
+    named_type, negates, refused, representable, said_single, spans, typed,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
@@ -854,15 +854,14 @@ impl Lower<'_> {
     }
 
     /// The nanoseconds of a span a query writes, where it always has as many.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             r matches Some(n) ==> expr.says is Interval || expr.says is Text,
             r matches Some(n) ==> (expr.says is Interval ==> meaning::interval_value(*expr)
                     == Value::Duration(n as int)),
-            r is None && expr.says is Interval && representable(meaning::span_of(*expr))
-                ==> meaning::span_of(*expr) is None || calendar(meaning::span_of(*expr)),
+            r is None && expr.says is Interval && agrees_interval(*expr) && representable(
+                meaning::span_of(*expr),
+            ) ==> meaning::span_of(*expr) is None || calendar(meaning::span_of(*expr)),
     )]
     pub(super) fn fixed_span(&self, expr: &Expr) -> Option<i64> {
         match self.span(expr) {
@@ -872,8 +871,6 @@ impl Lower<'_> {
     }
 
     /// The span a query writes, as an interval or in a text.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             spans(*expr, r),

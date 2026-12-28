@@ -438,7 +438,7 @@ fn any_case(a: &str, b: &str) -> bool {
     ensures
         r@ == fold(Case::Ascii, a@),
 )]
-fn lowered(a: &str) -> String {
+pub(super) fn lowered(a: &str) -> String {
     let mut out = String::new();
     #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
         invariant

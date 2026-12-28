@@ -434,9 +434,9 @@ proof fn lemma_negative_row(
         operand.says matches Says::Number(s) ==> refused(seq!['-'] + s@) && !(read_number(
             seq!['-'] + s@,
         ) matches Some(Value::Int(_))),
-        operand.says is Interval && representable(meaning::span_of(operand)) && !calendar(
+        operand.says is Interval && agrees_interval(operand) && representable(
             meaning::span_of(operand),
-        ) ==> meaning::span_of(operand) is None,
+        ) && !calendar(meaning::span_of(operand)) ==> meaning::span_of(operand) is None,
     ensures
         forall|e: Expr| #[trigger] negates(e, operand) ==> gives_expr(l, r, e, stands),
 {
@@ -477,9 +477,9 @@ proof fn lemma_negative_worth(
         operand.says matches Says::Number(s) ==> refused(seq!['-'] + s@) && !(read_number(
             seq!['-'] + s@,
         ) matches Some(Value::Int(_))),
-        operand.says is Interval && representable(meaning::span_of(operand)) && !calendar(
+        operand.says is Interval && agrees_interval(operand) && representable(
             meaning::span_of(operand),
-        ) ==> meaning::span_of(operand) is None,
+        ) && !calendar(meaning::span_of(operand)) ==> meaning::span_of(operand) is None,
     ensures
         stays_worth(w, negated.term, at, meaning::value(q, e)),
         of.one ==> !(meaning::value(q, e) is List),

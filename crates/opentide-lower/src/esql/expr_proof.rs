@@ -7,21 +7,24 @@
 use opentide_esql::reading::{Expr, Says, Sign};
 use opentide_semantics::canonical::member;
 use opentide_semantics::env::Scope;
+use opentide_semantics::function::trimmed_start;
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::{World, pred, term, visible};
 use opentide_semantics::module as means;
 use opentide_semantics::spelled::lemma_bool;
+use opentide_semantics::text::{digits_value, fits as fits_number, leading, read_number, unsigned};
 use opentide_semantics::truth::Truth;
-use opentide_semantics::value::Value;
+use opentide_semantics::unicode::unicode_space;
+use opentide_semantics::value::{Text, Value};
 use vstd::prelude::*;
 
 use super::expr::{Lower, Stands};
 use super::fits::{
     agrees_chain, agrees_chain_types, agrees_interval, agrees_number, agrees_opaque, agrees_range,
-    agrees_read, calendar, chain_step, cols_of, column_in, const_of, covered, everywhere, fits,
-    gives_chain, gives_constant, gives_expr, gives_opaque, keeps, refused, representable, said_of,
-    shaped, steady, steady_under, takes_row, truth_of, typed, whole_literal, worth_of,
-    written_only,
+    agrees_read, calendar, chain_step, cols_of, column_in, const_of, covered, digits_only,
+    everywhere, fits, gives_chain, gives_constant, gives_expr, gives_opaque, keeps, refused,
+    representable, said_of, shaped, steady, steady_under, takes_row, truth_of, typed,
+    whole_literal, worth_of, written_only,
 };
 use super::meaning::{self, Asked};
 use super::value::{Ty, Val};
@@ -515,6 +518,141 @@ pub(super) proof fn lemma_opaque(l: Lower<'_>, r: Val, of: Expr, stands: Stands)
     }
 }
 
+/// Digits alone are read as the number they write, where it fits.
+pub(super) proof fn lemma_read_digits(s: Text)
+    requires
+        s.len() > 0,
+        digits_only(s),
+    ensures
+        fits_number(digits_value(s) as int) ==> read_number(s) == Some(
+            Value::Int(digits_value(s) as int),
+        ),
+        !fits_number(digits_value(s) as int) ==> read_number(s) matches Some(Value::Real(_)),
+{
+    lemma_all_digits(s);
+    assert(unsigned(s) == s);
+    assert(s.skip(s.len() as int).len() == 0);
+}
+
+/// A text of digits is digits to its end.
+proof fn lemma_all_digits(s: Text)
+    requires
+        digits_only(s),
+    ensures
+        leading(s) == s.len(),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        assert forall|i: int| 0 <= i < s.skip(1).len() implies '0' <= #[trigger] s.skip(1)[i]
+            <= '9' by {
+            assert(s.skip(1)[i] == s[i + 1]);
+        }
+        lemma_all_digits(s.skip(1));
+    }
+}
+
+/// Digits and then something else lead a text as far as they go.
+proof fn lemma_digits_lead(s: Text, k: int)
+    requires
+        0 <= k <= s.len(),
+        forall|i: int| 0 <= i < k ==> '0' <= #[trigger] s[i] <= '9',
+        k < s.len() ==> !('0' <= s[k] <= '9'),
+    ensures
+        leading(s) == k,
+    decreases k,
+{
+    if k > 0 {
+        assert forall|i: int| 0 <= i < k - 1 implies '0' <= #[trigger] s.skip(1)[i] <= '9' by {
+            assert(s.skip(1)[i] == s[i + 1]);
+        }
+        if k < s.len() {
+            assert(s.skip(1)[k - 1] == s[k]);
+        }
+        lemma_digits_lead(s.skip(1), k - 1);
+    }
+}
+
+/// A text without the blanks at its start is what follows them.
+proof fn lemma_blanks(s: Text, k: int, blank: spec_fn(char) -> bool)
+    requires
+        0 <= k <= s.len(),
+        forall|c: char| #[trigger] blank(c) == unicode_space(c),
+        forall|i: int| 0 <= i < k ==> unicode_space(#[trigger] s[i]),
+        k < s.len() ==> !unicode_space(s[k]),
+    ensures
+        trimmed_start(s, blank) == s.skip(k),
+    decreases k,
+{
+    if k > 0 {
+        assert(blank(s[0]));
+        assert forall|i: int| 0 <= i < k - 1 implies unicode_space(#[trigger] s.skip(1)[i]) by {
+            assert(s.skip(1)[i] == s[i + 1]);
+        }
+        if k < s.len() {
+            assert(s.skip(1)[k - 1] == s[k]);
+        }
+        lemma_blanks(s.skip(1), k - 1, blank);
+        assert(s.skip(1).skip(k - 1) =~= s.skip(k));
+    } else {
+        if s.len() > 0 {
+            assert(!blank(s[0]));
+        }
+        assert(s.skip(0) =~= s);
+    }
+}
+
+/// What a span in a text is, by where its number and its unit start.
+pub(super) proof fn lemma_span_text(s: Text, start: int, cut: int, unit: int)
+    requires
+        0 <= start <= cut <= unit <= s.len(),
+        forall|i: int| 0 <= i < start ==> unicode_space(#[trigger] s[i]),
+        start < s.len() ==> !unicode_space(s[start]),
+        forall|i: int| start <= i < cut ==> '0' <= #[trigger] s[i] <= '9',
+        cut < s.len() ==> !('0' <= s[cut] <= '9'),
+        forall|i: int| cut <= i < unit ==> unicode_space(#[trigger] s[i]),
+        unit < s.len() ==> !unicode_space(s[unit]),
+    ensures
+        meaning::span_text(s) == if cut == start {
+            None
+        } else {
+            meaning::span_parts(digits_value(s.subrange(start, cut)) as int, s.skip(unit))
+        },
+{
+    let rest = s.skip(start);
+    assert forall|blank: spec_fn(char) -> bool|
+        (forall|c: char| #[trigger] blank(c) == unicode_space(c)) implies #[trigger] trimmed_start(
+        s,
+        blank,
+    ) == rest by {
+        lemma_blanks(s, start, blank);
+    }
+    let many = cut - start;
+    assert forall|i: int| 0 <= i < many implies '0' <= #[trigger] rest[i] <= '9' by {
+        assert(rest[i] == s[start + i]);
+    }
+    if cut < s.len() {
+        assert(rest[many] == s[cut]);
+    }
+    lemma_digits_lead(rest, many);
+    let after = rest.skip(many);
+    assert(after =~= s.skip(cut));
+    assert forall|i: int| 0 <= i < unit - cut implies unicode_space(#[trigger] after[i]) by {
+        assert(after[i] == s[cut + i]);
+    }
+    if unit < s.len() {
+        assert(after[unit - cut] == s[unit]);
+    }
+    assert forall|blank: spec_fn(char) -> bool|
+        (forall|c: char| #[trigger] blank(c) == unicode_space(c)) implies #[trigger] trimmed_start(
+        after,
+        blank,
+    ) == s.skip(unit) by {
+        lemma_blanks(after, unit - cut, blank);
+        assert(after.skip(unit - cut) =~= s.skip(unit));
+    }
+    assert(rest.take(many) =~= s.subrange(start, cut));
+}
+
 /// The box of a part's text is what `meaning` asks, where it takes the row.
 pub(super) proof fn lemma_opaque_box(l: Lower<'_>, of: Expr, b: Boxed, made: Term)
     requires
@@ -588,9 +726,11 @@ pub(super) proof fn lemma_opaque_box(l: Lower<'_>, of: Expr, b: Boxed, made: Ter
 /// What a lowering leaves to the engine is no expression that is compared.
 pub(super) proof fn lemma_untyped(cols: meaning::Columns, of: Expr)
     requires
-        of.says matches Says::Number(s) && refused(s@) || of.says is Interval && (meaning::span_of(
+        of.says matches Says::Number(s) && refused(s@) || of.says is Interval && (!agrees_interval(
             of,
-        ) is None || calendar(meaning::span_of(of)) || !representable(meaning::span_of(of))),
+        ) || meaning::span_of(of) is None || calendar(meaning::span_of(of)) || !representable(
+            meaning::span_of(of),
+        )),
     ensures
         !typed(cols, of),
 {
