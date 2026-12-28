@@ -395,10 +395,13 @@ pub open spec fn past_exact(value: Json) -> bool {
 /// gave. A text is, where it is one that Kibana's `:` leaves to the index, or a
 /// number past the least of 64 bits: the double nearest to
 /// `-9223372036854775809` is that least one, and a `long` field was measured to
-/// find nothing by it.
+/// find nothing by it. A whole number past 64 signed bits is too, which a module
+/// holds no value of: a `long` field was measured to find nothing by it, and an
+/// `unsigned_long`, a `double` or a `keyword` one finds it.
 pub open spec fn unsure_of(value: Json) -> bool {
     let text = text_of(written(value));
     value is Str && (left_to_index(text) || past_all(text) && text[0] == '-') || past_exact(value)
+        || (value matches Json::UInt(n) && n > i64::MAX)
 }
 
 /// `term` of a field that keeps its values whole and whose type nobody gave: with
