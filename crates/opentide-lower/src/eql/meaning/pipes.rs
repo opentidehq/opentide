@@ -413,23 +413,70 @@ pub open spec fn asked_rows(env: Env, pipe: Pipe, before: Table, after: Fate<Tab
                 |a: opentide_eql::reading::Arg| Value::Str(a.text@),
             )
             &&& ask.inputs == seq![before]
-            &&& after == said_of_all(reply(env, ask), seq![before])
+            &&& after == said_of_all(reply(env, ask), None, seq![before])
         }
 }
 
-/// How many of the first pipes are computed here.
-pub open spec fn run(pipes: Seq<Pipe>) -> nat
+/// Whether a pipe is computed here, `last` being whether the one before it was a `tail`, and
+/// `turned` whether a pipe has counted from the other end than the one before it. Of
+/// sequences, Elasticsearch keeps one window of places and moves it back inside the rows once,
+/// at the end, and a pipe that turns a second time cannot say where the window stands after the
+/// rows that came before it: that pipe, and all after it, are asked.
+pub open spec fn computed(of: Found, last: Option<bool>, turned: bool, pipe: Pipe) -> bool {
+    &&& counted(pipe)
+    &&& !(of is Sequences && turns(last, pipe) && turned)
+}
+
+/// Whether a pipe counts from the other end than the one before it.
+pub open spec fn turns(last: Option<bool>, pipe: Pipe) -> bool {
+    last is Some && last->0 != (pipe.name@ == "tail"@)
+}
+
+/// How many of the first pipes are computed here, after `last` and `turned`.
+pub open spec fn run_after(of: Found, last: Option<bool>, turned: bool, pipes: Seq<Pipe>) -> nat
     decreases pipes.len(),
 {
-    if pipes.len() == 0 || !counted(pipes[0]) {
+    if pipes.len() == 0 || !computed(of, last, turned, pipes[0]) {
         0
     } else {
-        1 + run(pipes.drop_first())
+        1 + run_after(
+            of,
+            Some(pipes[0].name@ == "tail"@),
+            turned || turns(last, pipes[0]),
+            pipes.drop_first(),
+        )
     }
 }
 
-/// Whether `after` is what the pipes may give of the rows `before`. Rows that tie may
-/// be in either order, and one order is used by all of a run of `head` and `tail`.
+/// How many of the first pipes are computed here.
+pub open spec fn run(of: Found, pipes: Seq<Pipe>) -> nat {
+    if of is Unsure {
+        0
+    } else {
+        run_after(of, None, false, pipes)
+    }
+}
+
+/// Whether `after` is what each pipe gives when Elasticsearch is asked by its name, in turn,
+/// of the rows `before`. The rows come out in an order that is not said.
+pub open spec fn asked_all(env: Env, pipes: Seq<Pipe>, before: Table, after: Fate<Table>) -> bool
+    decreases pipes.len(),
+{
+    if pipes.len() == 0 {
+        after matches Ok(rows) && rows.to_multiset() == before.to_multiset()
+    } else {
+        exists|between: Fate<Table>|
+            #![trigger asked_rows(env, pipes[0], before, between)]
+            asked_rows(env, pipes[0], before, between) && match between {
+                Err(stop) => after == Err::<Table, _>(stop),
+                Ok(rows) => asked_all(env, pipes.drop_first(), rows, after),
+            }
+    }
+}
+
+/// Whether `after` is what the pipes may give of the rows `before`: the first `run` of them
+/// are computed over one order of the rows, where rows that tie may be in either order, and
+/// each pipe after those is asked, with what is before it.
 pub open spec fn piped(
     env: Env,
     clock: Clock,
@@ -437,44 +484,20 @@ pub open spec fn piped(
     pipes: Seq<Pipe>,
     before: Table,
     after: Fate<Table>,
-) -> bool
-    decreases pipes.len(),
-    via piped_ends
-{
-    if pipes.len() == 0 {
-        after matches Ok(rows) && rows.to_multiset() == before.to_multiset()
-    } else if of is Unsure || !counted(pipes[0]) {
-        exists|between: Fate<Table>|
-            #![trigger asked_rows(env, pipes[0], before, between)]
-            asked_rows(env, pipes[0], before, between) && match between {
-                Err(stop) => after == Err::<Table, _>(stop),
-                Ok(rows) => piped(env, clock, of, pipes.drop_first(), rows, after),
-            }
+) -> bool {
+    let n = run(of, pipes) as int;
+    if n == 0 {
+        asked_all(env, pipes, before, after)
     } else {
-        let n = run(pipes) as int;
         exists|order: Seq<int>|
             #![trigger in_order(clock, of, before, order)]
-            in_order(clock, of, before, order) && piped(
+            in_order(clock, of, before, order) && asked_all(
                 env,
-                clock,
-                of,
                 pipes.skip(n),
                 kept(of, pipes.take(n), before, order),
                 after,
             )
     }
-}
-
-#[via_fn]
-proof fn piped_ends(
-    env: Env,
-    clock: Clock,
-    of: Found,
-    pipes: Seq<Pipe>,
-    before: Table,
-    after: Fate<Table>,
-) {
-    lemma_run(pipes);
 }
 
 /// Of four events, `tail 5 | head 3` keeps the third and fourth latest.
@@ -496,15 +519,20 @@ proof fn example_moved_back(line: Table)
 {
 }
 
-/// A run is no longer than the pipes, and has the first one where it is computed.
-proof fn lemma_run(pipes: Seq<Pipe>)
+/// A run is no longer than the pipes, and its first pipe is computed.
+pub proof fn lemma_run_after(of: Found, last: Option<bool>, turned: bool, pipes: Seq<Pipe>)
     ensures
-        run(pipes) <= pipes.len(),
-        pipes.len() > 0 && counted(pipes[0]) ==> run(pipes) > 0,
+        run_after(of, last, turned, pipes) <= pipes.len(),
+        run_after(of, last, turned, pipes) > 0 ==> computed(of, last, turned, pipes[0]),
     decreases pipes.len(),
 {
-    if pipes.len() > 0 && counted(pipes[0]) {
-        lemma_run(pipes.drop_first());
+    if pipes.len() > 0 && computed(of, last, turned, pipes[0]) {
+        lemma_run_after(
+            of,
+            Some(pipes[0].name@ == "tail"@),
+            turned || turns(last, pipes[0]),
+            pipes.drop_first(),
+        );
     }
 }
 

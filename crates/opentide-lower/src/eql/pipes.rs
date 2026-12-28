@@ -1,18 +1,23 @@
 //! EQL's pipes, `| head 5` and `| tail 5`: what they keep, from the rows before them.
 //! What they mean is `meaning::pipes`.
 //!
-//! Verus: pending #5241
+//! The decision, which pipe is a `keep`, which skips places and which is asked, is proved to be
+//! the meaning's `run`: [`decide`]. The nodes it writes are not yet (pending #5241).
 use opentide_eql::reading::{Events, Pipe};
 
 use super::Work;
 use super::condition::{Settled, settled};
+#[cfg(verus_keep_ghost)]
+use super::meaning::pipes::{Found, computed, counted as is_counted, run, run_after, turns};
 use crate::form::{
     Agg, Aggregate, Argument, Boxed, Constant, Frame, Keys, Limit, Op, Order, Plan, Predicate,
     Term, Why,
 };
 use crate::words::{BoxRows, Dir, Place, Truth};
+use vstd::prelude::*;
 
 /// What a pipe reads.
+#[verus_verify]
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Rows {
     Sequences,
@@ -23,34 +28,50 @@ pub(super) enum Rows {
     Unsure,
 }
 
+verus! {
+
+impl Rows {
+    /// What the meaning calls it.
+    pub(super) open(super) spec fn found(self) -> Found {
+        match self {
+            Rows::Sequences => Found::Sequences,
+            Rows::Events => Found::Events,
+            Rows::Everything => Found::Everything,
+            Rows::Unsure => Found::Unsure,
+        }
+    }
+}
+
+} // verus!
+
 /// Whether an event query asks for anything: `any where true` does not.
 // unproved(pending #5241)
 pub(super) fn asks(events: &Events) -> Settled {
     if events.category.is_some() {
         return Settled::No;
     }
-    events.condition.as_ref().map_or(Settled::Is(true), settled)
+    events.condition.as_ref().map_or(Settled::Unsure, settled)
 }
 
-/// The largest count Elasticsearch takes: it reads a 32-bit signed integer.
-const MOST: u32 = i32::MAX as u32;
-
 /// What the pipes before one leave to it.
-#[derive(Clone, Copy, Default)]
+#[verus_verify]
+#[derive(Clone, Copy)]
 struct Run {
     /// A pipe before was a box, or the rows are not known: every later pipe is one.
     boxed: bool,
-    /// The name of the first pipe, whether it is `tail`.
+    /// Whether the first pipe is a `tail`.
     kind: Option<bool>,
     /// The first pipe's end, and how many places are left of its window.
     first: Option<(bool, u32)>,
-    /// Of sequences, whether the last pipe was a `tail`.
+    /// Whether the last pipe was a `tail`.
     last: Option<bool>,
-    /// Of sequences, whether a pipe has already counted from the other end than the one before.
+    /// Whether a pipe has already counted from the other end than the one before.
     turned: bool,
 }
 
 /// What one pipe does.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Step {
     /// The first `count` rows from an end.
@@ -62,11 +83,22 @@ enum Step {
 }
 
 /// Whether a pipe is `head <count>` or `tail <count>`, with one argument that
-/// Elasticsearch takes: its count is of 31 bits.
+/// Elasticsearch takes: its count is of 31 bits, at most 2147483647.
+#[verus_spec(r =>
+    ensures
+        r is Some <==> is_counted(*pipe),
+        r matches Some(count) ==> pipe.count == Some(count),
+)]
 fn counted(pipe: &Pipe) -> Option<u32> {
-    let keeps = pipe.name == "head" || pipe.name == "tail";
-    pipe.count
-        .filter(|count| keeps && pipe.args.len() == 1 && *count <= MOST)
+    proof! {
+        reveal_strlit("head");
+        reveal_strlit("tail");
+    }
+    let keeps = pipe.name.as_str() == "head" || pipe.name.as_str() == "tail";
+    match pipe.count {
+        Some(count) if keeps && pipe.args.len() == 1 && count <= 2_147_483_647 => Some(count),
+        _ => None,
+    }
 }
 
 /// What a pipe does, and what is left for the next one. Of events, a pipe that
@@ -78,56 +110,169 @@ fn counted(pipe: &Pipe) -> Option<u32> {
 /// until a pipe turns twice from one end to the other (`head 13 | tail 4 | head 1`
 /// of eleven sequences is the tenth, and three `keep`s give the eighth), so that
 /// pipe, and all after it, are asked.
+#[verus_spec(r =>
+    ensures
+        r is Box <==> (old(run).boxed || of is Unsure
+            || !computed(of.found(), old(run).last, old(run).turned, *pipe)),
+        final(run).boxed == (old(run).boxed || r is Box),
+        !(r is Box) ==> final(run).last == Some(pipe.name@ == "tail"@)
+            && final(run).turned == (old(run).turned || turns(old(run).last, *pipe)),
+        r matches Step::Keep { count, .. } ==> pipe.count == Some(count),
+        r matches Step::After { skip, .. } ==> skip > 0,
+)]
 fn step(run: &mut Run, of: Rows, pipe: &Pipe) -> Step {
     let Some(count) = counted(pipe) else {
         run.boxed = true;
         return Step::Box;
     };
-    if run.boxed || of == Rows::Unsure {
+    if run.boxed || matches!(of, Rows::Unsure) {
         run.boxed = true;
         return Step::Box;
     }
-    let tail = pipe.name == "tail";
-    if of == Rows::Sequences {
-        if run.last.is_some_and(|last| last != tail) {
-            if run.turned {
-                run.boxed = true;
-                return Step::Box;
-            }
-            run.turned = true;
-        }
-        run.last = Some(tail);
+    proof! { reveal_strlit("tail"); }
+    let tail = pipe.name.as_str() == "tail";
+    let turns = match run.last {
+        Some(last) => last != tail,
+        None => false,
+    };
+    if matches!(of, Rows::Sequences) && turns && run.turned {
+        run.boxed = true;
+        return Step::Box;
+    }
+    run.last = Some(tail);
+    run.turned = run.turned || turns;
+    if matches!(of, Rows::Sequences) {
         return Step::Keep {
             count,
             latest: tail,
         };
     }
-    let same = *run.kind.get_or_insert(tail) == tail;
-    if let Some((latest, most)) = run.first
-        && !same
-        && count < most
-    {
-        run.first = Some((latest, count));
-        return Step::After {
-            skip: most - count,
-            latest,
-        };
+    let same = match run.kind {
+        Some(kind) => kind == tail,
+        None => {
+            run.kind = Some(tail);
+            true
+        }
+    };
+    #[expect(clippy::collapsible_if, reason = "Verus reads no let chain")]
+    if let Some((latest, most)) = run.first {
+        if !same && count < most {
+            run.first = Some((latest, count));
+            return Step::After {
+                skip: most - count,
+                latest,
+            };
+        }
     }
-    let latest = if of == Rows::Everything { same } else { tail };
-    let (_, most) = *run.first.get_or_insert((latest, count));
-    run.first = run.first.map(|(latest, _)| (latest, most.min(count)));
+    let latest = if matches!(of, Rows::Everything) {
+        same
+    } else {
+        tail
+    };
+    let most = match run.first {
+        Some((_, most)) => most,
+        None => {
+            run.first = Some((latest, count));
+            count
+        }
+    };
+    if let Some((end, _)) = run.first {
+        run.first = Some((end, if most < count { most } else { count }));
+    }
     Step::Keep { count, latest }
 }
+
+/// What each pipe does, from the first: the pipes that the meaning computes are kept or
+/// skip places, and each one after them is asked.
+#[verus_spec(r =>
+    ensures
+        r@.len() == pipes@.len(),
+        forall|i: int|
+            0 <= i < pipes@.len() ==> ((#[trigger] r@[i]) is Box <==> i >= run(of.found(), pipes@) as int),
+)]
+fn decide(of: Rows, pipes: &[Pipe]) -> Vec<Step> {
+    let mut state = Run {
+        boxed: false,
+        kind: None,
+        first: None,
+        last: None,
+        turned: false,
+    };
+    let mut steps = Vec::new();
+    proof_decl! {
+        let ghost total = run(of.found(), pipes@) as int;
+        let ghost found = of.found();
+    }
+    proof! {
+        lemma_run_ends(found, pipes@);
+        assert(pipes@.skip(0) =~= pipes@);
+    }
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= n <= pipes@.len(),
+            steps@.len() == n,
+            total == run(found, pipes@) as int,
+            found == of.found(),
+            state.boxed == (n > total),
+            !(found is Unsure) && n <= total ==> run_after(found, state.last, state.turned, pipes@.skip(n as int)) as int == total - n,
+            found is Unsure ==> total == 0,
+            forall|i: int| 0 <= i < n ==> ((#[trigger] steps@[i]) is Box <==> i >= total),
+        decreases pipes@.len() - n,
+    ))]
+    while n < pipes.len() {
+        proof_decl! { let ghost before = state; }
+        let one = step(&mut state, of, &pipes[n]);
+        proof! {
+            let rest = pipes@.skip(n as int);
+            assert(rest[0] == pipes@[n as int]);
+            assert(rest.drop_first() =~= pipes@.skip(n as int + 1));
+            if !(found is Unsure) && n <= total {
+                lemma_run_after_ends(found, before.last, before.turned, rest);
+            }
+        }
+        steps.push(one);
+        n += 1;
+    }
+    steps
+}
+
+verus! {
+
+/// Where nothing is known of what is found, none is computed.
+proof fn lemma_run_ends(found: Found, pipes: Seq<Pipe>)
+    ensures
+        run(found, pipes) <= pipes.len(),
+        found is Unsure ==> run(found, pipes) == 0,
+{
+    crate::eql::meaning::pipes::lemma_run_after(found, None, false, pipes);
+}
+
+/// A run after a pipe that is computed, is one fewer on the pipes after it.
+proof fn lemma_run_after_ends(found: Found, last: Option<bool>, turned: bool, pipes: Seq<Pipe>)
+    ensures
+        run_after(found, last, turned, pipes) > 0 ==> computed(found, last, turned, pipes[0])
+            && run_after(found, last, turned, pipes) == 1 + run_after(
+            found,
+            Some(pipes[0].name@ == "tail"@),
+            turned || turns(last, pipes[0]),
+            pipes.drop_first(),
+        ),
+{
+    crate::eql::meaning::pipes::lemma_run_after(found, last, turned, pipes);
+}
+
+} // verus!
 
 impl Work<'_, '_> {
     /// `| head 5` and `| tail 5`.
     // unproved(pending #5241)
     pub(super) fn pipes(&mut self, mut plan: Plan, of: Rows, pipes: &[Pipe]) -> Plan {
-        let mut run = Run::default();
-        for pipe in pipes {
-            let next = match step(&mut run, of, pipe) {
+        let steps = decide(of, pipes);
+        for (pipe, step) in pipes.iter().zip(steps) {
+            let next = match step {
                 Step::Keep { count, latest } => {
-                    let order = if of == Rows::Sequences {
+                    let order = if matches!(of, Rows::Sequences) {
                         let by = Term::field("last", None);
                         Order(vec![(by, towards(latest).into(), Place::Last.into())])
                     } else {
