@@ -2872,6 +2872,10 @@ pub open spec fn negation_truth(q: Asked, x: Expr) -> Truth
     decreases x, 4nat, 0nat,
 {
     match x.says {
+        // `NOT NOT y` is `y` before any rule looks at the letter case in it
+        // (`simplifyNot` of `BooleanSimplification.java`, which stands before
+        // `ReplaceStringCasingWithInsensitiveEquals.java` in `operators()`), so
+        // `NOT NOT TO_LOWER(s) == "A"` keeps no row, with `s` or without.
         Says::Not(y) => as_truth(value(q, *y)),
         Says::Compare(Compare::Eq, left, right) => comparison(
             q,
