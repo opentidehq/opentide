@@ -812,9 +812,14 @@ fn all_ascii(texts: &[&str]) -> bool {
 
 /// Whether simple folding does for every character of these texts.
 // unproved(vendor): which letters Kusto's lower case joins is its own.
-#[verus_verify(external_body)]
+#[verus_verify]
 fn all_simple(texts: &[&str]) -> bool {
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= texts@.len(),
+        decreases texts@.len() - i,
+    ))]
     while i < texts.len() {
         for c in texts[i].chars() {
             if !folds_simply(c) {
@@ -827,6 +832,8 @@ fn all_simple(texts: &[&str]) -> bool {
 }
 
 // unproved(vendor): which letters Kusto's lower case joins is its own.
+// Trusted: claims nothing.
+#[verus_verify(external_body)]
 /// Whether Unicode's simple folding joins a letter with just those that Kusto's
 /// lower case joins it with.
 fn folds_simply(c: char) -> bool {
@@ -852,23 +859,32 @@ verus! {
 
 // ------------------------------------------------------------------ helpers of convert.rs
 // STUBS: `convert.rs` proves or says these; each contract stands for that one.
-pub(super) assume_specification [super::convert::beside](ty: Type) -> (r: Type)
+pub(super) assume_specification[ super::convert::beside ](ty: Type) -> (r: Type)
     returns
         beside_of(ty),
 ;
 
-pub(super) assume_specification<'a> [super::convert::text_of](term: &'a Term) -> (r: Option<&'a str>)
+pub(super) assume_specification<'a>[ super::convert::text_of ](term: &'a Term) -> (r: Option<
+    &'a str,
+>)
     ensures
         r is Some <==> text_known(*term),
 ;
 
-pub(super) assume_specification [super::convert::cast_constant](of: &Term, to: Type) -> (r: Option<Constant>)
+pub(super) assume_specification[ super::convert::cast_constant ](of: &Term, to: Type) -> (r: Option<
+    Constant,
+>)
     ensures
         to == Type::Long && has_const(*of) && real_whole(constant_in(*of)) ==> (r matches Some(c)
             && value_in(c) == Some(cut(constant_in(*of)->0))),
 ;
 
-pub(super) assume_specification [super::convert::one_as](profile: &Profile, term: Term, from: Type, to: Type) -> (r: Term)
+pub(super) assume_specification[ super::convert::one_as ](
+    profile: &Profile,
+    term: Term,
+    from: Type,
+    to: Type,
+) -> (r: Term)
     requires
         plainly(term.formal()),
     ensures
@@ -887,18 +903,21 @@ pub(super) assume_specification [super::convert::one_as](profile: &Profile, term
             ),
 ;
 
-pub(super) assume_specification [super::convert::begins](text: &str, with: &str) -> (r: bool)
+pub(super) assume_specification[ super::convert::begins ](text: &str, with: &str) -> (r: bool)
     ensures
         r == (with@.len() <= text@.len() && text@.take(with@.len() as int) == with@),
 ;
 
-pub(super) assume_specification<'a> [super::convert::texts_of](term: &'a Term) -> (r: Option<Vec<&'a str>>)
+pub(super) assume_specification<'a>[ super::convert::texts_of ](term: &'a Term) -> (r: Option<
+    Vec<&'a str>,
+>)
     ensures
         constant_in(*term) matches Some(Value::Str(s)) ==> (r matches Some(all) && all@.len() == 1
             && all@[0]@ == s),
 ;
 
-pub(super) assume_specification [super::convert::is_plain_value](term: &Term) -> bool;
+pub(super) assume_specification[ super::convert::is_plain_value ](term: &Term) -> bool
+;
 
 // ------------------------------------------------------------------ what the code makes
 /// Whether these are one value, written as this text.
@@ -926,7 +945,10 @@ proof fn lemma_within(
             says(all.formal(), p) ==> (p matches means::Predicate::All(ps)
                 && crate::made::each_says(seq![low, high], ps)),
         negated ==> forall|p: means::Predicate| #[trigger]
-            says(inner.formal(), p) ==> (p matches means::Predicate::Not(q) && says(all.formal(), *q)),
+            says(inner.formal(), p) ==> (p matches means::Predicate::Not(q) && says(
+                all.formal(),
+                *q,
+            )),
         !negated ==> inner == all,
         crate::made::dressed(r.formal(), inner.formal()),
     ensures
@@ -942,11 +964,21 @@ proof fn lemma_within(
         ),
 {
     let both = all_of(seq![first, second]);
-    assert forall|p: means::Predicate| #[trigger] says(all.formal(), p) implies comes_to(w, p, at, both) by {
+    assert forall|p: means::Predicate| #[trigger] says(all.formal(), p) implies comes_to(
+        w,
+        p,
+        at,
+        both,
+    ) by {
         let ps = p->All_0;
         assert(says(seq![low, high][0].formal(), ps[0]));
         assert(says(seq![low, high][1].formal(), ps[1]));
-        assert forall|i: int| 0 <= i < ps.len() implies comes_to(w, #[trigger] ps[i], at, seq![first, second][i]) by {
+        assert forall|i: int| 0 <= i < ps.len() implies comes_to(
+            w,
+            #[trigger] ps[i],
+            at,
+            seq![first, second][i],
+        ) by {
             if i == 0 {
             } else {
                 assert(i == 1);
@@ -955,7 +987,12 @@ proof fn lemma_within(
         lemma_all_comes(w, ps, at, seq![first, second]);
     }
     if negated {
-        assert forall|p: means::Predicate| #[trigger] says(inner.formal(), p) implies comes_to(w, p, at, not_of(both)) by {
+        assert forall|p: means::Predicate| #[trigger] says(inner.formal(), p) implies comes_to(
+            w,
+            p,
+            at,
+            not_of(both),
+        ) by {
             lemma_not_comes(w, *p->Not_0, at, both);
         }
         lemma_dressed_may(w, r, inner, at, not_of(both));
@@ -976,11 +1013,13 @@ pub(super) closed spec fn compared_says(
 ) -> bool {
     forall|q: Asked, w: World, at: Scope, a: Comes, b: Comes, r2: Predicate|
         #![trigger asks(q, w, at), worth_any(w, left.0, at, a), worth_any(w, right.0, at, b), turned(written, r, r2)]
-        q.rows == rows && asks(q, w, at) && worth_any(w, left.0, at, a) && worth_any(w, right.0, at, b) && turned(
-            written,
-            r,
-            r2,
-        ) && said_of(q, written, a, left.1, b, right.1, left.0, right.0) ==> may_be(
+        q.rows == rows && asks(q, w, at) && worth_any(w, left.0, at, a) && worth_any(
+            w,
+            right.0,
+            at,
+            b,
+        ) && turned(written, r, r2) && said_of(q, written, a, left.1, b, right.1, left.0, right.0)
+            ==> may_be(
             w,
             r2,
             at,
@@ -1009,12 +1048,7 @@ proof fn lemma_compared(
         turned(written, r, r2),
         said_of(q, written, a, left.1, b, right.1, left.0, right.0),
     ensures
-        may_be(
-            w,
-            r2,
-            at,
-            compared_to(q, written, a, left.1, b, right.1, constant_in(right.0)),
-        ),
+        may_be(w, r2, at, compared_to(q, written, a, left.1, b, right.1, constant_in(right.0))),
 {
     reveal(compared_says);
 }
@@ -1031,10 +1065,7 @@ pub(super) open spec fn between_may(
     thi: Type,
 ) -> May {
     let within = all_of(
-        seq![
-            compared_values(q, ">="@, a, ta, lo, tlo),
-            compared_values(q, "<="@, a, ta, hi, thi),
-        ],
+        seq![compared_values(q, ">="@, a, ta, lo, tlo), compared_values(q, "<="@, a, ta, hi, thi)],
     );
     if written == "!between"@ {
         not_of(within)
@@ -1224,7 +1255,15 @@ spec fn left_out(q: Asked, a: Comes, ta: Type, tb: Type, eq: bool, ca: Option<Va
 }
 
 /// What the right side comes to in a module.
-spec fn right_out(q: Asked, b: Comes, ta: Type, tb: Type, eq: bool, cb: Option<Value>, text: bool) -> Comes {
+spec fn right_out(
+    q: Asked,
+    b: Comes,
+    ta: Type,
+    tb: Type,
+    eq: bool,
+    cb: Option<Value>,
+    text: bool,
+) -> Comes {
     if eq && tb == Type::Real && ta == Type::Bool {
         conv(q, b, Type::Real, Type::Bool, cb)
     } else if eq && tb == Type::Real && whole_type(ta) {
@@ -1259,18 +1298,17 @@ pub(super) open spec fn texts_test(ta: Type, tb: Type) -> bool {
 
 /// Whether no outcome is a list that a module tests element by element; `whole`
 /// where it compares lists as they are, but for the empty one.
-spec fn no_list(f: Comes, whole: bool) -> bool {
-    forall|v: Value| #[trigger]
-        f(Ok(v)) && one(v) is List ==> whole && one(v)->List_0.len() > 0
+pub(super) open spec fn no_list(f: Comes, whole: bool) -> bool {
+    forall|v: Value| #[trigger] f(Ok(v)) && one(v) is List ==> whole && one(v)->List_0.len() > 0
 }
 
 /// Whether an outcome may be missing.
-spec fn may_miss(f: Comes) -> bool {
+pub(super) open spec fn may_miss(f: Comes) -> bool {
     exists|v: Value| #[trigger] f(Ok(v)) && one(v) is Missing
 }
 
 /// Whether a module's test of two values says what KQL does of these.
-spec fn fits(x: Comes, y: Comes, ta: Type, tb: Type, eq: bool) -> bool {
+pub(super) open spec fn fits(x: Comes, y: Comes, ta: Type, tb: Type, eq: bool) -> bool {
     let whole = loose(ta) || loose(tb);
     &&& no_list(x, whole)
     &&& no_list(y, whole)
@@ -1278,14 +1316,21 @@ spec fn fits(x: Comes, y: Comes, ta: Type, tb: Type, eq: bool) -> bool {
 }
 
 /// The two sides that KQL compares.
-spec fn brought_of(q: Asked, written: Text, a: Comes, ta: Type, b: Comes, tb: Type) -> Option<
-    (Comes, Comes),
-> {
+pub(super) open spec fn brought_of(
+    q: Asked,
+    written: Text,
+    a: Comes,
+    ta: Type,
+    b: Comes,
+    tb: Type,
+) -> Option<(Comes, Comes)> {
     super::meaning::values::brought(q, equality(written), a, ta, b, tb)
 }
 
 /// What a constant at the right may also be read as, for `==` and `!=`.
-spec fn also(written: Text, ta: Type, tb: Type, cb: Option<Value>) -> Option<Value> {
+pub(super) open spec fn also(written: Text, ta: Type, tb: Type, cb: Option<Value>) -> Option<
+    Value,
+> {
     match cb {
         Some(v) if equality(written) && !loose(ta) && ta != tb => read_constant(tb, ta, v),
         _ => None,
@@ -1297,7 +1342,7 @@ spec fn also(written: Text, ta: Type, tb: Type, cb: Option<Value>) -> Option<Val
 /// one, `==` of an `int` and a `real` that is computed or a text, and of a time
 /// with a whole number; a constant that the conversion of a side may read as KQL
 /// does not; a list; and two missing sides of a test of texts.
-pub(super) closed spec fn said_of(
+pub(super) open spec fn said_of(
     q: Asked,
     written: Text,
     a: Comes,
@@ -1315,19 +1360,34 @@ pub(super) closed spec fn said_of(
     &&& !(ta == Type::Int && loose(tb))
     &&& !(eq && ta == Type::Int && tb == Type::Real && !has_const(right))
     &&& !(eq && ta == Type::Int && tb == Type::Str)
-    &&& !(eq && (ta == Type::Time || ta == Type::Span) && whole_type(tb))
+    &&& !(eq && (ta == Type::Time || ta == Type::Span) && whole_type(
+        tb,
+    ))
     // Constants.
     &&& loose(ta) && !loose(tb) && ca is Some ==> read_constant(ta, tb, ca->0) is None
-    &&& ta == Type::Bool && number_type(tb) && ca is Some ==> read_constant(Type::Bool, Type::Long, ca->0) is None
+    &&& ta == Type::Bool && number_type(tb) && ca is Some ==> read_constant(
+        Type::Bool,
+        Type::Long,
+        ca->0,
+    ) is None
     &&& tb == Type::Bool && number_type(ta) ==> !(cb matches Some(Value::Real(_)))
     &&& !loose(ta) && loose(tb) && !eq && cb is Some ==> read_constant(tb, ta, cb->0) is None
     &&& eq && tb == Type::Real && whole_type(ta) && has_const(right) ==> real_whole(cb)
-    &&& eq && ta == Type::Str && !loose(tb) && tb != Type::Str && !(tb == Type::Guid && text_known(right))
-        ==> !real_constant(right, tb)
-    &&& eq && ta == Type::Str && tb == Type::Guid && text_known(right) ==> !may_miss(b)
+    &&& eq && ta == Type::Str && !loose(tb) && tb != Type::Str && !(tb == Type::Guid && text_known(
+        right,
+    )) ==> !real_constant(right, tb)
+    &&& eq && ta == Type::Str && tb == Type::Guid && text_known(right) ==> !may_miss(
+        b,
+    )
     // What the sides come to.
     &&& brought_of(q, written, a, ta, b, tb) matches Some((x, y)) ==> fits(x, y, ta, tb, eq)
-    &&& also(written, ta, tb, cb) matches Some(v) ==> fits(a, just(v), ta, ta, eq) && fits(a, just(v), ta, tb, eq)
+    &&& also(written, ta, tb, cb) matches Some(v) ==> fits(a, just(v), ta, ta, eq) && fits(
+        a,
+        just(v),
+        ta,
+        tb,
+        eq,
+    )
 }
 
 /// Where the two sides come from no conversion that KQL has, anything may be.
@@ -1366,12 +1426,8 @@ proof fn lemma_anything(
     assert forall|t: Fate<Said>| #[trigger] may(t) by {
         assert(compared_values(q, written, a, ta, b, tb)(t));
     }
-    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies crate::told::exact::comes_to(
-        w,
-        p,
-        at,
-        may,
-    ) by {
+    assert forall|p: means::Predicate| #[trigger]
+        says(r.formal(), p) implies crate::told::exact::comes_to(w, p, at, may) by {
         reveal(crate::told::exact::comes_to);
     }
 }
@@ -1388,12 +1444,17 @@ proof fn lemma_spans_none(q: Asked, written: Text, a: Comes, ta: Type, b: Comes,
 }
 
 /// Saying how an operator is written keeps every other key.
-proof fn lemma_dressed_keys(r: formal::Json, of: formal::Json)
-{
+proof fn lemma_dressed_keys(r: formal::Json, of: formal::Json) {
 }
 
 /// The test that a comparison is.
-spec fn shape(how: means::Op, missing: Truth, both: Truth, whole: bool, negated: bool) -> means::Test {
+spec fn shape(
+    how: means::Op,
+    missing: Truth,
+    both: Truth,
+    whole: bool,
+    negated: bool,
+) -> means::Test {
     means::Test {
         test: means::Term::Now,
         op: how,
@@ -1458,10 +1519,22 @@ proof fn lemma_sides(
         worth_any(w, x, at, a),
         worth_any(w, y, at, b),
     ensures
-        may_be(w, r, at, tried(w.env, w.module.tokenizers, shape(how, missing, both, whole, negated), a, seq![b])),
+        may_be(
+            w,
+            r,
+            at,
+            tried(
+                w.env,
+                w.module.tokenizers,
+                shape(how, missing, both, whole, negated),
+                a,
+                seq![b],
+            ),
+        ),
 {
     let shaped = shape(how, missing, both, whole, negated);
-    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies crate::told::outcomes::drafts::reads_test(
+    assert forall|p: means::Predicate| #[trigger]
+        says(r.formal(), p) implies crate::told::outcomes::drafts::reads_test(
         p,
         x,
         seq![y],
@@ -1478,7 +1551,10 @@ proof fn lemma_sides(
         reveal_strlit("from");
         let j = r.formal();
         lemma_plain_options(first, x.formal(), op, each(seq![y]), missing.formal());
-        assert forall|k: Seq<char>| !crate::made::put_later(k) implies #[trigger] get(j, k) == get(first, k) by {
+        assert forall|k: Seq<char>| !crate::made::put_later(k) implies #[trigger] get(j, k) == get(
+            first,
+            k,
+        ) by {
             assert(get(j, k) == get(dressed_as, k));
             assert(get(dressed_as, k) == get(third, k));
             assert(get(third, k) == get(second, k));
@@ -1527,7 +1603,9 @@ proof fn lemma_value(
         } else {
             Truth::Unknown
         }),
-        equality(written) ==> (both is Unknown || (both == missing && !(one(u) is Missing && one(v) is Missing))),
+        equality(written) ==> (both is Unknown || (both == missing && !(one(u) is Missing && one(
+            v,
+        ) is Missing))),
         !equality(written) ==> both is Unknown,
         shaped == shape(how, missing, both, whole, negated),
         one(u) is List ==> whole && one(u)->List_0.len() > 0,
@@ -1536,7 +1614,14 @@ proof fn lemma_value(
         related_values(q, written, one(u), one(v))(Ok(test(q.env, q.own, shaped, u, seq![v]))),
 {
     reveal(test);
-    let against = compared_with(seq![v], if whole { Elements::Whole } else { Elements::Any });
+    let against = compared_with(
+        seq![v],
+        if whole {
+            Elements::Whole
+        } else {
+            Elements::Any
+        },
+    );
     if whole {
         assert(against =~= seq![one(v)]);
     } else {
@@ -1552,7 +1637,9 @@ proof fn lemma_value(
     lemma_one_again(v);
     lemma_any_one(c);
     assert(compare(q.env, q.own, crate::told::plain(how, MeansCase::Exact), t, one(v)) == c);
-    assert((exists|i: int| 0 <= i < against.len() && (#[trigger] against[i]) is Missing) <==> one(v) is Missing) by {
+    assert((exists|i: int| 0 <= i < against.len() && (#[trigger] against[i]) is Missing) <==> one(
+        v,
+    ) is Missing) by {
         assert(against[0] == one(v));
     }
 }
@@ -1642,23 +1729,61 @@ proof fn lemma_close(
         b4 == right_out(q, b, ta, tb, equality(written), cb, text),
     ensures
         forall|t: Fate<Said>| #[trigger]
-            tried(q.env, q.own, shaped, a4, seq![b4])(t) ==> compared_to(q, written, a, ta, b, tb, cb)(t),
+            tried(q.env, q.own, shaped, a4, seq![b4])(t) ==> compared_to(
+                q,
+                written,
+                a,
+                ta,
+                b,
+                tb,
+                cb,
+            )(t),
 {
     let eq = equality(written);
     let (x, y) = brought_of(q, written, a, ta, b, tb)->0;
     let extra = also(written, ta, tb, cb);
     assert forall|t: Fate<Said>| #[trigger]
-        tried(q.env, q.own, shaped, a4, seq![b4])(t) implies compared_to(q, written, a, ta, b, tb, cb)(t) by {
+        tried(q.env, q.own, shaped, a4, seq![b4])(t) implies compared_to(
+        q,
+        written,
+        a,
+        ta,
+        b,
+        tb,
+        cb,
+    )(t) by {
         let (fa, fates) = choose|f: Fate<Value>, fates: Seq<Fate<Value>>|
             #![trigger a4(f), crate::told::outcomes::drawn(seq![b4], fates)]
             a4(f) && crate::told::outcomes::drawn(seq![b4], fates) && t
-                == crate::told::outcomes::compared(q.env, q.own, shaped, f, crate::told::outcomes::in_order(fates));
+                == crate::told::outcomes::compared(
+                q.env,
+                q.own,
+                shaped,
+                f,
+                crate::told::outcomes::in_order(fates),
+            );
         let fb = fates[0];
         assert(seq![b4][0](fates[0]));
         lemma_one_drawn(fates);
         lemma_covered(q, written, a, ta, b, tb, cb, ca, text, x0, y0, fa, fb);
         if x(fa) && y(fb) {
-            lemma_holds(q, written, x, y, ta, tb, shaped, how, missing, both, whole, negated, fa, fb, t);
+            lemma_holds(
+                q,
+                written,
+                x,
+                y,
+                ta,
+                tb,
+                shaped,
+                how,
+                missing,
+                both,
+                whole,
+                negated,
+                fa,
+                fb,
+                t,
+            );
             assert(compared_values(q, written, a, ta, b, tb)(t));
         } else {
             let v = extra->0;
@@ -1666,7 +1791,23 @@ proof fn lemma_close(
             assert(just(v)(fb));
             assert(brought_of(q, written, a, ta, just(v), ta) == Some((a, just(v))));
             let both2: Truth = both;
-            lemma_holds(q, written, a, just(v), ta, tb, shaped, how, missing, both, whole, negated, fa, fb, t);
+            lemma_holds(
+                q,
+                written,
+                a,
+                just(v),
+                ta,
+                tb,
+                shaped,
+                how,
+                missing,
+                both,
+                whole,
+                negated,
+                fa,
+                fb,
+                t,
+            );
             lemma_holds_same(q, written, a, ta, v, t);
         }
     }
@@ -1807,3 +1948,15 @@ proof fn lemma_holds_same(q: Asked, written: Text, a: Comes, ta: Type, v: Value,
 }
 
 } // verus!
+
+#[cfg(test)]
+mod tests {
+    use super::folds_simply;
+
+    #[test]
+    fn a_letter_that_shares_its_capital_does_not_fold_simply() {
+        for (letter, simply) in [('a', true), ('é', true), ('k', false), ('S', false), ('σ', false)] {
+            assert_eq!(folds_simply(letter), simply, "{letter}");
+        }
+    }
+}
