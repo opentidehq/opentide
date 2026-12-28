@@ -327,18 +327,36 @@ pub open spec fn group_of(m: Match, group: CaptureGroup) -> Option<Text> {
     }
 }
 
-/// "A map of all named groups" that hold something.
-pub open spec fn all_named(m: Match, names: Seq<(Text, nat)>) -> Record
+/// "A map of all named groups. […] A named group that holds nothing is not in
+/// its map, or with `empty` is an empty text there."
+pub open spec fn all_named(m: Match, names: Seq<(Text, nat)>, empty: bool) -> Record
     decreases names.len(),
 {
     if names.len() == 0 {
         Seq::empty()
     } else {
-        let before = all_named(m, names.drop_last());
+        let before = all_named(m, names.drop_last(), empty);
         match numbered_group(m, names.last().1) {
             Some(s) => with(before, names.last().0, Value::Str(s)),
-            None => before,
+            None => if empty {
+                with(before, names.last().0, Value::Str(Seq::empty()))
+            } else {
+                before
+            },
         }
+    }
+}
+
+/// The map of each match.
+pub open spec fn each_named(found: Seq<Match>, empty: bool) -> Seq<Value> {
+    found.map_values(|m: Match| Value::Map(all_named(m, m.names, empty)))
+}
+
+/// "At most `max`", when there is one.
+pub open spec fn at_most(values: Seq<Value>, max: Option<nat>) -> Seq<Value> {
+    match max {
+        Some(most) if most < values.len() => values.take(most as int),
+        _ => values,
     }
 }
 
@@ -520,14 +538,9 @@ pub open spec fn format_number(
                         ),
                         Seq::empty(),
                     ),
-                    _ => {
-                        let s = group_text(as_text(v));
-                        let body = unsigned(s);
-                        match find(body, seq!['.'], 0) {
-                            Some(at) => (n < 0, body.take(at as int), body.skip(at as int + 1)),
-                            None => (n < 0, body, Seq::empty()),
-                        }
-                    },
+                    // "A `real` of any size is written in all its digits."
+                    (Value::Real(bits), None) => (n < 0, real_halves(bits).0, real_halves(bits).1),
+                    _ => (n < 0, Seq::empty(), Seq::empty()),
                 };
                 let front = match separator {
                     Some(by) if by.len() > 0 => grouped(front, by),
@@ -557,9 +570,10 @@ pub open spec fn bits(a: Value, b: Value, f: spec_fn(i64, i64) -> i64) -> Value 
     }
 }
 
-/// "The name of the value's type."
+/// "The name of the value's type." A list that a function made is a `list`, one
+/// of a single value too.
 pub open spec fn type_name(v: Value) -> Text {
-    match one(v) {
+    match v {
         Value::Missing => "missing"@,
         Value::Bool(_) => "bool"@,
         Value::Int(_) => "int"@,
@@ -599,14 +613,13 @@ pub open spec fn slice(items: Seq<Value>, start: int, count: Option<int>) -> Seq
     items.subrange(from, to)
 }
 
-/// "A number is a list's index, from 0, negative from the end; a text on a
-/// list gives that key of each element."
+/// "A whole number is a place in a list, from 0, negative from the end, also
+/// where a map stands for the list of it; `1.0` is one too. A text is a key of
+/// a map, and on a list gives that key of each element. A key of another type
+/// finds nothing."
 pub open spec fn get(v: Value, at: Value) -> Value {
     match (v, one(at)) {
-        (Value::Map(r), at) => match as_text(at) {
-            Some(name) => value_at(r, name),
-            None => Value::Missing,
-        },
+        (Value::Map(r), Value::Str(name)) => value_at(r, name),
         (_, Value::Str(name)) => gathered(
             listed(v).map_values(
                 |x: Value|
@@ -617,18 +630,21 @@ pub open spec fn get(v: Value, at: Value) -> Value {
                     },
             ),
         ),
-        (_, Value::Int(n)) => {
-            let items = listed(v);
-            let n = if n < 0 {
-                n + items.len()
-            } else {
-                n
-            };
-            if 0 <= n < items.len() {
-                items[n]
-            } else {
-                Value::Missing
-            }
+        (_, Value::Int(_) | Value::Real(_)) => match whole(at) {
+            Some(n) => {
+                let items = listed(v);
+                let n = if n < 0 {
+                    n + items.len()
+                } else {
+                    n
+                };
+                if 0 <= n < items.len() {
+                    items[n]
+                } else {
+                    Value::Missing
+                }
+            },
+            None => Value::Missing,
         },
         _ => Value::Missing,
     }
@@ -701,6 +717,23 @@ pub open spec fn reads_lists(f: Function) -> bool {
     }
 }
 
+/// What the `origin` of a `bin` gives the whole call, when it has no value to
+/// start from: "`origin` is read like an argument, also where the value is
+/// `missing`". A failure is the call's, and an origin that is `missing` or a
+/// list of several gives `missing`. It is one term for the whole call, so
+/// `inner` gives the same for each element.
+pub open spec fn origin_given(f: Function, inner: spec_fn(int, Value) -> Fate<Value>) -> Option<
+    Fate<Value>,
+> {
+    match (f, inner(0, Value::Missing)) {
+        (Function::Bin { origin: Some(_), .. }, Err(stop)) => Some(Err(stop)),
+        (Function::Bin { origin: Some(_), .. }, Ok(at)) if one(at) is Missing || one(
+            at,
+        ) is List => Some(Ok(Value::Missing)),
+        _ => None,
+    }
+}
+
 /// Whether one of some values is `missing`.
 pub open spec fn some_missing(args: Seq<Value>) -> bool {
     exists|i: int| 0 <= i < args.len() && (#[trigger] args[i]) is Missing
@@ -733,8 +766,7 @@ pub open spec fn call(
         // "The first value that is not `missing`", `\"\"` being skipped too.
         Function::Coalesce { empty } => {
             let left = args.filter(
-                |v: Value|
-                    !(v is Missing) && !(taken(e, empty) && one(v) == Value::Str(Seq::empty())),
+                |v: Value| !(v is Missing) && !(taken(e, empty) && v == Value::Str(Seq::empty())),
             );
             Ok(
                 if left.len() == 0 {
@@ -773,7 +805,9 @@ pub open spec fn call(
                 ),
                 _ => args,
             };
-            if some_missing(args) {
+            if let Some(given) = origin_given(f, inner) {
+                given
+            } else if some_missing(args) {
                 Ok(Value::Missing)
             } else if reads_lists(f) || !some_list(args, 0) {
                 function(e, f, args, inner)
@@ -913,43 +947,50 @@ pub open spec fn function(
             )
         },
         // "No match is `missing`, or with `empty` an empty text, for `all` an
-        // empty list."
+        // empty list. With `\"named\"` and `all`, one map for each match. […]
+        // With `empty` and without `all`, no match is a map of empty texts."
         Function::Capture { pattern, dialect, case, flags, group, no_match, all, max } => {
             let empty = taken(e, no_match) is Empty;
+            let asks = if taken(e, all) && !(group matches Some(CaptureGroup::Named)) {
+                Asks::Groups
+            } else {
+                Asks::First
+            };
             let group = match group {
                 Some(group) => group,
                 None => CaptureGroup::Number(0),
             };
             Ok(
-                match regex_matches(
-                    taken(e, dialect),
-                    pattern,
-                    flags,
-                    taken(e, case),
-                    if taken(e, all) && !(group is Named) {
-                        Asks::Groups
-                    } else {
-                        Asks::First
-                    },
-                    text,
-                ) {
+                match regex_matches(taken(e, dialect), pattern, flags, taken(e, case), asks, text) {
                     None => Value::Missing,
-                    Some(found) => if group is Named {
-                        if found.len() == 0 {
-                            Value::Missing
-                        } else {
-                            Value::Map(all_named(found[0], found[0].names))
-                        }
-                    } else if taken(e, all) {
-                        let values = captured(found, group);
-                        let values = match taken_if(e, max) {
-                            Some(most) if most < values.len() => values.take(most as int),
-                            _ => values,
-                        };
+                    Some(found) => if taken(e, all) {
+                        let values = at_most(
+                            if group is Named {
+                                each_named(found, empty)
+                            } else {
+                                captured(found, group)
+                            },
+                            taken_if(e, max),
+                        );
                         if values.len() == 0 && !empty {
                             Value::Missing
                         } else {
                             Value::List(values)
+                        }
+                    } else if group is Named {
+                        if found.len() > 0 {
+                            Value::Map(all_named(found[0], found[0].names, empty))
+                        } else if empty {
+                            let none = no_match_of(
+                                taken(e, dialect),
+                                pattern,
+                                flags,
+                                taken(e, case),
+                                asks,
+                            );
+                            Value::Map(all_named(none, none.names, empty))
+                        } else {
+                            Value::Missing
                         }
                     } else {
                         match if found.len() == 0 {
@@ -1071,8 +1112,8 @@ pub open spec fn function(
             format_number(v, base, width, decimals, case, separator, negative),
         ),
         Function::ParseJson { on_fail } => match read_json(text) {
-            Some(j) => Ok(value_of(j)),
-            None => failed(taken(e, on_fail)),
+            Some(j) if parses(j) => Ok(value_of(j)),
+            _ => failed(taken(e, on_fail)),
         },
         Function::ToJson => Ok(Value::Str(json_text(shown(v)))),
         Function::Get => Ok(get(v, args[1])),
@@ -1092,9 +1133,10 @@ pub open spec fn function(
                 ),
             ),
         ),
-        // "From 0; `missing` when the value is not there."
+        // "From 0; `missing` when the value is not there"; "`index_of(list("abc"),
+        // "b")` looks for an element".
         Function::IndexOf => Ok(
-            match one(v) {
+            match v {
                 Value::Str(s) => match as_text(args[1]) {
                     Some(what) => match find(s, what, 0) {
                         Some(at) => int_value(at as int),
@@ -1121,7 +1163,7 @@ pub open spec fn function(
         Function::TypeOf => Ok(Value::Str(type_name(v))),
         // "Gives a map's keys as maps of one key."
         Function::Entries => Ok(
-            match one(v) {
+            match v {
                 Value::Map(r) => Value::List(r.map_values(|x: (Text, Value)| Value::Map(seq![x]))),
                 _ => Value::Missing,
             },

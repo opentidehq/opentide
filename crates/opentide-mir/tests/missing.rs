@@ -199,3 +199,22 @@ fn a_place_of_no_test_of_a_filter_has_no_outcome() {
     *lit.last_mut().unwrap() += 1;
     assert_eq!(missing_in_place(&of, "main", &lit), None);
 }
+
+/// Whether a written value counts as missing, by what a test does with a list.
+/// A row stays where it does, as only then is the test true.
+#[test]
+fn a_written_list_is_missing_as_the_option_counts_it() {
+    let said = |elements: &str, value: Value| {
+        kept(
+            &json!({"test": {"field": "a"}, "op": "eq", "values": [{"const": value}],
+            "elements": elements, "missing": false, "both_missing": true}),
+        )
+    };
+    assert_eq!(said("whole", json!([null, "x"])), [Goes]);
+    assert_eq!(said("single", json!([])), [Goes]);
+    assert_eq!(said("single", json!(["x", "y"])), [Stays]);
+    for elements in ["any", "all"] {
+        assert_eq!(said(elements, json!([])), [Goes]);
+        assert_eq!(said(elements, json!([[null], "x"])), [Stays]);
+    }
+}

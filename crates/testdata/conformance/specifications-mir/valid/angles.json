@@ -1,0 +1,51 @@
+{
+  "about": "the functions of angles give the nearest real, of any angle; atan2 of a zero takes no sign from it",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          ["sin_zero", {"call": "sin", "args": [{"const": 0}]}],
+          ["cos_zero", {"call": "cos", "args": [{"const": 0}]}],
+          ["tan_zero", {"call": "tan", "args": [{"const": 0}]}],
+          ["far", {"call": "sin", "args": [{"const": 1e+22}]}],
+          ["of_an_int", {"call": "sin", "args": [{"const": 9007199254740993}]}],
+          ["asin_one", {"call": "asin", "args": [{"const": 1}]}],
+          ["asin_past_one", {"call": "asin", "args": [{"const": 2}]}],
+          ["acos_one", {"call": "acos", "args": [{"const": 1}]}],
+          ["acos_minus_one", {"call": "acos", "args": [{"const": -1}]}],
+          ["acos_past_one", {"call": "acos", "args": [{"const": -1.0000000000000002}]}],
+          ["atan_one", {"call": "atan", "args": [{"const": 1}]}],
+          ["origin", {"call": "atan2", "args": [{"const": 0}, {"const": 0}]}],
+          ["behind", {"call": "atan2", "args": [{"const": 0}, {"const": -1}]}],
+          ["behind_minus_zero", {"call": "atan2", "args": [{"const": -0.0}, {"const": -1}]}],
+          ["below", {"call": "atan2", "args": [{"const": -1}, {"const": 0}]}]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}}]},
+  "expect": [
+    {"rows": [{"events": ["a"], "columns": {
+      "sin_zero": 0.0,
+      "cos_zero": 1.0,
+      "tan_zero": 0.0,
+      "far": -0.8522008497671888,
+      "of_an_int": -0.9034039880133538,
+      "asin_one": 1.5707963267948966,
+      "acos_one": 0.0,
+      "acos_minus_one": 3.141592653589793,
+      "atan_one": 0.7853981633974483,
+      "origin": 0.0,
+      "behind": 3.141592653589793,
+      "behind_minus_zero": 3.141592653589793,
+      "below": -1.5707963267948966
+    }}]}
+  ]
+}

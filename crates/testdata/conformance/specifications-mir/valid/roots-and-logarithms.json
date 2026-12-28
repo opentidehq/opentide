@@ -1,0 +1,49 @@
+{
+  "about": "a root, a logarithm and exp give the nearest real; an int is not rounded first; what is undefined is missing",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          ["square", {"call": "sqrt", "args": [{"const": 16}]}],
+          ["two", {"call": "sqrt", "args": [{"const": 2}]}],
+          ["of_an_int", {"call": "sqrt", "args": [{"const": 4611686018427388929}]}],
+          ["negative_root", {"call": "sqrt", "args": [{"const": -1}]}],
+          ["log_of_one", {"call": "log", "args": [{"const": 1}]}],
+          ["ten", {"call": "log", "args": [{"const": 10}]}],
+          ["thousand", {"call": "log", "args": [{"const": 1000}], "base": 10}],
+          ["power_of_three", {"call": "log", "args": [{"const": 243}], "base": 3}],
+          ["halves", {"call": "log", "args": [{"const": 8}], "base": 0.5}],
+          ["log_of_nothing", {"call": "log", "args": [{"const": 0}]}],
+          ["negative_log", {"call": "log", "args": [{"const": -1}], "base": 10}],
+          ["exp_of_nothing", {"call": "exp", "args": [{"const": 0}]}],
+          ["e", {"call": "exp", "args": [{"const": 1}]}],
+          ["too_great", {"call": "exp", "args": [{"const": 710}]}],
+          ["too_small", {"call": "exp", "args": [{"const": -1e+300}]}]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}}]},
+  "expect": [
+    {"rows": [{"events": ["a"], "columns": {
+      "square": 4.0,
+      "two": 1.4142135623730951,
+      "of_an_int": 2147483648.0000005,
+      "log_of_one": 0.0,
+      "ten": 2.302585092994046,
+      "thousand": 3.0,
+      "power_of_three": 5.0,
+      "halves": -3.0,
+      "exp_of_nothing": 1.0,
+      "e": 2.718281828459045,
+      "too_small": 0.0
+    }}]}
+  ]
+}

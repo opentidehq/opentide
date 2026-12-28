@@ -15,7 +15,7 @@
 
 use std::collections::HashSet;
 
-use opentide_mir::{Checked, Kind as Is, Problem};
+use opentide_mir::{Checked, Kind as Is, Problem, TOO_DEEP};
 
 use crate::form::{Argument, Boxed, Json, Plan, Term, Value as _, Why, copy, under};
 use crate::words::BoxRows;
@@ -23,9 +23,6 @@ use crate::words::BoxRows;
 /// How many stages of one query are made a box. One with more is a box as a
 /// whole.
 const MOST: usize = 32;
-
-/// What the checker says of a value that nests deeper than a module may.
-const TOO_DEEP: &str = "this nests too deep, or holds a number that no text writes";
 
 /// What it says of a plan that reads a name and does not give it. A node can
 /// break this rule alone and keep it below the node that gives the name.

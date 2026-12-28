@@ -55,6 +55,21 @@ fn numbers_from_other_values() {
 }
 
 #[test]
+fn a_text_past_the_greatest_double_writes_no_number() {
+    let long = "9".repeat(400);
+    for s in ["1e999", "-1e999", "1.8e308", long.as_str()] {
+        for kind in [Type::Real, Type::Int] {
+            let made = to(&text(s), kind, None, Fraction::Cut);
+            assert_eq!(made, "missing", "{s}");
+        }
+    }
+    let as_real = |s: &str| to(&text(s), Type::Real, None, Fraction::Cut);
+    assert!(as_real("1.7976931348623157e308").starts_with("real 1.79"));
+    assert_eq!(as_real("1e-999"), "real 0");
+    assert!(as_real(&"9".repeat(308)).starts_with("real 1"));
+}
+
+#[test]
 fn times_and_durations_in_units() {
     let late = Value::Time(1_766_570_000 * SECOND + 1);
     let (int, how) = (Type::Int, Fraction::Cut);

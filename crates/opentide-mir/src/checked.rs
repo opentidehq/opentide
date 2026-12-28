@@ -185,8 +185,10 @@ impl Checked {
     #[verus_spec(r =>
         ensures
             json(*r) == self.form(),
+            is_form(self.form(), self@),
     )]
     pub fn json(&self) -> &Json {
+        proof! { use_type_invariant(self); }
         &self.form
     }
 
@@ -321,7 +323,7 @@ pub fn read(text: &str) -> Result<Checked, Vec<Problem>> {
 
 /// What is said of a value past [`DEEPEST`].
 #[verus_verify]
-const TOO_DEEP: &str = "this nests deeper than 64 levels";
+pub const TOO_DEEP: &str = "this nests deeper than 64 levels";
 
 /// A problem, at the start of the whole when its place is that of no value in
 /// it. The functions that read a part give the place of what they read, which
@@ -342,6 +344,24 @@ fn placed(j: &Json, problem: Problem) -> Problem {
         }
     }
 }
+
+verus! {
+
+/// A value starts wherever one that it holds does.
+proof fn lemma_holds_places(j: Json, i: int, at: usize)
+    ensures
+        j.kind matches Kind::List(of) ==> 0 <= i < of@.len() ==> {
+            &&& decreases_to!(j => of@[i])
+            &&& starts_at(of@[i], at) ==> starts_at(j, at)
+        },
+        j.kind matches Kind::Object(of) ==> 0 <= i < of@.len() ==> {
+            &&& decreases_to!(j => of@[i].1)
+            &&& starts_at(of@[i].1, at) ==> starts_at(j, at)
+        },
+{
+}
+
+} // verus!
 
 /// Whether a value starts at this character, or one that it holds does.
 #[verus_spec(r =>
@@ -364,6 +384,7 @@ fn is_place(j: &Json, at: usize) -> bool {
                 decreases of@.len() - i,
             ))]
             while i < of.len() {
+                proof! { lemma_holds_places(*j, i as int, at); }
                 if is_place(&of[i], at) {
                     return true;
                 }
@@ -381,6 +402,7 @@ fn is_place(j: &Json, at: usize) -> bool {
                 decreases of@.len() - i,
             ))]
             while i < of.len() {
+                proof! { lemma_holds_places(*j, i as int, at); }
                 if is_place(&of[i].1, at) {
                     return true;
                 }

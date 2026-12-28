@@ -235,16 +235,16 @@ pub open spec fn range_starts(t: Seq<Tok>, i: int) -> bool {
         t,
         i + 1,
         K::SEMICOLON,
-    ) || on(t, i + 1, K::R_PAREN) || on(t, i + 1, K::R_BRACE)) && (!on(t, i + 1, K::ON_KW) || on(
+    ) || on(t, i + 1, K::R_PAREN) || on(t, i + 1, K::R_BRACE) || on(t, i + 1, K::WHERE_KW)) && (!on(
         t,
-        i + 2,
-        K::FROM_KW,
-    ))
+        i + 1,
+        K::ON_KW,
+    ) || on(t, i + 2, K::FROM_KW))
 }
 
 /// The table a pipeline starts with, and what a `join` reads on its right: a
 /// scalar, a group, a source operator, a call or a name. `materialize` is an
-/// error there.
+/// error there, and a `join` takes no operator.
 #[verifier::opaque]
 pub open spec fn source(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 30nat,
@@ -976,7 +976,16 @@ pub open spec fn columns(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
-/// `type: SCALAR | "dynamic" | "(" ("*" | columns) ")"`.
+/// `scalar: SCALAR | "dynamic"`.
+pub open spec fn scalar(t: Seq<Tok>, i: int) -> Option<int> {
+    if on(t, i, K::DYNAMIC_KW) || name(t, i) && scalar_type(text(t, i), false) {
+        Some(i + 1)
+    } else {
+        None
+    }
+}
+
+/// `type: scalar | "(" ("*" | columns) ")"`.
 pub open spec fn type_(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 0nat,
 {
@@ -986,10 +995,8 @@ pub open spec fn type_(t: Seq<Tok>, i: int) -> Option<int>
         } else {
             then(t, columns(t, i + 1), K::R_PAREN)
         }
-    } else if on(t, i, K::DYNAMIC_KW) || name(t, i) && scalar_type(text(t, i), false) {
-        Some(i + 1)
     } else {
-        None
+        scalar(t, i)
     }
 }
 

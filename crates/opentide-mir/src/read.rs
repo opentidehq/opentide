@@ -525,8 +525,8 @@ proof fn lemma_list(s: Seq<char>, before: Seq<formal::Json>, here: Seq<char>, de
         itemed(s) == after(before, itemed(here)),
         valued(here) matches Some((j, _)) ==> depth(j) > deep,
     ensures
-        valued(here) is None ==> itemed(s) is None,
         itemed(s) matches Some((all, _)) ==> depth(formal::Json::List(all)) > deep + 1,
+        valued(here) is None ==> itemed(s) is None,
 {
     reveal(valued);
     reveal(itemed);
@@ -548,6 +548,7 @@ proof fn lemma_object(
         membered(here) matches Some((all, _)) ==> all.len() > 0 && depth(all[0].1) > deep,
     ensures
         membered(s) matches Some((all, _)) ==> depth(formal::Json::Object(all)) > deep + 1,
+        membered(here) is None ==> membered(s) is None,
 {
     if let Some((all, _)) = membered(s) {
         lemma_deepest(formal::Json::Object(all), all.len(), deep);
@@ -667,7 +668,7 @@ fn string(s: &[char], at: usize) -> Result<(String, usize), Misread> {
         leading(s@.skip(at as int)) == r - at,
         forall|i: int| at <= i < r ==> '0' <= #[trigger] s@[i] && s@[i] <= '9',
 )]
-pub(crate) fn digits(s: &[char], at: usize) -> usize {
+pub fn digits(s: &[char], at: usize) -> usize {
     let mut i = at;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -713,7 +714,7 @@ fn power(s: &[char], at: usize) -> usize {
     ensures
         r@ == s@.subrange(from as int, to as int),
 )]
-pub(crate) fn part(s: &[char], from: usize, to: usize) -> String {
+pub fn part(s: &[char], from: usize, to: usize) -> String {
     let mut out = String::new();
     let mut i = from;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -741,7 +742,7 @@ pub(crate) fn part(s: &[char], from: usize, to: usize) -> String {
             None => digits_value(s@.subrange(from as int, to as int)) > u64::MAX,
         },
 )]
-pub(crate) fn whole(s: &[char], from: usize, to: usize) -> Option<u64> {
+pub fn whole(s: &[char], from: usize, to: usize) -> Option<u64> {
     let mut n: Option<u64> = Some(0);
     let mut i = from;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -1279,7 +1280,7 @@ pub fn read_text(text: &str) -> Result<Json, Misread> {
     ensures
         r@ == text@,
 )]
-pub(crate) fn characters(text: &str) -> Vec<char> {
+pub fn characters(text: &str) -> Vec<char> {
     let mut out = Vec::new();
     #[cfg_attr(verus_keep_ghost, verus_spec(it =>
         invariant

@@ -2,7 +2,7 @@
 //! that it reads what the formal definition reads; these say that the
 //! definition reads JSON.
 
-use opentide_mir::{DEEPEST, Json, Kind, read_text};
+use opentide_mir::{Checked, DEEPEST, Json, Kind, Misread, TOO_DEEP, Why, read, read_text};
 use proptest::prelude::*;
 use serde_json::Value;
 
@@ -49,7 +49,7 @@ fn same(a: &Value, b: &Value) -> bool {
 fn agrees(text: &str) {
     match (read_text(text), serde_json::from_str::<Value>(text)) {
         (Ok(ours), Ok(theirs)) => assert!(same(&plain(&ours), &theirs), "{text}"),
-        (Err(at), Err(_)) => assert!(at <= text.chars().count(), "{text}"),
+        (Err(wrong), Err(_)) => assert!(wrong.at <= text.chars().count(), "{text}"),
         // A whole number past every double is a number here, and too long there.
         (Ok(_), Err(why)) if why.to_string().contains("number out of range") => {}
         (ours, theirs) => panic!("{text}: {:?} here, {theirs:?} there", ours.err()),
@@ -131,16 +131,76 @@ fn texts_that_are_nearly_json_are_read_as_another_reader_reads_them() {
 }
 
 #[test]
-fn a_problem_says_where_it_is() {
-    for (text, at) in [
-        ("[1, 2,, 3]", 6),
-        ("{\"é\": tru}", 6),
-        ("\"abc", 4),
-        ("1 2", 2),
-        ("", 0),
+fn a_problem_says_where_it_is_and_what() {
+    let deep = |levels: usize| format!("{}1{}", "[".repeat(levels), "]".repeat(levels));
+    for (text, at, why) in [
+        ("[1, 2,, 3]", 6, Why::NoJson),
+        ("{\"é\": tru}", 6, Why::NoJson),
+        ("\"abc", 4, Why::NoJson),
+        ("1 2", 2, Why::NoJson),
+        ("", 0, Why::NoJson),
+        ("[1", 2, Why::NoJson),
+        ("[-]", 1, Why::NoJson),
+        ("{\"a\" 1}", 5, Why::NoJson),
+        ("{\"a\": 1 \"b\"}", 8, Why::NoJson),
+        ("[1, 1e999]", 4, Why::TooLarge),
+        ("{\"a\": -1e999}", 6, Why::TooLarge),
+        (&deep(DEEPEST), DEEPEST, Why::TooDeep),
+        // What is past the last level is not looked at.
+        (&deep(DEEPEST + 9).replace(']', ""), DEEPEST, Why::TooDeep),
+        // The text ends where a value is expected.
+        (&"[".repeat(DEEPEST), DEEPEST, Why::NoJson),
     ] {
-        assert_eq!(read_text(text).err(), Some(at), "{text}");
+        assert_eq!(read_text(text).err(), Some(Misread { at, why }), "{text}");
     }
+    assert!(read_text(&deep(DEEPEST - 1)).is_ok());
+}
+
+/// What `read` says of a text, and the character it says it of.
+fn told(text: &str) -> (usize, &'static str) {
+    let problems = read(text).unwrap_err();
+    assert_eq!(problems.len(), 1, "{text}");
+    (problems[0].at, problems[0].says)
+}
+
+#[test]
+fn a_text_that_is_no_module_says_which_of_its_values_is_wrong() {
+    assert_eq!(told("[1,"), (3, "this is no JSON"));
+    assert_eq!(
+        told("{\"mir\": 1e999}"),
+        (8, "this number is too large for a double")
+    );
+    assert_eq!(told(&"[".repeat(DEEPEST + 1)), (DEEPEST, TOO_DEEP));
+    // The first of several, in a list and in an object.
+    assert_eq!(
+        told("{\"mir\": [1, 9223372036854775808, -9223372036854775809]}"),
+        (12, "a whole number of 64 bits is expected")
+    );
+    assert_eq!(
+        told("{\"mir\": 1, \"mir\": 2}"),
+        (18, "this key stands twice")
+    );
+}
+
+#[test]
+fn a_value_made_in_rust_says_which_of_its_values_no_text_writes() {
+    let value = |at: usize, kind: Kind| Json { at, kind };
+    let whole = |inner: Json| value(3, Kind::Object(vec![("mir".to_owned(), inner)]));
+    let told = |j: Json| {
+        let problems = Checked::of(j).unwrap_err();
+        (problems[0].at, problems[0].says)
+    };
+    for double in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+        assert_eq!(
+            told(whole(value(7, Kind::Real(double.to_bits())))),
+            (7, "no text writes this double: it is no number")
+        );
+    }
+    let mut nested = value(100 + DEEPEST, Kind::List(Vec::new()));
+    for level in (1..DEEPEST).rev() {
+        nested = value(100 + level, Kind::List(vec![nested]));
+    }
+    assert_eq!(told(whole(nested)), (100 + DEEPEST, TOO_DEEP));
 }
 
 #[test]

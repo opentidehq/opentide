@@ -1,0 +1,21 @@
+{
+  "about": "two states of one name",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "scan",
+        "input": {"node": "source", "name": "events"},
+        "partition": [],
+        "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+        "state": [["a", {"const": 1}], ["a", {"const": 2}]],
+        "steps": [],
+        "emit": {"lit": true}
+      }
+    },
+    "alert": null
+  },
+  "says": "a name twice in state"
+}

@@ -1,0 +1,20 @@
+{
+  "about": "the `step` of a `hop` is above 0: the windows of a step of 0 have no grid",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "hop",
+        "input": {"node": "source", "name": "events"},
+        "time": {"field": "$time"},
+        "size": "1m",
+        "step": "0s",
+        "as": ["from", "to"]
+      }
+    },
+    "alert": null
+  },
+  "says": "'0s' is not valid under any of the given schemas"
+}

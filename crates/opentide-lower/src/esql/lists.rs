@@ -1,0 +1,126 @@
+//! The functions of lists that have code: `GREATEST`, `LEAST`, `MV_UNION`,
+//! `MV_SORT` and `MV_SLICE`.
+//!
+//! Verus: pending #5242
+
+use opentide_esql::reading::Expr;
+
+use super::expr::{Lower, Rank, Stands, pure, some_of_it, terms, uppercase, whole};
+use super::once::{Held, bound, held, held_one};
+use super::value::Val;
+use crate::form::{Predicate, Term};
+
+impl Lower<'_> {
+    /// `GREATEST` and `LEAST`: of all values of all arguments, where each is
+    /// there.
+    // unproved(pending #5242)
+    pub(super) fn extreme(&mut self, function: &str, args: &[Expr], stands: Stands) -> Option<Val> {
+        let given = self.values(args, stands);
+        if given.is_empty() {
+            return None;
+        }
+        let mut ty = given[0].ty;
+        let mut rank = Rank::Own;
+        let mut i = 0;
+        while i < given.len() {
+            if ty != given[i].ty {
+                ty = ty.with(given[i].ty);
+            }
+            // The first of them that does not go by its own order.
+            if matches!(rank, Rank::Own) && !given[i].literal() {
+                rank = self.rank(&given[i]);
+            }
+            i += 1;
+        }
+        let (given, held) = held(given);
+        let mut there = Vec::new();
+        let mut boxed = Vec::new();
+        let mut i = 0;
+        while i < given.len() {
+            there.push(Predicate::present(given[i].term.again()));
+            boxed.push(given[i].term.again());
+            i += 1;
+        }
+        let boxed = Term::boxed(pure(&uppercase(function), boxed));
+        let all = Term::call("list_concat", terms(given));
+        let sorted = Term::call("list_sort", vec![all]);
+        let end = whole(if function == "least" { 0 } else { -1 });
+        let of = Term::call("get", vec![sorted, end]);
+        let of = Term::choose(vec![(Predicate::all(there), of)], None);
+        Some(Val::one(bound(rank.choose(of, boxed), held), ty))
+    }
+
+    /// `MV_UNION`.
+    // unproved(pending #5242)
+    pub(super) fn mv_union(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
+        let given = self.values(args, stands);
+        if given.is_empty() {
+            return None;
+        }
+        let ty = given[0].ty;
+        let (given, held) = held(given);
+        let all = Term::call("list_concat", terms(given));
+        let of = some_of_it(Term::call("list_distinct", vec![all]), ty);
+        Some(rebound(of, held))
+    }
+
+    /// `MV_SORT`, up or, where the query says nothing else, not at all.
+    // unproved(pending #5242)
+    pub(super) fn mv_sort(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
+        if args.is_empty() || args.len() > 2 {
+            return None;
+        }
+        if args.len() > 1 {
+            match self.string(&args[1]) {
+                Some(order) if is_ascending(&order) => {}
+                _ => return None,
+            }
+        }
+        let of = self.value(&args[0], stands);
+        let rank = self.rank(&of);
+        let (of, held) = held_one(&of);
+        let sorted = Term::call("list_sort", vec![of.term.again()]);
+        let boxed = Term::boxed(pure("MV_SORT", vec![of.term.again()]));
+        let term = bound(rank.choose(sorted, boxed), held);
+        Some(Val {
+            term,
+            ty: of.ty,
+            one: of.one,
+        })
+    }
+
+    /// `MV_SLICE` between two places the query writes, from the start.
+    // unproved(pending #5242)
+    pub(super) fn mv_slice(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
+        if args.len() < 2 || args.len() > 3 {
+            return None;
+        }
+        let start = self.value(&args[1], stands).int()?;
+        if args.len() < 3 {
+            return None;
+        }
+        let end = self.value(&args[2], stands).int()?;
+        if start < 0 || end < start {
+            return None;
+        }
+        let of = self.value(&args[0], stands);
+        let count = whole((end - start).saturating_add(1));
+        let (of, held) = held_one(&of);
+        let slice = Term::call("slice", vec![of.term, whole(start), count]);
+        Some(rebound(some_of_it(slice, of.ty), held))
+    }
+}
+
+/// A value, with what was held written around it.
+fn rebound(of: Val, held: Held) -> Val {
+    Val {
+        term: bound(of.term, held),
+        ty: of.ty,
+        one: of.one,
+    }
+}
+
+/// Whether an order is `ASC`.
+fn is_ascending(order: &str) -> bool {
+    order.eq_ignore_ascii_case("asc")
+}

@@ -61,8 +61,8 @@ use crate::shown::_VERUS_VERIFIED_payload;
 use crate::shown::payload;
 use crate::size::{check_given, hold_tables, keep_run};
 #[cfg(verus_keep_ghost)]
-use crate::source::are_behind;
-use crate::source::identities;
+use crate::source::are_shared;
+use crate::source::shared;
 use crate::table::Line;
 #[cfg(verus_keep_ghost)]
 use crate::table::lines_of;
@@ -1078,7 +1078,7 @@ pub(crate) fn history(
 ) -> Result<Past, Ended> {
     let budget = budget::of(env.env);
     check_given(t, env.env)?;
-    let behind = identities(t);
+    let shared = shared(t, turns.len(), &budget)?;
     let mut raised: u64 = 0;
     let mut past = Past {
         raised: Vec::new(),
@@ -1115,7 +1115,7 @@ pub(crate) fn history(
             well_formed(module),
             module.alert == Some(formal_rule),
             env.module == Some(m),
-            are_behind(behind@, t.events@),
+            are_shared(shared@, t.events@),
             counts_fit(past, *rule),
             forall|f: World| f.module == module && #[trigger] extends(f.env, given_by(*env)) ==> past_is(
                 past, formal::history(module, formal_rule, f.env, runs, i as nat), f, formal_rule),
@@ -1130,7 +1130,7 @@ pub(crate) fn history(
         let turn = &turns[i];
         budget.spend(t.events.len() as u64 / 128 + 1)?;
         let had = (past.raised.len(), past.known.len());
-        let events = arrived(t, &behind, turn.times.now);
+        let events = arrived(t, &shared, turn.times.now);
         let w = Here {
             module: m,
             env,

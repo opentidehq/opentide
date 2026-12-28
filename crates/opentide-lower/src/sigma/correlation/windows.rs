@@ -34,13 +34,13 @@ pub(super) use rows::lemma_kinds;
 use rows::{Says, distinct_plan, drafts_are, plan_of, says_reading};
 
 #[cfg(verus_keep_ghost)]
-mod drafted;
+pub(super) mod drafted;
 #[cfg(verus_keep_ghost)]
-mod frames;
+pub(super) mod frames;
 #[cfg(verus_keep_ghost)]
-mod rows;
+pub(super) mod rows;
 #[cfg(verus_keep_ghost)]
-mod totals;
+pub(super) mod totals;
 
 /// The time of the first event in the time frame of a grid.
 #[verus_verify]
@@ -53,15 +53,16 @@ pub(super) open spec fn can_count(of: Correlation, nested: bool) -> bool {
     let kind = of.kind->0.text@;
     let fields = fields_of(of).len();
     if kind == "temporal"@ {
-        fields == 0
+        true
     } else if kind == "event_count"@ {
-        fields == 0 && !nested
+        !nested
     } else if kind == "value_count"@ {
         fields > 0
     } else {
         &&& fields == 1
         &&& kind == "value_sum"@ || kind == "value_avg"@ || kind == "value_median"@ || (kind
             == "value_percentile"@ && percent(of) is Some)
+        &&& !nested
     }
 }
 
@@ -71,7 +72,8 @@ impl Whole<'_> {
     /// The rows of all rules with the numbers that the condition compares.
     #[verus_spec(r =>
         ensures
-            r matches Ok(rows) ==> rows.counts@.len() == readings(*self.of),
+            r matches Ok(rows) ==> forall|rules: Rules| #[trigger]
+                is_whole(*self, rules) ==> rows.counts@.len() == readings(*self.of),
             r matches Ok(rows) ==> forall|rules: Rules, p: means::Plan|
                 #[trigger] is_whole(*self, rules) && #[trigger] says_plan(rows.plan.formal(), p)
                     ==> exists|q: means::Plan| #[trigger] says_plan(input.formal(), q)
@@ -80,32 +82,15 @@ impl Whole<'_> {
                 ==> (r is Ok <==> can_count(*self.of, self.nested)),
     )]
     pub(super) fn numbers(&self, input: Plan) -> Read<Rows> {
-        let none: &[Word] = &[];
-        let fields: &[Word] = match &self.of.condition {
-            Some(c) => c.fields.as_slice(),
-            None => none,
-        };
-        proof! {
-            assert(fields@ =~= fields_of(*self.of));
-            rows::lemma_kinds();
-        }
+        let fields = self.fields();
+        proof! { rows::lemma_kinds(); }
         let counts = if self.kind == "temporal" {
-            if !fields.is_empty() {
-                return Err(Not("correlation.condition.field", Why::Unsupported));
-            }
             let of = Term::field(RULE, None);
             proof! { rows::lemma_field_reads(of.formal(), "sigma::rule"@); }
             single(Agg::Distinct(of))
         } else if self.kind == "temporal_ordered" {
-            // As for `temporal`: a field that the condition has is the fault.
-            if !fields.is_empty() {
-                return Err(Not("correlation.condition.field", Why::Unsupported));
-            }
             return Err(Not("temporal_ordered", Why::Unsupported));
         } else if self.kind == "event_count" {
-            if !fields.is_empty() {
-                return Err(Not("correlation.condition.field", Why::Unsupported));
-            }
             if self.nested {
                 return Err(Not("event_count", Why::Unsupported));
             }
@@ -119,6 +104,21 @@ impl Whole<'_> {
             || self.kind == "value_percentile"
             || self.kind == "value_median"
         {
+            // Nobody says how many rows a correlation is, so not what their values add up to.
+            if self.nested {
+                return Err(Not(
+                    if self.kind == "value_sum" {
+                        "value_sum"
+                    } else if self.kind == "value_avg" {
+                        "value_avg"
+                    } else if self.kind == "value_median" {
+                        "value_median"
+                    } else {
+                        "value_percentile"
+                    },
+                    Why::Unsupported,
+                ));
+            }
             self.number(fields)?
         } else {
             return Err(Not("correlation.type", Why::Unsupported));
@@ -183,6 +183,7 @@ impl Whole<'_> {
                 r.formal(),
                 Says::Column(if self.nested { "sigma::time"@ } else { "$time"@ }),
             ),
+            rows::is_column(r.formal(), if self.nested { "sigma::time"@ } else { "$time"@ }),
     )]
     fn when(&self) -> Term {
         let of = Term::field(self.time_column(), None);
@@ -296,19 +297,12 @@ impl Whole<'_> {
             let ghost (first_keys, then_keys) = (by_keys@, binned@);
         }
         let of_bin = self.when();
-        proof_decl! { let ghost binned_j = of_bin.formal(); }
-        let length_json = self.within.json();
-        proof_decl! { let ghost w_json = length_json; }
-        let width = vec![("width", length_json)];
-        proof! { assert(width@ =~= seq![("width", w_json)]); }
-        let argument = vec![of_bin];
-        proof_decl! { let ghost arguments = argument@; }
-        let bin = Term::call_with("bin", argument, width);
+        proof_decl! { let ghost of_bin_j = of_bin.formal(); }
+        let bin = self.grid_key(of_bin);
         proof_decl! { let ghost bin_j = bin.formal(); }
         proof! {
-            assert(arguments.map_values(|t: Term| t.formal()) =~= seq![binned_j]);
-            let drafted_bin = drafted::bin_json(binned_j, duration_text(length));
-            assert(bin_j->Object_0 =~= drafted_bin->Object_0);
+            let at = means::Term::Field(drafted::time_of(self.nested), None);
+            assert(super::grid::is_term(of_bin_j, at));
         }
         binned.push(bin);
         proof! {
@@ -416,7 +410,6 @@ impl Whole<'_> {
                 time: when_j,
                 edges: edge_j,
                 bin: bin_j,
-                binned: binned_j,
                 made,
                 aggs1,
                 aggs2,
@@ -433,7 +426,13 @@ impl Whole<'_> {
             counts: names,
         };
         proof! {
-            assert(drafted::windows_drafted(drafts, keys@, self.nested, length));
+            assert(drafted::windows_drafted(
+                drafts,
+                keys@,
+                self.nested,
+                length,
+                super::grid::width_of(*self),
+            ));
             assert(drafted::aggs_drafted(drafts, given, self.inner, self.nested));
             assert(drafted::map_drafted(drafts, self.inner, self.nested));
             assert forall|rules: Rules, p: means::Plan|
@@ -452,6 +451,7 @@ impl Whole<'_> {
                 assert(0 < length <= i64::MAX) by {
                     drafted::lemma_span(of);
                 }
+                assert(super::grid::width_of(*self) == super::grid::grid(of));
                 drafted::lemma_plan(
                     rules,
                     *self.of,

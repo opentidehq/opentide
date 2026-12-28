@@ -7,4 +7,3 @@ source: crates/opentide-lower/tests/common/mod.rs
      5  box string (unsupported)
      3  box substring (unsupported)
      1  box indexOf (unsupported)
-     1  open eql:until

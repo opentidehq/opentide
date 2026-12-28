@@ -714,6 +714,18 @@ impl Behind {
         Ok(Self { tree })
     }
 
+    /// The identity, where there is one alone and the tree holds it as one.
+    #[verus_spec(r =>
+        ensures
+            r matches Some(id) ==> self.ids() == Set::<Text>::empty().insert(id@),
+    )]
+    pub(crate) fn only(&self) -> Option<&String> {
+        match &self.tree {
+            Tree::One(one) => Some(&one.id),
+            _ => None,
+        }
+    }
+
     /// Whether there is none.
     #[verus_spec(r =>
         ensures
