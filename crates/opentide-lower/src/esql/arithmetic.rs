@@ -39,7 +39,8 @@ use super::fits::{
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
-use super::once::{bound, held};
+use super::once::{bound, held, held_one};
+use super::texts::element_is;
 #[cfg(verus_keep_ghost)]
 use super::texts_proof::lemma_one_option;
 use super::value::{Length, Ty, Val, number};
@@ -231,6 +232,11 @@ impl Lower<'_> {
         if digits >= 0
             && let Some(as_it_is) = self.already_whole(&of)
         {
+            // With decimals written it is one value's function, null of several
+            // (`RoundIntEvaluator.java`).
+            if args.len() > 1 && !as_it_is.one {
+                return Some(Val::one(to_nearest(as_it_is.term), as_it_is.ty));
+            }
             return Some(as_it_is);
         }
         let Ok(digits) = u32::try_from(digits) else {
@@ -238,6 +244,15 @@ impl Lower<'_> {
         };
         if digits > 15 {
             return None;
+        }
+        if args.len() == 1 && !of.one && matches!(of.ty, Ty::Unknown) {
+            let (of, held) = held_one(&of);
+            let term = bound(whole_or_nearest(of.term), held);
+            return Some(Val {
+                term,
+                ty: of.ty,
+                one: false,
+            });
         }
         let term = if digits == 0 {
             to_nearest(of.term)
@@ -909,6 +924,20 @@ fn is_base(n: f64) -> bool {
 /// Ten to the power of `digits`, which is 15 at most.
 fn power_of_ten(digits: u32) -> i64 {
     10_i64.pow(digits)
+}
+
+/// `ROUND` without decimals of what may be a list: a list of whole numbers as it
+/// is (`EVALUATOR_IDENTITY` in `Round.java`), and else the nearest whole number
+/// of one value.
+// unproved(pending #5242)
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn whole_or_nearest(of: Term) -> Term {
+    let other = Term::call("list_filter", vec![of.again()])
+        .with("as", "v")
+        .with("where", Predicate::not(element_is("int")));
+    let none = Term::call("size", vec![other]);
+    let none = Predicate::test(none, Op::Eq(None), vec![whole(0)], Truth::False);
+    Term::choose(vec![(none, of.again())], Some(to_nearest(of)))
 }
 
 /// The nearest whole number, halves away from zero.
