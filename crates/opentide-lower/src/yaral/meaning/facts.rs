@@ -7,9 +7,9 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::number::{Operation, arithmetic, divide};
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::number::{Operation, arithmetic, divide};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::test::in_network;
 #[cfg(verus_keep_ghost)]
@@ -20,14 +20,16 @@ use opentide_semantics::value::{Value, column, key, one, value_at};
 use opentide_semantics::words::Quotient;
 #[cfg(verus_keep_ghost)]
 use opentide_yaral::reading::{Call, Kind, Least, Operator, Part, Path, Sign, Within};
+use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::*;
-use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::told::filled::row_value;
 #[cfg(verus_keep_ghost)]
-use crate::yaral::meaning::asked::{Asked, Defined, From, Root, Step, Typing, defined, root_message};
+use crate::yaral::meaning::asked::{
+    Asked, Defined, From, Root, Step, Typing, defined, root_message,
+};
 #[cfg(verus_keep_ghost)]
 use crate::yaral::meaning::fields::*;
 #[cfg(verus_keep_ghost)]
@@ -780,13 +782,7 @@ proof fn in_a_list_by_its_kind(
 }
 
 /// "not in a list holds of an absent field": its empty text is no other text.
-proof fn an_absent_field_is_not_in_a_list(
-    q: Asked,
-    part: Part,
-    field: Part,
-    path: Path,
-    list: Part,
-)
+proof fn an_absent_field_is_not_in_a_list(q: Asked, part: Part, field: Part, path: Path, list: Part)
     requires
         rule_event(q),
         part.is matches Kind::In(a, w, b, n) && *a == field && w == Within::Plain && *b == list
