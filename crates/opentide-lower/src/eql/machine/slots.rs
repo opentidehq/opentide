@@ -1027,6 +1027,112 @@ proof fn lemma_node_covered(q: Sequence, j: int)
     assert(is_alike(all[j], positive(q)[k]));
 }
 
+/// Where the meaning has a step with an event, so has the node.
+pub(in crate::eql) proof fn lemma_some_present(q: Sequence)
+    requires
+        positive(q).len() > 0,
+    ensures
+        exists|n: int| 0 <= n < stages(q).len() && !(#[trigger] stages(q)[n]).missing,
+{
+    let all = stages(q);
+    lemma_steps_are(q);
+    let one = positive(q)[0];
+    assert(positive(q) == steps(q).filter(with_event()));
+    steps(q).lemma_filter_pred(with_event(), 0);
+    steps(q).lemma_filter_contains_rev(with_event(), one);
+    assert(positive(q).contains(one));
+    let m = choose|m: int| 0 <= m < steps(q).len() && steps(q)[m] == one;
+    assert(is_alike(steps(q)[m], expanded(all)[m]));
+    let n = lemma_expanded_at(all, m);
+    assert(!all[n].missing);
+}
+
+/// The first step of the meaning is the first of the node's.
+pub(in crate::eql) proof fn lemma_head(q: Sequence)
+    requires
+        stages(q).len() > 0,
+    ensures
+        steps(q).len() > 0,
+        is_alike(steps(q)[0], stages(q)[0]),
+{
+    let all = stages(q);
+    lemma_steps_are(q);
+    lemma_expanded_has(all, 0);
+    assert(all.take(0) =~= Seq::<Term>::empty());
+    assert(expanded(all.take(0)).len() == 0);
+    assert(is_alike(steps(q)[0], expanded(all)[0]));
+}
+
+/// The first step of the meaning asks what the first of the node's does, where that has an
+/// event.
+pub(in crate::eql) proof fn lemma_first_step(log: Log, q: Sequence, row: Record)
+    requires
+        stages(q).len() > 0,
+        !stages(q)[0].missing,
+    ensures
+        positive(q).len() > 0,
+        is_of_step(log, q.by@, positive(q), 0, row) == is_of_step(log, q.by@, stages(q), 0, row),
+        all_terms(q).len() > 0,
+        is_alike(all_terms(q)[0], stages(q)[0]),
+{
+    hide(is_of_step);
+    let (few, all) = (positive(q), stages(q));
+    lemma_steps_are(q);
+    lemma_head(q);
+    lemma_filter_first(steps(q), with_event());
+    assert(few == steps(q).filter(with_event()));
+    assert(is_alike(few[0], all[0]));
+    assert(is_covered(few, all)) by {
+        assert forall|j: int| 0 <= j < few.len() && !(#[trigger] few[j]).missing implies exists|
+            k: int,
+        |
+            0 <= k < all.len() && is_alike(few[j], #[trigger] all[k]) by {
+            steps(q).lemma_filter_contains_rev(with_event(), few[j]);
+            assert(few.contains(few[j]));
+            let m = choose|m: int| 0 <= m < steps(q).len() && steps(q)[m] == few[j];
+            assert(is_alike(steps(q)[m], expanded(all)[m]));
+            let n = lemma_expanded_at(all, m);
+            assert(is_alike(few[j], all[n]));
+        }
+    }
+    assert(is_covered(all, few)) by {
+        assert forall|j: int| 0 <= j < all.len() && !(#[trigger] all[j]).missing implies exists|
+            k: int,
+        |
+            0 <= k < few.len() && is_alike(all[j], #[trigger] few[k]) by {
+            lemma_node_covered(q, j);
+        }
+    }
+    if is_of_step(log, q.by@, few, 0, row) {
+        lemma_of_alike(log, q, few, 0, all, 0, row);
+    }
+    if is_of_step(log, q.by@, all, 0, row) {
+        lemma_of_alike(log, q, all, 0, few, 0, row);
+    }
+}
+
+/// A first item that a filter keeps stays first.
+proof fn lemma_filter_first(of: Seq<Term>, keep: spec_fn(Term) -> bool)
+    requires
+        of.len() > 0,
+        keep(of[0]),
+    ensures
+        of.filter(keep).len() > 0,
+        of.filter(keep)[0] == of[0],
+    decreases of.len(),
+{
+    reveal(Seq::filter);
+    if of.len() > 1 {
+        let rest = of.drop_last();
+        assert(rest[0] == of[0]);
+        lemma_filter_first(rest, keep);
+    } else {
+        assert(of.drop_last() =~= Seq::<Term>::empty());
+        assert(of.last() == of[0]);
+        assert(of.drop_last().filter(keep) =~= Seq::<Term>::empty());
+    }
+}
+
 /// Each forbidden slot is a missing event of the meaning, at the same place among the rows.
 pub proof fn lemma_forbidden_slot(
     log: Log,

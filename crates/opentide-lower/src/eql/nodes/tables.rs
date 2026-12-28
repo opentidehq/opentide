@@ -18,9 +18,10 @@ use super::super::meaning::steps::{
     Log, field_of, has_key, has_values, is_of_step, key_value, key_values, keys_at,
 };
 use super::super::mirrors::{has_read, is_read_by, is_under, picked, stages};
+use super::super::read::Asks;
 use super::super::steps::{
-    By, are_fields, are_taken_apart, has_keys, have_brackets, is_flat, is_named, lemma_is_step,
-    needed_of, none_optional,
+    By, are_fields, are_taken_apart, has_keys, have_brackets, is_flat, is_named, needed_of,
+    none_optional,
 };
 use crate::eql::meaning::sequences::{is_timed, row_of};
 use crate::told::pending::{self, keys_at as read_keys};
@@ -59,6 +60,7 @@ pub(in crate::eql) proof fn lemma_table_read(
     s: SequenceOf,
     says: Seq<spec_fn(Record) -> Value>,
     table: Table,
+    asks: Asks,
 )
     requires
 // The query.
@@ -86,10 +88,17 @@ pub(in crate::eql) proof fn lemma_table_read(
         } else {
             MissingKey::Drop
         },
-        table == kept(
-            work.log_of(w).events,
-            |row: Record| work.event_asks(q.by@, stages(q), n, by, optional)(w, row),
-        ),
+        table == kept(work.log_of(w).events, |row: Record| asks(w, row)),
+        // What the events ask: no less than what the step asks by itself, and with the
+        // keys just what makes an event one of the step.
+        forall|row: Record| #[trigger]
+            asks(w, row) ==> work.step_asks(stages(q)[n], by, optional, true)(w, row),
+        forall|i: int|
+            0 <= i < work.log_of(w).events.len() && is_timed(work.log_of(w), i) ==> (asks(
+                w,
+                #[trigger] row_of(work.log_of(w), i),
+            ) && has_keys(work.log_of(w), keys_at(q.by@, stages(q)[n]), row_of(work.log_of(w), i)))
+                == is_of_step(work.log_of(w), q.by@, stages(q), n, row_of(work.log_of(w), i)),
     ensures
         has_read(
             work.log_of(w),
@@ -100,16 +109,15 @@ pub(in crate::eql) proof fn lemma_table_read(
         ),
 {
     let log = work.log_of(w);
-    let asks = |row: Record| work.event_asks(q.by@, stages(q), n, by, optional)(w, row);
-    let holds = |i: int| work.event_asks(q.by@, stages(q), n, by, optional)(w, row_of(log, i));
+    let holds = |i: int| asks(w, row_of(log, i));
     let reads = |i: int, key: Seq<Joined>| is_read_by(log, q, n, i, key);
-    lemma_picked(log.events, asks, holds);
+    lemma_picked(log.events, |row: Record| asks(w, row), holds);
     assert(table == picked(log.events, holds));
     assert forall|i: int, key: Seq<Joined>| 0 <= i < log.events.len() implies (#[trigger] reads(
         i,
         key,
     ) <==> holds(i) && is_under(s, says, row_of(log, i), key)) by {
-        lemma_row_read(work, w, q, n, by, optional, s, says, i, key);
+        lemma_row_read(work, w, q, n, by, optional, s, says, asks, i, key);
     }
 }
 
@@ -123,6 +131,7 @@ proof fn lemma_row_read(
     optional: bool,
     s: SequenceOf,
     says: Seq<spec_fn(Record) -> Value>,
+    asks: Asks,
     i: int,
     key: Seq<Joined>,
 )
@@ -148,38 +157,38 @@ proof fn lemma_row_read(
         } else {
             MissingKey::Drop
         },
+        asks(w, row_of(work.log_of(w), i)) ==> work.step_asks(stages(q)[n], by, optional, true)(
+            w,
+            row_of(work.log_of(w), i),
+        ),
+        is_timed(work.log_of(w), i) ==> (asks(w, row_of(work.log_of(w), i)) && has_keys(
+            work.log_of(w),
+            keys_at(q.by@, stages(q)[n]),
+            row_of(work.log_of(w), i),
+        )) == is_of_step(work.log_of(w), q.by@, stages(q), n, row_of(work.log_of(w), i)),
     ensures
-        is_read_by(work.log_of(w), q, n, i, key) <==> work.event_asks(
-            q.by@,
-            stages(q),
-            n,
-            by,
-            optional,
-        )(w, row_of(work.log_of(w), i)) && is_under(s, says, row_of(work.log_of(w), i), key),
+        is_read_by(work.log_of(w), q, n, i, key) <==> asks(w, row_of(work.log_of(w), i))
+            && is_under(s, says, row_of(work.log_of(w), i), key),
 {
     let log = work.log_of(w);
     let terms = stages(q);
     let keys = keys_at(q.by@, terms[n]);
     let row = row_of(log, i);
-    let asks = work.event_asks(q.by@, terms, n, by, optional)(w, row);
     assert(are_taken_apart(log, keys, row));
-    if asks {
+    if asks(w, row) {
         assert(work.step_asks(terms[n], by, optional, true)(w, row));
         assert(is_timed(log, i));
-    }
-    if is_timed(log, i) {
-        lemma_is_step(work, w, row, q.by@, terms, n, by, optional);
     }
     if has_key(log, keys, row, key) {
         lemma_has_keys(log, keys, row, key);
     }
-    if asks {
+    if asks(w, row) {
         lemma_under(work, w, q, n, by, optional, s, says, row, key);
     }
 }
 
 /// An event that has a join key has a value of each key.
-proof fn lemma_has_keys(log: Log, keys: Seq<Key>, row: Record, key: Seq<Joined>)
+pub(in crate::eql) proof fn lemma_has_keys(log: Log, keys: Seq<Key>, row: Record, key: Seq<Joined>)
     requires
         has_key(log, keys, row, key),
     ensures
@@ -233,7 +242,7 @@ proof fn lemma_under(
         } else {
             MissingKey::Drop
         },
-        work.event_asks(q.by@, stages(q), n, by, optional)(w, row),
+        work.step_asks(stages(q)[n], by, optional, true)(w, row),
     ensures
         is_under(s, says, row, key) <==> has_key(
             work.log_of(w),
@@ -244,6 +253,50 @@ proof fn lemma_under(
 {
     let log = work.log_of(w);
     let keys = keys_at(q.by@, stages(q)[n]);
+    assert forall|k: int| 0 <= k < keys.len() implies {
+        &&& (#[trigger] keys[k]).field is Some
+        &&& !optional ==> !keys[k].field->0.optional
+        &&& optional && !keys[k].field->0.optional ==> there(key_value(log, keys[k], row))
+    } by {
+        assert(keys_at(q.by@, stages(q)[n])[k].field is Some);
+        if optional && !keys[k].field->0.optional {
+            lemma_needed(work, w, q, n, by, row, k);
+        }
+    }
+    lemma_under_keys(log, keys, optional, s, says, row, key);
+}
+
+/// The keys that the node reads under a row are its join keys, where a row has a value of
+/// each key that is not `?`, if a key may be missing at all.
+pub(in crate::eql) proof fn lemma_under_keys(
+    log: Log,
+    keys: Seq<Key>,
+    optional: bool,
+    s: SequenceOf,
+    says: Seq<spec_fn(Record) -> Value>,
+    row: Record,
+    key: Seq<Joined>,
+)
+    requires
+        says.len() == keys.len(),
+        forall|k: int, row: Record|
+            0 <= k < says.len() ==> #[trigger] (says[k])(row) == key_value(log, keys[k], row),
+        forall|k: int| 0 <= k < keys.len() ==> (#[trigger] keys[k]).field is Some,
+        !optional ==> forall|k: int|
+            0 <= k < keys.len() ==> !(#[trigger] keys[k]).field->0.optional,
+        optional ==> forall|k: int|
+            0 <= k < keys.len() && !(#[trigger] keys[k]).field->0.optional ==> there(
+                key_value(log, keys[k], row),
+            ),
+        are_taken_apart(log, keys, row),
+        says.len() > 0 ==> s.list is Each && s.missing == if optional {
+            MissingKey::Same
+        } else {
+            MissingKey::Drop
+        },
+    ensures
+        is_under(s, says, row, key) <==> has_key(log, keys, row, key),
+{
     let values = values_of(says, row);
     let columns = values.map_values(|v: Value| choices(v, s.list));
     let theirs = columns_of(log, keys, row);
@@ -291,15 +344,8 @@ proof fn lemma_under(
         } by {
             assert(values[k] == (says[k])(row));
             assert(is_flat(key_value(log, keys[k], row)));
-            assert(keys_at(q.by@, stages(q)[n])[k].field is Some);
+            assert(keys[k].field is Some);
             lemma_column(log, keys[k], row);
-            let field = keys[k].field->0;
-            if optional && !field.optional {
-                lemma_needed(work, w, q, n, by, row, k);
-            }
-            if !optional {
-                assert(!keys_at(q.by@, stages(q)[n])[k].field->0.optional);
-            }
         }
         lemma_keys_under(s, says, row, key, columns);
         if optional {
@@ -775,7 +821,11 @@ proof fn lemma_product_has(columns: Seq<Seq<Value>>, v: Seq<Value>)
 }
 
 /// The rows of a table that are so are those picked at the places that are so.
-proof fn lemma_picked(rows: Table, asks: spec_fn(Record) -> bool, holds: spec_fn(int) -> bool)
+pub(in crate::eql) proof fn lemma_picked(
+    rows: Table,
+    asks: spec_fn(Record) -> bool,
+    holds: spec_fn(int) -> bool,
+)
     requires
         forall|i: int| 0 <= i < rows.len() ==> #[trigger] holds(i) == asks(rows[i].row),
     ensures

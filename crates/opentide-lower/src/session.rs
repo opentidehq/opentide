@@ -299,6 +299,7 @@ impl Session<'_> {
                 old(self).alone()
             },
             refers(r.formal(), name@),
+            final(self).follows() == old(self).follows(),
             final(self).cuts() == old(self).cuts(),
             final(self).set_aside() == old(self).set_aside(),
             final(self).call() == old(self).call(),

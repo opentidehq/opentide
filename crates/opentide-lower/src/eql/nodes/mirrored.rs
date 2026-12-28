@@ -35,7 +35,7 @@ use crate::form::{Term, Value as _};
 use crate::made::nodes::says_step;
 use crate::made::{Reads as _, each as each_of, says_plan, says_term, terms_say};
 use crate::told::pending::{Readings, is_waiting, read_as, reads, wanted_of};
-use crate::told::{alike, gives, tells, worth};
+use crate::told::{alike, gives, second, tells, worth};
 
 verus! {
 
@@ -226,6 +226,11 @@ proof fn lemma_plan_read(
             &&& s.order == ordering(w, means::Choice::Set(node.order))
             &&& s.in_order
             &&& !s.reuse
+            &&& s.ties == if second(w.env, open_named(node.language, "ties"@)) {
+                StepTies::Apart
+            } else {
+                StepTies::Pick
+            }
             &&& s.ties is Pick || s.ties is Apart
             &&& s.within == match node.within {
                 Some(within) => Some(Value::Duration(span_of(within)->0)),
@@ -750,6 +755,11 @@ pub proof fn lemma_sequence_mirrors(
             // The options.
             &&& s.in_order
             &&& !s.reuse
+            &&& s.ties == if second(w.env, open_named(node.language, "ties"@)) {
+                StepTies::Apart
+            } else {
+                StepTies::Pick
+            }
             &&& s.ties is Pick || s.ties is Apart
             &&& s.within == match q.within {
                 Some(within) => Some(Value::Duration(span_of(within)->0)),

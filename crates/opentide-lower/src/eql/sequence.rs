@@ -24,7 +24,7 @@ use super::category_field;
 #[cfg(verus_keep_ghost)]
 use super::meaning::sequences::times;
 #[cfg(verus_keep_ghost)]
-use super::meaning::steps::{is_of_asked, is_of_step, keys_at, names_of, place, time_of};
+use super::meaning::steps::{field_of, is_of_asked, is_of_step, keys_at, names_of, place, time_of};
 #[cfg(verus_keep_ghost)]
 use super::mirrors::stages;
 #[cfg(verus_keep_ghost)]
@@ -37,7 +37,11 @@ use super::nodes::{
 };
 use super::parts::{asked_place, conjuncts, open_or, too_deep};
 #[cfg(verus_keep_ghost)]
+use super::read::{Asks, passes};
+#[cfg(verus_keep_ghost)]
 use super::read::{both, drafts, lemma_placed, lemma_same};
+#[cfg(verus_keep_ghost)]
+use super::steps::needed_names;
 use super::steps::{
     By, KeyAsked, KeyedCategory, any_optional, may_be_missing, missing_key, need_alike, of_keys,
     optional_key, position_of, step_name,
@@ -49,6 +53,11 @@ use super::steps::{
     lemma_is_step, lemma_meets_all, lemma_same_entries, needed_of, none_optional, reads, same_step,
 };
 #[cfg(verus_keep_ghost)]
+use super::whole::joined::{
+    deeper, drafts_with, is_but_for, is_first_step, lemma_asked_with, lemma_but_for_node,
+    lemma_filter_with, lemma_first_kept, lemma_named_reads, lemma_same_with,
+};
+#[cfg(verus_keep_ghost)]
 use super::whole::{all_stages, is_regular};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -56,6 +65,8 @@ use crate::form::{
     Argument, Boxed, Choice, Duration, Keys, Limit, Plan, Predicate, Sequence, Step, Term, Value,
     Why, int, list, object,
 };
+#[cfg(verus_keep_ghost)]
+use crate::made::nodes::each_equal;
 #[cfg(verus_keep_ghost)]
 use crate::made::{each as each_of, put_in, says};
 #[cfg(verus_keep_ghost)]
@@ -65,6 +76,8 @@ use crate::words::{
 };
 #[cfg(verus_keep_ghost)]
 use opentide_mir::json;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
 
 /// The most runs Elasticsearch takes of a step.
 #[verus_verify]
@@ -685,17 +698,133 @@ impl Work<'_, '_> {
     }
 }
 
+#[verus_verify]
 impl Work<'_, '_> {
     /// The events of the first step, by a name, and the first of all that have its
     /// keys: Elasticsearch looks for `until` after that one.
-    // unproved(pending #5241)
+    #[verus_spec(r =>
+        with
+            Ghost(asks): Ghost<Asks>,
+        requires
+            old(self).lower.renamed is None,
+            by.names@.len() == by.needed@.len(),
+            drafts(events, old(self).names(), asks),
+        ensures
+            final(self).context == old(self).context,
+            final(self).lower.of_ecs() == old(self).lower.of_ecs(),
+            final(self).lower.source == old(self).lower.source,
+            final(self).lower.renamed == old(self).lower.renamed,
+            final(self).lower.s.named() == old(self).lower.s.named().push(
+                ("first_step"@, events.formal()),
+            ),
+            final(self).lower.s.alone() == old(self).lower.s.alone(),
+            final(self).lower.s.cuts() == old(self).lower.s.cuts(),
+            final(self).lower.s.call() == old(self).lower.s.call(),
+            final(self).lower.s.follows() == old(self).lower.s.follows(),
+            r.1 matches Some(first) && is_first_step(
+                r.0,
+                first,
+                *old(self),
+                final(self).lower.s.named(),
+                *by,
+                asks,
+            ),
+    )]
     fn first_of(&mut self, events: Plan, by: &By) -> (Plan, Option<Plan>) {
-        let events = self.lower.s.plan("first_step", events, false);
-        let mut keyed = events.again();
-        for has in self.has_needed(by) {
-            keyed = keyed.filter(has);
+        proof_decl! {
+            let ghost was = *self;
+            let ghost input = events;
         }
-        let first = keyed.keep(Limit::stated(1), Keys::None, self.ordered(Place::Last));
+        let events = self.lower.s.plan("first_step", events, false);
+        proof_decl! {
+            let ghost names = was.names();
+            let ghost named = self.lower.s.named();
+            let ghost mut so = deeper(asks);
+            let ghost wanted = needed_names(*by, by.names@.len() as int);
+        }
+        proof! {
+            assert(named[named.len() - 1] == ("first_step"@, input.formal()));
+            lemma_named_reads(events, "first_step"@, input, names, named, asks);
+        }
+        let mut keyed = events.again();
+        proof! { lemma_same_with(events, keyed, names, named, so); }
+        let have = self.has_needed(by);
+        proof_decl! { let ghost parts = have@; }
+        #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+            invariant
+                iter.seq() == parts,
+                parts.len() == wanted.len(),
+                forall|i: int| 0 <= i < parts.len() ==> passes(
+                    #[trigger] parts[i],
+                    self.has_value(wanted[i]),
+                ),
+                drafts_with(keyed, names, named, so),
+                forall|w: World, row: Record|
+                    #[trigger] so(w, row) == (deeper(asks)(w, row) && self.has_all(
+                        wanted.take(iter.index() as int),
+                    )(w, row)),
+        ))]
+        for has in have {
+            proof_decl! { let ghost (input, meets, k) = (keyed, has, iter.index() as int); }
+            keyed = keyed.filter(has);
+            proof! {
+                let value = self.has_value(wanted[k]);
+                lemma_filter_with(keyed, input, meets, names, named, so, value);
+                let next = both(so, value);
+                assert forall|w: World, row: Record| #[trigger]
+                    next(w, row) == (deeper(asks)(w, row) && self.has_all(wanted.take(k + 1))(
+                        w,
+                        row,
+                    )) by {
+                    let (less, more) = (wanted.take(k), wanted.take(k + 1));
+                    assert(more =~= less.push(wanted[k]));
+                    if self.has_all(more)(w, row) {
+                        assert forall|i: int| 0 <= i < less.len() implies there(
+                            field_of(self.log_of(w), #[trigger] less[i], row),
+                        ) by {
+                            assert(more[i] == less[i]);
+                        }
+                        assert(more[k] == wanted[k]);
+                    }
+                    if self.has_all(less)(w, row) && value(w, row) {
+                        assert forall|i: int| 0 <= i < more.len() implies there(
+                            field_of(self.log_of(w), #[trigger] more[i], row),
+                        ) by {
+                            if i < k {
+                                assert(more[i] == less[i]);
+                            }
+                        }
+                    }
+                }
+                so = next;
+            }
+        }
+        proof_decl! { let ghost all = both(deeper(asks), was.has_every(*by)); }
+        proof! {
+            assert(wanted.take(parts.len() as int) =~= wanted);
+            assert forall|w: World, row: Record| admits(w.module, w.env) implies #[trigger] so(w, row)
+                == all(w, row) by {
+                assert(self.log_of(w) == was.log_of(w));
+                assert(was.has_every(*by)(w, row) == self.has_every(*by)(w, row));
+            }
+            lemma_asked_with(keyed, names, named, so, all);
+        }
+        proof_decl! { let ghost input = keyed; }
+        let order = self.ordered(Place::Last);
+        proof_decl! { let ghost by_order = order.formal(); }
+        let n = Limit::stated(1);
+        proof_decl! { let ghost one = n.formal(); }
+        let first = keyed.keep(n, Keys::None, order);
+        proof! {
+            let none = formal::Json::List(Seq::empty());
+            assert(each_of(Seq::<Term>::empty()) == none) by {
+                assert(Seq::<Term>::empty().map_values(|v: Term| v.formal()) =~= Seq::<formal::Json>::empty());
+            }
+            assert(seq![("input"@, input.formal()), ("n"@, one), ("per"@, each_of(Keys::<Term>::None.of()))]
+                + Keys::<Term>::None.options() + seq![("order"@, by_order)]
+                =~= seq![("input"@, input.formal()), ("n"@, one), ("per"@, none), ("order"@, by_order)]);
+            lemma_first_kept(first.formal(), input, by_order, one, was, named, all);
+        }
         (events, Some(first))
     }
 }
@@ -965,11 +1094,32 @@ fn count_of(text: &str) -> Option<i64> {
 }
 
 /// Some events but for one.
-// unproved(pending #5241)
+#[verus_spec(r =>
+    ensures
+        is_but_for(r.formal(), events.formal(), one.formal()),
+)]
 fn but_for(events: Plan, one: Plan) -> Plan {
-    let id = || Term::field("$id", None);
-    let same = Keys::by(vec![(id(), id())], MissingKey::Drop);
-    Plan::join(JoinKind::Anti, events, one, same)
+    let (left, right) = (Term::field("$id", None), Term::field("$id", None));
+    proof_decl! { let ghost (input, other, mine, theirs) = (events, one, left, right); }
+    let same = Keys::by(vec![(left, right)], MissingKey::Drop);
+    let r = Plan::join(JoinKind::Anti, events, one, same);
+    proof! {
+        assert(same.of() =~= seq![(mine, theirs)]);
+        assert(seq![
+            ("kind"@, JoinKind::Anti.formal()),
+            ("left"@, input.formal()),
+            ("right"@, other.formal()),
+            ("on"@, each_equal(same.of())),
+        ] + same.options() =~= seq![
+            ("kind"@, JoinKind::Anti.formal()),
+            ("left"@, input.formal()),
+            ("right"@, other.formal()),
+            ("on"@, each_equal(seq![(mine, theirs)])),
+            ("missing_key"@, MissingKey::Drop.formal()),
+        ]);
+        lemma_but_for_node(r.formal(), input.formal(), other.formal(), mine, theirs);
+    }
+    r
 }
 
 /// A step by its number, from 1, and how many times it stands.
