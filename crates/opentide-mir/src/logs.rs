@@ -64,7 +64,7 @@ proof fn lemma_checked(c: real, n: int, d: int, r: int, t: int)
         t > 0,
     ensures
         n * r >= d * t && above_exp(c, over(t, r)) ==> above_exp(c, over(n, d)),
-        n * t <= r * d && below_exp(c, over(r, t)) ==> below_exp(c, over(n, d)),
+        n * t <= d * r && below_exp(c, over(r, t)) ==> below_exp(c, over(n, d)),
 {
     let x = over(n, d);
     if n * r >= d * t && above_exp(c, over(t, r)) {
@@ -84,8 +84,9 @@ proof fn lemma_checked(c: real, n: int, d: int, r: int, t: int)
                 y >= 0real,
         ;
     }
-    if n * t <= r * d && below_exp(c, over(r, t)) {
+    if n * t <= d * r && below_exp(c, over(r, t)) {
         lemma_over(n, d, r, t);
+        assert(d * r == r * d) by (nonlinear_arith);
         let y = over(r, t);
         let m = choose|m: nat|
             m > 0 && m as real + c > 0real && y <= #[trigger] raised(1real + c / m as real, m);
@@ -160,6 +161,9 @@ fn log_above(n: &Big, d: &Big, bits: u32) -> Option<Log> {
         lemma_checked(over(low.is() as int, s), n.is() as int, d.is() as int, falling.is() as int, t);
         lemma_checked(over(high.is() as int, s), n.is() as int, d.is() as int, rising.is() as int, u);
         assert(--over(low.is() as int, s) == over(low.is() as int, s));
+        let x = over(n.is() as int, d.is() as int);
+        assert(above_exp(over(low.is() as int, s), x));
+        assert(below_exp(over(high.is() as int, s), x));
     }
     Some(Log {
         low,

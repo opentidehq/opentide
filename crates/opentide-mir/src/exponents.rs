@@ -28,7 +28,7 @@ use opentide_semantics::one_double::is_apart;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::powers::{
     lemma_equal, lemma_over, lemma_product, lemma_quotient, lemma_raised_one, lemma_raised_product,
-    lemma_raised_sign, lemma_raised_to, lemma_raised_twice,
+    lemma_raised_sign, lemma_raised_sum, lemma_raised_to, lemma_raised_twice,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::two_to;
@@ -926,30 +926,57 @@ proof fn lemma_small(n: nat, digit: nat, above: nat)
 
 } // verus!
 
-/// A number to a power, for one of 2,300 at most.
+verus! {
+
+/// A power from the one of half the exponent.
+proof fn lemma_halves(x: real, many: nat, half: int, power: int)
+    requires
+        half as real == raised_real(x, many / 2),
+        power as real == (if many % 2 == 1 {
+            half as real * half as real * x
+        } else {
+            half as real * half as real
+        }),
+    ensures
+        power as real == raised_real(x, many),
+{
+    let less = many / 2;
+    lemma_raised_sum(x, less, less);
+    if many % 2 == 1 {
+        lemma_raised_sum(x, less + less, 1);
+        assert(raised_real(x, 1) == x * raised_real(x, 0));
+        assert(many == less + less + 1);
+    } else {
+        assert(many == less + less);
+    }
+}
+
+} // verus!
+
+/// A number to a power, by the power of half as much.
 #[verus_spec(r =>
     ensures
         r.is() as real == raised_real(of.is() as real, many as nat),
+    decreases many,
 )]
 fn to_the(of: &Big, many: u32) -> Big {
-    let mut out = Big::of(1);
-    let mut i: u32 = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            i <= many,
-            out.is() as real == raised_real(of.is() as real, i as nat),
-        decreases many - i,
-    ))]
-    while i < many {
-        proof! {
-            let (a, b) = (out.is() as int, of.is() as int);
-            lemma_product(a, b);
-            assert(a as real * b as real == b as real * a as real) by (nonlinear_arith);
-        }
-        out = out.times(of);
-        i += 1;
+    if many == 0 {
+        return Big::of(1);
     }
-    out
+    let half = to_the(of, many / 2);
+    let square = half.times(&half);
+    let power = if many % 2 == 1 {
+        square.times(of)
+    } else {
+        square
+    };
+    proof! {
+        let (h, o) = (half.is() as int, of.is() as int);
+        lemma_product(h, h);
+        lemma_product(h * h, o);
+        lemma_halves(o as real, many as nat, h, power.is() as int);
+    }
+    power
 }
 
 /// The two sides of a fraction without the powers of 2 that both have.
