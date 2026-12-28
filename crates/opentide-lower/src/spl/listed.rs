@@ -56,7 +56,6 @@ pub(in crate::spl) open spec fn value_says(on: On, written: Text, name: Text) ->
 }
 
 /// Whether the lowering takes a name for a word of the window.
-
 /// What is taken for granted of an `IN`: of each value that is written, what is taken for
 /// granted of a value beside its field.
 pub(in crate::spl) open spec fn heard_among(on: On, of: Among) -> bool {
@@ -313,9 +312,8 @@ pub(in crate::spl) proof fn lemma_heads(
 /// An `IN` that is Splunk's to say as a whole.
 pub(in crate::spl) proof fn lemma_list_unsaid(me: Lowering, table: Table, r: Predicate, of: Among)
     requires
-        of.field matches Some(name) ==> of.values is None || terms::no_field(name@) || terms::window_word(
-            name@,
-        ),
+        of.field matches Some(name) ==> of.values is None || terms::no_field(name@)
+            || terms::window_word(name@),
         forall|on: On, w: World, at: Scope|
             admits(w.module, w.env) && held::fits(on, w, at) ==> #[trigger] true_when(
                 w,
