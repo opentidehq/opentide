@@ -50,8 +50,13 @@ pub(super) fn kw(p: &Parser<'_>, word: &str) -> bool {
         r ==> p@.live(),
         p@.cut() || r == gs::tstats_grouping(p@.toks, p@.pos),
 )]
+#[inline]
 fn at_tstats_grouping(p: &Parser<'_>) -> bool {
-    kw(p, "by") || kw(p, "groupby")
+    if !(on(p, 0, K::IDENT) || on(p, 0, K::FIELD_WORD)) {
+        return false;
+    }
+    let word = p.current_text();
+    is(word, "by") || is(word, "groupby")
 }
 
 /// Whether the stage ends here.

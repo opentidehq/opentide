@@ -160,10 +160,13 @@ fn compared_at(p: &Parser<'_>, n: usize) -> bool {
         r ==> p@.live(),
         p@.cut() || r == g::by(p@.toks, p@.pos),
 )]
+#[inline]
 fn at_by(p: &Parser<'_>) -> bool {
-    on(p, 0, K::IDENT)
-        && (is(p.current_text(), "by") || is(p.current_text(), "groupby"))
-        && !compared_at(p, 1)
+    if !on(p, 0, K::IDENT) {
+        return false;
+    }
+    let word = p.current_text();
+    (is(word, "by") || is(word, "groupby")) && !compared_at(p, 1)
 }
 
 /// That `by` where a term or a value should be: `a OR by b`, `a= by b`.
