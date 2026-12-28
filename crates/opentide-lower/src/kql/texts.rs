@@ -65,6 +65,8 @@ use crate::form::{Constant, Op, Predicate, Term, int, list, under};
 #[cfg(verus_keep_ghost)]
 use crate::made::{constant_says, plainly, says_term};
 use crate::profile::Profile;
+#[cfg(verus_keep_ghost)]
+use crate::pattern::views;
 use crate::session::is_among;
 #[cfg(verus_keep_ghost)]
 use crate::told::lemma_each;
@@ -653,20 +655,37 @@ pub(super) fn format_datetime(of: Term, format: &Term) -> Option<Term> {
 
 /// The next name of a bag, as JSON writes it before its value; `None` for one
 /// that the bag has already, or one that is not written.
-// unproved(pending #5243): that the parts write the JSON of `bag` is not shown.
+#[verus_spec(r =>
+    ensures
+        r matches Some(x) ==> constant_text(*key) matches Some(k) && plainly(x.formal())
+            && (forall|y: means::Term| #[trigger] says_term(x.formal(), y)
+                ==> y == means::Term::Const(Value::Str(bag_part(old(names)@.len() > 0, k))))
+            && !views(old(names)@).contains(k) && final(names)@.len() == old(names)@.len() + 1
+            && final(names)@.last()@ == k && final(names)@.drop_last() == old(names)@,
+        r is None ==> final(names)@ == old(names)@,
+)]
 pub(super) fn bag_key(names: &mut Vec<String>, key: &Term) -> Option<Term> {
-    let key = text_of(key)?.to_owned();
-    if is_among(names, &key) {
+    let key = text_of(key)?;
+    if is_among(names.as_slice(), key) {
         return None;
     }
     let mut part = String::new();
     if !names.is_empty() {
         part.push(',');
     }
-    part.push_str(&quoted(&key));
+    let written = quoted(key);
+    proof_decl! { let ghost put = names@.len() > 0; }
+    part.push_str(written.as_str());
     part.push(':');
-    names.push(key);
-    Some(Term::text(&part))
+    proof! {
+        assert(part@ =~= bag_part(put, key@));
+    }
+    let r = Term::text(&part);
+    names.push(key.to_owned());
+    proof! {
+        assert(names@.drop_last() =~= old(names)@);
+    }
+    Some(r)
 }
 
 /// A value as the JSON a bag has of it: a time is a text.
@@ -1343,6 +1362,25 @@ proof fn lemma_extracted_all(w: World, x: Term, of: Term, at: Scope, s: Comes, p
     lemma_comes_through(w, x, f, args, at, parts, more);
 }
 
+/// What the JSON of a bag has before a value: a comma after the first, the name, and a colon.
+pub(in crate::kql) open spec fn bag_part(comma: bool, key: Text) -> Text {
+    (if comma {
+        seq![',']
+    } else {
+        Seq::empty()
+    }) + formal::quoted(key) + seq![':']
+}
+
+/// The characters of a string, each as JSON writes it, one more.
+proof fn lemma_escaped_push(s: Text, c: char)
+    ensures
+        s.push(c).map_values(|c: char| formal::escaped(c)).flatten()
+            =~= s.map_values(|c: char| formal::escaped(c)).flatten() + formal::escaped(c),
+{
+    s.lemma_push_map_commute(|c: char| formal::escaped(c), c);
+    s.map_values(|c: char| formal::escaped(c)).lemma_flatten_push(formal::escaped(c));
+}
+
 /// What a step of a path is, as the meaning has it.
 pub(in crate::kql) open spec fn step_value(c: Constant) -> Value {
     match c {
@@ -1899,22 +1937,88 @@ fn stands_for_itself(c: char) -> bool {
 }
 
 /// A text as JSON writes it.
-// unproved(pending #5243): proved with `bag_key`.
+#[verus_spec(r =>
+    ensures
+        r@ == formal::quoted(of@),
+)]
 fn quoted(of: &str) -> String {
-    use std::fmt::Write as _;
-    let mut out = String::from("\"");
-    for c in of.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            c if c < ' ' => {
-                let _ = write!(out, "\\u{:04x}", u32::from(c));
-            }
-            c => out.push(c),
+    let chars = characters(of);
+    let mut out = String::new();
+    out.push('"');
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= chars@.len(),
+            chars@ == of@,
+            out@ == seq!['"'] + chars@.take(i as int).map_values(|c: char| formal::escaped(c)).flatten(),
+        decreases chars@.len() - i,
+    ))]
+    while i < chars.len() {
+        let c = chars[i];
+        escape_into(&mut out, c);
+        proof! {
+            lemma_escaped_push(chars@.take(i as int), c);
+            assert(chars@.take(i as int + 1) =~= chars@.take(i as int).push(c));
         }
+        i += 1;
     }
     out.push('"');
+    proof! {
+        assert(chars@.take(i as int) =~= of@);
+        assert(out@ =~= formal::quoted(of@));
+    }
     out
+}
+
+/// A character inside a string, as JSON writes it.
+#[verus_spec(
+    ensures
+        final(out)@ == old(out)@ + formal::escaped(c),
+)]
+fn escape_into(out: &mut String, c: char) {
+    if c == '"' {
+        out.push('\\');
+        out.push('"');
+    } else if c == '\\' {
+        out.push('\\');
+        out.push('\\');
+    } else if c == '\u{8}' {
+        out.push('\\');
+        out.push('b');
+    } else if c == '\t' {
+        out.push('\\');
+        out.push('t');
+    } else if c == '\n' {
+        out.push('\\');
+        out.push('n');
+    } else if c == '\u{c}' {
+        out.push('\\');
+        out.push('f');
+    } else if c == '\r' {
+        out.push('\\');
+        out.push('r');
+    } else if (c as u32) < 0x20 {
+        let n = c as u32;
+        out.push('\\');
+        out.push('u');
+        out.push('0');
+        out.push('0');
+        out.push(hex_digit(n / 16));
+        out.push(hex_digit(n % 16));
+    } else {
+        out.push(c);
+    }
+}
+
+/// The character that writes a number below 16.
+#[verus_spec(r =>
+    requires
+        n < 16,
+    ensures
+        r == formal::hex(n as int),
+)]
+fn hex_digit(n: u32) -> char {
+    if n < 10 { (48 + n) as u8 as char } else { (87 + n) as u8 as char }
 }
 
 #[cfg(test)]
