@@ -11,7 +11,7 @@ use opentide_semantics::canonical::{get, has_key, member};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Scope, Stop, each, taken};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::form;
+use opentide_semantics::form::{self, readers};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
@@ -29,7 +29,11 @@ use opentide_semantics::truth::{all, any};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value, column, one};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::words::{Case, Dir, Elements, Place, StepTies};
+use opentide_semantics::words::Word as _;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::{
+    Case, Dir, Edge, Edges, Elements, ListKey, MissingKey, PickKind, Place, StepTies,
+};
 use vstd::prelude::*;
 
 /// The names of the members of a node, letter by letter.
@@ -45,16 +49,26 @@ use super::meaning::column_of;
 #[cfg(verus_keep_ghost)]
 use super::meaning::sequences::{number_of, span_of, unit_of};
 #[cfg(verus_keep_ghost)]
+use crate::clock::lemma_length;
+#[cfg(verus_keep_ghost)]
 use crate::esql::value::doubled;
 #[cfg(verus_keep_ghost)]
-use crate::form::{Choice, Order, Predicate, Term, Value as _};
+use crate::form::Unknown;
 #[cfg(verus_keep_ghost)]
-use crate::made::nodes::{lemma_order, lemma_order_key, lemma_step_says, says_order, says_step};
+use crate::form::{Choice, Duration, Order, Predicate, Step, Term, Value as _};
+#[cfg(verus_keep_ghost)]
+use crate::made::nodes::{
+    is_node, lemma_lasting, lemma_order, lemma_order_key, lemma_sequence_says, lemma_step_says,
+    says_order, says_step, steps_say,
+};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
-    Reads as _, each as each_of, lemma_absent, lemma_under, put_in, says, says_plan, says_term,
-    terms_say,
+    Reads as _, each as each_of, lemma_absent, lemma_read_plan, lemma_several, lemma_there,
+    lemma_under, open_json, put_in, says, says_plan, says_term, terms_say,
 };
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::duration_text;
+
 #[cfg(verus_keep_ghost)]
 use crate::told::{
     alike, gives, lemma_all_tells, lemma_each, lemma_plain_gives, lemma_present_tells, plain,
@@ -225,6 +239,142 @@ proof fn lemma_number(text: Text)
     if text.len() > 0 {
         lemma_number(text.drop_last());
         assert('0' <= text.last() <= '9');
+    }
+}
+
+// The sequence.
+/// What the node of a sequence is made of: its steps, the order it reads by, the language
+/// that names its open values, its `maxspan`, what an event without a key does where a
+/// step has a key, and whether its last step is a missing event.
+pub ghost struct Turned {
+    pub steps: Seq<Step>,
+    pub order: Seq<means::OrderKey>,
+    pub language: Text,
+    pub within: Option<Length>,
+    pub missing: Option<Choice<MissingKey>>,
+    pub last_missing: bool,
+}
+
+/// An open option of one of some words.
+pub open spec fn open_of<T>(name: Text, of: Seq<T>) -> means::Choice<T> {
+    means::Choice::Open(means::Open { id: name, candidates: Some(of) })
+}
+
+/// What tied rows do: Elasticsearch is free to let them follow each other or not.
+pub open spec fn ties_said(language: Text) -> means::Choice<StepTies> {
+    open_of(open_named(language, "ties"@), seq![StepTies::Pick, StepTies::Apart])
+}
+
+/// Whether a limit is the span a `maxspan` writes: its nanoseconds, or the open value
+/// `maxspan` where the module can't write them.
+pub open spec fn is_span(c: means::Choice<int>, within: Length, language: Text) -> bool {
+    match nanos_said(within) {
+        Some(n) => c == means::Choice::Set(n),
+        None => c matches means::Choice::Open(open) && open.id == open_named(language, "maxspan"@)
+            && open.candidates is None,
+    }
+}
+
+/// Whether a draft is the node of a sequence with these, and nothing else that it reads.
+pub open spec fn is_turned(j: formal::Json, t: Turned) -> bool {
+    &&& j is Object
+    &&& get(j, "node"@) == Some(formal::Json::Str("sequence"@))
+    &&& get(j, "steps"@) == Some(each_of(t.steps))
+    &&& get(j, "order"@) matches Some(v) && forall|o: means::Choice<Seq<means::OrderKey>>| #[trigger]
+        says_order(v, o) ==> o == means::Choice::Set(t.order)
+    &&& get(j, "ties"@) matches Some(v) && forall|d: means::Choice<StepTies>| #[trigger]
+        form::option::<StepTies>(v) == Some(d) ==> d == ties_said(t.language)
+    &&& get(j, "pick"@) == Some(PickKind::Pending.formal())
+    &&& match t.within {
+        None => get(j, "within"@) == Some(formal::Json::Null) && get(j, "edge"@) is None,
+        Some(within) => {
+            &&& get(j, "within"@) matches Some(v) && !(v is Null) && forall|c: means::Choice<int>|
+                #[trigger] form::lasting(v) == Some(c) ==> is_span(c, within, t.language)
+            &&& get(j, "edge"@) == Some(Edge::Stays.formal())
+        },
+    }
+    &&& get(j, "missing_key"@) == match t.missing {
+        Some(missing) => Some(missing.formal()),
+        None => None,
+    }
+    &&& get(j, "list_key"@) == if t.missing is Some {
+        Some(ListKey::Each.formal())
+    } else {
+        None
+    }
+    &&& get(j, "settled"@) == if t.last_missing {
+        Some(formal::Json::Bool(false))
+    } else {
+        None
+    }
+    &&& get(j, "in_order"@) is None
+    &&& get(j, "reuse"@) is None
+    &&& get(j, "until"@) is None
+}
+
+/// What `until` is written as.
+pub open spec fn until_said(input: formal::Json, by: Seq<Term>) -> formal::Json {
+    formal::Json::Object(
+        seq![("input"@, input), ("by"@, each_of(by)), ("edges"@, Edges::RightOpen.formal())],
+    )
+}
+
+/// Whether a plan of the definition is the sequence of these, `until` given by its events
+/// and its key.
+pub open spec fn is_sequence_said(
+    p: means::Plan,
+    t: Turned,
+    until_of: Option<(formal::Json, Seq<Term>)>,
+) -> bool {
+    p matches means::Plan::Sequence {
+        steps,
+        order,
+        in_order,
+        reuse,
+        ties,
+        within,
+        edge,
+        until,
+        settled,
+        pick,
+        missing,
+        list,
+    } && {
+        &&& steps_say(each_of(t.steps), steps)
+        &&& order == means::Choice::Set(t.order)
+        &&& in_order == means::Choice::Set(true)
+        &&& reuse == means::Choice::Set(false)
+        &&& ties == ties_said(t.language)
+        &&& match t.within {
+            None => within is None && edge is None,
+            Some(span) => within matches Some(c) && is_span(c, span, t.language) && edge == Some(
+                means::Choice::Set(Edge::Stays),
+            ),
+        }
+        &&& pick == means::Choice::Set(PickKind::Pending)
+        &&& match t.missing {
+            Some(c) => missing matches Some(m) && form::option::<MissingKey>(c.formal()) == Some(m),
+            None => missing is None,
+        }
+        &&& list == means::Choice::Set(
+            if t.missing is Some {
+                ListKey::Each
+            } else {
+                ListKey::Whole
+            },
+        )
+        &&& settled == if t.last_missing {
+            Some(means::Choice::Set(false))
+        } else {
+            None
+        }
+        &&& match until_of {
+            None => until is None,
+            Some((input, by)) => until matches Some(u) && says_plan(input, *u.input) && terms_say(
+                each_of(by),
+                u.by,
+            ) && u.edges == means::Choice::Set(Edges::RightOpen),
+        }
     }
 }
 
@@ -671,6 +821,327 @@ pub proof fn lemma_asked_only_after(from: formal::Json, two: formal::Json, meets
     reveal_strlit("forbid");
     reveal_strlit("ties");
     assert("where"@[0] == 'w' && "forbid"@[0] == 'f' && "ties"@[0] == 't');
+}
+
+/// The open value `ties` is read as one of its two words.
+pub proof fn lemma_ties(j: formal::Json, why: Unknown, language: Text)
+    requires
+        why.name() == open_named(language, "ties"@),
+        j == open_json(
+            why,
+            formal::Json::List(seq![StepTies::Pick.formal(), StepTies::Apart.formal()]),
+        ),
+    ensures
+        forall|d: means::Choice<StepTies>| #[trigger]
+            form::option::<StepTies>(j) == Some(d) ==> d == ties_said(language),
+{
+    let of = seq![StepTies::Pick, StepTies::Apart];
+    let list = formal::Json::List(seq![StepTies::Pick.formal(), StepTies::Apart.formal()]);
+    assert(each_of(of)->List_0 =~= list->List_0);
+    assert forall|d: means::Choice<StepTies>| #[trigger]
+        form::option::<StepTies>(j) == Some(d) implies d == ties_said(language) by {
+        lemma_several(why, of, d);
+    }
+}
+
+/// The nanoseconds that are written are read as those.
+pub proof fn lemma_stated_span(j: formal::Json, within: Length, language: Text)
+    requires
+        nanos_said(within) matches Some(n) && j == formal::Json::Str(duration_text(n)),
+    ensures
+        !(j is Null),
+        forall|c: means::Choice<int>| #[trigger]
+            form::lasting(j) == Some(c) ==> is_span(c, within, language),
+{
+    let n = nanos_said(within)->0;
+    assert forall|c: means::Choice<int>| #[trigger]
+        form::lasting(j) == Some(c) implies is_span(c, within, language) by {
+        lemma_lasting(Duration(n as i64), c);
+    }
+}
+
+/// The open value `maxspan` is read as any length.
+pub proof fn lemma_open_span(j: formal::Json, why: Unknown, within: Length, language: Text)
+    requires
+        nanos_said(within) is None,
+        why.name() == open_named(language, "maxspan"@),
+        j == open_json(why, formal::Json::Str("any"@)),
+    ensures
+        !(j is Null),
+        forall|c: means::Choice<int>| #[trigger]
+            form::lasting(j) == Some(c) ==> is_span(c, within, language),
+{
+    letters!["from" "open" "id" "reason" "any" "example"];
+    assert("open"@[0] == 'o' && "from"@[0] == 'f' && "id"@[0] == 'i' && "reason"@[0] == 'r');
+    let of = j->Object_0;
+    lemma_absent(of);
+    lemma_there(of, 0);
+    lemma_there(of, 1);
+    lemma_there(of, 2);
+    reveal(form::lasting);
+    assert(!has_key(j, "from"@));
+}
+
+/// The members of a sequence node as `in_turn` makes it.
+pub proof fn lemma_turned(
+    first: formal::Json,
+    second: formal::Json,
+    r: formal::Json,
+    steps: formal::Json,
+    order: formal::Json,
+    ties: formal::Json,
+    pick: formal::Json,
+    limits: Option<(formal::Json, formal::Json)>,
+    missing: Option<formal::Json>,
+    last_missing: bool,
+)
+    requires
+        is_node(
+            first,
+            "sequence"@,
+            seq![("steps"@, steps), ("order"@, order), ("ties"@, ties), ("pick"@, pick)] + match limits {
+                Some((within, edge)) => seq![("within"@, within), ("edge"@, edge)],
+                None => seq![("within"@, formal::Json::Null)],
+            } + match missing {
+                Some(missing) => seq![("missing_key"@, missing)],
+                None => Seq::empty(),
+            },
+        ),
+        if missing is Some {
+            put_in(first, "list_key"@, ListKey::Each.formal(), second)
+        } else {
+            second == first
+        },
+        if last_missing {
+            put_in(second, "settled"@, formal::Json::Bool(false), r)
+        } else {
+            r == second
+        },
+    ensures
+        r is Object,
+        get(r, "node"@) == Some(formal::Json::Str("sequence"@)),
+        get(r, "steps"@) == Some(steps),
+        get(r, "order"@) == Some(order),
+        get(r, "ties"@) == Some(ties),
+        get(r, "pick"@) == Some(pick),
+        get(r, "within"@) == Some(
+            match limits {
+                Some((within, edge)) => within,
+                None => formal::Json::Null,
+            },
+        ),
+        get(r, "edge"@) == match limits {
+            Some((within, edge)) => Some(edge),
+            None => None,
+        },
+        get(r, "missing_key"@) == missing,
+        get(r, "list_key"@) == if missing is Some {
+            Some(ListKey::Each.formal())
+        } else {
+            None
+        },
+        get(r, "settled"@) == if last_missing {
+            Some(formal::Json::Bool(false))
+        } else {
+            None
+        },
+        get(r, "in_order"@) is None,
+        get(r, "reuse"@) is None,
+        get(r, "until"@) is None,
+{
+    lemma_names();
+    let base = seq![
+        ("node"@, formal::Json::Str("sequence"@)),
+        ("steps"@, steps),
+        ("order"@, order),
+        ("ties"@, ties),
+        ("pick"@, pick),
+        ("within"@, match limits {
+            Some((within, edge)) => within,
+            None => formal::Json::Null,
+        }),
+    ];
+    let edged = match limits {
+        Some((within, edge)) => base.push(("edge"@, edge)),
+        None => base,
+    };
+    let all = match missing {
+        Some(missing) => edged.push(("missing_key"@, missing)),
+        None => edged,
+    };
+    let more = seq![("steps"@, steps), ("order"@, order), ("ties"@, ties), ("pick"@, pick)] + match limits {
+        Some((within, edge)) => seq![("within"@, within), ("edge"@, edge)],
+        None => seq![("within"@, formal::Json::Null)],
+    } + match missing {
+        Some(missing) => seq![("missing_key"@, missing)],
+        None => Seq::empty(),
+    };
+    assert(seq![("node"@, formal::Json::Str("sequence"@))] + more =~= all);
+    assert forall|k: Text| #[trigger] get(first, k) == member(all, k) by {}
+    reveal_with_fuel(member, 10);
+    assert(get(first, "node"@) == member(all, "node"@));
+    assert(get(first, "steps"@) == member(all, "steps"@));
+    assert(get(first, "order"@) == member(all, "order"@));
+    assert(get(first, "ties"@) == member(all, "ties"@));
+    assert(get(first, "pick"@) == member(all, "pick"@));
+    assert(get(first, "within"@) == member(all, "within"@));
+    assert(get(first, "edge"@) == member(all, "edge"@));
+    assert(get(first, "missing_key"@) == member(all, "missing_key"@));
+    assert(get(first, "list_key"@) == member(all, "list_key"@));
+    assert(get(first, "settled"@) == member(all, "settled"@));
+    assert(get(first, "in_order"@) == member(all, "in_order"@));
+    assert(get(first, "reuse"@) == member(all, "reuse"@));
+    assert(get(first, "until"@) == member(all, "until"@));
+}
+
+/// The names of the members of a `sequence` are each their own.
+proof fn lemma_names()
+    ensures
+        seq![
+            "node"@,
+            "steps"@,
+            "order"@,
+            "ties"@,
+            "pick"@,
+            "within"@,
+            "edge"@,
+            "missing_key"@,
+            "in_order"@,
+            "reuse"@,
+            "until"@,
+            "settled"@,
+            "list_key"@,
+        ].no_duplicates(),
+{
+    letters!["node" "steps" "order" "ties" "pick" "within" "edge" "missing_key" "in_order" "reuse" "until" "settled" "list_key"];
+    assert("node"@[0] == 'n' && "ties"@[0] == 't' && "pick"@[0] == 'p' && "edge"@[0] == 'e');
+    assert("steps"@[0] == 's' && "order"@[0] == 'o' && "reuse"@[0] == 'r' && "until"@[0] == 'u');
+    assert("within"@[0] == 'w' && "settled"@[0] == 's' && "in_order"@[0] == 'i' && "list_key"@[0] == 'l');
+    assert("missing_key"@[0] == 'm' && "steps"@[1] == 't' && "settled"@[1] == 'e');
+}
+
+/// What is read of the node of a sequence, `until` put in or not.
+pub proof fn lemma_sequence_said(
+    node: formal::Json,
+    j: formal::Json,
+    t: Turned,
+    until_of: Option<(formal::Json, Seq<Term>)>,
+    p: means::Plan,
+)
+    requires
+        is_turned(node, t),
+        match until_of {
+            None => j == node,
+            Some((input, by)) => put_in(node, "until"@, until_said(input, by), j),
+        },
+        says_plan(j, p),
+    ensures
+        is_sequence_said(p, t, until_of),
+{
+    lemma_names();
+    let names = seq![
+        "node"@,
+        "steps"@,
+        "order"@,
+        "ties"@,
+        "pick"@,
+        "within"@,
+        "edge"@,
+        "missing_key"@,
+        "in_order"@,
+        "reuse"@,
+        "until"@,
+        "settled"@,
+        "list_key"@,
+    ];
+    assert forall|i: int| 0 <= i < names.len() && i != 10 implies #[trigger] get(j, names[i]) == get(
+        node,
+        names[i],
+    ) by {
+        assert(names[i] != names[10]);
+    }
+    assert(get(j, names[0]) == get(node, names[0]));
+    assert(get(j, names[1]) == get(node, names[1]));
+    assert(get(j, names[2]) == get(node, names[2]));
+    assert(get(j, names[3]) == get(node, names[3]));
+    assert(get(j, names[4]) == get(node, names[4]));
+    assert(get(j, names[5]) == get(node, names[5]));
+    assert(get(j, names[6]) == get(node, names[6]));
+    assert(get(j, names[7]) == get(node, names[7]));
+    assert(get(j, names[8]) == get(node, names[8]));
+    assert(get(j, names[9]) == get(node, names[9]));
+    assert(get(j, names[11]) == get(node, names[11]));
+    assert(get(j, names[12]) == get(node, names[12]));
+    lemma_sequence_says(j, p);
+    PickKind::Pending.lemma_reads();
+    Edge::Stays.lemma_reads();
+    ListKey::Each.lemma_reads();
+    if t.last_missing {
+        lemma_bool_word(false);
+    }
+    if let Some((input, by)) = until_of {
+        lemma_until(j, input, by, p);
+    } else {
+        assert(get(j, "until"@) is None);
+    }
+}
+
+/// `false` is read as itself.
+proof fn lemma_bool_word(b: bool)
+    ensures
+        form::option::<bool>(formal::Json::Bool(b)) == Some(means::Choice::Set(b)),
+{
+    letters!["open"];
+    let j = formal::Json::Bool(b);
+    assert(opentide_semantics::json::value_of(j) == Value::Bool(b));
+    assert(b.word() == Value::Bool(b));
+    let w = choose|w: bool| #[trigger] w.word() == opentide_semantics::json::value_of(j);
+    assert(w.word() == Value::Bool(w));
+    assert(form::word_of::<bool>(j) == Some(b));
+    assert(!has_key(j, "open"@));
+    reveal(form::choice);
+}
+
+/// What `until` is read as.
+proof fn lemma_until(j: formal::Json, input: formal::Json, by: Seq<Term>, p: means::Plan)
+    requires
+        says_plan(j, p),
+        get(j, "node"@) == Some(formal::Json::Str("sequence"@)),
+        get(j, "until"@) == Some(until_said(input, by)),
+    ensures
+        p matches means::Plan::Sequence { until, .. } && until matches Some(u) && says_plan(
+            input,
+            *u.input,
+        ) && terms_say(each_of(by), u.by) && u.edges == means::Choice::Set(Edges::RightOpen),
+{
+    letters!["node" "source" "reference" "alerts" "values" "ref" "filter" "map" "expand" "hop" "union" "group" "window" "session" "scan" "fill" "keep" "join" "sequence"];
+    letters!["input" "by" "edges"];
+    let deep = lemma_read_plan(j, p);
+    lemma_sequence_says(j, p);
+    reveal(form::plan_form);
+    reveal(form::sequence_form);
+    reveal(form::until);
+    let v = until_said(input, by);
+    let of = v->Object_0;
+    assert("input"@[0] == 'i' && "by"@[0] == 'b' && "edges"@[0] == 'e');
+    lemma_there(of, 0);
+    lemma_there(of, 1);
+    lemma_there(of, 2);
+    Edges::RightOpen.lemma_reads();
+    let r = readers(deep);
+    let until = p->Sequence_until;
+    assert(form::until(r, v) == until);
+    let u = until->0;
+    assert((r.plan)(input) == Some(*u.input));
+    reveal(says_plan);
+    assert(says_plan(input, *u.input)) by {
+        assert((readers(deep).plan)(input) == Some(*u.input));
+    }
+    let all = each_of(by)->List_0;
+    assert forall|i: int| 0 <= i < all.len() implies says_term(#[trigger] all[i], u.by[i]) by {
+        reveal(says_term);
+        assert((readers(deep).term)(all[i]) == Some(u.by[i]));
+    }
 }
 
 /// The members a new step has, with `times` put in where it stands more than once.

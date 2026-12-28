@@ -15,10 +15,11 @@ use vstd::prelude::*;
 use super::Work;
 #[cfg(verus_keep_ghost)]
 use super::nodes::{
-    apart_from, around, count_said, held, is_apart_from, is_asked, is_numbered, is_same_time,
-    lemma_asked_forbidden, lemma_asked_only, lemma_asked_only_after, lemma_both_there,
-    lemma_numbered, may_follow, name_of_step, nanos_said, open_named, place_of, present_before,
-    present_from, row_at, tells_always, tie_column, time_column, where_of,
+    Turned, apart_from, around, count_said, held, is_apart_from, is_asked, is_numbered,
+    is_same_time, is_turned, lemma_asked_forbidden, lemma_asked_only, lemma_asked_only_after,
+    lemma_both_there, lemma_numbered, lemma_open_span, lemma_stated_span, lemma_ties, lemma_turned,
+    may_follow, name_of_step, nanos_said, open_named, order_said, place_of, present_before,
+    present_from, row_at, tells_always, tie_column, time_column, until_said, where_of,
 };
 use super::parts::{conjuncts, is_shared, open_or, too_deep};
 use super::steps::{
@@ -33,12 +34,14 @@ use crate::form::{
     Why, int, list, object,
 };
 #[cfg(verus_keep_ghost)]
-use crate::made::says;
+use crate::made::{each as each_of, put_in, says};
 #[cfg(verus_keep_ghost)]
 use crate::told::{lemma_any_tells, lemma_literal_tells, lemma_open_tells, second, tells, there};
 use crate::words::{
     BoxRows, Edge, Edges, JoinKind, ListKey, MissingKey, PickKind, Place, StepTies, Truth,
 };
+#[cfg(verus_keep_ghost)]
+use opentide_mir::json;
 
 /// The most runs Elasticsearch takes of a step.
 const MOST_RUNS: i64 = 100;
@@ -118,9 +121,28 @@ impl Work<'_, '_> {
         };
         self.placed(events, term.at)
     }
+}
 
+#[verus_verify]
+impl Work<'_, '_> {
     /// The steps one after the other, as far apart as `maxspan` lets them.
-    // unproved(pending #5241)
+    #[verus_spec(r =>
+        ensures
+            is_turned(
+                r.formal(),
+                Turned {
+                    steps: steps@,
+                    order: order_said(self.context, Place::Last),
+                    language: self.lower.s.follows().says().language,
+                    within: match within {
+                        Some(within) => Some(*within),
+                        None => None,
+                    },
+                    missing: missing_key,
+                    last_missing,
+                },
+            ),
+    )]
     fn in_turn(
         &self,
         steps: Vec<Step>,
@@ -128,34 +150,81 @@ impl Work<'_, '_> {
         missing_key: Option<Choice<MissingKey>>,
         last_missing: bool,
     ) -> Plan {
-        let within = within.map(|written| {
-            let within = match nanoseconds(written) {
-                Some(length) => Limit::stated(Duration(length)),
-                None => Limit::any(&self.lower.unknown("maxspan", None), None),
-            };
-            (within, Edge::Stays.into())
-        });
+        proof_decl! {
+            let ghost language = self.lower.s.follows().says().language;
+            let ghost taken = steps@;
+        }
+        let within = match within {
+            Some(written) => {
+                let limit = match nanoseconds(written) {
+                    Some(length) => {
+                        let limit = Limit::stated(Duration(length));
+                        proof! { lemma_stated_span(limit.formal(), *written, language); }
+                        limit
+                    }
+                    None => {
+                        let why = self.lower.s.followed().unknown("maxspan");
+                        let limit = Limit::any(&why, None);
+                        proof! { lemma_open_span(limit.formal(), why, *written, language); }
+                        limit
+                    }
+                };
+                Some((limit, Choice::of(Edge::Stays)))
+            }
+            None => None,
+        };
         let keyed = missing_key.is_some();
-        let ties = self.lower.unknown("ties", None);
-        let mut plan = Plan::sequence(
-            steps,
-            Sequence {
-                order: self.ordered(Place::Last),
-                ties: Choice::open(&ties, StepTies::Pick, StepTies::Apart),
-                within,
-                pick: PickKind::Pending.into(),
-                missing_key,
-            },
-        );
+        let why = self.lower.s.followed().unknown("ties");
+        let ties = Choice::open(&why, StepTies::Pick, StepTies::Apart);
+        proof! { lemma_ties(ties.formal(), why, language); }
+        let order = self.ordered(Place::Last);
+        proof_decl! { let ghost (order_of, ties_of) = (order.formal(), ties.formal()); }
+        let of = Sequence {
+            order,
+            ties,
+            within,
+            pick: Choice::of(PickKind::Pending),
+            missing_key,
+        };
+        proof_decl! {
+            let ghost limits = match &of.within {
+                Some((within, edge)) => Some((within.formal(), edge.formal())),
+                None => None,
+            };
+            let ghost lacking = match &of.missing_key {
+                Some(missing) => Some(missing.formal()),
+                None => None,
+            };
+            let ghost pick = of.pick.formal();
+        }
+        let mut plan = Plan::sequence(steps, of);
+        proof_decl! { let ghost first = plan.formal(); }
         if keyed {
             plan = plan.with("list_key", ListKey::Each);
         }
+        proof_decl! { let ghost second = plan.formal(); }
         if last_missing {
             plan = plan.with("settled", false);
         }
+        proof! {
+            lemma_turned(
+                first,
+                second,
+                plan.formal(),
+                each_of(taken),
+                order_of,
+                ties_of,
+                pick,
+                limits,
+                lacking,
+                last_missing,
+            );
+        }
         plan
     }
+}
 
+impl Work<'_, '_> {
     /// Whether no sequence of a module says what a sequence finds.
     // unproved(pending #5241)
     fn not_said(&self, sequence: &Matched, terms: &[Written]) -> bool {
@@ -582,14 +651,30 @@ fn numbered(n: usize, events: Plan, by: Vec<Term>, runs: Option<i64>) -> Step {
 }
 
 /// A sequence that ends before some events of its key.
-// unproved(pending #5241)
+#[verus_spec(r =>
+    ensures
+        put_in(plan.formal(), "until"@, until_said(events.formal(), by@), r.formal()),
+)]
 fn with_until(plan: Plan, events: Plan, by: Vec<Term>) -> Plan {
-    let by = list(by.into_iter().map(Value::json).collect());
+    proof_decl! { let ghost (input, keys) = (events.formal(), by@); }
+    let mut all = Vec::with_capacity(by.len());
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == keys,
+            all@.len() == iter.index(),
+            forall|i: int| 0 <= i < all@.len() ==> json(#[trigger] all@[i]) == keys[i].formal(),
+    ))]
+    for term in by {
+        all.push(term.json());
+    }
+    let by = list(all);
+    proof! { assert(json(by)->List_0 =~= each_of(keys)->List_0); }
     let until = object(vec![
         ("input", events.json()),
         ("by", by),
         ("edges", Edges::RightOpen.json()),
     ]);
+    proof! { assert(json(until)->Object_0 =~= until_said(input, keys)->Object_0); }
     plan.with("until", until)
 }
 

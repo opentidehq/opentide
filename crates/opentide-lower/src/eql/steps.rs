@@ -119,6 +119,7 @@ impl Work<'_, '_> {
         ensures
             tells_always(r.formal(), apart_from(time_column(self.context), steps@)),
     )]
+    #[expect(clippy::too_many_lines, reason = "most of it is the proof of the loop")]
     pub(super) fn at_other_times(&self, steps: &[Option<usize>]) -> Predicate {
         let time = self.time();
         let mut each: Vec<Predicate> = Vec::new();
@@ -373,15 +374,10 @@ impl Work<'_, '_> {
 #[verus_spec(r =>
     ensures
         r@ == decimal(n as nat),
-    decreases n,
 )]
 pub(super) fn step_name(n: usize) -> String {
-    let mut out = if n >= 10 {
-        step_name(n / 10)
-    } else {
-        String::new()
-    };
-    out.push((48 + (n % 10) as u8) as char);
+    let mut out = String::new();
+    super::value::decimal(n as u64, &mut out);
     proof! { assert(out@ =~= decimal(n as nat)); }
     out
 }
@@ -464,11 +460,19 @@ pub(super) fn may_be_missing(shared: &[Key], terms: &[Written]) -> bool {
     any_optional(shared) || terms.iter().any(|term| any_optional(&term.by))
 }
 
-// unproved(pending #5241)
+/// What an event without a key does: it has the key "none" where a key may be missing.
+#[verus_spec(r =>
+    ensures
+        r.formal() == if optional {
+            MissingKey::Same.formal()
+        } else {
+            MissingKey::Drop.formal()
+        },
+)]
 pub(super) fn missing_key(optional: bool) -> Choice<MissingKey> {
     if optional {
-        MissingKey::Same.into()
+        Choice::of(MissingKey::Same)
     } else {
-        MissingKey::Drop.into()
+        Choice::of(MissingKey::Drop)
     }
 }
