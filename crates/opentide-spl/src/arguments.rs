@@ -72,7 +72,10 @@ pub(crate) fn collect(
             K::HEAD_COMMAND | K::TAIL_COMMAND => head(node),
             K::CATALOG_COMMAND => catalog(node),
             K::REX_COMMAND => rex(node),
-            K::JOIN_COMMAND => rest::check(node),
+            K::JOIN_COMMAND
+            | K::LOOKUP_COMMAND
+            | K::INPUTLOOKUP_COMMAND
+            | K::OUTPUTLOOKUP_COMMAND => rest::check(node),
             K::FIELD_VALUE | K::IN_CLAUSE => {
                 let before = term.replace(node);
                 before.and_then(|before| joined_by_a_blank(before, node))
@@ -1820,7 +1823,7 @@ fn catalog(node: &SyntaxNode) -> Option<Finding> {
     let takes_step = match &*word {
         "reverse" | "accum" => false,
         "delta" | "autoregress" => true,
-        _ => return None,
+        _ => return rest::check(node),
     };
     let list = node.children().find(|n| n.kind() == K::ARGUMENT_LIST);
     let mut arguments = list.iter().flat_map(SyntaxNode::children).peekable();

@@ -15,7 +15,7 @@ use std::borrow::Cow;
 
 use opentide_parse::rowan::{Language as _, NodeOrToken, TextRange, TextSize};
 
-use super::{Finding, is_count, templated};
+use super::{Finding, command_word, is_count, templated};
 use crate::check::quoted;
 use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode};
 
@@ -27,6 +27,8 @@ enum Value {
     Whole,
     /// One of these, in any case.
     OneOf(&'static [&'static str]),
+    /// One of these, as written.
+    Exactly(&'static [&'static str]),
     Any,
 }
 
@@ -43,6 +45,43 @@ const JOIN: Options = &[
     ("strict", Value::Boolean),
     ("left", Value::Any),
     ("right", Value::Any),
+];
+
+const LOOKUP: Options = &[
+    ("local", Value::Boolean),
+    ("update", Value::Boolean),
+    ("event_time_field", Value::Any),
+];
+
+const INPUTLOOKUP: Options = &[
+    ("append", Value::Boolean),
+    ("strict", Value::Boolean),
+    ("start", Value::Whole),
+    ("max", Value::Whole),
+];
+
+const INPUTCSV: Options = &[
+    ("append", Value::Boolean),
+    ("strict", Value::Boolean),
+    ("start", Value::Whole),
+    ("max", Value::Whole),
+    ("dispatch", Value::Boolean),
+    ("events", Value::Boolean),
+];
+
+const OUTPUTLOOKUP: Options = &[
+    ("append", Value::Boolean),
+    ("create_empty", Value::Boolean),
+    ("createinapp", Value::Boolean),
+    (
+        "create_context",
+        Value::Exactly(&["app", "user", "system", ""]),
+    ),
+    ("override_if_empty", Value::Boolean),
+    ("key_field", Value::Any),
+    ("allow_updates", Value::Boolean),
+    ("max", Value::Whole),
+    ("output_format", Value::Any),
 ];
 
 /// One word of a command.
@@ -205,6 +244,8 @@ impl Seen {
             Value::Whole => (!is_count(value)).then(|| "be a whole number from 0".to_owned()),
             Value::OneOf(values) => (!values.iter().any(|v| value.eq_ignore_ascii_case(v)))
                 .then(|| format!("be one of {}", one_of(values))),
+            Value::Exactly(values) => (!values.contains(&value))
+                .then(|| format!("be one of {}, in small letters", one_of(values))),
             Value::Any => None,
         }?;
         let message = format!(
@@ -361,10 +402,147 @@ fn join(node: &SyntaxNode) -> Option<Finding> {
     })
 }
 
+/// `lookup`: its own options. Any other `name=value` is a field.
+// unproved(pending #5394)
+fn lookup(node: &SyntaxNode) -> Option<Finding> {
+    // Hardly any `lookup` has an option: no words are read for the others.
+    let has_option = node
+        .green()
+        .children()
+        .any(|c| Lang::kind_from_raw(c.kind()) == K::COMMAND_OPTION);
+    if !has_option {
+        return None;
+    }
+    let mut seen = Seen::default();
+    words(node).iter().find_map(|word| {
+        let (name, value) = word.option()?;
+        seen.check("lookup", LOOKUP, known(LOOKUP, &name)?, &value, word)
+    })
+}
+
+/// `inputlookup`, `inputcsv` and `outputlookup`: their options, the one file or table they name,
+/// and what `where` is left with.
+// unproved(pending #5394)
+fn table(node: &SyntaxNode, command: &str, options: Options) -> Option<Finding> {
+    let words = words(node);
+    let reads = command != "outputlookup";
+    let open = words.iter().any(|w| w.open || w.subsearch);
+    let mut seen = Seen::default();
+    let (mut named, mut appends, mut macros) = (false, false, false);
+    // The `where`, whether it stands where the table does, whether it has a term left, and the
+    // first option in it.
+    let (mut filter, mut unnamed, mut terms, mut own) = (None, false, false, None);
+    let no_table = |word: &Word<'_>| {
+        let message = format!("`{command}` needs the name of its table or file before `where`");
+        Finding::new(message, word.range)
+    };
+    for word in &words {
+        if word.subsearch {
+            macros = true;
+            continue;
+        }
+        if let Some((name, value)) = word.option() {
+            if let Some(at) = known(options, &name) {
+                appends |= name.eq_ignore_ascii_case("append") && (word.open || is_true(&value));
+                if filter.is_some() {
+                    own.get_or_insert(word);
+                }
+                if let Some(found) = seen.check(command, options, at, &value, word) {
+                    return Some(found);
+                }
+            } else if macros || word.open {
+            } else if unnamed {
+                return Some(no_table(word));
+            } else if filter.is_some() {
+                terms = true;
+            } else if name.is_empty() {
+                return Some(blank_at_equals(word));
+            } else {
+                return Some(no_option(command, &name, word));
+            }
+        } else if word.open {
+            macros = true;
+        } else if reads && filter.is_none() && word.text.eq_ignore_ascii_case("where") {
+            filter = Some(word);
+            unnamed = !named;
+        } else if filter.is_some() {
+            if unnamed && !macros {
+                return Some(no_table(word));
+            }
+            terms |= !matches!(&*word.text, "AND" | "OR" | "NOT");
+        } else if !named {
+            named = true;
+        } else if !macros {
+            if word.text.starts_with('=') {
+                return Some(blank_at_equals(word));
+            }
+            let message = format!(
+                "`{command}` takes one table or file, and `{}` is one more",
+                quoted(&word.text)
+            );
+            return Some(Finding::new(message, word.range));
+        }
+    }
+    if open || !reads {
+        return None;
+    }
+    // Two `NOT`s are left standing by themselves, which Splunk takes.
+    if !unnamed
+        && !terms
+        && words.iter().filter(|w| w.text == "NOT").count() < 2
+        && let Some((filter, own)) = filter.zip(own)
+    {
+        let message = format!(
+            "`{command}` takes `{}` for its own option, which leaves `where` with nothing",
+            quoted(&own.text)
+        );
+        return Some(Finding::new(message, filter.range.cover(own.range)));
+    }
+    if command == "inputcsv" && !named && !words.is_empty() {
+        let message = "`inputcsv` needs the name of a file".to_owned();
+        return Some(Finding::new(message, node.text_range()));
+    }
+    (!appends && follows_a_command(node)).then(|| {
+        let message = format!(
+            "`{command}` starts a search; after another command, write `{command} append=t`"
+        );
+        let head = node
+            .first_child_or_token()
+            .map_or_else(|| node.text_range(), |head| head.text_range());
+        Finding::new(message, head)
+    })
+}
+
+/// Whether a command stands before `node` in the search itself. Splunk does not look in a
+/// subsearch, and what a macro or a `$token$` alone stands for is not known.
+// unproved(pending #5394)
+fn follows_a_command(node: &SyntaxNode) -> bool {
+    let top = node
+        .parent()
+        .and_then(|pipeline| pipeline.parent())
+        .is_none_or(|outer| outer.kind() != K::SUBSEARCH);
+    let unknown = |before: &SyntaxNode| match before.kind() {
+        K::MACRO_CALL => true,
+        K::BARE_SEARCH => before
+            .children()
+            .all(|term| term.kind() == K::MACRO_CALL || templated(&term.text().to_string())),
+        _ => false,
+    };
+    top && std::iter::successors(node.prev_sibling(), SyntaxNode::prev_sibling)
+        .any(|before| !unknown(&before))
+}
+
 /// What Splunk refuses of one of this module's commands.
 pub(super) fn check(node: &SyntaxNode) -> Option<Finding> {
     match node.kind() {
         K::JOIN_COMMAND => join(node),
+        K::LOOKUP_COMMAND => lookup(node),
+        K::INPUTLOOKUP_COMMAND => table(node, "inputlookup", INPUTLOOKUP),
+        K::OUTPUTLOOKUP_COMMAND => table(node, "outputlookup", OUTPUTLOOKUP),
+        K::CATALOG_COMMAND => match &*command_word(node) {
+            "inputcsv" => table(node, "inputcsv", INPUTCSV),
+            _ => None,
+        },
         _ => None,
     }
 }
