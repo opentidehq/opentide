@@ -307,6 +307,8 @@ fn an_inputlookup_takes_commas_options_and_a_subsearch() {
             "|",
         ),
         ("| inputlookup , t , x", PARSE, "unexpected 'x'", "x"),
+        // `where` is no option.
+        ("| inputlookup t where=1", PARSE, "unexpected '='", "="),
     ]);
 }
 
@@ -681,6 +683,8 @@ fn a_filter_of_a_transaction_has_one_condition() {
         "| transaction x startswith=eval(a=1 AND b=2) endswith=(c)",
         // No filter: any option's value.
         "index=a | transaction x maxspan=eval(1)",
+        // Nor a filter of `transaction`.
+        "index=a | highlight startswith=eval(1)",
     ]);
     assert_refused(&[
         (
@@ -714,6 +718,19 @@ fn a_filter_of_a_transaction_has_one_condition() {
             "",
         ),
     ]);
+}
+
+/// Another command than `transaction` reads `startswith=` as any option: a filter is none.
+#[test]
+fn a_search_filter_is_an_option_of_transaction_alone() {
+    let query = "index=a | transaction x startswith=(a=1)";
+    assert_eq!(texts(query, "SEARCH_GROUP"), ["(a=1)"]);
+    assert_refused(&[(
+        "index=a | collect startswith=(a=1)",
+        PARSE,
+        "unexpected '='",
+        "=",
+    )]);
 }
 
 #[test]
