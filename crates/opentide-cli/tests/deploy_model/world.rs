@@ -866,7 +866,7 @@ impl World {
     }
 
     /// The copies the cleanup *ran* left to a production that has lost its
-    /// shard. The default branch deploys the rule there, so the record lets go
+    /// shard, or never wrote one since the job after the merge failed. The default branch deploys the rule there, so the record lets go
     /// of the copy a closed pull request made (docs/cli/deploy-cleanup.md, "deploy
     /// retire-staging", 3), and the rule's next production job finds it by its
     /// marker. With the shard there, such a copy is production's own, or the
@@ -876,7 +876,10 @@ impl World {
         for tenant in self.pipeline.tenants {
             let mut copies = self.pipeline.wire.rules(tenant.host);
             copies.retain(|copy| {
-                let lost = owner(copy).is_some_and(|letter| self.shard_lost.contains(&letter));
+                let lost = owner(copy).is_some_and(|letter| {
+                    self.shard_lost.contains(&letter)
+                        || self.unfinished.contains(&letter) && !self.has_shard(*tenant, letter)
+                });
                 let mut rows = ran.rows.iter();
                 lost && tenant.takes_releases()
                     && copy.marker.is_some()
@@ -885,6 +888,18 @@ impl World {
             found.extend(copies.into_iter().map(|copy| (tenant.host, copy.id)));
         }
         found
+    }
+
+    /// Whether the shard of *letter* binds a rule on *tenant*.
+    fn has_shard(&self, tenant: Tenant, letter: Letter) -> bool {
+        let platform = self.pipeline.platform.id;
+        let shards = self.pipeline.repository.records(SHARDS);
+        shards.iter().any(|shard| {
+            shard["object_uuid"] == letter.uuid()
+                && tenant
+                    .names()
+                    .any(|name| !shard["platforms"][platform][name].is_null())
+        })
     }
 
     /// Something changed: the last job run again may have work to do.
