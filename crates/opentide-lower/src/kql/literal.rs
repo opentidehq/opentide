@@ -7,7 +7,9 @@ use opentide_kql::ast::{DynamicLiteral, JsonValue, Literal};
 use opentide_kql::{SyntaxKind, SyntaxToken, string_token_value};
 use opentide_mir::Kind as Is;
 use opentide_parse::ast::AstNode as _;
-use vstd::prelude::{verus_spec, verus_verify};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::verus_spec;
+use vstd::prelude::verus_verify;
 
 use super::types::Type;
 use crate::form::{Constant, Duration, Json, boolean, int, list, object, text};

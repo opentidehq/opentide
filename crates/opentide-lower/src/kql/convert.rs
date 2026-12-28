@@ -10,25 +10,25 @@ use opentide_mir::{Kind as Is, Value as Held, cast};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Value;
-use opentide_semantics::words::{Fraction, Kind};
-#[cfg(verus_keep_ghost)]
-use vstd::string::*;
-#[cfg(verus_keep_ghost)]
-use vstd::utf8::*;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::fold;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Value;
+use opentide_semantics::words::{Fraction, Kind};
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::*;
+#[cfg(verus_keep_ghost)]
+use vstd::utf8::*;
 
 #[cfg(verus_keep_ghost)]
 use super::compared::{beside_of, conv, cut, real_constant, real_whole, written_real};
@@ -401,9 +401,7 @@ pub(super) fn cast_constant(of: &Term, to: Type) -> Option<Constant> {
         (Is::Real(bits), Type::Long) => Some(Constant::Int(long_part(*bits)?)),
         // The fraction is cut first, which `tobool` does not do.
         (Is::Real(bits), Type::Bool) => Some(Constant::Bool(at_least_one(*bits))),
-        (Is::Bool(b), Type::Int | Type::Long | Type::Real) => {
-            Some(Constant::Int(if *b { 1 } else { 0 }))
-        }
+        (Is::Bool(b), Type::Int | Type::Long | Type::Real) => Some(Constant::Int(i64::from(*b))),
         (Is::Int(n), Type::Bool) => Some(Constant::Bool(*n != 0)),
         _ => None,
     }
@@ -445,9 +443,10 @@ fn long_part(bits: u64) -> Option<i64> {
 /// A real number without its fraction, as far as the row `real::int` casts one.
 #[verus_verify]
 fn whole_part(bits: u64) -> Option<i64> {
-    match long_part(bits) {
-        Some(n) if -2_147_483_648 <= n && n <= 2_147_483_647 => Some(n),
-        _ => None,
+    let n = long_part(bits)?;
+    match i32::try_from(n) {
+        Ok(_) => Some(n),
+        Err(_) => None,
     }
 }
 
