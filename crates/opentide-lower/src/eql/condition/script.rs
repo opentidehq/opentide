@@ -1255,9 +1255,28 @@ fn taken_between(of: &Term, literals: &[Option<Literal>], case: Case) -> Option<
         _ => return None,
     };
     let run = if greedy { ".*" } else { ".*?" };
+    if matches!(case, Case::Simple) {
+        return Some(taken_in_lower_case(of, left, right, run));
+    }
     let (left, right) = (literally(left), literally(right));
     let of = captured(of.again(), &format!("{left}({run}){right}"), case);
     Some(of.with("no_match", "empty"))
+}
+
+/// The same with `~`: the places are those in the lower case of the three, as
+/// Java writes it, and what stands between them is cut from the text as it is.
+// unproved(pending #5241)
+#[verus_verify(external_body)]
+fn taken_in_lower_case(of: &Term, left: &str, right: &str, run: &str) -> Term {
+    let lowered = Term::call("lower", vec![of.again()]).with("case", Case::Full);
+    let left = literally(&left.to_lowercase());
+    let right = literally(&right.to_lowercase());
+    let before = captured(lowered.again(), &format!("^(.*?{left})"), Case::Exact);
+    let between = captured(lowered, &format!("{left}({run}){right}"), Case::Exact);
+    // Where there is none, nothing is taken.
+    let start = Term::call("coalesce", vec![utf16(before), whole(0)]);
+    let count = Term::call("coalesce", vec![utf16(between), whole(0)]);
+    Term::call("substring", vec![of.again(), start, count]).with("unit", "utf16")
 }
 
 /// The name of the function an operator is.
