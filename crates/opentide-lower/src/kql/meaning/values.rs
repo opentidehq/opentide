@@ -379,6 +379,11 @@ pub(in crate::kql) open spec fn by_row(
 }
 
 // ------------------------------------------------------------------ conversions
+/// The outcomes but null.
+pub(in crate::kql) open spec fn present(a: Comes) -> Comes {
+    |f: Fate<Value>| a(f) && !(f matches Ok(v) && one(v) is Missing)
+}
+
 /// The name of a type in the rows that convert values: a column of no known
 /// type is converted as a `dynamic`.
 pub(in crate::kql) open spec fn type_name(t: Type) -> Text {
@@ -457,6 +462,9 @@ pub(in crate::kql) open spec fn written_text(to: Type, s: Text) -> Option<Value>
                 _ => text_read(to, s),
             }
         }
+    } else if to == Type::Guid && s.len() < 32 {
+        // Too short for a `guid`: the row of the conversion says null.
+        None
     } else {
         text_read(to, s)
     }
@@ -532,7 +540,12 @@ pub(in crate::kql) open spec fn converted(q: Asked, v: Comes, from: Type, to: Ty
         // No row: the number counts ticks.
         either(mapped(v, |x: Value| ticked(x, to)), by_box(q, name, seq![v]))
     } else if from == Type::Guid && to == Type::Str {
-        either(v, by_row(q, "conversion"@, name, seq![v]))
+        // A null `guid` is "", so only a `guid` that is there stays as it is.
+        either(present(v), by_row(q, "conversion"@, name, seq![v]))
+    } else if from == Type::Real && to == Type::Str {
+        // Known difference (#5624): a `decimal` is a `real` here, and KQL
+        // writes it without ".0", which only the box of `tostring` can say.
+        either(by_row(q, "conversion"@, name, seq![v]), by_box(q, "tostring"@, seq![v]))
     } else {
         let long = type_name(Type::Long) + "::"@ + type_name(to);
         if from == Type::Int && row_for(q.rows, "conversion"@, long, 1) is Some {

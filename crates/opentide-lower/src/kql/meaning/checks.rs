@@ -2476,4 +2476,60 @@ proof fn lemma_listed_dynamic(q: Asked, e: Expr, x: Expr, d: Expr, c: Constant, 
     assert(super::member_values(q, e) =~= seq![just(v)]);
 }
 
+/// `g in ("")` is false of a null `guid`: the text is no `guid`, so it is
+/// dropped from the list.
+proof fn lemma_no_guid_is_dropped(q: Asked)
+    requires
+        by_row(q, "conversion"@, "string::guid"@, seq![just(Value::Str(Seq::empty()))]) == just(
+            Value::Missing,
+        ),
+    ensures
+        ({
+            let m = Member { value: Value::Str(Seq::empty()), ty: Type::Str, written: true };
+            let may = equals_member(q, just(Value::Missing), Type::Guid, None, m);
+            may(Ok(Truth::False)) && !may(Ok(Truth::Unknown))
+        }),
+{
+    reveal_strlit("string");
+    reveal_strlit("::");
+    reveal_strlit("guid");
+    reveal_strlit("string::guid");
+    assert(super::values::type_name(Type::Str) + "::"@ + super::values::type_name(Type::Guid)
+        =~= "string::guid"@);
+    assert(converted(q, just(Value::Str(Seq::empty())), Type::Str, Type::Guid) == just(
+        Value::Missing,
+    ));
+    assert(just(Value::Missing)(Ok(Value::Missing)));
+}
+
+/// A column `""` is not in `(guid(null))`, while `"" == guid(null)` is true.
+proof fn lemma_null_guid_beside_a_string(q: Asked)
+    requires
+        by_row(q, "conversion"@, "guid::string"@, seq![just(Value::Missing)]) == just(
+            Value::Str(Seq::empty()),
+        ),
+        !told_truth(by_box(q, "=="@, seq![just(Value::Str(Seq::empty())), just(Value::Missing)]))(
+            Ok(Truth::False),
+        ),
+    ensures
+        ({
+            let empty = Value::Str(Seq::empty());
+            let m = Member { value: Value::Missing, ty: Type::Guid, written: true };
+            &&& !equals_member(q, just(empty), Type::Str, None, m)(Ok(Truth::True))
+            &&& !compared(q, "=="@, just(empty), Type::Str, just(Value::Missing), Type::Guid)(
+                Ok(Truth::False),
+            )
+        }),
+{
+    reveal_strlit("guid");
+    reveal_strlit("string");
+    reveal_strlit("::");
+    reveal_strlit("guid::string");
+    assert(super::values::type_name(Type::Guid) + "::"@ + super::values::type_name(Type::Str)
+        =~= "guid::string"@);
+    let empty = Value::Str(Seq::empty());
+    assert(converted(q, just(Value::Missing), Type::Guid, Type::Str) =~= just(empty));
+    lemma_compared(q, "=="@, empty, Type::Str, empty, Type::Str);
+}
+
 } // verus!
