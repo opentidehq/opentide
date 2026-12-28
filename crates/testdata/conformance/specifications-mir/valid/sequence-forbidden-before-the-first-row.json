@@ -1,0 +1,56 @@
+{
+  "about": "a forbidden first step rules out a row before the first row in `order`, not one before the row of the step next to it",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "sequence",
+          "steps": [
+            {
+              "name": "x",
+              "input": {"node": "filter", "input": {"node": "source", "name": "events"}, "where": {"test": {"field": "k"}, "op": "eq", "values": [{"const": "x"}], "missing": false}},
+              "by": [{"field": "u"}],
+              "forbid": true
+            },
+            {
+              "name": "a",
+              "input": {"node": "filter", "input": {"node": "source", "name": "events"}, "where": {"test": {"field": "k"}, "op": "eq", "values": [{"const": "a"}], "missing": false}},
+              "by": [{"field": "u"}]
+            },
+            {
+              "name": "b",
+              "input": {"node": "filter", "input": {"node": "source", "name": "events"}, "where": {"test": {"field": "k"}, "op": "eq", "values": [{"const": "b"}], "missing": false}},
+              "by": [{"field": "u"}]
+            }
+          ],
+          "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+          "ties": "apart",
+          "within": "1h",
+          "edge": "stays",
+          "missing_key": "drop",
+          "pick": "every",
+          "in_order": false
+        },
+        "set": [],
+        "keep": []
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "b1", "source": "events", "time": "2026-01-01T11:10:00Z", "fields": {"k": "b", "u": 1}},
+      {"id": "x1", "source": "events", "time": "2026-01-01T11:15:00Z", "fields": {"k": "x", "u": 1}},
+      {"id": "a1", "source": "events", "time": "2026-01-01T11:20:00Z", "fields": {"k": "a", "u": 1}},
+      {"id": "x2", "source": "events", "time": "2026-01-01T11:05:00Z", "fields": {"k": "x", "u": 2}},
+      {"id": "b2", "source": "events", "time": "2026-01-01T11:10:00Z", "fields": {"k": "b", "u": 2}},
+      {"id": "a2", "source": "events", "time": "2026-01-01T11:20:00Z", "fields": {"k": "a", "u": 2}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["a1", "b1"]}]}]
+}

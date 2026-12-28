@@ -1,0 +1,49 @@
+{
+  "about": "`reuse: true` does not let one row be two of the steps that `times` stands for",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "sequence",
+          "steps": [
+            {
+              "name": "a",
+              "input": {
+                "node": "expand",
+                "input": {"node": "filter", "input": {"node": "source", "name": "events"}, "where": {"test": {"field": "k"}, "op": "eq", "values": [{"const": "a"}], "missing": false}},
+                "columns": [["at", "at"]],
+                "missing": "drop",
+                "empty": "drop"
+              },
+              "by": [{"field": "u"}],
+              "times": 2
+            }
+          ],
+          "order": [{"by": {"field": "at"}, "dir": "asc", "missing": "first"}],
+          "ties": "apart",
+          "within": null,
+          "edge": "stays",
+          "missing_key": "drop",
+          "pick": "every",
+          "reuse": true
+        },
+        "set": [],
+        "keep": []
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "e1", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"k": "a", "u": 1, "at": [{"type": "time", "value": "2026-01-01T11:01:00Z"}, {"type": "time", "value": "2026-01-01T11:05:00Z"}]}},
+      {"id": "e2", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"k": "a", "u": 2, "at": {"type": "time", "value": "2026-01-01T11:01:00Z"}}},
+      {"id": "e3", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"k": "a", "u": 2, "at": {"type": "time", "value": "2026-01-01T11:05:00Z"}}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["e2", "e3"]}]}]
+}
