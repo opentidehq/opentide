@@ -12,7 +12,7 @@ use vstd::prelude::*;
 mod alike;
 mod stays;
 
-use super::condition::{Settled, fields_in, literal_of, settled};
+use super::condition::{Settled, literal_of, settled};
 #[cfg(verus_keep_ghost)]
 use super::meaning::steps::{
     self as meaning, bare, bare_is_part, conjuncts_in, fields_of, holds_or, is_asked, is_function,
@@ -402,16 +402,6 @@ pub(super) fn beside_truth<'e>(
         Sign::Ne => Some((of, !truth)),
         _ => None,
     }
-}
-
-/// Whether Elasticsearch asks a part of a step's condition of the other steps
-/// too: one that reads nothing but their keys, and has no `or`.
-// unproved(pending #5241)
-pub(super) fn is_shared(part: &Expr, keys: &[&str]) -> bool {
-    let fields = fields_in(part);
-    !fields.is_empty()
-        && !alternative(part)
-        && fields.iter().all(|(name, _)| keys.contains(&name.as_str()))
 }
 
 /// Whether an `or` is left in a condition as Elasticsearch rewrites it.

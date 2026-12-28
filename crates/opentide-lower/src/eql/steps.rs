@@ -654,7 +654,7 @@ fn named_as(name: &Option<String>, field: &str) -> bool {
             None => forall|q: int| 0 <= q < names@.len() ==> !is_name(#[trigger] names@[q], field@),
         },
 )]
-fn position_of(names: &[Option<String>], field: &str) -> Option<usize> {
+pub(super) fn position_of(names: &[Option<String>], field: &str) -> Option<usize> {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -2227,7 +2227,7 @@ impl Work<'_, '_> {
 }
 
 /// Whether a name is this one.
-spec fn is_name(name: Option<String>, field: Seq<char>) -> bool {
+pub(super) closed spec fn is_name(name: Option<String>, field: Seq<char>) -> bool {
     name matches Some(name) && name@ == field
 }
 

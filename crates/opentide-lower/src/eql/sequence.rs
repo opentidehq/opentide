@@ -3,7 +3,9 @@
 //! Verus: pending #5241
 use opentide_core::ByteSpan;
 use opentide_core::duration::decimal_u64;
-use opentide_eql::reading::{Key, Length, Sequence as Matched, Term as Written};
+#[cfg(verus_keep_ghost)]
+use opentide_eql::reading::Key;
+use opentide_eql::reading::{Length, Sequence as Matched, Term as Written};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
@@ -33,12 +35,12 @@ use super::nodes::{
     may_follow, name_of_step, nanos_said, open_named, order_said, place_of, present_before,
     present_from, row_at, tells_always, tie_column, time_column, until_said, where_of,
 };
-use super::parts::{conjuncts, is_shared, open_or, too_deep};
+use super::parts::{asked_place, conjuncts, open_or, too_deep};
 #[cfg(verus_keep_ghost)]
 use super::read::{both, drafts, lemma_placed, lemma_same};
 use super::steps::{
-    By, KeyAsked, KeyedCategory, any_optional, may_be_missing, missing_key, name_of, need_alike,
-    of_keys, optional_key, step_name,
+    By, KeyAsked, KeyedCategory, any_optional, may_be_missing, missing_key, need_alike, of_keys,
+    optional_key, position_of, step_name,
 };
 #[cfg(verus_keep_ghost)]
 use super::steps::{
@@ -190,7 +192,7 @@ impl Work<'_, '_> {
             .map(|term| self.keys(&sequence.by, &term.by));
         // Elasticsearch refuses what is irregular.
         if self.is_irregular(terms, &keys, sequence.until.as_ref(), last.as_ref())
-            || self.not_said(sequence, terms, written)
+            || self.not_said(sequence, terms, &keys, written)
         {
             return self.unread_sequence(sequence, at);
         }
@@ -453,7 +455,13 @@ impl Work<'_, '_> {
 impl Work<'_, '_> {
     /// Whether no sequence of a module says what a sequence finds.
     // unproved(pending #5241)
-    fn not_said(&self, sequence: &Matched, terms: &[&Written], written: usize) -> bool {
+    fn not_said(
+        &self,
+        sequence: &Matched,
+        terms: &[&Written],
+        keys: &[By],
+        written: usize,
+    ) -> bool {
         let first_missing = sequence.terms.first().is_some_and(|term| term.missing);
         // Only a missing event at each end rules out such a sequence together, which
         // no forbidden step says.
@@ -467,38 +475,21 @@ impl Work<'_, '_> {
             // What a step that nests too deep asks of its keys is not known.
             || terms.iter().copied().chain(&sequence.until).any(too_deep)
             // A step that loses its alternatives reads every event.
-            || self.loses_or(sequence, terms)
+            || self.loses_or(sequence, terms, keys)
     }
 
     /// Whether a step or `until` loses its alternatives: Elasticsearch puts what
     /// else it asks of a step beside them, and they then need not hold.
     // unproved(pending #5241)
-    fn loses_or(&self, sequence: &Matched, terms: &[&Written]) -> bool {
+    fn loses_or(&self, sequence: &Matched, terms: &[&Written], keys: &[By]) -> bool {
         let by = sequence.by.as_slice();
         let step = terms.iter().enumerate().any(|(n, term)| {
             open_or(term.events.as_ref())
                 && by.iter().chain(&term.by).all(optional_key)
-                && !self.asked_of_step(by, terms, n)
+                && !self.asked_of_step(keys, terms, n)
         });
         let until = sequence.until.as_ref();
         step || until.is_some_and(|until| open_or(until.events.as_ref()))
-    }
-
-    /// Whether another step's category or condition is asked of step `n` too.
-    // unproved(pending #5241)
-    fn asked_of_step(&self, by: &[Key], terms: &[&Written], n: usize) -> bool {
-        !terms[n].missing
-            && terms.iter().enumerate().any(|(m, term)| {
-                if m == n || term.missing {
-                    return false;
-                }
-                let keys: Vec<&str> = by.iter().chain(&term.by).map(name_of).collect();
-                let events = term.events.as_ref();
-                events.is_some_and(|e| e.category.is_some() && keys.contains(&self.category()))
-                    || conjuncts(term)
-                        .into_iter()
-                        .any(|part| is_shared(part, &keys))
-            })
     }
 
     /// A sequence that is not lowered, whole: one that only both ends rule out,
@@ -706,6 +697,57 @@ impl Work<'_, '_> {
         }
         let first = keyed.keep(Limit::stated(1), Keys::None, self.ordered(Place::Last));
         (events, Some(first))
+    }
+}
+
+#[verus_verify]
+impl Work<'_, '_> {
+    /// Whether another step's category or condition is asked of step `n` too.
+    #[verus_spec(
+        requires
+            n < terms@.len(),
+            keys@.len() == terms@.len(),
+    )]
+    fn asked_of_step(&self, keys: &[By], terms: &[&Written], n: usize) -> bool {
+        if terms[n].missing {
+            return false;
+        }
+        let field = self.category();
+        let mut m = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                m <= terms@.len(),
+                keys@.len() == terms@.len(),
+            decreases terms@.len() - m,
+        ))]
+        while m < terms.len() {
+            let term = terms[m];
+            if m != n && !term.missing {
+                let names = &keys[m].names;
+                let categorised = match &term.events {
+                    Some(events) => events.category.is_some(),
+                    None => false,
+                };
+                if categorised && position_of(names, field).is_some() {
+                    return true;
+                }
+                let parts = conjuncts(term);
+                let mut i = 0;
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        i <= parts@.len(),
+                    decreases parts@.len() - i,
+                ))]
+                while i < parts.len() {
+                    if asked_place(parts[i], names).is_some() {
+                        return true;
+                    }
+                    i += 1;
+                }
+            }
+            m += 1;
+        }
+        false
     }
 }
 
