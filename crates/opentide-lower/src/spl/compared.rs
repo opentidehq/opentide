@@ -2829,6 +2829,7 @@ pub open spec fn alike_to_both(y: Held, of: Value) -> bool {
         &&& y is Str || y is Int || y is Real || y is Missing
         &&& terms::number_of(y) == number(y)
         &&& number(y) is Some ==> as_real(y) is Some
+        &&& (y matches Held::Str(s) && is_number(s)) ==> number(y) is Some
     }
 }
 
