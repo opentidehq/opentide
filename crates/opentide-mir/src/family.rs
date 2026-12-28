@@ -3,15 +3,17 @@
 
 use vstd::prelude::*;
 
+use crate::given::Ended;
+
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Fate, Scope as Sees, each};
+use opentide_semantics::env::{Fate, Scope as Sees, both as formal_both, each};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 
 #[cfg(verus_keep_ghost)]
 use crate::called::lemma_each_stops;
 #[cfg(verus_keep_ghost)]
-use crate::given::{Ended, ends, lacking};
+use crate::given::{ends, lacking};
 #[cfg(verus_keep_ghost)]
 use crate::scope::{Here, Scope, scope_is, suits};
 
@@ -34,6 +36,36 @@ pub open(crate) spec fn agrees<X>(w: Here, r: Result<X, Ended>, f: Fate<X>) -> b
         (Err(why), Err(stop)) => ends(*w.env, why, stop),
         _ => false,
     }
+}
+
+/// Two parts of one row, from what was found of each: a failure of the run
+/// wins over a row that goes, and so does what nobody can say yet.
+pub open(crate) spec fn joined<X, Y>(a: Result<X, Ended>, b: Result<Y, Ended>) -> Result<
+    (X, Y),
+    Ended,
+> {
+    match (a, b) {
+        (Ok(a), Ok(b)) => Ok((a, b)),
+        (Err(Ended::Row), Err(why)) => Err(why),
+        (Err(why), _) => Err(why),
+        (_, Err(why)) => Err(why),
+    }
+}
+
+/// Where each agrees with its part, the two agree with both.
+pub(crate) proof fn lemma_joined<X, Y>(
+    w: Here,
+    a: Result<X, Ended>,
+    b: Result<Y, Ended>,
+    x: Fate<X>,
+    y: Fate<Y>,
+)
+    requires
+        agrees(w, a, x),
+        agrees(w, b, y),
+    ensures
+        agrees(w, joined(a, b), formal_both(x, y)),
+{
 }
 
 /// Whether the part with this number gives this.
@@ -115,3 +147,15 @@ pub(crate) proof fn lemma_stops<X>(
 }
 
 } // verus!
+
+/// Both of two parts of one row, after each was computed.
+#[verus_spec(r =>
+    ensures
+        r == joined(a, b),
+)]
+pub(crate) fn both<X, Y>(a: Result<X, Ended>, b: Result<Y, Ended>) -> Result<(X, Y), Ended> {
+    match (a, b) {
+        (Ok(a), Ok(b)) => Ok((a, b)),
+        (Err(Ended::Row) | Ok(_), Err(why)) | (Err(why), _) => Err(why),
+    }
+}

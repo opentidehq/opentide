@@ -10,13 +10,13 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Fate, Scope as Sees, Table, each_row, taken};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::keys::{Placed, distance as formal_distance};
+use opentide_semantics::keys::Placed;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::{World, frame, term as formal_term};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::nodes::framed as formal_framed;
+use opentide_semantics::nodes::{framed as formal_framed, near_by as formal_near};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::reading::each_row_same;
 #[cfg(verus_keep_ghost)]
@@ -24,8 +24,8 @@ use opentide_semantics::value::Value as Means;
 use opentide_semantics::words::Edges;
 
 #[cfg(verus_keep_ghost)]
-use crate::apart::{away_of, end_of, is_between};
-use crate::apart::{between, distance};
+use crate::apart::end_of;
+use crate::apart::near_by;
 #[cfg(verus_keep_ghost)]
 use crate::chosen::to_ints;
 #[cfg(verus_keep_ghost)]
@@ -121,13 +121,10 @@ pub open(crate) spec fn of_near(
             match formal_term(f, of, s.on(near[k] as nat, table[near[k]].row)) {
                 Err(stop) => Err(stop),
                 Ok(there) => Ok(
-                    match formal_distance(here, there) {
-                        None => Seq::empty(),
-                        Some(away) => if is_between(away, ends.0, ends.1, taken(f.env, edges)) {
-                            seq![near[k]]
-                        } else {
-                            Seq::empty()
-                        },
+                    if formal_near(here, there, ends.0, ends.1, taken(f.env, edges)) {
+                        seq![near[k]]
+                    } else {
+                        Seq::empty()
                     },
                 ),
             }
@@ -374,10 +371,7 @@ fn near_enough(
             match formal_term(f, term_of(*of), s.on(n as nat, lines_of(table@)[n as int].row)) {
                 Err(stop) => Err(stop),
                 Ok(there) => Ok(
-                    match formal_distance(value_of(*here), there) {
-                        None => false,
-                        Some(away) => is_between(away, end_of(*ends.0), end_of(*ends.1), ends.2),
-                    },
+                    formal_near(value_of(*here), there, end_of(*ends.0), end_of(*ends.1), ends.2),
                 ),
             },
         ),
@@ -410,10 +404,7 @@ fn apart_from(
     }
     match there {
         Err(why) => Err(why),
-        Ok(there) => Ok(match distance(here, &there) {
-            None => false,
-            Some(away) => between(&away, ends.0, ends.1, ends.2),
-        }),
+        Ok(there) => Ok(near_by(here, &there, ends.0, ends.1, ends.2)),
     }
 }
 

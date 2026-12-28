@@ -8,19 +8,21 @@ use opentide_semantics::part::{Part, plan};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Fate, Scope as Sees, Table, Tuple, behind, each, taken, taken_if};
+use opentide_semantics::env::{
+    Fate, Scope as Sees, Table, Tuple, behind, both as formal_both, each_row, taken, taken_if,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::equation::{path_is, reading};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::formed::extends;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::keys::{Reads, all_rows, those};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::lineage::each_same;
+use opentide_semantics::keys::{Reads, those};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::{World, says, table as formal_table, term as formal_term};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::nodes::{self, Link, chains, holds_on, prefixed, under};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::reading::each_row_same;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value as Means, key, over, own as is_own, with};
 
@@ -30,10 +32,9 @@ use crate::chained::{Linked, all_chains};
 #[cfg(verus_keep_ghost)]
 use crate::chained::{are_chains, first_chains, link_of, links_of, may_start, most_of, started};
 use crate::constant::set;
+use crate::family::both;
 #[cfg(verus_keep_ghost)]
-use crate::family::{
-    Family, agrees, all_give, gives, is_here, lemma_next, lemma_none, lemma_stops,
-};
+use crate::family::{Family, agrees, gives, is_here, joined, lemma_joined};
 use crate::given::{Ended, Lacks, Row};
 #[cfg(verus_keep_ghost)]
 use crate::given::{given_by, lemma_open_both};
@@ -52,7 +53,7 @@ use crate::plans::table;
 use crate::plans::{Node, is_node, is_table, lemma_node, makes, term_if};
 use crate::read::characters;
 #[cfg(verus_keep_ghost)]
-use crate::rows::to_table;
+use crate::rows::{lemma_more_rows, lemma_no_rows, rows_give, to_table};
 use crate::scope::{Here, Scope};
 #[cfg(verus_keep_ghost)]
 use crate::sides::all_matches;
@@ -68,7 +69,7 @@ use crate::terms::term;
 #[cfg(verus_keep_ghost)]
 use crate::terms::to_value;
 #[cfg(verus_keep_ghost)]
-use crate::value::{record_of, value_of};
+use crate::value::{Value, record_of, value_of};
 #[cfg(verus_keep_ghost)]
 use crate::view::{limit_of, module_of, plan_of, term_of};
 use crate::work::{lay_columns, widths};
@@ -80,17 +81,24 @@ spec fn link_at(f: World, p: Plan, table: Table, i: int, s: Sees) -> Fate<Link> 
     match p {
         Plan::Path { from, to, time, start, end, .. } => {
             let here = |n: nat| s.part(n).on(i as nat, table[i].row);
-            match (
-                formal_term(f, term_of(from), here(0)),
-                formal_term(f, term_of(to), here(1)),
-                match time {
-                    Some(time) => formal_term(f, term_of(time), here(2)),
-                    None => Ok(Means::Missing),
-                },
-                holds_on(says(f, test_if(start)), table, i, s.part(3)),
-                holds_on(says(f, test_if(end)), table, i, s.part(4)),
+            match formal_both(
+                formal_both(
+                    formal_term(f, term_of(from), here(0)),
+                    formal_term(f, term_of(to), here(1)),
+                ),
+                formal_both(
+                    match time {
+                        Some(time) => formal_term(f, term_of(time), here(2)),
+                        None => Ok(Means::Missing),
+                    },
+                    formal_both(
+                        holds_on(says(f, test_if(start)), table, i, s.part(3)),
+                        holds_on(says(f, test_if(end)), table, i, s.part(4)),
+                    ),
+                ),
             ) {
-                (Ok(from), Ok(to), Ok(when), Ok(starts), Ok(ends)) => Ok(
+                Err(stop) => Err(stop),
+                Ok(((from, to), (when, (starts, ends)))) => Ok(
                     Link {
                         row: i,
                         from: key(from),
@@ -103,26 +111,29 @@ spec fn link_at(f: World, p: Plan, table: Table, i: int, s: Sees) -> Fate<Link> 
                         ends: ends || end is None,
                     },
                 ),
-                (Err(stop), _, _, _, _) => Err(stop),
-                (_, Err(stop), _, _, _) => Err(stop),
-                (_, _, Err(stop), _, _) => Err(stop),
-                (_, _, _, Err(stop), _) => Err(stop),
-                (_, _, _, _, Err(stop)) => Err(stop),
             }
         },
         _ => arbitrary(),
     }
 }
 
+/// One link, as the rows one row gives.
+spec fn as_rows(link: Fate<Link>) -> Fate<Seq<Link>> {
+    match link {
+        Ok(link) => Ok(seq![link]),
+        Err(stop) => Err(stop),
+    }
+}
+
 /// The links of a table.
-spec fn of_links(p: Plan, table: Table) -> Family<Link> {
-    |f: World, s: Sees| |i: int| link_at(f, p, table, i, s)
+spec fn of_links(p: Plan, table: Table) -> Family<Seq<Link>> {
+    |f: World, s: Sees| |i: int| as_rows(link_at(f, p, table, i, s))
 }
 
 /// A link, to the definition, or why there is none.
-spec fn to_link(r: Result<Linked, Ended>) -> Result<Link, Ended> {
+spec fn to_link(r: Result<Linked, Ended>) -> Result<Seq<Link>, Ended> {
     match r {
-        Ok(of) => Ok(link_of(of)),
+        Ok(of) => Ok(seq![link_of(of)]),
         Err(why) => Err(why),
     }
 }
@@ -133,6 +144,11 @@ spec fn to_links(r: Result<Vec<Linked>, Ended>) -> Result<Seq<Link>, Ended> {
         Ok(of) => Ok(links_of(of@)),
         Err(why) => Err(why),
     }
+}
+
+/// Whether every link is a row of a table with `n`.
+spec fn are_linked(links: Seq<Linked>, n: int) -> bool {
+    forall|i: int| 0 <= i < links.len() ==> (#[trigger] links[i]).row < n
 }
 
 /// The names of a `path`.
@@ -148,15 +164,35 @@ spec fn long_enough(links: Seq<Link>, min: nat) -> spec_fn(Seq<int>) -> bool {
     |c: Seq<int>| min <= c.len() && links[c.last()].ends
 }
 
-/// The row of a chain.
-spec fn chain_row(table: Table, names: (Text, Text, Text), c: Seq<int>) -> Tuple {
+/// The row of a chain of rows.
+spec fn row_from(table: Table, names: (Text, Text, Text), on: Seq<int>) -> Tuple {
     Tuple {
         row: with(
-            over(prefixed(names.0, table[c[0]].row), prefixed(names.1, table[c.last()].row)),
+            over(prefixed(names.0, table[on[0]].row), prefixed(names.1, table[on.last()].row)),
+            names.2,
+            Means::Int(on.len() as int),
+        ),
+        behind: behind(those(table, on)),
+    }
+}
+
+/// The rows that the links of a chain are.
+spec fn rows_on(links: Seq<Link>, c: Seq<int>) -> Seq<int> {
+    c.map_values(|i: int| links[i].row)
+}
+
+/// The row of a chain of links.
+spec fn chain_row(table: Table, names: (Text, Text, Text), links: Seq<Link>, c: Seq<int>) -> Tuple {
+    Tuple {
+        row: with(
+            over(
+                prefixed(names.0, table[links[c[0]].row].row),
+                prefixed(names.1, table[links[c.last()].row].row),
+            ),
             names.2,
             Means::Int(c.len() as int),
         ),
-        behind: behind(those(table, c)),
+        behind: behind(those(table, rows_on(links, c))),
     }
 }
 
@@ -168,7 +204,7 @@ spec fn chain_rows(
     min: nat,
     all: Seq<Seq<int>>,
 ) -> Table {
-    all.filter(long_enough(links, min)).map_values(|c: Seq<int>| chain_row(table, names, c))
+    all.filter(long_enough(links, min)).map_values(|c: Seq<int>| chain_row(table, names, links, c))
 }
 
 /// `path`.
@@ -230,7 +266,7 @@ proof fn lemma_path_node(w: Here, at: Scope, p: Plan)
 #[verifier::spinoff_prover]
 proof fn lemma_path(f: World, p: Plan, table: Table, s: Sees)
     ensures
-        p matches Plan::Path { min, max, .. } ==> path_node(p)(table)(f, s) == match each(
+        p matches Plan::Path { min, max, .. } ==> path_node(p)(table)(f, s) == match each_row(
             table.len(),
             of_links(p, table)(f, s.part(9)),
         ) {
@@ -247,7 +283,7 @@ proof fn lemma_path(f: World, p: Plan, table: Table, s: Sees)
         },
 {
     reveal(nodes::path);
-    broadcast use each_same;
+    broadcast use each_row_same;
 
     if let Plan::Path { from, to, min, max, time, start, end, .. } = p {
         let at = s.part(9);
@@ -261,54 +297,43 @@ proof fn lemma_path(f: World, p: Plan, table: Table, s: Sees)
         let theirs = |i: int|
             {
                 let here = |n: nat| at.part(n).on(i as nat, table[i].row);
-                match (
-                    from(here(0)),
-                    to(here(1)),
-                    match time {
-                        Some(time) => time(here(2)),
-                        None => Ok(Means::Missing),
-                    },
-                    holds_on(first, table, i, at.part(3)),
-                    holds_on(last, table, i, at.part(4)),
-                ) {
-                    (Ok(f), Ok(t), Ok(when), Ok(starts), Ok(ends)) => Ok(
-                        Link {
-                            row: i,
-                            from: key(f),
-                            to: key(t),
-                            time: match time {
-                                Some(_) => Some(key(when)),
-                                None => None,
-                            },
-                            starts: starts || first is None,
-                            ends: ends || last is None,
+                match formal_both(
+                    formal_both(from(here(0)), to(here(1))),
+                    formal_both(
+                        match time {
+                            Some(time) => time(here(2)),
+                            None => Ok(Means::Missing),
                         },
+                        formal_both(
+                            holds_on(first, table, i, at.part(3)),
+                            holds_on(last, table, i, at.part(4)),
+                        ),
                     ),
-                    (Err(stop), _, _, _, _) => Err(stop),
-                    (_, Err(stop), _, _, _) => Err(stop),
-                    (_, _, Err(stop), _, _) => Err(stop),
-                    (_, _, _, Err(stop), _) => Err(stop),
-                    (_, _, _, _, Err(stop)) => Err(stop),
+                ) {
+                    Err(stop) => Err(stop),
+                    Ok(((f, t), (when, (starts, ends)))) => Ok(
+                        seq![
+                            Link {
+                                row: i,
+                                from: key(f),
+                                to: key(t),
+                                time: match time {
+                                    Some(_) => Some(key(when)),
+                                    None => None,
+                                },
+                                starts: starts || first is None,
+                                ends: ends || last is None,
+                            },
+                        ],
+                    ),
                 }
             };
         let ours = of_links(p, table)(f, at);
         assert forall|i: int| 0 <= i < table.len() implies #[trigger] theirs(i) == ours(i) by {}
-        assert(each(table.len(), theirs) == each(table.len(), ours));
-        if let Ok(links) = each(table.len(), ours) {
-            lemma_length(table.len(), ours);
+        assert(each_row(table.len(), theirs) == each_row(table.len(), ours));
+        if let Ok(links) = each_row(table.len(), ours) {
             lemma_rows(table, names_in(p), links, min, max);
         }
-    }
-}
-
-/// There is one value for each number.
-proof fn lemma_length<X>(n: nat, of: spec_fn(int) -> Fate<X>)
-    ensures
-        each(n, of) matches Ok(all) ==> all.len() == n,
-    decreases n,
-{
-    if n > 0 {
-        lemma_length((n - 1) as nat, of);
     }
 }
 
@@ -321,11 +346,9 @@ proof fn lemma_rows(
     min: nat,
     max: Option<nat>,
 )
-    requires
-        links.len() == table.len(),
     ensures
         ({
-            let all = all_rows(table).filter(
+            let all = Seq::new(links.len(), |i: int| i).filter(
                 |i: int| links[i].starts && max != Some(0nat),
             ).map_values(|i: int| chains(links, seq![i], max, links.len())).flatten();
             all.filter(|c: Seq<int>| min <= c.len() && links[c.last()].ends).map_values(
@@ -333,13 +356,13 @@ proof fn lemma_rows(
                     Tuple {
                         row: with(
                             over(
-                                prefixed(names.0, table[c[0]].row),
-                                prefixed(names.1, table[c.last()].row),
+                                prefixed(names.0, table[links[c[0]].row].row),
+                                prefixed(names.1, table[links[c.last()].row].row),
                             ),
                             names.2,
                             Means::Int(c.len() as int),
                         ),
-                        behind: behind(those(table, c)),
+                        behind: behind(those(table, c.map_values(|i: int| links[i].row))),
                     },
             )
         }) == chain_rows(table, names, links, min, first_chains(links, max, links.len())),
@@ -350,17 +373,22 @@ proof fn lemma_rows(
     assert(each =~= started(links, max));
     let long = |c: Seq<int>| min <= c.len() && links[c.last()].ends;
     assert(long =~= long_enough(links, min));
-    assert(all_rows(table) =~= Seq::new(links.len(), |i: int| i));
     let row = |c: Seq<int>|
         Tuple {
             row: with(
-                over(prefixed(names.0, table[c[0]].row), prefixed(names.1, table[c.last()].row)),
+                over(
+                    prefixed(names.0, table[links[c[0]].row].row),
+                    prefixed(names.1, table[links[c.last()].row].row),
+                ),
                 names.2,
                 Means::Int(c.len() as int),
             ),
-            behind: behind(those(table, c)),
+            behind: behind(those(table, c.map_values(|i: int| links[i].row))),
         };
-    assert(row =~= |c: Seq<int>| chain_row(table, names, c));
+    assert forall|c: Seq<int>| #[trigger] row(c) == chain_row(table, names, links, c) by {
+        assert(c.map_values(|i: int| links[i].row) =~= rows_on(links, c));
+    }
+    assert(row =~= |c: Seq<int>| chain_row(table, names, links, c));
 }
 
 } // verus!
@@ -456,6 +484,19 @@ pub(crate) fn row_under(prefix: &str, row: &Row) -> Row {
     out
 }
 
+verus! {
+
+/// The time of a link as it was found, to the definition.
+spec fn to_when(r: Result<Option<Value>, Ended>) -> Result<Means, Ended> {
+    match r {
+        Ok(Some(when)) => Ok(value_of(when)),
+        Ok(None) => Ok(Means::Missing),
+        Err(why) => Err(why),
+    }
+}
+
+} // verus!
+
 /// The link a row is.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
@@ -465,6 +506,7 @@ pub(crate) fn row_under(prefix: &str, row: &Row) -> Row {
         i < rows@.len(),
     ensures
         gives(*w, at, of_links(*p, lines_of(rows@)), i as int, to_link(r)),
+        r matches Ok(r) ==> r.row == i,
     decreases w.left, *p, 1nat,
 )]
 fn link(
@@ -508,21 +550,72 @@ fn link(
             s.part(n).on(i as nat, lines[i as int].row),
         ) && is_here(*w, at, f, s.part(n)) by {}
     }
-    let from = term(w, from, on)?;
-    let to = term(w, to, on)?;
-    let time = match time {
-        Some(time) => Some(term(w, time, on)?),
-        None => None,
+    let left = term(w, from, on);
+    let right = term(w, to, on);
+    let when = match time {
+        Some(time) => match term(w, time, on) {
+            Ok(when) => Ok(Some(when)),
+            Err(why) => Err(why),
+        },
+        None => Ok(None),
     };
-    let starts = holds(w, start, rows, i, at)?;
-    let ends = holds(w, end, rows, i, at)?;
-    Ok(Linked {
-        from,
-        to,
-        time,
-        starts: starts || start.is_none(),
-        ends: ends || end.is_none(),
-    })
+    let opens = holds(w, start, rows, i, at);
+    let closes = holds(w, end, rows, i, at);
+    proof_decl! {
+        let ghost (x, y, z) = (to_value(left), to_value(right), to_when(when));
+        let ghost (s0, e0) = (opens, closes);
+    }
+    let found = both(both(left, right), both(when, both(opens, closes)));
+    let r = match found {
+        Err(why) => Err(why),
+        Ok(((from, to), (time, (starts, ends)))) => Ok(Linked {
+            row: i,
+            from,
+            to,
+            time,
+            starts: starts || start.is_none(),
+            ends: ends || end.is_none(),
+        }),
+    };
+    proof! {
+        reveal(says);
+        assert forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) implies agrees(
+            *w,
+            to_link(r),
+            of_links(*p, lines)(f, s)(i as int),
+        ) by {
+            let row = lines[i as int].row;
+            assert(is_here(*w, at, f, s.part(0)));
+            assert(is_here(*w, at, f, s.part(1)));
+            assert(is_here(*w, at, f, s.part(2)));
+            assert(is_here(*w, at, f, s.part(3)));
+            assert(is_here(*w, at, f, s.part(4)));
+            let fx = formal_term(f, term_of(*from), s.part(0).on(i as nat, row));
+            let fy = formal_term(f, term_of(*to), s.part(1).on(i as nat, row));
+            let fz = match *time {
+                Some(time) => formal_term(f, term_of(time), s.part(2).on(i as nat, row)),
+                None => Ok(Means::Missing),
+            };
+            let fs = holds_on(says(f, test_if(*start)), lines, i as int, s.part(3));
+            let fe = holds_on(says(f, test_if(*end)), lines, i as int, s.part(4));
+            assert(agrees(*w, x, fx));
+            assert(agrees(*w, y, fy));
+            assert(agrees(*w, z, fz));
+            assert(agrees(*w, s0, fs));
+            assert(agrees(*w, e0, fe));
+            lemma_joined(*w, x, y, fx, fy);
+            lemma_joined(*w, s0, e0, fs, fe);
+            lemma_joined(*w, z, joined(s0, e0), fz, formal_both(fs, fe));
+            lemma_joined(
+                *w,
+                joined(x, y),
+                joined(z, joined(s0, e0)),
+                formal_both(fx, fy),
+                formal_both(fz, formal_both(fs, fe)),
+            );
+        }
+    }
+    r
 }
 
 /// The links the rows of a table are.
@@ -532,8 +625,8 @@ fn link(
         all_held(*w, plan(plan_of(*p))),
         p is Path,
     ensures
-        all_give(*w, at, of_links(*p, lines_of(rows@)), rows@.len(), to_links(r)),
-        r matches Ok(r) ==> r@.len() == rows@.len(),
+        rows_give(*w, at, of_links(*p, lines_of(rows@)), rows@.len(), to_links(r)),
+        r matches Ok(r) ==> are_linked(r@, rows@.len() as int),
     decreases w.left, *p, 2nat,
 )]
 fn all_links(
@@ -546,35 +639,66 @@ fn all_links(
     let mut i: usize = 0;
     proof_decl! { let ghost each_one = of_links(*p, lines_of(rows@)); }
     proof! {
-        lemma_none(*w, at, each_one);
+        lemma_no_rows(*w, at, each_one);
         assert(links_of(out@) =~= Seq::empty());
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             all_held(*w, plan(plan_of(*p))),
             i <= rows@.len(),
-            out@.len() == i,
             p is Path,
             each_one == of_links(*p, lines_of(rows@)),
-            all_give(*w, at, each_one, i as nat, Ok(links_of(out@))),
+            are_linked(out@, rows@.len() as int),
+            rows_give(*w, at, each_one, i as nat, Ok(links_of(out@))),
         decreases rows@.len() - i,
     ))]
     while i < rows.len() {
+        let found = link(w, p, rows, i, at);
         proof_decl! { let ghost before = links_of(out@); }
-        match link(w, p, rows, i, at) {
+        proof! { lemma_more_rows(*w, at, each_one, i as nat, rows@.len(), before, to_link(found)); }
+        match found {
             Ok(one) => {
-                proof! { lemma_next(*w, at, each_one, i as nat, before, link_of(one)); }
                 out.push(one);
-                proof! { assert(links_of(out@) =~= before.push(link_of(out@[i as int]))); }
+                proof! { assert(links_of(out@) =~= before + seq![link_of(one)]); }
             }
-            Err(why) => {
-                proof! { lemma_stops(*w, at, each_one, i as nat, rows@.len(), before, why); }
-                return Err(why);
-            }
+            Err(Ended::Row) => {}
+            Err(why) => return Err(why),
         }
         i += 1;
     }
     Ok(out)
+}
+
+/// The rows that the links of a chain are.
+#[verus_spec(r =>
+    with
+        Ghost(n): Ghost<int>,
+    requires
+        are_rows(chain@, links@.len() as int),
+        are_linked(links@, n),
+    ensures
+        ints_of(r@) == rows_on(links_of(links@), ints_of(chain@)),
+        are_rows(r@, n),
+)]
+fn on_rows(links: &Vec<Linked>, chain: &Vec<usize>) -> Vec<usize> {
+    let mut out: Vec<usize> = Vec::with_capacity(chain.len());
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= chain@.len(),
+            out@.len() == i,
+            are_rows(chain@, links@.len() as int),
+            are_linked(links@, n),
+            are_rows(out@, n),
+            forall|k: int| 0 <= k < i ==> #[trigger] out@[k] == links@[chain@[k] as int].row,
+        decreases chain@.len() - i,
+    ))]
+    while i < chain.len() {
+        out.push(links[chain[i]].row);
+        i += 1;
+    }
+    proof! { assert(ints_of(out@) =~= rows_on(links_of(links@), ints_of(chain@))); }
+    out
 }
 
 /// The row of a chain.
@@ -586,7 +710,7 @@ fn all_links(
         are_rows(chain@, rows@.len() as int),
     ensures
         match r {
-            Ok(r) => line_of(r) == chain_row(lines_of(rows@), names_in(*p), ints_of(chain@)),
+            Ok(r) => line_of(r) == row_from(lines_of(rows@), names_in(*p), ints_of(chain@)),
             Err(why) => why == Ended::Lacks(Lacks::Range) || why == Ended::Lacks(Lacks::Budget),
         },
 )]
@@ -616,8 +740,8 @@ fn row_of(p: &Plan, rows: &Vec<Line>, chain: &Vec<usize>, budget: &Budget) -> Re
 #[verus_spec(r =>
     requires
         p is Path,
-        links@.len() == rows@.len(),
-        are_chains(all@, rows@.len() as int),
+        are_linked(links@, rows@.len() as int),
+        are_chains(all@, links@.len() as int),
     ensures
         match r {
             Ok(r) => lines_of(r@) == chain_rows(
@@ -654,8 +778,8 @@ fn told(
         invariant
             i <= all@.len(),
             p is Path,
-            links@.len() == rows@.len(),
-            are_chains(all@, rows@.len() as int),
+            are_linked(links@, rows@.len() as int),
+            are_chains(all@, links@.len() as int),
             lines == lines_of(rows@),
             names == names_in(*p),
             of == links_of(links@),
@@ -669,7 +793,7 @@ fn told(
             let ghost was = lines_of(out@);
             let ghost own = ints_of(chain@);
             let ghost some = every.take(i as int).filter(long_enough(of, min as nat));
-            let ghost row = |c: Seq<int>| chain_row(lines, names, c);
+            let ghost row = |c: Seq<int>| chain_row(lines, names, of, c);
         }
         proof! {
             reveal(Seq::filter);
@@ -684,13 +808,23 @@ fn told(
             assert(of[last as int] == link_of(links@[last as int]));
         }
         if min <= chain.len() as u64 && links[last].ends {
-            hold_line(budget, &rows[chain[0]], 1)?;
-            hold_line(budget, &rows[last], 1)?;
+            let (start, end) = (links[chain[0]].row, links[last].row);
+            hold_line(budget, &rows[start], 1)?;
+            hold_line(budget, &rows[end], 1)?;
             budget.hold((chain.len() as u64).saturating_mul(16))?;
-            let wide = (rows[chain[0]].row.len() as u64).saturating_add(4);
-            let next = &rows[last].row;
+            let wide = (rows[start].row.len() as u64).saturating_add(4);
+            let next = &rows[end].row;
             lay_columns(budget, wide, next.len() as u64, widths(next))?;
-            out.push(row_of(p, rows, chain, budget)?);
+            budget.spend(chain.len() as u64)?;
+            proof_with! { Ghost(rows@.len() as int) }
+            let on = on_rows(links, chain);
+            proof! {
+                assert(on@.len() == ints_of(on@).len());
+                assert(ints_of(on@)[0] == of[own[0]].row);
+                assert(ints_of(on@).last() == of[own.last()].row);
+                assert(row_from(lines, names, ints_of(on@)) == row(own));
+            }
+            out.push(row_of(p, rows, &on, budget)?);
             proof! { assert(lines_of(out@) =~= was.push(row(own))); }
         }
         i += 1;
@@ -728,7 +862,7 @@ fn path_made(w: &Here<'_>, p: &Plan, rows: &Vec<Line>, at: Scope<'_>) -> Result<
         assert forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) implies agrees(
             *w,
             given,
-            each(table.len(), of_links(*p, table)(f, s.part(9))),
+            each_row(table.len(), of_links(*p, table)(f, s.part(9))),
         ) && extends(f.env, given_by(*w.env)) by {
             assert(is_here(*w, at, f, s.part(9)));
         }

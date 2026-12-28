@@ -29,6 +29,8 @@ use crate::work::compare_value;
 /// What a `path` knows of a link row.
 #[verus_verify]
 pub(crate) struct Linked {
+    /// The number of its row.
+    pub(crate) row: usize,
     /// Its `from`.
     pub(crate) from: Value,
     /// Its `to`.
@@ -46,7 +48,7 @@ verus! {
 /// The same, to the definition.
 pub open(crate) spec fn link_of(of: Linked) -> Link {
     Link {
-        row: arbitrary(),
+        row: of.row as int,
         from: key_of(of.from),
         to: key_of(of.to),
         time: match of.time {

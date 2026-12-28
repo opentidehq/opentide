@@ -9,7 +9,7 @@ use opentide_semantics::part::{maybe_predicate, plan};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Scope as Sees, Table};
+use opentide_semantics::env::{Fate, Scope as Sees, Stop, Table, both as formal_both};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::{Placed, Says};
 #[cfg(verus_keep_ghost)]
@@ -20,6 +20,9 @@ use opentide_semantics::module as means;
 use opentide_semantics::nodes::{holds_on, parts};
 use opentide_semantics::truth::Truth;
 
+use crate::family::both;
+#[cfg(verus_keep_ghost)]
+use crate::family::lemma_joined;
 #[cfg(verus_keep_ghost)]
 use crate::family::{agrees, is_here};
 use crate::given::{Ended, Lacks};
@@ -84,26 +87,22 @@ pub open(crate) spec fn first_parts(
     rows: Seq<Placed>,
     n: int,
     s: Sees,
-) -> opentide_semantics::env::Fate<Seq<Seq<Placed>>> {
+) -> Fate<Seq<Seq<Placed>>> {
     parts(table, rows.take(n), says(f, tests.0), says(f, tests.1), s)
 }
 
 /// Whether a row starts a part, and whether it ends one.
-pub open(crate) spec fn both(
+pub open(crate) spec fn bounds(
     f: World,
     tests: (Option<means::Predicate>, Option<means::Predicate>),
     table: Table,
     row: int,
     s: Sees,
-) -> opentide_semantics::env::Fate<(bool, bool)> {
-    match (
+) -> Fate<(bool, bool)> {
+    formal_both(
         holds_on(says(f, tests.0), table, row, s.part(0)),
         holds_on(says(f, tests.1), table, row, s.part(1)),
-    ) {
-        (Ok(starts), Ok(ends)) => Ok((starts, ends)),
-        (Err(stop), _) => Err(stop),
-        (_, Err(stop)) => Err(stop),
-    }
+    )
 }
 
 /// Where the first rows stop, all of them do.
@@ -190,7 +189,7 @@ pub(crate) fn holds(
         forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) ==> agrees(
             *w,
             r,
-            both(f, tests_of(*p), lines_of(table@), row as int, s),
+            bounds(f, tests_of(*p), lines_of(table@), row as int, s),
         ),
     decreases w.left, *p, 2nat,
 )]
@@ -213,19 +212,25 @@ fn borders(
     }
     let starts = holds(w, before, table, row, at);
     let ends = holds(w, after, table, row, at);
-    let r = match (starts, ends) {
-        (Err(why), _) => Err(why),
-        (Ok(_), Err(why)) => Err(why),
-        (Ok(starts), Ok(ends)) => Ok((starts, ends)),
-    };
+    proof_decl! {
+        let ghost (first, second) = (starts, ends);
+    }
+    let r = both(starts, ends);
     proof! {
         assert forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) implies agrees(
             *w,
             r,
-            both(f, tests_of(*p), lines_of(table@), row as int, s),
+            bounds(f, tests_of(*p), lines_of(table@), row as int, s),
         ) by {
             assert(is_here(*w, at, f, s.part(0)));
             assert(is_here(*w, at, f, s.part(1)));
+            lemma_joined(
+                *w,
+                first,
+                second,
+                holds_on(says(f, tests_of(*p).0), lines_of(table@), row as int, s.part(0)),
+                holds_on(says(f, tests_of(*p).1), lines_of(table@), row as int, s.part(1)),
+            );
         }
     }
     r
@@ -365,8 +370,27 @@ pub(crate) fn fallen(
             assert(all.take(i + 1).drop_last() =~= all.take(i as int));
             assert(all.take(i + 1).last() == stood_of(rows@[i as int]));
         }
-        let (starts, ends) = match found {
-            Ok(found) => found,
+        match found {
+            Ok((starts, ends)) => {
+                proof_with! { Ghost(table@.len() as int), Ghost(many) }
+                put(&mut out, one, starts, ends);
+            }
+            Err(Ended::Row) => {
+                proof! {
+                    assert forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) implies agrees(
+                        *w,
+                        Ok(all_parts(out@)),
+                        first_parts(f, tests, lines, all, i + 1, s),
+                    ) by {
+                        assert(agrees(*w, found, bounds(f, tests, lines, one.row as int, s)));
+                        assert(agrees(
+                            *w,
+                            Ok(all_parts(out@)),
+                            first_parts(f, tests, lines, all, i as int, s),
+                        ));
+                    }
+                }
+            }
             Err(why) => {
                 proof! {
                     assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(
@@ -374,13 +398,14 @@ pub(crate) fn fallen(
                         Err::<Seq<Seq<Placed>>, Ended>(why),
                         #[trigger] parts(lines, all, says(f, tests.0), says(f, tests.1), s),
                     ) by {
-                        assert(agrees(*w, found, both(f, tests, lines, one.row as int, s)));
+                        assert(agrees(*w, found, bounds(f, tests, lines, one.row as int, s)));
                         assert(agrees(
                             *w,
                             Ok(all_parts(out@)),
                             first_parts(f, tests, lines, all, i as int, s),
                         ));
-                        if both(f, tests, lines, one.row as int, s) is Err {
+                        let own = bounds(f, tests, lines, one.row as int, s);
+                        if own is Err && own != Err::<(bool, bool), Stop>(Stop::Row) {
                             assert(first_parts(f, tests, lines, all, i + 1, s) is Err);
                             lemma_parts_stop(
                                 lines, all, says(f, tests.0), says(f, tests.1), s, i + 1);
@@ -389,9 +414,7 @@ pub(crate) fn fallen(
                 }
                 return Err(why);
             }
-        };
-        proof_with! { Ghost(table@.len() as int), Ghost(many) }
-        put(&mut out, one, starts, ends);
+        }
         i += 1;
     }
     proof! { assert(all.take(i as int) =~= all); }

@@ -106,23 +106,6 @@ const KNOWN: &[Known] = &[
         },
     },
     Known {
-        name: "fill-step-of-the-other-kind",
-        issue: "#4928",
-        why: "a `step` that is no distance between `from` and `to` \"measures nothing\", so a \
-              `fill` adds no row; `evaluate` reads it as nanoseconds",
-        holds: |case, got| {
-            // Without such a `fill` the engine gives what the reference does.
-            runs_as(case, got, &|o| {
-                let other = o.get("node").is_some_and(|n| n == "fill")
-                    && ["time", "duration"].iter().any(|kind| {
-                        (o["from"]["type"] == *kind || o["to"]["type"] == *kind)
-                            && answered(&o["step"], case).is_number()
-                    });
-                if other { o["input"].clone() } else { o }
-            })
-        },
-    },
-    Known {
         name: "nothing-to-compare",
         issue: "#4928",
         why: "a test without `values` has nothing to compare, whatever the tested value is, an \
