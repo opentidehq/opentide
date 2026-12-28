@@ -44,11 +44,13 @@ use super::compared_proof::lemma_text_value;
 #[cfg(verus_keep_ghost)]
 use super::compared_proof::{compared_to, lemma_any_one, lemma_one_twice, unlisted};
 #[cfg(verus_keep_ghost)]
-use super::expr::Stands;
+use super::condition_proof::lemma_stays_truth_of;
+#[cfg(verus_keep_ghost)]
+use super::expr::{Lower, Stands};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    agrees_casing, agrees_compared_casing, compare_of, covered, everywhere, steady, steady_under,
-    typed, written_only,
+    agrees_casing, agrees_compared_casing, compare_of, covered, everywhere, fits, said_of, steady,
+    steady_under, takes_row, truth_of, typed, written_only,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
@@ -605,6 +607,199 @@ pub(super) proof fn lemma_reads_under_step(of: Expr, read: Expr)
     ) by {
         assert(everywhere(read, f));
     }
+}
+
+// `recased`, by what stands beside the casing ----------------------------------------
+/// The comparison of a casing with a text says what [`cased_said`] does of what
+/// is read under the casing.
+pub(super) proof fn lemma_recased_text(
+    before: Lower<'_>,
+    of: Predicate,
+    expr: Expr,
+    op: Compare,
+    left: Expr,
+    right: Expr,
+    casing: Expr,
+    beside: Expr,
+    read: Expr,
+    lower: bool,
+    differ: bool,
+    text: Text,
+    under_not: bool,
+    stands: Stands,
+)
+    requires
+        op is Eq || op is Ne,
+        differ == (op is Ne),
+        (casing == left && beside == right) || (casing == right && beside == left),
+        !stands.several,
+        !meaning::is_casing(beside) || !beside.has_name,
+        meaning::is_casing(casing),
+        casing_of(casing, lower),
+        reads_under(casing, read),
+        !meaning::is_casing(read),
+        meaning::text_literal(beside) == Some(text),
+        forall|q: Asked, w: World, at: Scope, c: Expr|
+            #![trigger stays_truth(w, of, at, cased_said(q, c, meaning::value(q, read), text, differ, under_not))]
+            fits(before, q, w, at) && covered(q, stands.choosing, read) && steady(q, stands, read)
+                && !written_only(read) && casing_of(c, lower) && agrees_cased(
+                q,
+                c,
+                meaning::value(q, read),
+                text,
+                lower,
+            ) ==> stays_truth(
+                w,
+                of,
+                at,
+                cased_said(q, c, meaning::value(q, read), text, differ, under_not),
+            ),
+    ensures
+        forall|q: Asked, w: World, at: Scope|
+            #![trigger stays_truth(w, of, at, said_of(q, expr, Stands { under_not, ..stands }))]
+            compare_of(expr, op, left, right) && fits(before, q, w, at) && covered(
+                q,
+                stands.choosing,
+                expr,
+            ) && steady_under(q, Stands { under_not, ..stands }, expr) ==> stays_truth(
+                w,
+                of,
+                at,
+                said_of(q, expr, Stands { under_not, ..stands }),
+            ),
+{
+    hide(covered);
+    hide(steady_under);
+    hide(fits);
+    hide(meaning::cased_equals);
+    hide(meaning::holds);
+    hide(meaning::negation_truth);
+    hide(agrees_cased);
+    let whole = Stands { under_not, ..stands };
+    assert forall|q: Asked, w: World, at: Scope|
+        #![trigger stays_truth(w, of, at, said_of(q, expr, whole))]
+        compare_of(expr, op, left, right) && fits(before, q, w, at) && covered(
+            q,
+            whole.choosing,
+            expr,
+        ) && steady_under(q, whole, expr) implies stays_truth(w, of, at, said_of(q, expr, whole)) by {
+        lemma_side_of_compare(q, whole, expr, op, left, right, casing, read);
+        lemma_casing_premise(q, whole.choosing, expr, op, left, right, casing, beside);
+        lemma_compared_casing(q, expr, op, left, right, casing, beside);
+        let x = meaning::value(q, read);
+        assert(meaning::uncased(q, casing) == meaning::uncased(q, read));
+        assert(meaning::uncased(q, read) == x);
+        assert(casing_of(casing, true) == lower) by {
+            reveal_strlit("to_lower");
+            reveal_strlit("to_upper");
+            assert("to_lower"@[3] != "to_upper"@[3]);
+        }
+        assert(said_of(q, expr, whole) == cased_said(q, casing, x, text, differ, under_not));
+        assert(stays_truth(w, of, at, cased_said(q, casing, x, text, differ, under_not)));
+    }
+}
+
+/// The box of the comparison as the query writes it says what the comparison
+/// does, where the other side is no text and names no column.
+pub(super) proof fn lemma_recased_asked(
+    before: Lower<'_>,
+    of: Predicate,
+    boxed: Term,
+    expr: Expr,
+    op: Compare,
+    left: Expr,
+    right: Expr,
+    casing: Expr,
+    beside: Expr,
+    under_not: bool,
+    stands: Stands,
+)
+    requires
+        op is Eq || op is Ne,
+        (casing == left && beside == right) || (casing == right && beside == left),
+        meaning::is_casing(casing),
+        meaning::text_literal(beside) is None,
+        !(beside.says is Null),
+        !beside.has_name,
+        forall|p: means::Predicate| #[trigger]
+            says(of.formal(), p) ==> (p matches means::Predicate::Truth(x) && says_term(
+                boxed.formal(),
+                x,
+            )),
+        forall|q: Asked, w: World, at: Scope|
+            #![trigger stays_worth(w, boxed, at, meaning::opaque(q, expr))]
+            fits(before, q, w, at) && takes_row(expr) ==> stays_worth(
+                w,
+                boxed,
+                at,
+                meaning::opaque(q, expr),
+            ),
+    ensures
+        forall|q: Asked, w: World, at: Scope|
+            #![trigger stays_truth(w, of, at, said_of(q, expr, Stands { under_not, ..stands }))]
+            compare_of(expr, op, left, right) && fits(before, q, w, at) && covered(
+                q,
+                stands.choosing,
+                expr,
+            ) && steady_under(q, Stands { under_not, ..stands }, expr) ==> stays_truth(
+                w,
+                of,
+                at,
+                said_of(q, expr, Stands { under_not, ..stands }),
+            ),
+{
+    let whole = Stands { under_not, ..stands };
+    assert forall|q: Asked, w: World, at: Scope|
+        #![trigger stays_truth(w, of, at, said_of(q, expr, whole))]
+        compare_of(expr, op, left, right) && fits(before, q, w, at) && covered(
+            q,
+            whole.choosing,
+            expr,
+        ) && steady_under(q, whole, expr) implies stays_truth(w, of, at, said_of(q, expr, whole)) by {
+        lemma_casing_premise(q, whole.choosing, expr, op, left, right, casing, beside);
+        let v = meaning::opaque(q, expr);
+        assert(stays_worth(w, boxed, at, v));
+        lemma_stays_truth_of(w, of, boxed, at, v);
+        assert(said_of(q, expr, whole) == meaning::as_truth(v));
+    }
+}
+
+/// A comparison that says what it should says so at any place.
+pub(super) proof fn lemma_recased_dressed(
+    before: Lower<'_>,
+    r: Predicate,
+    made: Predicate,
+    expr: Expr,
+    op: Compare,
+    left: Expr,
+    right: Expr,
+    under_not: bool,
+    stands: Stands,
+)
+    requires
+        forall|w: World, at: Scope, t: Truth|
+            #![trigger stays_truth(w, made, at, t)]
+            stays_truth(w, made, at, t) ==> stays_truth(w, r, at, t),
+        forall|q: Asked, w: World, at: Scope|
+            #![trigger stays_truth(w, made, at, said_of(q, expr, Stands { under_not, ..stands }))]
+            compare_of(expr, op, left, right) && fits(before, q, w, at) && covered(
+                q,
+                stands.choosing,
+                expr,
+            ) && steady_under(q, Stands { under_not, ..stands }, expr) ==> stays_truth(
+                w,
+                made,
+                at,
+                said_of(q, expr, Stands { under_not, ..stands }),
+            ),
+    ensures
+        compare_of(expr, op, left, right) ==> truth_of(
+            before,
+            r,
+            expr,
+            Stands { under_not, ..stands },
+        ),
+{
 }
 
 } // verus!
