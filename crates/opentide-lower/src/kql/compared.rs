@@ -243,8 +243,9 @@ fn compared(
         };
         let test = Predicate::test(left, op, values, given);
         proof! { first = test.formal(); }
-        // A text beside a guid is read as one, and is null where it is none.
-        let text_at_right = matches!(rt, Type::Str) && !matches!(lt, Type::Guid);
+        // A text beside another type is read as that type, and is null where it
+        // is none. Beside a dynamic value it stays a text, which is never null.
+        let text_at_right = matches!(rt, Type::Str) && lt.is_loose();
         if matches!(lt, Type::Str) || text_at_right {
             proof! { second = test.formal(); }
             test
@@ -1297,7 +1298,7 @@ spec fn right_out(
 /// Whether a `==` of these is a test of texts, which says nothing of two
 /// missing sides.
 pub(super) open spec fn texts_test(ta: Type, tb: Type) -> bool {
-    ta == Type::Str || (tb == Type::Str && ta != Type::Guid)
+    ta == Type::Str || (tb == Type::Str && loose(ta))
 }
 
 /// Whether no outcome is a list that a module tests element by element; `whole`
