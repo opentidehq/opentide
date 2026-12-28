@@ -1,7 +1,7 @@
 //! The parts of a step's condition, as Elasticsearch's planner takes them apart: those it
 //! asks of other steps too, and the alternatives it may lose.
 //!
-//! Verus: pending #5241
+//! Verus: proved in #5241
 #[cfg(verus_keep_ghost)]
 use opentide_eql::reading::lemma_parts_smaller;
 use opentide_eql::reading::{Calc, Events, Expr, How, Says, Sign, Term as Written};
@@ -408,7 +408,7 @@ pub(super) fn beside_truth<'e>(
 }
 
 /// Whether an `or` is left in a condition as Elasticsearch rewrites it.
-// unproved(no-promise): it says how Elasticsearch rewrites, which nothing here states.
+// unproved(no-promise): nothing rests on its answer, as the theorem excludes a lost `or` by name.
 #[verus_spec(
     decreases node, 1nat,
 )]
@@ -448,7 +448,7 @@ pub(super) fn alternative(node: &Expr) -> bool {
 
 /// Whether a list is one that Elasticsearch writes as an `or`: of `:`, `in~` and
 /// `like~` any of two or more values, of `like` one with a wildcard too.
-// unproved(no-promise): it says how Elasticsearch rewrites, which nothing here states.
+// unproved(no-promise): nothing rests on its answer, as the theorem excludes a lost `or` by name.
 #[verus_spec()]
 pub(super) fn several(how: How, values: &[Expr]) -> bool {
     differ(values)
@@ -460,7 +460,7 @@ pub(super) fn several(how: How, values: &[Expr]) -> bool {
 }
 
 /// Whether an operator with each of these patterns asks for one text.
-// unproved(no-promise): it says how Elasticsearch rewrites, which nothing here states.
+// unproved(no-promise): nothing rests on its answer, as the theorem excludes a lost `or` by name.
 #[verus_spec()]
 fn all_exact(how: How, values: &[Expr]) -> bool {
     let mut n = 0;
@@ -479,7 +479,7 @@ fn all_exact(how: How, values: &[Expr]) -> bool {
 }
 
 /// Whether some values are not one, written several times.
-// unproved(no-promise): it says how Elasticsearch rewrites, which nothing here states.
+// unproved(no-promise): nothing rests on its answer, as the theorem excludes a lost `or` by name.
 #[verus_spec()]
 fn differ(values: &[Expr]) -> bool {
     let mut n = 0;
@@ -499,7 +499,7 @@ fn differ(values: &[Expr]) -> bool {
 
 /// Whether an `or` of these arms is one condition for Elasticsearch: an `in`, or one written
 /// twice.
-// unproved(no-promise): it says how Elasticsearch rewrites, which nothing here states.
+// unproved(no-promise): nothing rests on its answer, as the theorem excludes a lost `or` by name.
 #[verus_spec(
     with
         Ghost(of): Ghost<Expr>,
@@ -534,7 +534,7 @@ pub(super) fn is_one(arms: &[Expr]) -> bool {
 }
 
 /// Whether two arms are the same, where two operators that ask for the same are one.
-// unproved(no-promise): it says how Elasticsearch rewrites, which nothing here states.
+// unproved(no-promise): nothing rests on its answer, as the theorem excludes a lost `or` by name.
 #[verus_spec()]
 fn is_alike(one: &Expr, other: &Expr) -> bool {
     match (folded(one), folded(other)) {
@@ -548,7 +548,7 @@ fn is_alike(one: &Expr, other: &Expr) -> bool {
 /// What `of like~ value` compares, and whether it is negated, also where another operator
 /// that asks for the same is written: `in~`, `regex~` of an exact pattern, and `:` of one
 /// with a wildcard.
-// unproved(no-promise): it says how Elasticsearch rewrites, which nothing here states.
+// unproved(no-promise): nothing rests on its answer, as the theorem excludes a lost `or` by name.
 #[verus_spec()]
 fn folded(node: &Expr) -> Option<(&Expr, &Expr, bool)> {
     let Says::Among {
@@ -579,7 +579,7 @@ fn folded(node: &Expr) -> Option<(&Expr, &Expr, bool)> {
 
 /// Whether the arms of an `or` are one `in`: each is never true or asks for values of
 /// one expression, all of one kind.
-// unproved(no-promise): it says how Elasticsearch rewrites, which nothing here states.
+// unproved(no-promise): nothing rests on its answer, as the theorem excludes a lost `or` by name.
 #[verus_spec()]
 pub(super) fn is_one_in(arms: &[Expr]) -> bool {
     let mut one = None;
@@ -604,7 +604,7 @@ type OneIn<'e> = Option<(&'e Expr, Literal)>;
 /// Whether a condition, or where it is not to `hold` its negation, is never true or asks
 /// for values of the one expression: with `==`, `in`, or `like` and `regex` of what only one
 /// text matches.
-// unproved(no-promise): it says how Elasticsearch rewrites, which nothing here states.
+// unproved(no-promise): nothing rests on its answer, as the theorem excludes a lost `or` by name.
 #[verus_spec(
     decreases node,
 )]
@@ -687,7 +687,7 @@ fn equates<'e>(node: &'e Expr, hold: bool, one: &mut OneIn<'e>) -> bool {
 }
 
 /// Whether these are the expression and a value of the kind it is compared with elsewhere.
-// unproved(no-promise): it says how Elasticsearch rewrites, which nothing here states.
+// unproved(no-promise): nothing rests on its answer, as the theorem excludes a lost `or` by name.
 #[verus_spec()]
 #[expect(clippy::collapsible_if, reason = "Verus reads no `let` chain")]
 fn is_one_of<'e>(asked: &'e Expr, value: &Expr, one: &mut OneIn<'e>) -> bool {
@@ -715,7 +715,7 @@ fn is_one_of<'e>(asked: &'e Expr, value: &Expr, one: &mut OneIn<'e>) -> bool {
 }
 
 /// Whether an operator with this pattern asks for one text, as `==` does.
-// unproved(no-promise): it says how Elasticsearch rewrites, which nothing here states.
+// unproved(no-promise): nothing rests on its answer, as the theorem excludes a lost `or` by name.
 #[verus_spec()]
 fn is_exact(how: How, pattern: &Expr) -> bool {
     match (how, &pattern.says) {
@@ -727,7 +727,7 @@ fn is_exact(how: How, pattern: &Expr) -> bool {
 }
 
 /// Whether a text has a character that a regular expression reads as other than itself.
-// unproved(no-promise): it says how Elasticsearch rewrites, which nothing here states.
+// unproved(no-promise): nothing rests on its answer, as the theorem excludes a lost `or` by name.
 #[verus_spec()]
 fn is_pattern(text: &str) -> bool {
     let mut found = false;
@@ -776,7 +776,7 @@ pub(super) fn open_or(events: Option<&Events>) -> bool {
 
 /// Whether Elasticsearch asks a condition, or where it is not to `hold` its negation, as
 /// alternatives and nothing else.
-// unproved(no-promise): it says how Elasticsearch rewrites, which nothing here states.
+// unproved(no-promise): nothing rests on its answer, as the theorem excludes a lost `or` by name.
 #[verus_spec(
     decreases node, 1nat,
 )]
@@ -901,7 +901,7 @@ pub(super) fn bare_or(node: &Expr, hold: bool) -> bool {
 
 /// Whether a part of what is all asked may be true for every event, or false where it is
 /// not to `hold`.
-// unproved(no-promise): it says how Elasticsearch rewrites, which nothing here states.
+// unproved(no-promise): nothing rests on its answer, as the theorem excludes a lost `or` by name.
 #[verus_spec(
     decreases part,
 )]
@@ -951,7 +951,7 @@ fn may_go(part: &Expr, hold: bool) -> bool {
 
 /// Whether a condition, or where it is not to `hold` its negation, may be true for every
 /// event where the field it compares has no mapping: of a field and a literal only `!=` is.
-// unproved(no-promise): it says how Elasticsearch rewrites, which nothing here states.
+// unproved(no-promise): nothing rests on its answer, as the theorem excludes a lost `or` by name.
 #[verus_spec()]
 fn may_hold_unread(node: &Expr, hold: bool) -> bool {
     match &node.says {
@@ -975,13 +975,13 @@ fn is_field(e: &Expr) -> bool {
 }
 
 /// Whether an expression is a literal that is not `null`.
-// unproved(no-promise): it says how Elasticsearch rewrites, which nothing here states.
+// unproved(no-promise): nothing rests on its answer, as the theorem excludes a lost `or` by name.
 #[verus_spec()]
 fn is_value(e: &Expr) -> bool {
     matches!(literal_of(e), Some(literal) if !matches!(literal, Literal::Null))
 }
 
-// unproved(no-promise): it says how Elasticsearch rewrites, which nothing here states.
+// unproved(no-promise): nothing rests on its answer, as the theorem excludes a lost `or` by name.
 #[verus_spec()]
 fn are_values(all: &[Expr]) -> bool {
     let mut n = 0;
@@ -1001,7 +1001,7 @@ fn are_values(all: &[Expr]) -> bool {
 
 /// Whether parts that are all asked leave alternatives: `(a or b) and (a or c)` is
 /// `a or (b and c)` for Elasticsearch, which takes out what the parts share.
-// unproved(no-promise): it says how Elasticsearch rewrites, which nothing here states.
+// unproved(no-promise): nothing rests on its answer, as the theorem excludes a lost `or` by name.
 #[verus_spec(
     with
         Ghost(of): Ghost<Expr>,
@@ -1061,7 +1061,7 @@ fn leaves_or(parts: &[&Expr], hold: bool) -> bool {
 }
 
 /// Whether an alternative of the one may be one of the other.
-// unproved(no-promise): it says how Elasticsearch rewrites, which nothing here states.
+// unproved(no-promise): nothing rests on its answer, as the theorem excludes a lost `or` by name.
 #[verus_spec()]
 fn share(one: &[Arm], other: &[Arm]) -> bool {
     let mut n = 0;
@@ -1100,7 +1100,7 @@ struct Arm {
 
 #[verus_verify]
 impl Arm {
-    // unproved(no-promise): it says how Elasticsearch rewrites, which nothing here states.
+    // unproved(no-promise): nothing rests on its answer, as the theorem excludes a lost `or` by name.
     #[verus_spec()]
     fn of(nodes: &[&Expr]) -> Self {
         let mut arm = Self {
@@ -1120,7 +1120,7 @@ impl Arm {
         arm
     }
 
-    // unproved(no-promise): it says how Elasticsearch rewrites, which nothing here states.
+    // unproved(no-promise): nothing rests on its answer, as the theorem excludes a lost `or` by name.
     #[verus_spec(
         decreases node,
     )]
@@ -1174,7 +1174,7 @@ impl Arm {
 
     /// Whether the two may be one condition for Elasticsearch, once it has left out what is
     /// always so and what another part says: then they read a field and a literal in common.
-    // unproved(no-promise): it says how Elasticsearch rewrites, which nothing here states.
+    // unproved(no-promise): nothing rests on its answer, as the theorem excludes a lost `or` by name.
     #[verus_spec()]
     fn may_be(&self, other: &Self) -> bool {
         let one = match (&self.literals, &other.literals) {
@@ -1186,7 +1186,7 @@ impl Arm {
 }
 
 /// Whether two lists have a text in common.
-// unproved(no-promise): it says how Elasticsearch rewrites, which nothing here states.
+// unproved(no-promise): nothing rests on its answer, as the theorem excludes a lost `or` by name.
 #[verus_spec()]
 fn meet(one: &[String], two: &[String]) -> bool {
     let mut n = 0;
@@ -1215,7 +1215,7 @@ fn meet(one: &[String], two: &[String]) -> bool {
 }
 
 /// The alternatives of a condition, or of its negation; itself where it has none.
-// unproved(no-promise): it says how Elasticsearch rewrites, which nothing here states.
+// unproved(no-promise): nothing rests on its answer, as the theorem excludes a lost `or` by name.
 #[verus_spec(
     decreases node, 2nat,
 )]

@@ -1,7 +1,9 @@
 //! `sequence by ... with maxspan=... [...] [...] until [...]`.
 //!
-//! Verus: `Work::sequence` gives what Elasticsearch finds (`whole::finds_sequence`), or a box
-//! for a reason that has a name (`whole::is_left_out`).
+//! `Work::sequence` gives what Elasticsearch finds (`whole::finds_sequence`), or a box for a
+//! reason that has a name (`whole::is_left_out`).
+//!
+//! Verus: proved in #5241
 use opentide_core::ByteSpan;
 use opentide_core::duration::decimal_u64;
 use opentide_eql::reading::{Key, Length, Sequence as Matched, Term as Written};
