@@ -124,7 +124,7 @@ pub proof fn lemma_later(log: Log, rank: Seq<int>, a: int, b: int)
 
 /// The node reads, for a wanted slot, a row of the event at a place just where the event is one
 /// of the step for the key.
-proof fn lemma_slot_holds(
+pub proof fn lemma_slot_holds(
     log: Log,
     q: Sequence,
     s: SequenceOf,

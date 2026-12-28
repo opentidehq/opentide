@@ -203,7 +203,7 @@ pub proof fn lemma_rows_to_all(
 }
 
 /// A row that is read for a key is a row of the search, of an event that has its place.
-proof fn lemma_read_row(
+pub proof fn lemma_read_row(
     log: Log,
     q: Sequence,
     s: SequenceOf,
@@ -236,7 +236,7 @@ proof fn lemma_read_row(
 
 /// Where rows stand at places that go up, reading one place more adds the row that stands
 /// there, if one does.
-proof fn lemma_one_place_more(of: Seq<Entry>, at: spec_fn(Entry) -> int, n: int)
+pub proof fn lemma_one_place_more(of: Seq<Entry>, at: spec_fn(Entry) -> int, n: int)
     requires
         forall|i: int, j: int|
             0 <= i < j < of.len() ==> at(#[trigger] of[i]) < at(#[trigger] of[j]),

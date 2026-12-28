@@ -18,6 +18,7 @@ use crate::told::pending::{
     rows_agree,
 };
 
+mod advance;
 mod end;
 mod found;
 mod keys;
