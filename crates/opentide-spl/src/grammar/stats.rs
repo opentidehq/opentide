@@ -461,6 +461,12 @@ pub open spec fn stats_command(t: Seq<Tok>, i: int, chart: bool, geo: bool) -> O
 }
 
 // ---- tstats
+/// Whether token `i` starts the clause of `tstats`: `by`, or `groupby`, which only `tstats` (and
+/// `mstats`) read so.
+pub open spec fn tstats_grouping(t: Seq<Tok>, i: int) -> bool {
+    keyword(t, i, "by"@) || keyword(t, i, "groupby"@)
+}
+
 /// Whether token `i` is one of the options that are keywords of `tstats`: in lower case, or in any
 /// with its `=`.
 pub open spec fn tstats_keyword_at(t: Seq<Tok>, i: int) -> bool {
@@ -516,7 +522,7 @@ pub open spec fn measures(t: Seq<Tok>, i: int, any: bool) -> Option<int>
     } else {
         i
     };
-    if keyword(t, j, "by"@) {
+    if tstats_grouping(t, j) {
         if any {
             Some(j)
         } else {
@@ -580,9 +586,9 @@ pub open spec fn filtered(t: Seq<Tok>, i: int) -> Option<int> {
     }
 }
 
-/// `("by" ...)?`, with the options that may lead in `tstats`.
+/// `(("by" | "groupby") ...)?`, with the options that may lead in `tstats`.
 pub open spec fn tstats_by(t: Seq<Tok>, i: int) -> Option<int> {
-    if keyword(t, i, "by"@) {
+    if tstats_grouping(t, i) {
         by_clause(t, i, false, true)
     } else {
         Some(i)

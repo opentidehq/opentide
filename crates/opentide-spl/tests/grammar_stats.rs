@@ -736,3 +736,97 @@ fn a_quoted_value_that_no_comma_follows_at_once_stays_one_value() {
         );
     }
 }
+
+#[test]
+fn groupby_is_by_in_tstats_and_mstats() {
+    let queries = [
+        "| tstats count groupby host",
+        "| tstats count GROUPBY host",
+        "| tstats count GroupBy host",
+        "| tstats prestats=t count groupby host",
+        "| tstats count as c groupby host",
+        "| tstats count from x groupby host",
+        "| tstats count groupby _time span=1h",
+        "| tstats count where index=a groupby host, x",
+        "| tstats count where index=a groupby PREFIX(dst=)",
+        "| mstats avg(x) groupby b",
+        "| mstats avg(x) where index=m groupby b",
+    ];
+    assert_clean(&queries);
+    for query in queries {
+        assert_eq!(count(query, "BY_CLAUSE"), 1, "{query}");
+        assert!(
+            tokens(query)
+                .iter()
+                .any(|(kind, text)| kind == "BY_KW" && text.eq_ignore_ascii_case("groupby")),
+            "{query}"
+        );
+    }
+    // The `where` ends at it.
+    let (root, _) = parse("| tstats count where index=a groupby host");
+    let search: Vec<String> = root
+        .descendants()
+        .filter(|n| format!("{:?}", n.kind()) == "SEARCH_EXPRESSION")
+        .map(|n| n.text().to_string().trim_end().to_owned())
+        .collect();
+    assert_eq!(search, ["index=a"]);
+    assert_clean(&[
+        // After `by` it is a field, and before an operator a term of the `where`.
+        "| tstats count by host groupby x",
+        "| tstats count where groupby=1 by host",
+    ]);
+}
+
+#[test]
+fn groupby_is_refused_where_splunk_refuses_it() {
+    assert_refused(&[
+        (
+            "| tstats count groupby",
+            PARSE,
+            "expected a field after `by`",
+            "",
+        ),
+        (
+            "| tstats groupby host",
+            PARSE,
+            "expected an aggregate",
+            "groupby",
+        ),
+        (
+            "| tstats count groupby host span=1h",
+            ARGUMENTS,
+            "`_time`",
+            "span=1h",
+        ),
+        ("| tstats count groupby(host)", PARSE, "unexpected '('", "("),
+        (
+            "| tstats count groupby host where index=a",
+            ARGUMENTS,
+            "index",
+            "index=a",
+        ),
+        (
+            "| tstats count as groupby host",
+            ARGUMENTS,
+            "has no name after `as`",
+            "groupby",
+        ),
+        (
+            "| tstats count, groupby=x",
+            ARGUMENTS,
+            "groupby",
+            "groupby=x",
+        ),
+    ]);
+    for command in [
+        "stats",
+        "eventstats",
+        "streamstats",
+        "sistats",
+        "chart",
+        "timechart",
+    ] {
+        let query = format!("index=a | {command} count groupby a");
+        assert_refused(&[(query.as_str(), ARGUMENTS, "`groupby` is none", "groupby")]);
+    }
+}

@@ -1385,6 +1385,7 @@ fn unknown(spec: &SyntaxNode, written: &str, word: &str, is_call: bool) -> Findi
 }
 
 /// Checks the new name of an aggregate over a field with `from` wildcards.
+// unproved(pending #5394)
 fn alias_finding(
     alias: &SyntaxNode,
     new: &str,
@@ -1395,9 +1396,10 @@ fn alias_finding(
 ) -> Result<(), Finding> {
     let is_string = alias.kind() == K::STR;
     // `count as by host`: the name is missing. In quotes, only a chart takes the word for the clause.
-    if new.eq_ignore_ascii_case("by")
-        && (!is_string || matches!(family, Family::Chart | Family::Time))
-    {
+    // `groupby` is that word to `tstats`.
+    let clause_word = new.eq_ignore_ascii_case("by")
+        || family == Family::Tstats && new.eq_ignore_ascii_case("groupby");
+    if clause_word && (!is_string || matches!(family, Family::Chart | Family::Time)) {
         return Err(Finding::new(
             format!("`{}` has no name after `as`", plain(spec)),
             alias.text_range(),

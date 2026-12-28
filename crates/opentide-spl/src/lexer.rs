@@ -962,7 +962,7 @@ struct Frame {
     agg: bool,
     /// The stage is `tstats` or `mstats`.
     tstats: bool,
-    /// The `by` clause began: a later `where` is a name.
+    /// The `by` clause began (`groupby` too, in `tstats`): a later `where` is a name.
     after_by: bool,
     /// The token just before was the keyword `where` of a tstats.
     after_where: bool,
@@ -1417,8 +1417,9 @@ fn search_lexed(token: Search, slice: &str, len: usize, ctx: TokenContext) -> (K
 }
 
 impl Frame {
-    /// Starts a stage at its first token, or turns `by` or `where` into a
+    /// Starts a stage at its first token, or turns `by`, `groupby` or `where` into a
     /// clause. Returns true after a tstats `where`, which is the whole token.
+    // unproved(pending #5394)
     fn begin_stage_or_clause(&mut self, kind: K, text: &str, source: &str, end: usize) -> bool {
         let f = self;
         if f.at_start && !matches!(kind, K::PIPE | K::R_BRACKET | K::L_BRACKET) {
@@ -1454,7 +1455,8 @@ impl Frame {
             f.stage_tokens = 0;
             f.after_where = false;
         } else if kind == K::IDENT
-            && text.eq_ignore_ascii_case("by")
+            && (text.eq_ignore_ascii_case("by")
+                || f.tstats && text.eq_ignore_ascii_case("groupby"))
             && f.agg
             && f.parens.is_empty()
             // `by` is the clause once an aggregate precedes it, not a term after

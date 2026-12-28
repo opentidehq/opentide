@@ -42,6 +42,18 @@ pub(super) fn kw(p: &Parser<'_>, word: &str) -> bool {
     (on(p, 0, K::IDENT) || on(p, 0, K::FIELD_WORD)) && is(p.current_text(), word)
 }
 
+/// Whether the clause of `tstats` starts here: `by`, or `groupby`.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live(),
+        p@.cut() || r == gs::tstats_grouping(p@.toks, p@.pos),
+)]
+fn at_tstats_grouping(p: &Parser<'_>) -> bool {
+    kw(p, "by") || kw(p, "groupby")
+}
+
 /// Whether the stage ends here.
 #[verus_spec(r =>
     requires
@@ -1517,8 +1529,8 @@ fn measures(p: &mut Parser<'_>) {
     ))]
     loop {
         let comma = any && eat(p, K::COMMA);
-        // `by` is never an aggregate here ("Missing aggregates to perform").
-        if kw(p, "by") {
+        // `by` and `groupby` are never aggregates here ("Missing aggregates to perform").
+        if at_tstats_grouping(p) {
             break;
         }
         if at_stage_end(p)
@@ -1591,7 +1603,7 @@ fn where_search(p: &mut Parser<'_>) {
     search::search_expression_before_by(p);
 }
 
-/// `tstats [options] aggregates [from datamodel=x] [where terms] [by ...]`.
+/// `tstats [options] aggregates [from datamodel=x] [where terms] [by|groupby ...]`.
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -1609,7 +1621,7 @@ pub(super) fn tstats_command(p: &mut Parser<'_>) {
     tstats_preamble(p);
     from_model(p);
     where_search(p);
-    if kw(p, "by") {
+    if at_tstats_grouping(p) {
         by_clause(p, false, true);
     }
     m.complete(p, K::TSTATS_COMMAND.raw());

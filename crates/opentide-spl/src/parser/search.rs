@@ -151,7 +151,8 @@ fn compared_at(p: &Parser<'_>, n: usize) -> bool {
     compares(p, n) || loose(kind(p, n)) || (on(p, n, K::IDENT) && p.nth_text(n) == "IN")
 }
 
-/// `by`, which ends the `where` of a `tstats` (any case), and is no field: `by=1` is a term.
+/// `by` or `groupby`, which ends the `where` of a `tstats` (any case), and is no field: `by=1` is
+/// a term.
 #[verus_spec(r =>
     requires
         ready(*p),
@@ -160,7 +161,9 @@ fn compared_at(p: &Parser<'_>, n: usize) -> bool {
         p@.cut() || r == g::by(p@.toks, p@.pos),
 )]
 fn at_by(p: &Parser<'_>) -> bool {
-    on(p, 0, K::IDENT) && is(p.current_text(), "by") && !compared_at(p, 1)
+    on(p, 0, K::IDENT)
+        && (is(p.current_text(), "by") || is(p.current_text(), "groupby"))
+        && !compared_at(p, 1)
 }
 
 /// That `by` where a term or a value should be: `a OR by b`, `a= by b`.
