@@ -552,6 +552,10 @@ proof fn lemma_stage(
             None => after.contains_key(j) ==> is_doomed(log, q, rank, values, after[j], n + 1),
         },
 {
+    hide(mirrors);
+    hide(is_told);
+    hide(holds);
+    hide(is_start);
     let waiting = machine.waiting;
     let next = stepped(log, q, rank, values, machine, n).waiting[j];
     let count = positive(q).len();
@@ -582,6 +586,7 @@ proof fn lemma_stage(
         assert(next is None);
     } else {
         if j == 0 {
+            reveal(is_told);
             lemma_started(log, q, rank, values, n);
         } else {
             lemma_promoted(log, q, s, r, x, rank, values, k, held, waiting, n, j);

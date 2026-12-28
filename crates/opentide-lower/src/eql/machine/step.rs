@@ -25,7 +25,7 @@ use crate::eql::meaning::sequences::{
     is_without_tiebreaker, positive, row_of, span_of,
 };
 use crate::eql::meaning::steps::{Log, field_of, is_event_of, time_of};
-use crate::eql::mirrors::{has_tied_starts, is_read_at_all, mirrors, stages};
+use crate::eql::mirrors::{has_tied_starts, is_read_at_all, is_told, mirrors, stages};
 use crate::told::pending::{
     Readings, all_of, each_before, lemma_at_slot, lemma_ends, lemma_read_in_order, of_key,
     read_in_order,
@@ -605,6 +605,7 @@ proof fn lemma_until_at(
 
 /// The node cuts off some rows of the key just where an `until` of the key stands from the
 /// first of them to before the last.
+#[verifier::spinoff_prover]
 pub proof fn lemma_cut_off(
     log: Log,
     q: Sequence,
@@ -635,6 +636,9 @@ pub proof fn lemma_cut_off(
                 u,
             ),
 {
+    hide(is_told);
+    hide(is_start);
+    hide(crate::told::pending::is_ranked);
     let (first, last) = (found[0], found.last());
     assert(all_of(x).contains(found[0]) && all_of(x).contains(found[found.len() - 1]));
     lemma_row_event(log, q, s, r, x, rank, first);
