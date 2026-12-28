@@ -1,0 +1,2 @@
+#### `opentide-spl`
+- **SPL: valid `stats`, `chart`, `timechart` and `tstats` searches are no longer refused.** A comma ends an option's value (`limit="5",count`, `current=f,window="5"`), a chart takes an option after a comma in `by` (`by host usenull=f, useother=f`), `tstats` and `mstats` read `groupby` as `by`, and a chart's `where` over several aggregates may compare with a word (`where sum > x`), which Splunk does not read. ([#5639](https://github.com/opentidehq/opentide/issues/5639))
