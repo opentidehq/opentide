@@ -1,13 +1,24 @@
 //! Splunk's words for times: `-1d@d`, `now`, `1h`.
 
 use super::Lowering;
+#[cfg(verus_keep_ghost)]
+use super::meaning::terms;
+#[cfg(verus_keep_ghost)]
+use super::times::{
+    a_unit, counted, lemma_leading_is, lemma_one_digit, lemma_past, small, step_of,
+};
 use crate::form::{Constant, Duration, Term};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::{digits_value, leading};
+use vstd::prelude::*;
 
+#[verus_verify]
 const DAY: i64 = 86_400;
 
 /// A unit, as a length where it always has one.
+#[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Unit {
+pub(super) enum Unit {
     Seconds(i64),
     /// A day of the calendar, or seven.
     Days(i64),
@@ -15,31 +26,127 @@ enum Unit {
     Year,
 }
 
-// unproved(pending #5244)
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(by) => terms::unit(of@) == Some(step_of(by)) && a_unit(by),
+            None => terms::unit(of@) is None,
+        },
+)]
 fn unit(of: &str) -> Option<Unit> {
-    Some(match of {
-        "s" | "sec" | "secs" | "second" | "seconds" => Unit::Seconds(1),
-        "m" | "min" | "mins" | "minute" | "minutes" => Unit::Seconds(60),
-        "h" | "hr" | "hrs" | "hour" | "hours" => Unit::Seconds(3600),
-        "d" | "day" | "days" => Unit::Days(1),
-        "w" | "week" | "weeks" => Unit::Days(7),
-        "mon" | "month" | "months" => Unit::Month,
-        "y" | "yr" | "yrs" | "year" | "years" => Unit::Year,
-        _ => return None,
-    })
+    if of == "s" || of == "sec" || of == "secs" || of == "second" || of == "seconds" {
+        Some(Unit::Seconds(1))
+    } else if of == "m" || of == "min" || of == "mins" || of == "minute" || of == "minutes" {
+        Some(Unit::Seconds(60))
+    } else if of == "h" || of == "hr" || of == "hrs" || of == "hour" || of == "hours" {
+        Some(Unit::Seconds(3600))
+    } else if of == "d" || of == "day" || of == "days" {
+        Some(Unit::Days(1))
+    } else if of == "w" || of == "week" || of == "weeks" {
+        Some(Unit::Days(7))
+    } else if of == "mon" || of == "month" || of == "months" {
+        Some(Unit::Month)
+    } else if of == "y" || of == "yr" || of == "yrs" || of == "year" || of == "years" {
+        Some(Unit::Year)
+    } else {
+        None
+    }
+}
+
+/// The characters of a text.
+#[verus_spec(r =>
+    ensures
+        r@ == of@,
+)]
+fn characters(of: &str) -> Vec<char> {
+    let mut out = Vec::new();
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == of@,
+            out@ == of@.take(iter.index() as int),
+    ))]
+    for c in of.chars() {
+        out.push(c);
+        proof! { assert(out@ =~= of@.take(iter.index() as int + 1)); }
+    }
+    proof! { assert(of@.take(of@.len() as int) =~= of@); }
+    out
+}
+
+/// Some characters as a text, with `A` to `Z` small. A unit is of small ASCII letters, and no
+/// other letter has one of those as its small letter but the Kelvin sign, `k`, which no unit
+/// has: so this names the unit that all of Unicode's small letters would.
+#[verus_spec(r =>
+    requires
+        from <= to <= of@.len(),
+    ensures
+        r@ == small(of@.subrange(from as int, to as int)),
+)]
+fn lowered(of: &[char], from: usize, to: usize) -> String {
+    let mut out = String::new();
+    let mut i = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= i <= to <= of@.len(),
+            out@ == small(of@.subrange(from as int, i as int)),
+        decreases to - i,
+    ))]
+    while i < to {
+        out.push(of[i].to_ascii_lowercase());
+        i += 1;
+        proof! { assert(out@ =~= small(of@.subrange(from as int, i as int))); }
+    }
+    out
 }
 
 /// `15m`: how many, and of what.
-// unproved(pending #5244)
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some((many, by)) => {
+                &&& many == counted(of@)
+                &&& terms::unit(small(of@.skip(leading(of@) as int))) == Some(step_of(by))
+                &&& a_unit(by)
+            },
+            None => counted(of@) > i64::MAX || terms::unit(
+                small(of@.skip(leading(of@) as int)),
+            ) is None,
+        },
+)]
 fn amount(of: &str) -> Option<(i64, Unit)> {
-    let digits = of.len() - of.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-    let (many, rest) = of.split_at(digits);
-    let many = if many.is_empty() {
-        1
-    } else {
-        many.parse().ok()?
-    };
-    Some((many, unit(&rest.to_lowercase())?))
+    let of_chars = characters(of);
+    let mut digits = 0;
+    let mut many: i64 = 0;
+    proof! { assert(of@.take(0) =~= Seq::empty()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            of_chars@ == of@,
+            digits <= of@.len(),
+            forall|i: int| 0 <= i < digits ==> vstd::std_specs::char::is_ascii_digit(#[trigger] of@[i]),
+            many == digits_value(of@.take(digits as int)),
+        decreases of@.len() - digits,
+    ))]
+    while digits < of_chars.len() && of_chars[digits].is_ascii_digit() {
+        proof! { lemma_one_digit(of@, digits as int); }
+        let digit = i64::from(of_chars[digits] as u32 - 48);
+        let Some(shifted) = many.checked_mul(10) else {
+            proof! { lemma_past(of@, digits as int); }
+            return None;
+        };
+        let Some(next) = shifted.checked_add(digit) else {
+            proof! { lemma_past(of@, digits as int); }
+            return None;
+        };
+        many = next;
+        digits += 1;
+    }
+    proof! { lemma_leading_is(of@, digits as int); }
+    if digits == 0 {
+        many = 1;
+    }
+    let rest = lowered(&of_chars, digits, of_chars.len());
+    proof! { assert(of@.subrange(digits as int, of@.len() as int) =~= of@.skip(digits as int)); }
+    Some((many, unit(&rest)?))
 }
 
 /// A length of time: `15m`, `1d`, or a number of seconds. A day is of the

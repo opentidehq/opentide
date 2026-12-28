@@ -27,6 +27,8 @@ mod stages;
 mod statistics;
 mod table;
 mod time;
+#[cfg(verus_keep_ghost)]
+mod times;
 
 use std::sync::LazyLock;
 
