@@ -9,6 +9,8 @@ use super::connected::{
 #[cfg(verus_keep_ghost)]
 use super::shape::lemma_more;
 #[cfg(verus_keep_ghost)]
+use super::listed::lemma_of_nothing;
+#[cfg(verus_keep_ghost)]
 use super::shape::{any_mapped, is_condition, is_sure, lemma_sure_mapped, lemma_unmapped};
 use super::shape::{fields_in, literal_of, reads_a_sure_field};
 use super::{Lower, names_of, truth};
@@ -848,6 +850,7 @@ pub(super) proof fn lemma_not_planned(q: Asked, whole: Expr, c: Expr, of: Expr)
 }
 
 /// A condition without connectives is planned where it reads no mapped field.
+#[verifier::spinoff_prover]
 proof fn lemma_leaf_planned(q: Asked, whole: Expr, c: Expr)
     requires
         !(c.says is And || c.says is Or || c.says is Not),
@@ -859,13 +862,14 @@ proof fn lemma_leaf_planned(q: Asked, whole: Expr, c: Expr)
                 c,
             ) == Some(b),
 {
+    hide(meaning::conditions::answer);
     // `in` with nothing but `null` is planned, and has no answer.
     if let Says::Among { of, how, values, .. } = c.says {
-        if how is In && !meaning::conditions::is_condition(*of) && forall|i: int|
+        if how is In && !meaning::conditions::is_condition(*of) && meaning::conditions::lists_null(
+            values@,
+        ) && forall|i: int|
             0 <= i < values@.len() ==> meaning::conditions::listed_null(#[trigger] values@[i]) {
-            assert(meaning::conditions::takes(how, values@));
-            assert(!meaning::conditions::boxed_list(q, whole, how, *of, values@));
-            assert(meaning::conditions::listing(q, whole, c) is None);
+            lemma_of_nothing(q, whole, c);
         }
     }
 }

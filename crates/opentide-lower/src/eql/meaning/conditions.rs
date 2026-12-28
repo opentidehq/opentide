@@ -2228,7 +2228,7 @@ pub open spec fn settled(q: Asked, whole: Expr, c: Expr) -> bool
         Says::Not(a) => settled(q, whole, *a),
         Says::Among { of, how, values, .. } => {
             ||| !mapped_in(q, c)
-            ||| how is In && !is_condition(*of) && forall|i: int|
+            ||| how is In && !is_condition(*of) && lists_null(values@) && forall|i: int|
                 0 <= i < values@.len() ==> listed_null(#[trigger] values@[i])
         },
         _ => !mapped_in(q, c),

@@ -3086,7 +3086,7 @@ proof fn lemma_falsy(
 }
 
 /// A list of nothing but `null` under `in` has no answer.
-proof fn lemma_of_nothing(q: Asked, whole: Expr, node: Expr)
+pub(super) proof fn lemma_of_nothing(q: Asked, whole: Expr, node: Expr)
     requires
         node.says matches Says::Among { how, values, .. } && how is In && lists_null(values@)
             && forall|i: int| 0 <= i < values@.len() ==> listed_null(#[trigger] values@[i]),
