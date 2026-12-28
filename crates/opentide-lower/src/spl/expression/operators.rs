@@ -1,14 +1,14 @@
 //! The operators of an expression: `+`, `.`, arithmetic, comparisons, `IN` and `LIKE`.
 
 #[cfg(verus_keep_ghost)]
-use super::{Meant, cut_free, like_holds, told_val};
+use super::{Meant, among_holds, compare_holds, cut_free, like_holds, told_val};
 use super::{Val, constant, is, parts};
 use crate::form::{Argument, Boxed, Choice, Op, Predicate, Term, Why};
 use crate::spl::Lowering;
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning;
 #[cfg(verus_keep_ghost)]
-use crate::spl::meaning::values::operators::{among, compared, joined_by, negated};
+use crate::spl::meaning::values::operators::{joined_by, negated};
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::values::typing::{column, join_column};
 use crate::spl::plain::{Expr, Join, Sign};
@@ -22,8 +22,6 @@ use opentide_core::ByteSpan;
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Value;
 use vstd::prelude::*;
 
 /// How large a term may be to be written twice.
@@ -154,7 +152,7 @@ impl Lowering<'_> {
                     w,
                     r,
                     at,
-                    compared(sign, a, b) == Value::Bool(true),
+                    compare_holds(sign, a, b),
                 ),
     )]
     pub(super) fn compare(&mut self, sign: Sign, left: &Val, right: Val) -> Predicate {
@@ -222,7 +220,7 @@ impl Lowering<'_> {
             |
                 told_val(*tested, w, at, a) && bs.len() == values@.len() && (forall|i: int|
                     0 <= i < bs.len() ==> told_val(values@[i], w, at, #[trigger] bs[i]))
-                    ==> #[trigger] true_when(w, r, at, among(a, bs) == Value::Bool(true)),
+                    ==> #[trigger] true_when(w, r, at, among_holds(a, bs)),
     )]
     pub(super) fn one_of(&mut self, tested: &Val, values: Vec<Val>) -> Predicate {
         let texts = values.iter().all(Val::wants_text);

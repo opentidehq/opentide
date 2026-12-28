@@ -6,6 +6,7 @@
 
 mod calls;
 mod conditions;
+mod connected;
 mod lists;
 mod numbers;
 mod operators;
@@ -22,16 +23,23 @@ use super::meaning;
 #[cfg(verus_keep_ghost)]
 use super::meaning::calls::given;
 #[cfg(verus_keep_ghost)]
-use super::meaning::values::operators::holds;
+use super::meaning::values::operators::{among, compared, holds};
 #[cfg(verus_keep_ghost)]
 use super::meaning::values::{
     Made as Meant, Ty, argument, boxed as asked_box, known, made as meant, refused, truth,
 };
+#[cfg(verus_keep_ghost)]
+use super::plain::Sign;
 use super::plain::{Called, Expr, Read, Says};
 use super::table::{Kind, Table, seconds, whole};
 use crate::form::{Argument, Boxed, Constant, Json, Op, Predicate, Term, Why};
 use crate::texts::number as parsed;
 use crate::words::{As, Truth};
+#[cfg(verus_keep_ghost)]
+use connected::{
+    lemma_all_test, lemma_any_test, lemma_not_test, lemma_part_smaller, lemma_test_said_at,
+    lemma_test_said_stays,
+};
 use opentide_mir::Kind as Is;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
@@ -150,6 +158,16 @@ pub(in crate::spl) open spec fn is_call(of: Expr, name: Seq<char>, args: Seq<Exp
 /// module, which the meaning says nothing of.
 pub(in crate::spl) open spec fn cut_free(me: Lowering, was: Lowering) -> bool {
     me.cut_parts() == was.cut_parts()
+}
+
+/// Whether `a` compared with `b` by `sign` holds.
+pub(in crate::spl) open spec fn compare_holds(sign: Sign, a: Meant, b: Meant) -> bool {
+    compared(sign, a, b) == Value::Bool(true)
+}
+
+/// Whether `a IN (b, c)` holds, `bs` being what the meaning gives the values.
+pub(in crate::spl) open spec fn among_holds(a: Meant, bs: Seq<Meant>) -> bool {
+    among(a, bs) == Value::Bool(true)
 }
 
 /// Whether `a like b` holds: Splunk's own answer, a condition's box where it has none.
@@ -589,39 +607,205 @@ impl Lowering<'_> {
 #[verus_verify]
 impl Lowering<'_> {
     /// An expression as a condition, with the shape it is written in.
-    // TEMP(spl): proved by T3
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             final(self).stays_but_aside(*old(self)),
             cut_free(*final(self), *old(self)) ==> test_said(*old(self), *table, *of, r),
+        decreases *of, 1int,
     )]
     pub(super) fn test(&mut self, of: &Expr, table: &Table) -> Predicate {
         let made = match &of.says {
-            Says::All(all) => Predicate::all(all.iter().map(|c| self.test(c, table)).collect()),
-            Says::Any(any) => Predicate::some_of(any.iter().map(|c| self.test(c, table)).collect()),
-            Says::Not(one) => {
-                self.negated = !self.negated;
-                let one = self.test(one, table);
-                self.negated = !self.negated;
-                Predicate::not(Predicate::settle(one))
-            }
-            Says::Xor(a, b) => {
-                let a = Term::bool(Predicate::settle(self.test(a, table)));
-                let b = Term::bool(Predicate::settle(self.test(b, table)));
-                let made = is(a, Op::Eq(None), b).negated();
-                if levels(made.draft()) > DEEP {
-                    self.session
-                        .cut(of.at.span, "an exclusive or too deep for a module");
-                    let unknown = Boxed::new("xor", Why::Unsupported, vec![Argument::Row]);
-                    Predicate::truth(Term::boxed(unknown).at(of.at.span, &of.at.via))
-                } else {
-                    made
-                }
-            }
+            Says::All(all) => self.all_test(of, all.as_slice(), table),
+            Says::Any(any) => self.any_test(of, any.as_slice(), table),
+            Says::Not(one) => self.not_test(of, one, table),
+            Says::Xor(a, b) => self.xor_test(of, a, b, table),
             _ => self.expression_test(of, table),
         };
-        made.at(of.at.span, &of.at.via)
+        proof_decl! { let ghost bare = made; }
+        let r = made.at(of.at.span, &of.at.via);
+        proof! {
+            if cut_free(*self, *old(self)) {
+                lemma_test_said_at(*old(self), *table, *of, bare, r);
+            }
+        }
+        r
+    }
+
+    /// `a AND b`: each part, as it is told.
+    #[verus_spec(r =>
+        requires
+            of.says matches Says::All(v) && v@ == all@,
+        ensures
+            final(self).stays_but_aside(*old(self)),
+            cut_free(*final(self), *old(self)) ==> test_said(*old(self), *table, *of, r),
+        decreases *of, 0int,
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "the contract names the expression")
+    )]
+    fn all_test(&mut self, of: &Expr, all: &[Expr], table: &Table) -> Predicate {
+        proof! { old(self).lemma_aside_self(); }
+        let mut parts: Vec<Predicate> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= all@.len(),
+                parts@.len() == i,
+                of.says matches Says::All(of_all) && of_all@ == all@,
+                self.stays_but_aside(*old(self)),
+                cut_free(*self, *old(self)) ==> forall|k: int|
+                    0 <= k < i ==> test_said(*old(self), *table, all@[k], #[trigger] parts@[k]),
+            decreases all@.len() - i,
+        ))]
+        while i < all.len() {
+            proof_decl! { let ghost before = *self; }
+            proof! { lemma_part_smaller(*of, i as int); }
+            let one = self.test(&all[i], table);
+            proof! {
+                self.lemma_aside_trans(before, *old(self));
+                if cut_free(*self, *old(self)) {
+                    lemma_cut_free_chain(*old(self), before, *self);
+                    lemma_test_said_stays(before, *old(self), *table, all@[i as int], one);
+                    assert forall|k: int| 0 <= k < i + 1 implies test_said(*old(self), *table,
+                        all@[k], #[trigger] parts@.push(one)[k]) by {
+                        if k < i {
+                            assert(parts@.push(one)[k] == parts@[k]);
+                        }
+                    }
+                }
+            }
+            parts.push(one);
+            i += 1;
+        }
+        proof_decl! { let ghost each = parts@; }
+        let r = Predicate::all(parts);
+        proof! {
+            if cut_free(*self, *old(self)) {
+                lemma_all_test(*old(self), *table, r, *of, all@, each);
+            }
+        }
+        r
+    }
+
+    /// `a OR b`: one part, as it is told.
+    #[verus_spec(r =>
+        requires
+            of.says matches Says::Any(v) && v@ == any@,
+        ensures
+            final(self).stays_but_aside(*old(self)),
+            cut_free(*final(self), *old(self)) ==> test_said(*old(self), *table, *of, r),
+        decreases *of, 0int,
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "the contract names the expression")
+    )]
+    fn any_test(&mut self, of: &Expr, any: &[Expr], table: &Table) -> Predicate {
+        proof! { old(self).lemma_aside_self(); }
+        let mut parts: Vec<Predicate> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= any@.len(),
+                parts@.len() == i,
+                of.says matches Says::Any(of_any) && of_any@ == any@,
+                self.stays_but_aside(*old(self)),
+                cut_free(*self, *old(self)) ==> forall|k: int|
+                    0 <= k < i ==> test_said(*old(self), *table, any@[k], #[trigger] parts@[k]),
+            decreases any@.len() - i,
+        ))]
+        while i < any.len() {
+            proof_decl! { let ghost before = *self; }
+            proof! { lemma_part_smaller(*of, i as int); }
+            let one = self.test(&any[i], table);
+            proof! {
+                self.lemma_aside_trans(before, *old(self));
+                if cut_free(*self, *old(self)) {
+                    lemma_cut_free_chain(*old(self), before, *self);
+                    lemma_test_said_stays(before, *old(self), *table, any@[i as int], one);
+                    assert forall|k: int| 0 <= k < i + 1 implies test_said(*old(self), *table,
+                        any@[k], #[trigger] parts@.push(one)[k]) by {
+                        if k < i {
+                            assert(parts@.push(one)[k] == parts@[k]);
+                        }
+                    }
+                }
+            }
+            parts.push(one);
+            i += 1;
+        }
+        proof_decl! { let ghost each = parts@; }
+        let r = Predicate::some_of(parts);
+        proof! {
+            if cut_free(*self, *old(self)) {
+                lemma_any_test(*old(self), *table, r, *of, any@, each);
+            }
+        }
+        r
+    }
+
+    /// `NOT a`: what the part is not told, which is settled first.
+    #[verus_spec(r =>
+        requires
+            of.says matches Says::Not(p) && *p == *one,
+        ensures
+            final(self).stays_but_aside(*old(self)),
+            cut_free(*final(self), *old(self)) ==> test_said(*old(self), *table, *of, r),
+        decreases *of, 0int,
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "the contract names the expression")
+    )]
+    fn not_test(&mut self, of: &Expr, one: &Expr, table: &Table) -> Predicate {
+        proof_decl! { let ghost start = *self; }
+        self.negated = !self.negated;
+        proof! { self.lemma_flags_aside(start); }
+        proof_decl! { let ghost flipped = *self; }
+        let inner = self.test(one, table);
+        proof_decl! { let ghost tested = *self; }
+        self.negated = !self.negated;
+        proof! {
+            self.lemma_flags_aside(tested);
+            self.lemma_aside_trans(tested, flipped);
+            self.lemma_aside_trans(flipped, start);
+        }
+        proof_decl! { let ghost part = inner; }
+        let settled = Predicate::settle(inner);
+        let r = Predicate::not(settled);
+        proof! {
+            if cut_free(*self, *old(self)) {
+                lemma_cut_free_chain(start, flipped, tested);
+                lemma_test_said_stays(flipped, start, *table, *one, part);
+                lemma_not_test(start, *table, r, *of, *one, part, settled);
+            }
+        }
+        r
+    }
+
+    /// `a XOR b`: the two sides, each as true or false, differ.
+    // TEMP(spl): proved by T3
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        requires
+            of.says matches Says::Xor(x, y) && *x == *a && *y == *b,
+        ensures
+            final(self).stays_but_aside(*old(self)),
+            cut_free(*final(self), *old(self)) ==> test_said(*old(self), *table, *of, r),
+    )]
+    fn xor_test(&mut self, of: &Expr, a: &Expr, b: &Expr, table: &Table) -> Predicate {
+        let a = Term::bool(Predicate::settle(self.test(a, table)));
+        let b = Term::bool(Predicate::settle(self.test(b, table)));
+        let made = is(a, Op::Eq(None), b).negated();
+        if levels(made.draft()) > DEEP {
+            self.session
+                .cut(of.at.span, "an exclusive or too deep for a module");
+            let unknown = Boxed::new("xor", Why::Unsupported, vec![Argument::Row]);
+            Predicate::truth(Term::boxed(unknown).at(of.at.span, &of.at.via))
+        } else {
+            made
+        }
     }
 
     /// What is no connective, as a condition.

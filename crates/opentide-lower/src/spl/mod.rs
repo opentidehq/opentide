@@ -306,6 +306,22 @@ impl Lowering<'_> {
     {
     }
 
+    /// Nothing has changed, so it stays.
+    pub proof fn lemma_aside_self(self)
+        ensures
+            self.stays_but_aside(self),
+    {
+    }
+
+    /// The flags of a condition change nothing that a part of an expression keeps.
+    pub(in crate::spl) proof fn lemma_flags_aside(self, of: Self)
+        requires
+            self == (Self { loose: self.loose, negated: self.negated, ..of }),
+        ensures
+            self.stays_but_aside(of),
+    {
+    }
+
     /// What stays but for what is left out only adds to the parts it has cut.
     pub proof fn lemma_aside_cuts(self, of: Self)
         requires
@@ -331,6 +347,7 @@ impl Lowering<'_> {
         requires
             self.stays_but_aside(of),
         ensures
+            self.elements() == of.elements(),
             self.fits(table, on, w, at) == of.fits(table, on, w, at),
             self.timely(on, w) == of.timely(on, w),
     {
