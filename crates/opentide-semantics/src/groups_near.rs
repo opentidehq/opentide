@@ -79,6 +79,7 @@ pub proof fn aggregates_near(
     a: Table,
     b: Table,
     rows: Seq<int>,
+    turn: Site,
     at: Scope,
 )
     requires
@@ -86,15 +87,15 @@ pub proof fn aggregates_near(
         tables_near(a, b, own),
         all(rows, below(a.len())),
     ensures
-        aggregates(e, aggs, a, rows, at) == aggregates(e, aggs, b, rows, at),
+        aggregates(e, aggs, a, rows, turn, at) == aggregates(e, aggs, b, rows, turn, at),
 {
     hide(tables_near);
     hide(aggregate);
     hide(aggregate_heeds);
-    let f = |i: int| aggregate(e, aggs[i], a, rows, at);
-    let g = |i: int| aggregate(e, aggs[i], b, rows, at);
+    let f = |i: int| aggregate(e, aggs[i], a, rows, turn, at);
+    let g = |i: int| aggregate(e, aggs[i], b, rows, turn, at);
     assert forall|i: int| 0 <= i < aggs.len() implies #[trigger] f(i) == g(i) by {
-        aggregate_near(e, aggs[i], own, a, b, rows, at);
+        aggregate_near(e, aggs[i], own, a, b, rows, turn, at);
     }
     each_same(aggs.len(), f, g);
 }
@@ -169,14 +170,11 @@ pub proof fn group_rows(
         ) by {
             lemma_some_of(e, site, rows, n);
         }
-        assert forall|rows: Seq<int>| all(rows, below(n)) implies #[trigger] aggregates(
-            e,
-            aggs,
-            a,
-            rows,
-            at.part(3),
-        ) == aggregates(e, aggs, b, rows, at.part(3)) by {
-            aggregates_near(e, aggs, own, a, b, rows, at.part(3));
+        let turn = at.part(3).site;
+        assert forall|rows: Seq<int>, here: Scope|
+            all(rows, below(n)) implies #[trigger] aggregates(e, aggs, a, rows, turn, here)
+            == aggregates(e, aggs, b, rows, turn, here) by {
+            aggregates_near(e, aggs, own, a, b, rows, turn, here);
         }
         assert forall|rows: Seq<int>| #[trigger]
             all(rows, below(n)) && rows.len() == 1 implies read_all(
