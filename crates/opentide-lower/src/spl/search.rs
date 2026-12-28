@@ -8,12 +8,14 @@ use super::asked::{
     lemma_restored, lemma_rows_part, lemma_said_alike, lemma_smaller, lemma_turned_back,
     lemma_unread_part, lemma_word_part, part_said, pipeline_of,
 };
-use super::compared::{Value, any_case, equal, glob, loose_backslash, signed, value};
 #[cfg(verus_keep_ghost)]
 use super::compared::{by_shape, compare_said, lemma_refused, lemma_signed_said};
+use super::compared::{glob, loose_backslash, signed, value};
 use super::expression::{is, macro_box};
 #[cfg(verus_keep_ghost)]
 use super::held;
+#[cfg(verus_keep_ghost)]
+use super::listed::names_window;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{On, terms};
 use super::plain::{Among, Asked, Asks, At, Called, Compare, Given, Pipeline, Search, When};
@@ -33,7 +35,7 @@ use crate::form::{
 use crate::told::true_when;
 #[cfg(verus_keep_ghost)]
 use crate::told::worth;
-use crate::words::{As, Case, Depends, OnEmpty, OnFailure, Repeats, Truth, Wildcards};
+use crate::words::{Case, Depends, OnEmpty, OnFailure, Repeats, Truth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
@@ -41,13 +43,6 @@ use opentide_semantics::formed::admits;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 use vstd::prelude::*;
-
-/// An `IN` whose list, or whose field, is not known here.
-// unproved(pending #5244)
-fn unread_list(of: &Among) -> Boxed {
-    let args = vec![Argument::Of(Term::text(&of.text)), Argument::Row];
-    settled(Boxed::new("IN", Why::Unresolved, args))
-}
 
 /// Whether a term of the window says from when events were indexed, or until when. `None` for
 /// another one.
@@ -352,10 +347,11 @@ impl Lowering<'_> {
     }
 }
 
-/// [`super::read::is_when`], of which nothing is claimed here.
+/// [`super::read::is_when`]. All that is claimed is that the name decides the answer.
 // unproved(pending #5244)
 #[verus_verify(external_body)]
-fn names_time(name: &str) -> bool {
+#[verus_spec(r => ensures r == names_window(name@))]
+pub(super) fn names_time(name: &str) -> bool {
     super::read::is_when(name)
 }
 
@@ -465,7 +461,7 @@ impl Lowering<'_> {
             Asks::Among(among) => {
                 self.note_list(among, &of.at);
                 let r = self.among(among, &of.at, table);
-                proof! { lemma_among_part(*old(self), *table, r, *of); }
+                proof! { lemma_among_part(*old(self), *table, r, *of, *among); }
                 r
             }
             Asks::Macro(called) => {
@@ -551,85 +547,6 @@ impl Lowering<'_> {
 
 #[verus_verify]
 impl Lowering<'_> {
-    /// `field IN (a, b*)`.
-    // unproved(pending #5244)
-    #[cfg_attr(verus_keep_ghost, verifier::external_body)]
-    fn among(&self, of: &Among, at: &At, table: &Table) -> Predicate {
-        let field = of
-            .field
-            .as_deref()
-            .filter(|name| !super::read::is_when(name));
-        let (Some((name, field)), Some(list)) = (
-            field.and_then(|name| Some((name, self.compared_field(name, table)?))),
-            &of.values,
-        ) else {
-            // At its place, so that a search in the list is kept.
-            let boxed = Term::boxed(unread_list(of));
-            return Predicate::truth(boxed.at(at.span, &at.via));
-        };
-        let mut texts = Vec::new();
-        let mut numbers = Vec::new();
-        let mut globs = Vec::new();
-        let mut rest = Vec::new();
-        for (one, at) in list {
-            let written = match one {
-                Given::Written(written) if !loose_backslash(written) => written,
-                Given::Macro(called) => {
-                    // Two fields may ask the same macro, and each has its own answer.
-                    let args = vec![Argument::Row, Argument::Of(Term::text(name))];
-                    rest.push(self.unsure(settled(macro_box(called, args))));
-                    continue;
-                }
-                // A value that only Splunk can say of is one too.
-                Given::Written(written) | Given::Unread(written) => {
-                    let args = vec![
-                        Argument::Of(Term::text(written)),
-                        Argument::Row,
-                        Argument::Of(Term::text(name)),
-                    ];
-                    let boxed = Term::boxed(settled(Boxed::new("search", Why::Unsupported, args)));
-                    rest.push(Predicate::truth(boxed.at(at.span, &at.via)));
-                    continue;
-                }
-                // A list holds no list.
-                Given::List => {
-                    rest.push(self.unsure(unread_list(of)));
-                    continue;
-                }
-            };
-            match value(written) {
-                Value::Number(n, _) => numbers.push(n),
-                Value::Text(t) => texts.push(Term::text(&t)),
-                Value::Glob(g, _) if g != "*" => globs.push(Term::text(&g)),
-                other => rest.push(equal(field.again(), &other)),
-            }
-        }
-        let mut all = Vec::new();
-        if !texts.is_empty() {
-            let op = Op::Eq(Some(any_case()));
-            all.push(Predicate::test(field.again(), op, texts, Truth::False).converted(As::Str));
-        }
-        if !numbers.is_empty() {
-            let op = Op::Eq(Some(any_case()));
-            all.push(Predicate::test(field.again(), op, numbers, Truth::False).converted(As::Auto));
-        }
-        if !globs.is_empty() {
-            let op = Op::Glob(any_case(), Wildcards::Star);
-            all.push(Predicate::test(field, op, globs, Truth::False).converted(As::Str));
-        }
-        all.extend(rest);
-        match all.pop() {
-            Some(one) if all.is_empty() => one,
-            Some(one) => {
-                all.push(one);
-                Predicate::some_of(all)
-            }
-            None => Predicate::literal(Truth::False),
-        }
-    }
-
-    /// `[ … | fields a, b ]`: the rows a subsearch gives are the condition, one
-    /// `or` the other, each with all its fields.
     // TEMPORARY(#5244): what it says is taken for granted until the subsearch is proved.
     #[verus_spec(r =>
         ensures

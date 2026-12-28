@@ -13,9 +13,11 @@ use super::compared::{compare_holds, compare_said, heard_compare};
 #[cfg(verus_keep_ghost)]
 use super::held;
 #[cfg(verus_keep_ghost)]
+use super::listed::{among_said, heard_among};
+#[cfg(verus_keep_ghost)]
 use super::meaning::{On, terms};
 #[cfg(verus_keep_ghost)]
-use super::plain::{Asked, Asks, Called, Compare, Directive, Pipeline};
+use super::plain::{Among, Asked, Asks, Called, Compare, Directive, Pipeline};
 #[cfg(verus_keep_ghost)]
 use super::table::Table;
 #[cfg(verus_keep_ghost)]
@@ -44,7 +46,7 @@ use opentide_semantics::value::Text;
 
 verus! {
 
-/// What is taken for granted of a condition. Nothing is said of a condition with an `IN`.
+/// What is taken for granted of a condition.
 pub(in crate::spl) open spec fn heard_asked(on: On, w: World, of: Asked, loose: bool) -> bool
     decreases of,
 {
@@ -55,8 +57,7 @@ pub(in crate::spl) open spec fn heard_asked(on: On, w: World, of: Asked, loose: 
             0 <= i < parts@.len() ==> heard_asked(on, w, #[trigger] parts@[i], true),
         Asks::Not(part) => heard_asked(on, w, *part, true),
         Asks::Compare(c) => heard_compare(on, c),
-        // unproved(pending #5244)
-        Asks::Among(_) => false,
+        Asks::Among(among) => heard_among(on, among),
         Asks::Word(written) => {
             // The meaning does not say that `TERM()` and `CASE()` ask nothing.
             &&& written@ != "TERM()"@
@@ -536,13 +537,32 @@ pub(in crate::spl) proof fn lemma_compare_part(
     }
 }
 
-/// Nothing is heard of an `IN`, so nothing is to be shown.
-pub(in crate::spl) proof fn lemma_among_part(me: Lowering, table: Table, r: Predicate, of: Asked)
+/// An `IN`, which is two-valued.
+pub(in crate::spl) proof fn lemma_among_part(
+    me: Lowering,
+    table: Table,
+    r: Predicate,
+    of: Asked,
+    among: Among,
+)
     requires
-        of.asks is Among,
+        of.asks == Asks::Among(among),
+        among_said(me, table, r, among),
     ensures
         part_said(me, table, r, of),
 {
+    let so = |on: On| terms::among(on, among);
+    assert forall|on: On, w: World, at: Scope|
+        me.fits(table, on, w, at) && heard_asked(on, w, of, me.loose) implies #[trigger] true_when(
+        w,
+        r,
+        at,
+        so(on),
+    ) by {
+        assert(heard_among(on, among));
+        assert(true_when(w, r, at, terms::among(on, among)));
+    }
+    lemma_said_of(me, table, r, of, so);
 }
 
 pub(in crate::spl) proof fn lemma_macro_part(

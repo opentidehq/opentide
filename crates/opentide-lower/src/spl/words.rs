@@ -1727,7 +1727,7 @@ proof fn lemma_last(w: Text, lo: int, from: int) -> (hi: int)
 }
 
 /// What an argument that is a term is worth.
-proof fn lemma_term_argument(
+pub(super) proof fn lemma_term_argument(
     w: World,
     at: Scope,
     of: Argument,
