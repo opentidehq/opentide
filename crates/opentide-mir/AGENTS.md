@@ -45,13 +45,14 @@ dependency: a crate that is not proved would be a hole in this one.
 | `leftover`, `remains` | what a division leaves, of numbers of any size; `modulo` and `bin` |
 | `cast` | a value as another type |
 | `zone`, `dates`, `dated` | the clocks of a zone, read from its TZif file: `Clocks`, `clock_of`; dates on them, `date_diff` and `date_part`; dates in a format, `format_time` and `parse_time` |
+| `parsed` | a text read as the JSON of a value: `parse`, for `parse_json` |
 | `printed` | numbers in a base, a width and so many decimals |
 | `digest`, `decoded` | `hash`; base 64, hexadecimal and URL coding, and bytes as text in a charset |
 | `members` | a value's elements and names: `get`, `entries`, lists put together or side by side, the first, the least |
 | `sums`, `lists` | sums and means, exact in any order; order, repeats, extremes and slices of lists |
 | `texts`, `wording` | lengths, parts, joins, splits and replacements of characters, and the functions of values on them |
 | `sized` | whole numbers from others: `absolute`, `floor`, `ceil`, `round`, `power` of whole numbers, `bits` |
-| `spelled` | the characters, digits and parts of a text and the days of the calendar, open to `opentide-lower`'s `texts`: names of `read` and `moment` |
+| `spelled` | the characters, digits and parts of a text, whether it is written as a number, and the days of the calendar, open to `opentide-lower`'s `texts`: names of `read`, `numeral` and `moment` |
 | `unicode` | what a character is in Unicode's tables, and the letter case of texts |
 | `worded` | texts cut into words by each tokenizer the specification names or a module defines, and the parts a `word` test asks for: `Cut`, `Tokenizer`, `all_words` |
 | `matching` | texts that start with, end with or contain another, or match a pattern with wildcards, in time that grows with the text's length times the pattern's |

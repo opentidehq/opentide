@@ -26,8 +26,7 @@ use opentide_semantics::number::{number, real_times};
 use opentide_semantics::test::in_network;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{
-    civil, day_number, digits_value, fold, leading, month_days, read_fraction,
-    read_number,
+    civil, day_number, digits_value, fold, leading, month_days, read_fraction, read_number,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::{Truth, not};
