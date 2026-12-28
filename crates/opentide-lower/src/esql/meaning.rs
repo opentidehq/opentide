@@ -206,10 +206,23 @@ pub open spec fn boxed(q: Asked, name: Text, args: Seq<Value>) -> Value {
     answer(q.env, name, args)
 }
 
+/// What a column holds of a value: "a list of one value is that value", and
+/// where no value is left of a list it is null. A function of each value of a
+/// field appends a null where it made none, and one value as it is
+/// (`ToIntegerFromStringEvaluator.java`, `evalBlock`).
+pub open spec fn held(v: Value) -> Value {
+    if one(v) == Value::List(Seq::empty()) {
+        Value::Missing
+    } else {
+        one(v)
+    }
+}
+
 /// What a row of the profile that is a term or a test gives, `of` a function or
-/// an operator. Every such row is read here.
+/// an operator. Every such row is read here. The row of a conversion maps a list,
+/// also of one value, so this is what a column holds of it.
 pub open spec fn of_row(q: Asked, of: Text, name: Text, args: Seq<Value>) -> Value {
-    by_row(q.env, q.own, q.now, of, name, args)
+    held(by_row(q.env, q.own, q.now, of, name, args))
 }
 
 /// What the engine is asked of a part that has no meaning here: a part too deep
