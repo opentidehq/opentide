@@ -21,6 +21,8 @@ use opentide_semantics::function::{
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module::CaptureGroup;
@@ -31,13 +33,17 @@ use opentide_semantics::number::whole;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::as_text;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::text::fits;
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, one};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{NoMatch, TextUnit};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::meaning::calls::{cut_text, extracted, extracted_all, split_text};
+use super::meaning::calls::{cut_text, extracted, extracted_all, split_text, steps_of};
 #[cfg(verus_keep_ghost)]
 use super::meaning::texts::text_of as meant;
 #[cfg(verus_keep_ghost)]
@@ -51,11 +57,15 @@ use crate::called::{lemma_calls, made_call};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
+use opentide_mir::json;
+#[cfg(verus_keep_ghost)]
 use crate::made::{constant_says, plainly, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::told::lemma_each;
 #[cfg(verus_keep_ghost)]
-use crate::told::outcomes::drafts::{lemma_call_worth_any, lemma_wider_worth_any};
+use crate::told::outcomes::drafts::{
+    lemma_call_worth_any, lemma_plain_worth_any, lemma_wider_worth_any,
+};
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::{
     Comes, called, drawn, in_order, just, nothing_own, of_each, worth_any,
@@ -73,6 +83,7 @@ use crate::session::is_among;
 use crate::words::{Case, Dialect, Truth};
 
 /// The most points of a `range` that are written out.
+#[verus_verify]
 const MOST_POINTS: i64 = 10_000;
 
 /// A text that is `""` where it has none.
@@ -614,20 +625,92 @@ pub(super) fn from_parts(parts: Vec<Term>) -> Term {
 }
 
 /// `range(from, to, step)` of constants, written out.
+#[verus_spec(r =>
+    ensures
+        r matches Some(x) ==> plainly(x.formal()) && forall|w: World, at: Scope|
+            #[trigger] worth_any(
+                w,
+                x,
+                at,
+                just(points_of(from as int, to as int, step as int)),
+            ),
+)]
 pub(super) fn range(from: i64, to: i64, step: i64) -> Option<Term> {
     if step <= 0 || from > to || to.checked_sub(from)? / step >= MOST_POINTS {
         return None;
     }
     let mut points = Vec::new();
     let mut n = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 < step,
+            from <= to,
+            from <= n,
+            forall|i: int| 0 <= i < points@.len() ==> json(#[trigger] points@[i])
+                == formal::Json::Int(from + i * step) && from + i * step <= to,
+        invariant_except_break
+            n == from + points@.len() * step,
+        ensures
+            points@.len() >= 1,
+            to < from + points@.len() * step,
+        decreases to + step - n,
+    ))]
     while n <= to {
+        proof! {
+            assert((points@.len() + 1) * step == points@.len() * step + step) by (nonlinear_arith);
+        }
         points.push(int(n));
         let Some(next) = n.checked_add(step) else {
             break;
         };
         n = next;
     }
-    Some(Term::constant(Constant::Json(list(points))))
+    proof_decl! { let ghost written = points@; }
+    let all = list(points);
+    proof_decl! { let ghost listed_as = json(all); }
+    let x = Term::constant(Constant::Json(all));
+    proof! {
+        let count = written.len() as int;
+        let last = count - 1;
+        assert(from + last * step <= to) by {
+            assert(json(written[last]) == formal::Json::Int(from + last * step));
+        }
+        assert((to - from) / (step as int) == last) by {
+            assert(count * step == last * step + step) by (nonlinear_arith)
+                requires
+                    count == last + 1,
+            ;
+            lemma_fundamental_div_mod_converse(to - from, step as int, last, to - from - last * step);
+            assert(last * step == step * last) by (nonlinear_arith);
+        }
+        let out = points_of(from as int, to as int, step as int);
+        let value = formal::value_of(listed_as);
+        let items = written.map_values(|j| json(j));
+        assert(listed_as == formal::Json::List(items)) by {
+            assert(listed_as->List_0 =~= items);
+        }
+        assert(value->List_0.len() == count);
+        assert(value->List_0 =~= out->List_0) by {
+            assert forall|i: int| 0 <= i < count implies #[trigger] value->List_0[i]
+                == Value::Int(from + i * step) by {
+                assert(json(written[i]) == formal::Json::Int(from + i * step));
+                assert(items[i] == formal::Json::Int(from + i * step));
+                assert(i * step >= 0) by (nonlinear_arith)
+                    requires
+                        0 <= i,
+                        0 < step,
+                ;
+                assert(fits(from + i * step));
+                reveal_with_fuel(formal::value_of, 3);
+                assert(formal::value_of(items[i]) == Value::Int(from + i * step));
+            }
+        }
+        assert(value == out);
+        assert forall|w: World, at: Scope| #[trigger] worth_any(w, x, at, just(out)) by {
+            lemma_plain_worth_any(w, x, means::Term::Const(out), at);
+        }
+    }
+    Some(x)
 }
 
 /// Where the type of `typeof(…)` is written, when an argument is one.
@@ -645,6 +728,11 @@ pub(super) fn typeof_argument(of: &Expr) -> Option<ByteSpan> {
 }
 
 verus! {
+
+/// The whole numbers that `range` gives.
+pub(in crate::kql) open spec fn points_of(from: int, to: int, step: int) -> Value {
+    steps_of(from, to, step, |n: int| Value::Int(n))
+}
 
 /// What `substring` comes to from a place that the query writes.
 pub(in crate::kql) open spec fn cut(s: Comes, start: int, count: Option<int>) -> Comes {
