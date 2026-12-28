@@ -1,0 +1,1 @@
+index=main | streamstats count reset_after=a-b>1 reset_before=true() by src
