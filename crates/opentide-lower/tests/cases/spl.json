@@ -3190,6 +3190,83 @@
     ]
   },
   {
+    "name": "rex: over a field that the event has",
+    "query": "| makeresults | eval user=\"old\", _raw=\"user=bob\" | rex \"user=(?<user>\\w+)\" | table user",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"user": "bob"}
+    ]
+  },
+  {
+    "name": "rex: no match leaves the field",
+    "query": "| makeresults | eval user=\"old\", _raw=\"none\" | rex \"user=(?<user>\\w+)\" | table user",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"user": "old"}
+    ]
+  },
+  {
+    "name": "rex: the second of two into one field",
+    "query": "| makeresults | eval _raw=\"a=1 b=2\" | rex \"a=(?<x>\\d)\" | rex \"b=(?<x>\\d)\" | table x",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"x": "2"}
+    ]
+  },
+  {
+    "name": "rex: all matches over a field, each group from the first match on",
+    "query": "| makeresults | eval x=\"old\", y=\"oy\", _raw=\"a=1 b=2 a=3\" | rex max_match=0 \"a=(?<x>\\d)|b=(?<y>\\d)\" | table x y",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "option::rex:max_match", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"x": ["1", "3"], "y": ["oy", "2"]}
+    ]
+  },
+  {
+    "name": "rex: a field of several values adds to what is there",
+    "query": "| makeresults | eval f=split(\"a=1,b,a=3\",\",\"), x=\"old\" | rex field=f \"a=(?<x>\\d)\" | table x",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::rex", "option::rex:field", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"x": ["old", "1", "3"]}
+    ]
+  },
+  {
+    "name": "rex: a list of one value writes over",
+    "query": "| makeresults | eval f=split(\"a=1\",\",\"), x=\"old\" | rex field=f \"a=(?<x>\\d)\" | table x",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::rex", "option::rex:field", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"x": "1"}
+    ]
+  },
+  {
+    "name": "rex: a group that did not match leaves its field",
+    "query": "| makeresults | eval x=\"old\", _raw=\"b=1\" | rex \"(a=(?<x>\\d))|(b=(?<y>\\d))\" | table x y",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"x": "old", "y": "1"}
+    ]
+  },
+  {
     "name": "rex: sed",
     "query": "index=main | rex field=ip mode=sed \"s/(\\d+)\\.(\\d+)/\\2.\\1/g\"",
     "covers": ["command::search", "command::rex", "option::rex:field", "option::rex:mode"],
@@ -3214,6 +3291,17 @@
       {"id": "6", "index": "main", "ip": "0.10.6.0"},
       {"id": "7", "index": "main", "ip": "0.10.5.0"},
       {"id": "8", "index": "main"}
+    ]
+  },
+  {
+    "name": "rex: nothing found keeps a list that is there",
+    "query": "| makeresults | eval f=split(\"b,c\",\",\"), x=split(\"p,q\",\",\") | rex field=f \"(?<x>[0-9])\" | table x",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "option::rex:field", "eval::split", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"x": ["p", "q"]}
     ]
   },
   {
