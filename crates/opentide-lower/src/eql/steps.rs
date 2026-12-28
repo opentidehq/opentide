@@ -12,16 +12,26 @@ use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::decimal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Record;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::meaning::column_of;
 #[cfg(verus_keep_ghost)]
+use super::meaning::steps::{Log, asked_at};
+#[cfg(verus_keep_ghost)]
 use super::nodes::{
     apart_from, apart_from_one, held, is_apart_from, is_same_time, lemma_apart, lemma_order_said,
-    lemma_side_gives, name_of_step, order_said, row_at, tells_always, tie_column, time_column,
+    lemma_side_gives, name_of_step, order_said, row_at, tells_always, tie_column, time_column, time_field,
 };
 use super::parts::{asked_place, conjuncts, is_same};
+#[cfg(verus_keep_ghost)]
+use super::condition::asked_of;
+#[cfg(verus_keep_ghost)]
+use super::read::events_of;
+#[cfg(verus_keep_ghost)]
+use super::category_field;
 use super::{Work, in_category};
 use crate::esql::value::stored;
 #[cfg(verus_keep_ghost)]
@@ -496,3 +506,46 @@ fn column_named(name: &str) -> String {
         stored(name)
     }
 }
+
+verus! {
+
+// The log of a run.
+impl Work<'_, '_> {
+    /// The log that a run shows this query.
+    pub(super) open(super) spec fn log_of(self, w: World) -> Log {
+        Log {
+            env: w.env,
+            own: w.module.tokenizers,
+            now: w.run.now,
+            ecs: self.lower.of_ecs(),
+            query: self.lower.source@,
+            events: events_of(w, self.names()),
+            category: category_field(self.context),
+            timestamp: time_field(self.context),
+            tiebreaker: match self.context.tiebreaker {
+                Some(name) => Some(name@),
+                None => None,
+            },
+        }
+    }
+}
+
+/// A condition is asked of the same by the log of a run as where a module reads the row.
+pub(super) proof fn lemma_asked_in_log(
+    work: Work,
+    w: World,
+    renamed: Seq<(Seq<char>, Seq<char>)>,
+    row: Record,
+)
+    ensures
+        asked_at(work.log_of(w), renamed, row) == asked_of(
+            w,
+            work.lower.of_ecs(),
+            work.lower.source@,
+            renamed,
+            row,
+        ),
+{
+}
+
+} // verus!
