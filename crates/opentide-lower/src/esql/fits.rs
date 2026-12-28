@@ -956,11 +956,14 @@ pub(super) open spec fn spans(of: Expr, r: Option<Length>) -> bool {
     calendar(meaning::span_of(of)) ==> r matches Some(Length::Months(_)))
 }
 
-/// A term of a list, as nothing where the list is empty.
+/// A term of a list, as nothing where the list is empty. A list is no longer
+/// than a count says.
 pub(super) open spec fn gives_some(of: Term, r: Val) -> bool {
     forall|w: World, at: Scope, items: Seq<Value>|
         #![trigger stays_worth(w, of, at, Value::List(items))]
-        plainly(of.formal()) && stays_worth(w, of, at, Value::List(items)) ==> stays_worth(
+        plainly(of.formal()) && stays_worth(w, of, at, Value::List(items)) && fits_64(
+            items.len() as int,
+        ) ==> stays_worth(
             w,
             r.term,
             at,
