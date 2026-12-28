@@ -785,6 +785,10 @@ pub(in crate::spl) open spec fn directive(on: On, of: plain::Directive, first: b
 /// The rows that a subsearch gives, in their order. Said elsewhere.
 pub(in crate::spl) uninterp spec fn results(on: On, of: plain::Pipeline) -> Seq<Record>;
 
+/// The names of the columns that a subsearch gives, as a search names them, where the
+/// search says them; none where it does not. Said elsewhere.
+pub(in crate::spl) uninterp spec fn columns_said(of: plain::Pipeline) -> Option<Seq<Text>>;
+
 /// The name in the search of a column of a module: one `$` less where it has two.
 pub open spec fn name_of(column: Text) -> Text {
     if column.len() > 0 && column[0] == '$' {
@@ -794,94 +798,61 @@ pub open spec fn name_of(column: Text) -> Text {
     }
 }
 
-/// Whether a column of a subsearch's row makes a term: it has a value, and its name
-/// does not begin with `_`, which the command `format` leaves out (page "Change the
-/// format of subsearch results"), `_index_earliest` too.
-pub open spec fn makes_term(c: (Text, Value)) -> bool {
-    // not measured: what an empty text in a row asks.
-    !(c.0.len() > 0 && c.0[0] == '_') && there(c.1)
-}
-
 /// Whether a column gives its value as search text, without its name: one named
 /// `search` or `query` (page "Change the format of subsearch results").
 pub open spec fn gives_text(name: Text) -> bool {
     name == "search"@ || name == "query"@
 }
 
-/// A character of a plain word of a search.
-pub open spec fn plain_mark(c: char) -> bool {
-    ||| 'a' <= c && c <= 'z'
-    ||| 'A' <= c && c <= 'Z'
-    ||| '0' <= c && c <= '9'
-    ||| c == '_' || c == '.' || c == '-'
+/// Whether a column of this name makes the whole subsearch Splunk's to say: a word of
+/// the window, search text, or a name that is no field.
+pub open spec fn unread_column(name: Text) -> bool {
+    window_word(name) || gives_text(name) || no_field(name)
 }
 
-/// A text that is one plain word of a search, and no connective.
-pub open spec fn plain_word(t: Text) -> bool {
-    &&& t.len() > 0
-    &&& forall|i: int| 0 <= i < t.len() ==> plain_mark(#[trigger] t[i])
-    &&& t != "AND"@ && t != "OR"@ && t != "NOT"@
+/// Whether a column of a subsearch's row makes a term: it has a value, also an empty
+/// text, and its name does not begin with `_` (#5244, measured: `| format` leaves it
+/// out).
+pub open spec fn makes_term(c: (Text, Value)) -> bool {
+    !(c.0.len() > 0 && c.0[0] == '_') && there(c.1)
 }
 
-/// The word that such a column puts into the search, where it is one plain word.
-/// "For multivalue fields, when you use the search field name, the first value of the
-/// field is used" (the same page), which says nothing of the kind for `query`.
-pub open spec fn word_given(name: Text, v: Value) -> Option<Text> {
-    let all = listed(one(v));
-    if all.len() == 0 || (name != "search"@ && all.len() != 1) {
-        None
-    } else {
-        match text_of(all[0]) {
-            Some(t) => if plain_word(t) {
-                Some(t)
-            } else {
-                None
-            },
-            None => None,
-        }
-    }
-}
-
-/// The term that a column makes: `name="value"`, one of them for a list, or its plain
-/// word. A name that is no field, a word of the window, and search text that is more
-/// than a plain word are Splunk's to say.
+/// The term that a column makes: `name="value"`, any one of them for a column of
+/// several values. The value is written in quotes, so a `*` is a wildcard, a network
+/// a network and an empty text a value (#5244, measured).
 pub open spec fn column_holds(on: On, c: (Text, Value)) -> bool {
-    let name = name_of(c.0);
-    if gives_text(name) && word_given(name, c.1) is Some {
-        worded(on, word_given(name, c.1)->0, Case::Ascii)
-    } else if gives_text(name) || window_word(name) || no_field(name) {
-        says_so(on.env, "search"@, seq![whole_row(on), Value::Str(name), c.1])
-    } else {
-        some_value(c.1, |x: Value| text_of(x) matches Some(t) && equals(on, name, t, true))
-    }
+    some_value(c.1, |x: Value| text_of(x) matches Some(t) && equals(on, name_of(c.0), t, true))
 }
 
-/// A row is all of its terms: none where it has no column.
+/// A row is all of its terms. A row without any is dropped, so it does not hold.
 pub open spec fn row_holds(on: On, row: Record) -> bool {
     let of = visible(row).filter(|c: (Text, Value)| makes_term(c));
     of.len() > 0 && forall|i: int| 0 <= i < of.len() ==> column_holds(on, #[trigger] of[i])
 }
 
-/// Whether a column of a subsearch may set the window: its name is a word of the
-/// window, which `format` writes as `earliest="…"` (#5530), or it gives search text
-/// that is more than a plain word, which may hold such a word.
-pub open spec fn may_set_window(c: (Text, Value)) -> bool {
-    let name = name_of(c.0);
-    window_word(name) || (gives_text(name) && word_given(name, c.1) is None)
-}
-
-/// Whether one of a subsearch's first 10000 rows has such a column.
-pub open spec fn rows_set_window(rows: Seq<Record>) -> bool {
-    exists|i: int, j: int|
-        0 <= i < rows.len() && i < 10000 && 0 <= j < visible(rows[i]).len() && makes_term(
-            #[trigger] visible(rows[i])[j],
-        ) && may_set_window(visible(rows[i])[j])
-}
-
-/// The condition that a subsearch is: one of its rows. None where it gives no row.
-/// "A subsearch gives 10000 rows" (profile, "limits").
+/// One of a subsearch's rows: nothing holds where it gives none. "A subsearch gives
+/// 10000 rows" (profile, "limits").
 pub open spec fn some_row(on: On, rows: Seq<Record>) -> bool {
     exists|i: int| 0 <= i < rows.len() && i < 10000 && row_holds(on, #[trigger] rows[i])
+}
+
+/// Whether the search says the columns of a subsearch, and each is a field.
+pub(in crate::spl) open spec fn columns_read(of: plain::Pipeline) -> bool {
+    columns_said(of) matches Some(names) && forall|i: int|
+        0 <= i < names.len() ==> !unread_column(#[trigger] names[i])
+}
+
+/// `[ ... ]`: one of its rows. One whose columns the search does not say, or with a
+/// column that is not read, is Splunk's to say.
+pub(in crate::spl) open spec fn subsearch(
+    on: On,
+    pipeline: Option<plain::Pipeline>,
+    written: Text,
+) -> bool {
+    match pipeline {
+        Some(p) if columns_read(p) => some_row(on, results(on, p)),
+        _ => splunk_says(on, "subsearch"@, written),
+    }
 }
 
 // ---- A condition
@@ -917,12 +888,7 @@ pub(in crate::spl) open spec fn truth_of(on: On, of: plain::Asked, first: bool) 
         plain::Asks::Word(written) => said(word(on, written@)),
         plain::Asks::Directive(d) => said(directive(on, d, first)),
         plain::Asks::Macro(called) => said(macro_says(on, called)),
-        plain::Asks::Rows(pipeline, written) => said(
-            match pipeline {
-                Some(p) => some_row(on, results(on, p)),
-                None => splunk_says(on, "search"@, written@),
-            },
-        ),
+        plain::Asks::Rows(pipeline, written) => said(subsearch(on, pipeline, written@)),
         plain::Asks::Unread(written) => said(splunk_says(on, "search"@, written@)),
     }
 }
@@ -1343,7 +1309,7 @@ pub(in crate::spl) open spec fn has_time_column(on: On, of: plain::Asked) -> boo
         plain::Asks::Any(parts) => exists|i: int|
             0 <= i < parts@.len() && has_time_column(on, #[trigger] parts@[i]),
         plain::Asks::Not(part) => has_time_column(on, *part),
-        plain::Asks::Rows(Some(p), _) => rows_set_window(results(on, p)),
+        plain::Asks::Rows(Some(p), _) => !columns_read(p),
         _ => false,
     }
 }
