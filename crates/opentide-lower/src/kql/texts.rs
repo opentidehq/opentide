@@ -742,9 +742,9 @@ pub(super) fn as_json(profile: &Profile, value: Term, ty: Type) -> Term {
 }
 
 /// The value that the parts of a JSON text write.
-// unproved(pending #5243): that `parse_json` of the parts is the bag is the walk's
-// (K7): it reads the grammar of `opentide_semantics::grammar` over parts that
-// `bag_key` and `as_json` write.
+// That `parse_json` of the parts is the bag is the walk's (K7): it reads the
+// grammar of `opentide_semantics::grammar` over parts that `bag_key` and `as_json`
+// write.
 pub(super) fn from_parts(parts: Vec<Term>) -> Term {
     Term::call("parse_json", vec![Term::call("concat", parts)])
 }
@@ -1756,6 +1756,13 @@ fn is_at(of: &[char], at: usize, c: char) -> bool {
             filled(t@, m) == filled(dollars(of@), m),
         r is None ==> odd_rewrite(of@),
 )]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(
+        clippy::manual_range_contains,
+        reason = "Verus reads the comparisons, not `RangeInclusive::contains`"
+    )
+)]
 fn rewritten(of: &str) -> Option<String> {
     let chars = characters(of);
     let mut out = String::new();
@@ -2053,6 +2060,20 @@ fn in_brackets(of: &[char], from: usize, to: usize) -> Option<Constant> {
             from <= k < to ==> '0' <= #[trigger] of@[k] <= '9') && n as int
             == digits_value(of@.subrange(from as int, to as int)),
 )]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(
+        clippy::manual_range_contains,
+        reason = "Verus reads the comparisons, not `RangeInclusive::contains`"
+    )
+)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(
+        clippy::cast_lossless,
+        reason = "Verus reads `as`, and the digit is below 10"
+    )
+)]
 fn digits_of(of: &[char], from: usize, to: usize) -> Option<i64> {
     if from >= to {
         return None;
@@ -2227,6 +2248,10 @@ fn escape_into(out: &mut String, c: char) {
         n < 16,
     ensures
         r == formal::hex(n as int),
+)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(clippy::cast_possible_truncation, reason = "`n` is below 16")
 )]
 fn hex_digit(n: u32) -> char {
     if n < 10 {
