@@ -9,18 +9,40 @@
 mod arithmetic;
 mod call;
 mod cased;
+#[cfg(verus_keep_ghost)]
+mod cased_proof;
 mod coded;
 mod compared;
+#[cfg(verus_keep_ghost)]
+mod compared_proof;
 mod condition;
+#[cfg(verus_keep_ghost)]
+mod condition_proof;
 mod dates;
+#[cfg(verus_keep_ghost)]
+mod dates_proof;
 mod expr;
+#[cfg(verus_keep_ghost)]
+mod expr_proof;
+#[cfg(verus_keep_ghost)]
+mod fits;
 mod lists;
+#[cfg(verus_keep_ghost)]
+mod lists_proof;
 mod matched;
+#[cfg(verus_keep_ghost)]
+mod matched_proof;
+#[cfg(verus_keep_ghost)]
+mod meaning;
 mod once;
+#[cfg(verus_keep_ghost)]
+mod once_proof;
 mod outline;
 mod same;
 mod stats;
 mod texts;
+#[cfg(verus_keep_ghost)]
+mod texts_proof;
 pub(crate) mod value;
 
 use std::sync::LazyLock;
@@ -1082,4 +1104,70 @@ fn plan_is_at(plan: &Plan) -> bool {
 
 fn stats_list(of: Term, ty: Ty) -> Term {
     expr::some_of_it(of, ty).term
+}
+
+#[cfg(test)]
+mod tests {
+    use super::expr::ecs_ty;
+    use super::value::{Ty, address, number};
+    use super::{Lowers, profile};
+    use crate::form::Constant;
+    use crate::told::filled::{is_tidy, is_tidy_test};
+
+    /// What the proof takes of the profile's data (`fits::rows_hold`).
+    #[test]
+    fn each_row_that_is_a_term_or_a_test_is_tidy_and_takes_nothing() {
+        for (of, name, row) in profile().rows() {
+            let tidy = match &row.lowers {
+                Lowers::Term(template) => is_tidy(template),
+                Lowers::Test(template) => is_tidy_test(template),
+                _ => continue,
+            };
+            assert!(tidy, "{of} {name}");
+            assert!(row.takes.is_empty() && row.absent.is_none(), "{of} {name}");
+        }
+        for operator in ["neg", "mod"] {
+            let written = profile()
+                .rows()
+                .any(|(of, name, _)| of == "operator" && name == operator);
+            assert!(written, "operator {operator}");
+        }
+    }
+
+    /// What `value::address` is taken to give of a text (`address_of`).
+    #[test]
+    fn an_address_is_the_one_elasticsearch_holds() {
+        assert_eq!(address("10.0.0.1").as_deref(), Some("10.0.0.1"));
+        assert_eq!(address("2001:DB8::1").as_deref(), Some("2001:DB8::1"));
+        assert_eq!(address("::ffff:1.2.3.4").as_deref(), Some("1.2.3.4"));
+        assert_eq!(address("10.0.0.0/8"), None);
+        assert_eq!(address("host"), None);
+    }
+
+    /// What `value::number` is taken to read.
+    #[test]
+    fn a_number_is_an_int_a_long_a_double_or_none() {
+        assert!(matches!(number("5"), Some((Constant::Int(5), Ty::Int))));
+        assert!(matches!(
+            number("3000000000"),
+            Some((Constant::Int(3_000_000_000), Ty::Long))
+        ));
+        assert!(matches!(
+            number("-2147483648"),
+            Some((Constant::Int(-2_147_483_648), Ty::Int))
+        ));
+        assert!(
+            matches!(number("1.5"), Some((Constant::Real(x), Ty::Double)) if x.to_bits() == 1.5_f64.to_bits())
+        );
+        assert!(number("9223372036854775808").is_none());
+        assert!(number("1e999").is_none());
+    }
+
+    /// What `expr::ecs_ty` is taken to say of a name.
+    #[test]
+    fn a_name_has_the_type_that_ecs_gives_it() {
+        assert_eq!(ecs_ty("process.pid"), Ty::Long);
+        assert_eq!(ecs_ty("process.name"), Ty::Text);
+        assert_eq!(ecs_ty("no.such.field"), Ty::Unknown);
+    }
 }
