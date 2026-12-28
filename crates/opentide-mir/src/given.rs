@@ -147,7 +147,9 @@ pub enum Lacks {
     Depth,
     /// Steps: it takes more than the budget allows.
     Budget,
-    /// A time or a number that 64 bits hold: this one is past them.
+    /// A time or a number that 64 bits hold: this one is past them. So is a
+    /// double of the trace or the environment that is a NaN or an infinity,
+    /// which no value is.
     Range,
     /// A module that [`check`](crate::check) accepts: this is none.
     /// [`evaluate`](crate::evaluate) takes only one that it accepts, so it never
