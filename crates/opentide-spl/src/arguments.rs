@@ -1900,9 +1900,8 @@ fn makemv(node: &SyntaxNode) -> Option<Finding> {
             tokenizer.at,
         ));
     }
-    if has("allowempty").or_else(|| has("setsv")).is_none() {
-        return None;
-    }
+    // With neither, no value has to be true or false.
+    has("allowempty").or_else(|| has("setsv"))?;
     node.children()
         .filter(|n| {
             n.kind() == K::COMMAND_OPTION
