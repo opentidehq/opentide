@@ -765,8 +765,16 @@ pub fn glob(pattern: &str) -> String {
 }
 
 /// Whether a pattern has a wildcard.
+// unproved(no-promise): it says what a wildcard is, which nothing here states.
+#[verus_spec()]
 pub fn wild(pattern: &str) -> bool {
-    pattern.contains(['*', '?'])
+    let mut found = false;
+    for c in pattern.chars() {
+        if matches!(c, '*' | '?') {
+            found = true;
+        }
+    }
+    found
 }
 
 /// A pattern as the regular expression a script makes of it. Its wildcards take
