@@ -304,7 +304,7 @@ proof fn lemma_texts_chain(a: Text, b: Text, c: Text)
 }
 
 /// Keys turn round.
-proof fn lemma_key_turn(a: Key, b: Key)
+pub(crate) proof fn lemma_key_turn(a: Key, b: Key)
     ensures
         keys(b, a) == turned(keys(a, b)),
     decreases a, 1nat, 0nat,
