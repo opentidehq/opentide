@@ -222,3 +222,39 @@ fn an_origin_is_read_like_an_argument() {
         }
     }
 }
+
+/// What `capture` gives for the named groups of a pattern.
+fn names_of(pattern: &str, dialect: Dialect, s: &str, no_match: NoMatch, all: bool) -> String {
+    let f = Function::Capture {
+        pattern: pattern.to_owned(),
+        dialect: Choice::Set(dialect),
+        case: Choice::Set(Case::Exact),
+        flags: String::new(),
+        group: Some(CaptureGroup::Named),
+        no_match: Choice::Set(no_match),
+        all: Choice::Set(all),
+        max: None,
+    };
+    made(&f, &vec![text(s)], false)
+}
+
+#[test]
+fn a_map_of_named_groups_may_hold_none_or_an_empty_text() {
+    let of = |p, s, no_match, all| names_of(p, Dialect::Pcre, s, no_match, all);
+    let (missing, empty) = (NoMatch::Missing, NoMatch::Empty);
+    // A group that matched the empty text holds it.
+    assert_eq!(of("k(?<v>[0-9]*)", "k", missing, false), "{\"v\":\"\"}");
+    // A match in which no group holds anything is still a match.
+    assert_eq!(of("x(?<v>[0-9])?", "x", missing, false), "{}");
+    assert_eq!(of("x(?<v>[0-9])?", "x x1", missing, true), "[{},{\"v\":\"1\"}]");
+    // A pattern that names no group.
+    assert_eq!(of("x", "x", missing, false), "{}");
+    assert_eq!(of("x", "7", empty, false), "{}");
+    assert_eq!(of("x", "7", missing, false), "null");
+}
+
+#[test]
+fn each_match_of_named_groups_is_read_in_oniguruma() {
+    let got = names_of("(?<k>[a-z])", Dialect::Oniguruma, "a b", NoMatch::Missing, true);
+    assert_eq!(got, "[{\"k\":\"a\"},{\"k\":\"b\"}]");
+}
