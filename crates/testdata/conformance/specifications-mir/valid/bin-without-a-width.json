@@ -1,0 +1,26 @@
+{
+  "about": "a width that is not above 0 gives missing",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          ["none", {"call": "bin", "args": [{"const": 7}], "width": 0}],
+          ["negative", {"call": "bin", "args": [{"const": 7}], "width": -5}],
+          ["no_time", {"call": "bin", "args": [{"const": "2026-01-01T00:00:00Z", "type": "time"}], "width": "0s"}],
+          ["some", {"call": "bin", "args": [{"const": 7}], "width": 5}],
+          ["from_two", {"call": "bin", "args": [{"const": 8}], "width": 5, "origin": {"const": 2}}],
+          ["no_origin", {"call": "bin", "args": [{"const": 8}], "width": 5, "origin": {"field": "nope"}}]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}}]},
+  "expect": [{"rows": [{"events": ["a"], "columns": {"some": 5, "from_two": 7}}]}]
+}

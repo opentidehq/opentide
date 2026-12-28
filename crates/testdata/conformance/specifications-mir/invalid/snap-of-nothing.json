@@ -1,0 +1,13 @@
+{
+  "about": "`snap` is above 0",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {"node": "source", "name": "events"}
+    },
+    "alert": {"schedule": {"every": "1h", "lookback": "1h", "snap": "0m"}, "unit": "row"}
+  },
+  "says": "'snap': '0m'}, 'unit': 'row'} is not valid"
+}

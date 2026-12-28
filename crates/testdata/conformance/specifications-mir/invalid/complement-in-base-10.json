@@ -1,0 +1,18 @@
+{
+  "about": "a complement has no digits in base 10",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [["x", {"call": "format_number", "args": [{"field": "n"}], "negative": "complement_32"}]]
+      }
+    },
+    "alert": null
+  },
+  "says": "'base' is a required property"
+}

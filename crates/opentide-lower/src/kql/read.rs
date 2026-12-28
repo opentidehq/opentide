@@ -1,9 +1,8 @@
 //! The parser's tree read as a [`tree::Query`]: parentheses dropped, the chains
 //! of one connective in one list, options read, and each name bound. A `let` sees
 //! the names before it, a function's body its parameters and its own `let`s, and
-//! `as X` is seen by the later stages of its pipeline and by what is inside them.
-//! Kusto binds `as X` in the whole statement: a later leg of a `union` around the
-//! pipeline reads it too, and here it does not (#5243).
+//! `as X` is seen to the end of its statement, also by other pipelines, wherever
+//! a table may stand.
 //!
 //! Verus: out of scope (rule 4): it reads `rowan` trees
 
@@ -47,13 +46,14 @@ pub(super) fn query(
         reach: Reach::default(),
         tables: BTreeSet::new(),
         numbers: 0,
+        named: BTreeSet::new(),
         lets: tree::Lets::default(),
     };
     reader.file(&file, last)
 }
 
 /// The parser's tree of a query.
-fn parsed(source: &str, dialect: Dialect) -> Result<ast::SourceFile, Refused> {
+pub(super) fn parsed(source: &str, dialect: Dialect) -> Result<ast::SourceFile, Refused> {
     let Some(root) = opentide_kql::inspect::syntax_tree(source) else {
         let first = opentide_kql::analyze(source, dialect)
             .diagnostics
@@ -181,19 +181,49 @@ fn nameless(node: &SyntaxNode) -> bool {
     tokens(node).any(|t| t.kind() == SyntaxKind::QUOTED_IDENT && name_of(&t).is_empty())
 }
 
-/// Whether a function names a parameter after its list of them. A call by its
-/// name is of a function, and a parameter is none.
-fn reads(of: &ast::FunctionDefinition, parameter: &str) -> bool {
-    let mut all = tokens(of.syntax())
-        .filter(|token| !token.text().trim().is_empty())
-        .peekable();
-    let mut times = 0;
-    while let Some(token) = all.next() {
-        let called = (all.peek()).is_some_and(|t| t.kind() == SyntaxKind::L_PAREN);
-        times += usize::from(!called && name_of(&token) == parameter);
+/// The names that what a function gives reads: those of its body, and of each of
+/// its `let`s that is one of them. A `let` that nothing reads reads nothing.
+#[derive(Default)]
+struct Read {
+    /// Every name, for the `let`s: a function among them is called.
+    all: BTreeSet<String>,
+    /// Those that are not called: a call by a parameter's name is of a function,
+    /// and a parameter is none.
+    values: BTreeSet<String>,
+}
+
+impl Read {
+    fn by(function: &ast::FunctionDefinition) -> Self {
+        let mut read = Self::default();
+        if let Some(body) = function.body() {
+            read.add(body.syntax());
+        }
+        let lets: Vec<ast::LetStatement> = function.let_statements().collect();
+        // A `let` reads those before it only.
+        for one in lets.iter().rev() {
+            let name = one.name().map(|token| name_of(&token));
+            if let (Some(name), Some(value)) = (name, one.value())
+                && read.all.contains(&name)
+            {
+                read.add(value.syntax());
+            }
+        }
+        read
     }
-    // The list itself has the name once.
-    times > 1
+
+    fn add(&mut self, of: &SyntaxNode) {
+        let mut tokens = tokens(of)
+            .filter(|token| !token.text().trim().is_empty())
+            .peekable();
+        while let Some(token) = tokens.next() {
+            let name = name_of(&token);
+            let called = (tokens.peek()).is_some_and(|t| t.kind() == SyntaxKind::L_PAREN);
+            if !called {
+                self.values.insert(name.clone());
+            }
+            self.all.insert(name);
+        }
+    }
 }
 
 /// The value of an option, as text.
@@ -281,6 +311,8 @@ struct Reader<'q> {
     /// The numbers that stand for tables.
     tables: BTreeSet<usize>,
     numbers: usize,
+    /// Those that an `as` gave.
+    named: BTreeSet<usize>,
     lets: tree::Lets,
 }
 
@@ -324,6 +356,40 @@ impl Reader<'_> {
         }
     }
 
+    /// A name where a value stands, which is never the rows that an `as` names:
+    /// it is what the name was before.
+    fn value_name(&self, token: &SyntaxToken, at: ByteSpan) -> tree::Name {
+        let name = name_of(token);
+        let rows = |stands: &Stands| match stands {
+            Stands::Given(number) => self.named.contains(number),
+            _ => false,
+        };
+        let stands = self.reach.find_but(&name, rows).clone();
+        tree::Name {
+            text: name,
+            at,
+            stands,
+        }
+    }
+
+    /// An expression where a table may stand too: a name alone is the rows that
+    /// an `as` gave it.
+    fn expr_or_rows(&mut self, of: &ast::Expr) -> tree::Expr {
+        let inner = bare(of);
+        let ast::Expr::NameRef(name) = &inner else {
+            return self.expr(of);
+        };
+        let Some(token) = name.name() else {
+            return self.expr(of);
+        };
+        let at = span(inner.syntax());
+        tree::Expr {
+            at,
+            outer: span(of.syntax()),
+            says: Says::Name(self.name(&token, at)),
+        }
+    }
+
     fn number(&mut self) -> usize {
         self.numbers += 1;
         self.numbers
@@ -338,6 +404,7 @@ impl Reader<'_> {
 
     fn let_statement(&mut self, of: &ast::LetStatement) -> Option<Rc<tree::Let>> {
         let (name, value) = (of.name()?, of.value()?);
+        let outer = self.reach.clone();
         let is = match value {
             LetValue::Expr(value) => Of::Value(self.expr(&value)),
             // The grammar reads `ago(1d)` as a table: a call may give one.
@@ -347,11 +414,14 @@ impl Reader<'_> {
             },
             LetValue::FunctionDefinition(value) => Of::Function(self.function(&value)),
         };
+        // What an `as` names is known to the end of its statement.
+        self.reach = outer;
         Some(self.define(name_of(&name), span(of.syntax()), is))
     }
 
-    /// The call that a `let`'s table is only by the grammar. A value in brackets
-    /// parses as a value: no `let` is read as a table of one.
+    /// The call, or the name of a value, that the table of a `let` or of a function
+    /// is only by the grammar. A value in brackets parses as a value: no `let` is read as a
+    /// table of one.
     fn alone(&mut self, of: &ast::TabularExpression) -> Option<tree::Expr> {
         if of.tabular_operators().next().is_some() {
             return None;
@@ -359,18 +429,42 @@ impl Reader<'_> {
         match of.tabular_source()?.tabular_primary()? {
             TabularPrimary::FunctionCall(call) => {
                 let name = name_of(&call.name()?);
-                let kinds = Kinds {
-                    catalog: self.catalog,
-                    is_table_given: &|number| self.tables.contains(&number),
-                };
-                if kinds.may_be_table(&name, self.reach.find(&name)) {
+                if self.kinds(|kinds| kinds.may_be_table(&name, self.reach.find(&name))) {
                     return None;
                 }
                 Some(self.expr(&ast::Expr::from(call)))
             }
+            TabularPrimary::TableRef(of) => {
+                let at = span(of.syntax());
+                let name = self.name(&of.table()?, at);
+                if self.names_table(&name) {
+                    return None;
+                }
+                let says = Says::Name(name);
+                Some(tree::Expr {
+                    at,
+                    outer: at,
+                    says,
+                })
+            }
             TabularPrimary::ParenTabular(of) => self.alone(&of.tabular_expression()?),
             _ => None,
         }
+    }
+
+    /// Whether a name alone is of a table: one that the query does not define
+    /// is, and so is what it defines as one.
+    fn names_table(&self, name: &tree::Name) -> bool {
+        matches!(name.stands, Stands::Nothing)
+            || self.kinds(|kinds| kinds.is_table(&name.text, &name.stands))
+    }
+
+    /// What `ask` makes of the answers to whether a name or a call is of a table.
+    fn kinds<R>(&self, ask: impl FnOnce(Kinds<'_>) -> R) -> R {
+        ask(Kinds {
+            catalog: self.catalog,
+            is_table_given: &|number| self.tables.contains(&number),
+        })
     }
 
     /// `declare query_parameters`. A rule gives none, so each is its default.
@@ -393,7 +487,9 @@ impl Reader<'_> {
     fn function(&mut self, of: &ast::FunctionDefinition) -> tree::Function {
         let outer = self.reach.clone();
         // Before any of them is in reach: a default is a literal.
-        let takes: Vec<tree::Parameter> = of.parameters().map(|p| self.parameter(&p, of)).collect();
+        let read = Read::by(of);
+        let takes: Vec<tree::Parameter> =
+            of.parameters().map(|p| self.parameter(&p, &read)).collect();
         for parameter in &takes {
             self.reach
                 .give(&parameter.name, Stands::Given(parameter.number));
@@ -404,18 +500,23 @@ impl Reader<'_> {
             .collect();
         let body = match of.body() {
             Some(LetValue::Expr(body)) => Body::Value(self.expr(&body)),
-            Some(LetValue::TabularExpression(body)) => Body::Table(self.tabular(&body)),
+            Some(LetValue::TabularExpression(body)) => match self.alone(&body) {
+                Some(value) => Body::Value(value),
+                None => Body::Table(self.tabular(&body)),
+            },
             Some(LetValue::FunctionDefinition(_)) | None => Body::Nothing,
         };
         self.reach = outer;
-        tree::Function { takes, lets, body }
+        let is_view = of.view().is_some();
+        tree::Function {
+            takes,
+            lets,
+            body,
+            is_view,
+        }
     }
 
-    fn parameter(
-        &mut self,
-        of: &ast::Parameter,
-        function: &ast::FunctionDefinition,
-    ) -> tree::Parameter {
+    fn parameter(&mut self, of: &ast::Parameter, read: &Read) -> tree::Parameter {
         let name = of.name().map(|t| name_of(&t)).unwrap_or_default();
         let ty = of.r#type();
         let number = self.number();
@@ -424,7 +525,7 @@ impl Reader<'_> {
             self.tables.insert(number);
         }
         tree::Parameter {
-            is_read: reads(function, &name),
+            is_read: read.values.contains(&name),
             name,
             number,
             ty: ty.and_then(|t| t.name()).map(|t| Type::named(t.text())),
@@ -481,7 +582,7 @@ impl Reader<'_> {
                 None => unread("toscalar"),
             },
             E::NameRef(of) => match of.name() {
-                Some(name) => Says::Name(self.name(&name, span(of.syntax()))),
+                Some(name) => Says::Name(self.value_name(&name, span(of.syntax()))),
                 None => unread("a name"),
             },
             E::Literal(of) => Says::Literal(literal_of(of)),
@@ -513,7 +614,7 @@ impl Reader<'_> {
         let lhs = self.boxed(&lhs);
         let set = match set.tabular_expression() {
             Some(table) => tree::Set::Table(Box::new(self.tabular(&table))),
-            None => tree::Set::Listed(self.exprs(set.exprs())),
+            None => tree::Set::Listed(set.exprs().map(|one| self.expr_or_rows(&one)).collect()),
         };
         Says::Among(written, lhs, set)
     }
@@ -577,7 +678,15 @@ impl Reader<'_> {
     fn call(&mut self, of: &ast::FunctionCall) -> Option<tree::Call> {
         let name = name_of(&of.name()?);
         let stands = self.reach.find(&name).clone();
-        let args = of.arguments().map(|a| self.argument(&a)).collect();
+        // Nobody knows what a function of the workspace takes.
+        let of_table = match stands.function() {
+            Some((_, of)) => of.takes.iter().any(|one| one.is_table),
+            None => self.catalog.function(&name).is_none(),
+        };
+        let args = of
+            .arguments()
+            .map(|a| self.argument(&a, of_table))
+            .collect();
         let reach = if name == "table" {
             self.reach.clone()
         } else {
@@ -592,12 +701,20 @@ impl Reader<'_> {
         })
     }
 
-    fn argument(&mut self, of: &ast::Argument) -> tree::Argument {
+    /// An argument, of a function that may take a table or takes none.
+    fn argument(&mut self, of: &ast::Argument, of_table: bool) -> tree::Argument {
         match of {
+            ast::Argument::Expr(value) if of_table => tree::Argument::Of(self.expr_or_rows(value)),
             ast::Argument::Expr(value) => tree::Argument::Of(self.expr(value)),
             ast::Argument::NamedArgument(one) => {
                 let name = one.name().map(|t| name_of(&t)).unwrap_or_default();
-                let value = one.value().map(|value| self.expr(&value));
+                let value = one.value().map(|value| {
+                    if of_table {
+                        self.expr_or_rows(&value)
+                    } else {
+                        self.expr(&value)
+                    }
+                });
                 tree::Argument::Named(name, value, span(one.syntax()))
             }
             ast::Argument::StarArg(one) => tree::Argument::Star(span(one.syntax())),
@@ -606,7 +723,6 @@ impl Reader<'_> {
     }
 
     fn tabular(&mut self, of: &ast::TabularExpression) -> tree::Tabular {
-        let outer = self.reach.clone();
         let at = span(of.syntax());
         let source = match of.tabular_source() {
             Some(source) => self.source(&source),
@@ -616,7 +732,6 @@ impl Reader<'_> {
             },
         };
         let stages = self.stages(of.tabular_operators());
-        self.reach = outer;
         tree::Tabular {
             at,
             source: Box::new(source),
@@ -844,7 +959,8 @@ impl Reader<'_> {
         }
     }
 
-    /// The stages of a pipeline, each seeing what an `as` before it names.
+    /// The stages of a pipeline. Each sees what an `as` names that is written
+    /// before it in the statement, also in another pipeline.
     fn stages(&mut self, of: impl Iterator<Item = TabularOperator>) -> Vec<tree::Stage> {
         of.map(|stage| tree::Stage {
             at: span(stage.syntax()),
@@ -958,6 +1074,7 @@ impl Reader<'_> {
         }
         let number = self.number();
         self.tables.insert(number);
+        self.named.insert(number);
         self.reach.give(&name, Stands::Given(number));
         Does::As(name, Some(number))
     }
@@ -984,8 +1101,10 @@ impl Reader<'_> {
         let (aggs, keys): (Vec<ast::ColumnItem>, Vec<ast::ColumnItem>) = of
             .column_items()
             .partition(|i| by.is_none_or(|by| i.syntax().text_range().start() < by));
-        let aggs = self.items(aggs.into_iter());
+        // Kusto reads the keys first: what an `as` in an aggregate names is not
+        // known in them, and what one in a key names is known in the aggregates.
         let keys = self.items(keys.into_iter());
+        let aggs = self.items(aggs.into_iter());
         if several_columns(&aggs) || several_columns(&keys) {
             unlowered("summarize", Keeps::Any)
         } else {
@@ -1110,9 +1229,7 @@ impl Reader<'_> {
             limit: of.limit().map(|n| self.expr(&n)),
         };
         let names = self.mentioned(inner.syntax());
-        let outer = self.reach.clone();
         let stages = self.stages(inner.tabular_operators());
-        self.reach = outer;
         Does::Apply(lists, stages, names)
     }
 
@@ -1122,7 +1239,7 @@ impl Reader<'_> {
         tokens(of)
             .filter(is_name)
             .filter(|token| seen.insert(name_of(token)))
-            .map(|token| self.name(&token, token_span(&token)))
+            .map(|token| self.value_name(&token, token_span(&token)))
             .collect()
     }
 

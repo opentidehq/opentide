@@ -344,9 +344,9 @@ fn a_type_that_only_starts_with_temporal_is_not_temporal() {
 }
 
 /// A condition of `temporal` or `temporal_ordered` counts rules, not the values of a field, so a
-/// `field` there is what the box is named for, in both alike.
+/// `field` there says nothing, as in pySigma.
 #[test]
-fn a_field_in_a_temporal_condition_is_the_fault() {
+fn a_field_in_a_temporal_condition_is_not_read() {
     let rule =
         "title: r\nname: r\nlogsource:\n  product: t\ndetection:\n  s:\n    f: a\n  condition: s\n";
     for kind in ["temporal", "temporal_ordered"] {
@@ -356,9 +356,243 @@ fn a_field_in_a_temporal_condition_is_the_fault() {
         let lowered = alone(&format!("{correlation}---\n{rule}")).unwrap();
         assert_eq!(lowered.gave_up, None, "{kind}");
         let module: serde_json::Value = serde_json::from_str(&lowered.module.write()).unwrap();
-        assert_eq!(
-            module["plans"]["main"]["box"], "correlation.condition.field",
-            "{kind}: {module}"
+        let main = &module["plans"]["main"];
+        assert_eq!(main["node"], "keep", "{kind}: {module}");
+        assert_eq!(main["input"]["node"], "sequence", "{kind}: {module}");
+        assert!(!module.to_string().contains("user"), "{kind}: {module}");
+    }
+}
+
+/// A correlation that groups by a field without a name is a box, over the rows of its rules. The
+/// rule beside it stays a filter.
+#[test]
+fn a_field_without_a_name_makes_a_box_of_its_correlation_alone() {
+    let rule = |name: &str| {
+        format!(
+            "---\ntitle: {name}\nname: {name}\nlogsource:\n  product: t\ndetection:\n  s:\n    f: {name}\n  condition: s\n"
+        )
+    };
+    let correlations = [
+        (
+            "type: event_count\n  group-by: ['']\n  condition: {gte: 2}",
+            "correlation.group-by",
+        ),
+        (
+            "type: value_count\n  group-by: [u]\n  condition: {gte: 2, field: ''}",
+            "correlation.condition.field",
+        ),
+        (
+            "type: temporal\n  group-by: [w]\n  aliases: {w: {r: ''}}",
+            "correlation.aliases",
+        ),
+    ];
+    for (correlation, name) in correlations {
+        let source = format!(
+            "title: c\ncorrelation:\n  rules: [r]\n  timespan: 1m\n  {correlation}\n{}{}",
+            rule("r"),
+            rule("beside")
         );
+        let lowered = alone(&source).unwrap();
+        assert_eq!(lowered.gave_up, None, "{correlation}");
+        assert!(lowered.mended.is_empty(), "{:?}", lowered.mended);
+        let module = lowered.module.write();
+        assert_eq!(module.matches(r#""node":"box""#).count(), 1, "{module}");
+        assert_eq!(module.matches(r#""node":"filter""#).count(), 2, "{module}");
+        assert_eq!(boxes(&module), [name], "{module}");
+    }
+}
+
+/// The names of the boxes of a module, in its order.
+fn boxes(module: &str) -> Vec<&str> {
+    let named = module.split(r#""box":""#).skip(1);
+    named.filter_map(|rest| rest.split('"').next()).collect()
+}
+
+/// Nobody says how many rows a correlation is, so not what the values of its rows add up to. The
+/// different values of them are as many, whatever the number of rows.
+#[test]
+fn what_adds_up_the_rows_of_a_correlation_is_a_box() {
+    let of = |kind: &str, rules: &str| {
+        let source = format!(
+            "title: c\ncorrelation:\n  type: {kind}\n  rules: [{rules}]\n  group-by: [u]\n  timespan: 1m\n  condition: {{gte: 1, field: n, percentile: 50}}\n---\ntitle: many\nname: many\ncorrelation:\n  type: event_count\n  rules: [r]\n  group-by: [u]\n  timespan: 1m\n  condition: {{gte: 2}}\n---\ntitle: r\nname: r\nlogsource:\n  product: t\ndetection:\n  s:\n    f: a\n  condition: s\n"
+        );
+        let lowered = alone(&source).unwrap();
+        assert_eq!(lowered.gave_up, None, "{kind}");
+        lowered.module.write()
+    };
+    for kind in ["value_sum", "value_avg", "value_median", "value_percentile"] {
+        assert_eq!(boxes(&of(kind, "many")), [kind], "{kind}");
+        assert_eq!(boxes(&of(kind, "r, many")), [kind], "{kind}");
+    }
+    assert_eq!(boxes(&of("value_count", "many")), Vec::<&str>::new());
+}
+
+/// A correlation of these entries, and a rule for each of these names, of which `a` has an id too.
+fn correlated(entries: &str, rules: &[&str]) -> String {
+    let mut source = format!("title: c\ncorrelation:\n  timespan: 1m\n  {entries}\n");
+    for name in rules {
+        let id = if *name == "a" {
+            "id: 5638f7c0-ac70-491d-8465-2a65075e0d86\n"
+        } else {
+            ""
+        };
+        source.push_str(&format!(
+            "---\ntitle: {name}\n{id}name: {name}\nlogsource:\n  product: t\ndetection:\n  s:\n    f: {name}\n  condition: s\n"
+        ));
+    }
+    source
+}
+
+/// What a module leaves out of its text, and why.
+fn left<'s>(source: &'s str, lowered: &Lowered) -> Vec<(&'s str, &'static str)> {
+    let left = lowered.left_out.iter();
+    left.map(|out| (source.get(out.at.start..out.at.end).unwrap(), out.because))
+        .collect()
+}
+
+/// An alias whose entry can have the other name of a rule that nobody supplied does not say that it
+/// leaves the rule out.
+#[test]
+fn an_alias_says_nothing_of_a_rule_that_nobody_supplied() {
+    let of = |rule: &str, entry: &str| {
+        let source = correlated(
+            &format!(
+                "type: event_count\n  rules: [{rule}]\n  group-by: [who]\n  aliases: {{who: {{{entry}: u}}}}\n  condition: {{gte: 2}}"
+            ),
+            &["a", "b"],
+        );
+        alone(&source).unwrap().module.write()
+    };
+    let unknown = "99999999-ac70-491d-8465-2a65075e0d86";
+    let module = of(unknown, "other");
+    assert!(boxes(&module).contains(&"correlation.aliases"), "{module}");
+    // Of one that is there its names are known, and so it is of a UUID in another spelling; and an
+    // entry for one that is there is for no other.
+    for (rule, entry, field) in [
+        ("a", "other", "who"),
+        ("a", "5638F7C0-AC70-491D-8465-2A65075E0D86", "u"),
+        (unknown, "99999999-AC70-491D-8465-2A65075E0D86", "u"),
+        (unknown, "b", "who"),
+    ] {
+        let module = of(rule, entry);
+        assert!(!boxes(&module).contains(&"correlation.aliases"), "{module}");
+        let reads = format!(r#""field":"{field}""#);
+        assert!(module.contains(&reads), "{field}: {module}");
+    }
+}
+
+/// A rule that nobody supplied counts once too, by its one word or the two spellings of a UUID.
+#[test]
+fn a_rule_that_nobody_supplied_counts_once() {
+    for again in [
+        "other, other",
+        "99999999-ac70-491d-8465-2a65075e0d86, 99999999-AC70-491D-8465-2A65075E0D86",
+    ] {
+        let source = correlated(
+            &format!("type: temporal\n  rules: [{again}, b]\n  condition: {{gte: 2}}"),
+            &["b"],
+        );
+        let module = alone(&source).unwrap().module.write();
+        assert_eq!(boxes(&module).len(), 1, "{module}");
+    }
+}
+
+/// A correlation of another file names each of its rules once too.
+#[test]
+fn a_correlation_of_the_context_names_a_rule_once() {
+    let inner = |rules: &str| {
+        let text = correlated(
+            &format!("type: temporal\n  rules: [{rules}]\n  condition: {{gte: 2}}"),
+            &[],
+        );
+        text.replacen("title: c\n", "title: inner\nname: inner\n", 1)
+    };
+    let module = |rules: &str| {
+        let source = correlated(
+            "type: temporal\n  rules: [inner, b]\n  condition: {gte: 2}",
+            &["a", "b"],
+        );
+        let beside = inner(rules);
+        let context = Context {
+            files: &[("inner.yml", beside.as_str())],
+            ..Context::default()
+        };
+        lower(&source, &context).unwrap().module.write()
+    };
+    let shape = |module: &str| module.matches(r#""node":"#).count();
+    let once = module("a, b");
+    let twice = module("a, 5638f7c0-ac70-491d-8465-2a65075e0d86, b");
+    assert_eq!(shape(&once), shape(&twice), "{twice}");
+    assert_eq!(boxes(&twice), Vec::<&str>::new());
+}
+
+/// Only a condition that holds for all rules and not for one by itself says what the order of a
+/// `temporal_ordered` asks for, and none does where a rule comes again.
+#[test]
+fn a_condition_that_leaves_the_order_open_is_a_question() {
+    let of = |rules: &str, condition: &str| {
+        let source = correlated(
+            &format!("type: temporal_ordered\n  rules: [{rules}]\n  condition: {{{condition}}}"),
+            &["a", "b", "c"],
+        );
+        let module = alone(&source).unwrap().module.write();
+        !boxes(&module).is_empty()
+    };
+    for asked in ["gte: 2", "gte: 3", "gt: 1, lte: 3", "eq: 3"] {
+        assert!(!of("a, b, c", asked), "{asked}");
+    }
+    for open in ["gte: 1", "lte: 3", "lt: 3", "eq: 2", "gte: 4"] {
+        assert!(of("a, b, c", open), "{open}");
+    }
+    let id = "5638f7c0-ac70-491d-8465-2a65075e0d86";
+    assert!(of("a, b, a", "gte: 2"));
+    assert!(of(&format!("a, {id}, b"), "gte: 3"));
+}
+
+/// What the plan of a correlation does not read is told, with why.
+#[test]
+fn what_a_correlation_does_not_read_is_left_out() {
+    let of = |entries: &str| {
+        let source = correlated(entries, &["a", "b", "c"]);
+        let lowered = alone(&source).unwrap();
+        let left = left(&source, &lowered);
+        let own = |text: &str| !text.starts_with("title: ");
+        let mine = left.into_iter().filter(|(text, _)| own(text));
+        mine.map(|(text, why)| (text.to_owned(), why))
+            .collect::<Vec<_>>()
+    };
+    let field = "a type that counts events or rules reads no field";
+    for kind in ["event_count", "temporal", "temporal_ordered"] {
+        let left = of(&format!(
+            "type: {kind}\n  rules: [a, b]\n  condition: {{gte: 2, field: v}}"
+        ));
+        assert_eq!(left, [("v".to_owned(), field)], "{kind}");
+    }
+    assert_eq!(
+        of("type: value_count\n  rules: [a, b]\n  condition: {gte: 2, field: v}"),
+        []
+    );
+    let id = "5638f7c0-ac70-491d-8465-2a65075e0d86";
+    assert_eq!(
+        of(&format!("type: temporal\n  rules: [a, {id}, b, c]")),
+        [(id.to_owned(), "`rules` names this rule before")]
+    );
+    assert_eq!(of("type: temporal_ordered\n  rules: [a, b, a, c]"), []);
+    let ordered = of("type: temporal_ordered\n  rules: [a, b, c]\n  condition: {gte: 2}");
+    assert_eq!(ordered.len(), 1, "{ordered:?}");
+    assert!(ordered[0].0.contains("{gte: 2}"), "{ordered:?}");
+    assert_eq!(
+        of("type: temporal_ordered\n  rules: [a, b, c]\n  condition: {gte: 3}"),
+        []
+    );
+    // Of a box the whole correlation is asked.
+    for boxed in [
+        "type: temporal_ordered\n  rules: [a, b, c]\n  group-by: ['']\n  condition: {gte: 2}",
+        "type: temporal\n  rules: [a, b, c]\n  group-by: ['']\n  condition: {gte: 2, field: v}",
+        "type: temporal_ordered\n  rules: [a, b, a, c]\n  condition: {gte: 2, field: v}",
+        "type: event_count\n  rules: [a, b, c]\n  condition: {field: v}",
+        "type: temporal\n  rules: [a, 5638f7c0-ac70-491d-8465-2a65075e0d86, b, c]\n  group-by: ['']",
+    ] {
+        assert_eq!(of(boxed), [], "{boxed}");
     }
 }

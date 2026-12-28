@@ -1,0 +1,25 @@
+{
+  "about": "an empty list compared as one value is undecided, and with no values any is false and all true whatever is tested",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          ["whole", {"bool": {"test": {"const": 1}, "op": "eq", "values": [{"field": "none"}], "missing": false, "elements": "whole", "negated": true}}],
+          ["any_of_empty", {"bool": {"test": {"field": "none"}, "op": "eq", "values": [], "missing": "unknown"}}],
+          ["all_of_empty", {"bool": {"test": {"field": "none"}, "op": "eq", "values": [], "missing": "unknown", "match": "all"}}],
+          ["not_in_nothing", {"bool": {"test": {"field": "nope"}, "op": "eq", "values": [], "missing": "unknown", "negated": true}}],
+          ["both", {"bool": {"test": {"field": "l"}, "op": "eq", "values": [{"field": "nope"}], "missing": false, "both_missing": true, "elements": "single"}}]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"none": [], "l": [1, 2]}}]},
+  "expect": [{"rows": [{"events": ["a"], "columns": {"whole": false, "any_of_empty": false, "all_of_empty": true, "not_in_nothing": true, "both": true}}]}]
+}

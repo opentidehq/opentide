@@ -3739,6 +3739,7 @@ dependencies = [
  "opentide-lucene",
  "opentide-s1ql",
  "opentide-schema",
+ "opentide-semantics",
  "opentide-sigma",
  "opentide-spec",
  "opentide-spl",

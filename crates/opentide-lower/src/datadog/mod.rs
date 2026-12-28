@@ -22,6 +22,7 @@ pub mod number;
 pub mod place;
 pub mod scan;
 pub mod values;
+pub mod word;
 pub mod words;
 
 use std::sync::LazyLock;

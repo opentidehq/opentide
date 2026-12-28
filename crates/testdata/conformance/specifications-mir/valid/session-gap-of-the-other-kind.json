@@ -1,0 +1,63 @@
+{
+  "about": "a number gap measures nothing between two times, and a duration none between two numbers: one session",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "union",
+        "tag": "from",
+        "inputs": [
+          {
+            "node": "map",
+            "keep": ["n"],
+            "set": [],
+            "input": {
+              "node": "session",
+              "input": {"node": "source", "name": "events"},
+              "partition": [],
+              "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+              "time": {"field": "$time"},
+              "edge": "stays",
+              "as": "n",
+              "max_gap": 1,
+              "max_span": 1
+            }
+          },
+          {
+            "node": "map",
+            "keep": ["n"],
+            "set": [],
+            "input": {
+              "node": "session",
+              "input": {"node": "source", "name": "events"},
+              "partition": [],
+              "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+              "time": {"field": "v"},
+              "edge": "stays",
+              "as": "n",
+              "max_gap": "1s",
+              "max_span": "1s"
+            }
+          }
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"v": 1}}, {"id": "b", "source": "events", "time": "2026-01-01T11:30:00Z", "fields": {"v": 100}}]
+  },
+  "expect": [
+    {
+      "rows": [
+        {"events": ["a"], "columns": {"from": 0, "n": 1}},
+        {"events": ["b"], "columns": {"from": 0, "n": 1}},
+        {"events": ["a"], "columns": {"from": 1, "n": 1}},
+        {"events": ["b"], "columns": {"from": 1, "n": 1}}
+      ]
+    }
+  ]
+}
