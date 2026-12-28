@@ -978,6 +978,7 @@ fn options_and_commas(p: &mut Parser<'_>) -> bool {
 }
 
 /// One option, or the commas here; whether there was one.
+#[cfg_attr(verus_keep_ghost, verus_verify(spinoff_prover))]
 #[verus_spec(r =>
     requires
         ready(*old(p)),

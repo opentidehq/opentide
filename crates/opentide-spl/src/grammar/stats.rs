@@ -559,7 +559,7 @@ pub open spec fn arguments_end(t: Seq<Tok>, i: int, chart: bool) -> Option<int>
 /// `"stats" arguments?`, at the command: of the chart family (`chart`, `timechart`), `geostats`, or
 /// neither (`stats`, which alone takes no arguments at all).
 pub open spec fn stats_command(t: Seq<Tok>, i: int, chart: bool, geo: bool) -> Option<int>
-    decreases left(t, i), 29nat,
+    decreases left(t, i), 30nat,
 {
     if !chart && !geo && stage_end(t, i + 1) {
         Some(i + 1)
