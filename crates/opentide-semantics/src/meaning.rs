@@ -847,6 +847,48 @@ pub open spec fn said_of_one(
     }
 }
 
+/// A call that fails with `missing` leaves the row with its events, "every
+/// column of `sets`" `missing` and every other column as it was.
+proof fn lemma_a_failed_call_leaves_missing(may_drop: bool, names: Seq<Text>, t: Tuple, c: Text)
+    ensures
+        said_of_one(Reply::Fails(OnFailure::Missing), may_drop, Some(names), t) matches Ok(all)
+            && all.len() == 1 && all[0].behind == t.behind && value_at(all[0].row, c) == (
+        if names.contains(c) {
+            Value::Missing
+        } else {
+            value_at(t.row, c)
+        }),
+{
+    reveal(said_of_one);
+    let set = added(Value::Missing, Some(names));
+    crate::kept_columns::lemma_over(t.row, set, c);
+    lemma_holds_named(set, c);
+    crate::demand::lemma_place(set, c);
+    assert forall|i: int| 0 <= i < names.len() implies (#[trigger] set[i]).0 == names[i] by {}
+    if names.contains(c) {
+        let i = choose|i: int| 0 <= i < names.len() && names[i] == c;
+        assert(set[i].0 == c);
+    }
+}
+
+/// A record holds a name exactly when one of its columns has it.
+proof fn lemma_holds_named(r: Record, c: Text)
+    ensures
+        holds(r, c) == exists|i: int| 0 <= i < r.len() && (#[trigger] r[i]).0 == c,
+    decreases r.len(),
+{
+    if r.len() > 0 {
+        let rest = r.drop_last();
+        lemma_holds_named(rest, c);
+        crate::demand::lemma_place(rest, c);
+        if holds(rest, c) {
+            let i = choose|i: int| 0 <= i < rest.len() && (#[trigger] rest[i]).0 == c;
+            assert(r[i] == rest[i]);
+        }
+        assert forall|i: int| 0 <= i < rest.len() implies #[trigger] r[i] == rest[i] by {}
+    }
+}
+
 /// The table of a box. "With `rows: each` or `some` it answers row by row: a
 /// row keeps its columns and its events and gains `sets`, and `some` may leave
 /// rows out", by an answer that is `missing`. "A box's row [has] any of its
