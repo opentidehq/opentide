@@ -1651,6 +1651,25 @@ proof fn lemma_same_place(x: Search, ties: StepTies, a: Entry, b: Entry, other: 
 {
 }
 
+/// Without its last row, each row of an occurrence is still before the next.
+proof fn lemma_front_before(x: Search, found: Found)
+    requires
+        each_before(x, found),
+        found.len() > 0,
+    ensures
+        each_before(x, found.drop_last()),
+{
+    let front = found.drop_last();
+    assert forall|i: int, j: int| 0 <= i && j == i + 1 && j < front.len() implies before(
+        x,
+        x.seq.ties,
+        #[trigger] front[i],
+        #[trigger] front[j],
+    ) by {
+        assert(front[i] == found[i] && front[j] == found[j]);
+    }
+}
+
 /// Where each row of an occurrence is before the next, its first row is the
 /// first of them under every way to treat ties.
 proof fn lemma_first_end(x: Search, found: Found, ties: StepTies)
@@ -1666,17 +1685,7 @@ proof fn lemma_first_end(x: Search, found: Found, ties: StepTies)
     let n = found.len();
     if n > 1 {
         let front = found.drop_last();
-        assert(each_before(x, front)) by {
-            assert forall|i: int, j: int|
-                0 <= i && j == i + 1 && j < front.len() implies before(
-                x,
-                x.seq.ties,
-                #[trigger] front[i],
-                #[trigger] front[j],
-            ) by {
-                assert(front[i] == found[i] && front[j] == found[j]);
-            }
-        }
+        lemma_front_before(x, found);
         lemma_first_end(x, front, ties);
         assert(front[0] == found[0]);
         lemma_each_earlier(x, found, 0, n - 1);
@@ -1707,17 +1716,7 @@ proof fn lemma_last_end(x: Search, found: Found, ties: StepTies)
         assert(found[0] == last);
     } else {
         let front = found.drop_last();
-        assert(each_before(x, front)) by {
-            assert forall|i: int, j: int|
-                0 <= i && j == i + 1 && j < front.len() implies before(
-                x,
-                x.seq.ties,
-                #[trigger] front[i],
-                #[trigger] front[j],
-            ) by {
-                assert(front[i] == found[i] && front[j] == found[j]);
-            }
-        }
+        lemma_front_before(x, found);
         assert forall|i: int| 0 <= i < front.len() implies (#[trigger] front[i]).place.len()
             == x.seq.order.len() by {
             assert(front[i] == found[i]);
