@@ -28,7 +28,7 @@ use super::value::address_of;
 use super::value::{Ty, Val, address, versioned};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Constant, Op, Predicate, Term};
+use crate::form::{Constant, Op, Predicate, Term, Unknown};
 #[cfg(verus_keep_ghost)]
 use crate::made::{plainly, says_term};
 use crate::texts::time::instant;
@@ -122,7 +122,10 @@ impl Lower<'_> {
         }
         let time = instant(says).is_some();
         if time || address(says).is_some() {
-            return date_or_address(left, operator, right, time);
+            // Four numbers are a version too: where the value is no address,
+            // its order goes by the mapping.
+            let why = (!time && versioned(says)).then(|| self.unknown("mapping", left.column()));
+            return date_or_address(left, operator, right, time, why);
         }
         if versioned(says) {
             let why = self.unknown("mapping", left.column());
@@ -203,9 +206,16 @@ fn addresses(operator: Compare, left: Val, right: Val) -> Predicate {
 }
 
 /// The order of a field nobody gave the type of and a text that is a date
-/// (`time`) or an address.
+/// (`time`) or an address. Where the value is neither, the texts are ordered,
+/// or, with `why`, the mapping may order them otherwise.
 // unproved(pending #5242)
-fn date_or_address(left: Val, operator: Compare, right: Val, time: bool) -> Predicate {
+fn date_or_address(
+    left: Val,
+    operator: Compare,
+    right: Val,
+    time: bool,
+    why: Option<Unknown>,
+) -> Predicate {
     let (word, ty) = if time {
         ("time", Ty::Time)
     } else {
@@ -220,8 +230,13 @@ fn date_or_address(left: Val, operator: Compare, right: Val, time: bool) -> Pred
         addresses(operator, left.again(), typed)
     };
     let typed = Term::bool(typed);
-    let plain = Term::bool(test(left, op_of(operator), vec![right]));
-    Predicate::truth(Term::choose(vec![(is, typed)], Some(plain)))
+    let boxed = why.map(|why| (why, boxed_order(operator, &left, &right)));
+    let plain = test(left, op_of(operator), vec![right]);
+    let plain = match boxed {
+        Some((why, boxed)) => Predicate::open(&why, plain, boxed),
+        None => plain,
+    };
+    Predicate::truth(Term::choose(vec![(is, typed)], Some(Term::bool(plain))))
 }
 
 /// A test that is unknown on a missing value and on a list.

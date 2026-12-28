@@ -424,6 +424,26 @@ fn a_casing_compared_with_a_computed_text_is_asked_as_it_is_written() {
     }
 }
 
+/// `"10.0.0.0"` is an address and a version, and a version is not ordered as a
+/// text is: only the mapping says which a value that is no address has.
+#[test]
+fn the_order_of_an_address_that_is_also_a_version_goes_by_the_mapping() {
+    for (query, open) in [
+        (r#"v < "10.0.0.0""#, true),
+        (r#""10.0.0.0" >= v"#, true),
+        (r#"v < "fe80::1""#, false),
+        (r#"v < "2024-01-01""#, false),
+    ] {
+        let query = format!("FROM t | WHERE {query}");
+        let module = lower(&query, Context::default()).unwrap().module.write();
+        assert_eq!(
+            module.contains(r#""id":"esql:mapping:v""#),
+            open,
+            "{query}: {module}"
+        );
+    }
+}
+
 /// The engine makes one `IN` of the tests of one casing for two texts in an
 /// `OR`, and computes the casing. It rewrites a comparison wherever it stands,
 /// so one within another operand of several is read as it is read alone.
