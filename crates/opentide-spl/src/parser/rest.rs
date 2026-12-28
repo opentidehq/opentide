@@ -530,14 +530,41 @@ fn limits(p: &mut Parser<'_>) {
     decreases old(p)@.left(), 30nat,
 )]
 fn filtered(p: &mut Parser<'_>) {
-    proof! { reveal(super::lexed); }
     if kw(p, "where") {
         p.bump_as(K::WHERE_KW.raw());
-        if !search::starts_expression(p) {
-            p.error("expected a search term");
+        proof_decl!{ let ghost mid = p@; }
+        lookup_terms(p);
+        proof!{
+            let t = old(p)@.toks;
+            let i = old(p)@.pos;
+            if !p@.cut() {
+                assert(mid.pos == i + 1);
+                assert(mid.toks == t);
+                assert(w::keyword(t, i, "where"@));
+                assert(gr::filtered(t, i) == gr::lookup_terms(t, i + 1));
+            }
+            assert(p@.follows(old(p)@));
+            assert(p@.level(old(p)@));
+            assert(p@.reads(old(p)@, gr::filtered(t, i)));
         }
-        search::search_expression_of_lookup(p);
     }
+}
+
+/// The terms after that `where`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, gr::lookup_terms(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 29nat,
+)]
+fn lookup_terms(p: &mut Parser<'_>) {
+    proof! { reveal(super::lexed); }
+    if !search::starts_expression(p) {
+        p.error("expected a search term");
+    }
+    search::search_expression_of_lookup(p);
 }
 
 /// `outputlookup [options] table [options]`.

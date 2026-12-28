@@ -436,8 +436,17 @@ pub open spec fn filtered(t: Seq<Tok>, i: int) -> Option<int>
 {
     if !keyword(t, i, "where"@) {
         Some(i)
-    } else if starts_search(t, i + 1) {
-        search(t, i + 1, false, true)
+    } else {
+        lookup_terms(t, i + 1)
+    }
+}
+
+/// The terms after that `where`.
+pub open spec fn lookup_terms(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 29nat,
+{
+    if starts_search(t, i) {
+        search(t, i, false, true)
     } else {
         None
     }
