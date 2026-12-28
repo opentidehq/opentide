@@ -1,0 +1,1 @@
+- **ES|QL's `integer` arithmetic stops at 32 bits** ([#5242](https://github.com/opentidehq/opentide/issues/5242)). A sum, difference, product, negation, `ABS` or `MV_SUM` past it is null, and the smallest `integer` or `long` divided by -1 is that number again, as in Elasticsearch.

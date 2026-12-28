@@ -6,6 +6,7 @@ use opentide_core::ByteSpan;
 use opentide_esql::reading::{Call, Expr, Kind, Says};
 use opentide_mir::Kind as Is;
 
+use super::arithmetic::within_32_bits;
 use super::compared::converted;
 use super::expr::{Lower, Stands, constant, pure, pure_of, some_of_it, terms, uppercase, whole};
 #[cfg(verus_keep_ghost)]
@@ -245,6 +246,12 @@ impl Lower<'_> {
             ty
         };
         let term = bound(term, held);
+        // Of `integer`s these two may leave 32 bits.
+        let term = if (name == "abs" || name == "mv_sum") && matches!(ty, Ty::Int) {
+            within_32_bits(term)
+        } else {
+            term
+        };
         Val { term, ty, one }
     }
 

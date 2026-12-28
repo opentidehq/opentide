@@ -25,7 +25,8 @@ use super::fits::{
 use super::meaning::{self, Asked};
 use super::once::{bound, held};
 use super::value::{Length, Ty, Val, number};
-use crate::form::{Constant, Duration, Term, copy};
+use crate::form::{Constant, Duration, Op, Predicate, Term, copy};
+use crate::words::Truth;
 #[cfg(verus_keep_ghost)]
 use crate::told::filled::stays_worth;
 #[cfg(verus_keep_ghost)]
@@ -61,14 +62,20 @@ impl Lower<'_> {
             return r;
         }
         let of = self.value(operand, stands);
-        if matches!(of.ty, Ty::Int | Ty::Unknown) {
+        if matches!(of.ty, Ty::Unknown) {
             self.narrow = true;
         }
         let (ty, one) = (of.ty, of.one);
         proof_decl! { let ghost asked = of; }
         let negated = self.filled("operator", "neg", "-", vec![of]);
+        // The smallest `integer` has no number on the other side of 0.
+        let term = if matches!(ty, Ty::Int) {
+            within_32_bits(negated.term)
+        } else {
+            negated.term
+        };
         let r = Val {
-            term: negated.term,
+            term,
             ty,
             one,
         };
@@ -125,9 +132,11 @@ impl Lower<'_> {
         } else {
             left.ty.with(right.ty)
         };
-        if matches!(ty, Ty::Int | Ty::Unknown) && !(left.literal() && right.literal()) {
+        if matches!(ty, Ty::Unknown) {
             self.narrow = true;
         }
+        // A sum, a difference and a product of `integer`s may leave 32 bits.
+        let room = !matches!(ty, Ty::Int) || has_room(&left, operator, &right);
         let term = match operator {
             Sign::Minus => Term::call("subtract", vec![left.term, right.term]),
             Sign::Times => Term::call("multiply", vec![left.term, right.term]),
@@ -136,7 +145,8 @@ impl Lower<'_> {
                 return Val::one(of.term, ty);
             }
             Sign::Over => match ty {
-                Ty::Int | Ty::Long => divided(&left, &right, "truncate"),
+                Ty::Int => whole_quotient(left, right, i64::from(i32::MIN)),
+                Ty::Long => whole_quotient(left, right, i64::MIN),
                 Ty::Double => divided(&left, &right, "real"),
                 _ => {
                     // One answer for each pair of fields that decide it.
@@ -149,6 +159,11 @@ impl Lower<'_> {
                 }
             },
             Sign::Plus => Term::call("add", vec![left.term, right.term]),
+        };
+        let term = if room || matches!(operator, Sign::Over) {
+            term
+        } else {
+            within_32_bits(term)
         };
         Val::one(term, ty)
     }
@@ -516,6 +531,58 @@ pub fn negated_number(written: &str) -> String {
     of.push_str(written);
     proof! { assert(of@ =~= seq!['-'] + written@); }
     of
+}
+
+/// 2 to the 32nd. A whole number times it has 64 bits exactly where the number
+/// has 32.
+const SPREAD: i64 = 0x1_0000_0000;
+
+/// A whole number as `integer` has it: null past 32 bits. A module computes with
+/// 64, so the number is multiplied by [`SPREAD`] and divided by it again. That
+/// writes it once, however large it is.
+pub(super) fn within_32_bits(of: Term) -> Term {
+    let spread = Term::call("multiply", vec![of, whole(SPREAD)]);
+    Term::call("divide", vec![spread, whole(SPREAD)]).with("result", "truncate")
+}
+
+/// Whether two numbers that the query writes out have a sum, difference or
+/// product of 32 bits.
+fn has_room(left: &Val, operator: Sign, right: &Val) -> bool {
+    let (Some(a), Some(b)) = (left.int(), right.int()) else {
+        return false;
+    };
+    let result = match operator {
+        Sign::Plus => a.checked_add(b),
+        Sign::Minus => a.checked_sub(b),
+        Sign::Times => a.checked_mul(b),
+        Sign::Over | Sign::Modulo => None,
+    };
+    matches!(result, Some(n) if -0x8000_0000 <= n && n <= 0x7fff_ffff)
+}
+
+/// Two whole numbers divided, cut toward zero. The smallest number of their
+/// type by -1 is itself, which neither `integer` nor the 64 bits of a module
+/// would give.
+fn whole_quotient(left: Val, right: Val, least: i64) -> Term {
+    if matches!(left.int(), Some(n) if n != least) || matches!(right.int(), Some(n) if n != -1) {
+        return divided(&left, &right, "truncate");
+    }
+    let (sides, held) = held(vec![left, right]);
+    let wraps = Predicate::all(vec![
+        is_one_number(&sides[0].term, least),
+        is_one_number(&sides[1].term, -1),
+    ]);
+    let quotient = divided(&sides[0], &sides[1], "truncate");
+    bound(
+        Term::choose(vec![(wraps, whole(least))], Some(quotient)),
+        held,
+    )
+}
+
+/// Whether a value is this number. A list of several is none.
+fn is_one_number(of: &Term, number: i64) -> Predicate {
+    let numbers = vec![whole(number)];
+    Predicate::test(of.again(), Op::Eq(None), numbers, Truth::False).with("elements", "single")
 }
 
 /// One side by the other.
