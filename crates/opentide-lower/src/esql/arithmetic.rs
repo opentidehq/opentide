@@ -17,15 +17,14 @@ use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::{
-    Operation, arithmetic, divide, fraction, int_value, operand, ratio,
-    towards_zero,
+    Operation, arithmetic, divide, fraction, int_value, operand, ratio, towards_zero,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{digits_value, leading, read_number, unsigned};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Value, one};
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Value, one};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::Quotient;
 
@@ -40,24 +39,24 @@ use super::fits::{
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
+use super::once::{bound, held};
 #[cfg(verus_keep_ghost)]
 use super::texts_proof::lemma_one_option;
-use super::once::{bound, held};
 use super::value::{Length, Ty, Val, number};
-use crate::form::{Constant, Duration, Op, Predicate, Term, copy};
-use crate::words::Truth;
 #[cfg(verus_keep_ghost)]
 use crate::called::{comes_out, lemma_call_worth, lemma_called, made_call};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
+use crate::form::{Constant, Duration, Op, Predicate, Term, copy};
 #[cfg(verus_keep_ghost)]
 use crate::made::{call_json, each, plainly, put_in, says_function, says_term, terms_say};
 #[cfg(verus_keep_ghost)]
 use crate::told::filled::{elsewhere, stays_worth};
 #[cfg(verus_keep_ghost)]
-use crate::told::worth;
-#[cfg(verus_keep_ghost)]
 use crate::told::value_in;
+#[cfg(verus_keep_ghost)]
+use crate::told::worth;
+use crate::words::Truth;
 use vstd::prelude::*;
 
 #[verus_verify]
@@ -101,11 +100,7 @@ impl Lower<'_> {
         } else {
             negated.term
         };
-        let r = Val {
-            term,
-            ty,
-            one,
-        };
+        let r = Val { term, ty, one };
         proof! {
             reveal_strlit("neg");
             reveal_strlit("mod");
@@ -828,6 +823,7 @@ pub(super) fn within_32_bits(of: Term) -> Term {
 
 /// Whether two numbers that the query writes out have a sum, difference or
 /// product of 32 bits.
+// unproved(pending #5242)
 fn has_room(left: &Val, operator: Sign, right: &Val) -> bool {
     let (Some(a), Some(b)) = (left.int(), right.int()) else {
         return false;
@@ -838,12 +834,13 @@ fn has_room(left: &Val, operator: Sign, right: &Val) -> bool {
         Sign::Times => a.checked_mul(b),
         Sign::Over | Sign::Modulo => None,
     };
-    matches!(result, Some(n) if -0x8000_0000 <= n && n <= 0x7fff_ffff)
+    matches!(result, Some(n) if (-0x8000_0000..=0x7fff_ffff).contains(&n))
 }
 
 /// Two whole numbers divided, cut toward zero. The smallest number of their
 /// type by -1 is itself, which neither `integer` nor the 64 bits of a module
 /// would give.
+// unproved(pending #5242)
 fn whole_quotient(left: Val, right: Val, least: i64) -> Term {
     if told_apart(&left, &right, least) {
         return divided(&left, &right, "truncate");
@@ -854,11 +851,13 @@ fn whole_quotient(left: Val, right: Val, least: i64) -> Term {
 
 /// Whether a number that the query writes says that one side is not the
 /// smallest number or the other not -1.
+// unproved(pending #5242)
 fn told_apart(left: &Val, right: &Val, least: i64) -> bool {
     matches!(left.int(), Some(n) if n != least) || matches!(right.int(), Some(n) if n != -1)
 }
 
 /// The same of two sides that a module writes as they are.
+// unproved(pending #5242)
 fn truncated_quotient(left: &Val, right: &Val, least: i64) -> Term {
     let quotient = divided(left, right, "truncate");
     if told_apart(left, right, least) {
@@ -872,6 +871,7 @@ fn truncated_quotient(left: &Val, right: &Val, least: i64) -> Term {
 }
 
 /// Whether a value is this number. A list of several is none.
+// unproved(pending #5242)
 fn is_one_number(of: &Term, number: i64) -> Predicate {
     let numbers = vec![whole(number)];
     Predicate::test(of.again(), Op::Eq(None), numbers, Truth::False).with("elements", "single")

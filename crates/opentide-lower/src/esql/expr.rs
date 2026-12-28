@@ -27,10 +27,11 @@ use super::expr_proof::{
 };
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    agrees_cast, agrees_interval, calendar, cast_named, casts, chain_step, cols_of, column_of,
-    everywhere, fits, fits_64, gives_chain, gives_column, gives_constant, gives_each, gives_expr,
-    gives_opaque, gives_some, keeps, known_of, column_in, mapping_of, lemma_absent, lemma_first, lemma_leading,
-    named_type, negates, refused, representable, said_single, spans, typed,
+    agrees_cast, agrees_interval, calendar, cast_named, casts, chain_step, cols_of, column_in,
+    column_of, everywhere, fits, fits_64, gives_chain, gives_column, gives_constant, gives_each,
+    gives_expr, gives_opaque, gives_some, keeps, known_of, lemma_absent, lemma_first,
+    lemma_leading, mapping_of, named_type, negates, refused, representable, said_single, spans,
+    typed,
 };
 #[cfg(verus_keep_ghost)]
 use super::lists_proof::lemma_above_none;
@@ -43,13 +44,13 @@ use super::texts_proof::lemma_choose_one;
 use super::value::doubled;
 use super::value::{Length, Ty, Val, length, length_of, number, stored};
 #[cfg(verus_keep_ghost)]
+use crate::called::how_many;
+#[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{
     Aggregate, Argument, Boxed, Constant, Duration, Json, Op, Predicate, Term, Unknown, Why, copy,
     list,
 };
-#[cfg(verus_keep_ghost)]
-use crate::called::how_many;
 #[cfg(verus_keep_ghost)]
 use crate::made::{plainly, says, says_term};
 use crate::session::Session;

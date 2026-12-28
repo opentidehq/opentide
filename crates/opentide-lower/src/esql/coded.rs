@@ -1,6 +1,6 @@
 //! The functions whose lowering goes by what the query writes, and `CASE`.
 //!
-//! Verus: pending #5242 for `case`.
+//! Verus: pending #5242
 
 use opentide_core::ByteSpan;
 use opentide_esql::reading::Expr;
@@ -21,20 +21,20 @@ use super::expr::{Lower, Stands};
 #[cfg(verus_keep_ghost)]
 use super::expr_proof::lemma_as_value;
 #[cfg(verus_keep_ghost)]
+use super::fits::with_type;
+#[cfg(verus_keep_ghost)]
 use super::fits::{
-    agrees_call, agrees_case_types, agrees_match, calls, cols_of, covered, fits, gives_box, gives_call,
-    gives_expr, keeps, shaped, steady, truth_match, typed, whole_literal, written_only,
+    agrees_call, agrees_case_types, agrees_match, calls, cols_of, covered, fits, gives_box,
+    gives_call, gives_expr, keeps, shaped, steady, truth_match, typed, whole_literal, written_only,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
 use super::value::{Ty, Val};
 #[cfg(verus_keep_ghost)]
-use super::fits::with_type;
-#[cfg(verus_keep_ghost)]
 use crate::form::Predicate;
+use crate::form::Term;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::Term;
 #[cfg(verus_keep_ghost)]
 use crate::made::{plainly, says, says_term};
 #[cfg(verus_keep_ghost)]
