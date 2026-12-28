@@ -822,7 +822,6 @@ pub(super) open spec fn waits(of: Expr) -> bool {
         Says::List(_) => true,
         Says::Cast(..) => true,
         Says::Chain(..) => true,
-        Says::Minus(x) => !(x.says matches Says::Number(s) && !refused(seq!['-'] + s@)),
         _ => false,
     }
 }

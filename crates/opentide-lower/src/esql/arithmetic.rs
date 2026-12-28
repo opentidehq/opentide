@@ -6,6 +6,8 @@ use opentide_esql::reading::{Expr, Says, Sign};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::alike::lemma_word;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::get;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Fate, Scope, Stop, taken};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{call, function};
@@ -30,12 +32,15 @@ use opentide_semantics::words::Quotient;
 
 use super::expr::{Lower, Stands, constant, pure, whole};
 #[cfg(verus_keep_ghost)]
+use super::expr_proof::lemma_bare_plain;
+#[cfg(verus_keep_ghost)]
 use super::fits::{
     agrees_chain_types, agrees_interval, agrees_minus, agrees_minus_types, agrees_range,
-    agrees_read, agrees_written_types, bare, calendar, chain_step, cols_of, column_in, const_of,
-    covered, everywhere, filled_row, fits, gives_call, gives_chain, gives_constant, gives_expr,
-    holds_values, int_of, keeps, lemma_leading, negates, negation_row, number_says, proved,
-    refused, representable, rows_hold, shaped, steady, text_of, typed, whole_literal, written_only,
+    agrees_read, agrees_written_types, bare, calendar, chain_step, cols_of, column_in,
+    const_agrees, const_of, covered, everywhere, filled_row, fits, gives_call, gives_chain,
+    gives_constant, gives_expr, holds_values, int_of, keeps, lemma_leading, negates, negation_row,
+    number_says, proved, refused, representable, rows_hold, shaped, steady, text_of, typed,
+    whole_literal, written_only,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
@@ -45,7 +50,7 @@ use super::texts::element_is;
 use super::texts_proof::lemma_one_option;
 use super::value::{Length, Ty, Val, number};
 #[cfg(verus_keep_ghost)]
-use crate::called::{comes_out, lemma_call_worth, lemma_called, made_call};
+use crate::called::{comes_out, lemma_call_worth, lemma_called, lemma_calls, made_call};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Constant, Duration, Op, Predicate, Term, copy};
@@ -90,18 +95,46 @@ impl Lower<'_> {
             return r;
         }
         let of = self.value(operand, stands);
+        proof_decl! { let ghost first = of; }
         if matches!(of.ty, Ty::Unknown) {
             self.narrow = true;
         }
         let (ty, one) = (of.ty, of.one);
-        let negated = self.filled("operator", "neg", "-", vec![of]);
+        let given = vec![of];
+        proof_decl! { let ghost taken = given@; }
+        let negated = self.operator_row("neg", given);
+        proof_decl! {
+            let ghost row = negated;
+            let ghost after = *self;
+        }
         // The smallest `integer` has no number on the other side of 0.
         let term = if matches!(ty, Ty::Int) {
             within_32_bits(negated.term)
         } else {
             negated.term
         };
-        Val { term, ty, one }
+        let r = Val { term, ty, one };
+        proof! {
+            lemma_negative_general(*old(self), after, first, row, r, taken, *operand, stands);
+        }
+        r
+    }
+
+    /// The row of an operator that the profile has, over these arguments.
+    ///
+    /// Its contract is what `filled` is to prove of every row (#5242): until then
+    /// it claims it.
+    // unproved(pending #5242): `filled` gives what its row says, T3's.
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            filled_row(*final(self), r, "operator"@, name@, args@),
+            get(r.term.formal(), "bool"@) is None,
+    )]
+    pub(super) fn operator_row(&mut self, name: &str, args: Vec<Val>) -> Val {
+        let called = if name == "neg" { "-" } else { "%" };
+        self.filled("operator", name, called, args)
     }
 
     /// `a + b`, `a - b`, `a * b`, `a / b` and `a % b`.
@@ -354,7 +387,8 @@ proof fn lemma_negative_span(l: Lower<'_>, r: Val, of: i64, operand: Expr, stand
             of == -n && #[trigger] meaning::interval_value(operand) == Value::Duration(n as int),
         gives_constant(r, Constant::Duration(Duration(of)), Ty::Span),
     ensures
-        forall|e: Expr| #[trigger] negates(e, operand) ==> gives_expr(l, r, e, stands),
+        forall|e: Expr| #[trigger]
+            negates(e, operand) ==> gives_expr(l, r, e, stands) && bare(l, r, e, stands),
 {
     let cols = cols_of(l.env);
     assert forall|e: Expr| #[trigger] negates(e, operand) implies gives_expr(l, r, e, stands) by {
@@ -375,6 +409,39 @@ proof fn lemma_negative_span(l: Lower<'_>, r: Val, of: i64, operand: Expr, stand
             assert(operand.says is Interval);
             assert(meaning::value(q, operand) == meaning::interval_value(operand));
             assert(meaning::value(q, e) == Value::Duration(of as int));
+        }
+    }
+    lemma_negative_span_bare(l, r, of, operand, stands);
+}
+
+/// The same of what a `-` before a span says as a condition.
+#[verifier::spinoff_prover]
+proof fn lemma_negative_span_bare(l: Lower<'_>, r: Val, of: i64, operand: Expr, stands: Stands)
+    requires
+        operand.says is Interval || operand.says is Text,
+        operand.says is Interval ==> exists|n: i64|
+            of == -n && #[trigger] meaning::interval_value(operand) == Value::Duration(n as int),
+        gives_constant(r, Constant::Duration(Duration(of)), Ty::Span),
+    ensures
+        forall|e: Expr| #[trigger] negates(e, operand) ==> bare(l, r, e, stands),
+{
+    assert forall|e: Expr| #[trigger] negates(e, operand) implies bare(l, r, e, stands) by {
+        reveal(bare);
+        reveal(meaning::negated);
+        assert(!super::expr_proof::is_condition(e));
+        assert forall|q: Asked, w: World, at: Scope|
+            #![trigger stays_worth(w, r.term, at, meaning::value(q, e))]
+            #![trigger fits(l, q, w, at), meaning::value(q, e)]
+            fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(
+                q,
+                stands,
+                e,
+            ) implies const_agrees(r.term.formal(), meaning::value(q, e)) by {
+            assert(typed(q.cols, e));
+            assert(operand.says is Interval);
+            assert(meaning::value(q, operand) == meaning::interval_value(operand));
+            assert(meaning::value(q, e) == Value::Duration(of as int));
+            assert(value_in(Constant::Duration(Duration(of))) == Some(Value::Duration(of as int)));
         }
     }
 }
@@ -488,6 +555,7 @@ pub(super) open spec fn undecided_names(left: Val, right: Val) -> Text {
 pub(super) open spec fn narrowed(r: Term, of: Term) -> bool {
     &&& plainly(r.formal())
     &&& const_of(r) is None && column_in(r) is None
+    &&& get(r.formal(), "bool"@) is None
     &&& forall|w: World, at: Scope, v: Value|
         #![trigger stays_worth(w, of, at, v)]
         stays_worth(w, of, at, v) && (v is Int || v is Missing) ==> stays_worth(
@@ -615,6 +683,9 @@ proof fn lemma_within(of: Term, scale: Term, again: Term, product: Term, first: 
     let factors = seq![of, scale];
     let sides = seq![product, again];
     let by = means::Function::Divide { result: means::Choice::Set(Quotient::Truncate) };
+    reveal_strlit("bool");
+    lemma_calls("divide"@, each(sides));
+    assert(get(r.formal(), "bool"@) is None);
     assert(made_call(product, means::Function::Multiply, factors)) by {
         assert forall|x: means::Term| #[trigger] says_term(product.formal(), x) implies (
         x matches means::Term::Call(g, xs, false) && g == means::Function::Multiply && terms_say(
@@ -685,6 +756,59 @@ proof fn lemma_times(args: formal::Json, f: means::Function)
     reveal(opentide_semantics::form::function_form);
     reveal_with_fuel(opentide_semantics::canonical::member, 3);
     let j = call_json("multiply"@, args);
+}
+
+/// `-` before anything else is the row of `-x` over its value, kept to 32 bits
+/// where the operand is an `integer`.
+proof fn lemma_negative_general(
+    l: Lower<'_>,
+    after: Lower<'_>,
+    of: Val,
+    negated: Val,
+    r: Val,
+    given: Seq<Val>,
+    operand: Expr,
+    stands: Stands,
+)
+    requires
+        keeps(l, after),
+        proved(operand) ==> gives_expr(l, of, operand, stands),
+        given =~= seq![of],
+        filled_row(after, negated, "operator"@, "neg"@, given),
+        get(negated.term.formal(), "bool"@) is None,
+        of.ty is Int ==> narrowed(r.term, negated.term),
+        !(of.ty is Int) ==> r.term == negated.term,
+        r.ty == of.ty,
+        r.one == of.one,
+        operand.says matches Says::Number(s) ==> refused(seq!['-'] + s@) && !(read_number(
+            seq!['-'] + s@,
+        ) matches Some(Value::Int(_))),
+        operand.says is Interval && agrees_interval(operand) && representable(
+            meaning::span_of(operand),
+        ) && !calendar(meaning::span_of(operand)) ==> meaning::span_of(operand) is None,
+    ensures
+        forall|e: Expr| #[trigger]
+            negates(e, operand) && proved(e) ==> gives_expr(l, r, e, stands) && bare(
+                l,
+                r,
+                e,
+                stands,
+            ),
+{
+    assert forall|e: Expr| #[trigger] negates(e, operand) && proved(e) implies gives_expr(
+        l,
+        r,
+        e,
+        stands,
+    ) && bare(l, r, e, stands) by {
+        reveal_with_fuel(everywhere, 2);
+        assert(proved(operand));
+        assert(filled_row(after, negated, "operator"@, "neg"@, seq![of]));
+        lemma_negative_row(l, after, of, negated, r, operand, stands);
+        assert(get(r.term.formal(), "bool"@) is None);
+        assert(const_of(r.term) is None);
+        lemma_bare_plain(l, r, e, stands);
+    }
 }
 
 /// `-` before anything else is the row of `-x` over its value.
