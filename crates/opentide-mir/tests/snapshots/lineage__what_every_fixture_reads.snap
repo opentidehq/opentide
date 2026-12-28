@@ -617,7 +617,19 @@ sequence-every
 sequence-first-and-last-by-order
   reads events: every column, the whole row
   decides events: every column, the whole row
+sequence-forbidden-after-the-last-row
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+sequence-forbidden-before-the-first-row
+  reads events: every column, the whole row
+  decides events: every column, the whole row
 sequence-forbidden-between
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+sequence-forbidden-between-any-order
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+sequence-forbidden-own-row
   reads events: every column, the whole row
   decides events: every column, the whole row
 sequence-forbidden-ties-apart
@@ -638,6 +650,9 @@ sequence-key-each
 sequence-pending
   reads events: every column, the whole row
   decides events: every column, the whole row
+sequence-pending-copies
+  reads events: every column, the whole row
+  decides events: every column, the whole row
 sequence-pending-forbidden-between
   reads events: every column, the whole row
   decides events: every column, the whole row
@@ -656,13 +671,28 @@ sequence-pending-runs
 sequence-pending-tie-of-one-event
   reads events: every column, the whole row
   decides events: every column, the whole row
+sequence-pending-within-without-a-time
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+sequence-pick-places-each-row
+  reads events: every column, the whole row
+  decides events: every column, the whole row
 sequence-reuse-no
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+sequence-reuse-times
   reads events: every column, the whole row
   decides events: every column, the whole row
 sequence-reuse-yes
   reads events: every column, the whole row
   decides events: every column, the whole row
 sequence-row-twice
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+sequence-settled-at-exactly-within
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+sequence-settled-without-a-time
   reads events: every column, the whole row
   decides events: every column, the whole row
 sequence-step-within
@@ -684,6 +714,9 @@ sequence-times-in-any-order
   reads events: every column, the whole row
   decides events: every column, the whole row
 sequence-times-tied-apart
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+sequence-times-tied-together
   reads events: every column, the whole row
   decides events: every column, the whole row
 sequence-until-closed

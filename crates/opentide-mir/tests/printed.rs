@@ -99,3 +99,29 @@ fn thousands_and_width() {
     assert_eq!(printed(&Value::Str(String::from("12")), &wide), "00012");
     assert_eq!(printed(&Value::Bool(true), &wide), "missing");
 }
+
+#[test]
+fn a_real_is_written_in_all_its_digits() {
+    let of = |v| printed(&real(v), &PLAIN);
+    assert_eq!(of(1.0), "1");
+    assert_eq!(of(-0.0), "0");
+    assert_eq!(of(100.0), "100");
+    assert_eq!(of(12.5), "12.5");
+    assert_eq!(of(0.5), "0.5");
+    assert_eq!(of(-1.5e-7), "-0.00000015");
+    assert_eq!(of(1e21), format!("1{}", "0".repeat(21)));
+    assert_eq!(of(1.25e30), format!("125{}", "0".repeat(28)));
+    // The standard library writes no exponent either.
+    for v in [f64::MAX, f64::MIN_POSITIVE, 5e-324, 1.0 / 3.0, 123_456.789] {
+        assert_eq!(of(v), format!("{v}"));
+        assert_eq!(of(-v), format!("-{v}"));
+    }
+    let wide = Layout {
+        width: Some(25),
+        ..PLAIN
+    };
+    assert_eq!(
+        printed(&real(1e21), &wide),
+        format!("0001{}", "0".repeat(21))
+    );
+}
