@@ -19,8 +19,8 @@ use crate::told::exact::only;
 use crate::told::filled::{elsewhere, stays_truth, stays_worth};
 #[cfg(verus_keep_ghost)]
 use crate::told::{
-    asks, gives, lemma_asks_worth, lemma_constant_worth, lemma_plain_gives, lemma_typed, plain,
-    value_in, worth,
+    answer, asks, gives, lemma_asks_worth, lemma_constant_worth, lemma_plain_gives, lemma_typed,
+    plain, value_in, worth,
 };
 #[cfg(verus_keep_ghost)]
 use crate::words::{Elements, Truth as Word};
@@ -54,6 +54,8 @@ use opentide_semantics::words::Case;
 use opentide_semantics::words::{Depends, OnFailure, Repeats};
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use super::condition_proof::lemma_stays_truth_of;
 #[cfg(verus_keep_ghost)]
 use super::fits::{const_of, gives_converted, read_as_meant, text_of};
 #[cfg(verus_keep_ghost)]
@@ -905,6 +907,63 @@ pub(super) proof fn lemma_box_asks(of: Boxed, x: means::Term, args: Seq<Term>)
     call.args[i] matches means::Argument::Term(None, t) && says_term(args[i].formal(), t)) by {
         assert(argument_says(of.args@[i], call.args[i]));
     }
+}
+
+/// What the engine answers of an order, as a truth value.
+pub(super) open spec fn ordered_box(e: Env, op: Compare, a: Value, b: Value) -> Truth {
+    meaning::as_truth(answer(e, meaning::sign_of(op), seq![a, b]))
+}
+
+/// The truth of the box of two values is the engine's answer of them.
+pub(super) proof fn lemma_ordered_boxed(
+    w: World,
+    r: Predicate,
+    of: Boxed,
+    term: Term,
+    args: Seq<Term>,
+    at: Scope,
+    name: Text,
+    a: Value,
+    b: Value,
+)
+    requires
+        admits(w.module, w.env),
+        args.len() == 2,
+        plainly(args[0].formal()),
+        plainly(args[1].formal()),
+        stays_worth(w, args[0], at, a),
+        stays_worth(w, args[1], at, b),
+        of.name@ == name,
+        of.args@ == args.map_values(|x: Term| Argument::Of(x)),
+        of.reads == Some(Depends::Args),
+        of.same_answer == Some(Repeats::Always),
+        of.on_failure == Some(OnFailure::Missing),
+        forall|x: means::Term| #[trigger]
+            says_term(term.formal(), x) ==> (x matches means::Term::Opaque(call) && box_says(of, call)),
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> (p matches means::Predicate::Truth(x) && says_term(
+                term.formal(),
+                x,
+            )),
+    ensures
+        stays_truth(w, r, at, meaning::as_truth(answer(w.env, name, seq![a, b]))),
+{
+    let v = answer(w.env, name, seq![a, b]);
+    assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(w, term, here, v) by {
+        assert forall|x: means::Term| #[trigger] says_term(term.formal(), x) implies gives(
+            w,
+            x,
+            here,
+            v,
+        ) by {
+            lemma_box_asks(of, x, args);
+            assert(stays_worth(w, args[0], at, a));
+            assert(worth(w, args[0], here, a));
+            assert(worth(w, args[1], here, b));
+            lemma_asks_worth(w, x, name, args, here, seq![a, b]);
+        }
+    }
+    lemma_stays_truth_of(w, r, term, at, v);
 }
 
 /// A test of the box that `==` asks the engine for.

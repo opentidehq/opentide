@@ -12,9 +12,9 @@ use opentide_mir::Kind as Is;
 use super::compared_proof::{
     all_tested_as, asked, compared_any, equal_premise, equal_truth, held, held_each, is_finer,
     lemma_all_pairs, lemma_box_asks, lemma_equal_boxed, lemma_held_one, lemma_held_read,
-    lemma_ip_worth, lemma_outright, lemma_read_beside, lemma_read_constant, lemma_readings_worth,
-    lemma_same_held, lemma_same_worth, lemma_tests_say, readings_of, single_test, terms_of,
-    tests_these, texts_read, usual_op,
+    lemma_ip_worth, lemma_ordered_boxed, lemma_outright, lemma_read_beside, lemma_read_constant,
+    lemma_readings_worth, lemma_same_held, lemma_same_worth, lemma_tests_say, ordered_box,
+    readings_of, single_test, terms_of, tests_these, texts_read, usual_op,
 };
 use super::condition::turned;
 use super::expr::{Lower, Stands, pure, terms};
@@ -41,6 +41,8 @@ use crate::told::filled::{stays_truth, stays_worth};
 use crate::words::{Elements, Truth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
@@ -138,7 +140,11 @@ impl Lower<'_> {
 }
 
 /// The node's operator of an order.
-// unproved(pending #5242)
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        !(operator is Eq || operator is Ne) ==> usual_op(r, meaning::test_op(operator)),
+)]
 fn op_of(operator: Compare) -> Op {
     match operator {
         Compare::Lt => Op::Lt,
@@ -149,7 +155,15 @@ fn op_of(operator: Compare) -> Op {
 }
 
 /// An order no node says, as a box.
-// unproved(pending #5242)
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, a: Value, b: Value|
+            #![trigger stays_truth(w, r, at, ordered_box(w.env, operator, a, b))]
+            !(operator is Eq || operator is Ne) && admits(w.module, w.env) && held(w, at, *left, a)
+                && held(w, at, *right, b)
+                ==> stays_truth(w, r, at, ordered_box(w.env, operator, a, b)),
+)]
 fn boxed_order(operator: Compare, left: &Val, right: &Val) -> Predicate {
     let name = match operator {
         Compare::Lt => "<",
@@ -158,7 +172,31 @@ fn boxed_order(operator: Compare, left: &Val, right: &Val) -> Predicate {
         _ => ">=",
     };
     let args = vec![left.term.again(), right.term.again()];
-    Predicate::truth(Term::boxed(pure(name, args)))
+    proof_decl! { let ghost written = args@; }
+    let asked = pure(name, args);
+    proof_decl! { let ghost call_of = asked; }
+    let boxed = Term::boxed(asked);
+    proof_decl! { let ghost asked_of = boxed; }
+    let r = Predicate::truth(boxed);
+    proof! {
+        reveal_strlit("<");
+        reveal_strlit("<=");
+        reveal_strlit(">");
+        reveal_strlit(">=");
+        assert forall|w: World, at: Scope, a: Value, b: Value|
+            #![trigger stays_truth(w, r, at, ordered_box(w.env, operator, a, b))]
+            !(operator is Eq || operator is Ne) && admits(w.module, w.env) && held(w, at, *left, a)
+                && held(w, at, *right, b) implies stays_truth(
+            w,
+            r,
+            at,
+            ordered_box(w.env, operator, a, b),
+        ) by {
+            assert(name@ =~= meaning::sign_of(operator));
+            lemma_ordered_boxed(w, r, call_of, asked_of, written, at, name@, a, b);
+        }
+    }
+    r
 }
 
 /// Whether an address is an IPv4 one, or what stands for no address: below
