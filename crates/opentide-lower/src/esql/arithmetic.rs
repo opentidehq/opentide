@@ -507,6 +507,16 @@ proof fn lemma_applied(
     reveal(function);
 }
 
+/// A number times 2 to the 32nd, divided by it and cut toward zero, is itself.
+proof fn lemma_back(n: int)
+    ensures
+        towards_zero(n * SPREAD, SPREAD as int) == n,
+{
+    vstd::arithmetic::div_mod::lemma_div_multiples_vanish(n, SPREAD as int);
+    vstd::arithmetic::div_mod::lemma_div_multiples_vanish(-n, SPREAD as int);
+    assert(SPREAD * n == n * SPREAD && SPREAD * (-n) == -(n * SPREAD)) by (nonlinear_arith);
+}
+
 /// What `multiply` and then `divide`, cut toward zero, give by 2 to the 32nd.
 #[verifier::spinoff_prover]
 proof fn lemma_spread(e: Env, v: Value, m: Value)
@@ -544,7 +554,7 @@ proof fn lemma_spread(e: Env, v: Value, m: Value)
         assert(one(v) == v && one(m) == m && one(s) == s);
         if -0x8000_0000 <= n <= 0x7fff_ffff {
             assert(m == Value::Int(n * SPREAD));
-            assert(towards_zero(n * SPREAD, SPREAD as int) == n);
+            lemma_back(n);
             assert((n * SPREAD) * 1 == n * SPREAD && 1 * SPREAD == SPREAD) by (nonlinear_arith);
             assert(fraction(m) == (n * SPREAD, 1int) && fraction(s) == (SPREAD as int, 1int));
             assert(ratio(m, s) == (n * SPREAD, SPREAD as int));

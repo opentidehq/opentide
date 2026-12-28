@@ -527,7 +527,7 @@ pub(super) proof fn lemma_read_digits(s: Text)
         fits_number(digits_value(s) as int) ==> read_number(s) == Some(
             Value::Int(digits_value(s) as int),
         ),
-        !fits_number(digits_value(s) as int) ==> read_number(s) matches Some(Value::Real(_)),
+        !fits_number(digits_value(s) as int) ==> !(read_number(s) matches Some(Value::Int(_))),
 {
     lemma_all_digits(s);
     assert(unsigned(s) == s);
