@@ -508,6 +508,7 @@ impl Lower<'_> {
                 #![trigger answers(w, r, at, meaning::conditions::answer(q, whole, *node))]
                 old(self).fits(q, w, at) && old(self).merged.is_of(whole)
                     ==> answers(w, r, at, meaning::conditions::answer(q, whole, *node)),
+        decreases node, 3nat,
     )]
     pub(super) fn condition(&mut self, node: &Expr) -> Cond {
         let part = self.part(node);
@@ -533,7 +534,7 @@ impl Lower<'_> {
                 #![trigger lowered_as(w, r, at, q, whole, *node)]
                 old(self).fits(q, w, at) && old(self).merged.is_of(whole)
                     ==> lowered_as(w, r, at, q, whole, *node),
-        decreases node, 1nat,
+        decreases node, 2nat,
     )]
     fn part(&mut self, node: &Expr) -> Part {
         let mark = settled(node);
@@ -705,11 +706,16 @@ impl Lower<'_> {
                 #![trigger answers(w, r, at, meaning::conditions::answer(q, whole, *node))]
                 old(self).fits(q, w, at) && old(self).merged.is_of(whole)
                     ==> answers(w, r, at, meaning::conditions::answer(q, whole, *node)),
+        decreases node, 1nat,
     )]
     fn leaf(&mut self, node: &Expr) -> Cond {
         self.asking = node.at;
         match &node.says {
-            Says::Compare(left, sign, right) => self.comparison(left, *sign, right),
+            Says::Compare(left, sign, right) => {
+                proof! { assert(is_smaller_than(*left, *node) && is_smaller_than(*right, *node)); }
+                proof_with! { Ghost(*node) }
+                self.comparison(left, *sign, right)
+            }
             Says::Among {
                 of,
                 negated,

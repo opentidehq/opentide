@@ -22,7 +22,7 @@ use super::{Cond, Left, Lower, fields_in, is_field, literal_of, names_of, reads_
 use crate::eql::meaning::Asked;
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::conditions::{
-    Nulled, absent, anywhere, bare, boxed_run, computed_beside, constant, double_typed,
+    Nulled, absent, anywhere, bare, boxed_run, computed_beside, constant, double_typed, unordered,
     has_null as nulls_within, has_run, is_condition as is_truth, is_joined, is_order,
     is_remainder as remainder, is_run, is_zero_written, mapped_in, minus_zero_unknown,
     moves_dividend, moves_factor, named_beside_null, names_on_the_way, nulled, nulled_run,
@@ -85,6 +85,7 @@ impl Lower<'_> {
             is_truth(*of) ==> !(names_a_field(*of) && anywhere(*of, is_joined())),
             is_order(sign),
             followable(*old(self), *of, sign, *null),
+            !unordered(*of, sign),
         ensures
             followed(*old(self), *final(self)),
             !is_truth(*of) ==> compares(*old(self), r, *of, sign, *null),
@@ -130,6 +131,7 @@ impl Lower<'_> {
             !is_truth(*of),
             is_order(sign),
             followable(*old(self), *of, sign, *null),
+            !unordered(*of, sign),
         ensures
             followed(*old(self), *final(self)),
             compares(*old(self), r, *of, sign, *null),
@@ -172,6 +174,7 @@ impl Lower<'_> {
             forall|q: Asked, w: World, at: Scope|
                 #[trigger] old(self).fits(q, w, at) ==> sure_side(q, *of) && left_nulled(q, left)
                     == nulled(q, *of) && moved_from(q, *of, left),
+            !unordered(*of, sign),
         ensures
             followed(*old(self), *final(self)),
             compares(*old(self), r, *of, sign, *null),
@@ -1602,6 +1605,7 @@ proof fn lemma_order_answer(q: Asked, whole: Expr, at: ByteSpan, of: Expr, sign:
         !unsure_sum(q, of),
         !boxed_run(q, of, sign, null),
         !(nulled(q, of) is Fails),
+        !unordered(of, sign),
     ensures
         of_values(q, whole, at, of, sign, null) == if !mapped_in(q, of) {
             None
@@ -1688,6 +1692,7 @@ proof fn lemma_asks_answer(
         field.says is Field,
         left_nulled(q, left) == nulled(q, of),
         moved_from(q, of, left),
+        !unordered(of, sign),
     ensures
         of_values(q, whole, at, of, sign, null) == if mapped_in(q, field) {
             Some(there(meaning::value_of(q, field_name(field))))
@@ -1870,6 +1875,7 @@ proof fn lemma_unsure_before(q: Asked, whole: Expr, at: ByteSpan, of: Expr, sign
         is_order(sign),
         !is_truth(of),
         unsure_sum(q, of),
+        !unordered(of, sign),
     ensures
         of_values(q, whole, at, of, sign, null) == Some(asked(q, text_of_sign(sign), at)),
 {
@@ -1885,6 +1891,7 @@ proof fn lemma_fails_before(q: Asked, whole: Expr, at: ByteSpan, of: Expr, sign:
         !is_truth(of),
         names_a_field(of),
         nulled(q, of) is Fails,
+        !unordered(of, sign),
     ensures
         of_values(q, whole, at, of, sign, null) == Some(asked(q, text_of_sign(sign), at)),
 {
