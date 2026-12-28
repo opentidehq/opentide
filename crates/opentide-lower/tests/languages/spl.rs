@@ -247,6 +247,118 @@ fn a_term_that_may_be_a_phrase_is_a_box_where_it_is_none() {
     assert!(after.contains("\"unsupported\""), "{after}");
 }
 
+/// The older words, a sign that is not `=`, `IN`, a group and a subsearch set the window: nothing of it
+/// is stated, not even by an `earliest` beside them, and none of them is a field. The terms stay.
+#[test]
+fn a_window_that_only_splunk_can_say_is_a_box_as_a_whole() {
+    for query in [
+        "index=a hoursago=2 x=1",
+        "index=a earliest=-1h hoursago=3 x=1",
+        "index=a latest>-1h x=1",
+        "index=a earliest IN (-1h, -2h) x=1",
+        "index=a starttime=01/01/2020:00:00:00 x=1",
+        "| tstats count where index=a daysago=2 x=1",
+        "index=a earliest=-1h (earliest=-3h) x=1",
+        "index=a (hoursago=3) x=1",
+        "index=a earliest=-1h (earliest IN (-3h)) x=1",
+        "index=a earliest=-1h [ search index=b | table earliest ] x=1",
+        "index=a earliest!=[ search a OR b | return y ] x=1",
+        "index=a earliest IN ([ search a OR b | return y ], -1h) x=1",
+        "index=a earliest=-1h hoursago=[ search a OR b | return y ] x=1",
+        "| tstats count where index=a earliest IN ([ search a OR b | return y ]) x=1",
+    ] {
+        let lowered = lower(query, &Context::default()).unwrap();
+        assert!(lowered.gave_up.is_none(), "{query}");
+        let module: serde_json::Value = serde_json::from_str(&lowered.module.write()).unwrap();
+        let mut node = &module["plans"]["main"];
+        while node["node"] != "source" {
+            node = &node["input"];
+        }
+        for (end, name) in [("from", "earliest"), ("to", "latest")] {
+            assert_eq!(node["window"][end]["box"], name, "{query}: {node}");
+        }
+        let text = module.to_string();
+        assert!(text.contains("\"field\":\"x\""), "{query}: {text}");
+        for word in ["hoursago", "earliest", "daysago", "starttime"] {
+            assert!(
+                !text.contains(&format!("\"field\":\"{word}\"")),
+                "{query}: {text}"
+            );
+        }
+    }
+}
+
+/// What sets the window of one search is not said of another.
+#[test]
+fn a_window_within_a_condition_is_of_that_search_alone() {
+    let query =
+        "index=a (earliest=-3h) | append [ search index=b earliest=-1h ] | search (earliest=-1h)";
+    let lowered = lower(query, &Context::default()).unwrap();
+    let text = lowered.module.write();
+    assert_eq!(text.matches("\"box\":\"latest\"").count(), 1, "{text}");
+    let inner = lower(
+        "index=a [ search (earliest=-3h) | table b ]",
+        &Context::default(),
+    )
+    .unwrap();
+    let text = inner.module.write();
+    assert_eq!(text.matches("\"box\":\"latest\"").count(), 1, "{text}");
+}
+
+/// A subsearch whose columns are not all known may set the window too (measured), so one that is
+/// written beside it is a box. One that returns other fields leaves it.
+#[test]
+fn a_window_that_a_subsearch_may_replace_is_a_box() {
+    let boxed = |query: &str| {
+        let lowered = lower(query, &Context::default()).unwrap();
+        assert!(lowered.gave_up.is_none(), "{query}");
+        lowered.module.write().contains("\"box\":\"earliest\"")
+    };
+    for inner in [
+        "| makeresults | eval earliest=\"-3h\" | return earliest",
+        "| makeresults | eval earliest=\"-3h\" | return 1 earliest",
+        "| makeresults | eval earliest=\"-3h\" | table earliest | format",
+        "| makeresults | eval search=\"earliest=-3h\" | table search",
+        "| makeresults | eval x=\"earliest=-3h\" | return $x",
+        "| makeresults | eval x=\"-3h\" | return earliest=x",
+    ] {
+        let query = format!("index=a earliest=-1h [ {inner} ]");
+        assert!(boxed(&query), "{query}");
+    }
+    for query in [
+        "index=a earliest=-1h [ search index=b | return 5 src ]",
+        "index=a earliest=-1h [ search index=b | return src, dest ]",
+        "index=a earliest=-1h [ search index=b | table src ]",
+        "index=a [ search index=b | return $x ]",
+    ] {
+        assert!(!boxed(query), "{query}");
+    }
+}
+
+/// What only Splunk can say of a word of the window, elsewhere than among the terms that set it.
+#[test]
+fn a_word_of_the_window_is_never_a_field() {
+    for query in [
+        "index=a (x=1 OR hoursago=2)",
+        "index=a NOT earliest IN (-1h)",
+        "index=a _index_earliest!=-1h",
+        "index=a | search hoursago=2",
+        "index=a [ search index=b | table earliest latest ]",
+    ] {
+        let lowered = lower(query, &Context::default()).unwrap();
+        assert!(lowered.gave_up.is_none(), "{query}");
+        let text = lowered.module.write();
+        assert!(text.contains("\"box\""), "{query}: {text}");
+        assert!(!text.contains("\"scalar\""), "{query}: {text}");
+        for word in ["hoursago", "earliest", "_index_earliest"] {
+            assert!(
+                !text.contains(&format!("\"field\":\"{word}\"")),
+                "{query}: {text}"
+            );
+        }
+    }
+}
+
 /// The last node of a search's module.
 fn last_node(search: &str) -> serde_json::Value {
     let lowered = lower(search, &Context::default()).unwrap_or_else(|e| panic!("{search}: {e}"));

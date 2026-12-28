@@ -42,7 +42,7 @@ pub(super) struct Search {
 pub(super) struct When {
     /// Where it is.
     pub(super) at: At,
-    /// Its word, in small letters.
+    /// Its word, and its sign where that is no `=`: `earliest`, `earliest!=`.
     pub(super) word: String,
     /// Its value, without double quotes.
     pub(super) value: String,
