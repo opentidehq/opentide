@@ -176,6 +176,36 @@ fn a_field_named_by_a_value_is_a_box() {
     }
 }
 
+/// A command whose words no module says is a box as a whole: a macro nobody
+/// gave that stands for names, a word of several parts that is not all name, a
+/// wildcard to sort by, and `head` with a number beside `limit`, which Splunk
+/// refuses. `tail` has no row for `limit`.
+#[test]
+fn a_word_of_a_table_command_that_is_not_read_is_a_box() {
+    for search in [
+        "index=main | rename `names`",
+        "index=main | rename `name` as b",
+        "index=main | rename a as b `more`",
+        "index=main | table `names`",
+        "index=main | fillnull value=x\"c\" d",
+        "index=main | sort limit=2\"a\"",
+        "index=main | sort \"a\"b",
+        "index=main | sort sum(*)",
+        "index=main | sort 2 limit=1 limit=3 a",
+        "index=main | rex (?<n>x\"y\")",
+        "index=main | head 2 limit=4",
+        "index=main | head limit=4 2",
+        "index=main | dedup host user*",
+        "index=main | table sum(`m`) host",
+        "index=main | makemv delim=`m` host",
+    ] {
+        let lowered = lower(search, &Context::default()).unwrap();
+        assert_eq!(lowered.gave_up, None, "{search}");
+        let module = lowered.module.write();
+        assert!(module.contains("\"box\""), "{search}: {module}");
+    }
+}
+
 /// A test the lowering does not know is a box, never a test of something else: no term of an
 /// event has a major breaker, and what `NOT` of such a term drops is something else.
 #[test]
@@ -389,6 +419,105 @@ fn a_word_of_the_window_is_never_a_field() {
                 "{query}: {text}"
             );
         }
+    }
+}
+
+/// A `rename` whose pairs meet in a way that was not measured, or that goes by which columns have a
+/// value, is a box; what does not meet, or works as it is written, is none.
+#[test]
+fn a_rename_whose_pairs_meet_otherwise_is_a_box() {
+    let boxed = |query: &str| {
+        let lowered = lower(query, &Context::default()).unwrap();
+        assert!(lowered.gave_up.is_none(), "{query}");
+        lowered.module.write().contains("\"box\":\"rename\"")
+    };
+    let made = "| makeresults | eval a=1, b=2, c=3, d=4";
+    for query in [
+        "index=a | rename b as c, a as b".to_owned(),
+        "index=a | rename a as t, b as a, t as b".to_owned(),
+        format!("{made} | rename b as c, a as b"),
+        format!("{made} | rename b as t, a as b, t as a"),
+        format!("{made} | rename c as d, b as c, a as b"),
+        format!("{made} | rename a as d, b as a, d as b"),
+        format!("{made} | rename b as c, a as b, c as d"),
+    ] {
+        assert!(boxed(&query), "{query}");
+    }
+    for query in [
+        "index=a | rename a as c, b as a",
+        "index=a | rename a as b, b as c, c as d",
+        "index=a | rename a as b, b as a",
+        "index=a | rename a as x, b as y, c as z",
+        "| makeresults | eval b=1 | rename b as c, a as b",
+        "| makeresults | eval a=1 | rename b as c, a as b",
+    ] {
+        assert!(!boxed(query), "{query}");
+    }
+}
+
+/// Splunk's `sed` starts again on the rest of the text after each match: with `g`, and only with it,
+/// what looks back is a box, and so is what may match nothing where that changes the text.
+#[test]
+fn a_sed_that_goes_on_otherwise_is_a_box() {
+    let boxed = |sed: &str| {
+        let query = format!("index=a | rex field=x mode=sed \"{sed}\"");
+        let lowered = lower(&query, &Context::default()).unwrap();
+        lowered.module.write().contains("\"box\":\"rex\"")
+    };
+    let nested = format!("s/{}a{}/-/g", "(".repeat(300), ")".repeat(300));
+    let long = format!("s/{}/-/g", "a".repeat(3000));
+    for sed in [
+        "s/x*/-/g",
+        "s/x?$/-/g",
+        "s/(a|b*)/-/g",
+        "s/(a|)b{0,2}/-/g",
+        "s/(?:a?)[b]*/-/g",
+        "s/(?=c)/-/g",
+        "s/$/-/g",
+        "s/[[:space:]]*/-/g",
+        "s/[[z]|q*|]/-/g",
+        "s/[[:alpha:][z]|q*|]/-/g",
+        "s/[a&&z]|x*/-/g",
+        "s/[z~~z]|x*/-/g",
+        "s/[^\\s\\S]|x*/-/g",
+        "s/\\p{L}*/-/g",
+        "s/(?x) x* #c/-/g",
+        "s/a*?//g",
+        "s/|a//g",
+        "s/^(a?|ab)//g",
+        "s/(?m)^a/-/g",
+        "s/\\Aa/-/g",
+        "s/(a)?\\1/-/g",
+        "s/(?i)a*/-/g",
+        "s/\\bfoo/-/g",
+        "s/(?<=b)a/-/g",
+        nested.as_str(),
+        long.as_str(),
+    ] {
+        assert!(boxed(sed), "{sed}");
+    }
+    for sed in [
+        "s/x*/-/",
+        "s/\\bfoo/-/",
+        "s/^/-/g",
+        "s/^ +| +$//g",
+        "s/x*y/-/g",
+        "s/\\s*$//g",
+        "s/^\\s*/-/g",
+        "s/[0-9]*//g",
+        "s/\\<b\\>/-/g",
+        "s/[[:alpha:]_-]+/-/g",
+        "s/(a|b*)//g",
+        "s/\\\\\\\\bin/-/g",
+        "s/(\\d)(?=(\\d{3})+$)/\\1,/g",
+        "s/(a|b)c?/-/g",
+        "s/(?:a)[]*]/-/g",
+        "s/[^]a]{2,}?/-/g",
+        "s/(?<n>a)+/-/g",
+        "s/(?i)a/-/g",
+        "s/\\d{1,3}/-/g",
+    ] {
+        assert!(!boxed(sed), "{sed}");
     }
 }
 
