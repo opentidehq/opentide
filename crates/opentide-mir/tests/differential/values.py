@@ -279,11 +279,14 @@ class Gen:
         self.answer("open", name, {"value": value if answered is None else answered})
         return out
 
-    def option(self, value: Any, every: list, p: float = 0.03) -> Any:
-        """A value of an option, now and then left open between it and another."""
+    def option(self, value: Any, every: list, p: float = 0.03, listed: bool = False) -> Any:
+        """A value of an option, now and then left open between it and another.
+
+        ``listed``: where it is open, a module MUST list its candidates.
+        """
         if not self.chance(p):
             return value
-        if self.chance(0.3):
+        if not listed and self.chance(0.3):
             return self.any_open(value)
         other = [o for o in every if o != value] or [value]
         candidates = [value, self.pick(other)]

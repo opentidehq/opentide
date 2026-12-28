@@ -359,7 +359,7 @@ flat! {
             span(at)?;
         }
         let name = needed(j, "name")?;
-        Ok((name, must!(j, "max", v => amount(v)?)))
+        Ok((name, must!(j, "max", v => extent(v)?)))
     }
 }
 list! {
