@@ -18,7 +18,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use super::super::super::tree::{Does, Parse, Piece, Stage};
+use super::super::super::tree::{Does, Expr, Parse, Piece, Stage};
 #[cfg(verus_keep_ghost)]
 use super::super::super::types::Type;
 #[cfg(verus_keep_ghost)]
@@ -26,7 +26,7 @@ use super::super::values::{converted, written_text};
 #[cfg(verus_keep_ghost)]
 use super::super::{Asked, Tabled, type_of, value};
 #[cfg(verus_keep_ghost)]
-use super::rows::{boxed_each, refused_table, row_by_row, set_column, set_value, then};
+use super::rows::{Rows, boxed_each, refused_table, row_by_row, set_column, set_value, then};
 #[cfg(verus_keep_ghost)]
 use super::on_row;
 #[cfg(verus_keep_ghost)]
@@ -55,8 +55,8 @@ pub(in crate::kql) open spec fn is_split(text: Text, parts: Seq<Piece>, pre: Tex
 pub(in crate::kql) open spec fn reads(parts: Seq<Piece>, of: Seq<Text>, relaxed: bool) -> bool {
     relaxed || forall|i: int|
         0 <= i < parts.len() ==> match #[trigger] parts[i] {
-            Piece::Column(_, ty, _) => ty == Type::Str || written_text(ty, of[i]) matches Some(v)
-                && !(v is Missing),
+            Piece::Column(_, ty, _) => ty == Type::Str || (written_text(ty, of[i]) matches Some(v)
+                && !(v is Missing)),
             _ => true,
         }
 }
@@ -117,24 +117,36 @@ pub(in crate::kql) open spec fn with_pieces(
     decreases n,
 {
     if 0 < n <= parts.len() {
+        let m = (n - 1) as nat;
         match parts[n - 1] {
-            Piece::Column(name, read, declared) => exists|before: Record, v: Value| #[trigger]
-                with_pieces(q, t, parts, row, of, (n - 1) as nat, before) && {
+            Piece::Column(name, read, declared) => exists|before: Record| #[trigger]
+                with_pieces(q, t, parts, row, of, m, before) && {
                     let got = match of {
                         Some(of) => read_piece(read, of[n - 1]),
                         None => Value::Missing,
                     };
-                    &&& if read == declared {
-                        v == got
-                    } else {
-                        converted(q, just(got), read, declared)(Ok(v))
-                    }
-                    &&& out == set_value(t.stored, before, name@, v)
+                    exists|v: Value| #[trigger]
+                        as_declared(q, read, declared, got, v) && out == set_value(
+                            t.stored,
+                            before,
+                            name@,
+                            v,
+                        )
                 },
-            _ => with_pieces(q, t, parts, row, of, (n - 1) as nat, out),
+            _ => with_pieces(q, t, parts, row, of, m, out),
         }
     } else {
         out == row
+    }
+}
+
+/// Whether a column's value, read as one type, is `v` as the type it is
+/// declared with.
+pub(in crate::kql) open spec fn as_declared(q: Asked, read: Type, declared: Type, got: Value, v: Value) -> bool {
+    if read == declared {
+        v == got
+    } else {
+        converted(q, just(got), read, declared)(Ok(v))
     }
 }
 
@@ -172,7 +184,8 @@ pub(in crate::kql) open spec fn parses(
             };
             let parts = p.parts@;
             if has_match(text, parts, p.relaxed) {
-                exists|pre: Text, of: Seq<Text>, out: Record| #[trigger]
+                exists|pre: Text, of: Seq<Text>, out: Record|
+                    #![trigger is_match(text, parts, p.relaxed, pre, of), with_pieces(q, t, parts, row, Some(of), parts.len(), out)]
                     is_match(text, parts, p.relaxed, pre, of) && with_pieces(
                         q,
                         t,
@@ -193,6 +206,33 @@ pub(in crate::kql) open spec fn parses(
             }
         },
     }
+}
+
+/// Whether `g` is what `parse` makes of the row with this number: of its
+/// text, the value as a `string`.
+pub(in crate::kql) open spec fn parse_at(q: Asked, t: Tabled, p: Parse, e: Expr, rows: Seq<Record>) -> spec_fn(
+    int,
+    Fate<Seq<Record>>,
+) -> bool
+    decreases e, 3nat,
+{
+    |i: int, g: Fate<Seq<Record>>|
+        exists|v: Fate<Value>| #[trigger]
+            converted(
+                on_row(q, t, rows[i]),
+                value(on_row(q, t, rows[i]), e),
+                type_of(on_row(q, t, rows[i]), e),
+                Type::Str,
+            )(v) && parses(q, t, p, rows[i], v, g)
+}
+
+/// What `parse` makes of rows, row by row.
+pub(in crate::kql) open spec fn parse_rows(q: Asked, t: Tabled, p: Parse, e: Expr) -> spec_fn(
+    Seq<Record>,
+) -> Rows
+    decreases e, 4nat,
+{
+    |rows: Seq<Record>| row_by_row(rows.len(), parse_at(q, t, p, e, rows))
 }
 
 /// Whether the pieces of a pattern are all read.
@@ -216,25 +256,7 @@ pub(in crate::kql) open spec fn parsed(q: Asked, before: Tabled, s: Stage) -> Ta
                         ..before
                     }
                 } else {
-                    Tabled {
-                        columns,
-                        may: then(
-                            before.may,
-                            |rows: Seq<Record>|
-                                row_by_row(
-                                    rows.len(),
-                                    |i: int, g: Fate<Seq<Record>>|
-                                        exists|v: Fate<Value>| #[trigger]
-                                            converted(
-                                                on_row(q, before, rows[i]),
-                                                value(on_row(q, before, rows[i]), e),
-                                                type_of(on_row(q, before, rows[i]), e),
-                                                Type::Str,
-                                            )(v) && parses(q, before, p, rows[i], v, g),
-                                ),
-                        ),
-                        ..before
-                    }
+                    Tabled { columns, may: then(before.may, parse_rows(q, before, p, e)), ..before }
                 }
             },
             // Kusto refuses `parse` without what it reads.

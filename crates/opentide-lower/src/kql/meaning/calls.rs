@@ -1319,11 +1319,13 @@ pub(in crate::kql) open spec fn builtin(
                 None => anything(),
             }
         } else {
-            anything()
+            // Of bounds the query does not write: KQL's, by the box of the call.
+            by_box(q, name, args)
         }
     } else if is_window(name) {
-        // later
-        anything()
+        // What the rows around it give is `meaning::window`'s; a call is not
+        // asked of this.
+        by_box(q, name, args)
     } else {
         by_its_row(q, name, args, types)
     }

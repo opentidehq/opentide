@@ -48,15 +48,17 @@ use crate::told::outcomes::Comes;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Event, Fate, Stop};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::nodes::{event_row, fits_name, stored as stored_row};
+use opentide_semantics::nodes::{event_row, fits_name, point, stored as stored_row};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::number::{fraction, point};
+use opentide_semantics::number::fraction;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value, column, key, with};
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+mod checks;
 #[cfg(verus_keep_ghost)]
 pub(super) mod expanded;
 #[cfg(verus_keep_ghost)]
@@ -93,6 +95,12 @@ pub(in crate::kql) open spec fn on_row(q: Asked, t: Tabled, row: Record) -> Aske
     }
 }
 
+/// The same with the rows around it, which a function that reads other rows
+/// (`prev`, `row_number`) reads, in the order they come.
+pub(in crate::kql) open spec fn at_row(q: Asked, t: Tabled, rows: Seq<Record>, i: int) -> Asked {
+    Asked { around: Some((rows, i)), ..on_row(q, t, rows[i]) }
+}
+
 /// What a stage is asked of: what the stages before it gave names to.
 pub(in crate::kql) open spec fn after(q: Asked, t: Tabled) -> Asked {
     Asked { given: t.given, ..outside(q) }
@@ -106,6 +114,25 @@ pub(in crate::kql) open spec fn kept_row(may: May, row: Record, g: Fate<Seq<Reco
             Ok(_) => Ok::<Seq<Record>, Stop>(Seq::empty()),
             Err(stop) => Err::<Seq<Record>, Stop>(stop),
         }
+}
+
+/// Whether `g` is what `where` keeps of the row with this number.
+pub(in crate::kql) open spec fn where_at(q: Asked, t: Tabled, e: Expr, rows: Seq<Record>) -> spec_fn(
+    int,
+    Fate<Seq<Record>>,
+) -> bool
+    decreases e, 3nat,
+{
+    |i: int, g: Fate<Seq<Record>>| kept_row(test(at_row(q, t, rows, i), e), rows[i], g)
+}
+
+/// What `where` makes of rows: those the test is true of, in their order.
+pub(in crate::kql) open spec fn where_rows(q: Asked, t: Tabled, e: Expr) -> spec_fn(
+    Seq<Record>,
+) -> Rows
+    decreases e, 4nat,
+{
+    |rows: Seq<Record>| row_by_row(rows.len(), where_at(q, t, e, rows))
 }
 
 /// A whole number that the query writes for a stage, with no row: its value.
@@ -292,7 +319,7 @@ pub(in crate::kql) open spec fn written_table(q: Asked, s: Source) -> Tabled
                 // Kusto refuses values that fill no whole row.
                 refused_table(
                     Tabled {
-                        columns: columns@,
+                        columns: columns_of(columns@),
                         open: false,
                         stored: Map::empty(),
                         may: refused(),
@@ -301,7 +328,7 @@ pub(in crate::kql) open spec fn written_table(q: Asked, s: Source) -> Tabled
                 )
             } else {
                 Tabled {
-                    columns: columns@,
+                    columns: columns_of(columns@),
                     open: false,
                     stored: Map::empty(),
                     may: |f: Fate<Seq<Record>>|
@@ -549,17 +576,25 @@ pub(in crate::kql) open spec fn searched_tables(q: Asked, s: Source, n: nat) -> 
             let leg = named_table(q, name);
             let tag = search_tag(sr);
             let called = search_name(sr.finds, name, (n - 1) as nat);
+            let tagging = if sr.tagged {
+                Some((tag, called))
+            } else {
+                None
+            };
             Tabled {
                 columns: before.columns + leg.columns,
                 open: before.open || leg.open,
                 stored: before.stored.union_prefer_right(leg.stored),
                 may: |f: Fate<Seq<Record>>|
                     exists|a: Fate<Seq<Record>>, b: Fate<Seq<Record>>| #[trigger]
-                        joined::both_rows(before.may, leg.may, a, b, f, |r: Record| if sr.tagged {
-                            set_value(Map::empty(), r, tag, Value::Str(called))
-                        } else {
-                            r
-                        }),
+                        joined::both_rows(
+                            before.may,
+                            leg.may,
+                            a,
+                            b,
+                            f,
+                            tagging,
+                        ),
                 given: q.given,
             }
         } else {
@@ -612,18 +647,7 @@ pub(in crate::kql) open spec fn search_source(q: Asked, s: Source) -> Tabled
                 all
             };
             let found = match sr.asks {
-                Some(e) => with_rows(
-                    tagged,
-                    then(
-                        tagged.may,
-                        |rows: Seq<Record>|
-                            row_by_row(
-                                rows.len(),
-                                |i: int, g: Fate<Seq<Record>>|
-                                    kept_row(test(on_row(q, tagged, rows[i]), e), rows[i], g),
-                            ),
-                    ),
-                ),
+                Some(e) => with_rows(tagged, then(tagged.may, where_rows(q, tagged, e))),
                 None => tagged,
             };
             let shown = match sr.gives {
@@ -823,26 +847,52 @@ pub(in crate::kql) open spec fn prints(q: Asked, s: Source, start: Tabled, n: na
 }
 
 // ------------------------------------------------------------------ extend, project
-/// A column set to an expression in each row: the expression is asked of the
-/// row as it is.
-pub(in crate::kql) open spec fn set_item(q: Asked, t: Tabled, e: Expr, name: Text) -> Tabled
+/// What a row of a stage that sets a column comes to: the row with the
+/// value, or its stop.
+pub(in crate::kql) open spec fn set_row(
+    stored: Map<Text, Text>,
+    row: Record,
+    name: Text,
+    v: Fate<Value>,
+) -> Fate<Seq<Record>> {
+    match v {
+        Ok(v) => Ok(seq![set_value(stored, row, name, v)]),
+        Err(stop) => Err(stop),
+    }
+}
+
+/// Whether `g` is what the row with this number gives where a column is set
+/// to an expression, asked of the row as it is.
+pub(in crate::kql) open spec fn set_at(
+    q: Asked,
+    t: Tabled,
+    e: Expr,
+    name: Text,
+    rows: Seq<Record>,
+) -> spec_fn(int, Fate<Seq<Record>>) -> bool
     decreases e, 3nat,
+{
+    |i: int, g: Fate<Seq<Record>>|
+        exists|v: Fate<Value>| #[trigger]
+            value(at_row(q, t, rows, i), e)(v) && g == set_row(t.stored, rows[i], name, v)
+}
+
+/// What a stage that sets a column makes of rows, row by row.
+pub(in crate::kql) open spec fn set_rows(q: Asked, t: Tabled, e: Expr, name: Text) -> spec_fn(
+    Seq<Record>,
+) -> Rows
+    decreases e, 4nat,
+{
+    |rows: Seq<Record>| row_by_row(rows.len(), set_at(q, t, e, name, rows))
+}
+
+/// A column set to an expression in each row.
+pub(in crate::kql) open spec fn set_item(q: Asked, t: Tabled, e: Expr, name: Text) -> Tabled
+    decreases e, 5nat,
 {
     Tabled {
         columns: set_column(t.columns, name, type_of(on_row(q, t, Seq::empty()), e)),
-        may: then(
-            t.may,
-            |rows: Seq<Record>|
-                row_by_row(
-                    rows.len(),
-                    |i: int, g: Fate<Seq<Record>>|
-                        exists|v: Fate<Value>| #[trigger]
-                            value(on_row(q, t, rows[i]), e)(v) && g == made_row(
-                                v,
-                                |v: Value| set_value(t.stored, rows[i], name, v),
-                            ),
-                ),
-        ),
+        may: then(t.may, set_rows(q, t, e, name)),
         ..t
     }
 }
@@ -851,7 +901,7 @@ pub(in crate::kql) open spec fn set_item(q: Asked, t: Tabled, e: Expr, name: Tex
 /// gives several values, whose rows a box gives; Kusto refuses an item
 /// without an expression.
 pub(in crate::kql) open spec fn set_of(q: Asked, t: Tabled, it: Item) -> Tabled
-    decreases it, 4nat,
+    decreases it, 6nat,
 {
     match it.gives {
         Gives::Named(name, Some(e)) => set_item(q, t, e, name@),
@@ -1339,11 +1389,9 @@ pub(in crate::kql) open spec fn first_stop(fates: Seq<Seq<Fate<Value>>>, n: nat)
     if n == 0 || n > fates.len() {
         None
     } else {
-        let mine = if exists|j: int| 0 <= j < fates[n - 1].len() && (#[trigger] fates[n - 1][j]) is Err {
-            Some(
-                fates[n - 1][choose|j: int|
-                    0 <= j < fates[n - 1].len() && (#[trigger] fates[n - 1][j]) is Err]->Err_0,
-            )
+        let last = fates[n - 1];
+        let mine = if exists|j: int| 0 <= j < last.len() && (#[trigger] last[j]) is Err {
+            Some(last[choose|j: int| 0 <= j < last.len() && (#[trigger] last[j]) is Err]->Err_0)
         } else {
             None
         };
@@ -1499,18 +1547,7 @@ pub(in crate::kql) open spec fn step(q: Asked, before: Tabled, s: Stage) -> Tabl
     decreases s, 4nat, 0nat,
 {
     match s.is {
-        Does::Where(Some(e)) => with_rows(
-            before,
-            then(
-                before.may,
-                |rows: Seq<Record>|
-                    row_by_row(
-                        rows.len(),
-                        |i: int, g: Fate<Seq<Record>>|
-                            kept_row(test(on_row(q, before, rows[i]), e), rows[i], g),
-                    ),
-            ),
-        ),
+        Does::Where(Some(e)) => with_rows(before, then(before.may, where_rows(q, before, e))),
         // Kusto refuses `where` without a condition.
         Does::Where(None) => refused_table(before),
         Does::Extend(items) => extended(q, before, s, items@.len()),
@@ -1563,18 +1600,7 @@ pub(in crate::kql) open spec fn step(q: Asked, before: Tabled, s: Stage) -> Tabl
         },
         // "`search`" as a stage: the rows that what it looks for is true of.
         Does::Search(_, asks) => match asks {
-            Some(e) => with_rows(
-                before,
-                then(
-                    before.may,
-                    |rows: Seq<Record>|
-                        row_by_row(
-                            rows.len(),
-                            |i: int, g: Fate<Seq<Record>>|
-                                kept_row(test(on_row(q, before, rows[i]), e), rows[i], g),
-                        ),
-                ),
-            ),
+            Some(e) => with_rows(before, then(before.may, where_rows(q, before, e))),
             None => before,
         },
         // "`invoke f()`": the rows of `f`, the rows before it its first

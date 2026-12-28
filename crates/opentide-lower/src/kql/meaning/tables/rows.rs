@@ -201,12 +201,17 @@ pub(in crate::kql) open spec fn box_of_row(
 /// What a box of this name gives of each row, with more columns: whatever the
 /// environment answers for it, row by row.
 pub(in crate::kql) open spec fn boxed_each(q: Asked, name: Text, before: Seq<Record>) -> Rows {
-    row_by_row(
-        before.len(),
-        |i: int, g: Fate<Seq<Record>>|
-            exists|ask: Ask, names: Option<Seq<Text>>, behind: Set<Text>| #[trigger]
-                box_of_row(q, name, before[i], ask, names, behind, g),
-    )
+    row_by_row(before.len(), boxed_at(q, name, before))
+}
+
+/// Whether `g` is what a box of this name gives of the row with this number.
+pub(in crate::kql) open spec fn boxed_at(q: Asked, name: Text, before: Seq<Record>) -> spec_fn(
+    int,
+    Fate<Seq<Record>>,
+) -> bool {
+    |i: int, g: Fate<Seq<Record>>|
+        exists|ask: Ask, names: Option<Seq<Text>>, behind: Set<Text>| #[trigger]
+            box_of_row(q, name, before[i], ask, names, behind, g)
 }
 
 /// A table whose rows only a box of this name can say, of these tables: no

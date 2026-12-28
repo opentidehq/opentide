@@ -13,7 +13,7 @@ use super::super::values::{by_box, converted, either, real_of};
 use super::super::{Asked, Tabled, kept_as, value};
 #[cfg(verus_keep_ghost)]
 use super::rows::{
-    boxed, exactly, refused_table, row_by_row, set_column, set_value, then, with_rows,
+    Rows, boxed, exactly, refused_table, row_by_row, set_column, set_value, then, with_rows,
 };
 #[cfg(verus_keep_ghost)]
 use super::{after, count_of, fresh, name_by, on_row, step};
@@ -101,8 +101,8 @@ pub(in crate::kql) open spec fn typed_element(q: Asked, to: Type, el: Value) -> 
         just(Value::Missing)
     } else if to == Type::Real && el is Int {
         just(real_of(el))
-    } else if to == Type::Bool && el matches Value::Int(n) {
-        just(Value::Bool(n != 0))
+    } else if to == Type::Bool && el is Int {
+        just(Value::Bool(el->Int_0 != 0))
     } else {
         either(converted(q, just(el), Type::Dyn, to), boxed)
     }
@@ -203,6 +203,11 @@ pub(in crate::kql) open spec fn expansion(
     }
 }
 
+/// The element with this number of the list before the `n`th.
+pub(in crate::kql) open spec fn at_of(cs: Seq<Seq<Fate<Value>>>, n: nat, j: int) -> Fate<Value> {
+    cs[n - 1][j]
+}
+
 /// The first stop of some lists' elements.
 pub(in crate::kql) open spec fn first_stop_of(cs: Seq<Seq<Fate<Value>>>, n: nat) -> Option<Stop>
     decreases n,
@@ -212,11 +217,8 @@ pub(in crate::kql) open spec fn first_stop_of(cs: Seq<Seq<Fate<Value>>>, n: nat)
     } else {
         match first_stop_of(cs, (n - 1) as nat) {
             Some(stop) => Some(stop),
-            None => if exists|j: int| 0 <= j < cs[n - 1].len() && (#[trigger] cs[n - 1][j]) is Err {
-                Some(
-                    cs[n - 1][choose|j: int|
-                        0 <= j < cs[n - 1].len() && (#[trigger] cs[n - 1][j]) is Err]->Err_0,
-                )
+            None => if exists|j: int| 0 <= j < cs[n - 1].len() && (#[trigger] at_of(cs, n, j)) is Err {
+                Some(at_of(cs, n, choose|j: int| 0 <= j < cs[n - 1].len() && (#[trigger] at_of(cs, n, j)) is Err)->Err_0)
             } else {
                 None
             },
@@ -300,20 +302,32 @@ pub(in crate::kql) open spec fn expands(q: Asked, t: Tabled, s: Stage, row: Reco
         expanded_by(q, t, s, row, vs, cs, g)
 }
 
+/// Whether `g` is what the row with this number expands to.
+pub(in crate::kql) open spec fn expand_at(q: Asked, t: Tabled, s: Stage, rows: Seq<Record>) -> spec_fn(
+    int,
+    Fate<Seq<Record>>,
+) -> bool
+    decreases s, 1nat, 1nat,
+{
+    |i: int, g: Fate<Seq<Record>>| expands(q, t, s, rows[i], g)
+}
+
+/// What `mv-expand` makes of rows, row by row.
+pub(in crate::kql) open spec fn expand_rows(q: Asked, t: Tabled, s: Stage) -> spec_fn(
+    Seq<Record>,
+) -> Rows
+    decreases s, 1nat, 2nat,
+{
+    |rows: Seq<Record>| row_by_row(rows.len(), expand_at(q, t, s, rows))
+}
+
 /// "`mv-expand`": each row once for each element of its lists, in their order.
 pub(in crate::kql) open spec fn expanded(q: Asked, before: Tabled, s: Stage) -> Tabled
     decreases s, 2nat, 0nat,
 {
     match expand_of(s) {
         Some(x) => if well_listed(before, x) {
-            let documented = then(
-                before.may,
-                |rows: Seq<Record>|
-                    row_by_row(
-                        rows.len(),
-                        |i: int, g: Fate<Seq<Record>>| expands(q, before, s, rows[i], g),
-                    ),
-            );
+            let documented = then(before.may, expand_rows(q, before, s));
             Tabled {
                 columns: expanded_columns(before, x, x.lists@.len()),
                 may: if x.as_arrays {
@@ -375,8 +389,8 @@ pub(in crate::kql) open spec fn merged(before: Tabled, x: Expand, row: Record, m
         row.filter(
             |c: (Text, Value)|
                 !(exists|k: int|
-                    0 <= k < x.lists@.len() && list_name(before, (#[trigger] x.lists@[k]).0)
-                        matches Some(name) && kept_as(before.stored, name) == c.0),
+                    0 <= k < x.lists@.len() && (list_name(before, (#[trigger] x.lists@[k]).0)
+                        matches Some(name) && kept_as(before.stored, name) == c.0)),
         ),
         made,
     )
@@ -415,6 +429,27 @@ pub(in crate::kql) open spec fn applies(
     }
 }
 
+/// Whether `g` is what `mv-apply` makes of the row with this number.
+pub(in crate::kql) open spec fn apply_at(q: Asked, t: Tabled, s: Stage, rows: Seq<Record>) -> spec_fn(
+    int,
+    Fate<Seq<Record>>,
+) -> bool
+    decreases s, 2nat, 2nat,
+{
+    |i: int, g: Fate<Seq<Record>>|
+        exists|sub: Fate<Seq<Record>>, h: Fate<Seq<Record>>| #[trigger]
+            applies(q, t, s, rows[i], sub, h, g)
+}
+
+/// What `mv-apply` makes of rows, row by row.
+pub(in crate::kql) open spec fn apply_rows(q: Asked, t: Tabled, s: Stage) -> spec_fn(
+    Seq<Record>,
+) -> Rows
+    decreases s, 2nat, 3nat,
+{
+    |rows: Seq<Record>| row_by_row(rows.len(), apply_at(q, t, s, rows))
+}
+
 /// "`mv-apply`": for each row, its pipeline over the rows its lists expand
 /// to, each with the row's other columns.
 pub(in crate::kql) open spec fn applied(q: Asked, before: Tabled, s: Stage) -> Tabled
@@ -426,16 +461,7 @@ pub(in crate::kql) open spec fn applied(q: Asked, before: Tabled, s: Stage) -> T
             Tabled {
                 columns: shape.columns,
                 open: before.open || shape.open,
-                may: then(
-                    before.may,
-                    |rows: Seq<Record>|
-                        row_by_row(
-                            rows.len(),
-                            |i: int, g: Fate<Seq<Record>>|
-                                exists|sub: Fate<Seq<Record>>, h: Fate<Seq<Record>>| #[trigger]
-                                    applies(q, before, s, rows[i], sub, h, g),
-                        ),
-                ),
+                may: then(before.may, apply_rows(q, before, s)),
                 ..before
             }
         } else {

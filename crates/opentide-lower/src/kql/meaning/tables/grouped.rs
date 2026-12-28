@@ -55,6 +55,7 @@ verus! {
 
 // ------------------------------------------------------------------ which calls
 /// Whether a function of KQL is an aggregate of its group.
+#[verifier::opaque]
 pub(in crate::kql) open spec fn is_aggregate(name: Text) -> bool {
     one_valued(name) || several_valued(name) || boxed_aggregate(name)
 }
@@ -97,7 +98,7 @@ pub(in crate::kql) open spec fn member(q: Asked, row: Record) -> Asked {
 /// Whether `fates` are the outcomes of the argument with this number at each
 /// row of the group.
 pub(in crate::kql) open spec fn values_at(q: Asked, e: Expr, k: int, fates: Seq<Fate<Value>>) -> bool
-    decreases e, 0nat, 1nat,
+    decreases e, 0nat, 0nat,
 {
     match (q.group, e.says) {
         (Some(rows), Says::Call(c)) => {
@@ -115,7 +116,7 @@ pub(in crate::kql) open spec fn values_at(q: Asked, e: Expr, k: int, fates: Seq<
 
 /// The same of an argument that is a test.
 pub(in crate::kql) open spec fn tests_at(q: Asked, e: Expr, k: int, fates: Seq<Fate<Truth>>) -> bool
-    decreases e, 0nat, 1nat,
+    decreases e, 0nat, 0nat,
 {
     match (q.group, e.says) {
         (Some(rows), Says::Call(c)) => {
@@ -133,7 +134,7 @@ pub(in crate::kql) open spec fn tests_at(q: Asked, e: Expr, k: int, fates: Seq<F
 
 /// The type of an aggregate's first argument, at no row in particular.
 pub(in crate::kql) open spec fn first_type(q: Asked, e: Expr) -> Type
-    decreases e, 0nat, 1nat,
+    decreases e, 0nat, 0nat,
 {
     match e.says {
         Says::Call(c) => if c.args@.len() > 0 {
@@ -346,7 +347,8 @@ pub(in crate::kql) open spec fn any_of_values(filled: Seq<Value>, present: Seq<V
 /// call of its name.
 pub(in crate::kql) open spec fn aggregate_box(q: Asked, name: Text) -> Comes {
     |f: Fate<Value>|
-        exists|ask: Ask| #[trigger]
+        exists|ask: Ask|
+            #![trigger reply(q.env, ask)]
             ask.call.name == name && f == match reply(
                 q.env,
                 ask,
@@ -835,6 +837,12 @@ pub(in crate::kql) open spec fn same_keys(a: Seq<Fate<Value>>, b: Seq<Fate<Value
         0 <= j < a.len() ==> key(#[trigger] a[j]->Ok_0) == key(b[j]->Ok_0)
 }
 
+/// Whether some group has this row.
+pub(in crate::kql) open spec fn in_a_group(groups: Seq<Seq<int>>, i: int) -> bool {
+    exists|g: int, k: int|
+        0 <= g < groups.len() && 0 <= k < groups[g].len() && #[trigger] groups[g][k] == i
+}
+
 /// Whether `groups` are the rows of each different key, each group in the
 /// rows' order; of no key, all rows are one group, also of no rows.
 pub(in crate::kql) open spec fn is_grouping(
@@ -854,9 +862,7 @@ pub(in crate::kql) open spec fn is_grouping(
                 < #[trigger] groups[g][m] && same_keys(ks[groups[g][k]], ks[groups[g][m]])
         &&& forall|g: int, h: int|
             0 <= g < h < groups.len() ==> !same_keys(ks[(#[trigger] groups[g])[0]], ks[(#[trigger] groups[h])[0]])
-        &&& forall|i: int|
-            0 <= i < n ==> exists|g: int, k: int|
-                0 <= g < groups.len() && 0 <= k < groups[g].len() && #[trigger] groups[g][k] == i
+        &&& forall|i: int| 0 <= i < n ==> #[trigger] in_a_group(groups, i)
     }
 }
 

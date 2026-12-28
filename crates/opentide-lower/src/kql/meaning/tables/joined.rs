@@ -24,21 +24,35 @@ verus! {
 
 // ------------------------------------------------------------------ two outcomes
 /// Whether `f` is the rows of `a` and then those of `b`, each of `b`'s made
-/// by `make`; the first stop stops them.
+/// tagged with the name of its table where `tag` says; the first stop stops
+/// them.
 pub(in crate::kql) open spec fn both_rows(
     first: Rows,
     second: Rows,
     a: Fate<Seq<Record>>,
     b: Fate<Seq<Record>>,
     f: Fate<Seq<Record>>,
-    make: spec_fn(Record) -> Record,
+    tag: Option<(Text, Text)>,
 ) -> bool {
     &&& first(a)
     &&& second(b)
     &&& f == match (a, b) {
         (Err(stop), _) => Err::<Seq<Record>, Stop>(stop),
         (_, Err(stop)) => Err::<Seq<Record>, Stop>(stop),
-        (Ok(x), Ok(y)) => Ok::<Seq<Record>, Stop>(x + y.map_values(make)),
+        (Ok(x), Ok(y)) => Ok::<Seq<Record>, Stop>(
+            x + y.map_values(
+                |r: Record|
+                    match tag {
+                        Some((column_name, called)) => set_value(
+                            Map::empty(),
+                            r,
+                            column_name,
+                            Value::Str(called),
+                        ),
+                        None => r,
+                    },
+            ),
+        ),
     }
 }
 
@@ -119,7 +133,8 @@ pub(in crate::kql) open spec fn source_legs(q: Asked, s: Source, n: nat) -> Seq<
 pub(in crate::kql) open spec fn clashes(tables: Seq<Tabled>, name: Text) -> bool {
     exists|i: int, j: int|
         0 <= i < tables.len() && 0 <= j < tables.len() && found(#[trigger] tables[i].columns, name)
-            matches Some(a) && found(#[trigger] tables[j].columns, name) matches Some(b) && a != b
+            is Some && found(#[trigger] tables[j].columns, name) is Some && found(tables[i].columns, name)
+            != found(tables[j].columns, name)
 }
 
 /// Whether every table has a column of this name.
@@ -570,6 +585,14 @@ pub(in crate::kql) open spec fn right_alone(
     )
 }
 
+/// Whether two left rows have the same keys.
+pub(in crate::kql) open spec fn same_left(left: Tabled, pairs: Seq<(Text, Text)>, a: Record, b: Record) -> bool {
+    forall|k: int|
+        0 <= k < pairs.len() ==> key(key_value(left, a, (#[trigger] pairs[k]).0)) == key(
+            key_value(left, b, pairs[k].0),
+        )
+}
+
 /// Whether `kept` is one row of `ls` for each key of them, as the engine
 /// picks it: what `innerunique` keeps of the left.
 pub(in crate::kql) open spec fn one_of_each(
@@ -578,15 +601,12 @@ pub(in crate::kql) open spec fn one_of_each(
     ls: Seq<Record>,
     kept: Seq<Record>,
 ) -> bool {
-    let same = |a: Record, b: Record|
-        forall|k: int|
-            0 <= k < pairs.len() ==> key(key_value(left, a, (#[trigger] pairs[k]).0)) == key(
-                key_value(left, b, pairs[k].0),
-            );
     &&& forall|i: int| 0 <= i < kept.len() ==> ls.contains(#[trigger] kept[i])
     &&& forall|j: int|
-        0 <= j < ls.len() ==> exists|i: int| 0 <= i < kept.len() && same(#[trigger] kept[i], #[trigger] ls[j])
-    &&& forall|i: int, k: int| 0 <= i < k < kept.len() ==> !same(#[trigger] kept[i], #[trigger] kept[k])
+        0 <= j < ls.len() ==> exists|i: int|
+            0 <= i < kept.len() && same_left(left, pairs, #[trigger] kept[i], #[trigger] ls[j])
+    &&& forall|i: int, k: int|
+        0 <= i < k < kept.len() ==> !same_left(left, pairs, #[trigger] kept[i], #[trigger] kept[k])
 }
 
 /// The kinds of `join` (and of `lookup`), by what each gives.
