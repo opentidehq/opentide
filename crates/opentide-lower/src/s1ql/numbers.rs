@@ -40,7 +40,7 @@ use opentide_semantics::text::{joined as texts_joined, read_number};
 use opentide_semantics::truth::{Truth as Said, all as all_said, any as any_of};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{
-    Text, Value, key, lemma_one_is_settled, listed, one, scaled, two_to,
+    Key, Text, Value, key, lemma_one_is_settled, listed, one, scaled, two_to,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Quotient, Whole};
@@ -1202,6 +1202,8 @@ proof fn lemma_times_zero(v: Value)
     lemma_one_is_settled(v);
     lemma_two_to_positive(1074);
     let t = two_to(1074) as int;
+    assert(0 * t == 0);
+    assert(key(zero) == Key::Number(0));
     if let Value::Str(s) = one(v) {
         assert(number(v) == opentide_semantics::text::read_number(s));
     }
@@ -1218,6 +1220,8 @@ proof fn lemma_times_zero(v: Value)
                     assert(d == t);
                     lemma_nought_real(d);
                     assert(product == Value::Real(0));
+                    assert(key(product) == Key::Number(0));
+                    assert(number(v) is Some);
                 },
                 Value::Duration(x) => {
                     assert(opentide_semantics::number::rounded(
@@ -1228,15 +1232,21 @@ proof fn lemma_times_zero(v: Value)
                         assert(x * 0 == 0);
                     }
                     assert(product == Value::Duration(0));
+                    assert(key(product) == Key::Duration(0));
+                    assert(number(v) is None);
                 },
                 Value::Time(_) => {
                     assert(product is Missing);
+                    assert(number(v) is None);
                 },
-                _ => {},
+                _ => {
+                    assert(false);
+                },
             }
         },
         None => {
             assert(product is Missing);
+            assert(number(v) is None);
         },
     }
 }

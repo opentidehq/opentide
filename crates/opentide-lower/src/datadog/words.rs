@@ -1239,6 +1239,7 @@ impl Lower<'_, '_> {
     }
 
     /// Free text whose quotes are settled.
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     #[verus_spec(r =>
         ensures
             forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, free_of(q, term@, phrase, at, negated)),
