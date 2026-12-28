@@ -18,8 +18,8 @@ use super::meaning::fields::step_of;
 use super::named::Names;
 #[cfg(verus_keep_ghost)]
 use super::spelled::{
-    Said, all_said, below_root, consumed, ends_repeated, escaped, named_root, not_unnested, said,
-    walked, with_step, written_as,
+    Said, all_said, below_root, consumed, ends_repeated, escaped, named_root, not_unnested,
+    read_name, said, walked, with_step, written_as,
 };
 use crate::eql::value::written as number;
 /// A step as the query writes it: `.name`, `["k"]` or `[0]`.
@@ -66,14 +66,18 @@ pub(super) enum Zero {
     Open,
 }
 
+#[verus_verify]
 impl Zero {
+    // unproved(pending #5246)
     pub(super) fn term(&self, profile: &Profile) -> Option<Term> {
         Some(match self {
             Self::Text => Term::text(""),
             Self::Int => Term::constant(Constant::Int(0)),
             Self::Real => Term::constant(Constant::Real(0.0)),
             Self::Bool => Term::constant(Constant::Bool(false)),
-            Self::Enum(names) => Term::text(names.first().map_or("", String::as_str)),
+            Self::Enum(names) => {
+                Term::text(if names.is_empty() { "" } else { names[0].as_str() })
+            }
             Self::Open => Term::any(&profile.unknown("uncatalogued_type")),
             Self::Message | Self::EnumOpen(_) => return None,
         })
@@ -402,35 +406,52 @@ pub(super) fn without_places(name: &str) -> String {
     out
 }
 
+// unproved(no-decision): it names `Term::call`
+#[verus_verify]
 fn call(name: &str, args: Vec<Term>) -> Term {
     Term::call(name, args)
 }
 
+// unproved(no-decision): it makes one call
+#[verus_verify]
 fn empty_list() -> Term {
     call("list", Vec::new())
 }
 
+/// Three texts, one behind the other.
+#[verus_spec(r =>
+    ensures
+        r@ == a@ + b@ + c@,
+)]
+fn glued(a: &str, b: &str, c: &str) -> String {
+    let mut out = a.to_owned();
+    out.push_str(b);
+    out.push_str(c);
+    out
+}
+
 /// `get`, one step at a time.
+// unproved(pending #5246)
+#[verus_verify]
 fn step_into(base: Term, step: &Step, at: ByteSpan) -> Term {
-    let got = |base: Term, key: Term| call("get", vec![base, key]).at(at, &[]);
     match step {
-        Step::Field { name, .. } => got(base, Term::text(name)),
+        Step::Field { name, .. } => got(base, Term::text(name), at),
         // As a list: a column with one message is that message, of which `get`
         // of a number would read a key.
         Step::Index(n) => {
             let all = call("list_concat", vec![base]).at(at, &[]);
-            got(all, Term::constant(Constant::Int(*n)))
+            got(all, Term::constant(Constant::Int(*n)), at)
         }
         // "Map access refers to multiple values" under a repeated field, and
         // "will deterministic return the first value".
         Step::Key(key) => {
-            let all = call("list_concat", vec![got(base, Term::text(key))]).at(at, &[]);
-            got(all, Term::constant(Constant::Int(0)))
+            let all = call("list_concat", vec![got(base, Term::text(key), at)]).at(at, &[]);
+            got(all, Term::constant(Constant::Int(0)), at)
         }
         Step::Label(key) => {
             let entry = Term::element("$label");
             let is_key = Predicate::test(
-                got(entry, Term::text("key")),
+                got(entry, Term::text("key"), at),
                 crate::form::Op::Eq(None),
                 vec![Term::text(key)],
                 Truth::False,
@@ -441,32 +462,66 @@ fn step_into(base: Term, step: &Step, at: ByteSpan) -> Term {
                 .with("where", is_key)
                 .at(at, &[]);
             got(
-                got(entries, Term::text("value")),
+                got(entries, Term::text("value"), at),
                 Term::constant(Constant::Int(0)),
+                at,
             )
         }
     }
 }
 
+/// What a key of a value has.
+// unproved(no-decision): it makes one call
+#[verus_verify]
+fn got(base: Term, key: Term, at: ByteSpan) -> Term {
+    call("get", vec![base, key]).at(at, &[])
+}
+
 /// The value of `steps` read from a column that holds an element, or from the
 /// event's own columns.
+// unproved(pending #5246)
+#[verus_verify]
 fn value_of(element: Option<&str>, steps: &[Step], at: ByteSpan) -> Term {
-    let plain = steps
-        .iter()
-        .take_while(|s| matches!(s, Step::Field { .. }))
-        .count();
-    let (head, tail) = steps.split_at(plain);
-    let name = written(head);
+    let mut plain = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            plain <= steps@.len(),
+        decreases steps@.len() - plain,
+    ))]
+    while plain < steps.len() && matches!(steps[plain], Step::Field { .. }) {
+        plain += 1;
+    }
+    let name = written(slice_subrange(steps, 0, plain));
     let column = match element {
-        Some(element) if name.is_empty() => element.to_owned(),
-        Some(element) => format!("{element}.{name}"),
+        Some(element) if name.as_str().is_empty() => element.to_owned(),
+        Some(element) => glued(element, ".", name.as_str()),
         None => name,
     };
     let mut value = Term::field(&column, None).at(at, &[]);
-    for step in tail {
-        value = step_into(value, step, at);
+    let mut i = plain;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= steps@.len(),
+        decreases steps@.len() - i,
+    ))]
+    while i < steps.len() {
+        value = step_into(value, &steps[i], at);
+        i += 1;
     }
     value
+}
+
+/// The text of one that is there.
+#[verus_spec(r =>
+    ensures
+        r is Some == of is Some,
+        r matches Some(text) ==> text@ == of->0@,
+)]
+fn as_text(of: &Option<String>) -> Option<&str> {
+    match of {
+        Some(text) => Some(text.as_str()),
+        None => None,
+    }
 }
 
 /// Where an input's rows come from.
@@ -499,7 +554,7 @@ pub(super) struct Input {
     /// Where the query first names it.
     pub at: ByteSpan,
     /// What is set and unnested at each depth.
-    depths: Vec<Level>,
+    pub(super) depths: Vec<Level>,
     /// The paths the reference has to carry.
     pub table: Names,
     /// The columns with a zero value, and that value.
@@ -516,7 +571,31 @@ pub(super) struct Quantified {
     pub zero: Zero,
 }
 
+#[verus_verify]
 impl Input {
+    #[rustfmt::skip]
+    verus! {
+
+/// Whether a column is set at one of the depths.
+pub(super) closed spec fn sets(self, name: Seq<char>) -> bool {
+    exists|d: int, k: int|
+        0 <= d < self.depths@.len() && 0 <= k < self.depths@[d].0@.len()
+            && (#[trigger] self.depths@[d].0@[k]).0@ == name
+}
+
+/// Whether it is the input it was, with every column it had.
+pub(super) open spec fn keeps(self, was: Self) -> bool {
+    &&& self.var == was.var
+    &&& self.shown == was.shown
+    &&& self.source == was.source
+    &&& self.at == was.at
+    &&& self.table == was.table
+    &&& forall|name: Seq<char>| #[trigger] was.sets(name) ==> self.sets(name)
+}
+
+} // verus!
+
+    // unproved(no-decision): it sets the members
     pub(super) fn new(var: &str, source: Source, at: ByteSpan) -> Self {
         Self {
             var: var.to_owned(),
@@ -529,31 +608,111 @@ impl Input {
         }
     }
 
-    fn set(&mut self, depth: usize, name: &str, term: Term) {
+    /// Room for a depth.
+    #[verus_spec(
+        ensures
+            depth < final(self).depths@.len(),
+            final(self).keeps(*old(self)),
+    )]
+    fn deepen(&mut self, depth: usize) {
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                self.keeps(*old(self)),
+            decreases depth + 1 - self.depths@.len(),
+        ))]
         while self.depths.len() <= depth {
+            proof_decl! { let ghost before = *self; }
             self.depths.push((Vec::new(), Vec::new()));
-        }
-        // The first term of a name at a depth stays.
-        if let Some((set, _)) = self.depths.get_mut(depth)
-            && !set.iter().any(|(n, _)| n == name)
-        {
-            set.push((name.to_owned(), term));
+            proof! {
+                assert forall|name: Seq<char>| #[trigger] before.sets(name) implies self.sets(name) by {
+                    let (d, k) = choose|d: int, k: int|
+                        0 <= d < before.depths@.len() && 0 <= k < before.depths@[d].0@.len()
+                            && (#[trigger] before.depths@[d].0@[k]).0@ == name;
+                    assert(self.depths@[d].0@[k].0@ == name);
+                }
+            }
         }
     }
 
-    fn unnest(&mut self, depth: usize, list: &str, element: &str) {
-        while self.depths.len() <= depth {
-            self.depths.push((Vec::new(), Vec::new()));
+    #[verus_spec(
+        ensures
+            final(self).sets(name@),
+            final(self).keeps(*old(self)),
+    )]
+    fn set(&mut self, depth: usize, name: &str, term: Term) {
+        self.deepen(depth);
+        // The first term of a name at a depth stays.
+        let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                k <= self.depths@[depth as int].0@.len(),
+                depth < self.depths@.len(),
+                self.keeps(*old(self)),
+            decreases self.depths@[depth as int].0@.len() - k,
+        ))]
+        while k < self.depths[depth].0.len() {
+            if self.depths[depth].0[k].0.as_str() == name {
+                proof! { assert(self.depths@[depth as int].0@[k as int].0@ == name@); }
+                return;
+            }
+            k += 1;
         }
-        if let Some((_, lists)) = self.depths.get_mut(depth)
-            && !lists.iter().any(|(l, _)| l == list)
-        {
-            lists.push((list.to_owned(), element.to_owned()));
+        proof_decl! { let ghost before = *self; }
+        self.depths[depth].0.push((name.to_owned(), term));
+        proof! {
+            let d = depth as int;
+            let n = before.depths@[d].0@.len() as int;
+            assert(self.depths@[d].0@[n].0@ == name@);
+            assert forall|other: Seq<char>| #[trigger] before.sets(other) implies self.sets(other) by {
+                let (e, j) = choose|e: int, j: int|
+                    0 <= e < before.depths@.len() && 0 <= j < before.depths@[e].0@.len()
+                        && (#[trigger] before.depths@[e].0@[j]).0@ == other;
+                assert(self.depths@[e].0@[j].0@ == other);
+            }
+        }
+    }
+
+    #[verus_spec(
+        ensures
+            final(self).keeps(*old(self)),
+    )]
+    fn unnest(&mut self, depth: usize, list: &str, element: &str) {
+        self.deepen(depth);
+        let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                k <= self.depths@[depth as int].1@.len(),
+                depth < self.depths@.len(),
+                self.keeps(*old(self)),
+            decreases self.depths@[depth as int].1@.len() - k,
+        ))]
+        while k < self.depths[depth].1.len() {
+            if self.depths[depth].1[k].0.as_str() == list {
+                return;
+            }
+            k += 1;
+        }
+        proof_decl! { let ghost before = *self; }
+        self.depths[depth].1.push((list.to_owned(), element.to_owned()));
+        proof! {
+            assert forall|other: Seq<char>| #[trigger] before.sets(other) implies self.sets(other) by {
+                let (e, j) = choose|e: int, j: int|
+                    0 <= e < before.depths@.len() && 0 <= j < before.depths@[e].0@.len()
+                        && (#[trigger] before.depths@[e].0@[j]).0@ == other;
+                assert(self.depths@[e].0@[j].0@ == other);
+            }
         }
     }
 
     /// A column of this input, once the zero values and the unnesting of
     /// `path` are in place. `whole` keeps the last field's list as one value.
+    #[verus_spec(r =>
+        ensures
+            r@ == read_name(all_said(path.steps@), whole),
+            final(self).sets(r@),
+            final(self).keeps(*old(self)),
+        // The zero value of the value read is the stages' to prove.
+    )]
     pub(super) fn read(
         &mut self,
         profile: &Profile,
@@ -561,45 +720,83 @@ impl Input {
         whole: bool,
         at: ByteSpan,
     ) -> String {
+        proof_decl! { let ghost all = all_said(path.steps@); }
         let mut element: Option<String> = None;
-        let (mut depth, mut from) = (0, 0);
-        let last = path.steps.len().saturating_sub(1);
-        for (i, step) in path.steps.iter().enumerate() {
-            let Step::Field { repeated: true, .. } = step else {
-                continue;
-            };
-            if whole && i == last {
-                break;
+        let mut depth = 0;
+        let mut from = 0;
+        let len = path.steps.len();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                all == all_said(path.steps@),
+                len == path.steps@.len(),
+                from <= i <= len,
+                depth <= i,
+                element is Some <==> from > 0,
+                element matches Some(e) ==> e@ == "$element."@ + written_as(all.take(from as int)),
+                from > 0 ==> ends_repeated(all.take(from as int)) && !(whole && from == len),
+                i == len && !whole && ends_repeated(all) ==> from == len,
+                self.keeps(*old(self)),
+            decreases len - i,
+        ))]
+        while i < len {
+            proof! {
+                assert(all[i as int] == said(path.steps@[i as int]));
+                assert(all.take(i + 1).last() == all[i as int]);
+                assert(i + 1 == len ==> all.take(i + 1) =~= all);
             }
-            let shown = written(path.steps.get(..=i).unwrap_or_default());
-            let column = if element.is_none() {
-                shown.clone()
-            } else {
-                format!("$list.{shown}")
-            };
-            let value = value_of(
-                element.as_deref(),
-                path.steps.get(from..=i).unwrap_or_default(),
-                at,
-            );
-            let value = call("coalesce", vec![value, empty_list()]).at(at, &[]);
-            self.set(depth, &column, value);
-            let made = format!("$element.{shown}");
-            self.unnest(depth, &column, &made);
-            element = Some(made);
-            depth += 1;
-            from = i + 1;
+            let repeated = matches!(path.steps[i], Step::Field { repeated: true, .. });
+            if repeated && !(whole && i + 1 == len) {
+                let shown = written(slice_subrange(path.steps.as_slice(), 0, i + 1));
+                proof! {
+                    assert(all_said(path.steps@.subrange(0, i + 1)) =~= all.take(i + 1));
+                }
+                let column = if element.is_none() {
+                    shown.as_str().to_owned()
+                } else {
+                    glued("$list.", shown.as_str(), "")
+                };
+                let value = value_of(
+                    as_text(&element),
+                    slice_subrange(path.steps.as_slice(), from, i + 1),
+                    at,
+                );
+                let value = call("coalesce", vec![value, empty_list()]).at(at, &[]);
+                self.set(depth, column.as_str(), value);
+                let made = glued("$element.", shown.as_str(), "");
+                proof! {
+                    reveal_strlit("");
+                    assert(shown@ == written_as(all.take(i + 1)));
+                    assert(made@ =~= "$element."@ + written_as(all.take(i + 1)));
+                }
+                self.unnest(depth, column.as_str(), made.as_str());
+                element = Some(made);
+                depth += 1;
+                from = i + 1;
+            }
+            i += 1;
         }
-        let rest = path.steps.get(from..).unwrap_or_default();
-        let (name, value) = match &element {
-            Some(element) if rest.is_empty() => {
-                (element.clone(), Term::field(element, None).at(at, &[]))
+        let rest = slice_subrange(path.steps.as_slice(), from, len);
+        proof! {
+            assert(from == len ==> all.take(from as int) =~= all);
+            assert(!whole && ends_repeated(all) ==> from == len);
+            reveal_strlit("$element.");
+        }
+        let last = rest.is_empty() && element.is_some();
+        let name = if last {
+            match &element {
+                Some(element) => element.as_str().to_owned(),
+                None => written(path.steps.as_slice()),
             }
-            element => {
-                let shown = written(&path.steps);
-                (shown, value_of(element.as_deref(), rest, at))
-            }
+        } else {
+            written(path.steps.as_slice())
         };
+        let value = if last {
+            Term::field(name.as_str(), None).at(at, &[])
+        } else {
+            value_of(as_text(&element), rest, at)
+        };
+        proof! { assert(name@ == read_name(all, whole)); }
         // A data table is not the UDM schema: its rows have their columns, so
         // nothing is filled in.
         let zero = if matches!(self.source, Source::Table(_)) {
@@ -611,15 +808,27 @@ impl Input {
         };
         let value = match zero {
             Some(zero) => {
-                self.zeros.push((name.clone(), zero.again()));
+                proof_decl! { let ghost before = *self; }
+                self.zeros.push((name.as_str().to_owned(), zero.again()));
+                proof! {
+                    assert forall|other: Seq<char>| #[trigger] before.sets(other) implies self.sets(other) by {
+                        let (e, j) = choose|e: int, j: int|
+                            0 <= e < before.depths@.len() && 0 <= j < before.depths@[e].0@.len()
+                                && (#[trigger] before.depths@[e].0@[j]).0@ == other;
+                        assert(self.depths@[e].0@[j].0@ == other);
+                    }
+                }
                 call("coalesce", vec![value, zero]).at(at, &[])
             }
             None => value,
         };
-        self.set(depth, &name, value);
+        self.set(depth, name.as_str(), value);
         name
     }
 
+}
+
+impl Input {
     /// The column of a map or a repeated field in the event itself, before
     /// anything is unnested: of a field below a repeated one, all its values.
     /// A map that is not there is left as it is.
