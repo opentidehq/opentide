@@ -2,12 +2,10 @@
 source: crates/opentide-mir/tests/evaluated.rs
 expression: "said.join(\"\\n\")"
 ---
-a-place-in-a-map rows: gives ["[\"a\"] {\"first\":\"x\",\"keyed\":\"x\"}"], not ["[\"a\"] {\"first\":{\"0\":\"x\"},\"keyed\":\"x\",\"last\":{\"0\":\"x\"},\"of_one\":{\"k\":1}}"]
 aggregates rows: lacks RealFunction
 angles rows: lacks RealFunction
 arguments-converted rows: lacks RealFunction
 bin-reads-its-origin alerts: gives ["[] {}"], not []
-both-missing-and-an-empty-list rows: gives ["[\"e\"] {\"any\":true,\"several\":true,\"single\":true,\"tested\":false}"], not ["[\"e\"] {\"any\":false,\"several\":true,\"single\":false,\"tested\":false}"]
 box-answer-lacks-a-column rows: gives ["[\"e1\"] {\"a\":1,\"n\":2,\"risk\":9}"], not ["[\"e1\"] {\"a\":1,\"risk\":9}"]
 box-each-row-answers-null rows: gives ["[\"e1\"] {\"a\":1,\"n\":2}"], not ["[\"e1\"] {\"a\":1}"]
 box-table-answer-columns rows: gives ["[\"e1\"] {\"a\":2,\"other\":3,\"risk\":9}"], not ["[\"e1\"] {\"a\":2,\"risk\":9}"]
@@ -15,11 +13,7 @@ capture-named-all rows: gives ["[\"a\"] {\"all\":{\"k\":\"a\",\"v\":\"1\"},\"all
 fill-step-of-the-other-kind rows: gives ["[\"a\"] {\"from\":0,\"v\":1}", "[\"a\"] {\"from\":1,\"v\":1}", "[] {\"from\":0,\"v\":0}", "[] {\"from\":1,\"v\":\"2026-01-01T12:00:00Z\"}"], not ["[\"a\"] {\"from\":0,\"v\":1}", "[\"a\"] {\"from\":1,\"v\":1}"]
 format-number-edges rows: gives ["[\"a\"] {\"below\":\"-0.0\",\"great\":7,\"padded\":\"000000000000000000001e+21\",\"small\":\"1.5e-7\",\"zero\":\"0.0\"}"], not ["[\"a\"] {\"below\":\"-0.0\",\"great\":401,\"padded\":\"0001000000000000000000000\",\"small\":\"0.00000015\",\"zero\":\"0.0\"}"]
 functions-bits-and-lists rows: lacks RealFunction
-group-shows-a-whole-number rows: gives ["[\"e1\", \"e2\"] {\"inner\":\"real\",\"kind\":\"real\"}"], not ["[\"e1\", \"e2\"] {\"inner\":\"int\",\"kind\":\"int\"}"]
 json-texts rows: lacks depth
-lists-of-one-inside-aggregated-lists rows: gives ["[\"e\"] {\"count\":3,\"first\":null,\"sum\":11}"], not ["[\"e\"] {\"count\":2,\"first\":5,\"sum\":11}"]
-made-lists-are-lists rows: gives ["[\"a\"] {\"element\":1,\"first\":5,\"size\":1}"], not ["[\"a\"] {\"first\":5,\"of_a_column\":{\"k\":1},\"size\":1}"]
-nothing-to-compare rows: gives ["[\"a\"] {\"both\":false,\"not_in_nothing\":true,\"whole\":false}"], not ["[\"a\"] {\"all_of_empty\":true,\"any_of_empty\":false,\"both\":true,\"not_in_nothing\":true,\"whole\":false}"]
 numbers-stay-exact rows: gives ["[\"a\"] {\"as_number\":false,\"great\":null,\"great_compared\":true,\"long\":\"real\",\"printed\":\"9007199254740993\",\"same\":true}"], not ["[\"a\"] {\"as_number\":false,\"long\":\"real\",\"printed\":\"9007199254740993\",\"same\":true}"]
 open-any-duration rows: lacks fit window
 open-example-as-a-value rows: lacks open n
@@ -36,6 +30,5 @@ sequence-times-tied-apart rows: gives ["[\"e1\", \"e2\"] {}"], not []
 sequence-within-of-numbers rows: gives [], not ["[\"a\", \"b\"] {\"first\":1,\"last\":2000000000}"]
 session-gap-of-the-other-kind rows: gives ["[\"a\"] {\"from\":0,\"n\":1}", "[\"a\"] {\"from\":1,\"n\":1}", "[\"b\"] {\"from\":0,\"n\":2}", "[\"b\"] {\"from\":1,\"n\":1}"], not ["[\"a\"] {\"from\":0,\"n\":1}", "[\"a\"] {\"from\":1,\"n\":1}", "[\"b\"] {\"from\":0,\"n\":1}", "[\"b\"] {\"from\":1,\"n\":1}"]
 stdev-rounded-once rows: lacks RealFunction
-type-of-a-made-list rows: gives ["[\"e\"] {\"column\":\"string\",\"real\":\"real\",\"text\":\"string\"}"], not ["[\"e\"] {\"column\":\"string\",\"real\":\"list\",\"text\":\"list\"}"]
 whole-number-past-an-int-in-an-answer rows: gives [], not ["[\"a\"] {}"]
 window-span-of-the-other-kind rows: gives ["[\"a\"] {\"from\":0,\"n\":1}", "[\"a\"] {\"from\":1,\"n\":1}", "[\"a\"] {\"from\":2,\"n\":1}"], not ["[\"a\"] {\"from\":0,\"n\":0}", "[\"a\"] {\"from\":1,\"n\":0}", "[\"a\"] {\"from\":2,\"n\":0}"]

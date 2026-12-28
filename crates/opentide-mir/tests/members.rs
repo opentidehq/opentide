@@ -8,6 +8,10 @@ fn text(s: &str) -> Value {
     Value::Str(String::from(s))
 }
 
+fn real(x: f64) -> Value {
+    Value::Real(x.to_bits())
+}
+
 fn map(of: Vec<(&str, Value)>) -> Value {
     Value::Map(of.into_iter().map(|(k, v)| (String::from(k), v)).collect())
 }
@@ -27,10 +31,23 @@ fn a_key_an_index_and_a_key_of_each() {
     assert_eq!(shown(&get(&of, &text("b"))), "null");
     assert_eq!(shown(&get(&of, &Value::Int(-2))), "9");
     assert_eq!(shown(&get(&of, &Value::Int(3))), "null");
-    assert_eq!(
-        shown(&get(&map(vec![("5", text("x"))]), &Value::Int(5))),
-        "\"x\""
-    );
+    // "`1.0` is one too."
+    assert_eq!(shown(&get(&of, &real(1.0))), "9");
+    assert_eq!(shown(&get(&of, &real(-2.0))), "9");
+    assert_eq!(shown(&get(&of, &real(0.5))), "null");
+    assert_eq!(shown(&get(&of, &Value::Bool(true))), "null");
+}
+
+#[test]
+fn a_place_in_a_map_is_one_in_the_list_of_it() {
+    let of = map(vec![("5", text("x"))]);
+    assert_eq!(shown(&get(&of, &text("5"))), "\"x\"");
+    assert_eq!(shown(&get(&of, &Value::Int(5))), "null");
+    assert_eq!(shown(&get(&of, &Value::Int(0))), "{\"5\":\"x\"}");
+    assert_eq!(shown(&get(&of, &real(-1.0))), "{\"5\":\"x\"}");
+    // A key of another type finds nothing, also one whose text is a key.
+    let of = map(vec![("true", text("x"))]);
+    assert_eq!(shown(&get(&of, &Value::Bool(true))), "null");
 }
 
 #[test]
@@ -58,7 +75,12 @@ fn the_first_the_least_and_the_type() {
         Value::List(vec![Value::Int(1), Value::Int(2)]),
     ];
     assert_eq!(shown(&most(&with_list, true)), "null");
-    assert_eq!(type_name(&Value::List(vec![Value::Int(1)])), "int");
+    // A list that a function made is not the one value in it.
+    assert_eq!(type_name(&Value::List(vec![Value::Int(1)])), "list");
+    let of = vec![Value::List(vec![text("")]), text("x")];
+    assert_eq!(shown(&coalesce(&of, true)), "[\"\"]");
+    let made = Value::List(vec![map(vec![("a", Value::Int(1))])]);
+    assert_eq!(shown(&entries(&made)), "null");
     assert_eq!(
         shown(&entries(&map(vec![
             ("a", Value::Int(1)),

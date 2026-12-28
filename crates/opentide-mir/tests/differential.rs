@@ -84,13 +84,6 @@ const KNOWN: &[Known] = &[
         holds: |case, got| got["lacks"] == "depth" && calls(&case["module"], "parse_json"),
     },
     Known {
-        name: "whole-number-shown",
-        issue: "#4928",
-        why: "\"a `group` shows a whole number that fits an `int` as that `int`\", and so does a \
-              `payload`: `evaluate` shows the `real` that was read",
-        holds: |case, got| shows_whole(case, got) && agrees(case, got, &Json::clone),
-    },
-    Known {
         name: "pattern-not-reached",
         issue: "#4928",
         why: "`evaluate` refuses a pattern it does not read only when it gets to it, where the \
@@ -159,57 +152,6 @@ const KNOWN: &[Known] = &[
         },
     },
     Known {
-        name: "nothing-to-compare",
-        issue: "#4928",
-        why: "a test without `values` has nothing to compare, whatever the tested value is, an \
-              empty list included, which `evaluate` takes as undecided",
-        holds: |case, got| {
-            // Such a test is what `match` and `negated` make of no comparison.
-            runs_as(case, got, &|o| {
-                if o.get("test").is_some() && o["values"].as_array().is_some_and(Vec::is_empty) {
-                    let all = *answered(&o["match"], case) == "all";
-                    let negated = *answered(&o["negated"], case) == true;
-                    json!({"lit": all != negated})
-                } else {
-                    o
-                }
-            })
-        },
-    },
-    Known {
-        name: "both-missing-of-a-list",
-        issue: "#4928",
-        why: "with `\"elements\": \"single\"` a tested list of several values counts as missing \
-              \"on either side\", so `both_missing` applies; `evaluate` gives `missing`",
-        holds: |case, got| {
-            runs_as(case, got, &|o| {
-                if o.get("both_missing").is_some() && *answered(&o["elements"], case) == "single" {
-                    both_of_several(&o, answered(&o["both_missing"], case))
-                } else {
-                    o
-                }
-            })
-        },
-    },
-    Known {
-        name: "both-missing-and-an-empty-list",
-        issue: "#4928",
-        why: "among what counts as missing on either side \"an empty list is not\": \
-              `evaluate` takes one among the `values` as missing for `both_missing`",
-        holds: |case, got| {
-            // Where no list can be empty, this is not the difference.
-            may_be_empty(case)
-                && runs_as(case, got, &|mut o| {
-                    if let Some(test) = o.as_object_mut()
-                        && test.contains_key("test")
-                    {
-                        test.remove("both_missing");
-                    }
-                    o
-                })
-        },
-    },
-    Known {
         name: "capture-named",
         issue: "#4928",
         why: "`group: named` gives a map of empty texts for no match with `no_match: empty`, and \
@@ -274,100 +216,13 @@ const KNOWN: &[Known] = &[
             })
         },
     },
-    Known {
-        name: "get-by-a-real",
-        issue: "#4928",
-        why: "\"a number is a list's index\", a `real` that is whole too: `evaluate` finds \
-              nothing by one",
-        holds: |case, got| {
-            // The `real` cast to the `int` it is.
-            runs_as(case, got, &|mut o| {
-                if o.get("call").is_some_and(|c| c == "get") {
-                    let at = o["args"][1].clone();
-                    let real = json!({"test": {"call": "type_of", "args": [at]}, "op": "eq",
-                        "values": [{"const": "real"}], "missing": false});
-                    let int =
-                        json!({"call": "cast", "args": [at], "to": "int", "fraction": "missing"});
-                    o["args"][1] = json!({"choose": [[real, int]], "else": at});
-                }
-                o
-            })
-        },
-    },
-    Known {
-        name: "get-of-a-map",
-        issue: "#4928",
-        why: "a map stands for the list of it, so \"`get(u, 0)` of a column that holds a map \
-              […] is that map\"; `evaluate` looks for the key `0`",
-        holds: |case, got| {
-            // As `get` of the list the value stands for, by a whole number
-            // that is written or one that a term gives.
-            [false, true].into_iter().any(|any_term| {
-                runs_as(case, got, &|mut o| {
-                    let get = o.get("call").is_some_and(|c| c == "get");
-                    if get
-                        && (o["args"][1]["const"].is_number()
-                            || any_term && !o["args"][1]["const"].is_string())
-                    {
-                        o["args"][0] = json!({"call": "list_concat", "args": [o["args"][0]]});
-                    }
-                    o
-                })
-            })
-        },
-    },
 ];
 
-/// Whether a case can show a whole `real` as its `int`, as a `group` and a
-/// `payload` do.
-fn shows_whole(case: &Json, got: &Json) -> bool {
-    any_object(&case["module"], &|o| {
-        o.get("node").is_some_and(|n| n == "group") || o.contains_key("payload")
-    }) && whole(got) != *got
-}
-
-/// A test with `"elements": "single"` as the text reads it: its `both_missing`
-/// where the tested value and one it is compared with are each missing or a list
-/// of several, and else the test.
-fn both_of_several(test: &Json, both: &Json) -> Json {
-    let counts = |of: &Json| {
-        json!({"any": [
-            {"not": {"present": of, "empty_list": true}},
-            {"test": {"call": "size", "args": [of]}, "op": "gt",
-                "values": [{"const": 1}], "missing": false},
-        ]})
-    };
-    let values: Vec<Json> = test["values"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(&counts)
-        .collect();
-    let sides = json!({"all": [counts(&test["test"]), {"any": values}]});
-    json!({"any": [
-        {"all": [sides, {"lit": both}]},
-        {"all": [{"not": sides}, test]},
-    ]})
-}
-
-/// Whether a list the case reads or makes can be empty.
-fn may_be_empty(case: &Json) -> bool {
-    says(&case["trace"], "[]")
-        || says(&case["environment"], "[]")
-        || any_object(&case["module"], &|o| {
-            o.get("const").is_some_and(|c| says(c, "[]"))
-        })
-        || ["list", "list_filter", "slice"]
-            .iter()
-            .any(|f| calls(&case["module"], f))
-}
-
-/// Whether some result of the reference is the engine's, both after [`whole`]
-/// and `change`.
+/// Whether some result of the reference is the engine's, both after `change`.
 fn agrees(case: &Json, got: &Json, change: &dyn Fn(&Json) -> Json) -> bool {
-    let got = change(&whole(got));
+    let got = change(got);
     let outcomes = case["outcomes"].as_array().unwrap();
-    outcomes.iter().any(|o| gives(&change(&whole(o)), &got))
+    outcomes.iter().any(|o| gives(&change(o), &got))
 }
 
 /// Whether the engine, given the module with its objects changed, gives what
@@ -537,31 +392,6 @@ fn answered<'a>(of: &'a Json, case: &'a Json) -> &'a Json {
 /// Whether a JSON value's text holds these words.
 fn says(of: &Json, words: &str) -> bool {
     of.to_string().contains(words)
-}
-
-/// A result with each `real` that is a whole number as an `int`.
-fn whole(of: &Json) -> Json {
-    match of {
-        Json::Object(all) if all.len() == 1 && all.contains_key("$real") => {
-            let bits = all["$real"].as_str().unwrap_or_default();
-            let real = f64::from_bits(u64::from_str_radix(bits, 16).unwrap_or_default());
-            let ints = -9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0;
-            if real.fract() == 0.0 && ints.contains(&real) {
-                #[expect(clippy::cast_possible_truncation, reason = "it is whole and fits")]
-                let shown = real as i64;
-                json!(shown)
-            } else {
-                of.clone()
-            }
-        }
-        Json::Object(all) => all
-            .iter()
-            .map(|(k, v)| (k.clone(), whole(v)))
-            .collect::<Map<_, _>>()
-            .into(),
-        Json::Array(all) => all.iter().map(whole).collect(),
-        other => other.clone(),
-    }
 }
 
 /// Whether a module calls the function.
@@ -1394,8 +1224,7 @@ struct Comparison {
 
 fn comparison(cases: &[Json]) -> Comparison {
     // Every result that is not given is looked for with more shuffles, each
-    // under a name of its own, before a known difference may take it. Where its
-    // whole `real`s may be shown as `int`s, it is looked for that way too.
+    // under a name of its own, before a known difference may take it.
     let missed: Vec<Vec<(Json, Json)>> = cases
         .iter()
         .map(|case| {
@@ -1410,19 +1239,8 @@ fn comparison(cases: &[Json]) -> Comparison {
             results.into_iter().enumerate().map(named).collect()
         })
         .collect();
-    let shown: Vec<(Json, Json)> = missed
-        .concat()
-        .into_iter()
-        .filter(|(case, got)| shows_whole(case, got))
-        .map(|(mut case, got)| {
-            case["name"] = json!(format!("{}~", case["name"].as_str().unwrap()));
-            (case, whole(&got))
-        })
-        .collect();
-    let (found, wide) = confirmed(&[missed.concat(), shown].concat(), SHUFFLES);
-    let is = |names: &HashSet<String>, one: &Json, mark: &str| {
-        names.contains(&format!("{}{mark}", one["name"].as_str().unwrap()))
-    };
+    let (found, wide) = confirmed(&missed.concat(), SHUFFLES);
+    let is = |names: &HashSet<String>, one: &Json| names.contains(one["name"].as_str().unwrap());
     let mut suspects: Vec<(Json, Json)> = Vec::new();
     let mut taken: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut too_wide = 0;
@@ -1430,16 +1248,12 @@ fn comparison(cases: &[Json]) -> Comparison {
         let left = || {
             results
                 .iter()
-                .filter(|(one, _)| !is(&found, one, "") && !is(&wide, one, ""))
+                .filter(|(one, _)| !is(&found, one) && !is(&wide, one))
         };
-        // What the reference gives with each whole `real` as an `int`.
-        let whole_shown = |one: &Json| is(&found, one, "~").then_some("whole-number-shown");
-        let taken_by = |(one, got): &(Json, Json)| {
-            whole_shown(one).or_else(|| known(case, got).map(|k| k.name))
-        };
+        let taken_by = |(_, got): &(Json, Json)| known(case, got).map(|k| k.name);
         if let Some((_, got)) = left().find(|result| taken_by(result).is_none()) {
             suspects.push((case.clone(), got.clone()));
-        } else if results.iter().any(|(one, _)| is(&wide, one, "")) {
+        } else if results.iter().any(|(one, _)| is(&wide, one)) {
             too_wide += 1;
         } else if let Some(name) = left().find_map(taken_by) {
             *taken.entry(name).or_default() += 1;
@@ -1447,7 +1261,7 @@ fn comparison(cases: &[Json]) -> Comparison {
     }
     // A few cases give a result so rarely that only many more shuffles find it.
     let (found, wide) = confirmed(&suspects, MORE_SHUFFLES);
-    suspects.retain(|(case, _)| !is(&found, case, "") && !is(&wide, case, ""));
+    suspects.retain(|(case, _)| !is(&found, case) && !is(&wide, case));
     too_wide += wide.len();
     Comparison {
         suspects,

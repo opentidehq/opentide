@@ -17,14 +17,6 @@ use serde_json::{Map, Value as Json, json};
 
 use super::{Case, as_run, trace};
 
-/// The cases whose group keys the specification shows as an `int` where they are
-/// whole, and the proved evaluator still shows as the `real` (group D of #4928).
-/// A case here that no longer differs fails, so that this goes with the fix.
-const SHOWN_AS_READ: [&str; 2] = [
-    "FROM t | STATS c=COUNT(*) BY b=BUCKET(n, 5) | SORT b",
-    "FROM rv | STATS x=BUCKET( n2 , 5 )+2 BY b=bucket(n2,5) | SORT b",
-];
-
 /// How many cases ran on both evaluators, and what the others lack.
 #[derive(Debug, Default)]
 pub struct Tally {
@@ -139,9 +131,8 @@ fn one(case: &Case, module: &Json, wrong: &mut Vec<String>) -> BTreeSet<String> 
             },
         }
     }
-    let allowed = case.last_digits || SHOWN_AS_READ.contains(&case.name.as_str());
-    if allowed && !needed && lacked.is_empty() && wrong.len() == before {
-        wrong.push("it needs no `last_digits` or `SHOWN_AS_READ` any more".to_owned());
+    if case.last_digits && !needed && lacked.is_empty() && wrong.len() == before {
+        wrong.push("it needs no `last_digits` any more".to_owned());
     }
     lacked
 }
@@ -372,7 +363,7 @@ fn without_order(rows: &[Json], names: &[String]) -> Vec<Json> {
 }
 
 /// How the alerts of a case's run differ from what it says, or else whether they
-/// are alike only by what the case is allowed: `last_digits`, [`SHOWN_AS_READ`].
+/// are alike only by what the case is allowed: `last_digits`.
 fn differs(case: &Case, alerts: &[RaisedAlert]) -> Result<bool, String> {
     // A run that fails raises no alert, and one that does not raises one, with
     // or without rows.
@@ -420,12 +411,7 @@ fn differs(case: &Case, alerts: &[RaisedAlert]) -> Result<bool, String> {
         Json::Array(of)
     };
     let (gives, says) = (sorted(gives), sorted(says.iter().map(said).collect()));
-    let allowed = if SHOWN_AS_READ.contains(&case.name.as_str()) {
-        whole_as_int(&gives)
-    } else {
-        gives.clone()
-    };
-    if alike(&allowed, &says, case.last_digits) {
+    if alike(&gives, &says, case.last_digits) {
         Ok(!alike(&gives, &says, false))
     } else {
         Err(format!("gives {gives}, and the case says {says}"))
@@ -441,24 +427,6 @@ fn said(of: &Json) -> Json {
         Json::Object(members) => members
             .iter()
             .map(|(name, v)| (name.clone(), said(v)))
-            .collect::<Map<_, _>>()
-            .into(),
-        _ => of.clone(),
-    }
-}
-
-/// A row's value with each whole `real` as the `int` ([`SHOWN_AS_READ`]).
-fn whole_as_int(of: &Json) -> Json {
-    match of {
-        Json::Number(n) if n.is_f64() => {
-            let text = of.to_string();
-            let int = text.strip_suffix(".0").and_then(|t| t.parse::<i64>().ok());
-            int.map_or_else(|| of.clone(), Json::from)
-        }
-        Json::Array(all) => all.iter().map(whole_as_int).collect(),
-        Json::Object(members) => members
-            .iter()
-            .map(|(name, v)| (name.clone(), whole_as_int(v)))
             .collect::<Map<_, _>>()
             .into(),
         _ => of.clone(),
