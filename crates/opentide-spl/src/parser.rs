@@ -4,7 +4,8 @@
 //! in `table`, and the others in `rest`.
 //!
 //! Proved (docs/internal/proofs.md): `read` reports no error exactly for the queries that
-//! `crate::grammar` accepts, unless it says which limit it hit.
+//! `crate::grammar` accepts, unless it says which limit it hit, or the text ends in a backslash with
+//! nothing to escape, which is an error of its own.
 
 pub(crate) mod expr;
 mod rest;
@@ -708,6 +709,8 @@ pub(super) mod tests {
             (r#"a="b\\""#, false),
             (r"search a ```x\```", false),
             (r"a \b", false),
+            // The last lexeme is an error, which says so itself.
+            (r"a|a(`\", false),
         ] {
             let read = lexemes(source);
             assert_eq!(read, lex(source), "{source}");
