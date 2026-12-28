@@ -369,6 +369,8 @@ fn a_plus_is_taken_before_anything() {
         "| eval b=+\"x\"*2",
         "| eval b=1*+upper(a)",
         "| eval b=+a.b*+\"x\"",
+        "| eval b=\"x\"+-a.b",
+        "| eval b=-a.b+-a.b",
         "| eval b=upper(+1)",
         "| eval b=abs(+\"x\")",
     ];

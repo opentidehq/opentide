@@ -1101,12 +1101,12 @@ fn stats(node: &SyntaxNode) -> Option<Finding> {
             Err(finding) => Some(finding),
         },
     );
-    let found = wrong.or_else(|| groups(&word, family, &fields, one_split(&word, &given)));
-    // What `tstats prestats=t` hands to the next command has other names.
+    // What `tstats prestats=t` hands to the next command has other names, and it may group twice.
     if family == Family::Tstats && given.iter().any(|o| o.name == "prestats" && is_on(o.node)) {
-        return found;
+        return wrong;
     }
-    found
+    wrong
+        .or_else(|| groups(&word, family, &fields, one_split(&word, &given)))
         .or_else(|| grouped_output(&items, &word, family, &fields))
         .or_else(|| twice(&items, &word, family))
 }

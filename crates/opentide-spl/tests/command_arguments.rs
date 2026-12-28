@@ -547,6 +547,8 @@ fn tstats_takes_a_name_twice_for_the_next_command() {
         "| tstats count AS a sum(b) AS a prestats=t",
         "| tstats prestats=t count by count",
         "| tstats prestats=t append=t count count",
+        "| tstats prestats=t count by h, h",
+        "| tstats prestats=t count where index=i by _time _time",
     ] {
         assert!(!refused(query), "{query}");
     }
@@ -556,6 +558,8 @@ fn tstats_takes_a_name_twice_for_the_next_command() {
         "| tstats prestats=0 count count",
         "| tstats append=t count count",
         "| tstats count by count",
+        "| tstats count by h, h",
+        "| tstats prestats=f count by h, h",
         "| tstats prestats=t avg",
         "| sistats count count",
     ] {
