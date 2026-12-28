@@ -904,7 +904,7 @@ fn appended(of: &Node, places: &Places<'_>) -> Option<Pipeline> {
 /// The fields that `join` names; none where a macro stands among them, which may be any.
 // unproved(library): it walks the parser's tree
 fn joined(of: &Node) -> Vec<String> {
-    if has(of, K::MACRO_CALL) {
+    if child(of, K::MACRO_CALL).is_some() {
         return Vec::new();
     }
     of.children()
