@@ -5349,8 +5349,14 @@ proof fn lemma_named_more(
             rest,
             values,
             (n - 1) as nat,
-        ) && (named_after(rest.len(), n) ==> !(run_made(q, start, ty, rest, values.push(last), n)
-            is Missing))),
+        ) && (named_after(rest.len(), n) ==> !(run_made(
+            q,
+            start,
+            ty,
+            rest,
+            values.push(last),
+            n,
+        ) is Missing))),
 {
     hide(combined);
     hide(type_in);
@@ -5591,7 +5597,13 @@ proof fn lemma_goes_stops(
 }
 
 /// And they name what those so far do, and what the next operator gives.
-proof fn lemma_goes_names(q: Asked, first: Expr, rest: Seq<(Calc, Expr)>, before: nat, p: Seq<Value>)
+proof fn lemma_goes_names(
+    q: Asked,
+    first: Expr,
+    rest: Seq<(Calc, Expr)>,
+    before: nat,
+    p: Seq<Value>,
+)
     requires
         before < rest.len(),
         p.len() == run_fields(first, rest, before + 1).len(),
@@ -5613,8 +5625,13 @@ proof fn lemma_goes_names(q: Asked, first: Expr, rest: Seq<(Calc, Expr)>, before
                 rest,
                 worked_each(q, rest.take(before as int), one.skip(k)),
                 before,
-            ) && (named_after(rest.len(), before + 1) ==> !(run_at(q, first, rest, before + 1, p)
-                is Missing)))
+            ) && (named_after(rest.len(), before + 1) ==> !(run_at(
+                q,
+                first,
+                rest,
+                before + 1,
+                p,
+            ) is Missing)))
         }),
 {
     let n = before + 1;
@@ -5880,6 +5897,152 @@ proof fn lemma_run_unsigned_first(q: Asked, first: Expr, rest: Seq<(Calc, Expr)>
     lemma_unsigned(q, first, p);
 }
 
+/// What holds of an operand where it is read holds of it where the run began.
+proof fn lemma_said_before(a: Lower, b: Lower, of: Expr, val: Term, sign: Option<Term>, ty: Ty)
+    requires
+        b.goes_on(a),
+        b.reads.signs == a.reads.signs,
+        b.reads.script is None <==> a.reads.script is None,
+        typed(b, of, ty, sign is Some),
+        alone(b, of, val, sign),
+    ensures
+        typed(a, of, ty, sign is Some),
+        alone(a, of, val, sign),
+{
+    assert forall|q: Asked, w: World, at: Scope|
+        #![trigger a.fits(q, w, at)]
+        a.fits(q, w, at) implies ty == type_in(q, of) && (sign is Some) == (a.reads.signs && may(
+        q,
+        of,
+    )) by {
+        assert(b.fits(q, w, at));
+    }
+    if a.reads.script is None {
+        if !names_a_field(of) {
+            assert forall|q: Asked, w: World, at: Scope|
+                #![trigger a.fits(q, w, at)]
+                a.fits(q, w, at) implies worth(w, val, at, worked(q, of, Seq::empty())) && (
+            sign matches Some(s) ==> worth(w, s, at, sign_value(minus(q, of, Seq::empty())))) by {
+                assert(b.fits(q, w, at));
+            }
+        }
+        if let Says::Field { name, .. } = of.says {
+            assert forall|q: Asked, w: World, at: Scope|
+                #![trigger a.fits(q, w, at)]
+                a.fits(q, w, at) implies worth(w, val, at, value_of(q, name@)) by {
+                assert(b.fits(q, w, at));
+            }
+        }
+    }
+}
+
+/// The type of a run and whether it carries a sign, with one operator more.
+proof fn lemma_run_step_typed(
+    a: Lower,
+    first: Expr,
+    rest: Seq<(Calc, Expr)>,
+    n: nat,
+    left: Number,
+    right: Number,
+    literals: Seq<Option<Literal>>,
+    r: Number,
+)
+    requires
+        n < rest.len(),
+        run_typed(a, first, rest, n, left.val.ty, left.sign is Some),
+        typed(a, rest[n as int].1, right.val.ty, right.sign is Some),
+        literals.len() == 2,
+        literals[0] matches Some(l) ==> n == 0 && literal_in(first) == Some(l.means()),
+        literals[0] is None ==> n > 0 || literal_in(first) is None,
+        written(literals[1]) == literal_in(rest[n as int].1),
+        r.val.ty == numeric(left.val.ty, right.val.ty),
+        r.sign is Some <==> a.reads.signs && may_after(
+            rest[n as int].0,
+            left.sign is Some,
+            right.sign is Some,
+            written(literals[0]),
+            written(literals[1]),
+            r.val.ty,
+        ),
+    ensures
+        run_typed(a, first, rest, n + 1, r.val.ty, r.sign is Some),
+{
+    assert forall|q: Asked, w: World, at: Scope|
+        #![trigger a.fits(q, w, at)]
+        a.fits(q, w, at) implies r.val.ty == run_type(
+        type_in(q, first),
+        run_types(q, rest.take(n + 1 as int)),
+    ) && (r.sign is Some) == (a.reads.signs && run_carries(q, first, rest, (n + 1) as nat)) by {
+        lemma_run_typed_more(q, first, rest, n);
+    }
+}
+
+/// Outside a script, what a run comes to with one operator more.
+proof fn lemma_run_step_alone(
+    a: Lower,
+    first: Expr,
+    rest: Seq<(Calc, Expr)>,
+    n: nat,
+    left: Number,
+    right: Number,
+    literals: Seq<Option<Literal>>,
+    r: Number,
+)
+    requires
+        n < rest.len(),
+        plainly(left.val.term.formal()),
+        plainly(right.val.term.formal()),
+        run_typed(a, first, rest, n, left.val.ty, left.sign is Some),
+        typed(a, rest[n as int].1, right.val.ty, right.sign is Some),
+        literals.len() == 2,
+        literals[0] matches Some(l) ==> n == 0 && literal_in(first) == Some(l.means()),
+        literals[0] is None ==> n > 0 || literal_in(first) is None,
+        written(literals[1]) == literal_in(rest[n as int].1),
+        r.val.ty == numeric(left.val.ty, right.val.ty),
+        r.sign is Some <==> a.reads.signs && may_after(
+            rest[n as int].0,
+            left.sign is Some,
+            right.sign is Some,
+            written(literals[0]),
+            written(literals[1]),
+            r.val.ty,
+        ),
+        operates(a, rest[n as int].0, left, right, literals, r),
+        run_alone(a, first, rest, n, left.val.term, left.sign),
+        alone(a, rest[n as int].1, right.val.term, right.sign),
+    ensures
+        run_alone(a, first, rest, n + 1, r.val.term, r.sign),
+{
+    let next = rest[n as int].1;
+    if a.reads.script is None && !names_a_field(first) && !run_names(rest.take(n + 1 as int)) {
+        assert forall|q: Asked, w: World, at: Scope|
+            #![trigger a.fits(q, w, at)]
+            a.fits(q, w, at) implies worth(
+            w,
+            r.val.term,
+            at,
+            run_at(q, first, rest, (n + 1) as nat, Seq::empty()),
+        ) && (r.sign matches Some(s) ==> worth(
+            w,
+            s,
+            at,
+            sign_value(sign_at(q, first, rest, (n + 1) as nat, Seq::empty())),
+        )) by {
+            let none = Seq::<Value>::empty();
+            lemma_each_more(q, rest, n as int, none);
+            lemma_no_reads(first);
+            lemma_no_reads(next);
+            lemma_no_run_reads(rest.take(n as int));
+            assert(none.take(0) =~= none);
+            assert(none.skip(0) =~= none);
+            assert(run_fields(first, rest, n) =~= Seq::<(Seq<char>, bool)>::empty());
+            assert(worth(w, left.val.term, at, run_at(q, first, rest, n, none)));
+            assert(worth(w, right.val.term, at, worked(q, next, none)));
+            lemma_run_step_values(a, first, rest, n, left, right, literals, r, q, w, at, none);
+        }
+    }
+}
+
 /// One operator more of a run, before what it gives is named.
 proof fn lemma_run_step(
     a: Lower,
@@ -5945,53 +6108,7 @@ proof fn lemma_run_step(
     let fields = run_fields(first, rest, n);
     assert(b.goes_on(a) && b.reads.places == places && b.reads.signs == a.reads.signs && (
     b.reads.script is None <==> a.reads.script is None));
-    assert(typed(a, next, right.val.ty, right.sign is Some)) by {
-        assert forall|q: Asked, w: World, at: Scope|
-            #![trigger a.fits(q, w, at)]
-            a.fits(q, w, at) implies right.val.ty == type_in(q, next) && (right.sign is Some) == (
-        a.reads.signs && may(q, next)) by {
-            assert(b.fits(q, w, at));
-        }
-    }
-    assert(alone(a, next, right.val.term, right.sign)) by {
-        if a.reads.script is None {
-            assert forall|q: Asked, w: World, at: Scope|
-                #![trigger a.fits(q, w, at)]
-                a.fits(q, w, at) && !names_a_field(next) implies worth(
-                w,
-                right.val.term,
-                at,
-                worked(q, next, Seq::empty()),
-            ) && (right.sign matches Some(s) ==> worth(
-                w,
-                s,
-                at,
-                sign_value(minus(q, next, Seq::empty())),
-            )) by {
-                assert(b.fits(q, w, at));
-            }
-            assert(next.says matches Says::Field { name, .. } ==> forall|
-                q: Asked,
-                w: World,
-                at: Scope,
-            |
-                #![trigger a.fits(q, w, at)]
-                a.fits(q, w, at) ==> worth(w, right.val.term, at, value_of(q, name@))) by {
-                if let Says::Field { name, .. } = next.says {
-                    assert forall|q: Asked, w: World, at: Scope|
-                        #![trigger a.fits(q, w, at)]
-                        a.fits(q, w, at) implies worth(
-                        w,
-                        right.val.term,
-                        at,
-                        value_of(q, name@),
-                    ) by {
-                        assert(b.fits(q, w, at));
-                    }
-                }
-            }
-        }
-    }
+    lemma_said_before(a, b, next, right.val.term, right.sign, right.val.ty);
     lemma_each_more(arbitrary(), rest, n as int, Seq::empty());
     assert(run_fields(first, rest, n + 1) =~= fields + reads(next));
     let runs = run_runs(first, rest, n + 1, places);
@@ -6038,41 +6155,8 @@ proof fn lemma_run_step(
         runs,
         fact,
     );
-    assert forall|q: Asked, w: World, at: Scope|
-        #![trigger a.fits(q, w, at)]
-        a.fits(q, w, at) implies r.val.ty == run_type(
-        type_in(q, first),
-        run_types(q, rest.take(n + 1 as int)),
-    ) && (r.sign is Some) == (a.reads.signs && run_carries(q, first, rest, (n + 1) as nat)) by {
-        lemma_run_typed_more(q, first, rest, n);
-    }
-    if a.reads.script is None && !names_a_field(first) && !run_names(rest.take(n + 1 as int)) {
-        assert forall|q: Asked, w: World, at: Scope|
-            #![trigger a.fits(q, w, at)]
-            a.fits(q, w, at) implies worth(
-            w,
-            r.val.term,
-            at,
-            run_at(q, first, rest, (n + 1) as nat, Seq::empty()),
-        ) && (r.sign matches Some(s) ==> worth(
-            w,
-            s,
-            at,
-            sign_value(sign_at(q, first, rest, (n + 1) as nat, Seq::empty())),
-        )) by {
-            let none = Seq::<Value>::empty();
-            lemma_each_more(q, rest, n as int, none);
-            lemma_no_reads(first);
-            lemma_no_reads(next);
-            lemma_no_run_reads(rest.take(n as int));
-            assert(none.take(0) =~= none);
-            assert(none.skip(0) =~= none);
-            assert(run_fields(first, rest, n) =~= Seq::<(Seq<char>, bool)>::empty());
-            assert(worth(w, left.val.term, at, run_at(q, first, rest, n, none)));
-            assert(worth(w, right.val.term, at, worked(q, next, none)));
-            lemma_run_step_values(a, first, rest, n, left, right, literals, r, q, w, at, none);
-        }
-    }
+    lemma_run_step_typed(a, first, rest, n, left, right, literals, r);
+    lemma_run_step_alone(a, first, rest, n, left, right, literals, r);
 }
 
 /// What `arithmetic` says of the operator it gives.
@@ -6428,10 +6512,8 @@ proof fn lemma_run_start(a: Lower, b: Lower, first: Expr, rest: Seq<(Calc, Expr)
     );
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger a.fits(q, w, at)]
-        a.fits(q, w, at) implies r.val.ty == run_type(
-        type_in(q, first),
-        run_types(q, rest.take(0)),
-    ) && (r.sign is Some) == (a.reads.signs && run_carries(q, first, rest, 0)) by {
+        a.fits(q, w, at) implies r.val.ty == run_type(type_in(q, first), run_types(q, rest.take(0)))
+        && (r.sign is Some) == (a.reads.signs && run_carries(q, first, rest, 0)) by {
         lemma_run_zero(q, first, rest, Seq::empty());
     }
     if a.reads.script is None && !names_a_field(first) {
@@ -8398,7 +8480,10 @@ proof fn lemma_two_signs(q: Asked, args: Seq<Expr>, p: Seq<Value>)
     lemma_minus_each_step(q, first, one);
     lemma_no_minus(q, none, one.take(0));
     assert(minus_each_of(q, first, one).len() == 1);
-    assert(minus_each_of(q, args, p) =~= seq![minus(q, args[0], one), minus(q, args[1], p.skip(k))]);
+    assert(minus_each_of(q, args, p) =~= seq![
+        minus(q, args[0], one),
+        minus(q, args[1], p.skip(k)),
+    ]);
 }
 
 /// Whether one of two arguments stops the script.
@@ -8498,12 +8583,8 @@ proof fn lemma_calculation_stops(
             == args,
         args.len() == 2,
     ensures
-        stops(q, of, p, place) == (stops(
-            q,
-            args[0],
-            p.take(reads(args[0]).len() as int),
-            place,
-        ) || stops(q, args[1], p.skip(reads(args[0]).len() as int), place)),
+        stops(q, of, p, place) == (stops(q, args[0], p.take(reads(args[0]).len() as int), place)
+            || stops(q, args[1], p.skip(reads(args[0]).len() as int), place)),
 {
     let name = match of.says {
         Says::Call { name, .. } => name@,
