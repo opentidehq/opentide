@@ -51,6 +51,14 @@
 //! - The columns of a rule's query that is not aggregating, which Kibana gives
 //!   `METADATA _id` and a `KEEP` of it (`injectMetadataId`): the rows are the
 //!   same but for those, unless a command reads every column.
+//! - A fault of Elasticsearch 9.5.6: a `STATS … BY` of `BUCKET(d, 1 month)` or
+//!   `DATE_TRUNC(1 month, d)` where every `d` of the whole index falls in one
+//!   bucket counts the rows that have no `d` in that bucket, and gives no null
+//!   group (measured: `FROM t | STATS c = COUNT(*) BY b = BUCKET(d, 1 month)`
+//!   gives 3 in 2024-01-01 and none null, where some of the 3 have no `d`;
+//!   reported by the session that settled the meaning of values). With two
+//!   buckets, or after a `WHERE` that changes what the index's statistics say,
+//!   they are the null group, as here.
 #[cfg(verus_keep_ghost)]
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
