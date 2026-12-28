@@ -399,7 +399,9 @@ mod tests {
                 "{text:?}"
             );
             Ok(())
-        });
+        })
+        // Its own, not the environment's: the coverage job sets none, and arbtest panics on that.
+        .budget_ms(100);
     }
 
     /// A long row of a sign is read once, and a long text within the budget.
