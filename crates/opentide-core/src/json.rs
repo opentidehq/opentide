@@ -304,7 +304,7 @@ impl Object {
     /// How many members. Trusted adapter: `IndexMap::len`.
     #[verus_verify(external_body)]
     #[verus_spec(r => ensures r == self@.len())]
-    pub(crate) fn count(&self) -> usize {
+    pub fn count(&self) -> usize {
         self.0.len()
     }
 
@@ -1503,6 +1503,7 @@ mod tests {
         assert_eq!(at(0), Some(("b", Json::Int(2))));
         assert_eq!(at(1), Some(("a", Json::Int(1))));
         assert_eq!(at(2), None);
+        assert_eq!(object.count(), 2);
     }
 
     /// A typed read of the value is the typed read of its text.
