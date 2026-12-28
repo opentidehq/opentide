@@ -334,3 +334,85 @@ fn a_doubled_operator_is_one_error() {
         );
     }
 }
+
+/// Each of `queries` that is refused where it is not to be, or taken where it is.
+fn misread<'q>(queries: &[&'q str], refused: bool) -> Vec<&'q str> {
+    let wrong = |query: &&str| errors(query).is_empty() == refused;
+    queries.iter().copied().filter(|q| wrong(q)).collect()
+}
+
+/// A `+` before a value changes nothing: it is what it was, a text and a condition too.
+#[test]
+fn a_plus_is_taken_before_anything() {
+    let taken = [
+        "| where a=+\"x\"",
+        "| where +(a=1) AND b=1",
+        "| where +isnull(a)",
+        "| where +a.b=\"x\"",
+        "| eval b=+upper(\"x\")",
+        "| eval b=+null()",
+        "| eval b=\"x\"++b",
+        "| eval b=+b+\"x\"",
+        "| eval b=\"y\".+\"x\"",
+        "| eval b=upper(+a)",
+        "| eval b=2*+a.b",
+    ];
+    assert_eq!(misread(&taken, false), Vec::<&str>::new());
+    let refused = [
+        "| where a=-\"x\"",
+        "| where +a",
+        "| where 1=+\"x\"",
+        "| where +a.b=1",
+        "| where -a LIKE \"x\"",
+        "| eval b=+true()",
+        "| eval b=1++\"x\"",
+        "| eval b=+\"x\"*2",
+        "| eval b=1*+upper(a)",
+        "| eval b=+a.b*+\"x\"",
+        "| eval b=upper(+1)",
+        "| eval b=abs(+\"x\")",
+    ];
+    assert_eq!(misread(&refused, true), Vec::<&str>::new());
+}
+
+/// In a reset's condition a text in quotes may be a number, as a field may. `eval` and `where`
+/// refuse the same.
+#[test]
+fn a_reset_takes_a_text_for_a_number() {
+    let reset = |condition: &str| format!("a | streamstats count reset_after=({condition})");
+    let of = |conditions: &[&str], refused: bool| -> Vec<String> {
+        let queries = conditions.iter().map(|c| reset(c));
+        queries
+            .filter(|q| errors(q).is_empty() == refused)
+            .collect()
+    };
+    let taken = [
+        "1=\"x\"",
+        "\"x\"=1",
+        "1<\"x\"",
+        "a=1 AND 1=\"x\"",
+        "1+\"x\"=2",
+        "-\"x\"=1",
+        "abs(\"x\")=1",
+        "1=if(a=1,\"x\",\"y\")",
+        "+upper(\"x\")=\"a\"",
+    ];
+    assert_eq!(of(&taken, false), Vec::<String>::new());
+    assert!(errors("a | streamstats count reset_before=1=\"x\"").is_empty());
+    let refused = [
+        "\"x\"",
+        "NOT \"x\"",
+        "\"x\" OR a=1",
+        "upper(\"x\")=1",
+        "\"x\".\"y\"=1",
+        "abs(upper(\"x\"))=1",
+        "\"x\"=(a=1)",
+        "1 LIKE \"x\"",
+    ];
+    assert_eq!(of(&refused, true), Vec::<String>::new());
+    // Only there: not in a command after it, nor before.
+    let beside = "| where 1=\"x\" | streamstats count reset_after=(1=\"x\")";
+    assert_eq!(errors(beside).len(), 1);
+    let beside = "a | streamstats count reset_after=(1=\"x\") | where 1=\"x\"";
+    assert_eq!(errors(beside).len(), 1);
+}

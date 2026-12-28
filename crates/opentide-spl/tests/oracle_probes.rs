@@ -32,7 +32,10 @@ fn spl_probes_are_taken_and_broken_twins_are_refused() {
         let source = fs::read_to_string(path).expect("probe");
         let diagnostics = analyze(&source).diagnostics;
         if name.contains(".broken.") {
-            if !diagnostics.iter().any(|d| refusals.contains(&d.code.as_str())) {
+            if !diagnostics
+                .iter()
+                .any(|d| refusals.contains(&d.code.as_str()))
+            {
                 failures.push(format!("{name}: the comparison counts no refusal"));
             }
         } else {

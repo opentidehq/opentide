@@ -534,3 +534,30 @@ fn a_backslash_before_a_space_joins_the_next_comparison() {
         assert!(found(taken).is_empty(), "{taken}: {:?}", found(taken));
     }
 }
+
+/// `prestats=t` hands the next command results under names of its own, so two may ask for one.
+#[test]
+fn tstats_takes_a_name_twice_for_the_next_command() {
+    for on in ["t", "true", "TRUE", "1", "yes", "\"t\"", "`p`"] {
+        let query = format!("| tstats prestats={on} count count");
+        assert!(!refused(&query), "{query}");
+    }
+    for query in [
+        "| tstats count AS a sum(b) AS a prestats=t",
+        "| tstats prestats=t count by count",
+        "| tstats prestats=t append=t count count",
+    ] {
+        assert!(!refused(query), "{query}");
+    }
+    for query in [
+        "| tstats count count",
+        "| tstats prestats=f count count",
+        "| tstats prestats=0 count count",
+        "| tstats append=t count count",
+        "| tstats count by count",
+        "| tstats prestats=t avg",
+        "| sistats count count",
+    ] {
+        assert!(refused(query), "{query}");
+    }
+}

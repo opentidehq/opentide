@@ -1,0 +1,2 @@
+#### `opentide-spl`
+- **Three kinds of valid searches are no longer refused** ([#5653](https://github.com/opentidehq/opentide/issues/5653)): a `+` before a text or a condition (`where a=+"x"`), a number beside a text in quotes in the condition of `streamstats`' `reset_before` and `reset_after` (`reset_after=(1="x")`), and one name for two results of `tstats prestats=t`. Splunk 10.6.1 takes them. They were `spl_type_mismatch` and `spl_command_arguments`.

@@ -960,6 +960,15 @@ fn not_boolean(option: &SyntaxNode) -> Option<Finding> {
     })
 }
 
+/// Whether an option is on. One that a macro or a `$token$` gives may be.
+fn is_on(option: &SyntaxNode) -> bool {
+    value_of(option).is_none_or(|value| {
+        ["t", "true", "1", "yes"]
+            .iter()
+            .any(|b| value.eq_ignore_ascii_case(b))
+    })
+}
+
 /// `limit=x`: an option whose value must be a whole number from `least` and is none.
 fn not_whole(option: &SyntaxNode, least: u8) -> Option<Finding> {
     let value = value_of(option)?;
@@ -1083,8 +1092,12 @@ fn stats(node: &SyntaxNode) -> Option<Finding> {
             Err(finding) => Some(finding),
         },
     );
-    wrong
-        .or_else(|| groups(&word, family, &fields, one_split(&word, &given)))
+    let found = wrong.or_else(|| groups(&word, family, &fields, one_split(&word, &given)));
+    // What `tstats prestats=t` hands to the next command has other names.
+    if family == Family::Tstats && given.iter().any(|o| o.name == "prestats" && is_on(o.node)) {
+        return found;
+    }
+    found
         .or_else(|| grouped_output(&items, &word, family, &fields))
         .or_else(|| twice(&items, &word, family))
 }
