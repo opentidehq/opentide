@@ -134,7 +134,7 @@ pub fn named(lowered: Lowered, added: &Added<'_>) -> Result<Named, String> {
         let of = added.owner(at.start, at.end);
         if let Of::Query(start, end) = of {
             of_query.push(LeftOut {
-                at: ByteSpan::new(start, end),
+                at: ByteSpan { start, end },
                 because,
             });
             continue;

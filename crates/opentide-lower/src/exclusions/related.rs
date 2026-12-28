@@ -78,13 +78,14 @@ pub proof fn lemma_divides_one(all: Seq<Json>, a: Seq<Json>, b: Seq<Json>, one: 
         divides(all.push(one), a.push(one), b),
         divides(all.push(one), a, b.push(one)),
 {
-    assert forall|j: Json| all.push(one).contains(j) <==> #[trigger] all.contains(j) || j == one by {
+    assert forall|j: Json| #[trigger]
+        all.push(one).contains(j) <==> all.contains(j) || j == one by {
         lemma_pushed(all, one, j);
     }
-    assert forall|j: Json| a.push(one).contains(j) <==> #[trigger] a.contains(j) || j == one by {
+    assert forall|j: Json| #[trigger] a.push(one).contains(j) <==> a.contains(j) || j == one by {
         lemma_pushed(a, one, j);
     }
-    assert forall|j: Json| b.push(one).contains(j) <==> #[trigger] b.contains(j) || j == one by {
+    assert forall|j: Json| #[trigger] b.push(one).contains(j) <==> b.contains(j) || j == one by {
         lemma_pushed(b, one, j);
     }
 }
@@ -121,8 +122,13 @@ pub proof fn lemma_gathers_said(a: Json, b: Json, of: Seq<Json>)
         reveal_with_fuel(canonical, 1);
         reveal_with_fuel(canonical_items, 1);
         assert(canonical(x) == canonical(y));
+        assert(y is List);
         let (all, more) = (x->List_0, y->List_0);
-        assert forall|i: int| 0 <= i < of.len() implies canonical(#[trigger] more[i]) == canonical(of[i]) by {
+        assert(canonical(x)->List_0.len() == all.len());
+        assert(canonical(y)->List_0.len() == more.len());
+        assert forall|i: int| 0 <= i < of.len() implies canonical(#[trigger] more[i]) == canonical(
+            of[i],
+        ) by {
             assert(canonical(x)->List_0[i] == canonical(all[i]));
             assert(canonical(y)->List_0[i] == canonical(more[i]));
         }
@@ -420,6 +426,7 @@ pub open spec fn same_rows(m: Module, n: Module) -> bool {
 /// Whether some plans by their names are others, one for one.
 pub open spec fn plans_say(a: Json, b: Json) -> bool {
     a matches Json::Object(x) ==> (b matches Json::Object(y) && x.len() == y.len() && forall|i: int|
+
         0 <= i < x.len() ==> (#[trigger] x[i]).0 == y[i].0 && related(x[i].1, y[i].1))
 }
 

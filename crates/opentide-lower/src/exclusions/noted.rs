@@ -314,7 +314,11 @@ pub proof fn lemma_nothing()
 }
 
 /// A note more, in the second.
-pub proof fn lemma_note(a: Seq<(Seq<char>, Json)>, b: Seq<(Seq<char>, Json)>, note: (Seq<char>, Json))
+pub proof fn lemma_note(
+    a: Seq<(Seq<char>, Json)>,
+    b: Seq<(Seq<char>, Json)>,
+    note: (Seq<char>, Json),
+)
     requires
         members_say(a, b),
         says_nothing(note.0),
@@ -325,7 +329,11 @@ pub proof fn lemma_note(a: Seq<(Seq<char>, Json)>, b: Seq<(Seq<char>, Json)>, no
 }
 
 /// A note more, in the first.
-pub proof fn lemma_note_gone(a: Seq<(Seq<char>, Json)>, b: Seq<(Seq<char>, Json)>, note: (Seq<char>, Json))
+pub proof fn lemma_note_gone(
+    a: Seq<(Seq<char>, Json)>,
+    b: Seq<(Seq<char>, Json)>,
+    note: (Seq<char>, Json),
+)
     requires
         members_say(a, b),
     ensures
@@ -335,7 +343,13 @@ pub proof fn lemma_note_gone(a: Seq<(Seq<char>, Json)>, b: Seq<(Seq<char>, Json)
 }
 
 /// A member more in both that says the same.
-pub proof fn lemma_said(a: Seq<(Seq<char>, Json)>, b: Seq<(Seq<char>, Json)>, name: Seq<char>, x: Json, y: Json)
+pub proof fn lemma_said(
+    a: Seq<(Seq<char>, Json)>,
+    b: Seq<(Seq<char>, Json)>,
+    name: Seq<char>,
+    x: Json,
+    y: Json,
+)
     requires
         members_say(a, b),
         value_says(name, x, y),

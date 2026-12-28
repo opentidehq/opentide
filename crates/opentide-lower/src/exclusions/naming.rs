@@ -45,21 +45,49 @@ verus! {
 /// The names of keys, letter by letter.
 proof fn letters()
     ensures
-        "node"@ != "input"@, "node"@ != "where"@, "input"@ != "where"@,
-        "filter"@ != "source"@, "filter"@ != "reference"@,
-        !says_nothing("node"@), !says_nothing("input"@), !says_nothing("where"@), !says_nothing("all"@),
-        !is_kept("all"@), "at"@ != "all"@,
-        "from"@ != "node"@, "from"@ != "input"@, "from"@ != "where"@,
-        "via"@ != "node"@, "via"@ != "input"@, "via"@ != "where"@,
-        "at"@ != "node"@, "at"@ != "input"@, "at"@ != "where"@,
-        says_nothing("at"@), says_nothing("via"@), !is_kept("at"@), !is_kept("via"@),
+        "node"@ != "input"@,
+        "node"@ != "where"@,
+        "input"@ != "where"@,
+        "filter"@ != "source"@,
+        "filter"@ != "reference"@,
+        !says_nothing("node"@),
+        !says_nothing("input"@),
+        !says_nothing("where"@),
+        !says_nothing("all"@),
+        !is_kept("all"@),
+        "at"@ != "all"@,
+        "from"@ != "node"@,
+        "from"@ != "input"@,
+        "from"@ != "where"@,
+        "via"@ != "node"@,
+        "via"@ != "input"@,
+        "via"@ != "where"@,
+        "at"@ != "node"@,
+        "at"@ != "input"@,
+        "at"@ != "where"@,
+        says_nothing("at"@),
+        says_nothing("via"@),
+        !is_kept("at"@),
+        !is_kept("via"@),
 {
-    reveal_strlit("node"); reveal_strlit("input"); reveal_strlit("where");
-    reveal_strlit("filter"); reveal_strlit("source"); reveal_strlit("reference");
-    reveal_strlit("all"); reveal_strlit("at"); reveal_strlit("via"); reveal_strlit("from");
-    reveal_strlit("written"); reveal_strlit("reason"); reveal_strlit("plans");
-    reveal_strlit("tokenizers"); reveal_strlit("names"); reveal_strlit("const");
-    reveal_strlit("example"); reveal_strlit("empty");
+    reveal_strlit("node");
+    reveal_strlit("input");
+    reveal_strlit("where");
+    reveal_strlit("filter");
+    reveal_strlit("source");
+    reveal_strlit("reference");
+    reveal_strlit("all");
+    reveal_strlit("at");
+    reveal_strlit("via");
+    reveal_strlit("from");
+    reveal_strlit("written");
+    reveal_strlit("reason");
+    reveal_strlit("plans");
+    reveal_strlit("tokenizers");
+    reveal_strlit("names");
+    reveal_strlit("const");
+    reveal_strlit("example");
+    reveal_strlit("empty");
 }
 
 /// The values of some JSON.
@@ -69,8 +97,9 @@ spec fn values(of: Seq<Json>) -> Seq<formal::Json> {
 
 /// Whether none of some members has a key of a filter.
 spec fn beside_a_filter(of: Seq<(String, Json)>) -> bool {
-    forall|i: int| 0 <= i < of.len() ==> (#[trigger] of[i]).0@ != "node"@ && of[i].0@ != "input"@
-        && of[i].0@ != "where"@
+    forall|i: int|
+        0 <= i < of.len() ==> (#[trigger] of[i]).0@ != "node"@ && of[i].0@ != "input"@ && of[i].0@
+            != "where"@
 }
 
 /// Whether what was found last under a name is what is there among the first members.
@@ -107,7 +136,8 @@ proof fn lemma_filter_keys(all: Seq<(String, Json)>)
 {
     letters();
     let of = members_of(all);
-    assert forall|i: int| 3 <= i < of.len() implies (#[trigger] of[i]).0 != "node"@ && of[i].0 != "input"@ && of[i].0 != "where"@ by {
+    assert forall|i: int| 3 <= i < of.len() implies (#[trigger] of[i]).0 != "node"@ && of[i].0
+        != "input"@ && of[i].0 != "where"@ by {
         assert(all.skip(3)[i - 3] == all[i]);
     }
     lemma_under(of, "node"@, 0);
@@ -269,7 +299,7 @@ impl Added<'_> {
     #[verus_spec(r =>
         ensures
             r matches Some((asked, excluded)) ==> get(json(*test), "all"@) matches Some(formal::Json::List(all))
-                && divides(all, values(asked@), values(excluded@)),
+                && divides(all, values(asked@), values(excluded@)) && asked@.len() > 0 && excluded@.len() > 0,
     )]
     fn parts(&self, test: &Json) -> Option<(Vec<Json>, Vec<Json>)> {
         let Some(all) = under(test, "all") else {
@@ -349,7 +379,7 @@ impl Added<'_> {
     #[verus_spec(r =>
         ensures
             still ==> same_said(json(part), json(r)),
-            related(json(part), json(r)),
+            !still ==> related(json(part), json(r)),
         decreases (!still) as int, json(part), 1int,
     )]
     pub(super) fn renamed(&self, part: Json, inside: bool, still: bool) -> Json {
@@ -357,7 +387,7 @@ impl Added<'_> {
         if !still && is_node(&part, "filter") {
             return self.filter(part, inside);
         }
-        let still = still || is_node(&part, "source") || is_node(&part, "reference");
+        let same = still || is_node(&part, "source") || is_node(&part, "reference");
         let node = under(&part, "node").is_some();
         let of = self.of_part(&part);
         let named = Self::names(of.as_ref(), node, inside);
@@ -371,25 +401,26 @@ impl Added<'_> {
                     invariant
                         iter.seq() == items@,
                         j == json(part),
+                        still ==> same,
                         j == listed(items@),
                         all@.len() == iter.index(),
-                        still ==> forall|k: int| 0 <= k < all@.len() ==> canonical(json(#[trigger] all@[k])) == canonical(j->List_0[k]),
+                        same ==> forall|k: int| 0 <= k < all@.len() ==> canonical(json(#[trigger] all@[k])) == canonical(j->List_0[k]),
                 ))]
                 for item in items {
                     proof! { assert(j->List_0[iter.index() as int] == json(item)); }
-                    all.push(self.renamed(item, inside, still));
+                    all.push(self.renamed(item, inside, same));
                 }
                 proof! {
-                    if still {
+                    if same {
                         lemma_one_list(j->List_0, listed(all@)->List_0);
                     }
                 }
                 Is::List(all)
             }
             Is::Object(members) => {
-                let all = self.members(members, of.as_ref(), &named, inside, still);
+                let all = self.members(members, of.as_ref(), &named, inside, same);
                 proof! {
-                    if still {
+                    if same {
                         lemma_one_object(members_of(members@), members_of(all@));
                         assert(j == formal::Json::Object(members_of(members@)));
                     }
@@ -418,7 +449,7 @@ impl Added<'_> {
         inside: bool,
         still: bool,
     ) -> Vec<(String, Json)> {
-        let mut all: Vec<(String, Json)> = Vec::with_capacity(members.len() + 1);
+        let mut all: Vec<(String, Json)> = Vec::with_capacity(members.len());
         let mut has_via = false;
         proof_decl! {
             let ghost before = members_of(members@);
@@ -447,7 +478,7 @@ impl Added<'_> {
                 letters();
                 assert(before[i] == (name@, json(one)));
                 assert(before.take(i + 1) =~= first.push(before[i]));
-                assert(is_smaller_than_lexicographic((before[i].1,), (whole,)));
+                assert(is_smaller_than_lexicographic((whole->Object_0[i].1,), (whole,)));
                 if still {
                     lemma_note_gone(first, members_of(was), before[i]);
                 }
@@ -604,7 +635,7 @@ impl Added<'_> {
         }
         let named = Self::names(of.as_ref(), true, inside);
         let test = self.renamed(test, inside, true);
-        let mut all: Vec<(String, Json)> = Vec::with_capacity(rest.len() + 5);
+        let mut all: Vec<(String, Json)> = Vec::new();
         all.push(("node".to_owned(), text("filter")));
         all.push(("input".to_owned(), input));
         all.push(("where".to_owned(), test));
