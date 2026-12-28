@@ -582,7 +582,7 @@ fn follows_a_command(node: &SyntaxNode) -> bool {
         .and_then(|pipeline| pipeline.parent())
         .is_none_or(|outer| outer.kind() != K::SUBSEARCH);
     let unknown = |before: &SyntaxNode| match before.kind() {
-        K::MACRO_CALL => true,
+        K::MACRO_CALL | K::MACRO_STAGE => true,
         K::BARE_SEARCH => before
             .children()
             .all(|term| term.kind() == K::MACRO_CALL || templated(&term.text().to_string())),

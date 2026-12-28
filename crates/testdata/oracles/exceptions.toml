@@ -802,6 +802,18 @@ short = [
 ]
 
 [[spl]]
+id = "spl-short-empty-pipeline"
+reason = "Kept on purpose. Splunk takes a lone `|` and a subsearch with no search in it (`[]`, `[|]`), which ask for nothing."
+ours = "rejects"
+short = ['^\|$', '\[ (\| )?\]']
+
+[[spl]]
+id = "spl-short-search-comma"
+reason = "Kept on purpose. Splunk skips a comma right after `search`, where a term should be."
+ours = "rejects"
+short = ['(^|[|\[] )search ,']
+
+[[spl]]
 id = "spl-short-glued-directive"
 reason = "Known. A word with empty parentheses takes the word glued after them (`a.b()c`), and Splunk starts a directive there (`\\)()TERM(`). No search writes that."
 ours = "rejects"
