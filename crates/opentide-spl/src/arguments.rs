@@ -19,7 +19,7 @@ use opentide_core::{Diagnostic, LineIndex, codes};
 use opentide_parse::rowan::{GreenNodeData, GreenTokenData, Language as _, NodeOrToken, TextRange};
 
 use crate::check::{quoted, shown};
-use crate::syntax::{Lang, SyntaxElement, SyntaxKind as K, SyntaxNode};
+use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode};
 
 /// What is wrong with a command, and where.
 struct Finding {
