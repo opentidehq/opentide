@@ -679,24 +679,7 @@ impl Lower<'_, '_> {
             }
         }
         // `NaN` is equal to nothing, and neither before nor after it.
-        let test = if of.nan {
-            let again = left.again();
-            proof_decl! { let ghost read = again; }
-            let sure = self.is_no_nan(again, at);
-            proof_decl! { let ghost is_sure = sure; }
-            let r = both(self.s, test, sure, at);
-            proof! {
-                assert forall|w: World, here: Scope, a: Value, x: bool|
-                    #![trigger worth(w, a_term, here, a), true_when(w, met, here, x)]
-                    worth(w, a_term, here, a) && true_when(w, met, here, x) implies true_when(w, r, here, x && meaning::compares(of.nan, a)) by {
-                    assert(worth(w, read, here, a));
-                    assert(true_when(w, is_sure, here, meaning::compares(true, a)));
-                }
-            }
-            r
-        } else {
-            test
-        };
+        let test = self.but_nan(of.nan, &left, test, at);
         proof_decl! { let ghost surely = test; }
         proof! {
             assert forall|q: Asked, w: World, here: Scope, v: Value, u: Value|
@@ -713,14 +696,7 @@ impl Lower<'_, '_> {
             return test;
         }
         // "If both inputs are null, then they are treated as equal."
-        let a_absent = self.absent(left, at);
-        let b_absent = self.absent(value, at);
-        proof_decl! { let ghost (no_a, no_b) = (a_absent, b_absent); }
-        let absent = both(self.s, a_absent, b_absent, at);
-        proof_decl! { let ghost none = absent; }
-        let parts = vec![test, absent];
-        proof_decl! { let ghost ways = parts@; }
-        let equal = any(self.s, parts, at);
+        let equal = self.or_both_null(test, left, value, at);
         proof_decl! { let ghost same = equal; }
         proof! {
             assert forall|q: Asked, w: World, here: Scope, v: Value, u: Value|
@@ -729,17 +705,9 @@ impl Lower<'_, '_> {
                     w, same, here, equals(q, of.nan, sign, sides(w.env, of.kind, v, kind, u)),
                 ) by {
                 let (a, b) = sides(w.env, of.kind, v, kind, u);
-                let found = met_by(q, of.nan, sign, (a, b));
                 assert(worth(w, a_term, here, a));
                 assert(worth(w, b_term, here, b));
-                assert(true_when(w, surely, here, found));
-                assert(true_when(w, no_a, here, !there(a)));
-                assert(true_when(w, no_b, here, !there(b)));
-                assert(true_when(w, none, here, !there(a) && !there(b)));
-                let hold = seq![found, !there(a) && !there(b)];
-                assert(each_when(w, ways, here, hold));
-                assert(hold[0] == found && hold[1] == (!there(a) && !there(b)));
-                assert((exists|i: int| 0 <= i < hold.len() && hold[i]) == equals(q, of.nan, sign, (a, b)));
+                assert(true_when(w, surely, here, met_by(q, of.nan, sign, (a, b))));
             }
         }
         if matches!(sign, Sign::Ne) {
@@ -756,6 +724,70 @@ impl Lower<'_, '_> {
             return r;
         }
         equal
+    }
+
+    /// A comparison of a value that may be `NaN`, for which it does not hold.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, here: Scope, v: Value, so: bool|
+                #![trigger worth(w, *of, here, v), true_when(w, test, here, so)]
+                worth(w, *of, here, v) && true_when(w, test, here, so)
+                    ==> true_when(w, r, here, so && meaning::compares(nan, v)),
+    )]
+    fn but_nan(&self, nan: bool, of: &Term, test: Predicate, at: ByteSpan) -> Predicate {
+        if !nan {
+            return test;
+        }
+        proof_decl! { let ghost met = test; }
+        let again = of.again();
+        proof_decl! { let ghost read = again; }
+        let sure = self.is_no_nan(again, at);
+        proof_decl! { let ghost is_sure = sure; }
+        let r = both(self.s, test, sure, at);
+        proof! {
+            assert forall|w: World, here: Scope, v: Value, so: bool|
+                #![trigger worth(w, *of, here, v), true_when(w, met, here, so)]
+                worth(w, *of, here, v) && true_when(w, met, here, so) implies true_when(w, r, here, so && meaning::compares(nan, v)) by {
+                assert(worth(w, read, here, v));
+                assert(true_when(w, is_sure, here, meaning::compares(true, v)));
+            }
+        }
+        r
+    }
+
+    /// A comparison that holds for two absent values too.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, here: Scope, x: Value, y: Value, so: bool|
+                #![trigger worth(w, a, here, x), worth(w, b, here, y), true_when(w, test, here, so)]
+                worth(w, a, here, x) && worth(w, b, here, y) && true_when(w, test, here, so)
+                    ==> true_when(w, r, here, so || !there(x) && !there(y)),
+    )]
+    fn or_both_null(&self, test: Predicate, a: Term, b: Term, at: ByteSpan) -> Predicate {
+        proof_decl! { let ghost (met, left, right) = (test, a, b); }
+        let a_absent = self.absent(a, at);
+        let b_absent = self.absent(b, at);
+        proof_decl! { let ghost (no_a, no_b) = (a_absent, b_absent); }
+        let absent = both(self.s, a_absent, b_absent, at);
+        proof_decl! { let ghost none = absent; }
+        let parts = vec![test, absent];
+        proof_decl! { let ghost ways = parts@; }
+        let r = any(self.s, parts, at);
+        proof! {
+            assert forall|w: World, here: Scope, x: Value, y: Value, so: bool|
+                #![trigger worth(w, left, here, x), worth(w, right, here, y), true_when(w, met, here, so)]
+                worth(w, left, here, x) && worth(w, right, here, y) && true_when(w, met, here, so)
+                implies true_when(w, r, here, so || !there(x) && !there(y)) by {
+                let hold = seq![so, !there(x) && !there(y)];
+                assert(true_when(w, no_a, here, !there(x)));
+                assert(true_when(w, no_b, here, !there(y)));
+                assert(true_when(w, none, here, !there(x) && !there(y)));
+                assert(each_when(w, ways, here, hold));
+                assert(hold[0] == so && hold[1] == (!there(x) && !there(y)));
+                assert((exists|i: int| 0 <= i < hold.len() && hold[i]) == (so || !there(x) && !there(y)));
+            }
+        }
+        r
     }
 
     /// Whether a value is absent.
