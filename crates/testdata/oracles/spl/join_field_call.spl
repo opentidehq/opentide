@@ -1,0 +1,1 @@
+index=main | stats sum(bytes) by host | join sum(bytes) [search index=web | stats sum(bytes) by host]

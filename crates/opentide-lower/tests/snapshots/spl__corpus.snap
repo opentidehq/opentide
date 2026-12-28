@@ -1,7 +1,7 @@
 ---
 source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-241 queries: 120 with neither, 115 with a box, 6 with an open value
+254 queries: 126 with neither, 122 with a box, 6 with an open value
     17  box tstats (unsupported)
     14  box `security_content_ctime` (unresolved)
     14  box search (unsupported)
@@ -9,25 +9,28 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      8  box streamstats (unsupported)
      8  box timechart (unsupported)
      6  box spath (unsupported)
-     5  box tojson (unsupported)
+     6  box tojson (unsupported)
+     5  box foreach (unsupported)
+     5  box inputlookup (unsupported)
      4  box `sysmon` (unresolved)
      4  box eventstats (unsupported)
-     4  box foreach (unsupported)
-     4  box inputlookup (unsupported)
      4  box lookup (unsupported)
      3  box eval (unsupported)
      3  box fillnull (unsupported)
      3  box stats (unsupported)
+     3  box transaction (unsupported)
      3  open spl:lookup
      2  box `powershell` (unresolved)
+     2  box addtotals (unsupported)
      2  box chart (unsupported)
      2  box convert (unsupported)
      2  box fields (unsupported)
      2  box geostats (unsupported)
+     2  box inputcsv (unresolved)
+     2  box join (unsupported)
      2  box metasearch (closed)
      2  box mstats (closed)
      2  box rename (unsupported)
-     2  box transaction (unsupported)
      2  box where (unsupported)
      2  open spl:mvexpand
      1  box [ (unsupported)
@@ -46,11 +49,8 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      1  box `allow_network_discovery_in_firewall_filter` (unresolved)
      1  box `allow_operation_with_consent_admin_filter` (unresolved)
      1  box `probe_detection_filter` (unresolved)
-     1  box addtotals (unsupported)
      1  box bogus (unsupported)
      1  box filldown (unsupported)
-     1  box inputcsv (unresolved)
-     1  box join (unsupported)
      1  box metadata (closed)
      1  box mvexpand (unsupported)
      1  box rest (closed)

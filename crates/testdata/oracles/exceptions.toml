@@ -880,3 +880,39 @@ id = "spl-short-chart-as-over"
 reason = "A gap. After `as`, Splunk's `chart` still reads `over` as the keyword and wants its field; ours takes it for the result's name."
 ours = "accepts"
 short = ['\| chart (count|sum\(a\)) as over$']
+
+# The commands of rest.rs (#5186).
+
+[[spl]]
+id = "spl-short-join-sources"
+reason = "A `join` has one dataset or subsearch, at its end. Splunk also takes several, which is kept refused on purpose, and a comma after the last one, which is a gap."
+ours = "rejects"
+short = ['\| join (.* )?(lookup:t|\[search b\]) ']
+
+[[spl]]
+id = "spl-short-repeated-arguments"
+reason = "A gap. Splunk refuses a field written twice in `join`, and a comma or an option before the `as` of a `lookup` (\"Missing alias\"). Ours checks neither."
+ours = "accepts"
+short = [
+  '\| join (.* )?(a|true|"c d"|sum\(b\)) (.* )?\2( |$)',
+  '\| lookup ((,|local=t) )*(t|a|as|output|"c d") ((t|a|as|sum\(b\)|"c d"|,|local=t) )*?(t|a|as|sum\(b\)|"c d") ((,|local=t) )+as( ,| local=t)*$',
+]
+
+[[spl]]
+id = "spl-short-lookup-call-table"
+reason = "A gap. Splunk takes `sum(b)` for the name of a lookup's table; ours takes no parenthesis there."
+ours = "rejects"
+short = ['\| lookup (, |local=t )*sum\(b\) ']
+
+[[spl]]
+id = "spl-short-lookup-no-table"
+reason = "Kept on purpose. Splunk's parser takes a `lookup` of commas alone and an `inputlookup` of commas and options alone; ours asks for the table."
+ours = "rejects"
+short = ['\| lookup ,( ,)*$', '^\| inputlookup( ,| max=1| append=t| start=0)+$']
+
+[[spl]]
+id = "spl-short-fieldformat-no-name"
+reason = "Kept on purpose. A `fieldformat` that begins with `=` names no field; Splunk takes `= = a`."
+ours = "rejects"
+short = ['\| fieldformat = ']
+
