@@ -37,6 +37,7 @@ architecture is in [`docs/internal/unified-core.md`](docs/internal/unified-core.
 |------|-------|
 | Write or review any change; definition of done | [`review-checklist`](.agents/skills/review-checklist/SKILL.md) |
 | Drive a pull request to green | [`steward`](.agents/skills/steward/SKILL.md) |
+| File an issue, or start, pause or finish work on one | [`issues`](.agents/skills/issues/SKILL.md) |
 | Run several agent sessions at once | [`orchestration`](.agents/skills/orchestration/SKILL.md) |
 | Dependencies, Dependabot, `uv run`, pre-commit, local CI | [`uv`](.agents/skills/uv/SKILL.md) |
 | Ruff failures | [`ruff`](.agents/skills/ruff/SKILL.md) |
@@ -67,6 +68,8 @@ architecture is in [`docs/internal/unified-core.md`](docs/internal/unified-core.
 - **One concern per change**, one branch per change, cut from `origin/development`.
 - **Every issue is on the milestone** of the release that ships it, from the moment it is filed
   ([`orchestration`](.agents/skills/orchestration/SKILL.md) section 9).
+- **Every issue has a type, and its status moves with the work**
+  ([`issues`](.agents/skills/issues/SKILL.md)).
 - **An assigned issue is taken**, unless the user or your orchestrator gave it to you. Before the first
   edit, claim yours: assign it and comment with the owner (the same section).
 - **Branches** are `<type>/<short-slug>`: `feat/sentinel-query-cache`.

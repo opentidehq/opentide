@@ -1,1 +1,1 @@
-- **ES|QL functions inside each other no longer make huge output** ([#5242](https://github.com/opentidehq/opentide/issues/5242)). Nesting calls such as `EXP`, `GREATEST` or `MV_UNION` doubled the lowered query with each level, to more than a gigabyte at eight.
+- **ES|QL functions inside each other no longer make huge output** ([#5242](https://github.com/opentidehq/opentide/issues/5242)). Nesting calls such as `EXP`, `GREATEST` or `MV_UNION` made the lowered query grow many times over with each level.

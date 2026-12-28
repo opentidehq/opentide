@@ -1,0 +1,49 @@
+{
+  "about": "`elements: each` reads a list that a function made as it is, so a list that it holds is one value",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "group",
+        "input": {"node": "source", "name": "events"},
+        "keys": [],
+        "aggs": [
+          {
+            "name": "all",
+            "agg": "list",
+            "of": {"call": "list", "args": [{"call": "list", "args": [{"field": "a"}, {"field": "b"}]}]},
+            "elements": "each",
+            "order": [{"by": {"field": "a"}, "dir": "asc", "missing": "last"}]
+          },
+          {
+            "name": "last",
+            "agg": "last",
+            "of": {"call": "list", "args": [{"call": "list", "args": [{"field": "a"}, {"field": "b"}]}]},
+            "elements": "each",
+            "order": [{"by": {"field": "a"}, "dir": "asc", "missing": "last"}]
+          },
+          {
+            "name": "many",
+            "agg": "count",
+            "of": {"call": "list", "args": [{"call": "list", "args": [{"field": "a"}, {"field": "b"}]}]},
+            "elements": "each"
+          }
+        ],
+        "on_empty": "row"
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "e1", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"a": 1, "b": 2}},
+      {"id": "e2", "source": "events", "time": "2026-01-01T11:01:00Z", "fields": {"a": 3, "b": 4}}
+    ]
+  },
+  "expect": [
+    {"rows": [{"events": ["e1", "e2"], "columns": {"all": [[1, 2], [3, 4]], "last": [3, 4], "many": 2}}]}
+  ]
+}

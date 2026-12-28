@@ -168,6 +168,23 @@ pub closed spec fn at(self, name: Seq<char>) -> Option<V> {
         &mut self.all[i].1
     }
 
+    /// The value of a name, to change.
+    // unproved(pending #5246)
+    pub(super) fn get_mut(&mut self, name: &str) -> Option<&mut V> {
+        let (i, found) = self.place(name);
+        if found {
+            self.all.get_mut(i).map(|(_, v)| v)
+        } else {
+            None
+        }
+    }
+
+    /// Every value, to change, in the names' order. The names stay as they are.
+    // unproved(pending #5246)
+    pub(super) fn values_mut(&mut self) -> impl Iterator<Item = &mut V> {
+        self.all.iter_mut().map(|(_, v)| v)
+    }
+
     /// Every name with its value, in the names' order.
     #[verus_spec(r =>
         ensures

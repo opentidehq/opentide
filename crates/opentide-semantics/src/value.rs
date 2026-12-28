@@ -36,8 +36,8 @@ pub ghost enum Value {
     Map(Seq<(Text, Value)>),
 }
 
-/// "**A list of one value is that value** in every test, key and scalar
-/// function."
+/// "**A list of one value is that value** in every test, key,
+/// aggregate and scalar function."
 pub open spec fn one(v: Value) -> Value
     decreases v,
 {

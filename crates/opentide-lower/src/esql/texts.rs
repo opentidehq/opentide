@@ -5,10 +5,10 @@
 
 use opentide_esql::reading::Expr;
 
-use super::expr::{Lower, Stands, joined, lowercase, pure, some_of_it, whole};
-use super::once::{bound, held, held_one};
+use super::expr::{Lower, Stands, constant, joined, lowercase, pure, some_of_it, whole};
+use super::once::{bound, held};
 use super::value::{Ty, Val};
-use crate::form::{Op, Predicate, Term};
+use crate::form::{Constant, Op, Predicate, Term};
 use crate::words::{Case, Dialect, Truth};
 
 impl Lower<'_> {
@@ -23,13 +23,32 @@ impl Lower<'_> {
             return None;
         }
         let start = self.value(&args[1], stands).int()?;
-        // Counting from the end writes the text twice.
-        let (of, held) = if start >= 0 {
-            (of, Vec::new())
+        let length = if args.len() > 2 {
+            Some(self.value(&args[2], stands))
         } else {
-            held_one(&of)
+            None
         };
-        let of = of.term;
+        // A negative length fails, which is null with a warning.
+        let written = length.as_ref().and_then(Val::int);
+        if written.is_some_and(|n| n < 0) {
+            self.s
+                .leave_out(args[0].outer, "the answer is null whatever it says");
+            return Some(constant(Constant::Missing, Ty::Null));
+        }
+        // A length that the text does not give is asked whether it is negative,
+        // which writes it twice. Counting from the end writes the text twice.
+        let guarded = length.is_some() && written.is_none();
+        let mut given = vec![of];
+        if let Some(length) = length {
+            given.push(length);
+        }
+        let (mut given, held) = if start < 0 || guarded {
+            held(given)
+        } else {
+            (given, Vec::new())
+        };
+        let length = if given.len() > 1 { given.pop() } else { None };
+        let of = given.pop()?.term;
         let from = if start >= 0 {
             whole(if start > 1 { start - 1 } else { 0 })
         } else {
@@ -37,12 +56,22 @@ impl Lower<'_> {
             let from = Term::call("add", vec![end, whole(start)]);
             Term::call("greatest", vec![whole(0), from])
         };
-        let mut given = vec![of, from];
-        if args.len() > 2 {
-            given.push(self.value(&args[2], stands).term);
+        let mut parts = vec![of, from];
+        let mut fits = None;
+        if let Some(length) = length {
+            if guarded {
+                let none = vec![whole(0)];
+                let test = Predicate::test(length.term.again(), Op::Ge, none, Truth::False);
+                fits = Some(test);
+            }
+            parts.push(length.term);
         }
-        let term = bound(by_chars("substring", given), held);
-        Some(Val::one(term, Ty::Text))
+        let term = by_chars("substring", parts);
+        let term = match fits {
+            Some(fits) => Term::choose(vec![(fits, term)], None),
+            None => term,
+        };
+        Some(Val::one(bound(term, held), Ty::Text))
     }
 
     /// `LOCATE` without a start.

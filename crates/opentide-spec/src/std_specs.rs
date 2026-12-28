@@ -55,6 +55,22 @@ pub assume_specification[ char::from_u32 ](v: u32) -> (r: Option<char>)
 pub assume_specification[ char::is_alphanumeric ](c: char) -> bool
 ;
 
+// ---- Time ----
+/// How many nanoseconds a `Duration` lasts.
+pub uninterp spec fn nanos(of: core::time::Duration) -> nat;
+
+/// Its whole length in nanoseconds.
+pub assume_specification[ core::time::Duration::as_nanos ](of: &core::time::Duration) -> (r: u128)
+    ensures
+        r == nanos(*of),
+;
+
+/// So many seconds.
+pub assume_specification[ core::time::Duration::from_secs ](secs: u64) -> (r: core::time::Duration)
+    ensures
+        nanos(r) == secs * 1_000_000_000,
+;
+
 // ---- Text ----
 /// `s` without its leading white space (Unicode's `White_Space`).
 pub open spec fn trim_start(s: Seq<char>) -> Seq<char>

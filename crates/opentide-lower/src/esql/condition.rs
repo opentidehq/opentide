@@ -111,7 +111,7 @@ impl Lower<'_> {
         let mut i = 0;
         while i < parts.len() {
             if let Some(other) = equated(&parts[i])
-                && same(own, other)
+                && same(self.text, own, other)
             {
                 if found {
                     return true;
@@ -150,7 +150,7 @@ impl Lower<'_> {
         }
         let mut i = 0;
         while i < asked.len() {
-            if matches!(asked[i].1, Compare::Eq) && ruled_out(&asked[i], &asked) {
+            if matches!(asked[i].1, Compare::Eq) && ruled_out(self.text, &asked[i], &asked) {
                 return true;
             }
             i += 1;
@@ -317,10 +317,14 @@ fn fails(operator: Compare, order: Ordering) -> bool {
 
 /// Whether some part rules out the value that one asks its operand for.
 // unproved(pending #5242)
-fn ruled_out(asked_for: &(&Expr, Compare, Written), all: &[(&Expr, Compare, Written)]) -> bool {
+fn ruled_out(
+    text: &str,
+    asked_for: &(&Expr, Compare, Written),
+    all: &[(&Expr, Compare, Written)],
+) -> bool {
     let mut i = 0;
     while i < all.len() {
-        if same(asked_for.0, all[i].0)
+        if same(text, asked_for.0, all[i].0)
             && let Some(order) = order_of(&asked_for.2, &all[i].2)
             && fails(all[i].1, order)
         {

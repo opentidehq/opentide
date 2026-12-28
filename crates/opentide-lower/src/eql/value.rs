@@ -1,8 +1,7 @@
 //! The literals of EQL, as what each stands for beside a field of a type.
 //!
-//! What is proved: a literal is read beside a field as `indexed::beside` says, given
-//! which number, date, address or version a text is. Those are formats, each held to
-//! the tests below.
+//! What is proved: a literal is read beside a field as `indexed::beside` says. Which
+//! number, date, address or version a text is, `texts` defines and proves.
 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
@@ -18,18 +17,23 @@ use opentide_semantics::value::Value;
 use vstd::float::FloatBitsProperties;
 use vstd::prelude::*;
 
-use crate::esql::value::{DAY, Ty, address, instant, network, versioned};
+use crate::esql::value::Ty;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Constant, Duration, Term};
 #[cfg(verus_keep_ghost)]
 use crate::indexed::{
     self, Stands, Written, all_stand, beside, boolean_in, date_in, is_address, is_dated,
-    is_version, itself, moved, moves_in, number_in, some, stands, text_of, time_in, when,
+    is_version, itself, moved, moves_in, network_beside, number_in, some, stands, text_of, time_in,
+    when,
 };
-use crate::letters::quoted;
 #[cfg(verus_keep_ghost)]
 use crate::made::{call_json, each, plainly, says_function, says_term, terms_say};
+use crate::texts::address::{addressed, is_odd_address};
+use crate::texts::number::{Number, double, in_versions, number as text_number};
+#[cfg(verus_keep_ghost)]
+use crate::texts::time::steps;
+use crate::texts::time::{Date, Moves, date, dated, moves};
 #[cfg(verus_keep_ghost)]
 use crate::told::{
     gives, lemma_constant_worth, lemma_known, lemma_moved_gives, moves as moves_to, value_in, worth,
@@ -46,10 +50,59 @@ pub enum Literal {
     Text(String),
     /// A whole number.
     Int(i64),
-    /// Any other number, and its text.
+    /// Any other number, and the text Java gives it.
     Real(f64, String),
     /// `true` or `false`.
     Bool(bool),
+}
+
+impl Literal {
+    /// Whether both are numbers, or both of another kind: Java puts no others in an order.
+    // unproved(pending #5241)
+    pub const fn is_like(&self, other: &Self) -> bool {
+        matches!(
+            (self, other),
+            (Self::Int(_) | Self::Real(..), Self::Int(_) | Self::Real(..))
+                | (Self::Text(_), Self::Text(_))
+                | (Self::Bool(_), Self::Bool(_))
+                | (Self::Null, Self::Null)
+        )
+    }
+
+    /// Whether it is the number 0, with either sign.
+    // unproved(pending #5241)
+    pub fn is_zero(&self) -> bool {
+        match self {
+            Self::Int(n) => *n == 0,
+            Self::Real(x, _) => *x == 0.0,
+            _ => false,
+        }
+    }
+
+    /// Whether it is a number above 0.
+    // unproved(pending #5241)
+    pub fn is_above_zero(&self) -> bool {
+        match self {
+            Self::Int(n) => *n > 0,
+            Self::Real(x, _) => *x > 0.0,
+            _ => false,
+        }
+    }
+
+    /// The number with the other sign, where there is one.
+    // unproved(pending #5241)
+    pub fn negative(&self) -> Option<Self> {
+        match self {
+            Self::Int(n) => n.checked_neg().map(Self::Int),
+            Self::Real(x, text) => {
+                let text = text
+                    .strip_prefix('-')
+                    .map_or_else(|| format!("-{text}"), str::to_owned);
+                Some(Self::Real(-x, text))
+            }
+            _ => None,
+        }
+    }
 }
 
 /// What a literal may stand for.
@@ -209,7 +262,7 @@ fn text_beside_any(says: &str) -> Vec<Reading> {
         let ghost numbers = some(match number_in(says@) { Some(n) => Some(Stands::Value(n)), None => None });
         let ghost booleans = some(match boolean_in(says@) { Some(is) => Some(Stands::Value(Value::Bool(is))), None => None });
         let ghost dates = when(is_dated(says@), time_in(says@));
-        let ghost addresses = when(is_address(says@), Stands::Network(says@));
+        let ghost addresses = network_beside(says@);
         let ghost versions = when(is_version(says@), Stands::Version);
     }
     proof_with! { Ghost(first), Ghost(numbers) }
@@ -219,13 +272,8 @@ fn text_beside_any(says: &str) -> Vec<Reading> {
     let at = if dated(says) { Some(time(says)) } else { None };
     proof_with! { Ghost(first + numbers + booleans), Ghost(dates) }
     push(&mut all, at);
-    let address = if addressed(says) {
-        Some(network_of(says))
-    } else {
-        None
-    };
     proof_with! { Ghost(first + numbers + booleans + dates), Ghost(addresses) }
-    push(&mut all, address);
+    push(&mut all, network_in(says));
     let version = if in_versions(says) {
         Some(version())
     } else {
@@ -237,6 +285,24 @@ fn text_beside_any(says: &str) -> Vec<Reading> {
         assert(first + numbers + booleans + dates + addresses + versions =~= beside(of, Ty::Unknown));
     }
     all
+}
+
+/// The addresses of a text beside a field whose type nobody gave.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(one) => network_beside(says@).len() == 1 && stands(one, network_beside(says@)[0]),
+            None => network_beside(says@).len() == 0,
+        },
+)]
+fn network_in(says: &str) -> Option<Reading> {
+    if addressed(says) {
+        Some(network_of(says))
+    } else if is_odd_address(says) {
+        Some(unread())
+    } else {
+        None
+    }
 }
 
 /// One reading more, where there is one.
@@ -402,93 +468,36 @@ fn boolean(says: &str) -> Option<Reading> {
         },
 )]
 fn number(says: &str) -> Option<Reading> {
-    let of = match numbered(says)? {
+    let of = match text_number(says)? {
         Number::Whole(n) => Constant::Int(n),
-        Number::Real(x) => Constant::Real(x),
+        Number::Real(bits) => Constant::Real(double(bits)),
     };
     Some(read(of))
 }
 
-/// A number.
-#[verus_verify]
-enum Number {
-    /// A whole one, of 64 bits.
-    Whole(i64),
-    /// Any other.
-    Real(f64),
-}
-
-/// The number that Java reads in a text.
-// unproved(pending #5358)
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    ensures
-        number_in(says@) == match r {
-            Some(Number::Whole(n)) => Some(Value::Int(n as int)),
-            Some(Number::Real(x)) => Some(Value::Real(x.to_bits_spec())),
-            None => None,
-        },
-)]
-fn numbered(says: &str) -> Option<Number> {
-    let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
-    let unsigned = |part: &'_ str| part.strip_prefix(['-', '+']).unwrap_or(part).to_owned();
-    let (of, power) = says.split_once(['e', 'E']).unwrap_or((says, "0"));
-    let of = unsigned(of);
-    // Java reads `7.` and `.5` too.
-    let (whole, part) = of.split_once('.').unwrap_or((&of, ""));
-    let mantissa = format!("{whole}{part}");
-    if !digits(&mantissa) || !digits(&unsigned(power)) {
-        return None;
-    }
-    Some(match says.parse() {
-        Ok(n) => Number::Whole(n),
-        Err(_) => Number::Real(says.parse().ok().filter(|x: &f64| x.is_finite())?),
-    })
-}
-
-/// Whether a text is an address or a network of them.
-// unproved(pending #5358)
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    ensures
-        r == is_address(says@),
-)]
-fn addressed(says: &str) -> bool {
-    network(says) || address(says).is_some()
-}
-
-/// Whether a text could be a version with more than one part.
-// unproved(pending #5358)
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    ensures
-        r == is_version(says@),
-)]
-fn in_versions(says: &str) -> bool {
-    says.contains('.') && versioned(says)
-}
-
-/// Whether a text looks like a date, also one this lowering does not read. A year
-/// alone is far more often a number.
-// unproved(pending #5358)
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    ensures
-        r == is_dated(says@),
-)]
-fn dated(says: &str) -> bool {
-    if let Some(rest) = says.strip_prefix("now") {
-        return rest.is_empty() || rest.starts_with(['-', '+', '/', '|']);
-    }
-    let year = says.bytes().take_while(u8::is_ascii_digit).count();
-    let rest = says.get(year..).unwrap_or_default();
-    let month = rest.strip_prefix('-').and_then(|rest| rest.get(..2));
-    year == 4
-        && (rest.starts_with("||")
-            || month.is_some_and(|m| m.bytes().all(|b| b.is_ascii_digit()))
-                && rest
-                    .get(3..)
-                    .is_some_and(|r| r.is_empty() || r.starts_with(['-', '|'])))
+/// A finite number as Java's `Double.toString` writes it, which is the text Elasticsearch
+/// compares a text field with: `1.50` is `1.5` and `1e10` is `1.0E10`.
+// unproved(pending #5241)
+pub fn java_double(x: f64) -> String {
+    let size = x.abs();
+    let plain = size == 0.0 || (1e-3..1e7).contains(&size);
+    // Rust finds how few digits are enough, but there Java has one behind the point always,
+    // and takes the even one of two that are as near.
+    let short = if plain {
+        format!("{x}")
+    } else {
+        format!("{x:E}")
+    };
+    let digits = short.split('E').next().and_then(|s| s.split_once('.'));
+    let behind = digits.map_or(1, |(_, behind)| behind.len());
+    let near = if plain {
+        format!("{x:.behind$}")
+    } else {
+        format!("{x:.behind$E}")
+    };
+    // Below a power of two the numbers are closer together: there the nearest of so many
+    // digits may be another number.
+    if near.parse() == Ok(x) { near } else { short }
 }
 
 /// The time a text stands for.
@@ -506,63 +515,6 @@ fn time(says: &str) -> Reading {
             Some(Date::Beyond(after)) => Reading::Beyond(after),
             None => Reading::Unread,
         },
-    }
-}
-
-/// What a text that is a date stands for.
-#[verus_verify]
-#[derive(Clone, Copy)]
-enum Date {
-    /// Every time from one to another, that one left out.
-    Span(i64, i64),
-    /// A time after every one a module can write, or before.
-    Beyond(bool),
-}
-
-/// The times a text stands for: a date is all of its day, a month its first, and
-/// a minute all of its seconds. A fraction is cut to its milliseconds.
-// unproved(pending #5358)
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    ensures
-        date_in(says@) == match r {
-            Some(Date::Span(from, to)) => Some(Stands::Span(from as int, to as int)),
-            Some(Date::Beyond(after)) => Some(Stands::Beyond(after)),
-            None => None,
-        },
-)]
-fn date(says: &str) -> Option<Date> {
-    let Some(from) = instant(says) else {
-        return beyond(says).map(Date::Beyond);
-    };
-    let (_, clock) = says.split_once('T').unwrap_or((says, ""));
-    let clock = clock.split(['Z', '+', '-']).next().unwrap_or_default();
-    let width = if clock.is_empty() {
-        // A year or a month alone is its first day.
-        DAY
-    } else if clock.contains(['.', ',']) {
-        1_000_000
-    } else {
-        match clock.matches(':').count() {
-            0 => DAY / 24,
-            1 => 60_000_000_000,
-            _ => 1_000_000_000,
-        }
-    };
-    let from = from.checked_sub(from.rem_euclid(1_000_000))?;
-    Some(Date::Span(from, from.checked_add(width)?))
-}
-
-/// A date of a year that a module can write no time of.
-// unproved(pending #5358)
-fn beyond(says: &str) -> Option<bool> {
-    let (year, rest) = says.split_at_checked(4)?;
-    let year: i64 = year.parse().ok()?;
-    instant(&format!("2024{rest}"))?;
-    match year {
-        2262.. => Some(true),
-        ..=1677 => Some(false),
-        _ => None,
     }
 }
 
@@ -613,11 +565,6 @@ fn moment(by: &[(bool, i64)]) -> Term {
 }
 
 verus! {
-
-/// Some moves, as the definition has them.
-pub open spec fn steps(of: Seq<(bool, i64)>) -> Seq<(bool, int)> {
-    of.map_values(|one: (bool, i64)| (one.0, one.1 as int))
-}
 
 /// A time that is moved is a time, or none.
 proof fn lemma_moved_plain(now: Value, by: Seq<(bool, int)>)
@@ -707,63 +654,6 @@ proof fn lemma_moved_worth(
 }
 
 } // verus!
-/// What a text moves the time of the run by.
-#[verus_verify]
-enum Moves {
-    /// It does not speak of it.
-    None,
-    /// It does so in a way that is not read.
-    Unread,
-    /// Whether each is added, and its length.
-    By(Vec<(bool, i64)>),
-}
-
-/// What moves the time of the run in `now-5m-30s`, whether each is added and its
-/// length. `None` for a text that does not begin so. Months, years and rounding
-/// (`now/d`) follow a calendar and are not read.
-// unproved(pending #5358)
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    ensures
-        moves_in(says@) == match r {
-            Moves::By(by) => Some(Some(steps(by@))),
-            Moves::Unread => Some(None),
-            Moves::None => None,
-        },
-)]
-fn moves(says: &str) -> Moves {
-    says.strip_prefix("now").map_or(Moves::None, |after| {
-        moves_after(after).map_or(Moves::Unread, Moves::By)
-    })
-}
-
-/// The same after its `now`.
-// unproved(pending #5358)
-fn moves_after(says: &str) -> Option<Vec<(bool, i64)>> {
-    let mut by = Vec::new();
-    let mut rest = says;
-    while !rest.is_empty() {
-        let adds = match rest.get(..1)? {
-            "-" => false,
-            "+" => true,
-            _ => return None,
-        };
-        let step = rest.get(1..)?;
-        let digits = step.bytes().take_while(u8::is_ascii_digit).count();
-        let count: i64 = step.get(..digits)?.parse().ok()?;
-        let unit = match step.get(digits..=digits)? {
-            "s" => 1_000_000_000,
-            "m" => 60_000_000_000,
-            "h" | "H" => DAY / 24,
-            "d" => DAY,
-            "w" => DAY * 7,
-            _ => return None,
-        };
-        by.push((adds, count.checked_mul(unit)?));
-        rest = step.get(digits + 1..)?;
-    }
-    Some(by)
-}
 
 /// A pattern of `:` or `like`, where every `\` is one of the text.
 pub fn glob(pattern: &str) -> String {
@@ -797,6 +687,146 @@ pub fn literally(text: &str) -> String {
     out
 }
 
+/// How a module says the expressions of `regex~` on a field.
+pub enum Folded {
+    /// As written, with every letter in either case.
+    Every(Vec<String>),
+    /// With each case of each letter outside a range written out.
+    Written(Vec<String>),
+}
+
+/// The expressions of `regex~` on a field as Elasticsearch reads them, where they
+/// take more than one text: every letter in either case, but for those of a
+/// range, which stays as written. `None` where no node says it.
+// unproved(pending #5241)
+pub fn folded(patterns: &[String]) -> Option<Folded> {
+    let each: Vec<Spelled> = patterns.iter().map(|p| spelled(p)).collect();
+    if each.iter().any(|one| one.dotted) {
+        return None;
+    }
+    if !each.iter().any(|one| one.ranged) {
+        return Some(Folded::Every(patterns.to_vec()));
+    }
+    if each.iter().any(|one| one.unwritten) {
+        return None;
+    }
+    let texts = each.into_iter().map(|one| one.text).collect();
+    Some(Folded::Written(texts))
+}
+
+/// A pattern with each case of its letters, and what stands in the way.
+struct Spelled {
+    text: String,
+    /// A range holds a letter.
+    ranged: bool,
+    /// It has a letter outside a range whose cases are not written out: one
+    /// that is not ASCII, or an escape.
+    unwritten: bool,
+    /// It has a dotted or dotless `i`, which Lucene folds in one direction only.
+    dotted: bool,
+}
+
+// unproved(pending #5241)
+fn spelled(pattern: &str) -> Spelled {
+    let mut out = Spelled {
+        text: String::new(),
+        ranged: false,
+        unwritten: false,
+        dotted: pattern.contains(['\u{130}', '\u{131}']),
+    };
+    let mut chars = pattern.chars().peekable();
+    let (mut class, mut within_quotes) = (false, false);
+    while let Some(c) = chars.next() {
+        match c {
+            '"' if !class => within_quotes = !within_quotes,
+            // The index reads a bare `<1-9>` as the numbers between.
+            '<' | '>' if within_quotes => out.text.extend(['\\', c]),
+            c if within_quotes && !c.is_ascii_alphabetic() => {
+                out.unwritten |= cased(c);
+                quoted(&mut out.text, c);
+            }
+            '\\' => {
+                out.text.push(c);
+                if let Some(next) = chars.next() {
+                    let named = matches!(next, 'd' | 'D' | 's' | 'S' | 'w' | 'W');
+                    out.unwritten |= cased(next) && !named;
+                    out.text.push(next);
+                }
+            }
+            '[' if !class => {
+                class = true;
+                out.text.push(c);
+                out.text.extend(chars.next_if_eq(&'^'));
+            }
+            ']' if class => {
+                class = false;
+                out.text.push(c);
+            }
+            c => {
+                let mut ahead = chars.clone();
+                if class
+                    && ahead.next() == Some('-')
+                    && let Some(high) = ahead.next().filter(|c| !matches!(c, ']' | '\\'))
+                {
+                    out.ranged |= holds_letters(c, high);
+                    out.text.extend([c, '-', high]);
+                    chars = ahead;
+                } else if c.is_ascii_alphabetic() {
+                    if !class {
+                        out.text.push('[');
+                    }
+                    every_case(&mut out.text, c);
+                    if !class {
+                        out.text.push(']');
+                    }
+                } else {
+                    out.unwritten |= cased(c);
+                    out.text.push(c);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The characters that are a letter of ASCII in another case: beside its
+/// capital and its small one, the long `s` and the Kelvin sign.
+// unproved(pending #5241)
+fn every_case(out: &mut String, c: char) {
+    let small = c.to_ascii_lowercase();
+    out.extend([small, c.to_ascii_uppercase()]);
+    if small == 's' {
+        out.push('\u{17f}');
+    } else if small == 'k' {
+        out.push('\u{212a}');
+    }
+}
+
+/// Whether a character has another case.
+// unproved(pending #5241)
+fn cased(c: char) -> bool {
+    !c.to_lowercase().eq([c]) || !c.to_uppercase().eq([c])
+}
+
+/// Whether a range of a class may hold a letter. One that leaves ASCII may.
+// unproved(pending #5241)
+const fn holds_letters(low: char, high: char) -> bool {
+    !low.is_ascii()
+        || !high.is_ascii()
+        || (low <= 'Z' && high >= 'A')
+        || (low <= 'z' && high >= 'a')
+}
+
+/// A character of a text, as a script's regular expression says it. There `<` and
+/// `>` mean nothing by themselves, and a module reads no `\<`, the edge of a word
+/// to some dialects.
+fn quoted(out: &mut String, c: char) {
+    if c.is_ascii_punctuation() && c != '<' && c != '>' {
+        out.push('\\');
+    }
+    out.push(c);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -823,20 +853,11 @@ mod tests {
     }
 
     #[test]
-    fn a_moment_has_one_fixed_length() {
-        for read in ["", "-5m", "+1d", "-2w", "-1h-5m"] {
-            assert!(moves_after(read).is_some(), "{read}");
-        }
-        for not in ["-1M", "/d", "-1d/d", "-m", "5m", "-"] {
-            assert!(moves_after(not).is_none(), "{not}");
-        }
-    }
-
-    #[test]
     fn a_pattern_is_quoted_but_for_its_wildcards() {
         assert_eq!(glob(r"a\*"), r"a\\*");
         assert_eq!(literally("a.b*"), r"a\.b\*");
         assert_eq!(literally("<a>/b"), r"<a>\/b");
+        assert_eq!(spelled(r#""<1"-"9>"[a-c]"#).text, r"\<1-9\>[a-c]");
         assert!(expression("a?.").starts_with("a[^"));
         assert!(expression("a?.").ends_with(r"]\."));
     }
@@ -848,6 +869,36 @@ mod tests {
         }
         for not in ["", ".", "nan", "0x1", "1e", "1.2.3", "--1", "inf", "1e400"] {
             assert!(number(not).is_none(), "{not}");
+        }
+    }
+
+    #[test]
+    fn a_double_is_written_as_java_writes_it() {
+        for (x, java) in [
+            (1.5, "1.5"),
+            (-1.5, "-1.5"),
+            (2.0, "2.0"),
+            (0.0, "0.0"),
+            (-0.0, "-0.0"),
+            (0.001, "0.001"),
+            (0.000_999, "9.99E-4"),
+            (0.000_01, "1.0E-5"),
+            (9_999_999.0, "9999999.0"),
+            (9_999_999.5, "9999999.5"),
+            (1e7, "1.0E7"),
+            (12_345_678.9, "1.23456789E7"),
+            (-1e10, "-1.0E10"),
+            (1.0 / 49.0, "0.02040816326530612"),
+            (2e23, "2.0E23"),
+            (f64::MAX, "1.7976931348623157E308"),
+            (f64::MIN_POSITIVE, "2.2250738585072014E-308"),
+            (5e-324, "4.9E-324"),
+            (2.0_f64.powi(-24), "5.960464477539063E-8"),
+            (2.0_f64.powi(89), "6.189700196426902E26"),
+            (1_048_576.000_488_281_3, "1048576.0004882812"),
+            (2_213_626_658_825_571.2, "2.2136266588255712E15"),
+        ] {
+            assert_eq!(java_double(x), java);
         }
     }
 
@@ -873,6 +924,27 @@ mod tests {
             Reading::Beyond(false)
         ));
         assert!(matches!(time("9999-13-31"), Reading::Unread));
+    }
+
+    #[test]
+    fn letters_fold_and_ranges_do_not() {
+        let letters_folded = |pattern: &str| match folded(&[pattern.to_owned()]) {
+            Some(Folded::Written(texts)) => texts.into_iter().next(),
+            _ => None,
+        };
+        assert_eq!(letters_folded("[a-z]b1").as_deref(), Some("[a-z][bB]1"));
+        assert_eq!(
+            letters_folded(r"[^x-zq]\w\.").as_deref(),
+            Some(r"[^x-zqQ]\w\.")
+        );
+        assert_eq!(
+            letters_folded(r#""a.b"[c-d]"#).as_deref(),
+            Some(r"[aA]\.[bB][c-d]")
+        );
+        // Every letter of these folds as the node says.
+        for same in ["abc", "[abc]", "[0-9]x", r"[\w-]a"] {
+            assert_eq!(letters_folded(same), None, "{same}");
+        }
     }
 
     #[test]

@@ -10,7 +10,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::aggregate::AggregateOf;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Fate, Scope as Sees, Table, Tuple, each, each_row};
+use opentide_semantics::env::{Fate, Scope as Sees, Site, Table, Tuple, each, each_row};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::equation::window_is;
 #[cfg(verus_keep_ghost)]
@@ -45,6 +45,7 @@ use crate::given::{Ended, Lacks};
 use crate::grouping::{Gathered, Grouping};
 #[cfg(verus_keep_ghost)]
 use crate::grouping::{all_within, are_rows, group_of, grouping_of, groups_of, ints_of};
+use crate::keyed::map_again;
 use crate::module::Plan;
 use crate::ordered::{Stood, rows_ordered};
 #[cfg(verus_keep_ghost)]
@@ -63,7 +64,7 @@ use crate::size::hold_line;
 #[cfg(verus_keep_ghost)]
 use crate::some_groups::plain_of;
 use crate::standing::Way;
-use crate::table::{Line, lay, same_line};
+use crate::table::{Line, lay};
 #[cfg(verus_keep_ghost)]
 use crate::table::{line_of, lines_of, paired};
 #[cfg(verus_keep_ghost)]
@@ -104,6 +105,7 @@ pub open(crate) spec fn of_window(p: Plan, table: Table, part: Seq<Placed>, i: i
                     table,
                     part,
                     i,
+                    s.part(1).site,
                     s.part(3).part(part[i].row as nat),
                 ),
                 _ => arbitrary(),
@@ -264,6 +266,7 @@ spec fn direct_row(
                 table,
                 part,
                 i,
+                s.part(1).site,
                 s.part(3).part(part[i].row as nat),
             ),
     ) {
@@ -325,6 +328,7 @@ proof fn lemma_direct_row(f: World, p: Plan, table: Table, part: Seq<Placed>, i:
                 table,
                 part,
                 i,
+                s.part(1).site,
                 s.part(3).part(part[i].row as nat),
             );
         let ours = of_window(p, table, part, i)(f, s);
@@ -370,6 +374,7 @@ proof fn lemma_partition(f: World, p: Plan, table: Table, rows: Seq<int>, s: See
                                                 table,
                                                 parts[k],
                                                 i,
+                                                s.part(1).site,
                                                 s.part(3).part(parts[k][i].row as nat),
                                             ),
                                     ) {
@@ -422,6 +427,7 @@ proof fn lemma_partition(f: World, p: Plan, table: Table, rows: Seq<int>, s: See
                                 table,
                                 part,
                                 i,
+                                s.part(1).site,
                                 s.part(3).part(part[i].row as nat),
                             ),
                     ) {
@@ -457,6 +463,7 @@ proof fn lemma_partition(f: World, p: Plan, table: Table, rows: Seq<int>, s: See
                             table,
                             part,
                             i,
+                            s.part(1).site,
                             s.part(3).part(part[i].row as nat),
                         ),
                 ) {
@@ -557,6 +564,7 @@ proof fn lemma_window(f: World, p: Plan, table: Table, s0: Sees)
                                                     table,
                                                     parts[k],
                                                     i,
+                                                    s.part(1).site,
                                                     s.part(3).part(parts[k][i].row as nat),
                                                 ),
                                         ) {
@@ -614,11 +622,11 @@ proof fn lemma_nth(
     r: Result<Means, Ended>,
 )
     requires
-        p matches Plan::Window { aggs, .. } && forall|f: World, s: Sees|
+        p matches Plan::Window { aggs, .. } && forall|f: World, s: Sees, turn: Site|
             is_here(w, at, f, s) ==> agrees(
                 w,
                 r,
-                #[trigger] window_value(f, aggs@[k], p, table, part, i, s),
+                #[trigger] window_value(f, aggs@[k], p, table, part, i, turn, s),
             ),
     ensures
         gives(w, at, of_window(p, table, part, i), k, r),
@@ -629,7 +637,14 @@ proof fn lemma_nth(
         r,
         #[trigger] of_window(p, table, part, i)(f, s)(k),
     ) by {
-        assert(is_here(w, at, f, s.part(3).part(part[i].row as nat)));
+        let own = s.part(3).part(part[i].row as nat);
+        assert(is_here(w, at, f, own));
+        let turn = s.part(1).site;
+        let one = match p {
+            Plan::Window { aggs, .. } => aggs@[k],
+            _ => arbitrary(),
+        };
+        assert(agrees(w, r, window_value(f, one, p, table, part, i, turn, own)));
     }
 }
 
@@ -812,11 +827,12 @@ fn one_row(
     let r = match found {
         Err(why) => Err(why),
         Ok(values) => {
-            hold_line(w.budget, &table[part[i].row], 1)?;
-            let mut line = same_line(&table[part[i].row]);
-            lay(&mut line.row, names, &values);
+            let line = &table[part[i].row];
+            hold_line(w.budget, line, 1)?;
+            let mut row = map_again(&line.row);
+            lay(&mut row, names, &values);
             let mut out: Vec<Line> = Vec::new();
-            out.push(line);
+            out.push(Line::new(row, line.behind.again()));
             proof! { assert(lines_of(out@) =~= seq![line_of(out@[0])]); }
             Ok(out)
         }
@@ -1179,15 +1195,16 @@ fn lonely_rows(names: &Vec<String>, table: &Vec<Line>, alone: &Vec<usize>) -> Ve
         decreases alone@.len() - i,
     ))]
     while i < alone.len() {
-        let mut line = same_line(&table[alone[i]]);
-        lay(&mut line.row, names, &values);
+        let line = &table[alone[i]];
+        let mut row = map_again(&line.row);
+        lay(&mut row, names, &values);
         proof! {
             assert(lines_of(table@)[alone@[i as int] as int] == line_of(
                 table@[alone@[i as int] as int],
             ));
             assert(ints_of(alone@)[i as int] == alone@[i as int]);
         }
-        out.push(line);
+        out.push(Line::new(row, line.behind.again()));
         i += 1;
     }
     proof! { assert(lines_of(out@) =~= all); }

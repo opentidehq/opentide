@@ -10,9 +10,13 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Crumb;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Env, Fate, Run, Scope as Sees, Table, each, each_row, shuffled};
+use opentide_semantics::env::{
+    Env, Fate, Run, Scope as Sees, Site, Table, each, each_row, shuffled,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::equation::{ending, sequence_is};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::extends;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::sorted;
 #[cfg(verus_keep_ghost)]
@@ -43,11 +47,14 @@ use crate::family::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::fits::{is_hunt, is_ready, search, sequence_over, step_over, steps_over, until_over};
-use crate::given::{Ended, Lacks};
+use crate::given::{Ended, Given, Lacks};
+#[cfg(verus_keep_ghost)]
+use crate::given::{given_by, lacking};
 use crate::hunt::{Hunt, Met};
 #[cfg(verus_keep_ghost)]
 use crate::hunt::{
-    alike, all_met, found_of, has_turn, is_sound, plain, slots_of, steps_of as met_steps, turns_of,
+    alike, all_met, found_of, has_turn, is_sound, lemma_alike_turns, plain, slots_of,
+    steps_of as met_steps, turns_of,
 };
 use crate::module::{Plan, Step};
 use crate::occurred::{self, one_per_key};
@@ -69,7 +76,7 @@ use crate::told::{Told, slots, told, wanted};
 use crate::told::{has_told, is_told, not_forbidden};
 use crate::turns::{self, broken, read_once};
 #[cfg(verus_keep_ghost)]
-use crate::turns::{all_entries, entry_order, turn_order};
+use crate::turns::{all_entries, entry_order, one_order};
 #[cfg(verus_keep_ghost)]
 use crate::view::{module_of, ordering_of, plan_of, step_of, steps_of, until_of};
 #[cfg(verus_keep_ghost)]
@@ -408,7 +415,116 @@ fn all_with_turns<'a>(
     Ok(out)
 }
 
+/// The rows of each step in the order in which the engine reads its copies of
+/// one, where the `sequence` reads one of them.
+#[verus_verify(spinoff_prover)]
+#[verus_spec(r =>
+    with
+        Ghost(broken): Ghost<Seq<&Entered>>,
+        Ghost(many): Ghost<nat>,
+    requires
+        forall|i: int, k: int| #![trigger tables@[i]@[k]]
+            0 <= i < tables@.len() && 0 <= k < tables@[i]@.len() ==> has_turn(broken, many, tables@[i]@[k]),
+    ensures
+        match r {
+            Ok(r) => r@.len() == tables@.len() && (forall|i: int, k: int| #![trigger r@[i]@[k]]
+                0 <= i < r@.len() && 0 <= k < r@[i]@.len() ==> has_turn(broken, many, r@[i]@[k]))
+                && forall|e: Env, s: Sees| extends(e, given_by(*g)) ==> #[trigger] as_read(
+                    e,
+                    pick,
+                    met_steps(tables@),
+                    s,
+                ) == met_steps(r@),
+            Err(Ended::Lacks(what)) => lacking(*g, what),
+            Err(_) => false,
+        },
+)]
+fn all_as_picked<'a>(
+    g: &Given<'_>,
+    pick: PickKind,
+    tables: Vec<Vec<Met<'a>>>,
+) -> Result<Vec<Vec<Met<'a>>>, Ended> {
+    if !matches!(pick, PickKind::Pending) {
+        return Ok(tables);
+    }
+    let mut out: Vec<Vec<Met<'a>>> = Vec::with_capacity(tables.len());
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= tables@.len(),
+            out@.len() == i,
+            forall|i: int, k: int| #![trigger tables@[i]@[k]]
+                0 <= i < tables@.len() && 0 <= k < tables@[i]@.len() ==> has_turn(broken, many, tables@[i]@[k]),
+            forall|j: int, k: int| #![trigger out@[j]@[k]]
+                0 <= j < i && 0 <= k < out@[j]@.len() ==> has_turn(broken, many, out@[j]@[k]),
+            forall|j: int, e: Env, site: Site|
+                0 <= j < i && extends(e, given_by(*g)) ==> #[trigger] shuffled(
+                    e,
+                    site,
+                    found_of(tables@[j]@),
+                ) == found_of(out@[j]@),
+        decreases tables@.len() - i,
+    ))]
+    while i < tables.len() {
+        proof_with! { Ghost(broken), Ghost(many) }
+        let made = turns::as_picked(g, &tables[i]);
+        out.push(made?);
+        i += 1;
+    }
+    proof! {
+        let all = met_steps(tables@);
+        assert forall|e: Env, s: Sees| extends(e, given_by(*g)) implies #[trigger] as_read(
+            e,
+            pick,
+            all,
+            s,
+        ) == met_steps(out@) by {
+            let site = s.site.at(Crumb::Part(5));
+            assert forall|j: int| 0 <= j < all.len() implies #[trigger] formal::copies(e, site, all)[j]
+                == met_steps(out@)[j] by {
+                assert(all[j] == found_of(tables@[j]@));
+                assert(shuffled(e, site.at(Crumb::Part(j as nat)), all[j]) == found_of(out@[j]@));
+            }
+            assert(formal::copies(e, site, all) =~= met_steps(out@));
+        }
+    }
+    Ok(out)
+}
+
 verus! {
+
+/// The rows of the steps as a search has them: for `pending`, each step's in
+/// the order in which the engine reads its copies of one.
+spec fn as_read(e: Env, pick: PickKind, tables: Seq<Seq<Entry>>, s: Sees) -> Seq<Seq<Entry>> {
+    if pick is Pending {
+        formal::copies(e, s.site.at(Crumb::Part(5)), tables)
+    } else {
+        tables
+    }
+}
+
+/// Whether a search is over these rows, in the orders that the engine picks.
+#[verifier::opaque]
+spec fn is_over(
+    w: Here,
+    at: Scope,
+    h: Hunt,
+    p: Plan,
+    pick: PickKind,
+    tables: Seq<Seq<Entry>>,
+    until: Seq<Entry>,
+) -> bool {
+    forall|f: World, s: Sees| #[trigger]
+        is_here(w, at, f, s) ==> {
+            &&& p matches Plan::Sequence { order, .. } && one_order(
+                f.env,
+                s.site.at(Crumb::Part(2)),
+                formal::once_each(tables.flatten() + until),
+                ordering(f, ordering_of(order)),
+            ) == turns_of(h.broken@)
+            &&& met_steps(h.tables@) == as_read(f.env, pick, tables, s)
+        }
+}
 
 /// The search over the rows of the steps and of `until`.
 spec fn searched(
@@ -423,11 +539,13 @@ spec fn searched(
         seq: q,
         slots: formal::slots(q, q.steps.len()),
         wanted: not_forbidden(formal::slots(q, q.steps.len())),
-        tables,
+        tables: as_read(e, q.pick, tables, s),
         until,
-        broken: sorted(
-            shuffled(e, s.site.at(Crumb::Part(2)), formal::once_each(tables.flatten() + until)),
-            entry_order(q.order),
+        broken: one_order(
+            e,
+            s.site.at(Crumb::Part(2)),
+            formal::once_each(tables.flatten() + until),
+            q.order,
         ),
         run,
         at: s.part(3),
@@ -438,10 +556,7 @@ spec fn searched(
 spec fn looked(e: Env, x: Search, s: Sees) -> Fate<Seq<Found>> {
     if x.seq.pick is Pending {
         output_of(
-            formal::pending(
-                x,
-                sorted(formal::once_by_key(x.tables.flatten()), turn_order(x.broken)),
-            ),
+            formal::pending(x, sorted(formal::once_by_key(x.tables.flatten()), formal::in_turn(x))),
         )
     } else {
         match formal::every(x, Seq::empty()) {
@@ -495,13 +610,20 @@ proof fn lemma_searched(
                 seq: q,
                 slots,
                 wanted: Seq::new(slots.len(), |i: int| i).filter(|i: int| !slots[i].forbid),
-                tables,
+                tables: if q.pick is Pending {
+                    formal::copies(e, s.site.at(Crumb::Part(5)), tables)
+                } else {
+                    tables
+                },
                 until,
                 broken: sorted(
                     shuffled(
                         e,
                         s.site.at(Crumb::Part(2)),
-                        formal::once_each(tables.flatten() + until),
+                        sorted(
+                            formal::once_each(tables.flatten() + until),
+                            formal::by_event(e.came),
+                        ),
                     ),
                     by_place,
                 ),
@@ -520,14 +642,7 @@ proof fn lemma_searched(
 proof fn lemma_looked(e: Env, x: Search, s: Sees)
     ensures
         looked(e, x, s) == if x.seq.pick is Pending {
-            let read = sorted(
-                formal::once_by_key(x.tables.flatten()),
-                |a: Entry, b: Entry|
-                    opentide_semantics::value::numbers(
-                        formal::turn(x.broken, a.who),
-                        formal::turn(x.broken, b.who),
-                    ),
-            );
+            let read = sorted(formal::once_by_key(x.tables.flatten()), formal::in_turn(x));
             match formal::pending(x, read) {
                 Err(stop) => Err(stop),
                 Ok((_, found)) => Ok(found),
@@ -543,12 +658,6 @@ proof fn lemma_looked(e: Env, x: Search, s: Sees)
             }
         },
 {
-    let by_turn = |a: Entry, b: Entry|
-        opentide_semantics::value::numbers(
-            formal::turn(x.broken, a.who),
-            formal::turn(x.broken, b.who),
-        );
-    assert(by_turn =~= turn_order(x.broken));
 }
 
 /// A `sequence` as it is computed here.
@@ -614,6 +723,18 @@ proof fn lemma_read(
     }
 }
 
+/// A state machine reads the rows in the order the definition says.
+proof fn lemma_ready_turns(w: Here, h: Hunt, p: Plan, f: World, s: Sees)
+    requires
+        is_ready(w, h, p),
+        suits(w, f),
+    ensures
+        formal::in_turn(search(h, p, f, s)) == formal::in_turn(plain(h)),
+{
+    reveal(is_hunt);
+    lemma_alike_turns(search(h, p, f, s), plain(h));
+}
+
 /// What a state machine finds is what is looked for, where that is pending.
 #[verifier::spinoff_prover]
 proof fn lemma_waits(
@@ -628,7 +749,7 @@ proof fn lemma_waits(
         is_ready(w, h, p),
         found_of(read) == sorted(
             formal::once_by_key(crate::hunt::steps_of(h.tables@).flatten()),
-            turn_order(turns_of(h.broken@)),
+            formal::in_turn(plain(h)),
         ),
         forall|f: World, s: Sees|
             suits(w, f) ==> (#[trigger] search(h, p, f, s)).seq.pick is Pending,
@@ -649,6 +770,7 @@ proof fn lemma_waits(
     ) by {
         assert(is_here(w, at, f, s.part(3)));
         let x = search(h, p, f, s.part(3));
+        lemma_ready_turns(w, h, p, f, s.part(3));
         assert(agrees(w, r, output_of(formal::pending(x, found_of(read)))));
     }
 }
@@ -679,7 +801,7 @@ fn look<'a>(
     at: Scope<'_>,
 ) -> Result<Vec<Vec<Met<'a>>>, Ended> {
     if matches!(pick, PickKind::Pending) {
-        let read = read_once(h)?;
+        let read = read_once(h);
         let r = pending(w, h, p, &read, at);
         proof! { lemma_waits(*w, *h, *p, at, read@, to_founds(r)); }
         return r;
@@ -833,6 +955,7 @@ proof fn lemma_ready(w: Here, h: Hunt, p: Plan, t: Told)
 #[verifier::spinoff_prover]
 proof fn lemma_same_search(
     w: Here,
+    at: Scope,
     h: Hunt,
     p: Plan,
     t: Told,
@@ -846,21 +969,19 @@ proof fn lemma_same_search(
             w,
             ordering_of(order),
             h.ways@,
-        ) && sorted(
-            shuffled(f.env, s.site.at(Crumb::Part(2)), formal::once_each(tables.flatten() + until)),
-            entry_order(ordering(f, ordering_of(order))),
-        ) == turns_of(h.broken@),
+        ),
+        is_over(w, at, h, p, t.pick, tables, until),
         is_told(w, p, t),
-        suits(w, f),
+        is_here(w, at, f, s),
         is_hunting(w, h, t),
         has_slots(h, p, t),
-        met_steps(h.tables@) == tables,
         found_of(h.until@) == until,
     ensures
         searched(f.env, sequence_over(h.lines@, h.last@, p, f), f.run.times(), tables, until, s)
             == search(h, p, f, s.part(3)),
         sequence_over(h.lines@, h.last@, p, f).steps.len() == t.limits@.len(),
 {
+    reveal(is_over);
     lemma_hunt(w, h, p, t, f, s.part(3));
 }
 
@@ -912,26 +1033,22 @@ proof fn lemma_is_after(
             w,
             ordering_of(order),
             h.ways@,
-        ) && (forall|f: World, s: Sees| #[trigger]
-            is_here(w, at, f, s) ==> sorted(
-                shuffled(
-                    f.env,
-                    s.site.at(Crumb::Part(2)),
-                    formal::once_each(tables.flatten() + until),
-                ),
-                entry_order(ordering(f, ordering_of(order))),
-            ) == turns_of(h.broken@)),
+        ),
+        is_over(w, at, h, p, t.pick, tables, until),
         is_told(w, p, t),
         is_hunting(w, h, t),
         has_slots(h, p, t),
-        met_steps(h.tables@) == tables,
         found_of(h.until@) == until,
         forall|f: World, s: Sees| #[trigger]
             is_here(w, at, f, s) ==> agrees(w, found, looked(f.env, search(h, p, f, s.part(3)), s)),
         match found {
             Ok(found) => match r {
-                Ok(r) => forall|f: World, s: Sees| #[trigger]
-                    formal::rows_of(search(h, p, f, s), found, h.limits@.len()) == r,
+                Ok(r) => forall|f: World, s: Sees|
+                    suits(w, f) ==> #[trigger] formal::rows_of(
+                        search(h, p, f, s),
+                        found,
+                        h.limits@.len(),
+                    ) == r,
                 Err(why) => why == Ended::Lacks(Lacks::Budget),
             },
             Err(why) => r == Err::<Table, _>(why),
@@ -956,7 +1073,7 @@ proof fn lemma_is_after(
             s,
         ),
     ) by {
-        lemma_same_search(w, h, p, t, tables, until, f, s);
+        lemma_same_search(w, at, h, p, t, tables, until, f, s);
         let x = search(h, p, f, s.part(3));
         assert(agrees(w, found, looked(f.env, x, s)));
         assert(x.seq.steps.len() == h.limits@.len());
@@ -1005,14 +1122,11 @@ fn look_and_hold<'a>(
             *w,
             ordering_of(*order),
             h.ways@,
-        ) && (forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) ==> sorted(
-            shuffled(f.env, s.site.at(Crumb::Part(2)), formal::once_each(tables.flatten() + until)),
-            entry_order(ordering(f, ordering_of(*order))),
-        ) == turns_of(h.broken@)),
+        ),
+        is_over(*w, at, *h, *p, t.pick, tables, until),
         is_told(*w, *p, t),
         is_hunting(*w, *h, t),
         has_slots(*h, *p, t),
-        met_steps(h.tables@) == tables,
         found_of(h.until@) == until,
         is_ready(*w, *h, *p),
         forall|f: World, s: Sees| suits(*w, f) ==> (#[trigger] search(*h, *p, f, s)).seq.pick == pick,
@@ -1103,6 +1217,8 @@ fn from_rows(
     proof_with! { Ghost(ways@.len()) }
     let met = all_with_turns(&one, tables);
     let met = met?;
+    proof_with! { Ghost(one@), Ghost(ways@.len()) }
+    let met = all_as_picked(w.env, t.pick, met)?;
     proof_with! { Ghost(ways@.len()) }
     let ends = turns::with_turns(&one, until);
     let ends = ends?;
@@ -1136,15 +1252,18 @@ fn from_rows(
         lemma_ready(*w, h, *p, options);
     }
     proof! {
-        assert forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) implies (
-        *p matches Plan::Sequence { order, .. } && sorted(
-            shuffled(
+        reveal(is_over);
+        assert forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) implies {
+            &&& *p matches Plan::Sequence { order, .. } && one_order(
                 f.env,
                 s.site.at(Crumb::Part(2)),
                 formal::once_each(steps_read.flatten() + until_read),
-            ),
-            entry_order(ordering(f, ordering_of(order))),
-        ) == turns_of(h.broken@)) by {}
+                ordering(f, ordering_of(order)),
+            ) == turns_of(h.broken@)
+            &&& met_steps(h.tables@) == as_read(f.env, options.pick, steps_read, s)
+        } by {
+            assert(extends(f.env, given_by(*w.env)));
+        }
     }
     proof_with! { Ghost(options), Ghost(steps_read), Ghost(until_read) }
     let made = hunted(w, &h, p, t.pick, at);

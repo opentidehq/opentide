@@ -109,6 +109,8 @@ fn a_hostile_query_gives_a_module_or_a_reason() {
         format!("{}T{}", "(".repeat(100), " | where a == 1)".repeat(100)),
         "let f = (x: long) { f(x) }; T | extend y = f(a)".to_owned(),
         format!("T | where a > {}d", "9".repeat(38)),
+        format!("print x = extract_json('${}', '1')", ".a".repeat(10_000)),
+        format!("print x = extract_json('${}', '1')", "[0]".repeat(20_000)),
     ];
     for query in queries {
         let start: String = query.chars().take(60).collect();
@@ -203,6 +205,24 @@ fn boxes(query: &str) -> usize {
     lowered.module.write().matches(r#""why":"#).count()
 }
 
+/// A text that is no guid in any way of writing one is read as the null guid
+/// here, so that the module asks no box of it (#5243).
+#[test]
+fn a_text_that_is_no_guid_is_no_box_beside_one() {
+    for of in [
+        r#"g == """#,
+        r#"g != """#,
+        r#"g == "a""#,
+        r#"g in ("", "x")"#,
+        r#"g !in ("a")"#,
+        r#"g !in (dynamic(["a", null]))"#,
+    ] {
+        let query =
+            format!("datatable(g:guid)[guid(74be27de-1e4e-49d9-b579-fe0b331d3642)] | where {of}");
+        assert_eq!(boxes(&query), 0, "{of}");
+    }
+}
+
 #[test]
 fn the_two_thousandth_use_of_a_let_is_a_box() {
     let uses = |n: usize| {
@@ -222,8 +242,13 @@ fn a_value_is_never_the_rows_that_an_as_names() {
         ("T_CL | as X | where X == 1", r#""field":"X""#),
         // The rows of `mv-apply` get the column from the row around them.
         (
-            "T_CL | as X | mv-apply l on (where X == 1)",
+            "T_CL | as X | mv-apply l on (summarize n = countif(X == 1))",
             r#"["param::row::X",{"field":"X"}]"#,
+        ),
+        // Those of one that reads an element at a time still have it.
+        (
+            "T_CL | as X | mv-apply l on (where X == 1)",
+            r#""field":"X""#,
         ),
     ] {
         let lowered = lower(query).unwrap();
@@ -254,6 +279,29 @@ fn the_rows_of_an_as_are_never_a_table_of_the_workspace() {
         let module = lowered.module.write();
         assert!(module.contains(reads), "{query}: {module}");
         assert!(!module.contains(r#""name":"X""#), "{query}: {module}");
+    }
+}
+
+/// A `let` that nothing reads reads no parameter, so the argument is said to be
+/// left out, and its connective is no part that the module has lost (#5492).
+#[test]
+fn an_argument_that_only_an_unread_let_names_is_left_out() {
+    let left = |body: &str| {
+        left_out(&format!(
+            "let f = (p:bool) {{ {body} }}; T | where f(a or b)"
+        ))
+    };
+    let because = "a or b: the function does not read this argument".to_owned();
+    for (body, unread) in [
+        ("let q = p; true", true),
+        ("let q = p; let r = q; true", true),
+        ("let q = () { p }; true", true),
+        ("let q = p; q", false),
+        ("let q = p; let r = q; r", false),
+        ("let q = () { p }; q()", false),
+    ] {
+        let out = left(body);
+        assert_eq!(out.contains(&because), unread, "{body}: {out:?}");
     }
 }
 
@@ -338,6 +386,16 @@ fn a_rename_is_a_box_only_where_a_name_is_taken() {
     }
 }
 
+/// Of two lists of one name Kusto calls the second `x1`, which no lowering does yet.
+#[test]
+fn an_mv_apply_of_two_lists_of_one_name_is_a_box() {
+    for stages in ["extend n = 1", "summarize n = count()"] {
+        let query = format!("T | mv-apply x = a, x = b on ({stages})");
+        let module = lower(&query).unwrap().module.write();
+        assert!(module.contains(r#""box":"mv-apply""#), "{query}: {module}");
+    }
+}
+
 /// A table that is not read keeps its text in the box.
 #[test]
 fn a_datatable_that_is_a_box_keeps_its_text() {
@@ -389,4 +447,16 @@ fn a_typed_value_in_a_dynamic_is_no_null() {
     }
     let nested = written("[dynamic({'a': 1})]");
     assert!(nested.contains(r#""const":[{"a":1}]"#), "{nested}");
+}
+
+#[test]
+fn a_union_fills_the_texts_that_the_query_names() {
+    // `LogonType` is a number in one table and a text in the other.
+    let filled = |rest: &str| {
+        let query = format!("union SecurityEvent, DeviceLogonEvents | where {rest}");
+        let module = lower(&query).unwrap().module.write();
+        module.matches(r#"["LogonType_string",{"call""#).count()
+    };
+    assert_eq!(filled(r#"Computer == "x""#), 0);
+    assert_eq!(filled(r#"LogonType_string == "x""#), 1);
 }

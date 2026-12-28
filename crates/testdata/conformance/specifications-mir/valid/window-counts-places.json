@@ -1,0 +1,41 @@
+{
+  "about": "`lag`, `rank` and `row_number` count every row: a missing `of` stays missing and is not skipped over",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "window",
+          "input": {"node": "source", "name": "events"},
+          "partition": [],
+          "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+          "frame": "all",
+          "aggs": [{"name": "before", "agg": "lag", "of": {"field": "a"}}, {"name": "n", "agg": "row_number"}, {"name": "r", "agg": "rank"}]
+        },
+        "set": [],
+        "keep": ["id", "before", "n", "r"]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "e1", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"id": 1, "a": "x"}},
+      {"id": "e2", "source": "events", "time": "2026-01-01T11:01:00Z", "fields": {"id": 2}},
+      {"id": "e3", "source": "events", "time": "2026-01-01T11:02:00Z", "fields": {"id": 3, "a": "y"}}
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {"events": ["e1"], "columns": {"id": 1, "n": 1, "r": 1}},
+        {"events": ["e2"], "columns": {"id": 2, "before": "x", "n": 2, "r": 2}},
+        {"events": ["e3"], "columns": {"id": 3, "n": 3, "r": 3}}
+      ]
+    }
+  ]
+}

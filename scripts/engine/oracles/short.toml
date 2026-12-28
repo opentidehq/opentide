@@ -497,6 +497,75 @@ frames = [
 tokens = ["['a b']", "[", "]", "'s'", "a", "1", "-", "true", ",", "(", ")"]
 length = 3
 
+# A word that Kusto keeps is the value of few options, and no word of the others (#5513).
+[[kql]]
+name = "words as options"
+frames = [
+  "T | join kind = {} U on a", "T | join hint.remote = {} U on a", "union withsource = {} T, U",
+  "union isfuzzy = {} T, U", "T | parse kind = {} a with *", "T | parse-where kind = {} a with *",
+  "T | mv-expand with_itemindex = {} a", "T | mv-expand bagexpansion = {} a",
+  "T | summarize hint.shufflekey = {} count() by a", "T | getschema kind = {}",
+  "T | scan with_match_id = {} with (step s: true;)", "find datascope = {} where a",
+  "T | as hint.materialized = {} X", "T | consume decodeblocks = {}",
+  "T | parse-kv a as (b:int) with (quote = {})", "T | reduce by a with threshold = {}",
+  "G | graph-mark-components kind = {}", "G | graph-mark-components with_component_id = {}",
+  "T | render barchart kind = {}", "T | render barchart with (xmin = {})",
+  "externaldata kind = {} (a:int) ['u']", "externaldata {} = 1 (a:int) ['u']",
+  "externaldata (a:int) ['u'] with (a = {})", "externaldata (a:int) ['u'] with ({} = 1)",
+]
+tokens = [
+  "by", "cycles", "dynamic", "first", "has", "hint.a", "hint.remote", "hotcache", "int",
+  "isfuzzy", "kind", "long", "materialize", "print", "relaxed", "simple", "string", "title", "to",
+  "union", "where", "with_source", "withsource",
+]
+length = 1
+
+# What a property of `externaldata` takes (#5513).
+[[kql]]
+name = "values of a property"
+frames = ["externaldata (a:int) ['u'] with (a = {})"]
+tokens = ["-", "+", "-1", "+1.5", "-1d", "1", "1d", "a", "'s'", "['b']", "(1)", ".b", "true"]
+length = 2
+
+# The parts of a pattern touch: a word, a whole number and a star (#5513).
+[[kql]]
+name = "patterns"
+frames = ["T | project-away {}", "T | project-reorder {}", "union {}", "search in ({}) 'a'"]
+tokens = ["*", "a*", "a", "12", "0x1e", "1e3", "1d", "kind", "long", "where", "true"]
+join = ""
+length = 2
+
+# On its right a join takes an operator that makes a table in parentheses only (#5513).
+[[kql]]
+name = "operators in a join"
+frames = ["T | join {} on a", "T | lookup {} on a", "T | join {} where a == 1"]
+tokens = [
+  "(", ")", "print a = 1", "union U", "range a from 1 to 2 step 1", "range", "search 'a'",
+  "find where a", "find in (U) where a", "datatable (a:int) [1]", "kind = inner",
+]
+length = 2
+
+[[kql]]
+name = "values in render"
+frames = [
+  "T | render timechart with (title = {})", "T | render timechart with (ytitle = {})",
+  "T | render timechart with (xmin = {})", "T | render timechart with (ymax = {})",
+]
+tokens = [
+  "-", "+", "-1", "+1.5", "1", "1d", "a", "'s'", "['b']", "(1)", ".b", "long(1)", "true",
+  "dynamic(1)", "now()",
+]
+length = 2
+
+[[kql]]
+name = "types and hints"
+frames = ["T | parse a with b:{}", "T | parse a with b:{} 's'", "T | {} a", "T | {} a on (take 1)"]
+tokens = [
+  "int", "dynamic", "foo", "(a:int)", "(*)", "mv-expand hint.x = 1", "mv-expand hint.spread = 1",
+  "mv-apply hint.x = 1", "mv-apply hint.spread = 1", "mv-expand kind = bag hint.x = 1",
+]
+length = 1
+
 [[kql]]
 name = "column lists"
 frames = [
@@ -943,3 +1012,84 @@ join = ""
 frames = ["index=i | where a={}"]
 tokens = ["1", ".", "e", "e5", "+", "b", "\"x\"", " ", ":", "="]
 length = 4
+
+# The stats family: what groups, what names a result, and where an option may stand.
+[[spl]]
+name = "clauses of stats"
+frames = ["index=i | stats {}", "index=i | chart {}", "index=i | streamstats {}"]
+tokens = ["count", "sum(a)", "by", "over", "a", ",", "limit=5", "where", "as"]
+length = 3
+
+[[spl]]
+name = "a chart's where"
+frames = ["index=i | chart count by a where {}"]
+tokens = ["count", "sum(a)", "in", "notin", "top5", "<", ">", "5", "useother=f"]
+length = 3
+
+# The condition of a reset is `eval`'s, to the next blank.
+[[spl]]
+name = "resets"
+join = ""
+frames = ["index=i | streamstats count reset_after={}"]
+tokens = ["a", "=", "1", "(", ")", " ", "\"x\"", "true()", "-", "AND"]
+length = 3
+
+[[spl]]
+name = "tstats"
+frames = ["| tstats {}"]
+tokens = ["count", "sum(a)", "by", "_time", "a", ",", "span=1h", "where", "prestats=t", "as"]
+length = 3
+
+# The commands of fields and rows cut their arguments at blanks and commas (#5186): what runs on.
+[[spl]]
+name = "names that run on"
+join = ""
+frames = ["index=i | table {}", "index=i | rename {}", "index=i | sort {}"]
+tokens = ["a", "(", ")", "=", ">", "-", "*", "\"b\"", " ", ","]
+length = 3
+
+[[spl]]
+name = "words of rename"
+frames = ["index=i | rename {}"]
+tokens = ["a", "as", "To", "->", "\"b\"", ",", "-", "x*"]
+length = 4
+
+# The count, the options and the keys, in any order.
+[[spl]]
+name = "options of dedup and sort"
+frames = ["index=i | dedup {}", "index=i | sort {}"]
+tokens = [
+  "a", "2", "0", ",", "limit=3", "keepevents=t", "keepevents", "=", "-", "desc", "num(a)", "sortby",
+]
+length = 3
+
+[[spl]]
+name = "head and tail"
+frames = ["index=i | head {}", "index=i | tail {}"]
+tokens = ["2", "0", "limit=2", "limit", "=", ",", "null=t", "a>1"]
+length = 3
+
+[[spl]]
+name = "rex"
+frames = ["index=i | rex {}"]
+tokens = [
+  "field=a", "a", "(?<n>.)", "\"(?<x>.)\"", ",", "max_match=1", "mode=sed", "offset_field=o", "=",
+  "(", ")",
+]
+length = 3
+
+[[spl]]
+name = "patterns without quotes"
+join = ""
+frames = ["index=i | rex {}"]
+tokens = ["x", "(", ")", "?<n>", " ", "=", "\"y\"", "|"]
+length = 4
+
+[[spl]]
+name = "fillnull, mvexpand and makemv"
+frames = ["index=i | fillnull {}", "index=i | mvexpand {}", "index=i | makemv {}"]
+tokens = [
+  "a", "value=0", "limit=2", "delim=\",\"", "tokenizer=\"(.)\"", "allowempty=t", "=", "(", ")",
+  ",", "x*",
+]
+length = 3

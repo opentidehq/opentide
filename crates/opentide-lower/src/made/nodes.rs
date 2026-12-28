@@ -21,13 +21,14 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::{
     Reads, box_name, box_says, each, each_pair, lemma_absent, lemma_box_names, lemma_called,
-    lemma_read_plan, lemma_there, put_in, says, says_plan, says_term, terms_say,
+    lemma_read_plan, lemma_there, open_json, put_in, says, says_plan, says_term, several,
+    terms_say,
 };
 #[cfg(verus_keep_ghost)]
 use crate::clock::lemma_length;
 #[cfg(verus_keep_ghost)]
 use crate::form::{
-    Agg, Boxed, Choice, Duration, Frame, From, Order, Predicate, Reach, Term, Value,
+    Agg, Boxed, Choice, Duration, Frame, From, Order, Predicate, Reach, Term, Unknown, Value,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_mir::json;
@@ -388,6 +389,25 @@ pub open spec fn two(of: (String, String)) -> formal::Json {
 /// Pairs of names.
 pub open spec fn each_two(of: Seq<(String, String)>) -> formal::Json {
     formal::Json::List(of.map_values(|n: (String, String)| two(n)))
+}
+
+/// Pairs of names are read as they are.
+pub proof fn lemma_two_names(of: Seq<(String, String)>)
+    ensures
+        form::two_names(each_two(of)) matches Some(read) ==> read == of.map_values(
+            |n: (String, String)| (n.0@, n.1@),
+        ),
+{
+    let written = each_two(of)->List_0;
+    if let Some(read) = form::two_names(each_two(of)) {
+        assert forall|i: int| 0 <= i < of.len() implies #[trigger] read[i] == (
+            of[i].0@,
+            of[i].1@,
+        ) by {
+            assert(written[i] == two(of[i]));
+        }
+        assert(read =~= of.map_values(|n: (String, String)| (n.0@, n.1@)));
+    }
 }
 
 /// Names by name.
@@ -1671,6 +1691,7 @@ pub proof fn lemma_lasting(d: Duration, c: means::Choice<int>)
 {
     letters!["value" "from" "open"];
     reveal(form::lasting);
+    reveal(form::a_length);
     reveal(form::a_duration);
     lemma_length(d.0 as int);
     assert forall|who: From| form::lasting(#[trigger] by_whom(d.formal(), who)) == Some(c) implies c
@@ -1678,6 +1699,31 @@ pub proof fn lemma_lasting(d: Duration, c: means::Choice<int>)
         let of = by_whom(d.formal(), who)->Object_0;
         lemma_there(of, 0);
         lemma_there(of, 1);
+    }
+}
+
+/// And one of two, which the product decides, is read as one of the two.
+pub proof fn lemma_lasting_either(why: Unknown, a: Duration, b: Duration, c: means::Choice<int>)
+    ensures
+        form::lasting(open_json(why, formal::Json::List(seq![a.formal(), b.formal()]))) == Some(c)
+            ==> c == several(why, seq![a.0 as int, b.0 as int]),
+{
+    letters!["value" "from" "any" "open" "id" "reason" "example"];
+    let of = formal::Json::List(seq![a.formal(), b.formal()]);
+    let j = open_json(why, of);
+    lemma_absent(j->Object_0);
+    lemma_there(j->Object_0, 0);
+    lemma_there(j->Object_0, 1);
+    lemma_there(j->Object_0, 2);
+    reveal(form::lasting);
+    reveal(form::a_length);
+    reveal(form::a_duration);
+    lemma_length(a.0 as int);
+    lemma_length(b.0 as int);
+    if form::lasting(j) == Some(c) {
+        let all = c->Open_0.candidates->0;
+        assert(of->List_0[0] == a.formal() && of->List_0[1] == b.formal());
+        assert(all =~= seq![a.0 as int, b.0 as int]);
     }
 }
 

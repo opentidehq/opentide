@@ -114,7 +114,7 @@ source = "Splunk 10.6.1: `fields id` keeps `_time` and `_raw`"
 [[row]]
 of = "command"
 names = ["rename"]
-code = "a column by another name. One of that name is replaced, also by nothing. Each item reads the one before"
+code = "a column by another name. One of that name is replaced, also by nothing. Each item reads the one before; where two items meet, the names decide which goes first, and what follows no known order is a box"
 status = "measured"
 source = "Splunk 10.6.1: `rename s as t, t as v` → v alone; `rename m as u` with no `m` → no u"
 
@@ -130,7 +130,7 @@ source = 'Splunk 10.6.1: `regex u!="^a"` keeps the row without u'
 of = "command"
 names = ["rex"]
 gives = "each"
-code = "a column for each named group, of each value; what the field had stays before it. `mode=sed` with `s` is a `replace`"
+code = "a column for each named group, of each value. A match writes over what the field had, and a field of several values adds to it. `mode=sed` with `s` is a `replace`"
 status = "measured"
 source = 'Splunk 10.6.1: `rex field=u "(?<f>[a-z])"` of admin, bob → a, b; without a match the field stays'
 
@@ -146,9 +146,9 @@ source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Er
 of = "command"
 names = ["fillnull"]
 gives = "each"
-code = "`coalesce` of the fields named, or of all where the search says which there are"
+code = "`coalesce` of the fields named, or of all where the search says which there are; without names, whether a column that a row lacks is there at all is open"
 status = "measured"
-source = 'Splunk 10.6.1: `fillnull value=0 u`: `""` stays'
+source = 'Splunk 10.6.1: `fillnull value=0 u`: `""` stays; `eval a="", b=null() | fillnull` gives no `b`, and `fillnull a b` gives it'
 
 [[row]]
 of = "command"

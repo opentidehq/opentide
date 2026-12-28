@@ -4,6 +4,8 @@
 //!
 //! Verus: pending #5246
 
+use std::collections::BTreeSet;
+
 use opentide_core::ByteSpan;
 use opentide_yaral::catalog::{TypeKind, Udm};
 use vstd::prelude::*;
@@ -35,7 +37,7 @@ pub(super) enum Step {
 /// What a path reads when the event does not have it.
 #[verus_verify]
 #[cfg_attr(verus_keep_ghost, verifier::external_derive)]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Zero {
     Text,
     Int,
@@ -588,9 +590,10 @@ impl Input {
     /// The columns this input made, which a join has to carry.
     pub(super) fn columns(&self) -> Vec<String> {
         let mut out = Vec::new();
+        let mut seen = BTreeSet::new();
         for (set, _) in &self.depths {
             for (name, _) in set {
-                if !out.contains(name) {
+                if seen.insert(name) {
                     out.push(name.clone());
                 }
             }

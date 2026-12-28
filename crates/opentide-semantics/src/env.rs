@@ -57,8 +57,9 @@ pub ghost enum Crumb {
     /// The named plan. One in `once` starts a way of its own, so that "every
     /// `ref` reads that table".
     Plan(Text),
-    /// The values that the aggregate of this name takes out of lists.
-    Values(Text),
+    /// The aggregate of this name: what it is asked, the order of its values and
+    /// its estimate are its own.
+    Aggregate(Text),
 }
 
 /// Which run it is. One that an event starts goes by the event, so that an
@@ -125,6 +126,10 @@ pub ghost struct Env {
     /// "The engine's pick wherever a node leaves one": an order of so many
     /// rows, as their numbers.
     pub order: spec_fn(Site, nat) -> Seq<int>,
+    /// The identities of the events in the order the engine has them, from which
+    /// its pick starts where rows of several tables are tied: "`first` and
+    /// `last` go by the order of the trace".
+    pub came: Seq<Text>,
     /// What an engine gives for an aggregate it estimates, whose exact value
     /// is this one.
     pub estimates: spec_fn(Site, Value) -> Value,
@@ -297,6 +302,41 @@ pub open spec fn shuffled<T>(e: Env, site: Site, items: Seq<T>) -> Seq<T> {
     picked(e, site, items.len()).map_values(|i: int| items[i])
 }
 
+/// Where the first of these events is that stands behind a row; behind them all
+/// when none does.
+pub open spec fn came_at(came: Seq<Text>, behind: Set<Text>) -> nat
+    decreases came.len(),
+{
+    if came.len() == 0 {
+        0
+    } else if behind.contains(came[0]) {
+        0
+    } else {
+        1 + came_at(came.skip(1), behind)
+    }
+}
+
+/// It is the first.
+pub proof fn lemma_came_at(came: Seq<Text>, behind: Set<Text>)
+    ensures
+        came_at(came, behind) <= came.len(),
+        came_at(came, behind) < came.len() ==> behind.contains(came[came_at(came, behind) as int]),
+        forall|i: int| 0 <= i < came_at(came, behind) ==> !behind.contains(#[trigger] came[i]),
+    decreases came.len(),
+{
+    if came.len() > 0 && !behind.contains(came[0]) {
+        let rest = came.skip(1);
+        lemma_came_at(rest, behind);
+        assert forall|i: int| 0 <= i < came_at(came, behind) implies !behind.contains(
+            #[trigger] came[i],
+        ) by {
+            if i > 0 {
+                assert(came[i] == rest[i - 1]);
+            }
+        }
+    }
+}
+
 /// What `f` gives for each number below `n`, or the first stop.
 pub open spec fn each<T>(n: nat, f: spec_fn(int) -> Fate<T>) -> Fate<Seq<T>>
     decreases n,
@@ -337,6 +377,17 @@ pub open spec fn and_then<T, U>(a: Fate<T>, f: spec_fn(T) -> Fate<U>) -> Fate<U>
     match a {
         Ok(v) => f(v),
         Err(stop) => Err(stop),
+    }
+}
+
+/// Both of two parts of one row. A failure of the run wins over a row that
+/// goes, whichever is written first.
+pub open spec fn both<T, U>(a: Fate<T>, b: Fate<U>) -> Fate<(T, U)> {
+    match (a, b) {
+        (Ok(a), Ok(b)) => Ok((a, b)),
+        (Err(Stop::Row), Err(stop)) => Err(stop),
+        (Err(stop), _) => Err(stop),
+        (_, Err(stop)) => Err(stop),
     }
 }
 
