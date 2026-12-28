@@ -16,6 +16,13 @@ use crate::form::{
 use crate::words::{BoxRows, Dir, Place, Truth};
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+mod model;
+#[cfg(verus_keep_ghost)]
+use self::model::{applied, cut, from_latest, lemma_decided, states};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Table;
+
 /// What a pipe reads.
 #[verus_verify]
 #[derive(Clone, Copy, PartialEq)]
@@ -56,24 +63,24 @@ pub(super) fn asks(events: &Events) -> Settled {
 /// What the pipes before one leave to it.
 #[verus_verify]
 #[derive(Clone, Copy)]
-struct Run {
+pub(super) struct Run {
     /// A pipe before was a box, or the rows are not known: every later pipe is one.
-    boxed: bool,
+    pub(super) boxed: bool,
     /// Whether the first pipe is a `tail`.
-    kind: Option<bool>,
+    pub(super) kind: Option<bool>,
     /// The first pipe's end, and how many places are left of its window.
-    first: Option<(bool, u32)>,
+    pub(super) first: Option<(bool, u32)>,
     /// Whether the last pipe was a `tail`.
-    last: Option<bool>,
+    pub(super) last: Option<bool>,
     /// Whether a pipe has already counted from the other end than the one before.
-    turned: bool,
+    pub(super) turned: bool,
 }
 
 /// What one pipe does.
 #[verus_verify]
 #[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Step {
+pub(super) enum Step {
     /// The first `count` rows from an end.
     Keep { count: u32, latest: bool },
     /// Every row but the first `skip` from an end.
@@ -81,6 +88,77 @@ enum Step {
     /// What Elasticsearch is asked.
     Box,
 }
+
+verus! {
+
+/// What `step` does, as a function: the step it takes and what it leaves for the next.
+pub(super) open(super) spec fn step_spec(run: Run, of: Rows, pipe: Pipe) -> (Step, Run) {
+    if !is_counted(pipe) || run.boxed || of is Unsure {
+        (Step::Box, Run { boxed: true, ..run })
+    } else {
+        let count = pipe.count->0;
+        let tail = pipe.name@ == "tail"@;
+        let turns = run.last is Some && run.last->0 != tail;
+        if of is Sequences && turns && run.turned {
+            (Step::Box, Run { boxed: true, ..run })
+        } else {
+            let run = Run { last: Some(tail), turned: run.turned || turns, ..run };
+            if of is Sequences {
+                (Step::Keep { count, latest: tail }, run)
+            } else {
+                let same = match run.kind {
+                    Some(kind) => kind == tail,
+                    None => true,
+                };
+                let run = Run {
+                    kind: Some(
+                        if run.kind is Some {
+                            run.kind->0
+                        } else {
+                            tail
+                        },
+                    ),
+                    ..run
+                };
+                match run.first {
+                    Some((latest, most)) if !same && count < most => (
+                        Step::After { skip: (most - count) as u32, latest },
+                        Run { first: Some((latest, count)), ..run },
+                    ),
+                    _ => {
+                        let latest = if of is Everything {
+                            same
+                        } else {
+                            tail
+                        };
+                        let (end, most) = match run.first {
+                            Some((end, most)) => (end, most),
+                            None => (latest, count),
+                        };
+                        (
+                            Step::Keep { count, latest },
+                            Run {
+                                first: Some(
+                                    (
+                                        end,
+                                        if most < count {
+                                            most
+                                        } else {
+                                            count
+                                        },
+                                    ),
+                                ),
+                                ..run
+                            },
+                        )
+                    },
+                }
+            }
+        }
+    }
+}
+
+} // verus!
 
 /// Whether a pipe is `head <count>` or `tail <count>`, with one argument that
 /// Elasticsearch takes: its count is of 31 bits, at most 2147483647.
@@ -119,6 +197,7 @@ fn counted(pipe: &Pipe) -> Option<u32> {
             && final(run).turned == (old(run).turned || turns(old(run).last, *pipe)),
         r matches Step::Keep { count, .. } ==> pipe.count == Some(count),
         r matches Step::After { skip, .. } ==> skip > 0,
+        (r, *final(run)) == step_spec(*old(run), of, *pipe),
 )]
 fn step(run: &mut Run, of: Rows, pipe: &Pipe) -> Step {
     let Some(count) = counted(pipe) else {
@@ -189,6 +268,9 @@ fn step(run: &mut Run, of: Rows, pipe: &Pipe) -> Step {
         r@.len() == pipes@.len(),
         forall|i: int|
             0 <= i < pipes@.len() ==> ((#[trigger] r@[i]) is Box <==> i >= run(of.found(), pipes@) as int),
+        run(of.found(), pipes@) >= 1 ==> forall|line: Table|
+            #[trigger] applied(r@.take(run(of.found(), pipes@) as int), from_latest(of, pipes@), line)
+                =~= cut(of.found(), pipes@.take(run(of.found(), pipes@) as int), line),
 )]
 fn decide(of: Rows, pipes: &[Pipe]) -> Vec<Step> {
     let mut state = Run {
@@ -218,6 +300,8 @@ fn decide(of: Rows, pipes: &[Pipe]) -> Vec<Step> {
             !(found is Unsure) && n <= total ==> run_after(found, state.last, state.turned, pipes@.skip(n as int)) as int == total - n,
             found is Unsure ==> total == 0,
             forall|i: int| 0 <= i < n ==> ((#[trigger] steps@[i]) is Box <==> i >= total),
+            state == states(of, pipes@, n as nat).1,
+            steps@ =~= states(of, pipes@, n as nat).0,
         decreases pipes@.len() - n,
     ))]
     while n < pipes.len() {
@@ -230,9 +314,23 @@ fn decide(of: Rows, pipes: &[Pipe]) -> Vec<Step> {
             if !(found is Unsure) && n <= total {
                 lemma_run_after_ends(found, before.last, before.turned, rest);
             }
+            reveal_with_fuel(states, 2);
+            assert((one, state) == step_spec(before, of, pipes@[n as int]));
         }
         steps.push(one);
+        proof! { assert(steps@ =~= states(of, pipes@, n as nat + 1).0); }
         n += 1;
+    }
+    proof! {
+        if total >= 1 {
+            assert forall|line: Table| #[trigger] applied(
+                steps@.take(total),
+                from_latest(of, pipes@),
+                line,
+            ) =~= cut(found, pipes@.take(total), line) by {
+                lemma_decided(of, pipes@, line);
+            }
+        }
     }
     steps
 }
