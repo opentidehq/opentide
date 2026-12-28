@@ -337,7 +337,6 @@ proof fn nocase_does_not_fold_an_enum(q: Asked, names: Seq<Seq<char>>)
     ensures
         case_of_sides(q, true, Typing::Enum(names), Typing::Unknown) == Case::Exact,
         !equal(
-            q,
             Value::Str(seq!['A']),
             Value::Str(seq!['a']),
             case_of_sides(q, true, Typing::Enum(names), Typing::Unknown),
