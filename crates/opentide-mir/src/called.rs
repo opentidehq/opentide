@@ -1101,11 +1101,12 @@ pub open(crate) spec fn is_ready(
         == left_of(left, e, f, inner)
 }
 
-/// Where one of the first `n` stops, all of them stop.
+/// Where one of the first `k` fails the run, all of them fail it the same way.
 pub proof fn lemma_each_stops<T>(n: nat, f: spec_fn(int) -> Fate<T>, k: nat)
     requires
         k <= n,
         each(k, f) is Err,
+        !(each(k, f)->Err_0 is Row),
     ensures
         each(n, f) == each(k, f),
     decreases n,
@@ -1484,6 +1485,10 @@ fn args_of(f: &Function, args: &Vec<Value>) -> Vec<Value> {
 }
 
 /// What a function gives for each element of its first argument.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one loop, and what each way out of it proves"
+)]
 #[verus_spec(r =>
     requires
         are_open(*g, function_opens(function_of(*f))),
@@ -1522,6 +1527,7 @@ fn on_elements(
         assert(whole[0]->List_0 == values_of(items));
     }
     let mut found: Vec<Value> = Vec::new();
+    let mut gone = false;
     let mut i = 0;
     proof! {
         assert(values_of(found) =~= Seq::empty());
@@ -1545,10 +1551,14 @@ fn on_elements(
             has_base(*f),
             i <= items@.len(),
             forall|e: Env, inner: spec_fn(int, Means) -> Fate<Means>|
-                extends(e, given_by(*g)) && is_inner(*g, *f, option_ref(origin), inner) ==> #[trigger] each(
-                    i as nat,
-                    element(e, of, whole, inner),
-                ) == Ok::<Seq<Means>, Stop>(values_of(found)),
+                extends(e, given_by(*g)) && is_inner(*g, *f, option_ref(origin), inner) ==> {
+                    let before = #[trigger] each(i as nat, element(e, of, whole, inner));
+                    if gone {
+                        before is Err && before->Err_0 is Row
+                    } else {
+                        before == Ok::<Seq<Means>, Stop>(values_of(found))
+                    }
+                },
         decreases items@.len() - i,
     ))]
     while i < items.len() {
@@ -1578,12 +1588,33 @@ fn on_elements(
                     assert(values_of(found) =~= before.push(value_of(v)));
                     assert forall|e: Env, inner: spec_fn(int, Means) -> Fate<Means>|
                         extends(e, given_by(*g)) && is_inner(*g, *f, option_ref(origin), inner)
-                        implies #[trigger] each((i + 1) as nat, element(e, of, whole, inner))
-                        == Ok::<Seq<Means>, Stop>(values_of(found)) by {
-                        assert(each(i as nat, element(e, of, whole, inner)) == Ok::<Seq<Means>, Stop>(before));
+                        implies {
+                            let after = #[trigger] each((i + 1) as nat, element(e, of, whole, inner));
+                            if gone {
+                                after is Err && after->Err_0 is Row
+                            } else {
+                                after == Ok::<Seq<Means>, Stop>(values_of(found))
+                            }
+                        } by {
+                        assert(each(i as nat, element(e, of, whole, inner)) is Err <==> gone);
                         assert(is_fate(*g, made, element(e, of, whole, inner)(i as int)));
                     }
                 }
+            }
+            // The element's row goes, and a later one may still fail the run.
+            Err(Ended::Row) => {
+                proof! {
+                    assert forall|e: Env, inner: spec_fn(int, Means) -> Fate<Means>|
+                        extends(e, given_by(*g)) && is_inner(*g, *f, option_ref(origin), inner)
+                        implies {
+                            let after = #[trigger] each((i + 1) as nat, element(e, of, whole, inner));
+                            after is Err && after->Err_0 is Row
+                        } by {
+                        assert(each(i as nat, element(e, of, whole, inner)) is Err <==> gone);
+                        assert(is_fate(*g, made, element(e, of, whole, inner)(i as int)));
+                    }
+                }
+                gone = true;
             }
             Err(why) => {
                 proof! {
@@ -1591,7 +1622,7 @@ fn on_elements(
                         extends(e, given_by(*g)) && is_inner(*g, *f, option_ref(origin), inner)
                         implies is_fate(*g, Err(why), #[trigger] by_element(e, of, whole, inner)) by {
                         let at = element(e, of, whole, inner);
-                        assert(each(i as nat, at) == Ok::<Seq<Means>, Stop>(values_of(found)));
+                        assert(each(i as nat, at) is Err <==> gone);
                         assert(is_fate(*g, made, at(i as int)));
                         if !(why is Lacks) {
                             assert(each((i + 1) as nat, at) is Err);
@@ -1603,6 +1634,9 @@ fn on_elements(
             }
         }
         i += 1;
+    }
+    if gone {
+        return Err(Ended::Row);
     }
     Ok(Value::List(list_concat(&found)))
 }
