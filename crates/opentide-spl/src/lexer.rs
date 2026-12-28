@@ -962,7 +962,7 @@ struct Frame {
     agg: bool,
     /// The stage is `tstats` or `mstats`.
     tstats: bool,
-    /// The `by` clause began: a later `where` is a name.
+    /// The `by` clause began (`groupby` too, in `tstats`): a later `where` is a name.
     after_by: bool,
     /// The token just before was the keyword `where` of a tstats.
     after_where: bool,
@@ -1065,6 +1065,7 @@ const NOT_CALLS: &[&str] = &[
 
 /// The classes of the commands whose spelling decides how the rest of the
 /// stage lexes.
+// unproved(pending #5394)
 fn command_class(word: &str) -> (Class, Spelling) {
     let plain = Spelling::default();
     // A command's name is read in any case, as the parser does (#4691).
@@ -1105,11 +1106,19 @@ fn command_class(word: &str) -> (Class, Spelling) {
                 ..plain
             },
         ),
-        "table" | "rex" | "fillnull" | "mvexpand" | "makemv" | "join" | "lookup"
-        | "outputlookup" | "foreach" | "spath" | "tail" => (
+        "table" | "fillnull" | "mvexpand" | "makemv" | "join" | "lookup" | "outputlookup"
+        | "foreach" | "spath" | "tail" => (
             Class::Generic,
             Spelling {
                 narrow_words: true,
+                ..plain
+            },
+        ),
+        "rex" => (
+            Class::Generic,
+            Spelling {
+                narrow_words: true,
+                patterns: true,
                 ..plain
             },
         ),
@@ -1150,6 +1159,9 @@ struct Spelling {
     search_where: bool,
     /// `tojson` takes a field in a call, where a wildcard may stand: `auto(user*)`.
     field_calls: bool,
+    /// `rex` takes a pattern without quotes, `(?<user>\w+)`: its parentheses are no call's, and its
+    /// `<` and `>` compare nothing.
+    patterns: bool,
 }
 
 /// The length of a tstats prefix field (`dst=`, `*=`) at the start of `s`.
@@ -1417,8 +1429,9 @@ fn search_lexed(token: Search, slice: &str, len: usize, ctx: TokenContext) -> (K
 }
 
 impl Frame {
-    /// Starts a stage at its first token, or turns `by` or `where` into a
+    /// Starts a stage at its first token, or turns `by`, `groupby` or `where` into a
     /// clause. Returns true after a tstats `where`, which is the whole token.
+    // unproved(pending #5394)
     fn begin_stage_or_clause(&mut self, kind: K, text: &str, source: &str, end: usize) -> bool {
         let f = self;
         if f.at_start && !matches!(kind, K::PIPE | K::R_BRACKET | K::L_BRACKET) {
@@ -1453,39 +1466,77 @@ impl Frame {
             }
             f.stage_tokens = 0;
             f.after_where = false;
-        } else if kind == K::IDENT
-            && text.eq_ignore_ascii_case("by")
-            && f.agg
-            && f.parens.is_empty()
-            // `by` is the clause once an aggregate precedes it, not a term after
-            // `where`, `AND`, `as` or an operator, nor an aggregate after a comma.
-            && f.stage_tokens >= 2
-            && !f.after_where
-            && !matches!(f.prev_word, "AND" | "OR" | "NOT")
-            && !(f.prev_word == "as" && f.class != Class::Search)
-            && !f.prev.is_some_and(|(k, _)| {
-                matches!(k, K::COMMA | K::EQ | K::NE | K::LT | K::GT | K::LE | K::GE)
-            })
-        {
-            f.class = Class::Agg;
-            f.after_by = true;
-        } else if kind == K::IDENT
-            && text.eq_ignore_ascii_case("where")
-            && f.spelling.search_where
-            && !f.after_by
-            && matches!(f.class, Class::Agg | Class::Generic)
-        {
-            // `tstats ... where` and `inputlookup ... where` take a search.
-            f.class = Class::Search;
-            f.spelling = Spelling::default();
-            f.after_where = true;
-            f.clause = true;
-            f.stage_tokens += 1;
-            f.prev = Some((kind, end));
-            f.prev_word = "where";
-            return true;
+        } else if kind == K::IDENT {
+            // The length first: most names are neither word.
+            match text.len() {
+                2 | 7 if f.at_by_clause(text) => {
+                    f.class = Class::Agg;
+                    f.after_by = true;
+                }
+                5 if text.eq_ignore_ascii_case("where")
+                    && f.spelling.search_where
+                    && !f.after_by
+                    && matches!(f.class, Class::Agg | Class::Generic) =>
+                {
+                    // `tstats ... where` and `inputlookup ... where` take a search.
+                    f.class = Class::Search;
+                    f.spelling = Spelling::default();
+                    f.after_where = true;
+                    f.clause = true;
+                    f.stage_tokens += 1;
+                    f.prev = Some((kind, end));
+                    f.prev_word = "where";
+                    return true;
+                }
+                _ => {}
+            }
         }
         false
+    }
+
+    /// Whether the name `text` is the `by` that starts a clause, or in a `tstats` the `groupby`:
+    /// once an aggregate precedes it, not a term after `where`, `AND`, `as` or an operator, nor an
+    /// aggregate after a comma.
+    // unproved(pending #5394)
+    #[inline(never)]
+    fn at_by_clause(&self, text: &str) -> bool {
+        self.agg
+            && (text.eq_ignore_ascii_case("by")
+                || self.tstats && text.eq_ignore_ascii_case("groupby"))
+            && self.parens.is_empty()
+            && self.stage_tokens >= 2
+            && !self.after_where
+            && !matches!(self.prev_word, "AND" | "OR" | "NOT")
+            && !(self.prev_word == "as" && self.class != Class::Search)
+            && !self.prev.is_some_and(|(k, _)| {
+                matches!(k, K::COMMA | K::EQ | K::NE | K::LT | K::GT | K::LE | K::GE)
+            })
+    }
+
+    /// In a command of the stats family: whether the value at `pos`, right after a `=`, ends at a
+    /// `,`: a quoted text whose closing quote a `,` follows at once, or a word with a
+    /// `,` before any quote, backslash, `=` or blank. So `limit="5",count` and
+    /// `current=f,window="5"` are not one value. The quoted text is read by `DOUBLE`'s rule: a
+    /// backslash takes the next byte.
+    ///
+    /// Each byte is read once. No backslash stands before the `"` here, so a scan from an earlier
+    /// one would have ended there at the latest, and a word's scan stops at the next `=`.
+    // unproved(pending #5394)
+    #[cold]
+    fn ends_before_comma(&self, source: &str, pos: usize) -> bool {
+        if self.class != Class::Agg || !matches!(self.prev, Some((K::EQ, _))) {
+            return false;
+        }
+        let bytes = source.as_bytes();
+        let end = if bytes.get(pos) == Some(&b'"') {
+            opentide_parse::quote_end(source, pos, DOUBLE, &mut Skip::new())
+        } else {
+            tail(source, pos)
+                .bytes()
+                .position(|b| matches!(b, b',' | b'"' | b'\\' | b'=' | b'\t'..=b'\r' | b' '))
+                .map(|n| pos + n)
+        };
+        end.is_some_and(|end| bytes.get(end) == Some(&b','))
     }
 
     /// Follows the `reset_after=` of a stats command past a token.
@@ -1591,7 +1642,7 @@ impl Frame {
                     Paren::Search
                 }
                 Class::Search => Paren::Search,
-                _ if f.spelling.field_calls => Paren::Search,
+                _ if f.spelling.field_calls || f.spelling.patterns => Paren::Search,
                 _ => Paren::Expr,
             }
         } else {
@@ -1752,12 +1803,15 @@ fn context(modes: &mut Modes<'_>, pos: usize) -> (bool, Ctx) {
         Reset::Value => f.prev.is_some_and(|(_, end)| end == pos),
         Reset::None | Reset::Named => false,
     };
-    let after_operator = f
-        .prev
-        .is_some_and(|(k, _)| matches!(k, K::EQ | K::EQ2 | K::NE | K::LT | K::GT | K::LE | K::GE));
-    let after_equals = f
-        .prev
-        .is_some_and(|(k, _)| matches!(k, K::EQ | K::NE | K::LT | K::GT | K::LE | K::GE));
+    // In a pattern only the `=` of an option is an operator.
+    let compares = |k: K| !f.spelling.patterns || k == K::EQ && f.parens.is_empty();
+    let after_operator = f.prev.is_some_and(|(k, _)| {
+        matches!(k, K::EQ | K::EQ2 | K::NE | K::LT | K::GT | K::LE | K::GE) && compares(k)
+    });
+    // A comma may end an option's value: then it is no compound value.
+    let after_equals = f.prev.is_some_and(|(k, _)| {
+        matches!(k, K::EQ | K::NE | K::LT | K::GT | K::LE | K::GE) && compares(k)
+    }) && !(f.agg && f.ends_before_comma(source, pos));
     let ctx = Ctx {
         not_search: f.class != Class::Search,
         after_operator,
@@ -7858,10 +7912,13 @@ mod tests {
     /// order, after `template_at` or `compound_at` say, changes it. A deliberate change of
     /// what the lexer returns is the only reason to compute it again: #5018 did, when a comment
     /// came to end at three backticks and a macro to take blanks at its ends, as in Splunk; and
-    /// #5313, when a directive's text came to go on past blanks and macros to its `)`.
+    /// #5313, when a directive's text came to go on past blanks and macros to its `)`; and
+    /// #5186, when the parentheses of a pattern of `rex` came to be read as words. Only the
+    /// texts behind `| rex field=a ` changed then: without that prefix the hash is the same
+    /// before and after (`0x2b41_fb07_57d1_8693`).
     #[test]
     fn backticks_lex_as_they_did_when_logos_read_them() {
-        const EXPECTED: u64 = 0x396a_327b_815e_5615;
+        const EXPECTED: u64 = 0xd838_8a04_d3bd_7016;
         const PREFIXES: [&str; 12] = [
             "",
             "| eval x=",

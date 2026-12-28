@@ -932,14 +932,14 @@ pub open spec fn estimate(j: Json) -> Option<Estimate> {
             maybe(j, "typical"@, |v: Json| a_number(v)),
             get(j, "side"@),
         ) {
-            (Some(exact_up_to), Some(_), Some(_), Some(_), side) => if side == Some(
+            (Some(exact_up_to), Some(_), Some(rank_within), Some(_), side) => if side == Some(
                 Json::Str("low"@),
             ) {
-                Some(Estimate { exact_up_to, low: Some(true) })
+                Some(Estimate { exact_up_to, rank_within, low: Some(true) })
             } else if side == Some(Json::Str("high"@)) {
-                Some(Estimate { exact_up_to, low: Some(false) })
+                Some(Estimate { exact_up_to, rank_within, low: Some(false) })
             } else if side is None {
-                Some(Estimate { exact_up_to, low: None })
+                Some(Estimate { exact_up_to, rank_within, low: None })
             } else {
                 None
             },
