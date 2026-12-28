@@ -4,9 +4,13 @@
 #[cfg(verus_keep_ghost)]
 use crate::form::{Chosen as _, Constant, Op, Predicate, Term, Value as _};
 #[cfg(verus_keep_ghost)]
+use crate::made::plainly;
+#[cfg(verus_keep_ghost)]
 use crate::made::{Reads as _, lemma_plain_options, lemma_test, lemma_usual};
 #[cfg(verus_keep_ghost)]
 use crate::made::{compares, constant_says, each, put_in, says, says_term, terms_say};
+#[cfg(verus_keep_ghost)]
+use crate::texts::time::instant_in;
 #[cfg(verus_keep_ghost)]
 use crate::told::exact::only;
 #[cfg(verus_keep_ghost)]
@@ -16,11 +20,15 @@ use crate::told::{lemma_constant_worth, lemma_plain_gives, lemma_typed, plain, v
 #[cfg(verus_keep_ghost)]
 use crate::words::{Elements, Truth as Word};
 #[cfg(verus_keep_ghost)]
+use opentide_esql::reading::Compare;
+#[cfg(verus_keep_ghost)]
 use opentide_esql::reading::Expr;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Scope};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
@@ -34,7 +42,7 @@ use opentide_semantics::text::fold;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::{Truth, any};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Text, Value, one};
+use opentide_semantics::value::{Text, Value, key, one};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::Case;
 use vstd::prelude::*;
@@ -75,17 +83,30 @@ pub(super) open spec fn compared_any(
     v: Value,
     vs: Seq<Value>,
 ) -> Truth {
-    any(
-        vs.map_values(
-            |x: Value| compare(e, own, plain(op, Case::Exact), unlisted(v), unlisted(x)),
-        ),
-    )
+    any(vs.map_values(compared_to(e, own, op, v)))
 }
 
+/// What a test of `v` against one value says.
+pub(super) open spec fn compared_to(
+    e: Env,
+    own: Map<Text, Text>,
+    op: means::Op,
+    v: Value,
+) -> spec_fn(Value) -> Truth {
+    |x: Value| compare(e, own, plain(op, Case::Exact), unlisted(v), unlisted(x))
+}
 /// A value of the lowering that is worth `v`, one value where it says so.
 pub(super) open spec fn held(w: World, at: Scope, of: Val, v: Value) -> bool {
+    &&& plainly(of.term.formal())
     &&& stays_worth(w, of.term, at, v)
     &&& of.one ==> !(v is List)
+}
+
+/// A question that belongs to the run.
+pub(super) open spec fn asked(q: Asked, w: World) -> bool {
+    &&& admits(w.module, w.env)
+    &&& q.env == w.env
+    &&& q.own == w.module.tokenizers
 }
 
 pub(super) open spec fn held_each(w: World, at: Scope, of: Seq<Val>, vs: Seq<Value>) -> bool {
@@ -158,6 +179,683 @@ pub(super) proof fn lemma_any_add(a: Seq<Truth>, b: Seq<Truth>, c: Seq<Truth>)
         if x == t {
             assert(b.push(t)[b.len() as int] == x);
         }
+    }
+}
+
+// Whether a value is one of some others ------------------------------------------
+/// The values a text may stand for, beside a value of any type.
+pub(super) open spec fn readings_of(s: Text) -> Seq<Value> {
+    let time = match meaning::dated(s) {
+        Some(at) => seq![Value::Time(at)],
+        None => Seq::empty(),
+    };
+    let ip = match meaning::addressed(s) {
+        Some(address) => seq![address],
+        None => Seq::empty(),
+    };
+    let truth = if fold(Case::Ascii, s) == "true"@ {
+        seq![Value::Bool(true)]
+    } else if fold(Case::Ascii, s) == "false"@ {
+        seq![Value::Bool(false)]
+    } else {
+        Seq::empty()
+    };
+    seq![Value::Str(s)] + time + ip + truth
+}
+
+/// Whether a value is a text that is a date with more than milliseconds, as the
+/// lowering reads it.
+pub(super) open spec fn is_finer(of: Val) -> bool {
+    text_of(of) matches Some(s) && instant_in(s) matches Some(at) && at % 1_000_000 != 0
+}
+
+/// The terms of [`readings_of`] are worth them: the text, and what it reads as
+/// a date, as an address and as a boolean.
+pub(super) proof fn lemma_readings_worth(
+    w: World,
+    of: Term,
+    at: Scope,
+    s: Text,
+    first: Term,
+    time: Seq<Term>,
+    moment: i64,
+    ip: Seq<Term>,
+    own: String,
+    truth: Seq<Term>,
+)
+    requires
+        read_as_meant(s),
+        stays_worth(w, of, at, Value::Str(s)),
+        plainly(of.formal()),
+        first.formal() == of.formal(),
+        time.len() == (if instant_in(s) is Some {
+            1nat
+        } else {
+            0
+        }),
+        time.len() == 1 ==> instant_in(s) == Some(moment as int) && plainly(time[0].formal())
+            && forall|x: means::Term| #[trigger]
+            says_term(time[0].formal(), x) ==> (x matches means::Term::Const(v) && constant_says(
+                Constant::Time(moment).says(),
+                v,
+            )),
+        ip.len() == (if address_of(s) is Some {
+            1nat
+        } else {
+            0
+        }),
+        ip.len() == 1 ==> address_of(s) == Some(own@) && plainly(ip[0].formal()) && forall|
+            x: means::Term,
+        | #[trigger]
+            says_term(ip[0].formal(), x) ==> (x matches means::Term::Const(v) && constant_says(
+                Constant::Ip(own).says(),
+                v,
+            )),
+        truth.len() == (if fold(Case::Ascii, s) == "true"@ || fold(Case::Ascii, s) == "false"@ {
+            1nat
+        } else {
+            0
+        }),
+        truth.len() == 1 ==> plainly(truth[0].formal()) && forall|x: means::Term| #[trigger]
+            says_term(truth[0].formal(), x) ==> (x matches means::Term::Const(v) && constant_says(
+                Constant::Bool(fold(Case::Ascii, s) == "true"@).says(),
+                v,
+            )),
+    ensures
+        ({
+            let all = seq![first] + time + ip + truth;
+            &&& all.len() == readings_of(s).len()
+            &&& forall|k: int|
+                0 <= k < all.len() ==> plainly((#[trigger] all[k]).formal()) && stays_worth(
+                    w,
+                    all[k],
+                    at,
+                    readings_of(s)[k],
+                )
+        }),
+{
+    reveal_strlit("true");
+    reveal_strlit("false");
+    let all = seq![first] + time + ip + truth;
+    lemma_same_worth(w, of, first, at, Value::Str(s));
+    if time.len() == 1 {
+        lemma_read_constant(w, Constant::Time(moment), time[0], at);
+    }
+    if ip.len() == 1 {
+        lemma_ip_worth(w, own, ip[0], at);
+    }
+    if truth.len() == 1 {
+        lemma_read_constant(w, Constant::Bool(fold(Case::Ascii, s) == "true"@), truth[0], at);
+    }
+    assert forall|k: int| 0 <= k < all.len() implies plainly((#[trigger] all[k]).formal())
+        && stays_worth(w, all[k], at, readings_of(s)[k]) by {
+        if k == 0 {
+        } else if k < 1 + time.len() {
+            assert(all[k] == time[0]);
+        } else if k < 1 + time.len() + ip.len() {
+            assert(all[k] == ip[0]);
+        } else {
+            assert(all[k] == truth[0]);
+        }
+    }
+}
+
+/// What the two sides of an `==` have to be for the lowering to read them as
+/// `meaning` does: each with the type it has, the text the query writes and its
+/// value. Elasticsearch refuses what the last lines leave out: an `IN` whose
+/// value is a text and whose list holds what is no text, `"true" IN (flag)`.
+pub(super) open spec fn agrees_pair(
+    ta: Ty,
+    a_text: Option<Text>,
+    a: Value,
+    tb: Ty,
+    b_text: Option<Text>,
+    b: Value,
+) -> bool {
+    &&& plain_address(a) && plain_address(b)
+    &&& a_text matches Some(s) ==> a == Value::Str(s) && read_as_meant(s)
+    &&& b_text matches Some(s) ==> b == Value::Str(s) && read_as_meant(s) && (ta is Time
+        ==> meaning::dated(s) is Some) && (ta is Ip ==> meaning::addressed(s) is Some)
+    &&& a_text is Some && b_text is None ==> (tb is Text || tb is Unknown || tb is Null) && (one(
+        b,
+    ) is Str || one(b) is Missing || one(b) is List) && (meaning::finer(a_text->0) ==> !(
+    tb is Unknown))
+}
+
+/// Whether the engine says how the value and one of the others compare.
+pub(super) open spec fn outright(of: Val, values: Seq<Val>) -> bool {
+    exists|i: int|
+        0 <= i < values.len() && meaning::asks_outright(
+            of.ty,
+            text_of(of),
+            (#[trigger] values[i]).ty,
+            text_of(values[i]),
+        )
+}
+
+/// What `meaning` says of an `==` of the value with each of the others, as of a
+/// `==` and of an `IN`.
+pub(super) open spec fn equal_truth(
+    q: Asked,
+    of: Val,
+    values: Seq<Val>,
+    v: Value,
+    vs: Seq<Value>,
+) -> Truth {
+    if outright(of, values) {
+        meaning::as_truth(meaning::boxed(q, "=="@, seq![v] + vs))
+    } else {
+        any(
+            Seq::new(
+                values.len(),
+                |i: int|
+                    meaning::compared(
+                        q,
+                        Compare::Eq,
+                        v,
+                        of.ty,
+                        text_of(of),
+                        vs[i],
+                        values[i].ty,
+                        text_of(values[i]),
+                        "esql:mapping"@,
+                    ),
+            ),
+        )
+    }
+}
+
+pub(super) open spec fn equal_premise(
+    q: Asked,
+    of: Val,
+    values: Seq<Val>,
+    v: Value,
+    vs: Seq<Value>,
+) -> bool {
+    &&& forall|i: int|
+        0 <= i < values.len() ==> agrees_pair(
+            of.ty,
+            text_of(of),
+            v,
+            (#[trigger] values[i]).ty,
+            text_of(values[i]),
+            vs[i],
+        )
+    // The engine answers its `==` with a boolean or a null.
+    &&& outright(of, values) ==> one(meaning::boxed(q, "=="@, seq![v] + vs)) is Bool || one(
+        meaning::boxed(q, "=="@, seq![v] + vs),
+    ) is Missing
+}
+
+/// What one of the others is tested as, beside a value of the type `ty`.
+pub(super) open spec fn tested_as(ty: Ty, of: Val, v: Value) -> Seq<Value> {
+    match text_of(of) {
+        Some(s) => if ty is Unknown {
+            readings_of(s)
+        } else {
+            seq![meaning::converted(ty, v)]
+        },
+        None => seq![v],
+    }
+}
+
+/// What the first `n` of the others are tested as.
+pub(super) open spec fn all_tested_as(ty: Ty, values: Seq<Val>, vs: Seq<Value>, n: nat) -> Seq<Value>
+    decreases n,
+{
+    if n == 0 {
+        Seq::empty()
+    } else {
+        all_tested_as(ty, values, vs, (n - 1) as nat) + tested_as(ty, values[n - 1], vs[n - 1])
+    }
+}
+
+/// The texts among the others that `equal` reads, as they are read.
+pub(super) open spec fn texts_read(ty: Ty, values: Seq<Val>, vs: Seq<Value>) -> bool {
+    forall|i: int|
+        0 <= i < values.len() ==> (text_of(#[trigger] values[i]) matches Some(s) ==> vs[i]
+            == Value::Str(s) && read_as_meant(s) && (ty is Time ==> meaning::dated(s) is Some) && (
+        ty is Ip ==> meaning::addressed(s) is Some))
+}
+
+/// `==` of two values of a module is that of `meaning`.
+pub(super) proof fn lemma_meet(q: Asked, w: World, a: Value, b: Value)
+    requires
+        asked(q, w),
+        plain_address(a),
+        plain_address(b),
+    ensures
+        compare(
+            w.env,
+            w.module.tokenizers,
+            plain(means::Op::Eq, Case::Exact),
+            unlisted(a),
+            unlisted(b),
+        ) == meaning::meet(q, Compare::Eq, a, b),
+{
+    lemma_one_twice(a);
+    lemma_one_twice(b);
+    let x = one(a);
+    let y = one(b);
+    match (x, y) {
+        (Value::Ip(p, n), Value::Ip(r, m)) => {
+            assert((meaning::mapped(p, n) == meaning::mapped(r, m)) == (p == r && n == m));
+        },
+        _ => {},
+    }
+}
+
+/// `==` with a single value is the equality of what each is.
+proof fn lemma_eq_scalar(w: World, v: Value, r: Value)
+    requires
+        !(r is List) && !(r is Missing),
+    ensures
+        compare(
+            w.env,
+            w.module.tokenizers,
+            plain(means::Op::Eq, Case::Exact),
+            unlisted(v),
+            unlisted(r),
+        ) == if one(v) is Missing || one(v) is List {
+            Truth::Unknown
+        } else if key(one(v)) == key(r) {
+            Truth::True
+        } else {
+            Truth::False
+        },
+{
+    lemma_one_twice(v);
+}
+
+/// The readings of a text hold the one that `meaning` takes beside a value.
+pub(super) proof fn lemma_readings(q: Asked, w: World, v: Value, s: Text)
+    requires
+        asked(q, w),
+        plain_address(v),
+        read_as_meant(s),
+        one(v) is Time ==> !meaning::finer(s),
+    ensures
+        compared_any(w.env, w.module.tokenizers, means::Op::Eq, v, readings_of(s))
+            == meaning::meet(q, Compare::Eq, v, meaning::beside_unknown(v, s)),
+{
+    hide(compare);
+    hide(key);
+    hide(meaning::meet);
+    hide(meaning::beside_unknown);
+    hide(readings_of);
+    let cmp = compared_to(w.env, w.module.tokenizers, means::Op::Eq, v);
+    let readings = readings_of(s);
+    let said = readings.map_values(cmp);
+    let y = meaning::beside_unknown(v, s);
+    let x = one(v);
+    lemma_beside(v, s);
+    lemma_meet(q, w, v, y);
+    lemma_reading_kinds(s);
+    assert forall|i: int| 0 <= i < said.len() implies #[trigger] said[i] == if x is Missing || x is List {
+        Truth::Unknown
+    } else if key(x) == key(readings[i]) {
+        Truth::True
+    } else {
+        Truth::False
+    } by {
+        assert(!(readings[i] is List) && !(readings[i] is Missing));
+        lemma_eq_scalar(w, v, readings[i]);
+    }
+    lemma_eq_scalar(w, v, y);
+    if x is Missing || x is List {
+        assert(said[0] == Truth::Unknown);
+        assert(said.contains(Truth::Unknown));
+        assert(!said.contains(Truth::True));
+    } else {
+        assert(!said.contains(Truth::Unknown));
+        if key(x) == key(y) {
+            if !(y is Str) {
+                lemma_reading_there(s, v);
+            }
+            assert(readings.contains(y));
+            let i = choose|i: int| 0 <= i < readings.len() && readings[i] == y;
+            assert(said[i] == Truth::True);
+        } else {
+            assert forall|i: int| 0 <= i < said.len() implies said[i] != Truth::True by {
+                if key(x) == key(readings[i]) {
+                    lemma_reading_taken(s, v, i);
+                }
+            }
+        }
+    }
+}
+
+/// The readings of a text are single values, the text first.
+proof fn lemma_reading_kinds(s: Text)
+    ensures
+        readings_of(s).len() > 0,
+        readings_of(s)[0] == Value::Str(s),
+        forall|i: int|
+            0 <= i < readings_of(s).len() ==> !((#[trigger] readings_of(s)[i]) is List) && !(
+            readings_of(s)[i] is Missing),
+{
+}
+
+/// What `meaning` takes a text to be beside a value is a single value, with a
+/// plain address where it is one.
+proof fn lemma_beside(v: Value, s: Text)
+    requires
+        read_as_meant(s),
+    ensures
+        !(meaning::beside_unknown(v, s) is List),
+        !(meaning::beside_unknown(v, s) is Missing),
+        plain_address(meaning::beside_unknown(v, s)),
+        meaning::beside_unknown(v, s) is Str ==> meaning::beside_unknown(v, s) == Value::Str(s),
+        one(v) is Str || one(v) is Missing || one(v) is List ==> meaning::beside_unknown(v, s)
+            == Value::Str(s),
+{
+}
+
+/// What `meaning` takes a text to be is one of its readings.
+proof fn lemma_reading_there(s: Text, v: Value)
+    requires
+        !(meaning::beside_unknown(v, s) is Str),
+        read_as_meant(s),
+        one(v) is Time ==> !meaning::finer(s),
+    ensures
+        readings_of(s).contains(meaning::beside_unknown(v, s)),
+{
+    reveal_strlit("true");
+    reveal_strlit("false");
+    assert(fold(Case::Ascii, "false"@) =~= "false"@) by {
+        assert(fold(Case::Ascii, "false"@).len() == 5);
+    }
+    let y = meaning::beside_unknown(v, s);
+    let readings = readings_of(s);
+    let time = match meaning::dated(s) {
+        Some(at) => seq![Value::Time(at)],
+        None => Seq::<Value>::empty(),
+    };
+    let ip = match meaning::addressed(s) {
+        Some(address) => seq![address],
+        None => Seq::<Value>::empty(),
+    };
+    if y is Time {
+        assert(readings[1] == y);
+    } else if y is Ip {
+        assert(readings[1 + time.len() as int] == y);
+    } else {
+        assert(y is Bool);
+        assert(readings[1 + time.len() + ip.len() as int] == y);
+    }
+}
+
+/// A single value with the key of a text, a time, an address or a boolean is
+/// that value.
+proof fn lemma_same_key(x: Value, r: Value)
+    requires
+        r is Str || r is Time || r is Ip || r is Bool,
+        !(x is List),
+        key(x) == key(r),
+    ensures
+        x == r,
+{
+}
+
+/// A reading that a value equals is the one `meaning` takes.
+#[verifier::spinoff_prover]
+proof fn lemma_reading_taken(s: Text, v: Value, i: int)
+    requires
+        read_as_meant(s),
+        one(v) is Time ==> !meaning::finer(s),
+        0 <= i < readings_of(s).len(),
+        key(one(v)) == key(readings_of(s)[i]),
+        !(one(v) is List),
+    ensures
+        meaning::beside_unknown(v, s) == one(v),
+{
+    hide(key);
+    reveal_strlit("true");
+    reveal_strlit("false");
+    assert(fold(Case::Ascii, "false"@) =~= "false"@) by {
+        assert(fold(Case::Ascii, "false"@).len() == 5);
+    }
+    let r = readings_of(s)[i];
+    let time = match meaning::dated(s) {
+        Some(at) => seq![Value::Time(at)],
+        None => Seq::<Value>::empty(),
+    };
+    let ip = match meaning::addressed(s) {
+        Some(address) => seq![address],
+        None => Seq::<Value>::empty(),
+    };
+    if i == 0 {
+        assert(r == Value::Str(s));
+    } else if i < 1 + time.len() {
+        assert(r == time[0]);
+    } else if i < 1 + time.len() + ip.len() {
+        assert(r == ip[0]);
+    } else {
+        assert(r == Value::Bool(fold(Case::Ascii, s) == "true"@));
+    }
+    lemma_same_key(one(v), r);
+}
+
+/// What one of the others is tested as says what `meaning` says of the two.
+#[verifier::spinoff_prover]
+proof fn lemma_pair(
+    q: Asked,
+    w: World,
+    ta: Ty,
+    a_text: Option<Text>,
+    v: Value,
+    ty: Ty,
+    of: Val,
+    b: Value,
+)
+    requires
+        asked(q, w),
+        agrees_pair(ta, a_text, v, of.ty, text_of(of), b),
+        !meaning::asks_outright(ta, a_text, of.ty, text_of(of)),
+        a_text is None ==> ty == ta,
+        a_text is Some ==> ty is Text || ty is Unknown || ty is Null,
+    ensures
+        compared_any(w.env, w.module.tokenizers, means::Op::Eq, v, tested_as(ty, of, b))
+            == meaning::compared(
+            q,
+            Compare::Eq,
+            v,
+            ta,
+            a_text,
+            b,
+            of.ty,
+            text_of(of),
+            "esql:mapping"@,
+        ),
+{
+    let b_text = text_of(of);
+    assert(b_text is Some ==> of.ty is Text);
+    if b_text is Some && ty is Unknown {
+        lemma_pair_read(q, w, ta, a_text, v, ty, of, b);
+    } else {
+        lemma_pair_one(q, w, ta, a_text, v, ty, of, b);
+    }
+}
+
+/// The same of a text beside a value of a type that only the mapping says.
+#[verifier::spinoff_prover]
+proof fn lemma_pair_read(
+    q: Asked,
+    w: World,
+    ta: Ty,
+    a_text: Option<Text>,
+    v: Value,
+    ty: Ty,
+    of: Val,
+    b: Value,
+)
+    requires
+        asked(q, w),
+        agrees_pair(ta, a_text, v, of.ty, text_of(of), b),
+        !meaning::asks_outright(ta, a_text, of.ty, text_of(of)),
+        a_text is None ==> ty == ta,
+        text_of(of) is Some,
+        of.ty is Text,
+        ty is Unknown,
+    ensures
+        compared_any(w.env, w.module.tokenizers, means::Op::Eq, v, tested_as(ty, of, b))
+            == meaning::compared(
+            q,
+            Compare::Eq,
+            v,
+            ta,
+            a_text,
+            b,
+            of.ty,
+            text_of(of),
+            "esql:mapping"@,
+        ),
+{
+    hide(compare);
+    hide(meaning::meet);
+    hide(meaning::beside_unknown);
+    hide(meaning::converted);
+    hide(readings_of);
+    let s = text_of(of)->0;
+    assert(tested_as(ty, of, b) == readings_of(s));
+    lemma_beside(v, s);
+    lemma_readings(q, w, v, s);
+    reveal(meaning::compared);
+}
+
+/// The same of a value that is tested as one.
+#[verifier::spinoff_prover]
+proof fn lemma_pair_one(
+    q: Asked,
+    w: World,
+    ta: Ty,
+    a_text: Option<Text>,
+    v: Value,
+    ty: Ty,
+    of: Val,
+    b: Value,
+)
+    requires
+        asked(q, w),
+        agrees_pair(ta, a_text, v, of.ty, text_of(of), b),
+        a_text is None ==> ty == ta,
+        a_text is Some ==> ty is Text || ty is Unknown || ty is Null,
+        text_of(of) is Some ==> of.ty is Text && !(ty is Unknown),
+        !meaning::asks_outright(ta, a_text, of.ty, text_of(of)),
+    ensures
+        compared_any(w.env, w.module.tokenizers, means::Op::Eq, v, tested_as(ty, of, b))
+            == meaning::compared(
+            q,
+            Compare::Eq,
+            v,
+            ta,
+            a_text,
+            b,
+            of.ty,
+            text_of(of),
+            "esql:mapping"@,
+        ),
+{
+    hide(compare);
+    hide(meaning::meet);
+    hide(readings_of);
+    reveal(meaning::compared);
+    let cmp = compared_to(w.env, w.module.tokenizers, means::Op::Eq, v);
+    let tested = tested_as(ty, of, b);
+    let b_text = text_of(of);
+    let x = tested[0];
+    assert(tested =~= seq![x]);
+    assert(tested.map_values(cmp) =~= seq![cmp(x)]);
+    lemma_any_one(cmp(x));
+    if b_text is Some {
+        assert(b == Value::Str(b_text->0));
+        assert(plain_address(x));
+    }
+    lemma_meet(q, w, v, x);
+    if a_text is Some && b_text is None {
+        lemma_beside(b, a_text->0);
+        lemma_meet(q, w, meaning::converted(of.ty, v), b);
+        lemma_meet(q, w, meaning::beside_unknown(b, a_text->0), b);
+    }
+}
+
+/// The tests of all the others say what `meaning` says of the value with each.
+pub(super) proof fn lemma_all_pairs(
+    q: Asked,
+    w: World,
+    first: Val,
+    v: Value,
+    ty: Ty,
+    values: Seq<Val>,
+    vs: Seq<Value>,
+    n: nat,
+)
+    requires
+        asked(q, w),
+        n <= values.len(),
+        vs.len() == values.len(),
+        forall|i: int|
+            0 <= i < values.len() ==> agrees_pair(
+                first.ty,
+                text_of(first),
+                v,
+                (#[trigger] values[i]).ty,
+                text_of(values[i]),
+                vs[i],
+            ),
+        !outright(first, values),
+        text_of(first) is None ==> ty == first.ty,
+        text_of(first) is Some ==> ty is Text || ty is Unknown || ty is Null,
+    ensures
+        compared_any(
+            w.env,
+            w.module.tokenizers,
+            means::Op::Eq,
+            v,
+            all_tested_as(ty, values, vs, n),
+        ) == any(
+            Seq::new(
+                n,
+                |i: int|
+                    meaning::compared(
+                        q,
+                        Compare::Eq,
+                        v,
+                        first.ty,
+                        text_of(first),
+                        vs[i],
+                        values[i].ty,
+                        text_of(values[i]),
+                        "esql:mapping"@,
+                    ),
+            ),
+        ),
+    decreases n,
+{
+    let cmp = compared_to(w.env, w.module.tokenizers, means::Op::Eq, v);
+    let each = |i: int|
+        meaning::compared(
+            q,
+            Compare::Eq,
+            v,
+            first.ty,
+            text_of(first),
+            vs[i],
+            values[i].ty,
+            text_of(values[i]),
+            "esql:mapping"@,
+        );
+    if n == 0 {
+        assert(all_tested_as(ty, values, vs, n).map_values(cmp) =~= Seq::new(n, each));
+    } else {
+        let m = (n - 1) as nat;
+        lemma_all_pairs(q, w, first, v, ty, values, vs, m);
+        let before = all_tested_as(ty, values, vs, m);
+        let last = tested_as(ty, values[m as int], vs[m as int]);
+        lemma_pair(q, w, first.ty, text_of(first), v, ty, values[m as int], vs[m as int]);
+        assert((before + last).map_values(cmp) =~= before.map_values(cmp) + last.map_values(cmp));
+        lemma_any_add(before.map_values(cmp), Seq::new(m, each), last.map_values(cmp));
+        assert(Seq::new(n, each) =~= Seq::new(m, each).push(each(m as int)));
     }
 }
 
@@ -247,9 +945,7 @@ proof fn lemma_test_says(w: World, p: means::Test, single: bool, v: Value, vs: S
     } else {
         x
     };
-    let ours = vs.map_values(
-        |y: Value| compare(e, own, plain(p.op, Case::Exact), unlisted(v), unlisted(y)),
-    );
+    let ours = vs.map_values(compared_to(e, own, p.op, v));
     let theirs = against.map_values(|y: Value| compare(e, own, p, tested, y));
     assert(theirs =~= ours) by {
         assert forall|i: int| 0 <= i < vs.len() implies #[trigger] theirs[i] == ours[i] by {

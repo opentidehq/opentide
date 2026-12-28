@@ -9,32 +9,42 @@ use opentide_esql::reading::{Compare, Expr};
 use opentide_mir::Kind as Is;
 
 #[cfg(verus_keep_ghost)]
-use super::compared_proof::{lemma_ip_worth, lemma_read_constant, lemma_same_worth};
+use super::compared_proof::{
+    asked, compared_any, equal_premise, equal_truth, held, held_each, is_finer, lemma_ip_worth,
+    lemma_read_constant, lemma_readings_worth, lemma_same_worth, lemma_tests_say, readings_of,
+    tests_these, usual_op,
+};
 use super::condition::turned;
 use super::expr::{Lower, Stands, constant, pure, terms};
 #[cfg(verus_keep_ghost)]
 use super::fits::{compare_of, gives_converted, keeps, read_as_meant, text_of, truth_of};
 #[cfg(verus_keep_ghost)]
-use super::meaning;
+use super::meaning::{self, Asked};
 use super::same::lowered;
 #[cfg(verus_keep_ghost)]
 use super::value::address_of;
 use super::value::{Ty, Val, address, versioned};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{Constant, Op, Predicate, Term};
+#[cfg(verus_keep_ghost)]
+use crate::made::plainly;
 use crate::texts::time::instant;
 #[cfg(verus_keep_ghost)]
 use crate::texts::time::instant_in;
 #[cfg(verus_keep_ghost)]
-use crate::told::filled::stays_worth;
+use crate::told::filled::{stays_truth, stays_worth};
 use crate::words::{Elements, Truth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::text::fold;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Value;
+use opentide_semantics::value::{Text, Value, one};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::Case;
 use vstd::prelude::*;
@@ -211,21 +221,70 @@ fn date_or_address(left: Val, operator: Compare, right: Val, time: bool) -> Pred
 }
 
 /// A test that is unknown on a missing value and on a list.
-// unproved(pending #5242)
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        forall|m: means::Op, w: World, at: Scope, v: Value, vs: Seq<Value>|
+            #![trigger stays_truth(w, r, at, compared_any(w.env, w.module.tokenizers, m, v, vs))]
+            usual_op(op, m) && held(w, at, of, v) && held_each(w, at, values@, vs)
+                ==> stays_truth(w, r, at, compared_any(w.env, w.module.tokenizers, m, v, vs)),
+)]
 pub(super) fn test(of: Val, op: Op, values: Vec<Val>) -> Predicate {
     let single = !of.one || may_be_a_list(&values);
-    let made = Predicate::test(of.term, op, terms(values), Truth::Unknown);
-    if single {
-        made.elements(Elements::Single)
+    proof_decl! { let ghost given = values@; let ghost tested = of; let ghost asked_for = op; }
+    let values = terms(values);
+    proof_decl! { let ghost written = values@; }
+    let first = Predicate::test(of.term, op, values, Truth::Unknown);
+    proof_decl! { let ghost made = first; }
+    let r = if single {
+        first.elements(Elements::Single)
     } else {
-        made
+        first
+    };
+    proof! {
+        assert(tests_these(r, made, tested.term, asked_for, written, single));
+        assert forall|m: means::Op, w: World, at: Scope, v: Value, vs: Seq<Value>|
+            #![trigger stays_truth(w, r, at, compared_any(w.env, w.module.tokenizers, m, v, vs))]
+            usual_op(asked_for, m) && held(w, at, tested, v) && held_each(w, at, given, vs) implies stays_truth(
+                w,
+                r,
+                at,
+                compared_any(w.env, w.module.tokenizers, m, v, vs),
+            ) by {
+            assert forall|i: int| 0 <= i < written.len() implies stays_worth(
+                w,
+                #[trigger] written[i],
+                at,
+                vs[i],
+            ) by {
+                assert(held(w, at, given[i], vs[i]));
+            }
+            if !single {
+                assert forall|i: int| 0 <= i < vs.len() implies !(one(#[trigger] vs[i]) is List) by {
+                    assert(held(w, at, given[i], vs[i]));
+                    assert(given[i].one);
+                }
+            }
+            lemma_tests_say(w, r, made, tested.term, asked_for, m, written, single, at, v, vs);
+        }
     }
+    r
 }
 
 /// Whether one of some values may be a list.
-// unproved(pending #5242)
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == exists|i: int| 0 <= i < values@.len() && !(#[trigger] values@[i]).one,
+)]
 fn may_be_a_list(values: &[Val]) -> bool {
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= values@.len(),
+            forall|j: int| 0 <= j < i ==> (#[trigger] values@[j]).one,
+        decreases values@.len() - i,
+    ))]
     while i < values.len() {
         if !values[i].one {
             return true;
@@ -236,9 +295,19 @@ fn may_be_a_list(values: &[Val]) -> bool {
 }
 
 /// Whether one of some values is a vector.
-// unproved(pending #5242)
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == exists|i: int| 0 <= i < values@.len() && (#[trigger] values@[i]).ty is Vector,
+)]
 fn has_vector(values: &[Val]) -> bool {
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= values@.len(),
+            forall|j: int| 0 <= j < i ==> !((#[trigger] values@[j]).ty is Vector),
+        decreases values@.len() - i,
+    ))]
     while i < values.len() {
         if matches!(values[i].ty, Ty::Vector) {
             return true;
@@ -248,10 +317,43 @@ fn has_vector(values: &[Val]) -> bool {
     false
 }
 
+/// Whether the type of one of some values is one that only the mapping says.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == exists|i: int| 0 <= i < values@.len() && (#[trigger] values@[i]).ty is Unknown,
+)]
+fn has_unknown(values: &[Val]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= values@.len(),
+            forall|j: int| 0 <= j < i ==> !((#[trigger] values@[j]).ty is Unknown),
+        decreases values@.len() - i,
+    ))]
+    while i < values.len() {
+        if matches!(values[i].ty, Ty::Unknown) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 /// Whether one of some values is a date with more than milliseconds.
-// unproved(pending #5242)
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == exists|i: int| 0 <= i < values@.len() && is_finer(#[trigger] values@[i]),
+)]
 fn has_finer(values: &[Val]) -> bool {
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= values@.len(),
+            forall|j: int| 0 <= j < i ==> !is_finer(#[trigger] values@[j]),
+        decreases values@.len() - i,
+    ))]
     while i < values.len() {
         if finer(&values[i]) {
             return true;
@@ -263,16 +365,27 @@ fn has_finer(values: &[Val]) -> bool {
 
 /// Whether a value is one of some others.
 // unproved(pending #5242)
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        forall|q: Asked, w: World, at: Scope, v: Value, vs: Seq<Value>|
+            #![trigger stays_truth(w, r, at, equal_truth(q, of, values@, v, vs))]
+            asked(q, w) && held(w, at, of, v) && held_each(w, at, values@, vs) && equal_premise(
+                q,
+                of,
+                values@,
+                v,
+                vs,
+            ) ==> stays_truth(w, r, at, equal_truth(q, of, values@, v, vs)),
+)]
 pub(super) fn equal(of: Val, values: Vec<Val>) -> Predicate {
-    let ty = if matches!(of.ty, Ty::Text) && of.literal() && !values.is_empty() {
-        values[0].ty
-    } else {
-        of.ty
-    };
-    let of = converted(&of, ty);
-    // A vector is compared whole, where a list of anything else has no answer.
-    let vector = matches!(ty, Ty::Vector) || has_vector(&values);
-    if vector || (matches!(ty, Ty::Unknown) && has_finer(&values)) {
+    // A vector is compared whole, where a list of anything else has no answer,
+    // and the engine says how a finer date stands to a type that only the
+    // mapping says.
+    let vector = !values.is_empty() && (matches!(of.ty, Ty::Vector) || has_vector(&values));
+    let finer_beside = (matches!(of.ty, Ty::Unknown) && has_finer(&values))
+        || (finer(&of) && has_unknown(&values));
+    if vector || finer_beside {
         let mut args = vec![of.term];
         let mut i = 0;
         while i < values.len() {
@@ -284,6 +397,12 @@ pub(super) fn equal(of: Val, values: Vec<Val>) -> Predicate {
         let yes = vec![Term::constant(Constant::Bool(true))];
         return Predicate::test(same, Op::Eq(None), yes, Truth::Unknown);
     }
+    let ty = if of.text().is_some() && !values.is_empty() {
+        values[0].ty
+    } else {
+        of.ty
+    };
+    let of = converted(&of, ty);
     let mut each = Vec::new();
     let mut i = 0;
     while i < values.len() {
@@ -454,18 +573,68 @@ fn boolean_written(says: &str) -> Option<bool> {
 }
 
 /// Every value a text may stand for beside a field whose type nobody gave.
-// unproved(pending #5242)
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, s: Text|
+            #![trigger stays_worth(w, of.term, at, Value::Str(s))]
+            text_of(*of) == Some(s) && stays_worth(w, of.term, at, Value::Str(s))
+                && plainly(of.term.formal()) && read_as_meant(s) ==> r@.len() == readings_of(s).len()
+                && forall|k: int|
+                0 <= k < r@.len() ==> plainly((#[trigger] r@[k]).formal()) && stays_worth(
+                    w,
+                    r@[k],
+                    at,
+                    readings_of(s)[k],
+                ),
+)]
 pub(super) fn readings(of: &Val) -> Vec<Term> {
     let mut out = vec![of.term.again()];
+    proof_decl! {
+        let ghost first = out@[0];
+        let ghost mut time: Seq<Term> = Seq::empty();
+        let ghost mut moment: i64 = 0;
+        let ghost mut ip: Seq<Term> = Seq::empty();
+        let ghost mut own: String = arbitrary();
+        let ghost mut truth: Seq<Term> = Seq::empty();
+    }
     if let Some(says) = of.text() {
         if let Some(at) = instant(says) {
-            out.push(Term::constant(Constant::Time(at)));
+            let read = Term::constant(Constant::Time(at));
+            proof! {
+                time = seq![read];
+                moment = at;
+            }
+            out.push(read);
         }
         if let Some(at) = address(says) {
-            out.push(Term::constant(Constant::Ip(at)));
+            proof! { own = at; }
+            let read = Term::constant(Constant::Ip(at));
+            proof! { ip = seq![read]; }
+            out.push(read);
         }
         if let Some(of) = boolean_written(says) {
-            out.push(Term::constant(Constant::Bool(of)));
+            let read = Term::constant(Constant::Bool(of));
+            proof! { truth = seq![read]; }
+            out.push(read);
+        }
+        proof! {
+            reveal_strlit("true");
+            reveal_strlit("false");
+            assert(out@ =~= seq![first] + time + ip + truth);
+            assert forall|w: World, at: Scope, s: Text|
+                #![trigger stays_worth(w, of.term, at, Value::Str(s))]
+                text_of(*of) == Some(s) && stays_worth(w, of.term, at, Value::Str(s)) && plainly(
+                    of.term.formal(),
+                ) && read_as_meant(s) implies out@.len() == readings_of(s).len() && forall|k: int|
+                0 <= k < out@.len() ==> plainly((#[trigger] out@[k]).formal()) && stays_worth(
+                    w,
+                    out@[k],
+                    at,
+                    readings_of(s)[k],
+                ) by {
+                lemma_readings_worth(w, of.term, at, s, first, time, moment, ip, own, truth);
+            }
         }
     }
     out
@@ -473,11 +642,18 @@ pub(super) fn readings(of: &Val) -> Vec<Term> {
 
 /// Whether a text is a date with more than milliseconds, which a `date` and a
 /// `date_nanos` read as two.
-// unproved(pending #5242)
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == is_finer(*of),
+)]
 fn finer(of: &Val) -> bool {
     let Some(says) = of.text() else { return false };
     match instant(says) {
-        Some(at) => at.rem_euclid(1_000_000) != 0,
+        Some(at) => match at.checked_rem_euclid(1_000_000) {
+            Some(rest) => rest != 0,
+            None => false,
+        },
         None => false,
     }
 }
