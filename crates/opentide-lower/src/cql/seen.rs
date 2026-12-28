@@ -4,8 +4,8 @@
 //! [`seen`] is `held::fits` with what the proofs know of the run and of the row: the
 //! vendor's answers, and fields that hold what a field may hold.
 //!
-//! What is proved: there, an element and a field have what a field may hold, and so has
-//! an answer of LogScale's about the event. Every sound row is seen somewhere, and there
+//! What is proved: there, an element and a field hold one string (neither a list nor
+//! a map), and so does an answer of LogScale's about the event. Every sound row is seen somewhere, and there
 //! is a sound row, so what is proved of a seen row is not proved of nothing.
 //!
 //! Only ghost code: a normal build has none of it.
@@ -25,7 +25,7 @@ use vstd::prelude::*;
 use crate::told::answer;
 
 #[cfg(verus_keep_ghost)]
-use super::columns::lemma_field_settled;
+use super::columns::lemma_field_one_string;
 #[cfg(verus_keep_ghost)]
 use super::held::{fits, laid_out, numeral};
 #[cfg(verus_keep_ghost)]
@@ -37,16 +37,18 @@ use opentide_semantics::module::Predicate;
 
 verus! {
 
-/// Whether a value is one that a field or an array of LogScale's may be: "a field
-/// holds one string", and "an array is several fields" (profile, "lists").
+/// Whether a value is one string, as far as its shape goes: neither a list nor a
+/// map. "A field holds one string" (profile, "lists"), and a test of a list would
+/// look at each of its elements, which no field of LogScale's has.
+pub open spec fn one_string(v: Value) -> bool {
+    !(v is List) && !(v is Map)
+}
+
+/// Whether a value is one that the column of an array may be: "an array is several
+/// fields" (profile, "lists").
 pub open spec fn flat(v: Value) -> bool {
     !(v is Map) && (v matches Value::List(items) ==> forall|i: int|
         0 <= i < items.len() ==> !(#[trigger] items[i] is Map) && !(items[i] is List))
-}
-
-/// Whether a value is one that a field holds: no map, and not a list of one.
-pub open spec fn settled(v: Value) -> bool {
-    flat(v) && one(v) == v
 }
 
 /// Whether a value is a time, or nothing.
@@ -55,7 +57,7 @@ pub open spec fn a_time(v: Value) -> bool {
 }
 
 /// What is taken for granted of LogScale's answers about one event: it always answers,
-/// with what a field may hold.
+/// with one string.
 ///
 /// A box for which something is vouched (`holds`) is left out of the second, since it
 /// may only answer what meets that, and what meets it may be a map alone. Asking for
@@ -64,17 +66,19 @@ pub open spec fn vendors(e: Env) -> bool {
     &&& forall|ask: Ask| #[trigger] (e.boxes)(ask) is Gives
     &&& forall|ask: Ask| #[trigger]
         (e.boxes)(ask) matches Reply::Gives(v) ==> (ask.inputs.len() == 0 && ask.call.holds is None
-            ==> settled(v))
-    &&& forall|id: Text| settled((#[trigger] (e.opened)(id)).value)
+            ==> one_string(v))
+    &&& forall|id: Text| one_string((#[trigger] (e.opened)(id)).value)
 }
 
-/// What is known of the row: its columns hold what the layout says, and what a field
-/// may hold.
+/// What is known of the row: its columns hold what the layout says, a field one string
+/// and the column of an array its elements.
 pub open spec fn sound(q: Asked) -> bool {
     &&& laid_out(q)
     &&& forall|name: Text| #[trigger] q.cols.numbers.contains(name) ==> !own(name)
     &&& forall|name: Text| !own(name) ==> flat(#[trigger] value_at(q.row, name))
-    &&& !q.cols.changed ==> flat(value_at(q.row, "$id"@))
+    &&& forall|name: Text|
+        !own(name) && !q.cols.lists.contains(name) ==> one_string(#[trigger] value_at(q.row, name))
+    &&& !q.cols.changed ==> one_string(value_at(q.row, "$id"@))
     &&& a_time(value_at(q.row, "$time"@))
     &&& a_time(value_at(q.row, "$arrived"@))
 }
@@ -98,7 +102,7 @@ pub open spec fn seen(query: Text, cols: Layout, q: Asked, w: World, s: Scope) -
     &&& sound(q)
     &&& no_dollar_written(cols)
     &&& forall|name: Text| #[trigger]
-        cols.elements.contains_key(name) ==> settled(q.held[cols.elements[name]])
+        cols.elements.contains_key(name) ==> one_string(q.held[cols.elements[name]])
 }
 
 /// Where a condition or a value stands: the text of the query, and what the pipeline
@@ -116,14 +120,14 @@ impl Place {
 }
 
 /// Every sound row is seen at its place in some run of any module, where what a list
-/// function looks at is held and is what a field may hold.
+/// function looks at is held and is one string.
 pub proof fn lemma_some_place_is_seen(m: Module, q: Asked)
     requires
         sound(q),
         no_dollar_written(q.cols),
         forall|name: Text| #[trigger]
             q.cols.elements.contains_key(name) ==> q.held.contains_key(q.cols.elements[name])
-                && settled(q.held[q.cols.elements[name]]),
+                && one_string(q.held[q.cols.elements[name]]),
     ensures
         exists|asked: Asked, w: World, s: Scope|
             w.module == m && asked.row == q.row && asked.cols == q.cols && asked.query == q.query
@@ -157,7 +161,6 @@ pub proof fn lemma_some_place_is_seen(m: Module, q: Asked)
         }
     }
     assert(admits(m, e));
-    reveal_with_fuel(one, 2);
     assert(vendors(e));
     let w = World { env: e, ..nowhere(m) };
     let asked = Asked {
@@ -215,6 +218,9 @@ proof fn lemma_some_row_is_sound(q: Asked)
     assert forall|name: Text| flat(#[trigger] value_at(q.row, name)) by {
         lemma_value_at(q.row, name);
     }
+    assert forall|name: Text| one_string(#[trigger] value_at(q.row, name)) by {
+        lemma_value_at(q.row, name);
+    }
     assert(value_at(q.row, "$id"@) == Value::Str("e"@)) by {
         reveal_with_fuel(place, 4);
     }
@@ -257,12 +263,12 @@ pub proof fn lemma_element(of: Place, q: Asked, w: World, s: Scope, name: Text)
     ensures
         s.elements.contains_key(of.cols.elements[name]),
         s.elements[of.cols.elements[name]] == field(q, name),
-        settled(field(q, name)),
+        one_string(field(q, name)),
 {
 }
 
-/// What LogScale answers of one event is what a field may hold.
-pub proof fn lemma_answer_settled(
+/// What LogScale answers of one event is one string.
+pub proof fn lemma_answer_one_string(
     of: Place,
     q: Asked,
     w: World,
@@ -273,24 +279,24 @@ pub proof fn lemma_answer_settled(
     requires
         of.sees(q, w, s),
     ensures
-        settled(answer(w.env, name, args)),
+        one_string(answer(w.env, name, args)),
         one(answer(w.env, name, args)) == answer(w.env, name, args),
 {
 }
 
-/// What a field holds, also where it is an element, is what a field may hold.
+/// A field, also where it is an element, holds one string.
 pub proof fn lemma_field_seen(of: Place, q: Asked, w: World, s: Scope, name: Text)
     requires
         of.sees(q, w, s),
         name.len() > 0,
     ensures
-        settled(field(q, name)),
+        one_string(field(q, name)),
         is_number(q, name) ==> numeral(field(q, name)) || field(q, name) is Missing,
 {
     if q.cols.elements.contains_key(name) {
         lemma_element(of, q, w, s, name);
     } else {
-        lemma_field_settled(q, name);
+        lemma_field_one_string(q, name);
     }
 }
 

@@ -1,7 +1,7 @@
 //! What a column of a module holds, for the field of the query that it stands for.
 //!
 //! What is proved: two fields have two columns. In a row that is `sound`, a column is
-//! read as what stands under its name, and a field holds what a field may hold.
+//! read as what stands under its name, and a field holds one string.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
@@ -20,7 +20,7 @@ use super::held::numeral;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Asked, column_of, field, index_of, is_number, list_of, millis, read};
 #[cfg(verus_keep_ghost)]
-use super::seen::{flat, settled, sound};
+use super::seen::{flat, one_string, sound};
 
 verus! {
 
@@ -208,26 +208,28 @@ pub proof fn lemma_lists(q: Asked, list: Text)
     lemma_nothing_below(row, c, c.len());
 }
 
-/// A list of one element is that element.
-pub proof fn lemma_flat_one(v: Value)
+/// An element of the column of an array is one string.
+proof fn lemma_item_one_string(v: Value, n: int)
     requires
         flat(v),
+        0 <= n,
     ensures
-        settled(one(v)),
+        one_string(get(v, Value::Int(n))),
 {
-    reveal_with_fuel(one, 3);
+    reveal_with_fuel(one, 2);
 }
 
-/// A column of the query's holds what a field may hold.
-proof fn lemma_column_settled(q: Asked, c: Text)
+/// A column of the query's that is no array's holds one string.
+proof fn lemma_column_one_string(q: Asked, c: Text)
     requires
         sound(q),
         !own(c),
+        !q.cols.lists.contains(c),
     ensures
-        settled(read(q, c)),
+        one_string(read(q, c)),
 {
     lemma_reads(q, c);
-    lemma_flat_one(value_at(q.row, c));
+    assert(one_string(value_at(q.row, c)));
 }
 
 /// A time in milliseconds is a whole number, or none.
@@ -252,15 +254,15 @@ pub proof fn lemma_own_columns()
     reveal_strlit("$id");
 }
 
-/// What a field of a sound row holds, where it is no element that is looked at, is
-/// what a field may hold, and it is a number or nothing where the layout says so.
-pub proof fn lemma_field_settled(q: Asked, name: Text)
+/// A field of a sound row, where it is no element that is looked at, holds one string,
+/// and a number or nothing where the layout says so.
+pub proof fn lemma_field_one_string(q: Asked, name: Text)
     requires
         sound(q),
         !q.cols.elements.contains_key(name),
         name.len() > 0,
     ensures
-        settled(field(q, name)),
+        one_string(field(q, name)),
         is_number(q, name) ==> numeral(field(q, name)) || field(q, name) is Missing,
 {
     lemma_own_columns();
@@ -271,19 +273,18 @@ pub proof fn lemma_field_settled(q: Asked, name: Text)
             lemma_lists(q, list);
             lemma_columns_apart(list, list);
             let held = column(Value::Map(q.row), column_of(list));
-            let at = Value::Int(index_of(name)->0 as int);
-            assert(one(at) == at);
             assert(flat(held));
-            lemma_flat_one(get(held, at));
+            lemma_item_one_string(held, index_of(name)->0 as int);
         }
     } else if name == "@timestamp"@ || name == "@ingesttimestamp"@ {
         lemma_whole(read(q, "$time"@));
         lemma_whole(read(q, "$arrived"@));
     }
-    lemma_column_settled(q, column_of(name));
+    if !q.cols.lists.contains(column_of(name)) {
+        lemma_column_one_string(q, column_of(name));
+    }
     if !q.cols.changed {
         lemma_reads(q, "$id"@);
-        lemma_flat_one(value_at(q.row, "$id"@));
     }
 }
 
