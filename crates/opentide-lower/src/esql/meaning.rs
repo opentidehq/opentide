@@ -34,6 +34,10 @@
 //!   engine gives no value and this file a text, also without a `NOT`.
 //! - An `integer` column whose type the query does not say ("`integer` has 32
 //!   bits"): past a type's range.
+//! - A null part of an `AND` or `OR` that a comparison or a function of a `WHERE`
+//!   holds, which the engine drops there too (`PruneFilters.java`): for a null.
+//! - A column that an `EVAL` gave a constant other than null stands for the
+//!   constant (`PropagateEvalFoldables.java`): for a null, under a `NOT`.
 #[cfg(verus_keep_ghost)]
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
@@ -3035,13 +3039,42 @@ pub open spec fn contradicted(q: Asked, facts: Seq<Fact>) -> bool {
 }
 
 // `WHERE` ------------------------------------------------------------------------------
-/// Whether a condition is null before any row is read: a null stands where it
-/// makes the whole null, or it reads nothing and gives null.
+/// Whether a condition is worked out to `to` before any row is read: it reads
+/// nothing and gives it (`ConstantFolding.java`), a part decides it (`false` an
+/// `AND`, `true` an `OR`: `BooleanSimplification.java`), or what an `AND` says of
+/// its columns cannot be (`PropagateEquals.java`). Those rules run before the
+/// one that drops a null part (`LogicalPlanOptimizer.java`, `operators()`), so
+/// `NOT (null AND false)` keeps every row.
+pub open spec fn decided(q: Asked, of: Expr, to: bool) -> bool
+    decreases of,
+{
+    (row_free(of) && holds(q, of) == said(to)) || match of.says {
+        Says::Not(x) => decided(q, *x, !to),
+        Says::All(parts) => if to {
+            forall|i: int| 0 <= i < parts@.len() ==> decided(q, #[trigger] parts@[i], true)
+        } else {
+            contradicted(q, facts(q, of)) || exists|i: int|
+                0 <= i < parts@.len() && decided(q, #[trigger] parts@[i], false)
+        },
+        Says::Any(parts) => if to {
+            exists|i: int| 0 <= i < parts@.len() && decided(q, #[trigger] parts@[i], true)
+        } else {
+            forall|i: int| 0 <= i < parts@.len() ==> decided(q, #[trigger] parts@[i], false)
+        },
+        _ => false,
+    }
+}
+
+/// Whether a condition is null before any row is read: its type is `null`
+/// (`isGuaranteedNull` of `Expressions.java`: a literal, or a column an `EVAL`
+/// gave a null), it reads nothing and gives null, a null stands where it makes
+/// the whole null (`FoldNull.java`), an `AND` that is not decided has a part
+/// that is null, or an `OR` has such parts and others that are false
+/// (`foldBinaryLogic` of `PruneFilters.java`).
 pub open spec fn null_for_all(q: Asked, of: Expr) -> bool
     decreases of,
 {
-    (row_free(of) && value(q, of) is Missing) || match of.says {
-        Says::Null => true,
+    type_of(q.cols, of) is Null || (row_free(of) && value(q, of) is Missing) || match of.says {
         Says::Minus(x) => null_for_all(q, *x),
         Says::Cast(x, _) => null_for_all(q, *x),
         Says::Not(x) => null_for_all(q, *x),
@@ -3050,34 +3083,53 @@ pub open spec fn null_for_all(q: Asked, of: Expr) -> bool
         Says::Compare(_, left, right) => null_for_all(q, *left) || null_for_all(q, *right),
         Says::Chain(first, rest) => null_for_all(q, *first) || exists|i: int|
             0 <= i < rest@.len() && null_for_all(q, (#[trigger] rest@[i]).1),
-        Says::All(parts) => exists|i: int|
+        Says::All(parts) => !decided(q, of, false) && exists|i: int|
             0 <= i < parts@.len() && null_for_all(q, #[trigger] parts@[i]),
-        Says::Any(parts) => forall|i: int|
-            0 <= i < parts@.len() ==> null_for_all(q, #[trigger] parts@[i]),
+        Says::Any(parts) => (exists|i: int|
+            0 <= i < parts@.len() && null_for_all(q, #[trigger] parts@[i])) && forall|i: int|
+            0 <= i < parts@.len() ==> null_for_all(q, #[trigger] parts@[i]) || decided(
+                q,
+                parts@[i],
+                false,
+            ),
         _ => false,
     }
 }
 
-/// The truth of a `WHERE`'s condition. Before a row is read, an `AND` with a part
-/// that is null for all becomes null, and an `OR` with one becomes its other
-/// part: "in WHERE `null AND x` is null whatever x is".
+/// Whether a condition is `AND` or `OR`, `NOT` before it or not.
+pub open spec fn is_logic(of: Expr) -> bool
+    decreases of,
+{
+    match of.says {
+        Says::All(_) | Says::Any(_) => true,
+        Says::Not(x) => is_logic(*x),
+        _ => false,
+    }
+}
+
+/// The truth of a `WHERE`'s condition. What [`decided`] works out is that.
+/// Then a null part of an `AND` makes it null, and a null part of an `OR` is
+/// dropped, wherever the two stand in the condition: "in WHERE `null AND x` is
+/// null whatever x is".
 pub open spec fn filtered(q: Asked, of: Expr) -> Truth
     decreases of, 2nat, 0nat,
 {
     match of.says {
-        Says::All(parts) => if contradicted(q, facts(q, of)) {
+        Says::All(parts) => if decided(q, of, false) {
             Truth::False
         } else if null_for_all(q, of) {
             Truth::Unknown
         } else {
             all(filtered_all(q, of, parts@.len()))
         },
-        Says::Any(parts) => if null_for_all(q, of) {
+        Says::Any(parts) => if decided(q, of, true) {
+            Truth::True
+        } else if null_for_all(q, of) {
             Truth::Unknown
         } else {
             any(filtered_any(q, of, parts@.len()))
         },
-        Says::Not(x) => if x.says is All || x.says is Any {
+        Says::Not(x) => if is_logic(*x) {
             not(filtered(q, *x))
         } else {
             holds(q, of)
@@ -3325,12 +3377,13 @@ proof fn not_null(q: Asked, null: Expr, no: Expr)
     lemma_truth_of_value(negation_truth(q, null));
 }
 
-/// `WHERE null AND x` is null whatever `x` is, unless `x` is folded to false.
-proof fn null_and_anything(q: Asked, null: Expr, x: Expr, both: Expr)
+/// `WHERE null AND x` is null whatever `x` is, unless it is decided before a
+/// row is read.
+proof fn null_and_anything(q: Asked, null: Expr, both: Expr)
     requires
         null.says is Null,
-        both.says matches Says::All(parts) && parts@ == seq![null, x],
-        !contradicted(q, facts(q, both)),
+        both.says matches Says::All(parts) && parts@.len() == 2 && parts@[0] == null,
+        !decided(q, both, false),
     ensures
         filtered(q, both) is Unknown,
 {
