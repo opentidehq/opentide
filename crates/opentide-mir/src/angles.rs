@@ -271,62 +271,67 @@ proof fn lemma_tangent(p: Point, s: Spot, by: Bounds)
     let (b, n) = ratio_of(by.high);
     lemma_over(a, m, 0, 1);
     lemma_over(b, n, 0, 1);
-    lemma_fraction(t, x, y, over(a, m), a as real, m as real, true);
-    lemma_fraction(t, x, y, over(b, n), b as real, n as real, false);
+    let u = if s.across.minus {
+        -signed_of(s.up)
+    } else {
+        signed_of(s.up)
+    };
+    assert((c - e) as real <= x && x <= (c + e) as real);
+    assert((u - e) as real <= y && y <= (u + e) as real);
+    assert(a == u - e && b == u + e);
+    assert(m == (if a < 0 {
+        c - e
+    } else {
+        c + e
+    }));
+    assert(n == (if b < 0 {
+        c + e
+    } else {
+        c - e
+    }));
+    lemma_at_most(t, x, y, over(a, m), a as real, m as real);
+    lemma_product_minus(t, x);
+    lemma_product_minus(over(b, n), n as real);
+    lemma_at_most(-t, x, -y, -over(b, n), -(b as real), n as real);
 }
 
-/// How a quotient and another stand, from their parts.
-proof fn lemma_fraction(t: real, x: real, y: real, r: real, a: real, m: real, low: bool)
+/// A product with the sign of one side turned.
+proof fn lemma_product_minus(a: real, b: real)
+    ensures
+        (-a) * b == -(a * b),
+{
+    assert((-a) * b == -(a * b)) by (nonlinear_arith);
+}
+
+/// Why a fraction is at most a quotient: its numerator is, and its denominator is on the right side.
+proof fn lemma_at_most(t: real, x: real, y: real, r: real, a: real, m: real)
     requires
         t * x == y,
         r * m == a,
         x > 0real,
         m > 0real,
-        low ==> a <= y && if a < 0real {
-            m <= x
-        } else {
-            x <= m
-        },
-        !low ==> y <= a && if a < 0real {
-            x <= m
-        } else {
-            m <= x
-        },
+        a <= y,
+        a < 0real ==> m <= x,
+        a > 0real ==> x <= m,
     ensures
-        low ==> r <= t,
-        !low ==> t <= r,
+        r <= t,
 {
     // r x and a stand as x and m do.
     let z = r * x;
-    if low {
-        assert(z <= a) by (nonlinear_arith)
-            requires
-                z == r * x,
-                r * m == a,
-                x > 0real,
-                m > 0real,
-                (a < 0real && m <= x) || (a >= 0real && x <= m),
-        ;
-        assert(r <= t) by (nonlinear_arith)
-            requires
-                r * x <= t * x,
-                x > 0real,
-        ;
-    } else {
-        assert(z >= a) by (nonlinear_arith)
-            requires
-                z == r * x,
-                r * m == a,
-                x > 0real,
-                m > 0real,
-                (a < 0real && x <= m) || (a >= 0real && m <= x),
-        ;
-        assert(t <= r) by (nonlinear_arith)
-            requires
-                t * x <= r * x,
-                x > 0real,
-        ;
-    }
+    assert(z <= a) by (nonlinear_arith)
+        requires
+            z == r * x,
+            r * m == a,
+            x > 0real,
+            m > 0real,
+            a < 0real ==> m <= x,
+            a > 0real ==> x <= m,
+    ;
+    assert(r <= t) by (nonlinear_arith)
+        requires
+            r * x <= t * x,
+            x > 0real,
+    ;
 }
 
 } // verus!

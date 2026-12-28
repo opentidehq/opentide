@@ -667,7 +667,7 @@ fn enclosed(
 }
 
 /// A row of items, and the flags at its end.
-#[verus_verify(spinoff_prover)]
+#[verus_verify(spinoff_prover, rlimit(20))]
 #[verus_spec(r =>
     requires
         is_perl(old(nodes)@),
