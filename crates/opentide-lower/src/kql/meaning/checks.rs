@@ -2544,16 +2544,13 @@ proof fn lemma_null_guid_beside_a_string(q: Asked)
     lemma_compared(q, "=="@, empty, Type::Str, empty, Type::Str);
 }
 
-/// A null is not in a table's null of a typed column, and of a table's
-/// `dynamic(null)` nobody can say.
+/// A null is not in a table's null of a typed column.
 proof fn lemma_null_in_a_table(q: Asked)
     ensures
         ({
             let null = seq![Ok::<Value, Stop>(Value::Missing)];
             let typed = spread_all(null, seq![(Type::Long, false)], true);
-            let loose = spread_all(null, seq![(Type::Dyn, false)], true);
             &&& typed matches Ok(t) && t.len() == 1 && tabled_null(t[0])
-            &&& loose matches Ok(l) && l.len() == 1 && !tabled_null(l[0])
             &&& !equals_member(q, just(Value::Missing), Type::Long, None, typed->Ok_0[0])(
                 Ok(Truth::Unknown),
             )

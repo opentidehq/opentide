@@ -30,6 +30,8 @@
 //!   point or an exponent (`texts::star_column`);
 //! - of a `""` that the query writes, `in` a list with a null may be false
 //!   (`texts::null_said`);
+//! - a null may not be `in` a table's `dynamic(null)`, where Kusto gives null
+//!   (`texts::equals_member`);
 //! - a `dynamic` string that the query writes may be parsed by `parse_json`
 //!   (`calls::parsed`);
 //! - past 64 bits KQL's `long` wraps round, where a module gives null, as the

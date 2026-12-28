@@ -322,7 +322,7 @@ pub(in crate::kql) ghost struct Member {
     /// Whether the query itself settles it, as no row of a table does.
     pub(in crate::kql) written: bool,
     /// Whether a table gave it, as a value of its column or as an element of a
-    /// list there. A `dynamic(null)` that a row holds as it is does not count.
+    /// list there.
     pub(in crate::kql) tabled: bool,
 }
 
@@ -366,8 +366,9 @@ pub(in crate::kql) open spec fn flat_of(items: Seq<Value>, n: nat) -> Seq<Value>
 }
 
 /// The members of some outcomes: "`in` its elements" of a `dynamic` list, any
-/// other value itself. As measured, the elements of a list in that list too. The first stop stops them all. `of` has the type of each
-/// and whether the query writes it; `tabled` where a table holds them.
+/// other value itself. As measured, the elements of a list in that list too. The
+/// first stop stops them all. `of` has the type of each and whether the query
+/// writes it; `tabled` where a table holds them.
 pub(in crate::kql) open spec fn spread_all(
     fates: Seq<Fate<Value>>,
     of: Seq<(Type, bool)>,
@@ -390,14 +391,7 @@ pub(in crate::kql) open spec fn spread_all(
                                 |x: Value| Member { value: x, ty: Type::Dyn, written, tabled },
                             )
                         } else {
-                            before.push(
-                                Member {
-                                    value: v,
-                                    ty,
-                                    written,
-                                    tabled: tabled && !(ty == Type::Dyn && v is Missing),
-                                },
-                            )
+                            before.push(Member { value: v, ty, written, tabled })
                         },
                     )
                 },
@@ -492,9 +486,10 @@ pub(in crate::kql) open spec fn equals_member(
     m: Member,
 ) -> May {
     if tabled_null(m) {
-        // Of a column of no known type it may also be a `dynamic(null)`.
+        // A `dynamic(null)` that a row holds as it is does equal a null, which a
+        // module does not tell from others. Known difference (#5624).
         |t: Fate<Truth>|
-            t == Ok::<Truth, Stop>(Truth::False) || m.ty == Type::Unknown && !null_member(tl, m)
+            t == Ok::<Truth, Stop>(Truth::False) || loose(m.ty) && !null_member(tl, m)
                 && compared_to(q, "=="@, left, tl, just(m.value), m.ty, None)(t)
     } else if null_member(tl, m) {
         null_said(lc)
