@@ -327,14 +327,6 @@ impl Lowering<'_> {
         made.at(of.at.span, &of.at.via)
     }
 
-    /// A test this lowering does not know, with every search nested in it.
-    // unproved(pending #5237)
-    pub(super) fn unread(&mut self, written: &str, at: &At) -> Predicate {
-        let args = vec![Argument::Of(Term::text(written)), Argument::Row];
-        let boxed = Term::boxed(Boxed::new("search", Why::Unsupported, args));
-        Predicate::truth(boxed.at(at.span, &at.via))
-    }
-
     // unproved(pending #5237)
     fn compared(&mut self, of: &Compare, at: &At, table: &Table) -> Predicate {
         // A box at its place, so that a search nested in the value is kept.

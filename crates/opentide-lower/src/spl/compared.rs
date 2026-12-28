@@ -1110,7 +1110,7 @@ pub open spec fn tested_as(
 }
 
 /// What [`is`] makes is such a test.
-proof fn lemma_asked(j: formal::Json, of: formal::Json, op: Op, value: formal::Json)
+pub(super) proof fn lemma_asked(j: formal::Json, of: formal::Json, op: Op, value: formal::Json)
     requires
         asks(j, of, op, value),
     ensures
@@ -1329,7 +1329,7 @@ proof fn lemma_passes_one(
 }
 
 /// Both of them at once: the test, and it with a `NOT` written in.
-proof fn lemma_both(
+pub(super) proof fn lemma_both(
     w: World,
     at: Scope,
     j: formal::Json,
@@ -1467,7 +1467,7 @@ proof fn lemma_not_there(w: World, at: Scope, j: formal::Json, has: formal::Json
 }
 
 /// An `all` of two predicates.
-proof fn lemma_both_of(
+pub(super) proof fn lemma_both_of(
     w: World,
     at: Scope,
     j: formal::Json,
@@ -1873,7 +1873,7 @@ proof fn lemma_compare_glob(e: Env, own: Map<Text, Text>, x: Held, g: Text)
 }
 
 /// A text of a value is that of the one it holds.
-proof fn lemma_one_text(x: Held)
+pub(super) proof fn lemma_one_text(x: Held)
     ensures
         as_text(one(x)) == as_text(x),
         as_text(x) is Some ==> !(one(x) is Missing) && one(x) != Held::List(Seq::empty()),
@@ -2299,7 +2299,7 @@ proof fn lemma_network_at(
 }
 
 /// An `any` of two predicates.
-proof fn lemma_either(
+pub(super) proof fn lemma_either(
     w: World,
     at: Scope,
     j: formal::Json,

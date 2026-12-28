@@ -183,6 +183,7 @@ impl<'q> Session<'q> {
             final(self).alone() == old(self).alone(),
             final(self).set_aside() == old(self).set_aside(),
             final(self).call() == old(self).call(),
+            final(self).speaks() == old(self).speaks(),
     )]
     pub fn tokenizer(&mut self, name: &str, pattern: &str) {
         if !declares(&self.tokenizers, name) {

@@ -37,7 +37,9 @@ use crate::form::{Argument, Boxed, Choice, Limit, Plan, Predicate, Term, Why};
 #[cfg(verus_keep_ghost)]
 use crate::form::{Unknown, Value as _};
 #[cfg(verus_keep_ghost)]
-use crate::made::{open_json, put_in};
+use crate::made::says;
+#[cfg(verus_keep_ghost)]
+use crate::made::{box_says, open_json, put_in};
 use crate::profile::{Lowers, Profile};
 use crate::session::{Lowered, Refused, Session};
 use opentide_core::splunk_macros::{Catalogue, Expanded, MacroWorkspace, Tenant, expand};
@@ -49,6 +51,8 @@ use opentide_semantics::formed::admits;
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 use plain::Pipeline;
@@ -212,6 +216,42 @@ impl Lowering<'_> {
         &&& held::fits(on, w, at)
     }
 
+    /// Whether nothing but the tokenizers that the module declares has changed.
+    #[verifier::opaque]
+    pub closed spec fn same_but_cuts(self, of: Self) -> bool {
+        &&& self.whole() == of.whole()
+        &&& self.elements() == of.elements()
+        &&& self.negated == of.negated
+        &&& self.loose == of.loose
+        &&& self.timed == of.timed
+        &&& self.session.named() == of.session.named()
+        &&& self.session.alone() == of.session.alone()
+        &&& self.session.set_aside() == of.session.set_aside()
+        &&& self.spoken() == of.spoken()
+    }
+
+    /// What is asked of a place is the same after it.
+    pub(in crate::spl) proof fn lemma_same_but_cuts(self, of: Self)
+        requires
+            self.same_but_cuts(of),
+        ensures
+            self.elements() == of.elements(),
+            self.negated == of.negated,
+            self.loose == of.loose,
+            forall|table: Table, on: meaning::On, w: World, at: Scope| #[trigger]
+                self.fits(table, on, w, at) == of.fits(table, on, w, at),
+    {
+        reveal(Lowering::same_but_cuts);
+    }
+
+    /// Nothing has changed, so nothing but the tokenizers has.
+    pub(in crate::spl) proof fn lemma_same_self(self)
+        ensures
+            self.same_but_cuts(self),
+    {
+        reveal(Lowering::same_but_cuts);
+    }
+
     /// Whether a part of the lowering leaves what a search is read with as it was.
     pub closed spec fn stays(self, of: Self) -> bool {
         &&& self.whole() == of.whole()
@@ -327,14 +367,25 @@ impl Lowering<'_> {
         }
     }
 
-    fn unsure(&self, of: Boxed) -> Predicate {
-        Predicate::truth(Term::boxed(of))
-    }
-
     // unproved(pending #5244)
     fn fresh(&mut self, what: &str) -> String {
         self.plans += 1;
         format!("{what}::{}", self.plans)
+    }
+}
+
+#[verus_verify]
+impl Lowering<'_> {
+    #[verus_spec(r =>
+        ensures
+            forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> (p matches
+                means::Predicate::Truth(x) && (x matches means::Term::Opaque(call) && box_says(
+                of,
+                call,
+            ))),
+    )]
+    fn unsure(&self, of: Boxed) -> Predicate {
+        Predicate::truth(Term::boxed(of))
     }
 }
 
