@@ -22,7 +22,7 @@ use super::expr::{Lower, Stands};
 use super::expr_proof::lemma_as_value;
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    agrees_call, agrees_case_types, calls, cols_of, covered, fits, gives_box, gives_call,
+    agrees_call, agrees_case_types, agrees_match, calls, cols_of, covered, fits, gives_box, gives_call,
     gives_expr, keeps, shaped, steady, truth_match, typed, whole_literal, written_only,
 };
 #[cfg(verus_keep_ghost)]
@@ -234,6 +234,7 @@ proof fn lemma_match_parts(q: Asked, stands: Stands, of: Expr, c: Call)
     hide(meaning::value);
     reveal_with_fuel(super::fits::everywhere, 1);
     assert(agrees_call(q, of));
+    reveal(agrees_match);
 }
 
 /// A call that reads text for words has what [`meaning::full_text`] gives for
