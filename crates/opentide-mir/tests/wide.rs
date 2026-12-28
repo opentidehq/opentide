@@ -245,8 +245,8 @@ fn two_wide_sides_of_one_plan_and_a_join_with_many_renames() {
     assert_eq!(one(reads(&of)), (true, left_out));
     let of = loaded(&renames);
     let read = decides(&of).unwrap();
-    let renamed = read.iter().find(|read| read.names == ["r"]).unwrap();
-    assert!(renamed.columns.names.iter().any(|name| name == "q9999"));
+    let of_r = read.iter().find(|read| read.names == ["r"]).unwrap();
+    assert!(of_r.columns.names.iter().any(|name| name == "q9999"));
     in_time(start, "two wide sides and many renames");
 }
 
