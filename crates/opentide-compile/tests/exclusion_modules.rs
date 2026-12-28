@@ -435,8 +435,8 @@ fn every_exclusion_is_named() {
     }
 }
 
-/// It is proved that naming the exclusions keeps the rows of each module of a language of
-/// expressions, but for one that looks a value up in a context table.
+/// It is proved that naming the exclusions keeps the rows of each case here of a language
+/// of expressions, but for those that look a value up in a context table.
 #[test]
 fn what_naming_keeps_is_proved_of_the_languages_of_expressions() {
     for case in cases() {
@@ -455,8 +455,9 @@ fn what_naming_keeps_is_proved_of_the_languages_of_expressions() {
     }
 }
 
-/// The cases with an entry that looks a value up in a context table: the engine has a
-/// filter of its own for it, and the module bounds that the author's query has not.
+/// The cases with an entry that looks a value up in a context table. The entry, and a
+/// filter of the engine's own that asks whether the table is filled, read a count of the
+/// table's rows (`scalar`), which the proof does not take for the same in every place.
 const LOOKUPS: [&str; 2] = [
     "exabeam/\"raw\"",
     "exabeam/\"raw-context-table-beside-another\"",

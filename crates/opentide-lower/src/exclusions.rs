@@ -15,7 +15,8 @@
 //!
 //! Proved with Verus ([`named`]): of a module whose plans can be taken apart
 //! (`opentide_mir::comes_apart`), each plan gives, in every admitted world, the rows it
-//! gave. [`Named::same_rows`] says whether a module is one.
+//! gave, and the module's tokenizers, which they read, stay. [`Named::same_rows`] says
+//! whether a module is one.
 
 use opentide_core::ByteSpan;
 use opentide_core::stitched::Piece;
@@ -38,7 +39,7 @@ use crate::made::{lemma_module, module_says};
 use crate::session::{LeftOut, Lowered};
 use naming::Of;
 #[cfg(verus_keep_ghost)]
-use related::{same_rows, theorem_related};
+use related::{rest_stays, same_rows, stays, theorem_related};
 
 mod filters;
 mod naming;
@@ -102,6 +103,21 @@ proof fn lemma_plans(j: formal::Json, m: Module)
     lemma_module(j, plans, m);
 }
 
+/// What stays as it is in the form of a module is read as it was.
+proof fn lemma_rest(a: formal::Json, b: formal::Json, m: Module, n: Module)
+    requires
+        is_form(a, m),
+        is_form(b, n),
+        rest_stays(a, b),
+    ensures
+        n == (Module { plans: n.plans, bounds: n.bounds, alert: n.alert, ..m }),
+{
+    reveal(is_form);
+    reveal(form::module_of);
+    assert(stays("language"@) && stays("profile"@) && stays("once"@) && stays("tokenizers"@)
+        && stays("context"@));
+}
+
 } // verus!
 
 /// The module `lowered` of a query that `added` describes, with each exclusion by
@@ -124,6 +140,7 @@ pub fn named(lowered: Lowered, added: &Added<'_>) -> Result<Named, String> {
         let (a, b) = (lowered.module.form(), module.form());
         lemma_plans(a, lowered.module@);
         lemma_plans(b, module@);
+        lemma_rest(a, b, lowered.module@, module@);
         if same_rows {
             theorem_related(a, b, lowered.module@, module@);
         }

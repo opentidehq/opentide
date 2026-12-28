@@ -1,6 +1,6 @@
 //! What naming the exclusions makes of a plan: other notes on its parts, and two filters
 //! of one that asks a test of the query and one of an exclusion. Read as the definition
-//! reads them, the two plans give the same rows.
+//! reads them, the two give the same rows where the plan comes apart.
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::{canonical, canonical_items, get, member};
 #[cfg(verus_keep_ghost)]
@@ -415,8 +415,10 @@ pub proof fn lemma_related(a: Json, b: Json, p: Plan, q: Plan)
 }
 
 /// Whether two modules give the same rows for each of their plans, in every admitted
-/// world.
+/// world. Besides its plans a module has nothing that they read but its tokenizers. What
+/// its bounds and its alert say is not told here.
 pub open spec fn same_rows(m: Module, n: Module) -> bool {
+    &&& n == Module { plans: n.plans, bounds: n.bounds, alert: n.alert, ..m }
     &&& n.plans.dom() == m.plans.dom()
     &&& forall|w: World, name: Seq<char>, a: Scope, b: Scope|
         admits(w.module, w.env) && m.plans.dom().contains(name) && #[trigger] within(a, b)
@@ -437,6 +439,18 @@ pub open spec fn plans_related(a: Json, b: Json) -> bool {
         (None, None) => true,
         _ => false,
     }
+}
+
+/// Whether a module's member of this name has no place and names no exclusion, so that it
+/// stays as it is.
+pub open spec fn stays(name: Seq<char>) -> bool {
+    name == "language"@ || name == "profile"@ || name == "once"@ || name == "tokenizers"@ || name
+        == "context"@
+}
+
+/// Whether those members of one module are the other's.
+pub open spec fn rest_stays(a: Json, b: Json) -> bool {
+    forall|name: Seq<char>| #[trigger] stays(name) ==> get(a, name) == get(b, name)
 }
 
 /// What a name stands for in both.
@@ -465,6 +479,7 @@ proof fn lemma_plan_related(x: Seq<(Seq<char>, Json)>, y: Seq<(Seq<char>, Json)>
 pub proof fn theorem_related(a: Json, b: Json, m: Module, n: Module)
     requires
         plans_related(a, b),
+        n == (Module { plans: n.plans, bounds: n.bounds, alert: n.alert, ..m }),
         is_plain(a),
         is_plain(b),
         get(a, "plans"@) matches Some(Json::Object(x)) && module_says(m, x),

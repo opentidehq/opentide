@@ -23,10 +23,9 @@ use super::noted::{
     lemma_said, members_say, value_says,
 };
 #[cfg(verus_keep_ghost)]
-use super::related::{
+use super::related::{rest_stays, stays, 
     divides, gathers, is_a, lemma_divides_none, lemma_divides_one, lemma_gathers_said,
-    lemma_inside, plans_related, plans_say, related, same_said,
-};
+    lemma_inside, plans_related, plans_say, related, same_said};
 use crate::form::{Json, copy, int, list, object, text, under};
 #[cfg(verus_keep_ghost)]
 use crate::made::{lemma_absent, lemma_json, lemma_under, listed, members_of};
@@ -915,6 +914,7 @@ impl Added<'_> {
     #[verus_spec(r =>
         ensures
             plans_related(json(module), json(r)),
+            rest_stays(json(module), json(r)),
     )]
     pub(super) fn module(&self, module: Json) -> Json {
         proof! { lemma_json(module); }
@@ -934,6 +934,7 @@ impl Added<'_> {
                 iter.seq() == members@,
                 of == members_of(members@),
                 plans_related(formal::Json::Object(of.take(iter.index() as int)), formal::Json::Object(members_of(all@))),
+                rest_stays(formal::Json::Object(of.take(iter.index() as int)), formal::Json::Object(members_of(all@))),
         ))]
         for (name, one) in members {
             proof_decl! { let ghost was = all@; }
@@ -943,10 +944,10 @@ impl Added<'_> {
             }
             let one = if name.as_str() == "plans" {
                 self.plans(one)
-            } else if is_name_or_data(&name) {
+            } else if is_to_stay(&name) {
                 one
             } else {
-                self.renamed(one, false, false)
+                self.renamed(one, false, true)
             };
             all.push((name, one));
             proof! {
@@ -963,6 +964,16 @@ impl Added<'_> {
         proof! { lemma_json(r); }
         r
     }
+}
+
+/// Whether a module's member of this name has no place and names no exclusion.
+#[verus_spec(r => ensures r == stays(name@))]
+fn is_to_stay(name: &str) -> bool {
+    name == "language"
+        || name == "profile"
+        || name == "once"
+        || name == "tokenizers"
+        || name == "context"
 }
 
 /// Whether what is under this key has names for its keys, or is data: `at` is no place
