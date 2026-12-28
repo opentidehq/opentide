@@ -16440,5 +16440,272 @@
    "a",
    "b"
   ]
+ },
+ {
+  "name": "a not under a not has two values where it is read",
+  "query": "a=1 or (b=1 (c=1 or not not not not not not not not x=1))",
+  "covers": [
+   "operator::not"
+  ],
+  "says": "hand",
+  "source": "our depth limit: the eighth `not` is past it and is a box, and seven `not`s above a box that gives nothing hold",
+  "events": [
+   {
+    "fields": {
+     "b": "1"
+    }
+   },
+   {
+    "fields": {
+     "b": "1",
+     "x": "1"
+    }
+   },
+   {
+    "fields": {
+     "x": "1"
+    }
+   },
+   {
+    "fields": {
+     "a": "1"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "d"
+  ],
+  "environment": {
+   "boxes": {
+    "filter": {
+     "else": null
+    }
+   }
+  }
+ },
+ {
+  "name": "a number with a bare point is matched as a text",
+  "query": "x = .5",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "x": "0.5"
+    }
+   },
+   {
+    "fields": {
+     "x": ".5"
+    }
+   },
+   {
+    "fields": {
+     "x": "5"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:number_equality": 0
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "a number with a bare point is compared as a number",
+  "query": "x = .5",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "x": "0.5"
+    }
+   },
+   {
+    "fields": {
+     "x": ".5"
+    }
+   },
+   {
+    "fields": {
+     "x": "5"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:number_equality": 1
+   }
+  },
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "what a regular expression quotes opens no group",
+  "query": "x=/\\Q(?<a>)\\E/",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/regex/Pattern.html",
+  "events": [
+   {
+    "fields": {
+     "x": "(?<a>)"
+    }
+   },
+   {
+    "fields": {
+     "x": "()"
+    }
+   },
+   {
+    "fields": {
+     "x": "a"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a quoted bracket is no group before a named one",
+  "query": "x=/\\Q(\\E(?<g>\\d)/ | g=1",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/regex/Pattern.html",
+  "events": [
+   {
+    "fields": {
+     "x": "(1"
+    }
+   },
+   {
+    "fields": {
+     "x": "(2"
+    }
+   },
+   {
+    "fields": {
+     "x": "1"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a group that captures nothing has no number",
+  "query": "x=/(?:a)(?<g>\\d)/ | g=1",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-regex-syntax.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a1"
+    }
+   },
+   {
+    "fields": {
+     "x": "a2"
+    }
+   },
+   {
+    "fields": {
+     "x": "b1"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a plain group is counted before a named one",
+  "query": "x=/(a)(?<g>\\d)/ | g=1",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-regex-syntax.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a1"
+    }
+   },
+   {
+    "fields": {
+     "x": "a2"
+    }
+   },
+   {
+    "fields": {
+     "x": "1"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "the named groups of a free search come from the event as it was sent",
+  "query": "/(?<a>x)(?<b>y)/ | b=y",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-regex-syntax.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "xy"
+    }
+   },
+   {
+    "fields": {
+     "@rawstring": "xz"
+    }
+   },
+   {
+    "fields": {
+     "@rawstring": "yx"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
  }
 ]

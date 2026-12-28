@@ -7,7 +7,7 @@ use vstd::prelude::*;
 
 use crate::env::*;
 #[cfg(verus_keep_ghost)]
-use crate::keys::{By, KeyedBy, Sets};
+use crate::keys::{By, KeyedBy, Sets, set};
 use crate::keys::{Reads, Says};
 use crate::meaning::World;
 #[cfg(verus_keep_ghost)]
@@ -330,16 +330,15 @@ pub proof fn hop_is(w: World, p: Plan, at: Scope)
             w,
             p,
             at,
-        ) == (match (
+        ) == (match both(
             table(w, *input, at.part(0)),
             match origin {
                 Some(origin) => term(w, origin, at.part(9).part(0)),
                 None => Ok(Value::Time(0)),
             },
         ) {
-            (Err(stop), _) => Err(stop),
-            (_, Err(stop)) => Err(stop),
-            (Ok(rows), Ok(origin)) => match one(origin) {
+            Err(stop) => Err(stop),
+            Ok((rows, origin)) => match one(origin) {
                 Value::Time(origin) => nodes::hop(
                     rows,
                     reading(w, time),
@@ -476,6 +475,10 @@ pub proof fn scan_is(w: World, p: Plan, at: Scope)
     ensures
         p matches Plan::Scan { input, partition, order, state, steps: of, emit } ==> table(w, p, at)
             == (match table(w, *input, at.part(0)) {
+            Err(Stop::Row) => match set(Seq::empty(), sets(w, state), at.part(9).part(1)) {
+                Err(stop) => Err(stop),
+                Ok(_) => Err(Stop::Row),
+            },
             Err(stop) => Err(stop),
             Ok(rows) => nodes::scan(
                 w.env,
@@ -509,15 +512,12 @@ pub proof fn fill_is(w: World, p: Plan, at: Scope)
             w,
             p,
             at,
-        ) == (match (
+        ) == (match both(
             table(w, *input, at.part(0)),
-            term(w, from, at.part(9).part(0)),
-            term(w, to, at.part(9).part(1)),
+            both(term(w, from, at.part(9).part(0)), term(w, to, at.part(9).part(1))),
         ) {
-            (Err(stop), _, _) => Err(stop),
-            (_, Err(stop), _) => Err(stop),
-            (_, _, Err(stop)) => Err(stop),
-            (Ok(rows), Ok(from), Ok(to)) => nodes::fill(
+            Err(stop) => Err(stop),
+            Ok((rows, (from, to))) => nodes::fill(
                 rows,
                 keys,
                 axis,
@@ -684,13 +684,12 @@ pub proof fn join_is(w: World, p: Plan, at: Scope)
         p is Join,
     ensures
         p matches Plan::Join { kind, left, right, on, missing, list, condition, names, clash }
-            ==> table(w, p, at) == (match (
+            ==> table(w, p, at) == (match both(
             table(w, *left, at.part(0)),
             table(w, *right, at.part(1)),
         ) {
-            (Err(stop), _) => Err(stop),
-            (_, Err(stop)) => Err(stop),
-            (Ok(a), Ok(b)) => nodes::join(
+            Err(stop) => Err(stop),
+            Ok((a, b)) => nodes::join(
                 kind,
                 a,
                 b,
@@ -809,10 +808,9 @@ pub proof fn sequence_is(w: World, p: Plan, at: Scope)
         p is Sequence,
     ensures
         p matches Plan::Sequence { steps: of, order, until, missing, .. } ==> table(w, p, at) == (
-        match (steps(w, of, at.part(0)), ending(w, until, at.part(1))) {
-            (Err(stop), _) => Err(stop),
-            (_, Err(stop)) => Err(stop),
-            (Ok(found), Ok(until)) => sequence(
+        match both(steps(w, of, at.part(0)), ending(w, until, at.part(1))) {
+            Err(stop) => Err(stop),
+            Ok((found, until)) => sequence(
                 w.env,
                 sequence_of(w.env, p, found, ordering(w, order), until, missing_key(w, missing)),
                 w.run.times(),
@@ -837,6 +835,10 @@ pub proof fn box_is(w: World, p: Plan, at: Scope)
             inputs,
             at,
         ) {
+            Err(Stop::Row) if rows is Any => match arguments(w, call.args, at.part(9)) {
+                Err(stop) => Err(stop),
+                Ok(_) => Err(Stop::Row),
+            },
             Err(stop) => Err(stop),
             Ok(found) => answered(w, call, found, rows, sets, at.part(9)),
         }),

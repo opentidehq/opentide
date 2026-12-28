@@ -44,7 +44,7 @@ use crate::part::{Own, Part};
 use crate::part::{owns, part_of};
 #[cfg(verus_keep_ghost)]
 use crate::rules::first_names;
-use crate::rules::{plans_once, positive, tokenizers_once};
+use crate::rules::{is_listed, keyed_well, plans_once, positive, tokenizers_once};
 #[cfg(verus_keep_ghost)]
 use crate::view::*;
 use crate::walk::Found;
@@ -259,6 +259,11 @@ fn alert_well(m: &Module, of: &Alert) -> Result<(), Fault> {
             if !positive(per) {
                 return Err(whole("the `per` of a `cap` is above 0"));
             }
+        }
+    }
+    if let Some((_, by, _)) = &of.suppression {
+        if !keyed_well(by) || !is_listed(&by.list) {
+            return Err(whole("a `suppression` by terms needs a `missing_key`"));
         }
     }
     if !matches!(of.schedule.timing, Timing::Stream) && of.schedule.lookback.is_none() {

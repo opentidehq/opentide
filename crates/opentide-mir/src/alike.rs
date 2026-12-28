@@ -222,14 +222,14 @@ pub(crate) fn staying(w: &Here<'_>, xs: &Vec<Term>, at: Scope<'_>) -> Result<Vec
         }
         match made {
             Ok(v) => {
-                proof! { lemma_next(*w, at, each_one, i as nat, values_of(out), value_of(v)); }
+                proof! { lemma_next(*w, at, each_one, i as nat, Ok(values_of(out)), Ok(value_of(v))); }
                 proof_decl! { let ghost before = values_of(out); }
                 out.push(v);
                 proof! { assert(values_of(out) =~= before.push(value_of(v))); }
             }
             Err(why) => {
                 proof! {
-                    lemma_stops(*w, at, each_one, i as nat, xs@.len(), values_of(out), why);
+                    lemma_stops(*w, at, each_one, i as nat, xs@.len(), Ok(values_of(out)), why);
                 }
                 return Err(why);
             }

@@ -735,6 +735,7 @@ fn row_values(
     at: Scope<'_>,
 ) -> Result<Vec<Value>, Ended> {
     let mut out: Vec<Value> = Vec::with_capacity(many);
+    let mut gone = false;
     let mut k: usize = 0;
     proof_decl! {
         let ghost each_one = of_window(*p, lines_of(table@), all_stood(here.0@), here.1 as int);
@@ -747,32 +748,41 @@ fn row_values(
         invariant
             all_held(*w, plan(plan_of(*p))),
             k <= many,
-            out@.len() == k,
+            !gone ==> out@.len() == k,
             here.1 < here.0@.len(),
             all_stand(here.0@, table@.len() as int, ways@.len()),
             runs_by(*w, *p, ways@),
             many == window_names(*p).len(),
             each_one == of_window(*p, lines_of(table@), all_stood(here.0@), here.1 as int),
-            all_give(*w, at, each_one, k as nat, Ok(values_of(out))),
+            all_give(*w, at, each_one, k as nat, if gone { Err(Ended::Row) } else { Ok(values_of(out)) }),
         decreases many - k,
     ))]
     while k < many {
         let made = value_here(w, p, k, ways, table, here, at);
         match made {
             Ok(v) => {
-                proof! { lemma_next(*w, at, each_one, k as nat, values_of(out), value_of(v)); }
+                proof! { lemma_next(*w, at, each_one, k as nat, if gone { Err(Ended::Row) } else { Ok(values_of(out)) }, Ok(value_of(v))); }
                 proof_decl! { let ghost before = values_of(out); }
                 out.push(v);
                 proof! { assert(values_of(out) =~= before.push(value_of(v))); }
             }
+            Err(Ended::Row) => {
+                proof! {
+                    lemma_next(*w, at, each_one, k as nat, if gone { Err(Ended::Row) } else { Ok(values_of(out)) }, Err(Ended::Row));
+                }
+                gone = true;
+            }
             Err(why) => {
                 proof! {
-                    lemma_stops(*w, at, each_one, k as nat, many as nat, values_of(out), why);
+                    lemma_stops(*w, at, each_one, k as nat, many as nat, if gone { Err(Ended::Row) } else { Ok(values_of(out)) }, why);
                 }
                 return Err(why);
             }
         }
         k += 1;
+    }
+    if gone {
+        return Err(Ended::Row);
     }
     Ok(out)
 }

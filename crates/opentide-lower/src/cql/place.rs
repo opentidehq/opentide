@@ -38,7 +38,7 @@ use super::meaning::{
     unsaid_value,
 };
 #[cfg(verus_keep_ghost)]
-use super::seen::{Place, lemma_answer_settled, lemma_element, lemma_seen};
+use super::seen::{Place, lemma_answer_one_string, lemma_element, lemma_seen};
 use super::{Columns, Event, KEPT, Lowerer};
 
 verus! {
@@ -294,7 +294,7 @@ impl Lowerer<'_> {
                     }
                     assert(args[0] == Value::Map(visible(s.row)));
                     lemma_form_box_gives(w, call, s, args);
-                    lemma_answer_settled(self.place(*cols), q, w, s, name@, args);
+                    lemma_answer_one_string(self.place(*cols), q, w, s, name@, args);
                 }
             }
         }
@@ -324,7 +324,7 @@ impl Lowerer<'_> {
                 let v = unsaid_value(q, name@, at);
                 assert(worth(w, asked, s, v));
                 lemma_seen(self.place(*cols), q, w, s);
-                lemma_answer_settled(self.place(*cols), q, w, s, name@, form_args(q, at));
+                lemma_answer_one_string(self.place(*cols), q, w, s, name@, form_args(q, at));
                 assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, s, unsaid(q, name@, at)) by {
                     assert(says(made.formal(), p));
                     lemma_truth_tells(w, p->Truth_0, s, v);
