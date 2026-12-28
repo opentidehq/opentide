@@ -127,8 +127,8 @@ fn broken_inputs_are_linear() {
 fn long_valid_inputs_are_linear() {
     let cases: [Case; 11] = [
         ("options of a sort", |n| {
-            let options: String = (0..n).map(|i| format!("k{i}=1 ")).collect();
-            format!("| sort {options}a")
+            let options: Vec<String> = (0..n).map(|i| format!("k{i}=1")).collect();
+            format!("| sort {} a", options.join(" "))
         }),
         ("a search of terms", |n| "index=main a ".repeat(n)),
         ("an OR chain", |n| vec!["a=1"; n].join(" OR ")),
