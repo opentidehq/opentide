@@ -18,8 +18,8 @@ mod script;
 use crate::eql::meaning::{self, Asked, column_of, is_float, kind, read_as, selects, source_at};
 use crate::eql::value::{Literal, java_double, wild};
 use crate::esql::value::{Ty, number, stored};
-use crate::form::{Argument, Boxed, Constant, Op, Predicate, Term, Unknown, Why};
-use crate::index::{any_of, negated, test};
+use crate::form::{Constant, Op, Predicate, Term, Unknown};
+use crate::index::{any_of, negated, pure_of_event, test};
 use crate::session::Session;
 use crate::words::{Case, Truth};
 use opentide_core::ByteSpan;
@@ -679,16 +679,22 @@ impl Lower<'_> {
         r
     }
 
+    /// The name a field is read by: a key of this step's, in the place of another's.
+    #[verus_spec(r => ensures r@ == read_as(renamed(self.renamed), name@))]
+    fn stands_for<'n>(&'n self, name: &'n str) -> &'n str {
+        proof! { reveal_with_fuel(read_as, 2); }
+        match &self.renamed {
+            Some((from, to)) if from.as_str() == name => to.as_str(),
+            _ => name,
+        }
+    }
+
     #[verus_spec(r =>
         ensures
             r@ == column_of(read_as(renamed(self.renamed), name@)),
     )]
     pub(super) fn stored(&self, name: &str) -> String {
-        proof! { reveal_with_fuel(read_as, 2); }
-        let name = match &self.renamed {
-            Some((from, to)) if from.as_str() == name => to.as_str(),
-            _ => name,
-        };
+        let name = self.stands_for(name);
         if name == "@timestamp" {
             "$time".to_owned()
         } else {
@@ -768,7 +774,11 @@ impl Lower<'_> {
 
     /// One predicate where an index has a field, and another where none has.
     fn by_mapping(&self, name: &str, mapped: Predicate, not: Predicate) -> Predicate {
-        Predicate::open(&self.unknown("unmapped", Some(name)), mapped, not)
+        Predicate::open(
+            &self.unknown("unmapped", Some(self.stands_for(name))),
+            mapped,
+            not,
+        )
     }
 
     /// What `!=` and `not in` give: the answer turned around.
@@ -925,13 +935,22 @@ impl Lower<'_> {
         Predicate::settle(Predicate::truth(of))
     }
 
+    /// What only Elasticsearch says of an event: a box of that name, given the event, its
+    /// time, which is no column of it by its name, what the query writes, and each key that
+    /// stands in another's place. The same of these is the same answer.
+    // unproved(pending #5241)
+    pub(super) fn asked_of_event(&self, name: &str, written: Option<&str>) -> Term {
+        let mut args = vec![Term::field("$time", None)];
+        args.extend(written.map(Term::text));
+        args.extend(self.renaming());
+        pure_of_event(name, args)
+    }
+
     /// A part that is not read. Its text names fields, so its answer is another
     /// for each event.
     // unproved(pending #5241)
     pub(super) fn unread_value(&self, node: &Expr) -> Term {
-        let mut args = vec![Argument::Row];
-        args.extend(self.renaming().into_iter().map(Argument::Of));
-        Term::boxed(Boxed::new(self.text(node), Why::Unsupported, args))
+        self.asked_of_event(self.text(node), None)
     }
 
     // Comparisons ------------------------------------------------------------
@@ -1187,7 +1206,9 @@ mod tests {
         let (known, not) = (over("", true), over("", false));
         assert_eq!(known.ty("process.pid"), Ty::mapped("long"));
         assert_eq!(known.ty("source.ip"), Ty::mapped("ip"));
-        assert_ne!(known.ty("process.pid"), known.ty("source.ip"));
+        assert_eq!(known.ty("process.name"), Ty::Text);
+        assert_eq!(known.ty("event.created"), Ty::Time);
+        assert_eq!(known.ty("host.cpu.usage"), Ty::Double);
         assert_eq!(known.ty("no.such.field"), Ty::Unknown);
         assert_eq!(not.ty("process.pid"), Ty::Unknown);
         assert_eq!(known.ty("@timestamp"), Ty::Time);
@@ -1200,6 +1221,8 @@ mod tests {
         assert!(over("", true).is_float(float));
         assert!(!over("", false).is_float(float));
         assert!(!over("", true).is_float("process.pid"));
+        // A `scaled_float` is another type.
+        assert!(!over("", true).is_float("host.cpu.usage"));
         assert!(!over("", true).is_float("no.such.field"));
     }
 }

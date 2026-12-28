@@ -2,8 +2,8 @@
 //! (`data/catalogs/eql/mir/`) as definitions over `opentide_eql::reading`'s plain
 //! tree.
 //!
-//! Nothing here speaks of a module or names a function of the lowering, which is
-//! proved to say the same.
+//! Nothing here speaks of a module or names a function of the lowering. What is
+//! proved to say the same so far, and what is not yet, is in `docs/internal/proofs.md`.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
@@ -43,18 +43,24 @@ pub ghost struct Asked {
     /// Where the condition of another step is asked of this one: each key of that
     /// step, and the key of this one that stands in its place.
     pub renamed: Seq<(Text, Text)>,
-    /// The event's columns.
+    /// The event's columns, `$time` for `@timestamp`, as the index holds them: each value
+    /// of the type its field has there, lists in lists and nulls in lists taken apart, a
+    /// field with parts or another name under each name that a query can read, and nothing
+    /// that the mapping leaves out of the index. The mapping is not known here, so what it
+    /// changes of an event is changed before the event is asked about.
     pub row: Record,
 }
 
 /// What a query's text has at a place.
 pub uninterp spec fn source_at(query: Text, at: ByteSpan) -> Text;
 
-/// What is given to a box beside what it names: the event, each column by its name,
-/// then what the query writes, and each key that stands in another's place with that
-/// one.
+/// What is given to a box beside what it names: the event, each column by its name, its
+/// time, which is no such column, then what the query writes, and each key that stands in
+/// another's place with that one.
 pub open spec fn given(q: Asked, written: Seq<Value>) -> Seq<Value> {
-    seq![Value::Map(visible(q.row))] + written + pairs(q.renamed)
+    seq![Value::Map(visible(q.row)), one(column(Value::Map(q.row), "$time"@))] + written + pairs(
+        q.renamed,
+    )
 }
 
 /// The keys that stand in another's place, each after that one.
@@ -92,9 +98,9 @@ pub open spec fn undecided(name: Text, field: Text) -> Text {
 }
 
 /// "No index has this optional field, or one does and the event has no value". One the
-/// event has is in an index.
+/// event has is in an index. A key that stands in another's place is the field asked for.
 pub open spec fn is_mapped(q: Asked, name: Text) -> bool {
-    there(value_of(q, name)) || !second(q.env, undecided("unmapped"@, name))
+    there(value_of(q, name)) || !second(q.env, undecided("unmapped"@, read_as(q.renamed, name)))
 }
 
 /// The type of a field: "Where every index named holds ECS documents, a field of ECS
@@ -140,7 +146,9 @@ pub open spec fn selects(q: Asked, condition: Expr) -> bool {
 /// Whether a condition holds, and `None` where it "has no answer".
 pub uninterp spec fn answer(q: Asked, condition: Expr) -> Option<bool>;
 
-/// Whether the event is of a category, by the field that holds it: "exact".
+/// Whether the event is of a category, by the field that holds it: "exact". ECS holds it
+/// as a `keyword`: a field of another type, or one with a normalizer, reads the category
+/// as Elasticsearch reads a literal beside it, which is not said here.
 pub open spec fn is_of(q: Asked, field: Text, category: Text) -> bool {
     one_meets(
         q.env,
