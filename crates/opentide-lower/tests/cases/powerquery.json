@@ -9301,5 +9301,236 @@
     "ids": [
       "a"
     ]
+  },
+  {
+    "name": "nan-is-equal-to-nothing",
+    "query": "| filter a - b == c - d | columns a",
+    "covers": [
+      "operator::=="
+    ],
+    "says": "documented",
+    "source": "https://app.scalyr.com/help/power-queries (\"64-bit IEEE floating-point numbers\")",
+    "events": [
+      {
+        "fields": {}
+      },
+      {
+        "fields": {
+          "a": 3,
+          "b": 1,
+          "c": 4,
+          "d": 2
+        }
+      }
+    ],
+    "rows": [
+      {
+        "a": 3
+      }
+    ]
+  },
+  {
+    "name": "nan-is-not-equal-to-itself",
+    "query": "| filter a - b != c - d | columns k",
+    "covers": [
+      "operator::!="
+    ],
+    "says": "documented",
+    "source": "https://app.scalyr.com/help/power-queries (\"64-bit IEEE floating-point numbers\")",
+    "events": [
+      {
+        "fields": {
+          "k": "x"
+        }
+      },
+      {
+        "fields": {
+          "k": "y",
+          "a": 3,
+          "b": 1,
+          "c": 4,
+          "d": 2
+        }
+      }
+    ],
+    "rows": [
+      {
+        "k": "x"
+      }
+    ]
+  },
+  {
+    "name": "nan-in-a-column-stands-in-no-order",
+    "query": "| let x = a - b, y = c - d | filter x <= y | columns k",
+    "covers": [
+      "operator::<="
+    ],
+    "says": "documented",
+    "source": "https://app.scalyr.com/help/power-queries (\"64-bit IEEE floating-point numbers\")",
+    "events": [
+      {
+        "fields": {
+          "k": "x"
+        }
+      },
+      {
+        "fields": {
+          "k": "y",
+          "a": 3,
+          "b": 1,
+          "c": 4,
+          "d": 2
+        }
+      }
+    ],
+    "rows": [
+      {
+        "k": "y"
+      }
+    ]
+  },
+  {
+    "name": "two-nulls-are-each-at-most-the-other",
+    "query": "| filter a <= b && a >= b | columns k",
+    "covers": [
+      "operator::<=",
+      "operator::>="
+    ],
+    "says": "documented",
+    "source": "https://app.scalyr.com/help/power-queries (\"if both inputs are null, then they are treated as equal\")",
+    "events": [
+      {
+        "fields": {
+          "k": "x"
+        }
+      },
+      {
+        "fields": {
+          "k": "y",
+          "a": 3
+        }
+      }
+    ],
+    "rows": [
+      {
+        "k": "x"
+      }
+    ]
+  },
+  {
+    "name": "two-nulls-are-not-before-each-other",
+    "query": "| filter a < b || a > b | columns k",
+    "covers": [
+      "operator::<",
+      "operator::>"
+    ],
+    "says": "documented",
+    "source": "https://app.scalyr.com/help/power-queries (\"if both inputs are null, then they are treated as equal\")",
+    "events": [
+      {
+        "fields": {
+          "k": "x"
+        }
+      },
+      {
+        "fields": {
+          "k": "y",
+          "a": 3,
+          "b": 4
+        }
+      }
+    ],
+    "rows": [
+      {
+        "k": "y"
+      }
+    ]
+  },
+  {
+    "name": "array-of-one-as-json",
+    "query": "| let a = array_from_json('[5]') | columns j = array_to_json(a), n = len(a), x = a.get(0)",
+    "covers": [
+      "array::array_to_json",
+      "array::len",
+      "array::get"
+    ],
+    "says": "documented",
+    "source": "https://app.scalyr.com/help/power-queries#arrayfx (array_to_json returns \"[1,2,3]\")",
+    "events": [
+      {
+        "fields": {}
+      }
+    ],
+    "rows": [
+      {
+        "j": "[5]",
+        "n": 1,
+        "x": 5
+      }
+    ]
+  },
+  {
+    "name": "array-get-of-a-computed-index",
+    "query": "| let a = array(10, 20) | columns x = a.get(len(a) / 2), y = a.get(number('1'))",
+    "covers": [
+      "array::get"
+    ],
+    "says": "documented",
+    "source": "https://app.scalyr.com/help/power-queries#arrayfx (\"Returns the value of the element at the index\")",
+    "events": [
+      {
+        "fields": {}
+      }
+    ],
+    "rows": [
+      {
+        "x": 20,
+        "y": 20
+      }
+    ]
+  },
+  {
+    "name": "sum-and-mean-of-numbers-as-texts-are-nan",
+    "query": "| let a = message.split(',') | columns s = a.sum(), m = a.mean()",
+    "covers": [
+      "array::sum",
+      "array::mean",
+      "array::split"
+    ],
+    "says": "documented",
+    "source": "https://app.scalyr.com/help/power-queries#arrayfx (\"to convert to numbers, use the number() function\")",
+    "events": [
+      {
+        "fields": {
+          "message": "1,2"
+        }
+      }
+    ],
+    "rows": [
+      {
+        "s": "NaN",
+        "m": "NaN"
+      }
+    ]
+  },
+  {
+    "name": "sum-of-nulls-is-0",
+    "query": "| let a = array_from_json('[null,null]'), b = array_from_json('[1,null,2]') | columns s = a.sum(), t = b.sum()",
+    "covers": [
+      "array::sum"
+    ],
+    "says": "documented",
+    "source": "https://app.scalyr.com/help/power-queries#arrayfx (\"let Array=array(null, null) | let total=Array.sum() returns 0\")",
+    "events": [
+      {
+        "fields": {}
+      }
+    ],
+    "rows": [
+      {
+        "s": 0,
+        "t": 3
+      }
+    ]
   }
 ]
