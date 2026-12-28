@@ -1,13 +1,22 @@
 //! The terms of `search`: tests of fields, words of the event, subsearches.
 
 use super::Lowering;
+#[cfg(verus_keep_ghost)]
+use super::asked::{
+    asks_alike, lemma_all_said, lemma_among_part, lemma_any_said, lemma_compare_part,
+    lemma_directive_part, lemma_empty_part, lemma_macro_part, lemma_not_said, lemma_part_dressed,
+    lemma_restored, lemma_rows_part, lemma_said_alike, lemma_smaller, lemma_turned_back,
+    lemma_unread_part, lemma_word_part, part_said, pipeline_of,
+};
 use super::compared::{Value, any_case, equal, glob, loose_backslash, signed, value};
 #[cfg(verus_keep_ghost)]
 use super::compared::{by_shape, compare_said, lemma_refused, lemma_signed_said};
 use super::expression::{is, macro_box};
 #[cfg(verus_keep_ghost)]
+use super::held;
+#[cfg(verus_keep_ghost)]
 use super::meaning::{On, terms};
-use super::plain::{Among, Asked, Asks, At, Compare, Given, Pipeline, Search, When};
+use super::plain::{Among, Asked, Asks, At, Called, Compare, Given, Pipeline, Search, When};
 use super::settled;
 use super::stages::MOST_OF_A_SUBSEARCH;
 use super::table::{Kind, Table, own, whole};
@@ -20,6 +29,8 @@ use crate::form::{
     Agg, Aggregate, Argument, Boxed, Choice, From as Who, Keys, Limit, Op, Order, Predicate, Reach,
     Term, Why,
 };
+#[cfg(verus_keep_ghost)]
+use crate::told::true_when;
 #[cfg(verus_keep_ghost)]
 use crate::told::worth;
 use crate::words::{As, Case, Depends, OnEmpty, OnFailure, Repeats, Truth, Wildcards};
@@ -286,9 +297,7 @@ impl Lowering<'_> {
     /// it is not false.
     #[verus_spec(r =>
         ensures
-            final(self).stays(*old(self)),
-            final(self).negated == old(self).negated,
-            final(self).loose == old(self).loose,
+            asks_alike(*final(self), *old(self)),
             !of.is_time ==> *final(self) == *old(self),
             compare_said(*old(self), *table, r, *of),
     )]
@@ -343,58 +352,209 @@ impl Lowering<'_> {
     }
 }
 
+/// [`super::read::is_when`], of which nothing is claimed here.
+// unproved(pending #5244)
+#[verus_verify(external_body)]
+fn names_time(name: &str) -> bool {
+    super::read::is_when(name)
+}
+
+#[verus_verify]
 impl Lowering<'_> {
     /// A condition of `search`, at its place. What a search keeps is one.
-    // unproved(pending #5237)
+    #[verus_spec(r =>
+        ensures
+            asks_alike(*final(self), *old(self)),
+            part_said(*old(self), *table, r, *of),
+        decreases *of,
+    )]
+    #[expect(clippy::too_many_lines, reason = "one arm for each kind of term")]
     pub(super) fn search_test(&mut self, of: &Asked, table: &Table) -> Predicate {
+        proof! { old(self).lemma_same_self(); }
         let made = match &of.asks {
             Asks::All(all) => {
-                Predicate::all(all.iter().map(|c| self.search_test(c, table)).collect())
+                let mut made: Vec<Predicate> = Vec::new();
+                let mut i = 0;
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        i <= all@.len(),
+                        made@.len() == i,
+                        of.asks matches Asks::All(of_all) && of_all == all,
+                        asks_alike(*self, *old(self)),
+                        forall|k: int|
+                            0 <= k < i ==> part_said(*old(self), *table, #[trigger] made@[k], all@[k]),
+                    decreases all@.len() - i,
+                ))]
+                while i < all.len() {
+                    proof_decl! { let ghost before = *self; }
+                    proof! { lemma_smaller(*of, i as int); }
+                    let one = self.search_test(&all[i], table);
+                    proof! { lemma_said_alike(before, *old(self), *table, one, all@[i as int]); }
+                    made.push(one);
+                    i += 1;
+                }
+                proof_decl! { let ghost parts = made@; }
+                let r = Predicate::all(made);
+                proof! { lemma_all_said(*old(self), *table, r, *of, all@, parts); }
+                r
             }
             Asks::Any(any) => {
-                let loose = std::mem::replace(&mut self.loose, true);
-                let any = any.iter().map(|c| self.search_test(c, table)).collect();
+                let loose = self.loose;
+                self.loose = true;
+                proof_decl! { let ghost inner = *self; }
+                proof! { inner.lemma_flags(*old(self)); }
+                let mut made: Vec<Predicate> = Vec::new();
+                let mut i = 0;
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        i <= any@.len(),
+                        made@.len() == i,
+                        of.asks matches Asks::Any(of_any) && of_any == any,
+                        asks_alike(*self, inner),
+                        forall|k: int|
+                            0 <= k < i ==> part_said(inner, *table, #[trigger] made@[k], any@[k]),
+                    decreases any@.len() - i,
+                ))]
+                while i < any.len() {
+                    proof_decl! { let ghost before = *self; }
+                    proof! { lemma_smaller(*of, i as int); }
+                    let one = self.search_test(&any[i], table);
+                    proof! { lemma_said_alike(before, inner, *table, one, any@[i as int]); }
+                    made.push(one);
+                    i += 1;
+                }
+                proof_decl! { let ghost read = *self; }
                 self.loose = loose;
-                Predicate::some_of(any)
+                proof! {
+                    self.lemma_flags(read);
+                    lemma_restored(*self, read, *old(self), inner);
+                }
+                proof_decl! { let ghost parts = made@; }
+                let r = Predicate::some_of(made);
+                proof! { lemma_any_said(*old(self), inner, *table, r, *of, any@, parts); }
+                r
             }
             Asks::Not(one) => {
+                let loose = self.loose;
                 self.negated = !self.negated;
-                let loose = std::mem::replace(&mut self.loose, true);
-                let one = self.search_test(one, table);
+                self.loose = true;
+                proof_decl! { let ghost inner = *self; }
+                proof! { inner.lemma_flags(*old(self)); }
+                let part = self.search_test(one, table);
+                proof_decl! { let ghost read = part; }
+                proof_decl! { let ghost after = *self; }
                 self.loose = loose;
                 self.negated = !self.negated;
-                Predicate::not(Predicate::settle(one))
-            }
-            Asks::Compare(compare) => self.compared(compare, &of.at, table),
-            Asks::Among(among) => {
-                let field = among.field.as_deref();
-                if field.is_some_and(super::read::is_when) {
-                    self.timed
-                        .push((self.session.written(of.at.span).to_owned(), true));
+                proof! {
+                    self.lemma_flags(after);
+                    lemma_turned_back(*self, after, *old(self), inner);
                 }
-                self.among(among, &of.at, table)
+                let settled = Predicate::settle(part);
+                proof_decl! { let ghost kept = settled; }
+                let r = Predicate::not(settled);
+                proof! {
+                    lemma_not_said(*old(self), inner, *table, r, *of, **one, read, kept);
+                }
+                r
             }
-            Asks::Macro(called) => self.unsure(settled(macro_box(called, vec![Argument::Row]))),
+            Asks::Compare(compare) => {
+                let r = self.compared(compare, &of.at, table);
+                proof! { lemma_compare_part(*old(self), *table, r, *of, *compare); }
+                r
+            }
+            Asks::Among(among) => {
+                self.note_list(among, &of.at);
+                let r = self.among(among, &of.at, table);
+                proof! { lemma_among_part(*old(self), *table, r, *of); }
+                r
+            }
+            Asks::Macro(called) => {
+                let r = self.macro_asked(called);
+                proof! { lemma_macro_part(*old(self), *table, r, *of, *called); }
+                r
+            }
             Asks::Rows(pipeline, written) => {
-                self.subsearch(pipeline.as_ref(), written, &of.at, table)
+                let p = pipeline.as_ref();
+                let r = self.subsearch(p, written, &of.at, table);
+                proof! { lemma_rows_part(*old(self), *table, r, *of, *pipeline, written@); }
+                r
             }
-            Asks::Directive(directive) => self.directive(directive, &of.at, table),
-            Asks::Unread(written) => self.unread(written, &of.at),
+            Asks::Directive(directive) => {
+                let r = self.directive(directive, &of.at, table);
+                proof! {
+                    self.lemma_same_but_cuts(*old(self));
+                    lemma_directive_part(*old(self), *table, r, *of, *directive);
+                }
+                r
+            }
+            Asks::Unread(written) => {
+                let r = self.unread(written, &of.at);
+                proof! { lemma_unread_part(*old(self), *table, r, *of, written@); }
+                r
+            }
             // As `TERM( )` and `""`, it asks nothing (measured).
-            Asks::Word(written) if matches!(written.as_str(), "TERM()" | "CASE()") => {
-                Predicate::literal(Truth::True)
+            Asks::Word(written) if written.as_str() == "TERM()" || written.as_str() == "CASE()" => {
+                let r = Predicate::literal(Truth::True);
+                proof! { lemma_empty_part(*old(self), *table, r, *of, written@); }
+                r
             }
             Asks::Word(written) => {
                 let word = unquote(written);
-                self.words(&spoken(&word), table, false, Case::Ascii)
+                let word = spoken(&word);
+                let r = self.words(&word, table, false, Case::Ascii);
+                proof! {
+                    self.lemma_same_but_cuts(*old(self));
+                    lemma_word_part(*old(self), *table, r, *of, written@, word@);
+                }
+                r
             }
         };
-        made.at(of.at.span, &of.at.via)
+        proof_decl! { let ghost bare = made; }
+        let r = made.at(of.at.span, &of.at.via);
+        proof! { lemma_part_dressed(*old(self), *table, r, bare, *of); }
+        r
     }
 
+    /// Notes an `IN` whose field says when.
+    #[verus_spec(
+        ensures
+            asks_alike(*final(self), *old(self)),
+    )]
+    fn note_list(&mut self, of: &Among, at: &At) {
+        let timed = match &of.field {
+            Some(field) => names_time(field),
+            None => false,
+        };
+        if timed {
+            let written = self.session.written(at.span).to_owned();
+            self.note_time(written, true);
+        }
+    }
+
+    /// A macro that nobody gave, as a term of a condition.
+    // TEMPORARY(#5244): what it says is taken for granted until `macro_box` is proved.
+    #[verus_spec(r =>
+        ensures
+            forall|on: On, w: World, at: Scope|
+                admits(w.module, w.env) && held::fits(on, w, at) ==> #[trigger] true_when(
+                    w,
+                    r,
+                    at,
+                    terms::macro_says(on, *called),
+                ),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::external_body)]
+    fn macro_asked(&self, called: &Called) -> Predicate {
+        self.unsure(settled(macro_box(called, vec![Argument::Row])))
+    }
+}
+
+#[verus_verify]
+impl Lowering<'_> {
     /// `field IN (a, b*)`.
-    // unproved(pending #5237)
-    fn among(&mut self, of: &Among, at: &At, table: &Table) -> Predicate {
+    // unproved(pending #5244)
+    #[cfg_attr(verus_keep_ghost, verifier::external_body)]
+    fn among(&self, of: &Among, at: &At, table: &Table) -> Predicate {
         let field = of
             .field
             .as_deref()
@@ -470,7 +630,19 @@ impl Lowering<'_> {
 
     /// `[ … | fields a, b ]`: the rows a subsearch gives are the condition, one
     /// `or` the other, each with all its fields.
-    // unproved(pending #5244)
+    // TEMPORARY(#5244): what it says is taken for granted until the subsearch is proved.
+    #[verus_spec(r =>
+        ensures
+            asks_alike(*final(self), *old(self)),
+            forall|on: On, w: World, at: Scope|
+                old(self).fits(*table, on, w, at) ==> #[trigger] true_when(
+                    w,
+                    r,
+                    at,
+                    terms::subsearch(on, pipeline_of(pipeline), written@),
+                ),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::external_body)]
     fn subsearch(
         &mut self,
         pipeline: Option<&Pipeline>,

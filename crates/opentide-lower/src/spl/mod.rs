@@ -11,6 +11,7 @@
 //! where it is undecided.
 
 mod aggregates;
+mod asked;
 mod columns;
 mod compared;
 mod cuts;
@@ -251,6 +252,16 @@ impl Lowering<'_> {
             self.same_but_cuts(self),
     {
         reveal(Lowering::same_but_cuts);
+    }
+
+    /// The flags of a condition change nothing of what is asked of a place.
+    pub(in crate::spl) proof fn lemma_flags(self, of: Self)
+        requires
+            self == (Self { loose: self.loose, negated: self.negated, ..of }),
+        ensures
+            forall|table: Table, on: meaning::On, w: World, at: Scope| #[trigger]
+                self.fits(table, on, w, at) == of.fits(table, on, w, at),
+    {
     }
 
     /// Whether a part of the lowering leaves what a search is read with as it was.
