@@ -171,20 +171,25 @@ pub open spec fn plain(v: Value) -> Value {
     }
 }
 
-/// Whether one value, which is no list, is of a kind. Of a text nothing is known: a
-/// field may hold anything.
+/// A time as a module holds one: its nanoseconds fit 64 bits.
+pub open spec fn is_time(v: Value) -> bool {
+    v matches Value::Time(n) && -0x8000_0000_0000_0000 <= n <= 0x7fff_ffff_ffff_ffff
+}
+
+/// Whether one value, which is no list, is of a kind. Of a text nothing is known but
+/// that it is no time: a time is only in a column that is known to be of times.
 pub open spec fn is_of(kind: Kind, v: Value) -> bool {
     match kind {
-        Kind::Text => true,
+        Kind::Text => !(v is Time),
         Kind::Num => v is Int || v is Real,
-        Kind::Time => v is Time,
+        Kind::Time => is_time(v),
         Kind::Str => v is Str,
     }
 }
 
 /// Whether a column of which this is known can hold a value.
 pub open spec fn can_hold(of: Column, v: Value) -> bool {
-    &&& v is List ==> of.list
+    &&& v is List ==> of.list && !(of.kind is Time)
     &&& !(v is Missing) ==> forall|i: int|
         0 <= i < listed(v).len() ==> is_of(of.kind, #[trigger] listed(v)[i])
 }
