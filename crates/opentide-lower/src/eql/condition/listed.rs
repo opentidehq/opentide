@@ -176,7 +176,12 @@ proof fn lemma_pair(w: World, r: Predicate, of: Seq<Predicate>, at: Scope, a: bo
         true_when(w, r, at, a && b),
 {
     let hold = seq![a, b];
-    assert forall|i: int| 0 <= i < of.len() implies true_when(w, #[trigger] of[i], at, hold[i]) by {}
+    assert forall|i: int| 0 <= i < of.len() implies true_when(
+        w,
+        #[trigger] of[i],
+        at,
+        hold[i],
+    ) by {}
     lemma_every_of(w, r, of, at, hold);
     lemma_both_hold(a, b);
 }
@@ -186,8 +191,8 @@ proof fn lemma_pair(w: World, r: Predicate, of: Seq<Predicate>, at: Scope, a: bo
 /// the module knows the sign of `v`, `below`.
 spec fn is_listed(w: World, v: Value, below: bool, signed: bool, all: Seq<Literal>) -> bool {
     &&& meets(w, v, meant_values(all))
-    &&& !(signed && has_minus_nought(all) != has_nought(all) && meets(w, v, seq![Value::Int(0)]) && below
-        == has_nought(all))
+    &&& !(signed && has_minus_nought(all) != has_nought(all) && meets(w, v, seq![Value::Int(0)])
+        && below == has_nought(all))
 }
 
 /// Whether some value of `v` is this text.

@@ -307,7 +307,8 @@ pub(super) open spec fn one_text_alone(how: How, values: Seq<Expr>) -> bool {
 proof fn lemma_not_alone(how: How, values: Seq<Expr>)
     requires
         exists|i: int|
-            0 <= i < values.len() && !(literal_in(#[trigger] values[i]) matches Some(w) && w is Text),
+            0 <= i < values.len() && !(literal_in(#[trigger] values[i]) matches Some(w)
+                && w is Text),
     ensures
         !one_text_alone(how, values),
 {
