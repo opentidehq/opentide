@@ -398,6 +398,10 @@ pub open spec fn starts_insensitive(p: Text) -> bool {
 }
 
 /// The flags of a regular expression, with the `i` that it begins with.
+///
+/// LogScale's engine V2, the default since 1.236, applies a `(?i)` at the start to
+/// a whole alternation, as this does; V1 applied it to the first branch only
+/// (https://library.humio.com/crowdstrike-query-language/syntax-regex-engines.html).
 pub open spec fn all_flags(p: Text, flags: Text) -> Text {
     if starts_insensitive(p) {
         flags.push('i')
@@ -630,7 +634,8 @@ pub open spec fn ordered(sign: Sign, a: Value, b: Value) -> Value {
 ///
 /// Where `numeric`, the module knows that the value is a number, and it is compared
 /// as one: how LogScale writes a number that it counted itself is on no page, and
-/// as numbers the two are the same however they are written.
+/// as numbers the two are the same however they are written. That is our choice
+/// where the pages are silent.
 pub open spec fn equals(q: Asked, v: Value, p: Text, numeric: bool) -> bool {
     if p.len() > 0 && all_stars(p) {
         there(v)
