@@ -795,7 +795,10 @@ fn follow(
             let ghost was = (seen@, out@);
             let ghost here = At { plan: plans@[i as int].0@, way: way_of(found.way@) };
         }
-        if goes_down_to(top, above, found.way.as_slice()) {
+        // Only a source or a part that names a plan can add anything. To ask
+        // where the others lead would take the way down to each of them.
+        let may = is_source(found.part) || plan_named(found.part).is_some();
+        if may && goes_down_to(top, above, found.way.as_slice()) {
             proof! {
                 lemma_there(m, *plans, i as int, *found);
                 lemma_down(m, place, here, part_of(top), way_of(above@));
@@ -805,6 +808,9 @@ fn follow(
         }
         proof! {
             lemma_longer(*plans, i as int, part_of(top), way_of(above@), own@, k as int, was, seen@, out@);
+            if !may {
+                assert(covered(*plans, i as int, own@[k as int], seen@, out@));
+            }
         }
         k += 1;
     }

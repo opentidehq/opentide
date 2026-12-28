@@ -47,7 +47,7 @@ use opentide_mir::{Checked, Lacks, Picks, RaisedAlert, Row, Value, as_text, eval
 use serde_json::{Map, Value as Json, json};
 
 mod common;
-use common::{environment, trace};
+use common::{answered as written_in, environment, trace};
 
 /// What [`engine`] says the engine lacks when it panics.
 const PANIC: &str = "a panic";
@@ -73,21 +73,7 @@ struct Known {
 }
 
 /// Keep this list short, and each predicate narrow.
-const KNOWN: &[Known] = &[Known {
-    name: "pattern-not-reached",
-    issue: "#4928",
-    why: "`evaluate` refuses a pattern it does not read only when it gets to it, where the \
-              text has \"MUST refuse it by name\"",
-    holds: |case, got| {
-        // It gives a result, or first misses a box further on.
-        got["lacks"].as_str().is_none_or(|l| l.starts_with("box "))
-            && case["outcomes"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|o| o.get("unread").is_some())
-    },
-}];
+const KNOWN: &[Known] = &[];
 
 // Running the engine
 
@@ -299,8 +285,13 @@ fn lacks(of: &Lacks) -> String {
 }
 
 /// A case's module, which every case's must be: else the generator is wrong.
+/// An answer to an open `any` stands in it as its key writes it; one that the
+/// module does not take there is left for `evaluate` to refuse.
 fn module_of(case: &Json) -> Checked {
-    read(&case["module"].to_string()).unwrap_or_else(|problems| {
+    let open = &case["environment"]["open"];
+    let module =
+        written_in(&case["module"], open, &Json::Null).unwrap_or_else(|_| case["module"].clone());
+    read(&module.to_string()).unwrap_or_else(|problems| {
         let problems: Vec<String> = problems.iter().map(|p| format!("{p:?}")).collect();
         panic!(
             "{}: the module is not well formed: {}\n{}",
@@ -432,7 +423,8 @@ fn still_there(cases: &[Json]) {
 /// What the nightly makes smaller stays a case that can be run.
 #[test]
 fn a_case_made_smaller_can_be_run() {
-    for case in recorded("known.jsonl") {
+    let some = recorded("fixed.jsonl").into_iter().take(20);
+    for case in recorded("known.jsonl").into_iter().chain(some) {
         let smaller = reductions(&case);
         assert!(!smaller.is_empty(), "nothing smaller than {case}");
         for less in smaller {

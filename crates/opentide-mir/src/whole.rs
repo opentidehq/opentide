@@ -16,10 +16,14 @@ use crate::check::Where;
 #[cfg(verus_keep_ghost)]
 use crate::check::named_once;
 use crate::form::{no_names, no_renames, plans_by_name, says};
+use crate::indexed::repeated;
 use crate::json::{Json, Kind};
 #[cfg(verus_keep_ghost)]
-use crate::json::{json, jsons, lemma_json, members, sized};
+use crate::json::{holds, json, jsons, lemma_holds_places, lemma_json, members, sized, starts_at};
 use crate::module::Module;
+#[cfg(verus_keep_ghost)]
+use crate::placed::_VERUS_VERIFIED_follow;
+use crate::placed::{follow, terms_of_alert_json};
 #[cfg(verus_keep_ghost)]
 use crate::read::DEEPEST;
 #[cfg(verus_keep_ghost)]
@@ -87,6 +91,64 @@ proof fn lemma_shallow(j: formal::Json)
 
 } // verus!
 
+verus! {
+
+/// Whether a number is that of the first member whose key an earlier one has,
+/// or none has one.
+spec fn repeats_first(of: Seq<(Seq<char>, formal::Json)>, twice: Option<usize>) -> bool {
+    match twice {
+        Some(i) => {
+            &&& i < of.len()
+            &&& exists|a: int| 0 <= a < i && (#[trigger] of[a]).0 == of[i as int].0
+            &&& forall|a: int, b: int|
+                0 <= a < b < i ==> (#[trigger] of[a]).0 != (#[trigger] of[b]).0
+        },
+        None => forall|a: int, b: int|
+            0 <= a < b < of.len() ==> (#[trigger] of[a]).0 != (#[trigger] of[b]).0,
+    }
+}
+
+} // verus!
+
+/// The first member of an object whose key an earlier one has, found by the
+/// keys in order.
+#[verus_spec(r =>
+    ensures
+        repeats_first(members(of@), r),
+)]
+fn repeated_key(of: &Vec<(String, Json)>) -> Option<usize> {
+    let mut names: Vec<String> = Vec::new();
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            names@.len() == i,
+            forall|k: int| 0 <= k < i ==> (#[trigger] names@[k])@ == of@[k].0@,
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        names.push(of[i].0.clone());
+        i += 1;
+    }
+    let r = repeated(&names);
+    proof! {
+        let all = members(of@);
+        assert(all.len() == names@.len());
+        assert forall|k: int| 0 <= k < all.len() implies (#[trigger] all[k]).0 == names@[k]@ by {
+            assert(all[k] == (of@[k].0@, json(of@[k].1)));
+        }
+        if let Some(second) = r {
+            let a = choose|a: int| 0 <= a < second && (#[trigger] names@[a])@ == names@[second as int]@;
+            assert(all[a].0 == all[second as int].0);
+        }
+        assert forall|a: int, b: int| 0 <= a < b < all.len() && (r matches Some(second) ==> b < second)
+            implies (#[trigger] all[a]).0 != (#[trigger] all[b]).0 by {
+            assert(names@[a]@ != names@[b]@);
+        }
+    }
+    r
+}
+
 /// How deep a value nests, when no object in it names a member twice; or
 /// where one does.
 #[verus_spec(r =>
@@ -138,8 +200,8 @@ fn plain_depth(j: &Json) -> Result<usize, Problem> {
                 i += 1;
             }
         }
-        Kind::Object(of) =>
-        {
+        Kind::Object(of) => {
+            let twice = repeated_key(of);
             #[cfg_attr(verus_keep_ghost, verus_spec(
                 invariant
                     i <= of@.len(),
@@ -149,6 +211,8 @@ fn plain_depth(j: &Json) -> Result<usize, Problem> {
                     depth(json(*j)) == 1 + deepest(json(*j), of@.len()),
                     depth(json(*j)) <= DEEPEST,
                     most == deepest(json(*j), i as nat),
+                    repeats_first(members(of@), twice),
+                    twice matches Some(second) ==> i <= second,
                     forall|k: int| 0 <= k < i ==> is_plain((#[trigger] members(of@)[k]).1),
                     forall|a: int, b: int|
                         0 <= a < b < i ==> (#[trigger] members(of@)[a]).0 != (#[trigger] members(of@)[b]).0,
@@ -161,23 +225,15 @@ fn plain_depth(j: &Json) -> Result<usize, Problem> {
                     lemma_deepest(json(*j), i as nat);
                     assert(members(of@)[i as int] == (of@[i as int].0@, json(of@[i as int].1)));
                 }
-                let mut k: usize = 0;
-                #[cfg_attr(verus_keep_ghost, verus_spec(
-                    invariant
-                        k <= i < of@.len(),
-                        json(*j) == formal::Json::Object(members(of@)),
-                        forall|a: int|
-                            0 <= a < k ==> (#[trigger] members(of@)[a]).0 != members(of@)[i as int].0,
-                    decreases i - k,
-                ))]
-                while k < i {
-                    if of[k].0.as_str() == of[i].0.as_str() {
+                if let Some(second) = twice {
+                    if second == i {
                         proof! {
-                            lemma_twice(json(*j), k as int, i as int);
+                            let first = choose|a: int|
+                                0 <= a < i && (#[trigger] members(of@)[a]).0 == members(of@)[i as int].0;
+                            lemma_twice(json(*j), first, i as int);
                         }
                         return Err(wrong(&of[i].1, "this key stands twice"));
                     }
-                    k += 1;
                 }
                 let n = plain_depth(&of[i].1)?;
                 if n > most {
@@ -252,26 +308,56 @@ pub(crate) fn module(j: &Json) -> Result<Module, Problem> {
     })
 }
 
-/// Where in the text the plan or the alert level is that a fault is in; the
-/// start of the module for a fault in neither.
-#[verus_spec(
+/// The value of the plan or the term of the alert level that a way starts at,
+/// and the way; none for a fault in neither.
+#[verus_spec(r =>
     requires
         sound(*j),
+    ensures
+        r matches Some((from, _)) ==> sound(*from) && holds(*j, *from),
+)]
+fn root_of<'a, 'w>(j: &'a Json, place: &'w Where) -> Option<(&'a Json, &'w Vec<usize>)> {
+    match place {
+        Where::Module => None,
+        Where::Plan(i, way) => {
+            let plans = find(j, "plans")?;
+            proof! {
+                lemma_inside(*plans);
+                lemma_holds_places(*plans, *i as int);
+            }
+            match &plans.kind {
+                Kind::Object(of) if *i < of.len() => Some((&of[*i].1, way)),
+                _ => None,
+            }
+        }
+        Where::Alert(i, way) => {
+            let alert = find(j, "alert")?;
+            let terms = terms_of_alert_json(alert);
+            if *i < terms.len() {
+                Some((terms[*i], way))
+            } else {
+                None
+            }
+        }
+    }
+}
+
+/// Where in the text the part is that a fault is in; the start of the module
+/// for a fault in no plan and no term of the alert level.
+#[verus_spec(r =>
+    requires
+        sound(*j),
+    ensures
+        starts_at(*j, r),
 )]
 pub(crate) fn place_of(j: &Json, place: &Where) -> usize {
-    let part = match place {
-        Where::Module => None,
-        Where::Plan(i, _) => match find(j, "plans") {
-            Some(plans) => match &plans.kind {
-                Kind::Object(of) if *i < of.len() => Some(&of[*i].1),
-                _ => None,
-            },
-            None => None,
-        },
-        Where::Alert(..) => find(j, "alert"),
-    };
-    match part {
-        Some(part) => part.at,
+    match root_of(j, place) {
+        Some((from, way)) => {
+            proof_with! { Ghost(*j) }
+            let part = follow(from, way);
+            proof! { assert(starts_at(*part, part.at)); }
+            part.at
+        }
         None => j.at,
     }
 }

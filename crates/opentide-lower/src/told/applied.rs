@@ -614,7 +614,7 @@ proof fn lemma_without_last(r: Record)
 
 /// The columns of a record that a filter leaves are its own, and their names still
 /// go up.
-proof fn lemma_filter_in_order(r: Record, keep: spec_fn((Text, Value)) -> bool)
+pub proof fn lemma_filter_in_order(r: Record, keep: spec_fn((Text, Value)) -> bool)
     ensures
         forall|i: int|
             #![trigger r.filter(keep)[i]]

@@ -13,19 +13,20 @@ use opentide_semantics::env::{Ask, Reply, Scope as Sees, Table, Tuple, behind, e
 use opentide_semantics::equation::box_is;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::{
-    World, added, answered, arguments as formal_arguments, present_rows, reply, said_of_all,
-    said_of_one, table as formal_table,
+    World, added, answered, arguments as formal_arguments, columns_of, kept_of_answer,
+    present_rows, reply, said_of_all, said_of_one, some_row_has, table as formal_table,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::spelled::lemma_arguments;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text, Value as Means, one as formal_one, over};
+use opentide_semantics::value::{Text, Value as Means, one as formal_one, over, value_at};
 use opentide_semantics::words::BoxRows;
 
 use crate::behind::{Behind, Union};
 use crate::budget::Budget;
+use crate::columns::{find, own_value};
 use crate::constant::set;
 #[cfg(verus_keep_ghost)]
 use crate::family::{Family, agrees, gives, is_here};
@@ -40,11 +41,12 @@ use crate::occurred::lemma_filtered_same;
 use crate::plans::tables;
 #[cfg(verus_keep_ghost)]
 use crate::plans::{is_table, lemma_tables, tables_of, to_tables};
+use crate::read::characters;
 use crate::rows;
 #[cfg(verus_keep_ghost)]
 use crate::rows::{lemma_no_rows, rows_give, to_table};
 use crate::scope::{Here, Scope};
-use crate::table::{Line, picked};
+use crate::table::{Line, listed};
 #[cfg(verus_keep_ghost)]
 use crate::table::{ids_of, line_of, lines_of, names_if};
 use crate::terms::arguments;
@@ -54,7 +56,7 @@ use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::{record_of, value_of, values_of};
 #[cfg(verus_keep_ghost)]
-use crate::view::{arguments_of, module_of, opaque_of, plan_of, plans_of};
+use crate::view::{arguments_of, module_of, names_of, opaque_of, plan_of, plans_of};
 
 verus! {
 
@@ -150,55 +152,192 @@ proof fn lemma_both_behind(a: Table, b: Table)
 
 } // verus!
 
-/// The columns of an answer.
+/// What an answer for a row sets.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     ensures
         record_of(r) == added(value_of(*v), names_if(*names)),
 )]
 fn answer_row(v: &Value, names: &Option<Vec<String>>) -> Row {
-    match one(v) {
-        Value::Map(row) => match names {
-            Some(names) => {
-                let r = picked(row, names);
-                proof! {
-                    let only = crate::view::names_of(*names);
-                    lemma_filtered_same(
-                        record_of(*row),
-                        |c: (Text, Means)| crate::view::names_of(*names).contains(c.0),
-                        |c: (Text, Means)| only.contains(c.0),
-                    );
-                }
-                r
-            }
-            None => map_again(row),
-        },
-        _ => {
-            let r: Row = Vec::new();
-            proof! { assert(record_of(r) =~= Seq::empty()); }
-            r
+    let none: Row = Vec::new();
+    let columns = match one(v) {
+        Value::Map(row) => row,
+        _ => &none,
+    };
+    proof! { assert(record_of(*columns) =~= columns_of(value_of(*v))); }
+    let Some(names) = names else {
+        return map_again(columns);
+    };
+    let mut out: Row = Vec::new();
+    let mut i: usize = 0;
+    proof_decl! { let ghost all = added(value_of(*v), Some(names_of(*names))); }
+    proof! { assert(record_of(out) =~= all.take(0)); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= names@.len(),
+            all.len() == names@.len(),
+            all == added(value_of(*v), Some(names_of(*names))),
+            record_of(*columns) == columns_of(value_of(*v)),
+            record_of(out) == all.take(i as int),
+        decreases names@.len() - i,
+    ))]
+    while i < names.len() {
+        proof_decl! { let ghost was = record_of(out); }
+        out.push((names[i].clone(), own_value(columns, names[i].as_str())));
+        proof! {
+            assert(record_of(out) =~= was.push(all[i as int]));
+            assert(all.take(i + 1) =~= all.take(i as int).push(all[i as int]));
         }
+        i += 1;
     }
+    proof! { assert(all.take(i as int) =~= all); }
+    out
 }
 
-verus! {
-
-/// Where all stay, nothing changes.
-proof fn lemma_all_stay(r: Record)
+/// Whether a row of one of the inputs has a column.
+#[verus_verify(spinoff_prover)]
+#[verus_spec(r =>
     ensures
-        r.filter(|c: (Text, Means)| true) == r,
-    decreases r.len(),
-{
-    reveal(Seq::filter);
-    if r.len() > 0 {
-        lemma_all_stay(r.drop_last());
-        assert(r.drop_last().push(r.last()) =~= r);
-    } else {
-        assert(r.filter(|c: (Text, Means)| true) =~= r);
+        match r {
+            Ok(r) => r == some_row_has(tables_of(inputs@), name@),
+            Err(why) => why == Ended::Lacks(Lacks::Budget),
+        },
+)]
+fn had(inputs: &Vec<Vec<Line>>, name: &str, budget: &Budget) -> Result<bool, Ended> {
+    let wanted = characters(name);
+    let mut i: usize = 0;
+    proof_decl! { let ghost all = tables_of(inputs@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= inputs@.len(),
+            wanted@ == name@,
+            all == tables_of(inputs@),
+            all.len() == inputs@.len(),
+            forall|a: int, b: int|
+                0 <= a < i && 0 <= b < all[a].len() ==> (#[trigger] value_at(all[a][b].row, name@))
+                    is Missing,
+        decreases inputs@.len() - i,
+    ))]
+    while i < inputs.len() {
+        budget.compare(inputs[i].len())?;
+        let mut k: usize = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i < inputs@.len(),
+                k <= inputs@[i as int]@.len(),
+                wanted@ == name@,
+                all == tables_of(inputs@),
+                all.len() == inputs@.len(),
+                all[i as int].len() == inputs@[i as int]@.len(),
+                forall|a: int, b: int|
+                    0 <= a < i && 0 <= b < all[a].len() ==> (#[trigger] value_at(
+                        all[a][b].row,
+                        name@,
+                    )) is Missing,
+                forall|b: int|
+                    0 <= b < k ==> (#[trigger] value_at(all[i as int][b].row, name@)) is Missing,
+            decreases inputs@[i as int]@.len() - k,
+        ))]
+        while k < inputs[i].len() {
+            let row = &inputs[i][k].row;
+            proof! { assert(all[i as int][k as int] == line_of(inputs@[i as int]@[k as int])); }
+            if let Some(at) = find(row, &wanted) {
+                proof! { assert(record_of(**row)[at as int].1 == value_of(row@[at as int].1)); }
+                if !matches!(row[at].1, Value::Missing) {
+                    proof! {
+                        assert(!(value_at(all[i as int][k as int].row, name@) is Missing));
+                    }
+                    return Ok(true);
+                }
+            }
+            k += 1;
+        }
+        i += 1;
     }
+    Ok(false)
 }
 
-} // verus!
+/// The columns of a row of an answer to all inputs.
+#[verus_verify(spinoff_prover)]
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(r) => record_of(r) == kept_of_answer(
+                value_of(*v),
+                names_if(*names),
+                tables_of(inputs@),
+            ),
+            Err(why) => why == Ended::Lacks(Lacks::Budget),
+        },
+)]
+fn kept_row(
+    v: &Value,
+    names: &Option<Vec<String>>,
+    inputs: &Vec<Vec<Line>>,
+    budget: &Budget,
+) -> Result<Row, Ended> {
+    let Value::Map(row) = one(v) else {
+        let r: Row = Vec::new();
+        proof! {
+            reveal(Seq::filter);
+            assert(record_of(r) =~= Seq::empty());
+            assert(columns_of(value_of(*v)) =~= Seq::empty());
+        }
+        return Ok(r);
+    };
+    proof! { assert(columns_of(value_of(*v)) == record_of(*row)); }
+    let Some(names) = names else {
+        return Ok(map_again(row));
+    };
+    let mut out: Row = Vec::new();
+    let mut i: usize = 0;
+    proof_decl! {
+        let ghost all = record_of(*row);
+        let ghost stays = |c: (Text, Means)|
+            names_of(*names).contains(c.0) || some_row_has(tables_of(inputs@), c.0);
+    }
+    proof! {
+        reveal(Seq::filter);
+        assert(record_of(out) =~= all.take(0).filter(stays));
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= row@.len(),
+            all == record_of(*row),
+            all.len() == row@.len(),
+            stays == (|c: (Text, Means)|
+                names_of(*names).contains(c.0) || some_row_has(tables_of(inputs@), c.0)),
+            record_of(out) == all.take(i as int).filter(stays),
+        decreases row@.len() - i,
+    ))]
+    while i < row.len() {
+        proof! {
+            reveal(Seq::filter);
+            assert(all.take(i + 1).drop_last() =~= all.take(i as int));
+            assert(all.take(i + 1).last() == all[i as int]);
+            assert(all[i as int] == (row@[i as int].0@, value_of(row@[i as int].1)));
+        }
+        if listed(names, row[i].0.as_str()) || had(inputs, row[i].0.as_str(), budget)? {
+            proof_decl! { let ghost was = record_of(out); }
+            out.push((row[i].0.clone(), again(&row[i].1)));
+            proof! { assert(record_of(out) =~= was.push(all[i as int])); }
+        }
+        i += 1;
+    }
+    proof! {
+        assert(all.take(i as int) =~= all);
+        lemma_filtered_same(
+            all,
+            stays,
+            |c: (Text, Means)|
+                names_of(*names).contains(c.0) || some_row_has(
+                    tables_of(inputs@),
+                    c.0,
+                ),
+        );
+    }
+    Ok(out)
+}
 
 /// A row with the columns of another; where both have one, the other's.
 #[verus_verify(spinoff_prover)]
@@ -307,22 +446,30 @@ fn all_behind(of: &Vec<Vec<Line>>, budget: &Budget) -> Result<Behind, Ended> {
         match r {
             Ok(r) => Ok::<Table, opentide_semantics::env::Stop>(lines_of(r@)) == said_of_all(
                 Reply::Gives(value_of(*v)),
+                names_if(*names),
                 tables_of(inputs@),
             ),
             Err(why) => why == Ended::Lacks(Lacks::Budget),
         },
 )]
-fn answer_rows(v: &Value, inputs: &Vec<Vec<Line>>, budget: &Budget) -> Result<Vec<Line>, Ended> {
+fn answer_rows(
+    v: &Value,
+    names: &Option<Vec<String>>,
+    inputs: &Vec<Vec<Line>>,
+    budget: &Budget,
+) -> Result<Vec<Line>, Ended> {
     let all = elements(v);
     let behind_all = all_behind(inputs, budget)?;
-    let none: Option<Vec<String>> = None;
     let mut out: Vec<Line> = Vec::with_capacity(all.len());
     let mut i: usize = 0;
     proof_decl! {
         let ghost given = values_of(all);
         let ghost is_row = |r: Means| formal_one(r) is Map;
         let ghost as_row = |r: Means|
-            Tuple { row: added(r, None), behind: behind(tables_of(inputs@).flatten()) };
+            Tuple {
+                row: kept_of_answer(r, names_if(*names), tables_of(inputs@)),
+                behind: behind(tables_of(inputs@).flatten()),
+            };
     }
     proof! {
         reveal(said_of_all);
@@ -334,10 +481,12 @@ fn answer_rows(v: &Value, inputs: &Vec<Vec<Line>>, budget: &Budget) -> Result<Ve
             i <= all@.len(),
             given == values_of(all),
             given.len() == all@.len(),
-            names_if(none) is None,
             is_row == (|r: Means| formal_one(r) is Map),
             as_row == (|r: Means|
-                Tuple { row: added(r, None), behind: behind(tables_of(inputs@).flatten()) }),
+                Tuple {
+                    row: kept_of_answer(r, names_if(*names), tables_of(inputs@)),
+                    behind: behind(tables_of(inputs@).flatten()),
+                }),
             behind_all.ids() == behind(tables_of(inputs@).flatten()),
             lines_of(out@) == given.take(i as int).filter(is_row).map_values(as_row),
         decreases all@.len() - i,
@@ -353,7 +502,10 @@ fn answer_rows(v: &Value, inputs: &Vec<Vec<Line>>, budget: &Budget) -> Result<Ve
             assert(upto.last() == value_of(all@[i as int]));
         }
         if matches!(one(&all[i]), Value::Map(_)) {
-            let line = Line::new(answer_row(&all[i], &none), behind_all.again());
+            let line = Line::new(
+                kept_row(&all[i], names, inputs, budget)?,
+                behind_all.again(),
+            );
             proof! { assert(line_of(line) == as_row(value_of(all@[i as int]))); }
             out.push(line);
             proof! {
@@ -505,6 +657,7 @@ fn answer_nth(
                             site: s.part(9).site,
                         },
                     ),
+                    names_if(*names),
                     tables_of(inputs@),
                 ),
             },
@@ -515,6 +668,7 @@ fn answer_all(
     w: &Here<'_>,
     call: &Opaque,
     inputs: &Vec<Vec<Line>>,
+    names: &Option<Vec<String>>,
     at: Scope<'_>,
 ) -> Result<Vec<Line>, Ended> {
     proof! {
@@ -535,7 +689,7 @@ fn answer_all(
     };
     proof_decl! { let ghost known = said; }
     let r = match said {
-        Ok(v) => answer_rows(&v, inputs, w.budget),
+        Ok(v) => answer_rows(&v, names, inputs, w.budget),
         Err(why) => Err(why),
     };
     proof! {
@@ -554,6 +708,7 @@ fn answer_all(
                             site: s.part(9).site,
                         },
                     ),
+                    names_if(*names),
                     tables_of(inputs@),
                 ),
             },
@@ -614,7 +769,7 @@ fn answers(
     at: Scope<'_>,
 ) -> Result<Vec<Line>, Ended> {
     if matches!(rows, BoxRows::Any) || inputs.is_empty() {
-        let r = answer_all(w, call, inputs, at);
+        let r = answer_all(w, call, inputs, names, at);
         proof! { reveal(answered); }
         return r;
     }
