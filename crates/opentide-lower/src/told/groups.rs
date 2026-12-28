@@ -9,7 +9,9 @@
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::aggregate::{AggregateOf, aggregate, aggregated, items_of, own_scope};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Site, Table, behind, both, each, is_order, picked, shuffled, taken_if};
+use opentide_semantics::env::{
+    Site, Table, behind, both, each, is_order, picked, shuffled, taken_if,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::equation::{group_is, keep_is};
 #[cfg(verus_keep_ghost)]
@@ -1276,8 +1278,8 @@ proof fn lemma_aggregate(
                 assert(is_order(Seq::new(items.len(), |i: int| i), items.len()));
             }
             let every = order.map_values(|i: int| one(read(table[members[i]].row)));
-            assert forall|k: int| 0 <= k < order.len() implies #[trigger] every[k] == items[order[
-                k]].value by {
+            assert forall|k: int| 0 <= k < order.len() implies #[trigger] every[k]
+                == items[order[k]].value by {
                 assert(values[order[k]] == items[order[k]].value);
                 assert(members.map_values(|i: int| one(read(table[i].row)))[order[k]] == one(
                     read(table[members[order[k]]].row),

@@ -1062,7 +1062,10 @@ pub open spec fn set_of(
     rows: Seq<Tuple>,
     orders: Seq<Seq<int>>,
 ) -> Record {
-    Seq::new(aggs.len(), |a: int| (aggs[a].name, frame_value(w, aggs[a], reads[a], rows, orders[a])))
+    Seq::new(
+        aggs.len(),
+        |a: int| (aggs[a].name, frame_value(w, aggs[a], reads[a], rows, orders[a])),
+    )
 }
 
 /// What an aggregate gives of the rows of a frame.
@@ -1096,9 +1099,9 @@ proof fn lemma_column(
             0 <= i < k < aggs.len() ==> (#[trigger] aggs[i]).name != (#[trigger] aggs[k]).name,
         orders[n].len() == among.len(),
         forall|t: int|
-            0 <= t < orders[n].len() ==> (reads[n])(rows[#[trigger] orders[n][t]].row) == (read_of(c.of))(
-                from[among[t]].row,
-            ),
+            0 <= t < orders[n].len() ==> (reads[n])(rows[#[trigger] orders[n][t]].row) == (read_of(
+                c.of,
+            ))(from[among[t]].row),
         c.how is Sum || c.how is Avg || c.how is Percentile ==> forall|t: int|
             0 <= t < among.len() ==> plain_number(#[trigger] every_of(c.of, from, among)[t]),
     ensures
@@ -1554,7 +1557,8 @@ proof fn lemma_different_keys(of: Seq<Value>)
         assert(all =~= rest.map_values(keyed).push(key(last)));
         assert(opentide_semantics::test::has_key(before, last) <==> was.contains(key(last))) by {
             if opentide_semantics::test::has_key(before, last) {
-                let j = choose|j: int| 0 <= j < before.len() && key(#[trigger] before[j]) == key(last);
+                let j = choose|j: int|
+                    0 <= j < before.len() && key(#[trigger] before[j]) == key(last);
                 assert(was[j] == key(last));
             }
             if was.contains(key(last)) {
@@ -1598,9 +1602,8 @@ proof fn lemma_distinct_frame(e: Env, of: Says, rows: Seq<Tuple>, a: Seq<int>, b
     lemma_different_keys(q);
     let found_p = opentide_semantics::function::different(p).map_values(keyed);
     let found_q = opentide_semantics::function::different(q).map_values(keyed);
-    assert forall|k: Key| #[trigger] p.map_values(keyed).contains(k) <==> q.map_values(
-        keyed,
-    ).contains(k) by {
+    assert forall|k: Key| #[trigger]
+        p.map_values(keyed).contains(k) <==> q.map_values(keyed).contains(k) by {
         if p.map_values(keyed).contains(k) {
             let t = choose|t: int| 0 <= t < p.len() && p.map_values(keyed)[t] == k;
             assert(p.contains(p[t]));
@@ -1680,7 +1683,8 @@ proof fn lemma_made(
     assert forall|n: int| 0 <= n < aggs.len() implies in_rows(#[trigger] orders[n], rows) by {
         let order = orders[n];
         assert(frame_of(of, rows, i, order));
-        assert forall|t: int| 0 <= t < order.len() implies 0 <= #[trigger] order[t] < rows.len() by {
+        assert forall|t: int| 0 <= t < order.len() implies 0 <= #[trigger] order[t]
+            < rows.len() by {
             assert(order.contains(order[t]));
             assert(frames(of, rows, i, order[t]));
         }
@@ -1688,13 +1692,10 @@ proof fn lemma_made(
     assert(set_of(w, aggs, reads, rows, orders) =~= Seq::new(
         aggs.len(),
         |a: int|
-            (aggs[a].name, crate::told::windowed::aggregate_of(
-                w,
-                aggs[a],
-                reads[a],
-                rows,
-                orders[a],
-            )),
+            (
+                aggs[a].name,
+                crate::told::windowed::aggregate_of(w, aggs[a], reads[a], rows, orders[a]),
+            ),
     ));
     assert forall|name: Text| kept(name) implies #[trigger] seen(out[k].row, name) == seen(
         rows[i].row,

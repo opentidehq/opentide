@@ -1651,8 +1651,8 @@ proof fn lemma_shuffled_rows(e: Env, site: Site, rows: Seq<int>)
         assert(is_order(Seq::new(n, |i: int| i), n));
     }
     let got = shuffled(e, site, rows);
-    assert forall|i: int, j: int|
-        0 <= i < got.len() && 0 <= j < got.len() && i != j implies got[i] != got[j] by {
+    assert forall|i: int, j: int| 0 <= i < got.len() && 0 <= j < got.len() && i != j implies got[i]
+        != got[j] by {
         if i < j {
             assert(turns[i] != turns[j]);
         } else {
