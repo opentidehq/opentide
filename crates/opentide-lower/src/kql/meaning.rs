@@ -9,7 +9,21 @@
 //!
 //! This file walks the tree. [`values`] has conversions, comparisons and rows,
 //! [`texts`] the operators on texts, [`calls`] the functions, [`times`] the
-//! calendar. `checks` proves what this says of measured cases.
+//! calendar, [`tables`] what a pipeline gives (`toscalar`, `in (T)`, a `let`
+//! of rows and a table parameter read it, in one recursion with this file),
+//! and `tables::shapes` a pipeline's columns, which an expression's type reads.
+//! `checks` proves what this says of measured cases.
+//!
+//! # Settled
+//!
+//! - `isempty` of a `guid` is the row of any other type (a null test): a
+//!   `guid` is never `""`, so the row of a `string` gives the same.
+//! - The first bin of `bin` is counted from the year 1, as measured: 7 days
+//!   start on a Monday.
+//! - `iff`, `case` and `coalesce` of a `dynamic` and a typed value have the
+//!   typed value's type, as measured (`calls::builtin_type`).
+//! - An argument of no known type in a sum is taken as the other side's type,
+//!   or as what it holds (`values::sum`).
 //!
 //! # Known differences
 //!
@@ -75,11 +89,11 @@ pub(super) mod calls;
 #[cfg(verus_keep_ghost)]
 mod checks;
 #[cfg(verus_keep_ghost)]
+pub(super) mod tables;
+#[cfg(verus_keep_ghost)]
 pub(super) mod texts;
 #[cfg(verus_keep_ghost)]
 pub(super) mod times;
-#[cfg(verus_keep_ghost)]
-pub(super) mod tables;
 #[cfg(verus_keep_ghost)]
 pub(super) mod values;
 
@@ -896,8 +910,7 @@ pub(super) open spec fn plain(q: Asked, e: Expr) -> Comes
                     // the query does not say.
                     Of::Unset(_) => values::by_box(q, n.text@, Seq::empty()),
                     // Kusto refuses a table, or a function, where a value
-                    // stands ("tabular expression is not expected"; the `let`
-                    // statement's page).
+                    // stands (the `let` statement's page).
                     _ => anything(),
                 },
                 Stands::Given(k) => if q.given.dom().contains(k as nat) {
@@ -1237,7 +1250,9 @@ pub(super) open spec fn call(q: Asked, e: Expr) -> Comes
                 _ => anything(),
             },
             // "An aggregate … of the rows of its group", in `summarize`.
-            None if q.group is Some && tables::grouped::is_aggregate(c.name@) => tables::grouped::aggregate(q, e),
+            None if q.group is Some && tables::grouped::is_aggregate(
+                c.name@,
+            ) => tables::grouped::aggregate(q, e),
             None if calls::is_window(c.name@) => window(q, e),
             None => {
                 let args = arguments(q, e);
@@ -1362,10 +1377,9 @@ pub(super) open spec fn summed_before(
                 &&& 0 <= i < rows.len()
                 &&& fates.len() == i + 1
                 &&& forall|j: int|
-                    0 <= j <= i ==> value(
-                        Asked { row: rows[j], around: Some((rows, j)), ..q },
-                        x,
-                    )(#[trigger] fates[j])
+                    0 <= j <= i ==> value(Asked { row: rows[j], around: Some((rows, j)), ..q }, x)(
+                        #[trigger] fates[j],
+                    )
                 &&& match tables::grouped::stop_of(fates) {
                     Some(stop) => f == Err::<Value, Stop>(stop),
                     None => {

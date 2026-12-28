@@ -1,4 +1,4 @@
-//! The columns of a tabular expression of KQL, apart from its rows: which
+//! The columns of a pipeline of KQL, apart from its rows: which
 //! columns it has, of which types, whether it may have others, and the names
 //! they have in its rows. [`tabled`](super::tabled) takes its columns from
 //! here, and an expression its type (`toscalar` has the type of the first
@@ -20,14 +20,14 @@ use super::super::values::anything;
 #[cfg(verus_keep_ghost)]
 use super::super::{Asked, Bound, Tabled, found, outside, type_of};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Text;
-#[cfg(verus_keep_ghost)]
 use super::rows::{boxed_table, has_column, names_of, refused, refused_table, set_column};
 #[cfg(verus_keep_ghost)]
 use super::{
     after, columns_named, columns_of, count_of, fewer, fitting, fresh, name_by, on_row, renamed,
     search_tag, workspace,
 };
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Text;
 use vstd::prelude::*;
 
 verus! {
@@ -213,7 +213,10 @@ pub(in crate::kql) open spec fn shape_called(q: Asked, e: Expr) -> Tabled
                 Of::Function(f) => match f.body {
                     Body::Table(t) => Tabled {
                         given: q.given,
-                        ..shape(Asked { given: shape_bound(q, c, f.takes@.len(), 0), ..outside(q) }, t)
+                        ..shape(
+                            Asked { given: shape_bound(q, c, f.takes@.len(), 0), ..outside(q) },
+                            t,
+                        )
                     },
                     _ => boxed_table(q, c.name@, Seq::empty()),
                 },
@@ -234,7 +237,11 @@ pub(in crate::kql) open spec fn shape_prints(q: Asked, s: Source, n: nat) -> Tab
             let before = shape_prints(q, s, (n - 1) as nat);
             match items@[n - 1].gives {
                 Gives::Named(name, Some(e)) => Tabled {
-                    columns: set_column(before.columns, name@, type_of(on_row(q, before, Seq::empty()), e)),
+                    columns: set_column(
+                        before.columns,
+                        name@,
+                        type_of(on_row(q, before, Seq::empty()), e),
+                    ),
                     ..before
                 },
                 Gives::Unnamed(e) => Tabled {
@@ -402,7 +409,10 @@ pub(in crate::kql) open spec fn shape_set_of(q: Asked, t: Tabled, it: Item) -> T
                 Some(name) => name,
                 None => fresh(t.columns, 1, t.columns.len() + 1),
             };
-            Tabled { columns: set_column(t.columns, name, type_of(on_row(q, t, Seq::empty()), e)), ..t }
+            Tabled {
+                columns: set_column(t.columns, name, type_of(on_row(q, t, Seq::empty()), e)),
+                ..t
+            }
         },
         Gives::Named(_, None) => refused_table(t),
         Gives::Several(..) => Tabled { open: true, ..t },
@@ -467,7 +477,9 @@ pub(in crate::kql) open spec fn shape_projected(q: Asked, before: Tabled, s: Sta
 
 /// The tables of the legs of a `union` stage, each asked of what the one before
 /// it named.
-pub(in crate::kql) open spec fn shape_legs(q: Asked, at: Stage, start: Tabled, n: nat) -> Seq<Tabled>
+pub(in crate::kql) open spec fn shape_legs(q: Asked, at: Stage, start: Tabled, n: nat) -> Seq<
+    Tabled,
+>
     decreases at, 1nat, n,
 {
     match at.is {
@@ -514,7 +526,10 @@ pub(in crate::kql) open spec fn shape_invoked(q: Asked, before: Tabled, s: Stage
                                 f.takes@[0].number as nat,
                                 Bound::Table(before),
                             );
-                            Tabled { given: before.given, ..shape(Asked { given, ..outside(q) }, t) }
+                            Tabled {
+                                given: before.given,
+                                ..shape(Asked { given, ..outside(q) }, t)
+                            }
                         },
                         _ => boxed_table(q, c.name@, seq![]),
                     }
@@ -570,7 +585,10 @@ pub(in crate::kql) open spec fn shape_step(q: Asked, before: Tabled, s: Stage) -
         },
         Does::Render => before,
         Does::As(_, number) => match number {
-            Some(k) => Tabled { given: before.given.insert(k as nat, Bound::Table(before)), ..before },
+            Some(k) => Tabled {
+                given: before.given.insert(k as nat, Bound::Table(before)),
+                ..before
+            },
             None => before,
         },
         Does::Union(u) => super::joined::unioned(
@@ -592,7 +610,13 @@ pub(in crate::kql) open spec fn shape_step(q: Asked, before: Tabled, s: Stage) -
                 Some(pairs) => {
                     let right = shape_source(after(q, before), r);
                     Tabled {
-                        columns: super::joined::join_columns(before, right, pairs, j.looks_up, kind),
+                        columns: super::joined::join_columns(
+                            before,
+                            right,
+                            pairs,
+                            j.looks_up,
+                            kind,
+                        ),
                         open: super::joined::join_open(before, right, kind),
                         stored: super::joined::join_stored(before, right, kind),
                         may: refused(),
@@ -604,7 +628,10 @@ pub(in crate::kql) open spec fn shape_step(q: Asked, before: Tabled, s: Stage) -
             _ => refused_table(before),
         },
         Does::Expand(x) => if super::expanded::well_listed(before, x) {
-            Tabled { columns: super::expanded::expanded_columns(before, x, x.lists@.len()), ..before }
+            Tabled {
+                columns: super::expanded::expanded_columns(before, x, x.lists@.len()),
+                ..before
+            }
         } else {
             refused_table(before)
         },
@@ -626,7 +653,10 @@ pub(in crate::kql) open spec fn shape_step(q: Asked, before: Tabled, s: Stage) -
             },
             None => refused_table(before),
         },
-        Does::ParseKv(columns) => Tabled { columns: before.columns + columns_of(columns@), ..before },
+        Does::ParseKv(columns) => Tabled {
+            columns: before.columns + columns_of(columns@),
+            ..before
+        },
         Does::Search(..) => before,
         Does::Invoke(_) => shape_invoked(q, before, s),
         Does::Unread(_, keeps) => match keeps {

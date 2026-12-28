@@ -118,11 +118,10 @@ proof fn lemma_where_keeps_none(q: Asked, before: Tabled, e: Expr, rows: Seq<Rec
             ),
     ensures
         then(before.may, where_rows(q, before, e))(Ok(Seq::empty())),
-        forall|f: Fate<Seq<Record>>|
-            #[trigger] then(before.may, where_rows(q, before, e))(f) ==> f == Ok::<
-                Seq<Record>,
-                Stop,
-            >(Seq::empty()),
+        forall|f: Fate<Seq<Record>>| #[trigger]
+            then(before.may, where_rows(q, before, e))(f) ==> f == Ok::<Seq<Record>, Stop>(
+                Seq::empty(),
+            ),
 {
     let one = where_at(q, before, e, rows);
     let none = |i: int| Ok::<Seq<Record>, Stop>(Seq::empty());
@@ -134,13 +133,12 @@ proof fn lemma_where_keeps_none(q: Asked, before: Tabled, e: Expr, rows: Seq<Rec
     assert(picks(rows.len(), one, none, Ok(Seq::empty())));
     assert(row_by_row(rows.len(), one)(Ok(Seq::empty())));
     assert((before.may)(Ok(rows)));
-    assert forall|f: Fate<Seq<Record>>|
-        #[trigger] then(before.may, where_rows(q, before, e))(f) implies f == Ok::<
-        Seq<Record>,
-        Stop,
-    >(Seq::empty()) by {
-        let g = choose|g: Fate<Seq<Record>>|
-            #[trigger] (before.may)(g) && match g {
+    assert forall|f: Fate<Seq<Record>>| #[trigger]
+        then(before.may, where_rows(q, before, e))(f) implies f == Ok::<Seq<Record>, Stop>(
+        Seq::empty(),
+    ) by {
+        let g = choose|g: Fate<Seq<Record>>| #[trigger]
+            (before.may)(g) && match g {
                 Err(stop) => f == Err::<Seq<Record>, Stop>(stop),
                 Ok(rs) => where_rows(q, before, e)(rs)(f),
             };
@@ -152,8 +150,8 @@ proof fn lemma_where_keeps_none(q: Asked, before: Tabled, e: Expr, rows: Seq<Rec
             Stop,
         >(Seq::empty()) by {
             assert(one(i, pick(i)));
-            let t = choose|t: Fate<Truth>|
-                #[trigger] test(at_row(q, before, rows, i), e)(t) && pick(i) == match t {
+            let t = choose|t: Fate<Truth>| #[trigger]
+                test(at_row(q, before, rows, i), e)(t) && pick(i) == match t {
                     Ok(Truth::True) => Ok::<Seq<Record>, Stop>(seq![rows[i]]),
                     Ok(_) => Ok::<Seq<Record>, Stop>(Seq::empty()),
                     Err(stop) => Err::<Seq<Record>, Stop>(stop),
@@ -196,8 +194,8 @@ proof fn lemma_where_keeps_all(q: Asked, before: Tabled, e: Expr, rows: Seq<Reco
             Stop,
         >(seq![rows[i]]) by {
             assert(one(i, pick(i)));
-            let t = choose|t: Fate<Truth>|
-                #[trigger] test(at_row(q, before, rows, i), e)(t) && pick(i) == match t {
+            let t = choose|t: Fate<Truth>| #[trigger]
+                test(at_row(q, before, rows, i), e)(t) && pick(i) == match t {
                     Ok(Truth::True) => Ok::<Seq<Record>, Stop>(seq![rows[i]]),
                     Ok(_) => Ok::<Seq<Record>, Stop>(Seq::empty()),
                     Err(stop) => Err::<Seq<Record>, Stop>(stop),
@@ -217,7 +215,11 @@ proof fn lemma_count(before: Tabled, rows: Seq<Record>, n: int)
         before.may == exactly(Ok(rows)),
     ensures
         (counted(before, "Count"@).may)(
-            Ok(seq![set_value(Map::empty(), Seq::empty(), "Count"@, Value::Int(rows.len() as int))]),
+            Ok(
+                seq![
+                    set_value(Map::empty(), Seq::empty(), "Count"@, Value::Int(rows.len() as int)),
+                ],
+            ),
         ),
         n != rows.len() ==> !(counted(before, "Count"@).may)(
             Ok(seq![set_value(Map::empty(), Seq::empty(), "Count"@, Value::Int(n))]),
@@ -228,20 +230,26 @@ proof fn lemma_count(before: Tabled, rows: Seq<Record>, n: int)
     assert(set_value(Map::empty(), Seq::empty(), "Count"@, Value::Int(n)) == seq![
         (name, Value::Int(n)),
     ]);
-    assert(set_value(Map::empty(), Seq::empty(), "Count"@, Value::Int(rows.len() as int))
-        == seq![(name, Value::Int(rows.len() as int))]);
+    assert(set_value(Map::empty(), Seq::empty(), "Count"@, Value::Int(rows.len() as int)) == seq![
+        (name, Value::Int(rows.len() as int)),
+    ]);
     let wrong = seq![set_value(Map::empty(), Seq::empty(), "Count"@, Value::Int(n))];
     let right = seq![
         set_value(Map::empty(), Seq::empty(), "Count"@, Value::Int(rows.len() as int)),
     ];
     if n != rows.len() && (counted(before, "Count"@).may)(Ok(wrong)) {
-        let g = choose|g: Fate<Seq<Record>>|
-            #[trigger] (before.may)(g) && match g {
+        let g = choose|g: Fate<Seq<Record>>| #[trigger]
+            (before.may)(g) && match g {
                 Err(stop) => Ok::<Seq<Record>, Stop>(wrong) == Err::<Seq<Record>, Stop>(stop),
                 Ok(rs) => exactly(
                     Ok(
                         seq![
-                            set_value(Map::empty(), Seq::empty(), "Count"@, Value::Int(rs.len() as int)),
+                            set_value(
+                                Map::empty(),
+                                Seq::empty(),
+                                "Count"@,
+                                Value::Int(rs.len() as int),
+                            ),
                         ],
                     ),
                 )(Ok(wrong)),
@@ -260,9 +268,17 @@ proof fn lemma_take(before: Tabled, rows: Seq<Record>, n: int)
         before.may == exactly(Ok(rows)),
         n >= 0,
     ensures
-        (taken(before, n).may)(Ok(if n >= rows.len() { rows } else { rows.take(n) })),
-        forall|f: Fate<Seq<Record>>|
-            #[trigger] (taken(before, n).may)(f) ==> f == Ok::<Seq<Record>, Stop>(
+        (taken(before, n).may)(
+            Ok(
+                if n >= rows.len() {
+                    rows
+                } else {
+                    rows.take(n)
+                },
+            ),
+        ),
+        forall|f: Fate<Seq<Record>>| #[trigger]
+            (taken(before, n).may)(f) ==> f == Ok::<Seq<Record>, Stop>(
                 if n >= rows.len() {
                     rows
                 } else {
@@ -288,10 +304,12 @@ proof fn lemma_take(before: Tabled, rows: Seq<Record>, n: int)
     }
     assert((before.may)(Ok(rows)));
     assert(exactly(Ok(kept))(Ok(kept)));
-    assert forall|f: Fate<Seq<Record>>|
-        #[trigger] (taken(before, n).may)(f) implies f == Ok::<Seq<Record>, Stop>(kept) by {
-        let g = choose|g: Fate<Seq<Record>>|
-            #[trigger] (before.may)(g) && match g {
+    assert forall|f: Fate<Seq<Record>>| #[trigger] (taken(before, n).may)(f) implies f == Ok::<
+        Seq<Record>,
+        Stop,
+    >(kept) by {
+        let g = choose|g: Fate<Seq<Record>>| #[trigger]
+            (before.may)(g) && match g {
                 Err(stop) => f == Err::<Seq<Record>, Stop>(stop),
                 Ok(rs) => exactly(
                     Ok(
@@ -390,8 +408,11 @@ proof fn lemma_unmatched_left_row(
         let each = Seq::new(
             ls.len(),
             |i: int|
-                rs.filter(|r: Record| super::joined::matches(left, right, pairs, ls[i], r)).map_values(
-                    |r: Record| super::joined::paired(left, right, pairs, true, Some(ls[i]), Some(r)),
+                rs.filter(
+                    |r: Record| super::joined::matches(left, right, pairs, ls[i], r),
+                ).map_values(
+                    |r: Record|
+                        super::joined::paired(left, right, pairs, true, Some(ls[i]), Some(r)),
                 ),
         );
         assert(each.len() == 1);

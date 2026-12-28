@@ -28,7 +28,9 @@ pub(in crate::kql) type Rows = spec_fn(Fate<Seq<Record>>) -> bool;
 /// columns so: every name but the module's own, and those its columns are
 /// stored as (`TimeGenerated` as `$time`).
 pub(in crate::kql) open spec fn shows(stored: Map<Text, Text>, name: Text) -> bool {
-    !own(name) || exists|k: Text| #![trigger stored[k]] stored.dom().contains(k) && stored[k] == name
+    !own(name) || exists|k: Text|
+        #![trigger stored[k]]
+        stored.dom().contains(k) && stored[k] == name
 }
 
 /// Whether two rows are one to KQL: each column it can read reads alike. "A
@@ -181,7 +183,8 @@ pub(in crate::kql) open spec fn box_gives(
 /// form gives; it is never taken for an answer of KQL's.
 pub(in crate::kql) open spec fn boxed(q: Asked, name: Text, inputs: Seq<Seq<Record>>) -> Rows {
     |f: Fate<Seq<Record>>|
-        exists|ask: Ask, names: Option<Seq<Text>>| #[trigger] box_gives(q, name, inputs, ask, names, f)
+        exists|ask: Ask, names: Option<Seq<Text>>| #[trigger]
+            box_gives(q, name, inputs, ask, names, f)
 }
 
 /// Whether a box of this name, asked of one row, answers `g`.
@@ -250,11 +253,9 @@ pub(in crate::kql) open spec fn events_of(events: Seq<Event>, name: Text) -> Seq
 // ------------------------------------------------------------------ columns
 /// The columns with one more, or another type for one of the name: it keeps
 /// its place.
-pub(in crate::kql) open spec fn set_column(
-    columns: Seq<(Text, Type)>,
-    name: Text,
-    ty: Type,
-) -> Seq<(Text, Type)> {
+pub(in crate::kql) open spec fn set_column(columns: Seq<(Text, Type)>, name: Text, ty: Type) -> Seq<
+    (Text, Type),
+> {
     if exists|i: int| 0 <= i < columns.len() && (#[trigger] columns[i]).0 == name {
         columns.map_values(
             |c: (Text, Type)|

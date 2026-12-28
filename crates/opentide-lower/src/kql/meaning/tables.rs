@@ -1,4 +1,4 @@
-//! What a tabular expression of KQL gives, apart from its lowering: Microsoft's
+//! What a pipeline of KQL gives, apart from its lowering: Microsoft's
 //! pages of each operator (learn.microsoft.com/kusto/query/<operator>-operator),
 //! the profile's answers (`data/catalogs/kql/mir/profile.toml`) and the measured
 //! cases (`tests/cases/kql.json`) as definitions.
@@ -30,8 +30,8 @@
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
 use super::super::tree::{
-    Argument, Body, Call, Does, Expr, Function, Gives, Item, Name, Of, Primary, Query, Says, Search,
-    Source, Stage, Stands, Tabular,
+    Argument, Body, Call, Does, Expr, Function, Gives, Item, Name, Of, Primary, Query, Says,
+    Search, Source, Stage, Stands, Tabular,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::types::Type;
@@ -39,7 +39,8 @@ use super::super::types::Type;
 use super::values::{anything, by_box, converted};
 #[cfg(verus_keep_ghost)]
 use super::{
-    Asked, Bound, Tabled, constant, found, kept, kept_as, outside, table_named, test, type_of, value,
+    Asked, Bound, Tabled, constant, found, kept, kept_as, outside, table_named, test, type_of,
+    value,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::exact::May;
@@ -75,8 +76,8 @@ pub(super) mod shapes;
 #[cfg(verus_keep_ghost)]
 use rows::{
     Rows, as_read, boxed, boxed_each, boxed_table, events_of, exactly, has_column, in_any_order,
-    made_row, names_of, number_text, only_columns, refused, refused_table, row_by_row,
-    set_column, set_value, then, with_rows,
+    made_row, names_of, number_text, only_columns, refused, refused_table, row_by_row, set_column,
+    set_value, then, with_rows,
 };
 
 verus! {
@@ -119,10 +120,12 @@ pub(in crate::kql) open spec fn kept_row(may: May, row: Record, g: Fate<Seq<Reco
 }
 
 /// Whether `g` is what `where` keeps of the row with this number.
-pub(in crate::kql) open spec fn where_at(q: Asked, t: Tabled, e: Expr, rows: Seq<Record>) -> spec_fn(
-    int,
-    Fate<Seq<Record>>,
-) -> bool
+pub(in crate::kql) open spec fn where_at(
+    q: Asked,
+    t: Tabled,
+    e: Expr,
+    rows: Seq<Record>,
+) -> spec_fn(int, Fate<Seq<Record>>) -> bool
     decreases e, 3nat,
 {
     |i: int, g: Fate<Seq<Record>>| kept_row(test(at_row(q, t, rows, i), e), rows[i], g)
@@ -236,8 +239,7 @@ pub(in crate::kql) open spec fn named_table(q: Asked, n: Name) -> Tabled
                 // Kusto refuses a function with parameters that is not called.
                 refused_table(boxed_table(q, n.text@, Seq::empty()))
             },
-            // Kusto refuses a value where rows stand ("tabular expression
-            // expected").
+            // Kusto refuses a value where rows stand.
             _ => refused_table(boxed_table(q, n.text@, Seq::empty())),
         },
         Stands::Given(k) => if q.given.dom().contains(k as nat) {
@@ -295,7 +297,10 @@ pub(in crate::kql) open spec fn called_table(q: Asked, e: Expr) -> Tabled
                     Body::Table(t) => Tabled {
                         given: q.given,
                         ..tabled(
-                            Asked { given: super::bound_call(q, c, f.takes@.len(), 0), ..outside(q) },
+                            Asked {
+                                given: super::bound_call(q, c, f.takes@.len(), 0),
+                                ..outside(q)
+                            },
                             t,
                         )
                     },
@@ -498,7 +503,8 @@ pub(in crate::kql) open spec fn ranged(q: Asked, s: Source) -> Tabled
                         Ok(
                             Seq::new(
                                 range_count(a, b, c),
-                                |k: int| set_value(Map::empty(), Seq::empty(), name@, point(a, c, k)),
+                                |k: int|
+                                    set_value(Map::empty(), Seq::empty(), name@, point(a, c, k)),
                             ),
                         ),
                     ),
@@ -511,7 +517,16 @@ pub(in crate::kql) open spec fn ranged(q: Asked, s: Source) -> Tabled
                     stored: Map::empty(),
                     may: |f: Fate<Seq<Record>>|
                         exists|a: Fate<Value>, b: Fate<Value>, c: Fate<Value>| #[trigger]
-                            ranged_of(value(o, *from), value(o, *to), value(o, *by), name@, a, b, c, f),
+                            ranged_of(
+                                value(o, *from),
+                                value(o, *to),
+                                value(o, *by),
+                                name@,
+                                a,
+                                b,
+                                c,
+                                f,
+                            ),
                     given: q.given,
                 },
             }
@@ -593,14 +608,7 @@ pub(in crate::kql) open spec fn searched_tables(q: Asked, s: Source, n: nat) -> 
                 stored: before.stored.union_prefer_right(leg.stored),
                 may: |f: Fate<Seq<Record>>|
                     exists|a: Fate<Seq<Record>>, b: Fate<Seq<Record>>| #[trigger]
-                        joined::both_rows(
-                            before.may,
-                            leg.may,
-                            a,
-                            b,
-                            f,
-                            tagging,
-                        ),
+                        joined::both_rows(before.may, leg.may, a, b, f, tagging),
                 given: q.given,
             }
         } else {
@@ -635,7 +643,12 @@ pub(in crate::kql) open spec fn search_source(q: Asked, s: Source) -> Tabled
                             q.events.map_values(
                                 |v: Event|
                                     if sr.tagged {
-                                        set_value(Map::empty(), event_row(v), tag, Value::Str(v.source))
+                                        set_value(
+                                            Map::empty(),
+                                            event_row(v),
+                                            tag,
+                                            Value::Str(v.source),
+                                        )
                                     } else {
                                         event_row(v)
                                     },
@@ -673,7 +686,8 @@ pub(in crate::kql) open spec fn search_source(q: Asked, s: Source) -> Tabled
                                 exactly(
                                     Ok(
                                         rows.map_values(
-                                            |r: Record| only_columns(found.stored, r, names_of(keep)),
+                                            |r: Record|
+                                                only_columns(found.stored, r, names_of(keep)),
                                         ),
                                     ),
                                 ),
@@ -835,7 +849,12 @@ pub(in crate::kql) open spec fn prints(q: Asked, s: Source, start: Tabled, n: na
             let before = prints(q, s, start, (n - 1) as nat);
             match items@[n - 1].gives {
                 Gives::Named(name, Some(e)) => set_item(q, before, e, name@),
-                Gives::Unnamed(e) => set_item(q, before, e, "print_"@ + number_text((n - 1) as nat)),
+                Gives::Unnamed(e) => set_item(
+                    q,
+                    before,
+                    e,
+                    "print_"@ + number_text((n - 1) as nat),
+                ),
                 // Kusto refuses an item without an expression; `(a, b) = f()`
                 // is the function's, whose row a box gives.
                 Gives::Named(_, None) => refused_table(before),
@@ -911,10 +930,15 @@ pub(in crate::kql) open spec fn set_of(q: Asked, t: Tabled, it: Item) -> Tabled
 {
     match it.gives {
         Gives::Named(name, Some(e)) => set_item(q, t, e, name@),
-        Gives::Unnamed(e) => set_item(q, t, e, match name_by(e) {
-            Some(name) => name,
-            None => fresh(t.columns, 1, t.columns.len() + 1),
-        }),
+        Gives::Unnamed(e) => set_item(
+            q,
+            t,
+            e,
+            match name_by(e) {
+                Some(name) => name,
+                None => fresh(t.columns, 1, t.columns.len() + 1),
+            },
+        ),
         Gives::Named(_, None) => refused_table(t),
         Gives::Several(..) => Tabled {
             open: true,
@@ -1020,7 +1044,10 @@ pub(in crate::kql) open spec fn projected(q: Asked, before: Tabled, s: Stage) ->
 // ------------------------------------------------------------------ fewer columns
 /// Whether a column is among those `project-away` or `project-keep` names, by
 /// its name or a pattern with `*`.
-pub(in crate::kql) open spec fn names_among(of: Seq<super::super::tree::Column>, name: Text) -> bool {
+pub(in crate::kql) open spec fn names_among(
+    of: Seq<super::super::tree::Column>,
+    name: Text,
+) -> bool {
     exists|i: int|
         0 <= i < of.len() && match #[trigger] of[i] {
             super::super::tree::Column::Named(n) => n@ == name,
@@ -1161,7 +1188,9 @@ pub(in crate::kql) open spec fn renamed(before: Tabled, pairs: Seq<(String, Stri
         may: then(
             before.may,
             |rows: Seq<Record>|
-                exactly(Ok(rows.map_values(|r: Record| renamed_row(before.stored, stored, r, pairs)))),
+                exactly(
+                    Ok(rows.map_values(|r: Record| renamed_row(before.stored, stored, r, pairs))),
+                ),
         ),
         ..before
     }
@@ -1220,7 +1249,16 @@ pub(in crate::kql) open spec fn counted(before: Tabled, name: Text) -> Tabled {
             before.may,
             |rows: Seq<Record>|
                 exactly(
-                    Ok(seq![set_value(Map::empty(), Seq::empty(), name, Value::Int(rows.len() as int))]),
+                    Ok(
+                        seq![
+                            set_value(
+                                Map::empty(),
+                                Seq::empty(),
+                                name,
+                                Value::Int(rows.len() as int),
+                            ),
+                        ],
+                    ),
                 ),
         ),
         given: before.given,
@@ -1475,7 +1513,11 @@ pub(in crate::kql) open spec fn distinct_of(
 ) -> bool {
     &&& forall|i: int|
         0 <= i < out.len() ==> exists|j: int|
-            0 <= j < rows.len() && #[trigger] out[i] == only_columns(stored, #[trigger] rows[j], names)
+            0 <= j < rows.len() && #[trigger] out[i] == only_columns(
+                stored,
+                #[trigger] rows[j],
+                names,
+            )
     &&& forall|j: int|
         0 <= j < rows.len() ==> exists|i: int|
             0 <= i < out.len() && same_in(stored, #[trigger] out[i], #[trigger] rows[j], names)
@@ -1574,7 +1616,10 @@ pub(in crate::kql) open spec fn step(q: Asked, before: Tabled, s: Stage) -> Tabl
             },
             // Of a count that the query does not write, a box of the stage.
             None => match n {
-                Some(_) => with_rows(before, then(before.may, |rows: Seq<Record>| boxed(q, word@, seq![rows]))),
+                Some(_) => with_rows(
+                    before,
+                    then(before.may, |rows: Seq<Record>| boxed(q, word@, seq![rows])),
+                ),
                 // Kusto refuses `take` without a count.
                 None => refused_table(before),
             },
@@ -1640,11 +1685,16 @@ pub(in crate::kql) open spec fn invoked(q: Asked, before: Tabled, s: Stage) -> T
                 Of::Function(f) => if f.takes@.len() > 0 && f.takes@[0].is_table {
                     match f.body {
                         Body::Table(t) => {
-                            let given = super::bound_call(after(q, before), c, f.takes@.len(), 1).insert(
-                                f.takes@[0].number as nat,
-                                Bound::Table(before),
-                            );
-                            Tabled { given: before.given, ..tabled(Asked { given, ..outside(q) }, t) }
+                            let given = super::bound_call(
+                                after(q, before),
+                                c,
+                                f.takes@.len(),
+                                1,
+                            ).insert(f.takes@[0].number as nat, Bound::Table(before));
+                            Tabled {
+                                given: before.given,
+                                ..tabled(Asked { given, ..outside(q) }, t)
+                            }
                         },
                         _ => boxed_table(q, c.name@, seq![]),
                     }

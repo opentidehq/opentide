@@ -1607,12 +1607,15 @@ proof fn lemma_no_long_sum(q: Asked, e: Expr, x: Expr, y: Expr, a: Value, b: Val
 {
     reveal_with_fuel(super::run_sum, 3);
     if super::long_sum(q, e)(f) {
-        let vs = choose|vs: Seq<int>| #[trigger] super::overflows(q, e, vs) && (f == Ok::<
-            Value,
-            Stop,
-        >(Value::Missing) || f == Ok::<Value, Stop>(
-            Value::Int(super::wrapped_long(super::run_sum(super::signed(e, vs), 0, vs.len() as int))),
-        ));
+        let vs = choose|vs: Seq<int>| #[trigger]
+            super::overflows(q, e, vs) && (f == Ok::<Value, Stop>(Value::Missing) || f == Ok::<
+                Value,
+                Stop,
+            >(
+                Value::Int(
+                    super::wrapped_long(super::run_sum(super::signed(e, vs), 0, vs.len() as int)),
+                ),
+            ));
         if let Says::Chain(first, rest) = e.says {
             assert(value(q, *first)(Ok(Value::Int(vs[0]))));
             assert(a == Value::Int(vs[0]));

@@ -26,9 +26,9 @@ use super::super::values::{converted, written_text};
 #[cfg(verus_keep_ghost)]
 use super::super::{Asked, Tabled, type_of, value};
 #[cfg(verus_keep_ghost)]
-use super::rows::{Rows, boxed_each, refused_table, row_by_row, set_column, set_value, then};
-#[cfg(verus_keep_ghost)]
 use super::on_row;
+#[cfg(verus_keep_ghost)]
+use super::rows::{Rows, boxed_each, refused_table, row_by_row, set_column, set_value, then};
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::just;
 #[cfg(verus_keep_ghost)]
@@ -41,7 +41,12 @@ verus! {
 
 /// Whether a split of a text is one of a pattern: what comes before the
 /// match, then the text each piece stands for, which together are the text.
-pub(in crate::kql) open spec fn is_split(text: Text, parts: Seq<Piece>, pre: Text, of: Seq<Text>) -> bool {
+pub(in crate::kql) open spec fn is_split(
+    text: Text,
+    parts: Seq<Piece>,
+    pre: Text,
+    of: Seq<Text>,
+) -> bool {
     &&& of.len() == parts.len()
     &&& pre + of.flatten() == text
     &&& forall|i: int|
@@ -63,7 +68,12 @@ pub(in crate::kql) open spec fn reads(parts: Seq<Piece>, of: Seq<Text>, relaxed:
 
 /// Whether one split comes before another: it begins first, or the first
 /// piece that differs is shorter.
-pub(in crate::kql) open spec fn before(a_pre: Text, a: Seq<Text>, b_pre: Text, b: Seq<Text>) -> bool {
+pub(in crate::kql) open spec fn before(
+    a_pre: Text,
+    a: Seq<Text>,
+    b_pre: Text,
+    b: Seq<Text>,
+) -> bool {
     a_pre.len() < b_pre.len() || (a_pre.len() == b_pre.len() && exists|i: int|
         0 <= i < a.len() && i < b.len() && (#[trigger] a[i]).len() < b[i].len() && forall|k: int|
             0 <= k < i ==> (#[trigger] a[k]).len() == b[k].len())
@@ -142,7 +152,13 @@ pub(in crate::kql) open spec fn with_pieces(
 
 /// Whether a column's value, read as one type, is `v` as the type it is
 /// declared with.
-pub(in crate::kql) open spec fn as_declared(q: Asked, read: Type, declared: Type, got: Value, v: Value) -> bool {
+pub(in crate::kql) open spec fn as_declared(
+    q: Asked,
+    read: Type,
+    declared: Type,
+    got: Value,
+    v: Value,
+) -> bool {
     if read == declared {
         v == got
     } else {
@@ -151,7 +167,11 @@ pub(in crate::kql) open spec fn as_declared(q: Asked, read: Type, declared: Type
 }
 
 /// The columns a pattern gives, of the types they are declared with.
-pub(in crate::kql) open spec fn piece_columns(columns: Seq<(Text, Type)>, parts: Seq<Piece>, n: nat) -> Seq<(Text, Type)>
+pub(in crate::kql) open spec fn piece_columns(
+    columns: Seq<(Text, Type)>,
+    parts: Seq<Piece>,
+    n: nat,
+) -> Seq<(Text, Type)>
     decreases n,
 {
     if 0 < n <= parts.len() {
@@ -210,10 +230,13 @@ pub(in crate::kql) open spec fn parses(
 
 /// Whether `g` is what `parse` makes of the row with this number: of its
 /// text, the value as a `string`.
-pub(in crate::kql) open spec fn parse_at(q: Asked, t: Tabled, p: Parse, e: Expr, rows: Seq<Record>) -> spec_fn(
-    int,
-    Fate<Seq<Record>>,
-) -> bool
+pub(in crate::kql) open spec fn parse_at(
+    q: Asked,
+    t: Tabled,
+    p: Parse,
+    e: Expr,
+    rows: Seq<Record>,
+) -> spec_fn(int, Fate<Seq<Record>>) -> bool
     decreases e, 3nat,
 {
     |i: int, g: Fate<Seq<Record>>|

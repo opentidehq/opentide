@@ -25,12 +25,12 @@ use super::super::values::{anything, either};
 #[cfg(verus_keep_ghost)]
 use super::super::{Asked, Tabled, constant, found, kept_as, test, type_of, value};
 #[cfg(verus_keep_ghost)]
+use super::joined::numbered;
+#[cfg(verus_keep_ghost)]
 use super::rows::{
     boxed, has_column, in_any_order, names_of, number_text, refused_table, set_column, set_value,
     then, with_rows,
 };
-#[cfg(verus_keep_ghost)]
-use super::joined::numbered;
 #[cfg(verus_keep_ghost)]
 use super::{fresh, name_by, on_row};
 #[cfg(verus_keep_ghost)]
@@ -62,14 +62,14 @@ pub(in crate::kql) open spec fn is_aggregate(name: Text) -> bool {
 
 /// The aggregates that give one value, which this module says.
 pub(in crate::kql) open spec fn one_valued(name: Text) -> bool {
-    name == "count"@ || name == "countif"@ || name == "sum"@ || name == "sumif"@ || name
-        == "avg"@ || name == "avgif"@ || name == "min"@ || name == "minif"@ || name == "max"@
-        || name == "maxif"@ || name == "dcount"@ || name == "dcountif"@ || name
-        == "count_distinct"@ || name == "count_distinctif"@ || name == "make_list"@ || name
-        == "makelist"@ || name == "make_list_if"@ || name == "make_set"@ || name == "makeset"@
-        || name == "make_set_if"@ || name == "stdev"@ || name == "stdevif"@ || name == "stdevp"@
-        || name == "variance"@ || name == "varianceif"@ || name == "variancep"@ || name
-        == "variancepif"@ || name == "percentile"@ || name == "anyif"@ || name == "take_anyif"@
+    name == "count"@ || name == "countif"@ || name == "sum"@ || name == "sumif"@ || name == "avg"@
+        || name == "avgif"@ || name == "min"@ || name == "minif"@ || name == "max"@ || name
+        == "maxif"@ || name == "dcount"@ || name == "dcountif"@ || name == "count_distinct"@ || name
+        == "count_distinctif"@ || name == "make_list"@ || name == "makelist"@ || name
+        == "make_list_if"@ || name == "make_set"@ || name == "makeset"@ || name == "make_set_if"@
+        || name == "stdev"@ || name == "stdevif"@ || name == "stdevp"@ || name == "variance"@
+        || name == "varianceif"@ || name == "variancep"@ || name == "variancepif"@ || name
+        == "percentile"@ || name == "anyif"@ || name == "take_anyif"@
 }
 
 /// The aggregates that may give several columns.
@@ -97,7 +97,12 @@ pub(in crate::kql) open spec fn member(q: Asked, row: Record) -> Asked {
 
 /// Whether `fates` are the outcomes of the argument with this number at each
 /// row of the group.
-pub(in crate::kql) open spec fn values_at(q: Asked, e: Expr, k: int, fates: Seq<Fate<Value>>) -> bool
+pub(in crate::kql) open spec fn values_at(
+    q: Asked,
+    e: Expr,
+    k: int,
+    fates: Seq<Fate<Value>>,
+) -> bool
     decreases e, 0nat, 0nat,
 {
     match (q.group, e.says) {
@@ -220,8 +225,9 @@ pub(in crate::kql) open spec fn wrapped(n: int) -> int {
 /// The exact value of a count or a sum, and what the environment estimates
 /// of it ("`dcount` … an estimate").
 pub(in crate::kql) open spec fn estimated(q: Asked, exact: Value) -> Comes {
-    |f: Fate<Value>| f == Ok::<Value, Stop>(exact) || exists|site: Site| #[trigger]
-        (q.env.estimates)(site, exact) == f->Ok_0 && f is Ok
+    |f: Fate<Value>|
+        f == Ok::<Value, Stop>(exact) || exists|site: Site| #[trigger]
+            (q.env.estimates)(site, exact) == f->Ok_0 && f is Ok
 }
 
 /// The values in order, for a percentile: "nearest rank".
@@ -303,7 +309,10 @@ pub(in crate::kql) open spec fn one_value(
             Over::Sample
         };
         // What a sample of one gives no page says.
-        either(just(deviation(values, over, OfOne::Zero)), just(deviation(values, over, OfOne::Missing)))
+        either(
+            just(deviation(values, over, OfOne::Zero)),
+            just(deviation(values, over, OfOne::Missing)),
+        )
     } else if name == "variance"@ || name == "varianceif"@ || name == "variancep"@ || name
         == "variancepif"@ {
         let over = if name == "variancep"@ || name == "variancepif"@ {
@@ -311,7 +320,10 @@ pub(in crate::kql) open spec fn one_value(
         } else {
             Over::Sample
         };
-        either(just(variance(values, over, OfOne::Zero)), just(variance(values, over, OfOne::Missing)))
+        either(
+            just(variance(values, over, OfOne::Zero)),
+            just(variance(values, over, OfOne::Missing)),
+        )
     } else if name == "percentile"@ {
         match p {
             Some(p) => if values.len() == 0 {
@@ -330,7 +342,11 @@ pub(in crate::kql) open spec fn one_value(
 
 /// "`take_any`" of one value: one that is not null nor empty, where there is
 /// one, which the engine picks.
-pub(in crate::kql) open spec fn any_of_values(filled: Seq<Value>, present: Seq<Value>, ty: Type) -> Comes {
+pub(in crate::kql) open spec fn any_of_values(
+    filled: Seq<Value>,
+    present: Seq<Value>,
+    ty: Type,
+) -> Comes {
     |f: Fate<Value>|
         if filled.len() > 0 {
             f matches Ok(v) && filled.contains(v)
@@ -347,10 +363,7 @@ pub(in crate::kql) open spec fn aggregate_box(q: Asked, name: Text) -> Comes {
     |f: Fate<Value>|
         exists|ask: Ask|
             #![trigger reply(q.env, ask)]
-            ask.call.name == name && f == match reply(
-                q.env,
-                ask,
-            ) {
+            ask.call.name == name && f == match reply(q.env, ask) {
                 Reply::Gives(v) => Ok::<Value, Stop>(v),
                 Reply::Fails(OnFailure::Missing) => Ok::<Value, Stop>(Value::Missing),
                 Reply::Fails(OnFailure::Drop) => Err::<Value, Stop>(Stop::Row),
@@ -363,10 +376,9 @@ pub(in crate::kql) open spec fn aggregate_box(q: Asked, name: Text) -> Comes {
 pub(in crate::kql) open spec fn test_place(name: Text, args: nat) -> Option<int> {
     if name == "countif"@ && args == 1 {
         Some(0)
-    } else if (name == "sumif"@ || name == "avgif"@ || name == "minif"@ || name == "maxif"@
-        || name == "dcountif"@ || name == "count_distinctif"@ || name == "stdevif"@ || name
-        == "varianceif"@ || name == "variancepif"@ || name == "anyif"@ || name == "take_anyif"@)
-        && args == 2 {
+    } else if (name == "sumif"@ || name == "avgif"@ || name == "minif"@ || name == "maxif"@ || name
+        == "dcountif"@ || name == "count_distinctif"@ || name == "stdevif"@ || name == "varianceif"@
+        || name == "variancepif"@ || name == "anyif"@ || name == "take_anyif"@) && args == 2 {
         Some(1)
     } else if (name == "make_list_if"@ || name == "make_set_if"@) && (args == 2 || args == 3) {
         Some(1)
@@ -392,10 +404,13 @@ pub(in crate::kql) open spec fn aggregate(q: Asked, e: Expr) -> Comes
                 let tested = test_place(name, args);
                 let limit = if (name == "make_list"@ || name == "makelist"@ || name == "make_set"@
                     || name == "makeset"@) && args == 2 {
-                    match constant(member(q, Seq::empty()), match c.args@[1] {
-                        Argument::Of(a) => a,
-                        _ => e,
-                    }) {
+                    match constant(
+                        member(q, Seq::empty()),
+                        match c.args@[1] {
+                            Argument::Of(a) => a,
+                            _ => e,
+                        },
+                    ) {
                         Some(Value::Int(k)) => Some(k),
                         _ => None,
                     }
@@ -488,7 +503,9 @@ pub(in crate::kql) open spec fn all_names(t: Tabled) -> Seq<Text> {
 /// apart: `arg_max(e, a, b)` gives `e`, `a` and `b` (with `*` every column),
 /// `take_any(a, b)` `a` and `b`, `percentiles(x, 50, 90)` `percentile_x_50`
 /// and `percentile_x_90`; one that gives a value its name.
-pub(in crate::kql) open spec fn agg_names(t: Tabled, c: super::super::super::tree::Call) -> Seq<Text> {
+pub(in crate::kql) open spec fn agg_names(t: Tabled, c: super::super::super::tree::Call) -> Seq<
+    Text,
+> {
     let name = c.name@;
     let arg_name = |i: int|
         if 0 <= i < c.args@.len() {
@@ -594,9 +611,10 @@ pub(in crate::kql) open spec fn several_of(
                                     Some(p) => if values.len() == 0 {
                                         got[i] == Value::Missing
                                     } else {
-                                        estimated(q, percentile(in_order(values), p, Method::Nearest))(
-                                            Ok(#[trigger] got[i]),
-                                        )
+                                        estimated(
+                                            q,
+                                            percentile(in_order(values), p, Method::Nearest),
+                                        )(Ok(#[trigger] got[i]))
                                     },
                                     None => true,
                                 },
@@ -627,9 +645,12 @@ pub(in crate::kql) open spec fn several_of(
                             )
                         } else {
                             exists|i: int| #[trigger]
-                                counted.contains(i) && (forall|j: int|
-                                    #[trigger] counted.contains(j) ==> !better(xs[j]->Ok_0, xs[i]->Ok_0, greatest))
-                                    && f == Ok::<Seq<Value>, Stop>(
+                                counted.contains(i) && (forall|j: int| #[trigger]
+                                    counted.contains(j) ==> !better(
+                                        xs[j]->Ok_0,
+                                        xs[i]->Ok_0,
+                                        greatest,
+                                    )) && f == Ok::<Seq<Value>, Stop>(
                                     seq![xs[i]->Ok_0] + row_values(t, rows[i], names.drop_first()),
                                 )
                         }
@@ -747,7 +768,12 @@ pub(in crate::kql) open spec fn one_name(c: super::super::super::tree::Call) -> 
 }
 
 /// The names the first `n` aggregates give, before they are numbered apart.
-pub(in crate::kql) open spec fn aggregate_names(t: Tabled, aggs: Seq<Item>, taken: Seq<(Text, Type)>, n: nat) -> Seq<Seq<Text>>
+pub(in crate::kql) open spec fn aggregate_names(
+    t: Tabled,
+    aggs: Seq<Item>,
+    taken: Seq<(Text, Type)>,
+    n: nat,
+) -> Seq<Seq<Text>>
     decreases n,
 {
     if 0 < n <= aggs.len() {
@@ -859,7 +885,10 @@ pub(in crate::kql) open spec fn is_grouping(
             0 <= g < groups.len() && 0 <= k < m < groups[g].len() ==> #[trigger] groups[g][k]
                 < #[trigger] groups[g][m] && same_keys(ks[groups[g][k]], ks[groups[g][m]])
         &&& forall|g: int, h: int|
-            0 <= g < h < groups.len() ==> !same_keys(ks[(#[trigger] groups[g])[0]], ks[(#[trigger] groups[h])[0]])
+            0 <= g < h < groups.len() ==> !same_keys(
+                ks[(#[trigger] groups[g])[0]],
+                ks[(#[trigger] groups[h])[0]],
+            )
         &&& forall|i: int| 0 <= i < n ==> #[trigger] in_a_group(groups, i)
     }
 }
@@ -910,15 +939,16 @@ pub(in crate::kql) open spec fn aggregate_at(
 }
 
 /// A row of a `summarize`: its keys, then its aggregates' columns.
-pub(in crate::kql) open spec fn summary_row(
-    names: Seq<Text>,
-    values: Seq<Value>,
-    n: nat,
-) -> Record
+pub(in crate::kql) open spec fn summary_row(names: Seq<Text>, values: Seq<Value>, n: nat) -> Record
     decreases n,
 {
     if 0 < n <= names.len() && n <= values.len() {
-        set_value(Map::empty(), summary_row(names, values, (n - 1) as nat), names[n - 1], values[n - 1])
+        set_value(
+            Map::empty(),
+            summary_row(names, values, (n - 1) as nat),
+            names[n - 1],
+            values[n - 1],
+        )
     } else {
         Seq::empty()
     }
@@ -1009,8 +1039,8 @@ pub(in crate::kql) open spec fn aggregate_type(name: Text) -> Type {
         == "count_distinct"@ || name == "count_distinctif"@ {
         Type::Long
     } else if name == "avg"@ || name == "avgif"@ || name == "stdev"@ || name == "stdevif"@ || name
-        == "stdevp"@ || name == "variance"@ || name == "varianceif"@ || name == "variancep"@
-        || name == "variancepif"@ {
+        == "stdevp"@ || name == "variance"@ || name == "varianceif"@ || name == "variancep"@ || name
+        == "variancepif"@ {
         Type::Real
     } else if name == "make_list"@ || name == "makelist"@ || name == "make_list_if"@ || name
         == "make_set"@ || name == "makeset"@ || name == "make_set_if"@ {
@@ -1127,7 +1157,18 @@ pub(in crate::kql) open spec fn summarized(q: Asked, before: Tabled, s: Stage) -
                                         xs: Seq<Seq<Seq<Fate<Value>>>>,
                                         vs: Seq<Seq<Fate<Seq<Value>>>>,
                                     | #[trigger]
-                                        summary_of(q, before, s, rows, names, ks, groups, xs, vs, f),
+                                        summary_of(
+                                            q,
+                                            before,
+                                            s,
+                                            rows,
+                                            names,
+                                            ks,
+                                            groups,
+                                            xs,
+                                            vs,
+                                            f,
+                                        ),
                         ),
                     ),
                     given: before.given,
