@@ -512,7 +512,7 @@ fn named(of: &Json, into: &mut Vec<(Vec<String>, String)>) {
                 let steps = steps.iter().map(Json::to_compact).collect();
                 into.push((steps, of.to_compact()));
             }
-            for (_, one) in members.iter() {
+            for (_, one) in members {
                 named(one, into);
             }
         }

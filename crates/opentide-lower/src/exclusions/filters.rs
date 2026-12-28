@@ -516,7 +516,6 @@ proof fn lemma_same_but_plans(a: formal::Json, b: formal::Json, m: means::Module
         r matches Ok(it) ==> beside_module(lowered, it),
         r is Ok ==> forall|k: int| 0 <= k < entries@.len() ==> meaning::sent_within((#[trigger] entries@[k]).1, 16),
 )]
-#[expect(clippy::too_many_lines, reason = "the proof stands with what it is of")]
 pub fn filtered(
     lowered: Lowered,
     entries: &[(Entry, Filter)],
@@ -630,9 +629,7 @@ fn read_entries<'e>(
     ))]
     while i < entries.len() {
         let (entry, clause) = &entries[i];
-        let Some(test) = read.clause(clause, 16) else {
-            return None;
-        };
+        let test = read.clause(clause, 16)?;
         names.push(entry);
         proof_decl! { let ghost was = tests@; }
         tests.push(test);
