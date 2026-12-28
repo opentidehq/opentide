@@ -707,7 +707,7 @@ impl Lower<'_> {
                 r
             }
             Says::Null => Cond::none(),
-            Says::Field { .. } | Says::Unnamed(_) => self.field_holds(node),
+            Says::Field { .. } => self.field_holds(node),
             _ => {
                 let r = Cond::sure(self.unread(node));
                 proof! {
@@ -729,7 +729,7 @@ impl Lower<'_> {
     #[verus_verify(external_body)]
     #[verus_spec(r =>
         requires
-            node.says is Field || node.says is Unnamed,
+            node.says is Field,
             old(self).asking == node.at,
         ensures
             final(self).goes_on(*old(self)),
@@ -1287,6 +1287,11 @@ mod tests {
     #[test]
     fn a_whole_number_is_the_nearest_double() {
         assert_eq!(super::real(-3).to_bits(), (-3.0_f64).to_bits());
+        // One that a `float` does not hold.
+        assert_eq!(
+            super::real(16_777_217).to_bits(),
+            16_777_217.0_f64.to_bits()
+        );
         // Halfway between two doubles: the even one.
         let near = 9_007_199_254_740_992.0_f64;
         assert_eq!(super::real((1 << 53) + 1).to_bits(), near.to_bits());
