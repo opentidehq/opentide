@@ -7,12 +7,20 @@ use opentide_eql::reading::{Key, Length, Sequence as Matched, Term as Written};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Record;
 use vstd::prelude::*;
 
 use super::Work;
+#[cfg(verus_keep_ghost)]
+use super::category_field;
+#[cfg(verus_keep_ghost)]
+use super::meaning::steps::{is_of_asked, is_of_step, keys_at, time_of};
 #[cfg(verus_keep_ghost)]
 use super::nodes::{
     Turned, apart_from, around, count_said, held, is_apart_from, is_asked, is_numbered,
@@ -22,9 +30,17 @@ use super::nodes::{
     present_from, row_at, tells_always, tie_column, time_column, until_said, where_of,
 };
 use super::parts::{conjuncts, is_shared, open_or, too_deep};
+#[cfg(verus_keep_ghost)]
+use super::read::{both, drafts, lemma_placed, lemma_same};
 use super::steps::{
     By, KeyAsked, KeyedCategory, any_optional, may_be_missing, missing_key, name_of, need_alike,
     of_keys, optional_key, step_name,
+};
+#[cfg(verus_keep_ghost)]
+use super::steps::{
+    are_asked, are_categories, are_fields, are_paired, are_taken_apart, asks_no_time, has_keys,
+    have_brackets, is_named, lemma_asks_own, lemma_is_step, needed_of, none_optional,
+    none_rewritten,
 };
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -98,9 +114,44 @@ impl Work<'_, '_> {
         }
         self.placed(plan, at)
     }
+}
 
+#[verus_verify]
+impl Work<'_, '_> {
     /// The events of a step, of which each other step asks what it asks of their keys.
-    // unproved(pending #5241)
+    #[verus_spec(r =>
+        with
+            Ghost(shared): Ghost<Seq<Key>>,
+            Ghost(terms): Ghost<Seq<Written>>,
+        requires
+            old(self).lower.renamed is None,
+            n < terms.len(),
+            *term == terms[n as int],
+            have_brackets(terms),
+            are_fields(shared, terms),
+            are_paired(shared, terms),
+            none_rewritten(shared, terms),
+            asks_no_time(category_field(old(self).context), shared, terms, n as int),
+            !optional ==> none_optional(shared, terms),
+            is_named(by.names@, keys_at(shared, terms[n as int])),
+            by.needed@ == needed_of(shared, terms, n as int),
+            are_categories(categories@, category_field(old(self).context), shared, terms),
+            are_asked(of_keys@, shared, terms),
+        ensures
+            final(self).goes_on(*old(self)),
+            drafts(r, old(self).names(), old(self).event_asks(shared, terms, n as int, *by, optional)),
+            forall|w: World, row: Record|
+                #![trigger old(self).event_asks(shared, terms, n as int, *by, optional)(w, row)]
+                time_of(old(self).log_of(w), row) is Some && are_taken_apart(
+                    old(self).log_of(w),
+                    keys_at(shared, terms[n as int]),
+                    row,
+                ) ==> (old(self).event_asks(shared, terms, n as int, *by, optional)(w, row) && has_keys(
+                    old(self).log_of(w),
+                    keys_at(shared, terms[n as int]),
+                    row,
+                )) == is_of_step(old(self).log_of(w), shared, terms, n as int, row),
+    )]
     fn events_of_step(
         &mut self,
         term: &Written,
@@ -110,15 +161,62 @@ impl Work<'_, '_> {
         categories: &[KeyedCategory<'_>],
         of_keys: &[KeyAsked<'_>],
     ) -> Plan {
+        proof_decl! {
+            let ghost was = *self;
+            let ghost names = self.names();
+            let ghost own = self.step_asks(*term, *by, optional, true);
+            let ghost mut now = own;
+        }
+        proof! {
+            assert(by.names@.len() == by.needed@.len());
+            assert(term.events is Some);
+        }
         let events = self.step(term, by, optional, true);
         // A missing event is not asked what the others ask of their keys.
         let events = if term.missing {
             events
         } else {
+            proof_decl! { let ghost mid = *self; }
+            proof! {
+                assert forall|w: World, row: Record| admits(w.module, w.env) && #[trigger] own(w, row)
+                    implies is_of_asked(mid.log_of(w), shared, terms[n as int], terms[n as int], row) by {
+                    lemma_asks_own(was, w, row, shared, *term, *by, optional, true);
+                    assert(mid.log_of(w) == was.log_of(w));
+                }
+            }
+            proof_with! { Ghost(shared), Ghost(terms), Ghost(own) }
             let events = self.with_categories(events, n, by, categories);
-            self.with_keys(events, n, by, of_keys)
+            proof_decl! { let ghost asked = both(own, mid.of_asked(shared, terms, n as int)); }
+            proof_with! { Ghost(shared), Ghost(terms), Ghost(asked) }
+            let events = self.with_keys(events, n, by, of_keys);
+            proof! { now = both(asked, mid.meets_all(shared, terms, n as int)); }
+            proof! {
+                assert forall|w: World, row: Record| admits(w.module, w.env) implies #[trigger] now(w, row)
+                    == was.event_asks(shared, terms, n as int, *by, optional)(w, row) by {
+                    assert(mid.log_of(w) == was.log_of(w));
+                    assert(mid.of_asked(shared, terms, n as int)(w, row) == was.of_asked(shared, terms, n as int)(w, row));
+                    assert(mid.meets_all(shared, terms, n as int)(w, row) == was.meets_all(shared, terms, n as int)(w, row));
+                }
+            }
+            events
         };
-        self.placed(events, term.at)
+        let r = self.placed(events, term.at);
+        proof! {
+            let all = was.event_asks(shared, terms, n as int, *by, optional);
+            lemma_same(events, names, now, all);
+            lemma_placed(r.formal(), events, names, all);
+            assert forall|w: World, row: Record|
+                #![trigger was.event_asks(shared, terms, n as int, *by, optional)(w, row)]
+                time_of(was.log_of(w), row) is Some && are_taken_apart(
+                    was.log_of(w),
+                    keys_at(shared, terms[n as int]),
+                    row,
+                ) implies (all(w, row) && has_keys(was.log_of(w), keys_at(shared, terms[n as int]), row))
+                    == is_of_step(was.log_of(w), shared, terms, n as int, row) by {
+                lemma_is_step(was, w, row, shared, terms, n as int, *by, optional);
+            }
+        }
+        r
     }
 }
 

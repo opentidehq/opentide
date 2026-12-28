@@ -86,6 +86,10 @@ pub mod mirrored;
 #[cfg(verus_keep_ghost)]
 pub mod passes;
 
+/// The table of each step has just the events that the step reads.
+#[cfg(verus_keep_ghost)]
+pub mod tables;
+
 verus! {
 
 // The columns a request names.
