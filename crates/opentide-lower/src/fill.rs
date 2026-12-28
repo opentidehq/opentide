@@ -68,7 +68,7 @@ pub closed spec fn formal(self) -> formal::Json {
     pub fn read(text: &str) -> Result<Self, usize> {
         match read_text(text) {
             Ok(of) => Ok(Self(of)),
-            Err(at) => Err(at),
+            Err(wrong) => Err(wrong.at),
         }
     }
 
