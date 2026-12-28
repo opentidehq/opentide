@@ -636,6 +636,7 @@ pub fn network(text: &str) -> bool {
 }
 
 /// Whether a text could be a version: `10`, `1.2.3`, `1.0.0-beta`, `2.1+build`.
+// unproved(library): `str::split_once` and `str::split`.
 pub fn versioned(text: &str) -> bool {
     let numbers = |of: &str| {
         of.split('.')
