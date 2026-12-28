@@ -13,8 +13,8 @@ use super::compared_proof::{
     all_tested_as, asked, compared_any, equal_premise, equal_truth, held, held_each, is_finer,
     lemma_all_pairs, lemma_box_asks, lemma_equal_boxed, lemma_held_one, lemma_held_read,
     lemma_ip_worth, lemma_outright, lemma_read_beside, lemma_read_constant, lemma_readings_worth,
-    lemma_same_held, lemma_same_worth, lemma_tests_say, readings_of, tests_these, texts_read,
-    usual_op,
+    lemma_same_held, lemma_same_worth, lemma_tests_say, readings_of, single_test, terms_of,
+    tests_these, texts_read, usual_op,
 };
 use super::condition::turned;
 use super::expr::{Lower, Stands, constant, pure, terms};
@@ -228,6 +228,15 @@ fn date_or_address(left: Val, operator: Compare, right: Val, time: bool) -> Pred
 #[verus_verify]
 #[verus_spec(r =>
     ensures
+        exists|first: Predicate|
+            #[trigger] tests_these(
+                r,
+                first,
+                of.term,
+                op,
+                terms_of(values@),
+                single_test(of, values@),
+            ),
         forall|m: means::Op, w: World, at: Scope, v: Value, vs: Seq<Value>|
             #![trigger stays_truth(w, r, at, compared_any(w.env, w.module.tokenizers, m, v, vs))]
             usual_op(op, m) && held(w, at, of, v) && held_each(w, at, values@, vs)
@@ -246,7 +255,10 @@ pub(super) fn test(of: Val, op: Op, values: Vec<Val>) -> Predicate {
         first
     };
     proof! {
+        assert(written =~= terms_of(given));
         assert(tests_these(r, made, tested.term, asked_for, written, single));
+        assert(single == single_test(tested, given));
+        assert(tests_these(r, made, tested.term, asked_for, terms_of(given), single_test(tested, given)));
         assert forall|m: means::Op, w: World, at: Scope, v: Value, vs: Seq<Value>|
             #![trigger stays_truth(w, r, at, compared_any(w.env, w.module.tokenizers, m, v, vs))]
             usual_op(asked_for, m) && held(w, at, tested, v) && held_each(w, at, given, vs) implies stays_truth(

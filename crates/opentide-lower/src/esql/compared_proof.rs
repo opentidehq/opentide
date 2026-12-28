@@ -130,6 +130,17 @@ pub(super) open spec fn usual_op(op: Op, m: means::Op) -> bool {
     &&& crate::made::op_says(op, m)
 }
 
+/// The terms of some values.
+pub(super) open spec fn terms_of(of: Seq<Val>) -> Seq<Term> {
+    of.map_values(|x: Val| x.term)
+}
+
+/// Whether the test of a value against these takes one element: where one of
+/// them may be a list.
+pub(super) open spec fn single_test(of: Val, values: Seq<Val>) -> bool {
+    !of.one || exists|i: int| 0 <= i < values.len() && !(#[trigger] values[i]).one
+}
+
 /// `r` is the test of `of` against these values, unknown where there is none,
 /// and of one element where `single` says so.
 pub(super) open spec fn tests_these(

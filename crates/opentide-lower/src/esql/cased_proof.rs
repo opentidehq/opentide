@@ -1,0 +1,258 @@
+//! The proofs of comparisons and patterns of what `TO_LOWER` and `TO_UPPER`
+//! give.
+
+#[cfg(verus_keep_ghost)]
+use crate::form::{Choice, Chosen as _, Op, Predicate, Term, Value as _};
+#[cfg(verus_keep_ghost)]
+use crate::made::{
+    Reads as _, compares, each, lemma_plain_options, lemma_test, put_in, says, says_term,
+};
+#[cfg(verus_keep_ghost)]
+use crate::told::exact::only;
+#[cfg(verus_keep_ghost)]
+use crate::told::filled::{elsewhere, stays_truth, stays_worth};
+#[cfg(verus_keep_ghost)]
+use crate::told::worth;
+#[cfg(verus_keep_ghost)]
+use crate::words::{Elements, Truth as Word};
+#[cfg(verus_keep_ghost)]
+use opentide_esql::reading::{Expr, Says};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::test::{compare, said};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::fold;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::truth::{Truth, not};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Text, Value, one};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::Case;
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use super::compared_proof::{compared_to, lemma_any_one, lemma_one_twice, unlisted};
+#[cfg(verus_keep_ghost)]
+use super::meaning::{self, Asked};
+
+verus! {
+
+/// Whether a text is in lower case (`lower`), or in upper case, as Rust writes
+/// each.
+pub uninterp spec fn in_case_of(says: Text, lower: bool) -> bool;
+
+pub(super) open spec fn ascii_text(s: Text) -> bool {
+    forall|i: int| 0 <= i < s.len() ==> ((#[trigger] s[i]) as u32) < 128
+}
+
+/// Whether an expression is a call of `TO_LOWER` (`lower`), or of `TO_UPPER`.
+pub(super) open spec fn casing_of(of: Expr, lower: bool) -> bool {
+    of.says matches Says::Call(c) && c.name@ == if lower {
+        "to_lower"@
+    } else {
+        "to_upper"@
+    }
+}
+
+/// What a comparison of `TO_LOWER(x)` or `TO_UPPER(x)` with a text gives: one
+/// right under a `NOT` what the `not` of it gives back.
+pub(super) open spec fn cased_said(
+    q: Asked,
+    casing: Expr,
+    x: Value,
+    s: Text,
+    differ: bool,
+    under_not: bool,
+) -> Truth {
+    if under_not {
+        not(meaning::cased_equals(q, casing, x, s, !differ))
+    } else {
+        meaning::cased_equals(q, casing, x, s, differ)
+    }
+}
+
+/// What the lowering takes of the engine for a text beside a casing:
+///
+/// - `TO_LOWER` and `TO_UPPER` leave the text as it is exactly where Rust does.
+/// - For a text of ASCII, the engine finds a value with a letter past ASCII
+///   equal to it exactly where the module's test does, which folds ASCII alone
+///   (`WHERE TO_LOWER(s) == "k"` with `s` the Kelvin sign keeps nothing).
+/// - For any other text, the box answers as `==` does: unknown of no value and
+///   of several.
+pub(super) open spec fn agrees_cased(q: Asked, casing: Expr, x: Value, s: Text, lower: bool) -> bool {
+    &&& meaning::unchanged(q, casing, s) == in_case_of(s, lower)
+    &&& ascii_text(s) ==> (one(x) matches Value::Str(v) ==> (meaning::foreign(v)
+        ==> meaning::as_truth(
+        meaning::boxed(q, "equal in any case"@, seq![one(x), Value::Str(s)]),
+    ) == said(fold(Case::Ascii, v) == fold(Case::Ascii, s))))
+    &&& !ascii_text(s) ==> meaning::as_truth(
+        meaning::boxed(q, "equal in any case"@, seq![x, Value::Str(s)]),
+    ) == meaning::alike(q, x, s)
+}
+
+/// The test of `==` that folds ASCII says what `meaning` says, and its `!=` the
+/// `not` of it.
+pub(super) proof fn lemma_cased_test(
+    w: World,
+    q: Asked,
+    r: Predicate,
+    of: Term,
+    value: Term,
+    single: bool,
+    negated: bool,
+    first: Predicate,
+    mid: Predicate,
+    op: Op,
+    at: Scope,
+    v: Value,
+    s: Text,
+)
+    requires
+        q.env == w.env,
+        op matches Op::Eq(Some(case)) && case.formal() == Case::Ascii.formal(),
+        compares(
+            first.formal(),
+            of.formal(),
+            op,
+            each(seq![value]),
+            Word::Unknown.formal(),
+        ),
+        single ==> put_in(first.formal(), "elements"@, Elements::Single.chosen(), mid.formal()),
+        !single ==> mid.formal() == first.formal(),
+        negated ==> put_in(mid.formal(), "negated"@, opentide_semantics::json::Json::Bool(true), r.formal()),
+        !negated ==> r.formal() == mid.formal(),
+        stays_worth(w, of, at, v),
+        stays_worth(w, value, at, Value::Str(s)),
+        !single ==> !(one(v) is List),
+        ascii_text(s),
+        one(v) matches Value::Str(t) ==> (meaning::foreign(t) ==> meaning::as_truth(
+            meaning::boxed(q, "equal in any case"@, seq![one(v), Value::Str(s)]),
+        ) == said(fold(Case::Ascii, t) == fold(Case::Ascii, s))),
+    ensures
+        stays_truth(w, r, at, meaning::negate_if(negated, meaning::alike(q, v, s))),
+{
+    reveal_strlit("elements");
+    reveal_strlit("match");
+    reveal_strlit("negated");
+    reveal_strlit("both_missing");
+    reveal_strlit("as");
+    let t = meaning::negate_if(negated, meaning::alike(q, v, s));
+    let listed = each(seq![value]);
+    let missing = Word::Unknown.formal();
+    assert forall|here: Scope| #[trigger] elsewhere(here, at) implies crate::told::exact::may_be(
+        w,
+        r,
+        here,
+        only(t),
+    ) by {
+        assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies crate::told::exact::comes_to(
+            w,
+            p,
+            here,
+            only(t),
+        ) by {
+            lemma_plain_options(first.formal(), of.formal(), op, listed, missing);
+            lemma_test(first.formal(), r.formal(), of.formal(), op, listed, missing, p);
+            Elements::Single.lemma_reads();
+            Word::Unknown.lemma_reads();
+            Case::Ascii.lemma_reads();
+            let test = p->Test_0;
+            assert(worth(w, of, here, v));
+            assert(says_term(of.formal(), test.test));
+            assert(listed->List_0[0] == value.formal());
+            assert(says_term(listed->List_0[0], test.values[0]));
+            assert(worth(w, value, here, Value::Str(s)));
+            crate::told::exact::lemma_test_comes(w, test, here, v, seq![Value::Str(s)]);
+            lemma_folded_says(w, q, test, single, negated, v, s);
+        }
+    }
+}
+
+/// What that test says of the values.
+proof fn lemma_folded_says(
+    w: World,
+    q: Asked,
+    p: means::Test,
+    single: bool,
+    negated: bool,
+    v: Value,
+    s: Text,
+)
+    requires
+        q.env == w.env,
+        p.op is Eq,
+        p.case == means::Choice::Set(Case::Ascii),
+        p.convert is None,
+        p.elements == means::Choice::Set(
+            if single {
+                Elements::Single
+            } else {
+                Elements::Any
+            },
+        ),
+        p.matches == means::Choice::Set(opentide_semantics::words::Quantor::Any),
+        p.negated == means::Choice::Set(negated),
+        p.missing == means::Choice::Set(Truth::Unknown),
+        p.both_missing == p.missing,
+        !single ==> !(one(v) is List),
+        ascii_text(s),
+        one(v) matches Value::Str(t) ==> (meaning::foreign(t) ==> meaning::as_truth(
+            meaning::boxed(q, "equal in any case"@, seq![one(v), Value::Str(s)]),
+        ) == said(fold(Case::Ascii, t) == fold(Case::Ascii, s))),
+    ensures
+        opentide_semantics::test::test(w.env, w.module.tokenizers, p, v, seq![Value::Str(s)])
+            == meaning::negate_if(negated, meaning::alike(q, v, s)),
+{
+    reveal(opentide_semantics::test::test);
+    let e = w.env;
+    let own = w.module.tokenizers;
+    let how = if single {
+        Elements::Single
+    } else {
+        Elements::Any
+    };
+    let given = seq![Value::Str(s)];
+    let against = opentide_semantics::test::compared_with(given, how);
+    assert(one(Value::Str(s)) == Value::Str(s));
+    if single {
+        assert(against =~= given);
+    } else {
+        let parts = given.map_values(
+            |x: Value|
+                match one(x) {
+                    Value::List(items) => if items.len() == 0 {
+                        seq![Value::Missing]
+                    } else {
+                        items
+                    },
+                    x => seq![x],
+                },
+        );
+        assert(parts =~= seq![seq![Value::Str(s)]]);
+        reveal_with_fuel(Seq::flatten, 2);
+        assert(parts.drop_first() =~= Seq::<Seq<Value>>::empty());
+        assert(against =~= given);
+    }
+    let x = one(v);
+    let tested = if single && x is List {
+        Value::Missing
+    } else {
+        x
+    };
+    let theirs = against.map_values(|y: Value| compare(e, own, p, tested, y));
+    let out = compare(e, own, p, tested, Value::Str(s));
+    assert(theirs =~= seq![out]);
+    lemma_any_one(out);
+    assert(!meaning::foreign(s)) by {
+        assert forall|i: int| 0 <= i < s.len() implies !((#[trigger] s[i]) as u32 > 127) by {}
+    }
+    lemma_one_twice(v);
+    assert(out == meaning::alike(q, v, s));
+}
+
+} // verus!

@@ -9,6 +9,8 @@
 mod arithmetic;
 mod call;
 mod cased;
+#[cfg(verus_keep_ghost)]
+mod cased_proof;
 mod coded;
 mod compared;
 #[cfg(verus_keep_ghost)]
