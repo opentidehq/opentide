@@ -12,11 +12,56 @@
 pub(super) mod reads;
 
 use opentide_core::ByteSpan;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Env, Fate, Scope, Stop, each, taken};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::function::{
+    call, captured as captured_of, function, group_text, numbered_group, swapped,
+};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module::CaptureGroup;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::{Asks, read_pattern, regex_matches, split as split_at_each};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Text, Value, one};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::NoMatch;
+use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use super::meaning::calls::{extracted, extracted_all, split_text};
+#[cfg(verus_keep_ghost)]
+use super::meaning::texts::text_of as meant;
+#[cfg(verus_keep_ghost)]
+use super::meaning::values::{anything, bind, mapped, of_all};
 use super::convert::{converted, member, nth, text_of, whole_of, without_flag};
 use super::rows::{given, made};
 use super::tree::{Argument, Expr, Says};
 use super::types::Type;
+#[cfg(verus_keep_ghost)]
+use crate::called::{lemma_calls, made_call};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+#[cfg(verus_keep_ghost)]
+use crate::made::{plainly, says_term};
+#[cfg(verus_keep_ghost)]
+use crate::told::lemma_each;
+#[cfg(verus_keep_ghost)]
+use crate::told::outcomes::drafts::{lemma_call_worth_any, lemma_wider_worth_any};
+#[cfg(verus_keep_ghost)]
+use crate::told::outcomes::{
+    Comes, called, drawn, in_order, just, nothing_own, of_each, worth_any,
+};
+#[cfg(verus_keep_ghost)]
+use reads::{
+    constant_text, lemma_comes_all, lemma_comes_through, lemma_made_capture,
+    lemma_made_capture_all, lemma_made_coalesce, lemma_made_replace_text, lemma_made_split,
+    lemma_of_values, lemma_single, lemma_text_worth, lemma_two, texts,
+};
 use crate::form::{Constant, Op, Predicate, Term, int, list};
 use crate::profile::Profile;
 use crate::session::is_among;
@@ -26,8 +71,29 @@ use crate::words::{Case, Dialect, Truth};
 const MOST_POINTS: i64 = 10_000;
 
 /// A text that is `""` where it has none.
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        forall|w: World, at: Scope, may: Comes| #[trigger] worth_any(w, of, at, may)
+            && (forall|f: Fate<Value>| #[trigger] may(f) ==> (f matches Ok(v) ==> v is Str || v is Missing))
+            ==> worth_any(w, r, at, mapped_text(may)),
+)]
 pub(super) fn or_empty(of: Term) -> Term {
-    Term::call("coalesce", vec![of, Term::text("")])
+    let empty = Term::text("");
+    proof_decl! { let ghost none = empty; }
+    let given = vec![of, empty];
+    proof_decl! { let ghost args = given@; }
+    let r = Term::call("coalesce", given);
+    proof! {
+        assert(args =~= seq![of, none]);
+        lemma_made_coalesce(r, args);
+        assert forall|w: World, at: Scope, may: Comes| #[trigger] worth_any(w, of, at, may)
+            && (forall|f: Fate<Value>| #[trigger] may(f) ==> (f matches Ok(v) ==> v is Str || v is Missing))
+            implies worth_any(w, r, at, mapped_text(may)) by {
+            lemma_or_empty(w, r, of, none, at, may);
+        }
+    }
+    r
 }
 
 /// `substring(of, start, count)`; `None` for a start below 0.
@@ -96,11 +162,34 @@ fn slice_length(from: i64, to: i64) -> Option<i64> {
 }
 
 /// `split(of, by)`, by a text that the query writes and that is not empty.
+#[verus_spec(r =>
+    ensures
+        r matches Some(x) ==> plainly(x.formal()) && (constant_text(by) matches Some(sep)
+            && forall|w: World, at: Scope, s: Comes, args: Seq<Comes>|
+                args.len() == 2 && texts(s) && #[trigger] worth_any(w, of, at, s)
+                    && worth_any(w, by, at, just(Value::Str(sep)))
+                    ==> #[trigger] worth_any(w, x, at, split_text(s, just(Value::Str(sep)), args))),
+)]
 pub(super) fn split(of: Term, by: Term) -> Option<Term> {
     if text_of(&by)?.is_empty() {
         return None;
     }
-    Some(Term::call("split", vec![of, by]))
+    proof_decl! { let ghost (a, b) = (of, by); }
+    let given = vec![of, by];
+    proof_decl! { let ghost given_as = given@; }
+    let x = Term::call("split", given);
+    proof! {
+        let sep = constant_text(b)->0;
+        assert(given_as =~= seq![a, b]);
+        lemma_made_split(x, given_as);
+        assert forall|w: World, at: Scope, s: Comes, args: Seq<Comes>|
+            args.len() == 2 && texts(s) && #[trigger] worth_any(w, a, at, s)
+                && worth_any(w, b, at, just(Value::Str(sep)))
+                implies #[trigger] worth_any(w, x, at, split_text(s, just(Value::Str(sep)), args)) by {
+            lemma_split(w, x, a, b, at, s, sep, args);
+        }
+    }
+    Some(x)
 }
 
 /// `split(of, by, which)`: one of the parts, as a list.
@@ -121,8 +210,36 @@ pub(super) fn replaces_nothing(what: &Term) -> Option<bool> {
 }
 
 /// `replace_string(of, what, by)`.
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        forall|w: World, at: Scope, s: Comes, x: Comes, n: Comes|
+            #![trigger worth_any(w, of, at, s), worth_any(w, what, at, x), worth_any(w, by, at, n)]
+            texts(s) && texts(x) && texts(n) && worth_any(w, of, at, s) && worth_any(w, what, at, x)
+                && worth_any(w, by, at, n)
+                ==> worth_any(w, r, at, of_all(seq![s, x, n], |v: Seq<Value>| swapped_of(v))),
+)]
 pub(super) fn replace_string(of: Term, what: Term, by: Term) -> Term {
-    Term::call("replace", vec![of, what, by]).with("case", Case::Exact)
+    proof_decl! { let ghost (a, b, c) = (of, what, by); }
+    let given = vec![of, what, by];
+    proof_decl! { let ghost args = given@; }
+    let first = Term::call("replace", given);
+    proof_decl! { let ghost called_as = first; }
+    let r = first.with("case", Case::Exact);
+    proof! {
+        reveal_strlit("case");
+        reveal_strlit("row");
+        assert(args =~= seq![a, b, c]);
+        lemma_made_replace_text(called_as, r, args);
+        assert forall|w: World, at: Scope, s: Comes, x: Comes, n: Comes|
+            #![trigger worth_any(w, a, at, s), worth_any(w, b, at, x), worth_any(w, c, at, n)]
+            texts(s) && texts(x) && texts(n) && worth_any(w, a, at, s) && worth_any(w, b, at, x)
+                && worth_any(w, c, at, n)
+                implies worth_any(w, r, at, of_all(seq![s, x, n], |v: Seq<Value>| swapped_of(v))) by {
+            lemma_replace_text(w, r, args, at, seq![s, x, n]);
+        }
+    }
+    r
 }
 
 /// `replace_regex(of, what, new)` and `replace(what, new, of)`.
@@ -177,6 +294,11 @@ fn replaced(of: Term, pattern: &str, new: &str) -> Term {
 }
 
 /// The letter case that a pattern's flag asks for, and the pattern without it.
+#[verus_spec(r =>
+    ensures
+        flagged(pattern@) ==> r.0 == Case::Simple && pattern@ == "(?i)"@ + r.1@,
+        !flagged(pattern@) ==> r.0 == Case::Exact && r.1@ == pattern@,
+)]
 fn split_flag(pattern: &str) -> (Case, &str) {
     match without_flag(pattern) {
         Some(rest) => (Case::Simple, rest),
@@ -184,20 +306,73 @@ fn split_flag(pattern: &str) -> (Case, &str) {
     }
 }
 
-/// One group of a pattern's first match, `""` without one.
+/// One group of a pattern's first match, `""` without one. A pattern with the
+/// flag `(?i)` is read without it, its letter case given.
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        group >= 0 && !flagged(pattern@) ==> forall|w: World, at: Scope, s: Comes|
+            texts(s) && #[trigger] worth_any(w, text, at, s)
+                ==> worth_any(w, r, at, extracted(s, pattern@, group as nat)),
+)]
 pub(super) fn captured(pattern: &str, group: i64, text: Term) -> Term {
-    let (case, pattern) = split_flag(pattern);
-    captured_by(pattern, case, group, text)
+    let (case, rest) = split_flag(pattern);
+    let r = captured_by(rest, case, group, text);
+    proof! {
+        if group >= 0 && !flagged(pattern@) {
+            assert forall|w: World, at: Scope, s: Comes|
+                texts(s) && #[trigger] worth_any(w, text, at, s)
+                    implies worth_any(w, r, at, extracted(s, pattern@, group as nat)) by {
+                lemma_extracted(s, pattern@, group as nat);
+                lemma_wider_worth_any(w, r, at, first_group(s, pattern@, Case::Exact, group as nat), extracted(s, pattern@, group as nat));
+            }
+        }
+    }
+    r
 }
 
 /// The same, its letter case given.
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        group >= 0 ==> forall|w: World, at: Scope, s: Comes|
+            texts(s) && #[trigger] worth_any(w, text, at, s)
+                ==> worth_any(w, r, at, first_group(s, pattern@, case, group as nat)),
+)]
 pub(super) fn captured_by(pattern: &str, case: Case, group: i64, text: Term) -> Term {
-    let of = Term::call("capture", vec![text])
-        .with("pattern", pattern)
-        .with("dialect", Dialect::Re2)
-        .with("case", case)
-        .with("group", int(group));
-    Term::call("coalesce", vec![of, Term::text("")])
+    proof_decl! { let ghost a = text; }
+    let given = vec![text];
+    proof_decl! { let ghost args = given@; }
+    let first = Term::call("capture", given);
+    proof_decl! { let ghost m0 = first; }
+    let next = first.with("pattern", pattern);
+    proof_decl! { let ghost m1 = next; }
+    let next = next.with("dialect", Dialect::Re2);
+    proof_decl! { let ghost m2 = next; }
+    let next = next.with("case", case);
+    proof_decl! { let ghost m3 = next; }
+    let number = int(group);
+    let of = next.with("group", number);
+    proof_decl! { let ghost taken = of; }
+    let empty = Term::text("");
+    proof_decl! { let ghost none = empty; }
+    let both = vec![of, empty];
+    proof_decl! { let ghost pair = both@; }
+    let r = Term::call("coalesce", both);
+    proof! {
+        assert(args =~= seq![a]);
+        assert(pair =~= seq![taken, none]);
+        lemma_made_coalesce(r, pair);
+        if group >= 0 {
+            lemma_made_capture(m0, m1, m2, m3, taken, args, pattern, case, group as int);
+            assert forall|w: World, at: Scope, s: Comes|
+                texts(s) && #[trigger] worth_any(w, a, at, s)
+                    implies worth_any(w, r, at, first_group(s, pattern@, case, group as nat)) by {
+                lemma_captured(w, r, taken, none, a, at, s, pattern@, case, group as nat);
+            }
+        }
+    }
+    r
 }
 
 /// Whether a pattern has no group of a number.
@@ -217,22 +392,54 @@ pub(super) fn nothing_of(to: Type) -> Term {
 
 /// `extract_all(pattern, of)`. A group that takes no part gives "", which a list
 /// of matches does not say; and several give lists of lists.
+#[verus_spec(r =>
+    ensures
+        r matches Some(x) ==> plainly(x.formal()) && (constant_text(*pattern) matches Some(p)
+            && (!flagged(p) ==> forall|w: World, at: Scope, s: Comes|
+                texts(s) && #[trigger] worth_any(w, of, at, s)
+                    ==> worth_any(w, x, at, extracted_all(s, p)))),
+)]
 pub(super) fn extract_all(pattern: &Term, of: Term) -> Option<Term> {
     let pattern = text_of(pattern)?;
+    proof_decl! { let ghost written = pattern@; }
     if groups(pattern) != 1 || may_skip_the_group(pattern) {
         return None;
     }
     let (case, pattern) = split_flag(pattern);
-    let of = Term::call("capture", vec![of])
-        .with("pattern", pattern)
-        .with("dialect", Dialect::Re2)
-        .with("case", case)
-        .with("group", int(1))
-        .with("all", true);
-    Some(of)
+    proof_decl! { let ghost a = of; }
+    let given = vec![of];
+    proof_decl! { let ghost args = given@; }
+    let first = Term::call("capture", given);
+    proof_decl! { let ghost m0 = first; }
+    let next = first.with("pattern", pattern);
+    proof_decl! { let ghost m1 = next; }
+    let next = next.with("dialect", Dialect::Re2);
+    proof_decl! { let ghost m2 = next; }
+    let next = next.with("case", case);
+    proof_decl! { let ghost m3 = next; }
+    let next = next.with("group", int(1));
+    proof_decl! { let ghost m4 = next; }
+    let x = next.with("all", true);
+    proof! {
+        reveal_strlit("all");
+        reveal_strlit("row");
+        assert(args =~= seq![a]);
+        lemma_made_capture_all(m0, m1, m2, m3, m4, x, args, pattern, case, 1);
+        if !flagged(written) {
+            assert forall|w: World, at: Scope, s: Comes|
+                texts(s) && #[trigger] worth_any(w, a, at, s)
+                    implies worth_any(w, x, at, extracted_all(s, written)) by {
+                lemma_extracted_all(w, x, a, at, s, written);
+            }
+        }
+    }
+    Some(x)
 }
 
 /// Whether a pattern has what may leave a group out of a match.
+// unproved(no-promise): a guess by the characters; what comes of a match is
+// proved of the call, whichever it says.
+#[verus_verify]
 fn may_skip_the_group(pattern: &str) -> bool {
     for c in pattern.chars() {
         if c == '|' || c == '?' || c == '*' || c == '{' {
@@ -335,9 +542,472 @@ pub(super) fn typeof_argument(of: &Expr) -> Option<ByteSpan> {
     }
 }
 
+verus! {
+
+/// Whether a pattern begins with the flag for any letter case.
+pub(in crate::kql) open spec fn flagged(pattern: Text) -> bool {
+    exists|rest: Text| pattern == #[trigger] ("(?i)"@ + rest)
+}
+
+/// A value, and "" for none.
+pub(in crate::kql) open spec fn mapped_text(may: Comes) -> Comes {
+    mapped(
+        may,
+        |v: Value|
+            if v is Missing {
+                Value::Str(Seq::empty())
+            } else {
+                v
+            },
+    )
+}
+
+/// What `replace_string` makes of the texts it is given.
+pub(in crate::kql) open spec fn swapped_of(v: Seq<Value>) -> Value {
+    if meant(v[1]).len() == 0 {
+        Value::Str(meant(v[0]))
+    } else {
+        Value::Str(swapped(meant(v[0]), meant(v[1]), meant(v[2]), Case::Exact, false))
+    }
+}
+
+/// One group of the first match of a pattern, `""` without one.
+pub(in crate::kql) open spec fn first_group(
+    s: Comes,
+    pattern: Text,
+    case: Case,
+    group: nat,
+) -> Comes {
+    bind(
+        s,
+        |s: Value|
+            match regex_matches(Dialect::Re2, pattern, Seq::empty(), case, Asks::First, meant(s)) {
+                Some(matches) => just(
+                    Value::Str(
+                        if matches.len() == 0 {
+                            Seq::empty()
+                        } else {
+                            group_text(numbered_group(matches[0], group))
+                        },
+                    ),
+                ),
+                None => anything(),
+            },
+    )
+}
+
+/// It is what `extract` gives where the pattern has no flag.
+proof fn lemma_extracted(s: Comes, pattern: Text, group: nat)
+    ensures
+        forall|f: Fate<Value>| #[trigger]
+            first_group(s, pattern, Case::Exact, group)(f) ==> extracted(s, pattern, group)(f),
+{
+    assert(first_group(s, pattern, Case::Exact, group) == extracted(s, pattern, group)) by {
+        assert(first_group(s, pattern, Case::Exact, group) =~= extracted(s, pattern, group));
+    }
+}
+
+proof fn lemma_or_empty(w: World, r: Term, of: Term, none: Term, at: Scope, may: Comes)
+    requires
+        made_call(
+            r,
+            means::Function::Coalesce { empty: means::Choice::Set(false) },
+            seq![of, none],
+        ),
+        forall|x: means::Term| #[trigger]
+            says_term(none.formal(), x) ==> x == means::Term::Const(Value::Str(""@)),
+        worth_any(w, of, at, may),
+        forall|f: Fate<Value>| #[trigger] may(f) ==> (f matches Ok(v) ==> v is Str || v is Missing),
+    ensures
+        worth_any(w, r, at, mapped_text(may)),
+{
+    reveal_strlit("");
+    assert(""@ =~= Seq::<char>::empty());
+    let f = means::Function::Coalesce { empty: means::Choice::Set(false) };
+    let empty = Value::Str(Seq::empty());
+    lemma_text_worth(w, none, at, Seq::empty());
+    let parts = seq![may, just(empty)];
+    let more = mapped_text(may);
+    assert forall|out: Fate<Value>| #[trigger]
+        of_each(parts, called(w.env, f, false))(out) implies more(out) by {
+        let module = called(w.env, f, false);
+        let fates = choose|fates: Seq<Fate<Value>>| #[trigger]
+            drawn(parts, fates) && out == match in_order(fates) {
+                Ok(values) => module(values),
+                Err(stop) => Err(stop),
+            };
+        assert(parts[0](fates[0]) && parts[1](fates[1]));
+        lemma_two(fates);
+        assert(may(fates[0]));
+        match fates[0] {
+            Ok(v) => {
+                lemma_first_there(w.env, v, empty);
+                assert(just(
+                    if v is Missing {
+                        empty
+                    } else {
+                        v
+                    },
+                )(out));
+            },
+            Err(stop) => {},
+        }
+    }
+    let args = seq![of, none];
+    assert forall|i: int| 0 <= i < args.len() implies worth_any(
+        w,
+        #[trigger] args[i],
+        at,
+        parts[i],
+    ) by {}
+    lemma_comes_through(w, r, f, args, at, parts, more);
+}
+
+/// `coalesce` of a value and a text is the value where there is one.
+proof fn lemma_first_there(e: Env, v: Value, other: Value)
+    requires
+        !(other is Missing),
+    ensures
+        called(e, means::Function::Coalesce { empty: means::Choice::Set(false) }, false)(
+            seq![v, other],
+        ) == Ok::<Value, Stop>(
+            if v is Missing {
+                other
+            } else {
+                v
+            },
+        ),
+{
+    reveal(call);
+    reveal_with_fuel(Seq::filter, 3);
+    let keep = |x: Value|
+        !(x is Missing) && !(taken(e, means::Choice::<bool>::Set(false)) && x == Value::Str(
+            Seq::empty(),
+        ));
+    let all = seq![v, other];
+    assert(all.drop_last() =~= seq![v]);
+    assert(seq![v].drop_last() =~= Seq::<Value>::empty());
+    assert(seq![v].last() == v);
+    assert(all.last() == other);
+    if v is Missing {
+        assert(all.filter(keep) =~= seq![other]);
+    } else {
+        assert(all.filter(keep) =~= seq![v, other]);
+    }
+}
+
+proof fn lemma_split(
+    w: World,
+    x: Term,
+    of: Term,
+    by: Term,
+    at: Scope,
+    s: Comes,
+    sep: Text,
+    args: Seq<Comes>,
+)
+    requires
+        made_call(x, means::Function::Split, seq![of, by]),
+        worth_any(w, of, at, s),
+        worth_any(w, by, at, just(Value::Str(sep))),
+        texts(s),
+        args.len() == 2,
+    ensures
+        worth_any(w, x, at, split_text(s, just(Value::Str(sep)), args)),
+{
+    let f = means::Function::Split;
+    let b = just(Value::Str(sep));
+    let parts = seq![s, b];
+    let more = split_text(s, b, args);
+    assert forall|out: Fate<Value>| #[trigger]
+        of_each(parts, called(w.env, f, false))(out) implies more(out) by {
+        let module = called(w.env, f, false);
+        let fates = choose|fates: Seq<Fate<Value>>| #[trigger]
+            drawn(parts, fates) && out == match in_order(fates) {
+                Ok(values) => module(values),
+                Err(stop) => Err(stop),
+            };
+        assert(parts[0](fates[0]) && parts[1](fates[1]));
+        lemma_two(fates);
+        assert(s(fates[0]));
+        assert(b(fates[1]));
+        if let Ok(v) = fates[0] {
+            let values = seq![v, Value::Str(sep)];
+            lemma_of_values(w.env, f, values, nothing_own());
+            assert(values.map_values(|v: Value| one(v))[0] == one(v));
+            reveal(function);
+            let list = Value::List(
+                split_at_each(meant(v), sep).map_values(|p: Text| Value::Str(p)),
+            );
+            assert(module(values) == Ok::<Value, Stop>(list));
+            assert(meant(Value::Str(sep)) == sep);
+            assert(just(list)(out));
+        }
+    }
+    let given = seq![of, by];
+    assert forall|i: int| 0 <= i < given.len() implies worth_any(
+        w,
+        #[trigger] given[i],
+        at,
+        parts[i],
+    ) by {}
+    lemma_comes_through(w, x, f, given, at, parts, more);
+}
+
+proof fn lemma_replace_text(w: World, r: Term, args: Seq<Term>, at: Scope, may: Seq<Comes>)
+    requires
+        made_call(
+            r,
+            means::Function::Replace {
+                dialect: None,
+                case: means::Choice::Set(Case::Exact),
+                first: means::Choice::Set(false),
+            },
+            args,
+        ),
+        args.len() == 3 && may.len() == 3,
+        forall|i: int| 0 <= i < 3 ==> worth_any(w, #[trigger] args[i], at, may[i]) && texts(may[i]),
+    ensures
+        worth_any(w, r, at, of_all(may, |v: Seq<Value>| swapped_of(v))),
+{
+    let f = means::Function::Replace {
+        dialect: None,
+        case: means::Choice::Set(Case::Exact),
+        first: means::Choice::Set(false),
+    };
+    let make = |v: Seq<Value>| swapped_of(v);
+    assert forall|fates: Seq<Fate<Value>>, values: Seq<Value>| #[trigger]
+        drawn(may, fates) && each(fates.len(), |i: int| fates[i]) == Ok::<Seq<Value>, Stop>(
+            values,
+        ) implies #[trigger] called(w.env, f, false)(values) == Ok::<Value, Stop>(make(values)) by {
+        lemma_each(3, |i: int| fates[i]);
+        assert forall|i: int| 0 <= i < 3 implies one(#[trigger] values[i]) is Str by {
+            assert(may[i](fates[i]));
+            assert(worth_any(w, args[i], at, may[i]));
+            assert(texts(may[i]));
+            assert((|i: int| fates[i])(i) == Ok::<Value, Stop>(values[i]));
+        }
+        lemma_of_values(w.env, f, values, nothing_own());
+        let of = values.map_values(|v: Value| one(v));
+        assert(of[0] == one(values[0]) && of[1] == one(values[1]) && of[2] == one(values[2]));
+        assert(one(of[0]) == of[0] && one(of[1]) == of[1] && one(of[2]) == of[2]);
+        reveal(function);
+        assert(meant(values[1]).len() == 0 ==> swapped(
+            meant(values[0]),
+            meant(values[1]),
+            meant(values[2]),
+            Case::Exact,
+            false,
+        ) == meant(values[0]));
+    }
+    lemma_comes_all(w, r, f, args, at, may, make);
+}
+
+proof fn lemma_captured(
+    w: World,
+    r: Term,
+    of: Term,
+    none: Term,
+    text: Term,
+    at: Scope,
+    s: Comes,
+    pattern: Text,
+    case: Case,
+    group: nat,
+)
+    requires
+        made_call(
+            r,
+            means::Function::Coalesce { empty: means::Choice::Set(false) },
+            seq![of, none],
+        ),
+        made_call(of, capture_of(pattern, case, group, false), seq![text]),
+        forall|x: means::Term| #[trigger]
+            says_term(none.formal(), x) ==> x == means::Term::Const(Value::Str(""@)),
+        worth_any(w, text, at, s),
+        texts(s),
+    ensures
+        worth_any(w, r, at, first_group(s, pattern, case, group)),
+{
+    let f = capture_of(pattern, case, group, false);
+    let found = of_each(seq![s], called(w.env, f, false));
+    let given = seq![text];
+    assert forall|i: int| 0 <= i < given.len() implies worth_any(
+        w,
+        #[trigger] given[i],
+        at,
+        seq![s][i],
+    ) by {}
+    lemma_call_worth_any(w, of, f, false, given, at, seq![s]);
+    let c = means::Function::Coalesce { empty: means::Choice::Set(false) };
+    reveal_strlit("");
+    assert(""@ =~= Seq::<char>::empty());
+    let empty = Value::Str(Seq::empty());
+    lemma_text_worth(w, none, at, Seq::empty());
+    let parts = seq![found, just(empty)];
+    let more = first_group(s, pattern, case, group);
+    assert forall|out: Fate<Value>| #[trigger]
+        of_each(parts, called(w.env, c, false))(out) implies more(out) by {
+        let module = called(w.env, c, false);
+        let fates = choose|fates: Seq<Fate<Value>>| #[trigger]
+            drawn(parts, fates) && out == match in_order(fates) {
+                Ok(values) => module(values),
+                Err(stop) => Err(stop),
+            };
+        assert(parts[0](fates[0]) && parts[1](fates[1]));
+        lemma_two(fates);
+        assert(found(fates[0]));
+        let inner = choose|inner: Seq<Fate<Value>>| #[trigger]
+            drawn(seq![s], inner) && fates[0] == match in_order(inner) {
+                Ok(values) => called(w.env, f, false)(values),
+                Err(stop) => Err(stop),
+            };
+        assert(seq![s][0](inner[0]));
+        lemma_single(inner);
+        assert(s(inner[0]));
+        match inner[0] {
+            Ok(v) => {
+                lemma_one_capture(w.env, v, pattern, case, group);
+                let got = called(w.env, f, false)(seq![v])->Ok_0;
+                lemma_first_there(w.env, got, empty);
+                assert(fates[0] == Ok::<Value, Stop>(got));
+            },
+            Err(stop) => {},
+        }
+    }
+    let args = seq![of, none];
+    assert forall|i: int| 0 <= i < args.len() implies worth_any(
+        w,
+        #[trigger] args[i],
+        at,
+        parts[i],
+    ) by {}
+    lemma_comes_through(w, r, c, args, at, parts, more);
+}
+
+/// The function that a capture of one group, or of every match, is read as.
+spec fn capture_of(pattern: Text, case: Case, group: nat, all: bool) -> means::Function {
+    means::Function::Capture {
+        pattern,
+        dialect: means::Choice::Set(Dialect::Re2),
+        case: means::Choice::Set(case),
+        flags: Seq::empty(),
+        group: Some(CaptureGroup::Number(group)),
+        no_match: means::Choice::Set(NoMatch::Missing),
+        all: means::Choice::Set(all),
+        max: None,
+    }
+}
+
+/// What it gives of a text.
+proof fn lemma_one_capture(e: Env, v: Value, pattern: Text, case: Case, group: nat)
+    requires
+        one(v) is Str,
+    ensures
+        called(e, capture_of(pattern, case, group, false), false)(seq![v]) == Ok::<Value, Stop>(
+            match regex_matches(Dialect::Re2, pattern, Seq::empty(), case, Asks::First, meant(v)) {
+                None => Value::Missing,
+                Some(found) => match if found.len() == 0 {
+                    None
+                } else {
+                    numbered_group(found[0], group)
+                } {
+                    Some(s) => Value::Str(s),
+                    None => Value::Missing,
+                },
+            },
+        ),
+{
+    let f = capture_of(pattern, case, group, false);
+    let values = seq![v];
+    lemma_of_values(e, f, values, nothing_own());
+    assert(values.map_values(|v: Value| one(v))[0] == one(v));
+    reveal(function);
+}
+
+proof fn lemma_extracted_all(w: World, x: Term, of: Term, at: Scope, s: Comes, pattern: Text)
+    requires
+        made_call(x, capture_of(pattern, Case::Exact, 1, true), seq![of]),
+        worth_any(w, of, at, s),
+        texts(s),
+    ensures
+        worth_any(w, x, at, extracted_all(s, pattern)),
+{
+    let f = capture_of(pattern, Case::Exact, 1, true);
+    let parts = seq![s];
+    let more = extracted_all(s, pattern);
+    assert forall|out: Fate<Value>| #[trigger]
+        of_each(parts, called(w.env, f, false))(out) implies more(out) by {
+        let module = called(w.env, f, false);
+        let fates = choose|fates: Seq<Fate<Value>>| #[trigger]
+            drawn(parts, fates) && out == match in_order(fates) {
+                Ok(values) => module(values),
+                Err(stop) => Err(stop),
+            };
+        assert(parts[0](fates[0]));
+        lemma_single(fates);
+        assert(s(fates[0]));
+        if let Some(read) = read_pattern(
+            Dialect::Re2,
+            pattern,
+            Seq::empty(),
+            Case::Exact,
+            Asks::Groups,
+        ) {
+            if read.groups == 1 {
+                if let Ok(v) = fates[0] {
+                    let values = seq![v];
+                    lemma_of_values(w.env, f, values, nothing_own());
+                    assert(values.map_values(|v: Value| one(v))[0] == one(v));
+                    reveal(function);
+                    match regex_matches(
+                        Dialect::Re2,
+                        pattern,
+                        Seq::empty(),
+                        Case::Exact,
+                        Asks::Groups,
+                        meant(v),
+                    ) {
+                        Some(matches) => {
+                            let found = captured_of(matches, CaptureGroup::Number(1));
+                            let got = if found.len() == 0 {
+                                Value::Missing
+                            } else {
+                                Value::List(found)
+                            };
+                            assert(module(values) == Ok::<Value, Stop>(got));
+                            assert(just(got)(out));
+                        },
+                        None => {},
+                    }
+                }
+            }
+        }
+    }
+    let args = seq![of];
+    assert forall|i: int| 0 <= i < args.len() implies worth_any(
+        w,
+        #[trigger] args[i],
+        at,
+        parts[i],
+    ) by {}
+    lemma_comes_through(w, x, f, args, at, parts, more);
+}
+
+} // verus!
+
 /// The characters of a text.
+#[verus_spec(r =>
+    ensures
+        r@ == text@,
+)]
 fn characters(text: &str) -> Vec<char> {
-    let mut out = Vec::new();
+    let mut out: Vec<char> = Vec::new();
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == text@,
+            out@ == text@.take(iter.index() as int),
+    ))]
     for c in text.chars() {
         out.push(c);
     }
@@ -356,6 +1026,10 @@ fn text_between(of: &[char], from: usize, to: usize) -> String {
 }
 
 /// Whether the character at a place is this one.
+#[verus_spec(r =>
+    ensures
+        r == (at < of@.len() && of@[at as int] == c),
+)]
 fn is_at(of: &[char], at: usize, c: char) -> bool {
     at < of.len() && of[at] == c
 }
@@ -393,11 +1067,20 @@ fn rewritten(of: &str) -> Option<String> {
 }
 
 /// How many groups of a pattern take a part of the text.
+// unproved(pending #5243): that it counts what a module's reader of RE2 counts;
+// it is proved to end and not to overflow.
+#[verus_spec]
 fn groups(pattern: &str) -> u64 {
     let chars = characters(pattern);
-    let mut count = 0;
+    let mut count: u64 = 0;
     let mut in_class = false;
-    let mut i = 0;
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= chars@.len() + 2,
+            count <= i,
+        decreases chars@.len() + 2 - i,
+    ))]
     while i < chars.len() {
         let c = chars[i];
         i += 1;

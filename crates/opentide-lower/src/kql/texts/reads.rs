@@ -1,7 +1,8 @@
 //! What the steps of `texts` and of the dates in `calls` rest on: the constant
 //! that a term writes, and how the calls that are made there are read.
 use opentide_semantics::canonical::{get, member};
-use opentide_semantics::env::{Fate, Scope, Stop, each};
+use opentide_semantics::env::{Env, Fate, Scope, Stop, each};
+use opentide_semantics::function::{call, function, reads_lists, some_list, some_missing};
 use opentide_semantics::form;
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::World;
@@ -17,8 +18,10 @@ use crate::form::{Term, Value as _};
 use crate::made::{Reads as _, put_in};
 use crate::made::{call_json, each as each_written, lemma_read_term, says_function, says_term};
 use crate::told::lemma_each;
-use crate::told::outcomes::drafts::{lemma_call_worth_any, lemma_wider_worth_any};
-use crate::told::outcomes::{Comes, called, comes, lemma_plain_comes, no_own, of_each, worth_any};
+use crate::told::outcomes::drafts::{
+    lemma_call_worth_any, lemma_plain_worth_any, lemma_wider_worth_any,
+};
+use crate::told::outcomes::{Comes, called, drawn, in_order, just, no_own, of_each, worth_any};
 
 macro_rules! each_reveal {
     () => { verus_proof_expr! {{ reveal_strlit("lower"); reveal_strlit("upper"); reveal_strlit("length"); reveal_strlit("substring"); reveal_strlit("concat"); reveal_strlit("trim"); reveal_strlit("replace"); reveal_strlit("capture"); reveal_strlit("split"); reveal_strlit("join"); reveal_strlit("truncate"); reveal_strlit("cast"); reveal_strlit("add"); reveal_strlit("subtract"); reveal_strlit("multiply"); reveal_strlit("divide"); reveal_strlit("modulo"); reveal_strlit("abs"); reveal_strlit("floor"); reveal_strlit("ceil"); reveal_strlit("sqrt"); reveal_strlit("log"); reveal_strlit("pow"); reveal_strlit("round"); reveal_strlit("least"); reveal_strlit("greatest"); reveal_strlit("coalesce"); reveal_strlit("bin"); reveal_strlit("date_diff"); reveal_strlit("date_part"); reveal_strlit("format_time"); reveal_strlit("parse_time"); reveal_strlit("format_number"); reveal_strlit("parse_json"); reveal_strlit("to_json"); reveal_strlit("get"); reveal_strlit("list"); reveal_strlit("size"); reveal_strlit("list_distinct"); reveal_strlit("list_sort"); reveal_strlit("list_sum"); reveal_strlit("list_concat"); reveal_strlit("list_zip"); reveal_strlit("reverse"); reveal_strlit("bit_and"); reveal_strlit("bit_or"); reveal_strlit("bit_xor"); reveal_strlit("sin"); reveal_strlit("cos"); reveal_strlit("tan"); reveal_strlit("asin"); reveal_strlit("acos"); reveal_strlit("atan"); reveal_strlit("exp"); reveal_strlit("atan2"); reveal_strlit("type_of"); reveal_strlit("index_of"); reveal_strlit("slice"); reveal_strlit("entries"); reveal_strlit("list_map"); reveal_strlit("list_filter"); reveal_strlit("url_decode"); reveal_strlit("base64_decode"); reveal_strlit("hex_decode"); reveal_strlit("hash"); reveal_strlit("args"); reveal_strlit("lists"); reveal_strlit("field"); reveal_strlit("const"); reveal_strlit("row"); reveal_strlit("unit"); reveal_strlit("case"); reveal_strlit("dialect"); reveal_strlit("flags"); reveal_strlit("first"); reveal_strlit("pattern"); reveal_strlit("group"); reveal_strlit("no_match"); reveal_strlit("all"); reveal_strlit("max"); reveal_strlit("empty"); reveal_strlit("part"); reveal_strlit("zone"); reveal_strlit("count"); reveal_strlit("format"); reveal_strlit("on_fail"); reveal_strlit("missing"); }} };
@@ -70,7 +73,8 @@ pub(in crate::kql) proof fn lemma_comes_through(
         made_call(r, f, args),
         args.len() == may.len(),
         forall|i: int| 0 <= i < args.len() ==> worth_any(w, #[trigger] args[i], at, may[i]),
-        forall|out: Fate<Value>| #[trigger] of_each(may, called(w.env, f, false))(out) ==> more(out),
+        forall|out: Fate<Value>| #[trigger]
+            of_each(may, called(w.env, f, false))(out) ==> more(out),
     ensures
         worth_any(w, r, at, more),
 {
@@ -280,16 +284,34 @@ pub(in crate::kql) proof fn lemma_made_replace_text(first: Term, r: Term, args: 
         first.formal() == call_json("replace"@, each_written(args)),
         put_in(first.formal(), "case"@, Case::Exact.formal(), r.formal()),
     ensures
-        made_call(r, (means::Function::Replace { dialect: None, case: means::Choice::Set(Case::Exact), first: means::Choice::Set(false) }), args),
+        made_call(
+            r,
+            (means::Function::Replace {
+                dialect: None,
+                case: means::Choice::Set(Case::Exact),
+                first: means::Choice::Set(false),
+            }),
+            args,
+        ),
 {
     each_reveal!();
     reveal_strlit("replace");
     Case::Exact.lemma_reads();
     lemma_calls("replace"@, each_written(args));
-    lemma_option(first.formal(), "replace"@, each_written(args), "case"@, Case::Exact.formal(), r.formal());
+    lemma_option(
+        first.formal(),
+        "replace"@,
+        each_written(args),
+        "case"@,
+        Case::Exact.formal(),
+        r.formal(),
+    );
     assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
-    x matches means::Term::Call(g, xs, false) && g == (means::Function::Replace { dialect: None, case: means::Choice::Set(Case::Exact), first: means::Choice::Set(false) })
-        && crate::made::terms_say(each_written(args), xs)) by {
+    x matches means::Term::Call(g, xs, false) && g == (means::Function::Replace {
+        dialect: None,
+        case: means::Choice::Set(Case::Exact),
+        first: means::Choice::Set(false),
+    }) && crate::made::terms_say(each_written(args), xs)) by {
         let deep = lemma_called(r.formal(), "replace"@, each_written(args), x);
         reveal(form::function_form);
         reveal(form::replace_form);
@@ -297,24 +319,55 @@ pub(in crate::kql) proof fn lemma_made_replace_text(first: Term, r: Term, args: 
 }
 
 /// A call of `replace` of a pattern.
-pub(in crate::kql) proof fn lemma_made_replace_regex(first: Term, m0: Term, r: Term, args: Seq<Term>, case_of: Case)
+pub(in crate::kql) proof fn lemma_made_replace_regex(
+    first: Term,
+    m0: Term,
+    r: Term,
+    args: Seq<Term>,
+    case_of: Case,
+)
     requires
         first.formal() == call_json("replace"@, each_written(args)),
         put_in(first.formal(), "dialect"@, Dialect::Re2.formal(), m0.formal()),
         put_in(m0.formal(), "case"@, case_of.formal(), r.formal()),
     ensures
-        made_call(r, (means::Function::Replace { dialect: Some((means::Choice::Set(Dialect::Re2), Seq::empty())), case: means::Choice::Set(case_of), first: means::Choice::Set(false) }), args),
+        made_call(
+            r,
+            (means::Function::Replace {
+                dialect: Some((means::Choice::Set(Dialect::Re2), Seq::empty())),
+                case: means::Choice::Set(case_of),
+                first: means::Choice::Set(false),
+            }),
+            args,
+        ),
 {
     each_reveal!();
     reveal_strlit("replace");
     Dialect::Re2.lemma_reads();
     case_of.lemma_reads();
     lemma_calls("replace"@, each_written(args));
-    lemma_option(first.formal(), "replace"@, each_written(args), "dialect"@, Dialect::Re2.formal(), m0.formal());
-    lemma_option(m0.formal(), "replace"@, each_written(args), "case"@, case_of.formal(), r.formal());
+    lemma_option(
+        first.formal(),
+        "replace"@,
+        each_written(args),
+        "dialect"@,
+        Dialect::Re2.formal(),
+        m0.formal(),
+    );
+    lemma_option(
+        m0.formal(),
+        "replace"@,
+        each_written(args),
+        "case"@,
+        case_of.formal(),
+        r.formal(),
+    );
     assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
-    x matches means::Term::Call(g, xs, false) && g == (means::Function::Replace { dialect: Some((means::Choice::Set(Dialect::Re2), Seq::empty())), case: means::Choice::Set(case_of), first: means::Choice::Set(false) })
-        && crate::made::terms_say(each_written(args), xs)) by {
+    x matches means::Term::Call(g, xs, false) && g == (means::Function::Replace {
+        dialect: Some((means::Choice::Set(Dialect::Re2), Seq::empty())),
+        case: means::Choice::Set(case_of),
+        first: means::Choice::Set(false),
+    }) && crate::made::terms_say(each_written(args), xs)) by {
         let deep = lemma_called(r.formal(), "replace"@, each_written(args), x);
         reveal(form::function_form);
         reveal(form::replace_form);
@@ -322,7 +375,17 @@ pub(in crate::kql) proof fn lemma_made_replace_regex(first: Term, m0: Term, r: T
 }
 
 /// A call of `capture` of one group.
-pub(in crate::kql) proof fn lemma_made_capture(first: Term, m0: Term, m1: Term, m2: Term, r: Term, args: Seq<Term>, pattern: &str, case_of: Case, group: int)
+pub(in crate::kql) proof fn lemma_made_capture(
+    first: Term,
+    m0: Term,
+    m1: Term,
+    m2: Term,
+    r: Term,
+    args: Seq<Term>,
+    pattern: &str,
+    case_of: Case,
+    group: int,
+)
     requires
         first.formal() == call_json("capture"@, each_written(args)),
         put_in(first.formal(), "pattern"@, formal::Json::Str(pattern@), m0.formal()),
@@ -331,20 +394,69 @@ pub(in crate::kql) proof fn lemma_made_capture(first: Term, m0: Term, m1: Term, 
         put_in(m2.formal(), "group"@, formal::Json::Int(group), r.formal()),
         0 <= group,
     ensures
-        made_call(r, (means::Function::Capture { pattern: pattern@, dialect: means::Choice::Set(Dialect::Re2), case: means::Choice::Set(case_of), flags: Seq::empty(), group: Some(CaptureGroup::Number(group as nat)), no_match: means::Choice::Set(NoMatch::Missing), all: means::Choice::Set(false), max: None }), args),
+        made_call(
+            r,
+            (means::Function::Capture {
+                pattern: pattern@,
+                dialect: means::Choice::Set(Dialect::Re2),
+                case: means::Choice::Set(case_of),
+                flags: Seq::empty(),
+                group: Some(CaptureGroup::Number(group as nat)),
+                no_match: means::Choice::Set(NoMatch::Missing),
+                all: means::Choice::Set(false),
+                max: None,
+            }),
+            args,
+        ),
 {
     each_reveal!();
     reveal_strlit("capture");
     Dialect::Re2.lemma_reads();
     case_of.lemma_reads();
     lemma_calls("capture"@, each_written(args));
-    lemma_option(first.formal(), "capture"@, each_written(args), "pattern"@, formal::Json::Str(pattern@), m0.formal());
-    lemma_option(m0.formal(), "capture"@, each_written(args), "dialect"@, Dialect::Re2.formal(), m1.formal());
-    lemma_option(m1.formal(), "capture"@, each_written(args), "case"@, case_of.formal(), m2.formal());
-    lemma_option(m2.formal(), "capture"@, each_written(args), "group"@, formal::Json::Int(group), r.formal());
+    lemma_option(
+        first.formal(),
+        "capture"@,
+        each_written(args),
+        "pattern"@,
+        formal::Json::Str(pattern@),
+        m0.formal(),
+    );
+    lemma_option(
+        m0.formal(),
+        "capture"@,
+        each_written(args),
+        "dialect"@,
+        Dialect::Re2.formal(),
+        m1.formal(),
+    );
+    lemma_option(
+        m1.formal(),
+        "capture"@,
+        each_written(args),
+        "case"@,
+        case_of.formal(),
+        m2.formal(),
+    );
+    lemma_option(
+        m2.formal(),
+        "capture"@,
+        each_written(args),
+        "group"@,
+        formal::Json::Int(group),
+        r.formal(),
+    );
     assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
-    x matches means::Term::Call(g, xs, false) && g == (means::Function::Capture { pattern: pattern@, dialect: means::Choice::Set(Dialect::Re2), case: means::Choice::Set(case_of), flags: Seq::empty(), group: Some(CaptureGroup::Number(group as nat)), no_match: means::Choice::Set(NoMatch::Missing), all: means::Choice::Set(false), max: None })
-        && crate::made::terms_say(each_written(args), xs)) by {
+    x matches means::Term::Call(g, xs, false) && g == (means::Function::Capture {
+        pattern: pattern@,
+        dialect: means::Choice::Set(Dialect::Re2),
+        case: means::Choice::Set(case_of),
+        flags: Seq::empty(),
+        group: Some(CaptureGroup::Number(group as nat)),
+        no_match: means::Choice::Set(NoMatch::Missing),
+        all: means::Choice::Set(false),
+        max: None,
+    }) && crate::made::terms_say(each_written(args), xs)) by {
         let deep = lemma_called(r.formal(), "capture"@, each_written(args), x);
         reveal(form::function_form);
         reveal(form::capture_form);
@@ -352,7 +464,18 @@ pub(in crate::kql) proof fn lemma_made_capture(first: Term, m0: Term, m1: Term, 
 }
 
 /// A call of `capture` of every match.
-pub(in crate::kql) proof fn lemma_made_capture_all(first: Term, m0: Term, m1: Term, m2: Term, m3: Term, r: Term, args: Seq<Term>, pattern: &str, case_of: Case, group: int)
+pub(in crate::kql) proof fn lemma_made_capture_all(
+    first: Term,
+    m0: Term,
+    m1: Term,
+    m2: Term,
+    m3: Term,
+    r: Term,
+    args: Seq<Term>,
+    pattern: &str,
+    case_of: Case,
+    group: int,
+)
     requires
         first.formal() == call_json("capture"@, each_written(args)),
         put_in(first.formal(), "pattern"@, formal::Json::Str(pattern@), m0.formal()),
@@ -362,7 +485,20 @@ pub(in crate::kql) proof fn lemma_made_capture_all(first: Term, m0: Term, m1: Te
         put_in(m3.formal(), "all"@, formal::Json::Bool(true), r.formal()),
         0 <= group,
     ensures
-        made_call(r, (means::Function::Capture { pattern: pattern@, dialect: means::Choice::Set(Dialect::Re2), case: means::Choice::Set(case_of), flags: Seq::empty(), group: Some(CaptureGroup::Number(group as nat)), no_match: means::Choice::Set(NoMatch::Missing), all: means::Choice::Set(true), max: None }), args),
+        made_call(
+            r,
+            (means::Function::Capture {
+                pattern: pattern@,
+                dialect: means::Choice::Set(Dialect::Re2),
+                case: means::Choice::Set(case_of),
+                flags: Seq::empty(),
+                group: Some(CaptureGroup::Number(group as nat)),
+                no_match: means::Choice::Set(NoMatch::Missing),
+                all: means::Choice::Set(true),
+                max: None,
+            }),
+            args,
+        ),
 {
     each_reveal!();
     reveal_strlit("capture");
@@ -370,18 +506,137 @@ pub(in crate::kql) proof fn lemma_made_capture_all(first: Term, m0: Term, m1: Te
     case_of.lemma_reads();
     lemma_word(true, formal::Json::Bool(true));
     lemma_calls("capture"@, each_written(args));
-    lemma_option(first.formal(), "capture"@, each_written(args), "pattern"@, formal::Json::Str(pattern@), m0.formal());
-    lemma_option(m0.formal(), "capture"@, each_written(args), "dialect"@, Dialect::Re2.formal(), m1.formal());
-    lemma_option(m1.formal(), "capture"@, each_written(args), "case"@, case_of.formal(), m2.formal());
-    lemma_option(m2.formal(), "capture"@, each_written(args), "group"@, formal::Json::Int(group), m3.formal());
-    lemma_option(m3.formal(), "capture"@, each_written(args), "all"@, formal::Json::Bool(true), r.formal());
+    lemma_option(
+        first.formal(),
+        "capture"@,
+        each_written(args),
+        "pattern"@,
+        formal::Json::Str(pattern@),
+        m0.formal(),
+    );
+    lemma_option(
+        m0.formal(),
+        "capture"@,
+        each_written(args),
+        "dialect"@,
+        Dialect::Re2.formal(),
+        m1.formal(),
+    );
+    lemma_option(
+        m1.formal(),
+        "capture"@,
+        each_written(args),
+        "case"@,
+        case_of.formal(),
+        m2.formal(),
+    );
+    lemma_option(
+        m2.formal(),
+        "capture"@,
+        each_written(args),
+        "group"@,
+        formal::Json::Int(group),
+        m3.formal(),
+    );
+    lemma_option(
+        m3.formal(),
+        "capture"@,
+        each_written(args),
+        "all"@,
+        formal::Json::Bool(true),
+        r.formal(),
+    );
     assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
-    x matches means::Term::Call(g, xs, false) && g == (means::Function::Capture { pattern: pattern@, dialect: means::Choice::Set(Dialect::Re2), case: means::Choice::Set(case_of), flags: Seq::empty(), group: Some(CaptureGroup::Number(group as nat)), no_match: means::Choice::Set(NoMatch::Missing), all: means::Choice::Set(true), max: None })
-        && crate::made::terms_say(each_written(args), xs)) by {
+    x matches means::Term::Call(g, xs, false) && g == (means::Function::Capture {
+        pattern: pattern@,
+        dialect: means::Choice::Set(Dialect::Re2),
+        case: means::Choice::Set(case_of),
+        flags: Seq::empty(),
+        group: Some(CaptureGroup::Number(group as nat)),
+        no_match: means::Choice::Set(NoMatch::Missing),
+        all: means::Choice::Set(true),
+        max: None,
+    }) && crate::made::terms_say(each_written(args), xs)) by {
         let deep = lemma_called(r.formal(), "capture"@, each_written(args), x);
         reveal(form::function_form);
         reveal(form::capture_form);
     }
+}
+
+// ------------------------------------------------------------------ what a call gives
+/// A function of one value, over values that are there and no lists.
+pub(in crate::kql) proof fn lemma_of_values(
+    e: Env,
+    f: means::Function,
+    args: Seq<Value>,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
+    requires
+        !reads_lists(f),
+        !(f is Coalesce) && !(f is Least) && !(f is Greatest) && !(f is List) && !(f is ListConcat)
+            && !(f is Concat) && !(f is Bin),
+        forall|i: int|
+            0 <= i < args.len() ==> !(one(#[trigger] args[i]) is Missing) && !(one(
+                args[i],
+            ) is List),
+    ensures
+        call(e, f, args, false, inner) == function(e, f, args.map_values(|v: Value| one(v)), inner),
+{
+    reveal(call);
+    let of = args.map_values(|v: Value| one(v));
+    assert(!some_missing(of));
+    assert(!some_list(of, 0));
+}
+
+/// A call comes to what is made of its arguments, where its function makes that
+/// of each of their values.
+pub(in crate::kql) proof fn lemma_comes_all(
+    w: World,
+    r: Term,
+    f: means::Function,
+    args: Seq<Term>,
+    at: Scope,
+    may: Seq<Comes>,
+    make: spec_fn(Seq<Value>) -> Value,
+)
+    requires
+        no_own(f),
+        made_call(r, f, args),
+        args.len() == may.len(),
+        forall|i: int| 0 <= i < args.len() ==> worth_any(w, #[trigger] args[i], at, may[i]),
+        forall|fates: Seq<Fate<Value>>, values: Seq<Value>| #[trigger]
+            drawn(may, fates) && each(fates.len(), |i: int| fates[i]) == Ok::<Seq<Value>, Stop>(
+                values,
+            ) ==> #[trigger] called(w.env, f, false)(values) == Ok::<Value, Stop>(make(values)),
+    ensures
+        worth_any(w, r, at, of_each(may, |values: Seq<Value>| Ok::<Value, Stop>(make(values)))),
+{
+    let more = of_each(may, |values: Seq<Value>| Ok::<Value, Stop>(make(values)));
+    assert forall|out: Fate<Value>| #[trigger]
+        of_each(may, called(w.env, f, false))(out) implies more(out) by {
+        let module = called(w.env, f, false);
+        let fates = choose|fates: Seq<Fate<Value>>| #[trigger]
+            drawn(may, fates) && out == match in_order(fates) {
+                Ok(values) => module(values),
+                Err(stop) => Err(stop),
+            };
+        if let Ok(values) = in_order(fates) {
+            assert(module(values) == Ok::<Value, Stop>(make(values)));
+        }
+        assert(drawn(may, fates));
+    }
+    lemma_comes_through(w, r, f, args, at, may, more);
+}
+
+/// A text that the query writes comes to itself.
+pub(in crate::kql) proof fn lemma_text_worth(w: World, of: Term, at: Scope, text: Text)
+    requires
+        forall|x: means::Term| #[trigger]
+            says_term(of.formal(), x) ==> x == means::Term::Const(Value::Str(text)),
+    ensures
+        worth_any(w, of, at, just(Value::Str(text))),
+{
+    lemma_plain_worth_any(w, of, means::Term::Const(Value::Str(text)), at);
 }
 
 } // verus!
