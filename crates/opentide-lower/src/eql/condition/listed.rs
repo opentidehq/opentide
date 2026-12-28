@@ -4459,6 +4459,8 @@ mod tests {
         assert_eq!(one_text("a*"), None);
         assert!(every_text(".*"));
         assert!(!every_text("a.*"));
+        // What the library does not read is not said to match.
+        assert!(!every_text("("));
         assert_eq!(collapsed("a**+?"), "a*");
         assert_eq!(collapsed("a++"), "a+");
         assert_eq!(collapsed(r"a\*\*[**]"), r"a\*\*[**]");

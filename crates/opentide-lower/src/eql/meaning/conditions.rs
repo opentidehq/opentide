@@ -148,7 +148,8 @@ pub open spec fn of_other_kinds(a: Ty, b: Ty) -> bool {
 /// (`n == indexOf("abc", "z")` finds where `n` has no value, measured), and at a
 /// number of 2^24 or more, which a `float` rounds (`f == 16777216 + 1` finds
 /// 16777216) and past which a `double` may be infinite (`d < 1e308 * 10` finds
-/// each `d`).
+/// each `d`). Whole numbers that are computed past an `int` fail the query
+/// (`60 * 1000000000`, measured).
 pub open spec fn unsure_constant() -> spec_fn(Expr) -> bool {
     |x: Expr|
         match x.says {
@@ -1203,13 +1204,13 @@ pub open spec fn sure_operand(of: Expr) -> bool {
 }
 
 /// Whether a script compares two sides without a `null` for their kinds:
-/// `(process.pid == "1") == null` holds of every event (measured). A type that
-/// nobody gave is taken to be that of a literal beside it.
+/// `(process.pid == "1") == null` holds of every event (measured). So it does of
+/// a field of a type that nobody gave, where that is another than the literal's.
 pub open spec fn alike(q: Asked, a: Expr, b: Expr) -> bool {
     let s = type_in(q, a);
     let t = type_in(q, b);
     if s is Unknown || t is Unknown {
-        is_written(a) || is_written(b)
+        false
     } else {
         ||| s == t
         ||| (is_whole(s) || s is Double) && (is_whole(t) || t is Double)

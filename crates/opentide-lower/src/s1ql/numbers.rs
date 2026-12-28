@@ -484,6 +484,7 @@ proof fn lemma_two_asked(
 }
 
 /// A call of it gives that, of any two values.
+#[verifier::spinoff_prover]
 proof fn lemma_two_called(
     e: Env,
     f: means::Function,

@@ -566,7 +566,10 @@ impl Lower<'_> {
 
     /// The same of any other side, and of a computed constant: the index is
     /// asked of a field, else a script computes each value.
-    // unproved(pending #5241)
+    // unproved(pending #5241): the contract is known to be false of an optional field that
+    // no index has beside a literal that only the index reads, of the text "-0.0" beside a
+    // `double`, and of a number just below 0 beside a `float`. What is proved over it is
+    // not proved of those.
     #[verus_verify(external_body)]
     #[verus_spec(r =>
         requires
@@ -787,7 +790,7 @@ impl Lower<'_> {
     }
 
     /// A comparison with what the query computes from literals.
-    // unproved(pending #5241)
+    // unproved(pending #5241): it has no contract yet, that of `beside_value` stands for it
     fn beside_constant(&mut self, left: &Expr, right: &Expr, sign: Sign) -> Cond {
         // Elasticsearch may plan another constant than the script computes.
         if is_unsure(right) {

@@ -604,8 +604,9 @@ pub open spec fn counted(s: Text) -> int {
 }
 
 /// `substring` of a text: from a place to one that is not in it, in UTF-16
-/// units; "a negative place counts from the end". A character a place is in the
-/// middle of is left out, and what is past the end is nothing.
+/// units; "a negative place counts from the end". What is past the end is nothing.
+/// Elasticsearch keeps half of a character that a place is in the middle of, which
+/// no text here can hold: this leaves it out, a known difference (#5612).
 ///
 /// A text of Elasticsearch is a Java string, whose length an `i32` holds. Here a
 /// text is any sequence: one too long for an `i64` has no length, as `length`

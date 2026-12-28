@@ -508,13 +508,11 @@ impl Lower<'_> {
                 assert(first.fits(q, w, at));
             }
         }
-        if matches!(s, Ty::Unknown) || matches!(t, Ty::Unknown) {
-            is_written_there(a) || is_written_there(b)
-        } else {
-            same_kind(s, t)
+        !matches!(s, Ty::Unknown)
+            && !matches!(t, Ty::Unknown)
+            && (same_kind(s, t)
                 || matches!((s, t), (Ty::Ip, Ty::Text)) && is_written_there(b)
-                || matches!((t, s), (Ty::Ip, Ty::Text)) && is_written_there(a)
-        }
+                || matches!((t, s), (Ty::Ip, Ty::Text)) && is_written_there(a))
     }
 
     /// Whether each value of a list is a literal of the kind of what is listed.

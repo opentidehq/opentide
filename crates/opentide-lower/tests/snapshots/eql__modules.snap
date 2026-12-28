@@ -2145,13 +2145,13 @@ any where substring(s, 1) like "Xb*"
 any where (n + 1) > 5 and true
 {"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,30],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[10,21],"settle":{"as":"v1","some":{"field":"n"},"where":{"missing":false,"op":"gt","test":{"args":[{"at":[11,12],"element":"v1"},{"at":[15,16],"const":1}],"at":[11,16],"call":"add"},"values":[{"const":5}]}}},{"at":[26,30],"lit":true}],"at":[10,30]}}},"profile":"eql/1"}
 
-## (k == "7") == null
-any where (k == "7") == null
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,28],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,28],"not":{"present":{"at":[11,12],"field":"k"}}}}},"profile":"eql/1"}
+## (process.name == "7") == null
+any where (process.name == "7") == null
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,39],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,39],"not":{"present":{"at":[11,23],"field":"process.name"}}}}},"profile":"eql/1"}
 
-## (n == 7) == null
-any where (n == 7) == null
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,26],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,26],"not":{"present":{"at":[11,12],"field":"n"}}}}},"profile":"eql/1"}
+## (process.pid == 7) == null
+any where (process.pid == 7) == null
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,36],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,36],"not":{"present":{"at":[11,22],"field":"process.pid"}}}}},"profile":"eql/1"}
 
 ## startsWith(s, k)
 any where startsWith(s, k)
@@ -3025,13 +3025,13 @@ any where (s == null or ?nope > 1) != true
 any where (s == null or ?nope > 1) == false
 {"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,43],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,43],"not":{"settle":{"settle":{"any":[{"at":[11,20],"not":{"present":{"at":[11,12],"field":"s"}}},{"any":[{"missing":false,"op":"gt","test":{"at":[24,29],"field":"nope"},"values":[{"const":"1"}]},{"missing":false,"op":"gt","test":{"at":[24,29],"field":"nope"},"values":[{"const":1}]}],"at":[24,33]}],"at":[11,33]}}}}}},"profile":"eql/1"}
 
-## (?nope == "a") == null
-any where (?nope == "a") == null
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,32],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"any":[{"present":{"field":"nope"}},{"id":"eql:unmapped:nope","open":[{"lit":true},{"lit":false}],"reason":"No index has this optional field, or one does and the event has no value: the query does not say, and `not` tells them apart."}]},{"not":{"present":{"at":[11,16],"field":"nope"}}}],"at":[10,32]}}},"profile":"eql/1"}
+## (?process.title == "a") == null
+any where (?process.title == "a") == null
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,41],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"all":[{"any":[{"present":{"field":"process.title"}},{"id":"eql:unmapped:process.title","open":[{"lit":true},{"lit":false}],"reason":"No index has this optional field, or one does and the event has no value: the query does not say, and `not` tells them apart."}]},{"not":{"present":{"at":[11,25],"field":"process.title"}}}],"at":[10,41]}}},"profile":"eql/1"}
 
-## (?nope == "a") != null
-any where (?nope == "a") != null
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,32],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,32],"not":{"settle":{"all":[{"any":[{"present":{"field":"nope"}},{"id":"eql:unmapped:nope","open":[{"lit":true},{"lit":false}],"reason":"No index has this optional field, or one does and the event has no value: the query does not say, and `not` tells them apart."}]},{"not":{"present":{"at":[11,16],"field":"nope"}}}]}}}}},"profile":"eql/1"}
+## (?process.title == "a") != null
+any where (?process.title == "a") != null
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,41],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,41],"not":{"settle":{"all":[{"any":[{"present":{"field":"process.title"}},{"id":"eql:unmapped:process.title","open":[{"lit":true},{"lit":false}],"reason":"No index has this optional field, or one does and the event has no value: the query does not say, and `not` tells them apart."}]},{"not":{"present":{"at":[11,25],"field":"process.title"}}}]}}}}},"profile":"eql/1"}
 
 ## (?nope : "one") == null
 any where (?nope : "one") == null
@@ -3045,9 +3045,9 @@ any where (?nope like "one") == null
 any where (?nope like ("one","a*")) == null
 {"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,43],"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"not":{"settle":{"any":[{"present":{"field":"nope"}},{"id":"eql:unmapped:nope","open":[{"lit":true},{"lit":false}],"reason":"No index has this optional field, or one does and the event has no value: the query does not say, and `not` tells them apart."}]}}},{"all":[{"any":[{"present":{"field":"nope"}},{"id":"eql:unmapped:nope","open":[{"lit":true},{"lit":false}],"reason":"No index has this optional field, or one does and the event has no value: the query does not say, and `not` tells them apart."}]},{"not":{"present":{"at":[11,16],"field":"nope"}}}]}],"at":[10,43]}}},"profile":"eql/1"}
 
-## (?nope > 1) == null
-any where (?nope > 1) == null
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,29],"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"not":{"settle":{"any":[{"present":{"field":"nope"}},{"id":"eql:unmapped:nope","open":[{"lit":true},{"lit":false}],"reason":"No index has this optional field, or one does and the event has no value: the query does not say, and `not` tells them apart."}]}}},{"all":[{"any":[{"present":{"field":"nope"}},{"id":"eql:unmapped:nope","open":[{"lit":true},{"lit":false}],"reason":"No index has this optional field, or one does and the event has no value: the query does not say, and `not` tells them apart."}]},{"not":{"present":{"at":[11,16],"field":"nope"}}}]}],"at":[10,29]}}},"profile":"eql/1"}
+## (?process.parent.pid > 1) == null
+any where (?process.parent.pid > 1) == null
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,43],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"any":[{"not":{"settle":{"any":[{"present":{"field":"process.parent.pid"}},{"id":"eql:unmapped:process.parent.pid","open":[{"lit":true},{"lit":false}],"reason":"No index has this optional field, or one does and the event has no value: the query does not say, and `not` tells them apart."}]}}},{"all":[{"any":[{"present":{"field":"process.parent.pid"}},{"id":"eql:unmapped:process.parent.pid","open":[{"lit":true},{"lit":false}],"reason":"No index has this optional field, or one does and the event has no value: the query does not say, and `not` tells them apart."}]},{"not":{"present":{"at":[11,30],"field":"process.parent.pid"}}}]}],"at":[10,43]}}},"profile":"eql/1"}
 
 ## (?nope > 1) != true
 any where (?nope > 1) != true
@@ -3073,9 +3073,9 @@ any where (?nope == "a") != false
 any where (not ?nope > 1) != true
 {"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,33],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,33],"not":{"settle":{"all":[{"settle":{"at":[11,24],"not":{"settle":{"any":[{"missing":false,"op":"gt","test":{"at":[15,20],"field":"nope"},"values":[{"const":"1"}]},{"missing":false,"op":"gt","test":{"at":[15,20],"field":"nope"},"values":[{"const":1}]}],"at":[15,24]}}}},{"any":[{"present":{"field":"nope"}},{"id":"eql:unmapped:nope","open":[{"lit":true},{"lit":false}],"reason":"No index has this optional field, or one does and the event has no value: the query does not say, and `not` tells them apart."}]}]}}}}},"profile":"eql/1"}
 
-## (s == "one") == null
-any where (s == "one") == null
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,30],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,30],"not":{"present":{"at":[11,12],"field":"s"}}}}},"profile":"eql/1"}
+## (process.name == "one") == null
+any where (process.name == "one") == null
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,41],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,41],"not":{"present":{"at":[11,23],"field":"process.name"}}}}},"profile":"eql/1"}
 
 ## (s : "one") == null
 any where (s : "one") == null
