@@ -3004,6 +3004,61 @@
     ]
   },
   {
+    "name": "rename: the same with the greater name last",
+    "query": "| makeresults | eval a=\"1\", b=\"2\", c=\"3\" | rename a as c, b as a | table a b c",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rename", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"a": "2", "c": "1"}
+    ]
+  },
+  {
+    "name": "rename: a chain in the order it is written",
+    "query": "| makeresults | eval a=\"1\", b=\"2\", c=\"3\" | rename a as b, b as c | table a b c",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rename", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"c": "1"}
+    ]
+  },
+  {
+    "name": "rename: one name twice",
+    "query": "| makeresults | eval a=\"1\", b=\"2\" | rename a as x, a as y | table a b x y",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rename", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"b": "2", "y": "1"}
+    ]
+  },
+  {
+    "name": "rename: a pair whose name no column has",
+    "query": "| makeresults | eval b=\"2\", c=\"3\" | rename b as c, a as b | table a b c",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rename", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"c": "2"}
+    ]
+  },
+  {
+    "name": "rename: a pair that moves a column that is not there",
+    "query": "| makeresults | eval a=\"1\", c=\"3\" | rename b as c, a as b | table a b c",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rename", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"b": "1"}
+    ]
+  },
+  {
     "name": "regex: a filter",
     "query": "index=main | regex p=\"\\.exe$\"",
     "covers": ["command::search", "command::regex"],
@@ -3190,6 +3245,83 @@
     ]
   },
   {
+    "name": "rex: over a field that the event has",
+    "query": "| makeresults | eval user=\"old\", _raw=\"user=bob\" | rex \"user=(?<user>\\w+)\" | table user",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"user": "bob"}
+    ]
+  },
+  {
+    "name": "rex: no match leaves the field",
+    "query": "| makeresults | eval user=\"old\", _raw=\"none\" | rex \"user=(?<user>\\w+)\" | table user",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"user": "old"}
+    ]
+  },
+  {
+    "name": "rex: the second of two into one field",
+    "query": "| makeresults | eval _raw=\"a=1 b=2\" | rex \"a=(?<x>\\d)\" | rex \"b=(?<x>\\d)\" | table x",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"x": "2"}
+    ]
+  },
+  {
+    "name": "rex: all matches over a field, each group from the first match on",
+    "query": "| makeresults | eval x=\"old\", y=\"oy\", _raw=\"a=1 b=2 a=3\" | rex max_match=0 \"a=(?<x>\\d)|b=(?<y>\\d)\" | table x y",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "option::rex:max_match", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"x": ["1", "3"], "y": ["oy", "2"]}
+    ]
+  },
+  {
+    "name": "rex: a field of several values adds to what is there",
+    "query": "| makeresults | eval f=split(\"a=1,b,a=3\",\",\"), x=\"old\" | rex field=f \"a=(?<x>\\d)\" | table x",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::rex", "option::rex:field", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"x": ["old", "1", "3"]}
+    ]
+  },
+  {
+    "name": "rex: a list of one value writes over",
+    "query": "| makeresults | eval f=split(\"a=1\",\",\"), x=\"old\" | rex field=f \"a=(?<x>\\d)\" | table x",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::rex", "option::rex:field", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"x": "1"}
+    ]
+  },
+  {
+    "name": "rex: a group that did not match leaves its field",
+    "query": "| makeresults | eval x=\"old\", _raw=\"b=1\" | rex \"(a=(?<x>\\d))|(b=(?<y>\\d))\" | table x y",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"x": "old", "y": "1"}
+    ]
+  },
+  {
     "name": "rex: sed",
     "query": "index=main | rex field=ip mode=sed \"s/(\\d+)\\.(\\d+)/\\2.\\1/g\"",
     "covers": ["command::search", "command::rex", "option::rex:field", "option::rex:mode"],
@@ -3214,6 +3346,50 @@
       {"id": "6", "index": "main", "ip": "0.10.6.0"},
       {"id": "7", "index": "main", "ip": "0.10.5.0"},
       {"id": "8", "index": "main"}
+    ]
+  },
+  {
+    "name": "rex: sed of the blanks around",
+    "query": "| makeresults | eval x=\"  ab  \" | rex field=x mode=sed \"s/^ +| +$/-/g\" | table x",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "option::rex:field", "option::rex:mode", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"x": "-ab-"}
+    ]
+  },
+  {
+    "name": "rex: sed that takes the blanks at the end",
+    "query": "| makeresults | eval x=\"  a b  \" | rex field=x mode=sed \"s/ *$//g\" | table x",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "option::rex:field", "option::rex:mode", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"x": "  a b"}
+    ]
+  },
+  {
+    "name": "rex: sed of the start with what may be nothing",
+    "query": "| makeresults | eval x=\"ab\" | rex field=x mode=sed \"s/^ */-/g\" | table x",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "option::rex:field", "option::rex:mode", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"x": "-ab"}
+    ]
+  },
+  {
+    "name": "rex: nothing found keeps a list that is there",
+    "query": "| makeresults | eval f=split(\"b,c\",\",\"), x=split(\"p,q\",\",\") | rex field=f \"(?<x>[0-9])\" | table x",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "option::rex:field", "eval::split", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"x": ["p", "q"]}
     ]
   },
   {
@@ -3249,6 +3425,7 @@
     "covers": ["command::search", "command::table", "command::fillnull"],
     "says": "measured",
     "source": "Splunk 10.6.1, asked over the same events",
+    "environment": {"open": {"spl:fillnull:id": 1, "spl:fillnull:n": 1, "spl:fillnull:u": 1}},
     "events": [
       {"fields": {"index": "main", "id": "1", "u": "Admin", "n": "3"}},
       {"fields": {"index": "main", "id": "2", "u": "bob", "n": "10"}},
@@ -3268,6 +3445,42 @@
       {"id": "6", "n": "x", "u": "010"},
       {"id": "7", "n": "10", "u": "bob"},
       {"id": "8", "n": "-4", "u": "Bob"}
+    ]
+  },
+  {
+    "name": "fillnull: a column that no row has a value in",
+    "query": "| makeresults | eval a=\"\", b=null() | fillnull | table a b",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::null", "command::fillnull", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "environment": {"open": {"spl:fillnull:a": 1, "spl:fillnull:b": 0}},
+    "events": [],
+    "rows": [
+      {"a": ""}
+    ]
+  },
+  {
+    "name": "fillnull: a column named that no row has a value in",
+    "query": "| makeresults | eval a=\"\", b=null() | fillnull a b | table a b",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::null", "command::fillnull", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"a": "", "b": "0"}
+    ]
+  },
+  {
+    "name": "fillnull: columns that differ in whether a row has a value",
+    "query": "| makeresults | eval n=split(\"1,2\",\",\") | mvexpand n | eval u=if(n=\"1\",\"p\",null()), w=null() | fillnull | table n u w",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::null", "eval::if", "command::fillnull", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "environment": {"open": {"spl:fillnull:n": 1, "spl:fillnull:u": 1, "spl:fillnull:w": 0}},
+    "events": [],
+    "rows": [
+      {"n": "1", "u": "p"},
+      {"n": "2", "u": "0"}
     ]
   },
   {
@@ -3591,6 +3804,128 @@
       {"a": "6", "count": 1},
       {"a": "8", "count": 4},
       {"a": "9", "count": 1}
+    ]
+  },
+  {
+    "name": "mvexpand: a makemv that leaves no value",
+    "query": "| makeresults | eval a=\"\" | makemv delim=\",\" a | mvexpand a | stats count",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::makemv", "option::makemv:delim", "command::mvexpand", "command::stats", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"count": 0}
+    ]
+  },
+  {
+    "name": "mvexpand: a makemv of delimiters alone",
+    "query": "| makeresults | eval a=\",,\" | makemv delim=\",\" a | mvexpand a | stats count",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::makemv", "option::makemv:delim", "command::mvexpand", "command::stats", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"count": 0}
+    ]
+  },
+  {
+    "name": "mvexpand: a makemv that leaves a value",
+    "query": "| makeresults | eval a=\",x,y\" | makemv delim=\",\" a | mvexpand a | table a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::makemv", "option::makemv:delim", "command::mvexpand", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"a": "x"},
+      {"a": "y"}
+    ]
+  },
+  {
+    "name": "mvexpand: a split that gives no value",
+    "query": "| makeresults | eval a=split(\"\", \",\") | mvexpand a | stats count",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "command::stats", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"count": 1}
+    ]
+  },
+  {
+    "name": "mvexpand: values that found nothing",
+    "query": "| makeresults | eval h=\"1\" | stats values(b) as b count by h | mvexpand b | stats count",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::stats", "option::stats:by", "aggregate::values", "command::mvexpand", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"count": 1}
+    ]
+  },
+  {
+    "name": "mvexpand: mvdedup of a field without a value",
+    "query": "| makeresults | eval a=\"\" | makemv delim=\",\" a | eval c=mvdedup(a) | mvexpand c | stats count",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::makemv", "option::makemv:delim", "command::mvexpand", "command::stats", "aggregate::count", "eval::mvdedup"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"count": 1}
+    ]
+  },
+  {
+    "name": "mvexpand: mvsort of a field without a value",
+    "query": "| makeresults | eval a=\"\" | makemv delim=\",\" a | eval c=mvsort(a) | mvexpand c | stats count",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::makemv", "option::makemv:delim", "command::mvexpand", "command::stats", "aggregate::count", "eval::mvsort"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"count": 1}
+    ]
+  },
+  {
+    "name": "mvexpand: sed of a field without a value",
+    "query": "| makeresults | eval f=\"\", k=\"K\" | makemv delim=\",\" f | rex field=f mode=sed \"s/a/b/\" | mvexpand f | stats count",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "option::rex:field", "option::rex:mode", "command::makemv", "option::makemv:delim", "command::mvexpand", "command::stats", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"count": 1}
+    ]
+  },
+  {
+    "name": "mvexpand: rex that found nothing in a list",
+    "query": "| makeresults | eval f=split(\"b,c\",\",\") | rex field=f \"(?<x>[0-9])\" | mvexpand x | stats count",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "option::rex:field", "command::mvexpand", "command::stats", "aggregate::count", "eval::split"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"count": 1}
+    ]
+  },
+  {
+    "name": "mvexpand: rex that found nothing for a field without a value",
+    "query": "| makeresults | eval x=\"\", f=\"b\" | makemv delim=\",\" x | rex field=f max_match=0 \"(?<x>[0-9])\" | mvexpand x | stats count",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "option::rex:field", "command::mvexpand", "command::stats", "aggregate::count", "option::rex:max_match", "command::makemv", "option::makemv:delim"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"count": 0}
+    ]
+  },
+  {
+    "name": "makemv: a field without a value is found by no search",
+    "query": "| makeresults | eval a=\"\", b=\"1\" | makemv delim=\",\" a | search a=* | stats count",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::makemv", "option::makemv:delim", "command::search", "command::stats", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"count": 0}
     ]
   },
   {

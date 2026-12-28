@@ -8,9 +8,9 @@
 pub use opentide_semantics::truth::Truth;
 pub use opentide_semantics::words::{
     As, BoxRows, Case, Clash, Clock, DatePart, Depends, Dialect, Dir, DropKeep, Edge, Edges,
-    Elements, JoinKind, KeepTies, Kind, ListKey, Maps, Method, MissingKey, OfOne, OnEmpty,
-    OnFailure, Over, PastApply, PastCap, PastGroups, PastKeep, PickKind, Place, Quantor, Repeats,
-    Span, StepTies, TextUnit, TriggerOp, Unit, Wildcards, WordPart,
+    Elements, Fraction, JoinKind, KeepTies, Kind, ListKey, Maps, Method, MissingKey, OfOne,
+    OnEmpty, OnFailure, Over, PastApply, PastCap, PastGroups, PastKeep, PickKind, Place, Quantor,
+    Repeats, Span, StepTies, TextUnit, TriggerOp, Unit, Wildcards, WordPart,
 };
 
 #[cfg(verus_keep_ghost)]
@@ -78,6 +78,7 @@ words! {
     Edge: Stays "stays", Splits "splits";
     Edges: Closed "[]", RightOpen "[)", LeftOpen "(]", Open "()";
     Elements: Any "any", All "all", Single "single", Whole "whole";
+    Fraction: Cut "cut", Floor "floor", Round "round", Missing "missing";
     JoinKind: Inner "inner", Left "left", Right "right", Full "full", Semi "semi", Anti "anti";
     KeepTies: Pick "pick", All "all";
     Kind: Bool "bool", Int "int", Real "real", Str "string", Time "time", Duration "duration", Ip "ip", List "list", Map "map";
