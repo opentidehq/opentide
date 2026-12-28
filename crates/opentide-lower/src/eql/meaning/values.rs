@@ -1994,7 +1994,8 @@ pub open spec fn index_expression(q: Asked, folded: bool, v: Value, patterns: Se
         there(v)
     } else if exists|i: int|
         0 <= i < run.len() && in_lucene(#[trigger] run[i], folded, Seq::empty()) is None {
-        regex_box(q, folded, v, patterns)
+        // Elasticsearch refuses one it cannot read: no value is no match.
+        there(v) && regex_box(q, folded, v, patterns)
     } else {
         exists|i: int| 0 <= i < run.len() && some_value(v, has_in_lucene(#[trigger] run[i], folded))
     }
