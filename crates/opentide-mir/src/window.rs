@@ -622,8 +622,8 @@ proof fn lemma_nth(
     r: Result<Means, Ended>,
 )
     requires
-        p matches Plan::Window { aggs, .. } && forall|f: World, s: Sees|
-            forall|turn: Site| is_here(w, at, f, s) ==> agrees(
+        p matches Plan::Window { aggs, .. } && forall|f: World, s: Sees, turn: Site|
+            is_here(w, at, f, s) ==> agrees(
                 w,
                 r,
                 #[trigger] window_value(f, aggs@[k], p, table, part, i, turn, s),

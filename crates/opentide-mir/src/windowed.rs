@@ -12,9 +12,9 @@ use opentide_semantics::part::{aggregate_own, plan};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::aggregate::aggregate;
+use opentide_semantics::aggregate::{aggregate, own_scope};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Fate, Scope as Sees, Site, Table, each};
+use opentide_semantics::env::{Fate, Scope as Sees, Site, Stop, Table, each};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::{By, Placed, places};
 #[cfg(verus_keep_ghost)]
@@ -75,7 +75,8 @@ pub open(crate) spec fn comes_before(
     |p: Placed| stands(ways, p.place, place, ways.len()) is Before
 }
 
-/// What an aggregate reads of the row with this number in a part.
+/// What an aggregate reads of the row with this number in a part: `missing`
+/// also where a box dropped that row.
 pub open(crate) spec fn there(
     f: World,
     a: means::Aggregate,
@@ -85,11 +86,14 @@ pub open(crate) spec fn there(
     s: Sees,
 ) -> Fate<Means> {
     match a.of {
-        Some(of) if 0 <= j < part.len() => formal_term(
+        Some(of) if 0 <= j < part.len() => match formal_term(
             f,
             of,
-            s.on(part[j].row as nat, table[part[j].row].row),
-        ),
+            own_scope(a, s.part(1)).on(part[j].row as nat, table[part[j].row].row),
+        ) {
+            Err(Stop::Row) => Ok(Means::Missing),
+            found => found,
+        },
         _ => Ok(Means::Missing),
     }
 }
@@ -125,10 +129,8 @@ proof fn lemma_windowed(
                 s,
             );
             &&& agg(f, a).agg == a
-            &&& a.agg is RowNumber ==> given == Ok::<Means, opentide_semantics::env::Stop>(
-                Means::Int(i + 1),
-            )
-            &&& a.agg is Rank ==> given == Ok::<Means, opentide_semantics::env::Stop>(
+            &&& a.agg is RowNumber ==> given == Ok::<Means, Stop>(Means::Int(i + 1))
+            &&& a.agg is Rank ==> given == Ok::<Means, Stop>(
                 Means::Int(1 + part.filter(comes_before(ways, part[i].place)).len() as int),
             )
             &&& (a.agg matches means::Agg::Lag(n) ==> given == there(f, a, table, part, i - n, s))
@@ -233,15 +235,24 @@ fn read_there(
         ..at
     };
     let r = term(w, of, on);
+    proof_decl! { let ghost found = to_value(r); }
+    // A box that drops that row gives this one `missing`.
+    let r = match r {
+        Err(Ended::Row) => Ok(Value::Missing),
+        r => r,
+    };
     proof! {
         assert(all_stood(part@)[j as int] == stood_of(part@[j as int]));
         assert(lines_of(table@)[row as int] == line_of(table@[row as int]));
         assert forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) implies agrees(
             *w,
             to_value(r),
-            formal_term(f, term_of(*of), s.on(row as nat, record_of(*table@[row as int].row))),
+            there(f, aggregate_of(*a), lines_of(table@), all_stood(part@), j as int, s),
         ) by {
-            assert(is_here(*w, on, f, s.on(row as nat, record_of(*table@[row as int].row))));
+            let own = own_scope(aggregate_of(*a), s.part(1));
+            let read = own.on(row as nat, record_of(*table@[row as int].row));
+            assert(is_here(*w, on, f, read));
+            assert(agrees(*w, found, formal_term(f, term_of(*of), read)));
         }
     }
     r
@@ -522,6 +533,8 @@ pub(crate) fn nth_value(
     (part, i): (&Vec<Stood>, usize),
     at: Scope<'_>,
 ) -> Result<Value, Ended> {
+    // Unfolded, what an aggregate gives would cost this its limit.
+    verus_exec_expr! { { hide(window_value); } };
     let Plan::Window { aggs, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
