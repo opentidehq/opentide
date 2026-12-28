@@ -13392,5 +13392,81 @@
    }
   ],
   "quiet": true
+ },
+ {
+  "name": "a variable that two events make, and an absent one has: it is there",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $c.metadata.event_type = \"C\"\n    $d.metadata.event_type = \"D\"\n    $x = $a.principal.hostname\n    $x = $c.principal.hostname\n    $x = $d.principal.hostname\n    $q = strings.concat($c.target.hostname, $d.src.hostname)\n    $q = $a.target.hostname\n  match:\n    $x by 5m\n  condition:\n    $c and $d and !$a\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: the target of the `$a` is what the `$c` and the `$d` make.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "target.hostname": "r",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "D",
+     "src.hostname": "s",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "target.hostname": "rs",
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "rows": [],
+  "quiet": true
+ },
+ {
+  "name": "a variable that two events make, and an absent one has: another is there",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $c.metadata.event_type = \"C\"\n    $d.metadata.event_type = \"D\"\n    $x = $a.principal.hostname\n    $x = $c.principal.hostname\n    $x = $d.principal.hostname\n    $q = strings.concat($c.target.hostname, $d.src.hostname)\n    $q = $a.target.hostname\n  match:\n    $x by 5m\n  condition:\n    $c and $d and !$a\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: the target of the `$a` is not what the `$c` and the `$d` make.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "target.hostname": "r",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "D",
+     "src.hostname": "s",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "target.hostname": "r",
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
  }
 ]

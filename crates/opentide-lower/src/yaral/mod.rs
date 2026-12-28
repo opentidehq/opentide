@@ -90,7 +90,7 @@ pub(super) struct Placeholder {
     /// no meaning.
     typed: Option<Typed>,
     /// Whether only events that may be absent have it, and a definition of it can
-    /// have a value without them.
+    /// have a value without them, which something reads.
     apart: bool,
 }
 

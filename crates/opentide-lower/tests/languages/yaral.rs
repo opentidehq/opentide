@@ -643,15 +643,34 @@ fn a_variable_that_only_an_absent_event_can_make_is_a_box() {
     let lines = [apiece[0], apiece[1], made, "$q = $a.target.hostname", q[1]];
     let two = rule(&lines, "$c and $d and !$a");
     assert_boxed_whole(&two, "yaral.condition", apart);
+    // Two such definitions have to agree, though nothing else reads `$q`.
+    let lines = [apiece[0], apiece[1], made, "$q = $a.target.hostname"];
+    let twice = [&lines[..], &["$q = strings.concat($d.src.hostname, $x)"]].concat();
+    let two = rule(&twice, "$c and $d and !$a");
+    assert_boxed_whole(&two, "yaral.condition", apart);
+    // Each section that can read it.
+    let events = lines.join(" ");
+    for (matched, rest) in [
+        ("$x, $q by 5m", "condition: $c and $d and !$a"),
+        (
+            "$x by 5m",
+            "outcome: $n = count($q) condition: $c and $d and !$a",
+        ),
+        ("$x by 5m", "condition: $c and $d and !$a and #q >= 0"),
+    ] {
+        let read = format!("rule r {{ events: {events} match: {matched} {rest} }}");
+        assert_boxed_whole(&read, "yaral.condition", apart);
+    }
     // Every event may be absent: the rule is a box already.
-    let lines = [&x[..], &y, &z, &q].concat();
-    let any = rule(&lines, "$a or $b or $c");
+    let any = rule(&[&x[..], &y, &z, &q].concat(), "$a or $b or $c");
     assert_boxed_whole(&any, "yaral.condition", "an event absent in one branch");
 
     let joined = |lines: &[&str], condition: &str| {
         let module = module_of(&rule(lines, condition));
         assert_eq!(boxes(&module), [""; 0], "{lines:?}");
     };
+    // Nothing reads `$q` but its definitions.
+    joined(&lines, "$c and $d and !$a");
     // One of the two that make `$q` has it too.
     let lines = [apiece[0], apiece[1], made, "$q = $c.src.hostname", q[1]];
     joined(&lines, "$c and $d and !$a");
