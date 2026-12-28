@@ -28,11 +28,12 @@ const ISO: &str = "yyyy-MM-dd'T'HH:mm:ss[.SSSSSSSSS]XXXXX";
 /// The texts it reads: up to nine digits of a second, and a zone.
 const ISO_TEXT: &str = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$";
 
-/// Whether only `field` and `as` are written.
+/// Whether only `field` and `as` are written, and `as` once.
 fn of_fields(call: &Call) -> bool {
     call.args
         .iter()
         .all(|(name, _)| name == "field" || name == "as")
+        && call.args.iter().filter(|(name, _)| name == "as").count() <= 1
 }
 
 /// The type of a text made of the fields of `field`: of no known type where the

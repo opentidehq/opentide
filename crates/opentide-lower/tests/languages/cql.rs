@@ -758,6 +758,9 @@ fn a_function_of_fields_reads_names_and_nothing_else() {
         &[
             ("y := crypto:md5([a, b])", false),
             ("y := crypto:md5([a, b + 1])", true),
+            // A list may be written in two parts, and `as` once.
+            ("y := crypto:md5(field=a, field=b)", false),
+            ("y := crypto:md5(field=a, as=b, as=c)", true),
         ],
     );
     // A quoted item names a field, as any other does.
