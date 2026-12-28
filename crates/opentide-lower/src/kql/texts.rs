@@ -35,8 +35,12 @@ use opentide_semantics::number::whole;
 use opentide_semantics::text::fits;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{
-    Asks, digits_value, find, read_pattern, regex_matches, split as split_at_each, starts,
+    Asks, digits_value, find, leading, read_pattern, regex_matches, split as split_at_each, starts,
 };
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text as means_text;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::function::filled;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, one};
 #[cfg(verus_keep_ghost)]
@@ -48,7 +52,8 @@ use vstd::prelude::*;
 use super::convert::{converted, is_exact, member, nth, text_of, whole_of, without_flag};
 #[cfg(verus_keep_ghost)]
 use super::meaning::calls::{
-    cut_text, extracted, extracted_all, next_step, path_steps, split_text, steps_of,
+    cut_text, dollars, extracted, extracted_all, next_step, odd_rewrite, path_steps, split_text,
+    steps_of,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::texts::text_of as meant;
@@ -550,14 +555,24 @@ pub(super) fn captured_by(pattern: &str, case: Case, group: i64, text: Term) -> 
 }
 
 /// Whether a pattern has no group of a number.
-// unproved(pending #5243): its count is `groups`'.
+#[verus_spec(r =>
+    ensures
+        r == (group as int > re2_groups(pattern@) as int),
+)]
 pub(super) fn past_groups(pattern: &str, group: i64) -> bool {
     let count = groups(pattern);
     i128::from(group) > i128::from(count)
 }
 
 /// What a group that no pattern has gives, as a type.
-// unproved(pending #5243): what an absent group gives is not stated.
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        to == Type::Str ==> forall|x: means::Term| #[trigger] says_term(r.formal(), x)
+            ==> x == means::Term::Const(Value::Str(""@)),
+        to != Type::Str ==> forall|x: means::Term| #[trigger] says_term(r.formal(), x)
+            ==> (x matches means::Term::Const(v) && constant_says(Constant::Missing.says(), v)),
+)]
 pub(super) fn nothing_of(to: Type) -> Term {
     if matches!(to, Type::Str) {
         Term::text("")
@@ -727,6 +742,7 @@ pub(super) fn range(from: i64, to: i64, step: i64) -> Option<Term> {
     }
     let mut points = Vec::new();
     let mut n = from;
+    proof! { assert(from + points@.len() * step == from) by (nonlinear_arith) requires points@.len() == 0; }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             0 < step,
@@ -1371,6 +1387,116 @@ pub(in crate::kql) open spec fn bag_part(comma: bool, key: Text) -> Text {
     }) + formal::quoted(key) + seq![':']
 }
 
+/// How many groups RE2's parser counts in a pattern.
+pub uninterp spec fn re2_groups(pattern: Text) -> nat;
+
+/// A rewrite of `replace_regex` as the code writes it: `\1` is `${1}`.
+pub(in crate::kql) open spec fn braced(rewrite: Text) -> Text
+    decreases rewrite.len(),
+{
+    if rewrite.len() == 0 {
+        rewrite
+    } else if rewrite.len() >= 2 && rewrite[0] == '\\' && '0' <= rewrite[1] <= '9' {
+        seq!['$', '{', rewrite[1], '}'] + braced(rewrite.skip(2))
+    } else if rewrite.len() >= 2 && rewrite[0] == '\\' && rewrite[1] == '\\' {
+        seq!['\\'] + braced(rewrite.skip(2))
+    } else if rewrite[0] == '$' {
+        seq!['$', '$'] + braced(rewrite.skip(1))
+    } else {
+        seq![rewrite[0]] + braced(rewrite.skip(1))
+    }
+}
+
+/// A group written as `${1}` is the group that `$1` is, at its place.
+proof fn lemma_braced_digit(rewrite: Text, m: means_text::Match)
+    requires
+        rewrite.len() >= 2,
+        rewrite[0] == '\\',
+        '0' <= rewrite[1] <= '9',
+    ensures
+        filled(braced(rewrite), m) == group_text(
+            numbered_group(m, (rewrite[1] as int - 48) as nat),
+        ) + filled(braced(rewrite.skip(2)), m),
+        filled(dollars(rewrite), m) == group_text(
+            numbered_group(m, (rewrite[1] as int - 48) as nat),
+        ) + filled(dollars(rewrite.skip(2)), m),
+{
+    let rest = rewrite.skip(2);
+    let new = braced(rewrite);
+    let d = rewrite[1];
+    assert(new[0] == '$' && new[1] == '{' && new[2] == d && new[3] == '}');
+    lemma_find_close(new, '}', 2, 3);
+    let name = new.subrange(2, 3);
+    assert(name =~= seq![d]);
+    reveal_with_fuel(leading, 2);
+    reveal_with_fuel(digits_value, 2);
+    assert(name.skip(1) =~= Seq::<char>::empty());
+    assert(name.drop_last() =~= Seq::<char>::empty());
+    assert(leading(name) == 1);
+    assert(digits_value(name) == (d as int - 48) as nat);
+    assert(new.skip(4) =~= braced(rest));
+    let old = dollars(rewrite);
+    assert(old[0] == '$' && old[1] == d);
+    assert(old.skip(2) =~= dollars(rest));
+}
+
+/// What `$$`, a `\\` and any other character come to, each with the same rest.
+proof fn lemma_braced_plain(rewrite: Text, m: means_text::Match)
+    requires
+        rewrite.len() >= 1,
+        !(rewrite.len() >= 2 && rewrite[0] == '\\' && '0' <= rewrite[1] <= '9'),
+    ensures
+        filled(braced(rewrite), m) == (if rewrite.len() >= 2 && rewrite[0] == '\\' && rewrite[1]
+            == '\\' {
+            seq!['\\'] + filled(braced(rewrite.skip(2)), m)
+        } else if rewrite[0] == '$' {
+            seq!['$'] + filled(braced(rewrite.skip(1)), m)
+        } else {
+            seq![rewrite[0]] + filled(braced(rewrite.skip(1)), m)
+        }),
+        filled(dollars(rewrite), m) == (if rewrite.len() >= 2 && rewrite[0] == '\\' && rewrite[1]
+            == '\\' {
+            seq!['\\'] + filled(dollars(rewrite.skip(2)), m)
+        } else if rewrite[0] == '$' {
+            seq!['$'] + filled(dollars(rewrite.skip(1)), m)
+        } else {
+            seq![rewrite[0]] + filled(dollars(rewrite.skip(1)), m)
+        }),
+{
+    let a = braced(rewrite);
+    let b = dollars(rewrite);
+    if rewrite.len() >= 2 && rewrite[0] == '\\' && rewrite[1] == '\\' {
+        assert(a.skip(1) =~= braced(rewrite.skip(2)));
+        assert(b.skip(1) =~= dollars(rewrite.skip(2)));
+    } else if rewrite[0] == '$' {
+        assert(a.skip(2) =~= braced(rewrite.skip(1)));
+        assert(b.skip(2) =~= dollars(rewrite.skip(1)));
+    } else {
+        assert(a.skip(1) =~= braced(rewrite.skip(1)));
+        assert(b.skip(1) =~= dollars(rewrite.skip(1)));
+    }
+}
+
+/// A group written as `${1}` is the group that `$1` is.
+proof fn lemma_braced_filled(rewrite: Text, m: means_text::Match)
+    ensures
+        filled(braced(rewrite), m) == filled(dollars(rewrite), m),
+    decreases rewrite.len(),
+{
+    if rewrite.len() == 0 {
+    } else if rewrite.len() >= 2 && rewrite[0] == '\\' && '0' <= rewrite[1] <= '9' {
+        lemma_braced_digit(rewrite, m);
+        lemma_braced_filled(rewrite.skip(2), m);
+    } else {
+        lemma_braced_plain(rewrite, m);
+        if rewrite.len() >= 2 && rewrite[0] == '\\' && rewrite[1] == '\\' {
+            lemma_braced_filled(rewrite.skip(2), m);
+        } else {
+            lemma_braced_filled(rewrite.skip(1), m);
+        }
+    }
+}
+
 /// The characters of a string, each as JSON writes it, one more.
 proof fn lemma_escaped_push(s: Text, c: char)
     ensures
@@ -1461,26 +1587,26 @@ proof fn lemma_find_pair(p: Text, a: char, b: char, from: nat, at: nat)
     }
 }
 
-/// A `]` is found where it first stands.
-proof fn lemma_find_close(p: Text, from: nat, close: nat)
+/// A character is found where it first stands.
+proof fn lemma_find_close(p: Text, c: char, from: nat, close: nat)
     requires
         from <= close < p.len(),
-        p[close as int] == ']',
-        forall|k: int| from <= k < close ==> p[k] != ']',
+        p[close as int] == c,
+        forall|k: int| from <= k < close ==> p[k] != c,
     ensures
-        find(p, seq![']'], from) == Some(close),
+        find(p, seq![c], from) == Some(close),
 {
-    crate::called::lemma_find(p, ']', from);
-    let f = find(p, seq![']'], from);
+    crate::called::lemma_find(p, c, from);
+    let f = find(p, seq![c], from);
     if f is Some {
         let n = f->0;
         if n < close {
-            assert(p[n as int] != ']');
+            assert(p[n as int] != c);
         } else if n > close {
-            assert(p[close as int] != ']');
+            assert(p[close as int] != c);
         }
     } else {
-        assert(p[close as int] != ']');
+        assert(p[close as int] != c);
     }
 }
 
@@ -1527,7 +1653,7 @@ proof fn lemma_bracket_step(s: Text, i: nat, close: nat, c: Constant)
         assert forall|k: int| 1 <= k < at implies p[k] != ']' by {
             assert(p[k] == s[i as int + k]);
         }
-        lemma_find_close(p, 1, at);
+        lemma_find_close(p, ']', 1, at);
         let digits = p.subrange(1, at as int);
         assert(digits =~= s.subrange(i as int + 1, close as int));
         assert forall|k: int| 0 <= k < digits.len() implies '0' <= #[trigger] digits[k] <= '9' by {
@@ -1593,54 +1719,99 @@ fn is_at(of: &[char], at: usize, c: char) -> bool {
     at < of.len() && of[at] == c
 }
 
-/// What replaces a match, `\1` being a group, as a module writes it.
-// unproved(pending #5243): proved with `replace_regex`.
+/// What replaces a match, `\1` being a group, as a module writes it. It reads
+/// each group as the meaning's `$1` does, and is none for a `\` that no number
+/// or `\` follows, which the meaning lets a module decline.
+#[verus_spec(r =>
+    ensures
+        r matches Some(t) ==> t@ == braced(of@) && forall|m: means_text::Match|
+            filled(t@, m) == filled(dollars(of@), m),
+        r is None ==> odd_rewrite(of@),
+)]
 fn rewritten(of: &str) -> Option<String> {
     let chars = characters(of);
     let mut out = String::new();
     let mut i = 0;
+    proof! { assert(of@.skip(0) =~= of@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= chars@.len(),
+            chars@ == of@,
+            braced(of@) == out@ + braced(of@.skip(i as int)),
+        decreases chars@.len() - i,
+    ))]
     while i < chars.len() {
         let c = chars[i];
-        i += 1;
+        proof_decl! { let ghost before = out@; }
+        proof! { reveal_with_fuel(braced, 2); }
         if c == '$' {
-            out.push_str("$$");
+            out.push('$');
+            out.push('$');
+            proof! {
+                assert(out@ =~= before + seq!['$', '$']);
+                assert(of@.skip(i as int).skip(1) =~= of@.skip(i as int + 1));
+            }
+            i += 1;
         } else if c == '\\' {
-            if i >= chars.len() {
+            if i + 1 >= chars.len() {
+                proof! { assert(of@[i as int] == '\\' && !(i + 1 < of@.len())); }
                 return None;
             }
-            let n = chars[i];
-            i += 1;
-            if n.is_ascii_digit() {
-                out.push_str("${");
+            let n = chars[i + 1];
+            if n >= '0' && n <= '9' {
+                out.push('$');
+                out.push('{');
                 out.push(n);
                 out.push('}');
+                proof! {
+                    assert(out@ =~= before + seq!['$', '{', n, '}']);
+                    assert(of@.skip(i as int).skip(2) =~= of@.skip(i as int + 2));
+                }
+                i += 2;
             } else if n == '\\' {
                 out.push('\\');
+                proof! {
+                    assert(out@ =~= before + seq!['\\']);
+                    assert(of@.skip(i as int).skip(2) =~= of@.skip(i as int + 2));
+                }
+                i += 2;
             } else {
+                proof! { assert(of@[i as int] == '\\' && !('0' <= of@[i as int + 1] <= '9')); }
                 return None;
             }
         } else {
             out.push(c);
+            proof! {
+                assert(out@ =~= before + seq![c]);
+                assert(of@.skip(i as int).skip(1) =~= of@.skip(i as int + 1));
+            }
+            i += 1;
+        }
+    }
+    proof! {
+        assert(of@.skip(i as int) =~= Seq::<char>::empty());
+        reveal_with_fuel(braced, 1);
+        assert(out@ =~= braced(of@));
+        assert forall|m: means_text::Match| filled(out@, m) == filled(dollars(of@), m) by {
+            lemma_braced_filled(of@, m);
         }
     }
     Some(out)
 }
 
 /// How many groups of a pattern take a part of the text.
-// unproved(pending #5243): that it counts what a module's reader of RE2 counts;
-// it is proved to end and not to overflow.
-#[verus_spec]
+// unproved(library): that this scan counts the groups that RE2's parser counts is
+// RE2's own rule; `re2_groups` stands for it, and the unit test below holds it.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r as nat == re2_groups(pattern@),
+)]
 fn groups(pattern: &str) -> u64 {
     let chars = characters(pattern);
     let mut count: u64 = 0;
     let mut in_class = false;
     let mut i: usize = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            i <= chars@.len() + 2,
-            count <= i,
-        decreases chars@.len() + 2 - i,
-    ))]
     while i < chars.len() {
         let c = chars[i];
         i += 1;
@@ -2024,6 +2195,26 @@ fn hex_digit(n: u32) -> char {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bag_name_is_written_as_json_writes_it() {
+        assert_eq!(quoted("a\u{8}\t\n\u{c}\r\"\\\u{1}\u{1f}é"), "\"a\\b\\t\\n\\f\\r\\\"\\\\\\u0001\\u001fé\"");
+    }
+
+    #[test]
+    fn a_path_takes_names_and_numbers_and_nothing_else() {
+        let step = |path: &str| steps(path).map(|v| v.len());
+        assert_eq!(step("$"), Some(0));
+        assert_eq!(step("$.a[0]['b'].c"), Some(4));
+        assert_eq!(step("$.a[+5]"), None);
+        assert_eq!(step("$.a[-1]"), None);
+        assert_eq!(step("$.a[]"), None);
+        assert_eq!(step("$.a['b"), None);
+        assert_eq!(step("$..a"), None);
+        assert_eq!(step("$.a b"), None);
+        assert_eq!(step("a"), None);
+        assert_eq!(step("$.a[99999999999999999999]"), None);
+    }
 
     #[test]
     fn groups_are_counted_as_re2_counts_them() {
