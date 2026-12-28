@@ -10,7 +10,9 @@
 //! A Sysdig rule has one more Falco exception for each, which Falco writes after the
 //! condition: [`excepted`].
 //!
-//! Verus: proved ([`filtered`]): of an admitted world, each plan that is a filtered
+//! Verus: proved in #5252
+//!
+//! [`filtered`]: of an admitted world, each plan that is a filtered
 //! source gives the rows it gave that no clause holds for. What it makes of the steps of
 //! an EQL sequence is not told. And [`excepted`]: within the limits of the Falco
 //! lowering, the rows of the new plan are sifted from those of the old one.
@@ -1514,12 +1516,15 @@ fn is_name_or_data(name: &str) -> bool {
 }
 
 /// What names exclusions on a part of a module: notes, which say nothing of what it is.
-#[verus_spec]
+#[verus_spec(r =>
+    ensures
+        json(r) matches formal::Json::List(steps) && steps.len() == entries@.len(),
+)]
 fn via(entries: &[&Entry]) -> Json {
     let mut steps: Vec<Json> = Vec::new();
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant i <= entries@.len(),
+        invariant i <= entries@.len(), steps@.len() == i,
         decreases entries@.len() - i
     ))]
     while i < entries.len() {
