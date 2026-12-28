@@ -10,6 +10,7 @@
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
+use opentide_semantics::formed::admits;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
@@ -86,6 +87,7 @@ pub open spec fn laid_out(on: On) -> bool {
 /// and row, the elements that are looked at under their names, and columns that hold
 /// what the layout says.
 pub open spec fn fits(on: On, w: World, at: Scope) -> bool {
+    &&& admits(w.module, w.env)
     &&& on.env == w.env
     &&& on.own == w.module.tokenizers
     &&& on.now == w.run.now
@@ -107,6 +109,7 @@ pub open spec fn fits(on: On, w: World, at: Scope) -> bool {
 /// columns hold what the layout says.
 pub proof fn lemma_a_row_fits(w: World, of: Whole, cols: Layout, at: Scope)
     requires
+        admits(w.module, w.env),
         cols.elements == Map::<Text, Text>::empty(),
         laid_out(asked_of(w, of, cols, at.row)),
     ensures

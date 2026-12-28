@@ -25,7 +25,7 @@ use crate::given::{Answer, Ended, Given, Lacks, place_of};
 #[cfg(verus_keep_ghost)]
 use crate::given::{are_open, given_by, is_unanswered, lacking, lemma_open_both};
 use crate::keyed;
-use crate::module::{CaptureGroup, Choice, Function, Module, Op, Predicate, Term, Test};
+use crate::module::{Choice, Function, Module, Op, Predicate, Term, Test};
 use crate::option::word;
 use crate::part::Part;
 #[cfg(verus_keep_ghost)]
@@ -239,7 +239,6 @@ fn of_function(
             dialect,
             case,
             flags,
-            group,
             all,
             ..
         } => {
@@ -248,17 +247,11 @@ fn of_function(
             else {
                 return Ok(());
             };
-            // Every match is asked for by number, not by name.
-            let named = matches!(group, Some(CaptureGroup::Named));
             let by = Sought {
                 dialect,
                 flags: flags.as_str(),
                 case,
-                asks: if all && !named {
-                    Asks::Groups
-                } else {
-                    Asks::First
-                },
+                asks: if all { Asks::Groups } else { Asks::First },
                 listed: false,
             };
             one(pattern.as_str(), by, budget)

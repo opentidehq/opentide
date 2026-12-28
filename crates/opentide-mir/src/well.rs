@@ -1,6 +1,8 @@
 //! Whether a part of a module is well formed by itself:
 //! `opentide_semantics::formed::part_well`, and what is wrong where it is not.
 
+use std::cmp::Ordering;
+
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -13,6 +15,7 @@ use crate::module::*;
 use crate::part::Part;
 #[cfg(verus_keep_ghost)]
 use crate::part::part_of;
+use crate::ratio::fraction;
 use crate::rules::*;
 #[cfg(verus_keep_ghost)]
 use crate::view::*;
@@ -92,6 +95,21 @@ fn some_keyed(of: &Vec<Step>) -> bool {
 )]
 fn ends_forbidden(of: &Vec<Step>) -> bool {
     !of.is_empty() && of[of.len() - 1].forbid
+}
+
+/// Whether the key of `until` has as many terms as a step's.
+#[verus_spec(r =>
+    ensures
+        r == formed::until_agrees(steps_of(*steps), match *until {
+            Some(of) => Some(until_of(of)),
+            None => None,
+        }),
+)]
+fn until_agrees(steps: &Vec<Step>, until: &Option<Until>) -> bool {
+    match until {
+        Some(of) => !steps.is_empty() && of.by.len() == steps[0].by.len(),
+        None => true,
+    }
 }
 
 /// Whether no answer waits until `within` has passed.
@@ -335,6 +353,7 @@ fn sequence(of: &Plan) -> Verdict {
             pick,
             missing,
             list,
+            until,
             ..
         } => {
             rules! {
@@ -346,6 +365,7 @@ fn sequence(of: &Plan) -> Verdict {
                 never_every(list), "a `list_key` of `every` is for a `group`";
                 is_listed(list), "the candidates of an open `list_key` are listed";
                 keys_agree(steps), "the keys of two steps differ in length";
+                until_agrees(steps, until), "the keys of `until` and of the steps differ in length";
                 (settled.is_some() || !ends_forbidden(steps)), "a forbidden last step needs `settled`";
                 (within.is_some() || never_settled(settled)), "`settled: true` needs `within`";
                 (never_pending(pick) || (always_is(true, in_order) && always_is(false, reuse))), "`pending` needs `in_order` and no `reuse`";
@@ -538,6 +558,25 @@ fn written(of: &Function) -> Verdict {
     Ok(())
 }
 
+/// Whether a logarithm has a base it can be taken to.
+#[verus_spec(r =>
+    ensures
+        r == (function_of(*of) matches means::Function::Log { base: Some(base) }
+            ==> formed::is_log_base(base)),
+)]
+fn has_log_base(of: &Function) -> bool {
+    match of {
+        Function::Log { base: Some(base) } => {
+            proof! { reveal(formed::is_log_base); }
+            let by = fraction(base);
+            !by.top.is_below()
+                && !by.top.is_zero()
+                && !matches!(by.top.size.cmp(&by.under), Ordering::Equal)
+        }
+        _ => true,
+    }
+}
+
 /// What is wrong with a call.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
@@ -555,6 +594,7 @@ fn call(of: &Term) -> Verdict {
         rules! {
             (least <= args.len() && few), "a function has too few arguments, or too many";
             counts(f), "a `unit` is above 0";
+            has_log_base(f), "the base of a logarithm is above 0 and not 1";
         }
         written(f)?;
     }

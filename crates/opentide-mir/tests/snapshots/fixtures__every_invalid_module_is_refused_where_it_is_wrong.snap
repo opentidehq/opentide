@@ -2,11 +2,13 @@
 source: crates/opentide-mir/tests/fixtures.rs
 expression: "refused.join(\"\\n\")"
 ---
+aggregate-open-offset: a whole number from 0 is expected: {"id":"test:x","open":[1
 aggregates-one-name-twice: an aggregate lacks something, is for a `window`, or has the name of another: {"aggs":[{"agg":"count",
 any-list-key: the candidates of an open `list_key` are listed: {"aggs":[],"input":{"nam
 begins-past-64-bits: a time in UTC between the years 1677 and 2262 is expected, such as `2026-01-01T09:00:00Z`: "9999-12-31T23:59:59Z","
 calendar-without-lookback: a key is missing `lookback`: {"times":[{"in":"cron","
 cap-per-of-nothing: the `per` of a `cap` is above 0: {"alert":{"cap":{"n":1,"
+cast-open-unit: a duration such as 1h30m is expected: {"id":"test:x","open":["
 cast-unit-of-nothing: a `unit` is above 0: {"args":[{"field":"n"}],
 charset: a charset is UTF-8, UTF-16LE, UTF-16BE or ISO-8859-1: "cp1252"}]]}},"profile":
 complement-in-base-10: a complement is not in base 10: {"args":[{"field":"n"}],
@@ -43,7 +45,10 @@ keys-one-name-twice: a name is set twice: {"aggs":[],"input":{"nam
 length-negative: a length is not negative: "-1h"},"unit":"row"},"la
 length-negative-candidate: a length is not negative: "-1m"],"reason":"r"},"no
 length-negative-gap: a length is not negative: -1,"node":"session","ord
+length-of-minus-nothing: a length is not negative: "-0s","node":"session","
 letter-case: a key is missing `case`: {"missing":false,"op":"c
+log-base-of-one: the base of a logarithm is above 0 and not 1: {"args":[{"field":"n"}],
+log-base-of-zero: the base of a logarithm is above 0 and not 1: {"args":[{"field":"n"}],
 map-both-sides: what stays and what goes are not for one `map`: {"drop_like":["event.*"]
 missing-key: a key without `missing_key`: {"aggs":[],"input":{"nam
 missing-outcome: a key is missing `missing`: {"op":"eq","test":{"fiel
@@ -51,13 +56,18 @@ no-such-plan: no plan has this name: {"node":"ref","plan":"ba
 number-beyond-a-double: this number is too large for a double: 1e999}], "missing": fals
 number-past-the-doubles: this number is too large for a double: 1e999}]]}},
     "alert":
+offset-of-nothing: an offset is 1 at least: 0}],"frame":"all","input
 on-empty: a `group` without keys has no `on_empty`: {"aggs":[],"input":{"nam
 once-reads-a-parameter: a plan reads a name that nothing gives it `who`: {"param":"who"}]}},"main
+only-forbidden-steps: a `sequence` has only forbidden steps: {"node":"sequence","orde
 open-lengths: open values with one `id` have lists of different lengths `m`: {"alert":null,"language"
 open-op: the name of a comparison is expected: {"id":"o","open":["eq","
 open-without-reason: a key is missing `reason`: {"id":"x","open":[1,2]},
 parameter-of-nothing: a plan reads a name that nothing gives it `who`: {"param":"who"}]}}},"pro
+pending-among-the-candidates: `pending` needs `in_order` and no `reuse`: {"in_order":false,"node"
 pending-any-order: `pending` needs `in_order` and no `reuse`: {"in_order":false,"node"
+pending-with-an-open-reuse: `pending` needs `in_order` and no `reuse`: {"node":"sequence","orde
+percentile-past-100: a percentile is from 0 to 100: 101}],"input":{"name":"e
 rank-within-of-a-sum: `rank_within` is for a `percentile`: 1},"name":"s","of":{"fie
 row-number-in-a-group: an aggregate lacks something, is for a `window`, or has the name of another: {"aggs":[{"agg":"row_num
 schedule-without-times: a schedule has one of `every`, `times` and `stream`: {"lookback":"10m"},"unit
@@ -73,15 +83,19 @@ step-where-names-a-forbidden-step: a plan reads a name that nothing gives it `no
 step-where-names-a-later-step: a plan reads a name that nothing gives it `y`: {"field":"u","of":"y"}]}
 step-where-names-itself: a plan reads a name that nothing gives it `x`: {"field":"u","of":"x"}]}
 steps-one-name-twice: two steps have one name: {"edge":"stays","node":"
+steps-with-keys-of-two-lengths: the keys of two steps differ in length: {"missing_key":"drop","n
 stream-with-a-calendar: this key has no place here: [{"in":"cron","text":"0 
+suppression-without-missing-key: a `suppression` by terms needs a `missing_key`: {"alert":{"schedule":{"e
 time-past-64-bits: this constant is not of its type: "9999-12-31T23:59:59Z","
 tokenizer: no tokenizer has this name: {"case":"exact","missing
 two-terms: this key has no place here: 1,"field":"a"}]]}},"prof
 unknown-key: this key has no place here: 5,"name":"events","node"
 unknown-node: there is no such node: "sort"}},"profile":"test
+until-with-a-key-of-another-length: the keys of `until` and of the steps differ in length: {"missing_key":"drop","n
 values-one-name-twice: a column is there twice: {"columns":["a","a"],"no
 vendor-function: there is no such function: "kql.parse_path"}]]}},"p
 version: this reads mir 1.0: "2.0","plans":{"main":{"
 where-on-a-row-number: an aggregate lacks something, counts places and has a `where`, or has the name of another: {"aggs":[{"agg":"row_num
 whole-number-past-an-int: a whole number of 64 bits is expected: 9223372036854775808}]]}}
 width-beside-a-separator: `width` and `separator` are not for one number: {"args":[{"field":"n"}],
+width-of-nothing: a width is 1 at least: {"args":[{"field":"x"}],

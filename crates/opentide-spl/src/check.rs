@@ -800,7 +800,7 @@ fn subsearch_without_command(
     let Some(first) = search.search_items().next() else {
         return;
     };
-    if matches!(first, ast::SearchItem::MacroCall(_)) || broken.has_error(node) {
+    if broken.has_error(node) {
         return;
     }
     let Some(token) = first

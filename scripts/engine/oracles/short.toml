@@ -940,6 +940,22 @@ length = 5
 
 # Splunk: about a hundred queries a second. Its parser also refuses what a command does not take
 # (`dedup a a`) and an `eval` of the wrong type, and ours reports both (#5109).
+# Stages and pipes, the head of a subsearch, and a macro that stands for a command with more after it
+# (#5186).
+[[spl]]
+name = "pipelines"
+frames = ["{}", "index=i | {}", "index=i [ {} ]"]
+tokens = ["|", "`probe_search`", "a", "search", "[", "]", ","]
+length = 4
+
+# A field called `search`. Not in a subsearch, whose arguments Splunk does not check here: it takes
+# `[ search a = ]`, and fails when it runs.
+[[spl]]
+name = "a field called search"
+frames = ["{}", "index=i | {}"]
+tokens = ["|", "`probe_search`", "a", "=", "search"]
+length = 4
+
 [[spl]]
 name = "lists of fields"
 frames = [

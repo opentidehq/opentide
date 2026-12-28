@@ -3,8 +3,8 @@
 //! Verus: out of scope (rule 1): tests.
 
 use opentide_mir::{
-    CaptureGroup, Case, Choice, Dialect, Ended, Environment, Function, Kernel, Lacks, NoMatch,
-    OnFail, Term, Value, call, to_json,
+    CaptureGroup, Case, Choice, Dialect, Ended, Environment, Function, Lacks, NoMatch, OnFail,
+    Term, Value, call, to_json,
 };
 
 fn nothing() -> Environment {
@@ -26,7 +26,6 @@ fn text(s: &str) -> Value {
 fn made(f: &Function, args: &Vec<Value>, each_element: bool) -> String {
     match call(&nothing(), f, args, each_element, None) {
         Ok(v) => to_json(&v),
-        Err(Ended::Lacks(Lacks::Function(Kernel::RealFunction))) => "a real function".to_owned(),
         Err(Ended::Lacks(Lacks::Module)) => "a module".to_owned(),
         Err(Ended::Lacks(Lacks::Depth)) => "depth".to_owned(),
         Err(Ended::Lacks(_)) => "another".to_owned(),
@@ -59,10 +58,9 @@ fn a_missing_argument_gives_missing_or_the_text_it_prints() {
 }
 
 #[test]
-fn what_is_not_computed_is_refused_by_name() {
+fn a_function_takes_as_many_arguments_as_it_has() {
     let sqrt = Function::Sqrt;
-    assert_eq!(made(&sqrt, &vec![Value::Int(4)], false), "a real function");
-    // As many arguments as the function takes, or no answer.
+    assert_eq!(made(&sqrt, &vec![Value::Int(4)], false), "2.0");
     assert_eq!(made(&sqrt, &Vec::new(), false), "a module");
 }
 
@@ -258,16 +256,4 @@ fn a_map_of_named_groups_may_hold_none_or_an_empty_text() {
     // Every name, not the first two.
     let three = of("(?<a>.)(?<b>.)(?<c>.)", "xyz", missing, false);
     assert_eq!(three, "{\"a\":\"x\",\"b\":\"y\",\"c\":\"z\"}");
-}
-
-#[test]
-fn each_match_of_named_groups_is_read_in_oniguruma() {
-    let got = names_of(
-        "(?<k>[a-z])",
-        Dialect::Oniguruma,
-        "a b",
-        NoMatch::Missing,
-        true,
-    );
-    assert_eq!(got, "[{\"k\":\"a\"},{\"k\":\"b\"}]");
 }

@@ -233,6 +233,7 @@ opentide_parse::kinds! {
         SOURCE_FILE,
         PIPELINE,
         BARE_SEARCH,
+        MACRO_STAGE,
         SEARCH_COMMAND,
         SEARCH_EXPRESSION,
         SEARCH_BOOLEAN,
