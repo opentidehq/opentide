@@ -11,11 +11,12 @@ use opentide_semantics::value::{
     Text, Value as Means, gathered, listed, one as formal_one, place, value_at,
 };
 
-use crate::as_text::{as_json, as_text};
+use crate::as_text::as_json;
 use crate::compared::same_text;
 use crate::keyed::{again, all_again, alone, one};
 use crate::lists::{extreme, present};
 use crate::read::characters;
+use crate::sized::whole;
 use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::{record_of, value_of, values_of};
@@ -164,7 +165,7 @@ pub(crate) fn ones(of: &Vec<Value>) -> Vec<Value> {
     ensures
         ({
             let left = values_of(*of).filter(
-                |v: Means| !(v is Missing) && !(empty && formal_one(v) == Means::Str(Seq::empty())),
+                |v: Means| !(v is Missing) && !(empty && v == Means::Str(Seq::empty())),
             );
             value_of(r) == if left.len() == 0 {
                 Means::Missing
@@ -177,9 +178,7 @@ pub fn coalesce(of: &Vec<Value>, empty: bool) -> Value {
     let mut i: usize = 0;
     proof_decl! {
         let ghost all = values_of(*of);
-        let ghost says = |v: Means| !(v is Missing) && !(empty && formal_one(v) == Means::Str(
-            Seq::empty(),
-        ));
+        let ghost says = |v: Means| !(v is Missing) && !(empty && v == Means::Str(Seq::empty()));
     }
     proof! {
         reveal(Seq::filter);
@@ -190,9 +189,7 @@ pub fn coalesce(of: &Vec<Value>, empty: bool) -> Value {
             i <= of@.len(),
             all == values_of(*of),
             all.len() == of@.len(),
-            says == |v: Means| !(v is Missing) && !(empty && formal_one(v) == Means::Str(
-                Seq::empty(),
-            )),
+            says == |v: Means| !(v is Missing) && !(empty && v == Means::Str(Seq::empty())),
             all.take(i as int).filter(says).len() == 0,
         decreases of@.len() - i,
     ))]
@@ -231,9 +228,7 @@ pub fn coalesce(of: &Vec<Value>, empty: bool) -> Value {
 /// Whether `coalesce` takes a value.
 #[verus_spec(r =>
     ensures
-        r == (!(value_of(*v) is Missing) && !(empty && formal_one(value_of(*v)) == Means::Str(
-            Seq::empty(),
-        ))),
+        r == (!(value_of(*v) is Missing) && !(empty && value_of(*v) == Means::Str(Seq::empty()))),
 )]
 fn stays(v: &Value, empty: bool) -> bool {
     if matches!(v, Value::Missing) {
@@ -242,7 +237,7 @@ fn stays(v: &Value, empty: bool) -> bool {
     if !empty {
         return true;
     }
-    match one(v) {
+    match v {
         Value::Str(s) => {
             let some = characters(s.as_str());
             proof! { assert(s@.len() == 0 ==> s@ =~= Seq::empty()); }
@@ -389,26 +384,26 @@ fn of_each(of: &Value, name: &str) -> Value {
     gather(&found)
 }
 
-/// "A number is a list's index, from 0, negative from the end; a text on a
-/// list gives that key of each element."
+/// "A whole number is a place in a list, from 0, negative from the end, also
+/// where a map stands for the list of it. […] A text is a key of a map, and on a
+/// list gives that key of each element. A key of another type finds nothing."
 #[verus_spec(r =>
     ensures
         value_of(r) == formal::get(value_of(*v), value_of(*at)),
 )]
 pub fn get(v: &Value, at: &Value) -> Value {
-    let at = one(at);
-    if let Value::Map(of) = v {
-        return match as_text(at) {
-            Some(name) => at_name(of, name.as_str()),
-            None => Value::Missing,
-        };
-    }
-    match at {
-        Value::Str(name) => of_each(v, name.as_str()),
-        Value::Int(n) => {
+    match one(at) {
+        Value::Str(name) => match v {
+            Value::Map(of) => at_name(of, name.as_str()),
+            _ => of_each(v, name.as_str()),
+        },
+        Value::Int(_) | Value::Real(_) => {
+            let Some(n) = whole(at) else {
+                return Value::Missing;
+            };
             let items = elements(v);
             let size = items.len();
-            let n = i128::from(*n) + if *n < 0 { size as i128 } else { 0 };
+            let n = i128::from(n) + if n < 0 { size as i128 } else { 0 };
             if 0 <= n && n < size as i128 {
                 #[expect(clippy::cast_sign_loss, reason = "it is a place in the list")]
                 let n = n as usize;
@@ -425,7 +420,7 @@ pub fn get(v: &Value, at: &Value) -> Value {
 /// "A map's keys as maps of one key."
 #[verus_spec(r =>
     ensures
-        value_of(r) == match formal_one(value_of(*v)) {
+        value_of(r) == match value_of(*v) {
             Means::Map(r) => Means::List(
                 r.map_values(|x: (Text, Means)| Means::Map(seq![x])),
             ),
@@ -434,7 +429,7 @@ pub fn get(v: &Value, at: &Value) -> Value {
 )]
 #[expect(clippy::vec_init_then_push, reason = "`vec!` has no specification")]
 pub fn entries(v: &Value) -> Value {
-    let Value::Map(of) = one(v) else {
+    let Value::Map(of) = v else {
         return Value::Missing;
     };
     let mut out: Vec<Value> = Vec::with_capacity(of.len());
@@ -463,13 +458,14 @@ pub fn entries(v: &Value) -> Value {
     Value::List(out)
 }
 
-/// "The name of the value's type."
+/// "The name of the value's type." A list that a function made is a `list`, one
+/// of a single value too.
 #[verus_spec(r =>
     ensures
         r@ == formal::type_name(value_of(*v)),
 )]
 pub fn type_name(v: &Value) -> &'static str {
-    match one(v) {
+    match v {
         Value::Missing => "missing",
         Value::Bool(_) => "bool",
         Value::Int(_) => "int",

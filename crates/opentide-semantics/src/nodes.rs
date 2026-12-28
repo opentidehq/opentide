@@ -407,7 +407,7 @@ pub open spec fn group(
                                                 Seq::empty(),
                                                 Seq::new(
                                                     names.len(),
-                                                    |c: int| (names[c], values[c]),
+                                                    |c: int| (names[c], with_ints(values[c])),
                                                 ),
                                             ),
                                             more,
