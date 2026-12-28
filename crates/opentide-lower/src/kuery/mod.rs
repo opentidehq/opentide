@@ -2376,7 +2376,7 @@ impl Lower<'_, '_> {
         match field.mapped {
             Mapped::Words => words::found(&field.of, text, value.quoted),
             Mapped::Value(ty, words) => {
-                if matches!(ty, Ty::Int | Ty::Long) && is_past(text) {
+                if matches!(ty, Ty::Int | Ty::Long) && is_no_whole(text) {
                     // No whole number is.
                     let r = Predicate::literal(Truth::False);
                     proof! {
@@ -2385,9 +2385,6 @@ impl Lower<'_, '_> {
                         }
                     }
                     return r;
-                }
-                if matches!(ty, Ty::Int | Ty::Long) && matches!(cut(text), Cutting::End(_)) {
-                    return self.asked(field, value);
                 }
                 // A `constant_keyword` field takes a `*` as a wildcard, also between
                 // quotes.
@@ -2593,6 +2590,15 @@ pub(crate) fn mapped(name: &str, ecs: bool) -> Mapped {
             ty => Mapped::Value(ty, false),
         },
     }
+}
+
+/// Whether no whole number is what `:` looks for with a text.
+#[verus_spec(r =>
+    ensures
+        r == meaning::finds_no_whole(text@),
+)]
+pub(crate) fn is_no_whole(text: &str) -> bool {
+    is_past(text) || matches!(cut(text), Cutting::End(_))
 }
 
 /// Whether only the index can say what a text is beside a field whose type is not known.

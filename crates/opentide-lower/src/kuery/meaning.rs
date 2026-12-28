@@ -342,6 +342,12 @@ pub open spec fn left_to_index(text: Text) -> bool {
     odd_address(text) || !(cut_in(text) is Nearest)
 }
 
+/// Whether no whole number is what `:` looks for with a text: it is past 64 bits, or a
+/// fraction puts it past an end of them.
+pub open spec fn finds_no_whole(text: Text) -> bool {
+    past_all(text) || cut_in(text) is End
+}
+
 /// Whether an order has a lower end and no upper one.
 pub open spec fn above(order: crate::index::Order) -> bool {
     order is Gt || order is Ge
@@ -852,12 +858,9 @@ pub open spec fn same(q: Asked, name: Text, v: Value, kind: Mapped, value: Liter
     let words = worded(q.env, q.own, v, text, value.quoted);
     match kind {
         Mapped::Words => words,
-        Mapped::Value(ty, _) => if (ty is Int || ty is Long) && past_all(text) {
+        Mapped::Value(ty, _) => if (ty is Int || ty is Long) && finds_no_whole(text) {
             // No whole number is.
             false
-        } else if (ty is Int || ty is Long) && cut_in(text) is End {
-            // A range cuts the fraction there, `:` looks at it: the index is asked.
-            asked(q, v, value)
         } else if constant(name, kind) && text.contains('*') {
             // "A `constant_keyword` field takes a `*` as a wildcard", also between
             // quotes.

@@ -295,3 +295,33 @@ fn a_falco_module_with_an_exception_is_not_as_drafted() {
         assert_eq!(none.module.write(), drafted);
     }
 }
+
+/// Measured on Elasticsearch 9.5.6 with `term` on a `long` field.
+#[test]
+fn a_term_of_a_large_number_takes_away_what_elasticsearch_would_match() {
+    let pid = |value: &str| term("process.pid", &format!(r#""value":{value}"#));
+    for (value, expected) in [
+        // A fraction puts the number past an end of 64 bits: none is taken away.
+        (r#""9223372036854775807.5""#, "false"),
+        (r#""-9223372036854775808.5""#, "false"),
+        // It does not: the end itself.
+        (
+            r#""9223372036854775807e0""#,
+            "process.pid = 9223372036854775807",
+        ),
+        (r#""9007199254740993.0""#, "process.pid = 9007199254740993"),
+        // A JSON number is read as its double, written as briefly as it can be.
+        ("9007199254740993.0", "process.pid = 9007199254740992"),
+        ("1.152921504606847e+18", "process.pid = 1152921504606847000"),
+    ] {
+        assert_eq!(taken(ECS, &pid(value)), not(expected), "{value}");
+    }
+    // Where the mapping is not known, a `double` field may read it as another number.
+    assert_eq!(
+        taken(OWN, &pid(r#""9007199254740993.0""#)),
+        either(
+            "process.pid",
+            r#"(<term(process.pid, "9007199254740993.0"), not computed>, else false) or process.pid has the word "9007199254740993.0" (any case)"#
+        )
+    );
+}

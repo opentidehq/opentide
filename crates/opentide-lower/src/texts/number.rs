@@ -166,7 +166,7 @@ pub(crate) fn place_of(s: &[char], c: char) -> usize {
 pub(crate) fn whole(text: &str) -> Option<i64> {
     let s = characters(text);
     let point = place_of(s.as_slice(), '.');
-    if s.len() - point < 2 || !zeros(s.as_slice(), point + 1) {
+    if s.len() - point < 2 || !zeros_from(s.as_slice(), point + 1) {
         return None;
     }
     let before = part(s.as_slice(), 0, point);
@@ -181,7 +181,7 @@ pub(crate) fn whole(text: &str) -> Option<i64> {
     ensures
         r == forall|i: int| from <= i < s@.len() ==> #[trigger] s@[i] == '0',
 )]
-fn zeros(s: &[char], from: usize) -> bool {
+fn zeros_from(s: &[char], from: usize) -> bool {
     let mut i = from;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -486,7 +486,7 @@ pub(crate) fn cut(text: &str) -> Cutting {
         return Cutting::Nearest;
     }
     let s = characters(text);
-    let size = cut_size(s.as_slice());
+    let (size, fraction) = cut_size(s.as_slice());
     let n: i64 = if s[0] != '-' {
         size as i64
     } else if size == 0x8000_0000_0000_0000 {
@@ -495,7 +495,7 @@ pub(crate) fn cut(text: &str) -> Cutting {
         -(size as i64)
     };
     proof! { assert(n == cut_digits(text@)); }
-    if (n == i64::MIN || n == i64::MAX) && whole(text).is_none() {
+    if (n == i64::MIN || n == i64::MAX) && fraction {
         return Cutting::End(n);
     }
     // The double has no fraction, so the whole number below it is the double.
@@ -551,21 +551,23 @@ fn no_fraction(bits: u64) -> bool {
     }
 }
 
-/// What `cut_digits` says of a number, without its sign.
+/// What `cut_digits` says of a number, without its sign, and whether it has a fraction
+/// where that is not zero.
 #[verus_spec(r =>
     requires
         is_number(s@),
         !past_all(s@),
     ensures
-        r == moved(digits_value(decimal_parts(s@).0), decimal_parts(s@).2 - decimal_parts(s@).1),
-        s@[0] == '-' ==> r <= 0x8000_0000_0000_0000,
-        s@[0] != '-' ==> r < 0x8000_0000_0000_0000,
+        r.0 == moved(digits_value(decimal_parts(s@).0), decimal_parts(s@).2 - decimal_parts(s@).1),
+        s@[0] == '-' ==> r.0 <= 0x8000_0000_0000_0000,
+        s@[0] != '-' ==> r.0 < 0x8000_0000_0000_0000,
+        r.0 > 0 ==> r.1 == has_fraction(s@),
 )]
 #[expect(
     clippy::cast_sign_loss,
     reason = "the places are more than none here, as proved"
 )]
-fn cut_size(s: &[char]) -> u64 {
+fn cut_size(s: &[char]) -> (u64, bool) {
     let (all, many, at) = mantissa(s);
     let power = exponent(s, at);
     // Where the point stands, counted from the first digit.
@@ -588,7 +590,7 @@ fn cut_size(s: &[char]) -> u64 {
         }
     }
     if zeros == all.len() {
-        return 0;
+        return (0, false);
     }
     let places = point - zeros as i128;
     proof! {
@@ -603,10 +605,19 @@ fn cut_size(s: &[char]) -> u64 {
     }
     if places <= 0 {
         proof! { lemma_moved_away(v, rest.len(), exact - many); }
-        return 0;
+        return (0, false);
     }
     proof! { lemma_filled(rest, places as nat); }
-    first_digits(all.as_slice(), zeros, places as usize)
+    let size = first_digits(all.as_slice(), zeros, places as usize);
+    // The fraction is what stands from the point on.
+    let from = if point < all.len() as i128 {
+        point as usize
+    } else {
+        all.len()
+    };
+    let fraction = !zeros_from(all.as_slice(), from);
+    proof! { lemma_fraction(all@, from as int, exact - many); }
+    (size, fraction)
 }
 
 /// Whether a text begins as no number does.
@@ -762,8 +773,8 @@ pub ghost enum Cut {
     /// As another whole number: the nearest double has no fraction and is not what the
     /// digits write.
     Whole(int),
-    /// As this one, an end of 64 bits, which the digits and zeros do not write: a range
-    /// cuts the fraction there, and `:` looks at it.
+    /// As this one, an end of 64 bits, and a fraction that is not zero puts the number
+    /// past it: a range cuts it, and `:` finds nothing.
     End(int),
 }
 
@@ -776,7 +787,7 @@ pub closed spec fn cut_in(text: Text) -> Cut {
             1074,
         ) as int) == 0 => {
             let n = cut_digits(text);
-            if whole_in(text) is None && (n == i64::MIN || n == i64::MAX) {
+            if (n == i64::MIN || n == i64::MAX) && has_fraction(text) {
                 Cut::End(n)
             } else if scaled(bits) == n * two_to(1074) {
                 Cut::Nearest
@@ -797,6 +808,16 @@ spec fn cut_digits(text: Text) -> int {
     } else {
         size as int
     }
+}
+
+/// Whether the digits behind the point of a number, its exponent counted, are not all
+/// zeros: what they write is more than their whole part moved back.
+spec fn has_fraction(text: Text) -> bool {
+    let (digits, many, power) = decimal_parts(text);
+    let shift = power - many;
+    shift < 0 && digits_value(digits) != moved(digits_value(digits), shift) * ten_to(
+        (-shift) as nat,
+    )
 }
 
 /// The whole part of a value whose point is moved by so many places.
@@ -1178,6 +1199,61 @@ proof fn lemma_filled(digits: Text, count: nat)
     }
 }
 
+/// Digits with one that is no zero write more than none.
+proof fn lemma_some_digit(s: Text, i: int)
+    requires
+        0 <= i < s.len(),
+        s[i] != '0',
+        forall|k: int| 0 <= k < s.len() ==> '0' <= #[trigger] s[k] <= '9',
+    ensures
+        digits_value(s) > 0,
+    decreases s.len(),
+{
+    if i < s.len() - 1 {
+        lemma_some_digit(s.drop_last(), i);
+    } else {
+        assert(s.last() == s[i]);
+    }
+}
+
+/// With the point so that the fraction starts at a place, it is not zero exactly where
+/// a digit from there on is none.
+proof fn lemma_fraction(all: Text, from: int, shift: int)
+    requires
+        0 <= from <= all.len(),
+        forall|k: int| 0 <= k < all.len() ==> '0' <= #[trigger] all[k] <= '9',
+        from < all.len() ==> shift == from - all.len(),
+        from == all.len() ==> shift >= 0,
+    ensures
+        (shift < 0 && digits_value(all) != moved(digits_value(all), shift) * ten_to(
+            (-shift) as nat,
+        )) == !(forall|i: int| from <= i < all.len() ==> #[trigger] all[i] == '0'),
+{
+    if from < all.len() {
+        let (front, tail) = (all.take(from), all.skip(from));
+        assert(front + tail =~= all);
+        lemma_joined(front, tail);
+        lemma_digits_bound(tail);
+        let p = ten_to(tail.len());
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
+            digits_value(all) as int,
+            p as int,
+            digits_value(front) as int,
+            digits_value(tail) as int,
+        );
+        if forall|i: int| from <= i < all.len() ==> #[trigger] all[i] == '0' {
+            assert forall|i: int| 0 <= i < tail.len() implies #[trigger] tail[i] == '0' by {
+                assert(tail[i] == all[from + i]);
+            }
+            lemma_zeros(tail);
+        } else {
+            let i = choose|i: int| from <= i < all.len() && #[trigger] all[i] != '0';
+            assert(tail[i - from] == all[i]);
+            lemma_some_digit(tail, i - from);
+        }
+    }
+}
+
 /// Where a value is not past a number, its whole part is below it.
 proof fn lemma_moved_within(value: nat, places: int, first: nat)
     ensures
@@ -1532,13 +1608,28 @@ mod tests {
             ),
             ("1234567890123456789.5", Whole(1_234_567_890_123_456_789)),
             ("9223372036854775807.0", Whole(i64::MAX)),
+            ("9223372036854775807e0", Whole(most)),
+            ("9223372036854775807.", Whole(most)),
+            (
+                "9223372036854775807.000000000000000000000000000000",
+                Whole(most),
+            ),
+            ("92233720368547758070000e-4", Whole(most)),
             ("9223372036854775806.5", Whole(i64::MAX - 1)),
             ("-9223372036854775807.0", Whole(-i64::MAX)),
             // At an end of 64 bits, and not written as that number and zeros.
             ("9223372036854775807.5", End(most)),
-            ("9223372036854775807e0", End(most)),
             ("-9223372036854775808.5", End(least)),
-            ("-92233720368547758080e-1", End(least)),
+            ("-92233720368547758085e-1", End(least)),
+            ("-92233720368547758080e-1", Nearest),
+            (
+                "9223372036854775807.0000000000000000000000000000001",
+                End(most),
+            ),
+            (
+                "92233720368547758070000000000000000000000001e-25",
+                End(most),
+            ),
             // The double has a fraction, or is what the digits write.
             ("4.5", Nearest),
             (".5", Nearest),
@@ -1558,6 +1649,9 @@ mod tests {
             ("0e999", Nearest),
             ("0e99999999999999999999999999", Nearest),
             ("-9223372036854775808.0", Nearest),
+            ("-9223372036854775808e0", Nearest),
+            // Below 2^52 a double may have a fraction.
+            ("4503599627370495.5", Nearest),
             // No fraction and no exponent, past every whole number, or no number.
             ("9007199254740993", Nearest),
             ("9223372036854775807", Nearest),

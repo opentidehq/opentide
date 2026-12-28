@@ -25,8 +25,9 @@ use crate::indexed::{
 use crate::kuery::Mapped;
 #[cfg(verus_keep_ghost)]
 use crate::kuery::meaning::{
-    a_word, ascii, bound_of, event, folds_apart, kind, left_to_index, like_word, literal_of,
-    never_in_a_word, odd, one_part, past_all, stands_for, unsure, whole_word, worded, words_of,
+    a_word, ascii, bound_of, event, finds_no_whole, folds_apart, kind, left_to_index, like_word,
+    literal_of, never_in_a_word, odd, one_part, past_all, stands_for, unsure, whole_word, worded,
+    words_of,
 };
 #[cfg(verus_keep_ghost)]
 pub use crate::texts::address::one_address;
@@ -34,8 +35,6 @@ pub use crate::texts::address::one_address;
 pub use crate::texts::loose::{begins, has_maths, loose_in, unsuffixed};
 pub use crate::texts::number::past_doubles;
 pub use crate::texts::number::whole_number;
-#[cfg(verus_keep_ghost)]
-use crate::texts::number::{Cut, cut_in};
 #[cfg(verus_keep_ghost)]
 pub use crate::texts::time::iso_in;
 #[cfg(verus_keep_ghost)]
@@ -595,10 +594,10 @@ pub open spec fn equals(
         Kept::Stamp => is_read(q, v, Ty::Time, stamped(text)),
         // "A network that the index refuses" is a box where the field may be of any
         // type, as in Kibana's language; so is a number that a `long` field may not
-        // read as its nearest double. At an end of 64 bits `:` looks at a fraction,
-        // which a range cuts.
-        Kept::Whole(ty) if ty is Unknown && left_to_index(text) || (ty is Int || ty is Long)
-            && cut_in(text) is End => boxed(q, ":"@, v, text),
+        // read as its nearest double.
+        Kept::Whole(ty) if ty is Unknown && left_to_index(text) => boxed(q, ":"@, v, text),
+        // No whole number is, and a range would cut the text to one.
+        Kept::Whole(ty) if (ty is Int || ty is Long) && finds_no_whole(text) => false,
         Kept::Whole(ty) => is_read(q, v, ty, read(text, quoted, ty)),
         Kept::Rounded | Kept::Other => if quoted {
             phrased(q, v, text, near)

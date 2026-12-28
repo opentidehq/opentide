@@ -53,8 +53,8 @@ use crate::index::{Order, Val, equal, negated, ordered, test};
 #[cfg(verus_keep_ghost)]
 use crate::indexed::{Stands, all_stand, is_ranged, itself, stands};
 use crate::kuery::{
-    Mapped, ascii, boxed, boxed_of_event, has_char, indices_are_ecs, is_left_to_index, is_there,
-    literal, mapped, one_part, same, sources, words,
+    Mapped, ascii, boxed, boxed_of_event, has_char, indices_are_ecs, is_left_to_index, is_no_whole,
+    is_there, literal, mapped, one_part, same, sources, words,
 };
 #[cfg(verus_keep_ghost)]
 use crate::kuery::{lemma_member_of_one, meaning as kibana, reads_all};
@@ -69,7 +69,7 @@ use crate::profile::{Profile, Wrong};
 use crate::session::{Lowered, Refused, Session};
 use crate::texts::address::{addressed, odd_network};
 use crate::texts::loose::{Loose, begins_with, in_maths, loose, plain_number};
-use crate::texts::number::{Cutting, cut, is_past, is_past_doubles};
+use crate::texts::number::{is_past, is_past_doubles};
 use crate::texts::time::iso;
 #[cfg(verus_keep_ghost)]
 use crate::told::exact::{
@@ -2342,10 +2342,11 @@ impl Lower<'_, '_> {
                 self.is_read(field, Ty::Time, read)
             }
             Kept::Whole(ty) => {
-                if matches!(ty, Ty::Unknown) && is_left_to_index(text)
-                    || matches!(ty, Ty::Int | Ty::Long) && matches!(cut(text), Cutting::End(_))
-                {
+                if matches!(ty, Ty::Unknown) && is_left_to_index(text) {
                     return self.asked(":", field, text);
+                }
+                if matches!(ty, Ty::Int | Ty::Long) && is_no_whole(text) {
+                    return self.never();
                 }
                 let read = reads(text, quoted, *ty);
                 self.is_read(field, *ty, read)
