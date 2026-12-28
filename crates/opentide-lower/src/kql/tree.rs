@@ -752,9 +752,13 @@ pub(super) open spec fn found_but<F: Fn(&Stands) -> bool>(
     decreases at,
 {
     match at.0 {
-        Some(one) => (one.name@ == name && over.ensures((&one.stands,), false) && r
-            == one.stands) || ((one.name@ != name || over.ensures((&one.stands,), true))
-            && found_but(one.before, name, over, r)),
+        Some(one) => (one.name@ == name && over.ensures((&one.stands,), false) && r == one.stands)
+            || ((one.name@ != name || over.ensures((&one.stands,), true)) && found_but(
+            one.before,
+            name,
+            over,
+            r,
+        )),
         None => r == Stands::Nothing,
     }
 }
@@ -769,7 +773,11 @@ proof fn lemma_found_by_no_one(at: &Reach, name: Seq<char>)
         Some(one) => {
             lemma_found_by_no_one(&one.before, name);
             assert(forall|b: bool| no_one.ensures((&one.stands,), b) ==> b == false);
-            assert forall|r: Stands| found_but(*at, name, no_one, r) implies found(*at, name, r) by {
+            assert forall|r: Stands| found_but(*at, name, no_one, r) implies found(
+                *at,
+                name,
+                r,
+            ) by {
                 if one.name@ == name {
                     assert(r == one.stands);
                 } else {

@@ -2013,7 +2013,11 @@ pub(super) fn difference_type(unit: &Term) -> Type {
     match text_of(unit) {
         Some(unit) => {
             let lower = lowercased(unit);
-            if lower.as_str() == "week" { Type::Real } else { Type::Long }
+            if lower.as_str() == "week" {
+                Type::Real
+            } else {
+                Type::Long
+            }
         }
         None => Type::Long,
     }
@@ -2264,15 +2268,21 @@ mod tests {
     #[test]
     fn a_guid_is_empty_as_any_value_that_is_no_text_is() {
         for negated in [false, true] {
-            assert_eq!(emptiness(Type::Guid, negated), emptiness(Type::Long, negated));
-            assert_ne!(emptiness(Type::Guid, negated), emptiness(Type::Str, negated));
+            assert_eq!(
+                emptiness(Type::Guid, negated),
+                emptiness(Type::Long, negated)
+            );
+            assert_ne!(
+                emptiness(Type::Guid, negated),
+                emptiness(Type::Str, negated)
+            );
         }
     }
 
     #[test]
     fn a_text_a_dynamic_value_and_another_type_are_empty_by_their_own_row() {
-        let [text, dynamic, other, unknown] = [Type::Str, Type::Dyn, Type::Long, Type::Unknown]
-            .map(|ty| emptiness(ty, false));
+        let [text, dynamic, other, unknown] =
+            [Type::Str, Type::Dyn, Type::Long, Type::Unknown].map(|ty| emptiness(ty, false));
         assert_ne!(text, dynamic);
         assert_ne!(text, other);
         assert_ne!(dynamic, other);
