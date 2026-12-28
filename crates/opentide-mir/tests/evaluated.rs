@@ -15,6 +15,7 @@ use std::path::Path;
 
 use opentide_mir::{
     Environment, Kernel, Lacks, Picks, RaisedAlert, Row, Value, as_text, evaluate, read, time,
+    to_json,
 };
 use serde_json::{Value as Json, json};
 
@@ -270,4 +271,41 @@ fn an_answer_that_names_no_tokenizer_does_not_fit() {
     assert_eq!(rows(&json!({"value": "own"})), Ok(0));
     assert_eq!(rows(&json!({"value": "words"})), Err("fit cut".to_owned()));
     assert_eq!(rows(&json!({"value": 3})), Err("fit cut".to_owned()));
+}
+
+/// "A `group` shows a whole number that fits an `int` as that `int`, also
+/// inside a list or a map. […] A `payload` shows its values the same way."
+#[test]
+fn a_group_and_a_payload_show_whole_numbers_as_ints() {
+    let shows = |unit: &str, plans: Json| {
+        let mut alert = json!({"schedule": {"every": "5m", "lookback": "10m"}, "unit": unit,
+            "payload": [["list", {"field": "list"}], ["map", {"field": "map"}],
+                ["large", {"field": "large"}], ["least", {"field": "least"}]]});
+        if unit == "group" {
+            alert["group_by"] = json!([{"field": "list"}]);
+        }
+        let module = json!({"mir": "1.0", "language": "test", "profile": "test/1",
+            "plans": plans, "alert": alert});
+        let module = read(&module.to_string()).unwrap();
+        let trace = trace(&json!({"now": "2026-01-01T12:00:00Z", "events": [
+            {"id": "a", "source": "events", "time": "2026-01-01T11:59:00Z", "fields": {
+                "list": [1.0, 2.5], "map": {"of": [-0.0, 3.0]},
+                "large": 1e300, "least": -9_223_372_036_854_775_808.0}}]}));
+        let env = environment(&json!({}), &json!({}), Picks::First);
+        let alerts = evaluate(&module, &trace, &env).map_err(|why| lacks(&why));
+        // Written out, where `1` and `1.0` are not alike.
+        to_json(&Value::Map(alerts.unwrap().remove(0).payload))
+    };
+    let want = r#"{"list":[1,2.5],"map":{"of":[0,3]},"large":1e+300,"least":-9223372036854775808}"#;
+    let source = json!({"node": "source", "name": "events"});
+    // The rows as they are read: the payload alone shows them so.
+    assert_eq!(shows("row", json!({"main": source})), want);
+    // The key of a group, of each kind.
+    let keys: Vec<Json> = ["list", "map", "large", "least"]
+        .iter()
+        .map(|name| json!([name, {"field": name}]))
+        .collect();
+    let group = json!({"main": {"node": "group", "input": source, "keys": keys,
+        "aggs": [], "missing_key": "same"}});
+    assert_eq!(shows("row", group), want);
 }

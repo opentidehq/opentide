@@ -36,6 +36,9 @@ fn a_key_an_index_and_a_key_of_each() {
     assert_eq!(shown(&get(&of, &real(-2.0))), "9");
     assert_eq!(shown(&get(&of, &real(0.5))), "null");
     assert_eq!(shown(&get(&of, &Value::Bool(true))), "null");
+    // A key that is a list of one is that key.
+    let place = Value::List(vec![Value::Int(1)]);
+    assert_eq!(shown(&get(&of, &place)), "9");
 }
 
 #[test]
