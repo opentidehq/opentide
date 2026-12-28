@@ -2492,7 +2492,14 @@ pub(super) open spec fn asked_word(w: World, word: Text, value: Text) -> Held {
 }
 
 /// The box of a value and the start of the run has Splunk's answer for them.
-pub(super) proof fn lemma_asked_word(w: World, r: Term, of: Boxed, sc: Scope, word: Text, value: Text)
+pub(super) proof fn lemma_asked_word(
+    w: World,
+    r: Term,
+    of: Boxed,
+    sc: Scope,
+    word: Text,
+    value: Text,
+)
     requires
         admits(w.module, w.env),
         of.name@ == word,

@@ -2605,7 +2605,7 @@ proof fn lemma_closing_quote(s: Text)
 
 /// What a field holds is as the definition has it: nothing in a list is a list, a map or
 /// nothing, a time stands alone in a column of times and has seconds, and no other column
-/// has one. [`held::fits`] does not say all of this.
+/// has one. [`lemma_settled`] has it from [`held::fits`].
 pub open spec fn settled(on: On, name: Text) -> bool {
     let v = field_of(on, name);
     &&& known_of(on.cols, name).kind is Time ==> v is Missing || (v is Time && scalar(
