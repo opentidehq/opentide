@@ -323,7 +323,6 @@ impl Seen {
 }
 
 /// Reports a word with a `=` apart from its name or value.
-// unproved(pending #5394)
 fn blank_at_equals(word: &Word<'_>) -> Finding {
     Finding::new(
         "write an option with no space beside its `=`: `name=value`".to_owned(),
