@@ -3,9 +3,7 @@
 //! Verus: pending #5241
 use opentide_core::ByteSpan;
 use opentide_core::duration::decimal_u64;
-#[cfg(verus_keep_ghost)]
-use opentide_eql::reading::Key;
-use opentide_eql::reading::{Length, Sequence as Matched, Term as Written};
+use opentide_eql::reading::{Key, Length, Sequence as Matched, Term as Written};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
@@ -22,11 +20,13 @@ use super::Work;
 #[cfg(verus_keep_ghost)]
 use super::category_field;
 #[cfg(verus_keep_ghost)]
-use super::meaning::sequences::times;
+use super::meaning::sequences::{
+    expanded, has_leading, has_trailing, positive, positives_before, steps as meant_steps, times,
+};
 #[cfg(verus_keep_ghost)]
 use super::meaning::steps::{field_of, is_of_asked, is_of_step, keys_at, names_of, place, time_of};
 #[cfg(verus_keep_ghost)]
-use super::mirrors::stages;
+use super::mirrors::{is_not_said, stages};
 #[cfg(verus_keep_ghost)]
 use super::nodes::{
     Turned, apart_from, around, count_said, held, is_apart_from, is_asked, is_numbered,
@@ -58,7 +58,7 @@ use super::whole::joined::{
     lemma_filter_with, lemma_first_kept, lemma_named_reads, lemma_same_with,
 };
 #[cfg(verus_keep_ghost)]
-use super::whole::{all_stages, is_regular};
+use super::whole::{all_stages, is_deep, is_left_out, is_regular, may_lose};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{
@@ -175,6 +175,79 @@ pub(super) proof fn lemma_irregular(work: Work, q: Matched)
     }
 }
 
+/// Each step that is taken is one of all the stages.
+pub(super) proof fn lemma_among(q: Matched, n: int)
+    requires
+        0 <= n < and_until(taken_stages(q), q.until).len(),
+    ensures
+        exists|k: int|
+            0 <= k < all_stages(q).len() && #[trigger] all_stages(q)[k] == and_until(
+                taken_stages(q),
+                q.until,
+            )[n],
+{
+    let taken = taken_stages(q);
+    assert(taken.len() <= stages(q).len());
+    let k = if n < taken.len() {
+        n
+    } else {
+        stages(q).len() as int
+    };
+    assert(all_stages(q)[k] == and_until(taken, q.until)[n]);
+}
+
+/// The first of the steps written out is the first that is written, and the last the last.
+proof fn lemma_expanded(terms: Seq<Written>)
+    requires
+        terms.len() > 0,
+    ensures
+        expanded(terms).len() >= terms.len(),
+        expanded(terms)[0] == terms[0],
+        expanded(terms).last() == terms.last(),
+    decreases terms.len(),
+{
+    let before = terms.drop_last();
+    if before.len() > 0 {
+        lemma_expanded(before);
+    } else {
+        assert(expanded(before) =~= Seq::empty());
+    }
+}
+
+/// A missing event written first stands before every event, and one written last, with no
+/// `until`, after every event.
+proof fn lemma_ends(q: Matched)
+    requires
+        q.terms@.len() > 0,
+        q.terms@[0].missing,
+    ensures
+        has_leading(q),
+        q.until is None && q.terms@.last().missing ==> has_trailing(q),
+{
+    let written = match q.until {
+        Some(until) => q.terms@.push(until),
+        None => q.terms@,
+    };
+    lemma_expanded(written);
+    let steps = meant_steps(q);
+    assert(steps.len() > 0 && steps[0] == q.terms@[0]);
+    let present = |term: Written| !term.missing;
+    assert(steps.take(0).filter(present).len() == 0) by {
+        reveal(Seq::filter);
+        assert(steps.take(0) =~= Seq::empty());
+    }
+    assert(positives_before(q, 0) == 0);
+    if q.until is None && q.terms@.last().missing {
+        let at = steps.len() - 1;
+        assert(steps[at] == q.terms@.last());
+        assert(steps.take(at) =~= steps.drop_last());
+        assert(steps.filter(present) == steps.drop_last().filter(present)) by {
+            reveal(Seq::filter);
+        }
+        assert(positives_before(q, at) == positive(q).len());
+    }
+}
+
 /// Where `until` has no more runs than that, they are the stages.
 pub(super) proof fn lemma_taken(q: Matched)
     requires
@@ -205,7 +278,7 @@ impl Work<'_, '_> {
             .map(|term| self.keys(&sequence.by, &term.by));
         // Elasticsearch refuses what is irregular.
         if self.is_irregular(terms, &keys, sequence.until.as_ref(), last.as_ref())
-            || self.not_said(sequence, terms, &keys, written)
+            || self.not_said(sequence, terms, &keys)
         {
             return self.unread_sequence(sequence, at);
         }
@@ -466,45 +539,6 @@ impl Work<'_, '_> {
 }
 
 impl Work<'_, '_> {
-    /// Whether no sequence of a module says what a sequence finds.
-    // unproved(pending #5241)
-    fn not_said(
-        &self,
-        sequence: &Matched,
-        terms: &[&Written],
-        keys: &[By],
-        written: usize,
-    ) -> bool {
-        let first_missing = sequence.terms.first().is_some_and(|term| term.missing);
-        // Only a missing event at each end rules out such a sequence together, which
-        // no forbidden step says.
-        let ends = sequence.terms.last().is_some_and(|t| t.missing);
-        // After a missing event, Elasticsearch forgets each `until` event that comes before
-        // the last event of the first step that finds one.
-        (first_missing && (ends || sequence.until.is_some()))
-            // A forbidden step reads the last row of a step of several, and the time
-            // of its first is what a missing event before it is told apart by.
-            || (self.context.tiebreaker.is_some() && missing_before_runs(terms, written))
-            // What a step that nests too deep asks of its keys is not known.
-            || terms.iter().copied().chain(&sequence.until).any(too_deep)
-            // A step that loses its alternatives reads every event.
-            || self.loses_or(sequence, terms, keys)
-    }
-
-    /// Whether a step or `until` loses its alternatives: Elasticsearch puts what
-    /// else it asks of a step beside them, and they then need not hold.
-    // unproved(pending #5241)
-    fn loses_or(&self, sequence: &Matched, terms: &[&Written], keys: &[By]) -> bool {
-        let by = sequence.by.as_slice();
-        let step = terms.iter().enumerate().any(|(n, term)| {
-            open_or(term.events.as_ref())
-                && by.iter().chain(&term.by).all(optional_key)
-                && !self.asked_of_step(keys, terms, n)
-        });
-        let until = sequence.until.as_ref();
-        step || until.is_some_and(|until| open_or(until.events.as_ref()))
-    }
-
     /// A sequence that is not lowered, whole: one that only both ends rule out,
     /// one with `until` after a missing event, one that is irregular, which
     /// Elasticsearch refuses, one with a step that nests too deep or loses its `or`,
@@ -878,6 +912,167 @@ impl Work<'_, '_> {
         }
         false
     }
+}
+
+#[verus_verify]
+impl Work<'_, '_> {
+    /// Whether no sequence of a module says what a sequence finds.
+    #[verus_spec(r =>
+        requires
+            reads(terms@, taken_stages(*sequence)),
+            forall|i: int|
+                0 <= i < sequence.terms@.len() ==> *#[trigger] terms@[i] == sequence.terms@[i],
+            keys@.len() == terms@.len(),
+        ensures
+            r ==> is_left_out(*self, *sequence),
+    )]
+    #[expect(clippy::collapsible_if, reason = "Verus reads no `let` chain")]
+    fn not_said(&self, sequence: &Matched, terms: &[&Written], keys: &[By]) -> bool {
+        proof_decl! {
+            let ghost taken = taken_stages(*sequence);
+            let ghost every = and_until(taken, sequence.until);
+        }
+        let written = sequence.terms.len();
+        let first_missing = written > 0 && sequence.terms[0].missing;
+        // Only a missing event at each end rules out such a sequence together, which
+        // no forbidden step says.
+        let ends = written > 0 && sequence.terms[written - 1].missing;
+        // After a missing event, Elasticsearch forgets each `until` event that comes before
+        // the last event of the first step that finds one.
+        if first_missing && (ends || sequence.until.is_some()) {
+            proof! {
+                lemma_ends(*sequence);
+                assert forall|w: World| is_not_said(#[trigger] self.log_of(w), *sequence) by {}
+            }
+            return true;
+        }
+        // A forbidden step reads the last row of a step of several, and the time
+        // of its first is what a missing event before it is told apart by.
+        if self.context.tiebreaker.is_some() {
+            proof! {
+                assert(taken.len() == terms@.len());
+                assert forall|i: int| 0 <= i < written implies (#[trigger] terms@[i]).runs == taken[i].runs by {
+                    assert(taken[i] == sequence.terms@[i]);
+                }
+            }
+            proof_with! { Ghost(taken) }
+            let before = missing_before_runs(terms, written);
+            if before {
+                proof! {
+                    let n = choose|n: int| is_runs_after_missing(taken, n);
+                    assert(taken.len() <= stages(*sequence).len());
+                    assert(stages(*sequence)[n] == taken[n]);
+                    assert(stages(*sequence)[n - 1] == taken[n - 1]);
+                    assert forall|w: World| is_not_said(#[trigger] self.log_of(w), *sequence) by {}
+                }
+                return true;
+            }
+        }
+        // What a step that nests too deep asks of its keys is not known.
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= terms@.len(),
+                reads(terms@, taken),
+                taken == taken_stages(*sequence),
+                every == and_until(taken, sequence.until),
+            decreases terms@.len() - n,
+        ))]
+        while n < terms.len() {
+            if too_deep(terms[n]) {
+                proof! {
+                    assert(every[n as int] == taken[n as int]);
+                    assert(is_deep(every[n as int]));
+                    lemma_among(*sequence, n as int);
+                }
+                return true;
+            }
+            n += 1;
+        }
+        if let Some(until) = &sequence.until {
+            if too_deep(until) {
+                proof! {
+                    assert(every[taken.len() as int] == *until);
+                    lemma_among(*sequence, taken.len() as int);
+                }
+                return true;
+            }
+        }
+        // A step that loses its alternatives reads every event.
+        self.loses_or(sequence, terms, keys)
+    }
+
+    /// Whether a step or `until` loses its alternatives: Elasticsearch puts what
+    /// else it asks of a step beside them, and they then need not hold.
+    #[verus_spec(r =>
+        requires
+            reads(terms@, taken_stages(*sequence)),
+            keys@.len() == terms@.len(),
+        ensures
+            r ==> is_left_out(*self, *sequence),
+    )]
+    #[expect(clippy::collapsible_if, reason = "Verus reads no `let` chain")]
+    fn loses_or(&self, sequence: &Matched, terms: &[&Written], keys: &[By]) -> bool {
+        proof_decl! {
+            let ghost taken = taken_stages(*sequence);
+            let ghost every = and_until(taken, sequence.until);
+        }
+        let by = sequence.by.as_slice();
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= terms@.len(),
+                reads(terms@, taken),
+                taken == taken_stages(*sequence),
+                every == and_until(taken, sequence.until),
+                keys@.len() == terms@.len(),
+            decreases terms@.len() - n,
+        ))]
+        while n < terms.len() {
+            let term = terms[n];
+            if open_or(term.events.as_ref())
+                && all_optional(by)
+                && all_optional(&term.by)
+                && !self.asked_of_step(keys, terms, n)
+            {
+                proof! {
+                    assert(every[n as int] == taken[n as int]);
+                    assert(may_lose(every[n as int]));
+                    lemma_among(*sequence, n as int);
+                }
+                return true;
+            }
+            n += 1;
+        }
+        if let Some(until) = &sequence.until {
+            if open_or(until.events.as_ref()) {
+                proof! {
+                    assert(every[taken.len() as int] == *until);
+                    lemma_among(*sequence, taken.len() as int);
+                }
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// Whether every key is one that an event may be without.
+#[verus_spec()]
+fn all_optional(keys: &[Key]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= keys@.len(),
+        decreases keys@.len() - i,
+    ))]
+    while i < keys.len() {
+        if !optional_key(&keys[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 /// The last step before step `n` that has an event.
