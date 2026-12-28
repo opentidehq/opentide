@@ -174,6 +174,7 @@ accessors! {
         OutputlookupCommand => [outputlookup_token, command_options, lookup_words, comma_token],
         CatalogCommand => [catalog_command_name, argument_list],
         UnknownCommand => [name, argument_list],
+        MacroStage => [search_items, comma_token],
         MacroCall => [macro_token],
         SearchItem => [],
         SearchExpression => [search_items, comma_token],

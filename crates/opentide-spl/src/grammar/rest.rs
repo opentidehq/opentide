@@ -11,7 +11,7 @@ use super::words::{
     quoted_name, stage_end,
 };
 use super::{
-    ahead, assignable, expr, filter, filters, item, left, name_or_call, on, search, spells,
+    ahead, assignable, expr, filter, filters, item, left, name_or_call, on, onward, search, spells,
     starts_search, subsearch, then, word,
 };
 use crate::parser::expr::OR;
@@ -377,26 +377,33 @@ pub open spec fn lookup(t: Seq<Tok>, i: int) -> Option<int>
     } else {
         match options(t, i + 1) {
             Some(o) => if ahead(t, i, o) {
-                match table(t, o) {
-                    Some(n) => if ahead(t, i, n) {
-                        match columns(t, n, false, stands(t, o)) {
-                            Some(e) => if ahead(t, i, e) {
-                                outputs(t, e)
-                            } else {
-                                None
-                            },
-                            None => None,
-                        }
-                    } else {
-                        None
-                    },
-                    None => None,
-                }
+                looked_up(t, o)
             } else {
                 None
             },
             None => None,
         }
+    }
+}
+
+/// A lookup's table, its fields and what it gives back, at the table.
+pub open spec fn looked_up(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 39nat,
+{
+    match table(t, i) {
+        Some(n) => if ahead(t, i, n) {
+            match columns(t, n, false, stands(t, i)) {
+                Some(e) => if ahead(t, i, e) {
+                    outputs(t, e)
+                } else {
+                    None
+                },
+                None => None,
+            }
+        } else {
+            None
+        },
+        None => None,
     }
 }
 
@@ -436,10 +443,43 @@ pub open spec fn filtered(t: Seq<Tok>, i: int) -> Option<int>
 {
     if !keyword(t, i, "where"@) {
         Some(i)
-    } else if starts_search(t, i + 1) {
-        search(t, i + 1, false, true)
+    } else {
+        lookup_terms(t, i + 1)
+    }
+}
+
+/// The terms after that `where`.
+pub open spec fn lookup_terms(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 29nat,
+{
+    if starts_search(t, i) {
+        search(t, i, false, true)
     } else {
         None
+    }
+}
+
+/// The options and subsearches after the table of an `inputlookup`, and its `where`.
+pub open spec fn limited(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 31nat,
+{
+    match onward(i, limits(t, i)) {
+        Some(e) => filtered(t, e),
+        None => None,
+    }
+}
+
+/// The table of an `inputlookup` and what follows it.
+pub open spec fn led_limited(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 36nat,
+{
+    match led_table(t, i) {
+        Some(n) => if ahead(t, i, n) {
+            limited(t, n)
+        } else {
+            None
+        },
+        None => None,
     }
 }
 
@@ -448,28 +488,10 @@ pub open spec fn filtered(t: Seq<Tok>, i: int) -> Option<int>
 pub open spec fn inputlookup(t: Seq<Tok>, i: int, first: bool) -> Option<int>
     decreases left(t, i), 40nat,
 {
-    if stage_end(t, i + 1) {
-        if first {
-            Some(i + 1)
-        } else {
-            None
-        }
+    if first && stage_end(t, i + 1) {
+        Some(i + 1)
     } else {
-        match led_table(t, i + 1) {
-            Some(n) => if ahead(t, i, n) {
-                match limits(t, n) {
-                    Some(e) => if ahead(t, i, e) {
-                        filtered(t, e)
-                    } else {
-                        None
-                    },
-                    None => None,
-                }
-            } else {
-                None
-            },
-            None => None,
-        }
+        led_limited(t, i + 1)
     }
 }
 
@@ -648,7 +670,9 @@ pub open spec fn filter_option(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 20nat,
 {
     let v = name_end(t, i) + 1;
-    if on(t, v, K::L_PAREN) || filters(t, v) {
+    if v <= i {
+        None
+    } else if on(t, v, K::L_PAREN) || filters(t, v) {
         filter(t, v)
     } else {
         option_value(t, v)
@@ -676,6 +700,17 @@ pub open spec fn word_argument_end(t: Seq<Tok>, i: int) -> int {
     }
 }
 
+/// An argument that is a call.
+pub open spec fn called(t: Seq<Tok>, i: int, fields: bool) -> Option<int>
+    decreases left(t, i), 24nat,
+{
+    if fields {
+        key(t, i + 2)
+    } else {
+        name_or_call(t, i)
+    }
+}
+
 /// `argument: subsearch | MACRO | "," | filter_option | NAME ("=" | "!=" | "<" | ...) value | call |
 /// FIELD | NUMBER | STRING | GLOB | WORD`, at an [`argument_at`]. The name before an operator may be
 /// in double quotes. `filters` are `transaction`'s; to a command of `fields` a call is a field's name.
@@ -691,11 +726,7 @@ pub open spec fn argument(t: Seq<Tok>, i: int, filters: bool, fields: bool) -> O
     } else if (name(t, i) || quoted_name(t, i)) && unequal(t, i + 1) {
         command_option(t, i)
     } else if call(t, i) {
-        if fields {
-            key(t, i + 2)
-        } else {
-            name_or_call(t, i)
-        }
+        called(t, i, fields)
     } else {
         Some(word_argument_end(t, i))
     }
