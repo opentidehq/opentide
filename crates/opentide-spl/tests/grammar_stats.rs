@@ -653,3 +653,86 @@ fn a_chart_where_keeps_what_it_ranks_by_and_what_it_compares_with() {
         assert_eq!(last.as_deref(), Some(kind), "{query}");
     }
 }
+
+/// Each token of `query`, which parses clean, but for the blanks: its kind and text.
+fn tokens(query: &str) -> Vec<(String, String)> {
+    let (root, parsed) = parse(query);
+    assert!(parsed.errors.is_empty(), "{query}: {:?}", parsed.errors);
+    root.descendants_with_tokens()
+        .filter_map(|e| e.into_token())
+        .map(|t| (format!("{:?}", t.kind()), t.text().to_owned()))
+        .filter(|(kind, _)| kind != "WHITESPACE")
+        .collect()
+}
+
+#[test]
+fn a_quoted_value_ends_before_a_comma_in_the_stats_family() {
+    assert_clean(&[
+        "index=a | timechart limit=\"5\",count by a",
+        "index=a | chart sep=\":\",avg(a) as x,sum(b) by c",
+        "index=a | streamstats current=f,window=\"5\",sum(a)",
+        "index=a | stats allnum=f,sum(\"a b\")",
+        "index=a | stats delim=\",\",values(a)",
+        "index=a | stats delim=\"a,b\",values(a)",
+        "index=a | timechart count by a usenull=\"f\",useother=\"f\"",
+        "index=a | timechart count by a usenull=f, useother=f",
+        "index=a | chart count by a, limit=5",
+        "index=a | timechart limit=\"5\",,count by a",
+        // A comma that comes before any quote ends a value too.
+        "index=a | streamstats current=f,window=\"5\" sum(a)",
+        // A value that starts with no quote is one value with what is glued to it.
+        "index=a | chart sep=a\"b c\"d count by a",
+    ]);
+    for (query, value) in [
+        ("index=a | timechart limit=\"5\",count by a", "\"5\""),
+        ("index=a | stats delim=\"a,b\",values(a)", "\"a,b\""),
+        // A backslash takes the quote after it, as in any string.
+        ("index=a | stats delim=\"a\\\",b\",values(a)", "\"a\\\",b\""),
+    ] {
+        let found = tokens(query);
+        let at = found
+            .iter()
+            .position(|(kind, text)| kind == "STRING_TOKEN" && text == value);
+        let next = at.and_then(|at| found.get(at + 1..at + 3));
+        assert!(
+            next.is_some_and(|n| n[0].1 == "," && n[1].0 == "IDENT"),
+            "{query}: {found:?}"
+        );
+    }
+    let found = tokens("index=a | stats allnum=f,sum(\"a b\")");
+    let texts: Vec<&str> = found.iter().map(|(_, text)| text.as_str()).collect();
+    assert_eq!(
+        texts[texts.len() - 8..],
+        ["allnum", "=", "f", ",", "sum", "(", "\"a b\"", ")"]
+    );
+    let query = "index=a | timechart count by a usenull=\"f\",useother=\"f\"";
+    assert_eq!(count(query, "COMMAND_OPTION"), 2);
+    let query = "index=a | streamstats current=f,window=\"5\",sum(a)";
+    assert_eq!(count(query, "COMMAND_OPTION"), 2);
+    assert_eq!(count(query, "AGGREGATE_ITEM"), 1);
+}
+
+#[test]
+fn a_quoted_value_that_no_comma_follows_at_once_stays_one_value() {
+    assert_refused(&[(
+        "index=a | timechart limit=\"5\"count by a",
+        ARGUMENTS,
+        "needs an aggregate before `by`",
+        "by",
+    )]);
+    for (query, value) in [
+        ("index=a | timechart limit=\"5\"count by a", "\"5\"count"),
+        // Another command than the stats family's.
+        ("index=a | top limit=\"5\",a", "\"5\",a"),
+        // A quote before the first comma.
+        ("index=a | chart sep=a\"b\",c count", "a\"b\",c"),
+    ] {
+        let (root, _) = parse(query);
+        assert!(
+            root.descendants_with_tokens()
+                .filter_map(|e| e.into_token())
+                .any(|t| t.text() == value),
+            "{query}: {root:#?}"
+        );
+    }
+}

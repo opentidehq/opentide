@@ -233,7 +233,8 @@ pub open spec fn more_field_at(t: Seq<Tok>, i: int, chart: bool) -> bool {
     by_field_at(t, i) && !(chart && keyword(t, i, "where"@))
 }
 
-/// `(option | "," | by_field)*`, after the first field of `by`.
+/// `(option | "," | by_field)*`, after the first field of `by`. The word after a comma is a field,
+/// but in a chart an option stays one: `by a usenull=f, useother=f`.
 pub open spec fn by_rest(t: Seq<Tok>, i: int, chart: bool) -> Option<int>
     decreases left(t, i),
 {
@@ -241,7 +242,7 @@ pub open spec fn by_rest(t: Seq<Tok>, i: int, chart: bool) -> Option<int>
         stats_option(t, i)
     } else if on(t, i, K::COMMA) {
         let c = comma_run(t, i);
-        if more_field_at(t, c, chart) {
+        if more_field_at(t, c, chart) && !(chart && stats_option_at(t, c)) {
             by_field(t, c)
         } else {
             Some(c)

@@ -65,7 +65,7 @@ fn grows_linearly(name: &str, build: impl Fn(usize) -> String) {
 
 #[test]
 fn broken_inputs_are_linear() {
-    let cases: [Case; 17] = [
+    let cases: [Case; 21] = [
         ("unclosed quotes", |n| "a=\"b ".repeat(n)),
         ("unclosed single quotes", |n| "a='b ".repeat(n)),
         ("escaped single quotes", |n| {
@@ -90,6 +90,19 @@ fn broken_inputs_are_linear() {
             s
         }),
         ("loose operators", |n| "a==b c<>d ".repeat(n)),
+        // In a stats command a quoted value is read to its quote, to see whether a comma follows.
+        ("quoted option values", |n| {
+            format!("| stats {}", "a=\"".repeat(n))
+        }),
+        ("escaped quoted option values", |n| {
+            format!("| stats {}", "a=\"\\\"".repeat(n))
+        }),
+        ("quoted option values apart", |n| {
+            format!("| stats {}count", "a=\"b\" ".repeat(n))
+        }),
+        ("option values with no blank", |n| {
+            format!("| stats {}", "a=b".repeat(n))
+        }),
         // A quote reads back the run of backslashes before it (#4030): a word of
         // them, then quotes, each read back once.
         ("a backslash run before a quote", |n| {

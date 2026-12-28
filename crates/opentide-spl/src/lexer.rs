@@ -1739,6 +1739,26 @@ fn command_position(modes: &mut Modes<'_>) -> bool {
     f.at_start && !f.bare && f.prev.is_some_and(|(k, _)| k == K::PIPE)
 }
 
+/// Whether the value at `pos`, right after a `=`, ends at a `,`: a quoted text whose closing quote
+/// a `,` follows at once, or a word with a `,` before any quote, backslash, `=` or blank. The quoted
+/// text is read by `DOUBLE`'s rule: a backslash takes the next byte.
+///
+/// Each byte is read once. No backslash stands before the `"` here, so a scan from an earlier one
+/// would have ended there at the latest, and a word's scan stops at the next `=`.
+// unproved(pending #5394)
+fn ends_before_comma(source: &str, pos: usize) -> bool {
+    let bytes = source.as_bytes();
+    let end = if bytes.get(pos) == Some(&b'"') {
+        opentide_parse::quote_end(source, pos, DOUBLE, &mut Skip::new())
+    } else {
+        tail(source, pos)
+            .bytes()
+            .position(|b| matches!(b, b',' | b'"' | b'\\' | b'=' | b'\t'..=b'\r' | b' '))
+            .map(|n| pos + n)
+    };
+    end.is_some_and(|end| bytes.get(end) == Some(&b','))
+}
+
 /// Whether the next token is an expression's, and the frame's flags for a
 /// search token.
 // unproved(pending #5394)
@@ -1755,9 +1775,18 @@ fn context(modes: &mut Modes<'_>, pos: usize) -> (bool, Ctx) {
     let after_operator = f
         .prev
         .is_some_and(|(k, _)| matches!(k, K::EQ | K::EQ2 | K::NE | K::LT | K::GT | K::LE | K::GE));
-    let after_equals = f
+    let mut after_equals = f
         .prev
         .is_some_and(|(k, _)| matches!(k, K::EQ | K::NE | K::LT | K::GT | K::LE | K::GE));
+    // In a command of the stats family a comma ends an option's value: `limit="5",count` and
+    // `current=f,window="5"` are not one value.
+    if f.agg
+        && f.class == Class::Agg
+        && f.prev.is_some_and(|(k, _)| k == K::EQ)
+        && ends_before_comma(source, pos)
+    {
+        after_equals = false;
+    }
     let ctx = Ctx {
         not_search: f.class != Class::Search,
         after_operator,
