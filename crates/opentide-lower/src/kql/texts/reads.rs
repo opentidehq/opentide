@@ -564,6 +564,29 @@ pub(in crate::kql) proof fn lemma_made_capture_all(
 }
 
 // ------------------------------------------------------------------ what a call gives
+/// A function of one value gives nothing where one of its values is nothing.
+pub(in crate::kql) proof fn lemma_of_nothing(
+    e: Env,
+    f: means::Function,
+    args: Seq<Value>,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+    i: int,
+)
+    requires
+        !reads_lists(f),
+        !(f is Coalesce) && !(f is Least) && !(f is Greatest) && !(f is List) && !(f is ListConcat)
+            && !(f is Concat) && !(f is Bin),
+        0 <= i < args.len(),
+        one(args[i]) is Missing,
+    ensures
+        call(e, f, args, false, inner) == Ok::<Value, Stop>(Value::Missing),
+{
+    reveal(call);
+    let of = args.map_values(|v: Value| one(v));
+    assert(of[i] is Missing);
+    assert(some_missing(of));
+}
+
 /// A function of one value, over values that are there and no lists.
 pub(in crate::kql) proof fn lemma_of_values(
     e: Env,

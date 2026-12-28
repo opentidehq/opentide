@@ -7,7 +7,31 @@
 //!
 //! Verus: pending #5243
 
+#[cfg(verus_keep_ghost)]
+use opentide_core::duration::decimal_text;
 use opentide_mir::Kind as Is;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::get;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Env, Fate, Scope, Stop};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::function::{call, function};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::number::{
+    Operation, arithmetic, fraction, number as number_of, operand, whole,
+};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::{fits, fold, second};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Text, Value, one};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::Case;
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse;
 use vstd::prelude::*;
 
 use super::compared::settled;
@@ -15,6 +39,22 @@ use super::convert::{
     as_text, converted, is_plain_value, lowercased, negated_test, numbered, text_of, whole_of,
 };
 use super::literal;
+#[cfg(verus_keep_ghost)]
+use super::meaning::calls::{any_type, is_parse_json, conversion_target};
+#[cfg(verus_keep_ghost)]
+use super::meaning::times::{moved, of_time, period_months, period_size};
+#[cfg(verus_keep_ghost)]
+use super::meaning::values::{anything, bind, converted as value_converted};
+#[cfg(verus_keep_ghost)]
+use super::meaning::{Asked, number_type, type_named};
+use super::texts::or_empty;
+#[cfg(verus_keep_ghost)]
+use super::texts::mapped_text;
+#[cfg(verus_keep_ghost)]
+use super::texts::reads::{
+    constant_int, constant_text, lemma_comes_through, lemma_made_add, lemma_made_multiply,
+    lemma_of_nothing, lemma_of_values, lemma_two,
+};
 use super::rows::{given, made};
 use super::scalar::Expressed;
 use super::types::Type;
@@ -22,6 +62,16 @@ use crate::form::{
     Agg, Aggregate, Argument, Boxed, Constant, Duration, Json, Predicate, Term, Why, under,
 };
 use crate::profile::Profile;
+#[cfg(verus_keep_ghost)]
+use crate::called::made_call;
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+#[cfg(verus_keep_ghost)]
+use crate::made::plainly;
+#[cfg(verus_keep_ghost)]
+use crate::told::outcomes::drafts::lemma_constant_worth_any;
+#[cfg(verus_keep_ghost)]
+use crate::told::outcomes::{Comes, called, drawn, in_order, just, nothing_own, of_each, worth_any};
 
 /// A function with a lowering of its own.
 #[verus_verify]
@@ -76,7 +126,526 @@ pub(super) enum Known {
     Range,
 }
 
+verus! {
+
+/// Whether a name is one of this function's.
+pub(super) open spec fn is_named(of: Known, name: Text) -> bool {
+    match of {
+        Known::To(to) => match to {
+            Type::Str => name == "tostring"@,
+            Type::Int => name == "toint"@,
+            Type::Long => name == "tolong"@,
+            Type::Real => name == "toreal"@ || name == "todouble"@,
+            Type::Guid => name == "toguid"@,
+            Type::Bool => name == "tobool"@ || name == "toboolean"@,
+            Type::Time => name == "todatetime"@,
+            Type::Span => name == "totimespan"@,
+            _ => false,
+        },
+        Known::ToDecimal => name == "todecimal"@,
+        Known::ParseJson => is_parse_json(name),
+        Known::IsEmpty(false) => name == "isempty"@,
+        Known::IsEmpty(true) => name == "isnotempty"@ || name == "notempty"@,
+        Known::IsNull(false) => name == "isnull"@,
+        Known::IsNull(true) => name == "isnotnull"@ || name == "notnull"@,
+        Known::Not => name == "not"@,
+        Known::Now => name == "now"@,
+        Known::Ago => name == "ago"@,
+        Known::IngestionTime => name == "ingestion_time"@,
+        Known::Bin => name == "bin"@ || name == "floor"@,
+        Known::FormatDatetime => name == "format_datetime"@,
+        Known::DatetimeAdd => name == "datetime_add"@,
+        Known::DatetimeDiff => name == "datetime_diff"@,
+        Known::DatetimePart => name == "datetime_part"@ || name == "datepart"@,
+        Known::Case => name == "case"@,
+        Known::Iff => name == "iff"@ || name == "iif"@,
+        Known::Coalesce => name == "coalesce"@,
+        Known::ColumnIfExists => name == "column_ifexists"@ || name == "columnifexists"@,
+        Known::Round => name == "round"@,
+        Known::RowNumber => name == "row_number"@,
+        Known::Prev => name == "prev"@,
+        Known::Next => name == "next"@,
+        Known::RowCumsum => name == "row_cumsum"@,
+        Known::Strcat => name == "strcat"@,
+        Known::StrcatDelim => name == "strcat_delim"@,
+        Known::Substring => name == "substring"@,
+        Known::Split => name == "split"@,
+        Known::ReplaceString => name == "replace_string"@,
+        Known::ReplaceRegex => name == "replace_regex"@,
+        Known::Replace => name == "replace"@,
+        Known::Trim(true, true) => name == "trim"@,
+        Known::Trim(true, false) => name == "trim_start"@,
+        Known::Trim(false, true) => name == "trim_end"@,
+        Known::Trim(false, false) => false,
+        Known::Extract => name == "extract"@,
+        Known::ExtractAll => name == "extract_all"@ || name == "extractall"@,
+        Known::ArraySlice => name == "array_slice"@,
+        Known::ExtractJson => name == "extract_json"@ || name == "extractjson"@,
+        Known::BagPack => name == "bag_pack"@ || name == "pack"@ || name == "pack_dictionary"@,
+        Known::PackArray => name == "pack_array"@,
+        Known::Range => name == "range"@,
+    }
+}
+
+/// Which of the tables a function is in.
+pub(super) open spec fn table_of(of: Known) -> nat {
+    match of {
+        Known::To(_) | Known::ToDecimal | Known::ParseJson => 0,
+        Known::IsEmpty(_) | Known::IsNull(_) | Known::Not => 1,
+        Known::Now
+        | Known::Ago
+        | Known::IngestionTime
+        | Known::Bin
+        | Known::FormatDatetime
+        | Known::DatetimeAdd
+        | Known::DatetimeDiff
+        | Known::DatetimePart => 2,
+        Known::Case | Known::Iff | Known::Coalesce | Known::ColumnIfExists | Known::Round => 3,
+        Known::RowNumber | Known::Prev | Known::Next | Known::RowCumsum => 4,
+        Known::Strcat
+        | Known::StrcatDelim
+        | Known::Substring
+        | Known::Split
+        | Known::ReplaceString
+        | Known::ReplaceRegex
+        | Known::Replace
+        | Known::Trim(..)
+        | Known::Extract
+        | Known::ExtractAll => 5,
+        Known::ArraySlice
+        | Known::ExtractJson
+        | Known::BagPack
+        | Known::PackArray
+        | Known::Range => 6,
+    }
+}
+
+/// What a table says of a name: the function that has it, or that none of the
+/// table has.
+pub(super) open spec fn looked_up(of: Option<Known>, table: nat, name: Text) -> bool {
+    match of {
+        Some(known) => is_named(known, name) && table_of(known) == table,
+        None => forall|known: Known| table_of(known) == table ==> !#[trigger] is_named(known, name),
+    }
+}
+
+/// A text with the letters of ASCII in lower case.
+pub(super) open spec fn lowered(of: Text) -> Text {
+    fold(Case::Ascii, of)
+}
+
+/// The units that `datetime_diff` counts in here.
+pub(super) open spec fn counted_in(unit: Text) -> bool {
+    unit == "year"@ || unit == "month"@ || unit == "week"@ || unit == "day"@ || unit == "hour"@
+        || unit == "minute"@ || unit == "second"@
+}
+
+/// The part of a date that a module has for one of Kusto's, with Kusto's name.
+pub(super) open spec fn part_word(part: Text) -> Option<(Text, Text)> {
+    if part == "year"@ {
+        Some(("year"@, "year"@))
+    } else if part == "month"@ {
+        Some(("month"@, "month"@))
+    } else if part == "day"@ {
+        Some(("day"@, "day"@))
+    } else if part == "hour"@ {
+        Some(("hour"@, "hour"@))
+    } else if part == "minute"@ {
+        Some(("minute"@, "minute"@))
+    } else if part == "second"@ {
+        Some(("second"@, "second"@))
+    } else if part == "dayofyear"@ {
+        Some(("yearday"@, "dayofyear"@))
+    } else {
+        None
+    }
+}
+
+/// Whether so many of a unit are a length that 64 bits of nanoseconds hold.
+pub(super) open spec fn fits_length(unit: Text, many: int) -> bool {
+    period_size(lowered(unit)) matches Some(size) ==> fits(many * size)
+}
+
+/// What `datetime_add` makes of a number and a time.
+pub(super) open spec fn added(by: Comes, time: Comes, period: Text) -> Comes {
+    bind(
+        by,
+        |k: Value|
+            match whole(k) {
+                Some(k) => of_time(time, |at: int| moved(period, k, at)),
+                None => anything(),
+            },
+    )
+}
+
+/// A name of a unit is written in lower case.
+proof fn lemma_lowered(of: Text)
+    ensures
+        counted_in(of) || period_size(of) is Some || period_months(of) is Some || part_word(
+            of,
+        ) is Some ==> lowered(of) == of,
+{
+    reveal_strlit("nanosecond");
+    reveal_strlit("microsecond");
+    reveal_strlit("millisecond");
+    reveal_strlit("second");
+    reveal_strlit("minute");
+    reveal_strlit("hour");
+    reveal_strlit("day");
+    reveal_strlit("week");
+    reveal_strlit("month");
+    reveal_strlit("quarter");
+    reveal_strlit("year");
+    reveal_strlit("dayofyear");
+    assert(fold(Case::Ascii, "nanosecond"@) =~= "nanosecond"@);
+    assert(fold(Case::Ascii, "microsecond"@) =~= "microsecond"@);
+    assert(fold(Case::Ascii, "millisecond"@) =~= "millisecond"@);
+    assert(fold(Case::Ascii, "second"@) =~= "second"@);
+    assert(fold(Case::Ascii, "minute"@) =~= "minute"@);
+    assert(fold(Case::Ascii, "hour"@) =~= "hour"@);
+    assert(fold(Case::Ascii, "day"@) =~= "day"@);
+    assert(fold(Case::Ascii, "week"@) =~= "week"@);
+    assert(fold(Case::Ascii, "month"@) =~= "month"@);
+    assert(fold(Case::Ascii, "quarter"@) =~= "quarter"@);
+    assert(fold(Case::Ascii, "year"@) =~= "year"@);
+    assert(fold(Case::Ascii, "dayofyear"@) =~= "dayofyear"@);
+}
+
+/// `add` of a time and a length that the query says is the time moved.
+proof fn lemma_moved_by(
+    w: World,
+    x: Term,
+    of: Term,
+    by: Term,
+    at: Scope,
+    time: Comes,
+    period: Text,
+    n: int,
+    size: int,
+)
+    requires
+        made_call(x, means::Function::Add, seq![of, by]),
+        worth_any(w, of, at, time),
+        worth_any(w, by, at, just(Value::Duration(n * size))),
+        period_size(period) == Some(size) || period_size(period) is None && period_months(
+            period,
+        ) is None,
+    ensures
+        worth_any(w, x, at, of_time(time, |t: int| moved(period, n, t))),
+{
+    let f = means::Function::Add;
+    let d = Value::Duration(n * size);
+    let parts = seq![time, just(d)];
+    let more = of_time(time, |t: int| moved(period, n, t));
+    assert forall|out: Fate<Value>| #[trigger]
+        of_each(parts, called(w.env, f, false))(out) implies more(out) by {
+        let module = called(w.env, f, false);
+        let fates = choose|fates: Seq<Fate<Value>>| #[trigger]
+            drawn(parts, fates) && out == match in_order(fates) {
+                Ok(values) => module(values),
+                Err(stop) => Err(stop),
+            };
+        assert(parts[0](fates[0]) && parts[1](fates[1]));
+        lemma_two(fates);
+        assert(time(fates[0]));
+        if let Ok(v) = fates[0] {
+            lemma_add_time(w.env, v, n, size, period);
+        }
+        assert(more(out));
+    }
+    let args = seq![of, by];
+    assert forall|i: int| 0 <= i < args.len() implies worth_any(
+        w,
+        #[trigger] args[i],
+        at,
+        parts[i],
+    ) by {}
+    lemma_comes_through(w, x, f, args, at, parts, more);
+}
+
+/// `add` of a time and a length times a number is what `datetime_add` makes.
+proof fn lemma_added(
+    w: World,
+    x: Term,
+    of: Term,
+    product: Term,
+    at: Scope,
+    time: Comes,
+    by: Comes,
+    period: Text,
+    size: int,
+)
+    requires
+        made_call(x, means::Function::Add, seq![of, product]),
+        worth_any(w, of, at, time),
+        worth_any(w, product, at, times(size, by)),
+        forall|f: Fate<Value>| #[trigger]
+            by(f) ==> (f matches Ok(k) && (whole(k) matches Some(n) ==> fits(n * size))),
+        period_size(period) == Some(size) || period_size(period) is None && period_months(
+            period,
+        ) is None,
+    ensures
+        worth_any(w, x, at, added(by, time, period)),
+{
+    let f = means::Function::Add;
+    let parts = seq![time, times(size, by)];
+    let more = added(by, time, period);
+    assert forall|out: Fate<Value>| #[trigger]
+        of_each(parts, called(w.env, f, false))(out) implies more(out) by {
+        let module = called(w.env, f, false);
+        let fates = choose|fates: Seq<Fate<Value>>| #[trigger]
+            drawn(parts, fates) && out == match in_order(fates) {
+                Ok(values) => module(values),
+                Err(stop) => Err(stop),
+            };
+        assert(parts[0](fates[0]) && parts[1](fates[1]));
+        lemma_two(fates);
+        assert(time(fates[0]));
+        let product_said = times(size, by);
+        assert(product_said(fates[1]));
+        let k = choose|k: Fate<Value>| #[trigger]
+            by(k) && match k {
+                Ok(k) => match whole(k) {
+                    Some(n) => fates[1] == Ok::<Value, Stop>(Value::Duration(n * size)),
+                    None => fates[1] is Ok,
+                },
+                Err(stop) => fates[1] == Err::<Value, Stop>(stop),
+            };
+        assert(by(k));
+        let kv = k->Ok_0;
+        if let Some(n) = whole(kv) {
+            let make = |t: int| moved(period, n, t);
+            let after = of_time(time, make);
+            if let Ok(v) = fates[0] {
+                lemma_add_time(w.env, v, n, size, period);
+                assert(after(out));
+            } else {
+                assert(after(out));
+            }
+        }
+        assert(by(k));
+    }
+    let args = seq![of, product];
+    assert forall|i: int| 0 <= i < args.len() implies worth_any(
+        w,
+        #[trigger] args[i],
+        at,
+        parts[i],
+    ) by {}
+    lemma_comes_through(w, x, f, args, at, parts, more);
+}
+
+/// What `add` makes of a value and a length is what moving that time gives.
+proof fn lemma_add_time(e: Env, v: Value, n: int, size: int, period: Text)
+    requires
+        period_size(period) == Some(size) || period_size(period) is None && period_months(
+            period,
+        ) is None,
+    ensures
+        ({
+            let out = called(e, means::Function::Add, false)(seq![v, Value::Duration(n * size)]);
+            out matches Ok(got) && match one(v) {
+                Value::Time(t) => moved(period, n, t) matches Some(m) ==> got == m,
+                Value::Missing => got == Value::Missing,
+                _ => true,
+            }
+        }),
+{
+    let f = means::Function::Add;
+    let d = Value::Duration(n * size);
+    let values = seq![v, d];
+    assert(one(d) == d);
+    match one(v) {
+        Value::Time(t) => {
+            lemma_of_values(e, f, values, nothing_own());
+            assert(values.map_values(|v: Value| one(v))[0] == one(v));
+            assert(values.map_values(|v: Value| one(v))[1] == d);
+            reveal(function);
+        },
+        Value::Missing => {
+            assert(values[0] == v);
+            lemma_of_nothing(e, f, values, nothing_own(), 0);
+        },
+        _ => {
+            reveal(call);
+            reveal(function);
+        },
+    }
+}
+
+/// What a length times a number may be: so many of the length, or nothing.
+spec fn times(size: int, by: Comes) -> Comes {
+    |f: Fate<Value>|
+        exists|k: Fate<Value>| #[trigger]
+            by(k) && match k {
+                Ok(k) => match whole(k) {
+                    Some(n) => f == Ok::<Value, Stop>(Value::Duration(n * size)),
+                    None => f is Ok,
+                },
+                Err(stop) => f == Err::<Value, Stop>(stop),
+            }
+}
+
+proof fn lemma_times(
+    w: World,
+    product: Term,
+    size_of: Term,
+    number: Term,
+    at: Scope,
+    by: Comes,
+    size: int,
+)
+    requires
+        made_call(product, means::Function::Multiply, seq![size_of, number]),
+        worth_any(w, size_of, at, just(Value::Duration(size))),
+        worth_any(w, number, at, by),
+        forall|f: Fate<Value>| #[trigger]
+            by(f) ==> (f matches Ok(k) && (whole(k) matches Some(n) ==> fits(n * size))),
+    ensures
+        worth_any(w, product, at, times(size, by)),
+{
+    let f = means::Function::Multiply;
+    let d = Value::Duration(size);
+    let parts = seq![just(d), by];
+    let more = times(size, by);
+    assert forall|out: Fate<Value>| #[trigger]
+        of_each(parts, called(w.env, f, false))(out) implies more(out) by {
+        let module = called(w.env, f, false);
+        let fates = choose|fates: Seq<Fate<Value>>| #[trigger]
+            drawn(parts, fates) && out == match in_order(fates) {
+                Ok(values) => module(values),
+                Err(stop) => Err(stop),
+            };
+        assert(parts[0](fates[0]) && parts[1](fates[1]));
+        lemma_two(fates);
+        assert(by(fates[1]));
+        let k = fates[1]->Ok_0;
+        let values = seq![d, k];
+        if let Some(n) = whole(k) {
+            lemma_length_times(size, k, n);
+            assert(number_of(k) is Some);
+            lemma_of_values(w.env, f, values, nothing_own());
+            assert(values.map_values(|v: Value| one(v))[0] == d);
+            assert(values.map_values(|v: Value| one(v))[1] == one(k));
+            reveal(function);
+            assert(module(values) == Ok::<Value, Stop>(Value::Duration(n * size)));
+        } else {
+            assert(module(values) is Ok) by {
+                lemma_multiplies(w.env, values);
+            }
+        }
+        assert(by(fates[1]));
+    }
+    let args = seq![size_of, number];
+    assert forall|i: int| 0 <= i < args.len() implies worth_any(
+        w,
+        #[trigger] args[i],
+        at,
+        parts[i],
+    ) by {}
+    lemma_comes_through(w, product, f, args, at, parts, more);
+}
+
+/// `multiply` stops nothing.
+proof fn lemma_multiplies(e: Env, values: Seq<Value>)
+    requires
+        values.len() == 2,
+    ensures
+        call(e, means::Function::Multiply, values, false, nothing_own()) is Ok,
+{
+    reveal(call);
+    reveal(function);
+}
+
+/// So many of a length is that length times the number.
+proof fn lemma_length_times(size: int, k: Value, n: int)
+    requires
+        whole(k) == Some(n),
+        fits(n * size),
+    ensures
+        !(one(k) is Missing) && !(one(k) is List),
+        arithmetic(Operation::Multiply, Value::Duration(size), one(k)) == Value::Duration(n * size),
+{
+    let v = number_of(k)->0;
+    assert(v is Int || v is Real) by {
+        lemma_number(k);
+    }
+    let (m, e) = fraction(v);
+    assert(e > 0 && m % e == 0 && m / e == n);
+    assert(m == n * e) by (nonlinear_arith)
+        requires
+            e > 0,
+            m % e == 0,
+            m / e == n,
+    ;
+    assert(size * m == (n * size) * e) by (nonlinear_arith)
+        requires
+            m == n * e,
+    ;
+    lemma_fundamental_div_mod_converse(size * m, e, n * size, 0);
+    assert(number_of(one(k)) == number_of(k));
+    assert(operand(one(k)) == Some(v));
+}
+
+/// A value read as a number is an `int` or a `real`.
+proof fn lemma_number(k: Value)
+    ensures
+        number_of(k) matches Some(v) ==> v is Int || v is Real,
+{
+}
+
+/// The type a name's argument is taken as, by what its row takes: the last
+/// that it names is that of every argument after it.
+pub(super) open spec fn wanted(takes: Seq<Text>, number: int, ty: Type) -> Type {
+    if takes.len() == 0 {
+        ty
+    } else {
+        let want = if number < takes.len() {
+            takes[number]
+        } else {
+            takes.last()
+        };
+        if want == "any"@ {
+            ty
+        } else {
+            type_named(want)
+        }
+    }
+}
+
+/// The type an argument is passed as: a number that may be whole or not stays
+/// what it is.
+pub(super) open spec fn passed_type(takes: Seq<Text>, number: int, ty: Type) -> Type {
+    let to = wanted(takes, number, ty);
+    if to == Type::Real && number_type(ty) {
+        ty
+    } else {
+        to
+    }
+}
+
+/// What an argument converted to [`passed_type`] may be, one converted to the
+/// row's type may be.
+pub(super) proof fn lemma_passed(q: Asked, takes: Seq<Text>, number: int, ty: Type, v: Comes)
+    ensures
+        forall|f: Fate<Value>| #[trigger]
+            value_converted(q, v, ty, passed_type(takes, number, ty))(f) ==> value_converted(
+                q,
+                v,
+                ty,
+                wanted(takes, number, ty),
+            )(f),
+{
+}
+
+} // verus!
+
 /// The function that a name is, `None` for one that has no lowering of its own.
+#[verus_spec(r =>
+    ensures
+        r matches Some(of) ==> is_named(of, name@),
+        r is None ==> forall|of: Known| !#[trigger] is_named(of, name@),
+)]
 pub(super) fn known(name: &str) -> Option<Known> {
     if let Some(known) = converting_function(name) {
         Some(known)
@@ -96,7 +665,27 @@ pub(super) fn known(name: &str) -> Option<Known> {
 }
 
 /// A function that converts a value.
+#[verus_spec(r =>
+    ensures
+        looked_up(r, 0, name@),
+        r matches Some(Known::To(to)) ==> conversion_target(name@) == Some(to),
+        r matches Some(Known::ToDecimal) ==> conversion_target(name@) == Some(Type::Real),
+)]
 fn converting_function(name: &str) -> Option<Known> {
+    proof! {
+        reveal_strlit("tostring");
+        reveal_strlit("toint");
+        reveal_strlit("tolong");
+        reveal_strlit("toreal");
+        reveal_strlit("todouble");
+        reveal_strlit("todecimal");
+        reveal_strlit("toguid");
+        reveal_strlit("tobool");
+        reveal_strlit("toboolean");
+        reveal_strlit("todatetime");
+        reveal_strlit("totimespan");
+        reveal_strlit("totime");
+    }
     if name == "tostring" {
         Some(Known::To(Type::Str))
     } else if name == "toint" {
@@ -123,6 +712,10 @@ fn converting_function(name: &str) -> Option<Known> {
 }
 
 /// A function that asks about a value.
+#[verus_spec(r =>
+    ensures
+        looked_up(r, 1, name@),
+)]
 fn testing_function(name: &str) -> Option<Known> {
     if name == "isempty" {
         Some(Known::IsEmpty(false))
@@ -140,6 +733,10 @@ fn testing_function(name: &str) -> Option<Known> {
 }
 
 /// A function of a time.
+#[verus_spec(r =>
+    ensures
+        looked_up(r, 2, name@),
+)]
 fn time_function(name: &str) -> Option<Known> {
     if name == "now" {
         Some(Known::Now)
@@ -163,6 +760,10 @@ fn time_function(name: &str) -> Option<Known> {
 }
 
 /// A function that picks one of its values, or rounds one.
+#[verus_spec(r =>
+    ensures
+        looked_up(r, 3, name@),
+)]
 fn choosing_function(name: &str) -> Option<Known> {
     if name == "case" {
         Some(Known::Case)
@@ -180,6 +781,10 @@ fn choosing_function(name: &str) -> Option<Known> {
 }
 
 /// A function that reads the rows before and after.
+#[verus_spec(r =>
+    ensures
+        looked_up(r, 4, name@),
+)]
 fn window_function(name: &str) -> Option<Known> {
     if name == "row_number" {
         Some(Known::RowNumber)
@@ -195,6 +800,10 @@ fn window_function(name: &str) -> Option<Known> {
 }
 
 /// A function of texts.
+#[verus_spec(r =>
+    ensures
+        looked_up(r, 5, name@),
+)]
 fn text_function(name: &str) -> Option<Known> {
     if name == "strcat" {
         Some(Known::Strcat)
@@ -226,6 +835,10 @@ fn text_function(name: &str) -> Option<Known> {
 }
 
 /// A function of lists and bags.
+#[verus_spec(r =>
+    ensures
+        looked_up(r, 6, name@),
+)]
 fn list_function(name: &str) -> Option<Known> {
     if name == "array_slice" {
         Some(Known::ArraySlice)
@@ -568,7 +1181,21 @@ pub(super) fn beyond(
 }
 
 /// The seconds of a unit of time.
+#[verus_spec(r =>
+    ensures
+        r matches Some(n) ==> 0 < n <= 604_800 && period_size(unit@) == Some(n * second()),
+)]
 fn seconds(unit: &str) -> Option<i64> {
+    proof! {
+        reveal_strlit("nanosecond");
+        reveal_strlit("microsecond");
+        reveal_strlit("millisecond");
+        reveal_strlit("second");
+        reveal_strlit("minute");
+        reveal_strlit("hour");
+        reveal_strlit("day");
+        reveal_strlit("week");
+    }
     if unit == "second" {
         Some(1)
     } else if unit == "minute" {
@@ -585,22 +1212,129 @@ fn seconds(unit: &str) -> Option<i64> {
 }
 
 /// A length of so many seconds.
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        i64::MIN <= seconds * 1_000_000_000 <= i64::MAX ==> forall|w: World, at: Scope| #[trigger]
+            worth_any(w, r, at, just(Value::Duration(seconds * second()))),
+)]
 fn length(seconds: i64) -> Term {
-    Term::constant(Constant::Duration(Duration::seconds(seconds)))
+    let of = Constant::Duration(Duration::seconds(seconds));
+    proof_decl! { let ghost written = of; }
+    let r = Term::constant(of);
+    proof! {
+        if i64::MIN <= seconds * 1_000_000_000 <= i64::MAX {
+            assert forall|w: World, at: Scope| #[trigger]
+                worth_any(w, r, at, just(Value::Duration(seconds * second()))) by {
+                lemma_constant_worth_any(w, written, r, at);
+            }
+        }
+    }
+    r
 }
 
-/// `datetime_add(unit, n, t)`.
+/// `datetime_add(unit, n, t)`. A number that the query writes has to fit as a
+/// length in nanoseconds, and one that it computes has to give a value.
+#[verus_spec(r =>
+    requires
+        plainly(number.formal()),
+    ensures
+        r matches Some(x) ==> plainly(x.formal()) && (constant_text(*unit) matches Some(p) && {
+            &&& constant_int(number) matches Some(n) ==> forall|w: World, at: Scope, time: Comes|
+                fits_length(p, n) && #[trigger] worth_any(w, of, at, time) ==> worth_any(
+                    w,
+                    x,
+                    at,
+                    of_time(time, |t: int| moved(p, n, t)),
+                )
+            &&& constant_int(number) is None ==> forall|w: World, at: Scope, time: Comes, by: Comes|
+                #![trigger worth_any(w, of, at, time), worth_any(w, number, at, by)]
+                worth_any(w, of, at, time) && worth_any(w, number, at, by) && (forall|
+                    f: Fate<Value>,
+                | #[trigger]
+                    by(f) ==> (f matches Ok(k) && (whole(k) matches Some(n) ==> fits_length(p, n))))
+                    ==> worth_any(w, x, at, added(by, time, p))
+        }),
+)]
 pub(super) fn date_added(unit: &Term, number: Term, of: Term) -> Option<Term> {
+    proof_decl! { let ghost written = *unit; }
     let unit = lowercased(text_of(unit)?);
     let one = seconds(&unit)?;
+    proof_decl! {
+        let ghost (from, k) = (of, number);
+        let ghost mut factors_size = number;
+    }
     let by = match whole_of(&number) {
         Some(n) => length(one.checked_mul(n)?),
-        None => Term::call("multiply", vec![length(one), number]),
+        None => {
+            let size = length(one);
+            proof! { factors_size = size; }
+            let factors = vec![size, number];
+            proof_decl! { let ghost given = factors@; }
+            let by = Term::call("multiply", factors);
+            proof! {
+                assert(given =~= seq![factors_size, k]);
+                lemma_made_multiply(by, given);
+            }
+            by
+        }
     };
-    Some(Term::call("add", vec![of, by]))
+    proof_decl! { let ghost moved_by = by; }
+    let both = vec![of, by];
+    proof_decl! { let ghost given = both@; }
+    let x = Term::call("add", both);
+    proof! {
+        let p = constant_text(written)->0;
+        let size = one * second();
+        lemma_lowered(p);
+        assert(given =~= seq![from, moved_by]);
+        lemma_made_add(x, given);
+        assert(period_size(p) == Some(size) || period_size(p) is None && period_months(p) is None) by {
+            reveal_strlit("second");
+            reveal_strlit("minute");
+            reveal_strlit("hour");
+            reveal_strlit("day");
+            reveal_strlit("week");
+            reveal_strlit("month");
+            reveal_strlit("quarter");
+            reveal_strlit("year");
+        }
+        if constant_int(k) is Some {
+            let n = constant_int(k)->0;
+            assert forall|w: World, at: Scope, time: Comes|
+                fits_length(p, n) && #[trigger] worth_any(w, from, at, time)
+                    implies worth_any(w, x, at, of_time(time, |t: int| moved(p, n, t))) by {
+                assert(n * size == one * n * second()) by (nonlinear_arith)
+                    requires
+                        size == one * second(),
+                ;
+                assert(worth_any(w, moved_by, at, just(Value::Duration(n * size))));
+                lemma_moved_by(w, x, from, moved_by, at, time, p, n, size);
+            }
+        } else {
+            assert forall|w: World, at: Scope, time: Comes, by: Comes|
+                #![trigger worth_any(w, from, at, time), worth_any(w, k, at, by)]
+                worth_any(w, from, at, time) && worth_any(w, k, at, by) && (forall|
+                    f: Fate<Value>,
+                | #[trigger]
+                    by(f) ==> (f matches Ok(v) && (whole(v) matches Some(n) ==> fits_length(p, n))))
+                    implies worth_any(w, x, at, added(by, time, p)) by {
+                let sized = factors_size;
+                assert(worth_any(w, sized, at, just(Value::Duration(size))));
+                assert forall|f: Fate<Value>| #[trigger] by(f) implies (f matches Ok(v) && (whole(v) matches Some(n) ==> fits(n * size))) by {}
+                lemma_times(w, moved_by, sized, k, at, by, size);
+                lemma_added(w, x, from, moved_by, at, time, by, p, size);
+            }
+        }
+    }
+    Some(x)
 }
 
 /// Whether `datetime_diff` counts in a unit.
+#[verus_spec(r =>
+    ensures
+        r == counted_in(unit@),
+)]
 fn is_counted_in(unit: &str) -> bool {
     unit == "year"
         || unit == "month"
@@ -646,6 +1380,11 @@ pub(super) fn difference_type(unit: &Term) -> Type {
 }
 
 /// The part of a date that a module names, for one of Kusto's.
+#[verus_spec(r =>
+    ensures
+        r matches Some(name) ==> part_word(part@) matches Some(word) && name@ == word.0
+            && word.1 == part@,
+)]
 fn part_named(part: &str) -> Option<&'static str> {
     if part == "year" {
         Some("year")
@@ -674,13 +1413,24 @@ pub(super) fn date_part(part: &Term, of: Term) -> Option<Term> {
 }
 
 /// Whether a function reads a text as JSON.
+#[verus_spec(r =>
+    ensures
+        r == is_parse_json(name@),
+)]
 pub(super) fn reads_json(name: &str) -> bool {
     name == "parse_json" || name == "todynamic" || name == "parsejson"
 }
 
 /// The type that a row takes an argument of a type as. The last that it names is
 /// that of every argument after it.
+#[verus_spec(r =>
+    ensures
+        r == passed_type(takes@.map_values(|s: String| s@), number as int, ty),
+)]
 pub(super) fn passed_as(takes: &[String], number: usize, ty: Type) -> Type {
+    proof! {
+        assert(takes@.map_values(|s: String| s@).len() == takes@.len());
+    }
     let to = if number < takes.len() {
         named_or(&takes[number], ty)
     } else if takes.is_empty() {
@@ -697,13 +1447,32 @@ pub(super) fn passed_as(takes: &[String], number: usize, ty: Type) -> Type {
 }
 
 /// The type of a name, and for `any` the one there is.
+#[verus_spec(r =>
+    ensures
+        r == (if name@ == "any"@ { ty } else { type_named(name@) }),
+)]
 fn named_or(name: &str, ty: Type) -> Type {
     if name == "any" { ty } else { Type::named(name) }
 }
 
 /// The type of what a row gives, from the types of its arguments, of which the
 /// first `tests` are tests.
+#[verus_spec(r =>
+    ensures
+        gives is None ==> r == Type::Unknown,
+        gives matches Some(name) ==> {
+            &&& name@ == "all"@ && tests == 0 && types@.len() > 0 ==> r == any_type(types@)
+            &&& name@ == "first"@ && types@.len() > 0 ==> r == types@[0]
+            &&& name@ != "all"@ && name@ != "first"@ && name@ != "last"@ ==> r == type_named(name@)
+        },
+)]
 pub(super) fn given_type(gives: Option<&str>, types: &[Type], tests: usize) -> Type {
+    proof! {
+        reveal_strlit("first");
+        reveal_strlit("last");
+        reveal_strlit("all");
+        assert(types@.skip(0) =~= types@);
+    }
     let Some(name) = gives else {
         return Type::Unknown;
     };
@@ -727,20 +1496,62 @@ pub(super) fn given_type(gives: Option<&str>, types: &[Type], tests: usize) -> T
 }
 
 /// The type of one of the values after the first `skipped`.
+#[verus_spec(r =>
+    ensures
+        skipped >= types@.len() ==> r == Type::Dyn,
+        skipped < types@.len() ==> r == any_type(types@.skip(skipped as int)),
+)]
 fn one_after(types: &[Type], skipped: usize) -> Type {
     if skipped >= types.len() {
         return Type::Dyn;
     }
     let mut ty = types[skipped];
     let mut i = skipped + 1;
+    proof! { assert(types@.subrange(skipped as int, i as int) =~= seq![types@[skipped as int]]); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            skipped < i <= types@.len(),
+            ty == any_type(types@.subrange(skipped as int, i as int)),
+        decreases types@.len() - i,
+    ))]
     while i < types.len() {
         ty = ty.or(types[i]);
         i += 1;
+        proof! {
+            assert(types@.subrange(skipped as int, i as int).drop_last() =~= types@.subrange(
+                skipped as int,
+                i - 1,
+            ));
+        }
     }
+    proof! { assert(types@.subrange(skipped as int, i as int) =~= types@.skip(skipped as int)); }
     ty
 }
 
-/// What a row gave, as what the call is.
+/// What a row gave, as what the call is. A box of a text is "" where it gives
+/// nothing.
+#[verus_spec(r =>
+    requires
+        plainly(term.formal()),
+    ensures
+        r matches Expressed::Test(test) ==> is_test && get(term.formal(), "bool"@)
+            == Some(test.formal()),
+        r matches Expressed::Value(x, ty) ==> ty == gives && plainly(x.formal()) && (if get(
+            term.formal(),
+            "box"@,
+        ) is Some && gives == Type::Str {
+            forall|w: World, at: Scope, may: Comes| #[trigger]
+                worth_any(w, term, at, may) && (forall|f: Fate<Value>| #[trigger]
+                    may(f) ==> (f matches Ok(v) ==> v is Str || v is Missing)) ==> worth_any(
+                    w,
+                    x,
+                    at,
+                    mapped_text(may),
+                )
+        } else {
+            x.formal() == term.formal()
+        }),
+)]
 pub(super) fn given_back(term: Term, is_test: bool, gives: Type) -> Expressed {
     // A row that is a test gives a test back.
     let test = if is_test {
@@ -753,7 +1564,7 @@ pub(super) fn given_back(term: Term, is_test: bool, gives: Type) -> Expressed {
     }
     let boxed = under(term.draft(), "box").is_some();
     let term = if boxed && matches!(gives, Type::Str) {
-        Term::call("coalesce", vec![term, Term::text("")])
+        or_empty(term)
     } else {
         term
     };
