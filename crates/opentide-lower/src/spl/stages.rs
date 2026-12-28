@@ -297,6 +297,9 @@ impl Lowering<'_> {
                 self.mvexpand(field, &of.at, table)
             }
             "append" | "join" => self.with_subsearch(of, table)?,
+            // Splunk refuses it after some stages, such as `head`, and adds its
+            // rows to those before it after others, such as `eval` (measured).
+            "multisearch" if !first => return Err(table),
             "multisearch" => {
                 let Does::Multisearch(Some(parts)) = &of.does else {
                     return Err(table);

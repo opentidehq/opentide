@@ -195,6 +195,8 @@ pub(super) enum Says {
     Compare(Sign, String, Box<Expr>, Box<Expr>),
     /// `a IN (b, c)`.
     Among(Box<Expr>, Vec<Expr>),
+    /// `a IN `m``: a macro nobody gave stands for the list.
+    AmongMacro(Box<Expr>, Called),
     /// `a LIKE b`.
     Like(Box<Expr>, Box<Expr>),
     /// `a + b . c`: the first, and each other with the join before it.
