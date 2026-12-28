@@ -1697,9 +1697,9 @@ pub open spec fn false_of_null(how: How, among: Seq<Written>) -> bool {
         How::Is | How::LikeFold => all(|p: Text| all_stars(p)),
         How::Like => all(|p: Text| all_stars(p) || exact(p)),
         // The expressions of a list are one expression.
-        How::Regex => matches_all(union_of(patterns_in(among))) || among.len() == 1 && (
-        among[0] matches Written::Text(p) && one_text_in(p) is Some),
-        How::RegexFold => matches_all(union_of(patterns_in(among))),
+        How::Regex => among.len() > 0 && matches_all(union_of(patterns_in(among)))
+            || among.len() == 1 && (among[0] matches Written::Text(p) && one_text_in(p) is Some),
+        How::RegexFold => among.len() > 0 && matches_all(union_of(patterns_in(among))),
     }
 }
 
@@ -1783,7 +1783,7 @@ pub open spec fn boxed_list(q: Asked, whole: Expr, how: How, of: Expr, values: S
     ||| !takes(how, values)
     ||| lists_null(values) && !(how is In) && !((how is Is || how is InFold) && !is_field(
         bare(q, of),
-    ) && !is_condition(of))
+    ) && !is_field(of) && !is_condition(of))
 }
 
 /// What a list asks about: the field it is, or what a script computes.
@@ -1852,7 +1852,7 @@ pub open spec fn listing(q: Asked, whole: Expr, c: Expr) -> Option<bool>
             if boxed_list(q, whole, how, *of, values@) || listed_box(q, how, *of, values@)
                 && !ored_box(q, whole, how, *of, values@) {
                 Some(asked(q, text_of_how(how), c.at) != negated)
-            } else if how is In && forall|i: int|
+            } else if how is In && lists_null(values@) && forall|i: int|
                 0 <= i < values@.len() ==> listed_null(#[trigger] values@[i]) {
                 // "With nothing else in it `not in` does not either."
                 None

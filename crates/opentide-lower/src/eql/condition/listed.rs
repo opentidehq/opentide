@@ -5,7 +5,7 @@ use super::asked::followed;
 #[cfg(verus_keep_ghost)]
 use super::connected::{answers, turned_answer};
 #[cfg(verus_keep_ghost)]
-use super::shape::any_mapped;
+use super::shape::{any_mapped, one_text_alone};
 #[cfg(verus_keep_ghost)]
 use super::calls::{field_name, field_optional};
 #[cfg(verus_keep_ghost)]
@@ -25,13 +25,14 @@ use super::{
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::conditions::{
     bare, exact, false_of_null, finds_in_field, listed_box, listed_literals, listed_null, lists_null, ored_box,
-    boxed_list, field_kind, indexed_as, number_kind, takes, text_of_how, unsaid_number, written_minus,
+    boxed_list, constant, field_kind, finds, indexed_as, mapped_in, number_kind, takes,
+    text_of_how, unsaid_number, written_minus,
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::{literal_in, type_in};
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::{
-    names_a_field, reads, each_squashed, all_stars, has_wildcard, index_finds, index_like, index_one, index_regex, java_differs,
+    names_a_field, some_names, computed, stops, worked, run_made, some_argument_stops, all_reads, places_from, reads, each_squashed, all_stars, has_wildcard, index_finds, index_like, index_one, index_regex, java_differs,
     like_shape, globbed_in_lines, empty_beside, matches_all, not_folded, one_text_in, patterns_in, squashed, union_of,
     unsaid_regex,
 };
@@ -68,6 +69,8 @@ use opentide_semantics::test::compare;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{fold, joined};
 use opentide_eql::reading::{Expr, How, Says};
+#[cfg(verus_keep_ghost)]
+use opentide_eql::reading::parts_of;
 use opentide_lucene::regexp::collapse_quantifiers;
 use opentide_mir::spelled::characters;
 #[cfg(verus_keep_ghost)]
@@ -324,7 +327,7 @@ const fn is_null_listed(node: &Expr) -> bool {
         match r {
             Some(all) => all@.len() == nodes@.len() && forall|i: int|
                 0 <= i < all@.len() ==> listed_literals(nodes@)[i] == (#[trigger] all@[i]).means()
-                    && (literal_in(nodes@[i]) is Some || listed_null(nodes@[i])),
+                    && is_sound(all@[i]) && (literal_in(nodes@[i]) is Some || listed_null(nodes@[i])),
             None => exists|i: int|
                 0 <= i < nodes@.len() && literal_in(#[trigger] nodes@[i]) is None && !listed_null(
                     nodes@[i],
@@ -339,8 +342,8 @@ fn listed_of(nodes: &[Expr]) -> Option<Vec<Literal>> {
             i <= nodes@.len(),
             all@.len() == i,
             forall|j: int|
-                0 <= j < i ==> listed_literals(nodes@)[j] == (#[trigger] all@[j]).means() && (
-                literal_in(nodes@[j]) is Some || listed_null(nodes@[j])),
+                0 <= j < i ==> listed_literals(nodes@)[j] == (#[trigger] all@[j]).means()
+                    && is_sound(all@[j]) && (literal_in(nodes@[j]) is Some || listed_null(nodes@[j])),
         decreases nodes@.len() - i,
     ))]
     while i < nodes.len() {
@@ -2081,13 +2084,11 @@ spec fn asked_as(
     every: bool,
     falsy: bool,
 ) -> bool {
-    &&& !(how is In && forall|i: int|
-        0 <= i < values.len() ==> listed_null(#[trigger] values[i]))
     &&& !(how is In) ==> !lists_null(values)
     &&& !every ==> asks_field(how, values, texts)
     &&& every ==> forall|q: Asked, w: World, at: Scope, whole: Expr|
         #![trigger lower.fits(q, w, at), lower.merged.is_of(whole)]
-        lower.fits(q, w, at) ==> !boxed_list(q, whole, how, left, values) && !listed_box(
+        lower.fits(q, w, at) && lower.merged.is_of(whole) ==> !boxed_list(q, whole, how, left, values) && !listed_box(
             q,
             how,
             left,
@@ -2095,7 +2096,7 @@ spec fn asked_as(
         ) && finds_in_field(q, how, left, listed_literals(values)) == there(
             value_of(q, field_name(left)),
         )
-    &&& falsy == false_of_null(how, listed_literals(values))
+    &&& takes(how, values) ==> falsy == false_of_null(how, listed_literals(values))
 }
 
 /// A list of texts and `null` is of the kind that each operator takes.
@@ -2693,6 +2694,470 @@ proof fn lemma_boxed_all(
     lemma_takes_not(how, values, literals, texts);
 }
 
+/// What `listed_of` and `texts_but_null` give is what `looked_up` is told.
+proof fn lemma_read_from(
+    values: Seq<Expr>,
+    literals: Option<Vec<Literal>>,
+    texts: Option<Vec<String>>,
+)
+    requires
+        literals matches Some(all) ==> all@.len() == values.len() && forall|i: int|
+            0 <= i < all@.len() ==> listed_literals(values)[i] == (#[trigger] all@[i]).means()
+                && is_sound(all@[i]) && (literal_in(values[i]) is Some || listed_null(values[i])),
+        literals is None ==> texts is None && exists|i: int|
+            0 <= i < values.len() && literal_in(#[trigger] values[i]) is None && !listed_null(
+                values[i],
+            ),
+        literals matches Some(all) ==> match texts {
+            Some(texts) => text_views(texts@) == patterns_in(meant(all@)) && forall|i: int|
+                0 <= i < all@.len() ==> (#[trigger] all@[i]).means() is Text || all@[i].means() is Null,
+            None => exists|i: int|
+                0 <= i < all@.len() && !((#[trigger] all@[i]).means() is Text)
+                    && !(all@[i].means() is Null),
+        },
+    ensures
+        read_from(values, literals, texts),
+{
+    if literals is Some {
+        let all = literals->0;
+        assert(meant(all@) =~= listed_literals(values)) by {
+            assert forall|i: int| 0 <= i < values.len() implies meant(all@)[i] == listed_literals(
+                values,
+            )[i] by {
+                assert(listed_literals(values)[i] == all@[i].means());
+            }
+        }
+        if texts is Some {
+            assert forall|i: int| 0 <= i < listed_literals(values).len() implies (
+            #[trigger] listed_literals(values)[i]) is Text || listed_literals(values)[i] is Null by {
+                assert(listed_literals(values)[i] == all@[i].means());
+            }
+        } else {
+            let i = choose|i: int|
+                0 <= i < all@.len() && !((#[trigger] all@[i]).means() is Text) && !(
+                all@[i].means() is Null);
+            assert(listed_literals(values)[i] == all@[i].means());
+        }
+    }
+}
+
+/// What `predicate` computes of a list of a field is what `listed_by` is told.
+proof fn lemma_asked_as(
+    lower: Lower,
+    how: How,
+    left: Expr,
+    values: Seq<Expr>,
+    literals: Option<Vec<Literal>>,
+    texts: Option<Vec<String>>,
+    every: bool,
+    falsy: bool,
+)
+    requires
+        left.says is Field,
+        read_from(values, literals, texts),
+        !(how is In) ==> !lists_null(values),
+        every == match texts {
+            Some(texts) => if how is Regex || how is RegexFold {
+                texts@.len() > 0 && matches_all(union_of(text_views(texts@)))
+            } else {
+                (how is Is || how is Like || how is LikeFold) && exists|i: int|
+                    0 <= i < texts@.len() && all_stars((#[trigger] texts@[i])@)
+            },
+            None => false,
+        },
+        falsy == match how {
+            How::In | How::InFold => false,
+            How::Is | How::LikeFold | How::Like => !lists_null(values) && (texts matches Some(texts)
+                && forall|i: int|
+                0 <= i < texts@.len() ==> all_stars((#[trigger] texts@[i])@) || how is Like
+                    && exact(texts@[i]@)),
+            How::Regex => every || one_text_alone(how, values),
+            How::RegexFold => every,
+        },
+    ensures
+        asked_as(lower, how, left, values, texts, every, falsy),
+{
+    lemma_read(values, literals, texts);
+    if every {
+        assert forall|q: Asked, w: World, at: Scope, whole: Expr|
+            #![trigger lower.fits(q, w, at), lower.merged.is_of(whole)]
+            lower.fits(q, w, at) && lower.merged.is_of(whole) implies !boxed_list(q, whole, how, left, values) && !listed_box(
+                q,
+                how,
+                left,
+                values,
+            ) && finds_in_field(q, how, left, listed_literals(values)) == there(
+                value_of(q, field_name(left)),
+            ) by {
+            lemma_every_value(q, whole, how, left, values, texts->0@);
+        }
+    }
+    if takes(how, values) && !(how is In) && !(how is InFold) {
+        lemma_falsy(how, values, literals, texts);
+        lemma_false_of_null(how, listed_literals(values), texts->0@);
+        assert(falsy == false_of_null(how, listed_literals(values)));
+    }
+}
+
+/// `false_of_null` of a list of texts, said of the texts.
+proof fn lemma_false_of_null(how: How, among: Seq<Written>, texts: Seq<String>)
+    requires
+        how is Is || how is Like || how is LikeFold || how is Regex || how is RegexFold,
+        among.len() == texts.len(),
+        patterns_in(among) == text_views(texts),
+        forall|i: int| 0 <= i < among.len() ==> (#[trigger] among[i]) == Written::Text(texts[i]@),
+    ensures
+        false_of_null(how, among) == match how {
+            How::Regex => texts.len() > 0 && matches_all(union_of(text_views(texts)))
+                || texts.len() == 1 && one_text_in(texts[0]@) is Some,
+            How::RegexFold => texts.len() > 0 && matches_all(union_of(text_views(texts))),
+            _ => forall|i: int|
+                0 <= i < texts.len() ==> all_stars((#[trigger] texts[i])@) || how is Like && exact(
+                    texts[i]@,
+                ),
+        },
+{
+    match how {
+        How::Regex => {
+            if among.len() == 1 {
+                assert(among[0] == Written::Text(texts[0]@));
+            }
+        },
+        How::RegexFold => {},
+        _ => {
+            let said = forall|i: int|
+                0 <= i < texts.len() ==> all_stars((#[trigger] texts[i])@) || how is Like && exact(
+                    texts[i]@,
+                );
+            if false_of_null(how, among) {
+                assert forall|i: int| 0 <= i < texts.len() implies all_stars((#[trigger] texts[i])@)
+                    || how is Like && exact(texts[i]@) by {
+                    assert(among[i] == Written::Text(texts[i]@));
+                }
+            }
+            if said {
+                assert forall|i: int| 0 <= i < among.len() implies (
+                #[trigger] among[i] matches Written::Text(p) && (all_stars(p) || how is Like
+                    && exact(p))) by {
+                    assert(all_stars(texts[i]@) || how is Like && exact(texts[i]@));
+                }
+            }
+        },
+    }
+}
+
+/// A list of every value is no box, and finds where there is one.
+proof fn lemma_every_value(
+    q: Asked,
+    whole: Expr,
+    how: How,
+    left: Expr,
+    values: Seq<Expr>,
+    texts: Seq<String>,
+)
+    requires
+        left.says is Field,
+        how is Regex || how is RegexFold || how is Is || how is Like || how is LikeFold,
+        !lists_null(values),
+        texts_of(listed_literals(values), text_views(texts)),
+        forall|i: int|
+            0 <= i < values.len() ==> literal_in(#[trigger] values[i]) is Some || listed_null(
+                values[i],
+            ),
+        if how is Regex || how is RegexFold {
+            texts.len() > 0 && matches_all(union_of(text_views(texts)))
+        } else {
+            exists|i: int| 0 <= i < texts.len() && all_stars((#[trigger] texts[i])@)
+        },
+    ensures
+        !boxed_list(q, whole, how, left, values),
+        !listed_box(q, how, left, values),
+        finds_in_field(q, how, left, listed_literals(values)) == there(
+            value_of(q, field_name(left)),
+        ),
+{
+    let among = listed_literals(values);
+    let views = text_views(texts);
+    let v = value_of(q, field_name(left));
+    lemma_takes_texts(how, values, texts);
+    lemma_texts_kept(among, views);
+    assert(bare(q, left) == left);
+    assert(views == patterns_in(among));
+    if how is Regex || how is RegexFold {
+    } else {
+        let k = choose|k: int| 0 <= k < texts.len() && all_stars((#[trigger] texts[k])@);
+        let stars = |t: Seq<char>| all_stars(t);
+        assert(stars(views[k]));
+        lemma_among_texts(among, views, stars);
+        let i = choose|i: int|
+            0 <= i < among.len() && (#[trigger] among[i]) is Text && stars(among[i]->Text_0);
+        let t = among[i]->Text_0;
+        assert(t[0] == '*');
+        assert(t.contains('*'));
+        assert(has_wildcard(t));
+        assert(index_one(q, how, v, among[i]) == there(v));
+        if !there(v) {
+            assert(v is Missing || v == Value::List(Seq::empty()));
+            assert forall|j: int| 0 <= j < among.len() implies !index_one(
+                q,
+                how,
+                v,
+                #[trigger] among[j],
+            ) by {
+                lemma_none_of(q, how, v, among[j]);
+            }
+        }
+    }
+}
+
+/// Only `null` is written as `null`.
+proof fn lemma_written_null(x: Expr)
+    requires
+        literal_in(x) == Some(Written::Null),
+    ensures
+        x.says is Null,
+    decreases x,
+{
+    if let Says::Signed { of, .. } = x.says {
+        assert(literal_in(*of) matches Some(w) ==> w is Int || w is Real || true);
+    }
+}
+
+/// Whether a list is false of a missing value is what `predicate` computes.
+proof fn lemma_falsy(
+    how: How,
+    values: Seq<Expr>,
+    literals: Option<Vec<Literal>>,
+    texts: Option<Vec<String>>,
+)
+    requires
+        read_from(values, literals, texts),
+        takes(how, values),
+        !lists_null(values),
+        how is Is || how is Like || how is LikeFold || how is Regex || how is RegexFold,
+    ensures
+        texts is Some,
+        texts matches Some(texts) && {
+            let among = listed_literals(values);
+            &&& among.len() == values.len()
+            &&& patterns_in(among) == text_views(texts@)
+            &&& patterns_in(among).len() == among.len()
+            &&& forall|i: int|
+                0 <= i < among.len() ==> (#[trigger] among[i]) == Written::Text(texts@[i]@)
+        },
+{
+    let among = listed_literals(values);
+    assert forall|i: int| 0 <= i < values.len() implies (literal_in(#[trigger] values[i]) matches Some(
+        Written::Text(_),
+    )) by {
+        assert(!listed_null(values[i]));
+        if literal_in(values[i]) == Some(Written::Null) {
+            lemma_written_null(values[i]);
+        }
+    }
+    assert forall|i: int| 0 <= i < among.len() implies (#[trigger] among[i]) is Text by {
+        assert(literal_in(values[i]) matches Some(Written::Text(_)));
+    }
+    if literals is None {
+        let i = choose|i: int|
+            0 <= i < values.len() && literal_in(#[trigger] values[i]) is None && !listed_null(
+                values[i],
+            );
+        assert(literal_in(values[i]) is Some);
+    }
+    if texts is None {
+        let i = choose|i: int|
+            0 <= i < values.len() && !((#[trigger] listed_literals(values)[i]) is Text) && !(
+            listed_literals(values)[i] is Null);
+        assert(among[i] is Text);
+    }
+    let all = texts->0@;
+    let keep = |of: Written| of is Text;
+    assert forall|i: int| 0 <= i < among.len() implies keep(#[trigger] among[i]) by {}
+    lemma_keeps_all(among, keep);
+    assert(patterns_in(among) =~= among.map_values(|of: Written| of->Text_0)) by {
+        assert((|of: Written| of is Text) =~= keep);
+    }
+    assert forall|i: int| 0 <= i < among.len() implies (#[trigger] among[i]) == Written::Text(all[i]@) by {
+        assert(text_views(all)[i] == all[i]@);
+        assert(patterns_in(among)[i] == among[i]->Text_0);
+    }
+}
+
+/// A list of nothing but `null` under `in` has no answer.
+proof fn lemma_of_nothing(q: Asked, whole: Expr, node: Expr)
+    requires
+        node.says matches Says::Among { how, values, .. } && how is In && lists_null(values@)
+            && forall|i: int| 0 <= i < values@.len() ==> listed_null(#[trigger] values@[i]),
+    ensures
+        meaning::conditions::answer(q, whole, node) is None,
+{
+    let (how, values) = match node.says {
+        Says::Among { how, values, .. } => (how, values),
+        _ => arbitrary(),
+    };
+    let among = listed_literals(values@);
+    assert(takes(how, values@));
+    assert forall|i: int| 0 <= i < among.len() implies (#[trigger] among[i]) is Null by {
+        assert(listed_null(values@[i]));
+    }
+    assert(meaning::conditions::answer(q, whole, node) == meaning::conditions::listing(q, whole, node));
+}
+
+/// A field asked of the index, also as `+f` and `string(f)`, answers as a list of
+/// it does.
+proof fn lemma_field_listing(q: Asked, whole: Expr, node: Expr, left: Expr)
+    requires
+        node.says matches Says::Among { of, how, values, .. } && left == bare(q, *of) && !(how is In
+            && lists_null(values@) && forall|i: int|
+            0 <= i < values@.len() ==> listed_null(#[trigger] values@[i])),
+        left.says is Field,
+    ensures
+        node.says matches Says::Among { of, negated, how, values } && meaning::conditions::answer(
+            q,
+            whole,
+            node,
+        ) == field_answer(q, whole, node.at, how, left, values@, negated),
+{
+    let (of, negated, how, values) = match node.says {
+        Says::Among { of, negated, how, values } => (of, negated, how, values),
+        _ => arbitrary(),
+    };
+    assert(bare(q, left) == left);
+    assert(boxed_list(q, whole, how, *of, values@) == boxed_list(q, whole, how, left, values@));
+    assert(listed_box(q, how, *of, values@) == listed_box(q, how, left, values@));
+    assert(!ored_box(q, whole, how, *of, values@));
+    assert(finds(q, how, *of, listed_literals(values@)) == finds_in_field(
+        q,
+        how,
+        left,
+        listed_literals(values@),
+    ));
+    lemma_stripped(q, *of);
+    if !mapped_in(q, *of) {
+        let none = Seq::new(reads(*of).len(), |i: int| Value::Missing);
+        assert(stops(q, *of, none, false));
+        assert(computed(q, *of, none) is Missing);
+        assert(constant(q, *of) is Missing);
+    }
+    assert(meaning::conditions::answer(q, whole, node) == meaning::conditions::listing(q, whole, node));
+}
+
+/// What is asked as a field reads that field alone, and a script stops on it
+/// where no index has it.
+proof fn lemma_stripped(q: Asked, of: Expr)
+    requires
+        bare(q, of).says is Field,
+    ensures
+        mapped_in(q, of) == (is_mapped(q, field_name(bare(q, of))) || !field_optional(bare(q, of))),
+        !meaning::conditions::is_condition(of),
+        literal_in(of) is None,
+        !(of.says is Null),
+        names_a_field(of),
+        !mapped_in(q, of) ==> forall|picks: Seq<Value>| #[trigger] stops(q, of, picks, false),
+    decreases of,
+{
+    hide(worked);
+    hide(run_made);
+    let parts = parts_of(of);
+    match of.says {
+        Says::Field { name, optional } => {
+            assert(parts.len() == 0);
+            assert(!mapped_in(q, of) ==> !is_mapped(q, name@) && optional);
+            if !mapped_in(q, of) {
+                assert forall|picks: Seq<Value>| #[trigger] stops(q, of, picks, false) by {
+                    assert(literal_in(of) is None);
+                    assert(!there(value_of(q, name@)));
+                }
+            }
+        },
+        Says::Signed { minus, of: x } => {
+            assert(!minus);
+            lemma_stripped(q, *x);
+            assert(parts =~= seq![*x]);
+            assert(parts[0] == *x);
+            assert(mapped_in(q, of) == mapped_in(q, *x));
+            assert(literal_in(of) is None);
+            if !mapped_in(q, of) {
+                assert forall|picks: Seq<Value>| #[trigger] stops(q, of, picks, false) by {
+                    assert(stops(q, *x, picks, false));
+                }
+            }
+        },
+        Says::Call { name, args, .. } => {
+            assert(name@ == "string"@ && args@.len() == 1);
+            let x = args@[0];
+            lemma_stripped(q, x);
+            assert(parts == args@);
+            assert(mapped_in(q, of) == mapped_in(q, x)) by {
+                assert(parts[0] == x);
+            }
+            lemma_string_is_no_predicate(name@);
+            assert(names_a_field(of)) by {
+                lemma_names_one(args@);
+            }
+            if !mapped_in(q, of) {
+                assert forall|picks: Seq<Value>| #[trigger] stops(q, of, picks, false) by {
+                    lemma_string_stops(q, of, picks);
+                }
+            }
+        },
+        _ => {
+            assert(false);
+        },
+    }
+}
+
+proof fn lemma_string_is_no_predicate(name: Seq<char>)
+    requires
+        name == "string"@,
+    ensures
+        !meaning::conditions::is_predicate(name),
+{
+    reveal_strlit("string");
+    reveal_strlit("startsWith");
+    reveal_strlit("endsWith");
+    reveal_strlit("stringContains");
+    reveal_strlit("cidrMatch");
+}
+
+proof fn lemma_names_one(of: Seq<Expr>)
+    requires
+        of.len() == 1,
+        names_a_field(of[0]),
+    ensures
+        some_names(of),
+{
+    reveal_with_fuel(some_names, 2);
+}
+
+/// `string()` of what stops a script stops it.
+proof fn lemma_string_stops(q: Asked, of: Expr, picks: Seq<Value>)
+    requires
+        of.says matches Says::Call { name, args, .. } && name@ == "string"@ && args@.len() == 1
+            && forall|p: Seq<Value>| #[trigger] stops(q, args@[0], p, false),
+    ensures
+        stops(q, of, picks, false),
+{
+    hide(worked);
+    hide(run_made);
+    let (name, args) = match of.says {
+        Says::Call { name, args, .. } => (name, args),
+        _ => arbitrary(),
+    };
+    assert(args@.drop_last() =~= Seq::<Expr>::empty());
+    assert(args@.last() == args@[0]);
+    assert(places_from(name@, args@.len()) >= 1);
+    reveal_with_fuel(some_argument_stops, 2);
+    reveal_with_fuel(all_reads, 2);
+    assert(args@.drop_last() =~= Seq::<Expr>::empty());
+    assert(all_reads(args@.drop_last()).len() == 0);
+    assert(args@.last() == args@[0]);
+    assert(literal_in(of) is None);
+    assert(stops(q, args@.last(), picks.skip(0), false));
+    assert(some_argument_stops(q, args@, picks, false, places_from(name@, args@.len())));
+}
+
 /// What a list of a field answers, before `not` turns it.
 spec fn unturned(q: Asked, how: How, left: Expr, values: Seq<Expr>) -> Option<bool> {
     let among = listed_literals(values);
@@ -2859,7 +3324,7 @@ proof fn lemma_listed_end(
 )
     requires
         left.says is Field,
-        falsy == false_of_null(how, listed_literals(values)),
+        takes(how, values) ==> falsy == false_of_null(how, listed_literals(values)),
         says_listed(lower, how, left, values, Looked::Holds(held)),
         kept.holds == held,
         kept.safe,
@@ -2888,6 +3353,7 @@ proof fn lemma_listed_end(
             field_answer(q, whole, lower.asking, how, left, values, negate),
         ) by {
         assert(!boxed_list(q, whole, how, left, values) && !listed_box(q, how, left, values));
+        assert(takes(how, values));
         if !is_mapped(q, field_name(left)) {
             lemma_nothing_found(q, how, left, values);
         }
@@ -2940,8 +3406,6 @@ spec fn read_from(
 
 #[verus_verify]
 impl Lower<'_> {
-    // unproved(pending #5241): `listed_computed` has no contract
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             final(self).goes_on(*old(self)),
@@ -2961,7 +3425,7 @@ impl Lower<'_> {
         how: How,
         values: &[Expr],
     ) -> Cond {
-        proof_decl! { let ghost of = *left; }
+        proof_decl! { let ghost (of, start) = (*left, *self); }
         // The index is asked about a field, also where the query writes `+f` or
         // `string(f)` of text.
         let field = self.listed_field(left);
@@ -2969,23 +3433,71 @@ impl Lower<'_> {
             Some(field) => field,
             None => left,
         };
+        proof_decl! { let ghost asked_of = *left; }
+        proof! {
+            assert forall|q: Asked, w: World, at: Scope|
+                #![trigger old(self).fits(q, w, at)]
+                old(self).fits(q, w, at) implies if asked_of.says is Field {
+                    asked_of == bare(q, of)
+                } else {
+                    asked_of == of && !(bare(q, of).says is Field)
+                } by {}
+        }
         let script = !is_field(left);
         let literals = listed_of(values);
         let texts = match &literals {
             Some(all) => texts_but_null(all.as_slice()),
             None => None,
         };
+        proof! {
+            lemma_read_from(values@, literals, texts);
+        }
         let null = any_null(values);
         if null {
             // Elasticsearch takes `null` among the values of `in`, and among
             // those of `:` and `in~` beside a computed text. Else the query fails.
             let text = matches!(how, How::Is | How::InFold) && script && !is_condition(left);
             if !matches!(how, How::In) && !text {
-                return self.boxed_list(left, negate, how, values, false);
+                let r = self.boxed_list(left, negate, how, values, false);
+                proof! {
+                    assert forall|node: Expr, q: Asked, w: World, at: Scope, whole: Expr|
+                        #![trigger answers(w, r, at, meaning::conditions::answer(q, whole, node))]
+                        (node.says matches Says::Among { of: o, negated, how: h, values: v } && *o == of
+                            && negated == negate && h == how && v@ == values@)
+                            && node.at == old(self).asking && old(self).fits(q, w, at)
+                            && old(self).merged.is_of(whole)
+                            implies answers(w, r, at, meaning::conditions::answer(q, whole, node)) by {
+                        assert(lists_null(values@));
+                        assert(boxed_list(q, whole, how, of, values@));
+                        assert(meaning::conditions::answer(q, whole, node) == meaning::conditions::listing(q, whole, node));
+                    }
+                }
+                return r;
             }
             if all_null(values) {
                 self.s.leave_out(left.at, "nothing is equal to `null`");
-                return self.of_nothing(left, negate, how);
+                proof_decl! { let ghost before = *self; }
+                let r = self.of_nothing(left, negate, how);
+                proof! {
+                    if !(how is In) {
+                        assert forall|q: Asked, w: World, at: Scope|
+                            #![trigger old(self).fits(q, w, at)]
+                            old(self).fits(q, w, at) implies asked_of == of by {}
+                    }
+                    if how is In {
+                        assert forall|node: Expr, q: Asked, w: World, at: Scope, whole: Expr|
+                            #![trigger answers(w, r, at, meaning::conditions::answer(q, whole, node))]
+                            (node.says matches Says::Among { of: o, negated, how: h, values: v } && *o == of
+                                && negated == negate && h == how && v@ == values@)
+                                && node.at == old(self).asking && old(self).fits(q, w, at)
+                                && old(self).merged.is_of(whole)
+                                implies answers(w, r, at, meaning::conditions::answer(q, whole, node)) by {
+                            lemma_of_nothing(q, whole, node);
+                            assert(answers(w, r, at, None));
+                        }
+                    }
+                }
+                return r;
             }
         }
         // It has a value, whichever. The index is asked for each pattern of a list,
@@ -3006,10 +3518,43 @@ impl Lower<'_> {
             How::RegexFold => every,
         };
         if matches!(left.says, Says::Field { .. }) {
+            proof! {
+                assert(!script);
+                lemma_asked_as(*old(self), how, asked_of, values@, literals, texts, every, falsy);
+            }
             let r = self.listed_by(left, negate, how, values, literals, texts, every, falsy);
+            proof! {
+                assert forall|node: Expr, q: Asked, w: World, at: Scope, whole: Expr|
+                    #![trigger answers(w, r, at, meaning::conditions::answer(q, whole, node))]
+                    (node.says matches Says::Among { of: o, negated, how: h, values: v } && *o == of
+                        && negated == negate && h == how && v@ == values@)
+                        && node.at == old(self).asking && old(self).fits(q, w, at)
+                        && old(self).merged.is_of(whole)
+                        implies answers(w, r, at, meaning::conditions::answer(q, whole, node)) by {
+                    assert(asked_of == bare(q, of));
+                    lemma_field_listing(q, whole, node, asked_of);
+                }
+            }
             r
         } else {
-            self.listed_computed(left, negate, how, values, literals, texts, every, falsy)
+            proof! {
+                assert forall|q: Asked, w: World, at: Scope|
+                    #![trigger old(self).fits(q, w, at)]
+                    old(self).fits(q, w, at) implies asked_of == of by {}
+            }
+            let r = self.listed_computed(left, negate, how, values, literals, texts, every, falsy);
+            proof! {
+                assert forall|node: Expr, q: Asked, w: World, at: Scope, whole: Expr|
+                    #![trigger answers(w, r, at, meaning::conditions::answer(q, whole, node))]
+                    (node.says matches Says::Among { of: o, negated, how: h, values: v } && *o == of
+                        && negated == negate && h == how && v@ == values@)
+                        && node.at == old(self).asking && old(self).fits(q, w, at)
+                        && old(self).merged.is_of(whole)
+                        implies answers(w, r, at, meaning::conditions::answer(q, whole, node)) by {
+                    assert(asked_of == of);
+                }
+            }
+            r
         }
     }
 
@@ -3061,8 +3606,51 @@ impl Lower<'_> {
 
     /// A list of nothing but `null`: `in` is neither true nor false of it, and
     /// `not in` too, and so is each of what reads no field.
+    #[verus_spec(r =>
+        requires
+            how is In || how is Is || how is InFold,
+            !(how is In) ==> !(left.says is Field),
+        ensures
+            final(self).goes_on(*old(self)),
+            final(self).merged == old(self).merged,
+            how is In ==> forall|w: World, at: Scope| #[trigger] answers(w, r, at, None),
+            !(how is In) ==> forall|node: Expr, q: Asked, w: World, at: Scope, whole: Expr|
+                #![trigger answers(w, r, at, meaning::conditions::answer(q, whole, node))]
+                (node.says matches Says::Among { of, how: h, values, .. } && *of == *left && h == how
+                    && forall|i: int|
+                    0 <= i < values@.len() ==> listed_null(#[trigger] values@[i]))
+                    && node.at == old(self).asking && old(self).fits(q, w, at)
+                    && old(self).merged.is_of(whole)
+                    ==> answers(w, r, at, meaning::conditions::answer(q, whole, node)),
+    )]
     fn of_nothing(&mut self, left: &Expr, negate: bool, how: How) -> Cond {
-        if matches!(how, How::In) || !reads_a_field(left) {
+        if matches!(how, How::In) {
+            Cond::none()
+        } else {
+            self.of_computed_nothing(left, negate)
+        }
+    }
+
+    /// The same of `:` and `in~` beside a computed text.
+    // unproved(pending #5241): as `listed_computed`
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        requires
+            !(left.says is Field),
+        ensures
+            final(self).goes_on(*old(self)),
+            final(self).merged == old(self).merged,
+            forall|node: Expr, q: Asked, w: World, at: Scope, whole: Expr|
+                #![trigger answers(w, r, at, meaning::conditions::answer(q, whole, node))]
+                (node.says matches Says::Among { of, how, values, .. } && *of == *left && (how is Is
+                    || how is InFold) && forall|i: int|
+                    0 <= i < values@.len() ==> listed_null(#[trigger] values@[i]))
+                    && node.at == old(self).asking && old(self).fits(q, w, at)
+                    && old(self).merged.is_of(whole)
+                    ==> answers(w, r, at, meaning::conditions::answer(q, whole, node)),
+    )]
+    fn of_computed_nothing(&mut self, left: &Expr, negate: bool) -> Cond {
+        if !reads_a_field(left) {
             Cond::none()
         } else if !reads_a_sure_field(left) {
             self.start(true);
@@ -3232,6 +3820,20 @@ impl Lower<'_> {
     // `looked_up` of a script, and of `in~` and a text without a wildcard that
     // `Case::Simple` is Java's "of every letter", which it is not for `İ` and `ı`
     #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        requires
+            !(left.says is Field),
+        ensures
+            final(self).goes_on(*old(self)),
+            final(self).merged == old(self).merged,
+            forall|node: Expr, q: Asked, w: World, at: Scope, whole: Expr|
+                #![trigger answers(w, r, at, meaning::conditions::answer(q, whole, node))]
+                (node.says matches Says::Among { of, negated, how: h, values: v } && *of == *left
+                    && negated == negate && h == how && v@ == values@)
+                    && node.at == old(self).asking && old(self).fits(q, w, at)
+                    && old(self).merged.is_of(whole)
+                    ==> answers(w, r, at, meaning::conditions::answer(q, whole, node)),
+    )]
     fn listed_computed(
         &mut self,
         left: &Expr,
