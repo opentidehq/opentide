@@ -15,6 +15,7 @@ const SKIP_MISSING: &str = "`skip_missing` is for a `first` or a `last`";
 const EMPTY: &str = "`empty` is a plain value of a `sum`, `avg`, `min` or `max`, or `list` or `missing` of a `list` or `set`";
 const COUNTS_PLACES: &str =
     "an aggregate lacks something, counts places and has a `where`, or has the name of another";
+const CALL: &str = r#"{"call""#;
 const NOTHING_GIVES: &str = "a plan reads a name that nothing gives it";
 
 /// A module whose plan `main` is this.
@@ -56,6 +57,16 @@ fn from_rule(value: &str) -> String {
 /// Where the text after `key` starts.
 fn after(text: &str, key: &str) -> usize {
     text.find(key).map_or(usize::MAX, |at| at + key.len())
+}
+
+/// Where the first text like this starts.
+fn place(text: &str, part: &str) -> usize {
+    text.find(part).unwrap_or(usize::MAX)
+}
+
+/// Where a field of the row of the step with this name is read.
+fn read_of(text: &str, name: &str) -> usize {
+    place(text, &format!(r#"{{"field": "u", "of": "{name}"}}"#))
 }
 
 /// Where the plan `main` starts.
@@ -541,7 +552,7 @@ fn reading(from: &str, of: &str) -> String {
 #[track_caller]
 fn no_row(from: &str, of: &str) {
     let text = reading(from, of);
-    refused_about(&text, NOTHING_GIVES, Some(of), main_plan(&text));
+    refused_about(&text, NOTHING_GIVES, Some(of), read_of(&text, of));
 }
 
 #[test]
@@ -569,7 +580,7 @@ fn a_where_of_a_forbidden_step_names_any_step_that_finds_events() {
     accepted(&first("a"));
     accepted(&first("b"));
     let text = first("never");
-    refused_about(&text, NOTHING_GIVES, Some("never"), main_plan(&text));
+    refused_about(&text, NOTHING_GIVES, Some("never"), read_of(&text, "never"));
 }
 
 /// A `format_number` with these options.
@@ -588,14 +599,14 @@ fn format_number_takes_a_width_or_a_separator_and_a_complement_has_a_base() {
     let both = r#", "width": 8, "separator": ",""#;
     let text = map(both);
     let says = "`width` and `separator` are not for one number";
-    refused(&text, says, main_plan(&text));
+    refused(&text, says, place(&text, CALL));
     for options in [
         r#", "negative": "complement_32""#,
         r#", "negative": "complement_64""#,
         r#", "negative": "complement_32", "base": 10"#,
     ] {
         let text = map(options);
-        refused(&text, "a complement is not in base 10", main_plan(&text));
+        refused(&text, "a complement is not in base 10", place(&text, CALL));
     }
     for options in [
         r#", "width": 8"#,
@@ -617,6 +628,6 @@ fn format_number_takes_a_width_or_a_separator_and_a_complement_has_a_base() {
         ))
     };
     let text = payload(both);
-    refused(&text, says, after(&text, r#""alert": "#));
+    refused(&text, says, place(&text, CALL));
     accepted(&payload(r#", "width": 8"#));
 }

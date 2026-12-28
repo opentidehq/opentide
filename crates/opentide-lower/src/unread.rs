@@ -1530,7 +1530,7 @@ mod tests {
     use opentide_mir::read_text;
 
     fn read(part: &str) -> Json {
-        read_text(part).unwrap_or_else(|at| panic!("{at}: {part}"))
+        read_text(part).unwrap_or_else(|wrong| panic!("{wrong:?}: {part}"))
     }
 
     fn same(a: &Json, b: &Json) -> bool {

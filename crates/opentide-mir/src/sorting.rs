@@ -185,6 +185,7 @@ pub(crate) fn numbers_in_order<S: Stands>(s: &S, n: usize) -> (r: Vec<usize>)
     ensures
         ints_of(r@) == sorted(first(n as nat), s.by()),
         below(ints_of(r@), n as int),
+        ordered(ints_of(r@), s.by()),
 {
     let mut out: Vec<usize> = Vec::with_capacity(n);
     let mut i: usize = 0;

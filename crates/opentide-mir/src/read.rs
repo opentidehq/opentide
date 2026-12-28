@@ -22,33 +22,50 @@ use opentide_semantics::value::two_to;
 
 use crate::json::{Json, Kind};
 #[cfg(verus_keep_ghost)]
-use crate::json::{json, jsons, lemma_json, members, signed, sized};
+use crate::json::{json, jsons, lemma_json, members, signed, sized, within};
 
-/// The most levels of lists and objects a module may nest. Reading, checking
+/// The most levels of values a module may nest, the innermost value counted: a
+/// number in 63 lists is read, and one in 64 is not. Reading, checking
 /// and dropping one recurse once or more per level, and the deepest must fit
 /// a stack of 1 MiB, the smallest a host gives, or of 4 MiB in an unoptimised
 /// build, whose frames are larger (`tests/deep.rs`).
 #[verus_verify]
 pub const DEEPEST: usize = 64;
 
-/// Where a text is not read.
+/// Why a text has no value to read.
 #[verus_verify]
-#[derive(Clone, Copy)]
-pub(crate) struct Wrong {
-    /// The number of the character.
-    pub(crate) at: usize,
-    /// Whether a value nests too deep there; otherwise the text is no JSON.
-    pub(crate) deep: bool,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// It is no JSON.
+    NoJson,
+    /// It nests deeper than [`DEEPEST`]. It is not read further, so it may be
+    /// no JSON either.
+    TooDeep,
+    /// It holds a number that is too large for every double.
+    TooLarge,
 }
 
-/// A place where a text is no JSON.
+/// Where a text has no value to read, and why.
+#[verus_verify]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Misread {
+    /// The number of the character.
+    pub at: usize,
+    /// What is wrong there.
+    pub why: Why,
+}
+
+/// A text that is no JSON, from this character on.
 #[verus_spec(r =>
     ensures
         r.at == at,
-        !r.deep,
+        r.why is NoJson,
 )]
-fn not_json(at: usize) -> Wrong {
-    Wrong { at, deep: false }
+fn no_json(at: usize) -> Misread {
+    Misread {
+        at,
+        why: Why::NoJson,
+    }
 }
 
 /// The first character at or after `at` that is not white space.
@@ -344,27 +361,28 @@ spec fn membered(s: Seq<char>) -> grammar::Read<Seq<(Seq<char>, formal::Json)>> 
     grammar::members(s)
 }
 
-/// What reading a value within a depth gives: the value that `whole` says and
-/// where it ends, or a place where something is wrong, and then there is no
-/// value, or none that is known not to nest too deep.
+/// What reading a value within a depth gives: the value that `whole` says,
+/// each of its places in the text, and where it ends; or a place where
+/// something is wrong, and then there is no value, or it nests too deep where
+/// that is said.
 spec fn gives(
     whole: grammar::Read<formal::Json>,
     s: Seq<char>,
     from: int,
     deep: nat,
-    r: Result<(Json, usize), Wrong>,
+    r: Result<(Json, usize), Misread>,
 ) -> bool {
     match r {
         Ok((j, end)) => {
             &&& from < end <= s.len()
             &&& whole == Some((json(j), s.skip(end as int)))
             &&& sized(j)
+            &&& within(j, s.len())
             &&& depth(json(j)) <= deep
         },
-        Err(wrong) => wrong.at <= s.len() && if wrong.deep {
-            whole matches Some((j, _)) ==> depth(j) > deep
-        } else {
-            whole is None
+        Err(wrong) => {
+            &&& wrong.at <= s.len()
+            &&& whole matches Some((j, _)) ==> wrong.why is TooDeep && depth(j) > deep
         },
     }
 }
@@ -608,10 +626,10 @@ fn character(s: &[char], at: usize) -> Option<(char, usize)> {
         match r {
             Ok((text, end)) => at <= end <= s@.len()
                 && string_rest(s@.skip(at as int)) == Some((text@, s@.skip(end as int))),
-            Err(wrong) => wrong <= s@.len() && string_rest(s@.skip(at as int)) is None,
+            Err(wrong) => wrong.at <= s@.len() && string_rest(s@.skip(at as int)) is None,
         },
 )]
-fn string(s: &[char], at: usize) -> Result<(String, usize), usize> {
+fn string(s: &[char], at: usize) -> Result<(String, usize), Misread> {
     let mut out = String::new();
     let mut i = at;
     proof! { lemma_after(Seq::empty(), Seq::empty(), string_rest(s@.skip(at as int))); }
@@ -630,7 +648,7 @@ fn string(s: &[char], at: usize) -> Result<(String, usize), usize> {
             return Ok((out, i + 1));
         }
         let Some((c, next)) = character(s, i) else {
-            return Err(i);
+            return Err(no_json(i));
         };
         proof! {
             lemma_after(out@, seq![c], string_rest(s@.skip(next as int)));
@@ -639,7 +657,7 @@ fn string(s: &[char], at: usize) -> Result<(String, usize), usize> {
         out.push(c);
         i = next;
     }
-    Err(i)
+    Err(no_json(i))
 }
 
 /// Where the digits end that start at a place.
@@ -841,6 +859,7 @@ fn extent(s: &[char], at: usize) -> Option<(usize, usize, usize)> {
         from <= to <= s@.len(),
         forall|i: int| from <= i < to ==> '0' <= #[trigger] s@[i] && s@[i] <= '9',
     ensures
+        r.at == at && !(r.kind is List) && !(r.kind is Object),
         sized(r) && json(r) == formal::Json::Int(
             signed(minus, digits_value(s@.subrange(from as int, to as int))),
         ),
@@ -863,20 +882,25 @@ fn integer(s: &[char], at: usize, minus: bool, from: usize, to: usize) -> Json {
         at <= s@.len(),
     ensures
         match r {
-            Some((j, end)) => at < end <= s@.len() && sized(j) && depth(json(j)) == 1
+            Ok((j, end)) => at < end <= s@.len() && sized(j) && depth(json(j)) == 1 && within(j, s@.len())
                 && number(s@.skip(at as int)) == Some((json(j), s@.skip(end as int))),
-            None => number(s@.skip(at as int)) is None,
+            Err(wrong) => wrong.at == at && number(s@.skip(at as int)) is None,
         },
 )]
-fn numeral(s: &[char], at: usize) -> Option<(Json, usize)> {
+fn numeral(s: &[char], at: usize) -> Result<(Json, usize), Misread> {
     proof! { reveal(numbered); }
-    let (from, point, end) = extent(s, at)?;
+    let Some((from, point, end)) = extent(s, at) else {
+        return Err(no_json(at));
+    };
     let j = if end == point {
         integer(s, at, from != at, from, point)
     } else {
         let bits = opentide_real::read(part(s, at, end).as_str());
         if !finite(bits) {
-            return None;
+            return Err(Misread {
+                at,
+                why: Why::TooLarge,
+            });
         }
         Json {
             at,
@@ -884,7 +908,7 @@ fn numeral(s: &[char], at: usize) -> Option<(Json, usize)> {
         }
     };
     proof! { lemma_leaf(); }
-    Some((j, end))
+    Ok((j, end))
 }
 
 /// Whether a double is a number.
@@ -939,12 +963,12 @@ fn stands(s: &[char], at: usize, word: &[char]) -> bool {
         s@[at as int] != '"' && s@[at as int] != '[' && s@[at as int] != '{',
     ensures
         match r {
-            Some((j, end)) => at < end <= s@.len() && sized(j) && depth(json(j)) == 1
+            Ok((j, end)) => at < end <= s@.len() && sized(j) && depth(json(j)) == 1 && within(j, s@.len())
                 && valued(s@.skip(at as int)) == Some((json(j), s@.skip(end as int))),
-            None => valued(s@.skip(at as int)) is None,
+            Err(wrong) => wrong.at == at && valued(s@.skip(at as int)) is None,
         },
 )]
-fn simple(s: &[char], at: usize) -> Option<(Json, usize)> {
+fn simple(s: &[char], at: usize) -> Result<(Json, usize), Misread> {
     proof! {
         lemma_simple(s@.skip(at as int));
         lemma_leaf();
@@ -960,7 +984,7 @@ fn simple(s: &[char], at: usize) -> Option<(Json, usize)> {
     } else {
         return numeral(s, at);
     };
-    Some((Json { at, kind }, at + long))
+    Ok((Json { at, kind }, at + long))
 }
 
 /// The value at a place, when it nests no deeper than `deep`, and where it
@@ -972,17 +996,20 @@ fn simple(s: &[char], at: usize) -> Option<(Json, usize)> {
         gives(valued(s@.skip(at as int)), s@, at as int, deep as nat, r),
     decreases deep, 0nat,
 )]
-fn value(s: &[char], at: usize, deep: usize) -> Result<(Json, usize), Wrong> {
+fn value(s: &[char], at: usize, deep: usize) -> Result<(Json, usize), Misread> {
     let from = space(s, at);
     proof! { lemma_spaced(s@.skip(at as int)); }
-    if from == s.len() || deep == 0 {
-        proof! {
-            reveal(valued);
-            lemma_leaf();
-        }
-        return Err(Wrong {
+    proof! {
+        reveal(valued);
+        lemma_leaf();
+    }
+    if from == s.len() {
+        return Err(no_json(from));
+    }
+    if deep == 0 {
+        return Err(Misread {
             at: from,
-            deep: from < s.len(),
+            why: Why::TooDeep,
         });
     }
     match s[from] {
@@ -992,10 +1019,7 @@ fn value(s: &[char], at: usize, deep: usize) -> Result<(Json, usize), Wrong> {
                 reveal(valued);
                 lemma_leaf();
             }
-            let (text, end) = match string(s, from + 1) {
-                Ok(found) => found,
-                Err(at) => return Err(not_json(at)),
-            };
+            let (text, end) = string(s, from + 1)?;
             Ok((
                 Json {
                     at: from,
@@ -1006,10 +1030,7 @@ fn value(s: &[char], at: usize, deep: usize) -> Result<(Json, usize), Wrong> {
         }
         '[' => list(s, from, deep),
         '{' => object(s, from, deep),
-        _ => match simple(s, from) {
-            Some(found) => Ok(found),
-            None => Err(not_json(from)),
-        },
+        _ => simple(s, from),
     }
 }
 
@@ -1024,7 +1045,7 @@ fn value(s: &[char], at: usize, deep: usize) -> Result<(Json, usize), Wrong> {
         gives(valued(s@.skip(at as int)), s@, at as int, deep as nat, r),
     decreases deep - 1, 1nat,
 )]
-fn list(s: &[char], at: usize, deep: usize) -> Result<(Json, usize), Wrong> {
+fn list(s: &[char], at: usize, deep: usize) -> Result<(Json, usize), Misread> {
     let inner = space(s, at + 1);
     let mut out: Vec<Json> = Vec::new();
     proof! {
@@ -1055,7 +1076,8 @@ fn list(s: &[char], at: usize, deep: usize) -> Result<(Json, usize), Wrong> {
                 None => None,
             },
             itemed(s@.skip(inner as int)) == after(jsons(out@), itemed(s@.skip(i as int))),
-            forall|k: int| 0 <= k < out@.len() ==> sized(#[trigger] out@[k]) && depth(json(out@[k])) <= deep - 1,
+            forall|k: int| 0 <= k < out@.len() ==> sized(#[trigger] out@[k]) && within(out@[k], s@.len())
+                && depth(json(out@[k])) <= deep - 1,
         decreases s@.len() - i,
     ))]
     loop {
@@ -1089,7 +1111,7 @@ fn list(s: &[char], at: usize, deep: usize) -> Result<(Json, usize), Wrong> {
             return Ok((j, next + 1));
         }
         if !is(s, next, ',') {
-            return Err(not_json(next));
+            return Err(no_json(next));
         }
         proof! { lemma_skip(s@, next as int, 1); }
         i = next + 1;
@@ -1112,20 +1134,20 @@ fn list(s: &[char], at: usize, deep: usize) -> Result<(Json, usize), Wrong> {
                 &&& unspaced(colon).len() <= here.len()
                 &&& unspaced(colon).skip(1) == s@.skip(end as int)
             },
-            Err(wrong) => wrong <= s@.len() && membered(s@.skip(at as int)) is None,
+            Err(wrong) => wrong.at <= s@.len() && membered(s@.skip(at as int)) is None,
         },
 )]
-fn name(s: &[char], at: usize) -> Result<(String, usize), usize> {
+fn name(s: &[char], at: usize) -> Result<(String, usize), Misread> {
     proof! { reveal(membered); }
     let from = space(s, at);
     if !is(s, from, '"') {
-        return Err(from);
+        return Err(no_json(from));
     }
     proof! { lemma_skip(s@, from as int, 1); }
     let (name, end) = string(s, from + 1)?;
     let colon = space(s, end);
     if !is(s, colon, ':') {
-        return Err(colon);
+        return Err(no_json(colon));
     }
     proof! { lemma_skip(s@, colon as int, 1); }
     Ok((name, colon + 1))
@@ -1142,7 +1164,7 @@ fn name(s: &[char], at: usize) -> Result<(String, usize), usize> {
         gives(valued(s@.skip(at as int)), s@, at as int, deep as nat, r),
     decreases deep - 1, 1nat,
 )]
-fn object(s: &[char], at: usize, deep: usize) -> Result<(Json, usize), Wrong> {
+fn object(s: &[char], at: usize, deep: usize) -> Result<(Json, usize), Misread> {
     let inner = space(s, at + 1);
     let mut out: Vec<(String, Json)> = Vec::new();
     proof! {
@@ -1173,14 +1195,12 @@ fn object(s: &[char], at: usize, deep: usize) -> Result<(Json, usize), Wrong> {
                 None => None,
             },
             membered(s@.skip(inner as int)) == after(members(out@), membered(s@.skip(i as int))),
-            forall|k: int| 0 <= k < out@.len() ==> sized((#[trigger] out@[k]).1) && depth(json(out@[k].1)) <= deep - 1,
+            forall|k: int| 0 <= k < out@.len() ==> sized((#[trigger] out@[k]).1) && within(out@[k].1, s@.len())
+                && depth(json(out@[k].1)) <= deep - 1,
         decreases s@.len() - i,
     ))]
     loop {
-        let (name, start) = match name(s, i) {
-            Ok(found) => found,
-            Err(at) => return Err(not_json(at)),
-        };
+        let (name, start) = name(s, i)?;
         proof_decl! { let ghost colon = string_rest(unspaced(s@.skip(i as int)).skip(1))->Some_0.1; }
         let (j, end) = match value(s, start, deep - 1) {
             Ok(found) => found,
@@ -1215,45 +1235,33 @@ fn object(s: &[char], at: usize, deep: usize) -> Result<(Json, usize), Wrong> {
             return Ok((j, next + 1));
         }
         if !is(s, next, ',') {
-            return Err(not_json(next));
+            return Err(no_json(next));
         }
         proof! { lemma_skip(s@, next as int, 1); }
         i = next + 1;
     }
 }
 
-/// The JSON value a text writes, when it nests no deeper than [`DEEPEST`]; or
-/// the number of the character where something is wrong.
+/// The JSON value a text writes, when it nests no deeper than [`DEEPEST`].
 ///
-/// Proved: it is the value of the formal definition, and a text is refused
-/// only when that has none for it, or one that nests deeper.
+/// Proved: it is the value of the formal definition, and every place in it is
+/// one of the text.
+///
+/// # Errors
+///
+/// Where something is wrong, and what. Proved: the place is in the text, or at
+/// its end; and the definition has no value for the text, or, only where
+/// [`Why::TooDeep`] is said, one that nests deeper.
 #[verus_spec(r =>
     ensures
         match r {
-            Ok(j) => read_json(text@) == Some(json(j)) && sized(j) && depth(json(j)) <= DEEPEST,
-            Err(wrong) => wrong <= text@.len() && (read_json(text@) matches Some(j) ==> depth(j) > DEEPEST),
+            Ok(j) => read_json(text@) == Some(json(j)) && sized(j) && within(j, text@.len())
+                && depth(json(j)) <= DEEPEST,
+            Err(wrong) => wrong.at <= text@.len()
+                && (read_json(text@) matches Some(j) ==> wrong.why is TooDeep && depth(j) > DEEPEST),
         },
 )]
-pub fn read_text(text: &str) -> Result<Json, usize> {
-    match read_within(text) {
-        Ok(j) => Ok(j),
-        Err(wrong) => Err(wrong.at),
-    }
-}
-
-/// The same, and whether a text that is refused nests too deep.
-#[verus_spec(r =>
-    ensures
-        match r {
-            Ok(j) => read_json(text@) == Some(json(j)) && sized(j) && depth(json(j)) <= DEEPEST,
-            Err(wrong) => wrong.at <= text@.len() && if wrong.deep {
-                read_json(text@) matches Some(j) ==> depth(j) > DEEPEST
-            } else {
-                read_json(text@) is None
-            },
-        },
-)]
-pub(crate) fn read_within(text: &str) -> Result<Json, Wrong> {
+pub fn read_text(text: &str) -> Result<Json, Misread> {
     let s = characters(text);
     proof! {
         assert(s@.skip(0) =~= s@);
@@ -1262,7 +1270,7 @@ pub(crate) fn read_within(text: &str) -> Result<Json, Wrong> {
     let (j, end) = value(s.as_slice(), 0, DEEPEST)?;
     let rest = space(s.as_slice(), end);
     if rest < s.len() {
-        Err(not_json(rest))
+        Err(no_json(rest))
     } else {
         Ok(j)
     }
