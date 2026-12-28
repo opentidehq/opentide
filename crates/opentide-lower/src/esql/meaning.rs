@@ -2000,9 +2000,16 @@ pub open spec fn log(q: Asked, c: Call, args: Seq<Value>) -> Value {
     }
 }
 
+/// Whether every value of a column is a whole number.
+pub open spec fn all_whole(v: Value) -> bool {
+    forall|i: int| 0 <= i < listed(v).len() ==> (#[trigger] listed(v)[i]) is Int
+}
+
 /// `ROUND`: "`half` = `away`, after a multiplication by the power of ten where
 /// there are digits; a whole number is itself. A box for negative digits, or
-/// where the query does not write them."
+/// where the query does not write them." Without the second argument a whole
+/// number is left as it is, a list too; with it, `0` also, it is one value, so a
+/// list is null (`toEvaluator` of `Round.java`, `RoundIntEvaluator.java`).
 pub open spec fn rounded(q: Asked, c: Call, t: Ty, args: Seq<Value>) -> Value {
     let digits = if args.len() < 2 {
         Some(0int)
@@ -2010,7 +2017,9 @@ pub open spec fn rounded(q: Asked, c: Call, t: Ty, args: Seq<Value>) -> Value {
         written_whole(c, 1)
     };
     match digits {
-        Some(d) if d >= 0 => if whole_type(t) {
+        Some(d) if d >= 0 => if args.len() < 2 && (whole_type(t) || (t is Unknown && all_whole(
+            args[0],
+        ))) {
             args[0]
         } else {
             match one(args[0]) {
