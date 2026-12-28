@@ -55,7 +55,7 @@ use crate::join::join;
 use crate::keep::keep;
 use crate::keyed::{map_again, one};
 use crate::module::{Module, Naming, Plan, Predicate, Reach, Term};
-use crate::option::{span, word};
+use crate::option::{span_above, word};
 use crate::path::path;
 use crate::rows;
 #[cfg(verus_keep_ghost)]
@@ -1189,8 +1189,8 @@ fn hop(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
         };
     }
     let (size, step, partial) = (
-        span(w.env, size)?,
-        span(w.env, step)?,
+        span_above(w.env, size)?,
+        span_above(w.env, step)?,
         word(w.env, partial)?,
     );
     let rows = match table(w, input, at) {

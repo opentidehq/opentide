@@ -27,7 +27,7 @@ use opentide_semantics::value::{Key, Value as Means};
 
 #[cfg(verus_keep_ghost)]
 use crate::family::{agrees, all_give, gives, is_here, lemma_next, lemma_none, lemma_stops};
-use crate::given::{Ended, Lacks};
+use crate::given::Ended;
 #[cfg(verus_keep_ghost)]
 use crate::given::{are_open, lacking};
 use crate::module::{Choice, OrderKey};
@@ -294,7 +294,7 @@ pub(crate) fn place(
                 proof! { lemma_as_many(*w, *order, of@[nth as int], ways@); }
                 place_by(w, &of[nth], at)
             }
-            None => Err(Ended::Lacks(Lacks::Order(open.id.clone()))),
+            None => Err(w.env.no_order(&open.id)),
         },
     }
 }
@@ -356,7 +356,7 @@ pub(crate) fn first_value(
                 let nth = w.env.nth(&open.id, of.len())?;
                 first_by(w, &of[nth], at)
             }
-            None => Err(Ended::Lacks(Lacks::Order(open.id.clone()))),
+            None => Err(w.env.no_order(&open.id)),
         },
     }
 }
@@ -440,7 +440,7 @@ pub(crate) fn written<'a>(
                 proof! { lemma_written(*w, *order, of@[nth as int]); }
                 Ok(&of[nth])
             }
-            None => Err(Ended::Lacks(Lacks::Order(open.id.clone()))),
+            None => Err(w.env.no_order(&open.id)),
         },
     }
 }

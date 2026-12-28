@@ -47,7 +47,7 @@ use opentide_mir::{Checked, Lacks, Picks, RaisedAlert, Row, Value, as_text, eval
 use serde_json::{Map, Value as Json, json};
 
 mod common;
-use common::{environment, trace};
+use common::{answered as written_in, environment, trace};
 
 /// What [`engine`] says the engine lacks when it panics.
 const PANIC: &str = "a panic";
@@ -395,8 +395,13 @@ fn lacks(of: &Lacks) -> String {
 }
 
 /// A case's module, which every case's must be: else the generator is wrong.
+/// An answer to an open `any` stands in it as its key writes it; one that the
+/// module does not take there is left for `evaluate` to refuse.
 fn module_of(case: &Json) -> Checked {
-    read(&case["module"].to_string()).unwrap_or_else(|problems| {
+    let open = &case["environment"]["open"];
+    let module =
+        written_in(&case["module"], open, &Json::Null).unwrap_or_else(|_| case["module"].clone());
+    read(&module.to_string()).unwrap_or_else(|problems| {
         let problems: Vec<String> = problems.iter().map(|p| format!("{p:?}")).collect();
         panic!(
             "{}: the module is not well formed: {}\n{}",
