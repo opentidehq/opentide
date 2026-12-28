@@ -9,9 +9,9 @@
 use std::collections::BTreeMap;
 
 use opentide_mir::{
-    Answer, Answers, Environment, Event, Picks, Row, Trace, Value, duration, network, time,
+    Answer, Answers, Environment, Event, Picks, Row, Trace, Value, duration, network, read, time,
 };
-use serde_json::Value as Json;
+use serde_json::{Value as Json, json};
 
 /// A value of a trace or an environment: "`{\"type\": \"time\", \"value\": …}`
 /// is a value of a type JSON does not have".
@@ -109,4 +109,88 @@ pub fn environment(of: &Json, open: &Json, pick: Picks) -> Environment {
         exact: true,
         budget: None,
     }
+}
+
+/// Where the open `any`s of a module stand, as JSON pointers.
+fn any_places(of: &Json, at: &str, found: &mut Vec<String>) {
+    match of {
+        Json::Object(members) => {
+            if members.get("open").is_some_and(|open| open == "any") {
+                found.push(at.to_owned());
+                return;
+            }
+            for (name, v) in members {
+                let name = name.replace('~', "~0").replace('/', "~1");
+                any_places(v, &format!("{at}/{name}"), found);
+            }
+        }
+        Json::Array(all) => {
+            for (i, v) in all.iter().enumerate() {
+                any_places(v, &format!("{at}/{i}"), found);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A value with each whole number that fits no `int` as the real that it is.
+fn reals(of: &Json) -> Json {
+    match of {
+        Json::Number(n) if !n.is_i64() && !n.is_f64() => json!(n.as_f64().unwrap()),
+        Json::Array(all) => all.iter().map(reals).collect(),
+        Json::Object(all) => all.iter().map(|(k, v)| (k.clone(), reals(v))).collect(),
+        other => other.clone(),
+    }
+}
+
+/// The module with the value of each open `any` in its place (specs/mir.md,
+/// "Open values"): what `open` answers, else `own`, else its `example`, "written
+/// as the key writes it". One with neither stays as it is.
+///
+/// # Errors
+///
+/// The `id` of an open value whose answer the module does not take where it
+/// stands.
+pub fn answered(module: &Json, open: &Json, own: &Json) -> Result<Json, String> {
+    let mut places = Vec::new();
+    any_places(module, "", &mut places);
+    let mut module = module.clone();
+    for at in places {
+        let part = module.pointer(&at).unwrap();
+        let id = part["id"].as_str().unwrap().to_owned();
+        let answer = open.get(&id).or_else(|| own.get(&id)).cloned();
+        let example = || part.get("example").map(|v| json!({"value": v}));
+        let Some(answer) = answer.or_else(example) else {
+            continue;
+        };
+        // "`{\"value\": v}` for `any`".
+        let value = answer
+            .as_object()
+            .filter(|all| all.len() == 1)
+            .and_then(|all| all.get("value"));
+        let Some(value) = value.map(reals) else {
+            return Err(id);
+        };
+        let with = |written: Json| {
+            let mut other = module.clone();
+            *other.pointer_mut(&at).unwrap() = written;
+            read(&other.to_string()).is_ok().then_some(other)
+        };
+        let written = if with(json!({"const": null})).is_none() {
+            // No term stands there: what the module would have.
+            let open = |all: &serde_json::Map<String, Json>| {
+                all.contains_key("open") || all.contains_key("value")
+            };
+            if value.as_object().is_some_and(open) {
+                return Err(id);
+            }
+            value
+        } else if value.as_object().is_some_and(|all| all.len() == 2) && value["type"].is_string() {
+            json!({"const": value["value"], "type": value["type"]})
+        } else {
+            json!({"const": value})
+        };
+        module = with(written).ok_or(id)?;
+    }
+    Ok(module)
 }
