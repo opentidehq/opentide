@@ -2636,4 +2636,16 @@ proof fn lemma_beside_an_int(q: Asked, a: Comes, b: Comes)
 {
 }
 
+/// Beside a time a whole number counts its ticks from either side, and a
+/// `real` at the right of one with its fraction cut.
+proof fn lemma_ticks_beside_times(q: Asked, a: Comes, b: Comes)
+    ensures
+        brought(q, true, a, Type::Long, b, Type::Span) == Some(
+            (converted(q, a, Type::Long, Type::Span), b),
+        ),
+        brought(q, true, a, Type::Span, b, Type::Real) matches Some((x, y)) && x == a,
+        real_ticks(Value::Missing, Type::Span) == Value::Missing,
+{
+}
+
 } // verus!
