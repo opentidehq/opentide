@@ -1013,6 +1013,10 @@ index=main CASE(alpha beta)
 index=main CASE("alpha beta")
 {"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,29],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,29],"case":"exact","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::word","values":[{"const":"alpha beta"}]}],"at":[0,29]}}},"profile":"spl/1","tokenizers":{"spl::word":"[0-9A-Za-z^`~]+"}}
 
+## words: a hard space is no blank
+index=main "*a b*"
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,19],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,19],"case":"ascii","missing":false,"op":"contains","test":{"field":"_raw"},"values":[{"const":"a b"}]}],"at":[0,19]}}},"profile":"spl/1"}
+
 ## words: a TERM without its quotes
 index=main TERM("user=bob")
 {"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,27],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,27],"case":"ascii","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::term","values":[{"const":"user=bob"}]}],"at":[0,27]}}},"profile":"spl/1","tokenizers":{"spl::term":"(?:(?i:%2520|%2526|%20|%21|%26|%28|%29|%2b|%2c|%3a|%3b|%3d|%5b|%5d|%7c|%0a)(?=[0-9A-Za-z^`~]))?(?:(?!(?i:%2520|%2526|%20|%21|%26|%28|%29|%2b|%2c|%3a|%3b|%3d|%5b|%5d|%7c|%0a)|--)[0-9A-Za-z^`~/:=@.$#%\\\\_-])+|(?i:%2520|%2526|%20|%21|%26|%28|%29|%2b|%2c|%3a|%3b|%3d|%5b|%5d|%7c|%0a)|--"}}
