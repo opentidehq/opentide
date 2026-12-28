@@ -487,7 +487,7 @@ verus! {
 /// The number a text is: digits with a sign, a point and an exponent, or none of
 /// them, as a module reads one. `Infinity`, `NaN` and a hexadecimal number are none
 /// here, though a field of fractions reads them, and so is one past every double.
-pub closed spec fn number_in(text: Text) -> Option<Value> {
+pub open spec fn number_in(text: Text) -> Option<Value> {
     match formal_read(text) {
         Some(Value::Real(bits)) if !is_finite(bits) => None,
         of => of,

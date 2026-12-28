@@ -5,15 +5,96 @@
 //! and two fields are numbers when both read as one.
 
 use super::Lowering;
+#[cfg(verus_keep_ghost)]
+use super::meaning;
 use super::plain::{Called, Expr, Join, Read, Says, Sign};
 use super::table::{Kind, Table, element, full, number, seconds, whole};
 use super::time;
 use crate::form::{Argument, Boxed, Choice, Constant, Json, Op, Predicate, Term, Why, under};
 use crate::profile::{Given, Lowers, Row};
+use crate::texts::number as numbers;
 use crate::words::{As, Case, Dialect, Elements, Span, Truth, Wildcards};
 use opentide_mir::Kind as Is;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::number::is_finite;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::read_number;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Value, column as column_at, one as alone};
+#[cfg(verus_keep_ghost)]
+use opentide_spec::std_specs::trimmed;
+#[cfg(verus_keep_ghost)]
+use vstd::float::FloatBitsProperties;
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use crate::cast::as_kind;
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+#[cfg(verus_keep_ghost)]
+use crate::made::{each, put_in, says_term};
+#[cfg(verus_keep_ghost)]
+use crate::told::{gives, lemma_constant_worth, lemma_plain_gives, lemma_text_worth, worth};
+
+verus! {
+
+/// The one value a test is given, as a list.
+pub open spec fn one_value(value: formal::Json) -> formal::Json {
+    formal::Json::List(seq![value])
+}
+
+/// The test of a term against one other, before anything is added: what is
+/// undecided is false.
+pub open spec fn base_test(of: formal::Json, op: Op, value: formal::Json) -> formal::Json {
+    formal::Json::Object(
+        seq![("test"@, of), ("op"@, formal::Json::Str(op.name())), ("values"@, one_value(value))]
+            + op.says() + seq![("missing"@, Truth::False.formal())],
+    )
+}
+
+/// Whether an operator reads texts.
+pub open spec fn on_text(op: Op) -> bool {
+    op is Prefix || op is Suffix || op is Contains || op is Glob || op is Regex || op is Word
+}
+
+/// What [`is`] makes: the test, converted to texts for an operator on texts.
+pub open spec fn asks(j: formal::Json, of: formal::Json, op: Op, value: formal::Json) -> bool {
+    if on_text(op) {
+        put_in(base_test(of, op, value), "as"@, As::Str.formal(), j)
+    } else {
+        j == base_test(of, op, value)
+    }
+}
+
+/// The value the module tests: the seconds of a column that is a time.
+pub open spec fn as_tested(kind: Kind, v: Value) -> Value {
+    if kind is Time {
+        as_kind(v, crate::words::Kind::Real, Some(1_000_000_000int))
+    } else {
+        v
+    }
+}
+
+/// The number that a text is to [`constant`]: one past every double is none.
+pub open spec fn number_of(text: Seq<char>) -> Option<Value> {
+    match read_number(text) {
+        Some(Value::Real(bits)) if !is_finite(bits) => None,
+        of => of,
+    }
+}
+
+} // verus!
 
 /// A value.
+#[verus_verify]
 pub(super) struct Val {
     pub term: Term,
     pub kind: Kind,
@@ -31,7 +112,12 @@ pub(super) enum Made {
     Test(Predicate),
 }
 
+#[verus_verify]
 impl Val {
+    #[verus_spec(r =>
+        ensures
+            r.term == term && r.kind == kind && !r.list && !r.field && !r.whole,
+    )]
     pub(super) fn made(term: Term, kind: Kind) -> Self {
         Self {
             term,
@@ -45,17 +131,32 @@ impl Val {
     fn listed(self, list: bool) -> Self {
         Self { list, ..self }
     }
+}
 
+#[verus_verify]
+impl Val {
     /// It as Splunk's number or text: a time is its seconds.
-    // unproved(pending #5244)
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, at: Scope, v: Value| #[trigger]
+                worth(w, self.term, at, v) ==> worth(w, r, at, as_tested(self.kind, v)),
+    )]
     pub(super) fn plain(&self) -> Term {
-        if self.kind == Kind::Time {
-            seconds(self.term.again())
-        } else {
-            self.term.again()
+        let term = self.term.again();
+        proof_decl! { let ghost read = term; }
+        let timed = matches!(self.kind, Kind::Time);
+        let r = if timed { seconds(term) } else { term };
+        proof! {
+            assert forall|w: World, at: Scope, v: Value| #[trigger]
+                worth(w, self.term, at, v) implies worth(w, r, at, as_tested(self.kind, v)) by {
+                assert(worth(w, read, at, v));
+            }
         }
+        r
     }
+}
 
+impl Val {
     // unproved(pending #5244)
     fn wants_number(&self) -> bool {
         self.kind == Kind::Num && !self.field
@@ -99,7 +200,10 @@ impl From<Val> for Made {
 /// An undecided comparison is false, in both grammars, but for an order that
 /// `search` negates. A pattern reads a number as its text, which every field
 /// of Splunk is.
-// unproved(pending #5244)
+#[verus_spec(r =>
+    ensures
+        asks(r.formal(), of.formal(), op, value.formal()),
+)]
 pub(super) fn is(of: Term, op: Op, value: Term) -> Predicate {
     let on_text = matches!(
         op,
@@ -110,7 +214,11 @@ pub(super) fn is(of: Term, op: Op, value: Term) -> Predicate {
             | Op::Regex(..)
             | Op::Word(..)
     );
-    let test = Predicate::test(of, op, vec![value], Truth::False);
+    proof_decl! { let ghost (tested, given) = (of.formal(), value.formal()); }
+    let values = vec![value];
+    proof! { assert(each(values@)->List_0 =~= seq![given]); }
+    let test = Predicate::test(of, op, values, Truth::False);
+    proof! { assert(each(values@) == one_value(given)); }
     if on_text {
         test.converted(As::Str)
     } else {
@@ -185,6 +293,60 @@ fn parts(of: &Json) -> usize {
     }
 }
 
+#[verus_verify]
+impl Lowering<'_> {
+    /// A field.
+    #[verus_spec(r =>
+        ensures
+            r.field && !r.whole,
+            r.kind == meaning::known_of(table.layout(self.elements()), name@).kind,
+            r.list == meaning::known_of(table.layout(self.elements()), name@).list,
+            forall|on: meaning::On, w: World, at: Scope| #[trigger]
+                self.fits(*table, on, w, at) ==> worth(w, r.term, at, meaning::field(on, name@)),
+    )]
+    pub(super) fn field(&self, name: &str, table: &Table) -> Val {
+        #[expect(clippy::collapsible_if, reason = "Verus takes no `let` in a condition")]
+        if let Some((list, element)) = &self.element {
+            if list.as_str() == name {
+                let term = Term::element(element);
+                proof! {
+                    assert forall|on: meaning::On, w: World, at: Scope| #[trigger]
+                        self.fits(*table, on, w, at) implies worth(w, term, at, meaning::field(on, name@)) by {
+                        assert(on.cols.elements.contains_key(name@));
+                        let v = meaning::field(on, name@);
+                        assert(v == at.elements[element@]);
+                        assert forall|x: means::Term| #[trigger] says_term(term.formal(), x) implies gives(w, x, at, v) by {
+                            lemma_plain_gives(w, x, at, v);
+                        }
+                    }
+                }
+                return Val {
+                    field: true,
+                    ..Val::made(term, Kind::Text)
+                };
+            }
+        }
+        let column = table.column(name);
+        let term = table.read(name);
+        proof! {
+            assert forall|on: meaning::On, w: World, at: Scope| #[trigger]
+                self.fits(*table, on, w, at) implies worth(w, term, at, meaning::field(on, name@)) by {
+                assert(!on.cols.elements.contains_key(name@));
+                let place = meaning::place_of(table.layout(Map::empty()), name@);
+                assert(meaning::place_of(on.cols, name@) == place);
+                assert(worth(w, term, at, alone(column_at(Value::Map(at.row), place))));
+            }
+        }
+        Val {
+            term,
+            kind: column.kind,
+            list: column.list,
+            field: true,
+            whole: false,
+        }
+    }
+}
+
 impl Lowering<'_> {
     /// The box of a part this does not lower.
     // unproved(pending #5244)
@@ -238,27 +400,6 @@ impl Lowering<'_> {
             return vec![Argument::Row];
         }
         args
-    }
-
-    /// A field.
-    // unproved(pending #5244)
-    pub(super) fn field(&self, name: &str, table: &Table) -> Val {
-        if let Some((list, element)) = &self.element
-            && list == name
-        {
-            return Val {
-                field: true,
-                ..Val::made(Term::element(element), Kind::Text)
-            };
-        }
-        let column = table.column(name);
-        Val {
-            term: table.read(name),
-            kind: column.kind,
-            list: column.list,
-            field: true,
-            whole: false,
-        }
     }
 
     /// An expression as a condition, with the shape it is written in.
@@ -1133,18 +1274,46 @@ pub(super) fn swapped(of: Term, regex: &str, new: &str, first: bool) -> Term {
 }
 
 /// A number the search writes.
-// unproved(pending #5244)
+#[verus_spec(r =>
+    ensures
+        !r.field && !r.list,
+        match number_of(trimmed(of@)) {
+            Some(v) => r.kind == Kind::Num && r.whole == (v is Int)
+                && forall|w: World, at: Scope| #[trigger] worth(w, r.term, at, v),
+            None => r.kind == Kind::Str && !r.whole
+                && forall|w: World, at: Scope| #[trigger] worth(w, r.term, at, Value::Str(trimmed(of@))),
+        },
+)]
 pub(super) fn constant(of: &str) -> Val {
     let of = of.trim();
-    if let Ok(n) = of.parse::<i64>() {
-        return Val {
-            whole: true,
-            ..Val::made(whole(n), Kind::Num)
-        };
-    }
-    match of.parse::<f64>() {
-        Ok(n) if n.is_finite() => Val::made(Term::constant(Constant::Real(n)), Kind::Num),
-        _ => Val::made(Term::text(of), Kind::Str),
+    match numbers::number(of) {
+        Some(numbers::Number::Whole(n)) => {
+            let term = whole(n);
+            Val {
+                whole: true,
+                ..Val::made(term, Kind::Num)
+            }
+        }
+        Some(numbers::Number::Real(bits)) => {
+            let double = Constant::Real(numbers::double(bits));
+            proof_decl! { let ghost says = double; }
+            let term = Term::constant(double);
+            proof! {
+                assert forall|w: World, at: Scope| #[trigger] worth(w, term, at, Value::Real(bits)) by {
+                    lemma_constant_worth(w, says, term, at);
+                }
+            }
+            Val::made(term, Kind::Num)
+        }
+        None => {
+            let term = Term::text(of);
+            proof! {
+                assert forall|w: World, at: Scope| #[trigger] worth(w, term, at, Value::Str(of@)) by {
+                    lemma_text_worth(w, term, at, of@);
+                }
+            }
+            Val::made(term, Kind::Str)
+        }
     }
 }
 
