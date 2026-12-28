@@ -1536,6 +1536,19 @@
     ]
   },
   {
+    "name": "eval: mvmap of a name in single quotes",
+    "query": "index=main | eval y=mvmap('a b', 'a b' + 1), z=mvmap(c, 'c' + 1)",
+    "covers": ["command::search", "command::eval", "eval::mvmap", "option::eval:assignment"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same values",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "a b": ["1", "2"], "c": ["3", "4"]}}
+    ],
+    "rows": [
+      {"id": "1", "index": "main", "a b": ["1", "2"], "c": ["3", "4"], "y": [2, 3], "z": [4, 5]}
+    ]
+  },
+  {
     "name": "eval: mvmap",
     "query": "index=main | eval a=mvmap('t{}', 't{}'.\"!\")",
     "covers": ["command::search", "command::eval", "eval::mvmap", "option::eval:assignment"],
@@ -1552,9 +1565,9 @@
       {"fields": {"index": "main", "id": "8"}}
     ],
     "rows": [
-      {"id": "1", "index": "main", "t{}": ["a", "b", "a"]},
+      {"id": "1", "index": "main", "t{}": ["a", "b", "a"], "a": ["a!", "b!", "a!"]},
       {"id": "2", "index": "main"},
-      {"id": "3", "index": "main", "t{}": ["b", "c"]},
+      {"id": "3", "index": "main", "t{}": ["b", "c"], "a": ["b!", "c!"]},
       {"id": "4", "index": "main"},
       {"id": "5", "index": "main"},
       {"id": "6", "index": "main"},
@@ -5516,5 +5529,440 @@
       {"fields": {"index": "main", "_raw": "q xa~b^c"}}
     ],
     "ids": ["a"]
+  },
+  {
+    "name": "window: the older of two hours is read",
+    "query": "index=main earliest=-2h earliest=-1h",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z"},
+      {"fields": {"index": "main", "age": "110"}, "time": "2026-12-24T22:10:00Z"},
+      {"fields": {"index": "main", "age": "130"}, "time": "2026-12-24T21:50:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z"}
+    ],
+    "ids": ["a", "b", "c", "d"]
+  },
+  {
+    "name": "window: -9m counts before -10h",
+    "query": "index=main earliest=-9m earliest=-10h",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "1"}, "time": "2026-12-24T23:59:00Z"},
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z"}
+    ],
+    "ids": ["a"]
+  },
+  {
+    "name": "window: now counts before -2h",
+    "query": "index=main latest=now latest=-2h",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z"},
+      {"fields": {"index": "main", "age": "110"}, "time": "2026-12-24T22:10:00Z"},
+      {"fields": {"index": "main", "age": "130"}, "time": "2026-12-24T21:50:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z"}
+    ],
+    "ids": ["a", "b", "c", "d", "e", "f"]
+  },
+  {
+    "name": "window: a number without a unit is seconds",
+    "query": "index=main earliest=-600",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "1"}, "time": "2026-12-24T23:59:00Z"},
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:49:59Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z"},
+      {"fields": {"index": "main", "age": "9"}, "time": "2026-12-24T23:50:01Z"}
+    ],
+    "ids": ["a", "d"]
+  },
+  {
+    "name": "window: Earliest is a field",
+    "query": "index=main Earliest=-1h",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z"},
+      {"fields": {"index": "main", "age": "110"}, "time": "2026-12-24T22:10:00Z"},
+      {"fields": {"index": "main", "age": "130"}, "time": "2026-12-24T21:50:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z"}
+    ],
+    "ids": []
+  },
+  {
+    "name": "window: hoursago sets the start",
+    "query": "index=main hoursago=2",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z"},
+      {"fields": {"index": "main", "age": "110"}, "time": "2026-12-24T22:10:00Z"},
+      {"fields": {"index": "main", "age": "130"}, "time": "2026-12-24T21:50:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z"}
+    ],
+    "environment": {"boxes": {"earliest": {"else": {"type": "time", "value": "2026-12-24T22:00:00Z"}}, "latest": {"else": {"type": "time", "value": "2026-12-25T00:00:00Z"}}}},
+    "ids": ["a", "b", "c", "d"]
+  },
+  {
+    "name": "window: != sets the window as = does",
+    "query": "index=main earliest!=-1h",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z"},
+      {"fields": {"index": "main", "age": "110"}, "time": "2026-12-24T22:10:00Z"},
+      {"fields": {"index": "main", "age": "130"}, "time": "2026-12-24T21:50:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z"}
+    ],
+    "environment": {"boxes": {"earliest": {"else": {"type": "time", "value": "2026-12-24T23:00:00Z"}}, "latest": {"else": {"type": "time", "value": "2026-12-25T00:00:00Z"}}}},
+    "ids": ["a", "b"]
+  },
+  {
+    "name": "window: a signed number is before now",
+    "query": "index=main latest=-3600",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z"},
+      {"fields": {"index": "main", "age": "110"}, "time": "2026-12-24T22:10:00Z"},
+      {"fields": {"index": "main", "age": "130"}, "time": "2026-12-24T21:50:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z"}
+    ],
+    "ids": ["c", "d", "e", "f"]
+  },
+  {
+    "name": "window: a word of the window in quotes",
+    "query": "index=main \"earliest\"=-1h",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z"},
+      {"fields": {"index": "main", "age": "110"}, "time": "2026-12-24T22:10:00Z"},
+      {"fields": {"index": "main", "age": "130"}, "time": "2026-12-24T21:50:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z"}
+    ],
+    "ids": ["a", "b"]
+  },
+  {
+    "name": "window: the terms hold beside an older word",
+    "query": "index=main hoursago=2 age=70",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z"},
+      {"fields": {"index": "main", "age": "110"}, "time": "2026-12-24T22:10:00Z"},
+      {"fields": {"index": "main", "age": "130"}, "time": "2026-12-24T21:50:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z"}
+    ],
+    "environment": {"boxes": {"earliest": {"else": {"type": "time", "value": "2026-12-24T22:00:00Z"}}, "latest": {"else": {"type": "time", "value": "2026-12-25T00:00:00Z"}}}},
+    "ids": ["c"]
+  },
+  {
+    "name": "window: a branch of OR has the window for itself",
+    "query": "index=main earliest=-1h OR age=300",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1; the box is given what Splunk says of the branch",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z"}
+    ],
+    "environment": {"boxes": {"search": {"else": false}, "earliest": {"else": {"type": "time", "value": "2026-12-18T01:21:00Z"}}, "latest": {"else": {"type": "time", "value": "2026-12-25T00:00:00Z"}}}},
+    "ids": ["b"]
+  },
+  {
+    "name": "window: a branch of OR, after it",
+    "query": "index=main age=300 OR earliest=-1h",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1; the box is given what Splunk says of the branch",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z"}
+    ],
+    "environment": {"boxes": {"search": {"else": false}, "earliest": {"else": {"type": "time", "value": "2026-12-18T01:21:00Z"}}, "latest": {"else": {"type": "time", "value": "2026-12-25T00:00:00Z"}}}},
+    "ids": ["b"]
+  },
+  {
+    "name": "window: IN sets it too",
+    "query": "index=main earliest IN (-2h) age=70",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z"},
+      {"fields": {"index": "main", "age": "110"}, "time": "2026-12-24T22:10:00Z"},
+      {"fields": {"index": "main", "age": "130"}, "time": "2026-12-24T21:50:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z"}
+    ],
+    "environment": {"boxes": {"earliest": {"else": {"type": "time", "value": "2026-12-24T22:00:00Z"}}, "latest": {"else": {"type": "time", "value": "2026-12-25T00:00:00Z"}}}},
+    "ids": ["c"]
+  },
+  {
+    "name": "window: one in a group replaces the one outside",
+    "query": "index=main earliest=-1h (earliest=-3h)",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z"},
+      {"fields": {"index": "main", "age": "110"}, "time": "2026-12-24T22:10:00Z"},
+      {"fields": {"index": "main", "age": "130"}, "time": "2026-12-24T21:50:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z"}
+    ],
+    "environment": {"boxes": {"search": {"else": true}, "earliest": {"else": {"type": "time", "value": "2026-12-24T21:00:00Z"}}, "latest": {"else": {"type": "time", "value": "2026-12-25T00:00:00Z"}}}},
+    "ids": ["a", "b", "c", "d", "e"]
+  },
+  {
+    "name": "window: a signed number is after now",
+    "query": "index=main latest=+600",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z"},
+      {"fields": {"index": "main", "age": "110"}, "time": "2026-12-24T22:10:00Z"},
+      {"fields": {"index": "main", "age": "130"}, "time": "2026-12-24T21:50:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z"}
+    ],
+    "ids": ["a", "b", "c", "d", "e", "f"]
+  },
+  {
+    "name": "tstats: the last of two starts counts",
+    "query": "| tstats count where index=main earliest=-2h earliest=-1h",
+    "covers": ["command::tstats", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z"},
+      {"fields": {"index": "main", "age": "110"}, "time": "2026-12-24T22:10:00Z"},
+      {"fields": {"index": "main", "age": "130"}, "time": "2026-12-24T21:50:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z"}
+    ],
+    "rows": [{"count": 2}]
+  },
+  {
+    "name": "tstats: the last of two ends counts",
+    "query": "| tstats count where index=main latest=-2h latest=-1h",
+    "covers": ["command::tstats", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z"},
+      {"fields": {"index": "main", "age": "110"}, "time": "2026-12-24T22:10:00Z"},
+      {"fields": {"index": "main", "age": "130"}, "time": "2026-12-24T21:50:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z"}
+    ],
+    "rows": [{"count": 4}]
+  },
+  {
+    "name": "tstats: a word of the window in quotes is a field",
+    "query": "| tstats count where index=main \"earliest\"=-1h",
+    "covers": ["command::tstats", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z"},
+      {"fields": {"index": "main", "age": "110"}, "time": "2026-12-24T22:10:00Z"},
+      {"fields": {"index": "main", "age": "130"}, "time": "2026-12-24T21:50:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z"}
+    ],
+    "rows": [{"count": 0}]
+  },
+  {
+    "name": "window: when it happened and when it was indexed",
+    "query": "index=main earliest=-1h _index_earliest=-1h",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z", "arrived": "2026-12-24T23:55:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z", "arrived": "2026-12-24T22:55:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z", "arrived": "2026-12-24T23:20:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z", "arrived": "2026-12-24T23:40:00Z"}
+    ],
+    "ids": ["a"]
+  },
+  {
+    "name": "window: two starts of indexing both hold",
+    "query": "index=main _index_earliest=-30m _index_earliest=-10m",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z", "arrived": "2026-12-24T23:55:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z", "arrived": "2026-12-24T22:55:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z", "arrived": "2026-12-24T23:20:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z", "arrived": "2026-12-24T23:40:00Z"}
+    ],
+    "ids": ["a"]
+  },
+  {
+    "name": "window: an end of indexing beside a start",
+    "query": "index=main _index_earliest=-1h _index_latest=-10m",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z", "arrived": "2026-12-24T23:55:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z", "arrived": "2026-12-24T22:55:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z", "arrived": "2026-12-24T23:20:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z", "arrived": "2026-12-24T23:40:00Z"}
+    ],
+    "ids": ["c", "d"]
+  },
+  {
+    "name": "window: a start of indexing alone",
+    "query": "index=main _index_earliest=-1h",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z", "arrived": "2026-12-24T23:55:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z", "arrived": "2026-12-24T22:55:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z", "arrived": "2026-12-24T23:20:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z", "arrived": "2026-12-24T23:40:00Z"}
+    ],
+    "ids": ["a", "c", "d"]
+  },
+  {
+    "name": "window: an end of indexing alone",
+    "query": "index=main _index_latest=-30m",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z", "arrived": "2026-12-24T23:55:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z", "arrived": "2026-12-24T22:55:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z", "arrived": "2026-12-24T23:20:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z", "arrived": "2026-12-24T23:40:00Z"}
+    ],
+    "ids": ["b", "c"]
+  },
+  {
+    "name": "fields: a removed _indextime is gone",
+    "query": "index=main | fields - _indextime | where isnotnull(_indextime) | table h",
+    "covers": ["command::search", "command::fields", "command::where", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "h": "a"}},
+      {"fields": {"index": "main", "h": "b"}}
+    ],
+    "rows": []
+  },
+  {
+    "name": "fields: _* takes _indextime too",
+    "query": "index=main | fields - _* | where isnotnull(_indextime) | table h",
+    "covers": ["command::search", "command::fields", "command::where", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "h": "a"}},
+      {"fields": {"index": "main", "h": "b"}}
+    ],
+    "rows": []
+  },
+  {
+    "name": "fields: a removed _indextime that was set is gone",
+    "query": "index=main | eval _indextime=3 | fields - _indextime | where isnotnull(_indextime) | table h",
+    "covers": ["command::search", "command::fields", "command::where", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "h": "a"}},
+      {"fields": {"index": "main", "h": "b"}}
+    ],
+    "rows": []
+  },
+  {
+    "name": "rename: _indextime has only its new name",
+    "query": "index=main | rename _indextime as t | eval old=if(isnull(_indextime), \"gone\", \"there\"), new=if(isnull(t), \"gone\", \"there\") | table h old new",
+    "covers": ["command::search", "command::rename", "command::eval", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "h": "a"}},
+      {"fields": {"index": "main", "h": "b"}}
+    ],
+    "rows": [{"h": "a", "old": "gone", "new": "there"}, {"h": "b", "old": "gone", "new": "there"}]
+  },
+  {
+    "name": "append: _indextime stays where it was not removed",
+    "query": "index=main h=a | fields - _indextime | append [ search index=main h=b ] | eval at=if(isnull(_indextime), \"gone\", \"there\") | table h at",
+    "covers": ["command::search", "command::fields", "command::append", "command::eval", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "h": "a"}},
+      {"fields": {"index": "main", "h": "b"}}
+    ],
+    "rows": [{"h": "a", "at": "gone"}, {"h": "b", "at": "there"}]
   }
 ]

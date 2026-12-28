@@ -99,18 +99,6 @@ const KNOWN: &[Known] = &[
         },
     },
     Known {
-        name: "sequence-ends-by-order",
-        issue: "#4928",
-        why: "the first and the last row of an occurrence \"are those in `order`\", and \
-              `evaluate` takes the earliest and the latest time",
-        holds: |case, got| {
-            any_object(&case["module"], &|o| {
-                o.get("node").is_some_and(|n| n == "sequence")
-                    && says(&answered(&o["order"], case)[0]["dir"], "desc")
-            }) && runs_with_ends_exchanged(case, got)
-        },
-    },
-    Known {
         name: "fill-step-of-the-other-kind",
         issue: "#4928",
         why: "a `step` that is no distance between `from` and `to` \"measures nothing\", so a \
@@ -124,30 +112,6 @@ const KNOWN: &[Known] = &[
                             && answered(&o["step"], case).is_number()
                     });
                 if other { o["input"].clone() } else { o }
-            })
-        },
-    },
-    Known {
-        name: "session-limit-of-the-other-kind",
-        issue: "#4928",
-        why: "a `max_gap` or `max_span` that is a number \"measures nothing\" on times: \
-              \"no row is beyond it\"; `evaluate` reads it as nanoseconds",
-        holds: |case, got| {
-            // Without such a limit the engine gives what the reference does.
-            runs_as(case, got, &|mut o| {
-                let timed =
-                    o.get("node").is_some_and(|n| n == "session") && o["time"]["field"] == "$time";
-                if let (true, Some(node)) = (timed, o.as_object_mut()) {
-                    for limit in ["max_gap", "max_span"] {
-                        if node
-                            .get(limit)
-                            .is_some_and(|l| answered(l, case).is_number())
-                        {
-                            node.remove(limit);
-                        }
-                    }
-                }
-                o
             })
         },
     },
@@ -335,55 +299,6 @@ fn runs_as(case: &Json, got: &Json, change: &dyn Fn(Json) -> Json) -> bool {
                 .into_iter()
                 .any(|pick| agrees(case, &engine(&module, &other, pick), &Json::clone))
         })
-}
-
-/// Whether the engine gives what the reference does when the module and the
-/// engine's results say `last` for `first` and `first` for `last`: a column
-/// that is read, one that `keep` or `drop` lists and one of a result.
-fn runs_with_ends_exchanged(case: &Json, got: &Json) -> bool {
-    let exchange = |name: &mut Json| {
-        if let Json::String(of) = name {
-            *of = other_end(of);
-        }
-    };
-    let mut other = case.clone();
-    other["module"] = changed(&case["module"], &|mut o| {
-        if let Some(name) = o.get_mut("field") {
-            exchange(name);
-        }
-        for list in ["keep", "drop"] {
-            if let Some(names) = o.get_mut(list).and_then(Json::as_array_mut) {
-                names.iter_mut().for_each(exchange);
-            }
-        }
-        o
-    });
-    let exchanged = |mut result: Json| {
-        for row in rows_of(&mut result) {
-            let columns = std::mem::take(row);
-            row.extend(columns.into_iter().map(|(k, v)| (other_end(&k), v)));
-        }
-        result
-    };
-    got.get("lacks").is_none()
-        && read(&other["module"].to_string()).is_ok_and(|module| {
-            PICKS.into_iter().any(|pick| {
-                let theirs = exchanged(engine(&module, &other, pick));
-                agrees(case, &theirs, &Json::clone)
-            })
-        })
-}
-
-/// `first` for `last` and `last` for `first`, under any prefix.
-fn other_end(name: &str) -> String {
-    let last = last_name(name);
-    let other = match last {
-        "first" => "last",
-        "last" => "first",
-        _ => last,
-    };
-    let prefix = name.strip_suffix(last).unwrap_or_default();
-    format!("{prefix}{other}")
 }
 
 /// A JSON value with `change` made of each object, the innermost first.
