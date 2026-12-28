@@ -42,7 +42,7 @@ target_ms = 127
 [[scenario]]
 id = "wasi_small"
 label = "WASI, small workspace"
-target_ms = 192
+target_ms = 19
 
 [[scenario]]
 id = "wasi_large"
