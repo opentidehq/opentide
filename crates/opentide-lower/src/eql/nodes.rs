@@ -1140,7 +1140,7 @@ pub proof fn lemma_sequence_said(
 }
 
 /// `false` is read as itself.
-proof fn lemma_bool_word(b: bool)
+pub(in crate::eql) proof fn lemma_bool_word(b: bool)
     ensures
         form::option::<bool>(formal::Json::Bool(b)) == Some(means::Choice::Set(b)),
 {

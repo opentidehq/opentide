@@ -1,6 +1,15 @@
 //! `sample by ... [...] [...]`.
 //!
 //! Verus: pending #5241
+#[cfg(verus_keep_ghost)]
+mod found;
+#[cfg(verus_keep_ghost)]
+mod key;
+#[cfg(verus_keep_ghost)]
+mod read;
+#[cfg(verus_keep_ghost)]
+mod said;
+
 use std::collections::HashSet;
 
 use opentide_core::ByteSpan;

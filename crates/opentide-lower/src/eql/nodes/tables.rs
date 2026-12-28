@@ -396,7 +396,7 @@ pub(in crate::eql) proof fn lemma_under_keys(
 
 /// A key that a step must have, and that is no `?`, has a value where the plan takes the
 /// event.
-proof fn lemma_needed(work: Work, w: World, q: Matched, n: int, by: By, row: Record, k: int)
+pub(in crate::eql) proof fn lemma_needed(work: Work, w: World, q: Matched, n: int, by: By, row: Record, k: int)
     requires
         0 <= n < stages(q).len(),
         are_fields(q.by@, stages(q)),
@@ -420,7 +420,7 @@ proof fn lemma_needed(work: Work, w: World, q: Matched, n: int, by: By, row: Rec
 }
 
 /// The values that the node reads for a key, by those that the meaning has.
-proof fn lemma_column(log: Log, key: Key, row: Record)
+pub(in crate::eql) proof fn lemma_column(log: Log, key: Key, row: Record)
     requires
         key.field is Some,
         is_flat(key_value(log, key, row)),
@@ -572,7 +572,7 @@ proof fn lemma_no_keys(
 }
 
 /// The keys that a row is read under, by the values that each term may have.
-proof fn lemma_keys_under(
+pub(in crate::eql) proof fn lemma_keys_under(
     s: SequenceOf,
     says: Seq<spec_fn(Record) -> Value>,
     row: Record,

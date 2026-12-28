@@ -3604,7 +3604,7 @@ pub(super) proof fn lemma_is_step(
 }
 
 /// An event that has each needed key has a value of each key that a step makes it have.
-proof fn lemma_required_of(
+pub(super) proof fn lemma_required_of(
     work: Work,
     w: World,
     row: Record,
@@ -3645,7 +3645,7 @@ proof fn lemma_required_of(
 }
 
 /// Where no key may be missing, a value of every key is one of each that is required.
-proof fn lemma_required_all(log: Log, row: Record, shared: Seq<Key>, terms: Seq<Written>, n: int)
+pub(super) proof fn lemma_required_all(log: Log, row: Record, shared: Seq<Key>, terms: Seq<Written>, n: int)
     requires
         0 <= n < terms.len(),
         are_fields(shared, terms),
@@ -3672,7 +3672,7 @@ proof fn lemma_required_all(log: Log, row: Record, shared: Seq<Key>, terms: Seq<
 }
 
 /// An event with a value of each required key has each needed one.
-proof fn lemma_every_of(
+pub(super) proof fn lemma_every_of(
     work: Work,
     w: World,
     row: Record,

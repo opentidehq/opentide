@@ -195,7 +195,7 @@ proof fn lemma_flat_has<T>(of: Seq<Seq<T>>, x: T)
 }
 
 /// What is kept of a list is in it and passes.
-proof fn lemma_filter_has<T>(of: Seq<T>, p: spec_fn(T) -> bool, x: T)
+pub proof fn lemma_filter_has<T>(of: Seq<T>, p: spec_fn(T) -> bool, x: T)
     ensures
         of.filter(p).contains(x) <==> of.contains(x) && p(x),
     decreases of.len(),
@@ -227,7 +227,7 @@ proof fn lemma_filter_has<T>(of: Seq<T>, p: spec_fn(T) -> bool, x: T)
 }
 
 /// The ways to take one value of every column hold each way.
-proof fn lemma_product_has(columns: Seq<Seq<Value>>, w: Seq<Value>)
+pub proof fn lemma_product_has(columns: Seq<Seq<Value>>, w: Seq<Value>)
     ensures
         product(columns).contains(w) <==> w.len() == columns.len() && forall|j: int|
             0 <= j < w.len() ==> columns[j].contains(#[trigger] w[j]),
@@ -340,7 +340,7 @@ proof fn lemma_one_stays(v: Value)
 }
 
 /// A part of a key is missing where the value taken is.
-proof fn lemma_choice_missing(v: Value, list: ListKey, c: int)
+pub proof fn lemma_choice_missing(v: Value, list: ListKey, c: int)
     requires
         0 <= c < choices(v, list).len(),
     ensures
@@ -1094,6 +1094,10 @@ pub proof fn lemma_loose_sequence(e: Env, s: SequenceOf, r: Reading, run: Run, s
         sequence(e, s, run, scope) == Ok::<Table, Stop>(
             of.map_values(|d: Drawn| occurrence(s, r, d.at)),
         ),
+        exists|x: Search|
+            x.seq == s && sequence(e, s, run, scope) == Ok::<Table, Stop>(
+                rows_of(x, of.map_values(|d: Drawn| entries_of(s, r, d)), s.steps.len()),
+            ),
 {
     let n = s.steps.len();
     let tables = lemma_tables(s, r, scope);
@@ -1123,6 +1127,9 @@ pub proof fn lemma_loose_sequence(e: Env, s: SequenceOf, r: Reading, run: Run, s
         assert(rows[k] == rows_of(x, seq![made[k]], n)[0]);
     }
     assert(rows =~= of.map_values(|d: Drawn| occurrence(s, r, d.at)));
+    assert(made =~= of.map_values(|d: Drawn| entries_of(s, r, d)));
+    assert(x.seq == s);
+    assert(sequence(e, s, run, scope) == Ok::<Table, Stop>(rows_of(x, made, n)));
     of
 }
 
