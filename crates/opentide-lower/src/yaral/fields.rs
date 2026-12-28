@@ -885,12 +885,12 @@ impl Input {
     ) -> Option<String> {
         let repeated = |s: &Step| matches!(s, Step::Field { repeated: true, .. });
         let first = path.steps.iter().position(repeated)?;
-        let last = path.steps.iter().rposition(repeated)?;
+        let innermost = path.steps.iter().rposition(repeated)?;
         let (above, below) = path.steps.split_at_checked(first + 1)?;
         if below.is_empty() || !below.iter().all(|s| matches!(s, Step::Field { .. })) {
             return None;
         }
-        let (levels, rest) = below.split_at_checked(last - first)?;
+        let (levels, rest) = below.split_at_checked(innermost - first)?;
         let mut list = call("coalesce", vec![value_of(None, above, at), empty_list()]).at(at, &[]);
         // `get` of a list reads each element, and gives one list.
         for step in levels {
