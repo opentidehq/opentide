@@ -444,10 +444,18 @@ impl Lower<'_> {
     }
 }
 
+#[verus_verify]
 impl Lower<'_> {
     /// The letter case of a text beside an operator that ignores it. The index
     /// folds ASCII only, a script every letter; a pattern folds ASCII in both.
-    // unproved(pending #5241)
+    #[verus_spec(r =>
+        ensures
+            r == if self.reads.script is Some {
+                Case::Simple
+            } else {
+                Case::Ascii
+            },
+    )]
     pub(super) fn folds(&self) -> Case {
         if self.reads.script.is_some() {
             Case::Simple

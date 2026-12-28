@@ -1571,9 +1571,10 @@ pub open spec fn ored_box(q: Asked, whole: Expr, how: How, of: Expr, values: Seq
 }
 
 // Lists.
-/// The operator as the query writes it.
-pub open spec fn text_of_how(how: How, negated: bool) -> Text {
-    let word = match how {
+/// The operator as the query writes it, for a box. A box is asked without `not`,
+/// and its answer turned.
+pub open spec fn text_of_how(how: How) -> Text {
+    match how {
         How::In => "in"@,
         How::InFold => "in~"@,
         How::Is => ":"@,
@@ -1581,11 +1582,6 @@ pub open spec fn text_of_how(how: How, negated: bool) -> Text {
         How::LikeFold => "like~"@,
         How::Regex => "regex"@,
         How::RegexFold => "regex~"@,
-    };
-    if negated {
-        "not "@ + word
-    } else {
-        word
     }
 }
 
@@ -1667,21 +1663,15 @@ pub open spec fn all_rounded(q: Asked, of: Expr, among: Seq<Written>) -> Seq<Wri
     among.map_values(|w: Written| rounded_to(number_kind(q, of), w))
 }
 
-/// A list asked of a field: a sign before the field goes over to each literal,
-/// "a literal beside such a field is rounded", and minus zero is found as by `==`.
-pub open spec fn finds_in_field(
-    q: Asked,
-    how: How,
-    field: Expr,
-    turned: bool,
-    among: Seq<Written>,
-) -> bool {
+/// A list asked of a field: "a literal beside such a field is rounded", and minus
+/// zero is found as by `==`.
+pub open spec fn finds_in_field(q: Asked, how: How, field: Expr, among: Seq<Written>) -> bool {
     match field.says {
         Says::Field { name, .. } => {
             let v = value_of(q, name@);
             let doubles = type_in(q, field) is Double;
             let kind = field_kind(q, name@, type_in(q, field));
-            let own = among.map_values(|w: Written| indexed_as(kind, gone_over(turned, w)));
+            let own = among.map_values(|w: Written| indexed_as(kind, w));
             let minus = |w: Written|
                 doubles && (w matches Written::Real(bits, _) && bits == 0x8000_0000_0000_0000u64);
             index_finds(q, how, v, own.filter(|w: Written| !minus(w))) || (exists|i: int|
@@ -1695,33 +1685,35 @@ pub open spec fn finds_in_field(
 }
 
 /// Whether what is looked for, which reads a mapped field, is among the
-/// literals.
+/// literals. A field is asked of the index, also as `+f` and as `string(f)` of
+/// text. With a `-` before it a script computes it, for a list takes no sign
+/// over to its literals as `==` does: of `d` = 0.0 and -2.0, `(-d) == 0` finds
+/// the first, and `(-d) in (0)` and `(-d) in (0, 2)` do not.
 pub open spec fn finds(q: Asked, how: How, of: Expr, among: Seq<Written>) -> bool {
-    match signed_field(bare(q, of)) {
-        Some((field, turned)) => finds_in_field(q, how, field, turned, among),
-        None => exists|picks: Seq<Value>| #[trigger]
+    if bare(q, of).says is Field {
+        finds_in_field(q, how, bare(q, of), among)
+    } else {
+        exists|picks: Seq<Value>| #[trigger]
             are_picks(q, reads(of), picks) && !(computed(q, of, picks) is Missing) && script_finds(
                 q,
                 how,
                 computed(q, of, picks),
                 all_rounded(q, of, among),
                 false,
-            ),
+            )
     }
 }
 
 /// Whether a list is a box: what only Elasticsearch says of `null` in a list, and of
-/// values that are not of the operator's kind.
+/// values that are not of the operator's kind. A condition in a list is computed as
+/// a value, which is not read.
 pub open spec fn boxed_list(q: Asked, whole: Expr, how: How, of: Expr, values: Seq<Expr>) -> bool
     decreases of, 1nat,
 {
-    let truths = forall|i: int|
-        0 <= i < values.len() ==> (#[trigger] values[i]).says == Says::Bool(true);
     ||| !takes(how, values)
-    ||| is_condition(of) && !settled(q, whole, of) && !(how is In && truths)
     ||| lists_null(values) && !(how is In) && !((how is Is || how is InFold) && !is_field(
         bare(q, of),
-    ))
+    ) && !is_condition(of))
 }
 
 /// A list beside what is known when the query is planned: `v`.
@@ -1757,17 +1749,11 @@ pub open spec fn listing(q: Asked, whole: Expr, c: Expr) -> Option<bool>
     match c.says {
         Says::Among { of, negated, how, values } => {
             if boxed_list(q, whole, how, *of, values@) {
-                Some(asked(q, text_of_how(how, negated), c.at))
+                Some(asked(q, text_of_how(how), c.at) != negated)
             } else if how is In && forall|i: int|
                 0 <= i < values@.len() ==> (#[trigger] values@[i]).says is Null {
                 // "With nothing else in it `not in` does not either."
                 None
-            } else if is_condition(*of) && !settled(q, whole, *of) {
-                // `(a == 1) in (true)`.
-                match answer(q, whole, *of) {
-                    Some(holds) => Some(holds != negated),
-                    None => None,
-                }
             } else if !mapped_in(q, *of) {
                 let v = if is_condition(*of) {
                     match answer(q, whole, *of) {
@@ -1778,12 +1764,12 @@ pub open spec fn listing(q: Asked, whole: Expr, c: Expr) -> Option<bool>
                     constant(q, *of)
                 };
                 if ored_box(q, whole, how, *of, values@) && !(v is Missing) {
-                    Some(asked(q, text_of_how(how, false), c.at) != negated)
+                    Some(asked(q, text_of_how(how), c.at) != negated)
                 } else {
                     listed_constant(q, how, negated, *of, v, values@)
                 }
             } else if ored_box(q, whole, how, *of, values@) {
-                Some(asked(q, text_of_how(how, false), c.at) != negated)
+                Some(asked(q, text_of_how(how), c.at) != negated)
             } else {
                 Some(finds(q, how, *of, listed_literals(values@)) != negated)
             }

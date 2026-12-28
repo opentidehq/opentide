@@ -23,6 +23,8 @@ use opentide_semantics::value::two_to;
 use vstd::float::FloatBitsProperties;
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::eql::meaning::values::has_wildcard;
 use crate::esql::value::Ty;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -44,6 +46,7 @@ use crate::texts::time::{Date, Moves, date, dated, moves};
 use crate::told::{
     gives, lemma_constant_worth, lemma_known, lemma_moved_gives, moves as moves_to, value_in, worth,
 };
+use opentide_mir::spelled::characters;
 
 /// A literal the query writes.
 #[verus_verify]
@@ -766,8 +769,26 @@ pub fn glob(pattern: &str) -> String {
 }
 
 /// Whether a pattern has a wildcard.
+#[verus_verify]
+#[verus_spec(r => ensures r == has_wildcard(pattern@))]
 pub fn wild(pattern: &str) -> bool {
-    pattern.contains(['*', '?'])
+    let all = characters(pattern);
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= all@.len(),
+            all@ == pattern@,
+            forall|j: int| 0 <= j < i ==> #[trigger] all@[j] != '*' && all@[j] != '?',
+        decreases all@.len() - i,
+    ))]
+    while i < all.len() {
+        if all[i] == '*' || all[i] == '?' {
+            proof! { assert(pattern@.contains(all@[i as int])); }
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 /// A pattern as the regular expression a script makes of it. Its wildcards take
@@ -793,7 +814,16 @@ pub fn literally(text: &str) -> String {
     out
 }
 
+verus! {
+
+/// Whether this is how a module says the expressions of `regex~` on a field, so
+/// that it finds what Elasticsearch does.
+pub uninterp spec fn folds_as(patterns: Seq<String>, made: Option<Folded>) -> bool;
+
+} // verus!
+
 /// How a module says the expressions of `regex~` on a field.
+#[verus_verify]
 pub enum Folded {
     /// As written, with every letter in either case.
     Every(Vec<String>),
@@ -804,7 +834,11 @@ pub enum Folded {
 /// The expressions of `regex~` on a field as Elasticsearch reads them, where they
 /// take more than one text: every letter in either case, but for those of a
 /// range, which stays as written. `None` where no node says it.
-// unproved(pending #5241)
+// unproved(vendor): which texts a regexp of Lucene has, as written and as a `regexp`
+// query of any letter case reads it, is Lucene's: no spec of patterns says that both
+// readings have the same. A unit test holds what it writes
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures folds_as(patterns@, r))]
 pub fn folded(patterns: &[String]) -> Option<Folded> {
     let each: Vec<Spelled> = patterns.iter().map(|p| spelled(p)).collect();
     if each.iter().any(|one| one.dotted) {
@@ -832,7 +866,7 @@ struct Spelled {
     dotted: bool,
 }
 
-// unproved(pending #5241)
+// unproved(vendor): it is what `folded` says of one pattern, in Lucene's syntax
 fn spelled(pattern: &str) -> Spelled {
     let mut out = Spelled {
         text: String::new(),
@@ -897,31 +931,73 @@ fn spelled(pattern: &str) -> Spelled {
 
 /// The characters that are a letter of ASCII in another case: beside its
 /// capital and its small one, the long `s` and the Kelvin sign.
-// unproved(pending #5241)
+#[verus_verify]
+#[verus_spec(
+    requires
+        is_letter(c),
+    ensures
+        final(out)@ == old(out)@ + cases_of(c),
+)]
 fn every_case(out: &mut String, c: char) {
-    let small = c.to_ascii_lowercase();
-    out.extend([small, c.to_ascii_uppercase()]);
+    let (small, capital) = if c >= 'a' {
+        (c, ((c as u8) - 32) as char)
+    } else {
+        (((c as u8) + 32) as char, c)
+    };
+    out.push(small);
+    out.push(capital);
     if small == 's' {
         out.push('\u{17f}');
     } else if small == 'k' {
         out.push('\u{212a}');
     }
+    proof! { assert(out@ =~= old(out)@ + cases_of(c)); }
 }
 
 /// Whether a character has another case.
-// unproved(pending #5241)
+// unproved(library): Rust's tables of letter case
+#[verus_verify(external_body)]
 fn cased(c: char) -> bool {
     !c.to_lowercase().eq([c]) || !c.to_uppercase().eq([c])
 }
 
 /// Whether a range of a class may hold a letter. One that leaves ASCII may.
-// unproved(pending #5241)
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        !r ==> forall|c: char|
+            low <= c <= high ==> #[trigger] (c as u32) < 128 && !is_letter(c),
+)]
 const fn holds_letters(low: char, high: char) -> bool {
-    !low.is_ascii()
-        || !high.is_ascii()
-        || (low <= 'Z' && high >= 'A')
-        || (low <= 'z' && high >= 'a')
+    low > '\x7f' || high > '\x7f' || (low <= 'Z' && high >= 'A') || (low <= 'z' && high >= 'a')
 }
+
+verus! {
+
+/// Whether a character is a letter of ASCII.
+spec fn is_letter(c: char) -> bool {
+    ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z')
+}
+
+/// A letter of ASCII in every case: its small one, its capital, and the other
+/// character that Unicode folds to it.
+spec fn cases_of(c: char) -> Seq<char> {
+    let small = if c >= 'a' {
+        c
+    } else {
+        ((c as u32 + 32) as u8) as char
+    };
+    let capital = ((small as u32 - 32) as u8) as char;
+    seq![small, capital] + if small == 's' {
+        seq!['\u{17f}']
+    } else if small == 'k' {
+        seq!['\u{212a}']
+    } else {
+        Seq::empty()
+    }
+}
+
+} // verus!
 
 /// A character of a text, as a script's regular expression says it. There `<` and
 /// `>` mean nothing by themselves, and a module reads no `\<`, the edge of a word
