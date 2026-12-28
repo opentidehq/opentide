@@ -62,6 +62,11 @@ definition = "host"
 source = "stand-in for a macro that names a field (crates/testdata/oracles/spl/*_macro.spl)"
 
 [[macros]]
+name = "probe_search"
+definition = "search *"
+source = "stand-in for a macro that stands for a command (short.toml and crates/testdata/oracles/spl/macro_stage_*.spl)"
+
+[[macros]]
 name = "alias"
 definition = "owner_name"
 source = "stand-in for a macro that names a field (crates/testdata/corpus/spl/lookup_command__valid.loose.spl)"

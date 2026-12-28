@@ -65,6 +65,12 @@ fn stage(of: &Node, first: bool, places: &Places<'_>) -> Stage {
             child(of, K::SEARCH_EXPRESSION).map(|e| terms(&e, first, places)),
         )),
         K::MACRO_CALL => bare(Does::Macro(called(of))),
+        // What the macro makes of the rest of the stage, only the tenant knows: the box of the
+        // macro, given the whole stage as it is written.
+        K::MACRO_STAGE => bare(Does::Macro(Called {
+            name: child(of, K::MACRO_CALL).map_or_else(String::new, |m| called(&m).name),
+            given: Some(text(of)),
+        })),
         _ => {
             let by_words = is_listed(of.kind());
             let options = options(of).into_iter().map(|(name, option)| Opt {
