@@ -150,6 +150,7 @@ impl Lower<'_> {
                     ==> answers(w, r, at, of_condition(q, whole, old(self).asking, *node, sign_of(negate), other)),
         decreases node, 5nat,
     )]
+    #[expect(clippy::too_many_lines, reason = "most of it is the proof")]
     fn against_bool(&mut self, node: &Expr, whether: bool, negate: bool) -> Cond {
         let asking = self.asking;
         let of = self.condition(node);
@@ -323,6 +324,7 @@ impl Lower<'_> {
                     ==> answers(w, r, at, of_condition(q, whole, old(self).asking, *node, sign_of(negate), other)),
         decreases node, 5nat,
     )]
+    #[expect(clippy::too_many_lines, reason = "most of it is the proof")]
     fn against_null(&mut self, node: &Expr, negate: bool) -> Cond {
         let asking = self.asking;
         let of = self.condition(node);
@@ -909,12 +911,24 @@ proof fn lemma_boxed(
         written is Null ==> !sure_null(q, node),
     ensures
         of_condition(q, whole, at, node, sign_of(negate), other) == Some(
-            asked(q, if negate { "!="@ } else { "=="@ }, at),
+            asked(
+                q,
+                if negate {
+                    "!="@
+                } else {
+                    "=="@
+                },
+                at,
+            ),
         ),
 {
     reveal_strlit("==");
     reveal_strlit("!=");
-    assert(text_of_sign(sign_of(negate)) =~= if negate { "!="@ } else { "=="@ });
+    assert(text_of_sign(sign_of(negate)) =~= if negate {
+        "!="@
+    } else {
+        "=="@
+    });
     assert(!is_truth(other));
     assert(other.says is Null <==> written is Null);
     assert(other.says is Bool <==> written is Bool);
@@ -969,8 +983,18 @@ proof fn lemma_turned(w: World, of: Cond, not: Predicate, at: Scope, answer: Opt
             says(not.formal(), p) ==> (p matches means::Predicate::Not(s)
                 && *s matches means::Predicate::Settle(q) && says(of.holds.formal(), *q)),
     ensures
-        answers(w, Cond { holds: not, has: of.has, safe: of.has is None }, at, turned_round(answer)),
-        !of.safe ==> answers(w, Cond { holds: not, has: of.has, safe: false }, at, turned_round(answer)),
+        answers(
+            w,
+            Cond { holds: not, has: of.has, safe: of.has is None },
+            at,
+            turned_round(answer),
+        ),
+        !of.safe ==> answers(
+            w,
+            Cond { holds: not, has: of.has, safe: false },
+            at,
+            turned_round(answer),
+        ),
 {
     match answer {
         Some(b) => {
@@ -1154,7 +1178,10 @@ proof fn lemma_null_answer(
 proof fn lemma_both(w: World, r: Predicate, a: Predicate, b: Predicate, at: Scope, x: bool, y: bool)
     requires
         forall|p: means::Predicate| #[trigger]
-            says(r.formal(), p) ==> (p matches means::Predicate::All(ps) && each_says(seq![a, b], ps)),
+            says(r.formal(), p) ==> (p matches means::Predicate::All(ps) && each_says(
+                seq![a, b],
+                ps,
+            )),
         true_when(w, a, at, x),
         true_when(w, b, at, y),
     ensures
@@ -1162,7 +1189,12 @@ proof fn lemma_both(w: World, r: Predicate, a: Predicate, b: Predicate, at: Scop
 {
     let of = seq![a, b];
     let hold = seq![x, y];
-    assert forall|i: int| 0 <= i < of.len() implies true_when(w, #[trigger] of[i], at, hold[i]) by {}
+    assert forall|i: int| 0 <= i < of.len() implies true_when(
+        w,
+        #[trigger] of[i],
+        at,
+        hold[i],
+    ) by {}
     lemma_every_of(w, r, of, at, hold);
     assert(every(hold) == (x && y)) by {
         if every(hold) {
@@ -1191,7 +1223,15 @@ proof fn lemma_some_of(w: World, r: Predicate, of: Seq<Predicate>, at: Scope, ho
 }
 
 /// One of two holds.
-proof fn lemma_either(w: World, r: Predicate, a: Predicate, b: Predicate, at: Scope, x: bool, y: bool)
+proof fn lemma_either(
+    w: World,
+    r: Predicate,
+    a: Predicate,
+    b: Predicate,
+    at: Scope,
+    x: bool,
+    y: bool,
+)
     requires
         forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> one_of(p, seq![a, b]),
         true_when(w, a, at, x),
@@ -1201,7 +1241,12 @@ proof fn lemma_either(w: World, r: Predicate, a: Predicate, b: Predicate, at: Sc
 {
     let of = seq![a, b];
     let hold = seq![x, y];
-    assert forall|i: int| 0 <= i < of.len() implies true_when(w, #[trigger] of[i], at, hold[i]) by {}
+    assert forall|i: int| 0 <= i < of.len() implies true_when(
+        w,
+        #[trigger] of[i],
+        at,
+        hold[i],
+    ) by {}
     lemma_some_of(w, r, of, at, hold);
     assert((exists|i: int| 0 <= i < hold.len() && hold[i]) == (x || y)) by {
         if x {
@@ -1321,11 +1366,15 @@ proof fn lemma_computes(q: Asked, node: Expr, from: Seq<int>, hold: Seq<bool>)
     requires
         sure_null(q, node),
         hold.len() == from.len(),
-        forall|k: int| 0 <= k < from.len() ==> 0 <= #[trigger] from[k] < parts_of(node).len()
-            && names_a_field(parts_of(node)[from[k]]),
-        forall|j: int| 0 <= j < parts_of(node).len() && names_a_field(#[trigger] parts_of(node)[j])
-            && !names_on_the_way(parts_of(node)[j]) ==> from.contains(j),
-        forall|k: int| 0 <= k < from.len() ==> #[trigger] hold[k] == absent(q, parts_of(node)[from[k]]),
+        forall|k: int|
+            0 <= k < from.len() ==> 0 <= #[trigger] from[k] < parts_of(node).len() && names_a_field(
+                parts_of(node)[from[k]],
+            ),
+        forall|j: int|
+            0 <= j < parts_of(node).len() && names_a_field(#[trigger] parts_of(node)[j])
+                && !names_on_the_way(parts_of(node)[j]) ==> from.contains(j),
+        forall|k: int|
+            0 <= k < from.len() ==> #[trigger] hold[k] == absent(q, parts_of(node)[from[k]]),
     ensures
         (exists|i: int| 0 <= i < hold.len() && hold[i]) == computes_null(q, node),
 {
@@ -1335,7 +1384,8 @@ proof fn lemma_computes(q: Asked, node: Expr, from: Seq<int>, hold: Seq<bool>)
         assert(absent(q, operands(node)[from[k]]));
     }
     if computes_null(q, node) {
-        let j = choose|i: int| 0 <= i < operands(node).len() && absent(q, #[trigger] operands(node)[i]);
+        let j = choose|i: int|
+            0 <= i < operands(node).len() && absent(q, #[trigger] operands(node)[i]);
         lemma_operand_part(q, node, j);
         if !names_a_field(parts_of(node)[j]) {
             lemma_written_present(q, parts_of(node)[j]);

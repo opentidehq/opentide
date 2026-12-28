@@ -27,12 +27,12 @@ use super::{Cond, Lower, Nulls, fields_in, literal_of, reads_a_field};
 use crate::eql::meaning::Asked;
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::conditions::{
-    Nulled, absent, anywhere, bare, boxed_run, computed_beside, constant, double_typed, unordered,
+    Nulled, absent, anywhere, bare, boxed_run, computed_beside, constant, double_typed,
     has_null as nulls_within, has_run, is_condition as is_truth, is_order,
     is_remainder as remainder, is_run, is_zero_written, mapped_in, minus_zero_unknown,
     moves_dividend, moves_factor, named_beside_null, names_on_the_way, nulled, nulled_run,
     of_condition, of_values, plain_numbers, planned, planned_null, settled, text_of_sign,
-    twice_box, unknown_under_string, unsure_order, unsure_sum, whole,
+    twice_box, unknown_under_string, unordered, unsure_order, unsure_sum, whole,
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::{
@@ -1591,7 +1591,8 @@ pub(super) proof fn lemma_planned_literal(of: Expr)
     if let Says::Signed { of: x, .. } = of.says {
         lemma_parts_smaller(of);
         assert(parts_of(of) =~= seq![*x]);
-        let i = choose|i: int| 0 <= i < parts_of(of).len() && planned_null(#[trigger] parts_of(of)[i]);
+        let i = choose|i: int|
+            0 <= i < parts_of(of).len() && planned_null(#[trigger] parts_of(of)[i]);
         lemma_planned_literal(*x);
     }
 }
@@ -1621,8 +1622,9 @@ pub(super) proof fn lemma_planned_as_null(of: Expr)
     decreases of,
 {
     lemma_parts_smaller(of);
-    assert forall|i: int| 0 <= i < parts_of(of).len() implies null_before(#[trigger] parts_of(of)[i])
-        == planned_null(parts_of(of)[i]) by {
+    assert forall|i: int| 0 <= i < parts_of(of).len() implies null_before(
+        #[trigger] parts_of(of)[i],
+    ) == planned_null(parts_of(of)[i]) by {
         lemma_planned_as_null(parts_of(of)[i]);
     }
 }

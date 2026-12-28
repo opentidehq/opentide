@@ -98,8 +98,7 @@ impl Lower<'_> {
             }
             return r;
         }
-        let r = self.before_value(of, sign, null);
-        r
+        self.before_value(of, sign, null)
     }
 
     /// The same of a side that reads a field.
@@ -138,8 +137,7 @@ impl Lower<'_> {
                 assert(sure_side(q, *of));
             }
         }
-        let r = self.before_left(of, sign, null, left);
-        r
+        self.before_left(of, sign, null, left)
     }
 
     /// The same, once the whole numbers have gone to the other side.
@@ -411,6 +409,7 @@ impl Lower<'_> {
                 self.fits(q, w, at) ==> left_nulled(q, r) == nulled(q, *node) && moved_from(q, *node, r),
         decreases node,
     )]
+    #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
     fn moved<'e>(&self, node: &'e Expr) -> Left<'e> {
         proof! { lemma_parts_smaller(*node); }
         match &node.says {
@@ -704,9 +703,14 @@ pub(super) open spec fn left_nulled(q: Asked, left: Left) -> Nulled {
 
 /// Whether a call multiplies or divides and fails the query.
 pub(super) open spec fn call_fails(q: Asked, of: Expr) -> bool {
-    of.says matches Says::Call { name, args, .. } && args@.len() == 2 && (calc_of(name@) matches Some(
-    calc,
-    ) && (calc is Multiply || calc is Divide) && solved_pair(q, calc, args@[0], args@[1]) is Fails)
+    of.says matches Says::Call { name, args, .. } && args@.len() == 2 && (calc_of(
+        name@,
+    ) matches Some(calc) && (calc is Multiply || calc is Divide) && solved_pair(
+        q,
+        calc,
+        args@[0],
+        args@[1],
+    ) is Fails)
 }
 
 /// Whether Elasticsearch would take a factor of what is left of a side.
@@ -906,9 +910,9 @@ proof fn lemma_constant_factor(q: Asked, of: Expr, divides: bool)
     ensures
         moves_factor(q, of) == (!double_typed(q, of) && !(literal_in(of) matches Some(w)
             && is_zero_written(w))),
-        moves_dividend(q, of, divides) == (!double_typed(q, of) && (divides || !(literal_in(of) matches Some(
-        w,
-        ) && is_zero_written(w)))),
+        moves_dividend(q, of, divides) == (!double_typed(q, of) && (divides || !(literal_in(
+            of,
+        ) matches Some(w) && is_zero_written(w)))),
 {
     lemma_written_number(q, of);
 }
@@ -946,7 +950,9 @@ proof fn lemma_factor(q: Asked, calc: Calc, a: Expr, b: Expr)
 proof fn lemma_single_op(q: Asked, of: Expr, first: Expr, calc: Calc, next: Expr)
     requires
         of.says matches Says::Math(f, ops) && *f == first && ops@.len() == 1 && ops@[0] == (
-        calc, next),
+            calc,
+            next,
+        ),
     ensures
         nulled(q, of) == solved_pair(q, calc, first, next),
 {
@@ -960,9 +966,9 @@ proof fn lemma_single_op(q: Asked, of: Expr, first: Expr, calc: Calc, next: Expr
 /// A call of two that is arithmetic is the rule for one operator.
 proof fn lemma_call_pair(q: Asked, of: Expr, a: Expr, b: Expr)
     requires
-        of.says matches Says::Call { name, args, .. } && args@ == seq![a, b] && (calc_of(name@) matches Some(
-        calc,
-        ) && !(calc is Modulo)),
+        of.says matches Says::Call { name, args, .. } && args@ == seq![a, b] && (calc_of(
+            name@,
+        ) matches Some(calc) && !(calc is Modulo)),
     ensures
         nulled(q, of) == solved_pair(q, calc_of(called_of(of))->0, a, b),
 {
@@ -972,14 +978,14 @@ proof fn lemma_call_pair(q: Asked, of: Expr, a: Expr, b: Expr)
     reveal_strlit("subtract");
     reveal_strlit("multiply");
     reveal_strlit("divide");
-    assert("add"@ != "multiply"@ && "add"@ != "divide"@ && "subtract"@ != "multiply"@
-        && "subtract"@ != "divide"@) by {
+    assert("add"@ != "multiply"@ && "add"@ != "divide"@ && "subtract"@ != "multiply"@ && "subtract"@
+        != "divide"@) by {
         assert("add"@.len() == 3 && "multiply"@.len() == 8 && "divide"@.len() == 6);
         assert("subtract"@[0] != "multiply"@[0]);
         assert("subtract"@.len() == 8);
     }
-    assert("multiply"@ != "add"@ && "multiply"@ != "subtract"@ && "divide"@ != "add"@
-        && "divide"@ != "subtract"@);
+    assert("multiply"@ != "add"@ && "multiply"@ != "subtract"@ && "divide"@ != "add"@ && "divide"@
+        != "subtract"@);
 }
 
 /// A sign over a side: what is under it is as sure.
@@ -1177,9 +1183,9 @@ proof fn lemma_call_goes(q: Asked, of: Expr, a: Expr, b: Expr)
 /// A sure call of `add`, `subtract`, `multiply` or `divide` is numbers alone.
 proof fn lemma_call_plain(q: Asked, of: Expr, a: Expr, b: Expr)
     requires
-        of.says matches Says::Call { name, args, .. } && args@ == seq![a, b] && (calc_of(name@) matches Some(
-        calc,
-        ) && !(calc is Modulo)),
+        of.says matches Says::Call { name, args, .. } && args@ == seq![a, b] && (calc_of(
+            name@,
+        ) matches Some(calc) && !(calc is Modulo)),
         sure_side(q, of),
     ensures
         parts_of(of) =~= seq![a, b],
@@ -1233,13 +1239,21 @@ proof fn lemma_sought_nulled(q: Asked, of: Expr, texts: Ty)
             let field = sought(q, of, texts)->0;
             &&& field.says is Field || field.says is Unnamed
             &&& mapped_in(q, of) == mapped_in(q, field)
-            &&& field.says is Unnamed ==> nulled(q, of) is Fails && sought(q, of, Ty::Unknown) is Some
+            &&& field.says is Unnamed ==> nulled(q, of) is Fails && sought(
+                q,
+                of,
+                Ty::Unknown,
+            ) is Some
             &&& texts is Unknown && (field.says matches Says::Field { name, .. } && kind(
                 read_as(q.renamed, name@),
                 q.ecs,
             ) is Unknown) ==> unknown_under_string(q, of)
-            &&& texts is Unknown && field.says is Field && of.says is Call ==> nulled(q, of) is Fails
-            &&& texts is Text && field.says is Field ==> (bare(q, of) == field || !(of.says is Call))
+            &&& texts is Unknown && field.says is Field && of.says is Call ==> nulled(
+                q,
+                of,
+            ) is Fails
+            &&& texts is Text && field.says is Field ==> (bare(q, of) == field || !(
+            of.says is Call))
         }),
     decreases of,
 {
@@ -1463,15 +1477,18 @@ proof fn lemma_call_concluded(q: Asked, of: Expr)
         concluded(q, of),
 {
     let name = called_of(of);
-    let args = match of.says { Says::Call { args, .. } => args@, _ => Seq::empty() };
+    let args = match of.says {
+        Says::Call { args, .. } => args@,
+        _ => Seq::empty(),
+    };
     assert(sought(q, of, Ty::Text) is None);
     assert(sought(q, of, Ty::Unknown) is None);
     reveal_strlit("add");
     reveal_strlit("subtract");
     reveal_strlit("multiply");
     reveal_strlit("divide");
-    assert("add"@ != "multiply"@ && "add"@ != "divide"@ && "subtract"@ != "multiply"@
-        && "subtract"@ != "divide"@) by {
+    assert("add"@ != "multiply"@ && "add"@ != "divide"@ && "subtract"@ != "multiply"@ && "subtract"@
+        != "divide"@) by {
         assert("add"@.len() == 3 && "multiply"@.len() == 8 && "divide"@.len() == 6);
         assert("subtract"@[0] != "multiply"@[0]);
         assert("subtract"@.len() == 8);
@@ -1532,7 +1549,11 @@ proof fn lemma_read_one(field: Expr, start: Lower, read: Lower)
     assert(one.drop_last() =~= Seq::<(Text, bool)>::empty());
     assert(views(start.reads.optional@) =~= Seq::<Text>::empty());
     assert(all_optional(Seq::<Text>::empty(), one.drop_last()) =~= Seq::<Text>::empty());
-    assert(all_optional(Seq::<Text>::empty(), one) == with_field(Seq::<Text>::empty(), name, optional));
+    assert(all_optional(Seq::<Text>::empty(), one) == with_field(
+        Seq::<Text>::empty(),
+        name,
+        optional,
+    ));
 }
 
 /// An order with `null` of a side that is no condition and whose arithmetic is
@@ -1689,7 +1710,14 @@ proof fn lemma_nameless_before(old: Lower, r: Cond, of: Expr, sign: Sign, null: 
     }
 }
 
-proof fn lemma_nameless_values(q: Asked, whole: Expr, at: ByteSpan, of: Expr, sign: Sign, null: Expr)
+proof fn lemma_nameless_values(
+    q: Asked,
+    whole: Expr,
+    at: ByteSpan,
+    of: Expr,
+    sign: Sign,
+    null: Expr,
+)
     requires
         null_before(null),
         !names_a_field(null),

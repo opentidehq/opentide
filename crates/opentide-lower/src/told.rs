@@ -774,7 +774,9 @@ proof fn lemma_test_spelled(
             v,
             values,
         ) is True == match one(v) {
-            Value::List(items) => any(items.map_values(|t: Value| beside(w, p, t, against))) is True,
+            Value::List(items) => any(
+                items.map_values(|t: Value| beside(w, p, t, against)),
+            ) is True,
             other => beside(w, p, other, against) is True,
         },
 {
@@ -784,9 +786,7 @@ proof fn lemma_test_spelled(
     let own = w.module.tokenizers;
     let matching = |t: Value|
         {
-            let each = against.map_values(
-                |v: Value| compare(w.env, own, p, t, v),
-            );
+            let each = against.map_values(|v: Value| compare(w.env, own, p, t, v));
             if taken(w.env, p.matches) is Any {
                 any(each)
             } else {

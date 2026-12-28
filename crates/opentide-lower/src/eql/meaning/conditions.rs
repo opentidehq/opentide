@@ -1155,8 +1155,12 @@ pub open spec fn of_values(
         }
     } else if boxed_run(q, left, sign, right) || twice_box(q, whole, left, sign, right)
         || twice_box(q, whole, right, sign, left) || named_beside_null(left, sign, right)
-        || computed_beside(q, left, right) || minus_zero_unknown(q, left, right)
-        || unsure_order(q, left, sign, right) {
+        || computed_beside(q, left, right) || minus_zero_unknown(q, left, right) || unsure_order(
+        q,
+        left,
+        sign,
+        right,
+    ) {
         Some(asked(q, text_of_sign(sign), at))
     } else if mapped_in(q, left) {
         Some(beside_constant(q, at, left, sign, right))
