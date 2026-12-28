@@ -4,11 +4,15 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use crate::given::lemma_some_env;
+#[cfg(verus_keep_ghost)]
 use crate::given::{are_open, lemma_asks_open, lemma_open_both};
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, lemma_plan, lemma_sequence_opens, lemma_step_opens};
+use crate::held::{all_held, lemma_each_step, lemma_plan, lemma_sequence_opens, lemma_step_opens};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{taken, taken_if};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::formed;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::{World, missing_key, often, sequence_of};
 #[cfg(verus_keep_ghost)]
@@ -184,6 +188,7 @@ fn limits_of(w: &Here<'_>, of: &Step) -> Result<Limits, Ended> {
 #[verus_spec(r =>
     requires
         are_open(*w.env, opens(Part::Step(step_of(*of)))),
+        formed::at_least_one(step_of(*of).times),
     ensures
         match r {
             Ok(r) => forall|f: World| #[trigger] suits(*w, f) ==> often(f.env, step_of(*of).times) == r,
@@ -194,7 +199,12 @@ fn limits_of(w: &Here<'_>, of: &Step) -> Result<Limits, Ended> {
 fn times_of(w: &Here<'_>, of: &Step) -> Result<u64, Ended> {
     proof! { broadcast use lemma_open_both; }
     let n = limit_above(w.env, &of.times)?;
-    Ok(if n == 0 { 1 } else { n })
+    proof! {
+        reveal(formed::at_least_one);
+        let e = lemma_some_env(*w.env);
+        assert(taken(e, step_of(*of).times) > 0);
+    }
+    Ok(n)
 }
 
 /// The options of all steps, and how many times each stands.
@@ -228,7 +238,10 @@ fn all_limits(w: &Here<'_>, steps: &Vec<Step>) -> Result<(Vec<Limits>, Vec<u64>)
         decreases steps@.len() - i,
     ))]
     while i < steps.len() {
-        proof! { lemma_step_opens(*w, *steps, i as int); }
+        proof! {
+            lemma_step_opens(*w, *steps, i as int);
+            lemma_each_step(module_of(*w.module), *steps, i as int);
+        }
         limits.push(limits_of(w, &steps[i])?);
         times.push(times_of(w, &steps[i])?);
         i += 1;
@@ -437,10 +450,10 @@ pub(crate) fn told(w: &Here<'_>, p: &Plan) -> Result<Told, Ended> {
         Some(c) => {
             let last = word(w.env, c)?;
             // `check` refuses `true` without `within` where it is written.
-            if let Choice::Open(open) = c {
-                if last && within.is_none() && open.candidates.is_none() {
+            if last && within.is_none() {
+                if let Some(id) = any_id(c) {
                     proof! { broadcast use lemma_asks_open; }
-                    return Err(Ended::Lacks(Lacks::Fit(open.id.clone())));
+                    return Err(Ended::Lacks(Lacks::Fit(id.clone())));
                 }
             }
             Some(last)
@@ -460,11 +473,42 @@ pub(crate) fn told(w: &Here<'_>, p: &Plan) -> Result<Told, Ended> {
         pick: word(w.env, pick)?,
         how: (how_missing(w, missing)?, word(w.env, list)?),
     };
+    // `check` refuses `pending` without `in_order`, or with `reuse`, where they
+    // are written.
+    if matches!(r.pick, PickKind::Pending) && (!r.in_order || r.reuse) {
+        proof! { broadcast use lemma_asks_open; }
+        if let Some(id) = any_id(pick) {
+            return Err(Ended::Lacks(Lacks::Fit(id.clone())));
+        }
+        if !r.in_order {
+            if let Some(id) = any_id(in_order) {
+                return Err(Ended::Lacks(Lacks::Fit(id.clone())));
+            }
+        }
+        if r.reuse {
+            if let Some(id) = any_id(reuse) {
+                return Err(Ended::Lacks(Lacks::Fit(id.clone())));
+            }
+        }
+    }
     proof! {
         assert forall|f: World| #[trigger] suits(*w, f) implies takes(f, *p, r) by {}
         lemma_is_told(*w, *p, r);
     }
     Ok(r)
+}
+
+/// The id of an option that is open with no candidate known.
+#[verus_spec(r =>
+    ensures
+        r matches Some(id) ==> (c matches Choice::Open(open) && open.candidates is None
+            && *id == open.id),
+)]
+fn any_id<T>(c: &Choice<T>) -> Option<&String> {
+    match c {
+        Choice::Open(open) if open.candidates.is_none() => Some(&open.id),
+        _ => None,
+    }
 }
 
 /// "One of the steps after each stands as often as its `times` says."

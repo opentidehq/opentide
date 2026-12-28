@@ -75,29 +75,27 @@ struct Known {
 /// Keep this list short, and each predicate narrow. Where one says what the
 /// engine does instead, it runs the module written that way, or leaves out of
 /// both results what the difference is in, and wants the reference's result.
-const KNOWN: &[Known] = &[
-    Known {
-        name: "order-of-no-value",
-        issue: "#4928",
-        why: "the text does not say whether the `order` of a `list` or a `set` is evaluated for \
+const KNOWN: &[Known] = &[Known {
+    name: "order-of-no-value",
+    issue: "#4928",
+    why: "the text does not say whether the `order` of a `list` or a `set` is evaluated for \
               a row that has no value: `evaluate` fails the run for an `on_fail: error` there",
-        holds: |case, got| {
-            runs_as(case, got, &|mut o| {
-                if o.get("agg").is_some_and(|a| a == "list" || a == "set")
-                    && let Some(order) = o.get_mut("order")
-                {
-                    *order = changed(order, &|mut term| {
-                        if term.get("on_fail").is_some() {
-                            term["on_fail"] = json!("missing");
-                        }
-                        term
-                    });
-                }
-                o
-            })
-        },
+    holds: |case, got| {
+        runs_as(case, got, &|mut o| {
+            if o.get("agg").is_some_and(|a| a == "list" || a == "set")
+                && let Some(order) = o.get_mut("order")
+            {
+                *order = changed(order, &|mut term| {
+                    if term.get("on_fail").is_some() {
+                        term["on_fail"] = json!("missing");
+                    }
+                    term
+                });
+            }
+            o
+        })
     },
-];
+}];
 
 /// Whether some result of the reference is the engine's, both after `change`.
 fn agrees(case: &Json, got: &Json, change: &dyn Fn(&Json) -> Json) -> bool {
