@@ -130,7 +130,7 @@ source = 'Splunk 10.6.1: `regex u!="^a"` keeps the row without u'
 of = "command"
 names = ["rex"]
 gives = "each"
-code = "a column for each named group, of each value; what the field had stays before it. `mode=sed` with `s` is a `replace`"
+code = "a column for each named group, of each value. A match writes over what the field had, and a field of several values adds to it. `mode=sed` with `s` is a `replace`"
 status = "measured"
 source = 'Splunk 10.6.1: `rex field=u "(?<f>[a-z])"` of admin, bob → a, b; without a match the field stays'
 
