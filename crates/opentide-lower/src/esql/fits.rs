@@ -24,7 +24,7 @@ use opentide_semantics::meaning::World;
 use opentide_semantics::number::{Operation, arithmetic, divide};
 use opentide_semantics::text::{Asks, digits_value, leading, read_number, regex_matches, starts};
 use opentide_semantics::truth::{Truth, not};
-use opentide_semantics::value::{Text, Value, column, listed, one};
+use opentide_semantics::value::{Text, Value, column, key, listed, one};
 use opentide_semantics::words::{Case, Dialect};
 use vstd::prelude::*;
 
@@ -1039,7 +1039,8 @@ pub(super) open spec fn agrees_functions(q: Asked, of: Expr) -> bool {
 /// one of them as an aggregate, of which `meaning` says nothing.
 pub(super) open spec fn has_code(name: Text) -> bool {
     name == "substring"@ || name == "locate"@ || name == "replace"@ || name == "hash"@ || name
-        == "mv_union"@ || name == "mv_slice"@ || name == "mv_sort"@
+        == "mv_union"@ || name == "mv_slice"@ || name == "mv_sort"@ || name == "greatest"@ || name
+        == "least"@
 }
 
 /// The lowering's functions of texts read a number, a truth value or a time as
@@ -1135,6 +1136,10 @@ pub(super) open spec fn agrees_twice(q: Asked, choosing: bool, of: Expr) -> bool
 /// - `MV_SORT` has the type of its list likewise, `EVAL a = MV_SORT(null, "ASC")`.
 ///   Of a list of one value the lowering says that it is one value and gives a
 ///   list: `EVAL a = MV_SORT(@timestamp)`.
+/// - `GREATEST` and `LEAST` take arguments of one type, which Elasticsearch
+///   refuses to do without: `EVAL a = GREATEST(1, x)`. The lowering types two
+///   texts or two booleans as whole numbers, so those are left out with the
+///   mixed ones: `EVAL a = GREATEST("a", "b")`.
 pub(super) open spec fn agrees_list_types(cols: meaning::Columns, of: Expr) -> bool {
     of.says matches Says::Call(c) ==> {
         &&& c.name@ == "mv_union"@ ==> {
@@ -1148,6 +1153,20 @@ pub(super) open spec fn agrees_list_types(cols: meaning::Columns, of: Expr) -> b
         &&& c.name@ == "mv_slice"@ && c.args@.len() == 3 ==> {
             &&& !written_only(c.args@[0])
             &&& !(meaning::type_of(cols, c.args@[0]) is Null)
+        }
+        &&& c.name@ == "greatest"@ || c.name@ == "least"@ ==> {
+            &&& forall|i: int|
+                0 <= i < c.args@.len() ==> !written_only(#[trigger] c.args@[i])
+            &&& forall|i: int, j: int|
+                0 <= i < c.args@.len() && 0 <= j < c.args@.len() && !(meaning::type_of(
+                    cols,
+                    #[trigger] c.args@[i],
+                ) is Null) && !(meaning::type_of(cols, #[trigger] c.args@[j]) is Null)
+                    ==> meaning::type_of(cols, c.args@[i]) == meaning::type_of(cols, c.args@[j])
+            &&& forall|i: int|
+                0 <= i < c.args@.len() ==> of_one_type(
+                    meaning::type_of(cols, #[trigger] c.args@[i]),
+                )
         }
         &&& c.name@ == "mv_sort"@ && 1 <= c.args@.len() <= 2 ==> {
             &&& !written_only(c.args@[0])
@@ -1169,6 +1188,70 @@ pub(super) open spec fn agrees_list_functions(q: Asked, c: Call) -> bool {
         meaning::written_whole(c, 2),
     )
     &&& c.name@ == "mv_sort"@ && 1 <= c.args@.len() <= 2 ==> agrees_sort(q, c)
+    &&& c.name@ == "greatest"@ || c.name@ == "least"@ ==> agrees_furthest(q, c)
+}
+
+/// A type that the lowering keeps where two of it stand together.
+pub(super) open spec fn of_one_type(t: Ty) -> bool {
+    !(t is Bool) && !(t is Text) && !(t is Ip) && !(t is Version) && !(t is Other) && !(t is Vector)
+        && !(t is Summary)
+}
+
+/// An argument of addresses or versions.
+pub(super) open spec fn fixed_order(q: Asked, c: Call, i: int) -> bool {
+    &&& 0 <= i < c.args@.len()
+    &&& meaning::type_of(q.cols, c.args@[i]) is Ip || meaning::type_of(
+        q.cols,
+        c.args@[i],
+    ) is Version
+}
+
+/// The first argument of unknown type, where the mapping takes the second answer.
+pub(super) open spec fn opened_order(q: Asked, c: Call, i: int) -> bool {
+    &&& 0 <= i < c.args@.len()
+    &&& meaning::type_of(q.cols, c.args@[i]) is Unknown
+    &&& forall|j: int|
+        0 <= j < i ==> !(meaning::type_of(q.cols, #[trigger] c.args@[j]) is Unknown)
+    &&& second(q.env, meaning::mapping_id(q, c.args@[i]))
+}
+
+/// Whether `meaning` asks the engine for a `GREATEST` or a `LEAST`.
+pub(super) open spec fn meaning_boxes(q: Asked, c: Call) -> bool {
+    (exists|i: int| #[trigger] fixed_order(q, c, i)) || (exists|i: int| #[trigger]
+        opened_order(q, c, i))
+}
+
+/// The lowering and `meaning` differ for a `GREATEST` or a `LEAST`:
+///
+/// - The lowering goes by the first argument whose order is not its own, and
+///   `meaning` asks the engine where any is an address or a version:
+///   `EVAL a = GREATEST(x, source.ip)`, where the mapping says nothing of `x`.
+/// - Where it asks the engine, it asks also where an argument is `null`, and a
+///   box may give a list: `EVAL a = GREATEST(source.ip, destination.ip)` over an
+///   event without one.
+/// - Of values that are tied and not one, the sort gives the last as the
+///   greatest and `meaning` the first: `EVAL a = GREATEST(x, y)` over
+///   `"x": 1, "y": 1.0`.
+/// - A `null` or a list within a list, which no column has.
+pub(super) open spec fn agrees_furthest(q: Asked, c: Call) -> bool {
+    let values = Seq::new(c.args@.len(), |i: int| meaning::value(q, c.args@[i]));
+    let items = meaning::all_values(values);
+    let present_all = forall|i: int| 0 <= i < values.len() ==> there(#[trigger] values[i]);
+    &&& forall|i: int, j: int|
+        0 <= i < j < c.args@.len() && meaning::type_of(q.cols, #[trigger] c.args@[i]) is Unknown
+            && #[trigger] fixed_order(q, c, j) ==> second(
+            q.env,
+            meaning::mapping_id(q, c.args@[i]),
+        )
+    &&& meaning_boxes(q, c) ==> present_all && !(meaning::call_box(q, c, values) is List)
+    &&& !meaning_boxes(q, c) && present_all ==> {
+        &&& forall|k: int|
+            0 <= k < items.len() ==> !((#[trigger] items[k]) is Missing) && !(items[k] is List)
+        &&& c.name@ == "greatest"@ ==> forall|a: int, b: int|
+            0 <= a < items.len() && 0 <= b < items.len() && key(#[trigger] items[a]) == key(
+                #[trigger] items[b],
+            ) ==> items[a] == items[b]
+    }
 }
 
 /// The lowering sorts a list, and gives a list of one for a value alone, which

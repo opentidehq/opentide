@@ -1,17 +1,18 @@
 //! The functions of lists that have code: `GREATEST`, `LEAST`, `MV_UNION`,
 //! `MV_SORT` and `MV_SLICE`.
 //!
-//! Verus: pending #5242
+//! Verus: proved, in `lists_proof`.
 
 use opentide_esql::reading::Expr;
 
-use super::expr::{Lower, Rank, Stands, pure, terms, uppercase, whole};
+use super::expr::{Lower, Rank, Stands, whole};
 #[cfg(verus_keep_ghost)]
 use super::fits::{fits_64, gives_call, keeps, mapping_of};
 #[cfg(verus_keep_ghost)]
 use super::lists_proof::{
-    Ordered, Sliced, United, kept_if_some, lemma_above_none, lemma_listing, lemma_mv_slice,
-    lemma_mv_sort, lemma_mv_union, lemma_no_count, nothing_if_empty,
+    Furthest, Ordered, Sliced, United, all_are, asks_there, kept_if_some, lemma_above_none,
+    lemma_choose_no_value, lemma_extreme, lemma_listing, lemma_mv_slice, lemma_mv_sort,
+    lemma_mv_union, lemma_no_count, lemma_ranks_more, nothing_if_empty, ranks, typed_together,
 };
 use super::once::{bound, held, held_one};
 #[cfg(verus_keep_ghost)]
@@ -52,47 +53,131 @@ use vstd::prelude::*;
 impl Lower<'_> {
     /// `GREATEST` and `LEAST`: of all values of all arguments, where each is
     /// there.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
+        requires
+            function@ == "greatest"@ || function@ == "least"@,
         ensures
             keeps(*old(self), *final(self)),
             r matches Some(v) ==> gives_call(*old(self), v, function@, args@, stands),
     )]
     pub(super) fn extreme(&mut self, function: &str, args: &[Expr], stands: Stands) -> Option<Val> {
+        proof_decl! { let ghost before = *self; }
         let given = self.values(args, stands);
         if given.is_empty() {
             return None;
         }
-        let mut ty = given[0].ty;
+        let ty = type_of_all(&given);
+        let rank = self.first_ranked(&given);
+        proof_decl! { let ghost first = given@; }
+        let (given, held) = held(given);
+        let there = presents(&given);
+        let least = function == "least";
+        let parts = terms_of(&given);
+        let asked = terms_of(&given);
+        proof_decl! {
+            let ghost now = given@;
+            let ghost checks = there@;
+            let ghost listed = parts@;
+            let ghost boxed_over = asked@;
+        }
+        let boxed = crate::index::pure(if least { "LEAST" } else { "GREATEST" }, asked);
+        let all = Term::call("list_concat", parts);
+        proof! { lemma_listing(all, "list_concat"@, listed); }
+        proof_decl! { let ghost joined = all; }
+        let taken = vec![all];
+        proof_decl! { let ghost by = taken@; }
+        let sorted = Term::call("list_sort", taken);
+        proof! {
+            lemma_listing(sorted, "list_sort"@, by);
+            assert(by =~= seq![joined]);
+        }
+        proof_decl! { let ghost in_order = sorted; }
+        let end = whole(if least { 0 } else { -1 });
+        proof_decl! { let ghost place = end; }
+        let taken = vec![sorted, end];
+        proof_decl! { let ghost at = taken@; }
+        let of = Term::call("get", taken);
+        proof! {
+            lemma_listing(of, "get"@, at);
+            assert(at =~= seq![in_order, place]);
+        }
+        proof_decl! { let ghost picked = of; }
+        let every = Predicate::all(there);
+        proof_decl! { let ghost asked_all = every; }
+        let cases = vec![(every, of)];
+        proof_decl! { let ghost all_cases = cases@; }
+        let of = Term::choose(cases, None);
+        proof! {
+            assert(all_cases =~= seq![(asked_all, picked)]);
+            lemma_choose_no_value(of);
+        }
+        proof_decl! {
+            let ghost own = of;
+            let ghost other = boxed;
+            let ghost how = rank;
+        }
+        let chosen = match rank {
+            Rank::Own => of,
+            Rank::Other => boxed,
+            Rank::Open(why) => Term::open(&why, of, boxed),
+        };
+        proof_decl! {
+            let ghost made = chosen;
+            let ghost kept = held@;
+        }
+        let term = bound(chosen, held);
+        let r = Val::one(term, ty);
+        proof! {
+            let t = Furthest {
+                given: first,
+                now,
+                held: kept,
+                checks,
+                parts: listed,
+                asked: boxed_over,
+                all: joined,
+                sorted: in_order,
+                place,
+                picked,
+                every: asked_all,
+                own,
+                boxed: other,
+                how,
+                body: made,
+            };
+            lemma_extreme(before, function@, args@, stands, t, r);
+        }
+        Some(r)
+    }
+
+    /// How the values of the first of some that does not go by its own order
+    /// are ranked.
+    #[verus_spec(r =>
+        ensures
+            ranks(r, of@),
+    )]
+    fn first_ranked(&self, of: &[Val]) -> Rank {
         let mut rank = Rank::Own;
         let mut i = 0;
-        while i < given.len() {
-            if ty != given[i].ty {
-                ty = ty.with(given[i].ty);
+        #[cfg_attr(
+            verus_keep_ghost,
+            verus_spec(
+                invariant
+                    i <= of@.len(),
+                    ranks(rank, of@.take(i as int)),
+                decreases of@.len() - i,
+            )
+        )]
+        while i < of.len() {
+            proof_decl! { let ghost before = rank; }
+            if matches!(rank, Rank::Own) {
+                rank = self.ranked(&of[i]);
             }
-            // The first of them that does not go by its own order.
-            if matches!(rank, Rank::Own) && !given[i].literal() {
-                rank = self.rank(&given[i]);
-            }
+            proof! { lemma_ranks_more(before, rank, of@, i as int); }
             i += 1;
         }
-        let (given, held) = held(given);
-        let mut there = Vec::new();
-        let mut boxed = Vec::new();
-        let mut i = 0;
-        while i < given.len() {
-            there.push(Predicate::present(given[i].term.again()));
-            boxed.push(given[i].term.again());
-            i += 1;
-        }
-        let boxed = Term::boxed(pure(&uppercase(function), boxed));
-        let all = Term::call("list_concat", terms(given));
-        let sorted = Term::call("list_sort", vec![all]);
-        let end = whole(if function == "least" { 0 } else { -1 });
-        let of = Term::call("get", vec![sorted, end]);
-        let of = Term::choose(vec![(Predicate::all(there), of)], None);
-        Some(Val::one(bound(rank.choose(of, boxed), held), ty))
+        proof! { assert(of@.take(of@.len() as int) =~= of@); }
+        rank
     }
 
     /// `MV_UNION`.
@@ -444,4 +529,97 @@ fn some_here(of: Term, ty: Ty) -> Val {
         ty,
         one: false,
     }
+}
+
+/// The type of some values together.
+#[verus_verify]
+#[verus_spec(r =>
+    requires
+        of@.len() > 0,
+    ensures
+        typed_together(r, of@),
+)]
+fn type_of_all(of: &[Val]) -> Ty {
+    let mut ty = of[0].ty;
+    let mut i = 0;
+    #[cfg_attr(
+        verus_keep_ghost,
+        verus_spec(
+            invariant
+                i <= of@.len(),
+                of@.len() > 0,
+                forall|f: Ty| #[trigger]
+                    all_are(of@, f) ==> (ty is Null || ty == f) && forall|j: int|
+                        0 <= j < i && !((#[trigger] of@[j]).ty is Null) ==> ty == f,
+            decreases of@.len() - i,
+        )
+    )]
+    while i < of.len() {
+        proof_decl! { let ghost before = ty; }
+        if !same_type(ty, of[i].ty) {
+            ty = ty.with(of[i].ty);
+        }
+        proof! {
+            assert forall|f: Ty| #[trigger] all_are(of@, f) implies (ty is Null || ty == f)
+                && forall|j: int|
+                0 <= j < i + 1 && !((#[trigger] of@[j]).ty is Null) ==> ty == f by {
+                assert(of@[i as int].ty is Null || of@[i as int].ty == f);
+                assert(before is Null || before == f);
+            }
+        }
+        i += 1;
+    }
+    ty
+}
+
+/// Whether two types are one.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == (a == b),
+)]
+fn same_type(a: Ty, b: Ty) -> bool {
+    match a {
+        Ty::Unknown => matches!(b, Ty::Unknown),
+        Ty::Null => matches!(b, Ty::Null),
+        Ty::Bool => matches!(b, Ty::Bool),
+        Ty::Int => matches!(b, Ty::Int),
+        Ty::Long => matches!(b, Ty::Long),
+        Ty::Double => matches!(b, Ty::Double),
+        Ty::Text => matches!(b, Ty::Text),
+        Ty::Time => matches!(b, Ty::Time),
+        Ty::Span => matches!(b, Ty::Span),
+        Ty::Ip => matches!(b, Ty::Ip),
+        Ty::Version => matches!(b, Ty::Version),
+        Ty::Vector => matches!(b, Ty::Vector),
+        Ty::Summary => matches!(b, Ty::Summary),
+        Ty::Other => matches!(b, Ty::Other),
+    }
+}
+
+/// Whether each of some values is there.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r@.len() == of@.len(),
+        forall|i: int| 0 <= i < of@.len() ==> asks_there(#[trigger] r@[i], of@[i].term),
+)]
+fn presents(of: &[Val]) -> Vec<Predicate> {
+    let mut there: Vec<Predicate> = Vec::with_capacity(of.len());
+    let mut i = 0;
+    #[cfg_attr(
+        verus_keep_ghost,
+        verus_spec(
+            invariant
+                i <= of@.len(),
+                there@.len() == i,
+                forall|j: int| 0 <= j < i ==> asks_there(#[trigger] there@[j], of@[j].term),
+            decreases of@.len() - i,
+        )
+    )]
+    while i < of.len() {
+        there.push(Predicate::present(of[i].term.again()));
+        i += 1;
+    }
+    there
 }
