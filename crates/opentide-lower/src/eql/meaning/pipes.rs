@@ -9,19 +9,33 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use super::column_of;
+use super::conditions::{constant, constants, order_of};
+#[cfg(verus_keep_ghost)]
+use super::values::literal_in;
+#[cfg(verus_keep_ghost)]
+use super::{Asked, column_of};
+#[cfg(verus_keep_ghost)]
+use crate::index::Order;
+#[cfg(verus_keep_ghost)]
+use crate::indexed::compared as in_order_of;
 #[cfg(verus_keep_ghost)]
 use crate::told::rows::{is_sorted, stands};
 #[cfg(verus_keep_ghost)]
+use crate::told::{one_meets, plain};
+#[cfg(verus_keep_ghost)]
 use opentide_eql::reading::{Asks, Expr, Pipe, Says, Sign};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Ask, Env, Fate, Table, is_order};
+use opentide_semantics::env::{Ask, Env, Fate, Table, is_order, taken as word_taken, taken_if};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::{reply, said_of_all};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text, Value, column, one};
+use opentide_semantics::module::Op;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::words::{Dir, Place};
+use opentide_semantics::test::compare;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Record, Text, Value, column, listed, one};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::{Case, Dir, Place};
 use vstd::prelude::*;
 
 verus! {
@@ -53,7 +67,7 @@ pub ghost enum Fixed {
     /// It reads the events.
     Never,
     /// Not said here: it takes the index mapping (an optional field), or computing
-    /// what Elasticsearch computes (such as `1 == 1.0` or `length("ab") == 2`).
+    /// what Elasticsearch computes (such as `length("ab") == 2` or `1 + 1 == 2`).
     Unsaid,
 }
 
@@ -92,67 +106,124 @@ pub open spec fn reads(e: Expr) -> bool
     }
 }
 
-/// The number that a text of digits writes; `None` for any other text.
-pub open spec fn whole(text: Text) -> Option<nat>
-    decreases text.len(),
+/// What a comparison is asked of before any event is read: any one, since a comparison of
+/// two literals reads nothing of it (`lemma_constants_read_nothing`).
+pub open spec fn before_events() -> Asked {
+    arbitrary()
+}
+
+/// A comparison of two literals, a number with its sign among them, as Elasticsearch
+/// settles it when it plans the query: what it answers of every event (`constants`).
+///
+/// Measured on 9.5.6, of five events, with `head 1`: `true` keeps the latest, as `any where
+/// true` does; `false` and no answer keep the first that the other part of an `or` finds;
+/// `not` keeps the latest of `false`, and nothing of no answer. True: `1.5 == 1.50`,
+/// `-1.5 == -1.50`, `1 == 1.0`, `1.5 < 2.5`, `-0 == 0`, `1e-400 == 0`,
+/// `9007199254740993 == 9007199254740992.0`, `0.1 == 0.1000000000000000055511151231257827`,
+/// `"a" < "b"`, `"B" < "a"`, `false < true`, `null != 1.5`. False: `2.5 <= 1.5`,
+/// `0 == -0.0`, `-1e-400 == 0`, `1.5 != 1.50`, `"b" < "a"`, `true < false`,
+/// `9007199254740993 == 9007199254740992`. No answer: `1 == "1"`, `true == 1`, `"a" < 1`,
+/// `1.5 < null`. Of 2,000 random comparisons of two literals (`null`, truth values, texts
+/// of `aAbB0 éz😀｡`, whole numbers and doubles with and without a sign, up to `2^63 - 1`
+/// and `1e308`), each asked as `any where c` and `any where not (c)`, 1,904 are as
+/// `constants` says and 77 are orders of a text with a character above U+FFFF (`paired`);
+/// 19 Elasticsearch refuses, as it refuses `-4.9e-324` (`double overflow`).
+pub open spec fn compared(left: Expr, sign: Sign, right: Expr) -> Settled {
+    let q = before_events();
+    match constants(q, constant(q, left), sign, constant(q, right)) {
+        Some(true) => Settled::True,
+        Some(false) => Settled::False,
+        None => Settled::Null,
+    }
+}
+
+/// Whatever a comparison of two values is asked of, `constants` says the same of it: the
+/// one thing it reads there is how texts and times are in order, which no option changes.
+pub proof fn lemma_constants_read_nothing(q: Asked, other: Asked, a: Value, sign: Sign, b: Value)
+    ensures
+        constants(q, a, sign, b) == constants(other, a, sign, b),
 {
-    if text.len() == 0 || !('0' <= text.last() <= '9') {
-        None
-    } else if text.len() == 1 {
-        Some((text.last() as int - '0' as int) as nat)
-    } else {
-        match whole(text.drop_last()) {
-            Some(before) => Some((before * 10 + (text.last() as int - '0' as int)) as nat),
-            None => None,
-        }
+    if !(sign is Eq) && !(sign is Ne) {
+        let op = match order_of(sign) {
+            Order::Lt => Op::Lt,
+            Order::Le => Op::Le,
+            Order::Gt => Op::Gt,
+            Order::Ge => Op::Ge,
+        };
+        lemma_order_reads_nothing(q, other, op, a, b);
     }
 }
 
-/// Whether what is written is a literal that is compared here.
-pub open spec fn literal(says: Says) -> bool {
-    says is Null || says is Bool || says is Text || says is Number
-}
-
-/// Whether two equal or two unequal values meet a comparison, `below` where the
-/// first is the lesser one.
-pub open spec fn meets(sign: Sign, equal: bool, below: bool) -> Settled {
-    let holds = match sign {
-        Sign::Eq => equal,
-        Sign::Ne => !equal,
-        Sign::Lt => below,
-        Sign::Le => below || equal,
-        Sign::Gt => !below && !equal,
-        Sign::Ge => !below,
-    };
-    if holds {
-        Settled::True
-    } else {
-        Settled::False
+/// An order of two values, as a comparison of constants asks it, takes nothing of what
+/// it is asked of.
+proof fn lemma_order_reads_nothing(q: Asked, other: Asked, op: Op, a: Value, b: Value)
+    requires
+        op is Lt || op is Le || op is Gt || op is Ge,
+    ensures
+        in_order_of(q.env, q.own, op, a, b) == in_order_of(other.env, other.own, op, a, b),
+{
+    hide(compare);
+    let test = plain(op, Case::Exact);
+    let (items, values) = (listed(one(a)), seq![b]);
+    if in_order_of(q.env, q.own, op, a, b) {
+        let (i, j) = choose|i: int, j: int|
+            0 <= i < items.len() && 0 <= j < values.len() && #[trigger] compare(
+                q.env,
+                q.own,
+                test,
+                items[i],
+                values[j],
+            ) is True;
+        lemma_plain_order(q, other, op, items[i], values[j]);
+        assert(one_meets(other.env, other.own, op, Case::Exact, a, values));
+    }
+    if in_order_of(other.env, other.own, op, a, b) {
+        let (i, j) = choose|i: int, j: int|
+            0 <= i < items.len() && 0 <= j < values.len() && #[trigger] compare(
+                other.env,
+                other.own,
+                test,
+                items[i],
+                values[j],
+            ) is True;
+        lemma_plain_order(q, other, op, items[i], values[j]);
+        assert(one_meets(q.env, q.own, op, Case::Exact, a, values));
     }
 }
 
-/// A comparison of two literals. Measured: `null == null` is true and `null == 1`
-/// false; `<` and its like with `null` have no answer; texts differ by letter case.
-/// Which of two texts comes first, and numbers that aren't whole, are not said here.
-pub open spec fn compared(left: Says, sign: Sign, right: Says) -> Settled {
-    let equality = sign is Eq || sign is Ne;
-    if left is Null || right is Null {
-        if equality {
-            meets(sign, left is Null && right is Null, false)
-        } else {
-            Settled::Null
-        }
-    } else {
-        match (left, right) {
-            (Says::Bool(a), Says::Bool(b)) if equality => meets(sign, a == b, false),
-            (Says::Text(a), Says::Text(b)) if equality => meets(sign, a@ == b@, false),
-            (Says::Number(a), Says::Number(b)) => match (whole(a@), whole(b@)) {
-                (Some(x), Some(y)) => meets(sign, x == y, x < y),
-                _ => Settled::Unsaid,
-            },
-            _ => Settled::Unsaid,
-        }
-    }
+/// The same of two values.
+#[verifier::spinoff_prover]
+proof fn lemma_plain_order(q: Asked, other: Asked, op: Op, x: Value, y: Value)
+    requires
+        op is Lt || op is Le || op is Gt || op is Ge,
+    ensures
+        compare(q.env, q.own, plain(op, Case::Exact), x, y) == compare(
+            other.env,
+            other.own,
+            plain(op, Case::Exact),
+            x,
+            y,
+        ),
+{
+    let p = plain(op, Case::Exact);
+    assert(word_taken(q.env, p.case) == word_taken(other.env, p.case));
+    assert(taken_if(q.env, p.convert) == taken_if(other.env, p.convert));
+}
+
+/// Whether a side is a text with a character above U+FFFF, which Java writes as two units.
+/// Elasticsearch puts texts in the order of those units, in which such a character comes
+/// before U+E000 to U+FFFF, and `constants` in the order of the characters: an order of such
+/// a text is not said here. Measured on 9.5.6: `"😀" < "｡"` is true, `"｡" < "😀"` false.
+pub open spec fn paired(of: Expr) -> bool {
+    of.says matches Says::Text(text) && exists|i: int|
+        0 <= i < text@.len() && #[trigger] text@[i] > '\u{FFFF}'
+}
+
+/// Whether a side is a literal that is compared here: `null`, a truth value, a text, or a
+/// number with or without a sign that Elasticsearch reads as a `long` or a `double`.
+/// Another, such as `9223372036854775808`, is not said here.
+pub open spec fn literal(of: Expr) -> bool {
+    literal_in(of) is Some
 }
 
 /// What is known of a condition before an event is read. Measured: a false part
@@ -199,11 +270,8 @@ pub open spec fn settled(e: Expr) -> Settled
         } else {
             Settled::False
         },
-        Says::Compare(left, sign, right) if literal(left.says) && literal(right.says) => compared(
-            left.says,
-            sign,
-            right.says,
-        ),
+        Says::Compare(left, sign, right) if literal(*left) && literal(*right) && !(!(sign is Eq
+            || sign is Ne) && (paired(*left) || paired(*right))) => compared(*left, sign, *right),
         _ => if reads(e) {
             Settled::Reads
         } else {
@@ -281,6 +349,19 @@ pub open spec fn ordered_by(clock: Clock, of: Found, row: Record) -> Seq<Value> 
 pub open spec fn in_order(clock: Clock, of: Found, rows: Table, order: Seq<int>) -> bool {
     &&& is_order(order, rows.len())
     &&& is_sorted(rows, order, ways(clock, of), |row: Record| ordered_by(clock, of, row))
+}
+
+/// Whether no row has a column `$place`. No event has one: Elasticsearch allows a field
+/// `$place` (measured on 9.5.6: an index maps it as a `long`, `` any where `$place` == 7 ``
+/// finds the event that has 7, and the event comes back with it in its `_source`), but the
+/// column of a field has its first `$` doubled (`column_of`), so that field is the column
+/// `$$place`, and an event's one other column is `$time`. So this leaves out no event; of
+/// sequences, what says the columns of their rows says it. A statement of what the pipes
+/// keep may take it of the rows before them.
+pub open spec fn unplaced(rows: Table) -> bool {
+    forall|i: int, k: int|
+        0 <= i < rows.len() && 0 <= k < rows[i].row.len() ==> (#[trigger] rows[i].row[k]).0
+            != "$place"@
 }
 
 /// The places that are kept, from `lo` and before `hi`.
