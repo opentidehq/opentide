@@ -300,6 +300,7 @@ impl Work<'_, '_> {
                     assert(key@ == mine[one.place as int]);
                     lemma_in_category(*self, meets, of_column, key@, one.name@);
                     lemma_filter(plan, input, meets, names, was, is);
+                    assert forall|w: World, row: Record| #[trigger] is(w, row) == self.key_met(mine, asked@, i as int, w, row) by {}
                     now = both(was, is);
                     assert(is_done_by(one, done@[done@.len() - 1]));
                     assert forall|w: World, row: Record| admits(w.module, w.env) implies #[trigger] now(w, row) == (
@@ -318,7 +319,7 @@ impl Work<'_, '_> {
                         if now(w, row) {
                             if is_done_before(asked@, i as int, done@[d]) {
                                 let k = choose|k: int| 0 <= k < i && is_done_by(#[trigger] asked@[k], done@[d]);
-                                assert(self.meets_keys(mine, asked@, i as int)(w, row));
+                                assert(self.key_met(mine, asked@, k, w, row));
                             } else {
                                 let k = choose|k: int| 0 <= k < asked@.len() && (#[trigger] asked@[k]).step == step
                                     && is_done_by(asked@[k], done@[d]);
@@ -1778,16 +1779,26 @@ impl Work<'_, '_> {
                 )
     }
 
-    /// Whether an event is of the first `n` of some categories, each read by the key of its
-    /// place.
+    /// Whether an event is of the category at place `k`, read by the key of its place.
+    spec fn key_met(
+        self,
+        mine: Seq<Seq<char>>,
+        asked: Seq<KeyedCategory>,
+        k: int,
+        w: World,
+        row: Record,
+    ) -> bool {
+        is_of(
+            asked_at(self.log_of(w), Seq::empty(), row),
+            mine[asked[k].place as int],
+            asked[k].name@,
+        )
+    }
+
+    /// The same of each of the first `n`.
     spec fn meets_keys(self, mine: Seq<Seq<char>>, asked: Seq<KeyedCategory>, n: int) -> Asks {
         |w: World, row: Record|
-            forall|k: int|
-                0 <= k < n ==> is_of(
-                    asked_at(self.log_of(w), Seq::empty(), row),
-                    mine[(#[trigger] asked[k]).place as int],
-                    asked[k].name@,
-                )
+            forall|k: int| 0 <= k < n ==> #[trigger] self.key_met(mine, asked, k, w, row)
     }
 }
 
@@ -1953,11 +1964,7 @@ proof fn lemma_meets_more(
         0 <= n < asked.len(),
     ensures
         work.meets_keys(mine, asked, n + 1)(w, row) == (work.meets_keys(mine, asked, n)(w, row)
-            && is_of(
-            asked_at(work.log_of(w), Seq::empty(), row),
-            mine[asked[n].place as int],
-            asked[n].name@,
-        )),
+            && work.key_met(mine, asked, n, w, row)),
 {
 }
 
@@ -1986,10 +1993,12 @@ proof fn lemma_of_asked(
     let mine = names_of(keys_at(shared, terms[n]));
     let keys = work.meets_keys(mine, asked, asked.len() as int)(w, row);
     if work.of_asked(shared, terms, n)(w, row) {
-        assert forall|k: int| 0 <= k < asked.len() implies is_of(
-            asked_at(log, Seq::empty(), row),
-            mine[(#[trigger] asked[k]).place as int],
-            asked[k].name@,
+        assert forall|k: int| 0 <= k < asked.len() implies #[trigger] work.key_met(
+            mine,
+            asked,
+            k,
+            w,
+            row,
         ) by {
             assert(is_category(asked[k], field, shared, terms));
             let j = asked[k].step as int;
@@ -2009,6 +2018,7 @@ proof fn lemma_of_asked(
             if is_keyed(field, shared, terms[j]) {
                 let k = choose|k: int| 0 <= k < asked.len() && (#[trigger] asked[k]).step == j;
                 assert(is_category(asked[k], field, shared, terms));
+                assert(work.key_met(mine, asked, k, w, row));
             }
         }
     }
@@ -2167,7 +2177,20 @@ impl Work<'_, '_> {
             )
     }
 
-    /// Whether an event meets each of the first `n` that step `step` does not ask itself.
+    /// Whether an event meets the one at place `k`, where step `step` does not ask it itself.
+    spec fn other_met(
+        self,
+        mine: Seq<Seq<char>>,
+        asked: Seq<KeyAsked>,
+        step: int,
+        k: int,
+        w: World,
+        row: Record,
+    ) -> bool {
+        !asks_itself(asked, step, asked[k]) ==> self.meets_one(mine, asked[k])(w, row)
+    }
+
+    /// The same of each of the first `n`.
     spec fn meets_others(
         self,
         mine: Seq<Seq<char>>,
@@ -2176,15 +2199,7 @@ impl Work<'_, '_> {
         n: int,
     ) -> Asks {
         |w: World, row: Record|
-            forall|k: int|
-                0 <= k < n && !asks_itself(asked, step, asked[k]) ==> selects(
-                    asked_at(
-                        self.log_of(w),
-                        seq![((#[trigger] asked[k]).name@, mine[asked[k].place as int])],
-                        row,
-                    ),
-                    *asked[k].part,
-                )
+            forall|k: int| 0 <= k < n ==> #[trigger] self.other_met(mine, asked, step, k, w, row)
     }
 }
 
@@ -2216,10 +2231,7 @@ proof fn lemma_others_more(
             asked,
             step,
             n,
-        )(w, row) && (!asks_itself(asked, step, asked[n]) ==> work.meets_one(mine, asked[n])(
-            w,
-            row,
-        ))),
+        )(w, row) && work.other_met(mine, asked, step, n, w, row)),
 {
 }
 
@@ -2383,18 +2395,13 @@ proof fn lemma_meets_others(
         0 <= n < terms.len(),
         !terms[n].missing,
         0 <= k < asked.len(),
-        !asks_itself(asked, n, asked[k]),
         work.meets_all(shared, terms, n)(w, row),
     ensures
-        selects(
-            asked_at(
-                work.log_of(w),
-                seq![(asked[k].name@, names_of(keys_at(shared, terms[n]))[asked[k].place as int])],
-                row,
-            ),
-            *asked[k].part,
-        ),
+        work.other_met(names_of(keys_at(shared, terms[n])), asked, n, k, w, row),
 {
+    if asks_itself(asked, n, asked[k]) {
+        return;
+    }
     let log = work.log_of(w);
     let one = asked[k];
     assert(is_carried_as(one, shared, terms));
@@ -2455,6 +2462,7 @@ proof fn lemma_meets_each(
             );
         assert(asks_same(shared, terms[n], own, terms[j], i));
     } else {
+        assert(work.other_met(names_of(keys_at(shared, terms[n])), asked, n, k, w, row));
         assert(meets_carried(log, shared, terms[j], i, terms[n], row));
     }
 }
