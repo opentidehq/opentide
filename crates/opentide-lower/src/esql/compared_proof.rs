@@ -41,7 +41,7 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::test::{compare, compared_with};
+use opentide_semantics::test::{compare, compared_with, lemma_compared_ones};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::fold;
 #[cfg(verus_keep_ghost)]
@@ -1206,24 +1206,33 @@ pub(super) proof fn lemma_same_held(w: World, at: Scope, of: Val, r: Val, v: Val
 }
 
 // What a test says ----------------------------------------------------------------
-proof fn lemma_flat_ones(of: Seq<Seq<Value>>, to: Seq<Value>)
+/// A value that no comparison is decided with: none, or a list of nothing.
+spec fn undecided_with(v: Value) -> bool {
+    one(v) is Missing || one(v) == Value::List(Seq::empty())
+}
+
+/// Two tests of one operator and case compare values that are worth the same
+/// alike.
+proof fn lemma_compare_same(
+    e: Env,
+    own: Map<Text, Text>,
+    p: means::Test,
+    other: means::Test,
+    a: Value,
+    b: Value,
+    c: Value,
+    d: Value,
+)
     requires
-        of.len() == to.len(),
-        forall|i: int| 0 <= i < of.len() ==> #[trigger] of[i] == seq![to[i]],
+        p.op == other.op,
+        p.case == other.case,
+        p.convert == other.convert,
+        !(p.op is Cidr),
+        one(a) == one(c) || (undecided_with(a) && undecided_with(c)),
+        one(b) == one(d) || (undecided_with(b) && undecided_with(d)),
     ensures
-        of.flatten() == to,
-    decreases of.len(),
+        compare(e, own, p, a, b) == compare(e, own, other, c, d),
 {
-    reveal_with_fuel(Seq::flatten, 1);
-    if of.len() > 0 {
-        lemma_flat_ones(of.drop_first(), to.drop_first());
-        assert(of.first() == seq![to[0]]) by {
-            assert(of[0] == seq![to[0]]);
-        }
-        assert(of.flatten() =~= to);
-    } else {
-        assert(of.flatten() =~= to);
-    }
 }
 
 /// What a usual test of these says of a value and the values it is read against.
@@ -1254,6 +1263,7 @@ proof fn lemma_test_says(w: World, p: means::Test, single: bool, v: Value, vs: S
             vs,
         ),
 {
+    hide(compare);
     reveal(opentide_semantics::test::test);
     let e = w.env;
     let own = w.module.tokenizers;
@@ -1263,51 +1273,66 @@ proof fn lemma_test_says(w: World, p: means::Test, single: bool, v: Value, vs: S
         Elements::Any
     };
     let against = compared_with(vs, how);
-    let read = vs.map_values(|x: Value| unlisted(x));
-    if single {
-        assert(against =~= read);
-    } else {
-        let parts = vs.map_values(
-            |x: Value|
-                match one(x) {
-                    Value::List(items) => if items.len() == 0 {
-                        seq![Value::Missing]
-                    } else {
-                        items
-                    },
-                    x => seq![x],
-                },
-        );
-        let ones = vs.map_values(|x: Value| one(x));
-        assert forall|i: int| 0 <= i < parts.len() implies #[trigger] parts[i] == seq![ones[i]] by {
-            assert(!(one(vs[i]) is List));
-        }
-        lemma_flat_ones(parts, ones);
-        assert(against =~= ones);
+    if !single {
+        lemma_compared_ones(vs, how);
     }
-    let x = one(v);
-    let tested = if single && x is List {
-        Value::Missing
-    } else {
-        x
-    };
+    assert(against.len() == vs.len());
+    let tested = opentide_semantics::test::tested_as(v, how);
     let ours = vs.map_values(compared_to(e, own, p.op, v));
-    let theirs = against.map_values(|y: Value| compare(e, own, p, tested, y));
-    assert(theirs =~= ours) by {
-        assert forall|i: int| 0 <= i < vs.len() implies #[trigger] theirs[i] == ours[i] by {
-            lemma_one_twice(v);
-            lemma_one_twice(vs[i]);
-        }
+    assert forall|i: int| 0 <= i < vs.len() implies compare(e, own, p, tested, #[trigger] against[i])
+        == ours[i] by {
+        lemma_one_twice(v);
+        lemma_one_twice(vs[i]);
+        lemma_empty_list(v);
+        lemma_empty_list(vs[i]);
+        lemma_compare_same(
+            e,
+            own,
+            p,
+            plain(p.op, Case::Exact),
+            tested,
+            against[i],
+            unlisted(v),
+            unlisted(vs[i]),
+        );
+    }
+    assert forall|f: spec_fn(Value) -> Truth|
+        (forall|i: int| 0 <= i < against.len() ==> f(#[trigger] against[i]) == ours[i]) implies #[trigger] against.map_values(
+        f,
+    ) == ours by {
+        assert(against.map_values(f) =~= ours);
     }
     if tested is Missing && exists|i: int|
         0 <= i < against.len() && (#[trigger] against[i]) is Missing {
         let i = choose|i: int| 0 <= i < against.len() && (#[trigger] against[i]) is Missing;
+        assert forall|j: int| 0 <= j < ours.len() implies #[trigger] ours[j] == Truth::Unknown by {
+            assert(compare(e, own, p, tested, against[j]) == ours[j]);
+            lemma_missing_compared(e, own, p, against[j]);
+        }
         assert(ours[i] == Truth::Unknown);
         assert(ours.contains(Truth::Unknown));
-        assert(!ours.contains(Truth::True)) by {
-            assert forall|j: int| 0 <= j < ours.len() implies ours[j] != Truth::True by {
-                assert(theirs[j] == ours[j]);
-            }
+        assert(!ours.contains(Truth::True));
+    }
+}
+
+/// Nothing is decided with no value.
+proof fn lemma_missing_compared(e: Env, own: Map<Text, Text>, p: means::Test, b: Value)
+    ensures
+        compare(e, own, p, Value::Missing, b) == Truth::Unknown,
+{
+    assert(one(Value::Missing) == Value::Missing);
+}
+
+/// A list of one value that is no list of nothing.
+proof fn lemma_empty_list(v: Value)
+    ensures
+        one(v) matches Value::List(items) ==> (items.len() == 0 ==> one(v) == Value::List(
+            Seq::empty(),
+        )),
+{
+    if let Value::List(items) = one(v) {
+        if items.len() == 0 {
+            assert(items =~= Seq::<Value>::empty());
         }
     }
 }
