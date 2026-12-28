@@ -215,7 +215,6 @@ pub(super) proof fn lemma_dated_call(q: Asked, choosing: bool, e: Expr, c: Call)
     hide(meaning::value);
     hide(meaning::type_of);
     hide(super::fits::agrees_list_functions);
-    hide(super::fits::agrees_text_functions);
     assert(super::fits::agrees_functions(q, e));
     reveal(agrees_date_functions);
 }

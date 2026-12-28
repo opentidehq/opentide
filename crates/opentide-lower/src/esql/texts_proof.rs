@@ -37,7 +37,7 @@ use super::expr::{Lower, Stands};
 use super::fits::{
     agrees_functions, agrees_substring, agrees_text_functions, calls, cols_of, column_in, const_of,
     covered, fits, fits_64, gives_expr, has_code, int_of, keeps, pattern_is_read, shaped, steady,
-    text_in_list, text_of, textual, typed, whole_literal, written_only,
+    text_in_list, text_of, text_where_typed, textual, typed, whole_literal, written_only,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
@@ -50,7 +50,7 @@ use crate::called::how_many;
 #[cfg(verus_keep_ghost)]
 use crate::called::{
     calls as is_call, comes_out, lemma_call_worth, lemma_called, lemma_calls, lemma_option,
-    made_call, of_calls,
+    lemma_one_again, made_call, of_calls,
 };
 #[cfg(verus_keep_ghost)]
 use crate::form::Term;
@@ -80,6 +80,8 @@ use crate::told::{alike, gives, lemma_all_tells, tells, there};
 use crate::told::{lemma_tests_tell, one_meets, plain, tests};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::as_text;
+#[cfg(verus_keep_ghost)]
+use crate::cast::as_kind;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::{pred, term};
 #[cfg(verus_keep_ghost)]
@@ -499,6 +501,29 @@ pub(super) proof fn lemma_greatest_call(r: Term, args: Seq<Term>)
     }
 }
 
+// What a text is read of ---------------------------------------------------------------
+/// The text that a value is read as, by `meaning` and by a module's functions
+/// of texts alike; none of a null or a list.
+pub(super) open spec fn read(v: Value) -> Value {
+    match as_text(v) {
+        Some(s) => Value::Str(s),
+        None => Value::Missing,
+    }
+}
+
+/// What is read of a value that is [`textual`].
+pub(super) proof fn lemma_read(v: Value)
+    requires
+        textual(v),
+    ensures
+        meaning::text_of(v) == read(v),
+        as_text(v) matches Some(s) ==> fits_64(s.len() as int),
+        as_text(v) is None <==> one(v) is Missing || one(v) is List,
+{
+    reveal_strlit("true");
+    reveal_strlit("false");
+}
+
 // `SUBSTRING` ------------------------------------------------------------------------
 /// Where a `SUBSTRING` with a written start begins.
 pub(super) open spec fn begins(v: Value, start: int) -> int {
@@ -509,28 +534,28 @@ pub(super) open spec fn begins(v: Value, start: int) -> int {
             0
         }
     } else {
-        match one(v) {
-            Value::Str(s) => if s.len() + start > 0 {
+        match as_text(v) {
+            Some(s) => if s.len() + start > 0 {
                 s.len() + start
             } else {
                 0
             },
-            _ => 0,
+            None => 0,
         }
     }
 }
 
 /// What `substring` of a module gives of a text, from a place, for so many.
 pub(super) open spec fn cut(v: Value, from: int, count: Option<Value>) -> Value {
-    match one(v) {
-        Value::Str(s) => match count {
+    match as_text(v) {
+        Some(s) => match count {
             None => Value::Str(between(s, Unit::Char, from, s.len() as int)),
             Some(n) => match one(n) {
                 Value::Int(n) => Value::Str(between(s, Unit::Char, from, from + n)),
                 _ => Value::Missing,
             },
         },
-        _ => Value::Missing,
+        None => Value::Missing,
     }
 }
 
@@ -569,8 +594,9 @@ pub(super) proof fn lemma_substring_rest(
     assert(ones =~= seq![one(v), Value::Int(from)]);
     assert(ones[0] == one(v));
     assert(ones[1] == Value::Int(from));
-    if one(v) is Str {
-        lemma_chars(one(v)->Str_0);
+    lemma_read(v);
+    if as_text(v) is Some {
+        lemma_chars(as_text(v)->0);
     }
 }
 
@@ -605,8 +631,9 @@ pub(super) proof fn lemma_substring_counted(
     assert(ones[0] == one(v));
     assert(ones[1] == Value::Int(from));
     assert(ones[2] == one(n));
-    if one(v) is Str {
-        lemma_chars(one(v)->Str_0);
+    lemma_read(v);
+    if as_text(v) is Some {
+        lemma_chars(as_text(v)->0);
     }
 }
 
@@ -669,9 +696,10 @@ pub(super) proof fn lemma_from_the_end(
     ensures
         worth(w, from, here, Value::Int(begins(v, start))),
 {
-    let size = match one(v) {
-        Value::Str(s) => Value::Int(s.len() as int),
-        _ => Value::Missing,
+    lemma_read(v);
+    let size = match as_text(v) {
+        Some(s) => Value::Int(s.len() as int),
+        None => Value::Missing,
     };
     let length = means::Function::Length { unit: means::Choice::Set(Unit::Char) };
     assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
@@ -711,9 +739,9 @@ pub(super) proof fn lemma_length_of(e: Env, v: Value, inner: spec_fn(int, Value)
             false,
             inner,
         ) == Ok::<Value, Stop>(
-            match one(v) {
-                Value::Str(s) => Value::Int(s.len() as int),
-                _ => Value::Missing,
+            match as_text(v) {
+                Some(s) => Value::Int(s.len() as int),
+                None => Value::Missing,
             },
         ),
 {
@@ -722,8 +750,9 @@ pub(super) proof fn lemma_length_of(e: Env, v: Value, inner: spec_fn(int, Value)
     let ones = seq![v].map_values(|x: Value| one(x));
     assert(ones =~= seq![one(v)]);
     assert(ones[0] == one(v));
-    if one(v) is Str {
-        lemma_chars(one(v)->Str_0);
+    lemma_read(v);
+    if as_text(v) is Some {
+        lemma_chars(as_text(v)->0);
     }
 }
 
@@ -950,6 +979,7 @@ pub(super) proof fn lemma_substring_call(
     ensures
         worth(w, r, here, cut(v, begins(v, start), count)),
 {
+    lemma_read(v);
     let b = begins(v, start);
     assert(fits_64(b));
     let values = cut_of(v, b, count);
@@ -1472,6 +1502,7 @@ pub(super) proof fn lemma_substring_covered(q: Asked, choosing: bool, e: Expr, c
         },
 {
     hide(meaning::value);
+    reveal(agrees_text_functions);
     function_names!();
     assert(agrees_functions(q, e));
 }
@@ -1499,8 +1530,9 @@ pub(super) proof fn lemma_substring_cut(q: Asked, c: Call, v0: Value, v2: Option
         begins(v0, start),
         v2,
     ) by {
-        match one(v0) {
-            Value::Str(s) => {
+        lemma_read(v0);
+        match as_text(v0) {
+            Some(s) => {
                 let b = begins(v0, start);
                 let m = meaning::between_ends(
                     if start > 0 {
@@ -1521,7 +1553,7 @@ pub(super) proof fn lemma_substring_cut(q: Asked, c: Call, v0: Value, v2: Option
                     }
                 }
             },
-            _ => {},
+            None => {},
         }
     }
 }
@@ -1592,9 +1624,9 @@ pub(super) proof fn lemma_algorithm_word(name: Text, a: Algorithm)
 
 /// What `HASH` gives of a value.
 pub(super) open spec fn digest(a: Algorithm, v: Value) -> Value {
-    match one(v) {
-        Value::Str(s) => Value::Str(hash(a, s)),
-        _ => Value::Missing,
+    match as_text(v) {
+        Some(s) => Value::Str(hash(a, s)),
+        None => Value::Missing,
     }
 }
 
@@ -1682,12 +1714,14 @@ pub(super) proof fn lemma_hash_value(q: Asked, of: Expr, c: Call, name: Text, a:
         !(c.kind is Aggregate),
         meaning::text_literal(c.args@[0]) == Some(name),
         meaning::algorithm(name) == Some(a),
+        textual(meaning::value(q, c.args@[1])),
     ensures
         meaning::value(q, of) == digest(a, meaning::value(q, c.args@[1])),
         meaning::type_of(q.cols, of) == Ty::Text,
         meaning::single(q.cols, of),
 {
     function_names!();
+    lemma_read(meaning::value(q, c.args@[1]));
     lemma_call_value(q, of, c);
     reveal(meaning::called);
 }
@@ -1795,6 +1829,7 @@ pub(super) proof fn lemma_hash_at(
     hide(typed);
     hide(shaped);
     hide(meaning::value);
+    reveal(agrees_text_functions);
     function_names!();
     lemma_argument(l, l, of, e, c, 1, stands, q, w, at);
     let v = meaning::value(q, args[1]);
@@ -2121,6 +2156,8 @@ pub(super) proof fn lemma_locate_value(q: Asked, of: Expr, c: Call)
         c.name@ == "locate"@,
         c.args@.len() == 2,
         !(c.kind is Aggregate),
+        textual(meaning::value(q, c.args@[0])),
+        textual(meaning::value(q, c.args@[1])),
     ensures
         meaning::value(q, of) == placed(
             meaning::value(q, c.args@[0]),
@@ -2128,6 +2165,8 @@ pub(super) proof fn lemma_locate_value(q: Asked, of: Expr, c: Call)
         ),
 {
     function_names!();
+    lemma_read(meaning::value(q, c.args@[0]));
+    lemma_read(meaning::value(q, c.args@[1]));
     lemma_call_value(q, of, c);
     reveal(meaning::called);
 }
@@ -2216,8 +2255,8 @@ pub(super) proof fn lemma_sized_one(
 
 /// Where a text is in a text, from 1, and 0 where it is not.
 pub(super) open spec fn placed(v: Value, what: Value) -> Value {
-    match (one(v), one(what)) {
-        (Value::Str(s), Value::Str(t)) => Value::Int(
+    match (as_text(v), as_text(what)) {
+        (Some(s), Some(t)) => Value::Int(
             match find(s, t, 0) {
                 Some(at) => at as int + 1,
                 None => 0,
@@ -2234,7 +2273,7 @@ pub(super) proof fn lemma_is_one(one_value: bool, v: Value)
         text_in_list(v),
         one_value ==> !(v is List),
     ensures
-        is_one(one_value, v) <==> one(v) is Str,
+        is_one(one_value, v) <==> as_text(v) is Some,
 {
     match v {
         Value::List(items) => {
@@ -2260,10 +2299,36 @@ pub(super) struct Located {
     pub(super) zero_term: Term,
 }
 
+/// Whether `index_of` is given a value written as a text.
+pub(super) open spec fn converts(of: Val) -> bool {
+    text_of(of) is None && (of.ty is Text || of.ty is Unknown)
+}
+
+/// What `index_of` is given of a value.
+pub(super) open spec fn taken_as(convert: bool, v: Value) -> Value {
+    if convert {
+        as_kind(v, crate::words::Kind::Str, None)
+    } else {
+        v
+    }
+}
+
 /// The terms are those of a `LOCATE` of these two.
-pub(super) open spec fn located(t: Located, of: Val, what: Val, a: Term, b: Term) -> bool {
-    &&& a.formal() == of.term.formal()
-    &&& b.formal() == what.term.formal()
+pub(super) open spec fn located(
+    t: Located,
+    of: Val,
+    what: Val,
+    a: Term,
+    b: Term,
+    of_converted: bool,
+    what_converted: bool,
+) -> bool {
+    &&& forall|w: World, at: Scope, v: Value|
+        #![trigger worth(w, of.term, at, v)]
+        worth(w, of.term, at, v) ==> worth(w, a, at, taken_as(of_converted, v))
+    &&& forall|w: World, at: Scope, v: Value|
+        #![trigger worth(w, what.term, at, v)]
+        worth(w, what.term, at, v) ==> worth(w, b, at, taken_as(what_converted, v))
     &&& forall|p: means::Predicate| #[trigger]
         says(t.there.formal(), p) ==> (p matches means::Predicate::All(ps) && each_says(
             seq![t.first, t.second],
@@ -2293,6 +2358,104 @@ pub(super) open spec fn located(t: Located, of: Val, what: Val, a: Term, b: Term
         ) && other is None)
 }
 
+/// What the terms of a `LOCATE` find in one text is the place of the other.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_found(
+    w: World,
+    at: Scope,
+    t: Located,
+    a: Term,
+    b: Term,
+    x: Value,
+    y: Value,
+    s: Text,
+    n: Text,
+)
+    requires
+        made_call(t.index, means::Function::IndexOf, seq![a, b]),
+        made_call(t.next, means::Function::Add, seq![t.index, t.one_term]),
+        made_call(
+            t.found,
+            means::Function::Coalesce { empty: means::Choice::Set(false) },
+            seq![t.next, t.zero_term],
+        ),
+        forall|w: World, at: Scope| #[trigger] worth(w, t.one_term, at, Value::Int(1)),
+        forall|w: World, at: Scope| #[trigger] worth(w, t.zero_term, at, Value::Int(0)),
+        worth(w, a, at, x),
+        worth(w, b, at, y),
+        one(x) == Value::Str(s),
+        one(y) == Value::Str(n),
+        !(x is Missing),
+        !(y is Missing),
+        fits_64(s.len() as int),
+    ensures
+        worth(
+            w,
+            t.found,
+            at,
+            Value::Int(
+                match find(s, n, 0) {
+                    Some(i) => i as int + 1,
+                    None => 0,
+                },
+            ),
+        ),
+{
+    let out = Value::Int(
+        match find(s, n, 0) {
+            Some(i) => i as int + 1,
+            None => 0,
+        },
+    );
+    let index = match find(s, n, 0) {
+        Some(i) => int_value(i as int),
+        None => Value::Missing,
+    };
+    lemma_find_fits(s, n, 0);
+    let f = means::Function::IndexOf;
+    let pair = seq![x, y];
+    assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
+        call(w.env, f, pair, false, inner) == Ok::<Value, Stop>(index) by {
+        lemma_index_in(w.env, x, y, inner);
+    }
+    lemma_call_worth(w, t.index, f, seq![a, b], at, seq![x, y], index);
+    let next = match index {
+        Value::Int(i) => Value::Int(i + 1),
+        _ => Value::Missing,
+    };
+    assert(worth(w, t.one_term, at, Value::Int(1)));
+    let summed = seq![index, Value::Int(1)];
+    assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
+        call(w.env, means::Function::Add, summed, false, inner) == Ok::<Value, Stop>(next) by {
+        lemma_next_place(w.env, index, inner);
+    }
+    lemma_call_worth(
+        w,
+        t.next,
+        means::Function::Add,
+        seq![t.index, t.one_term],
+        at,
+        seq![index, Value::Int(1)],
+        next,
+    );
+    assert(worth(w, t.zero_term, at, Value::Int(0)));
+    let g = means::Function::Coalesce { empty: means::Choice::Set(false) };
+    let either = seq![next, Value::Int(0)];
+    assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
+        call(w.env, g, either, false, inner) == Ok::<Value, Stop>(out) by {
+        lemma_or_zero(w.env, next, inner);
+    }
+    lemma_call_worth(
+        w,
+        t.found,
+        g,
+        seq![t.next, t.zero_term],
+        at,
+        seq![next, Value::Int(0)],
+        out,
+    );
+}
+
 /// The terms of a `LOCATE` are worth the place, where the values are those the
 /// terms are worth.
 #[verifier::spinoff_prover]
@@ -2304,11 +2467,15 @@ pub(super) proof fn lemma_located_worth(
     what: Val,
     a: Term,
     b: Term,
+    of_converted: bool,
+    what_converted: bool,
     v: Value,
     u: Value,
 )
     requires
-        located(t, of, what, a, b),
+        located(t, of, what, a, b, of_converted, what_converted),
+        !of_converted ==> !(one(v) is Int) && !(one(v) is Bool),
+        !what_converted ==> !(one(u) is Int) && !(one(u) is Bool),
         worth(w, of.term, at, v),
         worth(w, what.term, at, u),
         of.one ==> !(v is List),
@@ -2349,59 +2516,16 @@ pub(super) proof fn lemma_located_worth(
         }
     }
     let out = placed(v, u);
+    lemma_read(v);
+    lemma_read(u);
     if holds {
-        let s = one(v)->Str_0;
-        let n = one(u)->Str_0;
-        let index = match find(s, n, 0) {
-            Some(i) => int_value(i as int),
-            None => Value::Missing,
-        };
-        lemma_find_fits(s, n, 0);
-        assert(fits_64(s.len() as int));
-        assert(worth(w, a, at, v));
-        assert(worth(w, b, at, u));
-        let f = means::Function::IndexOf;
-        let pair = seq![v, u];
-        assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
-            call(w.env, f, pair, false, inner) == Ok::<Value, Stop>(index) by {
-            lemma_index_in(w.env, v, u, inner);
-        }
-        lemma_call_worth(w, t.index, f, seq![a, b], at, seq![v, u], index);
-        let next = match index {
-            Value::Int(i) => Value::Int(i + 1),
-            _ => Value::Missing,
-        };
-        assert(worth(w, t.one_term, at, Value::Int(1)));
-        let summed = seq![index, Value::Int(1)];
-        assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
-            call(w.env, means::Function::Add, summed, false, inner) == Ok::<Value, Stop>(next) by {
-            lemma_next_place(w.env, index, inner);
-        }
-        lemma_call_worth(
-            w,
-            t.next,
-            means::Function::Add,
-            seq![t.index, t.one_term],
-            at,
-            seq![index, Value::Int(1)],
-            next,
-        );
-        assert(worth(w, t.zero_term, at, Value::Int(0)));
-        let g = means::Function::Coalesce { empty: means::Choice::Set(false) };
-        let either = seq![next, Value::Int(0)];
-        assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
-            call(w.env, g, either, false, inner) == Ok::<Value, Stop>(out) by {
-            lemma_or_zero(w.env, next, inner);
-        }
-        lemma_call_worth(
-            w,
-            t.found,
-            g,
-            seq![t.next, t.zero_term],
-            at,
-            seq![next, Value::Int(0)],
-            out,
-        );
+        let s = as_text(v)->0;
+        let n = as_text(u)->0;
+        let x = taken_as(of_converted, v);
+        let y = taken_as(what_converted, u);
+        lemma_taken(of_converted, v);
+        lemma_taken(what_converted, u);
+        lemma_found(w, at, t, a, b, x, y, s, n);
     }
     lemma_choose_one(w, t.made, t.there, t.found, at, holds, out);
 }
@@ -2428,7 +2552,7 @@ pub(super) proof fn lemma_locate(
         keeps(l, second_state),
         gives_expr(second_state, what, args[1], stands),
         held_as(seq![of, what], values, held),
-        located(t, values[0], values[1], a, b),
+        located(t, values[0], values[1], a, b, converts(of), converts(what)),
         r.ty == Ty::Int,
         r.one,
         plainly(r.term.formal()),
@@ -2512,7 +2636,7 @@ pub(super) proof fn lemma_locate_at(
         keeps(l, second_state),
         gives_expr(second_state, what, args[1], stands),
         held_as(seq![of, what], values, held),
-        located(t, values[0], values[1], a, b),
+        located(t, values[0], values[1], a, b, converts(of), converts(what)),
         forall|w: World, at: Scope, kept: Seq<Value>, v: Value| #[trigger]
             premises(w, t.made, held, at, kept, v) ==> stays_worth(w, r.term, at, v),
         e.says == Says::Call(c),
@@ -2529,6 +2653,7 @@ pub(super) proof fn lemma_locate_at(
     hide(typed);
     hide(shaped);
     hide(meaning::value);
+    reveal(agrees_text_functions);
     function_names!();
     lemma_argument(l, l, of, e, c, 0, stands, q, w, at);
     lemma_argument(l, second_state, what, e, c, 1, stands, q, w, at);
@@ -2540,6 +2665,16 @@ pub(super) proof fn lemma_locate_at(
         assert(arg(0) == v);
         assert(arg(1) == u);
     }
+    assert(text_where_typed(meaning::type_of(q.cols, args[0]), v) && text_where_typed(
+        meaning::type_of(q.cols, args[1]),
+        u,
+    )) by {
+        let arg = |i: int| meaning::value(q, c.args@[i]);
+        assert(arg(0) == v);
+        assert(arg(1) == u);
+    }
+    lemma_unconverted(q, of, args[0]);
+    lemma_unconverted(q, what, args[1]);
     lemma_locate_value(q, e, c);
     let out = placed(v, u);
     let asked = seq![of, what];
@@ -2560,9 +2695,55 @@ pub(super) proof fn lemma_locate_at(
     ) by {
         assert(worth(w, values[0].term, here, seq![v, u][0]));
         assert(worth(w, values[1].term, here, seq![v, u][1]));
-        lemma_located_worth(w, here, t, values[0], values[1], a, b, v, u);
+        lemma_located_worth(
+            w,
+            here,
+            t,
+            values[0],
+            values[1],
+            a,
+            b,
+            converts(of),
+            converts(what),
+            v,
+            u,
+        );
     }
     assert(premises(w, t.made, held, at, kept, out));
+}
+
+/// What `index_of` is given is the text that is read of a value, where it has
+/// one.
+pub(super) proof fn lemma_taken(convert: bool, v: Value)
+    requires
+        textual(v),
+        text_in_list(v),
+        as_text(v) is Some,
+        !convert ==> !(one(v) is Int) && !(one(v) is Bool),
+    ensures
+        one(taken_as(convert, v)) == Value::Str(as_text(v)->0),
+{
+    lemma_one_again(v);
+    if let Value::List(items) = v {
+        if items.len() == 1 {
+            assert(one(v) == one(items[0]));
+        }
+    }
+}
+
+/// What is not written as a text for `index_of` has no number and no truth value
+/// that would be read as one.
+pub(super) proof fn lemma_unconverted(q: Asked, of: Val, e: Expr)
+    requires
+        shaped(q.cols, of, e),
+        text_where_typed(meaning::type_of(q.cols, e), meaning::value(q, e)),
+    ensures
+        !converts(of) ==> !(one(meaning::value(q, e)) is Int) && !(one(meaning::value(q, e)) is Bool),
+{
+    if text_of(of) is Some {
+        reveal_with_fuel(meaning::value, 2);
+        assert(e.says matches Says::Text(Some(_)));
+    }
 }
 
 // `REPLACE` --------------------------------------------------------------------------
@@ -2595,8 +2776,8 @@ pub(super) open spec fn swapping(case: Case) -> means::Function {
 
 /// What `REPLACE` gives of a value.
 pub(super) open spec fn swapped_in(v: Value, what: Text, case: Case, new: Text) -> Value {
-    match one(v) {
-        Value::Str(s) => match regex_matches(
+    match as_text(v) {
+        Some(s) => match regex_matches(
             Dialect::Java,
             what,
             Seq::empty(),
@@ -2607,7 +2788,7 @@ pub(super) open spec fn swapped_in(v: Value, what: Text, case: Case, new: Text) 
             Some(found) => Value::Str(rewritten(s, found, new, 0, false)),
             None => Value::Missing,
         },
-        _ => Value::Missing,
+        None => Value::Missing,
     }
 }
 
@@ -2711,6 +2892,13 @@ pub(super) proof fn lemma_replace_call(
     assert(ones[0] == one(v));
     assert(ones[1] == Value::Str(what));
     assert(ones[2] == Value::Str(new));
+    lemma_read(v);
+    if one(v) is List {
+        assert(as_text(v) is None);
+    } else {
+        lemma_one_again(v);
+        assert(as_text(one(v)) == as_text(v));
+    }
 }
 
 /// What `meaning` says of a `REPLACE` whose pattern and new text are written.
@@ -2723,6 +2911,7 @@ pub(super) proof fn lemma_replace_value(q: Asked, of: Expr, c: Call, written: Te
         meaning::text_literal(c.args@[1]) == Some(written),
         meaning::text_literal(c.args@[2]) == Some(new),
         !new.contains('\\'),
+        textual(meaning::value(q, c.args@[0])),
         pattern_is_read(q, c, meaning::value(q, c.args@[0])),
     ensures
         meaning::value(q, of) == swapped_in(
@@ -2734,6 +2923,7 @@ pub(super) proof fn lemma_replace_value(q: Asked, of: Expr, c: Call, written: Te
         meaning::value(q, c.args@[2]) == Value::Str(new),
 {
     function_names!();
+    lemma_read(meaning::value(q, c.args@[0]));
     lemma_call_value(q, of, c);
     reveal(meaning::called);
 }
@@ -2860,6 +3050,7 @@ pub(super) proof fn lemma_replace_at(
     hide(typed);
     hide(shaped);
     hide(meaning::value);
+    reveal(agrees_text_functions);
     function_names!();
     lemma_argument(l, second, t.of, e, c, 0, stands, q, w, at);
     lemma_argument(l, l, t.by, e, c, 2, stands, q, w, at);

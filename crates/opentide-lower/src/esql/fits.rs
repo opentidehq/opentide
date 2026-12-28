@@ -19,10 +19,12 @@ use opentide_semantics::canonical::get;
 use opentide_semantics::env::{Env, Scope};
 use opentide_semantics::formed::admits;
 use opentide_semantics::function::{different, present, trimmed_end};
-use opentide_semantics::json as formal;
+use opentide_semantics::json::{self as formal, as_text};
 use opentide_semantics::meaning::World;
 use opentide_semantics::number::{Operation, arithmetic, divide, is_finite};
-use opentide_semantics::text::{Asks, digits_value, leading, read_number, regex_matches, starts};
+use opentide_semantics::text::{
+    Asks, digits_value, int_text, leading, read_number, regex_matches, starts,
+};
 use opentide_semantics::truth::{Truth, not};
 use opentide_semantics::unicode::unicode_space;
 use opentide_semantics::value::{Text, Value, column, key, listed, one};
@@ -1056,9 +1058,15 @@ pub(super) open spec fn filled_row(
 }
 
 // Where the two differ: the functions of texts, lists and dates ---------------------
-/// Whether a value is a text, or none, to a function of texts.
+/// Whether a value is a text to a function of texts, a number or a truth value
+/// that is read as one, or none.
 pub(super) open spec fn textual(v: Value) -> bool {
-    one(v) is Missing || one(v) is List || (one(v) matches Value::Str(s) && fits_64(s.len() as int))
+    match one(v) {
+        Value::Missing | Value::List(_) | Value::Bool(_) => true,
+        Value::Str(s) => fits_64(s.len() as int),
+        Value::Int(n) => fits_64(int_text(n).len() as int),
+        _ => false,
+    }
 }
 
 /// Whether the values of a call of these functions are read alike.
@@ -1085,13 +1093,21 @@ pub(super) open spec fn has_code(name: Text) -> bool {
         == "least"@ || name == "date_extract"@ || name == "day_name"@ || name == "month_name"@
 }
 
-/// The lowering's functions of texts read a number, a truth value or a time as
-/// the text it prints, where `meaning` has no value: `SUBSTRING(x, 1)` of a
-/// number. The engine takes a `keyword` only. Further:
+/// The functions of texts are proved for texts, whole numbers and truth values,
+/// which `meaning` and the module both read as their text. Left out:
 ///
+/// - A fraction. A document keeps its text (`1.50`), which the value does not
+///   say, so `meaning` asks the engine. The module reads the shortest text of the
+///   number: `SUBSTRING(c, -1)` where a `keyword` field holds `1.50`. This
+///   differs, and is open (#5242).
+/// - A time, an address or a span, which Elasticsearch refuses there
+///   (`LOCATE(TO_IP(a), "1")`), and an object, which is no value of a field.
+/// - A number or a truth value of a `LOCATE` argument whose type is another,
+///   which Elasticsearch refuses (`LOCATE(TO_INTEGER(a), "1")`).
 /// - `SUBSTRING(s, 1, n)` of an `n` that is no whole number is null here.
 /// - `REPLACE` of a pattern that is not read is null in the module as drafted
 ///   and a box here; the lowering's last step makes a box of it.
+#[verifier::opaque]
 pub(super) open spec fn agrees_text_functions(q: Asked, c: Call) -> bool {
     let arg = |i: int| meaning::value(q, c.args@[i]);
     &&& c.name@ == "substring"@ && c.args@.len() >= 1 ==> textual(#[trigger] arg(0))
@@ -1100,7 +1116,10 @@ pub(super) open spec fn agrees_text_functions(q: Asked, c: Call) -> bool {
         v => v is Missing || v is List,
     })
     &&& c.name@ == "locate"@ && c.args@.len() == 2 ==> textual(arg(0)) && textual(arg(1))
-        && text_in_list(arg(0)) && text_in_list(arg(1))
+        && text_in_list(arg(0)) && text_in_list(arg(1)) && text_where_typed(
+        meaning::type_of(q.cols, c.args@[0]),
+        arg(0),
+    ) && text_where_typed(meaning::type_of(q.cols, c.args@[1]), arg(1))
     &&& c.name@ == "hash"@ && c.args@.len() == 2 ==> textual(arg(1))
     &&& c.name@ == "replace"@ && c.args@.len() == 3 ==> textual(arg(0)) && pattern_is_read(
         q,
@@ -1109,15 +1128,21 @@ pub(super) open spec fn agrees_text_functions(q: Asked, c: Call) -> bool {
     )
 }
 
-/// A list of one value has a text in it: a column holds no `null` in its list,
+/// A list of one value has a value in it: a column holds no `null` in its list,
 /// and no list in a list.
 pub(super) open spec fn text_in_list(v: Value) -> bool {
-    v matches Value::List(items) ==> (items.len() == 1 ==> items[0] is Str)
+    v matches Value::List(items) ==> (items.len() == 1 ==> !(items[0] is Missing)
+        && !(items[0] is List))
+}
+
+/// Only what may be a text has a number or a truth value that is read as one.
+pub(super) open spec fn text_where_typed(ty: Ty, v: Value) -> bool {
+    !(ty is Text || ty is Unknown) ==> !(one(v) is Int) && !(one(v) is Bool)
 }
 
 /// Whether the pattern of a `REPLACE` is read, over this text.
 pub(super) open spec fn pattern_is_read(q: Asked, c: Call, of: Value) -> bool {
-    one(of) matches Value::Str(s) ==> (meaning::written_text(c, 1) matches Some(written)
+    as_text(of) matches Some(s) ==> (meaning::written_text(c, 1) matches Some(written)
         ==> regex_matches(
         Dialect::Java,
         if starts(written, "(?i)"@) {
