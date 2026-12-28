@@ -171,6 +171,10 @@ const fn order(sign: Sign) -> Order {
 #[verus_verify]
 impl Lower<'_> {
     #[verus_spec(r =>
+        with Ghost(holder): Ghost<Expr>
+        requires
+            is_smaller_than(*left, holder),
+            is_smaller_than(*right, holder),
         ensures
             final(self).goes_on(*old(self)),
             final(self).merged == old(self).merged,
@@ -180,14 +184,17 @@ impl Lower<'_> {
                     && node.at == old(self).asking && old(self).fits(q, w, at)
                     && old(self).merged.is_of(whole)
                     ==> answers(w, r, at, meaning::conditions::answer(q, whole, node)),
+        decreases holder, 1nat,
     )]
     pub(super) fn comparison(&mut self, left: &Expr, sign: Sign, right: &Expr) -> Cond {
         // `5 < n` is `n > 5`.
         if reads_a_field(right) && !reads_a_field(left) {
+            proof_with! { Ghost(holder) }
             let r = self.sided(right, mirrored(sign), left);
             proof! { lemma_as_written(*old(self), r, *left, sign, *right, *right, meaning::conditions::mirrored(sign), *left); }
             r
         } else {
+            proof_with! { Ghost(holder) }
             let r = self.sided(left, sign, right);
             proof! { lemma_as_written(*old(self), r, *left, sign, *right, *left, sign, *right); }
             r
@@ -196,11 +203,15 @@ impl Lower<'_> {
 
     /// The same with the field on the left, where one side alone reads one.
     #[verus_spec(r =>
+        with Ghost(holder): Ghost<Expr>
         requires
+            is_smaller_than(*left, holder),
+            is_smaller_than(*right, holder),
             names_a_field(*right) ==> names_a_field(*left),
         ensures
             followed(*old(self), *final(self)),
             sides(*old(self), r, *left, sign, *right),
+        decreases holder, 0nat,
     )]
     fn sided(&mut self, left: &Expr, sign: Sign, right: &Expr) -> Cond {
         if reads_a_field(right) {
@@ -284,21 +295,6 @@ impl Lower<'_> {
                 return r;
             }
         }
-        if matches!(literal, Some(Literal::Null)) {
-            // An order of arithmetic with `null`, or with an optional field
-            // beside another, is not followed, but of what is only a remainder
-            // of `null`, or reads no field.
-            if ordering
-                && !matches!(nulls_in(left), Nulls::None)
-                && !(is_null(left) && (is_remainder(left) || !reads_a_field(left)))
-            {
-                let r = self.not_followed(left, right, sign);
-                proof! { lemma_values_box(*old(self), r, *left, sign, *right); }
-                return r;
-            }
-            proof! { lemma_followable_null(*old(self), *left, sign, *right); }
-            return self.with_null(left, sign, right);
-        }
         // What is `null` without a field is in no order, and a remainder of
         // `null` is false of a field an index has: the planner solves neither.
         if ordering && is_null(left) {
@@ -321,6 +317,18 @@ impl Lower<'_> {
                 proof! { lemma_unordered_answer(*old(self), r, *left, sign, *right); }
                 return r;
             }
+        }
+        if matches!(literal, Some(Literal::Null)) {
+            // An order of arithmetic with `null`, or with an optional field
+            // beside another, is not followed.
+            if ordering && !matches!(nulls_in(left), Nulls::None) {
+                let r = self.not_followed(left, right, sign);
+                proof! { lemma_values_box(*old(self), r, *left, sign, *right); }
+                return r;
+            }
+            proof! { assert(!unordered(*left, sign)); }
+            proof! { lemma_followable_null(*old(self), *left, sign, *right); }
+            return self.with_null(left, sign, right);
         }
         proof! { assert(!unordered(*left, sign)); }
         let nulls = nulls_in(left);
@@ -670,6 +678,7 @@ impl Lower<'_> {
         ensures
             followed(*old(self), *final(self)),
             beside_condition(*old(self), r, *condition, sign, *other),
+        decreases condition, 7nat,
     )]
     fn condition_beside(&mut self, condition: &Expr, sign: Sign, other: &Expr) -> Cond {
         let equality = matches!(sign, Sign::Eq | Sign::Ne);

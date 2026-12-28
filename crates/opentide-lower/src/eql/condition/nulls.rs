@@ -27,8 +27,8 @@ use super::{Cond, Lower, Nulls, fields_in, literal_of, reads_a_field};
 use crate::eql::meaning::Asked;
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::conditions::{
-    Nulled, absent, anywhere, bare, boxed_run, computed_beside, constant, double_typed,
-    has_null as nulls_within, has_run, is_condition as is_truth, is_joined, is_order,
+    Nulled, absent, anywhere, bare, boxed_run, computed_beside, constant, double_typed, unordered,
+    has_null as nulls_within, has_run, is_condition as is_truth, is_order,
     is_remainder as remainder, is_run, is_zero_written, mapped_in, minus_zero_unknown,
     moves_dividend, moves_factor, named_beside_null, names_on_the_way, nulled, nulled_run,
     of_condition, of_values, plain_numbers, planned, planned_null, settled, text_of_sign,
@@ -234,16 +234,12 @@ impl Lower<'_> {
         requires
             null_before(*null),
             !names_a_field(*null),
-            is_truth(*of) ==> is_order(sign) && null.says is Null,
-            is_truth(*of) ==> !(names_a_field(*of) && anywhere(*of, is_joined())),
+            !is_truth(*of),
             followable(*old(self), *of, sign, *null),
+            !unordered(*of, sign),
         ensures
             followed(*old(self), *final(self)),
-            !is_truth(*of) ==> compares(*old(self), r, *of, sign, *null),
-            is_truth(*of) ==> forall|q: Asked, w: World, at: Scope, whole: Expr|
-                #![trigger answers(w, r, at, of_condition(q, whole, old(self).asking, *of, sign, *null))]
-                old(self).fits(q, w, at) && old(self).merged.is_of(whole)
-                    ==> answers(w, r, at, of_condition(q, whole, old(self).asking, *of, sign, *null)),
+            compares(*old(self), r, *of, sign, *null),
     )]
     pub(super) fn with_null(&mut self, of: &Expr, sign: Sign, null: &Expr) -> Cond {
         if !matches!(sign, Sign::Eq | Sign::Ne) {
