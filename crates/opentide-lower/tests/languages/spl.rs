@@ -389,6 +389,39 @@ fn a_word_of_the_window_is_never_a_field() {
     }
 }
 
+/// A `rename` whose pairs meet in a way that was not measured, or that goes by which columns have a
+/// value, is a box; what does not meet, or works as it is written, is none.
+#[test]
+fn a_rename_whose_pairs_meet_otherwise_is_a_box() {
+    let boxed = |query: &str| {
+        let lowered = lower(query, &Context::default()).unwrap();
+        assert!(lowered.gave_up.is_none(), "{query}");
+        lowered.module.write().contains("\"box\":\"rename\"")
+    };
+    let made = "| makeresults | eval a=1, b=2, c=3, d=4";
+    for query in [
+        "index=a | rename b as c, a as b".to_owned(),
+        "index=a | rename a as t, b as a, t as b".to_owned(),
+        format!("{made} | rename b as c, a as b"),
+        format!("{made} | rename b as t, a as b, t as a"),
+        format!("{made} | rename c as d, b as c, a as b"),
+        format!("{made} | rename a as d, b as a, d as b"),
+        format!("{made} | rename b as c, a as b, c as d"),
+    ] {
+        assert!(boxed(&query), "{query}");
+    }
+    for query in [
+        "index=a | rename a as c, b as a",
+        "index=a | rename a as b, b as c, c as d",
+        "index=a | rename a as b, b as a",
+        "index=a | rename a as x, b as y, c as z",
+        "| makeresults | eval b=1 | rename b as c, a as b",
+        "| makeresults | eval a=1 | rename b as c, a as b",
+    ] {
+        assert!(!boxed(query), "{query}");
+    }
+}
+
 /// `_indextime` is the time an event was indexed until a stage sets it or takes it away, and never in
 /// rows that are no events.
 #[test]
