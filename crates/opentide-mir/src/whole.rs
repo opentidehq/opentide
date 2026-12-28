@@ -18,8 +18,11 @@ use crate::check::named_once;
 use crate::form::{no_names, no_renames, plans_by_name, says};
 use crate::json::{Json, Kind};
 #[cfg(verus_keep_ghost)]
-use crate::json::{json, jsons, lemma_json, members, sized};
+use crate::json::{holds, json, jsons, lemma_holds_places, lemma_json, members, sized, starts_at};
 use crate::module::Module;
+#[cfg(verus_keep_ghost)]
+use crate::placed::_VERUS_VERIFIED_follow;
+use crate::placed::{follow, terms_of_alert_json};
 #[cfg(verus_keep_ghost)]
 use crate::read::DEEPEST;
 #[cfg(verus_keep_ghost)]
@@ -252,26 +255,56 @@ pub(crate) fn module(j: &Json) -> Result<Module, Problem> {
     })
 }
 
-/// Where in the text the plan or the alert level is that a fault is in; the
-/// start of the module for a fault in neither.
-#[verus_spec(
+/// The value of the plan or the term of the alert level that a way starts at,
+/// and the way; none for a fault in neither.
+#[verus_spec(r =>
     requires
         sound(*j),
+    ensures
+        r matches Some((from, _)) ==> sound(*from) && holds(*j, *from),
+)]
+fn root_of<'a, 'w>(j: &'a Json, place: &'w Where) -> Option<(&'a Json, &'w Vec<usize>)> {
+    match place {
+        Where::Module => None,
+        Where::Plan(i, way) => {
+            let plans = find(j, "plans")?;
+            proof! {
+                lemma_inside(*plans);
+                lemma_holds_places(*plans, *i as int);
+            }
+            match &plans.kind {
+                Kind::Object(of) if *i < of.len() => Some((&of[*i].1, way)),
+                _ => None,
+            }
+        }
+        Where::Alert(i, way) => {
+            let alert = find(j, "alert")?;
+            let terms = terms_of_alert_json(alert);
+            if *i < terms.len() {
+                Some((terms[*i], way))
+            } else {
+                None
+            }
+        }
+    }
+}
+
+/// Where in the text the part is that a fault is in; the start of the module
+/// for a fault in no plan and no term of the alert level.
+#[verus_spec(r =>
+    requires
+        sound(*j),
+    ensures
+        starts_at(*j, r),
 )]
 pub(crate) fn place_of(j: &Json, place: &Where) -> usize {
-    let part = match place {
-        Where::Module => None,
-        Where::Plan(i, _) => match find(j, "plans") {
-            Some(plans) => match &plans.kind {
-                Kind::Object(of) if *i < of.len() => Some(&of[*i].1),
-                _ => None,
-            },
-            None => None,
-        },
-        Where::Alert(..) => find(j, "alert"),
-    };
-    match part {
-        Some(part) => part.at,
+    match root_of(j, place) {
+        Some((from, way)) => {
+            proof_with! { Ghost(*j) }
+            let part = follow(from, way);
+            proof! { assert(starts_at(*part, part.at)); }
+            part.at
+        }
         None => j.at,
     }
 }

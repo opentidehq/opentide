@@ -16,10 +16,10 @@ use opentide_semantics::part::{self as formal, open_in, opens as opens_of, part_
 use opentide_semantics::words::Unit;
 
 #[cfg(verus_keep_ghost)]
-use crate::free::{_VERUS_VERIFIED_free, _VERUS_VERIFIED_lacked};
+use crate::free::{_VERUS_VERIFIED_add_lacked, _VERUS_VERIFIED_free, _VERUS_VERIFIED_lacked};
+use crate::free::{add_lacked, free, is_among, lacked};
 #[cfg(verus_keep_ghost)]
 use crate::free::{are_lacked, by_name, holds, lacks, least, lemma_by_name, refs_are_there};
-use crate::free::{free, is_among, lacked};
 use crate::gather::{add_opens, all_well, disagrees};
 #[cfg(verus_keep_ghost)]
 use crate::gather::{agree, some_holds};
@@ -39,7 +39,7 @@ use crate::opened::Opened;
 #[cfg(verus_keep_ghost)]
 use crate::opened::{each_bound, opened};
 use crate::order::order;
-use crate::part::Own;
+use crate::part::{Own, Part};
 #[cfg(verus_keep_ghost)]
 use crate::part::{owns, part_of};
 #[cfg(verus_keep_ghost)]
@@ -657,7 +657,10 @@ fn names_well<'a>(
     if let Some(i) = first_open(m, &free) {
         proof! { lemma_not_given(formal_m, m.plans, free@, i as int); }
         return Err(Fault {
-            place: Where::Plan(i, Vec::new()),
+            place: Where::Plan(
+                i,
+                way_to(m, &free, Part::Plan(&m.plans[i].1), &all[i], free[i][0]),
+            ),
             says: "a plan reads a name that nothing gives it",
             name: text_of(free[i][0]),
         });
@@ -667,7 +670,7 @@ fn names_well<'a>(
     if let Some((i, n)) = lacking {
         proof! { lemma_alert_lacks(*m, all@, above@, free@, i as int, part_of(roots@[i as int].part), name_of(n)); }
         return Err(Fault {
-            place: Where::Alert(i, Vec::new()),
+            place: Where::Alert(i, way_to(m, &free, roots[i].part, &above[i], n)),
             says: "a term of the alert level reads a name that nothing gives it",
             name: text_of(n),
         });
@@ -706,6 +709,78 @@ fn first_open(m: &Module, free: &Vec<Vec<Name<'_>>>) -> Option<usize> {
         i += 1;
     }
     None
+}
+
+/// Whether two names are the same: of one kind, with one text.
+#[verus_spec]
+fn same_name(a: Name<'_>, b: Name<'_>) -> bool {
+    match (a, b) {
+        (Name::Param(a), Name::Param(b))
+        | (Name::Element(a), Name::Element(b))
+        | (Name::Side(a), Name::Side(b)) => a.as_str() == b.as_str(),
+        _ => false,
+    }
+}
+
+/// The way to the first part under a root that lacks a name; an empty one when
+/// none does.
+#[verus_verify(spinoff_prover)]
+#[verus_spec(r =>
+    requires
+        each_once(first_names(named_plans_of(m.plans))),
+        free@.len() == m.plans@.len(),
+        forall|name: Seq<char>| #[trigger] refers(all@, name) ==> module_of(*m).plans.contains_key(name),
+    ensures
+        r@.len() > 0 ==> exists|k: int| 0 <= k < all@.len() && (#[trigger] all@[k]).way@ == r@,
+)]
+fn way_to<'a>(
+    m: &Module,
+    free: &Vec<Vec<Name<'a>>>,
+    root: Part<'a>,
+    all: &Vec<Found<'a>>,
+    n: Name<'a>,
+) -> Vec<usize> {
+    proof_decl! { let ghost formal_m = module_of(*m); }
+    let mut k: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= all@.len(),
+            each_once(first_names(named_plans_of(m.plans))),
+            free@.len() == m.plans@.len(),
+            formal_m == module_of(*m),
+            forall|name: Seq<char>| #[trigger] refers(all@, name) ==> formal_m.plans.contains_key(name),
+        decreases all@.len() - k,
+    ))]
+    while k < all.len() {
+        proof! {
+            assert forall|name: Seq<char>| part_of(all@[k as int].part) == #[trigger] ref_to(name)
+                implies formal_m.plans.contains_key(name) by {
+                assert(refers(all@, name));
+            }
+            assert(formal_m.plans == named(named_plans_of(m.plans)));
+            assert(formal_m.once == names_of(m.once).to_set());
+        }
+        let mut lacking: Vec<Name<'a>> = Vec::new();
+        proof_with! { Ghost(formal_m) }
+        add_lacked(&mut lacking, &m.plans, &m.once, free, root, &all[k]);
+        let mut i: usize = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= lacking@.len(),
+                k < all@.len(),
+            decreases lacking@.len() - i,
+        ))]
+        while i < lacking.len() {
+            if same_name(lacking[i], n) {
+                let way = all[k].way.clone();
+                proof! { assert(way@ =~= all@[k as int].way@); }
+                return way;
+            }
+            i += 1;
+        }
+        k += 1;
+    }
+    Vec::new()
 }
 
 /// The first of some terms with a part that lacks a name, and the name.

@@ -165,6 +165,19 @@ pub proof fn lemma_starts_within(j: Json, at: usize, end: nat)
     }
 }
 
+/// Whether each place where a value of `inner` starts is one in `j` too.
+pub open spec fn holds(j: Json, inner: Json) -> bool {
+    forall|at: usize| #[trigger] starts_at(inner, at) ==> starts_at(j, at)
+}
+
+/// A list holds its values, and an object those of its members.
+pub proof fn lemma_holds_places(j: Json, i: int)
+    ensures
+        j.kind matches Kind::List(of) ==> 0 <= i < of@.len() ==> holds(j, of@[i]),
+        j.kind matches Kind::Object(of) ==> 0 <= i < of@.len() ==> holds(j, of@[i].1),
+{
+}
+
 /// Lists and objects are those of their values and members.
 pub proof fn lemma_json(j: Json)
     ensures

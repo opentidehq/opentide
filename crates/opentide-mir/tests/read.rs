@@ -2,6 +2,11 @@
 //! that it reads what the formal definition reads; these say that the
 //! definition reads JSON.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "a text that reads where it should not fails the test"
+)]
+
 use opentide_mir::{Checked, DEEPEST, Json, Kind, Misread, TOO_DEEP, Why, read, read_text};
 use proptest::prelude::*;
 use serde_json::Value;

@@ -169,6 +169,7 @@ mod pattern;
 mod perl;
 mod picks;
 mod place;
+mod placed;
 mod plans;
 mod position;
 mod printed;

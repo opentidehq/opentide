@@ -32,7 +32,8 @@ use crate::check::named_once;
 use crate::json::{Json, Kind};
 #[cfg(verus_keep_ghost)]
 use crate::json::{
-    json, jsons, lemma_json, lemma_starts_within, members, sized, starts_at, within,
+    json, jsons, lemma_holds_places, lemma_json, lemma_starts_within, members, sized, starts_at,
+    within,
 };
 use crate::module::Module;
 #[cfg(verus_keep_ghost)]
@@ -345,24 +346,6 @@ fn placed(j: &Json, problem: Problem) -> Problem {
     }
 }
 
-verus! {
-
-/// A value starts wherever one that it holds does.
-proof fn lemma_holds_places(j: Json, i: int, at: usize)
-    ensures
-        j.kind matches Kind::List(of) ==> 0 <= i < of@.len() ==> {
-            &&& decreases_to!(j => of@[i])
-            &&& starts_at(of@[i], at) ==> starts_at(j, at)
-        },
-        j.kind matches Kind::Object(of) ==> 0 <= i < of@.len() ==> {
-            &&& decreases_to!(j => of@[i].1)
-            &&& starts_at(of@[i].1, at) ==> starts_at(j, at)
-        },
-{
-}
-
-} // verus!
-
 /// Whether a value starts at this character, or one that it holds does.
 #[verus_spec(r =>
     ensures
@@ -384,7 +367,7 @@ fn is_place(j: &Json, at: usize) -> bool {
                 decreases of@.len() - i,
             ))]
             while i < of.len() {
-                proof! { lemma_holds_places(*j, i as int, at); }
+                proof! { lemma_holds_places(*j, i as int); }
                 if is_place(&of[i], at) {
                     return true;
                 }
@@ -402,7 +385,7 @@ fn is_place(j: &Json, at: usize) -> bool {
                 decreases of@.len() - i,
             ))]
             while i < of.len() {
-                proof! { lemma_holds_places(*j, i as int, at); }
+                proof! { lemma_holds_places(*j, i as int); }
                 if is_place(&of[i].1, at) {
                     return true;
                 }
@@ -559,9 +542,12 @@ fn bounded(j: &Json, deep: usize) -> Result<(), Problem> {
                 decreases of@.len() - i,
             ))]
             while i < of.len() {
-                if let Err(problem) = bounded(&of[i], deep - 1) {
-                    proof! { lemma_unbounded(*j, deep as nat, i as int); }
-                    return Err(problem);
+                match bounded(&of[i], deep - 1) {
+                    Ok(()) => {}
+                    Err(problem) => {
+                        proof! { lemma_unbounded(*j, deep as nat, i as int); }
+                        return Err(problem);
+                    }
                 }
                 i += 1;
             }
@@ -578,9 +564,12 @@ fn bounded(j: &Json, deep: usize) -> Result<(), Problem> {
                 decreases of@.len() - i,
             ))]
             while i < of.len() {
-                if let Err(problem) = bounded(&of[i].1, deep - 1) {
-                    proof! { lemma_unbounded(*j, deep as nat, i as int); }
-                    return Err(problem);
+                match bounded(&of[i].1, deep - 1) {
+                    Ok(()) => {}
+                    Err(problem) => {
+                        proof! { lemma_unbounded(*j, deep as nat, i as int); }
+                        return Err(problem);
+                    }
                 }
                 i += 1;
             }
