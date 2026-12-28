@@ -16173,7 +16173,7 @@
    "function::test"
   ],
   "says": "hand",
-  "source": "a time in milliseconds rounds down, as time:millisecond() does: https://library.humio.com/crowdstrike-query-language/functions-time-millisecond.html",
+  "source": "rounding a time in milliseconds down is our reading: no page of LogScale's says how the fraction goes, https://library.humio.com/crowdstrike-query-language/functions-time-millisecond.html included",
   "events": [
    {
     "fields": {},
