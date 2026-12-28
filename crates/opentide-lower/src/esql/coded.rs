@@ -1,6 +1,6 @@
 //! The functions whose lowering goes by what the query writes, and `CASE`.
 //!
-//! Verus: pending #5242 for `case` and `either`.
+//! Verus: pending #5242 for `match_called` and `case`.
 
 use opentide_core::ByteSpan;
 use opentide_esql::reading::Expr;
@@ -11,6 +11,8 @@ use super::fits::{
     agrees_case_types, calls, cols_of, gives_box, gives_call, gives_expr, keeps, typed,
 };
 use super::value::{Ty, Val};
+#[cfg(verus_keep_ghost)]
+use super::fits::with_type;
 use crate::form::Term;
 use vstd::prelude::*;
 
@@ -171,7 +173,12 @@ impl Lower<'_> {
 }
 
 /// The type of a value that is one of two.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        ty is Null ==> r == other,
+        other is Null ==> r == ty,
+        !(ty is Null) && !(other is Null) ==> r == ty || r == with_type(ty, other),
+)]
 fn either(ty: Ty, other: Ty) -> Ty {
     if matches!(ty, Ty::Null) {
         other

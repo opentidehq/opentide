@@ -16,7 +16,7 @@ use super::expr_proof::{lemma_read_digits, lemma_span_text};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     calendar, digits_only, fits_64, int_of, number_says, refused, representable, signed_digits,
-    text_of, with_type,
+    column_in, text_of, with_type,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning;
@@ -253,8 +253,14 @@ impl Val {
     }
 
     /// The column it is.
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
-    pub fn column(&self) -> Option<&str> {
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Some(name) => column_in(self.term) == Some(name@),
+                None => column_in(self.term) is None,
+            },
+    )]
+    pub(super) fn column(&self) -> Option<&str> {
         match &under(self.term.draft(), "field")?.kind {
             Is::Str(name) => Some(name),
             _ => None,
