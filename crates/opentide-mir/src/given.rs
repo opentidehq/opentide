@@ -40,7 +40,7 @@ pub enum Answer {
     Nth(u64),
     /// A value, for one of which no candidate is known. It is given as what its
     /// key takes: a duration as [`Value::Duration`], not as its text. An open
-    /// predicate or order takes no value.
+    /// predicate or order takes no value: none can be given here.
     Is(Value),
 }
 
@@ -846,24 +846,6 @@ impl Given<'_> {
         match self.answer(id.as_str()) {
             Some(_) => Ended::Lacks(Lacks::Fit(id.clone())),
             None => Ended::Lacks(Lacks::Open(id.clone())),
-        }
-    }
-
-    /// Why an open order with no candidate places no row, likewise.
-    #[verus_spec(r =>
-        requires
-            asks_open(*self, id@),
-            asks_order(*self, id@),
-        ensures
-            match r {
-                Ended::Lacks(what) => lacking(*self, what),
-                _ => false,
-            },
-    )]
-    pub(crate) fn no_order(&self, id: &String) -> Ended {
-        match self.answer(id.as_str()) {
-            Some(_) => Ended::Lacks(Lacks::Fit(id.clone())),
-            None => Ended::Lacks(Lacks::Order(id.clone())),
         }
     }
 }
