@@ -861,6 +861,13 @@ mod tests {
     use super::{is_space, *};
 
     #[test]
+    fn a_constant_that_is_a_number_is_that_number() {
+        let of = |is| crate::esql::expr::constant(is, Ty::Long).number();
+        assert_eq!(of(crate::form::Constant::Int(3)), Some(3.0));
+        assert_eq!(of(crate::form::Constant::Text("3".to_owned())), None);
+    }
+
+    #[test]
     fn a_blank_is_what_unicode_calls_white_space() {
         assert!(is_space(' ') && is_space('\u{a0}') && is_space('\u{3000}'));
         assert!(!is_space('\u{200b}') && !is_space('_'));

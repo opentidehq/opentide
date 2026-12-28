@@ -843,3 +843,14 @@ fn spans_between(of: i64, from: Term, to: Term) -> Term {
     }
     r
 }
+
+#[cfg(test)]
+mod tests {
+    use super::is_above_zero;
+
+    #[test]
+    fn only_a_number_past_zero_is_above_it() {
+        assert!(is_above_zero(0.5));
+        assert!(!is_above_zero(0.0) && !is_above_zero(-1.0) && !is_above_zero(f64::NAN));
+    }
+}
