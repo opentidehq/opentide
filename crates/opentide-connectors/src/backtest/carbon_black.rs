@@ -634,6 +634,7 @@ impl CarbonBlackBacktest {
         Ok(())
     }
 
+    // unproved(pending #5281)
     async fn read_rows(
         &self,
         cx: TenantContext<'_>,
@@ -687,6 +688,8 @@ impl CarbonBlackBacktest {
             observations,
             truncated: extent.truncated(),
             partial: extent.partial(),
+            // The API documents no run time.
+            run_time: None,
         })
     }
 }

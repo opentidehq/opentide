@@ -2348,6 +2348,8 @@ struct LogEvent {
 struct Meta {
     #[serde(default, deserialize_with = "object")]
     page: Cursor,
+    #[serde(default)]
+    elapsed: Member,
 }
 
 /// The `meta.page` of a [`Page`].
@@ -2522,15 +2524,16 @@ pub async fn run_query(
 
 /// One event over the request's window: whether Logs Search accepts the
 /// query (profile `search`, RFC §8.2). A `200` passes, a `400` refuses the
-/// query with Datadog's message.
+/// query with Datadog's message. With it, how long Datadog says the search ran.
 ///
 /// # Errors
 ///
 /// As [`run_query`].
+// unproved(pending #5282)
 pub async fn check_query(
     session: &Session<'_>,
     request: &QueryRequest,
-) -> Result<LiveCheck, ConnectorError> {
+) -> Result<(LiveCheck, Option<Duration>), ConnectorError> {
     let body = search_body(
         &request.text,
         request.window.start,
@@ -2541,7 +2544,7 @@ pub async fn check_query(
     );
     let (page, completeness) = search(session, &body, request.timeout).await?;
     let (rows, _) = page_rows(&page);
-    Ok(LiveCheck {
+    let check = LiveCheck {
         result: Some(QueryOutcome {
             columns: columns_of(&rows),
             rows,
@@ -2553,7 +2556,9 @@ pub async fn check_query(
             language: Some("datadog".to_owned()),
         }),
         ..LiveCheck::default()
-    })
+    };
+    let run_time = page.meta.elapsed.get().and_then(crate::run_time::millis);
+    Ok((check, run_time))
 }
 
 /// The window a search is checked over: the minute before `end`.
@@ -3090,7 +3095,7 @@ impl LiveValidator for Datadog {
         cx: TenantContext<'a>,
         request: &'a QueryRequest,
     ) -> BoxFuture<'a, Result<LiveCheck, ConnectorError>> {
-        Box::pin(async move { check_query(&self.connected(cx)?, request).await })
+        Box::pin(async move { Ok(check_query(&self.connected(cx)?, request).await?.0) })
     }
 }
 

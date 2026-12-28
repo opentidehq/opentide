@@ -31,3 +31,7 @@ times out). The error codes of a partial answer (`QueryExecutionTimeoutError`,
 
 Not covered: a `respond-async` poll. The backtester waits on the server
 (`Prefer: wait=600`) and never polls, so no such answer exists.
+
+`rows.json` and `bins.json` carry `statistics.query.executionTime` (seconds), as
+Log Analytics documents its answer to `Prefer: include-statistics=true`; the
+others carry none, so their run time is unknown.

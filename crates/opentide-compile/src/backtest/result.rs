@@ -243,6 +243,12 @@ pub struct Measurement {
     /// anchors. `None` for a single anchor.
     #[serde(default)]
     pub phase_peak: Option<Peak>,
+    /// The longest that one run of the rule's query took, as the platform
+    /// reports it: `None` when it did not say, or when no query of the
+    /// measurement stands for one run. Not printed, and not kept: a cached
+    /// measurement ran nothing.
+    #[serde(skip)]
+    pub slowest_run: Option<std::time::Duration>,
     /// The noisiest grouping keys, the most alerts first, when the run asked
     /// for them (`--samples N`) and the measurement could tell: never an empty
     /// list standing for "no values" (a native or sampled measurement has no
@@ -282,6 +288,7 @@ impl Measurement {
             schedule_summary: None,
             would_deactivate: false,
             phase_peak: None,
+            slowest_run: None,
             samples: Vec::new(),
             samples_asked: 0,
             grouped: false,

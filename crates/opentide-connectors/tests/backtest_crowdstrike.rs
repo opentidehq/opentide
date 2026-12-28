@@ -318,6 +318,7 @@ fn bins_request(from: &str, to: &str) -> BinsRequest {
 
 fn truncated() -> Rows {
     Rows {
+        run_time: None,
         observations: Vec::new(),
         truncated: true,
         partial: false,
@@ -403,6 +404,7 @@ async fn a_row_query_reads_the_time_and_the_columns_by_name_in_order() {
     assert_eq!(
         rows,
         Rows {
+            run_time: Some(Duration::from_millis(340)),
             observations: vec![
                 Observation::new(at("2026-12-01T10:00:00Z")).with_group(["alice", "a1"]),
                 Observation::new(at("2026-12-01T10:00:30.5Z")).with_group(["Zoë—müller", ""]),
@@ -436,6 +438,7 @@ async fn a_count_query_is_a_bucket_of_every_and_reads_bins_by_name() {
     assert_eq!(
         bins,
         Bins {
+            run_time: None,
             bins: vec![
                 Bin {
                     start: at("2026-12-01T10:00:00Z"),
@@ -904,6 +907,7 @@ async fn a_job_the_tenant_cancelled_keeps_its_events_says_partial_and_is_stopped
     assert_eq!(
         rows,
         Rows {
+            run_time: None,
             observations: vec![
                 Observation::new(at("2026-12-01T10:00:00Z")).with_group(["alice", "a1"]),
                 Observation::new(at("2026-12-01T10:05:00Z")).with_group(["bob", "a2"]),
@@ -1001,6 +1005,7 @@ async fn a_job_that_outlives_its_time_is_stopped_and_truncated_with_what_it_had(
     assert_eq!(
         rows,
         Rows {
+            run_time: None,
             observations: vec![
                 Observation::new(at("2026-12-01T10:00:00Z")).with_group(["alice", "a1"])
             ],
@@ -1149,6 +1154,7 @@ async fn a_504_on_the_start_is_truncated_and_never_sent_again() {
     assert_eq!(
         bins,
         Bins {
+            run_time: None,
             bins: Vec::new(),
             truncated: true,
             partial: false,
@@ -2327,4 +2333,26 @@ fn the_texts_of_a_row_and_a_count_query_are_exact() {
         bins_text(&bins, 99).unwrap(),
         "x=1 |\nbucket(span=1500ms, function=count(as=opentide_count))\n| head(limit=100)"
     );
+}
+
+// --- the run time -----------------------------------------------------------
+
+/// `metaData.timeMillis` is the run time: of the bins as of the rows, and of
+/// the jobs together when the span was cut.
+#[tokio::test]
+async fn the_run_time_is_the_jobs_time_millis() {
+    let stand = Stand::new().await;
+    stand.job("rows").await;
+    let mut days = rows_request("2026-12-01T10:00:00Z", "2026-12-03T10:00:00Z");
+    days.chunk_hint = Some(Duration::from_hours(24));
+    let rows = stand.backtester().rows(stand.cx(), &days).await.unwrap();
+    assert_eq!(rows.run_time, Some(Duration::from_millis(1020)));
+
+    let stand = Stand::new().await;
+    let mut done = fixture("bins");
+    done["metaData"] = serde_json::json!({"timeMillis": 75});
+    stand.jobs(0, done).await;
+    let request = bins_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
+    let bins = stand.backtester().bins(stand.cx(), &request).await.unwrap();
+    assert_eq!(bins.run_time, Some(Duration::from_millis(75)));
 }

@@ -299,6 +299,7 @@ fn one_hour() -> RowsRequest {
 
 fn rows_of(text: &str) -> Rows {
     Rows {
+        run_time: None,
         observations: Vec::new(),
         truncated: text.contains("truncated"),
         partial: text.contains("partial"),
@@ -433,6 +434,7 @@ async fn a_count_query_is_a_summarize_by_bin_of_every() {
     assert_eq!(
         bins,
         Bins {
+            run_time: None,
             bins: vec![
                 bin("2026-12-01T10:00:00Z", "alice", 7),
                 bin("2026-12-01T10:00:00Z", "bob", 2),
@@ -1601,6 +1603,7 @@ async fn a_504_is_a_truncated_chunk_and_is_never_sent_again() {
     assert_eq!(
         bins,
         Bins {
+            run_time: None,
             bins: Vec::new(),
             truncated: true,
             partial: false,

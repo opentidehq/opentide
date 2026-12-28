@@ -15,6 +15,7 @@
           ["2026-12-01T10:05:00Z", "bob", "WS-02"]
         ]
       }
-    ]
+    ],
+    "statistics": {"query": {"executionTime": 1.5}}
   }
 }

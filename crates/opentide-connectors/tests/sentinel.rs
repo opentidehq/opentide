@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use opentide_compile::json::Json;
 use opentide_connectors::ConnectorError;
-use opentide_connectors::connector::QueryRequest;
+use opentide_connectors::connector::{LiveValidator as _, QueryRequest};
 use opentide_connectors::runtime::block_on;
 use opentide_connectors::sentinel::{self, Sentinel};
 use opentide_workspace::state::delete::{Clearance, DeletePermit, Identity};
@@ -253,7 +253,7 @@ fn sentinel_validate_searches_one_row() {
         for query in items(validate.get("queries").unwrap()) {
             checks.push(
                 connector
-                    .check(tenant.cx(), &QueryRequest::new(text(query), "kql", window))
+                    .validate_timed(tenant.cx(), &QueryRequest::new(text(query), "kql", window))
                     .await
                     .unwrap(),
             );
@@ -262,10 +262,18 @@ fn sentinel_validate_searches_one_row() {
     })
     .unwrap();
     assert_eq!(tenant.verify(), Vec::new());
-    for check in &checks {
+    for (check, _) in &checks {
         assert_eq!(check.result.as_ref().unwrap().rows.len(), 1);
         assert!(check.errors.is_empty());
     }
+    let times: Vec<Option<Duration>> = checks.iter().map(|(_, time)| *time).collect();
+    assert_eq!(
+        times,
+        [
+            Some(Duration::from_millis(120_500)),
+            Some(Duration::from_millis(250))
+        ]
+    );
 }
 
 /// The cassette `sentinel/deploy`'s sign-in and first list page, the page's

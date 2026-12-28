@@ -555,7 +555,15 @@ exit: 1
   "ok": false,
   "path": "<WS>",
   "schema_version": 1,
-  "skipped": [],
+  "skipped": [
+    {
+      "codes": [
+        "query_slow_measured"
+      ],
+      "needs": "max_runtime",
+      "reason": "`[queries] max_runtime` is not set in lint.toml, so no run is too long"
+    }
+  ],
   "status": "failed",
   "summary": {
     "advisories": 0,

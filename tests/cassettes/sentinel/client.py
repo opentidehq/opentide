@@ -25,7 +25,9 @@ Scenarios:
   rows past the limit, a partial result, two tables, a syntax error, a missing
   permission.
 - ``validate``: ``validate query --live``'s check (a search for one row) of two
-  queries.
+  queries. The cassette is recorded with
+  ``crates/opentide-connectors/examples/sentinel_client.rs`` since the check asks
+  how long the query ran (#5138); this writes its inputs.
 - ``extract <dir>``: ``opentide --json generate extract sentinel``, the oracle's
   command line run here, in a copy of ``<dir>/workspace`` (one tenant on the
   stand-in's workspace ``extract``): sign in, list the analytics rules (two

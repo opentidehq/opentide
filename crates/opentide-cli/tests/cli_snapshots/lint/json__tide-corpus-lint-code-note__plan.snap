@@ -29,6 +29,14 @@ exit: 0
         {
           "allow": true,
           "check": "queries",
+          "code": "query_slow_measured",
+          "from": "default",
+          "group": "performance",
+          "level": "advisory"
+        },
+        {
+          "allow": true,
+          "check": "queries",
           "code": "spl_leading_not",
           "from": "default",
           "group": "performance",

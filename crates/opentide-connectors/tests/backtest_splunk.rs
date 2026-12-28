@@ -352,6 +352,7 @@ async fn the_rows_are_read_by_column_name_with_the_time_as_an_instant() {
     assert_eq!(
         rows,
         Rows {
+            run_time: Some(Duration::from_millis(2750)),
             observations: vec![
                 Observation::new(at("2026-12-01T10:00:00Z")).with_group(["alice", "10.0.0.1"]),
                 // multi-byte text kept whole, a missing field empty
@@ -370,7 +371,11 @@ async fn a_search_that_matches_nothing_is_empty_not_truncated_and_reads_no_page(
     stand.job(&fixture("job_empty"), &fixture("empty")).await;
     let request = rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
     let rows = stand.backtester().rows(stand.cx(), &request).await.unwrap();
-    assert_eq!(rows, Rows::default());
+    let empty = Rows {
+        run_time: Some(Duration::from_millis(500)),
+        ..Rows::default()
+    };
+    assert_eq!(rows, empty);
     assert_eq!(stand.seen().await.last().unwrap().path, JOB);
 }
 
@@ -2348,4 +2353,32 @@ async fn a_tenant_without_the_v2_parser_is_asked_the_v1_way() {
         v1.contains("parse_only=t") && v1.contains("output_mode=json"),
         "{v1}"
     );
+}
+
+// --- the run time -----------------------------------------------------------
+
+/// The job's `runDuration` is the run time, of the jobs together when the span
+/// was cut, and unknown when a job did not say.
+#[tokio::test]
+async fn the_run_time_is_the_jobs_run_duration() {
+    let stand = Stand::new().await;
+    stand.job(&fixture("job_empty"), &fixture("empty")).await;
+    let days = RowsRequest {
+        chunk_hint: Some(Duration::from_hours(24)),
+        ..rows_request("2026-12-01T10:00:00Z", "2026-12-03T10:00:00Z")
+    };
+    let rows = stand.backtester().rows(stand.cx(), &days).await.unwrap();
+    assert_eq!(rows.run_time, Some(Duration::from_millis(1500)));
+
+    let stand = Stand::new().await;
+    stand.job(&fixture("job_done"), &fixture("bins")).await;
+    let request = bins_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
+    let bins = stand.backtester().bins(stand.cx(), &request).await.unwrap();
+    assert_eq!(bins.run_time, Some(Duration::from_millis(2750)));
+
+    let stand = Stand::new().await;
+    stand.job(&fixture("job_warned"), &fixture("rows")).await;
+    let hour = rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
+    let rows = stand.backtester().rows(stand.cx(), &hour).await.unwrap();
+    assert_eq!(rows.run_time, None);
 }

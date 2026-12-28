@@ -2418,6 +2418,17 @@ pub trait LiveValidator: Send + Sync {
         cx: TenantContext<'a>,
         request: &'a QueryRequest,
     ) -> BoxFuture<'a, Result<LiveCheck, ConnectorError>>;
+
+    /// [`validate`](Self::validate), and how long the platform says the query
+    /// ran, never how long its answer took to arrive. By default the platform
+    /// reports no time.
+    fn validate_timed<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a QueryRequest,
+    ) -> BoxFuture<'a, Result<(LiveCheck, Option<Duration>), ConnectorError>> {
+        Box::pin(async move { Ok((self.validate(cx, request).await?, None)) })
+    }
 }
 
 /// Runs queries (`opentide query`). Saves nothing on the tenant.

@@ -303,6 +303,7 @@ impl ExabeamBacktest {
         })
     }
 
+    // unproved(pending #5281)
     async fn read_rows(
         &self,
         cx: TenantContext<'_>,
@@ -348,9 +349,12 @@ impl ExabeamBacktest {
             observations,
             truncated: gathered.extent.truncated(),
             partial: gathered.extent.partial(),
+            // The API documents no run time.
+            run_time: None,
         })
     }
 
+    // unproved(pending #5281)
     async fn read_bins(
         &self,
         cx: TenantContext<'_>,
@@ -421,6 +425,8 @@ impl ExabeamBacktest {
                 .collect(),
             truncated: gathered.extent.truncated(),
             partial: gathered.extent.partial(),
+            // The API documents no run time.
+            run_time: None,
         })
     }
 

@@ -376,6 +376,7 @@ impl Backtester for Scripted {
             let per_day = self.serve(&request.text);
             self.refusal(&request.text)?;
             Ok(Rows {
+                run_time: None,
                 observations: events(per_day, &request.span)
                     .into_iter()
                     .map(Observation::new)
@@ -403,6 +404,7 @@ impl Backtester for Scripted {
                     .or_default() += 1;
             }
             Ok(Bins {
+                run_time: None,
                 bins: counts
                     .into_iter()
                     .map(|(start, count)| opentide_connectors::backtest::Bin {

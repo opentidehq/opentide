@@ -14,6 +14,7 @@ use opentide_compile::backtest::{BacktestResult, Level, Status, Window};
 
 use super::{COMMAND, Context, Request, render};
 use crate::commands::result::{ExitCode, Status as Outcome};
+use crate::commands::slow_query::SlowQuery;
 use crate::commands::{Block, Report};
 use crate::envelope::Failure;
 use crate::json::Json;
@@ -26,11 +27,17 @@ pub const OVER_BUDGET: &str = "backtest_over_budget";
 pub const UNMEASURED: &str = "backtest_unmeasured";
 
 /// The report of `results`.
+// unproved(pending #5281)
+#[expect(
+    clippy::too_many_arguments,
+    reason = "what one report shows, each part once"
+)]
 pub fn report(
     args: &super::Args,
     request: &Request,
     window: &Window,
     results: Vec<BacktestResult>,
+    lints: Vec<SlowQuery>,
     secrets: Vec<String>,
     max_exception_days: u32,
     cx: &Context<'_>,
@@ -38,6 +45,7 @@ pub fn report(
     let shown = render::Report {
         window: *window,
         results: results.clone(),
+        lints,
         today: jiff::tz::Offset::UTC.to_datetime(cx.now).date(),
         max_exception_days,
         secrets,
@@ -45,7 +53,7 @@ pub fn report(
     };
     let mut report = Report::completed(
         COMMAND,
-        render::json::document(window, &shown_results(&shown))
+        render::json::document(window, &shown_results(&shown), &shown.masked_lints())
             .as_object()
             .cloned()
             .unwrap_or_default(),
@@ -272,6 +280,7 @@ mod tests {
         let report = render::Report {
             window: Window::ending_before("2026-12-04T05:00:00Z".parse().unwrap(), 14),
             results: vec![result(Status::Over, Level::Error)],
+            lints: Vec::new(),
             today: "2026-12-04".parse().unwrap(),
             max_exception_days: 30,
             secrets: Vec::new(),

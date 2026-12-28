@@ -161,6 +161,7 @@ use crate::connector::{BoxFuture, TenantContext, TimeWindow};
 use crate::error::ConnectorError;
 use crate::pace::Pacer;
 use crate::retry::Attempt;
+use crate::run_time::{self, Total};
 use crate::segment::seg;
 use crate::splunk::{PLATFORM, Splunk, spl_search};
 
@@ -378,6 +379,7 @@ impl SplunkBacktest {
         }
     }
 
+    // unproved(pending #5281)
     async fn read_rows(
         &self,
         cx: TenantContext<'_>,
@@ -395,9 +397,11 @@ impl SplunkBacktest {
             observations: joined.observations(&tenant, &request.columns)?,
             truncated: joined.extent.truncated(),
             partial: joined.extent.partial(),
+            run_time: joined.run_time.get(),
         })
     }
 
+    // unproved(pending #5281)
     async fn read_bins(
         &self,
         cx: TenantContext<'_>,
@@ -415,11 +419,13 @@ impl SplunkBacktest {
             bins: joined.bins(&tenant, &request.columns)?,
             truncated: joined.extent.truncated(),
             partial: joined.extent.partial(),
+            run_time: joined.run_time.get(),
         })
     }
 
     /// The results of each chunk of `span`, joined: the search of a chunk is
     /// `build(chunk)`. Stops once [`MAX_ROWS`] are held.
+    // unproved(pending #5281)
     async fn joined(
         &self,
         cx: TenantContext<'_>,
@@ -435,9 +441,11 @@ impl SplunkBacktest {
         let mut rows = Vec::new();
         let parts = chunks(span, chunk);
         let mut read = Parts::new(parts.len());
+        let mut run_time = Total::new();
         for part in parts {
             let text = build(part).map_err(|error| unplaceable(&tenant, &error))?;
             let mut results = self.search(cx, &text, part).await?;
+            run_time.add(results.run_time.get());
             rows.append(&mut results.rows);
             if rows.len() > MAX_LEN {
                 rows.truncate(MAX_LEN);
@@ -449,6 +457,7 @@ impl SplunkBacktest {
         Ok(Results {
             rows,
             extent: read.extent(),
+            run_time,
         })
     }
 
@@ -557,6 +566,7 @@ impl SplunkBacktest {
 
     /// The results of the finished job at `job`, page by page, up to
     /// [`MAX_ROWS`].
+    // unproved(pending #5281)
     async fn pages(
         &self,
         cx: TenantContext<'_>,
@@ -567,6 +577,7 @@ impl SplunkBacktest {
         let mut results = Results {
             rows: Vec::new(),
             extent: Extent::of(progress.warned, progress.finalized),
+            run_time: Total::of(progress.run_time),
         };
         let total = progress.count.map_or(usize::MAX, |count| {
             usize::try_from(count).unwrap_or(usize::MAX)
@@ -1454,9 +1465,12 @@ struct Progress {
     count: Option<u64>,
     /// A message of type `WARN`, `ERROR` or `FATAL`.
     warned: bool,
+    /// `runDuration`.
+    run_time: Option<Duration>,
 }
 
 impl Progress {
+    // unproved(pending #5281)
     fn of(body: &Json) -> Self {
         let content = body
             .get("entry")
@@ -1484,6 +1498,7 @@ impl Progress {
                 other => other.as_u64(),
             }),
             warned: content.get("messages").is_some_and(warns),
+            run_time: run_time::splunk(content),
         }
     }
 }
@@ -1493,6 +1508,8 @@ impl Progress {
 struct Results {
     rows: Vec<Json>,
     extent: Extent,
+    /// How long the job ran, or the jobs together.
+    run_time: Total,
 }
 
 impl Results {
@@ -1501,6 +1518,7 @@ impl Results {
         Self {
             rows: Vec::new(),
             extent: Extent::cut(),
+            run_time: Total::of(None),
         }
     }
 
