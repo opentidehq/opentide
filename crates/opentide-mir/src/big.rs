@@ -598,7 +598,7 @@ impl Big {
         ensures
             r.is() == self.is(),
     )]
-    fn short(self) -> Big {
+    pub(crate) fn short(self) -> Big {
         let mut digits = self.digits;
         let mut many = digits.len();
         #[cfg_attr(verus_keep_ghost, verus_spec(

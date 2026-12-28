@@ -964,7 +964,8 @@ fn to_the(of: &Big, many: u32) -> Big {
         return Big::of(1);
     }
     let half = to_the(of, many / 2);
-    let square = half.times(&half);
+    // Without the zeros at its end, which each step would double.
+    let square = half.times(&half).short();
     let power = if many % 2 == 1 {
         square.times(of)
     } else {

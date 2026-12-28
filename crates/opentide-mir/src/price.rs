@@ -73,6 +73,9 @@ pub(crate) fn price(of: &Function, args: &Vec<Value>) -> Option<u64> {
             | Function::Acos
             | Function::Atan
             | Function::Atan2
+            | Function::Exp
+            | Function::Log { .. }
+            | Function::Pow
     ) || args.is_empty()
     {
         return None;
@@ -83,7 +86,12 @@ pub(crate) fn price(of: &Function, args: &Vec<Value>) -> Option<u64> {
     };
     // How many digits stand before the point, or zeros behind it.
     let (above, below) = (most.saturating_sub(ONE), ONE.saturating_sub(least));
+    let far = above.max(below);
     Some(match of {
+        Function::Exp => 600,
+        Function::Log { base: None } => (far / 2).saturating_add(550),
+        Function::Log { base: Some(_) } => (far / 2).saturating_add(1500),
+        Function::Pow => far.saturating_mul(2).saturating_add(1200),
         Function::Sqrt => above.saturating_mul(2).saturating_add(300),
         // As many squarings as digits, of numbers as long.
         Function::Sin | Function::Cos | Function::Tan => {
@@ -96,6 +104,6 @@ pub(crate) fn price(of: &Function, args: &Vec<Value>) -> Option<u64> {
             let apart = most.saturating_sub(low).max(high.saturating_sub(least));
             apart.saturating_mul(30).saturating_add(4500)
         }
-        _ => above.max(below).saturating_mul(30).saturating_add(4000),
+        _ => far.saturating_mul(30).saturating_add(4000),
     })
 }
