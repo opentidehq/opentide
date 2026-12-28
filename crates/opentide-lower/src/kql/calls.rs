@@ -12,10 +12,10 @@ use vstd::prelude::*;
 
 use super::compared::settled;
 use super::convert::{
-    as_text, converted, given, is_plain_value, lowercased, made, negated_test, numbered, text_of,
-    whole_of,
+    as_text, converted, is_plain_value, lowercased, negated_test, numbered, text_of, whole_of,
 };
 use super::literal;
+use super::rows::{given, made};
 use super::scalar::Expressed;
 use super::types::Type;
 use crate::form::{
@@ -343,17 +343,24 @@ fn text_of_dynamic(profile: &Profile, of: Term, types: &[Type], number: usize) -
     }
 }
 
-/// `coalesce(a, b)`: an empty text is skipped too, and is what is left if all
-/// are.
+/// `coalesce(a, b)`: an empty text is skipped too, of a string and of a dynamic
+/// value alike, and is what is left if all are.
+// unproved(pending #5243)
 pub(super) fn coalesced(terms: Vec<Term>, types: &[Type]) -> Option<(Term, Type)> {
     let ty = Type::one_of(types)?;
-    let of = Term::call("coalesce", terms);
-    let of = if matches!(ty, Type::Str) {
-        Term::call("coalesce", vec![of.with("empty", true), Term::text("")])
-    } else {
-        of
-    };
-    Some((of, ty))
+    if matches!(ty, Type::Str) {
+        let first = Term::call("coalesce", terms).with("empty", true);
+        return Some((Term::call("coalesce", vec![first, Term::text("")]), ty));
+    }
+    if !ty.is_loose() || terms.len() < 2 {
+        return Some((Term::call("coalesce", terms), ty));
+    }
+    // Where all are empty or null, a dynamic value gives its last as it is. Each
+    // is written once: a `coalesce` in a `coalesce` would else double at each.
+    let mut first = terms;
+    let last = first.pop()?;
+    let first = Term::call("coalesce", first).with("empty", true);
+    Some((Term::call("coalesce", vec![first, last]), ty))
 }
 
 /// `strcat_delim(by, a, b)`: the parts with the delimiter between each two.
@@ -366,6 +373,11 @@ pub(super) fn delimited(between: &Term, parts: Vec<Term>) -> Term {
         all.push(part);
     }
     Term::call("concat", all)
+}
+
+/// The text of a value that nothing here writes as Kusto does, a box.
+pub(super) fn untold_text(of: Term) -> Term {
+    not_lowered("tostring", vec![of])
 }
 
 /// A box for a call whose arguments are read already.
@@ -399,6 +411,7 @@ pub(super) fn rounded(
 }
 
 /// `bin(x, w)` and `floor(x, w)`.
+// unproved(pending #5243)
 pub(super) fn binned(
     profile: &Profile,
     name: &str,
@@ -412,9 +425,18 @@ pub(super) fn binned(
     } else {
         (value, ty)
     };
+    // By a real width, the bin of a whole number is a real.
+    let ty = if ty.is_whole() && matches!(width_ty, Type::Real) {
+        Type::Real
+    } else {
+        ty
+    };
     // A text is no width: Kusto refuses it. It takes a time, which no term
-    // holds as one.
-    if matches!(width_ty, Type::Str | Type::Bool | Type::Time) || is_no_width(&width) {
+    // holds as one. Below zero Kusto rounds up, where a module gives null.
+    if matches!(width_ty, Type::Str | Type::Bool | Type::Time)
+        || is_no_width(&width)
+        || is_below_zero(&width)
+    {
         return (not_lowered(name, vec![value, width]), ty);
     }
     let unknown = matches!(ty, Type::Unknown) && matches!(width_ty, Type::Span);
@@ -434,6 +456,19 @@ pub(super) fn binned(
     }
     let args = vec![given(value), given(width)];
     (made(profile, "function", "bin::other", args), ty)
+}
+
+/// Whether a term is a constant number below zero.
+// unproved(pending #5243)
+fn is_below_zero(of: &Term) -> bool {
+    match of.as_constant() {
+        Some((value, _)) => match value.kind {
+            Is::Int(n) => n < 0,
+            Is::Real(bits) => f64::from_bits(bits) < 0.0,
+            _ => false,
+        },
+        None => false,
+    }
 }
 
 /// Whether a constant is a list or a null.
@@ -597,6 +632,16 @@ pub(super) fn date_difference(unit: &Term, to: Term, from: Term) -> Option<Term>
         .with("unit", unit.as_str())
         .with("count", "boundaries");
     Some(of)
+}
+
+/// What `datetime_diff` gives in a unit: Kusto counts weeks as a real, and
+/// every other unit as a long.
+// unproved(pending #5243)
+pub(super) fn difference_type(unit: &Term) -> Type {
+    match text_of(unit) {
+        Some(unit) if lowercased(unit).as_str() == "week" => Type::Real,
+        _ => Type::Long,
+    }
 }
 
 /// The part of a date that a module names, for one of Kusto's.

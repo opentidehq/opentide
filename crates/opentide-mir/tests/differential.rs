@@ -72,118 +72,22 @@ struct Known {
     holds: fn(case: &Json, got: &Json) -> bool,
 }
 
-/// Keep this list short, and each predicate narrow. Where one says what the
-/// engine does instead, it runs the module written that way, or leaves out of
-/// both results what the difference is in, and wants the reference's result.
-const KNOWN: &[Known] = &[
-    Known {
-        name: "pattern-not-reached",
-        issue: "#4928",
-        why: "`evaluate` refuses a pattern it does not read only when it gets to it, where the \
+/// Keep this list short, and each predicate narrow.
+const KNOWN: &[Known] = &[Known {
+    name: "pattern-not-reached",
+    issue: "#4928",
+    why: "`evaluate` refuses a pattern it does not read only when it gets to it, where the \
               text has \"MUST refuse it by name\"",
-        holds: |case, got| {
-            // It gives a result, or first misses a box further on.
-            got["lacks"].as_str().is_none_or(|l| l.starts_with("box "))
-                && case["outcomes"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .all(|o| o.get("unread").is_some())
-        },
+    holds: |case, got| {
+        // It gives a result, or first misses a box further on.
+        got["lacks"].as_str().is_none_or(|l| l.starts_with("box "))
+            && case["outcomes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|o| o.get("unread").is_some())
     },
-    Known {
-        name: "fill-step-of-the-other-kind",
-        issue: "#4928",
-        why: "a `step` that is no distance between `from` and `to` \"measures nothing\", so a \
-              `fill` adds no row; `evaluate` reads it as nanoseconds",
-        holds: |case, got| {
-            // Without such a `fill` the engine gives what the reference does.
-            runs_as(case, got, &|o| {
-                let other = o.get("node").is_some_and(|n| n == "fill")
-                    && ["time", "duration"].iter().any(|kind| {
-                        (o["from"]["type"] == *kind || o["to"]["type"] == *kind)
-                            && answered(&o["step"], case).is_number()
-                    });
-                if other { o["input"].clone() } else { o }
-            })
-        },
-    },
-    Known {
-        name: "order-of-no-value",
-        issue: "#4928",
-        why: "the text does not say whether the `order` of a `list` or a `set` is evaluated for \
-              a row that has no value: `evaluate` fails the run for an `on_fail: error` there",
-        holds: |case, got| {
-            runs_as(case, got, &|mut o| {
-                if o.get("agg").is_some_and(|a| a == "list" || a == "set")
-                    && let Some(order) = o.get_mut("order")
-                {
-                    *order = changed(order, &|mut term| {
-                        if term.get("on_fail").is_some() {
-                            term["on_fail"] = json!("missing");
-                        }
-                        term
-                    });
-                }
-                o
-            })
-        },
-    },
-];
-
-/// Whether some result of the reference is the engine's, both after `change`.
-fn agrees(case: &Json, got: &Json, change: &dyn Fn(&Json) -> Json) -> bool {
-    let got = change(got);
-    let outcomes = case["outcomes"].as_array().unwrap();
-    outcomes.iter().any(|o| gives(&change(o), &got))
-}
-
-/// Whether the engine, given the module with its objects changed, gives what
-/// the reference does. A change that changes nothing shows nothing.
-fn runs_as(case: &Json, got: &Json, change: &dyn Fn(Json) -> Json) -> bool {
-    // Of what the engine lacks, only a budget is one it can use up by reading
-    // something another way.
-    if got.get("lacks").is_some_and(|l| l != "budget") {
-        return false;
-    }
-    let mut other = case.clone();
-    other["module"] = changed(&case["module"], change);
-    other["module"] != case["module"]
-        && read(&other["module"].to_string()).is_ok_and(|module| {
-            PICKS
-                .into_iter()
-                .any(|pick| agrees(case, &engine(&module, &other, pick), &Json::clone))
-        })
-}
-
-/// A JSON value with `change` made of each object, the innermost first.
-fn changed(of: &Json, change: &dyn Fn(Json) -> Json) -> Json {
-    match of {
-        Json::Array(all) => all.iter().map(|v| changed(v, change)).collect(),
-        Json::Object(all) => change(
-            all.iter()
-                .map(|(k, v)| (k.clone(), changed(v, change)))
-                .collect::<Map<_, _>>()
-                .into(),
-        ),
-        other => other.clone(),
-    }
-}
-
-/// A part of a module as the case's environment answers it, where it is open.
-fn answered<'a>(of: &'a Json, case: &'a Json) -> &'a Json {
-    let Some(name) = of["id"].as_str() else {
-        return of.get("value").unwrap_or(of);
-    };
-    let answer = &case["environment"]["open"][name];
-    match (&of["open"], answer.as_u64()) {
-        (Json::Array(candidates), Some(at)) => usize::try_from(at)
-            .ok()
-            .and_then(|at| candidates.get(at))
-            .unwrap_or(&Json::Null),
-        _ => &answer["value"],
-    }
-}
+}];
 
 // Running the engine
 
