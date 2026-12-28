@@ -19,7 +19,7 @@ use crate::eql::meaning::conditions::{bare, text_of_how};
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::type_in;
 #[cfg(verus_keep_ghost)]
-use crate::eql::meaning::values::{java_differs, matches_all, one_text_in, squashed};
+use crate::eql::meaning::values::{has_wildcard, java_differs, matches_all, one_text_in, squashed};
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::{self, Asked, asked};
 #[cfg(verus_keep_ghost)]
@@ -35,7 +35,9 @@ use crate::indexed::{Written, itself};
 #[cfg(verus_keep_ghost)]
 use crate::made::{Reads as _, each_says, says};
 #[cfg(verus_keep_ghost)]
-use crate::told::{lemma_tests_tell, lemma_text_worth, one_meets, tells, true_when, worth};
+use crate::told::{
+    lemma_one_of_tells, lemma_tests_tell, lemma_text_worth, one_meets, tells, true_when, worth,
+};
 use crate::words::{Case, Dialect, Span, Truth, Wildcards};
 use opentide_eql::reading::{Expr, How, Says};
 use opentide_lucene::regexp::collapse_quantifiers;
@@ -186,6 +188,43 @@ spec fn is_listed(w: World, v: Value, below: bool, signed: bool, all: Seq<Litera
     &&& meets(w, v, meant_values(all))
     &&& !(signed && has_minus_nought(all) != has_nought(all) && meets(w, v, seq![Value::Int(0)]) && below
         == has_nought(all))
+}
+
+/// Whether a pattern has a wildcard.
+spec fn wild_one() -> spec_fn(String) -> bool {
+    |t: String| has_wildcard(t@)
+}
+
+spec fn plain_one() -> spec_fn(String) -> bool {
+    |t: String| !has_wildcard(t@)
+}
+
+/// The letter case of a text beside an operator that ignores it, as `folds` has it.
+spec fn folding(script: bool) -> Case {
+    if script {
+        Case::Simple
+    } else {
+        Case::Ascii
+    }
+}
+
+/// Whether some value of `v` matches one of some patterns with a wildcard, as
+/// `wildcards` writes them: of a script or of the index, in any case of ASCII or
+/// as written. Nothing says yet which values these are.
+uninterp spec fn matched(
+    w: World,
+    script: bool,
+    ascii: bool,
+    v: Value,
+    patterns: Seq<String>,
+) -> bool;
+
+proof fn lemma_among_none(w: World, case: Option<Case>, v: Value, texts: Seq<String>)
+    requires
+        texts.len() == 0,
+    ensures
+        !among(w, case, v, texts),
+{
 }
 
 /// Whether a character is an operator of Lucene that Java reads otherwise.
@@ -504,6 +543,47 @@ fn one_of_literals(of: Term, zeros: Option<Term>, all: &[Literal]) -> Predicate 
     }
 }
 
+/// The patterns with a wildcard, and those without one.
+#[verus_spec(r =>
+    ensures
+        r.0@ == texts@.filter(wild_one()),
+        r.1@ == texts@.filter(plain_one()),
+)]
+fn by_wildcard(texts: &[String]) -> (Vec<String>, Vec<String>) {
+    let mut wilds: Vec<String> = Vec::new();
+    let mut plain: Vec<String> = Vec::new();
+    let mut i = 0;
+    proof! {
+        reveal(Seq::filter);
+        assert(texts@.take(0) =~= Seq::<String>::empty());
+        assert(texts@.take(0).filter(wild_one()) =~= Seq::<String>::empty());
+        assert(texts@.take(0).filter(plain_one()) =~= Seq::<String>::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= texts@.len(),
+            wilds@ == texts@.take(i as int).filter(wild_one()),
+            plain@ == texts@.take(i as int).filter(plain_one()),
+        decreases texts@.len() - i,
+    ))]
+    while i < texts.len() {
+        proof! {
+            reveal(Seq::filter);
+            assert(texts@.take(i + 1).drop_last() =~= texts@.take(i as int));
+            assert(texts@.take(i + 1).last() == texts@[i as int]);
+        }
+        let text = texts[i].clone();
+        if wild(&text) {
+            wilds.push(text);
+        } else {
+            plain.push(text);
+        }
+        i += 1;
+    }
+    proof! { assert(texts@.take(texts@.len() as int) =~= texts@); }
+    (wilds, plain)
+}
+
 /// The text a regular expression alone matches, where one does.
 // unproved(library): Lucene's automaton tells it
 #[verus_verify(external_body)]
@@ -813,34 +893,123 @@ impl Lower<'_> {
     /// Whether a value matches one of some patterns, or is one of the texts among
     /// them. A wildcard beside a constant minds the letter case, whatever the
     /// operator.
-    // unproved(pending #5241)
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, at: Scope, v: Value|
+                #![trigger worth(w, *of, at, v)]
+                worth(w, *of, at, v) ==> true_when(
+                    w,
+                    r,
+                    at,
+                    among(
+                        w,
+                        if folded {
+                            Some(folding(self.reads.script is Some))
+                        } else {
+                            None
+                        },
+                        v,
+                        texts@.filter(plain_one()),
+                    ) || texts@.filter(wild_one()).len() > 0 && matched(
+                        w,
+                        self.reads.script is Some,
+                        folded && !constant,
+                        v,
+                        texts@.filter(wild_one()),
+                    ),
+                ),
+    )]
     fn patterns(&self, of: &Term, folded: bool, constant: bool, texts: &[String]) -> Predicate {
-        let (wild, plain): (Vec<_>, Vec<_>) = texts.iter().cloned().partition(|t| wild(t));
-        let mut found = Vec::new();
+        let (wild, plain) = by_wildcard(texts);
+        let mut found: Vec<Predicate> = Vec::new();
+        let same = of.again();
+        proof_decl! { let ghost copy = same; }
         if !plain.is_empty() {
-            let case = folded.then(|| self.folds());
-            found.push(among_texts(of.again(), case, &plain));
+            let case = if folded { Some(self.folds()) } else { None };
+            found.push(among_texts(same, case, plain.as_slice()));
         }
+        proof_decl! { let ghost first = found@; }
         if !wild.is_empty() {
-            let case = if folded && !constant {
-                Case::Ascii
-            } else {
-                Case::Exact
-            };
-            // A script makes a regular expression of the pattern.
-            let script = self.reads.script.is_some();
-            let op = if script {
-                Op::Regex(case.into(), Dialect::Re2, "", Span::Whole)
-            } else {
-                Op::Glob(case.into(), Wildcards::StarMark)
-            };
-            let wild = wild.iter().map(|t| {
-                let made = if script { expression(t) } else { glob(t) };
-                Term::text(&made)
-            });
-            found.push(test(of.again(), op, wild.collect()));
+            found.push(self.wildcards(of, folded, constant, wild.as_slice()));
         }
-        any_of(found)
+        proof_decl! { let ghost all = found@; }
+        let r = any_of(found);
+        proof! {
+            let script = self.reads.script is Some;
+            let case = if folded {
+                Some(folding(script))
+            } else {
+                None::<Case>
+            };
+            assert forall|w: World, at: Scope, v: Value|
+                #![trigger worth(w, *of, at, v)]
+                worth(w, *of, at, v) implies true_when(
+                    w,
+                    r,
+                    at,
+                    among(w, case, v, plain@) || wild@.len() > 0 && matched(w, script, folded && !constant, v, wild@),
+                ) by {
+                let a = among(w, case, v, plain@);
+                let b = wild@.len() > 0 && matched(w, script, folded && !constant, v, wild@);
+                let hold = (if plain@.len() > 0 { seq![a] } else { Seq::<bool>::empty() })
+                    + (if wild@.len() > 0 { seq![b] } else { Seq::<bool>::empty() });
+                assert(worth(w, copy, at, v));
+                if plain@.len() == 0 {
+                    lemma_among_none(w, case, v, plain@);
+                }
+                assert forall|i: int| 0 <= i < all.len() implies true_when(w, #[trigger] all[i], at, hold[i]) by {
+                    if plain@.len() > 0 && i == 0 {
+                        assert(all[0] == first[0]);
+                    }
+                }
+                assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, at, a || b) by {
+                    lemma_one_of_tells(w, p, all, at, hold);
+                    assert((exists|i: int| 0 <= i < hold.len() && hold[i]) == (a || b)) by {
+                        if a {
+                            assert(hold[0]);
+                        }
+                        if b {
+                            assert(hold[hold.len() - 1]);
+                        }
+                    }
+                }
+            }
+        }
+        r
+    }
+
+    /// Whether a value matches one of some patterns with a wildcard.
+    // unproved(pending #5241)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, at: Scope, v: Value|
+                #![trigger worth(w, *of, at, v)]
+                worth(w, *of, at, v) ==> true_when(
+                    w,
+                    r,
+                    at,
+                    matched(w, self.reads.script is Some, folded && !constant, v, wild@),
+                ),
+    )]
+    fn wildcards(&self, of: &Term, folded: bool, constant: bool, wild: &[String]) -> Predicate {
+        let case = if folded && !constant {
+            Case::Ascii
+        } else {
+            Case::Exact
+        };
+        // A script makes a regular expression of the pattern.
+        let script = self.reads.script.is_some();
+        let op = if script {
+            Op::Regex(case.into(), Dialect::Re2, "", Span::Whole)
+        } else {
+            Op::Glob(case.into(), Wildcards::StarMark)
+        };
+        let made = wild.iter().map(|t| {
+            let made = if script { expression(t) } else { glob(t) };
+            Term::text(&made)
+        });
+        test(of.again(), op, made.collect())
     }
 }
 
