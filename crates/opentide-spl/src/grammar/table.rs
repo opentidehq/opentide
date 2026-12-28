@@ -12,7 +12,7 @@ use super::words::{
     call, comma_run, command_option, field, keyword, lone_quote, name, name_end, option,
     option_value, quoted_name, stage_end,
 };
-use super::{ahead, exactly, expr, left, name_or_call, on, spells, starts, word};
+use super::{ahead, exactly, expr, left, lower, name_or_call, on, spells, starts, word};
 use crate::parser::expr::OR;
 use crate::parser::table::{INSIDE, NAME, NO, PATTERN, RENAMED};
 use crate::syntax::SyntaxKind as K;
@@ -76,11 +76,11 @@ pub open spec fn goes_on(t: Seq<Tok>, i: int, depth: int, most: u8) -> bool {
     })
 }
 
-/// `depth`, past token `i`.
+/// `depth`, past token `i`: a `)` with none open counts for nothing.
 pub open spec fn deeper(t: Seq<Tok>, i: int, depth: int) -> int {
     if on(t, i, K::L_PAREN) {
         depth + 1
-    } else if on(t, i, K::R_PAREN) {
+    } else if on(t, i, K::R_PAREN) && depth > 0 {
         depth - 1
     } else {
         depth
@@ -319,6 +319,31 @@ pub open spec fn typed(t: Seq<Tok>, i: int) -> bool {
         i,
         "str"@,
     ) || word(t, i, "ip"@))
+}
+
+/// A key's type is a name, as every field is.
+pub proof fn lemma_typed_is_a_field(t: Seq<Tok>, i: int)
+    requires
+        typed(t, i),
+    ensures
+        field(t, i),
+{
+    reveal(spells);
+    reveal_strlit("auto");
+    reveal_strlit("num");
+    reveal_strlit("str");
+    reveal_strlit("ip");
+    reveal_strlit("AND");
+    reveal_strlit("OR");
+    reveal_strlit("NOT");
+    let low = |c: char| lower(c);
+    assert("auto"@.map_values(low)[0] == 'a' && "auto"@.map_values(low)[1] == 'u');
+    assert("num"@.map_values(low)[0] == 'n' && "num"@.map_values(low)[1] == 'u');
+    assert("str"@.map_values(low)[0] == 's');
+    assert("ip"@.map_values(low)[0] == 'i');
+    assert("AND"@.map_values(low)[0] == 'a' && "AND"@.map_values(low)[1] == 'n');
+    assert("OR"@.map_values(low)[0] == 'o');
+    assert("NOT"@.map_values(low)[0] == 'n' && "NOT"@.map_values(low)[1] == 'o');
 }
 
 /// `name "(" list? ")" | FIELD glued | "STRING"`.

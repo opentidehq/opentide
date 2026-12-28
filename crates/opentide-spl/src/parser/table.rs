@@ -26,7 +26,7 @@ use crate::parser::expr::OR;
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::Parser;
 #[cfg(verus_keep_ghost)]
-use opentide_parse::group_follows;
+use opentide_parse::{group_follows, touching};
 use vstd::prelude::*;
 
 verus! {
@@ -148,7 +148,12 @@ pub(super) fn command(p: &mut Parser<'_>, name: &str) {
         p@.cut() || r == gt::glue(p@.toks, p@.pos),
 )]
 fn glue(p: &Parser<'_>) -> u8 {
-    if p.current_text() == "'" {
+    proof! {
+        reveal_strlit("'");
+        p.lemma_length();
+    }
+    // A quote alone, where there is a token: a parser that stalled has none.
+    if p.current_text() == "'" && !p.at_eof() {
         return NAME;
     }
     match kind(p, 0) {
@@ -215,13 +220,14 @@ struct Word {
 #[verus_spec(
     requires
         ready(*old(p)),
-        old(p)@.live(),
+        old(p)@.cut() || old(p)@.live(),
     ensures
         ready(*final(p)),
         eats(final(p)@, old(p)@, gt::run(old(p)@.toks, old(p)@.pos, most)),
-        final(p)@.left() < old(p)@.left(),
+        old(p)@.live() ==> final(p)@.left() < old(p)@.left(),
 )]
 fn run(p: &mut Parser<'_>, most: u8) -> Word {
+    proof! { p.lemma_length(); }
     proof_decl! {
         let ghost begun = p@;
         let ghost t = p@.toks;
@@ -239,14 +245,15 @@ fn run(p: &mut Parser<'_>, most: u8) -> Word {
         invariant
             ready(*p),
             begun == old(p)@,
-            begun.live(),
+            begun.cut() || begun.live(),
+            0 <= begun.pos,
             t == begun.toks,
             t.len() <= usize::MAX,
             whole == gt::run(t, begun.pos, most),
             p@.follows(begun),
             p@.level(begun),
-            p@.left() < begun.left(),
-            depth <= begun.left() - p@.left(),
+            begun.live() ==> p@.left() < begun.left(),
+            p@.live() ==> depth <= p@.pos,
             p@.cut() || p@.errors == begun.errors && begun.pos < p@.pos && whole == gt::run_on(
                 t,
                 p@.pos,
@@ -262,6 +269,26 @@ fn run(p: &mut Parser<'_>, most: u8) -> Word {
         decreases p@.left(),
     ))]
     while p.touches_previous() && goes_on(p, depth > 0, most) {
+        proof! {
+            p.lemma_length();
+            assert(depth <= p@.pos < t.len());
+        }
+        proof_decl! {
+            let ghost at = p@.pos;
+            let ghost was = depth as int;
+        }
+        proof! {
+            if !p@.cut() {
+                assert(gt::goes_on(t, at, was, most));
+                assert(touching(t, at - 1));
+                assert(gt::run_on(t, at, was, most) == gt::run_on(
+                    t,
+                    at + 1,
+                    gt::deeper(t, at, was),
+                    most,
+                ));
+            }
+        }
         if on(p, 0, K::L_PAREN) {
             depth += 1;
         } else if on(p, 0, K::R_PAREN) {
@@ -272,6 +299,12 @@ fn run(p: &mut Parser<'_>, most: u8) -> Word {
         let kind = name_kind(p.current());
         p.bump_as(kind);
         word.single = false;
+        proof! {
+            if !p@.cut() {
+                assert(p@.pos == at + 1);
+                assert(depth as int == gt::deeper(t, at, was));
+            }
+        }
     }
     if depth > 0 {
         p.error("a blank or a comma ends this name before its `)`: write it in double quotes");
@@ -283,11 +316,11 @@ fn run(p: &mut Parser<'_>, most: u8) -> Word {
 #[verus_spec(
     requires
         ready(*old(p)),
-        old(p)@.live(),
+        old(p)@.cut() || old(p)@.live(),
     ensures
         ready(*final(p)),
         eats(final(p)@, old(p)@, gt::run(old(p)@.toks, old(p)@.pos, most)),
-        final(p)@.left() < old(p)@.left(),
+        old(p)@.live() ==> final(p)@.left() < old(p)@.left(),
 )]
 fn name(p: &mut Parser<'_>, most: u8) {
     let m = p.start();
@@ -414,6 +447,22 @@ fn renamed(p: &mut Parser<'_>) -> bool {
     if !at_renamed(p) {
         return false;
     }
+    read_renamed(p);
+    true
+}
+
+/// The name that starts here, for [`renamed`] and for [`renaming`], which know that one does.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.cut() || old(p)@.live(),
+        old(p)@.cut() || gt::renamed_at(old(p)@.toks, old(p)@.pos),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gt::renamed(old(p)@.toks, old(p)@.pos)),
+        old(p)@.live() ==> final(p)@.left() < old(p)@.left(),
+)]
+fn read_renamed(p: &mut Parser<'_>) {
     if on(p, 0, K::MACRO_TOKEN) {
         search::macro_call(p);
     } else if on(p, 0, K::STRING_TOKEN) {
@@ -424,7 +473,6 @@ fn renamed(p: &mut Parser<'_>) -> bool {
     } else {
         name(p, RENAMED);
     }
-    true
 }
 
 /// Whether token `n` from here ends its word: `as"b"` is one word, and no `as`. A macro may start
@@ -496,7 +544,7 @@ fn separator(p: &mut Parser<'_>) -> bool {
 fn renaming(p: &mut Parser<'_>) {
     let item = p.start();
     let unknown = on(p, 0, K::MACRO_TOKEN);
-    renamed(p);
+    read_renamed(p);
     list_commas(p, true);
     if separator(p) {
         list_commas(p, false);
@@ -800,6 +848,11 @@ fn sort_item(p: &mut Parser<'_>) -> bool {
         p.bump();
         list_commas(p, false);
     }
+    proof! {
+        if gt::typed(p@.toks, p@.pos) {
+            gt::lemma_typed_is_a_field(p@.toks, p@.pos);
+        }
+    }
     if at_typed(p) {
         expr::name_or_call(p);
     } else if at_field(p) {
@@ -1008,7 +1061,12 @@ fn head(p: &mut Parser<'_>) {
             } else {
                 p@.errors.len() > begun.errors.len() && whole is None
             },
-        decreases p@.left(),
+        // A condition or a count is read once, also where the parser gave up.
+        decreases p@.left(), if until {
+            0nat
+        } else {
+            1nat
+        },
     ))]
     loop {
         if on(p, 0, K::COMMA) {
