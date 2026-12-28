@@ -28,6 +28,7 @@ mod rows;
 mod slots;
 mod state;
 mod step;
+mod waits;
 
 verus! {
 
