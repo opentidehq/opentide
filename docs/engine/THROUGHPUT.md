@@ -233,9 +233,17 @@ rules of every other benchmark budget, `tests/bench/budgets.toml`'s `[policy]`, 
   9V74 here.
 
 A scenario with no report or no reference, a report with failed runs or another run count, and a
-report no scenario budgets fail too. Re-record the figures only from a CI run of the job, in a
-change of its own that says why. Add a `[[cpu_baseline]]` when a run's summary names an
-unrecorded CPU. The reports, every sample kept, are the run's `bench-lsp-cold-start` artifact.
+report no scenario budgets fail too.
+
+One machine can be slower than another of the same CPU model. When all that fails is a p50 over its
+limit, the first job passes, and the job `Benchmarks (language server cold start, second machine)`
+decides. It builds and measures all four scenarios on another machine and holds them to the same
+limits. Any other failure fails the first job at once.
+
+Re-record the figures only from a CI run of the job, in a change of its own that says why. Add a
+`[[cpu_baseline]]` when a run's summary names an unrecorded CPU. The reports, every sample kept,
+are the run's `bench-lsp-cold-start` artifact, and the second machine's are
+`bench-lsp-cold-start-again`.
 To measure locally:
 
 ```bash
