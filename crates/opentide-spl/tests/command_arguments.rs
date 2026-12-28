@@ -498,6 +498,284 @@ fn rex_needs_a_named_group_or_a_sed_command() {
     }
 }
 
+/// The commands that read words, one row a rule.
+#[test]
+#[expect(clippy::too_many_lines, reason = "one row a rule")]
+fn a_command_that_reads_words_says_why() {
+    for (query, why, marked) in [
+        (
+            r#"| join type=right a [search b=1]"#,
+            "`type` of `join` must be one of `inner`, `left`, `outer`, not `right`",
+            "type=right",
+        ),
+        // What stands after a macro is known, and nothing is a macro in quotes.
+        (
+            r#"| join `m` type=bad a [search b=1]"#,
+            "`type` of `join` must be one of `inner`, `left`, `outer`, not `bad`",
+            "type=bad",
+        ),
+        (
+            r#"| join type="`t`" a [search b=1]"#,
+            "`type` of `join` must be one of `inner`, `left`, `outer`, not ``t``",
+            "type=\"`t`\"",
+        ),
+        (
+            r#"| spath path = a"#,
+            "write an option with no space beside its `=`: `name=value`",
+            "=",
+        ),
+        (
+            r#"| append maxtime =5 [search b=1]"#,
+            "write an option with no space beside its `=`: `name=value`",
+            "maxtime",
+        ),
+        (
+            r#"| tojson "str(a b)" "a b""#,
+            "`tojson` has the field `a b` twice",
+            "\"a b\"",
+        ),
+        // No field is every field.
+        (
+            r#"| convert ctime() ctime(*)"#,
+            "`convert` converts `*` twice",
+            "ctime(*)",
+        ),
+        (
+            r#"| convert ctime() as x"#,
+            "the new name after `as` needs as many wildcards (`*`) as its field, which `x` has not",
+            "as x",
+        ),
+        (
+            r#"| join max=1 max=2 a [search b=1]"#,
+            "write the option `max` once",
+            "max=2",
+        ),
+        (
+            r#"| join overwrite=x a [search b=1]"#,
+            "`overwrite` of `join` must be true or false, not `x`",
+            "overwrite=x",
+        ),
+        (
+            r#"| join max= a [search b=1]"#,
+            "`max` of `join` must be a whole number from 0: write the value right after the `=`",
+            "max=",
+        ),
+        (
+            r#"| join nope=1 a [search b=1]"#,
+            "`join` takes no option `nope`",
+            "nope=1",
+        ),
+        (
+            r#"| join max = 1 a [search b=1]"#,
+            "write an option with no space beside its `=`: `name=value`",
+            "=",
+        ),
+        (
+            r#"| join left=L a [search b=1]"#,
+            "`join` takes `left=` and `right=` together",
+            "left=L",
+        ),
+        (
+            r#"| join earlier=t a [search b=1]"#,
+            "`join` takes `earlier=` with `usetime=t` only",
+            "earlier=t",
+        ),
+        (
+            r#"| join left=L right=R where L.a = 1 [search b=1]"#,
+            "`where` of `join` compares a field of each side, as in `L.a=R.a`, not `L.a=1`",
+            "L.a = 1",
+        ),
+        (
+            r#"| join where L.a=R.a [search b=1]"#,
+            "`where` of `join` needs `left=` and `right=`, as in `join left=L right=R where L.a=R.a`",
+            "L.a=R.a",
+        ),
+        (
+            r#"| lookup l a local=x"#,
+            "`local` of `lookup` must be true or false, not `x`",
+            "local=x",
+        ),
+        (
+            r#"| inputlookup max=-1 l.csv"#,
+            "`max` of `inputlookup` must be a whole number from 0, not `-1`",
+            "max=-1",
+        ),
+        (
+            r#"| inputlookup l.csv where max=1"#,
+            "`inputlookup` takes `max=1` for its own option, which leaves `where` with nothing",
+            "where max=1",
+        ),
+        (
+            r#"| inputlookup where a=1"#,
+            "`inputlookup` needs the name of its table or file before `where`",
+            "a=1",
+        ),
+        (
+            r#"| stats count | inputlookup l.csv"#,
+            "`inputlookup` starts a search; after another command, write `inputlookup append=t`",
+            "inputlookup",
+        ),
+        (
+            r#"| inputcsv a b"#,
+            "`inputcsv` takes one table or file, and `b` is one more",
+            "b",
+        ),
+        (
+            r#"| inputcsv max=1"#,
+            "`inputcsv` needs the name of a file",
+            "inputcsv max=1",
+        ),
+        (
+            r#"| outputlookup create_context=APP l.csv"#,
+            "`create_context` of `outputlookup` must be one of `app`, `user`, `system`, in small letters, not `APP`",
+            "create_context=APP",
+        ),
+        (
+            r#"| foreach mode=multivalue a b [eval c=1]"#,
+            "this `mode` of `foreach` reads one field, and `b` is one more",
+            "b",
+        ),
+        (
+            r#"| foreach itemstr=x a [eval c=1]"#,
+            "`foreach` takes `itemstr=` with `mode=multivalue`, `json_array` or `auto_collections` only",
+            "itemstr=x",
+        ),
+        (
+            r#"| spath a b"#,
+            "`spath` reads one path, and `b` is one more",
+            "b",
+        ),
+        (
+            r#"| spath output=x"#,
+            "`spath` with `output=` needs the path to read: add `path=...`",
+            "output=x",
+        ),
+        (
+            r#"| tojson auto(a )"#,
+            "write `type(field)` with no space or comma inside the parentheses and nothing after them, not `auto(a`",
+            "auto(a",
+        ),
+        (
+            r#"| tojson a, str(a)"#,
+            "`tojson` has the field `a` twice",
+            "str(a)",
+        ),
+        (
+            r#"| tojson nope=1 a"#,
+            "`tojson` takes no option `nope`",
+            "nope=1",
+        ),
+        (
+            r#"| append maxtime=5"#,
+            "write the subsearch of `append` last: `append [search ...]`",
+            "maxtime=5",
+        ),
+        (
+            r#"| appendcols a [search b]"#,
+            "`appendcols` takes its options and then a subsearch, not `a`",
+            "a",
+        ),
+        (
+            r#"| appendpipe maxtime=5 [stats count]"#,
+            "`appendpipe` takes no option `maxtime`",
+            "maxtime=5",
+        ),
+        (
+            r#"| convert a"#,
+            "`convert` takes conversions such as `ctime(field)` or `num(field)`, not `a`",
+            "a",
+        ),
+        (
+            r#"| convert ctime (a)"#,
+            "write the conversion with no space before the `(`: `ctime(field)`",
+            "(a)",
+        ),
+        (
+            r#"| convert ctime(a)b"#,
+            "write `type(field)` with no space or comma inside the parentheses and nothing after them, not `ctime(a)b`",
+            "ctime(a)b",
+        ),
+        (
+            r#"| convert ctime(a) num(a)"#,
+            "`convert` converts `a` twice",
+            "num(a)",
+        ),
+        (
+            r#"| convert ctime(a) as"#,
+            "`convert` has no name after `as`",
+            "as",
+        ),
+        (
+            r#"| convert as b"#,
+            "write `as` right after a conversion: `ctime(field) as name`",
+            "as",
+        ),
+        (
+            r#"| convert ctime(a*) as b"#,
+            "the new name after `as` needs as many wildcards (`*`) as its field, which `b` has not",
+            "as b",
+        ),
+    ] {
+        assert_eq!(
+            found(query),
+            [(why.to_owned(), marked.to_owned())],
+            "{query}"
+        );
+    }
+}
+
+/// What a macro, a `$token$`, a `<<FIELD>>` or a subsearch may give is not missed, nor counted.
+#[test]
+fn a_word_that_is_not_known_is_not_reported() {
+    for query in [
+        r#"| join left=L `rest` [search b=1]"#,
+        r#"| join `options` a=b [search b=1]"#,
+        r#"| join max=$max$ a [search b=1]"#,
+        r#"| join left=$l$ right=R where L.a=R.a [search b=1]"#,
+        r#"| lookup l a local=`flag`"#,
+        r#"index=a | inputlookup `options` l.csv"#,
+        r#"index=a | inputlookup append=$append$ l.csv"#,
+        r#"$base$ | inputlookup l.csv"#,
+        r#"`base` | inputlookup l.csv"#,
+        r#"index=a [| inputlookup l.csv]"#,
+        r#"| inputlookup l.csv where max=1 `terms`"#,
+        r#"| inputcsv $file$"#,
+        r#"| outputlookup create_context=$context$ l.csv"#,
+        r#"| foreach mode=$mode$ itemstr=x a b [eval c=1]"#,
+        r#"| foreach mode=multivalue a $more$ [eval c=1]"#,
+        r#"| foreach mode=multivalue a <<ITEM>> [eval c=1]"#,
+        r#"| spath output=x `path`"#,
+        r#"| spath a $rest$"#,
+        r#"| tojson auto(a)$suffix$"#,
+        r#"| append `subsearch`"#,
+        r#"| append maxtime=$t$ $search$"#,
+        r#"| append maxtime=$t$"#,
+        r#"| join type=a`t` a [search b=1]"#,
+        r#"| foreach `options` a itemstr=x [eval c=1]"#,
+        r#"| convert ctime(a) [search b=1] c"#,
+        r#"| appendpipe `options` a [stats count]"#,
+        r#"| convert ctime($field$) as $name$"#,
+        r#"| convert `conversions` b"#,
+        r#"| convert $function$(a) b"#,
+    ] {
+        assert!(found(query).is_empty(), "{query}: {:?}", found(query));
+    }
+}
+
+/// Forms that look wrong, and that Splunk takes.
+#[test]
+fn an_argument_that_looks_wrong_is_taken() {
+    for query in [
+        r#"| tojson "str(a)" b"#,
+        r#"| tojson "nope(a)" a"#,
+        r#"| tojson foo=1"#,
+        r#"| convert CTIME(_time)"#,
+        r#"| addtotals sum(a*,"<<")"#,
+    ] {
+        assert!(!refused(query), "{query}");
+    }
+}
+
 /// The last backslash of `path=C:\dir\` takes one space into the value.
 #[test]
 fn a_backslash_before_a_space_joins_the_next_comparison() {

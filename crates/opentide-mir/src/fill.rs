@@ -42,7 +42,7 @@ use crate::grid::{count, point};
 use crate::keyed::lists_of;
 use crate::keyed::{again, once_each, one, same_keys};
 use crate::module::Plan;
-use crate::option::{amount, word_if};
+use crate::option::{amount_above, word_if};
 use crate::plans::table;
 #[cfg(verus_keep_ghost)]
 use crate::plans::{Node, is_node, is_table, lemma_node, makes};
@@ -895,7 +895,7 @@ fn added_rows(
         lemma_opens(*w, Part::Plan(plan_of(*p)), Seq::empty());
         broadcast use lemma_open_both;
     }
-    let step = amount(w.env, step)?;
+    let step = amount_above(w.env, step)?;
     let on_empty = word_if(w.env, on_empty)?;
     let found = all_combined(keys, rows);
     proof_decl! {

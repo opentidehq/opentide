@@ -19,7 +19,7 @@ use std::borrow::Cow;
 use opentide_core::{Diagnostic, LineIndex, Range, codes, suggest};
 use opentide_parse::rowan::{GreenNodeData, Language as _, NodeOrToken, TextRange};
 
-use crate::arguments::is_aggregate_eval;
+use crate::arguments::{calls_eval, command_word, is_aggregate_eval};
 use crate::catalog::one_typo;
 use crate::check::{quoted, shown};
 use crate::operands::{Operands, is_number};
@@ -408,8 +408,13 @@ pub(crate) fn collect<'n>(
         let kind = node.kind();
         operands.see(node, kind, range);
         let checked = match kind {
-            K::WHERE_COMMAND | K::EVAL_COMMAND | K::HEAD_COMMAND => true,
-            K::FUNCTION_CALL => is_aggregate_eval(node),
+            // `fieldformat`'s assignment: one of `eval` is in its command.
+            K::WHERE_COMMAND
+            | K::EVAL_COMMAND
+            | K::HEAD_COMMAND
+            | K::ASSIGNMENT
+            | K::FORMAT_ASSIGNMENT => true,
+            K::FUNCTION_CALL => is_aggregate_eval(node) || is_filter_eval(node),
             K::COMMAND_OPTION => is_reset(node),
             _ => false,
         };
@@ -575,8 +580,10 @@ impl Walk<'_, '_> {
                 Kind::Unknown
             }
             K::ASSIGNMENT => {
+                // `fieldformat` shows a condition as `True` or `False`.
                 if let [target, value] = parts
                     && value.kind == Kind::Condition
+                    && node.parent().is_none_or(|n| n.kind() == K::EVAL_COMMAND)
                 {
                     let message = format!(
                         "`eval` cannot give `{}` a condition's result (true or false): Splunk refuses the search; write `if({}, 1, 0)`",
@@ -595,9 +602,33 @@ impl Walk<'_, '_> {
             K::BIN_EXPR if !unread => self.binary(node, parts),
             // `count(eval(...))`: what the aggregate is over may be of any type.
             K::FUNCTION_CALL if is_aggregate_eval(node) => Kind::Unknown,
+            K::FUNCTION_CALL if is_filter_eval(node) => {
+                if !unread {
+                    self.filter_eval(node, parts);
+                }
+                Kind::Unknown
+            }
             K::FUNCTION_CALL => self.joined_call(node, parts, unread),
             _ => Kind::Unknown,
         }
+    }
+
+    /// The `eval(...)` of a filter of `transaction`: it needs one condition.
+    // unproved(pending #5394)
+    fn filter_eval(&mut self, node: &SyntaxNode, parts: &[Made<'_>]) {
+        let arguments = parts.get(1..).unwrap_or_default();
+        let fault = match arguments {
+            [one] if matches!(one.kind, Kind::Condition | Kind::Unknown) => return,
+            [one] => format!("and {}", one.is()),
+            _ => format!("and it has {} arguments", arguments.len()),
+        };
+        self.report(
+            codes::SPL_TYPE_MISMATCH,
+            format!(
+                "`eval(...)` in a filter of `transaction` needs one condition, {fault}: Splunk refuses the search"
+            ),
+            node.text_range(),
+        );
     }
 
     fn unary(&mut self, node: &SyntaxNode, parts: &[Made<'_>]) -> Kind {
@@ -916,6 +947,28 @@ fn is_reset(node: &SyntaxNode) -> bool {
                 name.eq_ignore_ascii_case("reset_before")
                     || name.eq_ignore_ascii_case("reset_after")
             })
+}
+
+/// Whether `node` is the `eval(...)` of a `startswith=` or an `endswith=` of `transaction`. In
+/// capitals, or with a blank before its parenthesis, it is a text to Splunk.
+fn is_filter_eval(node: &SyntaxNode) -> bool {
+    // The first two are read from the green tree: this is asked of every call.
+    calls_eval(node)
+        && matches!(
+            node.green().children().nth(1),
+            Some(NodeOrToken::Token(token)) if token.text() == "("
+        )
+        && node.parent().is_some_and(|option| {
+            option.kind() == K::COMMAND_OPTION
+                && option.first_child().is_some_and(|name| {
+                    let name = name.text().to_string();
+                    name.eq_ignore_ascii_case("startswith") || name.eq_ignore_ascii_case("endswith")
+                })
+                && option
+                    .ancestors()
+                    .find(|a| a.kind() == K::CATALOG_COMMAND)
+                    .is_some_and(|command| command_word(&command) == "transaction")
+        })
 }
 
 /// Whether it is a value that `AND`, `OR`, `XOR` and `NOT` refuse.

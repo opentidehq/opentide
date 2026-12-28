@@ -86,24 +86,6 @@ pub(super) fn at_name(p: &Parser<'_>) -> bool {
         && !reserved(p)
 }
 
-/// `true`, `false`, `TRUE` or `FALSE` with no `(`: where a call can start,
-/// the boolean keyword is only the name of one, so it wants its `(`.
-#[verus_spec(r =>
-    requires
-        ready(*p),
-    ensures
-        r ==> p@.live(),
-        p@.cut() || r == w::bare_boolean(p@.toks, p@.pos),
-)]
-pub(super) fn at_bare_boolean(p: &Parser<'_>) -> bool {
-    if !on(p, 0, K::IDENT) {
-        return false;
-    }
-    let word = p.current_text();
-    (word == "true" || word == "false" || word == "TRUE" || word == "FALSE")
-        && !on(p, 1, K::L_PAREN)
-}
-
 /// A plain name (`identifier` in the grammar): no field word, no number.
 #[verus_spec(r =>
     requires
@@ -646,7 +628,7 @@ fn glued_alias(p: &mut Parser<'_>, name: CompletedMarker) {
         ready(*final(p)),
         final(p)@.reads(old(p)@, gs::glued_rest(old(p)@.toks, old(p)@.pos)),
 )]
-fn glued_rest(p: &mut Parser<'_>) {
+pub(super) fn glued_rest(p: &mut Parser<'_>) {
     proof_decl! {
         let ghost begun = p@;
         let ghost t = p@.toks;
@@ -724,7 +706,7 @@ fn by_field(p: &mut Parser<'_>) -> bool {
         eats(final(p)@, old(p)@, gs::named_field(old(p)@.toks, old(p)@.pos)),
         final(p)@.left() < old(p)@.left(),
 )]
-fn named_field(p: &mut Parser<'_>) {
+pub(super) fn named_field(p: &mut Parser<'_>) {
     proof! {
         if p@.live() {
             w::lemma_name_end(p@.toks, p@.pos);
