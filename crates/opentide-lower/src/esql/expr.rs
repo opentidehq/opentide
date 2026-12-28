@@ -4,7 +4,7 @@
 
 use opentide_core::ByteSpan;
 use opentide_esql::Catalog;
-use opentide_esql::reading::{Expr, Says, Sign};
+use opentide_esql::reading::{Expr, Says};
 use opentide_mir::Kind as Is;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;

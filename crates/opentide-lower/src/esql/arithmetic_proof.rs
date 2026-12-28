@@ -14,25 +14,25 @@ use opentide_semantics::number::{Operation, arithmetic};
 use opentide_semantics::value::{Text, Value, one};
 use vstd::prelude::*;
 
+use super::arithmetic::narrowed;
+use super::dates_proof::lemma_subtract_call;
 use super::expr::{Lower, Stands};
+use super::expr_proof::{chain_so_far, lemma_same_chain};
 use super::fits::{
-    agrees_chain, agrees_chain_types, agrees_range, chain_step, cols_of, covered, everywhere, fits,
-    gives_chain, gives_expr, int_of, keeps, lowered_sum, of_32_bits, proved, steady, step_at, typed,
-    uncomputed, unnarrowed, waits, shaped, worth_of, written_only, agrees_read, spans,
-    agrees_span_text, calendar,
+    agrees_chain, agrees_chain_types, agrees_range, agrees_read, agrees_span_text, calendar,
+    chain_step, cols_of, covered, everywhere, fits, gives_chain, gives_expr, int_of, keeps,
+    lowered_sum, of_32_bits, proved, shaped, spans, steady, step_at, typed, uncomputed, unnarrowed,
+    waits, worth_of, written_only,
 };
-use super::texts_proof::lemma_whole_value;
 use super::meaning::{self, Asked};
+use super::texts_proof::lemma_whole_value;
+use super::texts_proof::{function_names, lemma_add_call};
+use super::value::Length;
 use super::value::{Ty, Val};
+use crate::called::lemma_calls;
 use crate::called::{comes_out, lemma_call_worth, made_call};
 use crate::form::{Boxed, Term, Value as _};
-use super::arithmetic::narrowed;
-use super::texts_proof::{function_names, lemma_add_call};
-use super::dates_proof::lemma_subtract_call;
-use super::expr_proof::{chain_so_far, lemma_same_chain};
-use super::value::Length;
 use crate::made::{call_json, each, lemma_under, plainly, says_function, says_term, terms_say};
-use crate::called::lemma_calls;
 use crate::told::filled::{elsewhere, stays_worth};
 use crate::told::worth;
 
@@ -167,12 +167,7 @@ pub(super) proof fn lemma_arithmetic_call(e: Env, sign: Sign, a: Value, b: Value
     requires
         is_plain(sign),
     ensures
-        comes_out(
-            e,
-            function_of(sign),
-            seq![a, b],
-            arithmetic(operation_of(sign), one(a), one(b)),
-        ),
+        comes_out(e, function_of(sign), seq![a, b], arithmetic(operation_of(sign), one(a), one(b))),
 {
     let f = function_of(sign);
     let op = operation_of(sign);
@@ -202,11 +197,13 @@ pub(super) proof fn lemma_arithmetic_call(e: Env, sign: Sign, a: Value, b: Value
 /// query writes, and the result has 32 bits.
 pub(super) open spec fn room_spec(left: Val, sign: Sign, right: Val) -> bool {
     match (int_of(left), int_of(right)) {
-        (Some(a), Some(b)) => is_plain(sign) && of_32_bits(a) && of_32_bits(b) && of_32_bits(match sign {
-            Sign::Minus => a - b,
-            Sign::Times => a * b,
-            _ => a + b,
-        }),
+        (Some(a), Some(b)) => is_plain(sign) && of_32_bits(a) && of_32_bits(b) && of_32_bits(
+            match sign {
+                Sign::Minus => a - b,
+                Sign::Times => a * b,
+                _ => a + b,
+            },
+        ),
         _ => false,
     }
 }
@@ -234,7 +231,13 @@ pub(super) proof fn lemma_chain_step_at(of: Expr, first: Expr, rest: Seq<(Sign, 
 /// are, kept to 32 bits of an `integer` where the numbers do not say that it has them
 /// (`room`).
 #[verifier::opaque]
-pub(super) open spec fn plain_worth(left: Val, right: Val, r: Val, operator: Sign, room: bool) -> bool {
+pub(super) open spec fn plain_worth(
+    left: Val,
+    right: Val,
+    r: Val,
+    operator: Sign,
+    room: bool,
+) -> bool {
     &&& room ==> room_spec(left, operator, right)
     &&& forall|w: World, at: Scope, a: Value, b: Value|
         #![trigger stays_worth(w, left.term, at, a), stays_worth(w, right.term, at, b)]
@@ -361,11 +364,13 @@ pub(super) proof fn lemma_operate_plain(
 pub(super) proof fn lemma_int_arithmetic(sign: Sign, x: int, y: int)
     requires
         is_plain(sign),
-        of_32_bits(match sign {
-            Sign::Minus => x - y,
-            Sign::Times => x * y,
-            _ => x + y,
-        }),
+        of_32_bits(
+            match sign {
+                Sign::Minus => x - y,
+                Sign::Times => x * y,
+                _ => x + y,
+            },
+        ),
     ensures
         arithmetic(operation_of(sign), Value::Int(x), Value::Int(y)) == Value::Int(
             match sign {
@@ -652,11 +657,13 @@ proof fn lemma_kept(
         assert(a == Value::Int(x) && b == Value::Int(y));
         assert(one(a) == a && one(b) == b);
         lemma_int_arithmetic(sign, x, y);
-        assert(of_32_bits(match sign {
-            Sign::Minus => x - y,
-            Sign::Times => x * y,
-            _ => x + y,
-        }));
+        assert(of_32_bits(
+            match sign {
+                Sign::Minus => x - y,
+                Sign::Times => x * y,
+                _ => x + y,
+            },
+        ));
     }
 }
 
@@ -932,7 +939,19 @@ pub(super) proof fn lemma_plain_steps(
         ) implies gives_chain(l, r, e, m + 1, stands) && bare_term(r.term) by {
         reveal_with_fuel(everywhere, 2);
         assert(proved(right));
-        lemma_plain_chain(l, left, rv, r, e, m, operator, right, stands, room, r.ty is Int && !room);
+        lemma_plain_chain(
+            l,
+            left,
+            rv,
+            r,
+            e,
+            m,
+            operator,
+            right,
+            stands,
+            room,
+            r.ty is Int && !room,
+        );
     }
 }
 
@@ -1018,8 +1037,10 @@ pub(super) proof fn lemma_plain_call(call: Term, given: Seq<Term>, operator: Sig
         ),
         plainly(call.formal()),
         forall|x: means::Term| #[trigger]
-            says_term(call.formal(), x) ==> (x matches means::Term::Call(f, xs, false)
-                && terms_say(each(given), xs) && says_function(
+            says_term(call.formal(), x) ==> (x matches means::Term::Call(f, xs, false) && terms_say(
+                each(given),
+                xs,
+            ) && says_function(
                 call_json(
                     match operator {
                         Sign::Minus => "subtract"@,

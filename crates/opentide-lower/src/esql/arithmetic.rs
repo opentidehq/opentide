@@ -30,14 +30,14 @@ use opentide_semantics::value::{Value, one};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::Quotient;
 
-use super::expr::{Lower, Stands, constant, pure, whole};
 #[cfg(verus_keep_ghost)]
 use super::arithmetic_proof::{
-    bare_term, chain_of, is_plain, kept, plain_worth, lemma_boxed_bare, lemma_calendar_steps, lemma_chain_next_proved,
-    lemma_chain_step_at,
-    lemma_chain_unread, lemma_no_division, lemma_no_unsigned, lemma_plain_call,
-    lemma_plain_steps, lemma_plain_term, lowered_unsigned, operation_of, room_spec, steps,
+    bare_term, chain_of, is_plain, kept, lemma_boxed_bare, lemma_calendar_steps,
+    lemma_chain_next_proved, lemma_chain_step_at, lemma_chain_unread, lemma_no_division,
+    lemma_no_unsigned, lemma_plain_call, lemma_plain_steps, lemma_plain_term, lowered_unsigned,
+    operation_of, plain_worth, room_spec, steps,
 };
+use super::expr::{Lower, Stands, constant, pure, whole};
 #[cfg(verus_keep_ghost)]
 use super::expr_proof::{
     chain_so_far, lemma_bare_plain, lemma_chain_end, lemma_chain_start, lemma_opaque,
@@ -1117,6 +1117,7 @@ pub(super) fn within_32_bits(of: Term) -> Term {
     ensures
         r ==> room_spec(*left, operator, *right),
 )]
+#[expect(clippy::collapsible_match, reason = "the form the proof reads")]
 fn has_room(left: &Val, operator: Sign, right: &Val) -> bool {
     match (left.int(), right.int()) {
         (Some(a), Some(b)) => {
@@ -1182,11 +1183,7 @@ fn plain_step(left: Val, operator: Sign, right: Val, ty: Ty) -> Val {
         assert(given =~= seq![lt, rt]);
         lemma_plain_call(call, given, operator);
     }
-    let term = if narrows {
-        within_32_bits(call)
-    } else {
-        call
-    };
+    let term = if narrows { within_32_bits(call) } else { call };
     proof! {
         lemma_plain_term(call, term, lt, rt, operator, narrows);
         reveal(plain_worth);
