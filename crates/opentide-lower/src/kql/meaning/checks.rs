@@ -2621,4 +2621,19 @@ proof fn lemma_constants_read(q: Asked)
 {
 }
 
+/// Beside an `int` a `dynamic`, a `real` and a text are read as a `long`.
+proof fn lemma_beside_an_int(q: Asked, a: Comes, b: Comes)
+    ensures
+        brought(q, true, a, Type::Dyn, b, Type::Int) == Some(
+            (converted(q, a, Type::Dyn, Type::Long), b),
+        ),
+        brought(q, true, a, Type::Int, b, Type::Real) == Some(
+            (a, converted(q, b, Type::Real, Type::Long)),
+        ),
+        brought(q, true, a, Type::Int, b, Type::Str) == Some(
+            (a, converted(q, b, Type::Str, Type::Long)),
+        ),
+{
+}
+
 } // verus!
