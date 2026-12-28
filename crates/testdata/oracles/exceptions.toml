@@ -829,6 +829,12 @@ ours = "rejects"
 short = ['(^|[|\[] )search ,']
 
 [[spl]]
+id = "spl-short-macro-field"
+reason = "A gap (#5722). Splunk expands a macro before it parses, so a comparison may follow one that holds a field's name; ours reads the macro as a term."
+ours = "rejects"
+short = ['`probe_search` =']
+
+[[spl]]
 id = "spl-short-glued-directive"
 reason = "Known. A word with empty parentheses takes the word glued after them (`a.b()c`), and Splunk starts a directive there (`\\)()TERM(`). No search writes that."
 ours = "rejects"
