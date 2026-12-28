@@ -35,7 +35,12 @@
 //! - a `dynamic` string that the query writes may be parsed by `parse_json`
 //!   (`calls::parsed`);
 //! - past 64 bits KQL's `long` wraps round, where a module gives null, as the
-//!   `arithmetic` rows of the profile say.
+//!   `arithmetic` rows of the profile say;
+//! - KQL's `==` and `!=` with an `int` on the left read a `long` or a `dynamic`
+//!   at the right by its low 32 bits, where the meaning compares the whole
+//!   number, past an `int`'s range too (`values::met`);
+//! - there a `real` constant past an `int`'s range is read as the nearest `int`
+//!   by KQL, and by its own value here (`values::met`).
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]

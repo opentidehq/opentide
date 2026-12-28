@@ -722,6 +722,10 @@ pub(in crate::kql) open spec fn unlike(ta: Type, tb: Type) -> bool {
 
 /// The type a `dynamic`, a `real` or a text is read as beside a value of this
 /// type: beside an `int`, as a `long`.
+///
+/// Known difference (#5624): past an `int`'s range KQL's `==` with the `int`
+/// on the left keeps only the low 32 bits of the right side, and of a `real`
+/// constant the nearest `int`.
 pub(in crate::kql) open spec fn met(t: Type) -> Type {
     if t == Type::Int {
         Type::Long
