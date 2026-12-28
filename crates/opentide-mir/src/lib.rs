@@ -132,6 +132,7 @@ mod held;
 mod history;
 mod hours;
 mod hunt;
+mod indexed;
 mod items;
 mod join;
 mod json;
