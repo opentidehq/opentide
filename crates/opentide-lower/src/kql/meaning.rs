@@ -24,7 +24,8 @@
 //! - a `null` at `extract_json`'s path may read as absent, and a number, list
 //!   or bag there may be written as a module writes it (`calls::at_path`);
 //! - a `decimal` is a `real`, so `tostring(todecimal(1))` may be "1.0"
-//!   (`of_a_decimal`);
+//!   (`of_a_decimal`), and any `real` as a text may be the box of `tostring`
+//!   (`values::converted`);
 //! - a `real` column may be missed by a searched number that is written with a
 //!   point or an exponent (`texts::star_column`);
 //! - of a `""` that the query writes, `in` a list with a null may be false

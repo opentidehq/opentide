@@ -435,9 +435,16 @@ pub(in crate::kql) open spec fn of_members(
             }
 }
 
-/// Whether a member is a null of a `dynamic` beside a `string`.
+/// Whether a member is a null beside a `string`, of a `dynamic` or of another
+/// type: `==` reads it as "", `in` does not.
 pub(in crate::kql) open spec fn null_member(tl: Type, m: Member) -> bool {
-    tl == Type::Str && loose(m.ty) && m.value is Missing
+    tl == Type::Str && m.ty != Type::Str && m.value is Missing
+}
+
+/// Whether a member is a text beside a `guid`.
+pub(in crate::kql) open spec fn text_beside_guid(tl: Type, m: Member) -> bool {
+    tl == Type::Guid && m.ty != Type::Guid && (m.value is Str || (m.ty == Type::Str
+        && m.value is Missing))
 }
 
 /// What `in` answers of a [`null_member`]: false, for it is no text.
@@ -453,9 +460,10 @@ pub(in crate::kql) open spec fn null_said(left: Option<Value>) -> May {
 }
 
 /// Whether one member of `in` equals the left side, whose constant is `lc`.
-/// It is `==` but for three things: a null of a `dynamic` is no text; a `bool`
-/// of a `dynamic` beside a `string` is "True" or "False"; and beside a `bool`
-/// a number is cut before it is true or false.
+/// It is `==` but for four things: a null is no text; a text that reads as no
+/// `guid` is dropped beside one, also beside a null `guid`; a `bool` of a
+/// `dynamic` beside a `string` is "True" or "False"; and beside a `bool` a
+/// number is cut before it is true or false.
 pub(in crate::kql) open spec fn equals_member(
     q: Asked,
     left: Comes,
@@ -465,6 +473,16 @@ pub(in crate::kql) open spec fn equals_member(
 ) -> May {
     if null_member(tl, m) {
         null_said(lc)
+    } else if text_beside_guid(tl, m) {
+        test_of(
+            converted(q, just(m.value), m.ty, Type::Guid),
+            |g: Value|
+                if one(g) is Missing {
+                    only(Truth::False)
+                } else {
+                    compared_to(q, "=="@, left, tl, just(g), Type::Guid, None)
+                },
+        )
     } else if tl == Type::Str && loose(m.ty) && m.value is Bool {
         compared_to(
             q,
