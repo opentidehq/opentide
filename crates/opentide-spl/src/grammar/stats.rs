@@ -9,7 +9,8 @@ use super::words::{
     option_value, prefix_clause, stage_end,
 };
 use super::{
-    ahead, exactly, expr, left, name_or_call, on, onward, search, starts_search, subsearch, then, word,
+    ahead, exactly, expr, left, name_or_call, on, onward, search, starts_search, subsearch, then,
+    word,
 };
 use crate::parser::expr::OR;
 use crate::syntax::SyntaxKind as K;

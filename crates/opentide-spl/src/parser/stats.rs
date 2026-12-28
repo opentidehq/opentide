@@ -8,8 +8,6 @@ use super::expr;
 use super::search;
 use super::{begin, close, eat, end, is, kind, leaf, on, reserved};
 #[cfg(verus_keep_ghost)]
-use opentide_parse::Cursor;
-#[cfg(verus_keep_ghost)]
 use super::{eats, lemma_kinds, ready, tried};
 #[cfg(verus_keep_ghost)]
 use crate::grammar as g;
@@ -22,6 +20,8 @@ use crate::grammar::words as w;
 #[cfg(verus_keep_ghost)]
 use crate::parser::expr::OR;
 use crate::syntax::SyntaxKind as K;
+#[cfg(verus_keep_ghost)]
+use opentide_parse::Cursor;
 use opentide_parse::{CompletedMarker, Parser};
 #[cfg(verus_keep_ghost)]
 use opentide_parse::{Tok, group_follows};
@@ -1471,14 +1471,17 @@ fn aggregate(p: &mut Parser<'_>) -> bool {
     decreases old(p)@.left(), 30nat,
 )]
 pub(super) fn stats_command(p: &mut Parser<'_>, name: &str) {
-    let (family, keyword) =
-        if is(name, "chart") || is(name, "timechart") || is(name, "sichart") || is(name, "sitimechart") {
-            (Family::Chart, K::CHART_KW)
-        } else if is(name, "geostats") {
-            (Family::Geostats, K::GEOSTATS_KW)
-        } else {
-            (Family::Stats, K::STATS_KW)
-        };
+    let (family, keyword) = if is(name, "chart")
+        || is(name, "timechart")
+        || is(name, "sichart")
+        || is(name, "sitimechart")
+    {
+        (Family::Chart, K::CHART_KW)
+    } else if is(name, "geostats") {
+        (Family::Geostats, K::GEOSTATS_KW)
+    } else {
+        (Family::Stats, K::STATS_KW)
+    };
     let m = begin(p, keyword);
     // `stats` with no arguments at all is accepted (it keeps every row).
     if !(matches!(family, Family::Stats) && at_stage_end(p)) {
@@ -1538,9 +1541,9 @@ fn needed_aggregates(p: &mut Parser<'_>, family: Family) {
 fn stats_arguments(p: &mut Parser<'_>, family: Family) {
     let chart = matches!(family, Family::Chart);
     needed_aggregates(p, family);
-    proof_decl!{ let ghost mid = p@; }
+    proof_decl! { let ghost mid = p@; }
     arguments_end(p, chart);
-    proof!{
+    proof! {
         lemma_stats_arguments(
             old(p)@,
             mid,

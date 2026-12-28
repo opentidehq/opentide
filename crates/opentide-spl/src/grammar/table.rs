@@ -12,7 +12,7 @@ use super::words::{
     call, comma_run, command_option, field, keyword, lone_quote, name, name_end, option,
     option_value, quoted_name, stage_end,
 };
-use super::{ahead, onward, exactly, expr, left, lower, name_or_call, on, spells, starts, word};
+use super::{ahead, exactly, expr, left, lower, name_or_call, on, onward, spells, starts, word};
 use crate::parser::expr::OR;
 use crate::parser::table::{INSIDE, NAME, NO, PATTERN, RENAMED};
 use crate::syntax::SyntaxKind as K;

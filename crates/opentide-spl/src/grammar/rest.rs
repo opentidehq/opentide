@@ -10,8 +10,8 @@ use super::words::{
     call, command_option, field, keyword, name, name_end, option, option_name_end, option_value,
     quoted_name, stage_end,
 };
-use super::{onward, 
-    ahead, assignable, expr, filter, filters, item, left, name_or_call, on, search, spells,
+use super::{
+    ahead, assignable, expr, filter, filters, item, left, name_or_call, on, onward, search, spells,
     starts_search, subsearch, then, word,
 };
 use crate::parser::expr::OR;

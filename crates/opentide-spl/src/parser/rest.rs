@@ -330,9 +330,9 @@ fn outputs(p: &mut Parser<'_>) {
             K::OUTPUTNEW_KW
         };
         p.bump_as(word.raw());
-        proof_decl!{ let ghost mid = p@; }
+        proof_decl! { let ghost mid = p@; }
         lookup_fields(p, true, false);
-        proof!{
+        proof! {
             let t = old(p)@.toks;
             let i = old(p)@.pos;
             if !p@.cut() {
@@ -607,9 +607,9 @@ fn limits(p: &mut Parser<'_>) {
 fn filtered(p: &mut Parser<'_>) {
     if kw(p, "where") {
         p.bump_as(K::WHERE_KW.raw());
-        proof_decl!{ let ghost mid = p@; }
+        proof_decl! { let ghost mid = p@; }
         lookup_terms(p);
-        proof!{
+        proof! {
             let t = old(p)@.toks;
             let i = old(p)@.pos;
             if !p@.cut() {
