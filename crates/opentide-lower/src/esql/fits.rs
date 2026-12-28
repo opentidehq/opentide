@@ -316,6 +316,7 @@ pub(super) open spec fn typed(cols: meaning::Columns, of: Expr) -> bool {
                 &&& agrees_interval(e)
                 &&& agrees_span_text(e)
                 &&& agrees_period(e)
+                &&& agrees_truncation(cols, e)
                 &&& agrees_number(e)
                 &&& agrees_cast(e)
                 &&& agrees_substring(e)
@@ -332,6 +333,38 @@ pub(super) open spec fn typed(cols: meaning::Columns, of: Expr) -> bool {
 pub(super) open spec fn agrees_period(of: Expr) -> bool {
     &&& of.says matches Says::Call(c) ==> c.name@ != "to_dateperiod"@
     &&& of.says matches Says::Cast(_, t) ==> t@ != "date_period"@
+}
+
+/// Whether a span is written out, as an interval or a text, and is one of days
+/// or of the clock that 64 bits of nanoseconds hold.
+pub(super) open spec fn fixed_span(of: Expr) -> bool {
+    &&& of.says is Interval || of.says is Text
+    &&& of.says is Interval ==> agrees_interval(of)
+    &&& of.says is Text ==> agrees_span_text(of)
+    &&& representable(meaning::span_of(of))
+    &&& meaning::span_of(of) matches Some(meaning::Span::Days(_) | meaning::Span::Clock(_))
+}
+
+/// `DATE_TRUNC`, `BUCKET` and `TBUCKET` are proved for a span that the query
+/// writes out ([`fixed_span`]) and a date that is typed as one. Left out:
+///
+/// - Months and years in a text (`DATE_TRUNC("1 month", d)`): that the first
+///   instant written out reads back as itself is not shown (#5242).
+/// - A span that a conversion makes (`DATE_TRUNC("1 day"::time_duration, d)`),
+///   which the lowering asks the engine of.
+/// - `BUCKET` of numbers (`BUCKET(n, 5)`): the lowering gives a `double`, as
+///   `Bucket.java` of 9.5.6 does, where `meaning` gives a whole number for
+///   whole numbers. This differs, and is open (#5242).
+/// - A date of a type that only the mapping says: `meaning` types the call as
+///   its date, and the lowering as a date (`DATE_TRUNC(1 day, a.b)`).
+pub(super) open spec fn agrees_truncation(cols: meaning::Columns, of: Expr) -> bool {
+    of.says matches Says::Call(c) ==> {
+        &&& c.name@ == "date_trunc"@ && c.args@.len() == 2 ==> fixed_span(c.args@[0])
+            && meaning::type_of(cols, c.args@[1]) is Time
+        &&& c.name@ == "bucket"@ && c.args@.len() == 2 ==> fixed_span(c.args@[1])
+            && meaning::type_of(cols, c.args@[0]) is Time
+        &&& c.name@ == "tbucket"@ && c.args@.len() == 1 ==> fixed_span(c.args@[0])
+    }
 }
 
 // Where the two differ: values ----------------------------------------------------
@@ -964,6 +997,8 @@ pub(super) open spec fn spans(of: Expr, r: Option<Length>) -> bool {
     ) ==> meaning::span_of(of) is None
     &&& of.says is Text && agrees_span_text(of) && representable(meaning::span_of(of)) ==> (
     calendar(meaning::span_of(of)) ==> r matches Some(Length::Months(_)))
+    &&& of.says is Text && agrees_span_text(of) && representable(meaning::span_of(of))
+        && r is None ==> meaning::span_of(of) is None
 }
 
 /// A term of a list, as nothing where the list is empty.
@@ -1102,7 +1137,8 @@ pub(super) open spec fn has_code(name: Text) -> bool {
     name == "substring"@ || name == "locate"@ || name == "replace"@ || name == "hash"@ || name
         == "mv_union"@ || name == "mv_slice"@ || name == "mv_sort"@ || name == "greatest"@ || name
         == "least"@ || name == "date_extract"@ || name == "day_name"@ || name == "month_name"@
-        || name == "to_dateperiod"@ || name == "to_timeduration"@ || name == "date_diff"@
+        || name == "to_dateperiod"@ || name == "to_timeduration"@ || name == "date_diff"@ || name
+        == "date_trunc"@ || name == "bucket"@ || name == "tbucket"@
 }
 
 /// The functions of texts are proved for texts, whole numbers and truth values,
@@ -1418,6 +1454,13 @@ pub(super) open spec fn counts_fit(a: int, b: int) -> bool {
     &&& passed(DateUnit::Year)
 }
 
+/// Whether a date is read alike and is a time or nothing: what the query does
+/// not write is no other value, which Elasticsearch refuses.
+pub(super) open spec fn agrees_instant(q: Asked, of: Expr) -> bool {
+    &&& agrees_date_value(of, meaning::value(q, of))
+    &&& meaning::text_literal(of) is None ==> instant(meaning::value(q, of))
+}
+
 /// Whether a `DATE_DIFF` is counted alike: its dates are read alike, what the
 /// query does not write is a time (Elasticsearch refuses another, as
 /// `DATE_DIFF("ms", TO_LONG(a), b)`), and the count of a unit that the lowering
@@ -1439,6 +1482,10 @@ pub(super) open spec fn agrees_difference(q: Asked, c: Call) -> bool {
 #[verifier::opaque]
 pub(super) open spec fn agrees_date_functions(q: Asked, c: Call) -> bool {
     &&& c.name@ == "date_diff"@ && c.args@.len() == 3 ==> agrees_difference(q, c)
+    &&& c.name@ == "date_trunc"@ && c.args@.len() == 2 ==> agrees_instant(q, c.args@[1])
+    &&& c.name@ == "bucket"@ && c.args@.len() == 2 ==> agrees_instant(q, c.args@[0])
+    // `@timestamp` is a date in every index that has one.
+    &&& c.name@ == "tbucket"@ && c.args@.len() == 1 ==> instant(meaning::read(q, "@timestamp"@))
     &&& c.name@ == "date_extract"@ && c.args@.len() == 2 ==> agrees_date_value(
         c.args@[1],
         meaning::value(q, c.args@[1]),

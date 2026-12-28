@@ -10,14 +10,15 @@ use super::compared::converted;
 #[cfg(verus_keep_ghost)]
 use super::dates_proof::{
     apart, countable_way, counted_right, counting, counts, cut_to, date_unit, elapsed,
-    lemma_apart_value, lemma_counted_right, lemma_counts, lemma_cut, lemma_date_diff,
+    lemma_apart_value, lemma_counted_right, lemma_counts, lemma_cut, lemma_cut_is_bin,
+    lemma_from_1970, lemma_from_monday, lemma_tbucket, lemma_truncation, truncating, lemma_date_diff,
     lemma_date_extract, lemma_diff_call, lemma_diff_value, lemma_divide_call, lemma_format_call,
     lemma_named, lemma_part_call, lemma_quarters, lemma_quotient_value, lemma_span_constant,
     lemma_span_made, lemma_subtract_call, lemma_units, may_overflow, quotient,
 };
 use super::expr::{Lower, Stands, constant, whole};
 #[cfg(verus_keep_ghost)]
-use super::fits::{gives_call, instant, keeps};
+use super::fits::{column_in, const_of, fixed_span, gives_call, instant, keeps};
 #[cfg(verus_keep_ghost)]
 use super::meaning;
 use super::once::{bound, held, held_one};
@@ -28,9 +29,11 @@ use crate::called::lemma_calls;
 use crate::form::Value as _;
 use crate::form::{Choice, Constant, Duration, Op, Predicate, Term, copy};
 #[cfg(verus_keep_ghost)]
-use crate::made::{constant_says, each, plainly};
+use crate::made::{constant_says, each, plainly, says_term};
 #[cfg(verus_keep_ghost)]
-use crate::told::worth;
+use crate::told::{gives, lemma_plain_gives, worth};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
 use crate::words::{Case, DatePart, Dialect, Span, Truth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
@@ -41,7 +44,7 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{ascii_lower, fold};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Value;
+use opentide_semantics::value::{Value, column, one};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::DateUnit;
 use vstd::prelude::*;
@@ -257,8 +260,6 @@ impl Lower<'_> {
     }
 
     /// `DATE_TRUNC(span, date)`.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
@@ -268,12 +269,11 @@ impl Lower<'_> {
         if args.len() != 2 {
             return None;
         }
+        proof! { assert(args@ =~= seq![args@[0], args@[1]]); }
         self.truncated(&args[0], &args[1], stands)
     }
 
     /// `BUCKET(date, span)`, or of a number.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
@@ -283,12 +283,11 @@ impl Lower<'_> {
         if args.len() != 2 {
             return None;
         }
+        proof! { assert(args@ =~= seq![args@[0], args@[1]]); }
         self.truncated(&args[1], &args[0], stands)
     }
 
     /// `TBUCKET(span)`, of the event's time.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
@@ -298,9 +297,30 @@ impl Lower<'_> {
         if args.len() != 1 {
             return None;
         }
+        proof_decl! { let ghost before = *self; }
+        proof! { reveal_strlit("@timestamp"); }
         let of = self.env.column("@timestamp");
-        let time = Val::one(Term::field(&of.stored, None), Ty::Time);
-        self.binned(&args[0], time, stands)
+        let field = Term::field(&of.stored, None);
+        proof_decl! { let ghost time = field; }
+        proof! {
+            let name = of.stored@;
+            assert forall|w: World, at: Scope|
+                #![trigger worth(w, time, at, one(column(Value::Map(at.row), name)))]
+                worth(w, time, at, one(column(Value::Map(at.row), name))) by {
+                let v = one(column(Value::Map(at.row), name));
+                assert forall|x: means::Term| #[trigger] says_term(time.formal(), x) implies gives(
+                    w,
+                    x,
+                    at,
+                    v,
+                ) by {
+                    lemma_plain_gives(w, x, at, v);
+                }
+            }
+        }
+        let r = self.binned(&args[0], Val::one(field, Ty::Time), stands)?;
+        proof! { lemma_tbucket(before, args@, of.stored@, time, r, stands); }
+        Some(r)
     }
 
     /// `TO_DATEPERIOD` and `TO_TIMEDURATION` of a span the query writes.
@@ -331,16 +351,43 @@ impl Lower<'_> {
         Some(r)
     }
 
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    /// A date of the query cut to a span, as `DATE_TRUNC` and `BUCKET` do.
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            r matches Some(v) ==> gives_call(*old(self), v, "date_trunc"@, seq![*span, *of], stands),
+            r matches Some(v) ==> gives_call(*old(self), v, "bucket"@, seq![*of, *span], stands),
+    )]
     fn truncated(&mut self, span: &Expr, of: &Expr, stands: Stands) -> Option<Val> {
-        let of = converted(&self.value(of, stands), Ty::Time);
-        self.binned(span, of, stands)
+        proof_decl! { let ghost before = *self; }
+        let value = self.value(of, stands);
+        let read = converted(&value, Ty::Time);
+        proof_decl! { let ghost date = read; }
+        let r = self.binned(span, read, stands)?;
+        proof! {
+            lemma_truncation(
+                before, "date_trunc"@, seq![*span, *of], *span, *of, value, date, r, stands,
+            );
+            lemma_truncation(
+                before, "bucket"@, seq![*of, *span], *span, *of, value, date, r, stands,
+            );
+        }
+        Some(r)
     }
 
-    /// The start of the span a value is in.
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    /// The start of the span a value is in. For a span of days or of the clock
+    /// it is the `bin` that `meaning` cuts a time with.
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            r matches Some(v) ==> (plainly(of.term.formal()) ==> plainly(v.term.formal())),
+            r matches Some(v) ==> (fixed_span(*span) ==> {
+                &&& v.ty == Ty::Time && v.one
+                &&& const_of(v.term) is None && column_in(v.term) is None
+                &&& meaning::truncates(meaning::span_of(*span)->0)
+                &&& truncating(of.term, v.term, *span)
+            }),
+    )]
     fn binned(&mut self, span: &Expr, of: Val, stands: Stands) -> Option<Val> {
         let Some(length) = self.span(span) else {
             let width = self.value(span, stands);
@@ -353,19 +400,58 @@ impl Lower<'_> {
         if width <= 0 {
             return None;
         }
-        let term = Term::call("bin", vec![of.term]).with("width", Duration(width));
-        let term = if matches!(length, Length::Days(7)) {
+        proof_decl! { let ghost date = of.term; }
+        let parts = vec![of.term];
+        proof_decl! { let ghost taken = parts@; }
+        let first = Term::call("bin", parts);
+        proof_decl! { let ghost bare = first; }
+        let length_of_time = Duration(width);
+        let by = first.with("width", length_of_time);
+        proof_decl! { let ghost wide = by; }
+        let monday = matches!(length, Length::Days(7));
+        proof_decl! { let ghost mut origin_term: Option<Term> = None; }
+        let term = if monday {
             // 1970-01-05 was a Monday.
-            term.with("origin", Term::constant(Constant::Time(4 * DAY)))
+            let origin = Term::constant(Constant::Time(4 * DAY));
+            proof! { origin_term = Some(origin); }
+            by.with("origin", origin)
         } else {
-            term
+            by
         };
+        proof! {
+            assert(taken =~= seq![date]);
+            reveal_strlit("width");
+            reveal_strlit("origin");
+            reveal_strlit("row");
+            reveal_strlit("const");
+            reveal_strlit("field");
+            reveal_strlit("call");
+            reveal_strlit("args");
+            lemma_calls("bin"@, each(taken));
+            assert(plainly(date.formal()) ==> plainly(term.formal()));
+            assert(const_of(term) is None && column_in(term) is None);
+            if fixed_span(*span) {
+                lemma_cut_is_bin(*span, length, width);
+                if monday {
+                    let origin = origin_term->0;
+                    lemma_from_monday(bare, wide, term, date, length_of_time, origin, *span);
+                } else {
+                    lemma_from_1970(bare, term, date, length_of_time, *span);
+                }
+            }
+        }
         Some(Val::one(term, Ty::Time))
     }
 }
 
-/// The bins of a number, of a width the query writes.
+/// The bins of a number, of a width the query writes. What they are is not
+/// stated: [`super::fits::agrees_truncation`] leaves them out.
 // unproved(pending #5242)
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r matches Some(v) ==> (plainly(of.term.formal()) ==> plainly(v.term.formal())),
+)]
 fn binned_by_number(width: &Val, of: Val) -> Option<Val> {
     if !is_above_zero(width.number()?) {
         return None;
@@ -377,14 +463,19 @@ fn binned_by_number(width: &Val, of: Val) -> Option<Val> {
 }
 
 /// Whether a number is more than zero.
-// unproved(pending #5242)
+// unproved(library): a comparison of floating point numbers.
 fn is_above_zero(n: f64) -> bool {
     n > 0.0
 }
 
 /// The first instant of the month or the year a time is in; none for a span of
 /// other months.
-// unproved(pending #5242)
+// unproved(pending #5242): that the instant it writes out reads back as itself.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r matches Some(t) ==> (plainly(of.term.formal()) ==> plainly(t.formal())),
+)]
 fn first_instant(months: i64, of: Val) -> Option<Term> {
     let format = if months == 1 {
         "%Y-%m-01T00:00:00Z"

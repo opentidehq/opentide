@@ -1,6 +1,6 @@
-//! The proofs of the functions of dates and spans: `DATE_DIFF`,
-//! `DATE_EXTRACT`, `DAY_NAME`, `MONTH_NAME`, `TO_DATEPERIOD` and
-//! `TO_TIMEDURATION`.
+//! The proofs of the functions of dates and spans: `BUCKET`, `DATE_DIFF`,
+//! `DATE_EXTRACT`, `DATE_TRUNC`, `DAY_NAME`, `MONTH_NAME`, `TBUCKET`,
+//! `TO_DATEPERIOD` and `TO_TIMEDURATION`.
 
 #[cfg(verus_keep_ghost)]
 use opentide_esql::reading::{Call, Expr, Says};
@@ -27,7 +27,11 @@ use opentide_semantics::test::compare;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::fold;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Text, Value, listed, one, two_to};
+use opentide_semantics::value::{Text, Value, column, listed, one, two_to};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::spelled::inner_of;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::term;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Case, DateCount, DatePart, DateUnit, Quotient, Word as _};
 use vstd::prelude::*;
@@ -38,8 +42,8 @@ use super::dates::Counted;
 use super::expr::{Lower, Stands};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    agrees_date_functions, agrees_date_value, agrees_difference, agrees_period, agrees_span_text,
-    calls, cols_of, column_in, const_of, counts_fit, covered, everywhere, fits, gives_call,
+    agrees_date_functions, agrees_date_value, agrees_difference, agrees_instant, agrees_period,
+    agrees_span_text, agrees_truncation, fixed_span, calls, cols_of, spans, column_in, const_of, counts_fit, covered, everywhere, fits, gives_call,
     gives_constant, gives_converted, gives_expr, has_code, instant, keeps, of_32_bits, shaped,
     steady, typed, whole_literal, written_only,
 };
@@ -53,9 +57,13 @@ use super::texts_proof::{
     lemma_two_to,
 };
 #[cfg(verus_keep_ghost)]
-use super::value::{Ty, Val};
+use super::value::{Length, Ty, Val};
 #[cfg(verus_keep_ghost)]
-use crate::called::{lemma_call_worth, lemma_called, lemma_calls, lemma_option, made_call};
+use crate::called::{
+    lemma_call_gives, lemma_call_worth, lemma_called, lemma_calls, lemma_option, made_call,
+};
+#[cfg(verus_keep_ghost)]
+use crate::made::nodes::lemma_amount;
 #[cfg(verus_keep_ghost)]
 use crate::form::{Constant, Duration, Term, Value as _};
 #[cfg(verus_keep_ghost)]
@@ -72,7 +80,9 @@ use crate::told::filled::{elsewhere, stays_worth};
 #[cfg(verus_keep_ghost)]
 use crate::told::lemma_constant_worth;
 #[cfg(verus_keep_ghost)]
-use crate::told::{lemma_all_tells, lemma_tests_tell, one_meets, plain, tells, tests, worth};
+use crate::told::{
+    alike, gives, lemma_all_tells, lemma_tests_tell, one_meets, plain, tells, tests, worth,
+};
 #[cfg(verus_keep_ghost)]
 use crate::words::Truth;
 
@@ -687,6 +697,7 @@ pub(super) proof fn lemma_span_made(
                 lemma_span_made_meant(q, stands.choosing, e, c, of as int);
             }
         }
+        assert(super::fits::worth_of(l, r, e, stands));
     }
 }
 
@@ -2076,4 +2087,803 @@ proof fn lemma_read_date(q: Asked, of: Expr)
     }
 }
 
+// DATE_TRUNC, BUCKET and TBUCKET ----------------------------------------------------
+/// A time cut to a span, and nothing of what is no time.
+pub(super) open spec fn cut_to_span(span: meaning::Span, v: Value) -> Value {
+    match one(v) {
+        Value::Time(at) => meaning::truncated(span, at),
+        _ => Value::Missing,
+    }
+}
+
+/// A term is its date cut to the span that the query writes.
+pub(super) open spec fn truncating(of: Term, r: Term, span: Expr) -> bool {
+    forall|w: World, at: Scope, v: Value|
+        #![trigger worth(w, of, at, v)]
+        worth(w, of, at, v) && instant(v) ==> worth(
+            w,
+            r,
+            at,
+            cut_to_span(meaning::span_of(span)->0, v),
+        )
+}
+
+/// What a `bin` of a time by a length of time is, from an origin.
+pub(super) open spec fn binned_from(v: Value, width: int, origin: int) -> Value {
+    match one(v) {
+        Value::Time(_) => opentide_semantics::number::bin(
+            v,
+            Value::Duration(width),
+            Value::Time(origin),
+        ),
+        _ => Value::Missing,
+    }
+}
+
+/// A call of `bin` by a length of time, with no origin, is that `bin`.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bin_plain(
+    first: Term,
+    r: Term,
+    of: Term,
+    width: Duration,
+)
+    requires
+        first.formal() == call_json("bin"@, each(seq![of])),
+        plainly(first.formal()),
+        put_in(first.formal(), "width"@, width.formal(), r.formal()),
+    ensures
+        plainly(r.formal()),
+        get(r.formal(), "const"@) is None,
+        get(r.formal(), "field"@) is None,
+        made_call(
+            r,
+            means::Function::Bin {
+                width: means::Choice::Set(Value::Duration(width.0 as int)),
+                origin: None,
+            },
+            seq![of],
+        ),
+{
+    function_names!();
+    reveal_strlit("width");
+    reveal_strlit("origin");
+    reveal_strlit("call");
+    reveal_strlit("args");
+    reveal_strlit("lists");
+    reveal_strlit("field");
+    reveal_strlit("const");
+    reveal_strlit("row");
+    let args = seq![of];
+    lemma_calls("bin"@, each(args));
+    lemma_one_option(first.formal(), "bin"@, each(args), "width"@, width.formal(), r.formal());
+    assert(get(r.formal(), "origin"@) is None);
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == (means::Function::Bin {
+        width: means::Choice::Set(Value::Duration(width.0 as int)),
+        origin: None,
+    }) && terms_say(each(args), xs)) by {
+        let deep = lemma_called(r.formal(), "bin"@, each(args), x);
+        reveal(form::function_form);
+        reveal(form::bin_form);
+        assert(form::bin_form(form::readers(deep), r.formal()) is Some);
+        let c = form::amount(width.formal());
+        assert(c is Some);
+        lemma_amount(width, c->0);
+    }
+}
+
+/// A `bin` from no origin, of a time, counts from 1970.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_binned_plain(w: World, r: Term, of: Term, width: int, at: Scope, v: Value)
+    requires
+        made_call(
+            r,
+            means::Function::Bin {
+                width: means::Choice::Set(Value::Duration(width)),
+                origin: None,
+            },
+            seq![of],
+        ),
+        worth(w, of, at, v),
+        instant(v),
+    ensures
+        worth(w, r, at, binned_from(v, width, 0)),
+{
+    let f = means::Function::Bin {
+        width: means::Choice::Set(Value::Duration(width)),
+        origin: None,
+    };
+    let out = binned_from(v, width, 0);
+    let given = seq![v];
+    assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
+        call(w.env, f, given, false, inner) == Ok::<Value, Stop>(out) by {
+        lemma_alone(v);
+        lemma_settled_one(v);
+        reveal(call);
+        reveal(function);
+    }
+    lemma_call_worth(w, r, f, seq![of], at, given, out);
+}
+
+/// Asking a second time for the one value of a time or of nothing changes
+/// nothing.
+proof fn lemma_settled_one(v: Value)
+    requires
+        instant(v),
+    ensures
+        one(one(v)) == one(v),
+{
+    opentide_semantics::value::lemma_one_is_settled(v);
+}
+
+/// A call of `bin` by a length of time from a time is that `bin`.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bin_from(
+    first: Term,
+    second: Term,
+    r: Term,
+    of: Term,
+    width: Duration,
+    origin: Term,
+    from: i64,
+    x: means::Term,
+) -> (parts: (means::Term, means::Term))
+    requires
+        first.formal() == call_json("bin"@, each(seq![of])),
+        put_in(first.formal(), "width"@, width.formal(), second.formal()),
+        put_in(second.formal(), "origin"@, origin.formal(), r.formal()),
+        origin.formal() is Object,
+        forall|x: means::Term| #[trigger]
+            says_term(origin.formal(), x) ==> (x matches means::Term::Const(v) && constant_says(
+                Constant::Time(from).says(),
+                v,
+            )),
+        says_term(r.formal(), x),
+    ensures
+        x == means::Term::Call(
+            means::Function::Bin {
+                width: means::Choice::Set(Value::Duration(width.0 as int)),
+                origin: Some(Box::new(parts.1)),
+            },
+            seq![parts.0],
+            false,
+        ),
+        says_term(of.formal(), parts.0),
+        says_term(origin.formal(), parts.1),
+{
+    function_names!();
+    reveal_strlit("width");
+    reveal_strlit("origin");
+    reveal_strlit("call");
+    reveal_strlit("args");
+    reveal_strlit("lists");
+    reveal_strlit("field");
+    reveal_strlit("const");
+    reveal_strlit("row");
+    let args = seq![of];
+    lemma_calls("bin"@, each(args));
+    lemma_one_option(first.formal(), "bin"@, each(args), "width"@, width.formal(), second.formal());
+    lemma_option(second.formal(), "bin"@, each(args), "origin"@, origin.formal(), r.formal());
+    let deep = lemma_called(r.formal(), "bin"@, each(args), x);
+    reveal(form::function_form);
+    reveal(form::bin_form);
+    let readers = form::readers(deep);
+    assert(form::bin_form(readers, r.formal()) is Some);
+    assert(get(r.formal(), "origin"@) == Some(origin.formal()));
+    assert(get(r.formal(), "width"@) == Some(width.formal()));
+    let c = form::amount(width.formal());
+    assert(c is Some);
+    lemma_amount(width, c->0);
+    let y = x->Call_1[0];
+    assert(x->Call_1 =~= seq![y]);
+    let o = (readers.term)(origin.formal())->0;
+    assert((readers.term)(origin.formal()) is Some);
+    assert(says_term(origin.formal(), o)) by {
+        reveal(crate::made::says_term);
+    }
+    assert(each(args)->List_0[0] == of.formal());
+    (y, o)
+}
+
+/// A `bin` of a time from a time that is written.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_binned_from(
+    w: World,
+    first: Term,
+    second: Term,
+    r: Term,
+    of: Term,
+    width: Duration,
+    origin: Term,
+    from: i64,
+    at: Scope,
+    v: Value,
+)
+    requires
+        first.formal() == call_json("bin"@, each(seq![of])),
+        put_in(first.formal(), "width"@, width.formal(), second.formal()),
+        put_in(second.formal(), "origin"@, origin.formal(), r.formal()),
+        origin.formal() is Object,
+        forall|x: means::Term| #[trigger]
+            says_term(origin.formal(), x) ==> (x matches means::Term::Const(v) && constant_says(
+                Constant::Time(from).says(),
+                v,
+            )),
+        worth(w, of, at, v),
+        instant(v),
+    ensures
+        worth(w, r, at, binned_from(v, width.0 as int, from as int)),
+{
+    let out = binned_from(v, width.0 as int, from as int);
+    lemma_constant_worth(w, Constant::Time(from), origin, at);
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+        w,
+        x,
+        at,
+        out,
+    ) by {
+        let parts = lemma_bin_from(first, second, r, of, width, origin, from, x);
+        let f = means::Function::Bin {
+            width: means::Choice::Set(Value::Duration(width.0 as int)),
+            origin: Some(Box::new(parts.1)),
+        };
+        let given = seq![v];
+        assert(gives(w, parts.1, at, Value::Time(from as int)));
+        assert forall|here: Scope| #[trigger] alike(here, at) implies call(
+            w.env,
+            f,
+            given,
+            false,
+            inner_of(w, f, here),
+        ) == Ok::<Value, Stop>(out) by {
+            assert(term(w, parts.1, here) == Ok::<Value, Stop>(Value::Time(from as int))) by {
+                reveal(gives);
+            }
+            lemma_alone(v);
+            lemma_settled_one(v);
+            reveal(call);
+            reveal(function);
+        }
+        assert(worth(w, of, at, v));
+        assert(gives(w, parts.0, at, v));
+        lemma_call_gives(w, f, seq![parts.0], at, given, out);
+    }
+}
+
+/// The arguments of `DATE_TRUNC` and `BUCKET` of a span and a date.
+pub(super) open spec fn truncation_of(name: Text, args: Seq<Expr>, span: Expr, date: Expr) -> bool {
+    ||| name == "date_trunc"@ && args == seq![span, date]
+    ||| name == "bucket"@ && args == seq![date, span]
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_truncation_shape(cols: meaning::Columns, of: Expr, c: Call, span: Expr, date: Expr)
+    requires
+        of.says == Says::Call(c),
+        truncation_of(c.name@, c.args@, span, date),
+        typed(cols, of),
+    ensures
+        fixed_span(span),
+        meaning::type_of(cols, of) == Ty::Time,
+        meaning::single(cols, of),
+        meaning::text_literal(of) is None,
+        whole_literal(of) is None,
+{
+    function_names!();
+    assert(agrees_truncation(cols, of));
+    meaning::lemma_types_to(cols, of, 2);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_truncation_meant(q: Asked, of: Expr, c: Call, span: Expr, date: Expr)
+    requires
+        of.says == Says::Call(c),
+        truncation_of(c.name@, c.args@, span, date),
+        !(c.kind is Aggregate),
+        fixed_span(span),
+        meaning::truncates(meaning::span_of(span)->0),
+    ensures
+        meaning::value(q, of) == (match meaning::converted(
+            Ty::Time,
+            one(meaning::value(q, date)),
+        ) {
+            Value::Time(at) => meaning::truncated(meaning::span_of(span)->0, at),
+            _ => Value::Missing,
+        }),
+{
+    hide(meaning::value);
+    hide(meaning::converted);
+    hide(meaning::truncated);
+    hide(meaning::span_of);
+    function_names!();
+    lemma_call_value(q, of, c);
+    reveal(meaning::called);
+    assert(!written_only(span));
+    assert(meaning::is_value_argument(span));
+}
+
+/// A date that is read alike is cut as `meaning` cuts the value of it.
+proof fn lemma_cut_converted(q: Asked, of: Expr, span: meaning::Span)
+    requires
+        agrees_date_value(of, meaning::value(q, of)),
+        meaning::text_literal(of) is None ==> instant(meaning::value(q, of)),
+    ensures
+        instant(meaning::converted(Ty::Time, meaning::value(q, of))),
+        cut_to_span(span, meaning::converted(Ty::Time, meaning::value(q, of))) == (
+        match meaning::converted(Ty::Time, one(meaning::value(q, of))) {
+            Value::Time(at) => meaning::truncated(span, at),
+            _ => Value::Missing,
+        }),
+{
+    lemma_read_date(q, of);
+    let v = meaning::value(q, of);
+    if meaning::text_literal(of) is Some {
+        let s = meaning::text_literal(of)->0;
+        reveal_with_fuel(meaning::value, 1);
+        assert(v == Value::Str(s));
+        assert(one(v) == v);
+        assert(one(meaning::converted(Ty::Time, v)) == meaning::converted(Ty::Time, v));
+    } else {
+        assert(!(v is Str));
+        assert(!(one(v) is Str));
+        assert(meaning::converted(Ty::Time, v) == v);
+        assert(meaning::converted(Ty::Time, one(v)) == one(v));
+        opentide_semantics::value::lemma_one_is_settled(v);
+    }
+}
+
+/// `DATE_TRUNC` and `BUCKET` of a date give what `meaning` does.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_truncation(
+    l: Lower<'_>,
+    name: Text,
+    args: Seq<Expr>,
+    span: Expr,
+    date: Expr,
+    of: Val,
+    read: Val,
+    r: Val,
+    stands: Stands,
+)
+    requires
+        truncation_of(name, args, span, date),
+        gives_expr(l, of, date, stands),
+        gives_converted(of, Ty::Time, read),
+        plainly(read.term.formal()) ==> plainly(r.term.formal()),
+        fixed_span(span) ==> {
+            &&& r.ty == Ty::Time && r.one
+            &&& const_of(r.term) is None && column_in(r.term) is None
+            &&& meaning::truncates(meaning::span_of(span)->0)
+            &&& truncating(read.term, r.term, span)
+        },
+    ensures
+        gives_call(l, r, name, args, stands),
+{
+    hide(meaning::value);
+    hide(meaning::type_of);
+    hide(truncating);
+    assert forall|e: Expr| #[trigger] calls(e, name, args) implies gives_expr(l, r, e, stands) by {
+        lemma_truncation_expr(l, name, args, span, date, of, read, r, stands, e);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_truncation_expr(
+    l: Lower<'_>,
+    name: Text,
+    args: Seq<Expr>,
+    span: Expr,
+    date: Expr,
+    of: Val,
+    read: Val,
+    r: Val,
+    stands: Stands,
+    e: Expr,
+)
+    requires
+        truncation_of(name, args, span, date),
+        gives_expr(l, of, date, stands),
+        gives_converted(of, Ty::Time, read),
+        plainly(read.term.formal()) ==> plainly(r.term.formal()),
+        fixed_span(span) ==> {
+            &&& r.ty == Ty::Time && r.one
+            &&& const_of(r.term) is None && column_in(r.term) is None
+            &&& meaning::truncates(meaning::span_of(span)->0)
+            &&& truncating(read.term, r.term, span)
+        },
+        calls(e, name, args),
+    ensures
+        gives_expr(l, r, e, stands),
+{
+    hide(meaning::value);
+    hide(meaning::type_of);
+    hide(truncating);
+    let cols = cols_of(l.env);
+    assert(plainly(r.term.formal())) by {
+        assert(plainly(of.term.formal()));
+    }
+    let c = match e.says {
+        Says::Call(c) => c,
+        _ => arbitrary(),
+    };
+    if l.aggs is None && !written_only(e) && typed(cols, e) {
+        lemma_truncation_shape(cols, e, c, span, date);
+        assert(shaped(cols, r, e));
+    }
+    assert forall|q: Asked, w: World, at: Scope|
+        #![trigger stays_worth(w, r.term, at, meaning::value(q, e))]
+        fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) ==> {
+            &&& stays_worth(w, r.term, at, meaning::value(q, e))
+            &&& r.one ==> !(meaning::value(q, e) is List)
+        } by {
+        if fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) {
+            lemma_truncation_at(l, name, args, span, date, of, read, r, stands, e, c, q, w, at);
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_truncation_at(
+    l: Lower<'_>,
+    name: Text,
+    args: Seq<Expr>,
+    span: Expr,
+    date: Expr,
+    of: Val,
+    read: Val,
+    r: Val,
+    stands: Stands,
+    e: Expr,
+    c: Call,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        truncation_of(name, args, span, date),
+        gives_expr(l, of, date, stands),
+        gives_converted(of, Ty::Time, read),
+        fixed_span(span) ==> meaning::truncates(meaning::span_of(span)->0) && truncating(
+            read.term,
+            r.term,
+            span,
+        ),
+        e.says == Says::Call(c),
+        calls(e, name, args),
+        fits(l, q, w, at),
+        covered(q, stands.choosing, e),
+        steady(q, stands, e),
+    ensures
+        stays_worth(w, r.term, at, meaning::value(q, e)),
+        !(meaning::value(q, e) is List),
+{
+    hide(meaning::value);
+    hide(meaning::type_of);
+    hide(meaning::converted);
+    hide(meaning::truncated);
+    hide(meaning::span_of);
+    function_names!();
+    assert(has_code(c.name@));
+    lemma_dated_call(q, stands.choosing, e, c);
+    let i: int = if name == "date_trunc"@ {
+        1
+    } else {
+        0
+    };
+    assert(c.name@ == name && c.args@ == args);
+    assert(c.args@[i] == date);
+    assert(agrees_instant(q, date)) by {
+        reveal(agrees_date_functions);
+    }
+    assert(typed(q.cols, e));
+    lemma_truncation_shape(q.cols, e, c, span, date);
+    lemma_dated_argument(l, l, of, read, e, c, i, stands, q, w, at);
+    let v = meaning::value(q, date);
+    let cv = meaning::converted(Ty::Time, v);
+    let cut = meaning::span_of(span)->0;
+    lemma_truncation_meant(q, e, c, span, date);
+    lemma_cut_converted(q, date, cut);
+    let got = meaning::value(q, e);
+    assert(got == cut_to_span(cut, cv));
+    assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(
+        w,
+        r.term,
+        here,
+        got,
+    ) by {
+        assert(worth(w, read.term, here, cv));
+    }
+    assert(!(got is List)) by {
+        reveal(meaning::truncated);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_tbucket_meant(q: Asked, of: Expr, c: Call)
+    requires
+        of.says == Says::Call(c),
+        c.name@ == "tbucket"@,
+        c.args@.len() == 1,
+        !(c.kind is Aggregate),
+        fixed_span(c.args@[0]),
+        meaning::truncates(meaning::span_of(c.args@[0])->0),
+    ensures
+        meaning::value(q, of) == (match meaning::converted(
+            Ty::Time,
+            one(meaning::read(q, "@timestamp"@)),
+        ) {
+            Value::Time(at) => meaning::truncated(meaning::span_of(c.args@[0])->0, at),
+            _ => Value::Missing,
+        }),
+{
+    hide(meaning::value);
+    hide(meaning::converted);
+    hide(meaning::truncated);
+    hide(meaning::span_of);
+    hide(meaning::read);
+    function_names!();
+    lemma_call_value(q, of, c);
+    reveal(meaning::called);
+    assert(!written_only(c.args@[0]));
+    assert(meaning::is_value_argument(c.args@[0]));
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_tbucket_shape(cols: meaning::Columns, of: Expr, c: Call)
+    requires
+        of.says == Says::Call(c),
+        c.name@ == "tbucket"@,
+        c.args@.len() == 1,
+        typed(cols, of),
+    ensures
+        fixed_span(c.args@[0]),
+        meaning::type_of(cols, of) == Ty::Time,
+        meaning::single(cols, of),
+        meaning::text_literal(of) is None,
+        whole_literal(of) is None,
+{
+    function_names!();
+    assert(agrees_truncation(cols, of));
+}
+
+/// `TBUCKET` gives what `meaning` does: the time of the event, cut.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_tbucket(
+    l: Lower<'_>,
+    args: Seq<Expr>,
+    stored: Text,
+    time: Term,
+    r: Val,
+    stands: Stands,
+)
+    requires
+        args.len() == 1,
+        stored == meaning::stored(cols_of(l.env), "@timestamp"@),
+        forall|w: World, at: Scope|
+            #![trigger worth(w, time, at, one(column(Value::Map(at.row), stored)))]
+            worth(w, time, at, one(column(Value::Map(at.row), stored))),
+        plainly(time.formal()) ==> plainly(r.term.formal()),
+        plainly(time.formal()),
+        fixed_span(args[0]) ==> {
+            &&& r.ty == Ty::Time && r.one
+            &&& const_of(r.term) is None && column_in(r.term) is None
+            &&& meaning::truncates(meaning::span_of(args[0])->0)
+            &&& truncating(time, r.term, args[0])
+        },
+    ensures
+        gives_call(l, r, "tbucket"@, args, stands),
+{
+    hide(meaning::value);
+    hide(meaning::type_of);
+    hide(truncating);
+    let cols = cols_of(l.env);
+    assert forall|e: Expr| #[trigger] calls(e, "tbucket"@, args) implies gives_expr(
+        l,
+        r,
+        e,
+        stands,
+    ) by {
+        let c = match e.says {
+            Says::Call(c) => c,
+            _ => arbitrary(),
+        };
+        if l.aggs is None && !written_only(e) && typed(cols, e) {
+            lemma_tbucket_shape(cols, e, c);
+            assert(r.ty == meaning::type_of(cols, e));
+            assert(super::fits::text_of(r) == meaning::text_literal(e));
+            assert(super::fits::int_of(r) == whole_literal(e));
+            assert(shaped(cols, r, e));
+        }
+        assert forall|q: Asked, w: World, at: Scope|
+            #![trigger stays_worth(w, r.term, at, meaning::value(q, e))]
+            fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) ==> {
+                &&& stays_worth(w, r.term, at, meaning::value(q, e))
+                &&& r.one ==> !(meaning::value(q, e) is List)
+            } by {
+            if fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) {
+                lemma_tbucket_at(l, args, stored, time, r, stands, e, c, q, w, at);
+            }
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_tbucket_at(
+    l: Lower<'_>,
+    args: Seq<Expr>,
+    stored: Text,
+    time: Term,
+    r: Val,
+    stands: Stands,
+    e: Expr,
+    c: Call,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        args.len() == 1,
+        stored == meaning::stored(cols_of(l.env), "@timestamp"@),
+        forall|w: World, at: Scope|
+            #![trigger worth(w, time, at, one(column(Value::Map(at.row), stored)))]
+            worth(w, time, at, one(column(Value::Map(at.row), stored))),
+        fixed_span(args[0]) ==> meaning::truncates(meaning::span_of(args[0])->0) && truncating(
+            time,
+            r.term,
+            args[0],
+        ),
+        e.says == Says::Call(c),
+        calls(e, "tbucket"@, args),
+        fits(l, q, w, at),
+        covered(q, stands.choosing, e),
+        steady(q, stands, e),
+    ensures
+        stays_worth(w, r.term, at, meaning::value(q, e)),
+        !(meaning::value(q, e) is List),
+{
+    hide(meaning::value);
+    hide(meaning::type_of);
+    hide(meaning::converted);
+    hide(meaning::truncated);
+    hide(meaning::span_of);
+    function_names!();
+    assert(has_code(c.name@));
+    lemma_dated_call(q, stands.choosing, e, c);
+    assert(c.args@ == args);
+    let v = meaning::read(q, "@timestamp"@);
+    assert(instant(v)) by {
+        reveal(agrees_date_functions);
+    }
+    assert(typed(q.cols, e));
+    lemma_tbucket_shape(q.cols, e, c);
+    let cut = meaning::span_of(args[0])->0;
+    lemma_tbucket_meant(q, e, c);
+    assert(v == one(column(Value::Map(q.row), stored)));
+    opentide_semantics::value::lemma_one_is_settled(column(Value::Map(q.row), stored));
+    assert(one(v) == v);
+    assert(meaning::converted(Ty::Time, v) == v) by {
+        reveal(meaning::converted);
+    }
+    let got = meaning::value(q, e);
+    assert(got == cut_to_span(cut, v));
+    assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(
+        w,
+        r.term,
+        here,
+        got,
+    ) by {
+        assert(here.row == at.row);
+        assert(worth(w, time, here, v));
+    }
+    assert(!(got is List)) by {
+        reveal(meaning::truncated);
+    }
+}
+
+/// What a span of days or of the clock cuts a time to is its `bin`: of weeks
+/// from a Monday, else from 1970.
+pub(super) proof fn lemma_cut_is_bin(span: Expr, length: Length, width: i64)
+    requires
+        fixed_span(span),
+        spans(span, Some(length)),
+        length matches Length::Fixed(n) ==> n == width,
+        length matches Length::Days(n) ==> n * 86_400_000_000_000 == width,
+        !(length is Months),
+        width > 0,
+    ensures
+        meaning::truncates(meaning::span_of(span)->0),
+        forall|v: Value| #[trigger]
+            cut_to_span(meaning::span_of(span)->0, v) == binned_from(
+                v,
+                width as int,
+                if length == Length::Days(7) {
+                    4int * 86_400_000_000_000
+                } else {
+                    0
+                },
+            ),
+{
+}
+
+/// A `bin` with no origin of a date is the date cut to a span that counts from
+/// 1970.
+pub(super) proof fn lemma_from_1970(first: Term, r: Term, date: Term, width: Duration, span: Expr)
+    requires
+        first.formal() == call_json("bin"@, each(seq![date])),
+        plainly(first.formal()),
+        put_in(first.formal(), "width"@, width.formal(), r.formal()),
+        forall|v: Value| #[trigger]
+            cut_to_span(meaning::span_of(span)->0, v) == binned_from(v, width.0 as int, 0),
+    ensures
+        truncating(date, r, span),
+{
+    lemma_bin_plain(first, r, date, width);
+    assert forall|w: World, at: Scope, v: Value|
+        #![trigger worth(w, date, at, v)]
+        worth(w, date, at, v) && instant(v) implies worth(
+        w,
+        r,
+        at,
+        cut_to_span(meaning::span_of(span)->0, v),
+    ) by {
+        lemma_binned_plain(w, r, date, width.0 as int, at, v);
+    }
+}
+
+/// And with a Monday as its origin it is the date cut to a week.
+pub(super) proof fn lemma_from_monday(
+    first: Term,
+    second: Term,
+    r: Term,
+    date: Term,
+    width: Duration,
+    origin: Term,
+    span: Expr,
+)
+    requires
+        first.formal() == call_json("bin"@, each(seq![date])),
+        put_in(first.formal(), "width"@, width.formal(), second.formal()),
+        put_in(second.formal(), "origin"@, origin.formal(), r.formal()),
+        plainly(origin.formal()),
+        forall|x: means::Term| #[trigger]
+            says_term(origin.formal(), x) ==> (x matches means::Term::Const(v) && constant_says(
+                Constant::Time((4 * 86_400_000_000_000int) as i64).says(),
+                v,
+            )),
+        forall|v: Value| #[trigger]
+            cut_to_span(meaning::span_of(span)->0, v) == binned_from(
+                v,
+                width.0 as int,
+                4int * 86_400_000_000_000,
+            ),
+    ensures
+        truncating(date, r, span),
+{
+    assert forall|w: World, at: Scope, v: Value|
+        #![trigger worth(w, date, at, v)]
+        worth(w, date, at, v) && instant(v) implies worth(
+        w,
+        r,
+        at,
+        cut_to_span(meaning::span_of(span)->0, v),
+    ) by {
+        lemma_binned_from(
+            w,
+            first,
+            second,
+            r,
+            date,
+            width,
+            origin,
+            (4 * 86_400_000_000_000int) as i64,
+            at,
+            v,
+        );
+    }
+}
+
 } // verus!
+
+
+
