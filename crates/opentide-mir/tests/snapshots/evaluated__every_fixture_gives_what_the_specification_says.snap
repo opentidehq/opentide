@@ -2,5 +2,4 @@
 source: crates/opentide-mir/tests/evaluated.rs
 expression: "said.join(\"\\n\")"
 ---
-powers rows: lacks budget
-roots-and-logarithms rows: lacks budget
+
