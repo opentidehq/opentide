@@ -27,7 +27,8 @@ use super::texts::{
 use super::values::{
     both_of, brought, by_box, by_row, compared, compared_to, converted, dated, either_revived,
     element, guid_like, held_as, indexed, pair, property, read_constant, readings, real_ticks,
-    related, revived, sum, test_of, text_box, text_read, timed_value, unlike, whole_text, written,
+    related, revived, sum, test_of, text_box, text_read, ticks_of, timed_value, unlike, whole_text,
+    written,
 };
 #[cfg(verus_keep_ghost)]
 use super::{
@@ -2888,6 +2889,15 @@ proof fn lemma_no_room_in_an_int()
         read_constant(Type::Dyn, Type::Long, Value::Int(3000000000)) == Some(
             Value::Int(3000000000),
         ),
+{
+}
+
+/// A `real` at the left of a `timespan` is compared with its ticks: `1s` has
+/// 10000000 of them.
+proof fn lemma_real_beside_ticks(q: Asked, a: Comes, b: Comes)
+    ensures
+        brought(q, true, a, Type::Real, b, Type::Span) matches Some((x, y)) && x == a,
+        ticks_of(Value::Duration(1_000_000_000)) == Value::Int(10_000_000),
 {
 }
 

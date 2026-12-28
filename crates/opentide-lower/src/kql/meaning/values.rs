@@ -763,13 +763,24 @@ pub(in crate::kql) open spec fn real_ticks(v: Value, to: Type) -> Value {
     ticked(cast(one(v), Kind::Int, None, Fraction::Cut), to)
 }
 
+/// The ticks of a `datetime`, from the year 1, or of a `timespan`; of anything
+/// else null.
+pub(in crate::kql) open spec fn ticks_of(v: Value) -> Value {
+    match one(v) {
+        Value::Time(n) => Value::Int((n - year_one()) / 100),
+        Value::Duration(n) => Value::Int(n / 100),
+        _ => Value::Missing,
+    }
+}
+
 /// Two values brought to types that compare; `equal` for `==` and `!=`. "A
 /// `dynamic` is converted to the type of what it is compared with"; a `bool`
 /// beside a number is a number. For `==` the right side is otherwise read as
 /// the left's type: a `real` beside a whole number is cut, one beside a `bool`
 /// is true when not 0, and a text is read; beside an `int` all of these are
 /// read as a `long` ([`met`]). A whole number or a `real` beside a time counts
-/// its ticks, from either side for a whole number. `<` and its like convert
+/// its ticks, from either side for a whole number; a `real` at the left is
+/// compared with the ticks as a `real`, so a fraction equals none. `<` and its like convert
 /// nothing else, which KQL refuses.
 pub(in crate::kql) open spec fn brought(
     q: Asked,
@@ -805,6 +816,8 @@ pub(in crate::kql) open spec fn brought(
         Some((converted(q, a, ta, tb), b))
     } else if equal && (ta == Type::Time || ta == Type::Span) && tb == Type::Real {
         Some((a, mapped(b, |x: Value| real_ticks(x, ta))))
+    } else if equal && ta == Type::Real && (tb == Type::Time || tb == Type::Span) {
+        Some((a, mapped(b, |x: Value| real_of(ticks_of(x)))))
     } else {
         None
     }
