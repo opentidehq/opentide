@@ -14,7 +14,7 @@ use super::renamed;
 #[cfg(verus_keep_ghost)]
 use super::script::{columns_of, comes_to, grew, runs_of};
 #[cfg(verus_keep_ghost)]
-use super::shape::{lemma_names, listed as listed_field, named};
+use super::shape::{lemma_names, listed as listed_field, named, null_before};
 use super::{
     Cond, Left, Lower, Nulls, constant as reads_none, fields_in, has_null, is_field, is_one_text,
     literal_of, nulls_in, reads_a_field,
@@ -23,9 +23,9 @@ use super::{
 use crate::eql::meaning::Asked;
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::conditions::{
-    absent, anywhere, bare, boxed_run, constant, has_null as nulls_within,
-    is_condition as is_truth, is_order, mapped_in, named_beside_null, names_on_the_way,
-    of_condition, of_values, twice_box,
+    absent, anywhere, bare, boxed_run, computed_beside, constant, has_null as nulls_within,
+    is_condition as is_truth, is_order, mapped_in, minus_zero_unknown, named_beside_null,
+    names_on_the_way, of_condition, of_values, planned, planned_null, twice_box,
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::{
@@ -223,8 +223,9 @@ impl Lower<'_> {
     /// `x == null` asks whether `x` has no value and `x != null` whether it has one.
     #[verus_spec(r =>
         requires
-            null.says is Null,
-            is_truth(*of) ==> is_order(sign),
+            null_before(*null),
+            !names_a_field(*null),
+            is_truth(*of) ==> is_order(sign) && null.says is Null,
             followable(*old(self), *of, sign, *null),
         ensures
             followed(*old(self), *final(self)),
@@ -246,12 +247,32 @@ impl Lower<'_> {
                     #![trigger answers(w, r, at, of_values(q, whole, old(self).asking, *of, sign, *null))]
                     old(self).fits(q, w, at) && old(self).merged.is_of(whole)
                         implies answers(w, r, at, of_values(q, whole, old(self).asking, *of, sign, *null)) by {
-                    assert(named_beside_null(*of, sign, *null));
+                    lemma_named_beside(*of, sign, *null);
                 }
             }
             return r;
         }
-        let negate = matches!(sign, Sign::Ne);
+        let r = self.lacks(of, matches!(sign, Sign::Ne));
+        proof! {
+            assert(sign is Eq || sign is Ne);
+            lemma_null_answers(*old(self), r, *of, sign, *null);
+        }
+        r
+    }
+
+    /// Whether it has no value, or with `negate` whether it has one.
+    #[verus_spec(r =>
+        requires
+            !names_on_the_way(*of),
+        ensures
+            followed(*old(self), *final(self)),
+            r.has is None,
+            forall|q: Asked, w: World, at: Scope|
+                #![trigger old(self).fits(q, w, at)]
+                old(self).fits(q, w, at)
+                    ==> true_when(w, r.holds, at, absent(q, *of) == !negate),
+    )]
+    fn lacks(&mut self, of: &Expr, negate: bool) -> Cond {
         let field = match self.asked_field(of, Ty::Text) {
             Some(field) if matches!(field.says, Says::Field { .. }) => Some(field),
             _ => None,
@@ -265,13 +286,10 @@ impl Lower<'_> {
                     let v = meaning::value_of(q, field_name(*field));
                     assert(true_when(w, is, at, there(v) == negate));
                     lemma_absent_field(q, *of, *field);
-                    assert(!negate == (sign is Eq));
-                    assert(true_when(w, is, at, absent(q, *of) == (sign is Eq)));
+                    assert(true_when(w, is, at, absent(q, *of) == !negate));
                 }
             }
-            let r = Cond::sure(is);
-            proof! { lemma_null_answers(*old(self), r, *of, sign, *null); }
-            return r;
+            return Cond::sure(is);
         }
         let either = self.computed_null(of);
         proof_decl! { let ghost none = either; }
@@ -285,13 +303,10 @@ impl Lower<'_> {
                 if negate {
                     lemma_negated(w, is, none, at, gives_none(q, *of));
                 }
-                assert(!negate == (sign is Eq));
-                assert(true_when(w, is, at, absent(q, *of) == (sign is Eq)));
+                assert(true_when(w, is, at, absent(q, *of) == !negate));
             }
         }
-        let r = Cond::sure(is);
-        proof! { lemma_null_answers(*old(self), r, *of, sign, *null); }
-        r
+        Cond::sure(is)
     }
 
     /// Whether a field has a value, asked of the index, or has none.
@@ -458,7 +473,9 @@ impl Lower<'_> {
     #[verus_verify(external_body)]
     #[verus_spec(r =>
         requires
-            null.says is Null,
+            null_before(*null),
+            !names_a_field(*null),
+            is_truth(*of) ==> null.says is Null,
             is_order(sign),
             followable(*old(self), *of, sign, *null),
         ensures
@@ -1701,10 +1718,25 @@ proof fn lemma_absent_scripted(q: Asked, of: Expr)
     lemma_sought_bare(q, of);
 }
 
+/// A long run beside `null` is a box.
+proof fn lemma_named_beside(of: Expr, sign: Sign, null: Expr)
+    requires
+        !is_order(sign),
+        null_before(null),
+        !names_a_field(null),
+        names_on_the_way(of),
+    ensures
+        named_beside_null(of, sign, null),
+{
+    lemma_planned_as_null(null);
+}
+
 /// What says whether a side is absent answers `== null`, or `!= null`.
 proof fn lemma_null_answers(old: Lower, r: Cond, of: Expr, sign: Sign, null: Expr)
     requires
-        null.says is Null,
+        null_before(null),
+        !names_a_field(null),
+        !is_truth(of),
         !is_order(sign),
         !names_on_the_way(of),
         followable(old, of, sign, null),
@@ -1733,7 +1765,8 @@ proof fn lemma_null_answers(old: Lower, r: Cond, of: Expr, sign: Sign, null: Exp
 /// box of it: whether it is absent.
 proof fn lemma_beside_null(q: Asked, whole: Expr, at: ByteSpan, of: Expr, sign: Sign, null: Expr)
     requires
-        null.says is Null,
+        null_before(null),
+        !names_a_field(null),
         !is_order(sign),
         !names_on_the_way(of),
         !boxed_run(q, of, sign, null),
@@ -1741,17 +1774,78 @@ proof fn lemma_beside_null(q: Asked, whole: Expr, at: ByteSpan, of: Expr, sign: 
     ensures
         of_values(q, whole, at, of, sign, null) == Some(absent(q, of) == (sign is Eq)),
 {
-    assert(!names_a_field(null));
-    assert(!named_beside_null(of, sign, null));
-    assert(!twice_box(q, whole, null, sign, of)) by {
-        assert(!names_a_field(null));
+    lemma_null_unboxed(q, whole, of, sign, null);
+    assert(planned(q, null) == Value::Missing) by {
+        lemma_planned_as_null(null);
     }
-    assert(constant(q, null) == Value::Missing);
+    assert(!mapped_in(q, null)) by {
+        lemma_nameless_unmapped(q, null);
+    }
     if !mapped_in(q, of) {
-        assert(!mapped_in(q, null)) by {
-            assert(parts_of(null) =~= Seq::<Expr>::empty());
-        }
         lemma_unmapped_absent(q, of);
+    }
+}
+
+/// Nothing beside such a `null` makes a box of `== null` or `!= null`.
+proof fn lemma_null_unboxed(q: Asked, whole: Expr, of: Expr, sign: Sign, null: Expr)
+    requires
+        null_before(null),
+        !names_a_field(null),
+        !names_on_the_way(of),
+    ensures
+        !named_beside_null(of, sign, null),
+        !computed_beside(q, of, null),
+        !minus_zero_unknown(q, of, null),
+        !twice_box(q, whole, null, sign, of),
+{
+    lemma_planned_as_null(null);
+    lemma_planned_literal(null);
+}
+
+/// What is planned as `null` is written as no other literal.
+proof fn lemma_planned_literal(of: Expr)
+    requires
+        planned_null(of),
+    ensures
+        literal_in(of) matches Some(w) ==> w is Null,
+    decreases of,
+{
+    if let Says::Signed { of: x, .. } = of.says {
+        lemma_parts_smaller(of);
+        assert(parts_of(of) =~= seq![*x]);
+        let i = choose|i: int| 0 <= i < parts_of(of).len() && planned_null(#[trigger] parts_of(of)[i]);
+        lemma_planned_literal(*x);
+    }
+}
+
+/// What names no field reads no mapped one.
+proof fn lemma_nameless_unmapped(q: Asked, of: Expr)
+    requires
+        !names_a_field(of),
+    ensures
+        !mapped_in(q, of),
+    decreases of,
+{
+    lemma_names(of);
+    lemma_parts_smaller(of);
+    assert forall|i: int| 0 <= i < parts_of(of).len() implies !mapped_in(
+        q,
+        #[trigger] parts_of(of)[i],
+    ) by {
+        lemma_nameless_unmapped(q, parts_of(of)[i]);
+    }
+}
+
+/// The code and the meaning say alike what is `null` before any event is read.
+proof fn lemma_planned_as_null(of: Expr)
+    ensures
+        null_before(of) == planned_null(of),
+    decreases of,
+{
+    lemma_parts_smaller(of);
+    assert forall|i: int| 0 <= i < parts_of(of).len() implies null_before(#[trigger] parts_of(of)[i])
+        == planned_null(parts_of(of)[i]) by {
+        lemma_planned_as_null(parts_of(of)[i]);
     }
 }
 
