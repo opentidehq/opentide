@@ -629,6 +629,60 @@ impl Lower<'_, '_> {
         r
     }
 
+    /// A function that asks which networks an address is in.
+    #[verus_spec(r =>
+        ensures
+            match networks_of(f) {
+                Some(networks) => r matches Some(is) && forall|q: Asked, w: World, here: Scope, v: Value|
+                    #![trigger self.fits(q, w, here), worth(w, of, here, v)]
+                    self.fits(q, w, here) && worth(w, of, here, v)
+                        ==> true_when(w, is, here, meaning::in_one(q, v, networks)),
+                None => r is None,
+            },
+    )]
+    fn address(&self, f: Function, of: Term, at: ByteSpan) -> Option<Predicate> {
+        Some(match f {
+            Function::IsIp => {
+                let networks = ["0.0.0.0/0", "::/0"];
+                let r = self.in_one(of, &networks, at);
+                proof! { assert(networks@.map_values(|n: &str| n@) =~= seq!["0.0.0.0/0"@, "::/0"@]); }
+                r
+            }
+            Function::IsIpv4 => {
+                let networks = ["0.0.0.0/0"];
+                let r = self.in_one(of, &networks, at);
+                proof! { assert(networks@.map_values(|n: &str| n@) =~= seq!["0.0.0.0/0"@]); }
+                r
+            }
+            Function::IsIpv6 => {
+                let networks = ["::/0"];
+                let r = self.in_one(of, &networks, at);
+                proof! { assert(networks@.map_values(|n: &str| n@) =~= seq!["::/0"@]); }
+                r
+            }
+            Function::IsRfc1918 => {
+                let networks = [
+                    "10.0.0.0/8",
+                    "172.16.0.0/12",
+                    "192.168.0.0/16",
+                    "127.0.0.0/8",
+                ];
+                let r = self.in_one(of, &networks, at);
+                proof! {
+                    assert(networks@.map_values(|n: &str| n@) =~= seq!["10.0.0.0/8"@, "172.16.0.0/12"@, "192.168.0.0/16"@, "127.0.0.0/8"@]);
+                }
+                r
+            }
+            Function::IsRfc4193 => {
+                let networks = ["fc00::/7"];
+                let r = self.in_one(of, &networks, at);
+                proof! { assert(networks@.map_values(|n: &str| n@) =~= seq!["fc00::/7"@]); }
+                r
+            }
+            _ => return None,
+        })
+    }
+
     /// A function that is a test.
     #[verus_spec(r =>
         ensures
@@ -668,24 +722,6 @@ impl Lower<'_, '_> {
             Function::Bool => self.truthy_bool(of, at),
             Function::IsEmpty => self.empty(of, at),
             Function::IsBlank => self.blank(of, at),
-            Function::IsIp => {
-                let networks = ["0.0.0.0/0", "::/0"];
-                let r = self.in_one(of, &networks, at);
-                proof! { assert(networks@.map_values(|n: &str| n@) =~= seq!["0.0.0.0/0"@, "::/0"@]); }
-                r
-            }
-            Function::IsIpv4 => {
-                let networks = ["0.0.0.0/0"];
-                let r = self.in_one(of, &networks, at);
-                proof! { assert(networks@.map_values(|n: &str| n@) =~= seq!["0.0.0.0/0"@]); }
-                r
-            }
-            Function::IsIpv6 => {
-                let networks = ["::/0"];
-                let r = self.in_one(of, &networks, at);
-                proof! { assert(networks@.map_values(|n: &str| n@) =~= seq!["::/0"@]); }
-                r
-            }
             Function::InSubnet => {
                 let network = terms[1].again();
                 proof! {
@@ -696,26 +732,7 @@ impl Lower<'_, '_> {
                 }
                 self.in_subnet(of, network, at)
             }
-            Function::IsRfc1918 => {
-                let networks = [
-                    "10.0.0.0/8",
-                    "172.16.0.0/12",
-                    "192.168.0.0/16",
-                    "127.0.0.0/8",
-                ];
-                let r = self.in_one(of, &networks, at);
-                proof! {
-                    assert(networks@.map_values(|n: &str| n@) =~= seq!["10.0.0.0/8"@, "172.16.0.0/12"@, "192.168.0.0/16"@, "127.0.0.0/8"@]);
-                }
-                r
-            }
-            Function::IsRfc4193 => {
-                let networks = ["fc00::/7"];
-                let r = self.in_one(of, &networks, at);
-                proof! { assert(networks@.map_values(|n: &str| n@) =~= seq!["fc00::/7"@]); }
-                r
-            }
-            _ => return None,
+            _ => return self.address(f, of, at),
         })
     }
 
@@ -1268,6 +1285,20 @@ proof fn lemma_after(done: Text, next: Text, rest: Option<Text>)
 {
     if let Some(rest) = rest {
         assert((done + next) + rest =~= done + (next + rest));
+    }
+}
+
+/// The networks that a function asks an address of. `None` for another function.
+spec fn networks_of(f: Function) -> Option<Seq<Text>> {
+    match f {
+        Function::IsIp => Some(seq!["0.0.0.0/0"@, "::/0"@]),
+        Function::IsIpv4 => Some(seq!["0.0.0.0/0"@]),
+        Function::IsIpv6 => Some(seq!["::/0"@]),
+        Function::IsRfc1918 => Some(
+            seq!["10.0.0.0/8"@, "172.16.0.0/12"@, "192.168.0.0/16"@, "127.0.0.0/8"@],
+        ),
+        Function::IsRfc4193 => Some(seq!["fc00::/7"@]),
+        _ => None,
     }
 }
 

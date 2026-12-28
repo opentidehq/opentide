@@ -1,0 +1,27 @@
+{
+  "about": "an empty list gives no elements, so the order of an aggregate over elements is not evaluated there",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "group",
+        "input": {"node": "source", "name": "events"},
+        "keys": [],
+        "aggs": [
+          {"name": "f", "agg": "first", "of": {"field": "v"}, "elements": "each", "order": [{"by": {"call": "cast", "args": [{"field": "o"}], "to": "int", "on_fail": "error"}, "dir": "asc", "missing": "first"}]},
+          {"name": "l", "agg": "list", "of": {"field": "v"}, "elements": "each", "order": [{"by": {"call": "cast", "args": [{"field": "o"}], "to": "int", "on_fail": "error"}, "dir": "asc", "missing": "first"}]}
+        ],
+        "on_empty": "none"
+      }
+    },
+    "alert": {"schedule": {"every": "1h", "lookback": "2h"}, "unit": "row"}
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [
+    {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"v": "x", "o": "2"}},
+    {"id": "b", "source": "events", "time": "2026-01-01T11:01:00Z", "fields": {"v": "y", "o": "1"}},
+    {"id": "c", "source": "events", "time": "2026-01-01T11:02:00Z", "fields": {"v": [], "o": "no number"}}
+  ]},
+  "expect": [{"rows": [{"events": ["a", "b", "c"], "columns": {"f": "y", "l": ["y", "x"]}}], "alerts": [{"at": "2026-01-01T12:00:00Z", "events": ["a", "b", "c"], "columns": {}}]}]
+}
