@@ -26,6 +26,7 @@ use super::super::meaning::steps::{Log, field_of};
 use super::super::mirrors::{
     has_read, is_not_said, is_ordered_as, is_read_by, is_read_by_until, mirrors, passes_as, stages,
 };
+use super::passes::{lemma_passes, stand_alike};
 use super::{
     Holds, Turned, around, held, is_apart_from, is_sequence_said, is_step_said, lemma_span,
     name_of_step, open_named, order_said, row_at, tie_column, time_column, time_field, where_of,
@@ -693,6 +694,8 @@ pub proof fn lemma_sequence_mirrors(
         // The query and its log.
         exists|n: int| 0 <= n < stages(q).len() && !(#[trigger] stages(q)[n]).missing,
         !is_not_said(log, q),
+        // `where_of` names steps by `usize`.
+        stages(q).len() <= usize::MAX,
         q.within matches Some(within) ==> span_of(within) matches Some(span) && span <= i64::MAX,
         log.timestamp == time_field(context),
         log.tiebreaker == match context.tiebreaker {
@@ -805,8 +808,123 @@ pub proof fn lemma_sequence_mirrors(
             } ==> mirrors(log, q, s, r)
         }),
 {
-    admit();
-    (arbitrary(), arbitrary())
+    let st = stages(q);
+    assert(tables.len() == node.steps.len());
+    let steps = p->Sequence_steps;
+    assert(steps.len() == st.len() && forall|n: int|
+        0 <= n < st.len() ==> says_step(node.steps[n].formal(), #[trigger] steps[n])) by {
+        let all = each_of(node.steps)->List_0;
+        assert(all.len() == node.steps.len());
+        assert forall|n: int| 0 <= n < st.len() implies says_step(
+            node.steps[n].formal(),
+            #[trigger] steps[n],
+        ) by {
+            assert(says_step(all[n], steps[n]));
+        }
+    }
+    let asked = |n: int|
+        where_of(
+            time_column(context),
+            tie_column(context),
+            open_named(node.language, "tiebreaker"@),
+            st,
+            n,
+        );
+    assert forall|n: int| 0 <= n < st.len() implies #[trigger] is_step_said(
+        steps[n],
+        n,
+        inputs[n],
+        bys[n],
+        st[n].runs,
+        st[n].missing,
+        asked(n),
+    ) by {
+        assert(says_step(node.steps[n].formal(), steps[n]));
+    }
+    assert forall|n: int| 0 <= n < node.steps.len() implies {
+        &&& (#[trigger] p->Sequence_steps[n]).within is None
+        &&& p->Sequence_steps[n].edge is None
+    } by {
+        assert(is_step_said(steps[n], n, inputs[n], bys[n], st[n].runs, st[n].missing, asked(n)));
+    }
+    assert forall|n: int, below: Scope| 0 <= n < node.steps.len() implies #[trigger] table(
+        w,
+        *p->Sequence_steps[n].input,
+        below,
+    ) == Ok::<Table, Stop>(tables[n]) by {
+        assert(is_step_said(steps[n], n, inputs[n], bys[n], st[n].runs, st[n].missing, asked(n)));
+        assert(has_table(w, inputs[n], tables[n]));
+    }
+    let (s, of) = lemma_plan_read(w, p, at, node, until_of, tables, until_table);
+    lemma_order_read(w, node.order, context);
+    let r = readings(w, s, context, node.language, st, keys, until_keys);
+    assert forall|n: int| 0 <= n < st.len() implies {
+        &&& (#[trigger] s.steps[n]).name == name_of_step(n)
+        &&& s.steps[n].table == tables[n]
+        &&& s.steps[n].within is None
+        &&& s.steps[n].edge is None
+        &&& s.steps[n].forbid == st[n].missing
+        &&& s.steps[n].ties == if st[n].missing {
+            Some(StepTies::Apart)
+        } else {
+            None
+        }
+        &&& s.times[n] == times(st[n])
+        &&& s.steps[n].by == reads_of(w, of[n].by)
+        &&& s.steps[n].condition == says_of(w, of[n].condition)
+    } by {
+        assert(is_step_said(steps[n], n, inputs[n], bys[n], st[n].runs, st[n].missing, asked(n)));
+        assert(s.times[n] == often(w.env, of[n].times));
+    }
+    assert forall|n: int| 0 <= n < s.times.len() implies #[trigger] s.times[n] == times(st[n]) by {
+        assert(s.steps[n].forbid == st[n].missing);
+    }
+    assert forall|n: int| 0 <= n < st.len() implies terms_say(
+        each_of(#[trigger] bys[n]),
+        of[n].by,
+    ) && are_worth(w, bys[n], keys[n]) by {
+        assert(is_step_said(steps[n], n, inputs[n], bys[n], st[n].runs, st[n].missing, asked(n)));
+    }
+    assert forall|n: int| 0 <= n < st.len() implies is_asking(#[trigger] of[n], asked(n)) by {
+        assert(is_step_said(steps[n], n, inputs[n], bys[n], st[n].runs, st[n].missing, asked(n)));
+    }
+    let (until_by, until_terms) = match (until_of, p->Sequence_until) {
+        (Some((_, by)), Some(u)) => (by, u.by),
+        _ => (Seq::empty(), Seq::empty()),
+    };
+    lemma_readings(
+        w,
+        s,
+        of,
+        context,
+        node.language,
+        st,
+        bys,
+        keys,
+        until_by,
+        until_terms,
+        until_keys,
+    );
+    assert(node.order == order_said(context, Place::Last));
+    assert(order_said(context, Place::Last).len() > 0);
+    lemma_waiting(s, q);
+    assert forall|row: Record| #[trigger] (r.order[0])(row) == held(row, time_column(context)) by {}
+    if let Some(tie) = tie_column(context) {
+        assert forall|row: Record| #[trigger] (r.order[1])(row) == held(row, tie) by {}
+    }
+    lemma_ordered(log, s, r, context);
+    assert(stand_alike(s, q));
+    lemma_passes(
+        w,
+        log,
+        q,
+        s,
+        r,
+        time_column(context),
+        tie_column(context),
+        open_named(node.language, "tiebreaker"@),
+    );
+    (s, r)
 }
 
 } // verus!
