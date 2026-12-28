@@ -1105,7 +1105,7 @@ fn stats_list(of: Term, ty: Ty) -> Term {
 #[cfg(test)]
 mod tests {
     use super::expr::ecs_ty;
-    use super::value::{Ty, number};
+    use super::value::{Ty, address, number};
     use super::{Lowers, profile};
     use crate::form::Constant;
     use crate::told::filled::{is_tidy, is_tidy_test};
@@ -1128,6 +1128,16 @@ mod tests {
                 .any(|(of, name, _)| of == "operator" && name == operator);
             assert!(written, "operator {operator}");
         }
+    }
+
+    /// What `value::address` is taken to give of a text (`address_of`).
+    #[test]
+    fn an_address_is_the_one_elasticsearch_holds() {
+        assert_eq!(address("10.0.0.1").as_deref(), Some("10.0.0.1"));
+        assert_eq!(address("2001:DB8::1").as_deref(), Some("2001:DB8::1"));
+        assert_eq!(address("::ffff:1.2.3.4").as_deref(), Some("1.2.3.4"));
+        assert_eq!(address("10.0.0.0/8"), None);
+        assert_eq!(address("host"), None);
     }
 
     /// What `value::number` is taken to read.
