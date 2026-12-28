@@ -78,7 +78,8 @@ fn some_folded(branches: &[Expr]) -> bool {
 }
 
 /// Whether the branches that may be true say the values of one expression.
-// unproved(no-promise): asked only where the meaning leaves the answer open
+// unproved(vendor): what Elasticsearch folds away before it asks is its own rule, which
+// tests/cases/eql.json holds where it is measured
 #[verus_spec(
     requires
         e.says == Says::Or(*branches),
@@ -99,7 +100,8 @@ fn one_in_but_never(e: &Expr, branches: &Vec<Expr>) -> bool {
 }
 
 /// Whether each branch is never true or says that `of` is one of some constants of this sort.
-// unproved(no-promise): asked only where the meaning leaves the answer open
+// unproved(vendor): what Elasticsearch folds away before it asks is its own rule, which
+// tests/cases/eql.json holds where it is measured
 #[expect(clippy::ptr_arg, reason = "the invariant is of the `Vec`")]
 #[verus_spec()]
 fn all_never_or_equate(branches: &Vec<Expr>, of: &Expr, sort: u8) -> bool {
@@ -120,7 +122,8 @@ fn all_never_or_equate(branches: &Vec<Expr>, of: &Expr, sort: u8) -> bool {
 
 /// Whether a condition, or where it is `negated` its negation, is written never to be true:
 /// `false`, and what `not`, `and` and `or` make of it.
-// unproved(no-promise): asked only where the meaning leaves the answer open
+// unproved(vendor): what Elasticsearch folds away before it asks is its own rule, which
+// tests/cases/eql.json holds where it is measured
 #[verus_spec(
     decreases *e,
 )]

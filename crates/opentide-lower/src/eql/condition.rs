@@ -15,9 +15,13 @@ mod asked;
 mod script;
 
 #[cfg(verus_keep_ghost)]
+use crate::eql::meaning::steps::{fields_after, fields_in as fields_in_parts, fields_of};
+#[cfg(verus_keep_ghost)]
 use crate::eql::meaning::{self, Asked, column_of, is_float, kind, read_as, selects, source_at};
-use crate::eql::parts::is_same;
+use crate::eql::parts::{directly_in, is_same};
 use crate::eql::value::{Literal, java_double, wild};
+#[cfg(verus_keep_ghost)]
+use crate::eql::written::{lemma_part_is_smaller, parts_in};
 use crate::esql::value::{Ty, number, stored};
 use crate::form::{Constant, Op, Predicate, Term, Unknown};
 use crate::index::{any_of, negated, pure_of_event, test};
@@ -35,6 +39,8 @@ use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Record;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Text;
 use std::cmp::Ordering;
 use vstd::prelude::*;
 
@@ -502,25 +508,290 @@ pub(super) fn has_null(node: &Expr) -> bool {
     matches!(node.says, Says::Null) || node.parts().into_iter().any(has_null)
 }
 
-/// The fields an expression reads, once each, and whether each is optional.
-// unproved(pending #5241)
+/// The fields an expression reads, once each, and whether each is optional. Without lineage
+/// in it, they are the fields it names (`fields_of`), the first of them first.
+#[verus_spec(r =>
+    ensures
+        !holds_lineage(*node) ==> {
+            &&& forall|x: Text| #[trigger]
+                names_read(r@).contains(x) <==> fields_of(*node).contains(x)
+            &&& fields_of(*node).len() > 0 ==> r@.len() > 0 && r@[0].0@ == fields_of(*node)[0]
+        },
+)]
 pub fn fields_in(node: &Expr) -> Vec<(String, bool)> {
     let mut all = Vec::new();
+    proof! { assert(names_read(all@) =~= Seq::<Text>::empty()); }
     gather_fields(node, &mut all);
     all
 }
 
-// unproved(pending #5241)
+/// Adds the fields an expression reads that are not there yet.
+#[verus_spec(
+    ensures
+        old(all)@.len() <= final(all)@.len(),
+        forall|i: int| 0 <= i < old(all)@.len() ==> #[trigger] final(all)@[i] == old(all)@[i],
+        !holds_lineage(*node) ==> {
+            &&& forall|x: Text| #[trigger]
+                names_read(final(all)@).contains(x) <==> names_read(old(all)@).contains(x)
+                    || fields_of(*node).contains(x)
+            &&& old(all)@.len() == 0 && fields_of(*node).len() > 0 ==> final(all)@.len() > 0
+                && final(all)@[0].0@ == fields_of(*node)[0]
+            &&& fields_of(*node).len() == 0 ==> final(all)@.len() == old(all)@.len()
+        },
+    decreases *node,
+)]
 fn gather_fields(node: &Expr, all: &mut Vec<(String, bool)>) {
-    if let Says::Field { name, optional } = &node.says
-        && !all.iter().any(|(known, _)| known == name)
-    {
-        all.push((name.clone(), *optional));
+    if let Says::Field { name, optional } = &node.says {
+        proof_decl! { let ghost before = names_read(all@); }
+        if !has_field(all, name) {
+            all.push((name.clone(), *optional));
+            proof! { assert(names_read(all@) =~= before.push(name@)); }
+        }
+        proof! {
+            assert(fields_of(*node) =~= seq![name@]);
+            assert forall|x: Text| #[trigger]
+                names_read(all@).contains(x) <==> before.contains(x) || fields_of(*node).contains(x) by {
+                lemma_contains_add(before, seq![name@], x);
+                assert(before.push(name@) =~= before + seq![name@]);
+                assert(seq![name@].contains(x) <==> x == name@) by {
+                    assert(seq![name@][0] == name@);
+                }
+            }
+        }
+        return;
     }
-    for part in node.parts() {
-        gather_fields(part, all);
+    let parts = directly_in(node);
+    let mut n = 0;
+    proof_decl! {
+        let ghost was = names_read(all@);
+        let ghost known = !holds_lineage(*node);
+    }
+    proof! {
+        if known {
+            lemma_fields_along_parts(*node);
+        }
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= parts.len(),
+            parts@.len() == parts_in(*node).len(),
+            forall|i: int| 0 <= i < parts@.len() ==> *#[trigger] parts@[i] == parts_in(*node)[i],
+            !(node.says is Field),
+            known == !holds_lineage(*node),
+            old(all)@.len() <= all@.len(),
+            forall|i: int| 0 <= i < old(all)@.len() ==> #[trigger] all@[i] == old(all)@[i],
+            was == names_read(old(all)@),
+            known ==> {
+                &&& forall|x: Text| #[trigger]
+                    names_read(all@).contains(x) <==> was.contains(x) || fields_along(
+                        parts_in(*node),
+                        n as nat,
+                    ).contains(x)
+                &&& old(all)@.len() == 0 && fields_along(parts_in(*node), n as nat).len() > 0
+                    ==> all@.len() > 0 && all@[0].0@ == fields_along(parts_in(*node), n as nat)[0]
+                &&& fields_along(parts_in(*node), n as nat).len() == 0 ==> all@.len() == old(
+                    all,
+                )@.len()
+            },
+        decreases parts.len() - n,
+    ))]
+    while n < parts.len() {
+        proof_decl! { let ghost so_far = names_read(all@); }
+        proof! { lemma_part_is_smaller(*node, n as int); }
+        gather_fields(parts[n], all);
+        proof! {
+            if known {
+                let part = parts_in(*node)[n as int];
+                let read = fields_along(parts_in(*node), n as nat);
+                assert(!holds_lineage(part));
+                assert(fields_along(parts_in(*node), (n + 1) as nat) == read + fields_of(part));
+                assert forall|x: Text| #[trigger]
+                    names_read(all@).contains(x) <==> was.contains(x) || fields_along(
+                        parts_in(*node),
+                        (n + 1) as nat,
+                    ).contains(x) by {
+                    lemma_contains_add(read, fields_of(part), x);
+                    assert(so_far.contains(x) <==> was.contains(x) || read.contains(x));
+                }
+                if read.len() == 0 {
+                    assert(read + fields_of(part) =~= fields_of(part));
+                }
+            }
+        }
+        n += 1;
+    }
+    proof! {
+        if known {
+            lemma_fields_along_parts(*node);
+        }
     }
 }
+
+/// Whether a field of this name is among those gathered.
+#[verus_spec(r =>
+    ensures
+        r == names_read(all@).contains(name@),
+)]
+fn has_field(all: &[(String, bool)], name: &String) -> bool {
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= all.len(),
+            forall|i: int| 0 <= i < n ==> #[trigger] names_read(all@)[i] != name@,
+        decreases all.len() - n,
+    ))]
+    while n < all.len() {
+        if all[n].0 == *name {
+            proof! { assert(names_read(all@)[n as int] == name@); }
+            return true;
+        }
+        n += 1;
+    }
+    false
+}
+
+verus! {
+
+/// The names of the fields gathered.
+pub open spec fn names_read(all: Seq<(String, bool)>) -> Seq<Text> {
+    all.map_values(|field: (String, bool)| field.0@)
+}
+
+/// Whether there is lineage (`child of [...]`) in an expression.
+pub open spec fn holds_lineage(e: Expr) -> bool
+    decreases e,
+{
+    e.says is Lineage || exists|i: int|
+        0 <= i < parts_in(e).len() && decreases_to!(e => parts_in(e)[i]) && holds_lineage(
+            #[trigger] parts_in(e)[i],
+        )
+}
+
+/// The fields of the first `n` of some expressions.
+spec fn fields_along(parts: Seq<Expr>, n: nat) -> Seq<Text>
+    decreases n,
+{
+    if n == 0 || n > parts.len() {
+        Seq::empty()
+    } else {
+        fields_along(parts, (n - 1) as nat) + fields_of(parts[n - 1])
+    }
+}
+
+/// What holds lineage in none of its parts and is none names the fields of its parts.
+proof fn lemma_fields_along_parts(e: Expr)
+    requires
+        !holds_lineage(e),
+        !(e.says is Field),
+    ensures
+        fields_of(e) == fields_along(parts_in(e), parts_in(e).len()),
+        forall|i: int| 0 <= i < parts_in(e).len() ==> !holds_lineage(#[trigger] parts_in(e)[i]),
+{
+    assert forall|i: int| 0 <= i < parts_in(e).len() implies !holds_lineage(
+        #[trigger] parts_in(e)[i],
+    ) by {
+        lemma_part_is_smaller(e, i);
+    }
+    let parts = parts_in(e);
+    match e.says {
+        Says::And(of) => {
+            lemma_fields_in_along(of, parts, 0, of@.len());
+        },
+        Says::Or(of) => {
+            lemma_fields_in_along(of, parts, 0, of@.len());
+        },
+        Says::Call { args, .. } => {
+            lemma_fields_in_along(args, parts, 0, args@.len());
+        },
+        Says::Not(of) => {
+            assert(fields_along(parts, 0) =~= Seq::empty());
+            assert(fields_along(parts, 1) =~= fields_of(*of));
+        },
+        Says::Signed { of, .. } => {
+            assert(fields_along(parts, 0) =~= Seq::empty());
+            assert(fields_along(parts, 1) =~= fields_of(*of));
+        },
+        Says::Compare(left, _, right) => {
+            assert(fields_along(parts, 0) =~= Seq::empty());
+            assert(fields_along(parts, 1) =~= fields_of(*left));
+            assert(fields_along(parts, 2) =~= fields_of(*left) + fields_of(*right));
+        },
+        Says::Among { of, values, .. } => {
+            assert(fields_along(parts, 0) =~= Seq::empty());
+            assert(fields_along(parts, 1) =~= fields_of(*of));
+            lemma_fields_in_along(values, parts, 1, values@.len());
+        },
+        Says::Math(first, rest) => {
+            assert(fields_along(parts, 0) =~= Seq::empty());
+            assert(fields_along(parts, 1) =~= fields_of(*first));
+            lemma_fields_after_along(rest, parts, rest@.len());
+        },
+        _ => {
+            assert(fields_of(e) =~= Seq::empty());
+        },
+    }
+}
+
+/// The fields of some parts that stand after the first `before` of others.
+proof fn lemma_fields_in_along(of: Vec<Expr>, parts: Seq<Expr>, before: nat, n: nat)
+    requires
+        n <= of@.len(),
+        before + of@.len() == parts.len(),
+        forall|i: int| 0 <= i < of@.len() ==> parts[before + i] == #[trigger] of@[i],
+    ensures
+        fields_along(parts, before + n) == fields_along(parts, before) + fields_in_parts(of, n),
+    decreases n,
+{
+    if n == 0 {
+        assert(fields_along(parts, before) + fields_in_parts(of, n) =~= fields_along(
+            parts,
+            before,
+        ));
+    } else {
+        lemma_fields_in_along(of, parts, before, (n - 1) as nat);
+        assert(parts[before + (n - 1)] == of@[n - 1]);
+        assert(fields_along(parts, before + n) =~= fields_along(parts, before) + fields_in_parts(
+            of,
+            n,
+        ));
+    }
+}
+
+/// The fields of the operands after the first of some arithmetic.
+proof fn lemma_fields_after_along(rest: Vec<(Calc, Expr)>, parts: Seq<Expr>, n: nat)
+    requires
+        n <= rest@.len(),
+        rest@.len() + 1 == parts.len(),
+        forall|i: int| 0 <= i < rest@.len() ==> parts[i + 1] == (#[trigger] rest@[i]).1,
+    ensures
+        fields_along(parts, n + 1) == fields_along(parts, 1) + fields_after(rest, n),
+    decreases n,
+{
+    if n == 0 {
+        assert(fields_along(parts, 1) + fields_after(rest, n) =~= fields_along(parts, 1));
+    } else {
+        lemma_fields_after_along(rest, parts, (n - 1) as nat);
+        assert(parts[(n - 1) + 1] == rest@[n - 1].1);
+        assert(fields_along(parts, n + 1) =~= fields_along(parts, 1) + fields_after(rest, n));
+    }
+}
+
+/// What two sequences hold, one after the other, one of them holds.
+proof fn lemma_contains_add(one: Seq<Text>, other: Seq<Text>, x: Text)
+    ensures
+        (one + other).contains(x) <==> one.contains(x) || other.contains(x),
+{
+    if one.contains(x) {
+        let i = choose|i: int| 0 <= i < one.len() && one[i] == x;
+        assert((one + other)[i] == x);
+    }
+    if other.contains(x) {
+        let i = choose|i: int| 0 <= i < other.len() && other[i] == x;
+        assert((one + other)[one.len() + i] == x);
+    }
+}
+
+} // verus!
 
 /// The sign that says the same with the sides turned around.
 // unproved(pending #5241)

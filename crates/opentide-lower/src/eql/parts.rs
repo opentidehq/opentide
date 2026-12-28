@@ -303,7 +303,7 @@ pub(super) fn is_same(one: &Expr, other: &Expr) -> bool {
         r@.len() == parts_in(*e).len(),
         forall|i: int| 0 <= i < r@.len() ==> *#[trigger] r@[i] == parts_in(*e)[i],
 )]
-fn directly_in(e: &Expr) -> Vec<&Expr> {
+pub(super) fn directly_in(e: &Expr) -> Vec<&Expr> {
     let mut all: Vec<&Expr> = Vec::new();
     match &e.says {
         Says::And(of) | Says::Or(of) | Says::Call { args: of, .. } => add_each(of, &mut all),
