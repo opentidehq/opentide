@@ -422,19 +422,28 @@ pub open spec fn row_gives(
     given: Seq<Given>,
     j: formal::Json,
 ) -> bool {
-    if absent is Some && given.len() == 1 && parts(given[0].term.formal()) > MOST_COPIED && count(
-        t.formal(),
-    ) >= 2 {
+    expression_gives(t.formal(), absent, given, j)
+}
+
+/// The same of the expression itself, as a profile writes it.
+pub open spec fn expression_gives(
+    t: formal::Json,
+    absent: Option<Absent>,
+    given: Seq<Given>,
+    j: formal::Json,
+) -> bool {
+    if absent is Some && given.len() == 1 && parts(given[0].term.formal()) > MOST_COPIED && count(t)
+        >= 2 {
         exists|element: Given|
             #![trigger is_element(element)]
-            is_element(element) && suits(t.formal(), seq![element]) && j == once(
-                t.formal(),
+            is_element(element) && suits(t, seq![element]) && j == once(
+                t,
                 element,
                 given[0].term.formal(),
                 absent->0,
             )
     } else {
-        suits(t.formal(), given) && j == filling(t.formal(), given)
+        suits(t, given) && j == filling(t, given)
     }
 }
 
