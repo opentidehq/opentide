@@ -10,7 +10,7 @@ use opentide_semantics::env::{Env, Fate, Scope, each as each_fate};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::function::{call, function, present};
+use opentide_semantics::function::{call, function, get, present};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
@@ -221,6 +221,20 @@ proof fn lemma_listed_worth(w: World, r: Term, of: Term, at: Scope, v: Value)
     }
 }
 
+/// A call of `get` gives what is under the key.
+#[verifier::spinoff_prover]
+proof fn lemma_get(e: Env, of: Seq<Value>, n: int, inner: spec_fn(int, Value) -> Fate<Value>)
+    ensures
+        call(e, means::Function::Get, seq![Value::List(of), Value::Int(n)], false, inner) == Fate::<
+            Value,
+        >::Ok(get(Value::List(of), Value::Int(n))),
+{
+    let args = seq![Value::List(of), Value::Int(n)];
+    assert(args.len() == 2 && args[0] == Value::List(of) && args[1] == Value::Int(n));
+    reveal(call);
+    reveal(function);
+}
+
 /// What `get` gives for the first of such a list.
 proof fn lemma_first(e: Env, v: Value, inner: spec_fn(int, Value) -> Fate<Value>)
     ensures
@@ -233,10 +247,7 @@ proof fn lemma_first(e: Env, v: Value, inner: spec_fn(int, Value) -> Fate<Value>
         ) == Fate::<Value>::Ok(v),
 {
     lemma_one_listed(v);
-    let args = seq![Value::List(present(seq![v])), Value::Int(0)];
-    assert(args[0] == Value::List(present(seq![v])) && args[1] == Value::Int(0));
-    reveal(call);
-    reveal(function);
+    lemma_get(e, present(seq![v]), 0, inner);
 }
 
 /// So the first of the list of one value is that value.

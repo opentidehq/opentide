@@ -172,7 +172,7 @@ class Plans:
         allowed = ["whole", "missing"] + (["each"] if each else []) + (["every"] if every else [])
         if g.chance(0.4):
             # `every` stands on a `group` alone, among the candidates of an open value too.
-            out["list_key"] = g.option(g.pick(allowed), allowed)
+            out["list_key"] = g.option(g.pick(allowed), allowed, listed=True)
 
     def order_key(self, by: dict) -> dict:
         g = self.g
@@ -261,10 +261,10 @@ class Plans:
             "list": "list",
             "set": "list",
         }.get(kind, "num" if kind in ("sum", "avg", "stdev", "variance", "percentile") else "any")
-        if g.chance(0.15):
-            agg["where"] = predicate(g, scope, 1)
         if kind in ("row_number", "rank"):
             return agg, name, gives
+        if kind not in ("lag", "lead") and g.chance(0.15):
+            agg["where"] = predicate(g, scope, 1)
         if kind != "count" or g.chance(0.5):
             wanted = {
                 "sum": "num",
@@ -308,21 +308,13 @@ class Plans:
             agg["method"] = g.option(g.pick(["nearest", "linear"]), ["nearest", "linear"])
         if kind in ("first", "last"):
             agg["order"], _ = self.order(table, 0.9)
-        if kind in ("first", "last", "lag", "lead") and g.chance(0.3):
+        if kind in ("first", "last") and g.chance(0.3):
             agg["skip_missing"] = g.chance(0.4)
         if kind in ("lag", "lead") and g.chance(0.6):
             agg["offset"] = g.pick([1, 1, 2, 5])
         if g.chance(0.03) and kind in ("distinct", "percentile", "count"):
-            agg["estimate"] = g.pick(
-                [
-                    {},
-                    {"exact_up_to": 100},
-                    {"close_up_to": 10},
-                    {"rank_within": 1},
-                    {"side": "low"},
-                    {"typical": 2},
-                ]
-            )
+            says = [{}, {"exact_up_to": 100}, {"close_up_to": 10}, {"side": "low"}, {"typical": 2}]
+            agg["estimate"] = g.pick([*says, {"rank_within": 1}] if kind == "percentile" else says)
         return agg, name, gives
 
     # Stages
@@ -888,8 +880,9 @@ class Plans:
                 "by": [{"field": k} for k in key_names],
                 "edges": g.option(g.pick(edges), edges),
             }
-        if forbidden == total - 1 and within is not None and g.chance(0.6):
-            out["settled"] = g.option(g.chance(0.7), [True, False])
+        if forbidden == total - 1:
+            waits = within is not None and g.chance(0.7)
+            out["settled"] = g.option(waits, [True, False]) if within is not None else False
         self.keyed(out, keys, True)
         columns: dict[str, str] = {"first": "time", "last": "time"}
         unique = []
