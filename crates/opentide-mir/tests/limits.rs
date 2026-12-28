@@ -278,7 +278,7 @@ fn sines_of_huge_numbers_lack_budget() {
     let sine = |of: f64| {
         let plans = json!({"main": with(&source(), "s", &call("sin", &json!([{"field": "n"}])))});
         let trace = events(100, |_| vec![("n".to_owned(), Value::Real(of.to_bits()))]);
-        given(&plans, &trace, None).map_or(0, |alerts| alerts[0].rows.len())
+        given(&plans, &trace, Some(500_000)).map_or(0, |alerts| alerts[0].rows.len())
     };
     assert_eq!(sine(1.0), 100);
     assert_eq!(sine(1e308), 0);

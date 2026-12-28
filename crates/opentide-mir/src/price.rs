@@ -12,16 +12,20 @@ use crate::numeral::number;
 use crate::value::Value;
 
 /// The place of 1, as a double writes it.
+#[verus_verify]
 const ONE: u64 = 1023;
 
 /// The place of a number's first binary digit, as a double writes it; `None`
 /// for what is no number.
 #[verus_spec]
 fn place(of: &Value) -> Option<u64> {
-    match number(of) {
+    match &number(of) {
         Some(Value::Int(n)) => {
-            let digits = 64 - u64::from(n.unsigned_abs().leading_zeros()).min(64);
-            Some(ONE + digits.saturating_sub(1))
+            let size = if *n < 0 { !*n } else { *n };
+            #[expect(clippy::cast_sign_loss, reason = "it is not below 0")]
+            let free = u64::from((size as u64).leading_zeros());
+            // 63 for 1, and the last digit is the place of 1.
+            Some((ONE + 63).saturating_sub(free.min(63)))
         }
         Some(Value::Real(bits)) => Some((bits >> 52) & 0x7ff),
         _ => None,
