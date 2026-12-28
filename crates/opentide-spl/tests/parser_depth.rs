@@ -63,6 +63,31 @@ fn constructs(n: usize) -> Vec<(&'static str, String)> {
         ("head calls", format!("| head {}", nested("f(", ")", "x"))),
         ("foreach bodies", nested("| foreach * [ ", " ]", "eval x=1")),
         ("join bodies", nested("| join a [ ", " ]", "search b")),
+        (
+            "lookup table subsearches",
+            nested("| lookup [ ", " ]", "search b"),
+        ),
+        ("spath subsearches", nested("| spath [ ", " ]", "search b")),
+        (
+            "fieldformat calls",
+            format!("| fieldformat x={}", nested("f(", ")", "1")),
+        ),
+        (
+            "fieldformat name parens",
+            format!("| fieldformat a b={}", nested("(", ")", "1")),
+        ),
+        (
+            "metasearch groups",
+            format!("| metasearch {}", nested("(", ")", "a")),
+        ),
+        (
+            "inputcsv where groups",
+            format!("| inputcsv t where {}", nested("(", ")", "a")),
+        ),
+        (
+            "filter groups",
+            format!("| transaction a startswith={}", nested("(", ")", "b")),
+        ),
         ("not chain", format!("{}a", "NOT ".repeat(n))),
         ("where not chain", format!("| where {}a", "NOT ".repeat(n))),
         (
@@ -85,7 +110,7 @@ fn constructs(n: usize) -> Vec<(&'static str, String)> {
 }
 
 /// The constructs that nest through a subsearch cost four levels each.
-const SUBSEARCH_FAMILY: [&str; 7] = [
+const SUBSEARCH_FAMILY: [&str; 9] = [
     "subsearches",
     "bare subsearches",
     "search subsearches",
@@ -93,6 +118,8 @@ const SUBSEARCH_FAMILY: [&str; 7] = [
     "subsearch in a where",
     "foreach bodies",
     "join bodies",
+    "lookup table subsearches",
+    "spath subsearches",
 ];
 
 /// The constructs that nest through a negation cost two levels each: 1,000 of them, inside the
