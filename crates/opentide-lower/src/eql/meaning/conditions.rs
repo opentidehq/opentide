@@ -1783,15 +1783,7 @@ pub open spec fn call(q: Asked, c: Expr) -> Option<bool> {
                     } else if odd || !texts_follow(args@) && !later_named(args@) {
                         boxed
                     } else if texts_follow(args@) {
-                        Some(
-                            index_holds(
-                                q,
-                                name@,
-                                folded,
-                                value_of(q, field@),
-                                texts_after(args@),
-                            ),
-                        )
+                        Some(index_holds(q, name@, folded, value_of(q, field@), texts_after(args@)))
                     } else {
                         script_call(q, c)
                     },

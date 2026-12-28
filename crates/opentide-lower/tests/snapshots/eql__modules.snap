@@ -223,7 +223,7 @@ any where b == true
 
 ## b
 any where b
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,11],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,11],"missing":false,"op":"eq","test":{"at":[10,11],"field":"b"},"values":[{"const":true}]}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,11],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,11],"missing":false,"op":"eq","test":{"at":[10,11],"field":"b"},"values":[{"const":"true"},{"const":true}]}}},"profile":"eql/1"}
 
 ## b == false
 any where b == false
@@ -351,7 +351,7 @@ any where ?nope : "a*"
 
 ## ?nope and true
 any where ?nope and true
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[10,15],"missing":false,"op":"eq","test":{"at":[10,15],"field":"nope"},"values":[{"const":true}]},{"at":[20,24],"lit":true}],"at":[10,24]}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[10,15],"missing":false,"op":"eq","test":{"at":[10,15],"field":"nope"},"values":[{"const":"true"},{"const":true}]},{"at":[20,24],"lit":true}],"at":[10,24]}}},"profile":"eql/1"}
 
 ## ?nope == "a" or n == 7
 any where ?nope == "a" or n == 7
@@ -1571,7 +1571,7 @@ any where b == true and b == false
 
 ## b and b == false
 any where b and b == false
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,26],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[10,11],"missing":false,"op":"eq","test":{"at":[10,11],"field":"b"},"values":[{"const":true}]},{"at":[16,26],"missing":false,"op":"eq","test":{"at":[16,17],"field":"b"},"values":[{"const":"false"},{"const":false}]}],"at":[10,26]}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,26],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[10,11],"missing":false,"op":"eq","test":{"at":[10,11],"field":"b"},"values":[{"const":"true"},{"const":true}]},{"at":[16,26],"missing":false,"op":"eq","test":{"at":[16,17],"field":"b"},"values":[{"const":"false"},{"const":false}]}],"at":[10,26]}}},"profile":"eql/1"}
 
 ## cidrMatch(a, "10.0.0.0/8") and cidrMatch(a, "192.168.0.0/16")
 any where cidrMatch(a, "10.0.0.0/8") and cidrMatch(a, "192.168.0.0/16")
@@ -1747,7 +1747,7 @@ any where ?nope != null
 
 ## not ?nope
 any where not ?nope
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,19],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[10,19],"not":{"settle":{"at":[14,19],"missing":false,"op":"eq","test":{"at":[14,19],"field":"nope"},"values":[{"const":true}]}}},{"any":[{"present":{"field":"nope"}},{"id":"eql:unmapped:nope","open":[{"lit":true},{"lit":false}],"reason":"No index has this optional field, or one does and the event has no value: the query does not say, and `not` tells them apart."}]}]}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,19],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[10,19],"not":{"settle":{"at":[14,19],"missing":false,"op":"eq","test":{"at":[14,19],"field":"nope"},"values":[{"const":"true"},{"const":true}]}}},{"any":[{"present":{"field":"nope"}},{"id":"eql:unmapped:nope","open":[{"lit":true},{"lit":false}],"reason":"No index has this optional field, or one does and the event has no value: the query does not say, and `not` tells them apart."}]}]}}},"profile":"eql/1"}
 
 ## endsWith(?nope, "x") == false
 any where endsWith(?nope, "x") == false
@@ -3756,3 +3756,7 @@ any where startsWith~(concat(s), "s")
 ## endsWith~(concat(s), "Σ")
 any where endsWith~(concat(s), "Σ")
 {"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,36],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,36],"settle":{"as":"v1","some":{"field":"s"},"where":{"case":"exact","missing":false,"op":"suffix","test":{"args":[{"args":[{"choose":[[{"missing":false,"op":"eq","test":{"args":[{"at":[27,28],"element":"v1"}],"call":"type_of"},"values":[{"const":"real"},{"const":"time"}]},{"args":[{"at":[27,28],"element":"v1"}],"box":"string","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}],[{"case":"exact","missing":false,"op":"prefix","test":{"args":[{"at":[27,28],"element":"v1"}],"call":"cast","to":"string"},"values":[{"const":"::ffff:"}]},{"args":[{"at":[27,28],"element":"v1"}],"box":"string","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}]],"else":{"args":[{"at":[27,28],"element":"v1"}],"call":"cast","to":"string"}}],"at":[20,29],"call":"concat"}],"call":"lower","case":"full"},"values":[{"args":[{"at":[31,35],"const":"Σ"}],"call":"lower","case":"full"}]}}}}},"profile":"eql/1"}
+
+## a field alone also finds the text true
+any where b
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,11],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,11],"missing":false,"op":"eq","test":{"at":[10,11],"field":"b"},"values":[{"const":"true"},{"const":true}]}}},"profile":"eql/1"}

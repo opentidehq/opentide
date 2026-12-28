@@ -3460,7 +3460,7 @@ pub(super) open(super) spec fn alone(old: Lower, of: Expr, val: Term, sign: Opti
 
 // How two parts add up --------------------------------------------------------
 /// Fields read one after the other.
-proof fn lemma_fields_add(
+pub(super) proof fn lemma_fields_add(
     of: Seq<Seq<char>>,
     renamed: Seq<(Seq<char>, Seq<char>)>,
     a: Seq<(Seq<char>, bool)>,
@@ -4866,7 +4866,7 @@ pub(super) open spec fn under_of(
 }
 
 /// An expression that names no field reads none.
-proof fn lemma_no_reads(of: Expr)
+pub(super) proof fn lemma_no_reads(of: Expr)
     requires
         !names_a_field(of),
     ensures
