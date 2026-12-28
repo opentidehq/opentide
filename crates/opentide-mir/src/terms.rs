@@ -16,7 +16,9 @@ use opentide_semantics::part::{
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Ask, Crumb, Fate, Reply, Scope as Sees, Stop, Table, each, picked};
+use opentide_semantics::env::{
+    Ask, Crumb, Fate, Reply, Scope as Sees, Stop, Table, both as formal_both, each, picked,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::equation::saying;
 #[cfg(verus_keep_ghost)]
@@ -40,9 +42,11 @@ use crate::called::{Ready, call_within, ready, takes};
 #[cfg(verus_keep_ghost)]
 use crate::called::{fits_arity, is_ready, left_of};
 use crate::columns::{column_of_row, columns, field_value, leaves};
+use crate::family::both;
 #[cfg(verus_keep_ghost)]
 use crate::family::{
-    Family, agrees, all_give, gives, is_here, lemma_next, lemma_none, lemma_stops,
+    Family, agrees, all_give, gives, is_here, joined, lemma_joined, lemma_next, lemma_none,
+    lemma_stops,
 };
 use crate::given::{Ended, Lacks, Row};
 #[cfg(verus_keep_ghost)]
@@ -496,6 +500,7 @@ fn one_of_some(w: &Here<'_>, x: &Term, at: Scope<'_>) -> Result<Value, Ended> {
 pub(crate) fn terms(w: &Here<'_>, xs: &Vec<Term>, at: Scope<'_>) -> Result<Vec<Value>, Ended> {
     let mut out: Vec<Value> = Vec::with_capacity(xs.len());
     let mut constants: usize = 0;
+    let mut gone = false;
     let mut i: usize = 0;
     proof_decl! { let ghost each_one = of_terms(terms_of(*xs)); }
     proof! {
@@ -506,9 +511,9 @@ pub(crate) fn terms(w: &Here<'_>, xs: &Vec<Term>, at: Scope<'_>) -> Result<Vec<V
         invariant
             all_held(*w, some_terms(terms_of(*xs))),
             i <= xs@.len(),
-            out@.len() == i,
+            !gone ==> out@.len() == i,
             each_one == of_terms(terms_of(*xs)),
-            all_give(*w, at, each_one, i as nat, Ok(values_of(out))),
+            all_give(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(values_of(out)) }),
         decreases xs@.len() - i,
     ))]
     while i < xs.len() {
@@ -531,15 +536,21 @@ pub(crate) fn terms(w: &Here<'_>, xs: &Vec<Term>, at: Scope<'_>) -> Result<Vec<V
         match made {
             Ok(v) => {
                 proof! {
-                    lemma_next(*w, at, each_one, i as nat, values_of(out), value_of(v));
+                    lemma_next(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(values_of(out)) }, Ok(value_of(v)));
                 }
                 proof_decl! { let ghost before = values_of(out); }
                 out.push(v);
                 proof! { assert(values_of(out) =~= before.push(value_of(v))); }
             }
+            Err(Ended::Row) => {
+                proof! {
+                    lemma_next(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(values_of(out)) }, Err(Ended::Row));
+                }
+                gone = true;
+            }
             Err(why) => {
                 proof! {
-                    lemma_stops(*w, at, each_one, i as nat, xs@.len(), values_of(out), why);
+                    lemma_stops(*w, at, each_one, i as nat, xs@.len(), if gone { Err(Ended::Row) } else { Ok(values_of(out)) }, why);
                 }
                 return Err(why);
             }
@@ -548,6 +559,9 @@ pub(crate) fn terms(w: &Here<'_>, xs: &Vec<Term>, at: Scope<'_>) -> Result<Vec<V
     }
     // Eight constants take what another term does.
     w.budget.spend((constants as u64).saturating_add(7) / 8)?;
+    if gone {
+        return Err(Ended::Row);
+    }
     Ok(out)
 }
 
@@ -562,6 +576,7 @@ pub(crate) fn terms(w: &Here<'_>, xs: &Vec<Term>, at: Scope<'_>) -> Result<Vec<V
 )]
 fn preds(w: &Here<'_>, xs: &Vec<Predicate>, at: Scope<'_>) -> Result<Vec<Truth>, Ended> {
     let mut out: Vec<Truth> = Vec::with_capacity(xs.len());
+    let mut gone = false;
     let mut i: usize = 0;
     proof_decl! { let ghost each_one = of_preds(predicates_of(*xs)); }
     proof! {
@@ -572,9 +587,9 @@ fn preds(w: &Here<'_>, xs: &Vec<Predicate>, at: Scope<'_>) -> Result<Vec<Truth>,
         invariant
             all_held(*w, some_predicates(predicates_of(*xs))),
             i <= xs@.len(),
-            out@.len() == i,
+            !gone ==> out@.len() == i,
             each_one == of_preds(predicates_of(*xs)),
-            all_give(*w, at, each_one, i as nat, Ok(out@)),
+            all_give(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(out@) }),
         decreases xs@.len() - i,
     ))]
     while i < xs.len() {
@@ -594,20 +609,29 @@ fn preds(w: &Here<'_>, xs: &Vec<Predicate>, at: Scope<'_>) -> Result<Vec<Truth>,
         match made {
             Ok(v) => {
                 proof! {
-                    lemma_next(*w, at, each_one, i as nat, out@, v);
+                    lemma_next(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(out@) }, Ok(v));
                 }
                 proof_decl! { let ghost before = out@; }
                 out.push(v);
                 proof! { assert(out@ =~= before.push(v)); }
             }
+            Err(Ended::Row) => {
+                proof! {
+                    lemma_next(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(out@) }, Err(Ended::Row));
+                }
+                gone = true;
+            }
             Err(why) => {
                 proof! {
-                    lemma_stops(*w, at, each_one, i as nat, xs@.len(), out@, why);
+                    lemma_stops(*w, at, each_one, i as nat, xs@.len(), if gone { Err(Ended::Row) } else { Ok(out@) }, why);
                 }
                 return Err(why);
             }
         }
         i += 1;
+    }
+    if gone {
+        return Err(Ended::Row);
     }
     Ok(out)
 }
@@ -628,6 +652,7 @@ pub(crate) fn arguments(
     at: Scope<'_>,
 ) -> Result<Vec<Value>, Ended> {
     let mut out: Vec<Value> = Vec::with_capacity(xs.len());
+    let mut gone = false;
     let mut i: usize = 0;
     proof_decl! { let ghost each_one = of_arguments(arguments_of(*xs)); }
     proof! {
@@ -638,9 +663,9 @@ pub(crate) fn arguments(
         invariant
             all_held(*w, each_argument(arguments_of(*xs)).flatten()),
             i <= xs@.len(),
-            out@.len() == i,
+            !gone ==> out@.len() == i,
             each_one == of_arguments(arguments_of(*xs)),
-            all_give(*w, at, each_one, i as nat, Ok(values_of(out))),
+            all_give(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(values_of(out)) }),
         decreases xs@.len() - i,
     ))]
     while i < xs.len() {
@@ -663,20 +688,29 @@ pub(crate) fn arguments(
         match made {
             Ok(v) => {
                 proof! {
-                    lemma_next(*w, at, each_one, i as nat, values_of(out), value_of(v));
+                    lemma_next(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(values_of(out)) }, Ok(value_of(v)));
                 }
                 proof_decl! { let ghost before = values_of(out); }
                 out.push(v);
                 proof! { assert(values_of(out) =~= before.push(value_of(v))); }
             }
+            Err(Ended::Row) => {
+                proof! {
+                    lemma_next(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(values_of(out)) }, Err(Ended::Row));
+                }
+                gone = true;
+            }
             Err(why) => {
                 proof! {
-                    lemma_stops(*w, at, each_one, i as nat, xs@.len(), values_of(out), why);
+                    lemma_stops(*w, at, each_one, i as nat, xs@.len(), if gone { Err(Ended::Row) } else { Ok(values_of(out)) }, why);
                 }
                 return Err(why);
             }
         }
         i += 1;
+    }
+    if gone {
+        return Err(Ended::Row);
     }
     Ok(out)
 }
@@ -714,12 +748,47 @@ fn call_of(w: &Here<'_>, x: &Term, at: Scope<'_>) -> Result<Value, Ended> {
                 each_element,
                 inner_of(f, function_of(*of), s.part(args@.len())),
             ),
+            Err(Stop::Row) => match function_of(*of) {
+                means::Function::Bin { origin: Some(origin), .. } => match formal::term(
+                    f,
+                    *origin,
+                    s.part(args@.len()),
+                ) {
+                    Err(stop) => Err(stop),
+                    Ok(_) => Err(Stop::Row),
+                },
+                _ => Err(Stop::Row),
+            },
             Err(stop) => Err(stop),
         } by {
             lemma_call(f, function_of(*of), terms_of(*args), each_element, s);
         }
     }
-    let values = terms(w, args, at)?;
+    let values = match terms(w, args, at) {
+        Ok(values) => values,
+        // The point a `bin` counts from stands beside its value.
+        Err(Ended::Row) => {
+            if let Function::Bin {
+                origin: Some(origin),
+                ..
+            } = of
+            {
+                proof! {
+                    assert forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) implies is_here(
+                        *w,
+                        at,
+                        f,
+                        s.part(args@.len()),
+                    ) by {
+                        assert(scope_is(at, s.part(args@.len())));
+                    }
+                }
+                term(w, origin, at)?;
+            }
+            return Err(Ended::Row);
+        }
+        Err(why) => return Err(why),
+    };
     hold_call(w.budget, of, &values, each_element)?;
     match of {
         Function::ListMap { .. } | Function::ListFilter { .. } => {
@@ -848,6 +917,7 @@ fn of_each(
     at: Scope<'_>,
 ) -> Result<Vec<Value>, Ended> {
     let mut out: Vec<Value> = Vec::with_capacity(items.len());
+    let mut gone = false;
     let mut i: usize = 0;
     proof_decl! { let ghost each_one = of_items(function_of(*of), _n as nat, values_of(*items)); }
     proof! {
@@ -859,9 +929,9 @@ fn of_each(
             all_held(*w, function_parts(function_of(*of))),
             of is ListMap || of is ListFilter,
             i <= items@.len(),
-            out@.len() == i,
+            !gone ==> out@.len() == i,
             each_one == of_items(function_of(*of), _n as nat, values_of(*items)),
-            all_give(*w, at, each_one, i as nat, Ok(values_of(out))),
+            all_give(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(values_of(out)) }),
         decreases items@.len() - i,
     ))]
     while i < items.len() {
@@ -886,20 +956,29 @@ fn of_each(
         match made {
             Ok(v) => {
                 proof! {
-                    lemma_next(*w, at, each_one, i as nat, values_of(out), value_of(v));
+                    lemma_next(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(values_of(out)) }, Ok(value_of(v)));
                 }
                 proof_decl! { let ghost before = values_of(out); }
                 out.push(v);
                 proof! { assert(values_of(out) =~= before.push(value_of(v))); }
             }
+            Err(Ended::Row) => {
+                proof! {
+                    lemma_next(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(values_of(out)) }, Err(Ended::Row));
+                }
+                gone = true;
+            }
             Err(why) => {
                 proof! {
-                    lemma_stops(*w, at, each_one, i as nat, items@.len(), values_of(out), why);
+                    lemma_stops(*w, at, each_one, i as nat, items@.len(), if gone { Err(Ended::Row) } else { Ok(values_of(out)) }, why);
                 }
                 return Err(why);
             }
         }
         i += 1;
+    }
+    if gone {
+        return Err(Ended::Row);
     }
     Ok(out)
 }
@@ -1196,8 +1275,28 @@ fn tested(w: &Here<'_>, p: &Test, at: Scope<'_>) -> Result<Truth, Ended> {
             lemma_pred(f, means::Predicate::Test(test_of(*p)), s);
         }
     }
-    let v = term(w, &p.test, at)?;
-    let values = terms(w, &p.values, at)?;
+    let v = term(w, &p.test, at);
+    let values = terms(w, &p.values, at);
+    proof! {
+        assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(
+            *w,
+            joined(to_value(v), to_values(values)),
+            #[trigger] formal_both(
+                formal::term(f, term_of(p.test), s.part(0)),
+                each(p.values@.len(), of_terms(terms_of(p.values))(f, s.part(1))),
+            ),
+        ) by {
+            assert(is_here(*w, at, f, s.part(0)) && is_here(*w, at, f, s.part(1)));
+            lemma_joined(
+                *w,
+                to_value(v),
+                to_values(values),
+                formal::term(f, term_of(p.test), s.part(0)),
+                each(p.values@.len(), of_terms(terms_of(p.values))(f, s.part(1))),
+            );
+        }
+    }
+    let (v, values) = both(v, values)?;
     let of = testing(w.env, &w.module.tokenizers, p)?;
     hold_test(w.budget, of.by, &v, &values)?;
     test_within(of, &v, &values, w.budget)
@@ -1333,6 +1432,7 @@ fn said_of_items(
     at: Scope<'_>,
 ) -> Result<Vec<Truth>, Ended> {
     let mut out: Vec<Truth> = Vec::with_capacity(items.len());
+    let mut gone = false;
     let mut i: usize = 0;
     proof_decl! { let ghost each_one = of_said(predicate_of(*p), name@, values_of(*items)); }
     proof! {
@@ -1343,9 +1443,9 @@ fn said_of_items(
         invariant
             all_held(*w, one_predicate(predicate_of(*p))),
             i <= items@.len(),
-            out@.len() == i,
+            !gone ==> out@.len() == i,
             each_one == of_said(predicate_of(*p), name@, values_of(*items)),
-            all_give(*w, at, each_one, i as nat, Ok(out@)),
+            all_give(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(out@) }),
         decreases items@.len() - i,
     ))]
     while i < items.len() {
@@ -1363,20 +1463,29 @@ fn said_of_items(
         match made {
             Ok(v) => {
                 proof! {
-                    lemma_next(*w, at, each_one, i as nat, out@, v);
+                    lemma_next(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(out@) }, Ok(v));
                 }
                 proof_decl! { let ghost before = out@; }
                 out.push(v);
                 proof! { assert(out@ =~= before.push(v)); }
             }
+            Err(Ended::Row) => {
+                proof! {
+                    lemma_next(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(out@) }, Err(Ended::Row));
+                }
+                gone = true;
+            }
             Err(why) => {
                 proof! {
-                    lemma_stops(*w, at, each_one, i as nat, items@.len(), out@, why);
+                    lemma_stops(*w, at, each_one, i as nat, items@.len(), if gone { Err(Ended::Row) } else { Ok(out@) }, why);
                 }
                 return Err(why);
             }
         }
         i += 1;
+    }
+    if gone {
+        return Err(Ended::Row);
     }
     Ok(out)
 }

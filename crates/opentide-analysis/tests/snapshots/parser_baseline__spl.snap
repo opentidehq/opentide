@@ -2455,8 +2455,6 @@ spl_parse_error error 0:62-0:62 SPL syntax error: expected `=`
 77..78 operator.pipe
 79..87 keyword
 88..93 string
-93..95 operator
-95..98 string
 == corpus/spl/catalog_command__valid.fieldformat.spl
 0..5 property
 5..6 operator

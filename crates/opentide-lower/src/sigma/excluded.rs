@@ -10,7 +10,7 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Fate, Scope, Stop, Table, each};
+use opentide_semantics::env::{Fate, Scope, Stop, Table, both, each};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::formed::admits;
 #[cfg(verus_keep_ghost)]
@@ -92,12 +92,9 @@ proof fn lemma_each_two(a: Fate<Truth>, b: Fate<Truth>, f: spec_fn(int) -> Fate<
         f(0) == a,
         f(1) == b,
     ensures
-        each(2, f) == match a {
+        each(2, f) == match both(a, b) {
             Err(stop) => Err(stop),
-            Ok(x) => match b {
-                Err(stop) => Err(stop),
-                Ok(y) => Ok(seq![x, y]),
-            },
+            Ok((x, y)) => Ok(seq![x, y]),
         },
 {
     reveal_with_fuel(each, 3);

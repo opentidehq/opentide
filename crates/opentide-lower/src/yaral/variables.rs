@@ -59,7 +59,7 @@ impl Lowering<'_, '_> {
         let steps = self.steps(&sides);
         for step in steps.iter().filter(|step| step.gives) {
             if let Some(side) = sides.get(step.side) {
-                let found = self.placeholders.entry(side.name.clone()).or_default();
+                let found = self.placeholders.or_default(side.name.clone());
                 found.inputs.push(step.input);
                 found.by.insert(step.input, side.condition);
             }

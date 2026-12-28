@@ -1,0 +1,21 @@
+{
+  "about": "`pending` needs `in_order` also where it is one candidate of an open value",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "sequence",
+        "steps": [{"name": "a", "input": {"node": "source", "name": "events"}, "by": []}],
+        "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+        "ties": "pick",
+        "within": null,
+        "pick": {"open": ["every", "pending"], "id": "test:x", "reason": "the page does not say"},
+        "in_order": false
+      }
+    },
+    "alert": null
+  },
+  "says": "pending needs in_order"
+}
