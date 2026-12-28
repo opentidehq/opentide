@@ -57,7 +57,10 @@ fn constructs(n: usize) -> Vec<(&'static str, String)> {
         ("unknown calls", format!("| foo {}", nested("f(", ")", "1"))),
         ("sort types", format!("| sort {}", nested("num(", ")", "x"))),
         // `table` and its like read `f(f(x))` as one name, which nests nothing.
-        ("flat sort name", format!("| sort {}", nested("f(", ")", "x"))),
+        (
+            "flat sort name",
+            format!("| sort {}", nested("f(", ")", "x")),
+        ),
         (
             "flat rename name",
             format!("| rename {} as x", nested("f(", ")", "y")),

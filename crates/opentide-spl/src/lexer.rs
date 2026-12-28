@@ -1105,8 +1105,8 @@ fn command_class(word: &str) -> (Class, Spelling) {
                 ..plain
             },
         ),
-        "table" | "fillnull" | "mvexpand" | "makemv" | "join" | "lookup"
-        | "outputlookup" | "foreach" | "spath" | "tail" => (
+        "table" | "fillnull" | "mvexpand" | "makemv" | "join" | "lookup" | "outputlookup"
+        | "foreach" | "spath" | "tail" => (
             Class::Generic,
             Spelling {
                 narrow_words: true,
@@ -1766,10 +1766,7 @@ fn context(modes: &mut Modes<'_>, pos: usize) -> (bool, Ctx) {
     // In a pattern only the `=` of an option is an operator.
     let compares = |k: K| !f.spelling.patterns || k == K::EQ && f.parens.is_empty();
     let after_operator = f.prev.is_some_and(|(k, _)| {
-        matches!(
-            k,
-            K::EQ | K::EQ2 | K::NE | K::LT | K::GT | K::LE | K::GE
-        ) && compares(k)
+        matches!(k, K::EQ | K::EQ2 | K::NE | K::LT | K::GT | K::LE | K::GE) && compares(k)
     });
     let after_equals = f.prev.is_some_and(|(k, _)| {
         matches!(k, K::EQ | K::NE | K::LT | K::GT | K::LE | K::GE) && compares(k)
