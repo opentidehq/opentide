@@ -10,7 +10,9 @@ use opentide_semantics::function::sorted;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::stood::lemma_keys;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Key, Order, texts};
+use opentide_semantics::value::{Key, Order, texts, turned};
+#[cfg(verus_keep_ghost)]
+use vstd::utf8::encode_utf8;
 
 #[cfg(verus_keep_ghost)]
 use crate::among::lemma_sorted_has;
@@ -22,12 +24,12 @@ use crate::double::ordering;
 #[cfg(verus_keep_ghost)]
 use crate::grouping::ints_of;
 #[cfg(verus_keep_ghost)]
-use crate::key_order::{lemma_texts_chain, lemma_texts_turn};
+use crate::key_order::{chained, lemma_texts_chain, lemma_texts_turn};
 use crate::sorting::{Stands, numbers_in_order};
 #[cfg(verus_keep_ghost)]
 use crate::sorting::{first, ordered};
 
-/// Texts that stand by their code points.
+/// Texts that stand by their size, and those of one size by their code points.
 #[verus_verify]
 struct Texts<'a> {
     of: &'a Vec<String>,
@@ -35,9 +37,44 @@ struct Texts<'a> {
 
 verus! {
 
+/// How many bytes a text has.
+pub(crate) open(crate) spec fn size(a: Seq<char>) -> usize {
+    encode_utf8(a).len() as usize
+}
+
+/// How two texts stand: the shorter comes first, and of one size the one that
+/// is less by code point. Many names asked of a row begin alike (`a`, `a.b`,
+/// `a.b.c`), and a look at their characters first would go through all that
+/// they share each time.
+pub(crate) open(crate) spec fn stands_by(a: Seq<char>, b: Seq<char>) -> Order {
+    if size(a) < size(b) {
+        Order::Before
+    } else if size(a) > size(b) {
+        Order::After
+    } else {
+        texts(a, b)
+    }
+}
+
+/// Texts turn round.
+proof fn lemma_turn(a: Seq<char>, b: Seq<char>)
+    ensures
+        stands_by(b, a) == turned(stands_by(a, b)),
+{
+    lemma_texts_turn(a, b);
+}
+
+/// Texts chain.
+proof fn lemma_chain(a: Seq<char>, b: Seq<char>, c: Seq<char>)
+    ensures
+        chained(stands_by(a, b), stands_by(b, c), stands_by(a, c)),
+{
+    lemma_texts_chain(a, b, c);
+}
+
 /// How two of some texts stand.
 spec fn by_text(of: Seq<String>) -> spec_fn(int, int) -> Order {
-    |i: int, j: int| texts(of[i]@, of[j]@)
+    |i: int, j: int| stands_by(of[i]@, of[j]@)
 }
 
 impl Stands for Texts<'_> {
@@ -54,12 +91,12 @@ impl Stands for Texts<'_> {
     }
 
     proof fn lemma_order(&self, i: int, j: int, k: int) {
-        lemma_texts_chain(self.of@[i]@, self.of@[j]@, self.of@[k]@);
-        lemma_texts_turn(self.of@[i]@, self.of@[j]@);
+        lemma_chain(self.of@[i]@, self.of@[j]@, self.of@[k]@);
+        lemma_turn(self.of@[i]@, self.of@[j]@);
     }
 
     fn stands(&self, i: usize, j: usize) -> (r: Ordering) {
-        compare(self.of[i].as_str(), self.of[j].as_str())
+        stand(self.of[i].as_str(), self.of[j].as_str())
     }
 }
 
@@ -69,7 +106,7 @@ pub(crate) open(crate) spec fn indexes(at: Seq<usize>, of: Seq<String>) -> bool 
     &&& forall|k: int| 0 <= k < at.len() ==> #[trigger] at[k] < of.len()
     &&& forall|i: usize| i < of.len() ==> #[trigger] at.contains(i)
     &&& forall|k: int, l: int|
-        0 <= k < l < at.len() ==> !(texts(
+        0 <= k < l < at.len() ==> !(stands_by(
             of[#[trigger] at[k] as int]@,
             of[#[trigger] at[l] as int]@,
         ) is After)
@@ -78,12 +115,30 @@ pub(crate) open(crate) spec fn indexes(at: Seq<usize>, of: Seq<String>) -> bool 
 /// Two texts are tied exactly when they are the same.
 proof fn lemma_tied(a: Seq<char>, b: Seq<char>)
     ensures
-        texts(a, b) is Tied <==> a == b,
+        stands_by(a, b) is Tied <==> a == b,
 {
     lemma_keys(Key::Str(a), Key::Str(b));
 }
 
 } // verus!
+
+/// Which of two texts comes first.
+#[verus_spec(r =>
+    ensures
+        r == ordering(stands_by(a@, b@)),
+)]
+fn stand(a: &str, b: &str) -> Ordering {
+    proof! { lemma_tied(a@, b@); }
+    if a.len() < b.len() {
+        Ordering::Less
+    } else if a.len() > b.len() {
+        Ordering::Greater
+    } else if a == b {
+        Ordering::Equal
+    } else {
+        compare(a, b)
+    }
+}
 
 /// The numbers of some texts in order.
 #[verus_spec(r =>
@@ -106,7 +161,7 @@ pub(crate) fn indexed(of: &Vec<String>) -> Vec<usize> {
         assert forall|k: int| 0 <= k < at@.len() implies #[trigger] at@[k] < n by {
             assert(ints_of(at@)[k] == at@[k]);
         }
-        assert forall|k: int, l: int| 0 <= k < l < at@.len() implies !(texts(
+        assert forall|k: int, l: int| 0 <= k < l < at@.len() implies !(stands_by(
             of@[#[trigger] at@[k] as int]@,
             of@[#[trigger] at@[l] as int]@,
         ) is After) by {
@@ -125,8 +180,8 @@ pub(crate) fn indexed(of: &Vec<String>) -> Vec<usize> {
         indexes(at@, of@),
     ensures
         r <= at@.len(),
-        forall|k: int| 0 <= k < r ==> texts(of@[#[trigger] at@[k] as int]@, name@) is Before,
-        forall|k: int| r <= k < at@.len() ==> !(texts(of@[#[trigger] at@[k] as int]@, name@) is Before),
+        forall|k: int| 0 <= k < r ==> stands_by(of@[#[trigger] at@[k] as int]@, name@) is Before,
+        forall|k: int| r <= k < at@.len() ==> !(stands_by(of@[#[trigger] at@[k] as int]@, name@) is Before),
 )]
 fn lower(of: &Vec<String>, at: &Vec<usize>, name: &str) -> usize {
     let mut low: usize = 0;
@@ -135,34 +190,34 @@ fn lower(of: &Vec<String>, at: &Vec<usize>, name: &str) -> usize {
         invariant
             indexes(at@, of@),
             low <= high <= at@.len(),
-            forall|k: int| 0 <= k < low ==> texts(of@[#[trigger] at@[k] as int]@, name@) is Before,
-            forall|k: int| high <= k < at@.len() ==> !(texts(of@[#[trigger] at@[k] as int]@, name@) is Before),
+            forall|k: int| 0 <= k < low ==> stands_by(of@[#[trigger] at@[k] as int]@, name@) is Before,
+            forall|k: int| high <= k < at@.len() ==> !(stands_by(of@[#[trigger] at@[k] as int]@, name@) is Before),
         decreases high - low,
     ))]
     while low < high {
         let middle = low + (high - low) / 2;
         let here = at[middle];
-        let found = compare(of[here].as_str(), name);
+        let found = stand(of[here].as_str(), name);
         proof_decl! { let ghost there = of@[here as int]@; }
         if matches!(found, Ordering::Less) {
             proof! {
-                assert forall|k: int| 0 <= k < middle implies texts(
+                assert forall|k: int| 0 <= k < middle implies stands_by(
                     of@[#[trigger] at@[k] as int]@,
                     name@,
                 ) is Before by {
-                    lemma_texts_chain(of@[at@[k] as int]@, there, name@);
+                    lemma_chain(of@[at@[k] as int]@, there, name@);
                 }
             }
             low = middle + 1;
         } else {
             proof! {
-                assert forall|k: int| middle < k < at@.len() implies !(texts(
+                assert forall|k: int| middle < k < at@.len() implies !(stands_by(
                     of@[#[trigger] at@[k] as int]@,
                     name@,
                 ) is Before) by {
                     let other = of@[at@[k] as int]@;
-                    lemma_texts_chain(there, other, name@);
-                    lemma_texts_turn(there, other);
+                    lemma_chain(there, other, name@);
+                    lemma_turn(there, other);
                 }
             }
             high = middle;
@@ -200,8 +255,8 @@ pub(crate) fn first_indexed(of: &Vec<String>, at: &Vec<usize>, name: &str) -> Op
         invariant
             indexes(at@, of@),
             from <= k <= at@.len(),
-            forall|l: int| 0 <= l < from ==> texts(of@[#[trigger] at@[l] as int]@, name@) is Before,
-            forall|l: int| from <= l < at@.len() ==> !(texts(of@[#[trigger] at@[l] as int]@, name@) is Before),
+            forall|l: int| 0 <= l < from ==> stands_by(of@[#[trigger] at@[l] as int]@, name@) is Before,
+            forall|l: int| from <= l < at@.len() ==> !(stands_by(of@[#[trigger] at@[l] as int]@, name@) is Before),
             first matches Some(i) ==> i < of@.len() && of@[i as int]@ == name@,
             first matches Some(i) ==> forall|l: int| from <= l < k ==> i <= #[trigger] at@[l],
             first is None ==> k == from,
@@ -213,7 +268,7 @@ pub(crate) fn first_indexed(of: &Vec<String>, at: &Vec<usize>, name: &str) -> Op
     ))]
     while k < at.len() {
         let here = at[k];
-        if !matches!(compare(of[here].as_str(), name), Ordering::Equal) {
+        if !matches!(stand(of[here].as_str(), name), Ordering::Equal) {
             proof! {
                 lemma_tied(of@[here as int]@, name@);
                 assert forall|l: int| from <= l < at@.len() && of@[#[trigger] at@[l] as int]@ == name@
@@ -221,8 +276,8 @@ pub(crate) fn first_indexed(of: &Vec<String>, at: &Vec<usize>, name: &str) -> Op
                     if l > k {
                         let (there, other) = (of@[here as int]@, of@[at@[l] as int]@);
                         lemma_tied(other, name@);
-                        lemma_texts_turn(there, name@);
-                        lemma_texts_chain(there, other, name@);
+                        lemma_turn(there, name@);
+                        lemma_chain(there, other, name@);
                     } else if l == k {
                         lemma_tied(name@, name@);
                     }
@@ -255,7 +310,8 @@ pub(crate) fn first_indexed(of: &Vec<String>, at: &Vec<usize>, name: &str) -> Op
     first
 }
 
-/// The same names, each once, in order.
+/// The same names, each once: the shorter first, and those of one size by code
+/// point.
 #[verus_spec(r =>
     ensures
         forall|c: Seq<char>| #[trigger] lists(r@, c) == lists(of@, c),

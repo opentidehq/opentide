@@ -120,7 +120,7 @@ fn those(of: &Vec<String>, other: &Vec<String>, there: bool) -> Vec<String> {
         }
         i += 1;
     }
-    once(&out)
+    out
 }
 
 /// The names of two lists, each once.
@@ -473,7 +473,7 @@ impl Asked {
         }
         let r = Asked {
             but: self.but,
-            names: once(&out),
+            names: out,
             whole: self.whole,
         };
         proof! {
