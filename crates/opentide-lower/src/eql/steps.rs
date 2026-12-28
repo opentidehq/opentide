@@ -254,6 +254,7 @@ impl Work<'_, '_> {
                 None => None,
             } == tie_column(self.context),
     )]
+    #[expect(clippy::manual_map, reason = "the proof reads the match, not a closure")]
     pub(super) fn breaker(&self) -> Option<String> {
         match self.context.tiebreaker {
             Some(name) => Some(column_named(name)),
