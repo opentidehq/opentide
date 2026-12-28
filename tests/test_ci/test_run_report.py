@@ -323,13 +323,39 @@ def test_the_jobs_issues_are_booked_on_the_next_release(
     fake = FakeGh({9: [job("Oracle")]}, milestones=titles)
     assert report(fake) == 0
     assert fake.writes == [
-        ("api", "-X", "PATCH", f"repos/o/r/issues/{n}", "-F", f"milestone={booked_on}", "--silent")
-        for n in (7, 9, 10)
+        (
+            "api",
+            "-X",
+            "PATCH",
+            f"repos/o/r/issues/{n}",
+            "-F",
+            f"milestone={booked_on}",
+            "-f",
+            f"type={kind}",
+            "--silent",
+        )
+        for n, kind in ((7, "Task"), (9, "Task"), (10, "Bug"))
         if booked_on is not None
     ]
     elsewhere = FakeGh({9: [job("Oracle")]}, milestones=titles)
     assert report(elsewhere, branch="feat/x", event="workflow_dispatch") == 0
     assert elsewhere.writes == []
+
+
+@pytest.mark.parametrize(
+    ("labels", "kind"),
+    [
+        (("mutants",), "Task"),
+        (("area:fuzzing", "fuzz-mutants"), "Task"),
+        (("bug", "area:fuzzing"), "Bug"),
+        (("platform-e2e",), "Bug"),
+        ((), "Bug"),
+    ],
+)
+def test_a_mutation_report_is_a_task_and_what_else_a_job_files_a_bug(
+    labels: tuple[str, ...], kind: str
+) -> None:
+    assert run_report.issue_type(filed(1, "Filed by a job", *labels)) == kind
 
 
 @pytest.mark.parametrize(
