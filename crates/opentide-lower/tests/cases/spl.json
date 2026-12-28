@@ -1536,6 +1536,19 @@
     ]
   },
   {
+    "name": "eval: mvmap of a name in single quotes",
+    "query": "index=main | eval y=mvmap('a b', 'a b' + 1), z=mvmap(c, 'c' + 1)",
+    "covers": ["command::search", "command::eval", "eval::mvmap", "option::eval:assignment"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same values",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "a b": ["1", "2"], "c": ["3", "4"]}}
+    ],
+    "rows": [
+      {"id": "1", "index": "main", "a b": ["1", "2"], "c": ["3", "4"], "y": [2, 3], "z": [4, 5]}
+    ]
+  },
+  {
     "name": "eval: mvmap",
     "query": "index=main | eval a=mvmap('t{}', 't{}'.\"!\")",
     "covers": ["command::search", "command::eval", "eval::mvmap", "option::eval:assignment"],
@@ -1552,9 +1565,9 @@
       {"fields": {"index": "main", "id": "8"}}
     ],
     "rows": [
-      {"id": "1", "index": "main", "t{}": ["a", "b", "a"]},
+      {"id": "1", "index": "main", "t{}": ["a", "b", "a"], "a": ["a!", "b!", "a!"]},
       {"id": "2", "index": "main"},
-      {"id": "3", "index": "main", "t{}": ["b", "c"]},
+      {"id": "3", "index": "main", "t{}": ["b", "c"], "a": ["b!", "c!"]},
       {"id": "4", "index": "main"},
       {"id": "5", "index": "main"},
       {"id": "6", "index": "main"},

@@ -6,7 +6,6 @@
 
 use super::Lowering;
 use super::plain::{Called, Expr, Join, Read, Says, Sign};
-use super::read::written_name;
 use super::table::{Kind, Table, element, full, number, seconds, whole};
 use super::time;
 use crate::form::{Argument, Boxed, Choice, Constant, Json, Op, Predicate, Term, Why, under};
@@ -360,6 +359,11 @@ impl Lowering<'_> {
                 let values = values.iter().map(|v| self.value(v, table)).collect();
                 Made::Test(self.one_of(&tested, values))
             }
+            Says::AmongMacro(tested, called) => {
+                let tested = self.value(tested, table);
+                let args = vec![Argument::Of(tested.term), Argument::Row];
+                Made::Test(self.unsure(macro_box(called, args)))
+            }
             Says::Like(tested, pattern) => {
                 let tested = self.value(tested, table);
                 let pattern = self.value(pattern, table);
@@ -386,9 +390,11 @@ impl Lowering<'_> {
                 Made::Test(self.test(of, table))
             }
             Says::Minus(_) | Says::Plus(_) => self.unary(of, table),
-            Says::Chain(..) | Says::Among(..) | Says::Like(..) | Says::Compare(..) => {
-                self.binary(of, table)
-            }
+            Says::Chain(..)
+            | Says::Among(..)
+            | Says::AmongMacro(..)
+            | Says::Like(..)
+            | Says::Compare(..) => self.binary(of, table),
             Says::Call(name, args) => self.call(name, args, of, table),
             Says::Macro(called) => {
                 let of = macro_box(called, vec![Argument::Row]);
@@ -829,12 +835,15 @@ impl Lowering<'_> {
                 list(of).into()
             }
             ("mvmap", [field, each]) => {
-                let name = written_name(self.written(field));
+                // The element is read by the name, with quotes or without.
+                let (Says::Name(name) | Says::Field(name)) = &field.says else {
+                    return None;
+                };
                 let of = self.value(field, table);
                 if !of.field {
                     return None;
                 }
-                let inner = self.element.replace((name, "it".to_owned()));
+                let inner = self.element.replace((name.clone(), "it".to_owned()));
                 let each = self.value(each, table);
                 self.element = inner;
                 let of = Term::call("list_map", vec![of.plain()])
@@ -1151,7 +1160,7 @@ fn reads(of: &Expr) -> Vec<Read> {
             Says::Xor(a, b) | Says::Compare(_, _, a, b) | Says::Like(a, b) => {
                 todo.extend([&**b, &**a]);
             }
-            Says::Not(a) | Says::Minus(a) | Says::Plus(a) => todo.push(a),
+            Says::Not(a) | Says::Minus(a) | Says::Plus(a) | Says::AmongMacro(a, _) => todo.push(a),
             Says::Among(tested, values) => {
                 todo.extend(values.iter().rev());
                 todo.push(tested);

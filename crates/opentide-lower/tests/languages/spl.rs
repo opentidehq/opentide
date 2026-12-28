@@ -580,3 +580,77 @@ fn a_part_is_where_the_search_writes_it() {
         assert_eq!(found(search), expected, "{search}");
     }
 }
+
+/// A macro that stands for the list of `IN` may name any values, so the test is
+/// a box, under `NOT` too.
+#[test]
+fn a_macro_for_the_list_of_in_is_a_box() {
+    for search in [
+        "index=main | where x IN `nobody`",
+        "index=main | where NOT x IN `nobody`",
+        "index=main | where x IN `nobody(1)`",
+        "index=main | eval y=if(x IN `nobody`, 1, 2)",
+        "index=main | eval y=mvfilter(x IN `nobody`)",
+    ] {
+        let lowered = lower(search, &Context::default()).unwrap();
+        assert_eq!(lowered.gave_up, None, "{search}");
+        let module = lowered.module.write();
+        assert!(module.contains("`nobody`"), "{search}: {module}");
+        assert!(module.contains("\"unresolved\""), "{search}: {module}");
+        assert!(!module.contains("\"values\":[]"), "{search}: {module}");
+    }
+    let empty = lower("index=main | where x IN ()", &Context::default()).unwrap();
+    assert!(!empty.module.write().contains("\"box\""));
+}
+
+/// Two macros where `stats` wants functions are not one function asked for twice.
+#[test]
+fn two_macros_of_stats_are_not_the_same_function() {
+    let lowered = lower("index=main | stats `a` `b` count", &Context::default()).unwrap();
+    assert_eq!(lowered.gave_up, None);
+    let left_out = format!("{:?}", lowered.left_out);
+    assert!(!left_out.contains("same function"), "{left_out}");
+    let module = lowered.module.write();
+    assert!(module.contains("`b`"), "{module}");
+}
+
+/// A search nested in a comparison whose field has a wildcard stays in the box.
+#[test]
+fn a_search_beside_a_field_with_a_wildcard_is_kept() {
+    for search in [
+        "index=main a*=[ search b | return a ]",
+        "index=main NOT a*=[ search b | return a ]",
+        "index=main a*=[ search NOT b | return a ]",
+        "index=main a* IN ([ search b | return a ], c)",
+        "index=main a*=TERM(b)",
+    ] {
+        let lowered =
+            lower(search, &Context::default()).unwrap_or_else(|e| panic!("{search}: {e}"));
+        assert_eq!(lowered.gave_up, None, "{search}");
+        let module = lowered.module.write();
+        assert!(
+            module.contains("\"unsupported\"") || module.contains("\"unresolved\""),
+            "{search}"
+        );
+    }
+}
+
+/// Splunk takes `multisearch` after some stages and refuses it after others, so a
+/// box stands for it there.
+#[test]
+fn a_multisearch_that_is_not_first_is_a_box() {
+    for search in [
+        "index=main | multisearch [ search a ] [ search b ]",
+        "| makeresults | multisearch [ search a ] [ search b ]",
+        "| inputlookup t | multisearch [ search a ] [ search b ]",
+        "index=main | multisearch [ search NOT a ] [ search b c ] | where x=1",
+        "index=main | multisearch [ search a [ search b | return c ] ] [ search d | eval e=1 ]",
+        "index=main | multisearch [ multisearch [ search a ] [ search b ] ] [ search d ]",
+    ] {
+        let lowered =
+            lower(search, &Context::default()).unwrap_or_else(|e| panic!("{search}: {e}"));
+        assert_eq!(lowered.gave_up, None, "{search}");
+        let module = lowered.module.write();
+        assert!(module.contains("\"multisearch\""), "{search}: {module}");
+    }
+}
