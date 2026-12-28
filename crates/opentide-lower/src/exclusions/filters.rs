@@ -1061,6 +1061,7 @@ fn over_main_named(plans: Json, excluded: &Excluded) -> Json {
     proof! { lemma_json(r); }
     r
 }
+
 /// The filter of some exclusions.
 #[verus_verify]
 struct Excluded {
