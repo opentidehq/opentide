@@ -253,6 +253,7 @@ fn all_known(
 ) -> Result<Vec<Found>, Ended> {
     let waited = past.waiting.len();
     let mut out: Vec<Found> = Vec::new();
+    let mut gone = false;
     let mut i: usize = 0;
     let mut j: usize = 0;
     proof_decl! {
@@ -272,9 +273,15 @@ fn all_known(
             j <= now@.len(),
             i < waited ==> j == 0,
             are_known(*w, out@, formal_rule),
-            out@.len() == i + j,
-            all_rows_in(out@) == all.take(i + j),
-            forall|f: World| #[trigger] suits(*w, f) ==> each((i + j) as nat, nth_keyed(f, formal_rule, all)) is Ok,
+            !gone ==> out@.len() == i + j && all_rows_in(out@) == all.take(i + j),
+            forall|f: World| #[trigger] suits(*w, f) ==> ({
+                let before = each((i + j) as nat, nth_keyed(f, formal_rule, all));
+                if gone {
+                    before is Err && before->Err_0 is Row
+                } else {
+                    before is Ok
+                }
+            }),
         decreases waited - i + now@.len() - j,
     ))]
     while i < waited || j < now.len() {
@@ -294,7 +301,7 @@ fn all_known(
                 == has_keys(f, formal_rule, lines_of(rows@)) && all_keyed(f, formal_rule, all) == each(
                 all.len(), nth_keyed(f, formal_rule, all)) by {}
             if let Err(ref why) = found {
-                if !(*why is Lacks) {
+                if !(*why is Lacks || *why is Row) {
                     assert forall|f: World| #[trigger] suits(*w, f) implies all_keyed(f, formal_rule, all) is Err
                         && ends(*w.env, *why, all_keyed(f, formal_rule, all)->Err_0) by {
                         lemma_first_stop(all.len(), nth_keyed(f, formal_rule, all), n as nat);
@@ -302,8 +309,15 @@ fn all_known(
                 }
             }
         }
-        out.push(found?);
-        proof! { assert(all_rows_in(out@) =~= all.take(n + 1)); }
+        match found {
+            Ok(found) => {
+                out.push(found);
+                proof! { assert(!gone ==> all_rows_in(out@) =~= all.take(n + 1)); }
+            }
+            // Its row goes, and a later one may still fail the run.
+            Err(Ended::Row) => gone = true,
+            Err(why) => return Err(why),
+        }
         if i < waited {
             i += 1;
         } else {
@@ -311,6 +325,9 @@ fn all_known(
         }
     }
     proof! { assert(all.take(i + j) =~= all); }
+    if gone {
+        return Err(Ended::Row);
+    }
     Ok(out)
 }
 

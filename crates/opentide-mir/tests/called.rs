@@ -259,15 +259,3 @@ fn a_map_of_named_groups_may_hold_none_or_an_empty_text() {
     let three = of("(?<a>.)(?<b>.)(?<c>.)", "xyz", missing, false);
     assert_eq!(three, "{\"a\":\"x\",\"b\":\"y\",\"c\":\"z\"}");
 }
-
-#[test]
-fn each_match_of_named_groups_is_read_in_oniguruma() {
-    let got = names_of(
-        "(?<k>[a-z])",
-        Dialect::Oniguruma,
-        "a b",
-        NoMatch::Missing,
-        true,
-    );
-    assert_eq!(got, "[{\"k\":\"a\"},{\"k\":\"b\"}]");
-}

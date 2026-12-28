@@ -40,7 +40,7 @@ use crate::chosen::to_ints;
 use crate::chosen::{as_picked, passing};
 #[cfg(verus_keep_ghost)]
 use crate::family::{
-    Family, agrees, all_give, gives, is_here, lemma_next, lemma_none, lemma_stops,
+    Family, agrees, all_give, gives, is_here, lemma_next, lemma_none, lemma_stops, pushed,
 };
 use crate::given::{Ended, Given, Picks};
 #[cfg(verus_keep_ghost)]
@@ -741,6 +741,10 @@ pub(crate) fn columns_of_aggs(of: &Vec<Aggregate>) -> Vec<String> {
 }
 
 /// The values of some aggregates over some rows.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one loop, and what each way out of it proves"
+)]
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
@@ -772,6 +776,7 @@ pub(crate) fn all_over_rows(
     at: Scope<'_>,
 ) -> Result<Vec<Value>, Ended> {
     let mut out: Vec<Value> = Vec::with_capacity(of.len());
+    let mut gone = false;
     let mut i: usize = 0;
     proof_decl! {
         let ghost table_of = lines_of(table@);
@@ -795,7 +800,7 @@ pub(crate) fn all_over_rows(
             are_open(*w.env, aggregate_opens(aggregates_of(*of))),
             aggregates_well(aggregates_of(*of), false),
             i <= of@.len(),
-            out@.len() == i,
+            !gone ==> out@.len() == i,
             are_rows(rows@, table@.len() as int),
             table_of == lines_of(table@),
             rows_of == ints_of(rows@),
@@ -805,7 +810,7 @@ pub(crate) fn all_over_rows(
                     at,
                     #[trigger] of_aggs(of@, table_of, rows_of, turn),
                     i as nat,
-                    Ok(values_of(out)),
+                    if gone { Err(Ended::Row) } else { Ok(values_of(out)) },
                 ),
         decreases of@.len() - i,
     ))]
@@ -827,23 +832,47 @@ pub(crate) fn all_over_rows(
         }
         match made {
             Ok(v) => {
-                proof_decl! { let ghost before = values_of(out); }
+                proof_decl! {
+                    let ghost before = values_of(out);
+                    let ghost so_far = if gone { Err(Ended::Row) } else { Ok(values_of(out)) };
+                }
                 proof! {
                     assert forall|turn: Site| all_give(
                         *w,
                         at,
                         #[trigger] of_aggs(of@, table_of, rows_of, turn),
                         i as nat + 1,
-                        Ok(before.push(value_of(v))),
+                        pushed(so_far, Ok(value_of(v))),
                     ) by {
                         let family = of_aggs(of@, table_of, rows_of, turn);
-                        lemma_next(*w, at, family, i as nat, before, value_of(v));
+                        lemma_next(*w, at, family, i as nat, so_far, Ok(value_of(v)));
                     }
                 }
                 out.push(v);
                 proof! { assert(values_of(out) =~= before.push(value_of(v))); }
             }
+            Err(Ended::Row) => {
+                proof_decl! {
+                    let ghost so_far = if gone { Err(Ended::Row) } else { Ok(values_of(out)) };
+                }
+                proof! {
+                    assert forall|turn: Site| all_give(
+                        *w,
+                        at,
+                        #[trigger] of_aggs(of@, table_of, rows_of, turn),
+                        i as nat + 1,
+                        Err(Ended::Row),
+                    ) by {
+                        let family = of_aggs(of@, table_of, rows_of, turn);
+                        lemma_next(*w, at, family, i as nat, so_far, Err(Ended::Row));
+                    }
+                }
+                gone = true;
+            }
             Err(why) => {
+                proof_decl! {
+                    let ghost so_far = if gone { Err(Ended::Row) } else { Ok(values_of(out)) };
+                }
                 proof! {
                     assert forall|turn: Site| all_give(
                         *w,
@@ -853,7 +882,7 @@ pub(crate) fn all_over_rows(
                         Err(why),
                     ) by {
                         let family = of_aggs(of@, table_of, rows_of, turn);
-                        lemma_stops(*w, at, family, i as nat, of@.len(), values_of(out), why);
+                        lemma_stops(*w, at, family, i as nat, of@.len(), so_far, why);
                     }
                     lemma_all_over(*w, at, *of, table_of, rows_of, Err(why));
                 }
@@ -861,6 +890,12 @@ pub(crate) fn all_over_rows(
             }
         }
         i += 1;
+    }
+    if gone {
+        proof! {
+            lemma_all_over(*w, at, *of, lines_of(table@), ints_of(rows@), Err(Ended::Row));
+        }
+        return Err(Ended::Row);
     }
     proof! {
         lemma_all_over(*w, at, *of, lines_of(table@), ints_of(rows@), Ok(values_of(out)));

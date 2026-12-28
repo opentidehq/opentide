@@ -337,19 +337,18 @@ pub proof fn lemma_came_at(came: Seq<Text>, behind: Set<Text>)
     }
 }
 
-/// What `f` gives for each number below `n`, or the first stop.
+/// What `f` gives for each number below `n`, or why one has nothing. "A part fails the run
+/// whatever the parts beside it give", so a failure of the run wins over a row that goes,
+/// whichever is written first; of two failures the first does.
 pub open spec fn each<T>(n: nat, f: spec_fn(int) -> Fate<T>) -> Fate<Seq<T>>
     decreases n,
 {
     if n == 0 {
         Ok(Seq::empty())
     } else {
-        match each((n - 1) as nat, f) {
+        match both(each((n - 1) as nat, f), f(n - 1)) {
             Err(stop) => Err(stop),
-            Ok(done) => match f(n - 1) {
-                Err(stop) => Err(stop),
-                Ok(v) => Ok(done.push(v)),
-            },
+            Ok((done, v)) => Ok(done.push(v)),
         }
     }
 }

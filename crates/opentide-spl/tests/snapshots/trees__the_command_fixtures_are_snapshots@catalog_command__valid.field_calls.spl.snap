@@ -3,8 +3,8 @@ source: crates/opentide-spl/tests/trees.rs
 expression: render(&body(path))
 input_file: crates/testdata/corpus/spl/catalog_command__valid.field_calls.spl
 ---
-SOURCE_FILE@0..98
-  PIPELINE@0..98
+SOURCE_FILE@0..93
+  PIPELINE@0..93
     BARE_SEARCH@0..10
       FIELD_VALUE@0..10
         FIELD_REF@0..5
@@ -64,15 +64,11 @@ SOURCE_FILE@0..98
     WHITESPACE@76..77 " "
     PIPE@77..78 "|"
     WHITESPACE@78..79 " "
-    CATALOG_COMMAND@79..98
+    CATALOG_COMMAND@79..93
       CATALOG_COMMAND_NAME@79..87
         CATALOG_COMMAND_WORD@79..87 "filldown"
       WHITESPACE@87..88 " "
-      ARGUMENT_LIST@88..98
-        COMPARISON@88..98
-          STR@88..93
-            STRING_TOKEN@88..93 "\"a b\""
-          NE@93..95 "!="
-          STR@95..98
-            STRING_TOKEN@95..98 "\"c\""
+      ARGUMENT_LIST@88..93
+        STR@88..93
+          STRING_TOKEN@88..93 "\"a b\""
 --

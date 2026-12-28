@@ -153,8 +153,8 @@ impl Lowering<'_, '_> {
     /// `select` leaves it out, as `select` only changes what is displayed.
     // unproved(pending #5246)
     fn shown_of_a_copy(&mut self, parts: &Query, ctx: Ctx, place: ByteSpan) -> Vec<Term> {
-        let mut per: Vec<Term> = (self.defined.keys())
-            .map(|name| Term::field(name, None).at(place, &[]))
+        let mut per: Vec<Term> = (self.defined.iter())
+            .map(|(name, _)| Term::field(name, None).at(place, &[]))
             .collect();
         // What a stage shows changes no row of it.
         let staged = self.staged;

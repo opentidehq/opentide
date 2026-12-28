@@ -12,7 +12,7 @@ use super::stats::{
     at_call, at_field, at_name as at_a_name, at_option, at_quoted_name, at_stage_end,
     command_option, kw, list_commas, name_kind, name_leaf, option_name, option_value,
 };
-use super::{at_name, at_word, close, eat, is, kind, leaf, on};
+use super::{at_name, at_word, begin, close, eat, end, is, kind, leaf, on};
 #[cfg(verus_keep_ghost)]
 use super::{eats, lemma_kinds, ready, tried};
 #[cfg(verus_keep_ghost)]
@@ -72,8 +72,8 @@ pub(super) fn is_table_command(word: &str) -> bool {
     requires
         ready(*old(p)),
         old(p)@.live(),
-        g::on(old(p)@.toks, old(p)@.pos, K::IDENT),
-        name@ == old(p)@.toks[old(p)@.pos].text,
+        old(p)@.cut() || g::on(old(p)@.toks, old(p)@.pos, K::IDENT) && name@
+            == old(p)@.toks[old(p)@.pos].text,
         gt::named(name@),
     ensures
         ready(*final(p)),
@@ -82,71 +82,221 @@ pub(super) fn is_table_command(word: &str) -> bool {
     decreases old(p)@.left(), 22nat,
 )]
 pub(super) fn command(p: &mut Parser<'_>, name: &str) {
-    // Each rule is proved by its own function: what it says is not looked into here.
-    verus_exec_expr! { {
-        hide(gt::fields);
-        hide(gt::renamings);
-        hide(gt::dedup);
-        hide(gt::sort);
-        hide(gt::head);
-        hide(gt::tail);
-        hide(gt::rex);
-        hide(gt::fillnull);
-        hide(gt::mvexpand);
-        hide(gt::makemv);
-    } };
-    let m = p.start();
-    let node = if is(name, "table") {
-        p.bump_as(K::TABLE_KW.raw());
-        if !field_list(p) {
-            p.error("expected a field");
-        }
-        K::TABLE_COMMAND
+    if is(name, "table") {
+        table_command(p);
     } else if is(name, "fields") {
-        p.bump_as(K::FIELDS_KW.raw());
-        if on(p, 0, K::MINUS) || on(p, 0, K::PLUS) {
-            p.bump();
-        }
-        field_list(p);
-        K::FIELDS_COMMAND
+        fields_command(p);
     } else if is(name, "rename") {
-        p.bump_as(K::RENAME_KW.raw());
-        rename(p);
-        K::RENAME_COMMAND
+        rename_command(p);
     } else if is(name, "dedup") {
-        p.bump_as(K::DEDUP_KW.raw());
-        dedup(p);
-        K::DEDUP_COMMAND
+        dedup_command(p);
     } else if is(name, "sort") {
-        p.bump_as(K::SORT_KW.raw());
-        sort(p);
-        K::SORT_COMMAND
+        sort_command(p);
     } else if is(name, "head") {
-        p.bump_as(K::HEAD_KW.raw());
-        head(p);
-        K::HEAD_COMMAND
+        head_command(p);
     } else if is(name, "tail") {
-        p.bump_as(K::TAIL_KW.raw());
-        tail(p);
-        K::TAIL_COMMAND
+        tail_command(p);
     } else if is(name, "rex") {
-        p.bump_as(K::REX_KW.raw());
-        rex(p);
-        K::REX_COMMAND
+        rex_command(p);
     } else if is(name, "fillnull") {
-        p.bump_as(K::FILLNULL_KW.raw());
-        fillnull(p);
-        K::FILLNULL_COMMAND
+        fillnull_command(p);
     } else if is(name, "mvexpand") {
-        p.bump_as(K::MVEXPAND_KW.raw());
-        mvexpand(p);
-        K::MVEXPAND_COMMAND
+        mvexpand_command(p);
     } else {
-        p.bump_as(K::MAKEMV_KW.raw());
-        makemv(p);
-        K::MAKEMV_COMMAND
-    };
-    m.complete(p, node.raw());
+        makemv_command(p);
+    }
+}
+
+/// `table`, at its word.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gt::table(old(p)@.toks, old(p)@.pos)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 21nat,
+)]
+fn table_command(p: &mut Parser<'_>) {
+    let m = begin(p, K::TABLE_KW);
+    if !field_list(p) {
+        p.error("expected a field");
+    }
+    end(p, m, K::TABLE_COMMAND);
+}
+
+/// `fields`, at its word.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gt::fields_command(old(p)@.toks, old(p)@.pos)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 21nat,
+)]
+fn fields_command(p: &mut Parser<'_>) {
+    let m = begin(p, K::FIELDS_KW);
+    if on(p, 0, K::MINUS) || on(p, 0, K::PLUS) {
+        p.bump();
+    }
+    field_list(p);
+    end(p, m, K::FIELDS_COMMAND);
+}
+
+/// `rename`, at its word.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gt::renamings(old(p)@.toks, old(p)@.pos + 1, false)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 21nat,
+)]
+fn rename_command(p: &mut Parser<'_>) {
+    let m = begin(p, K::RENAME_KW);
+    rename(p);
+    end(p, m, K::RENAME_COMMAND);
+}
+
+/// `dedup`, at its word.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gt::dedup(old(p)@.toks, old(p)@.pos)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 21nat,
+)]
+fn dedup_command(p: &mut Parser<'_>) {
+    let m = begin(p, K::DEDUP_KW);
+    dedup(p);
+    end(p, m, K::DEDUP_COMMAND);
+}
+
+/// `sort`, at its word.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gt::sort(old(p)@.toks, old(p)@.pos + 1, false, false)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 21nat,
+)]
+fn sort_command(p: &mut Parser<'_>) {
+    let m = begin(p, K::SORT_KW);
+    sort(p);
+    end(p, m, K::SORT_COMMAND);
+}
+
+/// `head`, at its word.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gt::head(old(p)@.toks, old(p)@.pos + 1, false)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 21nat,
+)]
+fn head_command(p: &mut Parser<'_>) {
+    let m = begin(p, K::HEAD_KW);
+    head(p);
+    end(p, m, K::HEAD_COMMAND);
+}
+
+/// `tail`, at its word.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gt::tail(old(p)@.toks, old(p)@.pos)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 21nat,
+)]
+fn tail_command(p: &mut Parser<'_>) {
+    let m = begin(p, K::TAIL_KW);
+    tail(p);
+    end(p, m, K::TAIL_COMMAND);
+}
+
+/// `rex`, at its word.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gt::rex(old(p)@.toks, old(p)@.pos + 1, false)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 21nat,
+)]
+fn rex_command(p: &mut Parser<'_>) {
+    let m = begin(p, K::REX_KW);
+    rex(p);
+    end(p, m, K::REX_COMMAND);
+}
+
+/// `fillnull`, at its word.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gt::fillnull(old(p)@.toks, old(p)@.pos + 1)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 21nat,
+)]
+fn fillnull_command(p: &mut Parser<'_>) {
+    let m = begin(p, K::FILLNULL_KW);
+    fillnull(p);
+    end(p, m, K::FILLNULL_COMMAND);
+}
+
+/// `mvexpand`, at its word.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gt::mvexpand(old(p)@.toks, old(p)@.pos)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 21nat,
+)]
+fn mvexpand_command(p: &mut Parser<'_>) {
+    let m = begin(p, K::MVEXPAND_KW);
+    mvexpand(p);
+    end(p, m, K::MVEXPAND_COMMAND);
+}
+
+/// `makemv`, at its word.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gt::makemv(old(p)@.toks, old(p)@.pos)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 21nat,
+)]
+fn makemv_command(p: &mut Parser<'_>) {
+    let m = begin(p, K::MAKEMV_KW);
+    makemv(p);
+    end(p, m, K::MAKEMV_COMMAND);
 }
 
 // ---- Words that run on
@@ -162,6 +312,7 @@ pub(super) fn command(p: &mut Parser<'_>, name: &str) {
 )]
 fn glue(p: &Parser<'_>) -> u8 {
     proof! {
+        reveal(super::lexed);
         reveal_strlit("'");
         p.lemma_length();
     }
@@ -658,6 +809,7 @@ fn dedup_keyword(p: &Parser<'_>) -> Option<K> {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify(spinoff_prover))]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -669,24 +821,36 @@ fn dedup_keyword(p: &Parser<'_>) -> Option<K> {
     decreases old(p)@.left(), 1nat,
 )]
 fn dedup_option(p: &mut Parser<'_>, keyword: K) {
-    let m = p.start();
-    p.bump_as(keyword.raw());
+    let m = begin(p, keyword);
     if eat(p, K::EQ) {
-        // A boolean, which Splunk also takes as `1`, `0` and in quotes. Which name is one is the
-        // analysis's business.
-        if on(p, 0, K::IDENT) {
-            expr::name_or_call(p);
-        } else if on(p, 0, K::NUMBER_TOKEN) {
-            leaf(p, K::NUMBER, K::NUMBER_TOKEN);
-        } else if at_quoted_name(p) {
-            leaf(p, K::STR, K::STRING_TOKEN);
-        } else {
-            p.error("expected a value");
-        }
+        dedup_value(p);
     } else {
         p.error("expected `=`");
     }
-    m.complete(p, K::DEDUP_OPTION.raw());
+    end(p, m, K::DEDUP_OPTION);
+}
+
+/// The value of an option of `dedup`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, gt::dedup_value(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 1nat,
+)]
+fn dedup_value(p: &mut Parser<'_>) {
+    // A boolean, which Splunk also takes as `1`, `0` and in quotes. Which name is one is the
+    // analysis's business.
+    if on(p, 0, K::IDENT) {
+        expr::name_or_call(p);
+    } else if on(p, 0, K::NUMBER_TOKEN) {
+        leaf(p, K::NUMBER, K::NUMBER_TOKEN);
+    } else if at_quoted_name(p) {
+        leaf(p, K::STR, K::STRING_TOKEN);
+    } else {
+        p.error("expected a value");
+    }
 }
 
 /// `dedup [n] fields [sortby keys]`, with options anywhere.
@@ -698,10 +862,23 @@ fn dedup_option(p: &mut Parser<'_>, keyword: K) {
     ensures
         ready(*final(p)),
         final(p)@.reads(old(p)@, gt::dedup(old(p)@.toks, old(p)@.pos - 1)),
-    decreases old(p)@.left(), 4nat,
+    decreases old(p)@.left(), 6nat,
 )]
 fn dedup(p: &mut Parser<'_>) {
     dedup_fields(p);
+    sorted_by(p);
+}
+
+/// The `sortby` of `dedup`, when it is here.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, gt::sorted_by(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 5nat,
+)]
+fn sorted_by(p: &mut Parser<'_>) {
     if at_word(p, "sortby") {
         p.bump_as(K::SORTBY_KW.raw());
         sortby(p);
@@ -709,6 +886,7 @@ fn dedup(p: &mut Parser<'_>) {
 }
 
 /// The count, the options and the fields of `dedup`.
+#[cfg_attr(verus_keep_ghost, verus_verify(spinoff_prover))]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -770,6 +948,28 @@ fn dedup_fields(p: &mut Parser<'_>) {
     }
 }
 
+/// One term of `sortby`, when one is here.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        tried(final(p)@, old(p)@, r, gt::sort_term(old(p)@.toks, old(p)@.pos, any)),
+        r ==> final(p)@.left() < old(p)@.left(),
+        final(p)@.cut() || r == (any && gt::dedup_option_at(old(p)@.toks, old(p)@.pos)
+            || gt::key_at(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 3nat,
+)]
+fn sort_term(p: &mut Parser<'_>, any: bool) -> bool {
+    let keyword = if any { dedup_keyword(p) } else { None };
+    if let Some(keyword) = keyword {
+        dedup_option(p, keyword);
+        true
+    } else {
+        sort_item(p)
+    }
+}
+
 /// The keys of `sortby`, and the options after the first.
 #[verus_spec(
     requires
@@ -777,7 +977,7 @@ fn dedup_fields(p: &mut Parser<'_>) {
     ensures
         ready(*final(p)),
         final(p)@.reads(old(p)@, gt::sortby(old(p)@.toks, old(p)@.pos, false)),
-    decreases old(p)@.left(), 3nat,
+    decreases old(p)@.left(), 4nat,
 )]
 fn sortby(p: &mut Parser<'_>) {
     proof_decl! {
@@ -815,15 +1015,10 @@ fn sortby(p: &mut Parser<'_>) {
     loop {
         if on(p, 0, K::COMMA) {
             p.bump();
+        } else if sort_term(p, any) {
+            any = true;
         } else {
-            let keyword = if any { dedup_keyword(p) } else { None };
-            if let Some(keyword) = keyword {
-                dedup_option(p, keyword);
-            } else if sort_item(p) {
-                any = true;
-            } else {
-                break;
-            }
+            break;
         }
     }
     if !any {
@@ -1373,19 +1568,45 @@ fn enclosed(p: &mut Parser<'_>) {
     ensures
         ready(*final(p)),
         final(p)@.reads(old(p)@, gt::mvexpand(old(p)@.toks, old(p)@.pos - 1)),
-    decreases old(p)@.left(), 9nat,
+    decreases old(p)@.left(), 10nat,
 )]
 fn mvexpand(p: &mut Parser<'_>) {
     options(p);
+    expanded_options(p);
+}
+
+/// The field of `mvexpand` and the options after it.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, gt::expanded_options(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 9nat,
+)]
+fn expanded_options(p: &mut Parser<'_>) {
+    expansion(p);
+    options(p);
+}
+
+/// The field of `mvexpand`, in parentheses or not.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, gt::expansion(old(p)@.toks, old(p)@.pos)),
+)]
+fn expansion(p: &mut Parser<'_>) {
     if on(p, 0, K::L_PAREN) {
         enclosed(p);
     } else {
         expanded(p);
     }
-    options(p);
 }
 
 /// `makemv [delim="x"] [options] field`; `delim` is a keyword.
+#[cfg_attr(verus_keep_ghost, verus_verify(spinoff_prover))]
 #[verus_spec(
     requires
         ready(*old(p)),

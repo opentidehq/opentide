@@ -1794,6 +1794,7 @@ impl Predicate {
     )]
     #[verus_spec(r =>
         ensures
+            r.formal() == formal::Json::Object(seq![("not"@, of.formal())]),
             forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> (p matches means::Predicate::Not(q) && says(of.formal(), *q)),
     )]
     pub fn not(of: Self) -> Self {
@@ -1830,6 +1831,7 @@ impl Predicate {
     #[must_use]
     #[verus_spec(r =>
         ensures
+            r.formal() == formal::Json::Object(seq![("lit"@, of.formal())]),
             forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> p == means::Predicate::Lit(of),
     )]
     pub fn literal(of: Truth) -> Self {

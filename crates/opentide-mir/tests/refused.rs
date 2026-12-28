@@ -505,6 +505,45 @@ fn a_forbidden_last_step_needs_settled() {
 }
 
 #[test]
+fn the_keys_of_until_and_of_the_steps_have_one_length() {
+    let by = |n: usize| vec![r#"{"field": "u"}"#; n].join(", ");
+    let of = |steps: usize, until: usize| {
+        let step = step("a", "").replace(r#""by": []"#, &format!(r#""by": [{}]"#, by(steps)));
+        let more = format!(
+            r#", "missing_key": "drop", "until": {{"input": {SOURCE}, "by": [{}], "edges": "()"}}"#,
+            by(until)
+        );
+        sequence(&[step], "null", &more)
+    };
+    let says = "the keys of `until` and of the steps differ in length";
+    for (steps, until) in [(0, 1), (1, 0), (1, 2), (2, 1)] {
+        let text = of(steps, until);
+        refused(&text, says, main_plan(&text));
+    }
+    for many in 0..3 {
+        accepted(&of(many, many));
+    }
+}
+
+#[test]
+fn a_suppression_by_terms_needs_missing_key() {
+    let of = |by: &str, more: &str| {
+        every_5m(&format!(
+            r#", "suppression": {{"for": "1h", "by": [{by}], "what": "alert"{more}}}"#
+        ))
+    };
+    let (key, drop) = (r#"{"field": "u"}"#, r#", "missing_key": "drop""#);
+    refused(
+        &of(key, ""),
+        "a `suppression` by terms needs a `missing_key`",
+        0,
+    );
+    for text in [of(key, drop), of("", ""), of("", drop)] {
+        accepted(&text);
+    }
+}
+
+#[test]
 fn settled_true_needs_within() {
     let wanted = step("a", "");
     let forbidden = step("no", r#", "forbid": true"#);
