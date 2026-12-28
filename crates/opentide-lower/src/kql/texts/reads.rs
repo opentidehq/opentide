@@ -9,8 +9,10 @@ use opentide_semantics::meaning::World;
 use opentide_semantics::alike::lemma_word;
 use opentide_semantics::module as means;
 use opentide_semantics::module::CaptureGroup;
-use opentide_semantics::words::{Case, Dialect, NoMatch};
+use opentide_semantics::words::{Case, DateCount, DatePart, DateUnit, Dialect, NoMatch};
+use opentide_semantics::json::value_of;
 use opentide_semantics::value::{Text, Value, one};
+use opentide_semantics::words::Word;
 use vstd::prelude::*;
 
 use crate::called::{lemma_called, lemma_calls, lemma_option, made_call};
@@ -560,6 +562,136 @@ pub(in crate::kql) proof fn lemma_made_capture_all(
         let deep = lemma_called(r.formal(), "capture"@, each_written(args), x);
         reveal(form::function_form);
         reveal(form::capture_form);
+    }
+}
+
+/// A call of `date_part` of one part, in UTC.
+pub(in crate::kql) proof fn lemma_made_date_part(first: Term, r: Term, args: Seq<Term>, name: Text)
+    requires
+        first.formal() == call_json("date_part"@, each_written(args)),
+        put_in(first.formal(), "part"@, formal::Json::Str(name), r.formal()),
+        name == "year"@ || name == "month"@ || name == "day"@ || name == "hour"@ || name
+            == "minute"@ || name == "second"@ || name == "yearday"@,
+    ensures
+        forall|part: DatePart|
+            part.word() == Value::Str(name) ==> made_call(r, #[trigger] date_part_of(part), args),
+{
+    each_reveal!();
+    reveal_strlit("date_part");
+    reveal_strlit("yearday");
+    reveal_strlit("year");
+    reveal_strlit("month");
+    reveal_strlit("day");
+    reveal_strlit("hour");
+    reveal_strlit("minute");
+    reveal_strlit("second");
+    lemma_calls("date_part"@, each_written(args));
+    lemma_option(
+        first.formal(),
+        "date_part"@,
+        each_written(args),
+        "part"@,
+        formal::Json::Str(name),
+        r.formal(),
+    );
+    assert forall|part: DatePart| part.word() == Value::Str(name) implies made_call(
+        r,
+        #[trigger] date_part_of(part),
+        args,
+    ) by {
+        reveal_strlit("weekday");
+        assert(value_of(formal::Json::Str(name)) == part.word());
+        assert forall|other: DatePart| #[trigger] other.word() == part.word() implies other
+            == part by {}
+        lemma_word(part, formal::Json::Str(name));
+        assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+        x matches means::Term::Call(g, xs, false) && g == date_part_of(part)
+            && crate::made::terms_say(each_written(args), xs)) by {
+            let deep = lemma_called(r.formal(), "date_part"@, each_written(args), x);
+            reveal(form::function_form);
+            reveal(form::date_part_form);
+        }
+    }
+}
+
+/// `date_part` of a part, in UTC.
+pub(in crate::kql) open spec fn date_part_of(part: DatePart) -> means::Function {
+    means::Function::DatePart { part, zone: means::Choice::Set("UTC"@) }
+}
+
+/// A call of `date_diff` that counts boundaries in UTC.
+pub(in crate::kql) proof fn lemma_made_date_diff(
+    first: Term,
+    second: Term,
+    r: Term,
+    args: Seq<Term>,
+    name: Text,
+)
+    requires
+        first.formal() == call_json("date_diff"@, each_written(args)),
+        put_in(first.formal(), "unit"@, formal::Json::Str(name), second.formal()),
+        put_in(second.formal(), "count"@, formal::Json::Str("boundaries"@), r.formal()),
+    ensures
+        forall|unit: DateUnit|
+            unit.word() == Value::Str(name) ==> made_call(r, #[trigger] date_diff_of(unit), args),
+{
+    each_reveal!();
+    reveal_strlit("date_diff");
+    reveal_strlit("boundaries");
+    reveal_strlit("elapsed");
+    reveal_strlit("second");
+    reveal_strlit("minute");
+    reveal_strlit("hour");
+    reveal_strlit("day");
+    reveal_strlit("week");
+    reveal_strlit("month");
+    reveal_strlit("year");
+    lemma_calls("date_diff"@, each_written(args));
+    lemma_option(
+        first.formal(),
+        "date_diff"@,
+        each_written(args),
+        "unit"@,
+        formal::Json::Str(name),
+        second.formal(),
+    );
+    lemma_option(
+        second.formal(),
+        "date_diff"@,
+        each_written(args),
+        "count"@,
+        formal::Json::Str("boundaries"@),
+        r.formal(),
+    );
+    assert forall|unit: DateUnit| unit.word() == Value::Str(name) implies made_call(
+        r,
+        #[trigger] date_diff_of(unit),
+        args,
+    ) by {
+        assert(value_of(formal::Json::Str(name)) == unit.word());
+        assert forall|other: DateUnit| #[trigger] other.word() == unit.word() implies other
+            == unit by {}
+        lemma_word(unit, formal::Json::Str(name));
+        assert forall|other: DateCount| #[trigger]
+            other.word() == DateCount::Boundaries.word() implies other
+            == DateCount::Boundaries by {}
+        lemma_word(DateCount::Boundaries, formal::Json::Str("boundaries"@));
+        assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+        x matches means::Term::Call(g, xs, false) && g == date_diff_of(unit)
+            && crate::made::terms_say(each_written(args), xs)) by {
+            let deep = lemma_called(r.formal(), "date_diff"@, each_written(args), x);
+            reveal(form::function_form);
+            reveal(form::date_diff_form);
+        }
+    }
+}
+
+/// `date_diff` in a unit, of boundaries, in UTC.
+pub(in crate::kql) open spec fn date_diff_of(unit: DateUnit) -> means::Function {
+    means::Function::DateDiff {
+        unit,
+        count: DateCount::Boundaries,
+        zone: means::Choice::Set("UTC"@),
     }
 }
 
