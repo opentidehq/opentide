@@ -264,6 +264,7 @@ pub(super) fn all(parts: &[Part]) -> (Cond, Planned) {
         while n < parts.len() {
             let part = &parts[n];
             proof_decl! { let ghost had = late_of; }
+            // The one part that may have no answer has one where it is false.
             if matches!(part.mark, Settled::Unsure) && (part.cond.has.is_none() || told > 1) {
                 either.push(part.known.fails.again());
                 proof! { late_of = late_of.push(n as int); }
