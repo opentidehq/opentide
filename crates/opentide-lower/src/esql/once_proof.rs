@@ -226,7 +226,12 @@ proof fn lemma_mapped_read(
         get(list, "call"@) == Some(formal::Json::Str("list_map"@)),
         get(list, "args"@) == Some(formal::Json::List(seq![source])),
         get(source, "call"@) == Some(formal::Json::Str("list"@)),
-        get(of, "at"@) matches Some(at) ==> get(list, "at"@) is None && put_in(list, "at"@, at, out),
+        get(of, "at"@) matches Some(at) ==> get(list, "at"@) is None && put_in(
+            list,
+            "at"@,
+            at,
+            out,
+        ),
         get(of, "at"@) is None ==> out == list,
         says_term(out, x),
     ensures
@@ -298,7 +303,8 @@ proof fn lemma_mapped_read(
     assert(!given.contains("via"@) && !given.contains("written"@) && !given.contains("lists"@)
         && !given.contains("field"@) && !given.contains("const"@)) by {
         assert forall|i: int| 0 <= i < given.len() implies given[i] != "via"@ && given[i]
-            != "written"@ && given[i] != "lists"@ && given[i] != "field"@ && given[i] != "const"@ by {
+            != "written"@ && given[i] != "lists"@ && given[i] != "field"@ && given[i]
+            != "const"@ by {
             assert(given[i].len() == 4 || given[i].len() == 2);
             assert("call"@[0] != "via"@[0]);
         }
@@ -313,8 +319,9 @@ proof fn lemma_mapped_read(
     assert(form::function_form(up, of) == Some(means::Function::Get));
     let written = seq![list, place];
     assert(form::all_of(formal::Json::List(written), up.term) == Some(seq![x, zero])) by {
-        assert forall|i: int| 0 <= i < written.len() implies (up.term)(#[trigger] written[i])
-            is Some by {
+        assert forall|i: int| 0 <= i < written.len() implies (up.term)(
+            #[trigger] written[i],
+        ) is Some by {
             assert(i == 0 || i == 1);
         }
         assert(written.map_values(|v: formal::Json| (up.term)(v)->0) =~= seq![x, zero]);
@@ -394,7 +401,12 @@ pub(super) proof fn lemma_mapped_one(
         get(list, "call"@) == Some(formal::Json::Str("list_map"@)),
         get(list, "args"@) == Some(formal::Json::List(seq![source])),
         get(source, "call"@) == Some(formal::Json::Str("list"@)),
-        get(of, "at"@) matches Some(at) ==> get(list, "at"@) is None && put_in(list, "at"@, at, out),
+        get(of, "at"@) matches Some(at) ==> get(list, "at"@) is None && put_in(
+            list,
+            "at"@,
+            at,
+            out,
+        ),
         get(of, "at"@) is None ==> out == list,
     ensures
         forall|w: World, whole: Term, at: Scope, v: Value|

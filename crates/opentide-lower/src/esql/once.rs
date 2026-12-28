@@ -349,9 +349,11 @@ proof fn lemma_list_heads(w: World, r: Term, of: Term, at: Scope, v: Value)
 {
     assert forall|here: Scope, x: means::Term|
         #![trigger says_term(r.formal(), x), elsewhere(here, at)]
-        elsewhere(here, at) && says_term(r.formal(), x) implies (term(w, x, here.part(0)) matches Ok(
-        u,
-    ) && heads(u, v)) by {
+        elsewhere(here, at) && says_term(r.formal(), x) implies (term(
+        w,
+        x,
+        here.part(0),
+    ) matches Ok(u) && heads(u, v)) by {
         let args = seq![of.formal()];
         lemma_named("list"@, args, x);
         let xs = lemma_read_of("list"@, args, x);
