@@ -193,49 +193,6 @@ fn is_named(of: &Naming, column: &str) -> bool {
     false
 }
 
-/// The columns of some names.
-#[verus_spec(r =>
-    ensures
-        record_of(r) == record_of(*row).filter(|c: (Text, Means)| names_of(*names).contains(c.0)),
-)]
-pub(crate) fn picked(row: &Row, names: &Vec<String>) -> Row {
-    let mut out: Row = Vec::new();
-    let mut i: usize = 0;
-    proof_decl! {
-        let ghost all = record_of(*row);
-        let ghost of = |c: (Text, Means)| names_of(*names).contains(c.0);
-    }
-    proof! {
-        reveal(Seq::filter);
-        assert(record_of(out) =~= all.take(0).filter(of));
-    }
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            i <= row@.len(),
-            all == record_of(*row),
-            all.len() == row@.len(),
-            of == |c: (Text, Means)| names_of(*names).contains(c.0),
-            record_of(out) == all.take(i as int).filter(of),
-        decreases row@.len() - i,
-    ))]
-    while i < row.len() {
-        proof! {
-            reveal(Seq::filter);
-            assert(all.take(i + 1).drop_last() =~= all.take(i as int));
-            assert(all.take(i + 1).last() == all[i as int]);
-            assert(all[i as int] == (row@[i as int].0@, value_of(row@[i as int].1)));
-        }
-        if listed(names, row[i].0.as_str()) {
-            proof_decl! { let ghost was = record_of(out); }
-            out.push((row[i].0.clone(), again(&row[i].1)));
-            proof! { assert(record_of(out) =~= was.push(all[i as int])); }
-        }
-        i += 1;
-    }
-    proof! { assert(all.take(i as int) =~= all); }
-    out
-}
-
 /// The columns that stay.
 #[verus_spec(r =>
     ensures

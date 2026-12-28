@@ -30,8 +30,7 @@ use super::grouped_keys::{
 use super::grouped_made::{are_plain, is_result_row, sort_name};
 #[cfg(verus_keep_ghost)]
 use super::grouped_runs::{
-    are_aggregates, has_group, has_row, is_run, is_run_of, lemma_agg_places, lemma_group_row,
-    names_in,
+    are_aggregates, has_group, is_run, is_run_of, lemma_agg_places, lemma_group_row, names_in,
 };
 #[cfg(verus_keep_ghost)]
 use super::grouped_shown::{
@@ -685,7 +684,7 @@ proof fn lemma_keys_of_groups(
                 v,
             ) ==> exists|g: int| 0 <= g < found.len() && results::same_key(v, #[trigger] found[g]),
         forall|g: int|
-            0 <= g < found.len() && !(keys.len() == 0 && before.len() == 0) ==> has_row(
+            0 <= g < found.len() && !(keys.len() == 0 && before.len() == 0) ==> results::has_row(
                 s,
                 k,
                 once,
@@ -716,7 +715,7 @@ proof fn lemma_keys_of_groups(
         assert(found[g] == groups[g].values);
     }
     assert forall|g: int|
-        0 <= g < found.len() && !(keys.len() == 0 && before.len() == 0) implies has_row(
+        0 <= g < found.len() && !(keys.len() == 0 && before.len() == 0) implies results::has_row(
         s,
         k,
         once,
@@ -724,7 +723,7 @@ proof fn lemma_keys_of_groups(
         keys,
         #[trigger] found[g],
     ) by {
-        assert(has_row(s, k, once, before, keys, groups[g].values));
+        assert(results::has_row(s, k, once, before, keys, groups[g].values));
         assert(found[g] == groups[g].values);
     }
 }
@@ -880,6 +879,70 @@ proof fn lemma_each_group_made(
     }
 }
 
+/// Values of keys that each make a row, that differ and that every row read has a group in
+/// are what a statement that groups its rows gives.
+proof fn lemma_found_is_grouped(
+    s: Setting,
+    k: Known,
+    statement: Statement,
+    columns: Seq<Selected>,
+    keys: Seq<Named>,
+    before: Seq<Row>,
+    found: Seq<Seq<Value>>,
+    rows: Seq<Row>,
+)
+    requires
+        found.len() == rows.len(),
+        forall|g: int|
+            0 <= g < found.len() ==> results::is_made_of_group(
+                s,
+                k,
+                statement,
+                columns,
+                before,
+                keys,
+                found[g],
+                #[trigger] rows[g],
+            ),
+        forall|g: int, h: int|
+            0 <= g < h < found.len() ==> !results::same_key(
+                #[trigger] found[g],
+                #[trigger] found[h],
+            ),
+        forall|i: int, v: Seq<Value>|
+            0 <= i < before.len() && #[trigger] results::is_in_group(
+                s,
+                k,
+                statement.group is None,
+                before[i].row,
+                keys,
+                v,
+            ) ==> exists|g: int| 0 <= g < found.len() && results::same_key(v, #[trigger] found[g]),
+        forall|g: int|
+            0 <= g < found.len() && !(keys.len() == 0 && before.len() == 0) ==> results::has_row(
+                s,
+                k,
+                statement.group is None,
+                before,
+                keys,
+                #[trigger] found[g],
+            ),
+        keys.len() == 0 && before.len() == 0 ==> found.len() == if results::picks_second(
+            s.env,
+            "empty_aggregate"@,
+        ) {
+            0nat
+        } else {
+            1
+        },
+    ensures
+        results::is_grouped_by(s, k, statement, columns, keys, before, rows),
+{
+    hide(results::is_made_of_group);
+    hide(results::has_row);
+    assert(results::is_grouped_by(s, k, statement, columns, keys, before, rows));
+}
+
 /// So the result has one row for each group.
 proof fn lemma_is_grouped(
     of: Lower<'_, '_>,
@@ -1003,24 +1066,12 @@ proof fn lemma_is_grouped(
         grows,
         found,
     );
-    if !(keys.len() == 0 && before.len() == 0) {
-        assert forall|g: int| 0 <= g < found.len() implies exists|i: int, v: Seq<Value>|
-            0 <= i < before.len() && #[trigger] results::is_in_group(
-                s,
-                k,
-                once,
-                before[i].row,
-                keys,
-                v,
-            ) && #[trigger] found[g] == results::as_numbers(v) by {
-            assert(has_row(s, k, once, before, keys, found[g]));
-        }
-    }
-    assert(results::is_grouped_by(s, k, statement, columns, keys, before, rows));
+    lemma_found_is_grouped(s, k, statement, columns, keys, before, found, rows);
 }
 
 /// Rows made of those of the groups are what a statement that groups its rows may
 /// select.
+#[verifier::spinoff_prover]
 pub(super) proof fn lemma_selected(
     of: Lower<'_, '_>,
     s: Setting,

@@ -1,0 +1,77 @@
+---
+source: crates/opentide-spl/tests/trees.rs
+expression: render(&body(path))
+input_file: crates/testdata/corpus/spl/inputlookup_command__valid.commas.spl
+---
+SOURCE_FILE@0..107
+  PIPELINE@0..107
+    PIPE@0..1 "|"
+    WHITESPACE@1..2 " "
+    INPUTLOOKUP_COMMAND@2..59
+      INPUTLOOKUP_KW@2..13 "inputlookup"
+      WHITESPACE@13..14 " "
+      COMMAND_OPTION@14..22
+        IDENTIFIER@14..20
+          IDENT@14..20 "append"
+        EQ@20..21 "="
+        IDENTIFIER@21..22
+          IDENT@21..22 "t"
+      COMMA@22..23 ","
+      WHITESPACE@23..24 " "
+      IDENTIFIER@24..30
+        IDENT@24..30 "assets"
+      COMMA@30..31 ","
+      WHITESPACE@31..32 " "
+      COMMAND_OPTION@32..37
+        IDENTIFIER@32..35
+          IDENT@32..35 "max"
+        EQ@35..36 "="
+        NUMBER@36..37
+          NUMBER_TOKEN@36..37 "5"
+      WHITESPACE@37..38 " "
+      WHERE_KW@38..43 "where"
+      WHITESPACE@43..44 " "
+      SEARCH_EXPRESSION@44..59
+        FIELD_VALUE@44..50
+          FIELD_REF@44..48
+            IDENTIFIER@44..48
+              IDENT@44..48 "host"
+          EQ@48..49 "="
+          FIELD_VALUE_RHS@49..50
+            IDENTIFIER@49..50
+              IDENT@49..50 "a"
+        COMMA@50..51 ","
+        WHITESPACE@51..52 " "
+        FIELD_VALUE@52..59
+          FIELD_REF@52..57
+            IDENTIFIER@52..57
+              IDENT@52..57 "owner"
+          EQ@57..58 "="
+          FIELD_VALUE_RHS@58..59
+            IDENTIFIER@58..59
+              IDENT@58..59 "b"
+    WHITESPACE@59..60 " "
+    PIPE@60..61 "|"
+    WHITESPACE@61..62 " "
+    OUTPUTLOOKUP_COMMAND@62..107
+      OUTPUTLOOKUP_KW@62..74 "outputlookup"
+      WHITESPACE@74..75 " "
+      COMMAND_OPTION@75..83
+        IDENTIFIER@75..81
+          IDENT@75..81 "append"
+        EQ@81..82 "="
+        IDENTIFIER@82..83
+          IDENT@82..83 "t"
+      COMMA@83..84 ","
+      WHITESPACE@84..85 " "
+      IDENTIFIER@85..91
+        IDENT@85..91 "owners"
+      COMMA@91..92 ","
+      WHITESPACE@92..93 " "
+      COMMAND_OPTION@93..107
+        IDENTIFIER@93..105
+          IDENT@93..105 "create_empty"
+        EQ@105..106 "="
+        IDENTIFIER@106..107
+          IDENT@106..107 "f"
+--

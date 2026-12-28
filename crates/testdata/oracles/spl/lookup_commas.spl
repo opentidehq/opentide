@@ -1,0 +1,1 @@
+index=main | lookup local=true, assets.csv, ip as src_ip, host OUTPUT owner, category
