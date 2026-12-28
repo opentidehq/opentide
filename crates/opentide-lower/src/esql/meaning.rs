@@ -37,6 +37,10 @@
 //!   `true` and `false`, instants nor versions: `b == "yes" AND b == "no"` of a
 //!   boolean, `d == "2020-01-01" AND d == "2021-01-01"` of a date, which is not
 //!   folded (`PropagateEquals.java`): under a `NOT`.
+//! - `:` and `MATCH` of a boolean column that the query computes, which the engine
+//!   tests itself and there reads `"TRUE"` as `true`
+//!   (`queryAsRuntimeSearchValue` of `Match.java`): for a text that is neither
+//!   `true` nor `false`.
 //! - An `integer` column whose type the query does not say ("`integer` has 32
 //!   bits"): past a type's range.
 //! - A null part of an `AND` or `OR` that a comparison or a function of a `WHERE`
@@ -2789,7 +2793,15 @@ pub open spec fn equals_one(q: Asked, item: Value, asked: Value) -> bool {
             _ => meet(q, Compare::Eq, item, asked) is True,
         },
         Value::Bool(_) => match asked {
-            Value::Str(s) => meet(q, Compare::Eq, item, beside_unknown(item, s)) is True,
+            // The index takes the two words alone, and a search for any other
+            // text is lenient: it finds nothing (`indexedValueForSearch` of
+            // `BooleanFieldMapper.java`, `matchQueryOptions` of `Match.java`).
+            Value::Str(s) => (s == "true"@ || s == "false"@) && meet(
+                q,
+                Compare::Eq,
+                item,
+                Value::Bool(s == "true"@),
+            ) is True,
             _ => meet(q, Compare::Eq, item, asked) is True,
         },
         Value::Int(_) | Value::Real(_) => match asked {
