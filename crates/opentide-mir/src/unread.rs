@@ -21,9 +21,10 @@ use crate::check::named_once;
 #[cfg(verus_keep_ghost)]
 use crate::gathered::{alert_roots, among, gathered, lemma_holds, plan_roots};
 use crate::gathered::{of_parts, of_plans, roots_of_alert};
-use crate::given::{Ended, Given, Lacks};
+use crate::given::{Answer, Ended, Given, Lacks, place_of};
 #[cfg(verus_keep_ghost)]
 use crate::given::{are_open, given_by, is_unanswered, lacking, lemma_open_both};
+use crate::keyed;
 use crate::module::{CaptureGroup, Choice, Function, Module, Op, Predicate, Term, Test};
 use crate::option::word;
 use crate::part::Part;
@@ -47,6 +48,9 @@ struct Sought<'a> {
     flags: &'a str,
     case: Case,
     asks: Asks,
+    /// Whether a list stands for each value in it, as among the values of a
+    /// test. Else only one text is a pattern, as for a `replace`.
+    listed: bool,
 }
 
 /// The value of an option, where the environment has one. Without one the run
@@ -75,7 +79,8 @@ fn one(pattern: &str, by: Sought<'_>, budget: &Budget) -> Result<(), Ended> {
     Ok(())
 }
 
-/// Reads a constant that is a pattern, or a list of them.
+/// Reads a value that is a pattern, or a list of them. "A list of one value is
+/// that value."
 #[verus_spec(r =>
     ensures
         match r {
@@ -84,16 +89,16 @@ fn one(pattern: &str, by: Sought<'_>, budget: &Budget) -> Result<(), Ended> {
         },
 )]
 fn constant(of: &Value, by: Sought<'_>, budget: &Budget) -> Result<(), Ended> {
-    match of {
+    match keyed::one(of) {
         Value::Str(pattern) => one(pattern.as_str(), by, budget),
-        Value::List(all) => {
+        Value::List(all) if by.listed => {
             let mut i: usize = 0;
             #[cfg_attr(verus_keep_ghost, verus_spec(
                 invariant i <= all@.len(),
                 decreases all@.len() - i,
             ))]
             while i < all.len() {
-                if let Value::Str(pattern) = &all[i] {
+                if let Value::Str(pattern) = keyed::one(&all[i]) {
                     one(pattern.as_str(), by, budget)?;
                 }
                 i += 1;
@@ -105,8 +110,8 @@ fn constant(of: &Value, by: Sought<'_>, budget: &Budget) -> Result<(), Ended> {
 }
 
 /// Reads the patterns that a term writes: a constant, each candidate of an open
-/// term, and each branch of a `choose`. `deep` is how far it may still go,
-/// which no module that was read is beyond.
+/// term, the answer to one with no candidates, and each branch of a `choose`.
+/// `deep` is how far it may still go, which no module that was read is beyond.
 #[verus_spec(r =>
     ensures
         match r {
@@ -115,7 +120,13 @@ fn constant(of: &Value, by: Sought<'_>, budget: &Budget) -> Result<(), Ended> {
         },
     decreases deep,
 )]
-fn written(of: &Term, by: Sought<'_>, budget: &Budget, deep: usize) -> Result<(), Ended> {
+fn written(
+    g: &Given<'_>,
+    of: &Term,
+    by: Sought<'_>,
+    budget: &Budget,
+    deep: usize,
+) -> Result<(), Ended> {
     if deep == 0 {
         return Err(Ended::Lacks(Lacks::Depth));
     }
@@ -124,6 +135,12 @@ fn written(of: &Term, by: Sought<'_>, budget: &Budget, deep: usize) -> Result<()
         Term::Const(v) => constant(v, by, budget),
         Term::Open(open) => {
             let Some(all) = &open.candidates else {
+                // An answer that is not there is left to the run.
+                if let Some(at) = place_of(&g.env.open, open.id.as_str()) {
+                    if let Answer::Is(v) = &g.env.open[at].1 {
+                        return constant(v, by, budget);
+                    }
+                }
                 return Ok(());
             };
             let mut i: usize = 0;
@@ -132,7 +149,7 @@ fn written(of: &Term, by: Sought<'_>, budget: &Budget, deep: usize) -> Result<()
                 decreases all@.len() - i,
             ))]
             while i < all.len() {
-                written(&all[i], by, budget, deep - 1)?;
+                written(g, &all[i], by, budget, deep - 1)?;
                 i += 1;
             }
             Ok(())
@@ -144,11 +161,11 @@ fn written(of: &Term, by: Sought<'_>, budget: &Budget, deep: usize) -> Result<()
                 decreases cases@.len() - i,
             ))]
             while i < cases.len() {
-                written(&cases[i].1, by, budget, deep - 1)?;
+                written(g, &cases[i].1, by, budget, deep - 1)?;
                 i += 1;
             }
             match otherwise {
-                Some(of) => written(of, by, budget, deep - 1),
+                Some(of) => written(g, of, by, budget, deep - 1),
                 None => Ok(()),
             }
         }
@@ -185,6 +202,7 @@ fn of_test(g: &Given<'_>, test: &Test, budget: &Budget) -> Result<(), Ended> {
         } else {
             Asks::Part
         },
+        listed: true,
     };
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -192,7 +210,7 @@ fn of_test(g: &Given<'_>, test: &Test, budget: &Budget) -> Result<(), Ended> {
         decreases test.values@.len() - i,
     ))]
     while i < test.values.len() {
-        written(&test.values[i], by, budget, DEEPEST)?;
+        written(g, &test.values[i], by, budget, DEEPEST)?;
         i += 1;
     }
     Ok(())
@@ -241,6 +259,7 @@ fn of_function(
                 } else {
                     Asks::First
                 },
+                listed: false,
             };
             one(pattern.as_str(), by, budget)
         }
@@ -262,8 +281,9 @@ fn of_function(
                 flags: flags.as_str(),
                 case,
                 asks: if first { Asks::First } else { Asks::Groups },
+                listed: false,
             };
-            written(&args[1], by, budget, DEEPEST)
+            written(g, &args[1], by, budget, DEEPEST)
         }
         _ => Ok(()),
     }
@@ -345,6 +365,7 @@ pub(crate) fn refuse_unread(m: &Module, g: &Given<'_>, budget: &Budget) -> Resul
         flags: "",
         case: Case::Exact,
         asks: Asks::Every,
+        listed: false,
     };
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
