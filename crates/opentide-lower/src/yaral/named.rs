@@ -461,4 +461,19 @@ mod tests {
         let entries: Vec<_> = made.iter().cloned().collect();
         assert_eq!(entries, as_set.into_iter().collect::<Vec<_>>());
     }
+
+    #[test]
+    fn a_value_is_changed_where_it_is() {
+        let mut made: Named<usize> = Named::default();
+        made.insert("b".to_owned(), 1);
+        made.insert("a".to_owned(), 2);
+        if let Some(value) = made.get_mut("b") {
+            *value = 3;
+        }
+        assert_eq!(made.get_mut("c"), None);
+        for value in made.values_mut() {
+            *value *= 2;
+        }
+        assert_eq!((made.get("a"), made.get("b")), (Some(&4), Some(&6)));
+    }
 }
