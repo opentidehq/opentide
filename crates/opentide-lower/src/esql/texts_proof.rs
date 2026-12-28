@@ -49,9 +49,11 @@ use super::value::{Ty, Val};
 use crate::called::how_many;
 #[cfg(verus_keep_ghost)]
 use crate::called::{
-    calls as is_call, comes_out, lemma_call_worth, lemma_called, lemma_calls, lemma_option,
-    lemma_one_again, made_call, of_calls,
+    calls as is_call, comes_out, lemma_call_worth, lemma_called, lemma_calls, lemma_one_again,
+    lemma_option, made_call, of_calls,
 };
+#[cfg(verus_keep_ghost)]
+use crate::cast::as_kind;
 #[cfg(verus_keep_ghost)]
 use crate::form::Term;
 #[cfg(verus_keep_ghost)]
@@ -80,8 +82,6 @@ use crate::told::{alike, gives, lemma_all_tells, tells, there};
 use crate::told::{lemma_tests_tell, one_meets, plain, tests};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::as_text;
-#[cfg(verus_keep_ghost)]
-use crate::cast::as_kind;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::{pred, term};
 #[cfg(verus_keep_ghost)]
@@ -2445,15 +2445,7 @@ pub(super) proof fn lemma_found(
         call(w.env, g, either, false, inner) == Ok::<Value, Stop>(out) by {
         lemma_or_zero(w.env, next, inner);
     }
-    lemma_call_worth(
-        w,
-        t.found,
-        g,
-        seq![t.next, t.zero_term],
-        at,
-        seq![next, Value::Int(0)],
-        out,
-    );
+    lemma_call_worth(w, t.found, g, seq![t.next, t.zero_term], at, seq![next, Value::Int(0)], out);
 }
 
 /// The terms of a `LOCATE` are worth the place, where the values are those the
@@ -2738,7 +2730,9 @@ pub(super) proof fn lemma_unconverted(q: Asked, of: Val, e: Expr)
         shaped(q.cols, of, e),
         text_where_typed(meaning::type_of(q.cols, e), meaning::value(q, e)),
     ensures
-        !converts(of) ==> !(one(meaning::value(q, e)) is Int) && !(one(meaning::value(q, e)) is Bool),
+        !converts(of) ==> !(one(meaning::value(q, e)) is Int) && !(one(
+            meaning::value(q, e),
+        ) is Bool),
 {
     if text_of(of) is Some {
         reveal_with_fuel(meaning::value, 2);
@@ -2777,14 +2771,7 @@ pub(super) open spec fn swapping(case: Case) -> means::Function {
 /// What `REPLACE` gives of a value.
 pub(super) open spec fn swapped_in(v: Value, what: Text, case: Case, new: Text) -> Value {
     match as_text(v) {
-        Some(s) => match regex_matches(
-            Dialect::Java,
-            what,
-            Seq::empty(),
-            case,
-            Asks::Groups,
-            s,
-        ) {
+        Some(s) => match regex_matches(Dialect::Java, what, Seq::empty(), case, Asks::Groups, s) {
             Some(found) => Value::Str(rewritten(s, found, new, 0, false)),
             None => Value::Missing,
         },

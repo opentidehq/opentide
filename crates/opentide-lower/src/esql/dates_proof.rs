@@ -1,5 +1,5 @@
-//! The proofs of the functions of dates: `DATE_EXTRACT`, `DAY_NAME` and
-//! `MONTH_NAME`.
+//! The proofs of the functions of dates and spans: `DATE_EXTRACT`, `DAY_NAME`,
+//! `MONTH_NAME`, `TO_DATEPERIOD` and `TO_TIMEDURATION`.
 
 #[cfg(verus_keep_ghost)]
 use opentide_esql::reading::{Call, Expr, Says};
@@ -25,9 +25,9 @@ use vstd::prelude::*;
 use super::expr::{Lower, Stands};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    agrees_date_functions, agrees_date_value, calls, cols_of, column_in, const_of, covered, fits,
-    gives_call, gives_converted, gives_expr, has_code, keeps, shaped, steady, typed, whole_literal,
-    written_only,
+    agrees_date_functions, agrees_date_value, agrees_period, agrees_span_text, calls, cols_of,
+    column_in, const_of, covered, everywhere, fits, gives_call, gives_constant, gives_converted,
+    gives_expr, has_code, keeps, shaped, steady, typed, whole_literal, written_only,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
@@ -38,7 +38,7 @@ use super::value::{Ty, Val};
 #[cfg(verus_keep_ghost)]
 use crate::called::{lemma_call_worth, lemma_called, lemma_calls, made_call};
 #[cfg(verus_keep_ghost)]
-use crate::form::{Term, Value as _};
+use crate::form::{Constant, Duration, Term, Value as _};
 #[cfg(verus_keep_ghost)]
 use crate::made::{Reads as _, call_json, each, plainly, put_in, says_term, terms_say};
 #[cfg(verus_keep_ghost)]
@@ -601,6 +601,104 @@ proof fn lemma_named_at(
             got,
         );
     }
+}
+
+// A span that the query writes ------------------------------------------------------
+/// Whether a span is one of so many nanoseconds.
+pub(super) open spec fn lasts(span: Option<meaning::Span>, of: int) -> bool {
+    match span {
+        Some(meaning::Span::Clock(n)) => n == of,
+        Some(meaning::Span::Days(d)) => d * 86_400_000_000_000 == of,
+        _ => false,
+    }
+}
+
+/// `TO_DATEPERIOD` and `TO_TIMEDURATION` of a span of days or of the clock give
+/// what `meaning` does.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_span_made(
+    l: Lower<'_>,
+    name: Text,
+    args: Seq<Expr>,
+    of: i64,
+    r: Val,
+    stands: Stands,
+)
+    requires
+        args.len() == 1,
+        name == "to_dateperiod"@ || name == "to_timeduration"@,
+        args[0].says is Interval || args[0].says is Text,
+        agrees_span_text(args[0]) ==> lasts(meaning::span_of(args[0]), of as int),
+        gives_constant(r, Constant::Duration(Duration(of)), Ty::Span),
+    ensures
+        gives_call(l, r, name, args, stands),
+{
+    hide(meaning::value);
+    hide(meaning::type_of);
+    let cols = cols_of(l.env);
+    assert forall|e: Expr| #[trigger] calls(e, name, args) implies gives_expr(l, r, e, stands) by {
+        let c = match e.says {
+            Says::Call(c) => c,
+            _ => arbitrary(),
+        };
+        if l.aggs is None && !written_only(e) && typed(cols, e) {
+            lemma_span_made_shape(cols, e, c);
+            assert(shaped(cols, r, e));
+        }
+        assert forall|q: Asked, w: World, at: Scope|
+            #![trigger stays_worth(w, r.term, at, meaning::value(q, e))]
+            fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) ==> {
+                &&& stays_worth(w, r.term, at, meaning::value(q, e))
+                &&& r.one ==> !(meaning::value(q, e) is List)
+            } by {
+            if fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) {
+                lemma_span_made_meant(q, stands.choosing, e, c, of as int);
+            }
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_span_made_shape(cols: meaning::Columns, of: Expr, c: Call)
+    requires
+        of.says == Says::Call(c),
+        c.name@ == "to_dateperiod"@ || c.name@ == "to_timeduration"@,
+        typed(cols, of),
+    ensures
+        meaning::type_of(cols, of) == Ty::Span,
+        meaning::single(cols, of),
+        meaning::text_literal(of) is None,
+        whole_literal(of) is None,
+{
+    function_names!();
+    reveal(agrees_period);
+    assert(agrees_period(of));
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_span_made_meant(q: Asked, choosing: bool, e: Expr, c: Call, of: int)
+    requires
+        e.says == Says::Call(c),
+        c.name@ == "to_dateperiod"@ || c.name@ == "to_timeduration"@,
+        c.args@.len() == 1,
+        c.args@[0].says is Interval || c.args@[0].says is Text,
+        agrees_span_text(c.args@[0]) ==> lasts(meaning::span_of(c.args@[0]), of),
+        covered(q, choosing, e),
+    ensures
+        meaning::value(q, e) == Value::Duration(of),
+{
+    hide(meaning::value);
+    hide(meaning::type_of);
+    function_names!();
+    assert(has_code(c.name@));
+    assert(super::fits::agrees_functions(q, e));
+    assert(agrees_span_text(c.args@[0])) by {
+        reveal_with_fuel(everywhere, 1);
+        assert(typed(q.cols, e));
+        assert(typed(q.cols, c.args@[0]));
+    }
+    lemma_call_value(q, e, c);
+    reveal(meaning::called);
 }
 
 } // verus!

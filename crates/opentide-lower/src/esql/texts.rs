@@ -30,8 +30,8 @@ use super::texts_proof::{
     Located, Replaced, algorithm_of, begins, converts, cut_args, flag_of, is_one, lemma_add_call,
     lemma_by_chars, lemma_coalesce_call, lemma_from_the_end, lemma_greatest_call, lemma_hash,
     lemma_hash_made, lemma_held_nothing, lemma_index_call, lemma_locate, lemma_replace,
-    lemma_replace_made, lemma_sized_one, lemma_substring, lemma_substring_guarded, taken_as,
-    lemma_substring_plain, lemma_substring_refused, located, unflagged,
+    lemma_replace_made, lemma_sized_one, lemma_substring, lemma_substring_guarded,
+    lemma_substring_plain, lemma_substring_refused, located, taken_as, unflagged,
 };
 use super::value::{Ty, Val};
 #[cfg(verus_keep_ghost)]
@@ -555,7 +555,11 @@ fn is_to_convert(of: &Val) -> bool {
 fn read_as_text(of: &Val, convert: bool) -> Term {
     let same = of.term.again();
     proof_decl! { let ghost copy = same; }
-    let r = if convert { as_a(same, Kind::Str, None) } else { same };
+    let r = if convert {
+        as_a(same, Kind::Str, None)
+    } else {
+        same
+    };
     proof! {
         assert forall|w: World, at: Scope, v: Value|
             #![trigger worth(w, of.term, at, v)]

@@ -8,7 +8,9 @@ use opentide_esql::reading::Expr;
 
 use super::compared::converted;
 #[cfg(verus_keep_ghost)]
-use super::dates_proof::{lemma_date_extract, lemma_format_call, lemma_named, lemma_part_call};
+use super::dates_proof::{
+    lemma_date_extract, lemma_format_call, lemma_named, lemma_part_call, lemma_span_made,
+};
 use super::expr::{Lower, Stands, constant, in_32_bits, lowercase, whole};
 #[cfg(verus_keep_ghost)]
 use super::fits::{gives_call, keeps};
@@ -267,8 +269,6 @@ impl Lower<'_> {
     }
 
     /// `TO_DATEPERIOD` and `TO_TIMEDURATION` of a span the query writes.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             r matches Some(v) ==> forall|stands: Stands|
@@ -281,7 +281,19 @@ impl Lower<'_> {
             return None;
         }
         let of = self.span(&args[0])?.fixed()?;
-        Some(constant(Constant::Duration(Duration(of)), Ty::Span))
+        let r = constant(Constant::Duration(Duration(of)), Ty::Span);
+        proof! {
+            assert(args@.len() == 1);
+            assert forall|stands: Stands|
+                #[trigger] gives_call(*self, r, "to_dateperiod"@, args@, stands) by {
+                lemma_span_made(*self, "to_dateperiod"@, args@, of, r, stands);
+            }
+            assert forall|stands: Stands|
+                #[trigger] gives_call(*self, r, "to_timeduration"@, args@, stands) by {
+                lemma_span_made(*self, "to_timeduration"@, args@, of, r, stands);
+            }
+        }
+        Some(r)
     }
 
     // unproved(pending #5242)

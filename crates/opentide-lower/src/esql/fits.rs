@@ -315,12 +315,23 @@ pub(super) open spec fn typed(cols: meaning::Columns, of: Expr) -> bool {
                 &&& agrees_read(e)
                 &&& agrees_interval(e)
                 &&& agrees_span_text(e)
+                &&& agrees_period(e)
                 &&& agrees_number(e)
                 &&& agrees_cast(e)
                 &&& agrees_substring(e)
                 &&& agrees_list_types(cols, e)
             },
     )
+}
+
+/// A span converted to a period: the lowering types it as a span and computes
+/// with it, as Elasticsearch does (`EVAL a = ts + TO_DATEPERIOD("3 days")`),
+/// and `meaning` types it as `Other` and computes nothing of it. So does
+/// `::date_period`.
+#[verifier::opaque]
+pub(super) open spec fn agrees_period(of: Expr) -> bool {
+    &&& of.says matches Says::Call(c) ==> c.name@ != "to_dateperiod"@
+    &&& of.says matches Says::Cast(_, t) ==> t@ != "date_period"@
 }
 
 // Where the two differ: values ----------------------------------------------------
@@ -941,12 +952,12 @@ pub(super) open spec fn spans(of: Expr, r: Option<Length>) -> bool {
     &&& agrees_span_text(of) ==> (r matches Some(Length::Months(_)) ==> calendar(
         meaning::span_of(of),
     ))
-    &&& of.says is Interval ==> (r matches Some(Length::Fixed(n)) ==> meaning::span_of(of) == Some(
-        meaning::Span::Clock(n as int),
-    ))
-    &&& of.says is Interval ==> (r matches Some(Length::Days(n)) ==> meaning::span_of(of) == Some(
-        meaning::Span::Days(n as int),
-    ))
+    &&& of.says is Interval || of.says is Text && agrees_span_text(of) ==> (r matches Some(
+        Length::Fixed(n),
+    ) ==> meaning::span_of(of) == Some(meaning::Span::Clock(n as int)))
+    &&& of.says is Interval || of.says is Text && agrees_span_text(of) ==> (r matches Some(
+        Length::Days(n),
+    ) ==> meaning::span_of(of) == Some(meaning::Span::Days(n as int)))
     &&& !(of.says is Interval || of.says is Text) ==> r is None
     &&& r is None && of.says is Interval && agrees_interval(of) && representable(
         meaning::span_of(of),
@@ -1091,6 +1102,7 @@ pub(super) open spec fn has_code(name: Text) -> bool {
     name == "substring"@ || name == "locate"@ || name == "replace"@ || name == "hash"@ || name
         == "mv_union"@ || name == "mv_slice"@ || name == "mv_sort"@ || name == "greatest"@ || name
         == "least"@ || name == "date_extract"@ || name == "day_name"@ || name == "month_name"@
+        || name == "to_dateperiod"@ || name == "to_timeduration"@
 }
 
 /// The functions of texts are proved for texts, whole numbers and truth values,
@@ -1105,8 +1117,10 @@ pub(super) open spec fn has_code(name: Text) -> bool {
 /// - A number or a truth value of a `LOCATE` argument whose type is another,
 ///   which Elasticsearch refuses (`LOCATE(TO_INTEGER(a), "1")`).
 /// - `SUBSTRING(s, 1, n)` of an `n` that is no whole number is null here.
-/// - `REPLACE` of a pattern that is not read is null in the module as drafted
-///   and a box here; the lowering's last step makes a box of it.
+/// - `REPLACE` of a pattern that is not read. The lowering's last step makes a
+///   box of it: `REPLACE(b, """\p{Greek}+""", "x")` asks `replace` of `b`, the
+///   pattern without its `(?i)`, `x`, `["dialect", "java"]` and `["case", …]`,
+///   where `meaning` asks `REPLACE` of `b`, the pattern and `x`.
 #[verifier::opaque]
 pub(super) open spec fn agrees_text_functions(q: Asked, c: Call) -> bool {
     let arg = |i: int| meaning::value(q, c.args@[i]);
@@ -1131,8 +1145,8 @@ pub(super) open spec fn agrees_text_functions(q: Asked, c: Call) -> bool {
 /// A list of one value has a value in it: a column holds no `null` in its list,
 /// and no list in a list.
 pub(super) open spec fn text_in_list(v: Value) -> bool {
-    v matches Value::List(items) ==> (items.len() == 1 ==> !(items[0] is Missing)
-        && !(items[0] is List))
+    v matches Value::List(items) ==> (items.len() == 1 ==> !(items[0] is Missing) && !(
+    items[0] is List))
 }
 
 /// Only what may be a text has a number or a truth value that is read as one.
