@@ -392,7 +392,8 @@ pub open spec fn or_nan(v: Value) -> Value {
 
 /// An operand of arithmetic: what is not known to be a number is one where it is an
 /// `int` or a `real`, so that a text of digits is none, nor an array that a function
-/// made, also one of a single number.
+/// made, also one of a single number. An array that a column holds is one here only if
+/// it has several values: a column of one value reads as that value.
 pub open spec fn operand(kind: Option<Kind>, v: Value) -> Value {
     if plain(kind) == Some(Kind::Number) || v is Int || v is Real {
         v

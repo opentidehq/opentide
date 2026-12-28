@@ -28,7 +28,7 @@ use opentide_semantics::function::{extreme, group_of, present};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::as_text;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::keys::as_keys;
+use opentide_semantics::keys::{as_keys, with_ints};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::{reply, said_of_all, visible};
 #[cfg(verus_keep_ghost)]
@@ -597,6 +597,12 @@ pub open spec fn same_key(a: Seq<Value>, b: Seq<Value>) -> bool {
     as_keys(a) == as_keys(b)
 }
 
+/// A key as the result shows it: a whole number is that number, also where the event has
+/// it as 3.0.
+pub open spec fn as_numbers(of: Seq<Value>) -> Seq<Value> {
+    of.map_values(|v: Value| with_ints(v))
+}
+
 /// Whether a row is of the group whose key is this one, or the same as it.
 pub open spec fn belongs(
     s: Setting,
@@ -1018,15 +1024,15 @@ pub open spec fn is_grouped_by(
                 }
             } else {
                 forall|g: int|
-                    0 <= g < found.len() ==> exists|i: int|
-                        0 <= i < before.len() && belongs(
+                    0 <= g < found.len() ==> exists|i: int, v: Seq<Value>|
+                        0 <= i < before.len() && #[trigger] is_in_group(
                             s,
                             k,
                             of.group is None,
-                            (#[trigger] before[i]).row,
+                            before[i].row,
                             keys,
-                            #[trigger] found[g],
-                        )
+                            v,
+                        ) && #[trigger] found[g] == as_numbers(v)
             }
         }
 }
@@ -1496,16 +1502,15 @@ pub open spec fn most_values() -> nat {
 }
 
 /// Whether a value is one of a field: "for each distinct value of the field". A list
-/// gives each of its elements. Values that are the same one, as 3 and 3.0 are, count as
-/// one, so which of them stands for it is not said.
+/// gives each of its elements. A whole number is that number, also where the event has it
+/// as 3.0.
 pub open spec fn is_value_of(q: Asked, field: Named, v: Value) -> bool {
     let own = value_of(q, field);
     &&& !(v is Missing)
-    &&& one(v) == v
     &&& match own {
         Value::List(items) => exists|n: int|
-            0 <= n < items.len() && key(#[trigger] items[n]) == key(v),
-        _ => key(own) == key(v),
+            0 <= n < items.len() && with_ints(one(#[trigger] items[n])) == v,
+        _ => with_ints(own) == v,
     }
 }
 

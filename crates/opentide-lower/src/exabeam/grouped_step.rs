@@ -892,15 +892,15 @@ pub(super) proof fn lemma_selected(
         found,
     );
     if !(keys.len() == 0 && before.len() == 0) {
-        assert forall|g: int| 0 <= g < found.len() implies exists|i: int|
-            0 <= i < before.len() && results::belongs(
+        assert forall|g: int| 0 <= g < found.len() implies exists|i: int, v: Seq<Value>|
+            0 <= i < before.len() && #[trigger] results::is_in_group(
                 s,
                 k,
                 once,
-                (#[trigger] before[i]).row,
+                before[i].row,
                 keys,
-                #[trigger] found[g],
-            ) by {
+                v,
+            ) && #[trigger] found[g] == results::as_numbers(v) by {
             assert(has_row(s, k, once, before, keys, found[g]));
         }
     }

@@ -19,7 +19,7 @@ use opentide_semantics::keys::{
 };
 use opentide_semantics::meaning::{World, table};
 use opentide_semantics::value::{
-    Record, Text, Value, column, in_order, key, lemma_one_is_settled, lemma_one_is_the_same_key,
+    Record, Text, Value, column, in_order, key, lemma_one_is_settled,
     one, over, with,
 };
 use opentide_semantics::{json as formal, module as means};
@@ -316,40 +316,35 @@ pub open spec fn reads_column(term: formal::Json, of: Named) -> bool {
         says_term(term, x) ==> gives(w, x, here, read_raw(w.env, of, here.row))
 }
 
-/// The values of a field in a row are those that a key takes one of, or the same as one.
+/// The values of a field in a row are those that a key takes one of, as a group shows
+/// them.
 proof fn lemma_is_value(q: Asked, of: Named, v: Value)
     ensures
-        results::is_value_of(q, of, v) <==> !(v is Missing) && one(v) == v && exists|n: int|
-            0 <= n < choices(read_raw(q.env, of, q.row), ListKey::Each).len() && key(
+        results::is_value_of(q, of, v) <==> !(v is Missing) && exists|n: int|
+            0 <= n < choices(read_raw(q.env, of, q.row), ListKey::Each).len() && with_ints(
                 #[trigger] choices(read_raw(q.env, of, q.row), ListKey::Each)[n],
-            ) == key(v),
+            ) == v,
 {
     let raw = read_raw(q.env, of, q.row);
     let own = value_of(q, of);
     super::column::lemma_raw(q, of);
     assert(own == one(raw));
     let found = choices(raw, ListKey::Each);
-    lemma_one_is_settled(v);
     match own {
         Value::List(items) => {
             if items.len() == 0 {
                 assert(found =~= seq![Value::Missing]);
             } else {
                 assert(found =~= items.map_values(|x: Value| one(x)));
-                assert forall|n: int| 0 <= n < items.len() implies key(#[trigger] found[n]) == key(
-                    items[n],
-                ) by {
-                    lemma_one_is_the_same_key(items[n]);
-                }
                 if results::is_value_of(q, of, v) {
                     let n = choose|n: int|
-                        0 <= n < items.len() && key(#[trigger] items[n]) == key(v);
-                    assert(key(found[n]) == key(v));
+                        0 <= n < items.len() && with_ints(one(#[trigger] items[n])) == v;
+                    assert(with_ints(found[n]) == v);
                 }
-                if exists|n: int| 0 <= n < found.len() && key(#[trigger] found[n]) == key(v) {
+                if exists|n: int| 0 <= n < found.len() && with_ints(#[trigger] found[n]) == v {
                     let n = choose|n: int|
-                        0 <= n < found.len() && key(#[trigger] found[n]) == key(v);
-                    assert(key(items[n]) == key(v));
+                        0 <= n < found.len() && with_ints(#[trigger] found[n]) == v;
+                    assert(with_ints(one(items[n])) == v);
                 }
             }
         },
@@ -997,7 +992,7 @@ proof fn lemma_listing_of_groups(
         assert(before[i].row == rows[i].row);
         let choose_from = choices(read_raw(s.env, of, rows[i].row), ListKey::Each);
         let m = choose|m: int| 0 <= m < choose_from.len() && choose_from[m] == groups[n].values[0];
-        assert(key(choose_from[m]) == key(v));
+        assert(with_ints(choose_from[m]) == v);
         lemma_is_value(q_asked, of, v);
         assert(results::is_value_of(q_asked, field_of(q_asked, field), v));
     }
@@ -1024,8 +1019,10 @@ proof fn lemma_listing_of_groups(
         let raw = read_raw(s.env, of, rows[i].row);
         let choose_from = choices(raw, ListKey::Each);
         let n = choose|n: int|
-            0 <= n < choose_from.len() && key(#[trigger] choose_from[n]) == key(v);
-        lemma_one_is_settled(v);
+            0 <= n < choose_from.len() && with_ints(
+            #[trigger] choose_from[n],
+        ) == v;
+        lemma_ints_are_the_same_key(choose_from[n]);
         assert(!(choose_from[n] is Missing));
         let keys_of_row = by_keys(rows[i].row);
         let j = lemma_each_key_there(raw, n);

@@ -98,7 +98,7 @@ pub open spec fn has_group(groups: Seq<opentide_semantics::keys::Group>, v: Seq<
     exists|g: int| 0 <= g < groups.len() && results::same_key(v, (#[trigger] groups[g]).values)
 }
 
-/// Whether some row is of the group with this key, or one that is the same.
+/// Whether some row has a key that the result shows as this one.
 pub open spec fn has_row(
     s: Setting,
     k: Known,
@@ -107,14 +107,21 @@ pub open spec fn has_row(
     keys: Seq<Named>,
     of: Seq<Value>,
 ) -> bool {
-    exists|i: int|
-        0 <= i < before.len() && results::belongs(s, k, once, (#[trigger] before[i]).row, keys, of)
+    exists|i: int, v: Seq<Value>|
+        0 <= i < before.len() && #[trigger] results::is_in_group(
+            s,
+            k,
+            once,
+            before[i].row,
+            keys,
+            v,
+        ) && of == results::as_numbers(v)
 }
 
 /// A group of the node with its key as the row of the group shows it.
 pub open spec fn as_shown(of: opentide_semantics::keys::Group) -> opentide_semantics::keys::Group {
     opentide_semantics::keys::Group {
-        values: of.values.map_values(|v: Value| with_ints(v)),
+        values: results::as_numbers(of.values),
         rows: of.rows,
     }
 }
@@ -374,7 +381,6 @@ pub(super) proof fn lemma_members_of(
             0 <= j < keys.len() ==> one(#[trigger] groups[g].values[j]) == groups[g].values[j],
         results::are_members(s, k, once, before, keys, groups[g].values, groups[g].rows),
         groups[g].rows.len() > 0,
-        has_row(s, k, once, before, keys, groups[g].values),
         results::are_members(s, k, once, before, keys, as_shown(groups[g]).values, groups[g].rows),
         has_row(s, k, once, before, keys, as_shown(groups[g]).values),
 {
@@ -395,8 +401,7 @@ pub(super) proof fn lemma_members_of(
     assert(results::is_in_group(s, k, once, rows[i].row, keys, all[m]));
     assert(before[i].row == rows[i].row);
     assert(results::same_key(all[m], group.values));
-    assert(results::belongs(s, k, once, before[i].row, keys, group.values));
-    assert(results::belongs(s, k, once, before[i].row, keys, as_shown(group).values));
+    assert(as_shown(group).values == results::as_numbers(all[m]));
     assert forall|j: int| 0 <= j < keys.len() implies one(#[trigger] group.values[j])
         == group.values[j] by {
         assert(one(all[m][j]) == all[m][j]);

@@ -357,8 +357,8 @@ pub open spec fn aggregated(e: Env, a: Aggregate, every: Seq<Value>, read: Seq<V
         } else {
             percentile(sorted(sums, |x: Value, y: Value| keys(key(x), key(y))), p, taken(e, method))
         },
-        // "Rows where `of` is `missing` are skipped, except by `first`, `last`,
-        // `lag` and `lead` with `\"skip_missing\": false`."
+        // "Rows where `of` is `missing` are skipped, except by `first` and `last`
+        // with `\"skip_missing\": false`, which no other aggregate takes."
         Agg::First | Agg::Last => {
             let from = if taken(e, a.skip_missing) {
                 read

@@ -1053,7 +1053,8 @@ pub open spec fn within() -> Says {
 pub open spec fn values_of(q: Asked, name: Text) -> Seq<Value> {
     let how = answer(q, "lists"@, 4);
     match field_of(q, name) {
-        // There is nothing in it to compare with, and it is not absent.
+        // There is nothing in it to compare with. No text of Sigma's says whether it equals a
+        // field that is absent; read here as the module's specification reads it, which is no.
         Value::List(items) if items.len() == 0 => seq![Value::List(items)],
         Value::List(items) if how < 2 => items.map_values(|v: Value| one(v)),
         Value::List(_) if how == 2 => seq![Value::Missing],
@@ -1062,7 +1063,8 @@ pub open spec fn values_of(q: Asked, name: Text) -> Seq<Value> {
 }
 
 /// Whether a field counts as absent beside another one: it has no value, or several where the
-/// product can compare none of them (`lists`), as in [`values_of`].
+/// product can compare none of them (`lists`), as in [`values_of`]. Sigma does not say so of the
+/// field that is tested; both sides are read alike here.
 pub open spec fn counts_absent(q: Asked, v: Value) -> bool {
     match one(v) {
         Value::Missing => true,
