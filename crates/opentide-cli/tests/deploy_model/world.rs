@@ -463,7 +463,9 @@ impl World {
                 None => self.main.get(letter),
             };
             let Some(rule) = rule else { continue };
-            for tenant in self.pipeline.tenants {
+            // A pull request's job says nothing of a tenant it does not write to.
+            let tenants = self.pipeline.tenants.iter();
+            for tenant in tenants.filter(|it| number.is_none() || it.takes_previews()) {
                 let after = ran.after[tenant.host].iter();
                 let of_it = after.filter(|copy| owner(copy) == Some(*letter));
                 let (other, same): (Vec<_>, Vec<_>) = of_it.partition(|copy| is_other(copy, rule));
