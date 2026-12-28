@@ -34,7 +34,7 @@ use crate::eql::value::{Folded, folded};
 use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Choice, Constant, Op, Predicate, Term, Why};
 #[cfg(verus_keep_ghost)]
-use crate::made::says_term;
+use crate::made::{lemma_dressed_term, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::told::exact::as_known;
 #[cfg(verus_keep_ghost)]
@@ -206,11 +206,20 @@ impl Lower<'_> {
             }
             // The engine compares with that too, and not with the computed
             // casing, so it is asked the comparison as the query writes it.
+            // The box is at the comparison, so it holds every part of it.
             None if !matches!(says.says, Says::Null) && !says.has_name => {
                 let asked = self.opaque(expr);
                 proof_decl! { let ghost boxed = asked.term; }
-                let of = Predicate::truth(asked.term);
+                let term = asked.term.at(self.s.place(expr.at), self.s.via());
+                proof_decl! { let ghost placed = term; }
+                let of = Predicate::truth(term);
                 proof! {
+                    assert forall|p: means::Predicate| #[trigger] crate::made::says(of.formal(), p) implies (p matches means::Predicate::Truth(x)
+                        && says_term(boxed.formal(), x)) by {
+                        if let means::Predicate::Truth(x) = p {
+                            lemma_dressed_term(placed.formal(), boxed.formal(), x);
+                        }
+                    }
                     lemma_recased_asked(before, of, boxed, *expr, operator, *left, *right, casing, *says, under_not, stands);
                 }
                 of

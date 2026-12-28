@@ -425,6 +425,24 @@ fn a_casing_compared_with_a_computed_text_is_asked_as_it_is_written() {
     }
 }
 
+/// The box of such a comparison holds every part of it, so an `AND` within
+/// what is under the casing is kept.
+#[test]
+fn a_casing_over_a_condition_compared_with_a_computed_text_translates() {
+    let cased = "TO_LOWER(CASE(a == 1 AND b == 2, c, d))";
+    for query in [
+        format!(r#"{cased} == to_lower("X")"#),
+        format!(r#"{cased} != CONCAT("a", "b")"#),
+        format!(r#"{cased} == "a"::keyword"#),
+        format!(r#"{cased} == ["a"]"#),
+        format!(r#"{cased} == to_lower("X") OR e == 1"#),
+    ] {
+        let query = format!("FROM t | WHERE {query}");
+        let lowered = lower(&query, Context::default()).unwrap();
+        assert_eq!(lowered.gave_up, None, "{query}");
+    }
+}
+
 /// `"10.0.0.0"` is an address and a version, and a version is not ordered as a
 /// text is: only the mapping says which a value that is no address has.
 #[test]
