@@ -12,6 +12,7 @@
 pub(super) mod reads;
 
 use opentide_core::ByteSpan;
+use opentide_mir::Kind as Is;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Fate, Scope, Stop, each, taken};
 #[cfg(verus_keep_ghost)]
@@ -42,7 +43,7 @@ use opentide_semantics::words::{NoMatch, TextUnit};
 use vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse;
 use vstd::prelude::*;
 
-use super::convert::{converted, member, nth, text_of, whole_of, without_flag};
+use super::convert::{converted, is_exact, member, nth, text_of, whole_of, without_flag};
 #[cfg(verus_keep_ghost)]
 use super::meaning::calls::{cut_text, extracted, extracted_all, split_text, steps_of};
 #[cfg(verus_keep_ghost)]
@@ -56,7 +57,7 @@ use super::types::Type;
 use crate::called::{lemma_calls, made_call};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Constant, Op, Predicate, Term, int, list};
+use crate::form::{Constant, Op, Predicate, Term, int, list, under};
 #[cfg(verus_keep_ghost)]
 use crate::made::{constant_says, plainly, says_term};
 use crate::profile::Profile;
@@ -253,17 +254,53 @@ fn not_below_0(count: Term) -> Term {
     }
 }
 
-/// `array_slice(of, from, to)`: the end is in the slice, and -1 is the last.
-// unproved(pending #5243): a slice with both ends below 0 and `to` below `from`
-// is written as a count that reaches back past the start, and a value that is no
-// list is sliced as a list of one.
+/// `array_slice(of, from, to)`: the end is in the slice, -1 is the last, and of
+/// a value that is no list there is none, where that can be told.
+// unproved(pending #5243): the meaning is being updated
 pub(super) fn array_slice(of: Term, from: Term, to: &Term) -> Option<Term> {
-    let count = slice_length(whole_of(&from)?, whole_of(to)?)?;
+    let (first, last) = (whole_of(&from)?, whole_of(to)?);
+    let count = slice_length(first, last)?;
     if count <= 0 {
         return None;
     }
-    let args = vec![of, from, Term::constant(Constant::Int(count))];
-    Some(Term::call("slice", args))
+    let mut count = Term::constant(Constant::Int(count));
+    if first < 0 && last < -1 {
+        // A start before the list's takes so many the fewer, down to none.
+        let size = Term::call("size", vec![of.again()]);
+        let past = Term::call("add", vec![size, from.again()]);
+        let zero = Term::constant(Constant::Int(0));
+        let short = Term::call("least", vec![past, zero]);
+        let left = Term::call("add", vec![short, count]);
+        let zero = Term::constant(Constant::Int(0));
+        count = Term::call("greatest", vec![left, zero]);
+    }
+    // A column that has a list of one reads as its element, so of a column
+    // nothing tells that it is no list.
+    if !is_exact(of.draft()) || surely_list(&of) {
+        return Some(Term::call("slice", vec![of, from, count]));
+    }
+    // A list's text begins with a bracket, and a text's with a quote.
+    let is_list = Predicate::test(
+        Term::call("to_json", vec![of.again()]),
+        Op::Prefix(Case::Exact.into()),
+        vec![Term::text("[")],
+        Truth::False,
+    );
+    let sliced = Term::call("slice", vec![of, from, count]);
+    Some(Term::choose(vec![(is_list, sliced)], None))
+}
+
+/// Whether a term is a list whatever the data: a constant one, or what `split`
+/// gives.
+// unproved(pending #5243): part of [`array_slice`].
+fn surely_list(of: &Term) -> bool {
+    if let Some((value, None)) = of.as_constant() {
+        return matches!(value.kind, Is::List(_));
+    }
+    match under(of.draft(), "call") {
+        Some(called) => matches!(&called.kind, Is::Str(name) if name.as_str() == "split"),
+        None => false,
+    }
 }
 
 /// How many elements a slice has, where both its ends count from one side.
