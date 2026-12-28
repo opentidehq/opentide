@@ -639,6 +639,70 @@ proof fn lemma_two_members(q: Asked, e: Expr, x: Expr, a: Expr, b: Expr, list: S
     assert(said =~= exactly);
 }
 
+/// `x in (a, b)` is what `among` says of the members.
+#[verifier::spinoff_prover]
+proof fn lemma_among_test(q: Asked, e: Expr, x: Expr, a: Expr, b: Expr)
+    requires
+        e.says matches Says::Among(op, of_x, Set::Listed(listed)) && op@ == "in"@ && *of_x == x
+            && listed@.len() == 2 && listed@[0] == a && listed@[1] == b,
+        !(x.says is Star),
+        !guessed(q, x),
+        !unlike(type_of(q, x), type_of(q, a)),
+        !unlike(type_of(q, x), type_of(q, b)),
+    ensures
+        test(q, e) == super::texts::among(
+            q,
+            "in"@,
+            value(q, x),
+            type_of(q, x),
+            constant(q, x),
+            members(q, e),
+        ),
+{
+    reveal_with_fuel(test, 2);
+    reveal_with_fuel(shaped, 2);
+}
+
+/// `in` over members of types like the left's asks only whether it equals one.
+#[verifier::spinoff_prover]
+proof fn lemma_among_alike(
+    q: Asked,
+    left: Comes,
+    tl: Type,
+    lc: Option<Value>,
+    said: super::texts::Members,
+    list: Seq<Member>,
+)
+    requires
+        said == (|m: Fate<Seq<Member>>| m == Ok::<Seq<Member>, Stop>(list)),
+        list.len() == 2,
+        !unlike(tl, list[0].ty),
+        !unlike(tl, list[1].ty),
+    ensures
+        super::texts::among(q, "in"@, left, tl, lc, said) == any_of(
+            seq![equals_member(q, left, tl, lc, list[0]), equals_member(q, left, tl, lc, list[1])],
+        ),
+{
+    hide(equals_member);
+    let equal = |of: Seq<Member>|
+        any_of(of.map_values(|m: Member| equals_member(q, left, tl, lc, m)));
+    lemma_of_members(said, list, equal);
+    assert(list.map_values(|m: Member| equals_member(q, left, tl, lc, m)) =~= seq![
+        equals_member(q, left, tl, lc, list[0]),
+        equals_member(q, left, tl, lc, list[1]),
+    ]);
+    let boxed = set_box(q, "in"@, left, tl, said);
+    assert forall|t: Fate<Truth>| !#[trigger] boxed(t) by {
+        assert forall|some: Seq<Member>| #[trigger] said(Ok::<Seq<Member>, Stop>(some)) implies !(
+        exists|i: int| 0 <= i < some.len() && unlike(tl, #[trigger] some[i].ty)) by {
+            assert(some == list);
+        }
+    }
+    assert(super::texts::among(q, "in"@, left, tl, lc, said) =~= of_members(said, equal)) by {
+        reveal_strlit("in");
+    }
+}
+
 /// `x in (a, b)` of two members of one outcome each, neither a list: any of
 /// the two comparisons.
 #[verifier::spinoff_prover]
@@ -670,28 +734,16 @@ proof fn lemma_among_two(q: Asked, e: Expr, x: Expr, a: Expr, b: Expr, list: Seq
             ],
         ),
 {
+    hide(test);
+    hide(super::texts::among);
+    hide(equals_member);
+    hide(value);
+    hide(constant);
+    hide(type_of);
+    hide(members);
     lemma_two_members(q, e, x, a, b, list);
-    let said = members(q, e);
-    let (left, tl, lc) = (value(q, x), type_of(q, x), constant(q, x));
-    let equal = |of: Seq<Member>|
-        any_of(of.map_values(|m: Member| equals_member(q, left, tl, lc, m)));
-    lemma_of_members(said, list, equal);
-    assert(list.map_values(|m: Member| equals_member(q, left, tl, lc, m)) =~= seq![
-        equals_member(q, left, tl, lc, list[0]),
-        equals_member(q, left, tl, lc, list[1]),
-    ]);
-    let boxed = set_box(q, "in"@, left, tl, said);
-    assert forall|t: Fate<Truth>| !#[trigger] boxed(t) by {
-        assert forall|some: Seq<Member>| #[trigger] said(Ok::<Seq<Member>, Stop>(some)) implies !(
-        exists|i: int| 0 <= i < some.len() && unlike(tl, #[trigger] some[i].ty)) by {
-            assert(some == list);
-        }
-    }
-    assert(test(q, e) =~= of_members(said, equal)) by {
-        reveal_with_fuel(test, 2);
-        reveal_with_fuel(shaped, 2);
-        reveal_strlit("in");
-    }
+    lemma_among_test(q, e, x, a, b);
+    lemma_among_alike(q, value(q, x), type_of(q, x), constant(q, x), members(q, e), list);
 }
 
 /// Where each member comes to one thing, a spelt-out list is one list.
@@ -1722,6 +1774,34 @@ proof fn lemma_names()
     assert("iff"@[0] == 'i' && "not"@[0] == 'n' && "case"@[0] == 'c');
 }
 
+/// `tostring(a)` and `tolong(a)` of a computed `a` are its conversion.
+#[verifier::spinoff_prover]
+proof fn lemma_to_built(
+    q: Asked,
+    name: Text,
+    a: Comes,
+    from: Type,
+    stated: bool,
+    typed: Option<Type>,
+)
+    requires
+        name == "tostring"@ || name == "tolong"@,
+    ensures
+        builtin(q, name, seq![a], seq![from], seq![None::<Value>], seq![stated], typed)
+            == converted(
+            q,
+            a,
+            from,
+            if name == "tostring"@ {
+                Type::Str
+            } else {
+                Type::Long
+            },
+        ),
+{
+    lemma_names();
+}
+
 /// `D | project i, x=tostring(n)` and `x=tolong(r)`: a conversion gives its
 /// argument to the row from the argument's type to its own.
 proof fn lemma_to_converts(q: Asked, e: Expr, of: Expr, held: Value, v: Value, to_long: bool)
@@ -1757,6 +1837,7 @@ proof fn lemma_to_converts(q: Asked, e: Expr, of: Expr, held: Value, v: Value, t
         value(q, e)(Ok(v)),
         forall|other: Value| other != v ==> !#[trigger] value(q, e)(Ok(other)),
 {
+    hide(builtin);
     lemma_names();
     let name = if to_long {
         "tolong"@
@@ -1765,6 +1846,11 @@ proof fn lemma_to_converts(q: Asked, e: Expr, of: Expr, held: Value, v: Value, t
     };
     let ty = type_of(q, of);
     lemma_builtin(q, e, name, seq![of], seq![just(held)], seq![ty]);
+    lemma_to_built(q, name, just(held), ty, super::written_here(q, of), typed_by(args_of(e)));
+    assert(Seq::new(1, |i: int| constant(q, seq![of][i])) =~= seq![None::<Value>]);
+    assert(Seq::new(1, |i: int| super::written_here(q, seq![of][i])) =~= seq![
+        super::written_here(q, of),
+    ]);
     reveal_strlit("string");
     reveal_strlit("long");
     reveal_strlit("real");
@@ -1842,6 +1928,25 @@ proof fn lemma_isempty_of_dynamic(q: Asked, e: Expr, of: Expr, held: Value, v: V
     assert(just(v)(Ok::<Value, Stop>(v)));
 }
 
+/// `iff` is `case` of its three arguments, at the type of the last two.
+#[verifier::spinoff_prover]
+proof fn lemma_iff_built(
+    q: Asked,
+    values: Seq<Comes>,
+    ty: Type,
+    consts: Seq<Option<Value>>,
+    stated: Seq<bool>,
+    typed: Option<Type>,
+)
+    requires
+        values.len() == 3,
+    ensures
+        builtin(q, "iff"@, values, seq![Type::Bool, ty, ty], consts, stated, typed)
+            == super::calls::case_from(q, values, seq![Type::Bool, ty, ty], ty, 0),
+{
+    lemma_names();
+}
+
 /// `D | project i, x=iff(n>1,"a","b")`, `D | project i, x=iff(isnull(b),1,2)`
 /// and `z=iff(true,1,2)`: the second argument where the first is true, else the
 /// third, so also where it is null.
@@ -1871,10 +1976,19 @@ proof fn lemma_iff(
         held == Value::Bool(true) ==> value(q, e)(Ok(a)) && !value(q, e)(Ok(b)),
         held != Value::Bool(true) ==> value(q, e)(Ok(b)) && !value(q, e)(Ok(a)),
 {
+    hide(builtin);
     lemma_names();
     let values = seq![just(held), just(a), just(b)];
     let types = seq![Type::Bool, ty, ty];
     lemma_builtin(q, e, "iff"@, seq![c, x, y], values, types);
+    lemma_iff_built(
+        q,
+        values,
+        ty,
+        Seq::new(3, |i: int| constant(q, seq![c, x, y][i])),
+        Seq::new(3, |i: int| super::written_here(q, seq![c, x, y][i])),
+        typed_by(args_of(e)),
+    );
     let rest = super::calls::case_from(q, values, types, ty, 2);
     assert(rest == just(b)) by {
         reveal_with_fuel(super::calls::case_from, 2);
