@@ -249,9 +249,8 @@ fn words(node: &SyntaxNode) -> Vec<Word<'_>> {
             }
         }
     }
-    // A macro in quotes or glued to a word is one too.
     for word in &mut words {
-        word.open |= templated(&word.text) || word.text.contains('`');
+        word.open |= templated(&word.text);
     }
     words
 }
@@ -348,10 +347,6 @@ fn comparison(
     (left, right): (&str, &str),
 ) -> Option<Finding> {
     let word = words.get(at)?;
-    // `!=` and `<=` with a blank before them are reported as they are.
-    if !name.is_empty() && name.bytes().all(|b| matches!(b, b'!' | b'<' | b'>')) {
-        return None;
-    }
     let before = name
         .is_empty()
         .then(|| at.checked_sub(1).and_then(|i| words.get(i)))
@@ -369,7 +364,7 @@ fn comparison(
     let b = after.map_or(Cow::Borrowed(value.trim_start_matches('=')), Word::unquoted);
     let of = |side: &str, alias: &str| {
         side.strip_prefix(alias)
-            .is_some_and(|rest| rest.starts_with(['.', '!', '<', '>']))
+            .is_some_and(|rest| rest.starts_with('.'))
     };
     if of(&a, left) && of(&b, right) {
         return None;
@@ -730,10 +725,10 @@ fn tojson(node: &SyntaxNode) -> Option<Finding> {
             );
             return Some(Finding::new(message, word.range));
         }
-        // In quotes, and under any other name, the whole word is the field's name.
-        let typed = text.split_once('(').filter(|(kind, _)| {
-            !word.text.starts_with('"') && CASTS.iter().any(|c| kind.eq_ignore_ascii_case(c))
-        });
+        // In quotes too. Under any other name the whole word is the field's name.
+        let typed = text
+            .split_once('(')
+            .filter(|(kind, _)| CASTS.iter().any(|c| kind.eq_ignore_ascii_case(c)));
         let field = match typed {
             Some((_, of)) => Cow::Owned(of.strip_suffix(')').unwrap_or(of).to_owned()),
             None => text,

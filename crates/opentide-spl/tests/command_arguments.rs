@@ -508,6 +508,43 @@ fn a_command_that_reads_words_says_why() {
             "`type` of `join` must be one of `inner`, `left`, `outer`, not `right`",
             "type=right",
         ),
+        // What stands after a macro is known, and nothing is a macro in quotes.
+        (
+            r#"| join `m` type=bad a [search b=1]"#,
+            "`type` of `join` must be one of `inner`, `left`, `outer`, not `bad`",
+            "type=bad",
+        ),
+        (
+            r#"| join type="`t`" a [search b=1]"#,
+            "`type` of `join` must be one of `inner`, `left`, `outer`, not ``t``",
+            "type=\"`t`\"",
+        ),
+        (
+            r#"| spath path = a"#,
+            "write an option with no space beside its `=`: `name=value`",
+            "=",
+        ),
+        (
+            r#"| append maxtime =5 [search b=1]"#,
+            "write an option with no space beside its `=`: `name=value`",
+            "maxtime",
+        ),
+        (
+            r#"| tojson "str(a b)" "a b""#,
+            "`tojson` has the field `a b` twice",
+            "\"a b\"",
+        ),
+        // No field is every field.
+        (
+            r#"| convert ctime() ctime(*)"#,
+            "`convert` converts `*` twice",
+            "ctime(*)",
+        ),
+        (
+            r#"| convert ctime() as x"#,
+            "the new name after `as` needs as many wildcards (`*`) as its field, which `x` has not",
+            "as x",
+        ),
         (
             r#"| join max=1 max=2 a [search b=1]"#,
             "write the option `max` once",
@@ -712,12 +749,31 @@ fn a_word_that_is_not_known_is_not_reported() {
         r#"| tojson auto(a)$suffix$"#,
         r#"| append `subsearch`"#,
         r#"| append maxtime=$t$ $search$"#,
+        r#"| append maxtime=$t$"#,
+        r#"| join type=a`t` a [search b=1]"#,
+        r#"| foreach `options` a itemstr=x [eval c=1]"#,
+        r#"| convert ctime(a) [search b=1] c"#,
+        r#"| transaction a endswith=eval(`m`, b=1)"#,
         r#"| appendpipe `options` a [stats count]"#,
         r#"| convert ctime($field$) as $name$"#,
         r#"| convert `conversions` b"#,
         r#"| convert $function$(a) b"#,
     ] {
         assert!(found(query).is_empty(), "{query}: {:?}", found(query));
+    }
+}
+
+/// Forms that look wrong, and that Splunk takes.
+#[test]
+fn an_argument_that_looks_wrong_is_taken() {
+    for query in [
+        r#"| tojson "str(a)" b"#,
+        r#"| tojson "nope(a)" a"#,
+        r#"| tojson foo=1"#,
+        r#"| convert CTIME(_time)"#,
+        r#"| addtotals sum(a*,"<<")"#,
+    ] {
+        assert!(!refused(query), "{query}");
     }
 }
 

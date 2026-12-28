@@ -1076,6 +1076,7 @@ length = 4
 name = "a catalog command's arguments"
 frames = ["index=i | highlight {}"]
 tokens = ["a", "\"c d\"", "b=1", "a<1", "\"c d\"!=1", "sum(a)", "b*", ",", "true"]
+length = 3
 
 # The commands of fields and rows cut their arguments at blanks and commas (#5186): what runs on.
 [[spl]]

@@ -1483,3 +1483,14 @@
 + | makeresults | tojson "a\"=b" c
 + | inputlookup "a\"=b.csv"
 + | makeresults | delta "a\"=b"
++ | makeresults | tojson "nope(a)" b
++ | makeresults | tojson nope(a) b
++ | makeresults | tojson "str(a)" "b"
+- | makeresults | tojson "a" a
+- | makeresults | tojson "str(a)" str(a)
+- | makeresults | tojson "str(a b)" "a b"
+- | makeresults | tojson str("a b") "a b"
++ | makeresults | tojson "nope(a b)"
+- | makeresults | tojson "a(b"
++ | makeresults | tojson "str()" b
+- | makeresults | tojson "a b" "a b"

@@ -676,6 +676,9 @@ fn a_filter_of_a_transaction_has_one_condition() {
         "index=a | transaction x startswith=eval(NOT (a=1))",
         "index=a | transaction x startswith=eval(isnull(a))",
         "index=a | transaction x startswith=eval(true())",
+        // A text in quotes does not end the condition.
+        "index=a | transaction x startswith=eval(like(a,\"b%\") AND c=1)",
+        "index=a | transaction x endswith=eval((match(a,\"b\")) OR match(a,\"c\"))",
         // A text to Splunk, and no `eval`.
         "index=a | transaction x startswith=EVAL(1)",
         "index=a | transaction x startswith=eval (\"x\")",
@@ -713,6 +716,12 @@ fn a_filter_of_a_transaction_has_one_condition() {
             TYPES,
             "needs one condition, and it has 2 arguments",
             "eval(a=1, b=2)",
+        ),
+        (
+            "index=a | transaction x startswith=eval( )",
+            TYPES,
+            "needs one condition, and it has 0 arguments",
+            "eval( )",
         ),
         (
             "index=a | transaction x startswith=",
@@ -848,4 +857,35 @@ fn an_argument_of_the_catalog_takes_any_loose_form() {
         ("| selfjoin", PARSE, "needs arguments", ""),
         ("| transaction", PARSE, "needs arguments", ""),
     ]);
+}
+
+/// Words that the lexer tells apart keep their kind in an argument.
+#[test]
+fn a_word_of_the_catalog_keeps_its_kind() {
+    let kinds = |query: &str| {
+        let (root, _) = parse(query);
+        root.descendants_with_tokens()
+            .filter_map(|t| t.into_token())
+            .map(|t| format!("{:?} {}", t.kind(), t.text()))
+            .collect::<Vec<_>>()
+    };
+    let words = kinds("index=a | rest a OR b AND now()");
+    for word in ["OR_KW OR", "AND_KW AND", "CALL_WORD now()"] {
+        assert!(words.iter().any(|w| w == word), "{word}: {words:?}");
+    }
+}
+
+#[test]
+fn a_metasearch_may_have_no_argument() {
+    let query = "| metasearch | stats count";
+    assert_clean(&[query]);
+    assert!(texts(query, "ARGUMENT_LIST").is_empty());
+}
+
+/// The name of a command starts a subsearch's command, and is no term of a search.
+#[test]
+fn a_subsearch_knows_the_commands_of_the_catalog() {
+    let query = "index=a [ rest /services/a ]";
+    assert_clean(&[query]);
+    assert_eq!(texts(query, "CATALOG_COMMAND"), ["rest /services/a"]);
 }

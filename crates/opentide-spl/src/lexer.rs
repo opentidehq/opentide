@@ -1842,10 +1842,12 @@ fn context(modes: &mut Modes<'_>, pos: usize) -> (bool, Ctx) {
     let after_operator = f.prev.is_some_and(|(k, _)| {
         matches!(k, K::EQ | K::EQ2 | K::NE | K::LT | K::GT | K::LE | K::GE) && compares(k)
     });
-    // A comma may end an option's value: then it is no compound value.
+    // A comma may end an option's value: then it is no compound value. Nor is the condition of
+    // `startswith=eval(like(a, "x%") AND b=1)`.
     let after_equals = f.prev.is_some_and(|(k, _)| {
         matches!(k, K::EQ | K::NE | K::LT | K::GT | K::LE | K::GE) && compares(k)
-    }) && !(f.agg && f.ends_before_comma(source, pos));
+    }) && !(f.agg && f.ends_before_comma(source, pos))
+        && !(f.filter == Filter::Due && tail(source, pos).starts_with("eval("));
     let ctx = Ctx {
         not_search: f.class != Class::Search,
         after_operator,
