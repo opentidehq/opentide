@@ -2678,4 +2678,11 @@ proof fn lemma_any_folding(q: Asked, s: Text, v: Text)
     );
 }
 
+/// `startswith` reads of a `dynamic` what `tostring` gives.
+proof fn lemma_start_of_a_dynamic(q: Asked, x: Comes, needle: Option<Value>)
+    ensures
+        read_loose(q, x, Looked::Starts, needle) == converted(q, x, Type::Dyn, Type::Str),
+{
+}
+
 } // verus!
