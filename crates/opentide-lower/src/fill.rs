@@ -230,6 +230,18 @@ proof fn lemma_has_one_more(t: formal::Json, n: nat)
 {
 }
 
+/// There is something for each hole of one more value, so for all of them.
+proof fn lemma_one_more_is_there(t: formal::Json, n: nat, given: Seq<Given>)
+    requires
+        n < breadth(t),
+        forall|hole: Hole| #[trigger] has_to(t, n, hole) ==> is_there(hole, given),
+        forall|hole: Hole| #[trigger] has(part(t, n as int), hole) ==> is_there(hole, given),
+    ensures
+        forall|hole: Hole| #[trigger] has_to(t, n + 1, hole) ==> is_there(hole, given),
+{
+    lemma_has_one_more(t, n);
+}
+
 /// An expression has the holes of the values in it, or is one itself.
 proof fn lemma_has(t: formal::Json)
     ensures
@@ -727,14 +739,7 @@ fn filled(template: &Json, given: &[Given], room: &mut usize) -> Option<Json> {
                 }
                 let next = filled(&members[i].1, given, room)?;
                 all.push((members[i].0.clone(), next));
-                proof! {
-                    assert forall|hole: Hole| #[trigger] has_to(t, (i + 1) as nat, hole)
-                        implies is_there(hole, given@) by {
-                        if !has_to(t, i as nat, hole) {
-                            assert(has(part(t, i as int), hole));
-                        }
-                    }
-                }
+                proof! { lemma_one_more_is_there(t, i as nat, given@); }
                 i += 1;
             }
             Is::Object(all)
