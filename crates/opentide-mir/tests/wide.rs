@@ -106,7 +106,7 @@ fn a_constant_of_many_keys_is_read_and_written_in_their_order() {
     let keys = sorted((0..width).map(|i| format!("k{i}")));
     let written: Vec<String> = keys
         .iter()
-        .map(|key| format!(r#""{key}":{}"#, &key[1..]))
+        .map(|key| format!(r#""{key}":{}"#, key.trim_start_matches('k')))
         .collect();
     assert!(canonical.contains(&format!(r#"{{"const":{{{}}}}}"#, written.join(","))));
 }
