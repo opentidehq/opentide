@@ -146,9 +146,9 @@ source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Er
 of = "command"
 names = ["fillnull"]
 gives = "each"
-code = "`coalesce` of the fields named, or of all where the search says which there are"
+code = "`coalesce` of the fields named, or of all where the search says which there are; without names, whether a column that a row lacks is there at all is open"
 status = "measured"
-source = 'Splunk 10.6.1: `fillnull value=0 u`: `""` stays'
+source = 'Splunk 10.6.1: `fillnull value=0 u`: `""` stays; `eval a="", b=null() | fillnull` gives no `b`, and `fillnull a b` gives it'
 
 [[row]]
 of = "command"
