@@ -14,7 +14,7 @@ Commands:
   check-toml-values  Check that `toml::Value`, `toml::Table` and `toml::map` appear in the workspace's library code only in the modules xtask/src/toml_values.rs lists (#1967)
   check-languages    Check that every query language (LanguageId::QUERY_LANGUAGES) has the artefacts of the add-language checklist, but the gaps xtask/src/languages.rs grandfathers (#2237)
   check-duties       Check that every platform of the registry has, for each duty of xtask/src/duties.rs, a test, a documented exception or a named gap
-  coverage           Check each workspace crate's line coverage against its gate (xtask/coverage.toml, plan section 5.4)
+  coverage           Hold the workspace to the coverage rule: every line runs in a test, or says why it cannot (xtask/coverage.toml, docs/internal/test-strength.md)
   conformance        Run every operation of tests/conformance/manifest.json on every corpus through the Rust, Python and Node SDKs and require byte-identical documents (UC-5.4, #839)
   corpus             Generate the heavy workspace, run the fault catalogue through the command line, report coverage (UC-0.6, #804); `corpus help` lists its commands
   lsp                For each fault kind `opentide validate` reports, the language server's published diagnostics against validate's findings (UC-2.6, #821)

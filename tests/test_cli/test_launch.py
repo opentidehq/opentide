@@ -9,6 +9,7 @@ and returns its exit code; when the engine does not load it says so and exits
 from __future__ import annotations
 
 import importlib
+import runpy
 import subprocess
 import sys
 from types import ModuleType, SimpleNamespace
@@ -113,6 +114,13 @@ def test_python_m_opentide_is_the_console_script() -> None:
     )
     assert done.returncode == 0, done.stderr
     assert done.stdout == f"opentide {opentide.__version__}\n"
+
+
+def test_the_module_exits_with_the_command_lines_code(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("opentide._cli.main", lambda: 7)
+    with pytest.raises(SystemExit) as exited:
+        runpy.run_module("opentide", run_name="__main__")
+    assert exited.value.code == 7
 
 
 def test_the_engine_carries_the_version_the_package_metadata_does() -> None:

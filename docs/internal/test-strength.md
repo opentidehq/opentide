@@ -6,7 +6,7 @@ description: How strong the verifier is — Rust line coverage per crate with it
 # Test strength
 
 > Status: **implemented** by UC-X.2; mutation testing ran once, as a time-boxed experiment (below, [#844](https://github.com/opentidehq/opentide/issues/844)),
-> plan [§5.4 "Strength"](https://github.com/opentidehq/opentide/blob/docs/unified-core-plan/docs/internal/unified-core.md#54-layered-tests). Three measures: coverage gates per
+> plan [§5.4 "Strength"](https://github.com/opentidehq/opentide/blob/docs/unified-core-plan/docs/internal/unified-core.md#54-layered-tests). Three measures: coverage floors per
 > crate, mutation testing, and the parity dashboard, retired since (UC-6.2).
 
 Coverage says which code the tests run; mutation testing says whether they would notice that code
@@ -22,64 +22,110 @@ every pull request. The README lists the targets, how to add one, how to replay 
 `OPENTIDE_FUZZ_TARGET` and `OPENTIDE_FUZZ_CORPUS`, `known.toml` and each target's `FORMAT`.
 coverage.yml sets `ARBTEST_BUDGET_MS=0`: coverage does not move with random inputs.
 
-## Coverage gates
+## Coverage
+
+**The rule** ([#5255](https://github.com/opentidehq/opentide/issues/5255), epic
+[#5254](https://github.com/opentidehq/opentide/issues/5254)): every line of code is run by a test, is
+deleted, or says beside it why it cannot run. It holds for the Rust workspace and for `src/opentide`.
+
+Coverage does not say that an answer is right. In 276 fixes of December 2026, tests had already run
+code that the fix changed. So a new test for an old line has to fail when the line is broken:
+`scripts/mutants-check.sh` tries that on Rust ([`mutants`](../../.agents/skills/mutants/SKILL.md)
+section 6 says how to write such tests).
+
+### A line no test runs
+
+Take the first of these that holds:
+
+1. **Nothing calls it, or nothing can reach it and the code reads as well without it.** Delete it.
+2. **An input reaches it.** Write the test, at the level the code is used. Most error paths are here: a
+   stand-in tenant that refuses, a file that is not there, a document that does not parse.
+3. **It cannot run.** Write the reason on a line of its own, directly above it:
+
+```rust
+match kind {
+    Kind::Rule => rule(),
+    // uncovered(unreachable): `load` returns rules only
+    _ => unreachable!(),
+}
+```
+
+A reason excuses the one statement, match arm or item below it, to its end. It may go on over the next
+comment lines. In Python the comment opens with `#`. There are three causes:
+
+| Cause | It says | Not for |
+|---|---|---|
+| `unreachable` | A type, an earlier check or an invariant rules the line out, and the compiler cannot see it. Name what does | A case that is only unlikely |
+| `process-ends` | The process is killed or replaced there, before it can write its counts | A child that exits by itself: end it normally (below) |
+| `machine` | The machine has to fail in a way no test can bring about, as a disk that fails while it is written | A file or a server that is not there, or refuses: a test can make both |
+
+There is no cause for "not tested yet": the crate's floor says how much that is. A line is not
+unreachable because it is proved: a proof says nothing of the definition it proves, and an example does.
+
+These are errors: an unknown cause, a reason of fewer than three words, a comment that looks like a
+reason and does not read as one, and, in Rust, a reason above code that runs. When a test starts to run
+a line, its reason goes.
+
+### Which lines count
+
+- **Test code does not**: the `tests`, `benches` and `examples` folders, and what `#[cfg(test)]` or
+  `#[test]` marks, a module's own file too.
+- **A line with no code of its own does not**: only brackets, `;`, `,` and `?`, or only an attribute.
+  llvm-cov counts such a line with whatever ends or expands there.
+- **The message of an `assert!` does not**, nor of its `_eq`, `_ne` and `debug_` kin. It is made only
+  when the check fails, so no passing test can run it. `panic!` and `unreachable!` count.
+- **A `const fn` does.** Where only the compiler calls it, call it from a test.
+- **A line that logs does.** Its fields are evaluated only while logging is on, so the test turns
+  logging on and reads what was written.
+- **A build script does not**, since it runs before the tests are built. Keep in `build.rs` what calls,
+  and put what decides in a module that a test can call.
+- **Code for another system does not**, since the counts are taken on Linux. The nightly's macOS and
+  Windows jobs test it.
+
+### The checks
 
 | | |
 |---|---|
-| Workflow | [`.github/workflows/coverage.yml`](https://github.com/opentidehq/opentide/blob/development/.github/workflows/coverage.yml), job **Rust coverage gates**, in CI's nightly set: nightly and on demand |
-| Policy | [`xtask/coverage.toml`](https://github.com/opentidehq/opentide/blob/development/xtask/coverage.toml) |
-| Check | `cargo xtask coverage gate --report target/coverage.json` |
-| Python | unchanged: 85% (`fail_under` in `pyproject.toml`), ci.yml's `python` job on Python 3.14 |
+| `cargo xtask coverage reasons` | Reads every reason, Python's too, and holds each crate's number of them to `[reasons]` in [`xtask/coverage.toml`](https://github.com/opentidehq/opentide/blob/development/xtask/coverage.toml). The two are equal: raise a number by hand in the change that adds the reason, and say why in the pull request; `--lower` lowers those that are too high. It runs no test and takes a second. A test of `xtask` runs it on any change to Rust, and one of the package's holds Python's reasons on any change to Python |
+| `cargo xtask coverage gate --lcov FILE` | Holds each crate to its floor, in [coverage.yml](https://github.com/opentidehq/opentide/blob/development/.github/workflows/coverage.yml)'s job **Rust coverage gates**, nightly and on demand. It also fails on a wrong reason, and on a crate with no line measured |
+| `cargo xtask coverage new --lcov FILE --base REV` | Holds each line the working tree adds to `REV` to the rule itself, whatever the crate's floor. It needs the counts of the changed crates' tests, from any number of reports (`--lcov` again), and fails on a changed crate or a new file that they say nothing of. Counts taken in this checkout before the last edit of a changed file are refused |
+| `cargo xtask fuzz-floors --base REV` | Fails a pull request that lowers a floor, unless it has the label `fuzz-floor-lowered` and gives the reason on a line that starts with `Coverage floor lowered:` |
+| Python | `fail_under = 100` in `pyproject.toml`, in ci.yml's `python` job. `pragma: no cover` excuses nothing |
+
+**Floors.** `[floor]` in `xtask/coverage.toml` holds each crate that is not at 100% to what it measured,
+in whole percent, with 0.2 points or more left under the measure. A few lines run on some nights and not on
+others (a test that draws at random, or races a clock), up to 0.1% of a large crate in five nightlies. At 100
+there is no slack: a line that only some runs reach needs a test that always reaches it. A crate without an entry is held to 100, and so is a new one. The gate's report names
+the floors that can rise: raise them in the change that adds the tests.
+
+No pull request measures Rust coverage yet: `coverage new` waits for the test shards to write counts
+([#5271](https://github.com/opentidehq/opentide/issues/5271)). Until then the nightly's floors catch what
+a change leaves out.
+
+A `[[ghost]]` entry (`crate`, `reason`) names a crate that holds only Verus ghost code, which a normal
+build erases, or no code at all. It passes only while the run measures no line of the crate.
 
 One instrumented build ([cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov)) is measured by
-two suites: every Rust test of the workspace (`cargo nextest run --workspace --profile ci`), and the
-whole Python suite, unit and end-to-end, since only Python calls the functions of the PyO3 binding
-`opentide._native` (directly, or through `opentide.analysis` and the CLI). Only the GitLab lint
-tests are left out: they need binaries the job does not install and reach no Rust. The
-gate sums each workspace member's lines (every file under its directory) and compares the sum with
-its gate:
+three suites: every Rust test of the workspace, the whole Python suite, since only Python calls the
+functions of the PyO3 binding `opentide._native`, and the Node package's tests, for the same reason.
+Only the GitLab lint tests are left out: they need binaries the job does not install and reach no Rust.
+Doctests are not measured (cargo-llvm-cov needs nightly for them).
 
-| Crate | Gate | State |
-|-------|-----:|-------|
-| `opentide-schema` | 90% | enforced since UC-1.1 ([#807](https://github.com/opentidehq/opentide/issues/807)) added the crate |
-| `opentide-workspace` | 90% | pending: UC-2.1 ([#816](https://github.com/opentidehq/opentide/issues/816)) |
-| `opentide-compile` | 90% | pending: UC-3.1 ([#823](https://github.com/opentidehq/opentide/issues/823)) |
-| `opentide-cli` | 90% | pending: UC-3.3 ([#825](https://github.com/opentidehq/opentide/issues/825)) |
-| every other member | 80% | enforced |
-
-A pending gate needs no follow-up: it applies as soon as the crate is a workspace member, so the
-change that creates the crate must already meet 90%. Rules the gate enforces on its own policy: no
-entry below the default (the gate never loosens), no entry for a crate that is neither a member nor
-names the work item that creates it, and no exclude list (a member none of whose lines were
-measured fails).
-
-Proved functions are not mutated by the nightly: a function carrying `#[verus_spec]` or
-`#[verus_verify]` in a crate `xtask/verus.toml` lists is excluded by name, generated from the source
-by `scripts/ci/nightly_mutants.py exclude-args` (never a hand list), because its contract is held
-by the proof and a surviving mutant of its body is no bug the unit tests must kill
-([#4116](https://github.com/opentidehq/opentide/issues/4116)); Verus is their oracle, in a second
-nightly run of its own ([#4122](https://github.com/opentidehq/opentide/issues/4122), "The proved
-code: spec gaps" below). An `external_body` function is trusted, not proved, and is mutated.
-
-One declaration is not an exclusion: a `[[ghost]]` entry (`crate`, `reason`) names a crate that
-holds only Verus ghost code, which a normal build erases, so no run measures a line of it
-(`opentide-spec`, [#2584](https://github.com/opentidehq/opentide/issues/2584)). It passes only
-while the run measures no line of code for the crate and fails as soon as one is measured, so a
-crate that grows executable code must drop the entry and take a gate. An entry that also has a
-gate, is repeated, or names a non-member is a policy error.
-
-Locally:
+Locally, for one crate (the workflow's step "Instrumented tests" has the whole measurement):
 
 ```bash
 cargo install cargo-llvm-cov --locked && rustup component add llvm-tools-preview
-cargo llvm-cov --workspace --fail-under-lines 80          # the Rust tests, the workspace total
-cargo llvm-cov --workspace --no-report && \
-  cargo llvm-cov report --json --summary-only --output-path target/coverage.json && \
-  cargo xtask coverage gate --report target/coverage.json  # per crate, Rust tests only
+cargo llvm-cov nextest -p opentide-kql --lcov --output-path target/lcov.info
+cargo xtask coverage new --lcov target/lcov.info --base "$(git merge-base origin/development HEAD)"
 ```
 
-The workflow's step "Instrumented tests" is the full measurement, the Python suite included; run its commands to reproduce it. Doctests are not measured (cargo-llvm-cov needs nightly
-for them).
+To see what a whole crate misses, take a nightly's report (the artifact `rust-coverage`) and check out
+the commit it measured. `--measured-in` says where the tests ran:
+
+```bash
+cargo xtask coverage gate --lcov lcov.info --list opentide-kql \
+  --measured-in /home/runner/work/opentide/opentide
+```
 
 A child process the tests start counts only when it exits normally: a killed process writes no
 profile. The language server's test client therefore ends its server with `exit` and waits for it
@@ -88,7 +134,7 @@ and `opentide-lsp` measured 66.8% instead of 91.8%.
 
 ## Fuzz reach
 
-How deep the fuzz targets reach into each crate, as lines, measured the way the coverage gates
+How deep the fuzz targets reach into each crate, as lines, measured the way coverage
 are (epic [#2759](https://github.com/opentidehq/opentide/issues/2759), #2763). The nightly runs it
 (#2764); nothing here runs on a pull request.
 
@@ -110,8 +156,7 @@ are (epic [#2759](https://github.com/opentidehq/opentide/issues/2759), #2763). T
 - **The gate**: `[fuzz] ratchet = 2` lets a crate's reach fall at most 2 points (of its share of
   lines, compared exactly) below the previous `reach.json`; `[fuzz.floor]` gives each crate a floor
   in percent that starts at the first measured value, rounded down, and only rises: raise it in
-  the change that raises the reach, never lower it. "Floors only rise" is a review rule: no check compares the table with the base
-  branch, so a pull request that lowers a floor is refused in review. A crate that has a floor, or was measured
+  the change that raises the reach, never lower it. `cargo xtask fuzz-floors` fails a pull request that lowers one. A crate that has a floor, or was measured
   before, and has no line measured now fails (the replay no longer reaches it).
 - **The gaps** are a set difference, per line: lines in the suite's `lcov.info` (coverage.yml
   uploads it as `rust-coverage`) that ran, minus the lines `reach.json` says the replay ran. Files
@@ -128,6 +173,14 @@ The grown corpus is never committed: the nightly carries it as a workflow artifa
 through `OPENTIDE_FUZZ_CORPUS` (`--corpus`).
 
 ## Mutation testing
+
+Proved functions are not mutated by the nightly: a function carrying `#[verus_spec]` or
+`#[verus_verify]` in a crate `xtask/verus.toml` lists is excluded by name, generated from the source
+by `scripts/ci/nightly_mutants.py exclude-args` (never a hand list), because its contract is held
+by the proof and a surviving mutant of its body is no bug the unit tests must kill
+([#4116](https://github.com/opentidehq/opentide/issues/4116)); Verus is their oracle, in a second
+nightly run of its own ([#4122](https://github.com/opentidehq/opentide/issues/4122), "The proved
+code: spec gaps" below). An `external_body` function is trusted, not proved, and is mutated.
 
 Mutation testing ran once over two whole crates, as a time-boxed experiment (#844, November
 2026), to measure how strong the tests of `opentide-schema` and `opentide-workspace` are and to

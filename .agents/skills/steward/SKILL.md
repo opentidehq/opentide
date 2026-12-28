@@ -31,8 +31,8 @@ Serial output is easier to read: `PYTEST_WORKERS=0 scripts/ci-local.sh`.
 - **Only under xdist** (the `python` job runs the E2E suite with workers) — run the file; then `PYTEST_WORKERS=0` on the single test. A
   test that passes serially and fails under xdist leaks global state (registry caches,
   `os.environ` flags such as `DEPLOYMENT_ERROR_RAISED`, cwd) — fix the leak, don't pin order.
-- **Coverage gate** — the gate reads the 3.14 cell. Cover the new lines; do not add
-  `pragma: no cover` to code that can be tested or widen `[tool.coverage.run].omit`.
+- **Coverage gate** — the gate reads the 3.14 cell. Test the new lines, and only for one
+  that cannot run give the reason ([the rule](../../../docs/internal/test-strength.md#coverage)).
 - **Snapshot (syrupy) failures** — update with `--snapshot-update` only when the output
   change is the intended one, and say so in the commit body.
 - **ty after a ty bump** — usually a rule rename; see [`uv`](../uv/SKILL.md) "Dependency upgrades".
