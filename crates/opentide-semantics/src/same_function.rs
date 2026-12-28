@@ -494,8 +494,153 @@ pub proof fn lemma_function(r: Readers, q: Readers, j: Json)
     }
 }
 
+} // verus!
+
+/// What a call of each function holds is only its options: none of them is `row`.
+///
+/// One lemma for each function, with its own keys' letters, as `same!` does:
+/// one lemma for all of them put every letter's distinctness before the solver
+/// in each of 28 branches and ran past its limit on arm64 macOS.
+#[cfg(verus_keep_ghost)]
+macro_rules! no_row {
+    (
+        $(#[$doc:meta])*
+        $lemma:ident($r:ident, $j:ident) of $form:ident, keys [$($key:literal)*] $(, reveal $opaque:ident)?
+    ) => {
+        verus! {
+
+        $(#[$doc])*
+        #[verifier::spinoff_prover]
+        pub proof fn $lemma($r: Readers, $j: Json)
+            requires
+                $form($r, $j) is Some,
+            ensures
+                !has_key($j, "row"@),
+        {
+            $( reveal($opaque); )?
+            letters!["args" "at" "call" "lists" "row" "via" "written" $($key)*];
+            lemma_lacks($j, call_keys(seq![$($key@),*]), "row"@);
+        }
+
+        }
+    };
+}
+no_row! {
+    /// `lower`.
+    lemma_no_row_lower(r, j) of lower_form, keys ["case"], reveal lower_form
+}
+no_row! {
+    /// `upper`.
+    lemma_no_row_upper(r, j) of upper_form, keys ["case"], reveal upper_form
+}
+no_row! {
+    /// `length`.
+    lemma_no_row_length(r, j) of length_form, keys ["unit"], reveal length_form
+}
+no_row! {
+    /// `substring`.
+    lemma_no_row_substring(r, j) of substring_form, keys ["unit"], reveal substring_form
+}
+no_row! {
+    /// `concat`.
+    lemma_no_row_concat(r, j) of concat_form, keys ["missing"], reveal concat_form
+}
+no_row! {
+    /// `trim`.
+    lemma_no_row_trim(r, j) of trim_form, keys ["chars" "side"], reveal trim_form
+}
+no_row! {
+    /// `replace`.
+    lemma_no_row_replace(r, j) of replace_form, keys ["dialect" "flags" "case" "first"], reveal replace_form
+}
+no_row! {
+    /// `capture`.
+    lemma_no_row_capture(r, j) of capture_form, keys ["pattern" "dialect" "case" "flags" "group" "no_match" "all" "max"], reveal capture_form
+}
+no_row! {
+    /// `truncate`.
+    lemma_no_row_truncate(r, j) of truncate_form, keys ["max" "unit" "past"], reveal truncate_form
+}
+no_row! {
+    /// `cast`.
+    lemma_no_row_cast(r, j) of cast_form, keys ["to" "on_fail" "unit" "fraction"], reveal cast_form
+}
+no_row! {
+    /// `divide`.
+    lemma_no_row_divide(r, j) of divide_form, keys ["result"], reveal divide_form
+}
+no_row! {
+    /// `modulo`.
+    lemma_no_row_modulo(r, j) of modulo_form, keys ["result"], reveal modulo_form
+}
+no_row! {
+    /// `log`.
+    lemma_no_row_log(r, j) of log_form, keys ["base"], reveal log_form
+}
+no_row! {
+    /// `round`.
+    lemma_no_row_round(r, j) of round_form, keys ["half" "digits"], reveal round_form
+}
+no_row! {
+    /// `coalesce`.
+    lemma_no_row_coalesce(r, j) of coalesce_form, keys ["empty"], reveal coalesce_form
+}
+no_row! {
+    /// `bin`.
+    lemma_no_row_bin(r, j) of bin_form, keys ["width" "origin"], reveal bin_form
+}
+no_row! {
+    /// `date_diff`.
+    lemma_no_row_date_diff(r, j) of date_diff_form, keys ["unit" "count" "zone"], reveal date_diff_form
+}
+no_row! {
+    /// `date_part`.
+    lemma_no_row_date_part(r, j) of date_part_form, keys ["part" "zone"], reveal date_part_form
+}
+no_row! {
+    /// `format_time`.
+    lemma_no_row_format_time(r, j) of format_time_form, keys ["format" "zone"], reveal format_time_form
+}
+no_row! {
+    /// `parse_time`.
+    lemma_no_row_parse_time(r, j) of parse_time_form, keys ["format" "zone" "on_fail"], reveal parse_time_form
+}
+no_row! {
+    /// `format_number`.
+    lemma_no_row_format_number(r, j) of format_number_form, keys ["base" "width" "decimals" "case" "separator" "negative"], reveal format_number_form
+}
+no_row! {
+    /// `parse_json`.
+    lemma_no_row_parse_json(r, j) of parse_json_form, keys ["on_fail"], reveal parse_json_form
+}
+no_row! {
+    /// `list_map`.
+    lemma_no_row_list_map(r, j) of list_map_form, keys ["as" "do"], reveal list_map_form
+}
+no_row! {
+    /// `list_filter`.
+    lemma_no_row_list_filter(r, j) of list_filter_form, keys ["as" "where"], reveal list_filter_form
+}
+no_row! {
+    /// `url_decode`.
+    lemma_no_row_url_decode(r, j) of url_decode_form, keys ["plus" "on_fail" "charset"], reveal url_decode_form
+}
+no_row! {
+    /// `base64_decode`.
+    lemma_no_row_base64_decode(r, j) of base64_decode_form, keys ["on_fail" "charset"]
+}
+no_row! {
+    /// `hex_decode`.
+    lemma_no_row_hex_decode(r, j) of hex_decode_form, keys ["on_fail" "charset"], reveal hex_decode_form
+}
+no_row! {
+    /// `hash`.
+    lemma_no_row_hash(r, j) of hash_form, keys ["algorithm"], reveal hash_form
+}
+
+verus! {
+
 /// No function has a key `row`.
-#[verifier::rlimit(20)]
 #[verifier::spinoff_prover]
 pub proof fn lemma_call_is_no_row(r: Readers, j: Json)
     requires
@@ -504,110 +649,64 @@ pub proof fn lemma_call_is_no_row(r: Readers, j: Json)
         !has_key(j, "row"@),
 {
     reveal(function_form);
-    letters!["algorithm" "all" "args" "as" "at" "base" "call" "case" "chars" "charset" "count" "decimals" "dialect" "digits" "do" "empty" "first" "flags" "format" "fraction" "group" "half" "lists" "max" "missing" "negative" "no_match" "on_fail" "origin" "part" "past" "pattern" "plus" "result" "row" "separator" "side" "to" "unit" "via" "where" "width" "written" "zone"];
+    letters!["args" "at" "call" "lists" "row" "via" "written"];
     let name = get(j, "call"@)->0->Str_0;
     if name == "lower"@ {
-        reveal(lower_form);
-        lemma_lacks(j, call_keys(seq!["case"@]), "row"@);
+        lemma_no_row_lower(r, j);
     } else if name == "upper"@ {
-        reveal(upper_form);
-        lemma_lacks(j, call_keys(seq!["case"@]), "row"@);
+        lemma_no_row_upper(r, j);
     } else if name == "length"@ {
-        reveal(length_form);
-        lemma_lacks(j, call_keys(seq!["unit"@]), "row"@);
+        lemma_no_row_length(r, j);
     } else if name == "substring"@ {
-        reveal(substring_form);
-        lemma_lacks(j, call_keys(seq!["unit"@]), "row"@);
+        lemma_no_row_substring(r, j);
     } else if name == "concat"@ {
-        reveal(concat_form);
-        lemma_lacks(j, call_keys(seq!["missing"@]), "row"@);
+        lemma_no_row_concat(r, j);
     } else if name == "trim"@ {
-        reveal(trim_form);
-        lemma_lacks(j, call_keys(seq!["chars"@, "side"@]), "row"@);
+        lemma_no_row_trim(r, j);
     } else if name == "replace"@ {
-        reveal(replace_form);
-        lemma_lacks(j, call_keys(seq!["dialect"@, "flags"@, "case"@, "first"@]), "row"@);
+        lemma_no_row_replace(r, j);
     } else if name == "capture"@ {
-        reveal(capture_form);
-        lemma_lacks(
-            j,
-            call_keys(
-                seq![
-                    "pattern"@,
-                    "dialect"@,
-                    "case"@,
-                    "flags"@,
-                    "group"@,
-                    "no_match"@,
-                    "all"@,
-                    "max"@,
-                ],
-            ),
-            "row"@,
-        );
+        lemma_no_row_capture(r, j);
     } else if name == "truncate"@ {
-        reveal(truncate_form);
-        lemma_lacks(j, call_keys(seq!["max"@, "unit"@, "past"@]), "row"@);
+        lemma_no_row_truncate(r, j);
     } else if name == "cast"@ {
-        reveal(cast_form);
-        lemma_lacks(j, call_keys(seq!["to"@, "on_fail"@, "unit"@, "fraction"@]), "row"@);
+        lemma_no_row_cast(r, j);
     } else if name == "divide"@ {
-        reveal(divide_form);
-        lemma_lacks(j, call_keys(seq!["result"@]), "row"@);
+        lemma_no_row_divide(r, j);
     } else if name == "modulo"@ {
-        reveal(modulo_form);
-        lemma_lacks(j, call_keys(seq!["result"@]), "row"@);
+        lemma_no_row_modulo(r, j);
     } else if name == "log"@ {
-        reveal(log_form);
-        lemma_lacks(j, call_keys(seq!["base"@]), "row"@);
+        lemma_no_row_log(r, j);
     } else if name == "round"@ {
-        reveal(round_form);
-        lemma_lacks(j, call_keys(seq!["half"@, "digits"@]), "row"@);
+        lemma_no_row_round(r, j);
     } else if name == "coalesce"@ {
-        reveal(coalesce_form);
-        lemma_lacks(j, call_keys(seq!["empty"@]), "row"@);
+        lemma_no_row_coalesce(r, j);
     } else if name == "bin"@ {
-        reveal(bin_form);
-        lemma_lacks(j, call_keys(seq!["width"@, "origin"@]), "row"@);
+        lemma_no_row_bin(r, j);
     } else if name == "date_diff"@ {
-        reveal(date_diff_form);
-        lemma_lacks(j, call_keys(seq!["unit"@, "count"@, "zone"@]), "row"@);
+        lemma_no_row_date_diff(r, j);
     } else if name == "date_part"@ {
-        reveal(date_part_form);
-        lemma_lacks(j, call_keys(seq!["part"@, "zone"@]), "row"@);
+        lemma_no_row_date_part(r, j);
     } else if name == "format_time"@ {
-        reveal(format_time_form);
-        lemma_lacks(j, call_keys(seq!["format"@, "zone"@]), "row"@);
+        lemma_no_row_format_time(r, j);
     } else if name == "parse_time"@ {
-        reveal(parse_time_form);
-        lemma_lacks(j, call_keys(seq!["format"@, "zone"@, "on_fail"@]), "row"@);
+        lemma_no_row_parse_time(r, j);
     } else if name == "format_number"@ {
-        reveal(format_number_form);
-        lemma_lacks(
-            j,
-            call_keys(seq!["base"@, "width"@, "decimals"@, "case"@, "separator"@, "negative"@]),
-            "row"@,
-        );
+        lemma_no_row_format_number(r, j);
     } else if name == "parse_json"@ {
-        reveal(parse_json_form);
-        lemma_lacks(j, call_keys(seq!["on_fail"@]), "row"@);
+        lemma_no_row_parse_json(r, j);
     } else if name == "list_map"@ {
-        reveal(list_map_form);
-        lemma_lacks(j, call_keys(seq!["as"@, "do"@]), "row"@);
+        lemma_no_row_list_map(r, j);
     } else if name == "list_filter"@ {
-        reveal(list_filter_form);
-        lemma_lacks(j, call_keys(seq!["as"@, "where"@]), "row"@);
+        lemma_no_row_list_filter(r, j);
     } else if name == "url_decode"@ {
-        reveal(url_decode_form);
-        lemma_lacks(j, call_keys(seq!["plus"@, "on_fail"@, "charset"@]), "row"@);
+        lemma_no_row_url_decode(r, j);
     } else if name == "base64_decode"@ {
-        lemma_lacks(j, call_keys(seq!["on_fail"@, "charset"@]), "row"@);
+        lemma_no_row_base64_decode(r, j);
     } else if name == "hex_decode"@ {
-        reveal(hex_decode_form);
-        lemma_lacks(j, call_keys(seq!["on_fail"@, "charset"@]), "row"@);
+        lemma_no_row_hex_decode(r, j);
     } else if name == "hash"@ {
-        reveal(hash_form);
-        lemma_lacks(j, call_keys(seq!["algorithm"@]), "row"@);
+        lemma_no_row_hash(r, j);
     } else {
         lemma_lacks(j, call_keys(Seq::empty()), "row"@);
     }

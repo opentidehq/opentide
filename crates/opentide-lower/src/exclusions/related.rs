@@ -338,7 +338,7 @@ proof fn lemma_shared(whole: Json, one: Json, other: Json, c: Predicate, e: Pred
 
 /// The three nodes that can be taken apart are written as such.
 #[verifier::rlimit(60)]
-proof fn lemma_node(j: Json, p: Plan)
+pub(super) proof fn lemma_node(j: Json, p: Plan)
     requires
         says_plan(j, p),
     ensures
