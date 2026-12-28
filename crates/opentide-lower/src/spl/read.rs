@@ -62,12 +62,23 @@ fn stage(of: &Node, first: bool, places: &Places<'_>) -> Stage {
         )),
         K::MACRO_CALL => bare(Does::Macro(called(of))),
         _ => {
+            let by_words = is_listed(of.kind());
             let options = options(of).into_iter().map(|(name, option)| Opt {
                 name,
-                value: value(&option),
+                value: if by_words {
+                    argument_name(&after_equals(&text(&option)))
+                } else {
+                    value(&option)
+                },
                 joins: joins(&option),
             });
-            (given(of), options.collect(), does(&name, of, first, places))
+            // Parts that are one word to Splunk say something else alone.
+            let does = if by_words && cut_apart(of) {
+                Does::Unread
+            } else {
+                does(&name, of, first, places)
+            };
+            (given(of), options.collect(), does)
         }
     };
     Stage {
@@ -126,12 +137,14 @@ fn does(name: &str, of: &Node, first: bool, places: &Places<'_>) -> Does {
         "head" | "tail" => Does::Head(cut(of)),
         "sort" => Does::Sort(sort(of)),
         "dedup" => Does::Dedup(dedup(of)),
-        "makemv" => Does::Makemv(Makemv {
-            by: value_after(of, K::DELIM_KW),
-            field: listed_field(of),
-        }),
+        "makemv" => Does::Makemv(makemv(of)),
         "nomv" => Does::Nomv(arguments(of).first().map(self::name)),
-        "mvexpand" => Does::Mvexpand(first_name(of).map(|n| self::name(&n))),
+        "mvexpand" => Does::Mvexpand(
+            words_of(of)
+                .iter()
+                .find(|w| is_name(w))
+                .and_then(|w| field(w)),
+        ),
         "append" => Does::Append(appended(of, places)),
         "join" => {
             let names = of
@@ -768,25 +781,109 @@ fn tstats(of: &Node, places: &Places<'_>) -> Tstats {
 /// The names a stage lists, `None` where one is no name.
 // unproved(library): it walks the parser's tree
 fn listed(of: &Node) -> Option<Vec<String>> {
-    of.children()
-        .filter(|n| !matches!(n.kind(), K::COMMAND_OPTION | K::DEDUP_OPTION))
-        .map(|n| match n.kind() {
-            K::IDENTIFIER | K::STR | K::GLOB => Some(name(&n)),
-            _ => None,
+    words_of(of)
+        .iter()
+        .filter(|w| {
+            !w.iter()
+                .any(|n| matches!(n.kind(), K::COMMAND_OPTION | K::DEDUP_OPTION))
         })
+        .map(|w| written(w))
         .collect()
 }
 
 /// `a as b`: the two names of an item.
 // unproved(library): it walks the parser's tree
 fn pair(of: &Node) -> Option<(String, String)> {
-    match nodes(of).as_slice() {
+    // A macro alone is no item, whatever it holds.
+    if of.kind() != K::RENAME_ITEM {
+        return None;
+    }
+    match words_of(of).as_slice() {
         // `count(x)` is a column's name. A condition is none, and would be lost.
-        [old, new] if has(of, K::AS_KW) && ![old, new].into_iter().any(joins) => {
-            Some((name(old), name(new)))
+        [old, new] if has(of, K::AS_KW) && !old.iter().chain(new).any(joins) => {
+            Some((written(old)?, written(new)?))
         }
         _ => None,
     }
+}
+
+// ---- The words of a table command ----
+
+/// Whether a command reads its arguments as words that end at a blank or a
+/// comma.
+// unproved(library): it walks the parser's tree
+fn is_listed(of: K) -> bool {
+    matches!(
+        of,
+        K::TABLE_COMMAND
+            | K::FIELDS_COMMAND
+            | K::RENAME_COMMAND
+            | K::DEDUP_COMMAND
+            | K::SORT_COMMAND
+            | K::HEAD_COMMAND
+            | K::TAIL_COMMAND
+            | K::REX_COMMAND
+            | K::FILLNULL_COMMAND
+            | K::MVEXPAND_COMMAND
+            | K::MAKEMV_COMMAND
+    )
+}
+
+/// The children of a node, those that touch together: the parser cuts a word at
+/// a quote, `"a"b`, and Splunk reads on to a blank or a comma.
+// unproved(library): it walks the parser's tree
+fn words_of(of: &Node) -> Vec<Vec<Node>> {
+    let mut words: Vec<Vec<Node>> = Vec::new();
+    for node in of.children() {
+        match words.last_mut() {
+            Some(word) if word.last().is_some_and(|last| touch(last, &node)) => word.push(node),
+            _ => words.push(vec![node]),
+        }
+    }
+    words
+}
+
+/// Whether nothing stands between a node and the next.
+// unproved(library): it walks the parser's tree
+fn touch(first: &Node, then: &Node) -> bool {
+    first.text_range().end() == then.text_range().start()
+        && !first.text().to_string().ends_with(char::is_whitespace)
+        && !then.text().to_string().starts_with(char::is_whitespace)
+}
+
+/// Whether a word is made of names alone.
+// unproved(library): it walks the parser's tree
+fn is_name(word: &[Node]) -> bool {
+    word.iter()
+        .all(|n| matches!(n.kind(), K::IDENTIFIER | K::STR | K::GLOB))
+}
+
+/// The name a word writes, a wildcard too; none where a part of it is no name,
+/// or a macro that nobody gave stands in it.
+// unproved(library): it walks the parser's tree
+fn written(word: &[Node]) -> Option<String> {
+    let macros = word.iter().any(|n| {
+        n.descendants_with_tokens()
+            .any(|e| e.kind() == K::MACRO_TOKEN)
+    });
+    if macros || !is_name(word) {
+        return None;
+    }
+    Some(argument_name(&word.iter().map(text).collect::<String>()))
+}
+
+/// The name of a word that names one field: none for a wildcard.
+// unproved(library): it walks the parser's tree
+fn field(word: &[Node]) -> Option<String> {
+    let glob = word.iter().any(|n| n.kind() == K::GLOB);
+    written(word).filter(|_| !glob)
+}
+
+/// Whether a command has a word of several parts that are not all names, such
+/// as `value="x"a`, which is the value `xa`.
+// unproved(library): it walks the parser's tree
+fn cut_apart(of: &Node) -> bool {
+    words_of(of).iter().any(|w| w.len() > 1 && !is_name(w))
 }
 
 // unproved(library): it walks the parser's tree
@@ -802,14 +899,26 @@ fn tested(of: &Node) -> Option<Tested> {
     }
 }
 
-/// What the one pattern of a `rex` holds between its quotes.
+/// What the one pattern of a `rex` holds: what is between its quotes, or all of
+/// one without quotes. Splunk reads a backslash the same in both.
 // unproved(library): it walks the parser's tree
 fn pattern(of: &Node) -> Option<String> {
-    let strings: Vec<Node> = of.children().filter(|n| n.kind() == K::STR).collect();
-    let [pattern] = strings.as_slice() else {
+    let patterns: Vec<Node> = of
+        .children()
+        .filter(|n| matches!(n.kind(), K::STR | K::SEARCH_WORD))
+        .collect();
+    let [pattern] = patterns.as_slice() else {
         return None;
     };
-    quoted(&text(pattern)).map(|(inside, _)| inside.to_owned())
+    let written = text(pattern);
+    if pattern.kind() == K::STR {
+        return quoted(&written).map(|(inside, _)| inside.to_owned());
+    }
+    // A text or a macro inside a word is read in a way of its own.
+    let other = pattern
+        .descendants_with_tokens()
+        .any(|e| matches!(e.kind(), K::STRING_TOKEN | K::MACRO_TOKEN));
+    (!other && !written.contains(['"', '`'])).then_some(written)
 }
 
 // unproved(library): it walks the parser's tree
@@ -850,9 +959,9 @@ fn sort_key(item: &Node) -> Option<SortKey> {
         let [how, name] = parts.as_slice() else {
             return None;
         };
-        (Some(word(how)), self::name(name))
+        (Some(word(how)), field(std::slice::from_ref(name))?)
     } else {
-        (None, self::name(&inner))
+        (None, field(std::slice::from_ref(&inner))?)
     };
     Some(SortKey {
         sign,
@@ -870,37 +979,47 @@ fn dedup(of: &Node) -> Dedup {
         keys: Vec::new(),
         number: child(of, K::NUMBER).map(|n| text(&n)),
     };
-    for part in of.children() {
-        match part.kind() {
-            K::IDENTIFIER | K::STR => found.names.push(name(&part)),
-            K::SORT_ITEM => found.keys.push(sort_key(&part)),
-            K::NUMBER | K::DEDUP_OPTION => {}
-            _ => found.other = true,
+    for word in words_of(of) {
+        match word.first().map(Node::kind) {
+            Some(K::SORT_ITEM) => found.keys.extend(word.iter().map(sort_key)),
+            Some(K::NUMBER | K::DEDUP_OPTION) => {}
+            _ => match field(&word) {
+                Some(name) => found.names.push(name),
+                None => found.other = true,
+            },
         }
     }
     found
 }
 
-/// The field of a `makemv`: its last name, after the text of its `delim`.
+/// What `makemv` says: its field is its last name that is not the delimiter.
 // unproved(library): it walks the parser's tree
-fn listed_field(of: &Node) -> Option<String> {
-    of.children()
-        .filter(|n| matches!(n.kind(), K::IDENTIFIER | K::STR))
-        .last()
-        .map(|n| name(&n))
+fn makemv(of: &Node) -> Makemv {
+    let by = value_after(of, K::DELIM_KW);
+    let field = words_of(of)
+        .iter()
+        .rfind(|w| is_name(w) && w.first() != by.as_ref())
+        .and_then(|w| field(w));
+    let by = by.filter(|n| {
+        matches!(
+            n.kind(),
+            K::STR | K::IDENTIFIER | K::NUMBER | K::SEARCH_WORD | K::GLOB
+        )
+    });
+    Makemv {
+        by: by.map(|n| argument_name(&text(&n))),
+        field,
+    }
 }
 
-/// The text after a word of a stage and its `=`.
+/// The node after a word of a stage and its `=`.
 // unproved(library): it walks the parser's tree
-fn value_after(of: &Node, word: K) -> Option<String> {
+fn value_after(of: &Node, word: K) -> Option<Node> {
     let mut parts = of
         .children_with_tokens()
         .skip_while(|e| e.kind() != word)
         .skip(1);
-    parts
-        .find_map(|e| e.into_node())
-        .filter(|n| matches!(n.kind(), K::STR | K::IDENTIFIER))
-        .map(|n| name(&n))
+    parts.find_map(|e| e.into_node())
 }
 
 /// The pipeline of the subsearch that `append` and `join` take.
@@ -1074,6 +1193,26 @@ pub(super) fn written_name(written: &str) -> String {
     }
 }
 
+/// The name or value that a word of a table command writes: a double quote is
+/// no part of it wherever it stands, `\"` is a quote and `\\` a backslash, and
+/// any other backslash stands for itself (measured).
+// unproved(pending #5244)
+fn argument_name(written: &str) -> String {
+    let mut out = String::with_capacity(written.len());
+    let mut rest = written.chars().peekable();
+    while let Some(c) = rest.next() {
+        match (c, rest.peek().copied()) {
+            ('\\', Some(next @ ('\\' | '"'))) => {
+                out.push(next);
+                rest.next();
+            }
+            ('"', _) => {}
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
 /// The options of a stage, `name=value`, wherever they stand in it.
 // unproved(library): it walks the parser's tree
 fn options(of: &Node) -> Vec<(String, Node)> {
@@ -1107,11 +1246,18 @@ fn value(option: &Node) -> String {
 /// What stands after the `=` of an option.
 // unproved(pending #5244)
 fn after_sign(written: &str) -> String {
-    let value = written.split_once('=').map_or("", |(_, v)| v).trim();
-    match quoted(value) {
+    let value = after_equals(written);
+    match quoted(&value) {
         Some((inside, '"')) => unescaped(inside),
-        _ => value.to_owned(),
+        _ => value,
     }
+}
+
+/// What stands after the `=` of an option, as it is written.
+// unproved(pending #5244)
+fn after_equals(written: &str) -> String {
+    let value = written.split_once('=').map_or("", |(_, v)| v);
+    value.trim().to_owned()
 }
 
 /// `t`, `true` and `1`, or `f`, `false` and `0`.
