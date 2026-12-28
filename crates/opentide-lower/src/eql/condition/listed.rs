@@ -2,6 +2,8 @@
 
 #[cfg(verus_keep_ghost)]
 use super::connected::answers;
+#[cfg(verus_keep_ghost)]
+use super::asked::followed;
 use super::kinds::{Kind, as_indexed, converted, is_fraction};
 use super::script::{Number, signed, whole};
 use super::{
@@ -15,7 +17,7 @@ use crate::eql::meaning::values::type_in;
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::{java_differs, matches_all, one_text_in, squashed};
 #[cfg(verus_keep_ghost)]
-use crate::eql::meaning::{self, Asked};
+use crate::eql::meaning::{self, Asked, asked};
 use crate::eql::value::{Folded, Literal, expression, folded, glob, wild};
 use crate::esql::value::Ty;
 #[cfg(verus_keep_ghost)]
@@ -459,12 +461,37 @@ impl Lower<'_> {
     }
 
     /// A lookup that a box says.
-    // unproved(pending #5241)
+    #[verus_spec(r =>
+        ensures
+            followed(*old(self), *final(self)),
+            forall|q: Asked, w: World, at: Scope|
+                #![trigger old(self).fits(q, w, at)]
+                old(self).fits(q, w, at) ==> true_when(
+                    w,
+                    r,
+                    at,
+                    asked(q, text_of_how(how, false), old(self).asking),
+                ),
+    )]
     pub(super) fn boxed_lookup(&mut self, how: How, values: &[Expr]) -> Predicate {
-        for value in values {
-            self.value(value);
+        // What they read is not in the box: this notes each column that the event has.
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= values@.len(),
+                followed(*old(self), *self),
+            decreases values@.len() - i,
+        ))]
+        while i < values.len() {
+            self.value(&values[i]);
+            i += 1;
         }
-        self.boxed_part(how_text(how))
+        let r = self.boxed_part(how_text(how));
+        proof! {
+            assert forall|q: Asked, w: World, at: Scope| #[trigger] old(self).fits(q, w, at)
+                implies self.fits(q, w, at) by {}
+        }
+        r
     }
 
     /// Whether a value matches one of some regular expressions. `None` where no
