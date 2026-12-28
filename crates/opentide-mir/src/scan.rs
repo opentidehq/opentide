@@ -8,7 +8,7 @@ use opentide_semantics::part::{Part, plan};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Fate, Scope as Sees, Table, each_row};
+use opentide_semantics::env::{Fate, Scope as Sees, Stop, Table, each_row};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::equation::{saying, scan_is};
 #[cfg(verus_keep_ghost)]
@@ -42,7 +42,7 @@ use crate::ordered::rows_ordered;
 use crate::ordered::{all_stood, to_stood};
 use crate::plans::table;
 #[cfg(verus_keep_ghost)]
-use crate::plans::{Node, is_node, is_table, lemma_node, makes};
+use crate::plans::{Node, after_dropped, is_beside, is_table, lemma_beside, makes};
 use crate::rows;
 #[cfg(verus_keep_ghost)]
 use crate::rows::{lemma_no_rows, rows_give, to_table};
@@ -90,6 +90,19 @@ spec fn of_scanned(p: Plan, table: Table, of: Seq<Seq<int>>, state: Record) -> F
     |f: World, s: Sees| |g: int| scanned_in(f, p, table, of[g], state, s)
 }
 
+/// What stands beside the input of a `scan`: the state it begins with.
+spec fn scan_beside(p: Plan) -> spec_fn(World, Sees) -> Fate<Record> {
+    |f: World, s: Sees|
+        match p {
+            Plan::Scan { state, .. } => formal_set(
+                Seq::empty(),
+                sets(f, columns_of(state)),
+                s.part(9).part(1),
+            ),
+            _ => arbitrary(),
+        }
+}
+
 /// `scan`.
 spec fn scan_node(p: Plan) -> Node {
     |rows: Table|
@@ -113,11 +126,12 @@ spec fn scan_node(p: Plan) -> Node {
 #[verifier::spinoff_prover]
 proof fn lemma_scan_node(w: Here, at: Scope, p: Plan)
     ensures
-        p matches Plan::Scan { input, .. } ==> is_node(
+        p matches Plan::Scan { input, .. } ==> is_beside(
             w,
             at,
             plan_of(p),
             plan_of(*input),
+            scan_beside(p),
             scan_node(p),
         ),
 {
@@ -127,6 +141,7 @@ proof fn lemma_scan_node(w: Here, at: Scope, p: Plan)
             plan_of(p),
             s,
         ) == match formal_table(f, plan_of(*input), s.part(0)) {
+            Err(Stop::Row) => after_dropped(scan_beside(p)(f, s)),
             Err(stop) => Err(stop),
             Ok(rows) => scan_node(p)(rows)(f, s),
         } by {
@@ -337,6 +352,48 @@ fn of_partitions(
     Ok(out)
 }
 
+/// Why a `scan` whose input drops the row ends.
+#[verus_verify(spinoff_prover)]
+#[verus_spec(r =>
+    requires
+        all_held(*w, plan(plan_of(*p))),
+        p is Scan,
+    ensures
+        forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
+            *w,
+            Err::<Table, Ended>(r),
+            #[trigger] after_dropped(scan_beside(*p)(f, s)),
+        ),
+    decreases w.left, *p, 5nat,
+)]
+fn scan_dropped(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Ended {
+    let Plan::Scan { state, .. } = p else {
+        return Ended::Lacks(Lacks::Module);
+    };
+    proof! { lemma_plan(module_of(*w.module), *p); }
+    proof! {
+        lemma_opens(*w, Part::Plan(plan_of(*p)), Seq::empty());
+        broadcast use lemma_open_both;
+    }
+    let empty: Row = Vec::new();
+    let start = stirred::row_set(w, &empty, state, at);
+    proof_decl! { let ghost first = to_row(start); }
+    proof! {
+        assert(record_of(empty) =~= Seq::empty());
+        assert forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) implies agrees(
+            *w,
+            first,
+            scan_beside(*p)(f, s),
+        ) by {
+            assert(is_here(*w, at, f, s.part(9).part(1)));
+        }
+    }
+    match start {
+        Ok(_) => Ended::Row,
+        Err(why) => why,
+    }
+}
+
 /// The same, over the rows of the input.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
@@ -440,17 +497,25 @@ pub(crate) fn scan(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, E
     proof! { lemma_scan_node(*w, at, *p); }
     let rows = match table(w, input, at) {
         Ok(rows) => rows,
-        Err(why) => {
+        Err(dropped) => {
+            proof_decl! { let ghost found = Err::<Vec<Line>, Ended>(dropped); }
+            let why = if matches!(dropped, Ended::Row) {
+                scan_dropped(w, p, at)
+            } else {
+                dropped
+            };
             proof! {
-                lemma_node(
-                    *w, at, plan_of(*p), plan_of(**input), scan_node(*p), Err(why), Err(why));
+                lemma_beside(
+                    *w, at, plan_of(*p), plan_of(**input), scan_beside(*p), scan_node(*p),
+                    found, Err(why));
             }
             return Err(why);
         }
     };
     let r = scan_made(w, p, &rows, at);
     proof! {
-        lemma_node(*w, at, plan_of(*p), plan_of(**input), scan_node(*p), Ok(rows), r);
+        lemma_beside(
+            *w, at, plan_of(*p), plan_of(**input), scan_beside(*p), scan_node(*p), Ok(rows), r);
     }
     r
 }

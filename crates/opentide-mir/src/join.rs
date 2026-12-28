@@ -8,7 +8,9 @@ use opentide_semantics::part::{Part, plan};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Fate, Scope as Sees, Stop, Table, Tuple, each, each_row, taken};
+use opentide_semantics::env::{
+    Fate, Scope as Sees, Stop, Table, Tuple, both as formal_both, each, each_row, taken,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::equation::join_is;
 #[cfg(verus_keep_ghost)]
@@ -32,7 +34,7 @@ use opentide_semantics::words::{Clash, JoinKind, ListKey, MissingKey};
 use crate::budget::Budget;
 use crate::by_key::how_missing;
 #[cfg(verus_keep_ghost)]
-use crate::family::{agrees, is_here};
+use crate::family::{agrees, is_here, lemma_joined};
 use crate::given::{Ended, Lacks};
 #[cfg(verus_keep_ghost)]
 use crate::given::{given_by, lemma_open_both};
@@ -1142,9 +1144,9 @@ pub(crate) fn join(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, E
             assert(is_here(*w, at, f, s.part(1)));
         }
     }
-    let r = match (one, two) {
-        (Ok(one), Ok(two)) => join_made(w, p, &one, &two, at),
-        (Err(why), _) | (_, Err(why)) => Err(why),
+    let r = match crate::family::both(one, two) {
+        Ok((one, two)) => join_made(w, p, &one, &two, at),
+        Err(why) => Err(why),
     };
     proof! {
         assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(
@@ -1153,6 +1155,14 @@ pub(crate) fn join(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, E
             #[trigger] formal_table(f, plan_of(*p), s),
         ) by {
             join_is(f, plan_of(*p), s);
+            assert(is_here(*w, at, f, s.part(0)));
+            lemma_joined(
+                *w,
+                a,
+                b,
+                formal_table(f, plan_of(**left), s.part(0)),
+                formal_table(f, plan_of(**right), s.part(1)),
+            );
             if a is Ok && b is Ok {
                 assert(agrees(*w, to_table(r), joined(f, *p, a->Ok_0, b->Ok_0, s)));
             }

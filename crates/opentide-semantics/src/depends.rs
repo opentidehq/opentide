@@ -892,6 +892,7 @@ proof fn box_near(w: World, v: World, p: Plan, at: Scope, columns: Columns)
         if let Ok(found) = tables(w, inputs, at) {
             answered_same(w, v, call, found, rows, names, at.part(9));
         }
+        arguments_same(w, v, call.args, at.part(9));
     }
     lemma_alike(table(w, p, at), columns);
 }

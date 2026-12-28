@@ -4,16 +4,18 @@
 //!
 //! Verus: pending #5246
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use opentide_core::ByteSpan;
 use opentide_yaral::reading::{Kind, Line, Part, Path, Query, Says, Sign};
+use vstd::prelude::*;
 
 use super::clauses::written_of;
 use super::compare::{Compare, grouped_fields};
 use super::expr::conjuncts_of;
 use super::fields::{self, Raw, Source};
 use super::kinds::Typed;
+use super::named::Named;
 use super::{Ctx, Lowering, Matched, walk};
 use crate::form::{Aggregate, Plan, Predicate, Term};
 
@@ -249,14 +251,18 @@ pub(super) fn bare_variable(part: &Part) -> Option<String> {
 }
 
 /// What later stages have to know of a stage.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub(super) struct Stage {
     /// Its columns' types, by name.
-    pub(super) columns: BTreeMap<String, Typed>,
+    pub(super) columns: Named<Typed>,
     /// Its window, if it has one.
     pub(super) window: Option<Blocks>,
 }
 
 /// What a stage's window leaves of time.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Blocks {
     /// The seconds of a tumbling window, whose rows are each inside one block
@@ -287,7 +293,9 @@ pub(super) fn assemble<'a>(l: &mut Lowering<'a, '_>, parts: &'a Query) -> (Plan,
             l.outcomes.insert(name);
         }
     }
-    l.keys = match_names.iter().map(|(n, _)| n.clone()).collect();
+    for (name, _) in &match_names {
+        l.keys.insert(name.clone());
+    }
     let events = l.events(parts);
     let mut rest = Rest::default();
     l.group_keys(parts, &match_names, &mut rest);
