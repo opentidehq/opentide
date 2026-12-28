@@ -23,7 +23,10 @@ use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::test::{compare, lemma_compared_ones, on_texts};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{contains, ends, glob as matched, pieces, read_number, starts};
+use opentide_semantics::text::{
+    contains, ends, glob as matched, is_exponent, is_number as writes_number, leading, pieces,
+    starts, unsigned,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, listed, one};
 use vstd::prelude::*;
@@ -33,23 +36,34 @@ use crate::form::Value as _;
 use crate::form::{Choice, Constant, Op, Predicate, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::{Reads as _, case_says, op_says, says};
-use crate::placed::plain_term;
+use crate::placed::{plain_term, put};
 use crate::tested::{How, tested};
 #[cfg(verus_keep_ghost)]
 use crate::tested::{against, asking, lemma_made_so_tells, made_so, passes};
 use crate::texts::number::double;
 #[cfg(verus_keep_ghost)]
-use crate::told::{gives, lemma_constant_worth, lemma_plain_gives, tells, true_when, worth};
+use crate::told::{
+    alike, gives, lemma_constant_worth, lemma_plain_gives, lemma_present_tells, tells, true_when,
+    worth,
+};
 #[cfg(verus_keep_ghost)]
 use crate::words::Elements;
 use crate::words::{As, Case, Truth, Wildcards};
 
 use super::Lowerer;
 #[cfg(verus_keep_ghost)]
-use super::meaning::{self, counted, ordered, same_number, text_matches, written_number};
+use super::meaning::{
+    self, Asked, counted, equals, ordered, same_number, text_matches, written_number,
+};
 #[cfg(verus_keep_ghost)]
 use super::seen::one_string;
 use super::text::{self, Pattern};
+#[cfg(verus_keep_ghost)]
+use crate::told::there;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::pred;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::spelled::lemma_pred;
 
 /// A test of texts. A field of LogScale holds a text, also where the event was
 /// sent with a number, so a value of another type is read as its text.
@@ -186,42 +200,102 @@ impl Lowerer<'_> {
         r
     }
 
-    /// A part of a pattern: its start, its end, a text in it, or a glob. The
-    /// negation of it takes a value that is not there.
+    /// Whether there is a value, or, negated, that there is none.
     #[verus_spec(r =>
-        requires
-            !(*pattern is Any),
-            !(*pattern is Exact),
         ensures
             forall|w: World, s: Scope, v: Value|
                 #![trigger worth(w, read, s, v)]
-                worth(w, read, s, v) && one_string(v) ==> true_when(w, r, s, text_asks(v, *pattern) != negated),
+                worth(w, read, s, v) ==> true_when(w, r, s, there(v) != negated),
     )]
-    pub(super) fn equals_part(
-        &self,
-        read: Term,
-        pattern: &Pattern,
-        negated: bool,
-        at: ByteSpan,
-    ) -> Predicate {
-        let (op, part) = match pattern {
-            Pattern::Prefix(part) => (Op::Prefix(Choice::of(Case::Exact)), part),
-            Pattern::Suffix(part) => (Op::Suffix(Choice::of(Case::Exact)), part),
-            Pattern::Contains(part) => (Op::Contains(Choice::of(Case::Exact)), part),
-            Pattern::Glob(part) | Pattern::Exact(part) => {
-                (Op::Glob(Choice::of(Case::Exact), Wildcards::Star), part)
-            }
-            // No caller has it: a pattern of stars alone asks more than a text.
-            Pattern::Any => return Predicate::present(read),
-        };
-        proof! { Case::Exact.lemma_reads(); }
+    pub(super) fn there_or_not(&self, read: Term, negated: bool, at: ByteSpan) -> Predicate {
         proof_decl! { let ghost tested_term = read; }
-        let r = self.against_text(read, op, part, negated, at);
+        let made = Predicate::present(read);
+        proof_decl! { let ghost asked = made; }
+        let there_is = put(&self.s, made, at);
+        proof_decl! { let ghost inner = there_is; }
+        let r = if negated {
+            Predicate::not(there_is)
+        } else {
+            there_is
+        };
         proof! {
             assert forall|w: World, s: Scope, v: Value|
                 #![trigger worth(w, tested_term, s, v)]
-                worth(w, tested_term, s, v) && one_string(v) implies true_when(w, r, s, text_asks(v, *pattern) != negated) by {
-                assert(text_asks(v, *pattern) == text_is(v, meant(op), part@));
+                worth(w, tested_term, s, v) implies true_when(w, r, s, there(v) != negated) by {
+                assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, s, there(v) != negated) by {
+                    let q = if negated {
+                        *p->Not_0
+                    } else {
+                        p
+                    };
+                    assert(says(inner.formal(), q));
+                    assert(says(asked.formal(), q));
+                    let x = q->Present_0;
+                    assert(gives(w, x, s, v));
+                    lemma_present_tells(w, x, s, v);
+                    if negated {
+                        lemma_absent_tells(w, x, s, v);
+                    }
+                }
+            }
+        }
+        r
+    }
+
+    /// A value against a pattern that has a star: a start, an end, a text in it,
+    /// a glob, or only that there is a value. The negation of it takes a value
+    /// that is not there.
+    #[verus_spec(r =>
+        requires
+            exists|i: int| 0 <= i < value@.len() && #[trigger] value@[i] == '*',
+        ensures
+            forall|q: Asked, numeric: bool, w: World, s: Scope, v: Value|
+                #![trigger worth(w, read, s, v), equals(q, v, value@, numeric)]
+                worth(w, read, s, v) && one_string(v) ==> true_when(w, r, s, equals(q, v, value@, numeric) != negated),
+    )]
+    pub(super) fn starred(
+        &self,
+        read: Term,
+        value: &str,
+        negated: bool,
+        at: ByteSpan,
+        value_at: ByteSpan,
+    ) -> Predicate {
+        let pattern = text::pattern(value);
+        proof! {
+            lemma_no_number_has_a_star(value@);
+            Case::Exact.lemma_reads();
+            Wildcards::Star.lemma_reads();
+        }
+        proof_decl! { let ghost (tested_term, shape) = (read, pattern); }
+        let (op, part) = match &pattern {
+            Pattern::Prefix(part) => (Op::Prefix(Choice::of(Case::Exact)), part),
+            Pattern::Suffix(part) => (Op::Suffix(Choice::of(Case::Exact)), part),
+            Pattern::Contains(part) => (Op::Contains(Choice::of(Case::Exact)), part),
+            // A pattern with a star is never the whole text.
+            Pattern::Glob(part) | Pattern::Exact(part) => {
+                (Op::Glob(Choice::of(Case::Exact), Wildcards::Star), part)
+            }
+            Pattern::Any => {
+                let r = self.there_or_not(read, negated, at);
+                proof! {
+                    assert forall|q: Asked, numeric: bool, w: World, s: Scope, v: Value|
+                        #![trigger worth(w, tested_term, s, v), equals(q, v, value@, numeric)]
+                        worth(w, tested_term, s, v) && one_string(v) implies true_when(w, r, s, equals(q, v, value@, numeric) != negated) by {
+                        assert(equals(q, v, value@, numeric) == there(v));
+                    }
+                }
+                return r;
+            }
+        };
+        let r = self.against_text(read, op, part, negated, value_at);
+        proof! {
+            assert forall|q: Asked, numeric: bool, w: World, s: Scope, v: Value|
+                #![trigger worth(w, tested_term, s, v), equals(q, v, value@, numeric)]
+                worth(w, tested_term, s, v) && one_string(v) implies true_when(w, r, s, equals(q, v, value@, numeric) != negated) by {
+                lemma_as_it_is(v);
+                assert(text_is(v, meant(op), part@) == text_matches(v, value@, Case::Exact));
+                assert(equals(q, v, value@, numeric) == text_matches(v, value@, Case::Exact));
             }
         }
         r
@@ -481,6 +555,113 @@ proof fn lemma_read_as(op: Op, t: means::Test)
     Wildcards::Star.lemma_reads();
 }
 
+/// `not present` holds when there is no value.
+proof fn lemma_absent_tells(w: World, x: means::Term, at: Scope, v: Value)
+    requires
+        gives(w, x, at, v),
+    ensures
+        tells(
+            w,
+            means::Predicate::Not(
+                Box::new(means::Predicate::Present(x, means::Choice::Set(false))),
+            ),
+            at,
+            !there(v),
+        ),
+{
+    reveal(tells);
+    reveal(gives);
+    let p = means::Predicate::Present(x, means::Choice::Set(false));
+    let whole = means::Predicate::Not(Box::new(p));
+    assert forall|here: Scope| #[trigger] alike(here, at) implies (pred(w, whole, here) matches Ok(
+        t,
+    ) && (t is True <==> !there(v))) by {
+        lemma_pred(w, whole, here);
+        lemma_pred(w, p, here);
+    }
+}
+
+/// The characters that a number is written with leave no place for a star.
+proof fn lemma_no_number_has_a_star(of: Text)
+    ensures
+        writes_number(of) ==> forall|i: int| 0 <= i < of.len() ==> #[trigger] of[i] != '*',
+{
+    if writes_number(of) {
+        let body = unsigned(of);
+        let whole = leading(body);
+        let rest = body.skip(whole as int);
+        lemma_digits_first(body);
+        if rest.len() > 0 && rest[0] == '.' {
+            let after = rest.skip(1);
+            let more = leading(after);
+            lemma_digits_first(after);
+            lemma_exponent(after.skip(more as int));
+            assert forall|i: int| 0 <= i < after.len() implies #[trigger] after[i] != '*' by {
+                if i >= more {
+                    assert(after.skip(more as int)[i - more] == after[i]);
+                }
+            }
+            assert forall|i: int| 0 <= i < rest.len() implies #[trigger] rest[i] != '*' by {
+                if i > 0 {
+                    assert(after[i - 1] == rest[i]);
+                }
+            }
+        } else {
+            lemma_exponent(rest);
+        }
+        assert forall|i: int| 0 <= i < body.len() implies #[trigger] body[i] != '*' by {
+            if i >= whole {
+                assert(rest[i - whole] == body[i]);
+            }
+        }
+        assert forall|i: int| 0 <= i < of.len() implies #[trigger] of[i] != '*' by {
+            if body != of && i > 0 {
+                assert(body[i - 1] == of[i]);
+            }
+        }
+    }
+}
+
+/// What `leading` counts are digits.
+proof fn lemma_digits_first(of: Text)
+    ensures
+        leading(of) <= of.len(),
+        forall|i: int| 0 <= i < leading(of) ==> '0' <= #[trigger] of[i] <= '9',
+    decreases of.len(),
+{
+    if of.len() > 0 && '0' <= of[0] && of[0] <= '9' {
+        let rest = of.skip(1);
+        lemma_digits_first(rest);
+        assert forall|i: int| 0 <= i < leading(of) implies '0' <= #[trigger] of[i] <= '9' by {
+            if i > 0 {
+                assert(rest[i - 1] == of[i]);
+            }
+        }
+    }
+}
+
+/// An exponent has no star.
+proof fn lemma_exponent(of: Text)
+    requires
+        is_exponent(of),
+    ensures
+        forall|i: int| 0 <= i < of.len() ==> #[trigger] of[i] != '*',
+{
+    if of.len() > 0 {
+        let after = of.skip(1);
+        let digits = unsigned(after);
+        lemma_digits_first(digits);
+        assert forall|i: int| 0 <= i < of.len() implies #[trigger] of[i] != '*' by {
+            if i > 0 {
+                assert(after[i - 1] == of[i]);
+                if digits != after && i > 1 {
+                    assert(digits[i - 2] == of[i]);
+                }
+            }
+        }
+    }
+}
+
 /// A value that is one string, or a text, is itself as the one.
 proof fn lemma_as_it_is(v: Value)
     requires
@@ -626,11 +807,6 @@ spec fn text_is(v: Value, op: means::Op, x: Text) -> bool {
         means::Op::Contains => contains(s, x),
         _ => matched(s, pieces(x, Wildcards::Star, Case::Exact)),
     }
-}
-
-/// Whether the text of a value is what a part of a pattern asks.
-pub(super) open spec fn text_asks(v: Value, p: Pattern) -> bool {
-    as_text(v) matches Some(s) && text::asks(p, s)
 }
 
 } // verus!

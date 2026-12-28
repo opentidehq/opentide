@@ -196,21 +196,11 @@ impl Lowerer<'_> {
         let negated = sign == Sign::Ne;
         let (read, numeric) = self.read(name, cols, name_at);
         let test = match sign {
-            Sign::Eq | Sign::Ne => {
-                let pattern = text::pattern(value);
-                if pattern == Pattern::Any {
-                    let there = self.at(Predicate::present(read), at);
-                    return if negated {
-                        Predicate::not(there).written(sign.as_str())
-                    } else {
-                        there.written(sign.as_str())
-                    };
-                }
-                match pattern {
-                    Pattern::Exact(exact) => self.exact(read, numeric, &exact, negated, value_at),
-                    part => self.equals_part(read, &part, negated, value_at),
-                }
-            }
+            Sign::Eq | Sign::Ne => match text::pattern(value) {
+                Pattern::Any => self.there_or_not(read, negated, at),
+                Pattern::Exact(exact) => self.exact(read, numeric, &exact, negated, value_at),
+                _ => self.starred(read, value, negated, at, value_at),
+            },
             Sign::Like => self.like(read, value, value_at),
             Sign::Lt | Sign::Le | Sign::Gt | Sign::Ge => {
                 self.order_written(read, sign, value, value_at)
