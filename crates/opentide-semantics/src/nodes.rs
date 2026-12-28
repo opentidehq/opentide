@@ -730,9 +730,12 @@ pub ghost struct Session {
 
 /// Whether a time is further from another than a limit that is there.
 pub open spec fn far(from: Value, to: Value, limit: Option<Value>, edge: Option<Edge>) -> bool {
-    match (distance(from, to), limit) {
-        (Some(away), Some(limit)) => past(away, limit, edge),
-        _ => false,
+    match limit {
+        Some(limit) => match measured(from, to, limit) {
+            Some(away) => past(away, limit, edge),
+            None => false,
+        },
+        None => false,
     }
 }
 

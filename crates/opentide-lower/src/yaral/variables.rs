@@ -8,9 +8,8 @@
 //!
 //! The order of the lines has no meaning. So a definition made of variables
 //! alone is said of every event that has them all: it gives the variable where
-//! the event has it not, and is a test where it has. Where that is only an event
-//! that may be absent, and others have its variables too, it is also a test of
-//! those together.
+//! the event has it not, and is a test where it has. Where such an event may be
+//! absent and others have the variables together, it is also a test of those.
 //!
 //! Verus: pending #5246
 
@@ -168,16 +167,19 @@ impl Lowering<'_, '_> {
         steps
     }
 
-    /// Whether a condition on variables that is said of `input` needs no other:
-    /// the input has to be there, or one of the variables is only of events that
-    /// may be absent.
+    /// Whether a condition on variables that is said of `input`, and of the others
+    /// that have them all, needs no other: the input has to be there, or where
+    /// none of those is there, one of the variables has no value.
     // unproved(pending #5246)
-    fn settles(&self, input: usize, condition: &Part) -> bool {
-        !self.optional.contains(&input)
-            || placeholder_names(condition)
-                .iter()
-                .filter_map(|name| self.placeholders.get(name))
-                .any(|found| found.inputs.iter().all(|of| self.optional.contains(of)))
+    pub(super) fn settles(&self, input: usize, condition: &Part) -> bool {
+        if !self.optional.contains(&input) {
+            return true;
+        }
+        let on = self.having_all(condition);
+        placeholder_names(condition)
+            .iter()
+            .filter_map(|name| self.placeholders.get(name))
+            .any(|found| found.inputs.iter().all(|of| on.contains(of)))
     }
 
     /// What the variables hold: their type, their zero value and whether a

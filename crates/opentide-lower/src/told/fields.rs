@@ -770,6 +770,7 @@ proof fn lemma_texts_of(of: Seq<Value>)
 }
 
 /// What `join` gives for values that each have a text.
+#[verifier::spinoff_prover]
 pub proof fn lemma_join_texts(e: Env, of: Seq<Value>, by: Text, args: Seq<Value>)
     requires
         args == seq![Value::List(of), Value::Str(by)],

@@ -77,13 +77,6 @@ struct Known {
 /// both results what the difference is in, and wants the reference's result.
 const KNOWN: &[Known] = &[
     Known {
-        name: "parse-json-not-json",
-        issue: "#4928",
-        why: "`evaluate` says it lacks depth for a `parse_json` of a text that is no JSON, \
-              where the text and the definition say it fails as `on_fail` says",
-        holds: |case, got| got["lacks"] == "depth" && calls(&case["module"], "parse_json"),
-    },
-    Known {
         name: "whole-number-shown",
         issue: "#4928",
         why: "\"a `group` shows a whole number that fits an `int` as that `int`\", and so does a \
@@ -106,18 +99,6 @@ const KNOWN: &[Known] = &[
         },
     },
     Known {
-        name: "sequence-ends-by-order",
-        issue: "#4928",
-        why: "the first and the last row of an occurrence \"are those in `order`\", and \
-              `evaluate` takes the earliest and the latest time",
-        holds: |case, got| {
-            any_object(&case["module"], &|o| {
-                o.get("node").is_some_and(|n| n == "sequence")
-                    && says(&answered(&o["order"], case)[0]["dir"], "desc")
-            }) && runs_with_ends_exchanged(case, got)
-        },
-    },
-    Known {
         name: "fill-step-of-the-other-kind",
         issue: "#4928",
         why: "a `step` that is no distance between `from` and `to` \"measures nothing\", so a \
@@ -131,30 +112,6 @@ const KNOWN: &[Known] = &[
                             && answered(&o["step"], case).is_number()
                     });
                 if other { o["input"].clone() } else { o }
-            })
-        },
-    },
-    Known {
-        name: "session-limit-of-the-other-kind",
-        issue: "#4928",
-        why: "a `max_gap` or `max_span` that is a number \"measures nothing\" on times: \
-              \"no row is beyond it\"; `evaluate` reads it as nanoseconds",
-        holds: |case, got| {
-            // Without such a limit the engine gives what the reference does.
-            runs_as(case, got, &|mut o| {
-                let timed =
-                    o.get("node").is_some_and(|n| n == "session") && o["time"]["field"] == "$time";
-                if let (true, Some(node)) = (timed, o.as_object_mut()) {
-                    for limit in ["max_gap", "max_span"] {
-                        if node
-                            .get(limit)
-                            .is_some_and(|l| answered(l, case).is_number())
-                        {
-                            node.remove(limit);
-                        }
-                    }
-                }
-                o
             })
         },
     },
@@ -206,50 +163,6 @@ const KNOWN: &[Known] = &[
                         test.remove("both_missing");
                     }
                     o
-                })
-        },
-    },
-    Known {
-        name: "capture-named",
-        issue: "#4928",
-        why: "`group: named` gives a map of empty texts for no match with `no_match: empty`, and \
-              one map for each match with `all`: `evaluate` reads neither option there",
-        holds: |case, got| {
-            let columns = named_by(&case["module"], &|o| {
-                o.get("call").is_some_and(|c| c == "capture")
-                    && o.get("group").is_some_and(|g| g == "named")
-                    && (o.contains_key("no_match") || o.contains_key("all"))
-            });
-            !columns.is_empty() && agrees(case, got, &|result| without(result, &columns))
-        },
-    },
-    Known {
-        name: "format-number-exponent",
-        issue: "#4928",
-        why: "`format_number` writes all the digits of a number, and `evaluate` writes an \
-              exponent",
-        holds: |case, got| calls(&case["module"], "format_number") && any_text(got, &exponent),
-    },
-    Known {
-        name: "text-past-doubles",
-        issue: "#4928",
-        why: "a text that writes a number beyond the greatest double \"does not convert. No \
-              value is an infinity\": `evaluate` reads it as one",
-        holds: |case, got| {
-            any_object(got, &infinite)
-                // The digits `format_number` writes in base 2 or 8 are such a
-                // text; `x` is another that is no number.
-                || runs_as(case, got, &|o| {
-                    let long = o.get("call").is_some_and(|c| c == "format_number")
-                        && (o["base"] == 2 || o["base"] == 8);
-                    let written = o["const"]
-                        .as_str()
-                        .is_some_and(|c| c.parse().is_ok_and(f64::is_infinite));
-                    if long || written {
-                        json!({"const": "x"})
-                    } else {
-                        o
-                    }
                 })
         },
     },
@@ -388,55 +301,6 @@ fn runs_as(case: &Json, got: &Json, change: &dyn Fn(Json) -> Json) -> bool {
         })
 }
 
-/// Whether the engine gives what the reference does when the module and the
-/// engine's results say `last` for `first` and `first` for `last`: a column
-/// that is read, one that `keep` or `drop` lists and one of a result.
-fn runs_with_ends_exchanged(case: &Json, got: &Json) -> bool {
-    let exchange = |name: &mut Json| {
-        if let Json::String(of) = name {
-            *of = other_end(of);
-        }
-    };
-    let mut other = case.clone();
-    other["module"] = changed(&case["module"], &|mut o| {
-        if let Some(name) = o.get_mut("field") {
-            exchange(name);
-        }
-        for list in ["keep", "drop"] {
-            if let Some(names) = o.get_mut(list).and_then(Json::as_array_mut) {
-                names.iter_mut().for_each(exchange);
-            }
-        }
-        o
-    });
-    let exchanged = |mut result: Json| {
-        for row in rows_of(&mut result) {
-            let columns = std::mem::take(row);
-            row.extend(columns.into_iter().map(|(k, v)| (other_end(&k), v)));
-        }
-        result
-    };
-    got.get("lacks").is_none()
-        && read(&other["module"].to_string()).is_ok_and(|module| {
-            PICKS.into_iter().any(|pick| {
-                let theirs = exchanged(engine(&module, &other, pick));
-                agrees(case, &theirs, &Json::clone)
-            })
-        })
-}
-
-/// `first` for `last` and `last` for `first`, under any prefix.
-fn other_end(name: &str) -> String {
-    let last = last_name(name);
-    let other = match last {
-        "first" => "last",
-        "last" => "first",
-        _ => last,
-    };
-    let prefix = name.strip_suffix(last).unwrap_or_default();
-    format!("{prefix}{other}")
-}
-
 /// A JSON value with `change` made of each object, the innermost first.
 fn changed(of: &Json, change: &dyn Fn(Json) -> Json) -> Json {
     match of {
@@ -449,74 +313,6 @@ fn changed(of: &Json, change: &dyn Fn(Json) -> Json) -> Json {
         ),
         other => other.clone(),
     }
-}
-
-/// The columns of each row and alert of a result.
-fn rows_of(result: &mut Json) -> impl Iterator<Item = &mut Map<String, Json>> {
-    result
-        .as_object_mut()
-        .into_iter()
-        .flat_map(|parts| parts.values_mut())
-        .filter_map(Json::as_array_mut)
-        .flatten()
-        .filter_map(|row| row["columns"].as_object_mut())
-}
-
-/// A result without the columns of these names, under any prefix.
-fn without(result: &Json, columns: &BTreeSet<String>) -> Json {
-    let mut result = result.clone();
-    for row in rows_of(&mut result) {
-        row.retain(|name, _| !columns.contains(last_name(name)));
-    }
-    result
-}
-
-/// The names that a module gives to what holds such an object.
-fn named_by(of: &Json, such: &dyn Fn(&Map<String, Json>) -> bool) -> BTreeSet<String> {
-    let mut all = BTreeSet::new();
-    match of {
-        Json::Array(parts) => {
-            if let [Json::String(name), term] = parts.as_slice()
-                && any_object(term, such)
-            {
-                all.insert(name.clone());
-            }
-            all.extend(parts.iter().flat_map(|p| named_by(p, such)));
-        }
-        Json::Object(members) => {
-            if let (Some(name), Some(term)) = (members.get("name"), members.get("of"))
-                && any_object(term, such)
-            {
-                all.extend(name.as_str().map(str::to_owned));
-            }
-            all.extend(members.values().flat_map(|v| named_by(v, such)));
-        }
-        _ => {}
-    }
-    all
-}
-
-/// Whether a JSON value holds such a text.
-fn any_text(of: &Json, such: &dyn Fn(&str) -> bool) -> bool {
-    match of {
-        Json::String(text) => such(text),
-        Json::Array(all) => all.iter().any(|v| any_text(v, such)),
-        Json::Object(all) => all.values().any(|v| any_text(v, such)),
-        _ => false,
-    }
-}
-
-/// Whether a text writes an exponent: `e-7`.
-fn exponent(text: &str) -> bool {
-    text.as_bytes()
-        .windows(3)
-        .any(|w| w[0] == b'e' && matches!(w[1], b'+' | b'-') && w[2].is_ascii_digit())
-}
-
-/// Whether a value of a result is a `real` that is an infinity.
-fn infinite(of: &Map<String, Json>) -> bool {
-    of.get("$real")
-        .is_some_and(|bits| bits == "7ff0000000000000" || bits == "fff0000000000000")
 }
 
 /// A part of a module as the case's environment answers it, where it is open.

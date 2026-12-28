@@ -591,6 +591,7 @@ proof fn lemma_split_key(
 }
 
 /// And that of a value that is counted as one, with its number.
+#[verifier::spinoff_prover]
 proof fn lemma_split_counted(
     e: Env,
     rules: correlated::Rules,

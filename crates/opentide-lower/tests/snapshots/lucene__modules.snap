@@ -3062,3 +3062,19 @@ event.risk_score:<1e400
 ## an address written with more zeros is asked
 source.ip:"00001::1"
 {"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,20],"settle":{"truth":{"args":[{"field":"source.ip"},{"const":"00001::1"}],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"lucene/1"}
+
+## a whole number above 2^53 with an exponent is the one its digits write
+process.pid:9007199254740993e0
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,30],"missing":false,"op":"eq","test":{"field":"process.pid"},"values":[{"const":9007199254740993}]}}},"profile":"lucene/1"}
+
+## a range at an end of 64 bits with a fraction cuts it
+process.pid:>=9223372036854775807.5
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,35],"missing":false,"op":"ge","test":{"field":"process.pid"},"values":[{"const":9223372036854775807}]}}},"profile":"lucene/1"}
+
+## a number a long field may read as another is asked of a field of unknown type
+n:9007199254740993.0
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,20],"id":"lucene:mapping:n","open":[{"settle":{"truth":{"args":[{"field":"n"},{"const":"9007199254740993.0"}],"box":":","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"n"},"tokenizer":"uax29","values":[{"const":"9007199254740993.0"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"lucene/1"}
+
+## a range with such a number is asked of a field of unknown type
+n:<9007199254740993.0
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,21],"id":"lucene:mapping:n","open":[{"settle":{"truth":{"args":[{"field":"n"},{"const":"*"},{"const":"9007199254740993.0"},{"const":"{}"}],"box":"range","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}},{"settle":{"truth":{"args":[{"field":"n"},{"const":"*"},{"const":"9007199254740993.0"},{"const":"{}"}],"box":"range","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"lucene/1"}
