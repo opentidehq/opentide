@@ -64,6 +64,9 @@ pub ghost struct Layout {
     pub closed: bool,
     /// What `_time` is.
     pub clock: Clock,
+    /// Whether `_indextime` is the event's own, which no stage has set or taken away: "after
+    /// `fields -` or `rename`, the field is not there" (#5604, measured).
+    pub arrival: bool,
     /// The names of the search that stand for an element a list function looks at,
     /// each with the element's name in the module.
     pub elements: Map<Text, Text>,
@@ -111,7 +114,7 @@ pub open spec fn may_have(cols: Layout, name: Text) -> bool {
 
 /// Whether a name is still the time at which the event was indexed.
 pub open spec fn is_arrival(cols: Layout, name: Text) -> bool {
-    name == "_indextime"@ && !cols.closed && !cols.known.contains_key(name)
+    name == "_indextime"@ && cols.arrival && !cols.closed && !cols.known.contains_key(name)
 }
 
 /// Where a module has a field: "`$time` is `_time`, `$arrived` is `_indextime`"

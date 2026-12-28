@@ -13,7 +13,7 @@ use opentide_semantics::aggregate::{mean, percentile, total};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Env;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::function::{different, present, sorted};
+use opentide_semantics::function::{date_part, different, present, sorted};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::cast;
 #[cfg(verus_keep_ghost)]
@@ -23,7 +23,7 @@ use opentide_semantics::text::ascii_lower;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Order, Text, Value, key, keys, one};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::words::{Fraction, Kind, Method};
+use opentide_semantics::words::{DatePart, Fraction, Kind, Method};
 #[cfg(verus_keep_ghost)]
 use opentide_sigma::rule::{Alias, Correlation, Scalar, Threshold, Word};
 use vstd::prelude::*;
@@ -78,7 +78,8 @@ pub open spec fn choice(e: Env, name: Text, n: nat) -> int {
 }
 
 /// How many seconds a unit of a `timespan` is: "`Xs` seconds, `Xm` minutes, `Xh` hours, `Xd`
-/// days". pySigma also has a week, and a mean month and year of the Gregorian calendar.
+/// days". pySigma also has a week, and a mean month and year of the Gregorian calendar, which is how
+/// long `M` and `y` are where a time frame slides; a grid of them is the calendar's ([`months`]).
 pub open spec fn seconds(unit: char) -> Option<int> {
     if unit == 's' {
         Some(1)
@@ -110,6 +111,33 @@ pub open spec fn span(of: Correlation) -> Option<int> {
             _ => None,
         },
         None => None,
+    }
+}
+
+/// The months of a `timespan` in a unit of the calendar, `M` or `y`; none in one that has a length.
+pub open spec fn months(of: Correlation) -> Option<int> {
+    match (of.timespan, span(of)) {
+        (Some(t), Some(_)) => if t.unit == 'M' {
+            Some(t.count as int)
+        } else if t.unit == 'y' {
+            Some(12 * t.count)
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+/// Which part of the grid a time lies in: of months, those of the calendar in UTC, counted from
+/// January of the year 1 as Elasticsearch counts them; of another unit, `timespan`s from 1970.
+pub open spec fn place(of: Correlation, t: int) -> int {
+    match months(of) {
+        Some(n) => ((date_part(t, DatePart::Year, "UTC"@) - 1) * 12 + date_part(
+            t,
+            DatePart::Month,
+            "UTC"@,
+        ) - 1) / n,
+        None => t / span(of)->0,
     }
 }
 
@@ -211,8 +239,9 @@ pub open spec fn near(kind: Text) -> bool {
     kind == "temporal"@ || kind == "temporal_ordered"@
 }
 
-/// Whether what a rule finds has a field: an event has each; what a correlation found has the
-/// fields it groups by, and, where it counts, those of the event at which it does.
+/// Whether what a rule finds can have a field: an event has each; what a correlation found has the
+/// fields it groups by, and, where it counts, may have those of the event at which it does
+/// ([`field_of_hit`]).
 pub open spec fn has_field(rules: Rules, of: Correlation, field: Text, rule: int) -> bool {
     inner(rules, of, rule) matches Some(inner) ==> {
         ||| exists|i: int|
@@ -237,10 +266,32 @@ pub open spec fn are_fields(rules: Rules, of: Correlation, names: Seq<Word>) -> 
     forall|i: int| 0 <= i < names.len() ==> is_field(rules, of, #[trigger] names[i])
 }
 
+/// What a hit has of a field. What another correlation found has the fields that it groups by.
+/// "Sigma does not say what a correlation that counts has for one that names it besides the fields
+/// it groups by: those of the event at which the count holds, or nothing" (`nested_fields`).
+pub open spec fn field_of_hit(
+    e: Env,
+    rules: Rules,
+    of: Correlation,
+    field: Text,
+    hit: Hit,
+) -> Value {
+    if (inner(rules, of, hit.rule) matches Some(inner) && !exists|i: int|
+        0 <= i < inner.group_by@.len() && (#[trigger] inner.group_by@[i]).text@ == field) && choice(
+        e,
+        "nested_fields"@,
+        2,
+    ) == 1 {
+        Value::Missing
+    } else {
+        (hit.fields)(field)
+    }
+}
+
 /// What a hit has under a name of the correlation.
-pub open spec fn under(rules: Rules, of: Correlation, name: Word, hit: Hit) -> Value {
+pub open spec fn under(e: Env, rules: Rules, of: Correlation, name: Word, hit: Hit) -> Value {
     match resolved(rules, of, name.text@, hit.rule) {
-        Some(field) => (hit.fields)(field),
+        Some(field) => field_of_hit(e, rules, of, field, hit),
         None => Value::Missing,
     }
 }
@@ -283,12 +334,12 @@ pub open spec fn element(of: Seq<Value>, place: int) -> Value {
 
 /// What a hit has as a key under a name of the correlation.
 pub open spec fn as_key(e: Env, rules: Rules, of: Correlation, name: Word, hit: Hit) -> Value {
-    element(elements(e, under(rules, of, name, hit)), (hit.key)(name.text@))
+    element(elements(e, under(e, rules, of, name, hit)), (hit.key)(name.text@))
 }
 
 /// What it has as a value that is counted.
 pub open spec fn as_counted(e: Env, rules: Rules, of: Correlation, name: Word, hit: Hit) -> Value {
-    element(elements(e, under(rules, of, name, hit)), (hit.counted)(name.text@))
+    element(elements(e, under(e, rules, of, name, hit)), (hit.counted)(name.text@))
 }
 
 /// Whether a type counts the different values of its fields.
@@ -306,12 +357,12 @@ pub open spec fn is_part(e: Env, rules: Rules, of: Correlation, whole: Hit, part
     &&& part == Hit { key: part.key, counted: part.counted, ..whole }
     &&& forall|i: int|
         0 <= i < of.group_by@.len() ==> is_place(
-            elements(e, under(rules, of, #[trigger] of.group_by@[i], whole)),
+            elements(e, under(e, rules, of, #[trigger] of.group_by@[i], whole)),
             (part.key)(of.group_by@[i].text@),
         )
     &&& counts_values(of) ==> forall|i: int|
         0 <= i < fields_of(of).len() ==> is_place(
-            elements(e, under(rules, of, #[trigger] fields_of(of)[i], whole)),
+            elements(e, under(e, rules, of, #[trigger] fields_of(of)[i], whole)),
             (part.counted)(fields_of(of)[i].text@),
         )
 }
@@ -423,12 +474,13 @@ pub open spec fn holds_both_ends(e: Env) -> bool {
     choice(e, "edge"@, 2) == 0
 }
 
-/// Whether an event at `b` is in the time frame of one at `a`: the one that ends at `a`, or the one
-/// of a grid that `a` lies in, whose first starts with 1970.
-pub open spec fn in_frame(e: Env, span: int, a: Value, b: Value) -> bool {
+/// Whether an event at `b` is in the time frame of one at `a`: the one that ends at `a`, a
+/// `timespan` long, or the part of a grid that `a` lies in ([`place`]).
+pub open spec fn in_frame(e: Env, of: Correlation, a: Value, b: Value) -> bool {
+    let span = span(of)->0;
     match (a, b) {
         (Value::Time(a), Value::Time(b)) => if on_a_grid(e) {
-            a / span == b / span
+            place(of, a) == place(of, b)
         } else {
             a - span < b <= a || (b == a - span && holds_both_ends(e))
         },
@@ -447,7 +499,7 @@ pub open spec fn counted_for(
 ) -> bool {
     &&& 0 <= j < hits.len()
     &&& together(e, rules, of, hits[i], hits[j])
-    &&& span(of) matches Some(span) && in_frame(e, span, when(e, hits[i]), when(e, hits[j]))
+    &&& span(of) is Some && in_frame(e, of, when(e, hits[i]), when(e, hits[j]))
 }
 
 /// All that are counted for one, in the order that a product reads them, whichever that is.
@@ -581,7 +633,7 @@ pub open spec fn numbers(
     let values = values_in(
         hits,
         order,
-        |hit: Hit| as_a_number(e, under(rules, of, fields[0], hit)),
+        |hit: Hit| as_a_number(e, under(e, rules, of, fields[0], hit)),
     );
     let of_values = |v: Value|
         if values.len() == 0 {
@@ -702,12 +754,9 @@ pub open spec fn adds_up(kind: Text) -> bool {
 
 /// Whether an event gives a value once, however often the rules of the correlation match it. "Sigma
 /// does not say whether an event that two rules match, or two conditions of one rule, gives its
-/// value once for each group and value, or each time" (`repeated_event`). What another correlation
-/// found is no event, and always gives its own. Where one of the rules is a correlation this is not
-/// asked, so there an event that two plain rules match gives its value for each.
-pub open spec fn once(e: Env, rules: Rules, of: Correlation) -> bool {
+/// value once for each group and value, or each time" (`repeated_event`).
+pub open spec fn once(e: Env, of: Correlation) -> bool {
     &&& of.kind matches Some(kind) && adds_up(kind.text@)
-    &&& forall|n: int| 0 <= n < of.rules@.len() ==> #[trigger] inner(rules, of, n) is None
     &&& choice(e, "repeated_event"@, 2) == 1
 }
 
@@ -733,8 +782,8 @@ pub open spec fn give_the_same(e: Env, rules: Rules, of: Correlation, a: Hit, b:
         )
     &&& forall|i: int|
         0 <= i < fields_of(of).len() ==> one_value(
-            as_a_number(e, under(rules, of, #[trigger] fields_of(of)[i], a)),
-            as_a_number(e, under(rules, of, fields_of(of)[i], b)),
+            as_a_number(e, under(e, rules, of, #[trigger] fields_of(of)[i], a)),
+            as_a_number(e, under(e, rules, of, fields_of(of)[i], b)),
         )
 }
 
@@ -790,8 +839,8 @@ pub open spec fn in_order(e: Env, a: Hit, b: Hit) -> bool {
 /// is in that of the other. "The time frame should not be restricted to boundaries if this is not
 /// required by the given backend", so a product whose time frames lie on a grid finds no two on both
 /// sides of a boundary.
-pub open spec fn within(e: Env, span: int, a: Hit, b: Hit) -> bool {
-    in_frame(e, span, when(e, a), when(e, b)) || in_frame(e, span, when(e, b), when(e, a))
+pub open spec fn within(e: Env, of: Correlation, a: Hit, b: Hit) -> bool {
+    in_frame(e, of, when(e, a), when(e, b)) || in_frame(e, of, when(e, b), when(e, a))
 }
 
 /// Whether some hits, one for each rule, are what a `temporal` or a `temporal_ordered` looks for:
@@ -814,7 +863,7 @@ pub open spec fn occurs(
         0 <= m < n < one.len() ==> {
             let (a, b) = (hits[#[trigger] one[m]], hits[#[trigger] one[n]]);
             &&& together(e, rules, of, a, b)
-            &&& within(e, span(of)->0, a, b)
+            &&& within(e, of, a, b)
             &&& ordered && a.who == b.who ==> choice(e, "same_event"@, 2) == 1
         }
     &&& forall|n: int|
@@ -843,7 +892,7 @@ pub open spec fn one_frame(
     &&& together(e, rules, of, hits[a[0]], hits[b[0]])
     &&& exists|x: Value, y: Value| #[trigger]
         ends_at(e, hits, a, x) && #[trigger] ends_at(e, hits, b, y) && if on_a_grid(e) {
-            in_frame(e, span(of)->0, x, y)
+            in_frame(e, of, x, y)
         } else {
             x == y
         }
@@ -928,9 +977,10 @@ pub open spec fn is_compared(condition: Threshold) -> bool {
 
 /// Whether a correlation has a meaning. What nobody says anything of is a question to the product:
 /// a type that Sigma does not have, no rules, no `timespan`, a field without a name or that what
-/// another correlation finds does not have, how many events a correlation is (`event_count` of
-/// one), a `temporal_ordered` whose condition does not hold where all rules match, holds where one
-/// does, or is there while `rules` names a rule twice, and a condition without what its type needs.
+/// another correlation finds does not have, how many rows a correlation is (`event_count` of one,
+/// and the sum, average, median or percentile of its rows' values), a `temporal_ordered` whose
+/// condition does not hold where all rules match, holds where one does, or is there while `rules`
+/// names a rule twice, and a condition without what its type needs.
 pub open spec fn has_meaning(rules: Rules, of: Correlation) -> bool {
     &&& of.unread is None
     &&& of.rules@.len() > 0
@@ -954,6 +1004,8 @@ pub open spec fn has_meaning(rules: Rules, of: Correlation) -> bool {
                 &&& fields == 1
                 &&& kind == "value_sum"@ || kind == "value_avg"@ || kind == "value_median"@ || (kind
                     == "value_percentile"@ && percent(of) is Some)
+                &&& forall|rule: int|
+                    0 <= rule < of.rules@.len() ==> #[trigger] inner(rules, of, rule) is None
             }
         }
     }

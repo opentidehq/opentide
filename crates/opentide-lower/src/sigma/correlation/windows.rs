@@ -62,6 +62,7 @@ pub(super) open spec fn can_count(of: Correlation, nested: bool) -> bool {
         &&& fields == 1
         &&& kind == "value_sum"@ || kind == "value_avg"@ || kind == "value_median"@ || (kind
             == "value_percentile"@ && percent(of) is Some)
+        &&& !nested
     }
 }
 
@@ -103,6 +104,21 @@ impl Whole<'_> {
             || self.kind == "value_percentile"
             || self.kind == "value_median"
         {
+            // Nobody says how many rows a correlation is, so not what their values add up to.
+            if self.nested {
+                return Err(Not(
+                    if self.kind == "value_sum" {
+                        "value_sum"
+                    } else if self.kind == "value_avg" {
+                        "value_avg"
+                    } else if self.kind == "value_median" {
+                        "value_median"
+                    } else {
+                        "value_percentile"
+                    },
+                    Why::Unsupported,
+                ));
+            }
             self.number(fields)?
         } else {
             return Err(Not("correlation.type", Why::Unsupported));
@@ -167,6 +183,7 @@ impl Whole<'_> {
                 r.formal(),
                 Says::Column(if self.nested { "sigma::time"@ } else { "$time"@ }),
             ),
+            rows::is_column(r.formal(), if self.nested { "sigma::time"@ } else { "$time"@ }),
     )]
     fn when(&self) -> Term {
         let of = Term::field(self.time_column(), None);
@@ -280,19 +297,12 @@ impl Whole<'_> {
             let ghost (first_keys, then_keys) = (by_keys@, binned@);
         }
         let of_bin = self.when();
-        proof_decl! { let ghost binned_j = of_bin.formal(); }
-        let length_json = self.within.json();
-        proof_decl! { let ghost w_json = length_json; }
-        let width = vec![("width", length_json)];
-        proof! { assert(width@ =~= seq![("width", w_json)]); }
-        let argument = vec![of_bin];
-        proof_decl! { let ghost arguments = argument@; }
-        let bin = Term::call_with("bin", argument, width);
+        proof_decl! { let ghost of_bin_j = of_bin.formal(); }
+        let bin = self.grid_key(of_bin);
         proof_decl! { let ghost bin_j = bin.formal(); }
         proof! {
-            assert(arguments.map_values(|t: Term| t.formal()) =~= seq![binned_j]);
-            let drafted_bin = drafted::bin_json(binned_j, duration_text(length));
-            assert(bin_j->Object_0 =~= drafted_bin->Object_0);
+            let at = means::Term::Field(drafted::time_of(self.nested), None);
+            assert(super::grid::is_term(of_bin_j, at));
         }
         binned.push(bin);
         proof! {
@@ -400,7 +410,6 @@ impl Whole<'_> {
                 time: when_j,
                 edges: edge_j,
                 bin: bin_j,
-                binned: binned_j,
                 made,
                 aggs1,
                 aggs2,
@@ -417,7 +426,13 @@ impl Whole<'_> {
             counts: names,
         };
         proof! {
-            assert(drafted::windows_drafted(drafts, keys@, self.nested, length));
+            assert(drafted::windows_drafted(
+                drafts,
+                keys@,
+                self.nested,
+                length,
+                super::grid::width_of(*self),
+            ));
             assert(drafted::aggs_drafted(drafts, given, self.inner, self.nested));
             assert(drafted::map_drafted(drafts, self.inner, self.nested));
             assert forall|rules: Rules, p: means::Plan|
@@ -436,6 +451,7 @@ impl Whole<'_> {
                 assert(0 < length <= i64::MAX) by {
                     drafted::lemma_span(of);
                 }
+                assert(super::grid::width_of(*self) == super::grid::grid(of));
                 drafted::lemma_plan(
                     rules,
                     *self.of,

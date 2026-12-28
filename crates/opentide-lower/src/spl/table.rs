@@ -72,7 +72,13 @@ pub open spec fn one_of(kind: Kind) -> Column {
 impl Table {
     /// What it says of the columns, where these names stand for elements.
     pub open spec fn layout(self, elements: Map<Text, Text>) -> Layout {
-        Layout { known: self.columns.known(), closed: self.closed, clock: self.clock, elements }
+        Layout {
+            known: self.columns.known(),
+            closed: self.closed,
+            clock: self.clock,
+            arrival: self.arrival,
+            elements,
+        }
     }
 }
 
@@ -143,6 +149,8 @@ pub struct Table {
     /// Whether it has no other column.
     pub closed: bool,
     pub clock: Clock,
+    /// Whether `_indextime` is the event's own: no stage has set it or taken it away.
+    pub arrival: bool,
     pub order: Running,
 }
 
@@ -152,7 +160,7 @@ impl Table {
     #[verus_spec(r =>
         ensures
             r.columns.known() == Map::<Text, Column>::empty(),
-            r.closed && r.clock is Gone && r.order is Unknown,
+            r.closed && r.clock is Gone && !r.arrival && r.order is Unknown,
     )]
     pub(super) fn nothing() -> Self {
         Self {
@@ -160,6 +168,7 @@ impl Table {
             columns: Columns::new(),
             closed: true,
             clock: Clock::Gone,
+            arrival: false,
             order: Running::Unknown,
         }
     }
@@ -168,7 +177,7 @@ impl Table {
     #[verus_spec(r =>
         ensures
             r.plan == plan && r.columns.known() == Map::<Text, Column>::empty(),
-            !r.closed && r.clock is Own,
+            !r.closed && r.clock is Own && r.arrival,
             r.order matches Running::By(keys) && keys@.len() == 1 && keys@[0].1 && reads(keys@[0].0, "$time"@),
     )]
     pub(super) fn events(plan: Plan) -> Self {
@@ -177,6 +186,7 @@ impl Table {
             columns: Columns::new(),
             closed: false,
             clock: Clock::Own,
+            arrival: true,
             order: Running::By(vec![(read_column("$time"), true)]),
         }
     }
@@ -185,7 +195,7 @@ impl Table {
     #[verus_spec(r =>
         ensures
             r.plan == plan && r.columns.known() == Map::<Text, Column>::empty(),
-            !r.closed && r.clock is Column && r.order is Unknown,
+            !r.closed && r.clock is Column && !r.arrival && r.order is Unknown,
     )]
     pub(super) fn unknown(plan: Plan) -> Self {
         Self {
@@ -193,6 +203,7 @@ impl Table {
             columns: Columns::new(),
             closed: false,
             clock: Clock::Column,
+            arrival: false,
             order: Running::Unknown,
         }
     }
@@ -200,7 +211,7 @@ impl Table {
     /// Rows with these columns.
     #[verus_spec(r =>
         ensures
-            r.plan == plan && r.columns == columns && r.order == order && r.closed,
+            r.plan == plan && r.columns == columns && r.order == order && r.closed && !r.arrival,
             r.clock == if columns.known().contains_key("_time"@) { Clock::Column } else { Clock::Gone },
     )]
     pub(super) fn of(plan: Plan, columns: Columns, order: Running) -> Self {
@@ -214,6 +225,7 @@ impl Table {
             columns,
             closed: true,
             clock,
+            arrival: false,
             order,
         }
     }
@@ -224,7 +236,7 @@ impl Table {
             call_requires(make, (self.plan,)),
         ensures
             call_ensures(make, (self.plan,), r.plan),
-            r.columns == self.columns && r.closed == self.closed && r.clock == self.clock && r.order == self.order,
+            r.columns == self.columns && r.closed == self.closed && r.clock == self.clock && r.arrival == self.arrival && r.order == self.order,
     )]
     pub(super) fn with(self, make: impl FnOnce(Plan) -> Plan) -> Self {
         Self {
@@ -254,8 +266,8 @@ impl Table {
         ensures
             r == meaning::is_arrival(self.layout(Map::empty()), name@),
     )]
-    fn is_arrival(&self, name: &str) -> bool {
-        name == "_indextime" && !self.closed && !self.columns.contains_key(name)
+    pub(super) fn is_arrival(&self, name: &str) -> bool {
+        name == "_indextime" && self.arrival && !self.closed && !self.columns.contains_key(name)
     }
 
     /// Whether rows may have it.
@@ -325,10 +337,14 @@ impl Table {
             final(self).plan == old(self).plan && final(self).order == old(self).order && final(self).closed == old(self).closed,
             final(self).columns.known() == old(self).columns.known().insert(name@, column),
             final(self).clock == if name@ == "_time"@ { Clock::Column } else { old(self).clock },
+            final(self).arrival == (old(self).arrival && name@ != "_indextime"@),
     )]
     pub(super) fn set(&mut self, name: &str, column: Column) {
         if name == "_time" {
             self.clock = Clock::Column;
+        }
+        if name == "_indextime" {
+            self.arrival = false;
         }
         self.columns.insert(name, column);
     }
@@ -339,10 +355,14 @@ impl Table {
             final(self).plan == old(self).plan && final(self).order == old(self).order && final(self).closed == old(self).closed,
             final(self).columns.known() == old(self).columns.known().remove(name@),
             final(self).clock == if name@ == "_time"@ { Clock::Gone } else { old(self).clock },
+            final(self).arrival == (old(self).arrival && name@ != "_indextime"@),
     )]
     pub(super) fn unset(&mut self, name: &str) {
         if name == "_time" {
             self.clock = Clock::Gone;
+        }
+        if name == "_indextime" {
+            self.arrival = false;
         }
         self.columns.remove(name);
     }

@@ -180,7 +180,7 @@ pub open spec fn prepared(e: Env, rules: Rules, of: Correlation, hit: Hit, row: 
         ) == if kind == "value_count"@ {
             as_counted(e, rules, of, fields_of(of)[i], hit)
         } else {
-            as_a_number(e, under(rules, of, fields_of(of)[i], hit))
+            as_a_number(e, under(e, rules, of, fields_of(of)[i], hit))
         }
     &&& counts_values(of) ==> forall|i: int|
         0 <= i < fields_of(of).len() ==> seen(row, nth_column((#[trigger] fields_of(of)[i]).text@))
@@ -336,7 +336,7 @@ pub open spec fn has_once(
         match #[trigger] table(w, q, below) {
             Err(stop) => made == Err::<Table, Stop>(stop),
             Ok(rows) => made matches Ok(out) && exists|left: Seq<int>| #[trigger]
-                are_read(once(w.env, rules, of), rows.len(), same_rows_of(of, rows), left) && out
+                are_read(once(w.env, of), rows.len(), same_rows_of(of, rows), left) && out
                     == rows_of(rows, left),
         }
 }
@@ -755,8 +755,15 @@ pub open spec fn is_found_in(
             is_near_each_other(e, rules, of, inner, rows, all, out, found)
     } else {
         exists|left: Seq<int>| #[trigger]
-            are_read(once(e, rules, of), all.len(), same_hits(e, rules, of, all), left)
-                && is_counted_in(e, rules, of, inner, rows_of(rows, left), some_of(all, left), out)
+            are_read(once(e, of), all.len(), same_hits(e, rules, of, all), left) && is_counted_in(
+                e,
+                rules,
+                of,
+                inner,
+                rows_of(rows, left),
+                some_of(all, left),
+                out,
+            )
     }
 }
 
