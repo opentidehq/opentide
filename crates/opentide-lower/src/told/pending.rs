@@ -14,11 +14,11 @@ use opentide_semantics::function::sorted;
 use opentide_semantics::keys::{KeyedBy, RowKey, as_keys, keys_of, places};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::sequence::{
-    Entry, Found, Search, SequenceOf, Shared, at_slot, cut_off, extends, fits, in_the_way,
+    Entry, Found, Search, SequenceOf, Shared, at_slot, cut_off, extends, fits, in_the_way, in_turn,
     once_by_key, slots, turn, wanted_before, who,
 };
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Value, numbers, one};
+use opentide_semantics::value::{Record, Value, one};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -201,12 +201,23 @@ pub open spec fn gone_through(x: Search, r: Readings, rows: Seq<Entry>) -> (Held
     }
 }
 
+/// Whether some rows are others in an order of their own: the engine picks the order in which it
+/// reads the rows of a step that has one of them several times.
+pub open spec fn rearranged(rows: Seq<Entry>, of: Seq<Entry>) -> bool {
+    rows.to_multiset() == of.to_multiset()
+}
+
 /// What a sequence is computed from, its terms read.
 pub open spec fn is_search(x: Search, s: SequenceOf, r: Readings) -> bool {
     &&& x.seq == s
     &&& x.slots == slots(s, s.steps.len())
     &&& x.wanted == wanted_of(s)
-    &&& x.tables == Seq::new(s.steps.len(), |n: int| entries_in(s, r, s.steps[n].table, r.keys[n]))
+    &&& x.tables.len() == s.steps.len()
+    &&& forall|n: int|
+        0 <= n < s.steps.len() ==> rearranged(
+            #[trigger] x.tables[n],
+            entries_in(s, r, s.steps[n].table, r.keys[n]),
+        )
     &&& x.until == match s.until {
         Some((table, _, _)) => entries_in(s, r, table, r.until),
         None => Seq::empty(),
@@ -220,10 +231,7 @@ pub open spec fn all_of(x: Search) -> Seq<Entry> {
 
 /// The rows the machine reads, in their order: each once under each of its keys.
 pub open spec fn read_in_order(x: Search) -> Seq<Entry> {
-    sorted(
-        once_by_key(x.tables.flatten()),
-        |a: Entry, b: Entry| numbers(turn(x.broken, a.who), turn(x.broken, b.who)),
-    )
+    sorted(once_by_key(x.tables.flatten()), in_turn(x))
 }
 
 /// Those of one key.
