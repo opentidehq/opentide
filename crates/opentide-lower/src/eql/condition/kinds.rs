@@ -24,10 +24,10 @@ use crate::esql::value::Ty;
 #[cfg(verus_keep_ghost)]
 use crate::indexed::{Written, itself};
 use crate::texts::number::{Number, double, finite, no_fraction, number};
-use opentide_mir::spelled::characters;
 use opentide_eql::reading::{Calc, Expr, Says, Sign};
 #[cfg(verus_keep_ghost)]
 use opentide_eql::reading::{lemma_parts_smaller, parts_of};
+use opentide_mir::spelled::characters;
 use opentide_mir::{Operation, Value as Read, arithmetic, divide, round};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;

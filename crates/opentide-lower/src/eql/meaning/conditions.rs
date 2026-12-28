@@ -172,16 +172,15 @@ pub open spec fn is_large(of: Option<Written>) -> bool {
 /// Elasticsearch, which makes a literal of what it has computed before it asks:
 /// `n == concat("1")` finds 1, and `concat("a") != 1` finds nothing. So it is a
 /// box where the two are of other kinds, and beside a `float`, which rounds a
-/// literal, unless a whole number is computed. And where the constant is unsure.
+/// literal, also where a whole number is computed: `f == 4096 * 4096 + 1` finds
+/// 16777216, and the whole numbers a script computes past an `int` fail the query
+/// (`f == 65536 * 65536`, measured). And where the constant is unsure.
 pub open spec fn computed_beside(q: Asked, left: Expr, right: Expr) -> bool {
     ||| literal_in(right) is None && !planned_null(right) && anywhere(right, unsure_constant())
     ||| literal_in(right) is None && !planned_null(right) && (of_other_kinds(
         type_in(q, left),
         type_in(q, right),
-    ) || signed_field(left) is Some && number_kind(q, left) is Float && !(number_kind(
-        q,
-        right,
-    ) is Whole))
+    ) || signed_field(left) is Some && number_kind(q, left) is Float)
     ||| literal_in(left) is None && !names_a_field(left) && (literal_in(right) matches Some(w) && !(
     w is Null) && of_other_kinds(type_in(q, left), type_of_written(w)))
 }
@@ -1075,14 +1074,15 @@ pub open spec fn constants(q: Asked, a: Value, sign: Sign, b: Value) -> Option<b
 /// index has beside another field, that are boxes. `== null` and `!= null` are
 /// none; nor is an order where the side is `null` or only a remainder of it. An
 /// order with `null` of arithmetic over an optional field beside another is one
-/// too, wherever the field is.
+/// too, wherever the field is, and so is any comparison of such arithmetic: the
+/// planner solves it for the other field, and what comes of that is not followed.
 pub open spec fn boxed_run(q: Asked, left: Expr, sign: Sign, right: Expr) -> bool {
     let plainly_null = !is_order(sign) && planned_null(right) && !names_a_field(right);
     !plainly_null && !unordered(left, sign) && {
         ||| optional_beside(q, left)
         ||| optional_beside(q, right)
         ||| run_with_null(left)
-        ||| is_order(sign) && planned_null(right) && optional_among(left)
+        ||| optional_among(left)
     }
 }
 

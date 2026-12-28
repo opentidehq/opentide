@@ -22,7 +22,7 @@ use super::shape::{any_mapped, lemma_sure_mapped, lemma_unmapped};
 use super::shape::{lemma_names, listed as listed_field, named, null_before};
 #[cfg(verus_keep_ghost)]
 use super::truth_of;
-use super::{Cond, Lower, Nulls, fields_in, literal_of, reads_a_field};
+use super::{Cond, Lower, fields_in, literal_of, reads_a_field};
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::Asked;
 #[cfg(verus_keep_ghost)]
@@ -79,43 +79,6 @@ use vstd::prelude::*;
 use crate::form::Value as _;
 
 impl Lower<'_> {
-    /// A sum with `null` in it, or with an optional field beside another. The
-    /// planner solves it for the other field, and what comes of that is not
-    /// followed.
-    // unproved(pending #5241)
-    #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        requires
-            !is_truth(*left),
-            names_a_field(*left),
-            !names_a_field(*right),
-            !nulls_within(*right),
-        ensures
-            followed(*old(self), *final(self)),
-            compares(*old(self), r, *left, sign, *right),
-    )]
-    pub(super) fn around_null(
-        &mut self,
-        nulls: &Nulls,
-        left: &Expr,
-        right: &Expr,
-        sign: Sign,
-    ) -> Cond {
-        let boxed = self.not_followed(left, right, sign);
-        let Nulls::Field(name) = nulls else {
-            return boxed;
-        };
-        let literal = literal_of(right);
-        let of = self.compared(left, right, sign, literal);
-        let there = Predicate::all(vec![
-            Predicate::present(self.column(name)),
-            of.holds.again(),
-        ]);
-        let holds = self.by_mapping(name, of.holds, boxed.holds);
-        // An event that has the field is in an index.
-        Cond::sure(any_of(vec![there, holds]))
-    }
-
     /// The same condition where what it asks reads no field: it has no answer
     /// where one of these is null, nor where it does not hold and is asked of a
     /// list with `null` in it.

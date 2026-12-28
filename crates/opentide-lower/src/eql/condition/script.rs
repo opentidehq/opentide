@@ -417,8 +417,10 @@ pub(super) open(super) spec fn sides_sought(literals: Seq<Option<Literal>>) -> O
         None
     } else {
         let greedy = if literals.len() == 4 {
+            // Up to the last one fails the query where it stands before the end of the
+            // first (`between(s, "a", "a", true)` of "ab", measured): a box.
             match literals[3] {
-                Some(Literal::Bool(greedy)) => Some(greedy),
+                Some(Literal::Bool(false)) => Some(false),
                 _ => None,
             }
         } else {
@@ -8549,6 +8551,7 @@ proof fn lemma_calculation_stops(
 }
 
 /// The sign of a call of two numbers.
+#[verifier::spinoff_prover]
 proof fn lemma_calculation_sign(q: Asked, of: Expr, calc: Calc, args: Seq<Expr>, p: Seq<Value>)
     requires
         of.says matches Says::Call { name, args: a, .. } && calc_of(name@) == Some(calc) && a@

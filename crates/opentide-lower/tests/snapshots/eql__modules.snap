@@ -599,7 +599,7 @@ any where between(s, "F", "zz") == ""
 
 ## between(s, "F", "o", true) == "o"
 any where between(s, "F", "o", true) == "o"
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,43],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,43],"settle":{"as":"v1","some":{"field":"s"},"where":{"missing":false,"op":"eq","test":{"args":[{"at":[18,19],"element":"v1"}],"at":[10,36],"call":"capture","case":"exact","dialect":"re2","flags":"s","group":1,"no_match":"empty","pattern":"F(.*)o"},"values":[{"const":"o"}]}}}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,43],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,43],"settle":{"as":"v1","some":{"field":"s"},"where":{"missing":false,"op":"eq","test":{"args":[{"at":[18,19],"element":"v1"},{"at":[21,24],"const":"F"},{"at":[26,29],"const":"o"},{"at":[31,35],"const":true}],"at":[10,36],"box":"between","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"},"values":[{"const":"o"}]}}}}},"profile":"eql/1"}
 
 ## between(s, "F", "o", false) == ""
 any where between(s, "F", "o", false) == ""
@@ -1135,7 +1135,7 @@ any where between(s, "oo", "r", false) == " Ba"
 
 ## between~(s, "O", "R", true) == "o Ba"
 any where between~(s, "O", "R", true) == "o Ba"
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,47],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,47],"settle":{"as":"v1","some":{"field":"s"},"where":{"missing":false,"op":"eq","test":{"args":[{"at":[19,20],"element":"v1"},{"args":[{"args":[{"args":[{"args":[{"at":[19,20],"element":"v1"}],"call":"lower","case":"full"}],"call":"capture","case":"exact","dialect":"re2","flags":"s","group":1,"pattern":"^(.*?o)"}],"call":"length","unit":"utf16"},{"const":0}],"call":"coalesce"},{"args":[{"args":[{"args":[{"args":[{"at":[19,20],"element":"v1"}],"call":"lower","case":"full"}],"call":"capture","case":"exact","dialect":"re2","flags":"s","group":1,"pattern":"o(.*)r"}],"call":"length","unit":"utf16"},{"const":0}],"call":"coalesce"}],"at":[10,37],"call":"substring","unit":"utf16"},"values":[{"const":"o Ba"}]}}}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,47],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,47],"settle":{"as":"v1","some":{"field":"s"},"where":{"missing":false,"op":"eq","test":{"args":[{"at":[19,20],"element":"v1"},{"at":[22,25],"const":"O"},{"at":[27,30],"const":"R"},{"at":[32,36],"const":true}],"at":[10,37],"box":"between~","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"},"values":[{"const":"o Ba"}]}}}}},"profile":"eql/1"}
 
 ## between~(s, "O", "R", false) == "o Ba"
 any where between~(s, "O", "R", false) == "o Ba"
@@ -1963,11 +1963,11 @@ any where between(s, "a", "b") == ""
 
 ## between(s, "a", "b", true) == ""
 any where between(s, "a", "b", true) == ""
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,42],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,42],"settle":{"as":"v1","some":{"field":"s"},"where":{"missing":false,"op":"eq","test":{"args":[{"at":[18,19],"element":"v1"}],"at":[10,36],"call":"capture","case":"exact","dialect":"re2","flags":"s","group":1,"no_match":"empty","pattern":"a(.*)b"},"values":[{"const":""}]}}}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,42],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,42],"settle":{"as":"v1","some":{"field":"s"},"where":{"missing":false,"op":"eq","test":{"args":[{"at":[18,19],"element":"v1"},{"at":[21,24],"const":"a"},{"at":[26,29],"const":"b"},{"at":[31,35],"const":true}],"at":[10,36],"box":"between","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"},"values":[{"const":""}]}}}}},"profile":"eql/1"}
 
 ## between(s, "a", "b", true) == "ba"
 any where between(s, "a", "b", true) == "ba"
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,44],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,44],"settle":{"as":"v1","some":{"field":"s"},"where":{"missing":false,"op":"eq","test":{"args":[{"at":[18,19],"element":"v1"}],"at":[10,36],"call":"capture","case":"exact","dialect":"re2","flags":"s","group":1,"no_match":"empty","pattern":"a(.*)b"},"values":[{"const":"ba"}]}}}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,44],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,44],"settle":{"as":"v1","some":{"field":"s"},"where":{"missing":false,"op":"eq","test":{"args":[{"at":[18,19],"element":"v1"},{"at":[21,24],"const":"a"},{"at":[26,29],"const":"b"},{"at":[31,35],"const":true}],"at":[10,36],"box":"between","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"},"values":[{"const":"ba"}]}}}}},"profile":"eql/1"}
 
 ## between(s, "a", "b", false) == ""
 any where between(s, "a", "b", false) == ""
@@ -3936,3 +3936,7 @@ any where f == 16777216 + 1
 ## a double is below what is computed past every number
 any where d < 1e308 * 10
 {"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,24],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"d < 1e308 * 10"}],"at":[10,24],"box":"<","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## T3 a float beside a whole number computed past 2^24 by sums of small ones: event.risk_score == 4096 * 4096 + 1
+any where event.risk_score == 4096 * 4096 + 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,45],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,45],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"event.risk_score == 4096 * 4096 + 1"}],"at":[10,45],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}

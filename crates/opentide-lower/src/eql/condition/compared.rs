@@ -338,9 +338,17 @@ impl Lower<'_> {
                 proof! { lemma_values_box(*old(self), r, *left, sign, *right); }
                 return r;
             }
+            // An optional field beside another, where no index has it: the planner solves
+            // it for the other field, and what comes of that is not followed.
             Nulls::Field(_) => {
-                proof! { lemma_two_read(*left); }
-                return self.around_null(&nulls, left, right, sign);
+                proof! {
+                    lemma_two_read(*left);
+                    assert(!null);
+                    assert(!planned_null(*right));
+                }
+                let r = self.not_followed(left, right, sign);
+                proof! { lemma_values_box(*old(self), r, *left, sign, *right); }
+                return r;
             }
             Nulls::None => {}
         }
@@ -796,11 +804,13 @@ impl Lower<'_> {
         if is_unsure(right) {
             return self.not_followed(left, right, sign);
         }
-        // The index reads it as a `float`, and Elasticsearch takes a sign over.
+        // The index reads it as a `float`, which rounds what a script computes from whole
+        // numbers too (`f == 4096 * 4096 + 1` finds 16777216); and Elasticsearch takes a
+        // sign over.
         let rounded = is_field(unsigned(left)) && self.kind(left) == Kind::Float;
         let turned = matches!(left.says, Says::Signed { minus: true, .. });
         let turned = turned && !is_above_zero(right, false);
-        if (rounded || turned) && self.kind(right) != Kind::Whole {
+        if rounded || (turned && self.kind(right) != Kind::Whole) {
             return self.not_followed(left, right, sign);
         }
         self.start(!is_field(left));
@@ -1259,12 +1269,14 @@ proof fn lemma_unordered_answer(old: Lower, r: Cond, left: Expr, sign: Sign, rig
 }
 
 /// A box, of what the meaning boxes.
-proof fn lemma_values_box(old: Lower, r: Cond, left: Expr, sign: Sign, right: Expr)
+pub(super) proof fn lemma_values_box(old: Lower, r: Cond, left: Expr, sign: Sign, right: Expr)
     requires
         !unordered(left, sign),
         !names_a_field(right),
         meaning::conditions::run_with_null(left) && (planned_null(right) ==> is_order(sign))
-            || meaning::conditions::optional_among(left) && is_order(sign) && planned_null(right),
+            || meaning::conditions::optional_among(left) && (is_order(sign) || !planned_null(
+            right,
+        )),
         forall|q: Asked, w: World, at: Scope|
             #![trigger old.fits(q, w, at)]
             old.fits(q, w, at) ==> answers(
@@ -1480,11 +1492,11 @@ proof fn lemma_field_kind(q: Asked, of: Expr)
     reveal_with_fuel(type_in, 2);
 }
 
-/// Beside what is no `float`, a literal as the index has it is still a number
-/// that is not -0.0, and is not `null`.
+/// Beside what is no `float`, and not a text beside a `double`, a literal as the
+/// index has it is still a number that is not -0.0, and is not `null`.
 proof fn lemma_indexed(kind: meaning::conditions::Kind, of: Written, ty: Ty)
     requires
-        !(kind is Float),
+        read_plainly(kind, of),
         !(of is Null),
         !is_minus_zero_written(of),
     ensures

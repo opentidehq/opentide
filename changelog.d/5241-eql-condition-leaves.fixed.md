@@ -1,0 +1,5 @@
+- **EQL: comparisons that Elasticsearch fails or reads otherwise are no longer answered** ([#5241](https://github.com/opentidehq/opentide/issues/5241)). Each was measured on Elasticsearch 9.5.6.
+  - A text that Java reads as minus zero beside a `double` field (`d == "-0.0"`, `d == "-0"`, `d >= "-1e-400"`) is minus zero, as the number `-0.0` is. It was read as 0.
+  - A number that a script computes beside a `float` field is a box whatever it is made of (`f == 4096 * 4096 + 1` finds 16777216, `f == 65536 * 65536` fails the search). Only a literal and a constant with `indexOf` or a number of 2^24 or more were boxes.
+  - `between(s, left, right, true)` is a box: it fails the search where the last `right` stands before the end of the first `left` (`between(s, "a", "a", true)` of `"ab"`). opentide used to answer the empty text.
+  - An optional field beside another in arithmetic is a box beside any number or text, not only beside `null`.

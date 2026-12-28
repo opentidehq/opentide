@@ -377,7 +377,12 @@ pub(super) enum Nulls {
     None,
     /// The literal.
     Literal,
-    /// An optional field beside another one, where no index has it.
+    /// An optional field beside another one, where no index has it. Its name is read
+    /// by the proof alone.
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(dead_code, reason = "the proof reads the name")
+    )]
     Field(String),
 }
 

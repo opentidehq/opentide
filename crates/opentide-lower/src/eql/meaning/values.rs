@@ -763,12 +763,14 @@ pub open spec fn found_between(
 }
 
 /// `between`. A box "where a side is empty or not written in the query", as is
-/// a `greedy` that is not: a missing one fails the query.
+/// a `greedy` that is not `false`: a missing one fails the query, and `true` fails
+/// it where the last right side stands before the end of the first left one
+/// (`between(s, "a", "a", true)` of "ab", measured).
 pub open spec fn between_of(q: Asked, folded: bool, args: Seq<Expr>, given: Seq<Value>) -> Value {
     let other = told::answer(q.env, boxed_name("between"@, folded), given);
     let greedy = if args.len() == 4 {
         match literal_in(args[3]) {
-            Some(Written::Bool(is)) => Some(is),
+            Some(Written::Bool(false)) => Some(false),
             _ => None,
         }
     } else {
