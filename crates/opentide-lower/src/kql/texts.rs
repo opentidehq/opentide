@@ -34,7 +34,9 @@ use opentide_semantics::number::whole;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::fits;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{Asks, read_pattern, regex_matches, split as split_at_each};
+use opentide_semantics::text::{
+    Asks, digits_value, find, read_pattern, regex_matches, split as split_at_each, starts,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, one};
 #[cfg(verus_keep_ghost)]
@@ -1341,6 +1343,161 @@ proof fn lemma_extracted_all(w: World, x: Term, of: Term, at: Scope, s: Comes, p
     lemma_comes_through(w, x, f, args, at, parts, more);
 }
 
+/// What a step of a path is, as the meaning has it.
+pub(in crate::kql) open spec fn step_value(c: Constant) -> Value {
+    match c {
+        Constant::Text(s) => Value::Str(s@),
+        Constant::Int(n) => Value::Int(n as int),
+        _ => Value::Missing,
+    }
+}
+
+/// Whether a step is what stands between the brackets `from` and `to` (the `]`):
+/// a name in `'`, or digits.
+pub(in crate::kql) open spec fn is_bracketed(c: Constant, s: Text, from: int, to: int) -> bool {
+    (from + 1 < to && s[from] == '\'' && s[to - 1] == '\'' && is_name(c, s.subrange(from + 1, to - 1)))
+        || (from < to && (forall|k: int| from <= k < to ==> '0' <= #[trigger] s[k] <= '9')
+        && is_number(c, digits_value(s.subrange(from, to)) as int))
+}
+
+/// Whether a step is this name.
+pub(in crate::kql) open spec fn is_name(c: Constant, t: Text) -> bool {
+    match c {
+        Constant::Text(x) => x@ == t,
+        _ => false,
+    }
+}
+
+/// Whether a step is this number, which is not below 0.
+pub(in crate::kql) open spec fn is_number(c: Constant, n: int) -> bool {
+    match c {
+        Constant::Int(k) => k >= 0 && k as int == n,
+        _ => false,
+    }
+}
+
+/// What the steps of a path are, as the meaning has them.
+pub(in crate::kql) open spec fn step_values(v: Seq<Constant>) -> Seq<Value> {
+    v.map_values(|c: Constant| step_value(c))
+}
+
+/// Where a step ends, counted from a place further on.
+proof fn lemma_next_shift(s: Text, i: nat, k: nat)
+    requires
+        i <= s.len(),
+    ensures
+        next_step(s.skip(i as int), k) + i == next_step(s, k + i),
+    decreases s.len() - i - k,
+{
+    let p = s.skip(i as int);
+    if k >= p.len() || p[k as int] == '.' || p[k as int] == '[' {
+    } else {
+        assert(p[k as int] == s[k as int + i as int]);
+        lemma_next_shift(s, i, k + 1);
+    }
+}
+
+/// A pair of characters is found where it first stands.
+proof fn lemma_find_pair(p: Text, a: char, b: char, from: nat, at: nat)
+    requires
+        from <= at,
+        at + 1 < p.len(),
+        p[at as int] == a,
+        p[at as int + 1] == b,
+        forall|k: int| from <= k < at ==> !(#[trigger] p[k] == a && p[k + 1] == b),
+    ensures
+        find(p, seq![a, b], from) == Some(at),
+    decreases at - from,
+{
+    if from == at {
+        assert(p.skip(at as int).take(2) =~= seq![a, b]);
+    } else {
+        assert(!starts(p.skip(from as int), seq![a, b])) by {
+            if starts(p.skip(from as int), seq![a, b]) {
+                let t = p.skip(from as int).take(2);
+                assert(t[0] == a && t[1] == b);
+                assert(p[from as int] == a && p[from as int + 1] == b);
+            }
+        }
+        lemma_find_pair(p, a, b, from + 1, at);
+    }
+}
+
+/// A `]` is found where it first stands.
+proof fn lemma_find_close(p: Text, from: nat, close: nat)
+    requires
+        from <= close < p.len(),
+        p[close as int] == ']',
+        forall|k: int| from <= k < close ==> p[k] != ']',
+    ensures
+        find(p, seq![']'], from) == Some(close),
+{
+    crate::called::lemma_find(p, ']', from);
+    let f = find(p, seq![']'], from);
+    if f is Some {
+        let n = f->0;
+        if n < close {
+            assert(p[n as int] != ']');
+        } else if n > close {
+            assert(p[close as int] != ']');
+        }
+    } else {
+        assert(p[close as int] != ']');
+    }
+}
+
+/// A step between brackets is what the meaning reads there: of a path that
+/// the meaning reads, a step and the rest.
+proof fn lemma_bracket_step(s: Text, i: nat, close: nat, c: Constant)
+    requires
+        i < s.len(),
+        s[i as int] == '[',
+        i + 1 <= close < s.len(),
+        s[close as int] == ']',
+        forall|k: int| i + 1 <= k < close ==> s[k] != ']',
+        is_bracketed(c, s, i as int + 1, close as int),
+        path_steps(s.skip(i as int)) is Some,
+    ensures
+        path_steps(s.skip(close as int + 1)) is Some,
+        path_steps(s.skip(i as int)) == Some(
+            seq![step_value(c)] + path_steps(s.skip(close as int + 1))->0,
+        ),
+{
+    let p = s.skip(i as int);
+    reveal_with_fuel(path_steps, 2);
+    assert(p[0] == '[');
+    let end = close as int - i as int + 1;
+    assert(p.skip(end) =~= s.skip(close as int + 1));
+    if i + 2 < close && s[i as int + 1] == '\'' && s[close as int - 1] == '\''
+        && is_name(c, s.subrange(i as int + 2, close as int - 1)) {
+        assert(p.len() > 2);
+        assert(p[1] == '\'');
+        let at = (close - 1 - i) as nat;
+        assert(p[at as int] == '\'' && p[at as int + 1] == ']');
+        assert forall|k: int| 2 <= k < at implies !(#[trigger] p[k] == '\'' && p[k + 1] == ']') by {
+            if p[k + 1] == ']' {
+                assert(s[i as int + k + 1] == ']');
+            }
+        }
+        lemma_find_pair(p, '\'', ']', 2, at);
+        assert(p.subrange(2, at as int) =~= s.subrange(i as int + 2, close as int - 1));
+    } else {
+        assert(p[1] == s[i as int + 1]);
+        assert(p[1] != '\'' && p[1] != '"');
+        let at = (close - i) as nat;
+        assert(p[at as int] == ']');
+        assert forall|k: int| 1 <= k < at implies p[k] != ']' by {
+            assert(p[k] == s[i as int + k]);
+        }
+        lemma_find_close(p, 1, at);
+        let digits = p.subrange(1, at as int);
+        assert(digits =~= s.subrange(i as int + 1, close as int));
+        assert forall|k: int| 0 <= k < digits.len() implies '0' <= #[trigger] digits[k] <= '9' by {
+            assert(digits[k] == s[i as int + 1 + k]);
+        }
+    }
+}
+
 } // verus!
 
 /// The characters of a text.
@@ -1483,28 +1640,73 @@ fn groups(pattern: &str) -> u64 {
 }
 
 /// The steps of a plain path: `$.a[0]['b']`.
-// unproved(pending #5243): that the steps are `path_steps`' is not shown.
+#[verus_spec(r =>
+    ensures
+        r matches Some(v) ==> path@.len() > 0 && path@[0] == '$' && (path_steps(
+            path@.drop_first(),
+        ) is Some ==> step_values(v@) == path_steps(path@.drop_first())->0),
+)]
 fn steps(path: &str) -> Option<Vec<Constant>> {
     let chars = characters(path);
     if !is_at(&chars, 0, '$') {
         return None;
     }
-    let mut out = Vec::new();
+    let mut out: Vec<Constant> = Vec::new();
     let mut i = 1;
+    proof_decl! { let ghost whole = chars@.skip(1); }
+    proof! { assert(whole =~= path@.drop_first()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            1 <= i <= chars@.len(),
+            whole == chars@.skip(1),
+            path_steps(whole) is Some ==> path_steps(chars@.skip(i as int)) is Some
+                && step_values(out@) + path_steps(chars@.skip(i as int))->0
+                == path_steps(whole)->0,
+        decreases chars@.len() - i,
+    ))]
     while i < chars.len() {
         if chars[i] == '.' {
             let end = name_end(&chars, i + 1);
             if end == i + 1 || !is_plain_name(&chars, i + 1, end) {
                 return None;
             }
-            out.push(Constant::Text(text_between(&chars, i + 1, end)));
+            let name = text_between(&chars, i + 1, end);
+            proof! {
+                let p = chars@.skip(i as int);
+                if path_steps(whole) is Some {
+                    reveal_with_fuel(path_steps, 2);
+                    lemma_next_shift(chars@, i as nat, 1);
+                    assert(next_step(p, 1) == end as int - i as int);
+                    assert(p.subrange(1, end as int - i as int) =~= name@);
+                    assert(p.skip(end as int - i as int) =~= chars@.skip(end as int));
+                    assert(step_values(out@.push(Constant::Text(name))) =~= step_values(out@)
+                        + seq![Value::Str(name@)]);
+                }
+            }
+            out.push(Constant::Text(name));
             i = end;
         } else if chars[i] == '[' {
             let end = bracket_end(&chars, i + 1)?;
-            out.push(in_brackets(&chars, i + 1, end)?);
+            let step = in_brackets(&chars, i + 1, end)?;
+            proof! {
+                if path_steps(whole) is Some {
+                    lemma_bracket_step(chars@, i as nat, end as nat, step);
+                    assert(step_values(out@.push(step)) =~= step_values(out@)
+                        + seq![step_value(step)]);
+                }
+            }
+            out.push(step);
             i = end + 1;
         } else {
             return None;
+        }
+    }
+    proof! {
+        reveal_with_fuel(path_steps, 2);
+        assert(chars@.skip(i as int) =~= Seq::<char>::empty());
+        assert(path@.drop_first() =~= whole);
+        if path_steps(whole) is Some {
+            assert(step_values(out@) =~= path_steps(whole)->0);
         }
     }
     Some(out)
@@ -1516,6 +1718,7 @@ fn steps(path: &str) -> Option<Vec<Constant>> {
         from <= of@.len(),
     ensures
         r == next_step(of@, from as nat),
+        from <= r <= of@.len(),
 )]
 fn name_end(of: &[char], from: usize) -> usize {
     let mut i = from;
@@ -1588,20 +1791,61 @@ fn bracket_end(of: &[char], from: usize) -> Option<usize> {
     None
 }
 
-/// The step between brackets: a name in `'`, or a number that is 0 at least.
-// unproved(pending #5243): proved with `steps`.
+/// The step between brackets: a name in `'`, or a number that is 0 at least,
+/// written with digits alone.
+#[verus_spec(r =>
+    requires
+        from <= to <= of@.len(),
+    ensures
+        r matches Some(c) ==> is_bracketed(c, of@, from as int, to as int),
+)]
 fn in_brackets(of: &[char], from: usize, to: usize) -> Option<Constant> {
-    if from + 1 < to && is_at(of, from, '\'') && is_at(of, to - 1, '\'') {
+    if to - from > 1 && is_at(of, from, '\'') && is_at(of, to - 1, '\'') {
         return Some(Constant::Text(text_between(of, from + 1, to - 1)));
     }
-    let n = element_number(&text_between(of, from, to))?;
-    if n >= 0 { Some(Constant::Int(n)) } else { None }
+    let n = digits_of(of, from, to)?;
+    Some(Constant::Int(n))
 }
 
-/// The number that a text writes.
-// unproved(pending #5243): proved with `steps`.
-fn element_number(text: &str) -> Option<i64> {
-    text.parse().ok()
+/// The number that digits write, and none for what has any other character.
+#[verus_spec(r =>
+    requires
+        from <= to <= of@.len(),
+    ensures
+        r matches Some(n) ==> n >= 0 && from < to && (forall|k: int|
+            from <= k < to ==> '0' <= #[trigger] of@[k] <= '9') && n as int
+            == digits_value(of@.subrange(from as int, to as int)),
+)]
+fn digits_of(of: &[char], from: usize, to: usize) -> Option<i64> {
+    if from >= to {
+        return None;
+    }
+    let mut n: i64 = 0;
+    let mut i = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= i <= to,
+            to <= of@.len(),
+            n >= 0,
+            forall|k: int| from <= k < i ==> '0' <= #[trigger] of@[k] <= '9',
+            n as int == digits_value(of@.subrange(from as int, i as int)),
+        decreases to - i,
+    ))]
+    while i < to {
+        let c = of[i];
+        if c < '0' || c > '9' {
+            return None;
+        }
+        let digit = (c as u32 - '0' as u32) as i64;
+        proof! {
+            let sub = of@.subrange(from as int, i as int + 1);
+            assert(sub.drop_last() =~= of@.subrange(from as int, i as int));
+            assert(sub.last() == c);
+        }
+        n = n.checked_mul(10)?.checked_add(digit)?;
+        i += 1;
+    }
+    Some(n)
 }
 
 /// A format of `format_datetime` in strftime's letters; `None` for one with a
