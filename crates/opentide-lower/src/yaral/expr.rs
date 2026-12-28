@@ -248,12 +248,8 @@ impl Lowering<'_, '_> {
             | Kind::Real(_)
             | Kind::Duration(_)
             | Kind::Bool(_) => return self.literal(expr, ctx),
-            Kind::Field(_) | Kind::Column(..) => {
-                return self.field(expr, ctx, false);
-            }
-            Kind::Variable(name) => return self.variable(expr, name.as_str(), ctx),
-            Kind::Count(name) => {
-                return self.count_of(name, at, ctx);
+            Kind::Field(_) | Kind::Column(..) | Kind::Variable(_) | Kind::Count(_) => {
+                return self.read(expr, ctx);
             }
             Kind::Call(call) => return self.call_value(expr, call, ctx, depth),
             Kind::Math(first, rest) => return self.arithmetic(expr, first, rest, ctx, depth),
