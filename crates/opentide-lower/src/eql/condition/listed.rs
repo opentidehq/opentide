@@ -49,7 +49,7 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Value;
+use opentide_semantics::value::{Value, scaled as units, two_to};
 use vstd::prelude::*;
 
 #[verus_spec(r => ensures r@ == text_of_how(how))]
@@ -772,9 +772,799 @@ fn collapsed(pattern: &str) -> String {
     collapse_quantifiers(pattern)
 }
 
+/// What `in` and its like make of a list.
+#[verus_verify]
+pub(super) enum Looked {
+    /// What holds of a value that is so.
+    Holds(Predicate),
+    /// A box says it. `constant`: it has no answer where what it looks for reads
+    /// no field and has no value.
+    Boxed { constant: bool },
+}
+
+/// Whether some value of a list is `null`.
+#[verus_spec(r => ensures r == lists_null(values@))]
+fn any_null(values: &[Expr]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= values@.len(),
+            forall|j: int| 0 <= j < i ==> !listed_null(#[trigger] values@[j]),
+        decreases values@.len() - i,
+    ))]
+    while i < values.len() {
+        if is_null_listed(&values[i]) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether every value of a list is `null`.
+#[verus_spec(r =>
+    ensures
+        r == forall|i: int| 0 <= i < values@.len() ==> listed_null(#[trigger] values@[i]),
+)]
+fn all_null(values: &[Expr]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= values@.len(),
+            forall|j: int| 0 <= j < i ==> listed_null(#[trigger] values@[j]),
+        decreases values@.len() - i,
+    ))]
+    while i < values.len() {
+        if !is_null_listed(&values[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Whether one of some patterns is `*` alone.
+#[verus_spec(r =>
+    ensures
+        r == exists|i: int| 0 <= i < texts@.len() && all_stars((#[trigger] texts@[i])@),
+)]
+fn some_star(texts: &[String]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= texts@.len(),
+            forall|j: int| 0 <= j < i ==> !all_stars((#[trigger] texts@[j])@),
+        decreases texts@.len() - i,
+    ))]
+    while i < texts.len() {
+        if any_text(&texts[i]) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether each pattern is `*` alone, or, `texts_too`, one text.
+#[verus_spec(r =>
+    ensures
+        r == forall|i: int|
+            0 <= i < texts@.len() ==> all_stars((#[trigger] texts@[i])@) || texts_too && exact(
+                texts@[i]@,
+            ),
+)]
+fn each_settled(texts: &[String], texts_too: bool) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= texts@.len(),
+            forall|j: int|
+                0 <= j < i ==> all_stars((#[trigger] texts@[j])@) || texts_too && exact(
+                    texts@[j]@,
+                ),
+        decreases texts@.len() - i,
+    ))]
+    while i < texts.len() {
+        let one = texts_too && !texts[i].is_empty() && !wild(&texts[i]);
+        if !(any_text(&texts[i]) || one) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Whether each text has a character.
+#[verus_spec(r =>
+    ensures
+        r == forall|i: int| 0 <= i < texts@.len() ==> (#[trigger] texts@[i])@.len() > 0,
+)]
+fn all_filled(texts: &[String]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= texts@.len(),
+            forall|j: int| 0 <= j < i ==> (#[trigger] texts@[j])@.len() > 0,
+        decreases texts@.len() - i,
+    ))]
+    while i < texts.len() {
+        if texts[i].is_empty() {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Some expressions as one: each in brackets, as alternatives.
+#[verus_spec(r => ensures r@ == union_of(text_views(texts@)))]
+fn union(texts: &[String]) -> String {
+    if texts.len() == 1 {
+        return texts[0].clone();
+    }
+    proof_decl! {
+        let ghost wrapped = text_views(texts@).map_values(|p: Seq<char>| "("@ + p + ")"@);
+    }
+    proof! {
+        reveal_strlit("(");
+        reveal_strlit(")");
+        reveal_strlit("|");
+    }
+    let mut out = String::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= texts@.len(),
+            wrapped == text_views(texts@).map_values(|p: Seq<char>| "("@ + p + ")"@),
+            "("@ == seq!['('],
+            ")"@ == seq![')'],
+            "|"@ == seq!['|'],
+            out@ == joined(wrapped.take(i as int), "|"@),
+        decreases texts@.len() - i,
+    ))]
+    while i < texts.len() {
+        proof_decl! { let ghost before = out@; }
+        if i > 0 {
+            out.push('|');
+        }
+        out.push('(');
+        out.push_str(&texts[i]);
+        out.push(')');
+        proof! {
+            let next = wrapped.take(i + 1);
+            assert(next.drop_last() =~= wrapped.take(i as int));
+            assert(next.last() == "("@ + texts@[i as int]@ + ")"@);
+            if i == 0 {
+                assert(out@ =~= next[0]);
+            } else {
+                assert(out@ =~= before + "|"@ + next.last());
+            }
+        }
+        i += 1;
+    }
+    proof! { assert(wrapped.take(texts@.len() as int) =~= wrapped); }
+    out
+}
+
+/// Whether a list is of every value: it has one, whichever. `any`: a `*` alone
+/// among its patterns is enough.
+#[verus_spec(r =>
+    ensures
+        r == match texts {
+            Some(texts) => if how is Regex || how is RegexFold {
+                texts@.len() > 0 && matches_all(union_of(text_views(texts@)))
+            } else {
+                (how is Is || how is Like || how is LikeFold) && (any || texts@.len() == 1) && exists|
+                    i: int,
+                | 0 <= i < texts@.len() && all_stars((#[trigger] texts@[i])@)
+            },
+            None => false,
+        },
+)]
+fn of_every_value(how: How, any: bool, texts: Option<&Vec<String>>) -> bool {
+    let Some(texts) = texts else {
+        return false;
+    };
+    if matches!(how, How::Regex | How::RegexFold) {
+        !texts.is_empty() && every_text(&union(texts.as_slice()))
+    } else {
+        matches!(how, How::Is | How::Like | How::LikeFold)
+            && (any || texts.len() == 1)
+            && some_star(texts.as_slice())
+    }
+}
+
+/// The literals but minus zero, which no field holds.
+#[verus_spec(r =>
+    requires
+        forall|i: int| 0 <= i < all@.len() ==> is_sound(#[trigger] all@[i]),
+    ensures
+        forall|i: int| 0 <= i < r@.len() ==> is_sound(#[trigger] r@[i]),
+        meant(r@) == meant(all@).filter(not_minus()),
+)]
+fn without_minus(all: &[Literal]) -> Vec<Literal> {
+    let mut kept: Vec<Literal> = Vec::new();
+    let mut i = 0;
+    proof! {
+        reveal(Seq::filter);
+        assert(meant(all@).take(0).filter(not_minus()) =~= Seq::<Written>::empty());
+        assert(meant(kept@) =~= Seq::<Written>::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= all@.len(),
+            forall|j: int| 0 <= j < all@.len() ==> is_sound(#[trigger] all@[j]),
+            forall|j: int| 0 <= j < kept@.len() ==> is_sound(#[trigger] kept@[j]),
+            meant(kept@) == meant(all@).take(i as int).filter(not_minus()),
+        decreases all@.len() - i,
+    ))]
+    while i < all.len() {
+        proof_decl! { let ghost before = kept@; }
+        proof! {
+            reveal(Seq::filter);
+            assert(meant(all@).take(i + 1).drop_last() =~= meant(all@).take(i as int));
+            assert(meant(all@).take(i + 1).last() == all@[i as int].means());
+        }
+        if !is_minus_zero(&all[i]) {
+            let one = all[i].clone();
+            kept.push(one);
+            proof! { assert(meant(kept@) =~= meant(before).push(all@[i as int].means())); }
+        }
+        i += 1;
+    }
+    proof! { assert(meant(all@).take(all@.len() as int) =~= meant(all@)); }
+    kept
+}
+
+verus! {
+
+spec fn not_minus() -> spec_fn(Written) -> bool {
+    |w: Written| !written_minus(w)
+}
+
+} // verus!
+
+/// Whether some literal of a list is a number that is not whole.
+#[verus_spec(r =>
+    ensures
+        r == exists|i: int| 0 <= i < all@.len() && is_part(#[trigger] all@[i].means()),
+)]
+fn any_fraction(all: &[Literal]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= all@.len(),
+            forall|j: int| 0 <= j < i ==> !is_part(#[trigger] all@[j].means()),
+        decreases all@.len() - i,
+    ))]
+    while i < all.len() {
+        if is_fraction(&all[i]) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+verus! {
+
+/// Whether a literal is a number that is not whole.
+spec fn is_part(of: Written) -> bool {
+    of matches Written::Real(bits, _) && units(bits) % (two_to(1074) as int) != 0
+}
+
+} // verus!
+
+/// Whether some literal of a list is 0 as it is read, so that its sign matters.
+fn any_zero(values: &[Expr], script: bool, kind: Kind) -> bool {
+    values
+        .iter()
+        .filter_map(literal_of)
+        .any(|literal| literal.is_zero() || script && converted(kind, literal).is_zero())
+}
+
+/// Whether the literals of a list are one value.
+fn one_literal(all: &[Literal]) -> bool {
+    let mut each = all.iter();
+    each.next()
+        .is_some_and(|first| each.all(|other| first == other))
+}
+
+verus! {
+
+/// The literals that are not `null`, as a field of a kind reads them.
+spec fn beside_field(kind: Kind, of: Seq<Written>) -> Seq<Written> {
+    of.filter(not_null()).map_values(|w: Written| indexed_as(kind.means(), w))
+}
+
+spec fn not_null() -> spec_fn(Written) -> bool {
+    |w: Written| !(w is Null)
+}
+
+} // verus!
+
+/// The literals that are not `null`, as a list reads them beside a value of a kind.
+#[verus_spec(r =>
+    requires
+        forall|i: int| 0 <= i < all@.len() ==> is_sound(#[trigger] all@[i]),
+    ensures
+        forall|i: int| 0 <= i < r@.len() ==> is_sound(#[trigger] r@[i]),
+        !script ==> meant(r@) == beside_field(kind, meant(all@)),
+)]
+fn read_beside(all: &[Literal], script: bool, kind: Kind) -> Vec<Literal> {
+    let mut read: Vec<Literal> = Vec::new();
+    let mut i = 0;
+    proof! {
+        reveal(Seq::filter);
+        assert(meant(all@).take(0).filter(not_null()) =~= Seq::<Written>::empty());
+        assert(meant(read@) =~= beside_field(kind, meant(all@).take(0)));
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= all@.len(),
+            forall|j: int| 0 <= j < all@.len() ==> is_sound(#[trigger] all@[j]),
+            forall|j: int| 0 <= j < read@.len() ==> is_sound(#[trigger] read@[j]),
+            !script ==> meant(read@) == beside_field(kind, meant(all@).take(i as int)),
+        decreases all@.len() - i,
+    ))]
+    while i < all.len() {
+        proof_decl! { let ghost before = read@; }
+        proof! {
+            reveal(Seq::filter);
+            assert(meant(all@).take(i + 1).drop_last() =~= meant(all@).take(i as int));
+            assert(meant(all@).take(i + 1).last() == all@[i as int].means());
+        }
+        if !matches!(all[i], Literal::Null) {
+            let one = all[i].clone();
+            let one = if script {
+                converted(kind, one)
+            } else {
+                as_indexed(kind, one)
+            };
+            read.push(one);
+            proof! {
+                if !script {
+                    assert(meant(read@) =~= meant(before).push(indexed_as(kind.means(), all@[i as int].means())));
+                    assert(meant(read@) =~= beside_field(kind, meant(all@).take(i + 1)));
+                }
+            }
+        }
+        proof! {
+            if !script && all@[i as int] is Null {
+                assert(meant(read@) =~= beside_field(kind, meant(all@).take(i + 1)));
+            }
+        }
+        i += 1;
+    }
+    proof! { assert(meant(all@).take(all@.len() as int) =~= meant(all@)); }
+    read
+}
+
+/// The texts a pattern operator looks for: `empty`, the empty one too.
+#[verus_spec(r =>
+    ensures
+        text_views(r@) == text_views(texts@).filter(kept_text(empty)),
+)]
+fn kept_texts(texts: &[String], empty: bool) -> Vec<String> {
+    let mut kept: Vec<String> = Vec::new();
+    let mut i = 0;
+    proof! {
+        reveal(Seq::filter);
+        assert(text_views(texts@).take(0).filter(kept_text(empty)) =~= Seq::<Seq<char>>::empty());
+        assert(text_views(kept@) =~= Seq::<Seq<char>>::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= texts@.len(),
+            text_views(kept@) == text_views(texts@).take(i as int).filter(kept_text(empty)),
+        decreases texts@.len() - i,
+    ))]
+    while i < texts.len() {
+        proof_decl! { let ghost before = kept@; }
+        proof! {
+            reveal(Seq::filter);
+            assert(text_views(texts@).take(i + 1).drop_last() =~= text_views(texts@).take(i as int));
+            assert(text_views(texts@).take(i + 1).last() == texts@[i as int]@);
+        }
+        if empty || !texts[i].is_empty() {
+            let text = texts[i].clone();
+            kept.push(text);
+            proof! { assert(text_views(kept@) =~= text_views(before).push(texts@[i as int]@)); }
+        }
+        i += 1;
+    }
+    proof! { assert(text_views(texts@).take(texts@.len() as int) =~= text_views(texts@)); }
+    kept
+}
+
+verus! {
+
+spec fn kept_text(empty: bool) -> spec_fn(Seq<char>) -> bool {
+    |t: Seq<char>| empty || t.len() > 0
+}
+
+/// Whether what `keep` leaves has one that is so is whether one is kept and so.
+proof fn lemma_filtered<T>(s: Seq<T>, keep: spec_fn(T) -> bool, is: spec_fn(T) -> bool)
+    ensures
+        (exists|i: int| 0 <= i < s.filter(keep).len() && is(#[trigger] s.filter(keep)[i])) == (exists|
+            i: int,
+        |
+            0 <= i < s.len() && keep(#[trigger] s[i]) && is(s[i])),
+    decreases s.len(),
+{
+    reveal(Seq::filter);
+    if s.len() > 0 {
+        let less = s.drop_last();
+        lemma_filtered(less, keep, is);
+        let (all, had) = (s.filter(keep), less.filter(keep));
+        assert(all == if keep(s.last()) {
+            had.push(s.last())
+        } else {
+            had
+        });
+        if exists|i: int| 0 <= i < all.len() && is(#[trigger] all[i]) {
+            let i = choose|i: int| 0 <= i < all.len() && is(#[trigger] all[i]);
+            if i < had.len() {
+                assert(had[i] == all[i]);
+                let j = choose|j: int| 0 <= j < less.len() && keep(#[trigger] less[j]) && is(less[j]);
+                assert(s[j] == less[j]);
+            } else {
+                assert(s[s.len() - 1] == all[i]);
+            }
+        }
+        if exists|i: int| 0 <= i < s.len() && keep(#[trigger] s[i]) && is(s[i]) {
+            let i = choose|i: int| 0 <= i < s.len() && keep(#[trigger] s[i]) && is(s[i]);
+            if i < less.len() {
+                assert(less[i] == s[i]);
+                let j = choose|j: int| 0 <= j < had.len() && is(#[trigger] had[j]);
+                assert(all[j] == had[j]);
+            } else {
+                assert(all[all.len() - 1] == s.last());
+            }
+        }
+    }
+}
+
+/// Whether some value of `v` is one of some values is whether it is one of them.
+proof fn lemma_meets_each(w: World, case: Case, v: Value, values: Seq<Value>)
+    ensures
+        one_meets(w.env, w.module.tokenizers, means::Op::Eq, case, v, values) == exists|k: int|
+            0 <= k < values.len() && one_meets(
+                w.env,
+                w.module.tokenizers,
+                means::Op::Eq,
+                case,
+                v,
+                seq![#[trigger] values[k]],
+            ),
+{
+    let (e, own) = (w.env, w.module.tokenizers);
+    if one_meets(e, own, means::Op::Eq, case, v, values) {
+        let (i, j) = choose|i: int, j: int|
+            0 <= i < listed(one(v)).len() && 0 <= j < values.len() && #[trigger] compare(
+                e,
+                own,
+                plain(means::Op::Eq, case),
+                listed(one(v))[i],
+                values[j],
+            ) is True;
+        assert(seq![values[j]][0] == values[j]);
+        assert(compare(e, own, plain(means::Op::Eq, case), listed(one(v))[i], seq![values[j]][0]) is True);
+        assert(one_meets(e, own, means::Op::Eq, case, v, seq![values[j]]));
+    }
+    if exists|k: int|
+        0 <= k < values.len() && one_meets(e, own, means::Op::Eq, case, v, seq![#[trigger] values[k]]) {
+        let k = choose|k: int|
+            0 <= k < values.len() && one_meets(
+                e,
+                own,
+                means::Op::Eq,
+                case,
+                v,
+                seq![#[trigger] values[k]],
+            );
+        let (i, j) = choose|i: int, j: int|
+            0 <= i < listed(one(v)).len() && 0 <= j < seq![values[k]].len() && #[trigger] compare(
+                e,
+                own,
+                plain(means::Op::Eq, case),
+                listed(one(v))[i],
+                seq![values[k]][j],
+            ) is True;
+        assert(compare(e, own, plain(means::Op::Eq, case), listed(one(v))[i], values[k]) is True);
+    }
+}
+
+/// `in` of a field: it finds what is equal to one of the literals.
+proof fn lemma_in_field(q: Asked, w: World, v: Value, own: Seq<Written>, all: Seq<Written>)
+    requires
+        q.env == w.env,
+        q.own == w.module.tokenizers,
+        all == own.filter(not_null()),
+    ensures
+        meets(w, v, all.map_values(|of: Written| itself(of))) == index_finds(q, How::In, v, own),
+{
+    reveal(meets);
+    let values = all.map_values(|of: Written| itself(of));
+    let is = |of: Written|
+        one_meets(q.env, q.own, means::Op::Eq, Case::Exact, v, seq![itself(of)]);
+    lemma_meets_each(w, Case::Exact, v, values);
+    lemma_filtered(own, not_null(), is);
+    assert((exists|k: int|
+        0 <= k < values.len() && one_meets(
+            w.env,
+            w.module.tokenizers,
+            means::Op::Eq,
+            Case::Exact,
+            v,
+            seq![#[trigger] values[k]],
+        )) == (exists|i: int| 0 <= i < all.len() && is(#[trigger] all[i]))) by {
+        assert forall|k: int| 0 <= k < values.len() implies #[trigger] values[k] == itself(all[k]) by {}
+        if exists|i: int| 0 <= i < all.len() && is(#[trigger] all[i]) {
+            let i = choose|i: int| 0 <= i < all.len() && is(#[trigger] all[i]);
+            assert(values[i] == itself(all[i]));
+        }
+    }
+    if index_finds(q, How::In, v, own) {
+        let i = choose|i: int| 0 <= i < own.len() && index_one(q, How::In, v, #[trigger] own[i]);
+        assert(not_null()(own[i]) && is(own[i]));
+    }
+    if exists|i: int| 0 <= i < own.len() && not_null()(#[trigger] own[i]) && is(own[i]) {
+        let i = choose|i: int| 0 <= i < own.len() && not_null()(#[trigger] own[i]) && is(own[i]);
+        assert(index_one(q, How::In, v, own[i]));
+    }
+}
+
+/// Whether the literals are texts and `null`, and these the texts.
+spec fn texts_of(among: Seq<Written>, texts: Seq<Seq<char>>) -> bool {
+    &&& texts == patterns_in(among)
+    &&& forall|i: int| 0 <= i < among.len() ==> (#[trigger] among[i]) is Text || among[i] is Null
+}
+
+/// Some text among the literals is so where one of the texts is.
+proof fn lemma_among_texts(among: Seq<Written>, texts: Seq<Seq<char>>, is: spec_fn(Seq<char>) -> bool)
+    requires
+        texts_of(among, texts),
+    ensures
+        (exists|k: int| 0 <= k < texts.len() && is(#[trigger] texts[k])) == (exists|i: int|
+            0 <= i < among.len() && (#[trigger] among[i]) is Text && is(among[i]->Text_0)),
+{
+    let kept = |of: Written| of is Text;
+    let of = among.filter(kept);
+    let here = |w: Written| is(w->Text_0);
+    lemma_filtered(among, kept, here);
+    assert(texts =~= of.map_values(|w: Written| w->Text_0));
+    if exists|k: int| 0 <= k < texts.len() && is(#[trigger] texts[k]) {
+        let k = choose|k: int| 0 <= k < texts.len() && is(#[trigger] texts[k]);
+        assert(here(of[k]));
+    }
+    if exists|k: int| 0 <= k < of.len() && here(#[trigger] of[k]) {
+        let k = choose|k: int| 0 <= k < of.len() && here(#[trigger] of[k]);
+        assert(is(texts[k]));
+    }
+}
+
+/// `in~` of a field: it finds what is one of the texts.
+proof fn lemma_in_fold_field(q: Asked, w: World, v: Value, among: Seq<Written>, texts: Seq<String>)
+    requires
+        q.env == w.env,
+        q.own == w.module.tokenizers,
+        texts_of(among, text_views(texts)),
+    ensures
+        among_of(w, Some(Case::Ascii), v, texts) == index_finds(q, How::InFold, v, among),
+{
+    let values = texts.map_values(|t: String| Value::Str(t@));
+    let is = |t: Seq<char>|
+        one_meets(q.env, q.own, means::Op::Eq, Case::Ascii, v, seq![Value::Str(t)]);
+    let views = text_views(texts);
+    lemma_meets_each(w, Case::Ascii, v, values);
+    lemma_among_texts(among, views, is);
+    assert(among_of(w, Some(Case::Ascii), v, texts) == exists|k: int|
+        0 <= k < views.len() && is(#[trigger] views[k])) by {
+        assert forall|k: int| 0 <= k < values.len() implies #[trigger] values[k] == Value::Str(views[k]) by {}
+        if exists|k: int| 0 <= k < views.len() && is(#[trigger] views[k]) {
+            let k = choose|k: int| 0 <= k < views.len() && is(#[trigger] views[k]);
+            assert(values[k] == Value::Str(views[k]));
+        }
+    }
+    if index_finds(q, How::InFold, v, among) {
+        let i = choose|i: int| 0 <= i < among.len() && index_one(q, How::InFold, v, #[trigger] among[i]);
+        assert(among[i] is Text);
+    }
+    if exists|i: int| 0 <= i < among.len() && (#[trigger] among[i]) is Text && is(among[i]->Text_0) {
+        let i = choose|i: int|
+            0 <= i < among.len() && (#[trigger] among[i]) is Text && is(among[i]->Text_0);
+        assert(index_one(q, How::InFold, v, among[i]));
+    }
+}
+
+/// `:`, `like` and `like~` of a field, but for `*` alone: a text without a
+/// wildcard is compared, and one with is matched.
+proof fn lemma_pattern_field(
+    q: Asked,
+    w: World,
+    how: How,
+    v: Value,
+    among: Seq<Written>,
+    texts: Seq<String>,
+    kept: Seq<String>,
+)
+    requires
+        q.env == w.env,
+        q.own == w.module.tokenizers,
+        how is Is || how is Like || how is LikeFold,
+        texts_of(among, text_views(texts)),
+        text_views(kept) == text_views(texts).filter(kept_text(how is Is)),
+        forall|k: int| 0 <= k < texts.len() ==> !all_stars((#[trigger] texts[k])@),
+    ensures
+        (among_of(
+            w,
+            if how is Like {
+                None
+            } else {
+                Some(Case::Ascii)
+            },
+            v,
+            kept.filter(plain_one()),
+        ) || kept.filter(wild_one()).len() > 0 && matched(
+            w,
+            false,
+            !(how is Like),
+            v,
+            kept.filter(wild_one()),
+        )) == index_finds(q, how, v, among),
+{
+    let ascii = !(how is Like);
+    let case = if ascii {
+        Case::Ascii
+    } else {
+        Case::Exact
+    };
+    let (plain, wilds) = (kept.filter(plain_one()), kept.filter(wild_one()));
+    let views = text_views(texts);
+    let held = text_views(kept);
+    let values = plain.map_values(|t: String| Value::Str(t@));
+    let equal = |t: Seq<char>|
+        one_meets(q.env, q.own, means::Op::Eq, case, v, seq![Value::Str(t)]);
+    let like = |t: Seq<char>| glob::is_like(v, like_shape(t), case);
+    let found = |t: Seq<char>| index_like(q, how, v, t);
+    let kept_found = |t: Seq<char>| (how is Is || t.len() > 0) && found(t);
+    // The plain ones.
+    lemma_meets_each(w, case, v, values);
+    let plain_equal = |t: String| equal(t@);
+    lemma_filtered(kept, plain_one(), plain_equal);
+    let among_plain = among_of(w, if ascii { Some(Case::Ascii) } else { None }, v, plain);
+    assert(among_plain == exists|k: int| 0 <= k < plain.len() && plain_equal(#[trigger] plain[k])) by {
+        assert forall|k: int| 0 <= k < values.len() implies #[trigger] values[k] == Value::Str(plain[k]@) by {}
+        if exists|k: int| 0 <= k < plain.len() && plain_equal(#[trigger] plain[k]) {
+            let k = choose|k: int| 0 <= k < plain.len() && plain_equal(#[trigger] plain[k]);
+            assert(values[k] == Value::Str(plain[k]@));
+        }
+    }
+    // Those with a wildcard.
+    let wild_like = |t: String| like(t@);
+    lemma_filtered(kept, wild_one(), wild_like);
+    let by_wild = wilds.len() > 0 && matched(w, false, ascii, v, wilds);
+    assert(by_wild == exists|k: int| 0 <= k < wilds.len() && wild_like(#[trigger] wilds[k]));
+    // Both are what a kept text finds.
+    lemma_filtered(views, kept_text(how is Is), found);
+    lemma_among_texts(among, views, kept_found);
+    assert forall|k: int| 0 <= k < kept.len() implies found((#[trigger] kept[k])@) == (if has_wildcard(
+        kept[k]@,
+    ) {
+        like(kept[k]@)
+    } else {
+        equal(kept[k]@)
+    }) by {
+        let t = kept[k]@;
+        assert(held[k] == t);
+        assert(!all_stars(t)) by {
+            let f = |s: Seq<char>| s == t;
+            lemma_filtered(views, kept_text(how is Is), f);
+            assert(f(held[k]));
+            let i = choose|i: int|
+                0 <= i < views.len() && kept_text(how is Is)(#[trigger] views[i]) && f(views[i]);
+            assert(views[i] == texts[i]@);
+        }
+        if !has_wildcard(t) {
+            assert(kept_text(how is Is)(held[k])) by {
+                let f = |s: Seq<char>| s == t;
+                lemma_filtered(views, kept_text(how is Is), f);
+                assert(f(held[k]));
+            }
+        }
+    }
+    let by_kept = exists|k: int| 0 <= k < kept.len() && found((#[trigger] kept[k])@);
+    assert((among_plain || by_wild) == by_kept) by {
+        if among_plain {
+            let k = choose|k: int|
+                0 <= k < kept.len() && plain_one()(#[trigger] kept[k]) && plain_equal(kept[k]);
+            assert(found(kept[k]@));
+        }
+        if by_wild {
+            let k = choose|k: int|
+                0 <= k < kept.len() && wild_one()(#[trigger] kept[k]) && wild_like(kept[k]);
+            assert(found(kept[k]@));
+        }
+        if by_kept {
+            let k = choose|k: int| 0 <= k < kept.len() && found((#[trigger] kept[k])@);
+            if has_wildcard(kept[k]@) {
+                assert(wild_one()(kept[k]) && wild_like(kept[k]));
+            } else {
+                assert(plain_one()(kept[k]) && plain_equal(kept[k]));
+            }
+        }
+    }
+    assert(by_kept == exists|k: int| 0 <= k < held.len() && found(#[trigger] held[k])) by {
+        if by_kept {
+            let k = choose|k: int| 0 <= k < kept.len() && found((#[trigger] kept[k])@);
+            assert(held[k] == kept[k]@);
+        }
+        if exists|k: int| 0 <= k < held.len() && found(#[trigger] held[k]) {
+            let k = choose|k: int| 0 <= k < held.len() && found(#[trigger] held[k]);
+            assert(held[k] == kept[k]@);
+        }
+    }
+    assert((exists|i: int| 0 <= i < views.len() && kept_text(how is Is)(#[trigger] views[i]) && found(
+        views[i],
+    )) == (exists|i: int| 0 <= i < views.len() && kept_found(#[trigger] views[i]))) by {
+        if exists|i: int| 0 <= i < views.len() && kept_text(how is Is)(#[trigger] views[i]) && found(
+            views[i],
+        ) {
+            let i = choose|i: int|
+                0 <= i < views.len() && kept_text(how is Is)(#[trigger] views[i]) && found(views[i]);
+            assert(kept_found(views[i]));
+        }
+        if exists|i: int| 0 <= i < views.len() && kept_found(#[trigger] views[i]) {
+            let i = choose|i: int| 0 <= i < views.len() && kept_found(#[trigger] views[i]);
+            assert(kept_text(how is Is)(views[i]) && found(views[i]));
+        }
+    }
+    if index_finds(q, how, v, among) {
+        let i = choose|i: int| 0 <= i < among.len() && index_one(q, how, v, #[trigger] among[i]);
+        assert(among[i] is Text && kept_found(among[i]->Text_0));
+    }
+    if exists|i: int| 0 <= i < among.len() && (#[trigger] among[i]) is Text && kept_found(
+        among[i]->Text_0,
+    ) {
+        let i = choose|i: int|
+            0 <= i < among.len() && (#[trigger] among[i]) is Text && kept_found(among[i]->Text_0);
+        assert(index_one(q, how, v, among[i]));
+    }
+}
+
+} // verus!
+
+verus! {
+
+/// The patterns of a list are one, or none of them is empty.
+spec fn none_empty_beside(texts: Seq<String>) -> bool {
+    texts.len() == 1 || forall|i: int| 0 <= i < texts.len() ==> (#[trigger] texts[i])@.len() > 0
+}
+
+/// What `looked_up` is told of the literals of a list.
+spec fn read_from(
+    values: Seq<Expr>,
+    literals: Option<Vec<Literal>>,
+    texts: Option<Vec<String>>,
+) -> bool {
+    &&& literals matches Some(all) ==> all@.len() == values.len() && meant(all@) == listed_literals(
+        values,
+    ) && forall|i: int|
+        0 <= i < values.len() ==> is_sound(#[trigger] all@[i]) && (literal_in(values[i]) is Some
+            || listed_null(values[i]))
+    &&& literals is None ==> texts is None && exists|i: int|
+        0 <= i < values.len() && literal_in(#[trigger] values[i]) is None && !listed_null(values[i])
+    &&& texts matches Some(texts) ==> texts_of(listed_literals(values), text_views(texts@))
+    &&& texts is None && literals is Some ==> exists|i: int|
+        0 <= i < values.len() && !((#[trigger] listed_literals(values)[i]) is Text)
+            && !(listed_literals(values)[i] is Null)
+}
+
+} // verus!
+
+#[verus_verify]
 impl Lower<'_> {
-    // unproved(pending #5241)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             final(self).goes_on(*old(self)),
@@ -794,69 +1584,142 @@ impl Lower<'_> {
         how: How,
         values: &[Expr],
     ) -> Cond {
+        proof_decl! { let ghost of = *left; }
         // The index is asked about a field, also where the query writes `+f` or
         // `string(f)` of text.
-        let left = self.listed_field(left).unwrap_or(left);
+        let field = self.listed_field(left);
+        let left = match field {
+            Some(field) => field,
+            None => left,
+        };
         let script = !is_field(left);
         let literals = listed_of(values);
-        let texts = literals.as_deref().and_then(texts_but_null);
-        if values.iter().any(is_null_listed) {
-            let only = values.iter().all(is_null_listed);
+        let texts = match &literals {
+            Some(all) => texts_but_null(all.as_slice()),
+            None => None,
+        };
+        let null = any_null(values);
+        if null {
             // Elasticsearch takes `null` among the values of `in`, and among
             // those of `:` and `in~` beside a computed text. Else the query fails.
             let text = matches!(how, How::Is | How::InFold) && script && !is_condition(left);
-            if how != How::In && !text {
-                self.start(false);
-                self.value(left);
-                let holds = self.boxed_lookup(how, values);
-                let of = self.answered(holds, false);
-                return Self::turned(of, negate);
+            if !matches!(how, How::In) && !text {
+                return self.boxed_list(left, negate, how, values, false);
             }
-            if only {
+            if all_null(values) {
                 self.s.leave_out(left.at, "nothing is equal to `null`");
-                // `in` is neither true nor false of `null` alone, and `not in` too, and so
-                // is each of what reads no field.
-                return if how == How::In || !reads_a_field(left) {
-                    Cond::none()
-                } else if !reads_a_sure_field(left) {
-                    self.start(true);
-                    self.value(left);
-                    let of = self.answered(Predicate::literal(Truth::False), true);
-                    Self::turned(of, negate)
-                } else {
-                    Self::turned(Cond::sure(Predicate::literal(Truth::False)), negate)
-                };
+                return self.of_nothing(left, negate, how);
             }
         }
-        let pattern = matches!(how, How::Is | How::Like | How::LikeFold);
-        let regex = matches!(how, How::Regex | How::RegexFold);
-        let every = texts.as_ref().is_some_and(|texts| {
-            if regex {
-                every_text(&texts.join("|"))
-            } else {
-                // The index is asked for each pattern of a list, and so is a constant
-                // but by `like`.
-                let joined = script && (reads_a_field(left) || how == How::Like);
-                let any = joined || texts.len() == 1;
-                pattern && any && texts.iter().any(|t| any_text(t))
+        // It has a value, whichever. The index is asked for each pattern of a list,
+        // and so is a constant but by `like`.
+        let any = !script || reads_a_field(left) || matches!(how, How::Like);
+        let every = of_every_value(how, any, texts.as_ref());
+        // Whether it is false of a value that is missing, and else has no answer.
+        let falsy = match how {
+            How::In | How::InFold => false,
+            How::Is | How::LikeFold | How::Like => {
+                !null
+                    && texts.as_ref().is_some_and(|texts| {
+                        each_settled(texts.as_slice(), matches!(how, How::Like))
+                    })
             }
-        });
-        if every {
-            // It has a value, whichever.
-            self.start(script);
-            let holds = Predicate::present(self.value(left).term);
-            let has = self.answered(holds, false);
-            return Self::turned(has, negate);
+            How::Regex => every || is_one_text(how, values),
+            How::RegexFold => every,
+        };
+        if matches!(left.says, Says::Field { .. }) {
+            self.listed_by(left, negate, how, values, literals, texts, every, falsy)
+        } else {
+            self.listed_computed(left, negate, how, values, literals, texts, every, falsy)
         }
-        let equals = is_one_text(how, values);
-        self.start(script);
-        let holds = self.looked_up(left, how, values, literals, texts);
-        let mut of = self.answered(holds, !equals);
-        if !equals {
-            let null = values.iter().any(is_null_listed);
+    }
+
+    /// A list that a box says.
+    fn boxed_list(
+        &mut self,
+        left: &Expr,
+        negate: bool,
+        how: How,
+        values: &[Expr],
+        constant: bool,
+    ) -> Cond {
+        self.start(false);
+        // What they read is not in the box: this notes each column that the event has.
+        self.value(left);
+        let holds = self.boxed_lookup(how, values);
+        let mut of = self.answered(holds, constant);
+        if constant {
+            let null = any_null(values);
             of = self.of_constants(of, &[left], null);
         }
         Self::turned(of, negate)
+    }
+
+    /// A list of nothing but `null`: `in` is neither true nor false of it, and
+    /// `not in` too, and so is each of what reads no field.
+    fn of_nothing(&mut self, left: &Expr, negate: bool, how: How) -> Cond {
+        if matches!(how, How::In) || !reads_a_field(left) {
+            Cond::none()
+        } else if !reads_a_sure_field(left) {
+            self.start(true);
+            self.value(left);
+            let of = self.answered(Predicate::literal(Truth::False), true);
+            Self::turned(of, negate)
+        } else {
+            Self::turned(Cond::sure(Predicate::literal(Truth::False)), negate)
+        }
+    }
+
+    /// A list asked of a value. `every`: it is of every value. `falsy`: it is
+    /// false of a missing one, and else has no answer.
+    fn listed_by(
+        &mut self,
+        left: &Expr,
+        negate: bool,
+        how: How,
+        values: &[Expr],
+        literals: Option<Vec<Literal>>,
+        texts: Option<Vec<String>>,
+        every: bool,
+        falsy: bool,
+    ) -> Cond {
+        let script = !is_field(left);
+        self.start(script);
+        let holds = if every {
+            Predicate::present(self.value(left).term)
+        } else {
+            match self.looked_up(left, how, values, literals, texts) {
+                Looked::Holds(holds) => holds,
+                Looked::Boxed { constant } => {
+                    return self.boxed_list(left, negate, how, values, constant);
+                }
+            }
+        };
+        let mut of = self.answered(holds, !falsy);
+        if !falsy {
+            let null = any_null(values);
+            of = self.of_constants(of, &[left], null);
+        }
+        Self::turned(of, negate)
+    }
+
+    /// The same beside what a script computes.
+    // unproved(pending #5241): `listed_by` of what is no field. It needs
+    // `looked_up` of a script, and of `in~` and a text without a wildcard that
+    // `Case::Simple` is Java's "of every letter", which it is not for `İ` and `ı`
+    #[verus_verify(external_body)]
+    fn listed_computed(
+        &mut self,
+        left: &Expr,
+        negate: bool,
+        how: How,
+        values: &[Expr],
+        literals: Option<Vec<Literal>>,
+        texts: Option<Vec<String>>,
+        every: bool,
+        falsy: bool,
+    ) -> Cond {
+        self.listed_by(left, negate, how, values, literals, texts, every, falsy)
     }
 
     /// The field a value is, where the index is asked about one: also `+f`, and
@@ -892,7 +1755,6 @@ impl Lower<'_> {
     }
 
     /// Whether a value is among some, by an operator.
-    // unproved(pending #5241)
     pub(super) fn looked_up(
         &mut self,
         left: &Expr,
@@ -900,15 +1762,11 @@ impl Lower<'_> {
         values: &[Expr],
         literals: Option<Vec<Literal>>,
         texts: Option<Vec<String>>,
-    ) -> Predicate {
+    ) -> Looked {
         let script = !is_field(left);
         let folded = matches!(how, How::InFold | How::Is | How::LikeFold | How::RegexFold);
         let kind = self.kind(left);
-        self.reads.signs = how == How::In
-            && values
-                .iter()
-                .filter_map(literal_of)
-                .any(|literal| literal.is_zero() || script && converted(kind, literal).is_zero());
+        self.reads.signs = matches!(how, How::In) && any_zero(values, script, kind);
         let Number {
             val: of,
             sign: zeros,
@@ -919,60 +1777,57 @@ impl Lower<'_> {
         match (how, literals, texts) {
             (How::In, Some(all), _) => {
                 // In an `or` it makes `==` of one value.
-                let mut each = all.iter();
-                let one = each
-                    .next()
-                    .is_some_and(|first| each.all(|other| first == other));
-                let other = |value: &Expr| self.is_another_in_a_list(left, value);
-                if script && one && self.merged.ored && values.iter().any(other) {
-                    return self.boxed_lookup(how, values);
+                if script && self.merged.ored && one_literal(all.as_slice()) {
+                    if self.another_among(left, values) {
+                        return Looked::Boxed { constant: true };
+                    }
                 }
-                let all = all.into_iter().filter(|l| *l != Literal::Null);
-                let mut all: Vec<_> = if script {
-                    all.map(|l| converted(kind, l)).collect()
-                } else {
-                    all.map(|l| as_indexed(kind, l)).collect()
-                };
-                let minus = all.iter().any(is_minus_zero);
+                let mut all = read_beside(all.as_slice(), script, kind);
+                let (minus, _) = noughts(all.as_slice());
                 // A list is read as the type of the value, which rounds a fraction.
-                let rounded = script && all.iter().any(is_fraction);
-                if kind == Kind::Unknown && (rounded || (minus && !script)) {
-                    return self.boxed_lookup(how, values);
+                let rounded = script && any_fraction(all.as_slice());
+                if matches!(kind, Kind::Unknown) && (rounded || (minus && !script)) {
+                    return Looked::Boxed { constant: false };
                 }
                 if zeros.is_none() {
-                    all.retain(|l| !is_minus_zero(l));
+                    all = without_minus(all.as_slice());
                 }
                 if all.is_empty() {
-                    return self.never(left);
+                    return Looked::Holds(self.never(left));
                 }
-                one_of_literals(of.term, zeros, &all)
+                Looked::Holds(one_of_literals(of.term, zeros, all.as_slice()))
             }
-            (How::InFold, _, Some(texts)) => among_texts(of.term, Some(case), &texts),
+            (How::InFold, _, Some(texts)) => {
+                Looked::Holds(among_texts(of.term, Some(case), texts.as_slice()))
+            }
             (How::Is | How::Like | How::LikeFold, _, Some(texts)) => {
                 // `like` finds no empty text in the index.
-                let empty = script || how == How::Is;
-                let texts: Vec<_> = texts
-                    .into_iter()
-                    .filter(|t| empty || !t.is_empty())
-                    .collect();
-                self.patterns(&of.term, folded, constant, &texts)
+                let texts = kept_texts(texts.as_slice(), script || matches!(how, How::Is));
+                Looked::Holds(self.patterns(&of.term, folded, constant, texts.as_slice()))
             }
             // An empty pattern among others is read in its own way.
             (How::Regex | How::RegexFold, _, Some(texts))
-                if texts.len() == 1 || texts.iter().all(|t| !t.is_empty()) =>
+                if texts.len() == 1 || all_filled(texts.as_slice()) =>
             {
                 let case = if folded && !constant {
                     Case::Ascii
                 } else {
                     Case::Exact
                 };
-                match self.expressions(&of.term, case, &texts) {
-                    Some(made) => made,
-                    None => self.boxed_lookup(how, values),
+                match self.expressions(&of.term, case, texts.as_slice()) {
+                    Some(made) => Looked::Holds(made),
+                    None => Looked::Boxed { constant: false },
                 }
             }
-            _ => self.boxed_lookup(how, values),
+            _ => Looked::Boxed { constant: false },
         }
+    }
+
+    /// Whether another `==` may make a list of one of these.
+    fn another_among(&self, left: &Expr, values: &[Expr]) -> bool {
+        values
+            .iter()
+            .any(|value| self.is_another_in_a_list(left, value))
     }
 
     /// A lookup that a box says.
@@ -1014,8 +1869,12 @@ impl Lower<'_> {
 
     /// Whether a value matches one of some regular expressions. `None` where no
     /// node says it.
-    // unproved(pending #5241)
     fn expressions(&self, of: &Term, case: Case, texts: &[String]) -> Option<Predicate> {
+        // Elasticsearch reads a list as one expression, and asks for the text where
+        // one alone matches that.
+        if texts.len() > 1 && one_text(&union(texts)).is_some() {
+            return None;
+        }
         if self.reads.script.is_none() {
             index_expressions(of, case, texts)
         } else {
@@ -1112,17 +1971,15 @@ impl Lower<'_> {
     }
 
     /// Whether a value matches one of some patterns with a wildcard.
-    // unproved(pending #5241)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             forall|w: World, at: Scope, v: Value|
                 #![trigger worth(w, *of, at, v)]
-                worth(w, *of, at, v) ==> true_when(
+                worth(w, *of, at, v) && self.reads.script is None ==> true_when(
                     w,
                     r,
                     at,
-                    matched(w, self.reads.script is Some, folded && !constant, v, wild@),
+                    matched(w, false, folded && !constant, v, wild@),
                 ),
     )]
     fn wildcards(&self, of: &Term, folded: bool, constant: bool, wild: &[String]) -> Predicate {

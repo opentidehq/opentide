@@ -1805,6 +1805,25 @@ pub open spec fn empty_beside(patterns: Seq<Text>) -> bool {
         0 <= i < patterns.len() && (#[trigger] patterns[i]).len() == 0
 }
 
+/// Whether no node says `regex~` of some patterns on a field: a range holds a
+/// letter whose other case Lucene's reading does not write out.
+pub uninterp spec fn not_folded(patterns: Seq<Text>) -> bool;
+
+/// Whether the module writes a box for some expressions, not all of every text: an
+/// empty one beside others; several that one text alone matches, for Elasticsearch
+/// reads them as one; one that Java reads otherwise; and `regex~` on a field that
+/// no node says. A pattern that the module's dialect does not read is left as it
+/// is: the module is then not as drafted.
+pub open spec fn unsaid_regex(folded: bool, field: bool, patterns: Seq<Text>) -> bool {
+    ||| empty_beside(patterns)
+    ||| patterns.len() > 1 && one_text_in(union_of(patterns)) is Some
+    ||| !(patterns.len() == 1 && one_text_in(patterns[0]) is Some) && if field {
+        folded && not_folded(patterns.map_values(|p: Text| squashed(p, 0, 0)))
+    } else {
+        exists|i: int| 0 <= i < patterns.len() && java_differs(#[trigger] patterns[i])
+    }
+}
+
 /// What Elasticsearch alone can say of a value and some patterns.
 pub open spec fn regex_box(q: Asked, folded: bool, v: Value, patterns: Seq<Text>) -> bool {
     says_so(
@@ -1940,6 +1959,8 @@ pub open spec fn index_regex(q: Asked, folded: bool, v: Value, patterns: Seq<Tex
     let all = union_of(patterns);
     if patterns.len() == 0 {
         false
+    } else if matches_all(all) {
+        there(v)
     } else if empty_beside(patterns) {
         regex_box(q, folded, v, patterns)
     } else if one_text_in(all) is Some {
@@ -2059,6 +2080,8 @@ pub open spec fn script_regex(
     let ascii = folded && !constant;
     if patterns.len() == 0 {
         false
+    } else if matches_all(all) {
+        there(v)
     } else if empty_beside(patterns) {
         regex_box(q, folded, v, patterns)
     } else if one_text_in(all) is Some {
@@ -2067,14 +2090,7 @@ pub open spec fn script_regex(
         } else {
             s == one_text_in(all)->0
         }
-    } else if matches_all(all) {
-        there(v)
-    } else if exists|i: int|
-        0 <= i < patterns.len() && (java_differs(#[trigger] patterns[i]) || in_java(
-            patterns[i],
-            ascii,
-            Seq::empty(),
-        ) is None) {
+    } else if exists|i: int| 0 <= i < patterns.len() && java_differs(#[trigger] patterns[i]) {
         regex_box(q, folded, v, patterns)
     } else {
         v matches Value::Str(s) && exists|i: int|

@@ -3111,7 +3111,7 @@ any where not ?nope regex (".*", "b.*")
 
 ## not ?nope : ("*", "x")
 any where not ?nope : ("*", "x")
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,32],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[10,32],"not":{"settle":{"any":[{"case":"ascii","missing":false,"op":"eq","test":{"at":[14,19],"field":"nope"},"values":[{"const":"x"}]},{"case":"ascii","missing":false,"op":"glob","test":{"at":[14,19],"field":"nope"},"values":[{"const":"*"}],"wildcards":"*?"}],"at":[14,32]}}},{"any":[{"present":{"field":"nope"}},{"id":"eql:unmapped:nope","open":[{"lit":true},{"lit":false}],"reason":"No index has this optional field, or one does and the event has no value: the query does not say, and `not` tells them apart."}]}]}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,32],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[10,32],"not":{"settle":{"at":[14,32],"present":{"at":[14,19],"field":"nope"}}}},{"any":[{"present":{"field":"nope"}},{"id":"eql:unmapped:nope","open":[{"lit":true},{"lit":false}],"reason":"No index has this optional field, or one does and the event has no value: the query does not say, and `not` tells them apart."}]}]}}},"profile":"eql/1"}
 
 ## not ?nope regex "a\\.b"
 any where not ?nope regex "a\\.b"
