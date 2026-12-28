@@ -1380,6 +1380,10 @@ pub(super) fn to_type(profile: &Profile, to: Type, decimal: bool, term: Term, fr
     if matches!(from, Type::Long) && matches!(to, Type::Int) {
         return made(profile, "conversion", "long::int", vec![given(term)]);
     }
+    // A `decimal` of a whole number is written as one: `5`, not `5.0`.
+    if decimal && from.is_whole() {
+        return term;
+    }
     // `toreal` reads `nan`, and `todecimal` gives null of it.
     if decimal && (matches!(from, Type::Str) || from.is_loose()) {
         let text = term.again();

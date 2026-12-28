@@ -103,6 +103,9 @@ fn negated_bits(bits: u64) -> f64 {
     -f64::from_bits(bits)
 }
 
+/// The greatest number up to which a real holds every whole one.
+const EVERY_WHOLE: i64 = 1 << 53;
+
 /// A value as another type, as the profile's row of the pair says.
 // STUB: proved in convert.rs's own branch; this contract stands.
 #[verus_verify(external_body)]
@@ -119,11 +122,20 @@ pub(super) fn converted(profile: &Profile, term: Term, from: Type, to: Type) -> 
     if from.is(to) || matches!(to, Type::Unknown | Type::Dyn) {
         return term;
     }
+    // A real that is a constant is written as one, `5.0`: its text says so. A
+    // real does not hold every larger whole number, which stays as it is.
+    if from.is_whole()
+        && matches!(to, Type::Real)
+        && let Some(whole) = whole_of(&term)
+        && (-EVERY_WHOLE..=EVERY_WHOLE).contains(&whole)
+    {
+        return Term::constant(Constant::Real(real_from(whole)));
+    }
     // A module's number is whole or not by itself.
     if from.is_whole() && matches!(to, Type::Long | Type::Real) {
         return term;
     }
-    if let Some(made) = constant_as(&term, to) {
+    if let Some(made) = constant_as(&term, from, to) {
         return Term::constant(made);
     }
     let from = if from.is_loose() { Type::Dyn } else { from };
@@ -132,14 +144,14 @@ pub(super) fn converted(profile: &Profile, term: Term, from: Type, to: Type) -> 
 }
 
 /// A constant as a constant of another type, where that can be told here.
-fn constant_as(term: &Term, to: Type) -> Option<Constant> {
+fn constant_as(term: &Term, from: Type, to: Type) -> Option<Constant> {
     match term.as_constant() {
         Some((value, None)) => match &value.kind {
             Is::Null if matches!(to, Type::Str) => Some(Constant::Text(String::new())),
             Is::Null => Some(Constant::Missing),
             Is::Str(text) => text_as(text, to),
             Is::Int(n) if matches!(to, Type::Str) => Some(Constant::Text(written_whole(*n))),
-            Is::Bool(b) if matches!(to, Type::Str) => Some(Constant::Text(bool_text(*b))),
+            Is::Bool(b) if matches!(to, Type::Str) => Some(Constant::Text(bool_text(*b, from))),
             _ => None,
         },
         _ => None,
@@ -205,13 +217,16 @@ fn bool_of(text: &str) -> Option<bool> {
     }
 }
 
-/// A `bool` as KQL writes it as a text.
-fn bool_text(of: bool) -> String {
-    if of {
-        "True".to_owned()
-    } else {
-        "False".to_owned()
-    }
+/// A `bool` as KQL writes it as a text: `True` of the type `bool`, `true` in
+/// a `dynamic`.
+fn bool_text(of: bool, from: Type) -> String {
+    let text = match (of, from.is_loose()) {
+        (true, false) => "True",
+        (false, false) => "False",
+        (true, true) => "true",
+        (false, true) => "false",
+    };
+    text.to_owned()
 }
 
 /// Whether a value of one type has to be converted to stand beside one of
