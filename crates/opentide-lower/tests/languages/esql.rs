@@ -342,7 +342,8 @@ fn calls_inside_each_other_do_not_double() {
         ("EXP(", ")", 9),
         ("GREATEST(", ", b)", 7),
         ("LEAST(b, ", ")", 7),
-        ("LOCATE(", ", \"a\")", 8),
+        // The innermost column is written as a text, which is a level of its own.
+        ("LOCATE(", ", \"a\")", 7),
         ("MV_SORT(", ")", 12),
         ("MV_UNION(", ", b)", 7),
         ("MV_SLICE(", ", 0, 1)", 9),
@@ -408,20 +409,90 @@ fn a_key_with_parameters_is_repeated_beside_the_aggregates() {
     assert!(module.contains(&key), "{module}");
 }
 
-/// The engine makes one `IN` of the comparisons of one operand in an `OR`, so a
-/// comparison in such an operand is not read in another letter case, however it
-/// is written there.
+/// The engine does not compute a casing that it compares with a text it works
+/// out first, so neither does the module: `TO_LOWER` of the Kelvin sign is `k`.
 #[test]
-fn a_comparison_within_one_of_several_of_an_operand_is_not_recased() {
-    for asked in [
-        "TO_LOWER(y) == \"A\"",
-        "NOT TO_LOWER(y) == \"A\"",
-        "TO_LOWER(y) IN (\"A\")",
+fn a_casing_compared_with_a_computed_text_is_asked_as_it_is_written() {
+    for query in [
+        r#"TO_LOWER(y) == TO_LOWER("K")"#,
+        r#"TO_UPPER("k") != TO_UPPER(y)"#,
+        r#"TO_LOWER(y) == CONCAT("", "k")"#,
     ] {
-        let of = format!("CASE({asked}, 1, 0)");
-        let query = format!("FROM t | WHERE {of} == 1 OR {of} == 2");
+        let query = format!("FROM t | WHERE {query}");
         let module = lower(&query, Context::default()).unwrap().module.write();
-        assert!(module.contains(r#""call":"lower""#), "{query}: {module}");
+        assert!(!module.contains(r#""call":"lower""#), "{query}: {module}");
+        assert!(!module.contains(r#""call":"upper""#), "{query}: {module}");
+    }
+}
+
+/// The box of such a comparison holds every part of it, so an `AND` within
+/// what is under the casing is kept.
+#[test]
+fn a_casing_over_a_condition_compared_with_a_computed_text_translates() {
+    let cased = "TO_LOWER(CASE(a == 1 AND b == 2, c, d))";
+    for query in [
+        format!(r#"{cased} == to_lower("X")"#),
+        format!(r#"{cased} != CONCAT("a", "b")"#),
+        format!(r#"{cased} == "a"::keyword"#),
+        format!(r#"{cased} == ["a"]"#),
+        format!(r#"{cased} == to_lower("X") OR e == 1"#),
+    ] {
+        let query = format!("FROM t | WHERE {query}");
+        let lowered = lower(&query, Context::default()).unwrap();
+        assert_eq!(lowered.gave_up, None, "{query}");
+    }
+}
+
+/// `"10.0.0.0"` is an address and a version, and a version is not ordered as a
+/// text is: only the mapping says which a value that is no address has.
+#[test]
+fn the_order_of_an_address_that_is_also_a_version_goes_by_the_mapping() {
+    for (query, open) in [
+        (r#"v < "10.0.0.0""#, true),
+        (r#""10.0.0.0" >= v"#, true),
+        (r#"v < "10""#, true),
+        (r#"v < "1.0.0-beta""#, true),
+        (r#"v < "2.1+build.5""#, true),
+        (r#"v < "fe80::1""#, false),
+        (r#"v < "2024-01-01""#, false),
+    ] {
+        let query = format!("FROM t | WHERE {query}");
+        let module = lower(&query, Context::default()).unwrap().module.write();
+        assert_eq!(
+            module.contains(r#""id":"esql:mapping:v""#),
+            open,
+            "{query}: {module}"
+        );
+    }
+}
+
+/// The engine makes one `IN` of the tests of one casing for two texts in an
+/// `OR`, and computes the casing. It rewrites a comparison wherever it stands,
+/// so one within another operand of several is read as it is read alone.
+#[test]
+fn an_or_computes_a_casing_that_it_tests_for_two_texts() {
+    for (query, computed) in [
+        (r#"TO_LOWER(y) == "a" OR TO_LOWER(y) == "b""#, true),
+        (r#"TO_LOWER(y) IN ("a") OR "b" == TO_LOWER(y)"#, true),
+        (
+            r#"TO_LOWER(y) LIKE "a" OR TO_LOWER(y) RLIKE ("b", "b")"#,
+            true,
+        ),
+        (r#"TO_LOWER(y) IN ("a", "b") OR TO_LOWER(y) == "a""#, true),
+        (r#"TO_LOWER(y) == "a" OR TO_LOWER(y) == "a""#, false),
+        (r#"TO_LOWER(y) == "a" OR TO_UPPER(y) == "B""#, false),
+        (
+            r#"CASE(TO_LOWER(y) == "A", 1, 0) == 1 OR CASE(TO_LOWER(y) == "A", 1, 0) == 2"#,
+            false,
+        ),
+    ] {
+        let query = format!("FROM t | WHERE {query}");
+        let module = lower(&query, Context::default()).unwrap().module.write();
+        assert_eq!(
+            module.contains(r#""call":"lower""#),
+            computed,
+            "{query}: {module}"
+        );
     }
 }
 

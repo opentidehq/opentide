@@ -17,6 +17,7 @@ mod buckets;
 mod call;
 #[cfg(verus_keep_ghost)]
 pub mod columns;
+mod compared;
 mod compute;
 mod correlate;
 mod expr;
@@ -32,6 +33,7 @@ mod matches;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
 mod names;
+mod patterns;
 mod place;
 mod read;
 mod reshape;
@@ -381,6 +383,15 @@ spec fn event_of(event: Event) -> meaning::Event {
         Event::Kept => meaning::Event::Kept,
         Event::Lost => meaning::Event::Lost,
     }
+}
+
+/// The layout says where the event is.
+proof fn lemma_event_kept(cols: Columns)
+    ensures
+        cols.layout().event is Row <==> cols.event is Row,
+        cols.layout().event is Kept <==> cols.event is Kept,
+        cols.layout().event is Lost <==> cols.event is Lost,
+{
 }
 
 /// The columns that some names have in a module.
