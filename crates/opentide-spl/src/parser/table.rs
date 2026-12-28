@@ -426,6 +426,24 @@ fn renamed(p: &mut Parser<'_>) -> bool {
     true
 }
 
+/// Whether token `n` from here ends its word: `as"b"` is one word, and no `as`. A macro may start
+/// with a blank.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+        n <= 1,
+    ensures
+        p@.cut() || r == gt::ends_word(p@.toks, p@.pos + n),
+)]
+fn ends_word(p: &Parser<'_>, n: usize) -> bool {
+    !p.touches(n)
+        || on(p, n + 1, K::COMMA)
+        || on(p, n + 1, K::MACRO_TOKEN)
+        || on(p, n + 1, K::PIPE)
+        || on(p, n + 1, K::R_BRACKET)
+        || on(p, n + 1, K::R_PAREN)
+}
+
 /// Whether the arrow `->` stands here by itself: in `a->b` it is part of a name.
 #[verus_spec(r =>
     requires
@@ -436,14 +454,7 @@ fn renamed(p: &mut Parser<'_>) -> bool {
 )]
 fn at_arrow(p: &Parser<'_>) -> bool {
     proof! { reveal_strlit("-"); }
-    p.current_text() == "-"
-        && on(p, 1, K::GT)
-        && p.touches(0)
-        && (!p.touches(1)
-            || on(p, 2, K::COMMA)
-            || on(p, 2, K::PIPE)
-            || on(p, 2, K::R_BRACKET)
-            || on(p, 2, K::R_PAREN))
+    p.current_text() == "-" && on(p, 1, K::GT) && p.touches(0) && ends_word(p, 1)
 }
 
 /// `as`, `to` or `->` between two names. `false`, with nothing read, when none is here.
@@ -459,7 +470,7 @@ fn at_arrow(p: &Parser<'_>) -> bool {
             + gt::separator(old(p)@.toks, old(p)@.pos) && r == (gt::separator(old(p)@.toks, old(p)@.pos) > 0),
 )]
 fn separator(p: &mut Parser<'_>) -> bool {
-    if kw(p, "as") || kw(p, "to") {
+    if (kw(p, "as") || kw(p, "to")) && ends_word(p, 0) {
         p.bump_as(K::AS_KW.raw());
     } else if at_arrow(p) {
         p.bump_as(K::AS_KW.raw());
@@ -1002,7 +1013,7 @@ fn head(p: &mut Parser<'_>) {
         if on(p, 0, K::COMMA) {
             p.bump();
         } else if at_head_option(p) {
-            head_option(p);
+            word_option(p);
         } else if until || at_stage_end(p) {
             break;
         } else if at_count(p) {
@@ -1016,7 +1027,8 @@ fn head(p: &mut Parser<'_>) {
     }
 }
 
-/// An option of `head`. Its value is one word: in `null=t (x > 5)` the parenthesis is the condition.
+/// An option of `head` or `rex`. Its value is one word: in `null=t (x > 5)` the parenthesis is the
+/// condition, and in `offset_field=o (?<n>.)` the pattern.
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -1024,11 +1036,11 @@ fn head(p: &mut Parser<'_>) {
         old(p)@.cut() || !g::on(old(p)@.toks, old(p)@.pos, K::STRING_TOKEN),
     ensures
         ready(*final(p)),
-        eats(final(p)@, old(p)@, gt::head_option(old(p)@.toks, old(p)@.pos)),
+        eats(final(p)@, old(p)@, gt::word_option(old(p)@.toks, old(p)@.pos)),
         final(p)@.left() < old(p)@.left(),
     decreases old(p)@.left(), 7nat,
 )]
-fn head_option(p: &mut Parser<'_>) {
+fn word_option(p: &mut Parser<'_>) {
     proof! { w::lemma_name_end(p@.toks, p@.pos); }
     let m = p.start();
     option_name(p);
@@ -1113,7 +1125,7 @@ fn rex(p: &mut Parser<'_>) {
         } else if at_option(p) && at_word(p, "field") {
             rex_field(p);
         } else if at_rex_option(p) {
-            command_option(p);
+            word_option(p);
         } else if !any && goes_on(p, false, PATTERN) {
             pattern(p);
             any = true;
@@ -1434,9 +1446,10 @@ mod tests {
             let out = render(glued);
             assert!(out.ends_with("--\n"), "{glued}: {out}");
         }
-        // A name glued on is the rest of the word too; `as` is still the keyword.
+        // A name glued on is the rest of the word too; `as` with a space is still the keyword.
         assert!(render(r#"| rename "a"b as c"#).ends_with("--\n"));
-        assert!(render(r#"| rename "a"as c"#).ends_with("--\n"));
+        // Glued to the quote, `as` is a part of the name, as to Splunk.
+        assert!(render(r#"| rename "a"as c"#).contains("expected `as`"));
         // With a space it is two names, the second without its `as`.
         assert!(render(r#"| rename "Processes" .* AS *"#).contains("expected `as`"));
         assert!(render("| dedup 2 keepempty=true a b sortby -c").ends_with("--\n"));

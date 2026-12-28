@@ -1105,11 +1105,19 @@ fn command_class(word: &str) -> (Class, Spelling) {
                 ..plain
             },
         ),
-        "table" | "rex" | "fillnull" | "mvexpand" | "makemv" | "join" | "lookup"
+        "table" | "fillnull" | "mvexpand" | "makemv" | "join" | "lookup"
         | "outputlookup" | "foreach" | "spath" | "tail" => (
             Class::Generic,
             Spelling {
                 narrow_words: true,
+                ..plain
+            },
+        ),
+        "rex" => (
+            Class::Generic,
+            Spelling {
+                narrow_words: true,
+                patterns: true,
                 ..plain
             },
         ),
@@ -1150,6 +1158,9 @@ struct Spelling {
     search_where: bool,
     /// `tojson` takes a field in a call, where a wildcard may stand: `auto(user*)`.
     field_calls: bool,
+    /// `rex` takes a pattern without quotes, `(?<user>\w+)`: its parentheses are no call's, and its
+    /// `<` and `>` compare nothing.
+    patterns: bool,
 }
 
 /// The length of a tstats prefix field (`dst=`, `*=`) at the start of `s`.
@@ -1591,7 +1602,7 @@ impl Frame {
                     Paren::Search
                 }
                 Class::Search => Paren::Search,
-                _ if f.spelling.field_calls => Paren::Search,
+                _ if f.spelling.field_calls || f.spelling.patterns => Paren::Search,
                 _ => Paren::Expr,
             }
         } else {
@@ -1752,12 +1763,17 @@ fn context(modes: &mut Modes<'_>, pos: usize) -> (bool, Ctx) {
         Reset::Value => f.prev.is_some_and(|(_, end)| end == pos),
         Reset::None | Reset::Named => false,
     };
-    let after_operator = f
-        .prev
-        .is_some_and(|(k, _)| matches!(k, K::EQ | K::EQ2 | K::NE | K::LT | K::GT | K::LE | K::GE));
-    let after_equals = f
-        .prev
-        .is_some_and(|(k, _)| matches!(k, K::EQ | K::NE | K::LT | K::GT | K::LE | K::GE));
+    // In a pattern only the `=` of an option is an operator.
+    let compares = |k: K| !f.spelling.patterns || k == K::EQ && f.parens.is_empty();
+    let after_operator = f.prev.is_some_and(|(k, _)| {
+        matches!(
+            k,
+            K::EQ | K::EQ2 | K::NE | K::LT | K::GT | K::LE | K::GE
+        ) && compares(k)
+    });
+    let after_equals = f.prev.is_some_and(|(k, _)| {
+        matches!(k, K::EQ | K::NE | K::LT | K::GT | K::LE | K::GE) && compares(k)
+    });
     let ctx = Ctx {
         not_search: f.class != Class::Search,
         after_operator,

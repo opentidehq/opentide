@@ -186,18 +186,23 @@ pub open spec fn renamed(t: Seq<Tok>, i: int) -> Option<int> {
     }
 }
 
-/// Whether the arrow `->` stands at token `i`, between blanks or commas.
+/// Whether token `i` ends its word: `as"b"` is one word, and no `as`. A macro may start with a blank.
+pub open spec fn ends_word(t: Seq<Tok>, i: int) -> bool {
+    !touching(t, i) || on(t, i + 1, K::COMMA) || on(t, i + 1, K::MACRO_TOKEN) || stage_end(t, i + 1)
+}
+
+/// Whether the arrow `->` stands at token `i`, as a word of its own.
 pub open spec fn arrow(t: Seq<Tok>, i: int) -> bool {
-    0 <= i < t.len() && t[i].text == "-"@ && on(t, i + 1, K::GT) && touching(t, i) && (!touching(
+    0 <= i < t.len() && t[i].text == "-"@ && on(t, i + 1, K::GT) && touching(t, i) && ends_word(
         t,
         i + 1,
-    ) || on(t, i + 2, K::COMMA) || stage_end(t, i + 2))
+    )
 }
 
 /// How many tokens separate the two names at token `i`: `"as" | "to"`, in any case, or `"->"`; 0
 /// where nothing does.
 pub open spec fn separator(t: Seq<Tok>, i: int) -> int {
-    if keyword(t, i, "as"@) || keyword(t, i, "to"@) {
+    if (keyword(t, i, "as"@) || keyword(t, i, "to"@)) && ends_word(t, i) {
         1
     } else if arrow(t, i) {
         2
@@ -469,8 +474,8 @@ pub open spec fn head_option_at(t: Seq<Tok>, i: int) -> bool {
 }
 
 /// `name "=" value`, the value a name alone where it is one: in `null=t (x > 5)` the parenthesis is
-/// the condition.
-pub open spec fn head_option(t: Seq<Tok>, i: int) -> Option<int>
+/// the condition, and in `offset_field=o (?<n>.)` the pattern.
+pub open spec fn word_option(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 7nat,
 {
     let v = name_end(t, i) + 1;
@@ -497,7 +502,7 @@ pub open spec fn head(t: Seq<Tok>, i: int, until: bool) -> Option<int>
     if on(t, i, K::COMMA) {
         head(t, i + 1, until)
     } else if head_option_at(t, i) {
-        match head_option(t, i) {
+        match word_option(t, i) {
             Some(e) => if ahead(t, i, e) {
                 head(t, e, until)
             } else {
@@ -584,7 +589,7 @@ pub open spec fn rex(t: Seq<Tok>, i: int, any: bool) -> Option<int>
             None => None,
         }
     } else if rex_option_at(t, i) {
-        match command_option(t, i) {
+        match word_option(t, i) {
             Some(e) => if ahead(t, i, e) {
                 rex(t, e, any)
             } else {
