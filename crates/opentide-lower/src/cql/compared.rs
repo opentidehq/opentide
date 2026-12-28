@@ -1,11 +1,12 @@
 //! A value against a text that the query writes: a pattern, a part, or a bound of
 //! an order.
 //!
-//! What is proved, of a value that is one string: the test of a part of a pattern
-//! holds exactly when the value's text is so, a text with no star equals the whole
-//! text, `like` holds where the text matches anywhere, and an order holds where
-//! `meaning`'s `ordered` says so. A number is written as the constant that
-//! `meaning` reads it as.
+//! What is proved, of a value that is one string: a pattern with a star holds
+//! where `meaning`'s `equals` says so, a test of a whole text and one of the same
+//! number hold where the text or the number is the same, `like` where the text
+//! matches anywhere, and an order where `ordered` says so. Each negation takes a
+//! value that is not there. A number is written as the constant that `meaning`
+//! reads it as.
 //!
 //! Verus: pending #5245
 
