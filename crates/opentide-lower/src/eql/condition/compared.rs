@@ -69,7 +69,7 @@ use crate::words::Truth;
 use opentide_core::ByteSpan;
 use opentide_eql::reading::{Expr, Says, Sign};
 #[cfg(verus_keep_ghost)]
-use opentide_eql::reading::{is_smaller_than, lemma_parts_smaller, parts_of};
+use opentide_eql::reading::{lemma_parts_smaller, parts_of};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
