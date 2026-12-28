@@ -44,7 +44,7 @@ use super::convert::{
 };
 use super::literal;
 #[cfg(verus_keep_ghost)]
-use super::meaning::calls::{any_type, is_parse_json, conversion_target};
+use super::meaning::calls::{any_type, conversion_target, is_parse_json};
 #[cfg(verus_keep_ghost)]
 use super::meaning::times::{
     date_of, day, moved, of_time, part_of, period_months, period_of, period_size,
@@ -53,34 +53,36 @@ use super::meaning::times::{
 use super::meaning::values::{anything, bind, converted as value_converted};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Asked, number_type, type_named};
-use super::texts::or_empty;
-#[cfg(verus_keep_ghost)]
-use super::texts::mapped_text;
-#[cfg(verus_keep_ghost)]
-use super::texts::reads::{
-    constant_int, constant_text, date_diff_of, date_part_of, lemma_comes_through, lemma_made_add, lemma_made_multiply,
-    lemma_made_date_diff, lemma_made_date_part, lemma_of_nothing, lemma_of_values, lemma_single,
-    lemma_two,
-};
 use super::rows::{given, made};
 use super::scalar::Expressed;
-use super::types::Type;
-use crate::form::{
-    Agg, Aggregate, Argument, Boxed, Constant, Duration, Json, Predicate, Term, Why, under,
+#[cfg(verus_keep_ghost)]
+use super::texts::mapped_text;
+use super::texts::or_empty;
+#[cfg(verus_keep_ghost)]
+use super::texts::reads::{
+    constant_int, constant_text, date_diff_of, date_part_of, lemma_comes_through, lemma_made_add,
+    lemma_made_date_diff, lemma_made_date_part, lemma_made_multiply, lemma_of_nothing,
+    lemma_of_values, lemma_single, lemma_two,
 };
-use crate::profile::Profile;
+use super::types::Type;
 #[cfg(verus_keep_ghost)]
 use crate::called::made_call;
 #[cfg(verus_keep_ghost)]
-use crate::form::Value as _;
-#[cfg(verus_keep_ghost)]
 use crate::clock::lemma_calendar;
 #[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+use crate::form::{
+    Agg, Aggregate, Argument, Boxed, Constant, Duration, Json, Predicate, Term, Why, under,
+};
+#[cfg(verus_keep_ghost)]
 use crate::made::plainly;
+use crate::profile::Profile;
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::drafts::lemma_constant_worth_any;
 #[cfg(verus_keep_ghost)]
-use crate::told::outcomes::{Comes, called, drawn, in_order, just, nothing_own, of_each, worth_any};
+use crate::told::outcomes::{
+    Comes, called, drawn, in_order, just, nothing_own, of_each, worth_any,
+};
 
 /// A function with a lowering of its own.
 #[verus_verify]

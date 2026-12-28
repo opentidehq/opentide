@@ -1,22 +1,20 @@
 //! What the steps of `texts` and of the dates in `calls` rest on: the constant
 //! that a term writes, and how the calls that are made there are read.
+use opentide_semantics::alike::lemma_word;
 use opentide_semantics::canonical::{get, member};
 use opentide_semantics::env::{Env, Fate, Scope, Stop, each};
+use opentide_semantics::form;
 use opentide_semantics::function::{
     between, call, function, length, reads_lists, some_list, some_missing,
 };
-use opentide_semantics::form;
 use opentide_semantics::json as formal;
+use opentide_semantics::json::value_of;
 use opentide_semantics::meaning::World;
-use opentide_semantics::alike::lemma_word;
 use opentide_semantics::module as means;
 use opentide_semantics::module::CaptureGroup;
-use opentide_semantics::words::{
-    Case, DateCount, DatePart, DateUnit, Dialect, NoMatch, TextUnit,
-};
-use opentide_semantics::json::value_of;
 use opentide_semantics::value::{Text, Value, one};
 use opentide_semantics::words::Word;
+use opentide_semantics::words::{Case, DateCount, DatePart, DateUnit, Dialect, NoMatch, TextUnit};
 use vstd::prelude::*;
 
 use crate::called::{lemma_called, lemma_calls, lemma_option, made_call};

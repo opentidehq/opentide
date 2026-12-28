@@ -22,15 +22,15 @@ use super::meaning::Asked;
 use super::meaning::values::{as_written, asks, converted as value_converted, counted};
 #[cfg(verus_keep_ghost)]
 use super::own::constant_in;
+use super::rows::{given, made, of_row};
 #[cfg(verus_keep_ghost)]
 use super::texts::reads::{constant_int, constant_text};
-use super::rows::{given, made, of_row};
 use super::types::Type;
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{
     Agg, Aggregate, Argument, Boxed, Constant, Json, Op, Plan, Predicate, Term, Why, list, under,
 };
-#[cfg(verus_keep_ghost)]
-use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
 use crate::made::plainly;
 use crate::profile::Profile;

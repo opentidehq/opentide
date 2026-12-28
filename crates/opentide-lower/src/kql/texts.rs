@@ -19,36 +19,36 @@ use opentide_semantics::function::{
     between, call, captured as captured_of, function, group_text, numbered_group, swapped,
 };
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::meaning::World;
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json::as_text;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module::CaptureGroup;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{Asks, read_pattern, regex_matches, split as split_at_each};
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::number::whole;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::json::as_text;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::fits;
 #[cfg(verus_keep_ghost)]
-use vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse;
+use opentide_semantics::text::{Asks, read_pattern, regex_matches, split as split_at_each};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, one};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{NoMatch, TextUnit};
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse;
 use vstd::prelude::*;
 
+use super::convert::{converted, member, nth, text_of, whole_of, without_flag};
 #[cfg(verus_keep_ghost)]
 use super::meaning::calls::{cut_text, extracted, extracted_all, split_text, steps_of};
 #[cfg(verus_keep_ghost)]
 use super::meaning::texts::text_of as meant;
 #[cfg(verus_keep_ghost)]
 use super::meaning::values::{anything, bind, mapped, of_all};
-use super::convert::{converted, member, nth, text_of, whole_of, without_flag};
 use super::rows::{given, made};
 use super::tree::{Argument, Expr, Says};
 use super::types::Type;
@@ -56,10 +56,11 @@ use super::types::Type;
 use crate::called::{lemma_calls, made_call};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-#[cfg(verus_keep_ghost)]
-use opentide_mir::json;
+use crate::form::{Constant, Op, Predicate, Term, int, list};
 #[cfg(verus_keep_ghost)]
 use crate::made::{constant_says, plainly, says_term};
+use crate::profile::Profile;
+use crate::session::is_among;
 #[cfg(verus_keep_ghost)]
 use crate::told::lemma_each;
 #[cfg(verus_keep_ghost)]
@@ -70,17 +71,16 @@ use crate::told::outcomes::drafts::{
 use crate::told::outcomes::{
     Comes, called, drawn, in_order, just, nothing_own, of_each, worth_any,
 };
+use crate::words::{Case, Dialect, Truth};
+#[cfg(verus_keep_ghost)]
+use opentide_mir::json;
 #[cfg(verus_keep_ghost)]
 use reads::{
     constant_int, constant_text, lemma_between, lemma_comes_all, lemma_comes_through,
     lemma_int_worth, lemma_made_capture, lemma_made_capture_all, lemma_made_coalesce,
-    lemma_made_replace_text, lemma_made_split, lemma_made_substring, lemma_of_values,
-    lemma_single, lemma_text_worth, lemma_three, lemma_two, texts,
+    lemma_made_replace_text, lemma_made_split, lemma_made_substring, lemma_of_values, lemma_single,
+    lemma_text_worth, lemma_three, lemma_two, texts,
 };
-use crate::form::{Constant, Op, Predicate, Term, int, list};
-use crate::profile::Profile;
-use crate::session::is_among;
-use crate::words::{Case, Dialect, Truth};
 
 /// The most points of a `range` that are written out.
 #[verus_verify]
@@ -191,7 +191,7 @@ pub(super) fn substring(
                 }
             }
             Some(x)
-        },
+        }
         Some(_) => None,
         // From the end when the start is below 0.
         None => {
