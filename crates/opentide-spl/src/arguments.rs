@@ -866,8 +866,14 @@ fn one_aggregate(children: &[SyntaxNode]) -> bool {
         let text = plain(&spec);
         !templated(&text)
             && !text.eq_ignore_ascii_case("sparkline")
-            && !spec.children().any(|n| n.kind() == K::GLOB)
+            && !spec.children().any(|n| wildcard(&n))
     })
+}
+
+/// `a*` and `"a*"`: as many fields as match it.
+// unproved(pending #5394)
+fn wildcard(field: &SyntaxNode) -> bool {
+    field.kind() == K::GLOB || field.kind() == K::STR && plain(field).contains('*')
 }
 
 /// `tstats ... by host span=1h`: the span is one of `_time`.

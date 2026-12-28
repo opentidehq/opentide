@@ -604,3 +604,47 @@ fn a_count_may_have_blanks_and_a_plus_before_it() {
         ),
     ]);
 }
+
+#[test]
+fn a_wildcard_between_quotes_is_several_aggregates_too() {
+    assert_clean(&[
+        "index=a | timechart sum(\"a*\") by b where foo > 5",
+        "index=a | timechart sum(\"*\") by b where sum(a) > 5",
+        "index=a | chart sum(\"a*\") by b c where foo > 5",
+    ]);
+    assert_refused(&[(
+        "index=a | timechart sum(\"a\") by b where foo > 5",
+        ARGUMENTS,
+        "takes an aggregate",
+        "foo",
+    )]);
+}
+
+#[test]
+fn a_chart_where_keeps_what_it_ranks_by_and_what_it_compares_with() {
+    let tokens = |query: &str| -> Vec<(String, String)> {
+        let (root, parsed) = parse(query);
+        assert!(parsed.errors.is_empty(), "{query}: {:?}", parsed.errors);
+        root.descendants_with_tokens()
+            .filter_map(|e| e.into_token())
+            .map(|t| (format!("{:?}", t.kind()), t.text().to_owned()))
+            .collect()
+    };
+    for (word, kind) in [("in", "IN_LOWER_KW"), ("notin", "NOTIN_KW")] {
+        let query = format!("index=a | timechart count by b where sum {word} top5");
+        assert!(
+            tokens(&query).contains(&(kind.to_owned(), word.to_owned())),
+            "{query}"
+        );
+    }
+    for (value, kind) in [("5", "NUMBER"), ("\"5\"", "STR"), ("-5", "SEARCH_WORD")] {
+        let query = format!("index=a | timechart count by b where sum < {value}");
+        let (root, _) = parse(&query);
+        let last = root
+            .descendants()
+            .filter(|n| n.text() == value)
+            .map(|n| format!("{:?}", n.kind()))
+            .last();
+        assert_eq!(last.as_deref(), Some(kind), "{query}");
+    }
+}
