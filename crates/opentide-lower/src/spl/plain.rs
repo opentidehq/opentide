@@ -309,8 +309,8 @@ pub(super) enum Does {
     /// `regex`: its one part; none where it has not one, or one of another
     /// shape.
     Regex(Option<Tested>),
-    /// `rex` and `erex`: what the one pattern holds between its quotes, as it
-    /// is written; none where there is not one.
+    /// `rex` and `erex`: what the one pattern holds between its quotes, or all
+    /// of one without quotes, as it is written; none where there is not one.
     Rex(Option<String>),
     /// `fillnull`: the fields it names; none where one is no name.
     Fill(Option<Vec<String>>),

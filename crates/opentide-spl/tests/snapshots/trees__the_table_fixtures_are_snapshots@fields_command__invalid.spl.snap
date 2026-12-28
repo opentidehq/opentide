@@ -25,4 +25,4 @@ SOURCE_FILE@0..22
     ERROR@21..22
       EQ@21..22 "="
 --
-21..21: unexpected token (expected PIPE, COMMA)
+21..21: unexpected token (expected PIPE)
