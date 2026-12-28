@@ -12932,7 +12932,8 @@
     ]
    },
    "open": {
-    "yaral:absent_values": 1
+    "yaral:absent_values": 1,
+    "yaral:interval_events": 0
    }
   },
   "rows": [
@@ -13428,6 +13429,965 @@
     "x": "k",
     "window_start": "2026-01-01T00:00:00Z",
     "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an entity that ends between two events, held to each, C first",
+  "query": "rule r {\n  events:\n    $c.metadata.event_type = \"C\"\n    $d.metadata.event_type = \"D\"\n    $x = $c.principal.hostname\n    $x = $d.principal.hostname\n    $x = $g.graph.entity.hostname\n  match:\n    $x by 5m\n  condition:\n    $c and $d and !$g\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: the entity does not hold at the time of the `$d`, so it does not count as there, whichever line is first.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h",
+     "metadata.id": "C"
+    },
+    "time": "2026-01-01T00:00:00Z"
+   },
+   {
+    "fields": {
+     "metadata.event_type": "D",
+     "principal.hostname": "h",
+     "metadata.id": "D"
+    },
+    "time": "2026-01-01T00:02:00Z"
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+      "metadata.interval.end_time": "2026-01-01T00:01:00Z",
+      "entity.hostname": "h"
+     }
+    ]
+   },
+   "open": {
+    "yaral:interval_events": 0
+   }
+  },
+  "rows": [
+   {
+    "x": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an entity that ends between two events, held to one, C first",
+  "query": "rule r {\n  events:\n    $c.metadata.event_type = \"C\"\n    $d.metadata.event_type = \"D\"\n    $x = $c.principal.hostname\n    $x = $d.principal.hostname\n    $x = $g.graph.entity.hostname\n  match:\n    $x by 5m\n  condition:\n    $c and $d and !$g\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: the entity holds at the time of the `$c`, which is enough, so it is there, whichever line is first.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h",
+     "metadata.id": "C"
+    },
+    "time": "2026-01-01T00:00:00Z"
+   },
+   {
+    "fields": {
+     "metadata.event_type": "D",
+     "principal.hostname": "h",
+     "metadata.id": "D"
+    },
+    "time": "2026-01-01T00:02:00Z"
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+      "metadata.interval.end_time": "2026-01-01T00:01:00Z",
+      "entity.hostname": "h"
+     }
+    ]
+   },
+   "open": {
+    "yaral:interval_events": 1
+   }
+  },
+  "rows": [],
+  "quiet": true
+ },
+ {
+  "name": "a needed entity with one of two events in its time, held to each, C first",
+  "query": "rule r {\n  events:\n    $c.metadata.event_type = \"C\"\n    $d.metadata.event_type = \"D\"\n    $x = $c.principal.hostname\n    $x = $d.principal.hostname\n    $x = $g.graph.entity.hostname\n  match:\n    $x by 5m\n  condition:\n    $c and $d and $g\n}",
+  "covers": [
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: the entity does not hold at the time of the `$d`.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h",
+     "metadata.id": "C"
+    },
+    "time": "2026-01-01T00:00:00Z"
+   },
+   {
+    "fields": {
+     "metadata.event_type": "D",
+     "principal.hostname": "h",
+     "metadata.id": "D"
+    },
+    "time": "2026-01-01T00:02:00Z"
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+      "metadata.interval.end_time": "2026-01-01T00:01:00Z",
+      "entity.hostname": "h"
+     }
+    ]
+   },
+   "open": {
+    "yaral:interval_events": 0
+   }
+  },
+  "rows": [],
+  "quiet": true
+ },
+ {
+  "name": "a needed entity with one of two events in its time, held to one, C first",
+  "query": "rule r {\n  events:\n    $c.metadata.event_type = \"C\"\n    $d.metadata.event_type = \"D\"\n    $x = $c.principal.hostname\n    $x = $d.principal.hostname\n    $x = $g.graph.entity.hostname\n  match:\n    $x by 5m\n  condition:\n    $c and $d and $g\n}",
+  "covers": [
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: the entity holds at the time of the `$c`.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h",
+     "metadata.id": "C"
+    },
+    "time": "2026-01-01T00:00:00Z"
+   },
+   {
+    "fields": {
+     "metadata.event_type": "D",
+     "principal.hostname": "h",
+     "metadata.id": "D"
+    },
+    "time": "2026-01-01T00:02:00Z"
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+      "metadata.interval.end_time": "2026-01-01T00:01:00Z",
+      "entity.hostname": "h"
+     }
+    ]
+   },
+   "open": {
+    "yaral:interval_events": 1
+   }
+  },
+  "rows": [
+   {
+    "x": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an entity that ends between two events, held to each, D first",
+  "query": "rule r {\n  events:\n    $d.metadata.event_type = \"D\"\n    $c.metadata.event_type = \"C\"\n    $x = $d.principal.hostname\n    $x = $c.principal.hostname\n    $x = $g.graph.entity.hostname\n  match:\n    $x by 5m\n  condition:\n    $c and $d and !$g\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: the entity does not hold at the time of the `$d`, so it does not count as there, whichever line is first.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h",
+     "metadata.id": "C"
+    },
+    "time": "2026-01-01T00:00:00Z"
+   },
+   {
+    "fields": {
+     "metadata.event_type": "D",
+     "principal.hostname": "h",
+     "metadata.id": "D"
+    },
+    "time": "2026-01-01T00:02:00Z"
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+      "metadata.interval.end_time": "2026-01-01T00:01:00Z",
+      "entity.hostname": "h"
+     }
+    ]
+   },
+   "open": {
+    "yaral:interval_events": 0
+   }
+  },
+  "rows": [
+   {
+    "x": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an entity that ends between two events, held to one, D first",
+  "query": "rule r {\n  events:\n    $d.metadata.event_type = \"D\"\n    $c.metadata.event_type = \"C\"\n    $x = $d.principal.hostname\n    $x = $c.principal.hostname\n    $x = $g.graph.entity.hostname\n  match:\n    $x by 5m\n  condition:\n    $c and $d and !$g\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: the entity holds at the time of the `$c`, which is enough, so it is there, whichever line is first.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h",
+     "metadata.id": "C"
+    },
+    "time": "2026-01-01T00:00:00Z"
+   },
+   {
+    "fields": {
+     "metadata.event_type": "D",
+     "principal.hostname": "h",
+     "metadata.id": "D"
+    },
+    "time": "2026-01-01T00:02:00Z"
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+      "metadata.interval.end_time": "2026-01-01T00:01:00Z",
+      "entity.hostname": "h"
+     }
+    ]
+   },
+   "open": {
+    "yaral:interval_events": 1
+   }
+  },
+  "rows": [],
+  "quiet": true
+ },
+ {
+  "name": "a needed entity with one of two events in its time, held to each, D first",
+  "query": "rule r {\n  events:\n    $d.metadata.event_type = \"D\"\n    $c.metadata.event_type = \"C\"\n    $x = $d.principal.hostname\n    $x = $c.principal.hostname\n    $x = $g.graph.entity.hostname\n  match:\n    $x by 5m\n  condition:\n    $c and $d and $g\n}",
+  "covers": [
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: the entity does not hold at the time of the `$d`.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h",
+     "metadata.id": "C"
+    },
+    "time": "2026-01-01T00:00:00Z"
+   },
+   {
+    "fields": {
+     "metadata.event_type": "D",
+     "principal.hostname": "h",
+     "metadata.id": "D"
+    },
+    "time": "2026-01-01T00:02:00Z"
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+      "metadata.interval.end_time": "2026-01-01T00:01:00Z",
+      "entity.hostname": "h"
+     }
+    ]
+   },
+   "open": {
+    "yaral:interval_events": 0
+   }
+  },
+  "rows": [],
+  "quiet": true
+ },
+ {
+  "name": "a needed entity with one of two events in its time, held to one, D first",
+  "query": "rule r {\n  events:\n    $d.metadata.event_type = \"D\"\n    $c.metadata.event_type = \"C\"\n    $x = $d.principal.hostname\n    $x = $c.principal.hostname\n    $x = $g.graph.entity.hostname\n  match:\n    $x by 5m\n  condition:\n    $c and $d and $g\n}",
+  "covers": [
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: the entity holds at the time of the `$c`.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h",
+     "metadata.id": "C"
+    },
+    "time": "2026-01-01T00:00:00Z"
+   },
+   {
+    "fields": {
+     "metadata.event_type": "D",
+     "principal.hostname": "h",
+     "metadata.id": "D"
+    },
+    "time": "2026-01-01T00:02:00Z"
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+      "metadata.interval.end_time": "2026-01-01T00:01:00Z",
+      "entity.hostname": "h"
+     }
+    ]
+   },
+   "open": {
+    "yaral:interval_events": 1
+   }
+  },
+  "rows": [
+   {
+    "x": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an absent event outside the time of a needed entity, held to each, needed first",
+  "query": "rule r {\n  events:\n    $c.metadata.event_type = \"C\"\n    $b.metadata.event_type = \"B\"\n    $x = $c.principal.hostname\n    $x = $b.principal.hostname\n    $x = $g.graph.entity.hostname\n  match:\n    $x by 5m\n  outcome:\n    $n = count($c.metadata.event_type)\n    $nb = sum(if($b.metadata.event_type = \"B\", 1, 0))\n  condition:\n    $c and $g and #b >= 0\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: the entity does not hold at the time of the `$b`, so no row has both.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h",
+     "metadata.id": "C"
+    },
+    "time": "2026-01-01T00:00:00Z"
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "h",
+     "metadata.id": "B"
+    },
+    "time": "2026-01-01T00:02:00Z"
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+      "metadata.interval.end_time": "2026-01-01T00:01:00Z",
+      "entity.hostname": "h"
+     }
+    ]
+   },
+   "open": {
+    "yaral:interval_events": 0
+   }
+  },
+  "rows": [
+   {
+    "x": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z",
+    "n": 1,
+    "nb": 0
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an absent event outside the time of a needed entity, held to one, needed first",
+  "query": "rule r {\n  events:\n    $c.metadata.event_type = \"C\"\n    $b.metadata.event_type = \"B\"\n    $x = $c.principal.hostname\n    $x = $b.principal.hostname\n    $x = $g.graph.entity.hostname\n  match:\n    $x by 5m\n  outcome:\n    $n = count($c.metadata.event_type)\n    $nb = sum(if($b.metadata.event_type = \"B\", 1, 0))\n  condition:\n    $c and $g and #b >= 0\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: the entity holds at the time of the `$c`, which is enough, so the `$b` is of the same row.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h",
+     "metadata.id": "C"
+    },
+    "time": "2026-01-01T00:00:00Z"
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "h",
+     "metadata.id": "B"
+    },
+    "time": "2026-01-01T00:02:00Z"
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+      "metadata.interval.end_time": "2026-01-01T00:01:00Z",
+      "entity.hostname": "h"
+     }
+    ]
+   },
+   "open": {
+    "yaral:interval_events": 1
+   }
+  },
+  "rows": [
+   {
+    "x": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z",
+    "n": 1,
+    "nb": 1
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an absent event outside the time of a needed entity, held to each, absent first",
+  "query": "rule r {\n  events:\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $x = $b.principal.hostname\n    $x = $c.principal.hostname\n    $x = $g.graph.entity.hostname\n  match:\n    $x by 5m\n  outcome:\n    $n = count($c.metadata.event_type)\n    $nb = sum(if($b.metadata.event_type = \"B\", 1, 0))\n  condition:\n    $c and $g and #b >= 0\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: the entity does not hold at the time of the `$b`, so no row has both.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h",
+     "metadata.id": "C"
+    },
+    "time": "2026-01-01T00:00:00Z"
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "h",
+     "metadata.id": "B"
+    },
+    "time": "2026-01-01T00:02:00Z"
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+      "metadata.interval.end_time": "2026-01-01T00:01:00Z",
+      "entity.hostname": "h"
+     }
+    ]
+   },
+   "open": {
+    "yaral:interval_events": 0
+   }
+  },
+  "rows": [
+   {
+    "x": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z",
+    "n": 1,
+    "nb": 0
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an absent event outside the time of a needed entity, held to one, absent first",
+  "query": "rule r {\n  events:\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $x = $b.principal.hostname\n    $x = $c.principal.hostname\n    $x = $g.graph.entity.hostname\n  match:\n    $x by 5m\n  outcome:\n    $n = count($c.metadata.event_type)\n    $nb = sum(if($b.metadata.event_type = \"B\", 1, 0))\n  condition:\n    $c and $g and #b >= 0\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: the entity holds at the time of the `$c`, which is enough, so the `$b` is of the same row.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h",
+     "metadata.id": "C"
+    },
+    "time": "2026-01-01T00:00:00Z"
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "h",
+     "metadata.id": "B"
+    },
+    "time": "2026-01-01T00:02:00Z"
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+      "metadata.interval.end_time": "2026-01-01T00:01:00Z",
+      "entity.hostname": "h"
+     }
+    ]
+   },
+   "open": {
+    "yaral:interval_events": 1
+   }
+  },
+  "rows": [
+   {
+    "x": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z",
+    "n": 1,
+    "nb": 1
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an absent entity and an absent event that share nothing, held to each, needed first",
+  "query": "rule r {\n  events:\n    $c.metadata.event_type = \"C\"\n    $b.metadata.event_type = \"B\"\n    $x = $c.principal.hostname\n    $x = $g.graph.entity.hostname\n    $y = $c.target.hostname\n    $y = $b.target.hostname\n  match:\n    $x by 5m\n  outcome:\n    $n = count($c.metadata.event_type)\n    $nb = sum(if($b.metadata.event_type = \"B\", 1, 0))\n  condition:\n    $c and #g >= 0 and #b >= 0\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: the entity and the `$b` each fit the `$c` and not one another, so each has a row of its own.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h",
+     "metadata.id": "C",
+     "target.hostname": "u"
+    },
+    "time": "2026-01-01T00:00:00Z"
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "k",
+     "metadata.id": "B",
+     "target.hostname": "u"
+    },
+    "time": "2026-01-01T00:02:00Z"
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+      "metadata.interval.end_time": "2026-01-01T00:01:00Z",
+      "entity.hostname": "h"
+     }
+    ]
+   },
+   "open": {
+    "yaral:interval_events": 0
+   }
+  },
+  "rows": [
+   {
+    "x": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z",
+    "n": 2,
+    "nb": 1
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an absent entity and an absent event that share nothing, held to one, needed first",
+  "query": "rule r {\n  events:\n    $c.metadata.event_type = \"C\"\n    $b.metadata.event_type = \"B\"\n    $x = $c.principal.hostname\n    $x = $g.graph.entity.hostname\n    $y = $c.target.hostname\n    $y = $b.target.hostname\n  match:\n    $x by 5m\n  outcome:\n    $n = count($c.metadata.event_type)\n    $nb = sum(if($b.metadata.event_type = \"B\", 1, 0))\n  condition:\n    $c and #g >= 0 and #b >= 0\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: the entity holds at the time of the `$c`, which is enough, so one row has all three.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h",
+     "metadata.id": "C",
+     "target.hostname": "u"
+    },
+    "time": "2026-01-01T00:00:00Z"
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "k",
+     "metadata.id": "B",
+     "target.hostname": "u"
+    },
+    "time": "2026-01-01T00:02:00Z"
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+      "metadata.interval.end_time": "2026-01-01T00:01:00Z",
+      "entity.hostname": "h"
+     }
+    ]
+   },
+   "open": {
+    "yaral:interval_events": 1
+   }
+  },
+  "rows": [
+   {
+    "x": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z",
+    "n": 1,
+    "nb": 1
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an absent entity and an absent event that share nothing, held to each, absent first",
+  "query": "rule r {\n  events:\n    $y = $b.target.hostname\n    $y = $c.target.hostname\n    $x = $g.graph.entity.hostname\n    $x = $c.principal.hostname\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n  match:\n    $x by 5m\n  outcome:\n    $n = count($c.metadata.event_type)\n    $nb = sum(if($b.metadata.event_type = \"B\", 1, 0))\n  condition:\n    $c and #g >= 0 and #b >= 0\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: the entity and the `$b` each fit the `$c` and not one another, so each has a row of its own.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h",
+     "metadata.id": "C",
+     "target.hostname": "u"
+    },
+    "time": "2026-01-01T00:00:00Z"
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "k",
+     "metadata.id": "B",
+     "target.hostname": "u"
+    },
+    "time": "2026-01-01T00:02:00Z"
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+      "metadata.interval.end_time": "2026-01-01T00:01:00Z",
+      "entity.hostname": "h"
+     }
+    ]
+   },
+   "open": {
+    "yaral:interval_events": 0
+   }
+  },
+  "rows": [
+   {
+    "x": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z",
+    "n": 2,
+    "nb": 1
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an absent entity and an absent event that share nothing, held to one, absent first",
+  "query": "rule r {\n  events:\n    $y = $b.target.hostname\n    $y = $c.target.hostname\n    $x = $g.graph.entity.hostname\n    $x = $c.principal.hostname\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n  match:\n    $x by 5m\n  outcome:\n    $n = count($c.metadata.event_type)\n    $nb = sum(if($b.metadata.event_type = \"B\", 1, 0))\n  condition:\n    $c and #g >= 0 and #b >= 0\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: the entity holds at the time of the `$c`, which is enough, so one row has all three.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h",
+     "metadata.id": "C",
+     "target.hostname": "u"
+    },
+    "time": "2026-01-01T00:00:00Z"
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "k",
+     "metadata.id": "B",
+     "target.hostname": "u"
+    },
+    "time": "2026-01-01T00:02:00Z"
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+      "metadata.interval.end_time": "2026-01-01T00:01:00Z",
+      "entity.hostname": "h"
+     }
+    ]
+   },
+   "open": {
+    "yaral:interval_events": 1
+   }
+  },
+  "rows": [
+   {
+    "x": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z",
+    "n": 1,
+    "nb": 1
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an absent event that comes first and is outside the time of a needed entity, candidate 0",
+  "query": "rule r {\n  events:\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $d.metadata.event_type = \"D\"\n    $x = $b.principal.hostname\n    $x = $c.principal.hostname\n    $x = $d.principal.hostname\n    $x = $g.graph.entity.hostname\n  match:\n    $x by 5m\n  outcome:\n    $n = count($c.metadata.event_type)\n    $nb = sum(if($b.metadata.event_type = \"B\", 1, 0))\n  condition:\n    $c and $d and $g and #b >= 0\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: both events that have to be there are in the time of the entity, and the `$b` is not.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "h",
+     "metadata.id": "B"
+    },
+    "time": "2026-01-01T00:02:00Z"
+   },
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h",
+     "metadata.id": "C"
+    },
+    "time": "2026-01-01T00:00:00Z"
+   },
+   {
+    "fields": {
+     "metadata.event_type": "D",
+     "principal.hostname": "h",
+     "metadata.id": "D"
+    },
+    "time": "2026-01-01T00:00:00Z"
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+      "metadata.interval.end_time": "2026-01-01T00:01:00Z",
+      "entity.hostname": "h"
+     }
+    ]
+   },
+   "open": {
+    "yaral:interval_events": 0
+   }
+  },
+  "rows": [
+   {
+    "x": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z",
+    "n": 1,
+    "nb": 0
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an absent event that comes first and is outside the time of a needed entity, candidate 1",
+  "query": "rule r {\n  events:\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $d.metadata.event_type = \"D\"\n    $x = $b.principal.hostname\n    $x = $c.principal.hostname\n    $x = $d.principal.hostname\n    $x = $g.graph.entity.hostname\n  match:\n    $x by 5m\n  outcome:\n    $n = count($c.metadata.event_type)\n    $nb = sum(if($b.metadata.event_type = \"B\", 1, 0))\n  condition:\n    $c and $d and $g and #b >= 0\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: both events that have to be there are in the time of the entity, and the `$b` is not.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "h",
+     "metadata.id": "B"
+    },
+    "time": "2026-01-01T00:02:00Z"
+   },
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h",
+     "metadata.id": "C"
+    },
+    "time": "2026-01-01T00:00:00Z"
+   },
+   {
+    "fields": {
+     "metadata.event_type": "D",
+     "principal.hostname": "h",
+     "metadata.id": "D"
+    },
+    "time": "2026-01-01T00:00:00Z"
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+      "metadata.interval.end_time": "2026-01-01T00:01:00Z",
+      "entity.hostname": "h"
+     }
+    ]
+   },
+   "open": {
+    "yaral:interval_events": 1
+   }
+  },
+  "rows": [
+   {
+    "x": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z",
+    "n": 1,
+    "nb": 1
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an absent event where no absent entity is",
+  "query": "rule r {\n  events:\n    $c.metadata.event_type = \"C\"\n    $b.metadata.event_type = \"B\"\n    $x = $c.principal.hostname\n    $x = $b.principal.hostname\n    $x = $g.graph.entity.hostname\n  match:\n    $x by 5m\n  outcome:\n    $n = count($c.metadata.event_type)\n    $nb = sum(if($b.metadata.event_type = \"B\", 1, 0))\n  condition:\n    $c and #g >= 0 and #b >= 0\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: there is no entity, so nothing holds the `$b` to a time.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h",
+     "metadata.id": "C"
+    },
+    "time": "2026-01-01T00:00:00Z"
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "h",
+     "metadata.id": "B"
+    },
+    "time": "2026-01-01T00:02:00Z"
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": []
+   }
+  },
+  "rows": [
+   {
+    "x": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z",
+    "n": 1,
+    "nb": 1
    }
   ],
   "quiet": true

@@ -16,7 +16,6 @@ use std::collections::BTreeSet;
 
 use opentide_core::ByteSpan;
 
-use super::fields::Source;
 use super::query::{Conjunct, Events};
 use super::{Ctx, Lowering, Placeholder};
 use crate::form::{Op, Predicate, Term};
@@ -64,11 +63,16 @@ impl Lowering<'_, '_> {
     }
 
     /// Whether two inputs that may be absent are tested against each other, and
-    /// not only against those that have to be there.
+    /// not only against those that have to be there. An entity and an event
+    /// with a time always are.
     // unproved(pending #5246)
     fn linked(&self, events: &Events, one: usize, other: usize) -> bool {
-        self.shared(one, other)
-            .any(|(_, found)| self.is_open(found))
+        let timed = |entity, event| self.is_entity(entity) && self.has_time(event);
+        timed(one, other)
+            || timed(other, one)
+            || self
+                .shared(one, other)
+                .any(|(_, found)| self.is_open(found))
             || events.wheres.iter().any(|conjunct| {
                 let with = |input: usize| {
                     conjunct
@@ -175,7 +179,7 @@ impl Lowering<'_, '_> {
                     let mut there = taken.clone();
                     there.extend(around.get(..=n).unwrap_or_default());
                     let mut wheres = self.wheres(events, *input, &there);
-                    wheres.extend(self.wheres_near(events, *input, near));
+                    wheres.extend(self.wheres_near(*input, near));
                     chain.push((*input, wheres));
                 }
                 chains.push(chain);
@@ -219,7 +223,7 @@ impl Lowering<'_, '_> {
     /// it: a variable that none has that must be there, and the time in which an
     /// entity holds.
     // unproved(pending #5246)
-    fn wheres_near(&mut self, events: &Events, input: usize, near: &[usize]) -> Vec<Predicate> {
+    fn wheres_near(&mut self, input: usize, near: &[usize]) -> Vec<Predicate> {
         let at = self.inputs.get(input).map_or(ByteSpan::new(0, 0), |i| i.at);
         let at = self.session.place(at);
         let mut wheres = Vec::new();
@@ -245,15 +249,14 @@ impl Lowering<'_, '_> {
                 .at(at, &[]);
             wheres.push(self.unless_absent(&[have], input, same));
         }
-        let graph = |l: &Self, i: usize| l.inputs.get(i).is_some_and(|x| x.source == Source::Graph);
         for other in near {
-            let (entity, event) = if graph(self, input) {
+            let (entity, event) = if self.is_entity(input) {
                 (input, *other)
             } else {
                 (*other, input)
             };
-            if graph(self, entity) && self.has_time(event) && self.linked(events, entity, event) {
-                let holds = self.interval(entity, event, input);
+            if self.is_entity(entity) && self.has_time(event) {
+                let holds = self.held_by_absent(entity, event, input);
                 wheres.push(self.unless_absent(&[BTreeSet::from([*other])], input, holds));
             }
         }

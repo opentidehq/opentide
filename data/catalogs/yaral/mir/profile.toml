@@ -133,6 +133,10 @@ name = "interval_edges"
 reason = "An entity applies within its interval, and no page says whether the ends are in it."
 
 [[open]]
+name = "interval_events"
+reason = "An entity applies to an event within its interval, and no page says whether one of several events in it is enough."
+
+[[open]]
 name = "log_domain"
 reason = "No page says what `math.log` gives for zero or a negative number."
 
