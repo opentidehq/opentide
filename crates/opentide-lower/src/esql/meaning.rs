@@ -828,8 +828,9 @@ pub open spec fn converted(beside: Ty, v: Value) -> Value {
 
 /// The text a query writes, beside a value of a type that only the mapping says:
 /// "where the field's type is not known and the text reads as either, the test
-/// asks for each type"; "only the texts `true` and `false` are read" as
-/// booleans, `true` in any letter case.
+/// asks for each type". Beside a boolean every text is one: `true` in any letter
+/// case is true and any other is false (`processBinaryOperator` and `processIn`
+/// of `Analyzer.java`, `stringToBoolean` of `EsqlDataTypeConverter.java`).
 pub open spec fn beside_unknown(value: Value, text: Text) -> Value {
     match one(value) {
         Value::Time(_) => match dated(text) {
@@ -840,13 +841,7 @@ pub open spec fn beside_unknown(value: Value, text: Text) -> Value {
             Some(address) => address,
             None => Value::Str(text),
         },
-        Value::Bool(_) => if fold(Case::Ascii, text) == "true"@ {
-            Value::Bool(true)
-        } else if text == "false"@ {
-            Value::Bool(false)
-        } else {
-            Value::Str(text)
-        },
+        Value::Bool(_) => Value::Bool(fold(Case::Ascii, text) == "true"@),
         _ => Value::Str(text),
     }
 }
@@ -2229,7 +2224,7 @@ pub open spec fn bucket(q: Asked, c: Call, t: Ty, args: Seq<Value>) -> Value {
     } else {
         match (number(args[0]), number(args[1])) {
             (Some(v), Some(w)) if !(t is Time) => bin(v, w, Value::Int(0)),
-            _ => if there(args[0]) && one(args[0]) !is List {
+            _ => if there(args[0]) && !(one(args[0]) is List) {
                 call_box(q, c, args)
             } else {
                 Value::Missing
