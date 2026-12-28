@@ -1,7 +1,7 @@
 ---
 source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-229 queries: 117 with neither, 106 with a box, 6 with an open value
+240 queries: 122 with neither, 112 with a box, 6 with an open value
     17  box tstats (unsupported)
     14  box `security_content_ctime` (unresolved)
     14  box search (unsupported)
@@ -13,18 +13,19 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      4  box eventstats (unsupported)
      4  box tojson (unsupported)
      3  box eval (unsupported)
+     3  box fields (unsupported)
      3  box fillnull (unsupported)
      3  box foreach (unsupported)
      3  box inputlookup (unsupported)
      3  box lookup (unsupported)
+     3  box rename (unsupported)
      3  box stats (unsupported)
      3  open spl:lookup
      2  box `powershell` (unresolved)
      2  box chart (unsupported)
-     2  box fields (unsupported)
      2  box geostats (unsupported)
      2  box mstats (closed)
-     2  box rename (unsupported)
+     2  box mvexpand (unsupported)
      2  box transaction (unsupported)
      2  box where (unsupported)
      2  open spl:mvexpand
@@ -46,10 +47,12 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      1  box `probe_detection_filter` (unresolved)
      1  box bogus (unsupported)
      1  box convert (unsupported)
+     1  box dedup (unsupported)
+     1  box makemv (unsupported)
      1  box metadata (closed)
      1  box metasearch (closed)
-     1  box mvexpand (unsupported)
      1  box rest (closed)
+     1  box rex (unsupported)
      1  box sistats (unsupported)
      1  box summariesonly (closed)
      1  box table (unsupported)

@@ -6563,5 +6563,22 @@
       {"id": "1", "a": "p"},
       {"id": "1", "a": "q"}
     ]
+  },
+  {
+    "name": "rex: a pattern without quotes that looks like an option",
+    "query": "index=main | rex field=s user=(?<who>\\w+) | table id who",
+    "covers": ["command::search", "command::rex", "option::rex:field", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "s": "x user=bob y"}},
+      {"fields": {"index": "main", "id": "2", "s": "user bob"}},
+      {"fields": {"index": "main", "id": "3"}}
+    ],
+    "rows": [
+      {"id": "3"},
+      {"id": "2"},
+      {"id": "1", "who": "bob"}
+    ]
   }
 ]

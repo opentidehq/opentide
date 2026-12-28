@@ -914,11 +914,11 @@ fn pattern(of: &Node) -> Option<String> {
     if pattern.kind() == K::STR {
         return quoted(&written).map(|(inside, _)| inside.to_owned());
     }
-    // A text or a macro inside a word is read in a way of its own.
-    let other = pattern
+    // Quotes and macros inside a word are read in a way of their own.
+    let macros = pattern
         .descendants_with_tokens()
-        .any(|e| matches!(e.kind(), K::STRING_TOKEN | K::MACRO_TOKEN));
-    (!other && !written.contains(['"', '`'])).then_some(written)
+        .any(|e| e.kind() == K::MACRO_TOKEN);
+    (!macros && !written.contains(['"', '`'])).then_some(written)
 }
 
 // unproved(library): it walks the parser's tree
