@@ -72,10 +72,11 @@ pub(super) open spec fn cols_of(env: expr::Env) -> meaning::Columns {
     }
 }
 
-/// What a lowering of a part leaves as it was: all that [`fits`] reads.
+/// What a lowering of a part leaves as it was: all that [`fits`] reads. Beside
+/// the aggregates of a `STATS`, an aggregate is added to those found.
 pub(super) open spec fn keeps(before: Lower<'_>, after: Lower<'_>) -> bool {
     &&& after.env == before.env
-    &&& after.aggs == before.aggs
+    &&& after.aggs is None <==> before.aggs is None
     &&& after.text@ == before.text@
 }
 
