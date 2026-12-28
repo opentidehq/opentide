@@ -13,6 +13,11 @@
 //! numbers have 64 bits); characters that `replace` cuts into bytes; a search that
 //! Splunk refuses.
 //!
+//! When a time stays one: `now()` and `relative_time` give times, and `mvindex`,
+//! `mvjoin`, `mvdedup` and `mvsort` of one value give it as it is. Everything else that
+//! gives back a value it was given (`min`, `max`, `tonumber`, `mvappend`, a `replace`
+//! that matches nothing) gives its seconds.
+//!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
 use super::super::plain as parts;

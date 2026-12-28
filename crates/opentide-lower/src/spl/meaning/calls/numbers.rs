@@ -5,6 +5,8 @@
 #[cfg(verus_keep_ghost)]
 use super::super::super::plain as parts;
 #[cfg(verus_keep_ghost)]
+use super::super::plain;
+#[cfg(verus_keep_ghost)]
 use super::super::values::{Made, Ty, as_number, written_whole};
 #[cfg(verus_keep_ghost)]
 use super::{gone, items, made_number, nothing, several, text_given, text_in};
@@ -132,7 +134,7 @@ pub(in crate::spl) open spec fn given(
 pub open spec fn to_number(of: Made) -> Made {
     match text_given(of) {
         Some(s) => if of.ty is Num {
-            of
+            made_number(plain(of.v))
         } else {
             match read_number(s) {
                 Some(n) => made_number(n),
@@ -244,12 +246,13 @@ pub open spec fn best(of: Seq<Made>, greatest: bool) -> Made
     }
 }
 
-/// `min` and `max`: the value itself, with its type.
+/// `min` and `max`: the value itself, with its type; a time as its seconds.
 pub open spec fn extreme_of(of: Seq<Made>, greatest: bool) -> Made {
     if of.len() == 0 {
         nothing(Ty::Num)
     } else {
-        best(of, greatest)
+        let found = best(of, greatest);
+        Made { v: plain(found.v), ty: found.ty }
     }
 }
 

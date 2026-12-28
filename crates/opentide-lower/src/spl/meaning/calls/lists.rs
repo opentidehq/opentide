@@ -8,6 +8,8 @@
 #[cfg(verus_keep_ghost)]
 use super::super::super::plain as parts;
 #[cfg(verus_keep_ghost)]
+use super::super::plain;
+#[cfg(verus_keep_ghost)]
 use super::super::values::{Made, Ty, as_text_of, written_text, written_whole};
 #[cfg(verus_keep_ghost)]
 use super::{gone, items, made_number, many, nothing, several, text_given, text_in};
@@ -179,14 +181,14 @@ pub open spec fn join(of: Made, by: Made) -> Made {
 }
 
 /// The values of every argument, one after another. "Nothing" gives none, and an
-/// empty text is a value.
+/// empty text is a value. A time among them is its seconds: a list holds no times.
 pub open spec fn all_values(args: Seq<Made>) -> Seq<Value>
     decreases args.len(),
 {
     if args.len() == 0 {
         Seq::empty()
     } else {
-        items(args[0]) + all_values(args.skip(1))
+        items(args[0]).map_values(|x: Value| plain(x)) + all_values(args.skip(1))
     }
 }
 

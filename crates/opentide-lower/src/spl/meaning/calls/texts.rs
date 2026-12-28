@@ -5,6 +5,8 @@
 #[cfg(verus_keep_ghost)]
 use super::super::super::plain as parts;
 #[cfg(verus_keep_ghost)]
+use super::super::plain;
+#[cfg(verus_keep_ghost)]
 use super::super::values::{Made, Ty, as_text_of, written_text, written_whole};
 #[cfg(verus_keep_ghost)]
 use super::lists::beyond_ascii_case;
@@ -307,8 +309,8 @@ pub open spec fn rewritten(s: Text, found: Seq<Match>, new: Text, at: nat) -> Te
     }
 }
 
-/// `replace(x, pattern, new)`. Where nothing is matched the value is as it was, with
-/// its type (Splunk: `typeof(replace(n, "x", ""))` is `Number` for 5); where something
+/// `replace(x, pattern, new)`. Where nothing is matched the value is as it was (a time
+/// as its seconds), with its type (Splunk: `typeof(replace(n, "x", ""))` is `Number` for 5); where something
 /// is, it is a text, also where it reads the same.
 pub open spec fn replaced(of: Made, pattern: Text, new: Text) -> Option<Made> {
     match text_given(of) {
@@ -327,7 +329,7 @@ pub open spec fn replaced(of: Made, pattern: Text, new: Text) -> Option<Made> {
                     let found = taken(found, s.len());
                     Some(
                         if found.len() == 0 {
-                            of
+                            Made { v: plain(of.v), ty: of.ty }
                         } else {
                             made_text(rewritten(s, found, new, 0))
                         },
