@@ -21,7 +21,7 @@ use super::calls::{
 use super::texts::{
     Looked, Member, any_folding, ascii_text, equals_member, folded_member, held, needle_of,
     number_searched, of_members, of_needle, on_text, read_loose, set_box, spread_all, star_column,
-    tabled_null, text_of, text_operator,
+    tabled_null, text_of, text_operator, text_test,
 };
 #[cfg(verus_keep_ghost)]
 use super::values::{
@@ -2832,6 +2832,29 @@ proof fn lemma_null_box_of_a_text(q: Asked, name: Text, args: Seq<Comes>)
         text_box(q, name, args)(Ok(Value::Str(Seq::empty()))),
 {
     assert(by_box(q, name, args)(Ok::<Value, Stop>(Value::Missing)));
+}
+
+/// A null `dynamic` `has_cs` the empty text of a column.
+proof fn lemma_null_has_the_empty_text(q: Asked)
+    ensures
+        ({
+            let empty = just(Value::Str(Seq::empty()));
+            let may = text_test(
+                q,
+                Looked::Word(WordPart::Whole),
+                true,
+                just(Value::Missing),
+                Type::Dyn,
+                empty,
+                Type::Str,
+                None,
+            );
+            may(Ok(Truth::True)) && !may(Ok(Truth::False))
+        }),
+{
+    assert(just(Value::Missing)(Ok::<Value, Stop>(Value::Missing)));
+    assert(just(Value::Str(Seq::empty()))(Ok::<Value, Stop>(Value::Str(Seq::empty()))));
+    assert(one(Value::Missing) is Missing);
 }
 
 } // verus!
