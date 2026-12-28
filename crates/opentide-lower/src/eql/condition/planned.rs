@@ -1123,6 +1123,8 @@ proof fn lemma_literals_compared(
     lemma_literal_shape(q, left);
     lemma_literal_shape(q, right);
     assert(!boxed_run(q, left, sign, right));
+    lemma_literal_unnamed(left);
+    lemma_literal_unnamed(right);
     lemma_plain_values(q, whole, node, left, sign, right);
     assert(!mapped_in(q, node)) by {
         assert(parts_of(node) == seq![left, right]);
@@ -1131,12 +1133,31 @@ proof fn lemma_literals_compared(
     lemma_leaf_planned(q, whole, node);
 }
 
+/// A literal has no run.
+proof fn lemma_literal_unnamed(of: Expr)
+    requires
+        literal_in(of) is Some,
+    ensures
+        !meaning::conditions::names_on_the_way(of),
+    decreases of,
+{
+    lemma_parts_smaller(of);
+    if let Says::Signed { minus, of: x } = of.says {
+        lemma_literal_unnamed(*x);
+        assert(parts_of(of) =~= seq![*x]);
+    } else {
+        assert(parts_of(of) =~= Seq::<Expr>::empty());
+    }
+}
+
 /// Two sides that nothing boxes and no index is asked for.
 proof fn lemma_plain_values(q: Asked, whole: Expr, node: Expr, left: Expr, sign: Sign, right: Expr)
     requires
         !boxed_run(q, left, sign, right),
         !meaning::conditions::twice_box(q, whole, left, sign, right),
         !meaning::conditions::twice_box(q, whole, right, sign, left),
+        !meaning::conditions::names_on_the_way(left),
+        !meaning::conditions::names_on_the_way(right),
         !mapped_in(q, left),
         !mapped_in(q, right),
     ensures
