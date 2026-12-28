@@ -54,7 +54,7 @@ impl Lowering<'_, '_> {
         if !self.counts.iter().any(|(n, _)| n == name) {
             let input = self.input_counted(name);
             let of = if let Some(input) = input {
-                self.there(input).at(place, self.session.via())
+                self.there(input, Ctx::Above).at(place, self.session.via())
             } else if let Some(found) = self.placeholders.get(name) {
                 let input = found.inputs.first().copied().unwrap_or(0);
                 let value = format!("$ph.{name}");
@@ -207,7 +207,7 @@ impl Lowering<'_, '_> {
             .filter(|need| need.is_subset(&self.optional))
             .filter_map(|need| {
                 let of = need.iter().map(|input| {
-                    Predicate::present(self.there(*input).at(place, &[])).at(place, &[])
+                    Predicate::present(self.there(*input, Ctx::Above).at(place, &[])).at(place, &[])
                 });
                 one(of.collect(), Predicate::some_of)
             });

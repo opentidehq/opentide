@@ -55,6 +55,8 @@ pub(super) fn assignment(line: &Line) -> Option<(&Part, Sign, &Part)> {
 pub(super) struct Conjunct<'p> {
     pub(super) part: &'p Part,
     pub(super) reads: BTreeSet<usize>,
+    /// The inputs of which it needs an event, one of each set.
+    pub(super) needs: Vec<BTreeSet<usize>>,
 }
 
 /// An equality between two inputs, the key of a join.
@@ -466,28 +468,40 @@ impl Lowering<'_, '_> {
             }
             let mut reads = self.reads_of(expr);
             reads.extend(&fields);
-            match reads.len() {
-                0 | 1 => {
-                    let on = match fields.first() {
-                        Some(input) => vec![*input],
-                        None => self.said_of(expr),
-                    };
-                    let input = on.first().copied().unwrap_or(0);
-                    let made = self.truth(expr, Ctx::Below(input), 0);
-                    // A variable has one name on each input.
-                    for input in on {
-                        if let Some(filters) = out.filters.get_mut(input) {
-                            filters.push(made.again());
-                        }
+            let mut needs = self.needs_of(expr);
+            needs.extend(fields.iter().map(|input| BTreeSet::from([*input])));
+            needs.sort();
+            needs.dedup();
+            // Of one input, or of each that has all the variables, unless others
+            // have them together too.
+            let on = match fields.first() {
+                Some(input) => vec![*input],
+                None => self.said_of(expr),
+            };
+            let input = on.first().copied().unwrap_or(0);
+            let alone = !fields.is_empty() || needs.is_empty() || self.settles(input, expr);
+            if reads.len() < 2 && alone {
+                let made = self.truth(expr, Ctx::Below(input), 0);
+                // A variable has one name on each input.
+                for input in on {
+                    if let Some(filters) = out.filters.get_mut(input) {
+                        filters.push(made.again());
                     }
                 }
-                _ => {
-                    if let Some(pair) = self.pair_of(expr) {
-                        out.pairs.push(pair);
-                    } else {
-                        out.wheres.push(Conjunct { part: expr, reads });
-                    }
-                }
+                continue;
+            }
+            let one = Conjunct {
+                part: expr,
+                reads,
+                needs,
+            };
+            // A key of a join says nothing of an input that may be absent, but of
+            // the one it is joined by.
+            let absent: Vec<_> = one.open(&self.optional).collect();
+            let plain = absent.is_empty() || matches!(absent[..], [set] if set.len() == 1);
+            match self.pair_of(expr).filter(|_| plain) {
+                Some(pair) => out.pairs.push(pair),
+                None => out.wheres.push(one),
             }
         }
         out
