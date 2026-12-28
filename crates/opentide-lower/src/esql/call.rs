@@ -9,9 +9,10 @@ use opentide_mir::Kind as Is;
 use super::arithmetic::within_32_bits;
 #[cfg(verus_keep_ghost)]
 use super::call_proof::{
-    gives_list, gives_maybe_list, gives_scalars, gives_term, gives_terms, is_call, is_mark,
-    lemma_box_shape, lemma_boxed_gives, lemma_call_gives, lemma_plain_box, lemma_same_term,
-    lemma_scalar_box, lemma_word_of_cut, read_ty, reads_event, word_of,
+    first_known, given_type, gives_list, gives_maybe_list, gives_scalars, gives_term, gives_terms,
+    is_call, is_mark, lemma_box_shape, lemma_boxed_gives, lemma_call_gives, lemma_plain_box,
+    lemma_same_term, lemma_scalar_box, lemma_word_of_cut, read_ty, reads_event, takes_every,
+    types_of, word_of,
 };
 use super::compared::converted;
 use super::expr::{Lower, Stands, constant, pure, pure_of, some_of_it, terms, uppercase, whole};
@@ -127,7 +128,6 @@ impl Lower<'_> {
         ensures
             keeps(*old(self), *final(self)),
     )]
-    #[inline(always)]
     fn argument(&mut self, expr: &Expr, stands: Stands) -> Argument {
         Argument::Of(self.argument_term(expr, stands))
     }
@@ -140,7 +140,6 @@ impl Lower<'_> {
             keeps(*old(self), *final(self)),
             proved(*expr) ==> gives_term(*old(self), t, *expr, stands),
     )]
-    #[inline(always)]
     fn argument_term(&mut self, expr: &Expr, stands: Stands) -> Term {
         match &expr.says {
             Says::Star | Says::Options => {
@@ -718,27 +717,61 @@ fn as_taken(takes: &[String], args: &[Val]) -> Vec<Val> {
 }
 
 /// The type of what a row gives over these arguments.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        r == given_type(gives@, types_of(args@)),
+)]
 fn type_given(gives: &str, args: &[Val]) -> Ty {
+    proof! { reveal_strlit("same"); }
     let word = type_word(gives);
     if word != "same" {
         return Ty::read(word);
     }
     // That of the first argument that has one.
     let mut i = 0;
+    proof! { assert(types_of(args@).skip(0) =~= types_of(args@)); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= args@.len(),
+            word@ == "same"@,
+            word@ == word_of(gives@),
+            first_known(types_of(args@)) == first_known(types_of(args@).skip(i as int)),
+            forall|j: int| 0 <= j < i ==> (#[trigger] args@[j]).ty is Null,
+        decreases args@.len() - i,
+    ))]
     while i < args.len() {
         if !matches!(args[i].ty, Ty::Null) {
+            proof! {
+                let tys = types_of(args@);
+                assert(tys.len() == args@.len());
+                assert(tys[i as int] == args@[i as int].ty);
+                assert(tys.skip(i as int)[0] == args@[i as int].ty);
+                assert(first_known(tys.skip(i as int)) == args@[i as int].ty);
+                assert(word_of(gives@) == "same"@);
+                assert(first_known(tys) == args@[i as int].ty);
+                assert(given_type(gives@, tys) == first_known(tys));
+            }
             return args[i].ty;
         }
+        proof! { assert(types_of(args@).skip(i as int).skip(1) =~= types_of(args@).skip(i as int + 1)); }
         i += 1;
     }
     Ty::Null
 }
 
 /// Whether no argument holds a list.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        r == forall|i: int| 0 <= i < args@.len() ==> (#[trigger] args@[i]).one,
+)]
 fn all_one(args: &[Val]) -> bool {
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= args@.len(),
+            forall|j: int| 0 <= j < i ==> (#[trigger] args@[j]).one,
+        decreases args@.len() - i,
+    ))]
     while i < args.len() {
         if !args[i].one {
             return false;
@@ -749,10 +782,27 @@ fn all_one(args: &[Val]) -> bool {
 }
 
 /// The arguments, for the holes of a row's template.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        r@.len() == args@.len(),
+        forall|i: int| 0 <= i < args@.len() ==> {
+            &&& (#[trigger] r@[i]).term.formal() == args@[i].term.formal()
+            &&& r@[i].test is None
+        },
+)]
 fn holes_of(args: &[Val]) -> Vec<Given> {
-    let mut holes = Vec::with_capacity(args.len());
+    let mut holes: Vec<Given> = Vec::with_capacity(args.len());
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= args@.len(),
+            holes@.len() == i,
+            forall|j: int| 0 <= j < i ==> {
+                &&& (#[trigger] holes@[j]).term.formal() == args@[j].term.formal()
+                &&& holes@[j].test is None
+            },
+        decreases args@.len() - i,
+    ))]
     while i < args.len() {
         holes.push(Given {
             term: args[i].term.again(),
@@ -776,7 +826,10 @@ fn filled_with(row: &Row, of: &Val) -> Option<Term> {
 
 /// Whether a template has a hole for each of so many arguments. One that leaves
 /// an argument out does not stand for the call.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        r == takes_every(template.formal(), given as nat),
+)]
 fn takes_all(template: &Template, given: usize) -> bool {
     let asks = asks(template);
     asks.rest || asks.least == given

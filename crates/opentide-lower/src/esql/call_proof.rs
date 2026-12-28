@@ -25,6 +25,7 @@ use super::fits_call::{
 use super::meaning::{self, Asked};
 use super::texts_proof::{lemma_call_value, lemma_part};
 use super::value::{Ty, Val};
+use crate::fill::{Hole, has, number};
 use crate::form::{Argument, Boxed, Term, Value as _};
 use crate::made::{argument_says, box_name, box_says, lemma_absent, plainly, says_term};
 use crate::told::filled::{elsewhere, stays_worth};
@@ -97,6 +98,42 @@ pub(super) proof fn lemma_word_of_cut(gives: Text, n: int)
         word_of(gives.take(n)) == word_of(gives.take(n - 1)),
 {
     assert(gives.take(n).drop_last() =~= gives.take(n - 1));
+}
+
+/// The type of the first of some that is not `null`, and `null` where none is.
+pub(super) open spec fn first_known(tys: Seq<Ty>) -> Ty
+    decreases tys.len(),
+{
+    if tys.len() == 0 {
+        Ty::Null
+    } else if tys[0] is Null {
+        first_known(tys.skip(1))
+    } else {
+        tys[0]
+    }
+}
+
+/// The type of what a row gives over arguments of these types: its own, or for
+/// `same`, that of the first argument that has one.
+pub(super) open spec fn given_type(gives: Text, tys: Seq<Ty>) -> Ty {
+    if word_of(gives) != "same"@ {
+        read_ty(word_of(gives))
+    } else {
+        first_known(tys)
+    }
+}
+
+/// The types of some values.
+pub(super) open spec fn types_of(of: Seq<Val>) -> Seq<Ty> {
+    of.map_values(|v: Val| v.ty)
+}
+
+/// Whether a template has a hole for each of so many arguments, no more and no
+/// fewer, or for the rest of them.
+pub(super) open spec fn takes_every(t: formal::Json, n: nat) -> bool {
+    (exists|hole: Hole| #[trigger] has(t, hole) && hole is Rest) || ((forall|hole: Hole|
+        #[trigger] has(t, hole) ==> number(hole) <= n) && (n == 0 || exists|hole: Hole| #[trigger]
+        has(t, hole) && number(hole) == n))
 }
 
 /// The functions that read more than their arguments: the event, and the time of
