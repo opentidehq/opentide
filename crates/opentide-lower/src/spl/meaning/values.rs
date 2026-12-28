@@ -13,6 +13,8 @@
 //!   are written (`2.5*2` is 5.0 there). It also rounds whole numbers beyond 2^53, and a
 //!   result beyond the greatest double is `Infinity` there and nothing here;
 //! - `replace` cuts characters beyond ASCII into bytes;
+//! - a field that holds `Infinity`, `-Infinity` or `NaN` is a number to Splunk in
+//!   arithmetic and comparisons, and a text here;
 //! - a search that Splunk refuses ([`typing::refused`]): nothing is said of it.
 //!
 //! Only ghost code: a normal build has none of it.
@@ -492,6 +494,8 @@ pub open spec fn first_type(answers: Seq<Made>) -> Ty
 
 // ---- The meaning
 /// What an expression gives, with its type.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 pub(in crate::spl) open spec fn made(on: On, of: plain::Expr) -> Made
     decreases of,
 {

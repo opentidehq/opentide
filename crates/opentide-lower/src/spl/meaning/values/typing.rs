@@ -469,6 +469,15 @@ pub(in crate::spl) open spec fn join_column(join: plain::Join, a: Column, b: Col
     }
 }
 
+/// The kind of a value that is a text, or a number where `sure` is false.
+pub open spec fn text_if(sure: bool) -> Kind {
+    if sure {
+        Kind::Str
+    } else {
+        Kind::Text
+    }
+}
+
 /// Whether the places of a part of a list are written.
 pub(in crate::spl) open spec fn written_places(parts: Seq<plain::Expr>) -> bool {
     &&& parts.len() == 2 || parts.len() == 3
@@ -506,13 +515,28 @@ pub(in crate::spl) open spec fn function_column(
     ) is Some) {
         column(Kind::Time, false)
     } else if ((name == "md5"@ || name == "sha1"@ || name == "sha256"@ || name == "sha512"@ || name
-        == "tostring"@) && n == 1) || (name == "mvjoin"@ && n == 2) || (name == "substr"@
-        && written_places(written)) || (name == "strftime"@ && n == 2 && written_text(
-        written[1],
-    ) is Some) || (name == "replace"@ && n == 3 && written_text(written[1]) is Some && written_text(
-        written[2],
-    ) is Some) {
+        == "tostring"@ || name == "urldecode"@) && n == 1) || (name == "substr"@ && written_places(
+        written,
+    )) {
         column(Kind::Str, false)
+    } else if name == "strftime"@ && n == 2 && written_text(written[1]) is Some {
+        // Of each value of a list.
+        column(Kind::Str, first.list)
+    } else if name == "replace"@ && n == 3 && written_text(written[1]) is Some && written_text(
+        written[2],
+    ) is Some {
+        // Where nothing is matched the value is as it was.
+        column(text_if(first.kind is Str), false)
+    } else if name == "mvjoin"@ && n == 2 {
+        // One value is as it was; several are one text.
+        column(
+            if first.list {
+                text_if(first.kind is Str)
+            } else {
+                first.kind
+            },
+            false,
+        )
     } else if (name == "lower"@ || name == "upper"@) && n == 1 {
         column(Kind::Str, first.list)
     } else if (name == "trim"@ || name == "ltrim"@ || name == "rtrim"@) && (n == 1 || (n == 2
