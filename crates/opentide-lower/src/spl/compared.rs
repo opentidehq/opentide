@@ -6,7 +6,8 @@
 //! [`code_equals`] does, and its `NOT` or [`unequal`] exactly when there is a value and
 //! it does not; the order [`in_order`] holds exactly when [`code_orders`] does, or,
 //! under a `NOT`, when there is no value too. The lemmas at the end say when those are
-//! what `meaning::terms` says of the search.
+//! what `meaning::terms` says of the search: [`lemma_said`], [`lemma_equals`] and
+//! [`lemma_ordered`].
 use opentide_mir::spelled::characters;
 use opentide_mir::{Network, network};
 use vstd::prelude::*;
@@ -2177,4 +2178,425 @@ proof fn lemma_one_star(t: Text)
     }
 }
 
+
+// ---- What this is of the meaning
+/// Whether each quote of a word has a backslash, and no backslash ends it.
+pub open spec fn bare_free(s: Text) -> bool
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        true
+    } else if s[0] == '\\' {
+        s.len() > 1 && bare_free(s.skip(2))
+    } else {
+        s[0] != '"' && bare_free(s.skip(1))
+    }
+}
+
+/// The word that the lowering reads is the one that the meaning says, where no quote
+/// stands bare in it and no backslash ends it.
+pub proof fn lemma_said(written: Text)
+    requires
+        bare_free(inside(written)),
+    ensures
+        code_said(written) == terms::spoken(written),
+{
+    let within = inside(written);
+    lemma_read_word(within);
+    if terms::quoted(written) {
+        assert(terms::spoken(written) == terms::spoken(written.skip(1)));
+        if written.len() > 1 && written.last() == '"' {
+            assert(written.skip(1) =~= within.push('"'));
+            lemma_closing_quote(within);
+        } else {
+            assert(written.skip(1) =~= within);
+        }
+    }
+}
+
+proof fn lemma_read_word(s: Text)
+    requires
+        bare_free(s),
+    ensures
+        read_word(s) == terms::spoken(s),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        if s[0] == '\\' {
+            lemma_read_word(s.skip(2));
+            if !(s[1] == '\\' || s[1] == '"') {
+                let next = s.skip(1);
+                assert(next[0] == s[1]);
+                assert(next.skip(1) =~= s.skip(2));
+                assert(read_word(next) =~= seq![s[1]] + read_word(s.skip(2)));
+            }
+        } else {
+            lemma_read_word(s.skip(1));
+        }
+    }
+}
+
+proof fn lemma_closing_quote(s: Text)
+    requires
+        bare_free(s),
+    ensures
+        terms::spoken(s.push('"')) == terms::spoken(s),
+    decreases s.len(),
+{
+    let all = s.push('"');
+    if s.len() == 0 {
+        assert(all.skip(1) =~= Seq::<char>::empty());
+        assert(terms::spoken(all.skip(1)) =~= Seq::empty());
+    } else if s[0] == '\\' {
+        assert(all.skip(2) =~= s.skip(2).push('"'));
+        lemma_closing_quote(s.skip(2));
+    } else {
+        assert(all.skip(1) =~= s.skip(1).push('"'));
+        lemma_closing_quote(s.skip(1));
+    }
+}
+
+/// What a field holds is as the definition has it: nothing in a list is a list, a map or
+/// nothing, a time stands alone in a column of times and has seconds, and no other column
+/// has one. [`held::fits`] does not say all of this.
+pub open spec fn settled(on: On, name: Text) -> bool {
+    let v = field_of(on, name);
+    &&& known_of(on.cols, name).kind is Time ==> v is Missing || (v is Time && scalar(
+        seconds_of(v),
+    ))
+    &&& !(known_of(on.cols, name).kind is Time) ==> forall|i: int|
+        0 <= i < listed(one(v)).len() ==> !(#[trigger] listed(one(v))[i] is Time)
+    &&& scalars(v)
+}
+
+/// What a search compares with is, value by value, what Splunk has.
+proof fn lemma_seen(on: On, name: Text)
+    requires
+        settled(on, name),
+    ensures
+        there(seen(on, name)) == there(field_of(on, name)),
+        scalars(seen(on, name)),
+        listed(one(seen(on, name))) =~= listed(one(field_of(on, name))).map_values(
+            |x: Held| as_splunk_has(x),
+        ),
+{
+    let v = field_of(on, name);
+    let u = seen(on, name);
+    let all = listed(one(v));
+    if known_of(on.cols, name).kind is Time {
+        if v is Missing {
+            assert(u is Missing);
+            assert(all =~= seq![v]);
+            assert(listed(one(u)) =~= seq![u]);
+        } else {
+            assert(u == seconds_of(v));
+            assert(u == as_splunk_has(v));
+            assert(all =~= seq![v]);
+            assert(listed(one(u)) =~= seq![u]);
+        }
+    } else {
+        assert forall|i: int| 0 <= i < all.len() implies #[trigger] as_splunk_has(all[i])
+            == all[i] by {}
+    }
+}
+
+/// Whether a written value is one of the usual: no number among spaces, no text without
+/// quotes that is a number past every double, no pattern or network that reads as one.
+pub open spec fn reads_plainly(of: Value, t: Text, q: bool) -> bool {
+    match of {
+        Value::Number(_) => opentide_spec::std_specs::trimmed(t) == t && is_number(t)
+            && !terms::is_network(t),
+        Value::Text(_) => !q ==> !is_number(t),
+        Value::Glob(_, _) => !terms::is_network(t) && !is_number(t),
+        Value::Network(_) => !is_number(t),
+    }
+}
+
+/// Whether a value of a field does not tell the lowering from the meaning. A number's
+/// text reads as a number. An address with a length is not the network it names.
+pub open spec fn alike_to_both(y: Held, of: Value, t: Text) -> bool {
+    match of {
+        Value::Number(_) => number(y) is None ==> !(as_text(y) matches Some(s) && (fold(
+            Case::Ascii,
+            s,
+        ) == fold(Case::Ascii, t) || (as_text(number_of(t)->0) matches Some(m) && fold(
+            Case::Ascii,
+            s,
+        ) == fold(Case::Ascii, m)))),
+        Value::Network(_) => if terms::is_network(t) {
+            text_same(y, t) ==> in_network(y, Held::Str(t)) is True
+        } else {
+            !(in_network(y, Held::Str(t)) is True)
+        },
+        _ => true,
+    }
+}
+
+/// A pattern with no `*` takes the text itself, in either case of A to Z.
+proof fn lemma_no_wild(s: Text, t: Text)
+    requires
+        !t.contains('*'),
+    ensures
+        matched(s, glob::shape(terms::starred(t), Case::Ascii)) == (s == fold(Case::Ascii, t)),
+    decreases t.len(),
+{
+    let parts = terms::starred(t);
+    let shape = glob::shape(parts, Case::Ascii);
+    if t.len() == 0 {
+        assert(shape =~= Seq::empty());
+        assert(fold(Case::Ascii, t) =~= Seq::empty());
+        if s.len() == 0 {
+            assert(s =~= Seq::empty());
+        }
+    } else {
+        let c = t[0];
+        assert(c != '*');
+        let rest = t.skip(1);
+        assert(!rest.contains('*')) by {
+            if rest.contains('*') {
+                let i = choose|i: int| 0 <= i < rest.len() && rest[i] == '*';
+                assert(t[i + 1] == '*');
+            }
+        }
+        let letter = fold(Case::Ascii, seq![c]);
+        assert(parts.skip(1) =~= terms::starred(rest));
+        assert(parts[0] == Part::Is(seq![c]));
+        assert(seq![c].skip(1) =~= Seq::<char>::empty());
+        assert(glob::letters(seq![c].skip(1), Case::Ascii) =~= Seq::empty());
+        assert(glob::letters(seq![c], Case::Ascii) =~= seq![
+            opentide_semantics::text::Piece::Is(letter),
+        ]);
+        assert(shape.skip(1) =~= glob::shape(terms::starred(rest), Case::Ascii));
+        assert(letter.len() == 1);
+        assert(fold(Case::Ascii, t) =~= letter + fold(Case::Ascii, rest));
+        if s.len() > 0 {
+            lemma_no_wild(s.skip(1), rest);
+            assert(s =~= s.take(1) + s.skip(1));
+            if s == fold(Case::Ascii, t) {
+                assert(s.take(1) =~= letter);
+                assert(s.skip(1) =~= fold(Case::Ascii, rest));
+            }
+            if s.take(1) == letter && s.skip(1) == fold(Case::Ascii, rest) {
+                assert(s =~= fold(Case::Ascii, t));
+            }
+        }
+    }
+}
+
+/// One value is taken by the lowering's test exactly when the meaning says it is the
+/// written one.
+proof fn lemma_one_is(y: Held, x: Held, of: Value, t: Text, q: bool)
+    requires
+        y == as_splunk_has(x),
+        reads_as(of, t, q),
+        reads_plainly(of, t, q),
+        alike_to_both(y, of, t),
+    ensures
+        code_one(y, of, t) == terms::one_is(x, t, q),
+{
+    assert(terms::text_of(x) == as_text(y));
+    if let Some(s) = as_text(y) {
+        let text = Held::Str(s);
+        assert(one(text) == text);
+        assert(listed(text) =~= seq![text]);
+        assert(listed(text)[0] == text);
+        assert(glob::is_like(text, terms::starred(t), Case::Ascii) == glob_same(y, t));
+        if !(of is Glob) {
+            lemma_no_wild(fold(Case::Ascii, s), t);
+        }
+    }
+}
+
+/// [`equal`] is the meaning's `field=value`, but for a `*` inside a text.
+pub proof fn lemma_equals_ones(on: On, name: Text, of: Value, t: Text, q: bool)
+    requires
+        settled(on, name),
+        reads_as(of, t, q),
+        t == seq!['*'] || reads_plainly(of, t, q) && forall|i: int|
+            0 <= i < listed(one(field_of(on, name))).len() ==> alike_to_both(
+                as_splunk_has(#[trigger] listed(one(field_of(on, name)))[i]),
+                of,
+                t,
+            ),
+    ensures
+        there(seen(on, name)) == there(field_of(on, name)),
+        scalars(seen(on, name)),
+        code_equals(seen(on, name), of, t) == if t == seq!['*'] {
+            there(field_of(on, name))
+        } else {
+            terms::some_value(field_of(on, name), |x: Held| terms::one_is(x, t, q))
+        },
+{
+    lemma_seen(on, name);
+    let v = field_of(on, name);
+    let u = seen(on, name);
+    let all = listed(one(v));
+    let has = listed(one(u));
+    if t == seq!['*'] {
+        assert(t[0] == '*');
+        assert(t.contains('*'));
+    } else {
+        let so = |x: Held| terms::one_is(x, t, q);
+        assert forall|i: int| 0 <= i < all.len() implies code_one(#[trigger] has[i], of, t) == so(
+            all[i],
+        ) by {
+            lemma_one_is(has[i], all[i], of, t, q);
+        }
+        if code_equals(u, of, t) {
+            let i = choose|i: int| 0 <= i < has.len() && code_one(#[trigger] has[i], of, t);
+            assert(so(all[i]));
+        }
+        if terms::some_value(v, so) {
+            let i = choose|i: int| 0 <= i < all.len() && so(#[trigger] all[i]);
+            assert(code_one(has[i], of, t));
+        }
+    }
+}
+
+/// The last step to [`terms::equals`], where no value is one that only Splunk can say.
+pub proof fn lemma_not_across(on: On, name: Text, t: Text, q: bool)
+    requires
+        forall|i: int|
+            0 <= i < listed(one(field_of(on, name))).len() ==> !terms::across(
+                #[trigger] listed(one(field_of(on, name)))[i],
+                t,
+                q,
+            ),
+    ensures
+        terms::equals(on, name, t, q) == if t == seq!['*'] {
+            there(field_of(on, name))
+        } else {
+            terms::some_value(field_of(on, name), |x: Held| terms::one_is(x, t, q))
+        },
+{
+    let v = field_of(on, name);
+    let all = listed(one(v));
+    if t != seq!['*'] {
+        let so = |x: Held| terms::one_is(x, t, q);
+        let said = |x: Held|
+            if terms::across(x, t, q) {
+                crate::told::says_so(
+                    on.env,
+                    "search"@,
+                    seq![meaning::whole_row(on), Held::Str(name), Held::Str(t), x],
+                )
+            } else {
+                terms::one_is(x, t, q)
+            };
+        assert forall|i: int| 0 <= i < all.len() implies said(#[trigger] all[i]) == so(all[i]) by {}
+        assert(terms::equals(on, name, t, q) == terms::some_value(v, said));
+        if terms::some_value(v, said) {
+            let i = choose|i: int| 0 <= i < all.len() && said(#[trigger] all[i]);
+            assert(so(all[i]));
+        }
+        if terms::some_value(v, so) {
+            let i = choose|i: int| 0 <= i < all.len() && so(#[trigger] all[i]);
+            assert(said(all[i]));
+        }
+    }
+}
+
+/// [`equal`] holds exactly when the meaning's `field=value` does, for a field and a
+/// value that are of the usual, so that `field!=value` of [`unequal`] is its negation
+/// with the field there.
+pub proof fn lemma_equals(on: On, name: Text, of: Value, t: Text, q: bool)
+    requires
+        settled(on, name),
+        reads_as(of, t, q),
+        t == seq!['*'] || reads_plainly(of, t, q) && forall|i: int|
+            0 <= i < listed(one(field_of(on, name))).len() ==> alike_to_both(
+                as_splunk_has(#[trigger] listed(one(field_of(on, name)))[i]),
+                of,
+                t,
+            ),
+        forall|i: int|
+            0 <= i < listed(one(field_of(on, name))).len() ==> !terms::across(
+                #[trigger] listed(one(field_of(on, name)))[i],
+                t,
+                q,
+            ),
+    ensures
+        code_equals(seen(on, name), of, t) == terms::equals(on, name, t, q),
+        there(seen(on, name)) == there(field_of(on, name)),
+        scalars(seen(on, name)),
+{
+    lemma_equals_ones(on, name, of, t, q);
+    lemma_not_across(on, name, t, q);
+}
+
+/// The sign that an operator of order is written with.
+pub(in crate::spl) open spec fn sign_of(op: Op) -> plain::Sign {
+    match op {
+        Op::Lt => plain::Sign::Lt,
+        Op::Le => plain::Sign::Le,
+        Op::Gt => plain::Sign::Gt,
+        _ => plain::Sign::Ge,
+    }
+}
+
+/// [`in_order`] is true exactly when the meaning's order is, and under a `NOT` exactly
+/// when that is not false. A number has to be written as the module writes it where a
+/// value of the field is a text that is none.
+pub(in crate::spl) proof fn lemma_ordered(
+    on: On,
+    name: Text,
+    of: Value,
+    op: Op,
+    t: Text,
+    q: bool,
+)
+    requires
+        is_order(op),
+        settled(on, name),
+        reads_as(of, t, q),
+        reads_plainly(of, t, q),
+        of is Number ==> forall|i: int|
+            0 <= i < listed(one(field_of(on, name))).len() ==> {
+                let y = as_splunk_has(#[trigger] listed(one(field_of(on, name)))[i]);
+                number(y) is None && as_text(y) is Some ==> as_text(number_of(t)->0) == Some(t)
+            },
+    ensures
+        code_orders(seen(on, name), of, t, op) == (terms::ordered(on, name, sign_of(op), t, q)
+            is True),
+        (code_orders(seen(on, name), of, t, op) || !there(seen(on, name))) == !(terms::ordered(
+            on,
+            name,
+            sign_of(op),
+            t,
+            q,
+        ) is False),
+{
+    lemma_seen(on, name);
+    let v = field_of(on, name);
+    let u = seen(on, name);
+    let all = listed(one(v));
+    let has = listed(one(u));
+    if !there(v) {
+        if v is Missing {
+            assert(all =~= seq![v]);
+            assert(as_splunk_has(all[0]) == v);
+            assert(number(v) is None && as_text(v) is None);
+        } else {
+            assert(all.len() == 0);
+        }
+    } else if all.len() == 1 {
+        let y = has[0];
+        assert(y == as_splunk_has(all[0]));
+    }
+}
 } // verus!
+
+#[cfg(test)]
+mod tests {
+    use super::is_network;
+
+    #[test]
+    fn a_length_may_have_a_leading_zero() {
+        assert!(is_network("10.0.0.0/8"));
+        assert!(is_network("10.0.0.0/08"));
+        assert!(is_network("fe80::/10"));
+        assert!(!is_network("10.0.0.0"));
+        assert!(!is_network("10.0.0.0/33"));
+        assert!(!is_network("a/8"));
+    }
+}
