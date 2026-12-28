@@ -348,11 +348,12 @@ fn text_of_dynamic(profile: &Profile, of: Term, types: &[Type], number: usize) -
 // unproved(pending #5243)
 pub(super) fn coalesced(terms: Vec<Term>, types: &[Type]) -> Option<(Term, Type)> {
     let ty = Type::one_of(types)?;
-    if matches!(ty, Type::Str) {
+    let mixed = ty.is_loose() || has_type(types, Type::Dyn) || has_type(types, Type::Unknown);
+    if matches!(ty, Type::Str) && !mixed {
         let first = Term::call("coalesce", terms).with("empty", true);
         return Some((Term::call("coalesce", vec![first, Term::text("")]), ty));
     }
-    if !ty.is_loose() || terms.len() < 2 {
+    if !mixed || terms.len() < 2 {
         return Some((Term::call("coalesce", terms), ty));
     }
     // Where all are empty or null, a dynamic value gives its last as it is. Each

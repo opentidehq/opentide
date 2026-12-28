@@ -48,6 +48,15 @@ pub(super) open spec fn is_own(j: formal::Json) -> bool {
     ))
 }
 
+/// The constant that a term is written as, where it is one that can be read.
+pub(super) open spec fn constant_in(of: Term) -> Option<Value> {
+    if get(of.formal(), "const"@) is Some {
+        constant(of.formal())
+    } else {
+        None
+    }
+}
+
 /// The keys of a constant.
 spec fn keys_of() -> Seq<Text> {
     seq!["const"@, "type"@, "from"@]
