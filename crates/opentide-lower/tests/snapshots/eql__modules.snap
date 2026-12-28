@@ -3635,7 +3635,7 @@ any where f == "fe80::1%eth0"
 
 ## an address with a zone is asked
 any where cidrMatch(source.ip, "fe80::1%eth0")
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,46],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,46],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"cidrMatch(source.ip, \"fe80::1%eth0\")"}],"at":[10,46],"box":"cidrMatch","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,46],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,46],"settle":{"truth":{"args":[{"row":true},{"const":"cidrMatch(source.ip, \"fe80::1%eth0\")"}],"at":[10,46],"box":"cidrMatch","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
 
 ## a time from now past what a module reads is asked
 any where event.created < "now+100000d"

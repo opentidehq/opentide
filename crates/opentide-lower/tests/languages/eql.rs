@@ -71,16 +71,15 @@ fn every_public_rule_lowers() {
     });
 }
 
-/// A part that is not read is a box over the whole event and its time: its text names
-/// fields, so its answer goes by the event, and by nothing else.
+/// A part that is not read is a box over the whole event: its text names fields,
+/// so it does not say that it has the same answer for every event.
 #[test]
 fn a_part_that_is_not_read_reads_the_event() {
     let query = "any where (x == 1) + 1 == 2";
     let module = lower(query, Context::default()).unwrap().module.write();
     assert!(module.contains(r#""box":"x == 1""#), "{module}");
-    let given = r#"[{"row":true},{"field":"$time"}]"#;
-    assert!(module.contains(given), "{module}");
-    assert!(module.contains(r#""reads":"args""#), "{module}");
+    assert!(module.contains(r#"[{"row":true}]"#), "{module}");
+    assert!(!module.contains(r#""reads":"args""#), "{module}");
 }
 
 /// Elasticsearch 9.5.6 gives `[any where a == 1 or b == 2]` every event where

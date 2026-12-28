@@ -6,7 +6,7 @@
 use crate::eql::value::{Folded, Literal, Reading, expression, folded, glob, java_double, wild};
 use crate::esql::value::Ty;
 use crate::form::{Op, Predicate, Term};
-use crate::index::{Order, Val, any_of, equal, in_networks, negated, ordered, test};
+use crate::index::{Order, Val, any_of, equal, in_networks, negated, ordered, pure_of_event, test};
 use crate::texts::address::{addressed, as_own};
 use crate::words::{Case, Dialect, Span, Truth, Wildcards};
 use opentide_eql::reading::{Calc, Expr, How, Says, Sign};
@@ -225,13 +225,15 @@ impl Lower<'_> {
             .collect()
     }
 
-    /// A box of the part that is asked: it is given what the query writes of it too, so
-    /// that no other question shares its answer.
+    /// A box of the part that is asked: it is given the event and what the query
+    /// writes of it, so that no other question shares its answer.
     // unproved(pending #5241)
     pub(super) fn boxed_part(&self, name: &str) -> Predicate {
         let written = self.source.get(self.asking.start..self.asking.end);
         let written = written.unwrap_or_default();
-        let of = self.asked_of_event(name, Some(written));
+        let mut args = vec![Term::text(written)];
+        args.extend(self.renaming());
+        let of = pure_of_event(name, args);
         // Its place says that what stands within the part is kept in it.
         let of = of.at(self.s.place(self.asking), self.s.via());
         Predicate::settle(Predicate::truth(of))
