@@ -606,10 +606,7 @@ pub open spec fn reached(
             ),
         ),
         // "From included, to excluded."
-        Reach::Between(from, to) => match both(
-            term(w, from, at.part(0)),
-            term(w, to, at.part(1)),
-        ) {
+        Reach::Between(from, to) => match both(term(w, from, at.part(0)), term(w, to, at.part(1))) {
             Err(stop) => Err(stop),
             Ok((from, to)) => Ok(
                 nodes::source(w.run.events, names, clock, from, to, Edges::RightOpen),
