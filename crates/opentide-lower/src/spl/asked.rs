@@ -472,8 +472,8 @@ pub(in crate::spl) proof fn lemma_nothing_asked(r: Predicate)
 pub(in crate::spl) proof fn lemma_smaller(of: Asked, i: int)
     ensures
         match of.asks {
-            Asks::All(parts) => 0 <= i < parts@.len() ==> decreases_to!(of => parts@[i]),
-            Asks::Any(parts) => 0 <= i < parts@.len() ==> decreases_to!(of => parts@[i]),
+            Asks::All(parts) => 0 <= i < parts@.len() ==> is_smaller_than(parts@[i], of),
+            Asks::Any(parts) => 0 <= i < parts@.len() ==> is_smaller_than(parts@[i], of),
             _ => true,
         },
 {
