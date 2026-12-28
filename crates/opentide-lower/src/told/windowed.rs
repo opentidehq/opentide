@@ -8,9 +8,11 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::aggregate::{AggregateOf, Item, aggregate, aggregated};
+use opentide_semantics::aggregate::{AggregateOf, Item, aggregate, aggregated, own_scope};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Fate, Scope, Stop, Table, Tuple, each, each_row, taken};
+use opentide_semantics::env::{
+    Env, Fate, Scope, Site, Stop, Table, Tuple, each, each_row, is_order, picked, shuffled, taken,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::equation::{union_is, window_is};
 #[cfg(verus_keep_ghost)]
@@ -30,7 +32,9 @@ use opentide_semantics::meaning::{
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::nodes::{FrameOf, framed, holds_on, parts, union, window, windowed};
+use opentide_semantics::nodes::{
+    FrameOf, framed, holds_on, near_by, parts, union, window, windowed,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::reading::each_row_same;
 #[cfg(verus_keep_ghost)]
@@ -336,23 +340,10 @@ pub open spec fn has_key(missing: MissingKey, values: Seq<Value>) -> bool {
     missing is Same || !lacks(ones(values))
 }
 
-/// Whether a value lies from `low` to `high` away from another one.
+/// Whether a value lies from `low` to `high` away from another one. None does
+/// that a limit of the other kind measures.
 pub open spec fn is_near(here: Value, there: Value, low: Value, high: Value, edges: Edges) -> bool {
-    match distance(here, there) {
-        None => false,
-        Some(away) => {
-            &&& match against(away, low) {
-                Order::Before => false,
-                Order::Tied => first_in(edges),
-                Order::After => true,
-            }
-            &&& match against(away, high) {
-                Order::Before => true,
-                Order::Tied => last_in(edges),
-                Order::After => false,
-            }
-        },
-    }
+    near_by(here, there, Some(low), Some(high), edges)
 }
 
 /// What a `window` is of: its key, and its frame where it has one.
@@ -434,21 +425,28 @@ pub open spec fn aggregate_of(
     aggregated(w.env, a, every, present(every))
 }
 
+/// The order in which an aggregate reads some rows of its frame: its own, which
+/// the engine picks in the scope `at`.
+pub open spec fn own_order(e: Env, a: means::Aggregate, rows: Seq<int>, at: Scope) -> Seq<int> {
+    shuffled(e, own_scope(a, at).site, rows)
+}
+
 /// A row of a window's output: the input's, with a column for each aggregate.
+/// The `a`th reads the rows of the frame in the order `orders[a]`.
 pub open spec fn windowed_row(
     w: World,
     aggs: Seq<means::Aggregate>,
     reads: Seq<spec_fn(Record) -> Value>,
     rows: Table,
     i: int,
-    order: Seq<int>,
+    orders: Seq<Seq<int>>,
 ) -> Tuple {
     Tuple {
         row: over(
             rows[i].row,
             Seq::new(
                 aggs.len(),
-                |a: int| (aggs[a].name, aggregate_of(w, aggs[a], reads[a], rows, order)),
+                |a: int| (aggs[a].name, aggregate_of(w, aggs[a], reads[a], rows, orders[a])),
             ),
         ),
         ..rows[i]
@@ -456,7 +454,8 @@ pub open spec fn windowed_row(
 }
 
 /// Whether a row of the output is that of the input's row `i`: with the
-/// aggregates of its frame, read in an order that the product picks.
+/// aggregates of its frame, each read in an order of its own that the product
+/// picks.
 pub open spec fn made_of(
     w: World,
     aggs: Seq<means::Aggregate>,
@@ -466,8 +465,11 @@ pub open spec fn made_of(
     i: int,
     t: Tuple,
 ) -> bool {
-    exists|order: Seq<int>| #[trigger]
-        frame_of(of, rows, i, order) && t == windowed_row(w, aggs, reads, rows, i, order)
+    exists|orders: Seq<Seq<int>>| #[trigger]
+        windowed_row(w, aggs, reads, rows, i, orders) == t && orders.len() == aggs.len() && forall|
+            a: int,
+        |
+            0 <= a < aggs.len() ==> frame_of(of, rows, i, #[trigger] orders[a])
 }
 
 /// Whether some rows are the output of a window: every input row that has a key, each once, in an
@@ -1206,13 +1208,14 @@ pub proof fn lemma_plain_aggregate(
     says: spec_fn(Record) -> Value,
     table: Table,
     rows: Seq<int>,
+    turn: Site,
     at: Scope,
 )
     requires
         plain_agg(w, a, says),
     ensures
-        aggregate(w.env, agg(w, a), table, rows, at) == Ok::<Value, Stop>(
-            aggregate_of(w, a, says, table, in_picked_order(w.env, table, rows, at)),
+        aggregate(w.env, agg(w, a), table, rows, turn, at) == Ok::<Value, Stop>(
+            aggregate_of(w, a, says, table, own_order(w.env, a, rows, at)),
         ),
 {
     reveal(agg);
@@ -1224,17 +1227,21 @@ pub proof fn lemma_plain_aggregate(
             lemma_reads_row(w, x, says, s);
         }
     }
-    let order = in_picked_order(w.env, table, rows, at);
+    let own = own_scope(a, at);
     let made = |k: int|
-        Item { value: one(says(table[order[k]].row)), row: order[k], place: Seq::empty() };
-    let items = Seq::new(order.len(), made);
-    assert(opentide_semantics::aggregate::items_of(by, table, order, at) == Ok::<Seq<Item>, Stop>(
+        Item { value: one(says(table[rows[k]].row)), row: rows[k], place: Seq::empty() };
+    let items = Seq::new(rows.len(), made);
+    assert(opentide_semantics::aggregate::items_of(by, table, rows, own) == Ok::<Seq<Item>, Stop>(
         items,
     )) by {
-        lemma_plain_items(by, says, table, order, at);
+        lemma_plain_items(by, says, table, rows, own);
     }
-    let every = items.map_values(|i: Item| i.value);
-    assert(every =~= order.map_values(|j: int| one(says(table[j].row))));
+    let turns = picked(w.env, own.site, rows.len());
+    assert(is_order(turns, rows.len())) by {
+        assert(is_order(Seq::new(rows.len(), |i: int| i), rows.len()));
+    }
+    let every = shuffled(w.env, own.site, items).map_values(|i: Item| i.value);
+    assert(every =~= own_order(w.env, a, rows, at).map_values(|j: int| one(says(table[j].row))));
 }
 
 /// The items such an aggregate reads, row by row.
@@ -1296,6 +1303,7 @@ spec fn window_row(
                 table,
                 part,
                 i,
+                at.part(1).site,
                 at.part(3).part(part[i].row as nat),
             ),
     ) {
@@ -1390,11 +1398,30 @@ proof fn lemma_window_is(
 
 }
 
-/// The order in which the aggregates of a row read the rows of its frame.
-spec fn row_order(w: World, of: Windowed, table: Table, part: Seq<int>, i: int, at: Scope) -> Seq<
-    int,
-> {
-    in_picked_order(w.env, table, near_rows(of, table, part, i), at.part(3).part(i as nat).part(1))
+/// The order in which an aggregate of a row reads the rows of its frame.
+spec fn row_order(
+    w: World,
+    a: means::Aggregate,
+    of: Windowed,
+    table: Table,
+    part: Seq<int>,
+    i: int,
+    at: Scope,
+) -> Seq<int> {
+    own_order(w.env, a, near_rows(of, table, part, i), at.part(3).part(i as nat).part(1))
+}
+
+/// The order of each aggregate of a row.
+spec fn row_orders(
+    w: World,
+    aggs: Seq<means::Aggregate>,
+    of: Windowed,
+    table: Table,
+    part: Seq<int>,
+    i: int,
+    at: Scope,
+) -> Seq<Seq<int>> {
+    Seq::new(aggs.len(), |a: int| row_order(w, aggs[a], of, table, part, i, at))
 }
 
 /// The order in which the rows of a group come out.
@@ -1422,7 +1449,7 @@ spec fn group_output(
                 reads,
                 table,
                 part[k],
-                row_order(w, of, table, part, part[k], at),
+                row_orders(w, aggs, of, table, part, part[k], at),
             ),
     )
 }
@@ -1438,6 +1465,7 @@ proof fn lemma_plain_windowed(
     frame_of: FrameOf,
     part: Seq<int>,
     i: int,
+    turn: Site,
     here: Scope,
 )
     requires
@@ -1445,14 +1473,23 @@ proof fn lemma_plain_windowed(
         frame_reads(frame_of, of),
         0 <= i < part.len(),
     ensures
-        windowed(w.env, agg(w, a), frame_of, Seq::<By>::empty(), table, unplaced(part), i, here)
-            == Ok::<Value, Stop>(
+        windowed(
+            w.env,
+            agg(w, a),
+            frame_of,
+            Seq::<By>::empty(),
+            table,
+            unplaced(part),
+            i,
+            turn,
+            here,
+        ) == Ok::<Value, Stop>(
             aggregate_of(
                 w,
                 a,
                 says,
                 table,
-                in_picked_order(w.env, table, near_rows(of, table, part, part[i]), here.part(1)),
+                own_order(w.env, a, near_rows(of, table, part, part[i]), here.part(1)),
             ),
         ),
         agg(w, a).agg == a,
@@ -1464,7 +1501,8 @@ proof fn lemma_plain_windowed(
     assert(placed.map_values(|p: Placed| p.row) =~= part);
     assert(placed[i].row == part[i]);
     lemma_framed(frame_of, of, table, placed, i, here.part(0));
-    lemma_plain_aggregate(w, a, says, table, near_rows(of, table, part, part[i]), here.part(1));
+    let near = near_rows(of, table, part, part[i]);
+    lemma_plain_aggregate(w, a, says, table, near, turn, here.part(1));
     assert(agg(w, a).agg == a) by {
         reveal(agg);
     }
@@ -1497,7 +1535,7 @@ proof fn lemma_window_row(
                     reads,
                     table,
                     part[i],
-                    row_order(w, of, table, part, part[i], at),
+                    row_orders(w, list, of, table, part, part[i], at),
                 ),
             ],
         ),
@@ -1506,25 +1544,27 @@ proof fn lemma_window_row(
     hide(aggregate_of);
     hide(plain_agg);
     hide(frame_reads);
-    hide(in_picked_order);
+    hide(own_order);
     hide(near_rows);
     let by = aggs(w, list);
     let placed = unplaced(part);
     let here = at.part(3).part(part[i] as nat);
-    let order = row_order(w, of, table, part, part[i], at);
+    let orders = row_orders(w, list, of, table, part, part[i], at);
+    let turn = at.part(1).site;
     assert(by.len() == list.len()) by {
         reveal(aggs);
     }
     assert(placed[i].row == part[i]);
-    let f = |a: int| windowed(w.env, by[a], frame_of, Seq::<By>::empty(), table, placed, i, here);
-    let value = |a: int| aggregate_of(w, list[a], reads[a], table, order);
+    let f = |a: int|
+        windowed(w.env, by[a], frame_of, Seq::<By>::empty(), table, placed, i, turn, here);
+    let value = |a: int| aggregate_of(w, list[a], reads[a], table, orders[a]);
     assert forall|a: int| 0 <= a < by.len() implies #[trigger] f(a) == Ok::<Value, Stop>(value(a))
         && by[a].agg == list[a] by {
         assert(by[a] == agg(w, list[a])) by {
             reveal(aggs);
         }
         assert(plain_agg(w, list[a], reads[a]));
-        lemma_plain_windowed(w, list[a], of, reads[a], table, frame_of, part, i, here);
+        lemma_plain_windowed(w, list[a], of, reads[a], table, frame_of, part, i, turn, here);
     }
     lemma_each(by.len(), f);
     assert(each(by.len(), f) is Ok);
@@ -1540,7 +1580,7 @@ proof fn lemma_window_row(
         }
         assert(Seq::new(by.len(), |a: int| (by[a].agg.name, values[a])) =~= Seq::new(
             list.len(),
-            |a: int| (list[a].name, aggregate_of(w, list[a], reads[a], table, order)),
+            |a: int| (list[a].name, aggregate_of(w, list[a], reads[a], table, orders[a])),
         ));
     }
 }
@@ -1577,7 +1617,14 @@ proof fn lemma_window_group(
     lemma_one_part(table, placed, at.part(2));
     let f = |i: int| window_row(w, by, frame_of, table, placed, i, at);
     let made = |k: int|
-        windowed_row(w, list, reads, table, part[k], row_order(w, of, table, part, part[k], at));
+        windowed_row(
+            w,
+            list,
+            reads,
+            table,
+            part[k],
+            row_orders(w, list, of, table, part, part[k], at),
+        );
     assert forall|i: int| 0 <= i < part.len() implies #[trigger] f(i) == Ok::<Table, Stop>(
         seq![made(i)],
     ) by {
@@ -1587,6 +1634,44 @@ proof fn lemma_window_group(
     assert(Seq::new(placed.len(), made) =~= group_output(w, list, of, reads, table, rows, at));
     broadcast use {each_row_same, lemma_each_row_single};
 
+}
+
+/// The rows of a table in an order that the engine picks are those rows, each
+/// once.
+proof fn lemma_shuffled_rows(e: Env, site: Site, rows: Seq<int>)
+    requires
+        rows.no_duplicates(),
+    ensures
+        shuffled(e, site, rows).no_duplicates(),
+        forall|x: int| #[trigger] shuffled(e, site, rows).contains(x) <==> rows.contains(x),
+{
+    let n = rows.len();
+    let turns = picked(e, site, n);
+    assert(is_order(turns, n)) by {
+        assert(is_order(Seq::new(n, |i: int| i), n));
+    }
+    let got = shuffled(e, site, rows);
+    assert forall|i: int, j: int| 0 <= i < got.len() && 0 <= j < got.len() && i != j implies got[i]
+        != got[j] by {
+        if i < j {
+            assert(turns[i] != turns[j]);
+        } else {
+            assert(turns[j] != turns[i]);
+        }
+    }
+    super::lemma_is_order(turns, n);
+    assert forall|x: int| #[trigger] got.contains(x) <==> rows.contains(x) by {
+        if got.contains(x) {
+            let k = choose|k: int| 0 <= k < got.len() && got[k] == x;
+            assert(rows[turns[k]] == x);
+        }
+        if rows.contains(x) {
+            let j = choose|j: int| 0 <= j < n && rows[j] == x;
+            assert(turns.contains(j));
+            let k = choose|k: int| 0 <= k < turns.len() && turns[k] == j;
+            assert(got[k] == x);
+        }
+    }
 }
 
 /// The rows of a group, each with its frame.
@@ -1665,17 +1750,32 @@ proof fn lemma_group_made(
                 assert(rows.contains(near[k]));
             }
         }
-        let here = at.part(3).part(i as nat).part(1);
-        lemma_picked_rows(w.env, table, near, here);
-        let order = row_order(w, of, table, part, i, at);
-        assert forall|j: int| #[trigger] order.contains(j) <==> frames(of, table, i, j) by {
-            assert(order.contains(j) <==> near.contains(j));
-            assert(near.contains(j) <==> part.contains(j) && keep(j));
-            assert(part.contains(j) <==> rows.contains(j));
-            assert(values(j) == values_of(of.by, table[j].row));
-            assert(values(i) == values_of(of.by, table[i].row));
+        let orders = row_orders(w, list, of, table, part, i, at);
+        assert forall|a: int| 0 <= a < list.len() implies frame_of(
+            of,
+            table,
+            i,
+            #[trigger] orders[a],
+        ) by {
+            let own = own_scope(list[a], at.part(3).part(i as nat).part(1));
+            lemma_shuffled_rows(w.env, own.site, near);
+            let order = orders[a];
+            assert forall|j: int| #[trigger] order.contains(j) <==> frames(of, table, i, j) by {
+                assert(order.contains(j) <==> near.contains(j));
+                assert(near.contains(j) <==> part.contains(j) && keep(j));
+                assert(part.contains(j) <==> rows.contains(j));
+                assert(values(j) == values_of(of.by, table[j].row));
+                assert(values(i) == values_of(of.by, table[i].row));
+            }
         }
-        assert(frame_of(of, table, i, order));
+        assert(group_output(w, list, of, reads, table, rows, at)[k] == windowed_row(
+            w,
+            list,
+            reads,
+            table,
+            i,
+            orders,
+        ));
     }
 }
 
