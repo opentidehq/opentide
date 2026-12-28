@@ -193,18 +193,31 @@ proof fn lemma_beside_one(
     ensures
         compare(q.env, own, t, a, b) == is_theirs(case, before, after, a)(b),
 {
-    lemma_one_is_one(a);
-    lemma_one_is_one(b);
-    assert(taken(q.env, t.case) == case);
+    hide(compare);
     match as_text(b) {
         Some(text) => {
+            assert(taken(q.env, t.case) == case);
             reveal(on_texts);
             lemma_texts(q, own, t, a, b, text);
         },
         None => {
-            assert(as_text(one(b)) is None);
+            lemma_beside_no_text(q, own, t, a, b);
         },
     }
+}
+
+/// A test of texts says nothing beside a value that has none.
+proof fn lemma_beside_no_text(q: Asked, own: Map<Text, Text>, t: means::Test, a: Value, b: Value)
+    requires
+        converts(t, Some(As::Str)),
+        t.op is Eq || t.op is Prefix || t.op is Suffix || t.op is Contains,
+        as_text(b) is None,
+    ensures
+        compare(q.env, own, t, a, b) is Unknown,
+{
+    lemma_one_is_one(a);
+    lemma_one_is_one(b);
+    assert(as_text(one(b)) is None);
 }
 
 /// The same of one truth value.
