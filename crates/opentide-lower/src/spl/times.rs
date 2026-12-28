@@ -34,8 +34,8 @@ use crate::clock::{lemma_last_digits, lemma_length, ten_to};
 use crate::form::{Constant, Duration, Term, Unknown, Value as _};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
-    call_json, constant_says, each, lemma_under, open_json, put_in, says_function, says_term,
-    terms_say,
+    call_json, constant_says, dressed, each, lemma_dressed_term, lemma_under, open_json, put_in,
+    says_function, says_term, terms_say,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::{
@@ -2130,6 +2130,24 @@ pub(super) proof fn lemma_from_now(
         assert forall|i: int| 1 <= i < value.len() implies is_ascii_digit(#[trigger] value[i]) by {
             assert(tail[i - 1] == value[i]);
         }
+    }
+}
+
+/// A term at its place in the query is worth what it was.
+pub(super) proof fn lemma_dressed_worth(w: World, r: Term, of: Term, sc: Scope, v: Held)
+    requires
+        dressed(r.formal(), of.formal()),
+        worth(w, of, sc, v),
+    ensures
+        worth(w, r, sc, v),
+{
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+        w,
+        x,
+        sc,
+        v,
+    ) by {
+        lemma_dressed_term(r.formal(), of.formal(), x);
     }
 }
 

@@ -4,17 +4,28 @@ use super::Lowering;
 use super::compared::{Value, any_case, equal, glob, in_order, unequal, value};
 use super::cuts;
 use super::expression::{is, macro_box};
+#[cfg(verus_keep_ghost)]
+use super::meaning::{On, terms};
 use super::plain::{
     Among, Asked, Asks, At, Compare, Directive, Given, Pipeline, Search, Sign, When,
 };
 use super::read::quoted;
 use super::stages::MOST_OF_A_SUBSEARCH;
 use super::table::{Kind, Table, own, whole};
+#[cfg(verus_keep_ghost)]
+use super::times::{asked_time, lemma_dressed_worth};
 use crate::form::{
     Agg, Aggregate, Argument, Boxed, Choice, From as Who, Keys, Limit, Op, Order, Predicate, Reach,
     Term, Why,
 };
+#[cfg(verus_keep_ghost)]
+use crate::told::worth;
 use crate::words::{As, Case, OnEmpty, Truth, Wildcards, WordPart};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+use vstd::prelude::*;
 
 /// The minor breakers of `segmenters.conf`. Every other character is a major one, but for those
 /// of [`in_word`]: `[ ] < > ( ) { } | ! ; , ' " * & ? +`, white space, control characters and
@@ -192,18 +203,51 @@ impl Lowering<'_> {
         }
         table.with(|plan| plan.filter(Predicate::all(all)))
     }
+}
 
+#[verus_verify]
+impl Lowering<'_> {
     /// The time that a term of the window gives.
-    // unproved(pending #5244)
+    #[verus_spec(r =>
+        ensures
+            final(self).stays(*old(self)),
+            forall|on: On, w: World, sc: Scope|
+                #[trigger] asked_time(*old(self), on, w, sc, of.value@) ==> worth(
+                    w,
+                    r,
+                    sc,
+                    terms::end_of(on, of.word@, of.value@),
+                ),
+    )]
     fn end(&mut self, of: &When) -> Term {
-        let at = self.moment(&of.value);
-        let at = at.unwrap_or_else(|| Self::unsaid(&of.word, &[of], &[]));
-        at.at(of.at.span, &of.at.via)
+        proof_decl! { let ghost me = *self; }
+        let read = self.moment(&of.value);
+        proof_decl! { let ghost moved = read; }
+        let time = match read {
+            Some(time) => time,
+            None => Self::unsaid(&of.word, &[of], &[]),
+        };
+        proof_decl! { let ghost bare = time; }
+        let r = time.at(of.at.span, &of.at.via);
+        proof! {
+            assert forall|on: On, w: World, sc: Scope|
+                #[trigger] asked_time(me, on, w, sc, of.value@) implies worth(
+                w,
+                r,
+                sc,
+                terms::end_of(on, of.word@, of.value@),
+            ) by {
+                assert(moved == Some(bare));
+                lemma_dressed_worth(w, r, bare, sc, terms::end_of(on, of.word@, of.value@));
+            }
+        }
+        r
     }
 
     /// An end of the window that is Splunk's to say, by the terms that set it and what sets it from
     /// within the condition. It is where those terms are, so that a search nested in one is kept.
     // unproved(pending #5244)
+    #[verus_verify(external_body)]
     fn unsaid(name: &str, by: &[&When], inside: &[String]) -> Term {
         let written = |t: &&When| match t.word.as_str() {
             word if word == name => Argument::Of(Term::text(&t.value)),
@@ -221,7 +265,9 @@ impl Lowering<'_> {
         span.end = span.end.max(last.at.span.end);
         of.at(span, &first.at.via)
     }
+}
 
+impl Lowering<'_> {
     /// A condition of `search`, at its place. What a search keeps is one.
     // unproved(pending #5237)
     pub(super) fn search_test(&mut self, of: &Asked, table: &Table) -> Predicate {
