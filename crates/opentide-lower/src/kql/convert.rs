@@ -5,18 +5,40 @@
 
 use opentide_core::duration::decimal_of;
 use opentide_mir::Kind as Is;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::fold;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Text;
 use vstd::prelude::*;
 
 use super::literal;
 #[cfg(verus_keep_ghost)]
-use super::meaning::values::counted;
+use super::meaning::Asked;
+#[cfg(verus_keep_ghost)]
+use super::meaning::values::{as_written, asks, converted as value_converted, counted};
+#[cfg(verus_keep_ghost)]
+use super::own::constant_in;
 use super::rows::{given, made, of_row};
+#[cfg(verus_keep_ghost)]
+use super::texts::reads::{constant_int, constant_text};
 use super::types::Type;
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{
     Agg, Aggregate, Argument, Boxed, Constant, Json, Op, Plan, Predicate, Term, Why, list, under,
 };
+#[cfg(verus_keep_ghost)]
+use crate::made::plainly;
 use crate::profile::Profile;
+#[cfg(verus_keep_ghost)]
+use crate::told::outcomes::{Comes, worth_any};
 use crate::words::{Case, Truth};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::Case as FoldCase;
 
 /// A name in two parts: `string::long`.
 #[verus_spec(r =>
@@ -66,6 +88,12 @@ fn parsed_long(text: &str) -> Option<i64> {
 }
 
 /// A text with the letters of ASCII in lower case.
+// STUB: for the steps' proof (kql/calls.rs, kql/texts.rs); proved with convert.rs.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r@ == fold(FoldCase::Ascii, text@),
+)]
 pub(super) fn lowercased(text: &str) -> String {
     text.to_ascii_lowercase()
 }
@@ -76,6 +104,17 @@ fn negated_bits(bits: u64) -> f64 {
 }
 
 /// A value as another type, as the profile's row of the pair says.
+// STUB: proved in convert.rs's own branch; this contract stands.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    requires
+        plainly(term.formal()),
+    ensures
+        plainly(r.formal()),
+        forall|q: Asked, w: World, at: Scope, may: Comes|
+            q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] worth_any(w, term, at, may)
+                ==> worth_any(w, r, at, as_written(value_converted(q, may, from, to), from, to, constant_in(term))),
+)]
 pub(super) fn converted(profile: &Profile, term: Term, from: Type, to: Type) -> Term {
     if from.is(to) || matches!(to, Type::Unknown | Type::Dyn) {
         return term;
@@ -440,6 +479,13 @@ pub(super) fn as_text(of: &Json) -> Option<&str> {
 }
 
 /// The constant text of a term, where it is one.
+// STUB: for the steps' proof (kql/calls.rs, kql/texts.rs); proved with convert.rs.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r matches Some(t) ==> constant_text(*term) == Some(t@),
+        r is None ==> constant_text(*term) is None,
+)]
 pub(super) fn text_of(term: &Term) -> Option<&str> {
     match term.as_constant() {
         Some((value, None)) => as_text(value),
@@ -448,6 +494,13 @@ pub(super) fn text_of(term: &Term) -> Option<&str> {
 }
 
 /// The whole number a term is, where it is one.
+// STUB: for the steps' proof (kql/calls.rs, kql/texts.rs); proved with convert.rs.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r matches Some(n) ==> constant_int(*term) == Some(n as int),
+        r is None ==> constant_int(*term) is None,
+)]
 pub(super) fn whole_of(term: &Term) -> Option<i64> {
     match term.as_constant() {
         Some((value, None)) => match value.kind {
@@ -785,6 +838,13 @@ pub(super) fn one_row() -> Plan {
 }
 
 /// A pattern without the `(?i)` before it.
+// STUB: for the steps' proof (kql/calls.rs, kql/texts.rs); proved with convert.rs.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r matches Some(rest) ==> pattern@ == "(?i)"@ + rest@,
+        r is None ==> !(exists|rest: Text| pattern@ == #[trigger] ("(?i)"@ + rest)),
+)]
 pub(super) fn without_flag(pattern: &str) -> Option<&str> {
     pattern.strip_prefix("(?i)")
 }
