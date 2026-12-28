@@ -396,7 +396,15 @@ pub(in crate::eql) proof fn lemma_under_keys(
 
 /// A key that a step must have, and that is no `?`, has a value where the plan takes the
 /// event.
-pub(in crate::eql) proof fn lemma_needed(work: Work, w: World, q: Matched, n: int, by: By, row: Record, k: int)
+pub(in crate::eql) proof fn lemma_needed(
+    work: Work,
+    w: World,
+    q: Matched,
+    n: int,
+    by: By,
+    row: Record,
+    k: int,
+)
     requires
         0 <= n < stages(q).len(),
         are_fields(q.by@, stages(q)),

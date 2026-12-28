@@ -76,7 +76,12 @@ pub open spec fn steps_read(
 }
 
 /// The steps are read, each over the table of its events.
-pub(in crate::eql) proof fn lemma_steps_read(w: World, of: Seq<means::Step>, at: Scope, tables: Seq<Table>)
+pub(in crate::eql) proof fn lemma_steps_read(
+    w: World,
+    of: Seq<means::Step>,
+    at: Scope,
+    tables: Seq<Table>,
+)
     requires
         tables.len() == of.len(),
         forall|n: int|

@@ -1,8 +1,9 @@
 //! `sample by ... [...] [...]`.
 //!
-//! Verus: `Work::sample` is proved (#5241): the plan it drafts gives the samples that Elasticsearch
-//! finds (`claims::finds_sample`), or is one box for a reason that has a name
-//! (`claims::is_left_out_sample`).
+//! Verus: proved in #5241
+//!
+//! `Work::sample` gives the samples that Elasticsearch finds (`claims::finds_sample`), or is
+//! one box for a reason that has a name (`claims::is_left_out_sample`).
 #[cfg(verus_keep_ghost)]
 mod asks;
 #[cfg(verus_keep_ghost)]

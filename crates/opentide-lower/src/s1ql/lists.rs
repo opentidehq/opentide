@@ -1546,6 +1546,8 @@ impl Lower<'_, '_> {
     }
 
     /// `get(list, index)`: a computed index is a whole number, its fraction cut.
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    #[cfg_attr(verus_keep_ghost, verifier::rlimit(400))]
     #[verus_spec(r =>
         requires
             terms@.len() == args@.len(),
@@ -1902,6 +1904,8 @@ impl Lower<'_, '_> {
 
     /// `split(x, between)`, and with the most it gives: at a text with no sign of a
     /// regular expression, and none whose letters may be of either case.
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    #[cfg_attr(verus_keep_ghost, verifier::rlimit(40))]
     #[verus_spec(r =>
         requires
             terms@.len() == args@.len(),
