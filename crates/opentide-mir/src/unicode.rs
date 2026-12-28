@@ -223,7 +223,7 @@ pub(crate) fn fellows(c: char) -> Vec<char> {
     ensures
         r == one_to_one(m, c),
 )]
-pub(crate) fn one(m: Mapping, c: char) -> char {
+pub fn one(m: Mapping, c: char) -> char {
     let table = opentide_unicode::singles(m);
     let mut low: usize = 0;
     let mut high = table.len();
@@ -523,7 +523,7 @@ fn leads_to_cased(s: &[char], at: usize) -> bool {
             formal::unicode_lower(s@, full)
         },
 )]
-pub(crate) fn cased(s: &[char], full: bool, upper: bool) -> Vec<char> {
+pub fn cased(s: &[char], full: bool, upper: bool) -> Vec<char> {
     proof! {
         reveal(formal::unicode_upper);
         reveal(formal::unicode_lower);
