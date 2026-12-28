@@ -2092,6 +2092,7 @@ proof fn lemma_greater_names()
 }
 
 /// `D | project i, x=coalesce(n,1)`: 1 where `n` is null, else `n`.
+#[verifier::spinoff_prover]
 proof fn lemma_coalesce(q: Asked, e: Expr, x: Expr, y: Expr, n: Value)
     requires
         calls_of(e, "coalesce"@, seq![x, y]),
@@ -2878,6 +2879,16 @@ proof fn lemma_in_a_dynamic_null(q: Asked, m: Expr, c: Constant)
         !refused_member(q, Type::Long, m, true),
 {
     reveal_with_fuel(type_of, 2);
+}
+
+/// A constant past an `int`'s range is not read as one.
+proof fn lemma_no_room_in_an_int()
+    ensures
+        read_constant(Type::Dyn, Type::Int, Value::Int(3000000000)) is None,
+        read_constant(Type::Dyn, Type::Long, Value::Int(3000000000)) == Some(
+            Value::Int(3000000000),
+        ),
+{
 }
 
 } // verus!

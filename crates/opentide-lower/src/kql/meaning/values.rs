@@ -526,6 +526,30 @@ pub(in crate::kql) open spec fn not_a_number(c: Value) -> bool {
         && bits & 0x000f_ffff_ffff_ffffu64 != 0
 }
 
+/// Whether a type has room for a value: an `int` and a `long` have their
+/// ranges.
+pub(in crate::kql) open spec fn has_room(to: Type, v: Value) -> bool {
+    match v {
+        Value::Int(n) => (to == Type::Int ==> -0x8000_0000 <= n <= 0x7fff_ffff) && (to == Type::Long
+            ==> -0x8000_0000_0000_0000 <= n <= 0x7fff_ffff_ffff_ffff),
+        _ => true,
+    }
+}
+
+/// What a constant that the query writes is as a value of another type
+/// ([`read_value`]), where the type has room for it. Past that only the row or
+/// the box says what KQL gives: it wraps round, saturates or gives null.
+pub(in crate::kql) open spec fn read_constant(from: Type, to: Type, c: Value) -> Option<Value> {
+    match read_value(from, to, c) {
+        Some(v) => if has_room(to, v) && !(c is Real && whole_type(to) && v is Missing) {
+            Some(v)
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
 /// What a constant that the query writes is as a value of another type, where
 /// that can be said while translating. Null is "" as a string and null as any
 /// other type. A text is read ([`written_text`]). A whole number is its
@@ -533,7 +557,7 @@ pub(in crate::kql) open spec fn not_a_number(c: Value) -> bool {
 /// `real` as a whole number is cut, as a `bool` true when not 0 and null of
 /// none, and as a string `5.0`. A `bool` is "True" or "False", and "true" or
 /// "false" where it is a `dynamic`. Of a `dynamic` also the value itself.
-pub(in crate::kql) open spec fn read_constant(from: Type, to: Type, c: Value) -> Option<Value> {
+pub(in crate::kql) open spec fn read_value(from: Type, to: Type, c: Value) -> Option<Value> {
     let dynamic = from == Type::Dyn;
     match c {
         Value::Missing => if to == Type::Str {
