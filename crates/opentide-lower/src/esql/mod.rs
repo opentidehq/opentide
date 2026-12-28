@@ -31,6 +31,8 @@ mod lists;
 mod lists_proof;
 mod matched;
 #[cfg(verus_keep_ghost)]
+mod matched_proof;
+#[cfg(verus_keep_ghost)]
 mod meaning;
 mod once;
 #[cfg(verus_keep_ghost)]
