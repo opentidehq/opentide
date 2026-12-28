@@ -737,6 +737,18 @@ fn a_quoted_value_that_no_comma_follows_at_once_stays_one_value() {
     }
 }
 
+/// Splunk takes it as an empty delimiter and joins the values with nothing, and its author means a
+/// comma, which is `delim=","`.
+#[test]
+fn a_bare_comma_is_no_delimiter() {
+    assert_refused(&[(
+        "index=a | stats delim=, values(a)",
+        PARSE,
+        "missing the value of the option",
+        ",",
+    )]);
+}
+
 #[test]
 fn groupby_is_by_in_tstats_and_mstats() {
     let queries = [
