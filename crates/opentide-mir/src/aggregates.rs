@@ -11,7 +11,9 @@ use opentide_semantics::part::{aggregate_opens, aggregate_own, aggregate_parts};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::aggregate::{Item, aggregate, by_element, exact, items_in_turn, items_of};
+use opentide_semantics::aggregate::{
+    Item, aggregate, by_row, exact, items_in_turn, items_of, own_scope, rows_in, values_in_turn,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Scope as Sees, Site, Table, each, picked, shuffled};
 #[cfg(verus_keep_ghost)]
@@ -21,7 +23,7 @@ use opentide_semantics::formed::{aggregate_well, aggregates_well, extends};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::sorted;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::keys::{By, as_ordered, passing as formal_passing, places};
+use opentide_semantics::keys::{By, as_ordered, places};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::lineage::each_same;
 #[cfg(verus_keep_ghost)]
@@ -40,9 +42,9 @@ use crate::chosen::{as_picked, passing};
 use crate::family::{
     Family, agrees, all_give, gives, is_here, lemma_next, lemma_none, lemma_stops,
 };
-use crate::given::{Ended, Given};
+use crate::given::{Ended, Given, Picks};
 #[cfg(verus_keep_ghost)]
-use crate::given::{are_open, given_by, lacking, lemma_open_both};
+use crate::given::{are_open, given_by, lacking, lemma_open_both, order_of};
 #[cfg(verus_keep_ghost)]
 use crate::grouping::{are_rows, ints_of};
 use crate::items::{Taken, items};
@@ -209,10 +211,7 @@ fn values_in_order(ways: &Vec<Way>, of: &Vec<Taken>) -> Vec<Value> {
         forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) ==> agrees(
             *w,
             to_ints(r),
-            match agg(f, aggregate_of(*a)).condition {
-                Some(p) => formal_passing(p, lines_of(table@), ints_of(rows@), s.part(1)),
-                None => Ok(ints_of(rows@)),
-            },
+            rows_in(agg(f, aggregate_of(*a)), lines_of(table@), ints_of(rows@), s),
         ),
         r matches Ok(r) ==> are_rows(r@, table@.len() as int),
     decreases w.left, *a, 4nat,
@@ -233,10 +232,7 @@ fn rows_read(
         assert forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) implies agrees(
             *w,
             to_ints(r),
-            match agg(f, aggregate_of(*a)).condition {
-                Some(p) => formal_passing(p, lines_of(table@), ints_of(rows@), s.part(1)),
-                None => Ok(ints_of(rows@)),
-            },
+            rows_in(agg(f, aggregate_of(*a)), lines_of(table@), ints_of(rows@), s),
         ) by {
             lemma_agg(f, *a);
             assert(is_here(*w, at, f, s.part(1)));
@@ -245,16 +241,17 @@ fn rows_read(
     r
 }
 
-/// Whether an aggregate reads the elements of lists as values of their own.
+/// Whether an aggregate reads a row, and not a value.
 #[verus_spec(r =>
     ensures
-        r == by_element(aggregate_of(*a)),
+        r == by_row(aggregate_of(*a)),
 )]
-fn reads_elements(a: &Aggregate) -> bool {
-    a.each && !matches!(a.agg, Agg::First | Agg::Last)
+fn reads_a_row(a: &Aggregate) -> bool {
+    matches!(a.agg, Agg::First | Agg::Last)
 }
 
-/// What was read, in the order the engine picks.
+/// Values in the order the engine picks for them: the same ones where that
+/// leaves them as they stand, which it does for one value or none.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     ensures
@@ -272,7 +269,28 @@ fn reads_elements(a: &Aggregate) -> bool {
             Err(_) => false,
         },
 )]
-fn dealt(g: &Given<'_>, of: &Vec<Taken>) -> Result<Vec<Taken>, Ended> {
+fn dealt(g: &Given<'_>, of: Vec<Taken>) -> Result<Vec<Taken>, Ended> {
+    if of.len() <= 1 || matches!(g.env.pick, Some(Picks::First)) {
+        proof! {
+            assert forall|e: Env, site: Site| extends(e, given_by(*g)) implies
+                #[trigger] shuffled(e, site, all_items(of@)) == all_items(of@) by {
+                let n = of@.len();
+                assert(all_items(of@).len() == n);
+                if n > 1 {
+                    assert(e.order == given_by(*g).order->Some_0);
+                    assert((e.order)(site, n) == order_of(Picks::First, n));
+                }
+                assert(picked(e, site, n) =~= Seq::new(n, |i: int| i));
+                assert(shuffled(e, site, all_items(of@)) =~= all_items(of@));
+            }
+            assert forall|k: int| 0 <= k < of@.len() implies exists|j: int|
+                0 <= j < of@.len() && (#[trigger] of@[k]).place@.len() == (
+                #[trigger] of@[j]).place@.len() by {
+                assert(of@[k].place@.len() == of@[k].place@.len());
+            }
+        }
+        return Ok(of);
+    }
     let picks = order(g, of.len())?;
     let mut out: Vec<Taken> = Vec::with_capacity(picks.len());
     let mut i: usize = 0;
@@ -323,7 +341,7 @@ fn dealt(g: &Given<'_>, of: &Vec<Taken>) -> Result<Vec<Taken>, Ended> {
         a.of is Some,
         are_rows(rows@, table@.len() as int),
     ensures
-        forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
+        forall|f: World, s: Sees, turn: Site| is_here(*w, at, f, s) ==> agrees(
             *w,
             to_items(r),
             #[trigger] items_in_turn(
@@ -331,6 +349,7 @@ fn dealt(g: &Given<'_>, of: &Vec<Taken>) -> Result<Vec<Taken>, Ended> {
                 agg(f, aggregate_of(*a)),
                 lines_of(table@),
                 ints_of(rows@),
+                turn,
                 s,
             ),
         ),
@@ -345,15 +364,11 @@ fn in_turn(
     rows: &Vec<usize>,
     at: Scope<'_>,
 ) -> Result<Vec<Taken>, Ended> {
-    if reads_elements(a) {
-        let found = items(w, a, ways, table, rows, at);
-        proof_decl! { let ghost given = to_items(found); }
-        let r = match found {
-            Err(why) => Err(why),
-            Ok(found) => dealt(w.env, &found),
-        };
+    if reads_a_row(a) {
+        let picks = as_picked(w.env, rows, table.len())?;
+        let r = items(w, a, ways, table, &picks, at);
         proof! {
-            assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(
+            assert forall|f: World, s: Sees, turn: Site| is_here(*w, at, f, s) implies agrees(
                 *w,
                 to_items(r),
                 #[trigger] items_in_turn(
@@ -361,6 +376,37 @@ fn in_turn(
                     agg(f, aggregate_of(*a)),
                     lines_of(table@),
                     ints_of(rows@),
+                    turn,
+                    s,
+                ),
+            ) by {
+                lemma_agg(f, *a);
+                assert(as_ordered(picked(f.env, turn, table@.len()), ints_of(rows@)) == ints_of(picks@));
+                assert(agrees(
+                    *w,
+                    to_items(r),
+                    items_of(agg(f, aggregate_of(*a)), lines_of(table@), ints_of(picks@), s),
+                ));
+            }
+        }
+        r
+    } else {
+        let found = items(w, a, ways, table, rows, at);
+        proof_decl! { let ghost given = to_items(found); }
+        let r = match found {
+            Err(why) => Err(why),
+            Ok(found) => dealt(w.env, found),
+        };
+        proof! {
+            assert forall|f: World, s: Sees, turn: Site| is_here(*w, at, f, s) implies agrees(
+                *w,
+                to_items(r),
+                #[trigger] items_in_turn(
+                    f.env,
+                    agg(f, aggregate_of(*a)),
+                    lines_of(table@),
+                    ints_of(rows@),
+                    turn,
                     s,
                 ),
             ) by {
@@ -369,32 +415,6 @@ fn in_turn(
                     *w,
                     given,
                     items_of(agg(f, aggregate_of(*a)), lines_of(table@), ints_of(rows@), s),
-                ));
-            }
-        }
-        r
-    } else {
-        let picks = as_picked(w.env, rows, table.len())?;
-        let r = items(w, a, ways, table, &picks, at);
-        proof! {
-            assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(
-                *w,
-                to_items(r),
-                #[trigger] items_in_turn(
-                    f.env,
-                    agg(f, aggregate_of(*a)),
-                    lines_of(table@),
-                    ints_of(rows@),
-                    s,
-                ),
-            ) by {
-                lemma_agg(f, *a);
-                assert(as_ordered(picked(f.env, s.site, table@.len()), ints_of(rows@))
-                    == ints_of(picks@));
-                assert(agrees(
-                    *w,
-                    to_items(r),
-                    items_of(agg(f, aggregate_of(*a)), lines_of(table@), ints_of(picks@), s),
                 ));
             }
         }
@@ -411,26 +431,17 @@ fn in_turn(
         a.of is Some,
         are_rows(rows@, table@.len() as int),
     ensures
-        forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) ==> agrees(
+        forall|f: World, s: Sees, turn: Site| is_here(*w, at, f, s) ==> agrees(
             *w,
             to_values(r),
-            match items_in_turn(
+            #[trigger] values_in_turn(
                 f.env,
                 agg(f, aggregate_of(*a)),
                 lines_of(table@),
                 ints_of(rows@),
+                turn,
                 s,
-            ) {
-                Err(stop) => Err(stop),
-                Ok(items) => Ok(
-                    item_values(
-                        match agg(f, aggregate_of(*a)).order {
-                            Some(order) => sorted(items, item_order(order)),
-                            None => items,
-                        },
-                    ),
-                ),
-            },
+            ),
         ),
     decreases w.left, *a, 5nat,
 )]
@@ -457,26 +468,17 @@ fn values_taken(
         }),
     };
     proof! {
-        assert forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) implies agrees(
+        assert forall|f: World, s: Sees, turn: Site| is_here(*w, at, f, s) implies agrees(
             *w,
             to_values(r),
-            match items_in_turn(
+            #[trigger] values_in_turn(
                 f.env,
                 agg(f, aggregate_of(*a)),
                 lines_of(table@),
                 ints_of(rows@),
+                turn,
                 s,
-            ) {
-                Err(stop) => Err(stop),
-                Ok(items) => Ok(
-                    item_values(
-                        match agg(f, aggregate_of(*a)).order {
-                            Some(order) => sorted(items, item_order(order)),
-                            None => items,
-                        },
-                    ),
-                ),
-            },
+            ),
         ) by {
             lemma_agg(f, *a);
             assert(agrees(
@@ -487,6 +489,7 @@ fn values_taken(
                     agg(f, aggregate_of(*a)),
                     lines_of(table@),
                     ints_of(rows@),
+                    turn,
                     s,
                 ),
             ));
@@ -507,7 +510,7 @@ fn values_taken(
         aggregate_well(aggregate_of(*a), true),
         are_rows(rows@, table@.len() as int),
     ensures
-        forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
+        forall|f: World, s: Sees, turn: Site| is_here(*w, at, f, s) ==> agrees(
             *w,
             to_exact(r),
             #[trigger] exact(
@@ -515,6 +518,7 @@ fn values_taken(
                 agg(f, aggregate_of(*a)),
                 lines_of(table@),
                 ints_of(rows@),
+                turn,
                 s,
             ),
         ),
@@ -556,7 +560,7 @@ fn read_exactly(
         }
     };
     proof! {
-        assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(
+        assert forall|f: World, s: Sees, turn: Site| is_here(*w, at, f, s) implies agrees(
             *w,
             to_exact(r),
             #[trigger] exact(
@@ -564,6 +568,7 @@ fn read_exactly(
                 agg(f, aggregate_of(*a)),
                 lines_of(table@),
                 ints_of(rows@),
+                turn,
                 s,
             ),
         ) by {
@@ -585,7 +590,7 @@ fn read_exactly(
         aggregate_well(aggregate_of(*a), true),
         are_rows(rows@, table@.len() as int),
     ensures
-        forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
+        forall|f: World, s: Sees, turn: Site| is_here(*w, at, f, s) ==> agrees(
             *w,
             to_value(r),
             #[trigger] aggregate(
@@ -593,6 +598,7 @@ fn read_exactly(
                 agg(f, aggregate_of(*a)),
                 lines_of(table@),
                 ints_of(rows@),
+                turn,
                 s,
             ),
         ),
@@ -617,7 +623,7 @@ pub(crate) fn over_rows(
         }
     };
     proof! {
-        assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(
+        assert forall|f: World, s: Sees, turn: Site| is_here(*w, at, f, s) implies agrees(
             *w,
             to_value(r),
             #[trigger] aggregate(
@@ -625,14 +631,18 @@ pub(crate) fn over_rows(
                 agg(f, aggregate_of(*a)),
                 lines_of(table@),
                 ints_of(rows@),
+                turn,
                 s,
             ),
         ) by {
             lemma_agg(f, *a);
+            // It is computed in a scope of its own, where only the site differs.
+            let own = own_scope(agg(f, aggregate_of(*a)).agg, s);
+            assert(is_here(*w, at, f, own));
             assert(agrees(
                 *w,
                 given,
-                exact(f.env, agg(f, aggregate_of(*a)), lines_of(table@), ints_of(rows@), s),
+                exact(f.env, agg(f, aggregate_of(*a)), lines_of(table@), ints_of(rows@), turn, own),
             ));
         }
     }
@@ -647,17 +657,29 @@ pub open(crate) spec fn agg_names(of: Seq<Aggregate>) -> Seq<Text> {
 }
 
 /// The aggregate with this number over some rows.
-pub open(crate) spec fn of_aggs(of: Seq<Aggregate>, table: Table, rows: Seq<int>) -> Family<Means> {
-    |f: World, s: Sees| |i: int| aggregate(f.env, agg(f, aggregate_of(of[i])), table, rows, s)
+pub open(crate) spec fn of_aggs(
+    of: Seq<Aggregate>,
+    table: Table,
+    rows: Seq<int>,
+    turn: Site,
+) -> Family<Means> {
+    |f: World, s: Sees| |i: int| aggregate(f.env, agg(f, aggregate_of(of[i])), table, rows, turn, s)
 }
 
 /// Aggregates give their columns one by one.
 #[verifier::spinoff_prover]
-proof fn lemma_aggregates(f: World, of: Vec<Aggregate>, table: Table, rows: Seq<int>, s: Sees)
+proof fn lemma_aggregates(
+    f: World,
+    of: Vec<Aggregate>,
+    table: Table,
+    rows: Seq<int>,
+    turn: Site,
+    s: Sees,
+)
     ensures
-        aggregates(f.env, aggs(f, aggregates_of(of)), table, rows, s) == match each(
+        aggregates(f.env, aggs(f, aggregates_of(of)), table, rows, turn, s) == match each(
             of@.len(),
-            of_aggs(of@, table, rows)(f, s),
+            of_aggs(of@, table, rows, turn)(f, s),
         ) {
             Err(stop) => Err(stop),
             Ok(values) => Ok(paired(agg_names(of@), values)),
@@ -671,8 +693,8 @@ proof fn lemma_aggregates(f: World, of: Vec<Aggregate>, table: Table, rows: Seq<
     assert forall|i: int| 0 <= i < of@.len() implies #[trigger] all[i].agg.name == of@[i].name@ by {
         lemma_agg(f, of@[i]);
     }
-    let one_by_one = |i: int| aggregate(f.env, all[i], table, rows, s);
-    assert(each(of@.len(), one_by_one) == each(of@.len(), of_aggs(of@, table, rows)(f, s)));
+    let one_by_one = |i: int| aggregate(f.env, all[i], table, rows, turn, s);
+    assert(each(of@.len(), one_by_one) == each(of@.len(), of_aggs(of@, table, rows, turn)(f, s)));
     if let Ok(values) = each(of@.len(), one_by_one) {
         assert(Seq::new(all.len(), |i: int| (all[i].agg.name, values[i])) =~= paired(
             agg_names(of@),
@@ -727,7 +749,7 @@ pub(crate) fn columns_of_aggs(of: &Vec<Aggregate>) -> Vec<String> {
         aggregates_well(aggregates_of(*of), false),
         are_rows(rows@, table@.len() as int),
     ensures
-        forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
+        forall|f: World, s: Sees, turn: Site| is_here(*w, at, f, s) ==> agrees(
             *w,
             to_columns(agg_names(of@), r),
             #[trigger] aggregates(
@@ -735,6 +757,7 @@ pub(crate) fn columns_of_aggs(of: &Vec<Aggregate>) -> Vec<String> {
                 aggs(f, aggregates_of(*of)),
                 lines_of(table@),
                 ints_of(rows@),
+                turn,
                 s,
             ),
         ),
@@ -750,9 +773,20 @@ pub(crate) fn all_over_rows(
 ) -> Result<Vec<Value>, Ended> {
     let mut out: Vec<Value> = Vec::with_capacity(of.len());
     let mut i: usize = 0;
-    proof_decl! { let ghost each_one = of_aggs(of@, lines_of(table@), ints_of(rows@)); }
+    proof_decl! {
+        let ghost table_of = lines_of(table@);
+        let ghost rows_of = ints_of(rows@);
+    }
     proof! {
-        lemma_none(*w, at, each_one);
+        assert forall|turn: Site| all_give(
+            *w,
+            at,
+            #[trigger] of_aggs(of@, table_of, rows_of, turn),
+            0,
+            Ok(Seq::empty()),
+        ) by {
+            lemma_none(*w, at, of_aggs(of@, table_of, rows_of, turn));
+        }
         assert(values_of(out) =~= Seq::empty());
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -763,8 +797,16 @@ pub(crate) fn all_over_rows(
             i <= of@.len(),
             out@.len() == i,
             are_rows(rows@, table@.len() as int),
-            each_one == of_aggs(of@, lines_of(table@), ints_of(rows@)),
-            all_give(*w, at, each_one, i as nat, Ok(values_of(out))),
+            table_of == lines_of(table@),
+            rows_of == ints_of(rows@),
+            forall|turn: Site|
+                all_give(
+                    *w,
+                    at,
+                    #[trigger] of_aggs(of@, table_of, rows_of, turn),
+                    i as nat,
+                    Ok(values_of(out)),
+                ),
         decreases of@.len() - i,
     ))]
     while i < of.len() {
@@ -774,18 +816,46 @@ pub(crate) fn all_over_rows(
             lemma_aggregate_opens(*w.env, *of, i as int);
         }
         let made = over_rows(w, &of[i], table, rows, at);
-        proof! { assert(gives(*w, at, each_one, i as int, to_value(made))); }
+        proof! {
+            assert forall|turn: Site| gives(
+                *w,
+                at,
+                #[trigger] of_aggs(of@, table_of, rows_of, turn),
+                i as int,
+                to_value(made),
+            ) by {}
+        }
         match made {
             Ok(v) => {
-                proof! { lemma_next(*w, at, each_one, i as nat, values_of(out), value_of(v)); }
                 proof_decl! { let ghost before = values_of(out); }
+                proof! {
+                    assert forall|turn: Site| all_give(
+                        *w,
+                        at,
+                        #[trigger] of_aggs(of@, table_of, rows_of, turn),
+                        i as nat + 1,
+                        Ok(before.push(value_of(v))),
+                    ) by {
+                        let family = of_aggs(of@, table_of, rows_of, turn);
+                        lemma_next(*w, at, family, i as nat, before, value_of(v));
+                    }
+                }
                 out.push(v);
                 proof! { assert(values_of(out) =~= before.push(value_of(v))); }
             }
             Err(why) => {
                 proof! {
-                    lemma_stops(*w, at, each_one, i as nat, of@.len(), values_of(out), why);
-                    lemma_all_over(*w, at, *of, lines_of(table@), ints_of(rows@), Err(why));
+                    assert forall|turn: Site| all_give(
+                        *w,
+                        at,
+                        #[trigger] of_aggs(of@, table_of, rows_of, turn),
+                        of@.len(),
+                        Err(why),
+                    ) by {
+                        let family = of_aggs(of@, table_of, rows_of, turn);
+                        lemma_stops(*w, at, family, i as nat, of@.len(), values_of(out), why);
+                    }
+                    lemma_all_over(*w, at, *of, table_of, rows_of, Err(why));
                 }
                 return Err(why);
             }
@@ -810,28 +880,29 @@ proof fn lemma_all_over(
     r: Result<Seq<Means>, Ended>,
 )
     requires
-        all_give(w, at, of_aggs(of@, table, rows), of@.len(), r),
+        forall|turn: Site|
+            all_give(w, at, #[trigger] of_aggs(of@, table, rows, turn), of@.len(), r),
     ensures
-        forall|f: World, s: Sees|
+        forall|f: World, s: Sees, turn: Site|
             is_here(w, at, f, s) ==> agrees(
                 w,
                 match r {
                     Ok(values) => Ok(paired(agg_names(of@), values)),
                     Err(why) => Err(why),
                 },
-                #[trigger] aggregates(f.env, aggs(f, aggregates_of(of)), table, rows, s),
+                #[trigger] aggregates(f.env, aggs(f, aggregates_of(of)), table, rows, turn, s),
             ),
 {
-    assert forall|f: World, s: Sees| is_here(w, at, f, s) implies agrees(
+    assert forall|f: World, s: Sees, turn: Site| is_here(w, at, f, s) implies agrees(
         w,
         match r {
             Ok(values) => Ok(paired(agg_names(of@), values)),
             Err(why) => Err(why),
         },
-        #[trigger] aggregates(f.env, aggs(f, aggregates_of(of)), table, rows, s),
+        #[trigger] aggregates(f.env, aggs(f, aggregates_of(of)), table, rows, turn, s),
     ) by {
-        lemma_aggregates(f, of, table, rows, s);
-        assert(agrees(w, r, each(of@.len(), of_aggs(of@, table, rows)(f, s))));
+        lemma_aggregates(f, of, table, rows, turn, s);
+        assert(agrees(w, r, each(of@.len(), of_aggs(of@, table, rows, turn)(f, s))));
     }
 }
 

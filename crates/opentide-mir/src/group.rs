@@ -9,8 +9,8 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{
-    Crumb, Env, Fate, Scope as Sees, Site, Stop, Table, Tuple, behind, each, each_row, shuffled,
-    taken_if,
+    Crumb, Env, Fate, Scope as Sees, Site, Stop, Table, Tuple, behind, both, each, each_row,
+    shuffled, taken_if,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::equation::group_is;
@@ -41,6 +41,7 @@ use crate::aggregates::{all_over_rows, columns_of_aggs};
 use crate::by_key::{grouped, how_keyed};
 #[cfg(verus_keep_ghost)]
 use crate::by_key::{is_how, lemma_key_values, to_groups};
+use crate::family;
 #[cfg(verus_keep_ghost)]
 use crate::family::{Family, agrees, gives, is_here};
 use crate::given::{Ended, Given, Lacks, Row};
@@ -131,10 +132,12 @@ pub open(crate) spec fn group_row(
     } else {
         Ok(g.values)
     };
-    match (values, aggregates(f.env, aggs(f, of.aggs), table, rows, s.part(3))) {
-        (Err(stop), _) => Err(stop),
-        (_, Err(stop)) => Err(stop),
-        (Ok(values), Ok(more)) => Ok(
+    match both(
+        values,
+        aggregates(f.env, aggs(f, of.aggs), table, rows, s.part(3).site, s.part(3).part(k)),
+    ) {
+        Err(stop) => Err(stop),
+        Ok((values, more)) => Ok(
             seq![
                 Tuple {
                     row: over(over(Seq::empty(), shown_keys(of.names, values)), more),
@@ -712,25 +715,23 @@ fn one_group(
     let more = all_over_rows(w, aggs, table, &some, at);
     proof_decl! { let ghost then = to_columns(agg_names(aggs@), more); }
     proof! {
-        assert forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) implies agrees(
+        assert forall|f: World, s: Sees, k: nat| is_here(*w, at, f, s) implies agrees(
             *w,
             then,
-            aggregates(
+            #[trigger] aggregates(
                 f.env,
                 opentide_semantics::meaning::aggs(f, aggregates_of(*aggs)),
                 lines_of(table@),
                 ints_of(some@),
-                s.part(9).part(3),
+                s.part(9).part(3).site,
+                s.part(9).part(3).part(k),
             ),
         ) by {
-            assert(is_here(*w, at, f, s.part(9).part(3)));
+            let turn = s.part(9).part(3).site;
+            assert(is_here(*w, at, f, s.part(9).part(3).part(k)));
         }
     }
-    let (values, more) = match (values, more) {
-        (Err(why), _) => return Err(why),
-        (_, Err(why)) => return Err(why),
-        (Ok(values), Ok(more)) => (values, more),
-    };
+    let (values, more) = family::both(values, more)?;
     let mut row: Row = Vec::new();
     proof! {
         assert(record_of(row) =~= Seq::empty());

@@ -358,9 +358,56 @@ pub(crate) proof fn lemma_alike_wanted(x: Search, y: Search, slot: int, n: nat)
     }
 }
 
+/// The same is the first and the last of some rows, however ties are read.
+proof fn lemma_alike_every_end(x: Search, y: Search, found: Found)
+    requires
+        alike(x, y),
+    ensures
+        forall|ties: StepTies, latest: bool| #[trigger]
+            formal::end_of(x, ties, found, latest) == formal::end_of(y, ties, found, latest),
+{
+    assert forall|ties: StepTies, latest: bool| #[trigger]
+        formal::end_of(x, ties, found, latest) == formal::end_of(y, ties, found, latest) by {
+        lemma_alike_ends(x, y, ties, found, latest);
+    }
+}
+
+/// The same is ruled out by `until`, or by the end of the window.
+#[verifier::spinoff_prover]
+proof fn lemma_alike_cut(x: Search, y: Search, found: Found)
+    requires
+        alike(x, y),
+    ensures
+        formal::cut_off(x, found) == formal::cut_off(y, found),
+        formal::has_settled(x, found) == formal::has_settled(y, found),
+{
+    hide(formal::end_of);
+    hide(formal::stands);
+    lemma_alike_stands(x, y);
+    lemma_alike_every_end(x, y, found);
+}
+
+/// The same rows are in the way of a slot.
+#[verifier::spinoff_prover]
+proof fn lemma_alike_way(x: Search, y: Search, found: Found, slot: int, row: Entry)
+    requires
+        alike(x, y),
+        0 <= slot < x.slots.len(),
+        0 <= x.slots[slot].step < x.seq.steps.len(),
+    ensures
+        formal::in_the_way(x, slot, found, row) == formal::in_the_way(y, slot, found, row),
+{
+    hide(formal::end_of);
+    hide(formal::stands);
+    hide(formal::wanted_before);
+    lemma_alike_stands(x, y);
+    lemma_alike_every_end(x, y, found);
+    lemma_alike_wanted(x, y, slot, x.wanted.len());
+    assert(x.seq.steps[x.slots[slot].step].ties == y.seq.steps[x.slots[slot].step].ties);
+}
+
 /// The same is ruled out by `until`, or by the end of the window, and the
 /// same rows are in the way.
-#[verifier::spinoff_prover]
 pub(crate) proof fn lemma_alike_rules(x: Search, y: Search, found: Found)
     requires
         alike(x, y),
@@ -373,16 +420,11 @@ pub(crate) proof fn lemma_alike_rules(x: Search, y: Search, found: Found)
             0 <= slot < x.slots.len() ==> #[trigger] formal::in_the_way(x, slot, found, row)
                 == formal::in_the_way(y, slot, found, row),
 {
-    lemma_alike_stands(x, y);
-    assert forall|ties: StepTies, latest: bool| #[trigger]
-        formal::end_of(x, ties, found, latest) == formal::end_of(y, ties, found, latest) by {
-        lemma_alike_ends(x, y, ties, found, latest);
-    }
+    lemma_alike_cut(x, y, found);
     assert forall|slot: int, row: Entry|
         0 <= slot < x.slots.len() implies #[trigger] formal::in_the_way(x, slot, found, row)
         == formal::in_the_way(y, slot, found, row) by {
-        lemma_alike_wanted(x, y, slot, x.wanted.len());
-        assert(x.seq.steps[x.slots[slot].step].ties == y.seq.steps[x.slots[slot].step].ties);
+        lemma_alike_way(x, y, found, slot, row);
     }
 }
 

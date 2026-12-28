@@ -5,9 +5,7 @@ expression: "said.join(\"\\n\")"
 aggregates rows: lacks RealFunction
 angles rows: lacks RealFunction
 arguments-converted rows: lacks RealFunction
-fill-step-of-the-other-kind rows: gives ["[\"a\"] {\"from\":0,\"v\":1}", "[\"a\"] {\"from\":1,\"v\":1}", "[] {\"from\":0,\"v\":0}", "[] {\"from\":1,\"v\":\"2026-01-01T12:00:00Z\"}"], not ["[\"a\"] {\"from\":0,\"v\":1}", "[\"a\"] {\"from\":1,\"v\":1}"]
 functions-bits-and-lists rows: lacks RealFunction
 powers rows: lacks RealFunction
 roots-and-logarithms rows: lacks RealFunction
 stdev-rounded-once rows: lacks RealFunction
-window-span-of-the-other-kind rows: gives ["[\"a\"] {\"from\":0,\"n\":1}", "[\"a\"] {\"from\":1,\"n\":1}", "[\"a\"] {\"from\":2,\"n\":1}"], not ["[\"a\"] {\"from\":0,\"n\":0}", "[\"a\"] {\"from\":1,\"n\":0}", "[\"a\"] {\"from\":2,\"n\":0}"]

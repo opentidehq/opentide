@@ -8,7 +8,7 @@ use opentide_semantics::nodes::{self, points};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number as formal;
 
-use crate::apart::distance;
+use crate::apart::measured;
 use crate::big::Big;
 use crate::given::{Ended, Lacks};
 #[cfg(verus_keep_ghost)]
@@ -52,7 +52,7 @@ proof fn lemma_below(n: int, d: int)
         },
 )]
 pub(crate) fn count(from: &Value, to: &Value, step: &Value) -> Result<u64, Ended> {
-    let Some(away) = distance(from, to) else {
+    let Some(away) = measured(from, to, step) else {
         return Ok(0);
     };
     let each = fraction(step);

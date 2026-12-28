@@ -77,23 +77,6 @@ struct Known {
 /// both results what the difference is in, and wants the reference's result.
 const KNOWN: &[Known] = &[
     Known {
-        name: "fill-step-of-the-other-kind",
-        issue: "#4928",
-        why: "a `step` that is no distance between `from` and `to` \"measures nothing\", so a \
-              `fill` adds no row; `evaluate` reads it as nanoseconds",
-        holds: |case, got| {
-            // Without such a `fill` the engine gives what the reference does.
-            runs_as(case, got, &|o| {
-                let other = o.get("node").is_some_and(|n| n == "fill")
-                    && ["time", "duration"].iter().any(|kind| {
-                        (o["from"]["type"] == *kind || o["to"]["type"] == *kind)
-                            && answered(&o["step"], case).is_number()
-                    });
-                if other { o["input"].clone() } else { o }
-            })
-        },
-    },
-    Known {
         name: "order-of-no-value",
         issue: "#4928",
         why: "the text does not say whether the `order` of a `list` or a `set` is evaluated for \
@@ -152,21 +135,6 @@ fn changed(of: &Json, change: &dyn Fn(Json) -> Json) -> Json {
                 .into(),
         ),
         other => other.clone(),
-    }
-}
-
-/// A part of a module as the case's environment answers it, where it is open.
-fn answered<'a>(of: &'a Json, case: &'a Json) -> &'a Json {
-    let Some(name) = of["id"].as_str() else {
-        return of.get("value").unwrap_or(of);
-    };
-    let answer = &case["environment"]["open"][name];
-    match (&of["open"], answer.as_u64()) {
-        (Json::Array(candidates), Some(at)) => usize::try_from(at)
-            .ok()
-            .and_then(|at| candidates.get(at))
-            .unwrap_or(&Json::Null),
-        _ => &answer["value"],
     }
 }
 
