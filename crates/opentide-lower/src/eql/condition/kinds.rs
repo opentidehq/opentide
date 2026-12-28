@@ -24,6 +24,7 @@ use crate::esql::value::Ty;
 #[cfg(verus_keep_ghost)]
 use crate::indexed::{Written, itself};
 use crate::texts::number::{Number, double, finite, no_fraction, number};
+use opentide_mir::spelled::characters;
 use opentide_eql::reading::{Calc, Expr, Says, Sign};
 #[cfg(verus_keep_ghost)]
 use opentide_eql::reading::{lemma_parts_smaller, parts_of};
@@ -735,6 +736,29 @@ fn is_past_whole(x: f64) -> bool {
     bits & !MINUS >= 0x4340_0000_0000_0000
 }
 
+/// Whether a text begins with a `-`.
+#[verus_spec(r => ensures r == (text@.len() > 0 && text@[0] == '-'))]
+fn is_negative_text(text: &str) -> bool {
+    let all = characters(text);
+    !all.is_empty() && all[0] == '-'
+}
+
+/// The literal -0.0.
+#[verus_spec(r =>
+    ensures
+        r.means() == real_literal(0x8000_0000_0000_0000u64),
+        is_sound(r),
+)]
+fn minus_zero() -> Literal {
+    let x = double(MINUS);
+    proof! {
+        assert(two_to(52) == 0x10_0000_0000_0000) by (compute);
+        assert(is_finite(MINUS));
+        lemma_finite(x);
+    }
+    real_of(x)
+}
+
 /// A double as a literal.
 #[verus_spec(r =>
     requires
@@ -972,10 +996,14 @@ pub(super) fn as_indexed(kind: Kind, literal: Literal) -> Literal {
                         lemma_finite(x);
                     }
                     real_of(x)
+                } else if n == 0 && is_negative_text(text) {
+                    minus_zero()
                 } else {
                     literal
                 }
             }
+            // A text that Java reads as -0.0 beside a double is that: `-0.0`, `-1e-400`.
+            Some(Number::Real(bits)) if bits == MINUS => minus_zero(),
             _ => literal,
         },
         (Kind::Double, None) => in_double(literal),

@@ -496,7 +496,8 @@ pub open spec fn as_double_of(w: Written) -> Written {
 /// A literal as a field of a kind is asked for it. A field of whole numbers has no
 /// minus zero. Beside a `double` or a `float` a text is read as that type:
 /// `d == "9007199254740993"` finds 9007199254740992, and `f == "16777217"` finds
-/// 16777216.
+/// 16777216. A text that Java reads as -0.0 beside a `double` is minus zero
+/// (`d == "-0"` and `d == "-1e-400"` find no 0, measured).
 pub open spec fn indexed_as(kind: Kind, w: Written) -> Written {
     match kind {
         Kind::Whole => if w matches Written::Real(bits, _) && (bits == 0 || bits
@@ -517,6 +518,10 @@ pub open spec fn indexed_as(kind: Kind, w: Written) -> Written {
                 Some(Value::Int(n)) if past_whole(bits_of(Value::Int(n))) => real_literal(
                     bits_of(Value::Int(n)),
                 ),
+                Some(Value::Int(n)) if n == 0 && text.len() > 0 && text[0] == '-' => real_literal(
+                    0x8000_0000_0000_0000u64,
+                ),
+                Some(Value::Real(bits)) if bits == 0x8000_0000_0000_0000u64 => real_literal(bits),
                 _ => w,
             },
             _ => as_double_of(w),
