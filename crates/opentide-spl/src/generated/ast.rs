@@ -87,6 +87,7 @@ impl Pipeline {
                 SyntaxKind::OUTPUTLOOKUP_COMMAND as u16,
                 SyntaxKind::CATALOG_COMMAND as u16,
                 SyntaxKind::UNKNOWN_COMMAND as u16,
+                SyntaxKind::MACRO_STAGE as u16,
                 SyntaxKind::MACRO_CALL as u16,
             ],
         );
@@ -102,7 +103,7 @@ impl Pipeline {
     }
 }
 
-/// `Stage = BareSearch | SearchCommand | WhereCommand | EvalCommand | StatsCommand | RexCommand | TableCommand | RenameCommand | FieldsCommand | DedupCommand | SortCommand | HeadCommand | TailCommand | JoinCommand | LookupCommand | MakemvCommand | MvexpandCommand | TstatsCommand | FillnullCommand | ForeachCommand | SpathCommand | TojsonCommand | InputlookupCommand | OutputlookupCommand | CatalogCommand | UnknownCommand | MacroCall`
+/// `Stage = BareSearch | SearchCommand | WhereCommand | EvalCommand | StatsCommand | RexCommand | TableCommand | RenameCommand | FieldsCommand | DedupCommand | SortCommand | HeadCommand | TailCommand | JoinCommand | LookupCommand | MakemvCommand | MvexpandCommand | TstatsCommand | FillnullCommand | ForeachCommand | SpathCommand | TojsonCommand | InputlookupCommand | OutputlookupCommand | CatalogCommand | UnknownCommand | MacroStage | MacroCall`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Stage {
     /// A `BareSearch`.
@@ -157,6 +158,8 @@ pub enum Stage {
     CatalogCommand(CatalogCommand),
     /// A `UnknownCommand`.
     UnknownCommand(UnknownCommand),
+    /// A `MacroStage`.
+    MacroStage(MacroStage),
     /// A `MacroCall`.
     MacroCall(MacroCall),
 }
@@ -190,6 +193,7 @@ impl AstNode for Stage {
             || OutputlookupCommand::can_cast(kind)
             || CatalogCommand::can_cast(kind)
             || UnknownCommand::can_cast(kind)
+            || MacroStage::can_cast(kind)
             || MacroCall::can_cast(kind)
     }
     fn cast(syntax: SyntaxNode) -> Option<Self> {
@@ -224,6 +228,7 @@ impl AstNode for Stage {
             }
             SyntaxKind::CATALOG_COMMAND => Self::CatalogCommand(CatalogCommand { syntax }),
             SyntaxKind::UNKNOWN_COMMAND => Self::UnknownCommand(UnknownCommand { syntax }),
+            SyntaxKind::MACRO_STAGE => Self::MacroStage(MacroStage { syntax }),
             SyntaxKind::MACRO_CALL => Self::MacroCall(MacroCall { syntax }),
             _ => return None,
         };
@@ -257,6 +262,7 @@ impl AstNode for Stage {
             Self::OutputlookupCommand(it) => it.syntax(),
             Self::CatalogCommand(it) => it.syntax(),
             Self::UnknownCommand(it) => it.syntax(),
+            Self::MacroStage(it) => it.syntax(),
             Self::MacroCall(it) => it.syntax(),
         }
     }
@@ -415,6 +421,12 @@ impl From<CatalogCommand> for Stage {
 impl From<UnknownCommand> for Stage {
     fn from(node: UnknownCommand) -> Self {
         Self::UnknownCommand(node)
+    }
+}
+
+impl From<MacroStage> for Stage {
+    fn from(node: MacroStage) -> Self {
+        Self::MacroStage(node)
     }
 }
 
@@ -2111,6 +2123,58 @@ impl UnknownCommand {
     /// The `ArgumentList` child.
     pub fn argument_list(&self) -> Option<ArgumentList> {
         support::child(&self.syntax)
+    }
+}
+
+/// `MacroStage = (SearchItem | ',')*`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct MacroStage {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for MacroStage {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::MACRO_STAGE
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl MacroStage {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.nodes(
+            "search_items",
+            self.search_items(),
+            &[
+                SyntaxKind::MACRO_CALL as u16,
+                SyntaxKind::SEARCH_BOOLEAN as u16,
+                SyntaxKind::SEARCH_GROUP as u16,
+                SyntaxKind::IN_CLAUSE as u16,
+                SyntaxKind::TERM_CLAUSE as u16,
+                SyntaxKind::CASE_CLAUSE as u16,
+                SyntaxKind::SUBSEARCH as u16,
+                SyntaxKind::FIELD_VALUE as u16,
+                SyntaxKind::STR as u16,
+                SyntaxKind::GLOB as u16,
+                SyntaxKind::IDENTIFIER as u16,
+                SyntaxKind::NUMBER as u16,
+                SyntaxKind::SEARCH_WORD as u16,
+            ],
+        );
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
+    }
+    /// The `SearchItem` children.
+    pub fn search_items(&self) -> AstChildren<SearchItem> {
+        support::children(&self.syntax)
+    }
+    /// The token child.
+    pub fn comma_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![,])
     }
 }
 
@@ -6582,6 +6646,16 @@ impl UnknownCommand {
     }
 }
 
+impl MacroStage {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "MacroStage", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
 impl MacroCall {
     fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
         if let Some(it) = Self::cast(node.clone()) {
@@ -7042,6 +7116,7 @@ static EXERCISE: &[fn(&SyntaxNode, Grammar, &mut Visits)] = &[
     OutputlookupCommand::exercise_node,
     CatalogCommand::exercise_node,
     UnknownCommand::exercise_node,
+    MacroStage::exercise_node,
     MacroCall::exercise_node,
     SearchExpression::exercise_node,
     SearchBoolean::exercise_node,
@@ -7141,6 +7216,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::OUTPUTLOOKUP_COMMAND as u16),
                 Rule::Kind(SyntaxKind::CATALOG_COMMAND as u16),
                 Rule::Kind(SyntaxKind::UNKNOWN_COMMAND as u16),
+                Rule::Kind(SyntaxKind::MACRO_STAGE as u16),
                 Rule::Kind(SyntaxKind::MACRO_CALL as u16),
             ]),
             Rule::Kind(T![|] as u16),
@@ -7643,6 +7719,29 @@ pub static RULES: &[NodeRule] = &[
             Rule::Kind(SyntaxKind::IDENTIFIER as u16),
             Rule::Opt(&Rule::Kind(SyntaxKind::ARGUMENT_LIST as u16)),
         ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::MACRO_STAGE as u16,
+        name: "MacroStage",
+        text: "(SearchItem | ',')*",
+        rule: Rule::Rep(&Rule::Alt(&[
+            Rule::Alt(&[
+                Rule::Kind(SyntaxKind::SEARCH_BOOLEAN as u16),
+                Rule::Kind(SyntaxKind::SEARCH_GROUP as u16),
+                Rule::Kind(SyntaxKind::IN_CLAUSE as u16),
+                Rule::Kind(SyntaxKind::TERM_CLAUSE as u16),
+                Rule::Kind(SyntaxKind::CASE_CLAUSE as u16),
+                Rule::Kind(SyntaxKind::MACRO_CALL as u16),
+                Rule::Kind(SyntaxKind::SUBSEARCH as u16),
+                Rule::Kind(SyntaxKind::FIELD_VALUE as u16),
+                Rule::Kind(SyntaxKind::STR as u16),
+                Rule::Kind(SyntaxKind::GLOB as u16),
+                Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+                Rule::Kind(SyntaxKind::NUMBER as u16),
+                Rule::Kind(SyntaxKind::SEARCH_WORD as u16),
+            ]),
+            Rule::Kind(T![,] as u16),
+        ])),
     },
     NodeRule {
         kind: SyntaxKind::MACRO_CALL as u16,

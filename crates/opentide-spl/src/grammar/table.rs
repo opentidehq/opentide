@@ -12,7 +12,7 @@ use super::words::{
     call, comma_run, command_option, field, keyword, lone_quote, name, name_end, option,
     option_value, quoted_name, stage_end,
 };
-use super::{ahead, exactly, expr, left, lower, name_or_call, on, spells, starts, word};
+use super::{ahead, exactly, expr, left, lower, name_or_call, on, onward, spells, starts, word};
 use crate::parser::expr::OR;
 use crate::parser::table::{INSIDE, NAME, NO, PATTERN, RENAMED};
 use crate::syntax::SyntaxKind as K;
@@ -267,10 +267,19 @@ pub open spec fn dedup_option(t: Seq<Tok>, i: int) -> Option<int>
 {
     if !on(t, i + 1, K::EQ) {
         None
-    } else if on(t, i + 2, K::IDENT) {
-        name_or_call(t, i + 2)
-    } else if on(t, i + 2, K::NUMBER_TOKEN) || quoted_name(t, i + 2) {
-        Some(i + 3)
+    } else {
+        dedup_value(t, i + 2)
+    }
+}
+
+/// The value after that `=`.
+pub open spec fn dedup_value(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 1nat,
+{
+    if on(t, i, K::IDENT) {
+        name_or_call(t, i)
+    } else if on(t, i, K::NUMBER_TOKEN) || quoted_name(t, i) {
+        Some(i + 1)
     } else {
         None
     }
@@ -383,23 +392,27 @@ pub open spec fn signed_key(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
+/// One term of `sortby`: an option of `dedup` once a key was there, or a key.
+pub open spec fn sort_term(t: Seq<Tok>, i: int, any: bool) -> Option<int>
+    decreases left(t, i), 3nat,
+{
+    if any && dedup_option_at(t, i) {
+        dedup_option(t, i)
+    } else if key_at(t, i) {
+        signed_key(t, i)
+    } else {
+        None
+    }
+}
+
 /// `("," | option | signed_key)*`, after `sortby`: a key first, `any` of which were before.
 pub open spec fn sortby(t: Seq<Tok>, i: int, any: bool) -> Option<int>
-    decreases left(t, i), 3nat,
+    decreases left(t, i), 4nat,
 {
     if on(t, i, K::COMMA) {
         sortby(t, i + 1, any)
-    } else if any && dedup_option_at(t, i) {
-        match dedup_option(t, i) {
-            Some(e) => if ahead(t, i, e) {
-                sortby(t, e, any)
-            } else {
-                None
-            },
-            None => None,
-        }
-    } else if key_at(t, i) {
-        match signed_key(t, i) {
+    } else if any && dedup_option_at(t, i) || key_at(t, i) {
+        match sort_term(t, i, any) {
             Some(e) => if ahead(t, i, e) {
                 sortby(t, e, true)
             } else {
@@ -414,13 +427,24 @@ pub open spec fn sortby(t: Seq<Tok>, i: int, any: bool) -> Option<int>
     }
 }
 
+/// `("sortby" sortby)?`.
+pub open spec fn sorted_by(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 5nat,
+{
+    if word(t, i, "sortby"@) {
+        sortby(t, i + 1, false)
+    } else {
+        Some(i)
+    }
+}
+
 /// `"dedup" dedup_fields ("sortby" sortby)?`.
 pub open spec fn dedup(t: Seq<Tok>, i: int) -> Option<int>
-    decreases left(t, i), 4nat,
+    decreases left(t, i), 6nat,
 {
     match dedup_fields(t, i + 1, false, false) {
-        Some(e) => if word(t, e, "sortby"@) && ahead(t, i, e) {
-            sortby(t, e + 1, false)
+        Some(e) => if ahead(t, i, e) {
+            sorted_by(t, e)
         } else {
             Some(e)
         },
@@ -688,22 +712,34 @@ pub open spec fn enclosed(t: Seq<Tok>, i: int) -> Option<int> {
     }
 }
 
-/// `"mvexpand" options (expanded | enclosed) options`.
-pub open spec fn mvexpand(t: Seq<Tok>, i: int) -> Option<int>
+/// `expanded | enclosed`.
+pub open spec fn expansion(t: Seq<Tok>, i: int) -> Option<int> {
+    if on(t, i, K::L_PAREN) {
+        enclosed(t, i)
+    } else {
+        expanded(t, i)
+    }
+}
+
+/// `(expanded | enclosed) options`.
+pub open spec fn expanded_options(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 9nat,
 {
+    match onward(i, expansion(t, i)) {
+        Some(e) => options(t, e),
+        None => None,
+    }
+}
+
+/// `"mvexpand" options (expanded | enclosed) options`.
+pub open spec fn mvexpand(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 10nat,
+{
     match options(t, i + 1) {
-        Some(j) => match if on(t, j, K::L_PAREN) {
-            enclosed(t, j)
+        Some(j) => if ahead(t, i, j) {
+            expanded_options(t, j)
         } else {
-            expanded(t, j)
-        } {
-            Some(e) => if ahead(t, i, e) {
-                options(t, e)
-            } else {
-                None
-            },
-            None => None,
+            None
         },
         None => None,
     }
