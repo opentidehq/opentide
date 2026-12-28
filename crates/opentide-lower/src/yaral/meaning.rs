@@ -333,12 +333,7 @@ pub open spec fn instant(bound: Value, text: Value) -> Value {
 }
 
 /// Whether a value is in one value of a list, as `in` compares.
-pub open spec fn member(
-    within: Within,
-    value: Value,
-    of: Value,
-    case: Case,
-) -> bool {
+pub open spec fn member(within: Within, value: Value, of: Value, case: Case) -> bool {
     match within {
         Within::Plain => equal(value, of, case),
         Within::Regex => found_in(text_of(of), value, case),

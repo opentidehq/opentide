@@ -899,12 +899,7 @@ proof fn a_count_alone_is_existence(q: Asked, part: Part, many: int)
 
 /// `re.capture_all` gives the group of each match: of `a=1` with `a=(.)`, the
 /// page's `1`, not the whole match. It asks for the matches with their groups.
-proof fn capture_all_gives_the_group(
-    value: Value,
-    pattern: Seq<char>,
-    found: Match,
-    unknown: Value,
-)
+proof fn capture_all_gives_the_group(value: Value, pattern: Seq<char>, found: Match, unknown: Value)
     requires
         matches_of(pattern, value, Asks::Groups) == Some(seq![found]),
         found.groups == seq![Some(seq!['a', '=', '1']), Some(seq!['1'])],

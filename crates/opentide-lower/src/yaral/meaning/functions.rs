@@ -110,14 +110,7 @@ pub open spec fn text_or(args: Seq<Value>, at: int, default: Text) -> Text {
 pub open spec fn found_in(pattern: Text, value: Value, case: Case) -> bool {
     match one(value) {
         Value::Str(text) => {
-            let found = regex_matches(
-                Dialect::Re2,
-                pattern,
-                Seq::empty(),
-                case,
-                Asks::Part,
-                text,
-            );
+            let found = regex_matches(Dialect::Re2, pattern, Seq::empty(), case, Asks::Part, text);
             found is Some && found->0.len() > 0
         },
         _ => false,
