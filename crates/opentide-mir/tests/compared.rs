@@ -2,9 +2,7 @@
 //!
 //! Verus: out of scope (rule 1): tests
 
-use opentide_mir::{Comparison, Operator, Value, compare};
-use opentide_semantics::truth::Truth;
-use opentide_semantics::words::{As, Case, Wildcards};
+use opentide_mir::{As, Case, Comparison, Operator, Truth, Value, Wildcards, compare};
 
 fn holds(op: Operator, convert: Option<As>, a: &Value, b: &str) -> Truth {
     let by = Comparison {

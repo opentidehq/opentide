@@ -687,7 +687,7 @@ fn own_words(pattern: &str, s: &[char], budget: &Budget) -> Result<Vec<(usize, u
         match r {
             Ok(r) => in_line(r@, s@.len() as int) && forall|own: Map<Text, Text>, name: Text|
                 #[trigger] is_cut(of, own, name) ==> spans_of(r@) == words(own, name, s@),
-            Err(why) => is_unanswered(why),
+            Err(why) => of is Own && is_unanswered(why),
         },
 )]
 fn words_of(of: Cut<'_>, s: &[char], budget: &Budget) -> Result<Vec<(usize, usize)>, Ended> {
@@ -1317,7 +1317,7 @@ fn has_written(
         match r {
             Ok(r) => forall|own: Map<Text, Text>, name: Text| #[trigger] is_cut(of, own, name)
                 ==> r == has_word(own, name, part, s@, v@),
-            Err(why) => is_unanswered(why),
+            Err(why) => of is Own && is_unanswered(why),
         },
 )]
 pub(crate) fn has_as_word(
