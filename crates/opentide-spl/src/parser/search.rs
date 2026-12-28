@@ -876,6 +876,7 @@ fn glued(p: &mut Parser<'_>) -> bool {
         } else {
             r is Other
         },
+    decreases old(p)@.left(), 4nat,
 )]
 fn after_field(p: &mut Parser<'_>, field: CompletedMarker, stop_by: bool, called: bool) -> Term {
     if called && !at_loose(p) && compared_at(p, 0) {
@@ -969,6 +970,7 @@ spec fn compares_here(at: super::Cursor) -> bool {
             final(p)@.pos,
             K::COMMA,
         ) || valued(r, old(p)@.toks, old(p)@.pos),
+    decreases old(p)@.left(), 5nat,
 )]
 fn comparison_value(p: &mut Parser<'_>, stop_by: bool) -> Term {
     if starts_value(p) && !(stop_by && at_early_by(p)) {
@@ -994,6 +996,7 @@ fn comparison_value(p: &mut Parser<'_>, stop_by: bool) -> Term {
         ready(*final(p)),
         final(p)@.follows(old(p)@),
         final(p)@.level(old(p)@),
+    decreases old(p)@.left(), 1nat,
 )]
 fn skipped(p: &mut Parser<'_>) {
     proof_decl! { let ghost begun = p@; }
@@ -1038,6 +1041,7 @@ fn skipped(p: &mut Parser<'_>) {
             final(p)@.pos,
             K::COMMA,
         ) || valued(r, old(p)@.toks, old(p)@.pos),
+    decreases old(p)@.left(), 5nat,
 )]
 fn optional_value(p: &mut Parser<'_>, stop_by: bool) -> Term {
     if starts_value(p) && !(stop_by && at_early_by(p)) {
@@ -1073,6 +1077,7 @@ fn starts_value(p: &Parser<'_>) -> bool {
         ready(*final(p)),
         eats(final(p)@, old(p)@, g::value(old(p)@.toks, old(p)@.pos)),
         final(p)@.cut() || valued(r, old(p)@.toks, old(p)@.pos),
+    decreases old(p)@.left(), 4nat,
 )]
 fn value_node(p: &mut Parser<'_>) -> Term {
     let found = directive(p);
@@ -1095,6 +1100,7 @@ fn value_node(p: &mut Parser<'_>) -> Term {
         old(p)@.live() ==> final(p)@.left() < old(p)@.left(),
         final(p)@.cut() || eats(final(p)@, old(p)@, g::value(old(p)@.toks, old(p)@.pos)),
         final(p)@.cut() || valued(r, old(p)@.toks, old(p)@.pos),
+    decreases old(p)@.left(), 3nat,
 )]
 fn value(p: &mut Parser<'_>, found: Option<(K, K)>) -> Term {
     if let Some((node, keyword)) = found {
@@ -1130,6 +1136,7 @@ fn value(p: &mut Parser<'_>, found: Option<(K, K)>) -> Term {
             g::value_list(old(p)@.toks, old(p)@.pos, false),
         ),
         old(p)@.live() ==> final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 6nat,
 )]
 pub(super) fn value_list(p: &mut Parser<'_>) {
     value_list_with(p, false);
@@ -1152,6 +1159,7 @@ pub(super) fn value_list(p: &mut Parser<'_>) {
             g::value_list(old(p)@.toks, old(p)@.pos, search),
         ),
         old(p)@.live() ==> final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 5nat,
 )]
 fn value_list_with(p: &mut Parser<'_>, search: bool) {
     let m = p.start();
@@ -1171,6 +1179,7 @@ fn value_list_with(p: &mut Parser<'_>, search: bool) {
     ensures
         ready(*final(p)),
         final(p)@.reads(old(p)@, g::listed(old(p)@.toks, old(p)@.pos, search)),
+    decreases old(p)@.left(), 4nat,
 )]
 fn listed(p: &mut Parser<'_>, search: bool) {
     proof_decl! {
@@ -1302,6 +1311,7 @@ const SUBSEARCH_WEIGHT: u32 = SUBSEARCH_WEIGHT_LEVELS;
         tried(final(p)@, old(p)@, r is Some, g::subsearch(old(p)@.toks, old(p)@.pos)),
         final(p)@.left() < old(p)@.left(),
         r is None ==> final(p)@.cut(),
+    decreases old(p)@.left(), 0nat,
 )]
 pub(super) fn subsearch(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     for entered in 0..SUBSEARCH_WEIGHT {
@@ -1334,6 +1344,7 @@ pub(super) fn subsearch(p: &mut Parser<'_>) -> Option<CompletedMarker> {
         final(p)@.level(old(p)@),
         old(p)@.live() ==> final(p)@.left() < old(p)@.left(),
         final(p)@.cut() || eats(final(p)@, old(p)@, g::text(old(p)@.toks, old(p)@.pos + 2)),
+    decreases old(p)@.left(), 2nat,
 )]
 fn directive_clause(p: &mut Parser<'_>, node: K, keyword: K) {
     let m = p.start();
@@ -1351,6 +1362,7 @@ fn directive_clause(p: &mut Parser<'_>, node: K, keyword: K) {
     ensures
         ready(*final(p)),
         final(p)@.reads(old(p)@, g::text(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 1nat,
 )]
 pub(super) fn directive_text(p: &mut Parser<'_>) {
     proof_decl! {

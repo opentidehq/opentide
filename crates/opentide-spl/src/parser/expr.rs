@@ -659,6 +659,7 @@ pub(super) fn name_or_call(p: &mut Parser<'_>) -> CompletedMarker {
         ready(*final(p)),
         eats(final(p)@, old(p)@, g::condition(old(p)@.toks, old(p)@.pos + 1)),
         final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 21nat,
 )]
 pub(super) fn where_command(p: &mut Parser<'_>) {
     let m = p.start();
@@ -676,6 +677,7 @@ pub(super) fn where_command(p: &mut Parser<'_>) {
         ready(*final(p)),
         eats(final(p)@, old(p)@, g::assignments(old(p)@.toks, old(p)@.pos + 1)),
         final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 23nat,
 )]
 pub(super) fn eval_command(p: &mut Parser<'_>) {
     let m = p.start();
@@ -688,6 +690,7 @@ pub(super) fn eval_command(p: &mut Parser<'_>) {
         invariant
             ready(*p),
             whole == g::assignments(begun.toks, begun.pos),
+            p@.left() <= old(p)@.left(),
             p@.follows(begun),
             p@.level(begun),
         invariant_except_break
@@ -732,6 +735,7 @@ pub(super) fn at_assignable(p: &Parser<'_>) -> bool {
     ensures
         ready(*final(p)),
         eats(final(p)@, old(p)@, g::item(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 22nat,
 )]
 pub(super) fn item(p: &mut Parser<'_>) {
     if on(p, 0, K::MACRO_TOKEN) {
@@ -750,6 +754,7 @@ pub(super) fn item(p: &mut Parser<'_>) {
     ensures
         ready(*final(p)),
         eats(final(p)@, old(p)@, g::assignment(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 21nat,
 )]
 fn assignment(p: &mut Parser<'_>) {
     let m = p.start();

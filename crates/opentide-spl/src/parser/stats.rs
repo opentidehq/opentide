@@ -8,6 +8,8 @@ use super::expr;
 use super::search;
 use super::{begin, close, eat, end, is, kind, leaf, on, reserved};
 #[cfg(verus_keep_ghost)]
+use opentide_parse::Cursor;
+#[cfg(verus_keep_ghost)]
 use super::{eats, lemma_kinds, ready, tried};
 #[cfg(verus_keep_ghost)]
 use crate::grammar as g;
@@ -384,6 +386,7 @@ pub(super) fn name_kind(kind: rowan::SyntaxKind) -> rowan::SyntaxKind {
         ready(*final(p)),
         eats(final(p)@, old(p)@, w::prefix_clause(old(p)@.toks, old(p)@.pos)),
         final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 2nat,
 )]
 pub(super) fn prefix_clause(p: &mut Parser<'_>) {
     proof! {
@@ -409,6 +412,7 @@ pub(super) fn prefix_clause(p: &mut Parser<'_>) {
         tried(final(p)@, old(p)@, r, w::option_value(old(p)@.toks, old(p)@.pos)),
         r ==> final(p)@.left() < old(p)@.left(),
         final(p)@.cut() || r == w::starts_option_value(old(p)@.toks, old(p)@.pos),
+    decreases old(p)@.left(), 7nat,
 )]
 pub(super) fn option_value(p: &mut Parser<'_>) -> bool {
     match kind(p, 0) {
@@ -450,6 +454,7 @@ pub(super) fn option_value(p: &mut Parser<'_>) -> bool {
         ready(*final(p)),
         eats(final(p)@, old(p)@, w::command_option(old(p)@.toks, old(p)@.pos)),
         final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 7nat,
 )]
 pub(super) fn command_option(p: &mut Parser<'_>) {
     proof! {
@@ -475,6 +480,7 @@ pub(super) fn command_option(p: &mut Parser<'_>) {
         tried(final(p)@, old(p)@, r, gs::argument(old(p)@.toks, old(p)@.pos)),
         r ==> final(p)@.left() < old(p)@.left(),
         final(p)@.cut() || r == gs::argument_at(old(p)@.toks, old(p)@.pos),
+    decreases old(p)@.left(), 3nat,
 )]
 fn aggregate_argument(p: &mut Parser<'_>) -> bool {
     if at_prefix(p) {
@@ -503,6 +509,7 @@ fn aggregate_argument(p: &mut Parser<'_>) -> bool {
         tried(final(p)@, old(p)@, r, gs::item(old(p)@.toks, old(p)@.pos)),
         r ==> final(p)@.left() < old(p)@.left(),
         final(p)@.cut() || r == gs::item_at(old(p)@.toks, old(p)@.pos),
+    decreases old(p)@.left(), 6nat,
 )]
 fn aggregate_item(p: &mut Parser<'_>) -> bool {
     let m = p.start();
@@ -532,6 +539,7 @@ fn aggregate_item(p: &mut Parser<'_>) -> bool {
     ensures
         ready(*final(p)),
         final(p)@.reads(old(p)@, gs::call_rest(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 5nat,
 )]
 fn call_rest(p: &mut Parser<'_>) {
     if !on(p, 0, K::R_PAREN) {
@@ -582,6 +590,7 @@ fn call_rest(p: &mut Parser<'_>) {
     ensures
         ready(*final(p)),
         final(p)@.reads(old(p)@, gs::alias(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 5nat,
 )]
 fn alias(p: &mut Parser<'_>) {
     if !kw(p, "as") {
@@ -614,6 +623,7 @@ fn alias(p: &mut Parser<'_>) {
     ensures
         ready(*final(p)),
         final(p)@.reads(old(p)@, gs::glued_rest(old(p)@.toks, old(p)@.pos + 1)),
+    decreases old(p)@.left(), 5nat,
 )]
 fn glued_alias(p: &mut Parser<'_>, name: CompletedMarker) {
     proof! { reveal_with_fuel(gs::glued_rest, 2); }
@@ -630,6 +640,7 @@ fn glued_alias(p: &mut Parser<'_>, name: CompletedMarker) {
     ensures
         ready(*final(p)),
         final(p)@.reads(old(p)@, gs::glued_rest(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 4nat,
 )]
 pub(super) fn glued_rest(p: &mut Parser<'_>) {
     proof_decl! {
@@ -679,6 +690,7 @@ pub(super) fn glued_rest(p: &mut Parser<'_>) {
         tried(final(p)@, old(p)@, r, gs::by_field(old(p)@.toks, old(p)@.pos)),
         r ==> final(p)@.left() < old(p)@.left(),
         final(p)@.cut() || r == gs::by_field_at(old(p)@.toks, old(p)@.pos),
+    decreases old(p)@.left(), 6nat,
 )]
 fn by_field(p: &mut Parser<'_>) -> bool {
     if at_prefix(p) {
@@ -708,6 +720,7 @@ fn by_field(p: &mut Parser<'_>) -> bool {
         ready(*final(p)),
         eats(final(p)@, old(p)@, gs::named_field(old(p)@.toks, old(p)@.pos)),
         final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 5nat,
 )]
 pub(super) fn named_field(p: &mut Parser<'_>) {
     proof! {
@@ -734,6 +747,7 @@ pub(super) fn named_field(p: &mut Parser<'_>) {
     ensures
         ready(*final(p)),
         final(p)@.reads(old(p)@, gs::leading(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 22nat,
 )]
 fn leading_options(p: &mut Parser<'_>) {
     proof_decl! {
@@ -782,6 +796,7 @@ fn leading_options(p: &mut Parser<'_>) {
             gs::by_clause(old(p)@.toks, old(p)@.pos, chart, options_lead),
         ),
         final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 25nat,
 )]
 fn by_clause(p: &mut Parser<'_>, chart: bool, options_lead: bool) {
     let m = begin(p, K::BY_KW);
@@ -799,6 +814,7 @@ fn by_clause(p: &mut Parser<'_>, chart: bool, options_lead: bool) {
     ensures
         ready(*final(p)),
         eats(final(p)@, old(p)@, gs::by_fields(old(p)@.toks, old(p)@.pos, chart)),
+    decreases old(p)@.left(), 24nat,
 )]
 fn by_fields(p: &mut Parser<'_>, chart: bool) {
     proof! {
@@ -818,6 +834,7 @@ fn by_fields(p: &mut Parser<'_>, chart: bool) {
     ensures
         ready(*final(p)),
         final(p)@.reads(old(p)@, gs::by_rest(old(p)@.toks, old(p)@.pos, chart)),
+    decreases old(p)@.left(), 23nat,
 )]
 fn by_rest(p: &mut Parser<'_>, chart: bool) {
     proof_decl! {
@@ -868,6 +885,7 @@ fn by_rest(p: &mut Parser<'_>, chart: bool) {
             },
         ),
         final(p)@.cut() || r == gs::by_goes_on(old(p)@.toks, old(p)@.pos, chart),
+    decreases old(p)@.left(), 22nat,
 )]
 fn by_next(p: &mut Parser<'_>, chart: bool) -> bool {
     if at_stats_option(p) {
@@ -891,6 +909,7 @@ fn by_next(p: &mut Parser<'_>, chart: bool) -> bool {
         ready(*final(p)),
         final(p)@.left() < old(p)@.left(),
         eats(final(p)@, old(p)@, gs::by_after_commas(old(p)@.toks, old(p)@.pos, chart)),
+    decreases old(p)@.left(), 21nat,
 )]
 fn by_after_commas(p: &mut Parser<'_>, chart: bool) {
     // The first comma by itself: the list goes on because it was read.
@@ -917,6 +936,7 @@ fn by_after_commas(p: &mut Parser<'_>, chart: bool) {
             Some((e, any)) => final(p)@.errors == old(p)@.errors && final(p)@.pos == e && r == any,
             None => final(p)@.errors.len() > old(p)@.errors.len(),
         },
+    decreases old(p)@.left(), 23nat,
 )]
 fn options_and_commas(p: &mut Parser<'_>) -> bool {
     proof_decl! {
@@ -979,6 +999,7 @@ fn options_and_commas(p: &mut Parser<'_>) -> bool {
             old(p)@.pos,
             K::COMMA,
         )),
+    decreases old(p)@.left(), 22nat,
 )]
 fn option_or_commas(p: &mut Parser<'_>) -> bool {
     if at_stats_option(p) {
@@ -1007,6 +1028,7 @@ fn option_or_commas(p: &mut Parser<'_>) -> bool {
     ensures
         ready(*final(p)),
         final(p)@.reads(old(p)@, gs::clauses(old(p)@.toks, old(p)@.pos, chart)),
+    decreases old(p)@.left(), 27nat,
 )]
 fn tail(p: &mut Parser<'_>, chart: bool) {
     if kw(p, "over") {
@@ -1026,6 +1048,7 @@ fn tail(p: &mut Parser<'_>, chart: bool) {
         ready(*final(p)),
         eats(final(p)@, old(p)@, gs::over_clause(old(p)@.toks, old(p)@.pos)),
         final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 25nat,
 )]
 fn over_clause(p: &mut Parser<'_>) {
     proof_decl! {
@@ -1055,6 +1078,7 @@ fn over_clause(p: &mut Parser<'_>) {
         ready(*final(p)),
         eats(final(p)@, old(p)@, gs::chart_where(old(p)@.toks, old(p)@.pos)),
         final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 25nat,
 )]
 fn chart_where(p: &mut Parser<'_>) {
     let m = begin(p, K::WHERE_KW);
@@ -1073,6 +1097,7 @@ fn chart_where(p: &mut Parser<'_>) {
     ensures
         ready(*final(p)),
         final(p)@.reads(old(p)@, gs::picked(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 24nat,
 )]
 fn picked(p: &mut Parser<'_>) {
     subject(p);
@@ -1087,6 +1112,7 @@ fn picked(p: &mut Parser<'_>) {
     ensures
         ready(*final(p)),
         final(p)@.reads(old(p)@, gs::subject(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 1nat,
 )]
 fn subject(p: &mut Parser<'_>) {
     if at_call(p) {
@@ -1187,6 +1213,7 @@ fn at_reset_option(p: &Parser<'_>) -> bool {
         ready(*final(p)),
         eats(final(p)@, old(p)@, gs::stats_option(old(p)@.toks, old(p)@.pos)),
         final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 21nat,
 )]
 fn stats_option(p: &mut Parser<'_>) {
     proof! {
@@ -1221,6 +1248,7 @@ fn stats_option(p: &mut Parser<'_>) {
             ),
         ),
         final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 5nat,
 )]
 fn reset_option(p: &mut Parser<'_>) {
     proof! {
@@ -1261,6 +1289,7 @@ fn reset_option(p: &mut Parser<'_>) {
                 == (any, options),
             None => final(p)@.errors.len() > old(p)@.errors.len(),
         },
+    decreases old(p)@.left(), 26nat,
 )]
 fn aggregates(p: &mut Parser<'_>, family: Family) -> (bool, bool) {
     let chart = matches!(family, Family::Chart);
@@ -1339,6 +1368,7 @@ fn aggregates(p: &mut Parser<'_>, family: Family) -> (bool, bool) {
             },
         ),
         final(p)@.cut() || r == gs::aggregate_at(old(p)@.toks, old(p)@.pos),
+    decreases old(p)@.left(), 22nat,
 )]
 fn aggregate(p: &mut Parser<'_>) -> bool {
     if at_stats_option(p) {
@@ -1365,6 +1395,7 @@ fn aggregate(p: &mut Parser<'_>) -> bool {
             gs::stats_command(old(p)@.toks, old(p)@.pos, gp::charts(name@), gp::geo(name@)),
         ),
         final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 30nat,
 )]
 pub(super) fn stats_command(p: &mut Parser<'_>, name: &str) {
     let (family, keyword) =
@@ -1384,6 +1415,7 @@ pub(super) fn stats_command(p: &mut Parser<'_>, name: &str) {
 }
 
 /// What follows the command of the stats family: aggregates and clauses.
+#[cfg_attr(verus_keep_ghost, verus_verify(spinoff_prover))]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -1398,6 +1430,7 @@ pub(super) fn stats_command(p: &mut Parser<'_>, name: &str) {
                 family == Family::Geostats,
             ),
         ),
+    decreases old(p)@.left(), 29nat,
 )]
 fn stats_arguments(p: &mut Parser<'_>, family: Family) {
     let chart = matches!(family, Family::Chart);
@@ -1407,6 +1440,56 @@ fn stats_arguments(p: &mut Parser<'_>, family: Family) {
     if !(any || grouped || matches!(family, Family::Geostats) && options) {
         p.error("expected an aggregate");
     }
+    proof_decl!{ let ghost mid = p@; }
+    arguments_end(p, chart);
+    proof!{
+        lemma_stats_arguments(
+            old(p)@,
+            mid,
+            p@,
+            chart,
+            family == Family::Geostats,
+        );
+    }
+}
+
+verus! {
+
+/// The aggregates to `mid` and what follows them to `new` are the arguments.
+proof fn lemma_stats_arguments(old: Cursor, mid: Cursor, new: Cursor, chart: bool, geo: bool)
+    requires
+        mid.follows(old),
+        mid.level(old),
+        mid.cut() || match gs::aggregates(old.toks, old.pos, chart, !chart && !geo, false, false) {
+            Some((a, any, some)) => mid.pos == a && if any || !chart && !geo && w::keyword(
+                old.toks,
+                a,
+                "by"@,
+            ) || geo && some {
+                mid.errors == old.errors
+            } else {
+                mid.errors.len() > old.errors.len()
+            },
+            None => mid.errors.len() > old.errors.len(),
+        },
+        new.reads(mid, gs::arguments_end(mid.toks, mid.pos, chart)),
+    ensures
+        new.reads(old, gs::stats_arguments(old.toks, old.pos, chart, geo)),
+{
+}
+
+} // verus!
+
+/// What follows the aggregates: the clauses, and a chart's `where`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, gs::arguments_end(old(p)@.toks, old(p)@.pos, chart)),
+    decreases old(p)@.left(), 28nat,
+)]
+fn arguments_end(p: &mut Parser<'_>, chart: bool) {
     tail(p, chart);
     if chart && kw(p, "where") {
         chart_where(p);
@@ -1467,6 +1550,7 @@ fn tstats_keyword(p: &Parser<'_>) -> Option<K> {
             },
         ),
         final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 6nat,
 )]
 fn tstats_option(p: &mut Parser<'_>, keyword: K) {
     let m = p.start();
@@ -1488,6 +1572,7 @@ fn tstats_option(p: &mut Parser<'_>, keyword: K) {
     ensures
         ready(*final(p)),
         final(p)@.reads(old(p)@, gs::preamble(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 22nat,
 )]
 fn tstats_preamble(p: &mut Parser<'_>) {
     proof_decl! {
@@ -1538,6 +1623,7 @@ fn tstats_preamble(p: &mut Parser<'_>) {
     ensures
         ready(*final(p)),
         final(p)@.reads(old(p)@, gs::measures(old(p)@.toks, old(p)@.pos, false)),
+    decreases old(p)@.left(), 22nat,
 )]
 fn measures(p: &mut Parser<'_>) {
     proof_decl! {
@@ -1636,6 +1722,7 @@ fn from_model(p: &mut Parser<'_>) {
     ensures
         ready(*final(p)),
         final(p)@.reads(old(p)@, gs::filtered(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 11nat,
 )]
 fn where_search(p: &mut Parser<'_>) {
     if !kw(p, "where") {
@@ -1657,6 +1744,7 @@ fn where_search(p: &mut Parser<'_>) {
         ready(*final(p)),
         eats(final(p)@, old(p)@, gs::tstats_command(old(p)@.toks, old(p)@.pos)),
         final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 28nat,
 )]
 pub(super) fn tstats_command(p: &mut Parser<'_>) {
     let m = begin(p, K::TSTATS_KW);
@@ -1672,6 +1760,7 @@ pub(super) fn tstats_command(p: &mut Parser<'_>) {
     ensures
         ready(*final(p)),
         final(p)@.reads(old(p)@, gs::counted(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 27nat,
 )]
 fn counted(p: &mut Parser<'_>) {
     tstats_preamble(p);
@@ -1686,6 +1775,7 @@ fn counted(p: &mut Parser<'_>) {
     ensures
         ready(*final(p)),
         final(p)@.reads(old(p)@, gs::narrowed(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 27nat,
 )]
 fn narrowed(p: &mut Parser<'_>) {
     from_model(p);

@@ -529,21 +529,28 @@ pub open spec fn aggregates(
 
 /// `aggregates clauses where?`.
 pub open spec fn stats_arguments(t: Seq<Tok>, i: int, chart: bool, geo: bool) -> Option<int>
-    decreases left(t, i), 28nat,
+    decreases left(t, i), 29nat,
 {
     let groups = !chart && !geo;
     match aggregates(t, i, chart, groups, false, false) {
         Some((a, any, some)) => if a < i || !(any || groups && keyword(t, a, "by"@) || geo && some) {
             None
         } else {
-            match onward(i, clauses(t, a, chart)) {
-                Some(e) => if chart && keyword(t, e, "where"@) {
-                    chart_where(t, e)
-                } else {
-                    Some(e)
-                },
-                None => None,
-            }
+            arguments_end(t, a, chart)
+        },
+        None => None,
+    }
+}
+
+/// What follows the aggregates: the clauses, and a chart's `where`.
+pub open spec fn arguments_end(t: Seq<Tok>, i: int, chart: bool) -> Option<int>
+    decreases left(t, i), 28nat,
+{
+    match onward(i, clauses(t, i, chart)) {
+        Some(e) => if chart && keyword(t, e, "where"@) {
+            chart_where(t, e)
+        } else {
+            Some(e)
         },
         None => None,
     }
