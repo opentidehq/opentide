@@ -3737,6 +3737,128 @@
     ]
   },
   {
+    "name": "mvexpand: a makemv that leaves no value",
+    "query": "| makeresults | eval a=\"\" | makemv delim=\",\" a | mvexpand a | stats count",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::makemv", "option::makemv:delim", "command::mvexpand", "command::stats", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"count": 0}
+    ]
+  },
+  {
+    "name": "mvexpand: a makemv of delimiters alone",
+    "query": "| makeresults | eval a=\",,\" | makemv delim=\",\" a | mvexpand a | stats count",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::makemv", "option::makemv:delim", "command::mvexpand", "command::stats", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"count": 0}
+    ]
+  },
+  {
+    "name": "mvexpand: a makemv that leaves a value",
+    "query": "| makeresults | eval a=\",x,y\" | makemv delim=\",\" a | mvexpand a | table a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::makemv", "option::makemv:delim", "command::mvexpand", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"a": "x"},
+      {"a": "y"}
+    ]
+  },
+  {
+    "name": "mvexpand: a split that gives no value",
+    "query": "| makeresults | eval a=split(\"\", \",\") | mvexpand a | stats count",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "command::stats", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"count": 1}
+    ]
+  },
+  {
+    "name": "mvexpand: values that found nothing",
+    "query": "| makeresults | eval h=\"1\" | stats values(b) as b count by h | mvexpand b | stats count",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::stats", "option::stats:by", "aggregate::values", "command::mvexpand", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"count": 1}
+    ]
+  },
+  {
+    "name": "mvexpand: mvdedup of a field without a value",
+    "query": "| makeresults | eval a=\"\" | makemv delim=\",\" a | eval c=mvdedup(a) | mvexpand c | stats count",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::makemv", "option::makemv:delim", "command::mvexpand", "command::stats", "aggregate::count", "eval::mvdedup"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"count": 1}
+    ]
+  },
+  {
+    "name": "mvexpand: mvsort of a field without a value",
+    "query": "| makeresults | eval a=\"\" | makemv delim=\",\" a | eval c=mvsort(a) | mvexpand c | stats count",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::makemv", "option::makemv:delim", "command::mvexpand", "command::stats", "aggregate::count", "eval::mvsort"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"count": 1}
+    ]
+  },
+  {
+    "name": "mvexpand: sed of a field without a value",
+    "query": "| makeresults | eval f=\"\", k=\"K\" | makemv delim=\",\" f | rex field=f mode=sed \"s/a/b/\" | mvexpand f | stats count",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "option::rex:field", "option::rex:mode", "command::makemv", "option::makemv:delim", "command::mvexpand", "command::stats", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"count": 1}
+    ]
+  },
+  {
+    "name": "mvexpand: rex that found nothing in a list",
+    "query": "| makeresults | eval f=split(\"b,c\",\",\") | rex field=f \"(?<x>[0-9])\" | mvexpand x | stats count",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "option::rex:field", "command::mvexpand", "command::stats", "aggregate::count", "eval::split"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"count": 1}
+    ]
+  },
+  {
+    "name": "mvexpand: rex that found nothing for a field without a value",
+    "query": "| makeresults | eval x=\"\", f=\"b\" | makemv delim=\",\" x | rex field=f max_match=0 \"(?<x>[0-9])\" | mvexpand x | stats count",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "option::rex:field", "command::mvexpand", "command::stats", "aggregate::count", "option::rex:max_match", "command::makemv", "option::makemv:delim"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"count": 0}
+    ]
+  },
+  {
+    "name": "makemv: a field without a value is found by no search",
+    "query": "| makeresults | eval a=\"\", b=\"1\" | makemv delim=\",\" a | search a=* | stats count",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::makemv", "option::makemv:delim", "command::search", "command::stats", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"count": 0}
+    ]
+  },
+  {
     "name": "append: more rows",
     "query": "index=main | table id h | append [search index=main id<3 | table id st] | stats count values(st) as s by id",
     "covers": ["command::search", "command::table", "command::append", "command::stats", "aggregate::values", "aggregate::count", "option::stats:by"],
