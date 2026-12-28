@@ -35,6 +35,10 @@ verus! {
 /// What a call of a function gives; none where it is Splunk's own answer (a box).
 /// `args` are the values of the arguments, `written` the arguments as they are
 /// written. Each name is that of one of the files here at most.
+///
+/// Opaque, so that what calls it is checked without every function's rules: a proof
+/// says `reveal(calls::given)`.
+#[verifier::opaque]
 pub(in crate::spl) open spec fn given(
     on: On,
     name: Text,
