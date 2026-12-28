@@ -42,8 +42,8 @@ use crate::indexed::{Stands, Written, boolean_in, is_literal, itself, text_of};
 use crate::kuery::Mapped;
 #[cfg(verus_keep_ghost)]
 use crate::kuery::meaning::{
-    column_of, constant, cut_in, event, finds_no_whole, kind, left_to_index, like_word,
-    literal_of, never_in_a_word, past_all, stands_for, whole_word, worded, words_of,
+    column_of, constant, cut_in, event, finds_no_whole, kind, left_to_index, like_word, literal_of,
+    never_in_a_word, past_all, stands_for, whole_word, worded, words_of,
 };
 #[cfg(verus_keep_ghost)]
 use crate::lucene::meaning::{digits_in, of_wildcards};

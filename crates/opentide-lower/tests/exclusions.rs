@@ -485,3 +485,21 @@ fn a_whole_number_past_64_signed_bits_is_not_compared() {
         assert!(page.contains("not computed"), "{page}");
     }
 }
+
+/// Elasticsearch reads "1000" as the year 1000, which no module can write.
+#[test]
+fn a_time_past_what_a_module_writes_is_left_to_the_index() {
+    let clause = term("@timestamp", r#""value":"1000""#);
+    let asked = r#"(<term($time, "1000"), not computed>, else false)"#;
+    assert_eq!(taken(ECS, &clause), not(asked), "{clause}");
+}
+
+/// `日本` has a token, which a test of a word does not see.
+#[test]
+fn a_star_alone_of_a_field_cut_into_words_is_left_to_the_index() {
+    for value in ["*", "**"] {
+        let clause = like("message", &format!(r#""value":"{value}""#));
+        let asked = format!(r#"(<wildcard(message, "{value}"), not computed>, else false)"#);
+        assert_eq!(taken(ECS, &clause), not(&asked), "{clause}");
+    }
+}

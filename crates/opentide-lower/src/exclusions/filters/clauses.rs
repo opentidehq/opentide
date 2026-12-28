@@ -50,8 +50,8 @@ use crate::indexed::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::kuery::meaning::{
-    a_word, column_of, constant, kind, like_word, literal_of, never_in_a_word, odd_address,
-    past_all, stands_for, whole_word, worded, words_of,
+    column_of, constant, kind, like_word, literal_of, never_in_a_word, odd_address, past_all,
+    stands_for, whole_word, worded, words_of,
 };
 use crate::kuery::{self, Mapped, literal, mapped, words};
 #[cfg(verus_keep_ghost)]
@@ -1054,24 +1054,27 @@ fn literal_for(value: &Filter, ty: Ty) -> Option<(Literal, Vec<Reading>)> {
 }
 
 /// Whether one of some readings is one that only the index has: a time from now,
-/// or something nothing here reads.
+/// a time that no module can write, or something nothing here reads.
 #[verus_spec(r =>
     ensures
-        forall|ss: Seq<Stands>| #[trigger] all_stand(all@, ss) ==> r == exists|i: int| 0 <= i < ss.len() && ((#[trigger] ss[i]) is Unread || ss[i] is Moment),
+        forall|ss: Seq<Stands>| #[trigger] all_stand(all@, ss) ==> r == exists|i: int| 0 <= i < ss.len() && ((#[trigger] ss[i]) is Unread || ss[i] is Moment || ss[i] is Beyond),
 )]
 fn only_the_index(all: &[Reading]) -> bool {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= all.len(),
-            forall|k: int| 0 <= k < i ==> !((#[trigger] all@[k]) is Unread) && !(all@[k] is Moment),
+            forall|k: int| 0 <= k < i ==> !((#[trigger] all@[k]) is Unread) && !(all@[k] is Moment) && !(all@[k] is Beyond),
         decreases all.len() - i
     ))]
     while i < all.len() {
-        if matches!(all[i], Reading::Unread | Reading::Moment(_)) {
+        if matches!(
+            all[i],
+            Reading::Unread | Reading::Moment(_) | Reading::Beyond(_)
+        ) {
             proof! {
                 reveal(stands);
-                assert forall|ss: Seq<Stands>| #[trigger] all_stand(all@, ss) implies exists|k: int| 0 <= k < ss.len() && ((#[trigger] ss[k]) is Unread || ss[k] is Moment) by {
+                assert forall|ss: Seq<Stands>| #[trigger] all_stand(all@, ss) implies exists|k: int| 0 <= k < ss.len() && ((#[trigger] ss[k]) is Unread || ss[k] is Moment || ss[k] is Beyond) by {
                     assert(stands(all@[i as int], ss[i as int]));
                 }
             }
@@ -1081,8 +1084,8 @@ fn only_the_index(all: &[Reading]) -> bool {
     }
     proof! {
         reveal(stands);
-        assert forall|ss: Seq<Stands>| #[trigger] all_stand(all@, ss) implies !exists|k: int| 0 <= k < ss.len() && ((#[trigger] ss[k]) is Unread || ss[k] is Moment) by {
-            assert forall|k: int| 0 <= k < ss.len() implies !((#[trigger] ss[k]) is Unread || ss[k] is Moment) by {
+        assert forall|ss: Seq<Stands>| #[trigger] all_stand(all@, ss) implies !exists|k: int| 0 <= k < ss.len() && ((#[trigger] ss[k]) is Unread || ss[k] is Moment || ss[k] is Beyond) by {
+            assert forall|k: int| 0 <= k < ss.len() implies !((#[trigger] ss[k]) is Unread || ss[k] is Moment || ss[k] is Beyond) by {
                 assert(stands(all@[k], ss[k]));
             }
         }
@@ -1214,7 +1217,7 @@ fn past_bits(of: &Term, ty: Ty, text: &str) -> Predicate {
             assert(stands_for(Written::Int(n), ty) =~= ss);
             assert(all_stand(given, ss));
             assert(worth(w, own.term, at, v));
-            assert forall|i: int| 0 <= i < ss.len() implies !((#[trigger] ss[i]) is Unread) && !(ss[i] is Moment) by {}
+            assert forall|i: int| 0 <= i < ss.len() implies !((#[trigger] ss[i]) is Unread) && !(ss[i] is Moment || ss[i] is Beyond) by {}
         }
     }
     r
@@ -1526,8 +1529,8 @@ fn token_like(of: &Term, texts: &[String], pattern: &str, caseless: bool) -> Pre
         return token(of, &texts[0], caseless, true, pattern);
     }
     if are_empty(texts) {
-        // `*` alone asks for a token.
-        return words::any(of);
+        // `*` alone asks for a token, and a test of a word does not see each.
+        return asked("wildcard", of, pattern);
     }
     let Some(like) = words::like(of, texts) else {
         return asked("wildcard", of, pattern);
@@ -1660,7 +1663,9 @@ spec fn says_of_event(w: World, name: Text, row: Record, field: Text, text: Text
 /// boolean, a date or an address.
 spec fn meaning_past_bits(w: World, v: Value, ty: Ty, n: int) -> bool {
     let all = stands_for(Written::Int(n), ty);
-    if exists|i: int| 0 <= i < all.len() && ((#[trigger] all[i]) is Unread || all[i] is Moment) {
+    if exists|i: int|
+        0 <= i < all.len() && ((#[trigger] all[i]) is Unread || all[i] is Moment
+            || all[i] is Beyond) {
         says_so(w.env, "term"@, seq![v, Value::Str(int_text(n))])
     } else {
         is_literal(w.env, w.module.tokenizers, v, ty, itself(Written::Int(n)), all)
@@ -1725,7 +1730,7 @@ spec fn meaning_token_like(w: World, v: Value, pattern: Text, caseless: bool) ->
     if texts.len() == 1 {
         meaning_token(w, v, texts[0], caseless, true, pattern)
     } else if forall|i: int| 0 <= i < texts.len() ==> (#[trigger] texts[i]).len() == 0 {
-        a_word(w.env, w.module.tokenizers, v)
+        says_so(w.env, "wildcard"@, seq![v, Value::Str(pattern)])
     } else if never_in_a_word(texts) is None {
         says_so(w.env, "wildcard"@, seq![v, Value::Str(pattern)])
     } else if exists|i: int|

@@ -65,16 +65,17 @@ const DIFFERENT: &[(&str, usize, &str, &str)] = &[
     // An IPv4 address that the document writes as IPv6 is the IPv4 one to
     // Elasticsearch.
     ("ip", 7, "", "mapped"),
-    // The words of a text: how the analyzer cuts and lowers them.
+    // The words of a text: the analyzer lowers letter by letter where a module
+    // folds case, a module's regular expression takes only ASCII letters for
+    // those of a word, and a word past 255 characters is several tokens.
     (
         "t_match_only_text",
-        17,
+        13,
         "long_s",
-        "cap_sharp cjk dotted_I emoji long sharp sigma ypo",
+        "cap_sharp dotted_I long sharp",
     ),
-    // Elasticsearch reads the text \"1000\" as the year, and a number of the
-    // document too; the module reads a number as milliseconds.
-    ("whole_date", 2, "thousand", "thousand y1000"),
+    // A number of four digits in a `date` field is read as a year.
+    ("whole_date", 1, "thousand", ""),
     // -9223372036854775809, a JSON number past 64 bits, is read as a double
     // here and as written by Elasticsearch; the other documents hold numbers.
     ("whole_keyword", 11, "k13", "n00 n01 n02 n04 n05"),
@@ -292,5 +293,5 @@ fn a_certain_answer_is_the_measured_one() {
         })
         .collect();
     assert_eq!(differ, known);
-    assert_eq!((certain, boxed, open), (2007, 879, 490));
+    assert_eq!((certain, boxed, open), (2002, 893, 481));
 }
