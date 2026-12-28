@@ -658,6 +658,21 @@ pub struct Limit<T> {
 
 #[verus_verify]
 impl<T: Value> Limit<T> {
+    /// One of two, which the product decides.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r.formal() == open_json(*why, formal::Json::List(seq![one.formal(), other.formal()])),
+    )]
+    pub fn open(why: &Unknown, one: T, other: T) -> Self {
+        let of = vec![one.json(), other.json()];
+        proof! { assert(listed(of@)->List_0 =~= seq![one.formal(), other.formal()]); }
+        Self {
+            json: open(why, Some(of)),
+            of: PhantomData,
+        }
+    }
+
     /// The query states it.
     #[must_use]
     #[verus_spec(r =>
