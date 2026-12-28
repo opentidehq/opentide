@@ -1822,7 +1822,8 @@ pub open spec fn each_squashed(patterns: Seq<Text>) -> Seq<Text> {
 pub open spec fn unsaid_regex(folded: bool, field: bool, patterns: Seq<Text>) -> bool {
     ||| empty_beside(patterns)
     ||| patterns.len() > 1 && one_text_in(union_of(patterns)) is Some
-    ||| patterns.len() > 0 && !(patterns.len() == 1 && one_text_in(patterns[0]) is Some) && if field {
+    ||| patterns.len() > 0 && !(patterns.len() == 1 && one_text_in(patterns[0]) is Some)
+        && if field {
         folded && not_folded(each_squashed(patterns))
     } else {
         exists|i: int| 0 <= i < patterns.len() && java_differs(#[trigger] patterns[i])

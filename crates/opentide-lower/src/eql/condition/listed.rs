@@ -3,88 +3,89 @@
 #[cfg(verus_keep_ghost)]
 use super::asked::followed;
 #[cfg(verus_keep_ghost)]
+use super::calls::{field_name, field_optional};
+#[cfg(verus_keep_ghost)]
 use super::connected::{answers, turned_answer};
 #[cfg(verus_keep_ghost)]
-use super::shape::{any_mapped, one_text_alone};
+use super::connected::{every, lemma_every_of, lemma_negated};
 #[cfg(verus_keep_ghost)]
-use super::calls::{field_name, field_optional};
+use super::kinds::is_sound;
+use super::kinds::{Kind, as_indexed, converted, is_fraction};
 #[cfg(verus_keep_ghost)]
 use super::nulls::one_names;
 #[cfg(verus_keep_ghost)]
-use super::script::{all_optional, some_sure, views};
-#[cfg(verus_keep_ghost)]
-use super::connected::{every, lemma_every_of, lemma_negated};
-use super::kinds::{Kind, as_indexed, converted, is_fraction};
-#[cfg(verus_keep_ghost)]
 use super::script::sign_value;
 use super::script::{Number, signed, whole};
+#[cfg(verus_keep_ghost)]
+use super::script::{all_optional, some_sure, views};
+#[cfg(verus_keep_ghost)]
+use super::shape::{any_mapped, one_text_alone};
+#[cfg(verus_keep_ghost)]
+use super::shape::{meant, text_views};
 use super::{
     Cond, Lower, any_text, is_condition, is_field, is_minus_zero, is_one_text, literal_of,
     reads_a_field, reads_a_sure_field, texts_but_null,
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::conditions::{
-    bare, exact, false_of_null, finds_in_field, listed_box, listed_literals, listed_null, lists_null, ored_box,
-    boxed_list, constant, field_kind, finds, indexed_as, mapped_in, number_kind, takes,
-    text_of_how, unsaid_number, written_minus,
+    bare, boxed_list, constant, exact, false_of_null, field_kind, finds, finds_in_field,
+    indexed_as, listed_box, listed_literals, listed_null, lists_null, mapped_in, number_kind,
+    ored_box, takes, text_of_how, unsaid_number, written_minus,
+};
+#[cfg(verus_keep_ghost)]
+use crate::eql::meaning::values::{
+    all_reads, all_stars, computed, each_squashed, empty_beside, globbed_in_lines, has_wildcard,
+    index_finds, index_like, index_one, index_regex, java_differs, like_shape, matches_all,
+    names_a_field, not_folded, one_text_in, patterns_in, places_from, reads, run_made,
+    some_argument_stops, some_names, squashed, stops, union_of, unsaid_regex, worked,
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::{literal_in, type_in};
-#[cfg(verus_keep_ghost)]
-use crate::eql::meaning::values::{
-    names_a_field, some_names, computed, stops, worked, run_made, some_argument_stops, all_reads, places_from, reads, each_squashed, all_stars, has_wildcard, index_finds, index_like, index_one, index_regex, java_differs,
-    like_shape, globbed_in_lines, empty_beside, matches_all, not_folded, one_text_in, patterns_in, squashed, union_of,
-    unsaid_regex,
-};
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::{self, Asked, asked, is_mapped, value_of};
 #[cfg(verus_keep_ghost)]
 use crate::eql::value::is_nought;
 use crate::eql::value::{Folded, Literal, expression, folded, glob, wild};
-#[cfg(verus_keep_ghost)]
-use super::kinds::is_sound;
-#[cfg(verus_keep_ghost)]
-use super::shape::{meant, text_views};
 use crate::esql::value::Ty;
-#[cfg(verus_keep_ghost)]
-use crate::glob;
-#[cfg(verus_keep_ghost)]
-use crate::indexed::Written;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Choice, Op, Predicate, Term};
+#[cfg(verus_keep_ghost)]
+use crate::glob;
 use crate::index::{any_of, negated, test};
+#[cfg(verus_keep_ghost)]
+use crate::indexed::Written;
 #[cfg(verus_keep_ghost)]
 use crate::indexed::itself;
 #[cfg(verus_keep_ghost)]
 use crate::made::{Reads as _, each_says, says, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::told::{
-    lemma_present_tells, there, lemma_one_of_tells, one_of, lemma_tests_tell, lemma_text_worth, one_meets, plain, tells, true_when,
-    worth,
+    lemma_one_of_tells, lemma_present_tells, lemma_tests_tell, lemma_text_worth, one_meets, one_of,
+    plain, tells, there, true_when, worth,
 };
 use crate::words::{Case, Dialect, Span, Truth, Wildcards};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::test::compare;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{fold, joined};
-use opentide_eql::reading::{Expr, How, Says};
+use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_eql::reading::parts_of;
+use opentide_eql::reading::{Expr, How, Says};
 use opentide_lucene::regexp::collapse_quantifiers;
 use opentide_mir::spelled::characters;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::Scope;
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Env;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Value, listed, one, scaled as units, two_to};
+use opentide_semantics::test::compare;
 #[cfg(verus_keep_ghost)]
-use opentide_core::ByteSpan;
+use opentide_semantics::text::{fold, joined};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Value, listed, one, scaled as units, two_to};
 use vstd::prelude::*;
 
 #[verus_spec(r => ensures r@ == text_of_how(how))]
@@ -257,13 +258,7 @@ spec fn folding(script: bool) -> Case {
 /// `wildcards` writes them: of a script or of the index, in any case of ASCII or
 /// as written.
 #[verifier::opaque]
-spec fn matched(
-    w: World,
-    script: bool,
-    ascii: bool,
-    v: Value,
-    patterns: Seq<String>,
-) -> bool {
+spec fn matched(w: World, script: bool, ascii: bool, v: Value, patterns: Seq<String>) -> bool {
     let case = if ascii {
         Case::Ascii
     } else {
@@ -1206,10 +1201,12 @@ fn any_zero(values: &[Expr], script: bool, kind: Kind) -> bool {
         decreases values@.len() - i,
     ))]
     while i < values.len() {
-        if let Some(literal) = literal_of(&values[i]) {
-            if literal.is_zero() || script && converted(kind, literal).is_zero() {
-                return true;
-            }
+        let zero = match literal_of(&values[i]) {
+            Some(literal) => literal.is_zero() || script && converted(kind, literal).is_zero(),
+            None => false,
+        };
+        if zero {
+            return true;
         }
         i += 1;
     }
@@ -1349,10 +1346,8 @@ spec fn kept_text(empty: bool) -> spec_fn(Seq<char>) -> bool {
 /// Whether what `keep` leaves has one that is so is whether one is kept and so.
 proof fn lemma_filtered<T>(s: Seq<T>, keep: spec_fn(T) -> bool, is: spec_fn(T) -> bool)
     ensures
-        (exists|i: int| 0 <= i < s.filter(keep).len() && is(#[trigger] s.filter(keep)[i])) == (exists|
-            i: int,
-        |
-            0 <= i < s.len() && keep(#[trigger] s[i]) && is(s[i])),
+        (exists|i: int| 0 <= i < s.filter(keep).len() && is(#[trigger] s.filter(keep)[i])) == (
+        exists|i: int| 0 <= i < s.len() && keep(#[trigger] s[i]) && is(s[i])),
     decreases s.len(),
 {
     reveal(Seq::filter);
@@ -1369,7 +1364,8 @@ proof fn lemma_filtered<T>(s: Seq<T>, keep: spec_fn(T) -> bool, is: spec_fn(T) -
             let i = choose|i: int| 0 <= i < all.len() && is(#[trigger] all[i]);
             if i < had.len() {
                 assert(had[i] == all[i]);
-                let j = choose|j: int| 0 <= j < less.len() && keep(#[trigger] less[j]) && is(less[j]);
+                let j = choose|j: int|
+                    0 <= j < less.len() && keep(#[trigger] less[j]) && is(less[j]);
                 assert(s[j] == less[j]);
             } else {
                 assert(s[s.len() - 1] == all[i]);
@@ -1412,11 +1408,24 @@ proof fn lemma_meets_each(w: World, case: Case, v: Value, values: Seq<Value>)
                 values[j],
             ) is True;
         assert(seq![values[j]][0] == values[j]);
-        assert(compare(e, own, plain(means::Op::Eq, case), listed(one(v))[i], seq![values[j]][0]) is True);
+        assert(compare(
+            e,
+            own,
+            plain(means::Op::Eq, case),
+            listed(one(v))[i],
+            seq![values[j]][0],
+        ) is True);
         assert(one_meets(e, own, means::Op::Eq, case, v, seq![values[j]]));
     }
     if exists|k: int|
-        0 <= k < values.len() && one_meets(e, own, means::Op::Eq, case, v, seq![#[trigger] values[k]]) {
+        0 <= k < values.len() && one_meets(
+            e,
+            own,
+            means::Op::Eq,
+            case,
+            v,
+            seq![#[trigger] values[k]],
+        ) {
         let k = choose|k: int|
             0 <= k < values.len() && one_meets(
                 e,
@@ -1449,8 +1458,7 @@ proof fn lemma_in_field(q: Asked, w: World, v: Value, own: Seq<Written>, all: Se
 {
     reveal(meets);
     let values = all.map_values(|of: Written| itself(of));
-    let is = |of: Written|
-        one_meets(q.env, q.own, means::Op::Eq, Case::Exact, v, seq![itself(of)]);
+    let is = |of: Written| one_meets(q.env, q.own, means::Op::Eq, Case::Exact, v, seq![itself(of)]);
     lemma_meets_each(w, Case::Exact, v, values);
     lemma_filtered(own, not_null(), is);
     assert((exists|k: int|
@@ -1462,7 +1470,9 @@ proof fn lemma_in_field(q: Asked, w: World, v: Value, own: Seq<Written>, all: Se
             v,
             seq![#[trigger] values[k]],
         )) == (exists|i: int| 0 <= i < all.len() && is(#[trigger] all[i]))) by {
-        assert forall|k: int| 0 <= k < values.len() implies #[trigger] values[k] == itself(all[k]) by {}
+        assert forall|k: int| 0 <= k < values.len() implies #[trigger] values[k] == itself(
+            all[k],
+        ) by {}
         if exists|i: int| 0 <= i < all.len() && is(#[trigger] all[i]) {
             let i = choose|i: int| 0 <= i < all.len() && is(#[trigger] all[i]);
             assert(values[i] == itself(all[i]));
@@ -1485,7 +1495,11 @@ spec fn texts_of(among: Seq<Written>, texts: Seq<Seq<char>>) -> bool {
 }
 
 /// Some text among the literals is so where one of the texts is.
-proof fn lemma_among_texts(among: Seq<Written>, texts: Seq<Seq<char>>, is: spec_fn(Seq<char>) -> bool)
+proof fn lemma_among_texts(
+    among: Seq<Written>,
+    texts: Seq<Seq<char>>,
+    is: spec_fn(Seq<char>) -> bool,
+)
     requires
         texts_of(among, texts),
     ensures
@@ -1524,17 +1538,21 @@ proof fn lemma_in_fold_field(q: Asked, w: World, v: Value, among: Seq<Written>, 
     lemma_among_texts(among, views, is);
     assert(among_of(w, Some(Case::Ascii), v, texts) == exists|k: int|
         0 <= k < views.len() && is(#[trigger] views[k])) by {
-        assert forall|k: int| 0 <= k < values.len() implies #[trigger] values[k] == Value::Str(views[k]) by {}
+        assert forall|k: int| 0 <= k < values.len() implies #[trigger] values[k] == Value::Str(
+            views[k],
+        ) by {}
         if exists|k: int| 0 <= k < views.len() && is(#[trigger] views[k]) {
             let k = choose|k: int| 0 <= k < views.len() && is(#[trigger] views[k]);
             assert(values[k] == Value::Str(views[k]));
         }
     }
     if index_finds(q, How::InFold, v, among) {
-        let i = choose|i: int| 0 <= i < among.len() && index_one(q, How::InFold, v, #[trigger] among[i]);
+        let i = choose|i: int|
+            0 <= i < among.len() && index_one(q, How::InFold, v, #[trigger] among[i]);
         assert(among[i] is Text);
     }
-    if exists|i: int| 0 <= i < among.len() && (#[trigger] among[i]) is Text && is(among[i]->Text_0) {
+    if exists|i: int|
+        0 <= i < among.len() && (#[trigger] among[i]) is Text && is(among[i]->Text_0) {
         let i = choose|i: int|
             0 <= i < among.len() && (#[trigger] among[i]) is Text && is(among[i]->Text_0);
         assert(index_one(q, How::InFold, v, among[i]));
@@ -1599,11 +1617,29 @@ proof fn lemma_patterns_kept(
         Case::Exact
     };
     let (plain, wilds) = (kept.filter(plain_one()), kept.filter(wild_one()));
-    let among_plain = among_of(w, if ascii { Some(Case::Ascii) } else { None }, v, plain);
+    let among_plain = among_of(
+        w,
+        if ascii {
+            Some(Case::Ascii)
+        } else {
+            None
+        },
+        v,
+        plain,
+    );
     let by_wild = wilds.len() > 0 && matched(w, false, ascii, v, wilds);
     let equal = |t: String| meets_in(w, case, v, t@);
     let like = |t: String| glob::is_like(v, like_shape(t@), case);
-    lemma_plain_among(w, if ascii { Some(Case::Ascii) } else { None }, v, plain);
+    lemma_plain_among(
+        w,
+        if ascii {
+            Some(Case::Ascii)
+        } else {
+            None
+        },
+        v,
+        plain,
+    );
     lemma_filtered(kept, plain_one(), equal);
     lemma_filtered(kept, wild_one(), like);
     lemma_wild_matched(w, ascii, v, wilds);
@@ -1648,7 +1684,9 @@ proof fn lemma_plain_among(w: World, case: Option<Case>, v: Value, texts: Seq<St
     };
     let values = texts.map_values(|t: String| Value::Str(t@));
     lemma_meets_each(w, of, v, values);
-    assert forall|k: int| 0 <= k < values.len() implies #[trigger] values[k] == Value::Str(texts[k]@) by {}
+    assert forall|k: int| 0 <= k < values.len() implies #[trigger] values[k] == Value::Str(
+        texts[k]@,
+    ) by {}
     if exists|k: int| 0 <= k < texts.len() && meets_in(w, of, v, (#[trigger] texts[k])@) {
         let k = choose|k: int| 0 <= k < texts.len() && meets_in(w, of, v, (#[trigger] texts[k])@);
         assert(values[k] == Value::Str(texts[k]@));
@@ -1682,9 +1720,8 @@ proof fn lemma_kept_index(
     let kept_found = |t: Seq<char>| (how is Is || t.len() > 0) && found(t);
     lemma_filtered(texts, kept_text(how is Is), found);
     lemma_among_texts(among, texts, kept_found);
-    if exists|i: int| 0 <= i < texts.len() && kept_text(how is Is)(#[trigger] texts[i]) && found(
-        texts[i],
-    ) {
+    if exists|i: int|
+        0 <= i < texts.len() && kept_text(how is Is)(#[trigger] texts[i]) && found(texts[i]) {
         let i = choose|i: int|
             0 <= i < texts.len() && kept_text(how is Is)(#[trigger] texts[i]) && found(texts[i]);
         assert(kept_found(texts[i]));
@@ -1703,9 +1740,8 @@ proof fn lemma_kept_index(
         assert(found(texts[k]) == index_like(q, how, v, t));
         assert(kept_found(texts[k]));
     }
-    if exists|i: int| 0 <= i < among.len() && (#[trigger] among[i]) is Text && kept_found(
-        among[i]->Text_0,
-    ) {
+    if exists|i: int|
+        0 <= i < among.len() && (#[trigger] among[i]) is Text && kept_found(among[i]->Text_0) {
         let i = choose|i: int|
             0 <= i < among.len() && (#[trigger] among[i]) is Text && kept_found(among[i]->Text_0);
         let t = among[i]->Text_0;
@@ -1725,7 +1761,9 @@ proof fn lemma_patterns_index(among: Seq<Written>, texts: Seq<Seq<char>>)
             0 <= i < among.len() && (#[trigger] among[i]) is Text ==> exists|k: int|
                 0 <= k < texts.len() && #[trigger] texts[k] == among[i]->Text_0,
 {
-    assert forall|i: int| 0 <= i < among.len() && (#[trigger] among[i]) is Text implies exists|k: int|
+    assert forall|i: int| 0 <= i < among.len() && (#[trigger] among[i]) is Text implies exists|
+        k: int,
+    |
         0 <= k < texts.len() && #[trigger] texts[k] == among[i]->Text_0 by {
         let t = among[i]->Text_0;
         lemma_among_texts(among, texts, |s: Seq<char>| s == t);
@@ -1777,9 +1815,8 @@ proof fn lemma_pattern_field(
     } else {
         Case::Ascii
     };
-    assert forall|k: int| 0 <= k < kept.len() implies found((#[trigger] kept[k])@) == (if has_wildcard(
-        kept[k]@,
-    ) {
+    assert forall|k: int| 0 <= k < kept.len() implies found((#[trigger] kept[k])@) == (
+    if has_wildcard(kept[k]@) {
         glob::is_like(v, like_shape(kept[k]@), case)
     } else {
         meets_in(w, case, v, kept[k]@)
@@ -1881,7 +1918,8 @@ proof fn lemma_minus_read(kind: Kind, among: Seq<Written>, read: Seq<Literal>)
         assert(written_minus(meant(read)[i]));
     }
     if exists|i: int| 0 <= i < meant(read).len() && written_minus(#[trigger] meant(read)[i]) {
-        let i = choose|i: int| 0 <= i < meant(read).len() && written_minus(#[trigger] meant(read)[i]);
+        let i = choose|i: int|
+            0 <= i < meant(read).len() && written_minus(#[trigger] meant(read)[i]);
         assert(is_minus_nought(read[i]));
     }
     if kind is Unknown {
@@ -1891,7 +1929,14 @@ proof fn lemma_minus_read(kind: Kind, among: Seq<Written>, read: Seq<Literal>)
 }
 
 /// The literals that are left beside a field find what `in` of the list does.
-proof fn lemma_in_read(q: Asked, w: World, v: Value, kind: Kind, among: Seq<Written>, read: Seq<Literal>)
+proof fn lemma_in_read(
+    q: Asked,
+    w: World,
+    v: Value,
+    kind: Kind,
+    among: Seq<Written>,
+    read: Seq<Literal>,
+)
     requires
         q.env == w.env,
         q.own == w.module.tokenizers,
@@ -1973,7 +2018,9 @@ proof fn lemma_map_filter<T>(s: Seq<T>, f: spec_fn(T) -> T, keep: spec_fn(T) -> 
         assert(out.drop_last() =~= less.map_values(f));
         assert(out.last() == f(x));
         assert(keep(f(x)) == keep(x));
-        assert(less.filter(keep).push(x).map_values(f) =~= less.filter(keep).map_values(f).push(f(x)));
+        assert(less.filter(keep).push(x).map_values(f) =~= less.filter(keep).map_values(f).push(
+            f(x),
+        ));
     } else {
         assert(s.filter(keep).map_values(f) =~= s.map_values(f).filter(keep));
     }
@@ -2088,14 +2135,18 @@ spec fn asked_as(
     &&& !every ==> asks_field(how, values, texts)
     &&& every ==> forall|q: Asked, w: World, at: Scope, whole: Expr|
         #![trigger lower.fits(q, w, at), lower.merged.is_of(whole)]
-        lower.fits(q, w, at) && lower.merged.is_of(whole) ==> !boxed_list(q, whole, how, left, values) && !listed_box(
+        lower.fits(q, w, at) && lower.merged.is_of(whole) ==> !boxed_list(
             q,
+            whole,
             how,
             left,
             values,
-        ) && finds_in_field(q, how, left, listed_literals(values)) == there(
-            value_of(q, field_name(left)),
-        )
+        ) && !listed_box(q, how, left, values) && finds_in_field(
+            q,
+            how,
+            left,
+            listed_literals(values),
+        ) == there(value_of(q, field_name(left)))
     &&& takes(how, values) ==> falsy == false_of_null(how, listed_literals(values))
 }
 
@@ -2110,9 +2161,9 @@ proof fn lemma_takes_texts(how: How, values: Seq<Expr>, texts: Seq<String>)
     ensures
         takes(how, values),
 {
-    assert forall|i: int| 0 <= i < values.len() implies (literal_in(#[trigger] values[i]) matches Some(
-        x,
-    ) && (how is In || x is Text || x is Null)) || listed_null(values[i]) by {
+    assert forall|i: int| 0 <= i < values.len() implies (literal_in(
+        #[trigger] values[i],
+    ) matches Some(x) && (how is In || x is Text || x is Null)) || listed_null(values[i]) by {
         let among = listed_literals(values);
         assert(among[i] is Text || among[i] is Null);
     }
@@ -2190,8 +2241,9 @@ proof fn lemma_in_arm(
 {
     let among = listed_literals(values);
     assert(takes(How::In, values)) by {
-        assert forall|i: int| 0 <= i < values.len() implies (literal_in(#[trigger] values[i]) is Some)
-            || listed_null(values[i]) by {}
+        assert forall|i: int| 0 <= i < values.len() implies (literal_in(
+            #[trigger] values[i],
+        ) is Some) || listed_null(values[i]) by {}
     }
     assert(bare(q, left) == left);
     let own = field_kind(q, field_name(left), type_in(q, left));
@@ -2359,7 +2411,8 @@ proof fn lemma_regex_arm(
     lemma_takes_texts(how, values, texts);
     assert(bare(q, left) == left);
     assert(views == patterns_in(among));
-    if !(texts.len() == 1 || forall|i: int| 0 <= i < texts.len() ==> (#[trigger] texts[i])@.len() > 0) {
+    if !(texts.len() == 1 || forall|i: int|
+        0 <= i < texts.len() ==> (#[trigger] texts[i])@.len() > 0) {
         let i = choose|i: int| 0 <= i < texts.len() && !((#[trigger] texts[i])@.len() > 0);
         assert(views[i].len() == 0);
         assert(empty_beside(views));
@@ -2371,22 +2424,34 @@ proof fn lemma_regex_arm(
 /// what the field is found to have.
 spec fn says_listed(lower: Lower, how: How, left: Expr, values: Seq<Expr>, r: Looked) -> bool {
     match r {
-        Looked::Boxed { constant } => !constant && forall|q: Asked, w: World, at: Scope, whole: Expr|
+        Looked::Boxed { constant } => !constant && forall|
+            q: Asked,
+            w: World,
+            at: Scope,
+            whole: Expr,
+        |
             #![trigger lower.fits(q, w, at), lower.merged.is_of(whole)]
-            lower.fits(q, w, at) && lower.merged.is_of(whole) ==> boxed_list(q, whole, how, left, values) || listed_box(
+            lower.fits(q, w, at) && lower.merged.is_of(whole) ==> boxed_list(
                 q,
+                whole,
                 how,
                 left,
                 values,
-            ),
+            ) || listed_box(q, how, left, values),
         Looked::Holds(p) => forall|q: Asked, w: World, at: Scope, whole: Expr|
             #![trigger lower.fits(q, w, at), lower.merged.is_of(whole)]
-            lower.fits(q, w, at) && lower.merged.is_of(whole) ==> !boxed_list(q, whole, how, left, values) && !listed_box(
+            lower.fits(q, w, at) && lower.merged.is_of(whole) ==> !boxed_list(
                 q,
+                whole,
                 how,
                 left,
                 values,
-            ) && true_when(w, p, at, finds_in_field(q, how, left, listed_literals(values))),
+            ) && !listed_box(q, how, left, values) && true_when(
+                w,
+                p,
+                at,
+                finds_in_field(q, how, left, listed_literals(values)),
+            ),
     }
 }
 
@@ -2461,20 +2526,30 @@ proof fn lemma_in_all(
         Looked::Boxed { constant } => {
             assert forall|q: Asked, w: World, at: Scope, whole: Expr|
                 #![trigger lower.fits(q, w, at), lower.merged.is_of(whole)]
-                lower.fits(q, w, at) && lower.merged.is_of(whole) implies listed_box(q, How::In, left, values) by {
+                lower.fits(q, w, at) && lower.merged.is_of(whole) implies listed_box(
+                q,
+                How::In,
+                left,
+                values,
+            ) by {
                 lemma_in_arm(q, w, whole, left, values, kind, all);
             }
         },
         Looked::Holds(p) => {
             assert forall|q: Asked, w: World, at: Scope, whole: Expr|
                 #![trigger lower.fits(q, w, at), lower.merged.is_of(whole)]
-                lower.fits(q, w, at) && lower.merged.is_of(whole) implies !boxed_list(q, whole, How::In, left, values)
-                    && !listed_box(q, How::In, left, values) && true_when(
-                    w,
-                    p,
-                    at,
-                    finds_in_field(q, How::In, left, listed_literals(values)),
-                ) by {
+                lower.fits(q, w, at) && lower.merged.is_of(whole) implies !boxed_list(
+                q,
+                whole,
+                How::In,
+                left,
+                values,
+            ) && !listed_box(q, How::In, left, values) && true_when(
+                w,
+                p,
+                at,
+                finds_in_field(q, How::In, left, listed_literals(values)),
+            ) by {
                 lemma_in_arm(q, w, whole, left, values, kind, all);
                 let v = value_of(q, field_name(left));
                 assert(worth(w, term, at, v));
@@ -2513,17 +2588,18 @@ proof fn lemma_fold_all(
     };
     assert forall|q: Asked, w: World, at: Scope, whole: Expr|
         #![trigger lower.fits(q, w, at), lower.merged.is_of(whole)]
-        lower.fits(q, w, at) && lower.merged.is_of(whole) implies !boxed_list(q, whole, How::InFold, left, values) && !listed_box(
-            q,
-            How::InFold,
-            left,
-            values,
-        ) && true_when(
-            w,
-            p,
-            at,
-            finds_in_field(q, How::InFold, left, listed_literals(values)),
-        ) by {
+        lower.fits(q, w, at) && lower.merged.is_of(whole) implies !boxed_list(
+        q,
+        whole,
+        How::InFold,
+        left,
+        values,
+    ) && !listed_box(q, How::InFold, left, values) && true_when(
+        w,
+        p,
+        at,
+        finds_in_field(q, How::InFold, left, listed_literals(values)),
+    ) by {
         let v = value_of(q, field_name(left));
         assert(worth(w, term, at, v));
         lemma_fold_arm(q, w, v, whole, left, values, texts);
@@ -2584,12 +2660,18 @@ proof fn lemma_pattern_all(
     };
     assert forall|q: Asked, w: World, at: Scope, whole: Expr|
         #![trigger lower.fits(q, w, at), lower.merged.is_of(whole)]
-        lower.fits(q, w, at) && lower.merged.is_of(whole) implies !boxed_list(q, whole, how, left, values) && !listed_box(
-            q,
-            how,
-            left,
-            values,
-        ) && true_when(w, p, at, finds_in_field(q, how, left, listed_literals(values))) by {
+        lower.fits(q, w, at) && lower.merged.is_of(whole) implies !boxed_list(
+        q,
+        whole,
+        how,
+        left,
+        values,
+    ) && !listed_box(q, how, left, values) && true_when(
+        w,
+        p,
+        at,
+        finds_in_field(q, how, left, listed_literals(values)),
+    ) by {
         let v = value_of(q, field_name(left));
         assert(worth(w, term, at, v));
         lemma_pattern_arm(q, w, v, whole, how, left, values, texts, kept);
@@ -2633,9 +2715,8 @@ proof fn lemma_regex_all(
                 v: Value,
             |
                 #![trigger worth(w, term, at, v), index_regex(q, how is RegexFold, v, text_views(texts))]
-                q.env == w.env && q.own == w.module.tokenizers && worth(w, term, at, v)
-                    && (texts.len() == 0 || !matches_all(union_of(text_views(texts))))
-                    ==> true_when(
+                q.env == w.env && q.own == w.module.tokenizers && worth(w, term, at, v) && (
+                texts.len() == 0 || !matches_all(union_of(text_views(texts)))) ==> true_when(
                     w,
                     p,
                     at,
@@ -2649,7 +2730,12 @@ proof fn lemma_regex_all(
         None => {
             assert forall|q: Asked, w: World, at: Scope, whole: Expr|
                 #![trigger lower.fits(q, w, at), lower.merged.is_of(whole)]
-                lower.fits(q, w, at) && lower.merged.is_of(whole) implies listed_box(q, how, left, values) by {
+                lower.fits(q, w, at) && lower.merged.is_of(whole) implies listed_box(
+                q,
+                how,
+                left,
+                values,
+            ) by {
                 let v = value_of(q, field_name(left));
                 lemma_regex_arm(q, w, v, whole, how, left, values, texts);
             }
@@ -2657,17 +2743,18 @@ proof fn lemma_regex_all(
         Some(p) => {
             assert forall|q: Asked, w: World, at: Scope, whole: Expr|
                 #![trigger lower.fits(q, w, at), lower.merged.is_of(whole)]
-                lower.fits(q, w, at) && lower.merged.is_of(whole) implies !boxed_list(q, whole, how, left, values) && !listed_box(
-                    q,
-                    how,
-                    left,
-                    values,
-                ) && true_when(
-                    w,
-                    p,
-                    at,
-                    finds_in_field(q, how, left, listed_literals(values)),
-                ) by {
+                lower.fits(q, w, at) && lower.merged.is_of(whole) implies !boxed_list(
+                q,
+                whole,
+                how,
+                left,
+                values,
+            ) && !listed_box(q, how, left, values) && true_when(
+                w,
+                p,
+                at,
+                finds_in_field(q, how, left, listed_literals(values)),
+            ) by {
                 let v = value_of(q, field_name(left));
                 assert(worth(w, term, at, v));
                 lemma_regex_arm(q, w, v, whole, how, left, values, texts);
@@ -2710,10 +2797,11 @@ proof fn lemma_read_from(
             ),
         literals matches Some(all) ==> match texts {
             Some(texts) => text_views(texts@) == patterns_in(meant(all@)) && forall|i: int|
-                0 <= i < all@.len() ==> (#[trigger] all@[i]).means() is Text || all@[i].means() is Null,
+                0 <= i < all@.len() ==> (#[trigger] all@[i]).means() is Text
+                    || all@[i].means() is Null,
             None => exists|i: int|
-                0 <= i < all@.len() && !((#[trigger] all@[i]).means() is Text)
-                    && !(all@[i].means() is Null),
+                0 <= i < all@.len() && !((#[trigger] all@[i]).means() is Text) && !(
+                all@[i].means() is Null),
         },
     ensures
         read_from(values, literals, texts),
@@ -2729,7 +2817,9 @@ proof fn lemma_read_from(
         }
         if texts is Some {
             assert forall|i: int| 0 <= i < listed_literals(values).len() implies (
-            #[trigger] listed_literals(values)[i]) is Text || listed_literals(values)[i] is Null by {
+            #[trigger] listed_literals(values)[i]) is Text || listed_literals(
+                values,
+            )[i] is Null by {
                 assert(listed_literals(values)[i] == all@[i].means());
             }
         } else {
@@ -2781,14 +2871,18 @@ proof fn lemma_asked_as(
     if every {
         assert forall|q: Asked, w: World, at: Scope, whole: Expr|
             #![trigger lower.fits(q, w, at), lower.merged.is_of(whole)]
-            lower.fits(q, w, at) && lower.merged.is_of(whole) implies !boxed_list(q, whole, how, left, values) && !listed_box(
-                q,
-                how,
-                left,
-                values,
-            ) && finds_in_field(q, how, left, listed_literals(values)) == there(
-                value_of(q, field_name(left)),
-            ) by {
+            lower.fits(q, w, at) && lower.merged.is_of(whole) implies !boxed_list(
+            q,
+            whole,
+            how,
+            left,
+            values,
+        ) && !listed_box(q, how, left, values) && finds_in_field(
+            q,
+            how,
+            left,
+            listed_literals(values),
+        ) == there(value_of(q, field_name(left))) by {
             lemma_every_value(q, whole, how, left, values, texts->0@);
         }
     }
@@ -2808,8 +2902,8 @@ proof fn lemma_false_of_null(how: How, among: Seq<Written>, texts: Seq<String>)
         forall|i: int| 0 <= i < among.len() ==> (#[trigger] among[i]) == Written::Text(texts[i]@),
     ensures
         false_of_null(how, among) == match how {
-            How::Regex => texts.len() > 0 && matches_all(union_of(text_views(texts)))
-                || texts.len() == 1 && one_text_in(texts[0]@) is Some,
+            How::Regex => texts.len() > 0 && matches_all(union_of(text_views(texts))) || texts.len()
+                == 1 && one_text_in(texts[0]@) is Some,
             How::RegexFold => texts.len() > 0 && matches_all(union_of(text_views(texts))),
             _ => forall|i: int|
                 0 <= i < texts.len() ==> all_stars((#[trigger] texts[i])@) || how is Like && exact(
@@ -2947,9 +3041,9 @@ proof fn lemma_falsy(
         },
 {
     let among = listed_literals(values);
-    assert forall|i: int| 0 <= i < values.len() implies (literal_in(#[trigger] values[i]) matches Some(
-        Written::Text(_),
-    )) by {
+    assert forall|i: int| 0 <= i < values.len() implies (literal_in(
+        #[trigger] values[i],
+    ) matches Some(Written::Text(_))) by {
         assert(!listed_null(values[i]));
         if literal_in(values[i]) == Some(Written::Null) {
             lemma_written_null(values[i]);
@@ -2978,7 +3072,12 @@ proof fn lemma_falsy(
     assert(patterns_in(among) =~= among.map_values(|of: Written| of->Text_0)) by {
         assert((|of: Written| of is Text) =~= keep);
     }
-    assert forall|i: int| 0 <= i < among.len() implies (#[trigger] among[i]) == Written::Text(all[i]@) by {
+    assert forall|i: int| 0 <= i < among.len() implies (#[trigger] among[i]) == Written::Text(
+        all[i]@,
+    ) by {
+        assert(text_views(all) == patterns_in(among));
+        assert(patterns_in(among).len() == among.len());
+        assert(text_views(all).len() == all.len());
         assert(text_views(all)[i] == all[i]@);
         assert(patterns_in(among)[i] == among[i]->Text_0);
     }
@@ -3001,7 +3100,11 @@ proof fn lemma_of_nothing(q: Asked, whole: Expr, node: Expr)
     assert forall|i: int| 0 <= i < among.len() implies (#[trigger] among[i]) is Null by {
         assert(listed_null(values@[i]));
     }
-    assert(meaning::conditions::answer(q, whole, node) == meaning::conditions::listing(q, whole, node));
+    assert(meaning::conditions::answer(q, whole, node) == meaning::conditions::listing(
+        q,
+        whole,
+        node,
+    ));
 }
 
 /// A field asked of the index, also as `+f` and `string(f)`, answers as a list of
@@ -3040,7 +3143,11 @@ proof fn lemma_field_listing(q: Asked, whole: Expr, node: Expr, left: Expr)
         assert(computed(q, *of, none) is Missing);
         assert(constant(q, *of) is Missing);
     }
-    assert(meaning::conditions::answer(q, whole, node) == meaning::conditions::listing(q, whole, node));
+    assert(meaning::conditions::answer(q, whole, node) == meaning::conditions::listing(
+        q,
+        whole,
+        node,
+    ));
 }
 
 /// What is asked as a field reads that field alone, and a script stops on it
@@ -3332,8 +3439,8 @@ proof fn lemma_listed_end(
         kept.has matches Some(has) ==> forall|q: Asked, w: World, at: Scope|
             #![trigger lower.fits(q, w, at)]
             lower.fits(q, w, at) ==> true_when(w, has, at, is_mapped(q, field_name(left))),
-        forall|w: World, at: Scope, a: Option<bool>|
-            #[trigger] answers(w, kept, at, a) ==> answers(w, r, at, turned_answer(a, negate)),
+        forall|w: World, at: Scope, a: Option<bool>| #[trigger]
+            answers(w, kept, at, a) ==> answers(w, r, at, turned_answer(a, negate)),
     ensures
         forall|q: Asked, w: World, at: Scope, whole: Expr|
             #![trigger lower.fits(q, w, at), lower.merged.is_of(whole)]
@@ -3347,11 +3454,11 @@ proof fn lemma_listed_end(
     assert forall|q: Asked, w: World, at: Scope, whole: Expr|
         #![trigger lower.fits(q, w, at), lower.merged.is_of(whole)]
         lower.fits(q, w, at) && lower.merged.is_of(whole) implies answers(
-            w,
-            r,
-            at,
-            field_answer(q, whole, lower.asking, how, left, values, negate),
-        ) by {
+        w,
+        r,
+        at,
+        field_answer(q, whole, lower.asking, how, left, values, negate),
+    ) by {
         assert(!boxed_list(q, whole, how, left, values) && !listed_box(q, how, left, values));
         assert(takes(how, values));
         if !is_mapped(q, field_name(left)) {
@@ -3398,8 +3505,8 @@ spec fn read_from(
         0 <= i < values.len() && literal_in(#[trigger] values[i]) is None && !listed_null(values[i])
     &&& texts matches Some(texts) ==> texts_of(listed_literals(values), text_views(texts@))
     &&& texts is None && literals is Some ==> exists|i: int|
-        0 <= i < values.len() && !((#[trigger] listed_literals(values)[i]) is Text)
-            && !(listed_literals(values)[i] is Null)
+        0 <= i < values.len() && !((#[trigger] listed_literals(values)[i]) is Text) && !(
+        listed_literals(values)[i] is Null)
 }
 
 } // verus!
@@ -3418,6 +3525,7 @@ impl Lower<'_> {
                     && old(self).merged.is_of(whole)
                     ==> answers(w, r, at, meaning::conditions::answer(q, whole, node)),
     )]
+    #[expect(clippy::too_many_lines, reason = "most of them are its proof")]
     pub(super) fn predicate(
         &mut self,
         left: &Expr,
@@ -3680,6 +3788,11 @@ impl Lower<'_> {
                     field_answer(q, whole, old(self).asking, how, *left, values@, negate),
                 ),
     )]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "what `predicate` found of the list"
+    )]
+    #[expect(clippy::too_many_lines, reason = "most of them are its proof")]
     fn listed_by(
         &mut self,
         left: &Expr,
@@ -3834,6 +3947,10 @@ impl Lower<'_> {
                     && old(self).merged.is_of(whole)
                     ==> answers(w, r, at, meaning::conditions::answer(q, whole, node)),
     )]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "what `predicate` found of the list"
+    )]
     fn listed_computed(
         &mut self,
         left: &Expr,
@@ -3881,7 +3998,7 @@ impl Lower<'_> {
     }
 
     /// Whether a value is among some, by an operator.
-        #[verus_spec(r =>
+    #[verus_spec(r =>
         requires
             read_from(values@, literals, texts),
             left.says is Field ==> asks_field(how, values@, texts),
@@ -3899,6 +4016,7 @@ impl Lower<'_> {
                 &&& says_listed(*old(self), how, *left, values@, r)
             },
     )]
+    #[expect(clippy::too_many_lines, reason = "most of them are its proof")]
     fn looked_up(
         &mut self,
         left: &Expr,
@@ -4008,10 +4126,10 @@ impl Lower<'_> {
                 }
                 r
             }
-            (_, literals, texts) => {
+            (_, _literals, _texts) => {
                 proof! {
                     if left.says is Field && old(self).reads.script is None {
-                        lemma_boxed_all(*old(self), how, *left, values@, literals, texts);
+                        lemma_boxed_all(*old(self), how, *left, values@, _literals, _texts);
                     }
                 }
                 Looked::Boxed { constant: false }
@@ -4044,6 +4162,10 @@ impl Lower<'_> {
                         ==> true_when(w, p, at, found_in(q, kind, v, meant(all@))),
             },
     )]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "what `looked_up` computed of the list"
+    )]
     fn looked_in(
         &mut self,
         left: &Expr,
@@ -4055,10 +4177,8 @@ impl Lower<'_> {
         script: bool,
     ) -> Looked {
         // In an `or` it makes `==` of one value.
-        if script && self.merged.ored && one_literal(all) {
-            if self.another_among(left, values) {
-                return Looked::Boxed { constant: true };
-            }
+        if script && self.merged.ored && one_literal(all) && self.another_among(left, values) {
+            return Looked::Boxed { constant: true };
         }
         let signed = zeros.is_some();
         let Some(read) = left_beside(all, script, signed, kind) else {
@@ -4199,8 +4319,7 @@ impl Lower<'_> {
                 }
                 assert(views.len() == 0 || !matches_all(union_of(views)) ==> asks_each(views));
             }
-            let r = index_expressions(of, case, texts);
-            r
+            index_expressions(of, case, texts)
         } else {
             script_expressions(of, case, texts)
         }
