@@ -180,15 +180,17 @@ impl Lower<'_> {
                     && node.at == old(self).asking && old(self).fits(q, w, at)
                     && old(self).merged.is_of(whole)
                     ==> answers(w, r, at, meaning::conditions::answer(q, whole, node)),
-        decreases holder, 0nat,
+        decreases holder, 1nat,
     )]
     pub(super) fn comparison(&mut self, left: &Expr, sign: Sign, right: &Expr) -> Cond {
         // `5 < n` is `n > 5`.
         if reads_a_field(right) && !reads_a_field(left) {
+            proof_with! { Ghost(holder) }
             let r = self.sided(right, mirrored(sign), left);
             proof! { lemma_as_written(*old(self), r, *left, sign, *right, *right, meaning::conditions::mirrored(sign), *left); }
             r
         } else {
+            proof_with! { Ghost(holder) }
             let r = self.sided(left, sign, right);
             proof! { lemma_as_written(*old(self), r, *left, sign, *right, *left, sign, *right); }
             r
@@ -197,11 +199,15 @@ impl Lower<'_> {
 
     /// The same with the field on the left, where one side alone reads one.
     #[verus_spec(r =>
+        with Ghost(holder): Ghost<Expr>
         requires
+            is_smaller_than(*left, holder),
+            is_smaller_than(*right, holder),
             names_a_field(*right) ==> names_a_field(*left),
         ensures
             followed(*old(self), *final(self)),
             sides(*old(self), r, *left, sign, *right),
+        decreases holder, 0nat,
     )]
     fn sided(&mut self, left: &Expr, sign: Sign, right: &Expr) -> Cond {
         if reads_a_field(right) {
@@ -641,7 +647,7 @@ impl Lower<'_> {
         ensures
             followed(*old(self), *final(self)),
             beside_condition(*old(self), r, *condition, sign, *other),
-        decreases condition, 6nat,
+        decreases condition, 7nat,
     )]
     fn condition_beside(&mut self, condition: &Expr, sign: Sign, other: &Expr) -> Cond {
         let equality = matches!(sign, Sign::Eq | Sign::Ne);

@@ -14,7 +14,7 @@ use super::nulls::{
 use super::script::{all_optional, some_sure, views, went_on, with_field};
 #[cfg(verus_keep_ghost)]
 use super::shape::{any_mapped, lemma_names, lemma_sure_mapped, lemma_unmapped, null_before};
-use super::shape::{calculation, is_condition, is_remainder, reads_a_sure_field};
+use super::shape::{calculation, is_remainder, reads_a_sure_field};
 #[cfg(verus_keep_ghost)]
 use super::truth_of;
 use super::{Cond, Left, Lower, fields_in, is_field, literal_of, names_of, reads_a_field};
@@ -23,10 +23,10 @@ use crate::eql::meaning::Asked;
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::conditions::{
     Nulled, absent, anywhere, bare, boxed_run, computed_beside, constant, double_typed, unordered,
-    has_null as nulls_within, has_run, is_condition as is_truth, is_joined, is_order,
+    has_null as nulls_within, has_run, is_condition as is_truth, is_order,
     is_remainder as remainder, is_run, is_zero_written, mapped_in, minus_zero_unknown,
     moves_dividend, moves_factor, named_beside_null, names_on_the_way, nulled, nulled_run,
-    of_condition, of_values, plain_numbers, planned, planned_null, settled, text_of_sign,
+    of_values, plain_numbers, planned, planned_null, text_of_sign,
     twice_box, unknown_under_string, unsure_order, unsure_sum, whole,
 };
 #[cfg(verus_keep_ghost)]
@@ -55,7 +55,7 @@ use crate::told::{
 use crate::words::Truth;
 #[cfg(verus_keep_ghost)]
 use opentide_core::ByteSpan;
-use opentide_eql::reading::{Calc, Expr, How, Says, Sign};
+use opentide_eql::reading::{Calc, Expr, Says, Sign};
 #[cfg(verus_keep_ghost)]
 use opentide_eql::reading::{lemma_parts_smaller, parts_of};
 #[cfg(verus_keep_ghost)]
@@ -76,23 +76,18 @@ impl Lower<'_> {
     /// index is asked for a range without an end. Elasticsearch takes the whole
     /// numbers of a sum to the other side first, and fails the query where it
     /// would take a factor there. What else is computed is not before or after
-    /// `null`, and nor is a condition.
+    /// `null`.
     #[verus_spec(r =>
         requires
             null_before(*null),
             !names_a_field(*null),
-            is_truth(*of) ==> null.says is Null,
-            is_truth(*of) ==> !(names_a_field(*of) && anywhere(*of, is_joined())),
+            !is_truth(*of),
             is_order(sign),
             followable(*old(self), *of, sign, *null),
             !unordered(*of, sign),
         ensures
             followed(*old(self), *final(self)),
-            !is_truth(*of) ==> compares(*old(self), r, *of, sign, *null),
-            is_truth(*of) ==> forall|q: Asked, w: World, at: Scope, whole: Expr|
-                #![trigger answers(w, r, at, of_condition(q, whole, old(self).asking, *of, sign, *null))]
-                old(self).fits(q, w, at) && old(self).merged.is_of(whole)
-                    ==> answers(w, r, at, of_condition(q, whole, old(self).asking, *of, sign, *null)),
+            compares(*old(self), r, *of, sign, *null),
     )]
     pub(super) fn before_null(&mut self, of: &Expr, sign: Sign, null: &Expr) -> Cond {
         if !reads_a_field(of) {
@@ -103,26 +98,11 @@ impl Lower<'_> {
             }
             return r;
         }
-        if is_condition(of) {
-            self.unasked(of);
-            proof! {
-                assert forall|q: Asked, w: World, at: Scope| #[trigger] old(self).fits(q, w, at)
-                    implies self.fits(q, w, at) by {}
-            }
-            // Elasticsearch knows `in` of nothing but `null` when it plans.
-            let r = if in_nothing_but_null(of) {
-                Cond::none()
-            } else {
-                self.false_where_mapped(of)
-            };
-            proof! { lemma_condition_before(*old(self), r, *of, sign, *null); }
-            return r;
-        }
         let r = self.before_value(of, sign, null);
         r
     }
 
-    /// The same of a side that is no condition and reads a field.
+    /// The same of a side that reads a field.
     #[verus_spec(r =>
         requires
             null_before(*null),
@@ -607,37 +587,6 @@ impl Lower<'_> {
     }
 }
 
-/// Whether it is `in` of nothing but `null`, of what is no condition.
-#[verus_spec(r => ensures r == nothing_but_null(*node))]
-fn in_nothing_but_null(node: &Expr) -> bool {
-    let Says::Among {
-        of, how, values, ..
-    } = &node.says
-    else {
-        return false;
-    };
-    if !matches!(how, How::In) || is_condition(of) {
-        return false;
-    }
-    let mut n = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            n <= values@.len(),
-            forall|i: int| 0 <= i < n ==> (#[trigger] values@[i]).says is Null,
-            nothing_but_null(*node) == (forall|i: int|
-                0 <= i < values@.len() ==> (#[trigger] values@[i]).says is Null),
-        decreases values@.len() - n,
-    ))]
-    while n < values.len() {
-        if !matches!(values[n].says, Says::Null) {
-            proof! { assert(!(values@[n as int].says is Null)); }
-            return false;
-        }
-        n += 1;
-    }
-    true
-}
-
 /// Whether there is arithmetic in it.
 #[verus_spec(r =>
     ensures
@@ -677,14 +626,6 @@ fn has_arithmetic(node: &Expr) -> bool {
 verus! {
 
 // The order of a side beside `null` -----------------------------------------
-/// Whether it is `in` of nothing but `null`, of what is no condition.
-pub(super) open spec fn nothing_but_null(of: Expr) -> bool {
-    of.says matches Says::Among { of: x, how, values, .. } && how is In && !is_truth(*x) && forall|
-        i: int,
-    |
-        0 <= i < values@.len() ==> (#[trigger] values@[i]).says is Null
-}
-
 /// The operators of a run, the arguments of a call and its name, and what is
 /// under a sign.
 pub(super) open spec fn ops_of(of: Expr) -> Seq<(Calc, Expr)> {
@@ -1728,46 +1669,23 @@ proof fn lemma_nameless_before(old: Lower, r: Cond, of: Expr, sign: Sign, null: 
     requires
         null_before(null),
         !names_a_field(null),
-        is_truth(of) ==> null.says is Null,
+        !is_truth(of),
         is_order(sign),
         !names_a_field(of),
         followable(old, of, sign, null),
         forall|w: World, at: Scope| #[trigger] answers(w, r, at, None),
     ensures
-        !is_truth(of) ==> compares(old, r, of, sign, null),
-        is_truth(of) ==> forall|q: Asked, w: World, at: Scope, whole: Expr|
-            #![trigger answers(w, r, at, of_condition(q, whole, old.asking, of, sign, null))]
-            old.fits(q, w, at) && old.merged.is_of(whole) ==> answers(
-                w,
-                r,
-                at,
-                of_condition(q, whole, old.asking, of, sign, null),
-            ),
+        compares(old, r, of, sign, null),
 {
-    if is_truth(of) {
-        assert forall|q: Asked, w: World, at: Scope, whole: Expr|
-            #![trigger answers(w, r, at, of_condition(q, whole, old.asking, of, sign, null))]
-            old.fits(q, w, at) && old.merged.is_of(whole) implies answers(
-            w,
-            r,
-            at,
-            of_condition(q, whole, old.asking, of, sign, null),
-        ) by {
-            lemma_nameless_settled(q, whole, of);
-            lemma_planned_as_null(null);
-            assert(of_condition(q, whole, old.asking, of, sign, null) is None);
-        }
-    } else {
-        assert forall|q: Asked, w: World, at: Scope, whole: Expr|
-            #![trigger answers(w, r, at, of_values(q, whole, old.asking, of, sign, null))]
-            old.fits(q, w, at) && old.merged.is_of(whole) implies answers(
-            w,
-            r,
-            at,
-            of_values(q, whole, old.asking, of, sign, null),
-        ) by {
-            lemma_nameless_values(q, whole, old.asking, of, sign, null);
-        }
+    assert forall|q: Asked, w: World, at: Scope, whole: Expr|
+        #![trigger answers(w, r, at, of_values(q, whole, old.asking, of, sign, null))]
+        old.fits(q, w, at) && old.merged.is_of(whole) implies answers(
+        w,
+        r,
+        at,
+        of_values(q, whole, old.asking, of, sign, null),
+    ) by {
+        lemma_nameless_values(q, whole, old.asking, of, sign, null);
     }
 }
 
@@ -1792,78 +1710,6 @@ proof fn lemma_nameless_values(q: Asked, whole: Expr, at: ByteSpan, of: Expr, si
     }
     assert(!mapped_in(q, null)) by {
         lemma_nameless_unmapped(q, null);
-    }
-}
-
-/// What reads no field is known when it is planned.
-proof fn lemma_nameless_settled(q: Asked, whole: Expr, c: Expr)
-    requires
-        !names_a_field(c),
-    ensures
-        settled(q, whole, c),
-    decreases c,
-{
-    lemma_names(c);
-    lemma_parts_smaller(c);
-    lemma_nameless_unmapped(q, c);
-    match c.says {
-        Says::And(all) | Says::Or(all) => {
-            assert(parts_of(c) =~= all@);
-            assert forall|i: int| 0 <= i < all@.len() implies settled(q, whole, #[trigger] all@[i]) by {
-                assert(parts_of(c)[i] == all@[i]);
-                lemma_nameless_settled(q, whole, all@[i]);
-            }
-        },
-        Says::Not(x) => {
-            assert(parts_of(c) =~= seq![*x]);
-            assert(parts_of(c)[0] == *x);
-            lemma_nameless_settled(q, whole, *x);
-        },
-        _ => {},
-    }
-}
-
-/// A condition that names a field and is not joined to another.
-proof fn lemma_condition_before(old: Lower, r: Cond, of: Expr, sign: Sign, null: Expr)
-    requires
-        null.says is Null,
-        is_order(sign),
-        is_truth(of),
-        names_a_field(of),
-        !anywhere(of, is_joined()),
-        forall|q: Asked, w: World, at: Scope|
-            #![trigger old.fits(q, w, at)]
-            old.fits(q, w, at) ==> answers(
-                w,
-                r,
-                at,
-                if !nothing_but_null(of) && mapped_in(q, of) {
-                    Some(false)
-                } else {
-                    None
-                },
-            ),
-    ensures
-        forall|q: Asked, w: World, at: Scope, whole: Expr|
-            #![trigger answers(w, r, at, of_condition(q, whole, old.asking, of, sign, null))]
-            old.fits(q, w, at) && old.merged.is_of(whole) ==> answers(
-                w,
-                r,
-                at,
-                of_condition(q, whole, old.asking, of, sign, null),
-            ),
-{
-    assert(!(of.says is And || of.says is Or || of.says is Not));
-    assert forall|q: Asked, w: World, at: Scope, whole: Expr|
-        #![trigger answers(w, r, at, of_condition(q, whole, old.asking, of, sign, null))]
-        old.fits(q, w, at) && old.merged.is_of(whole) implies answers(
-        w,
-        r,
-        at,
-        of_condition(q, whole, old.asking, of, sign, null),
-    ) by {
-        assert(settled(q, whole, of) == (!mapped_in(q, of) || nothing_but_null(of)));
-        assert(!is_truth(null));
     }
 }
 
