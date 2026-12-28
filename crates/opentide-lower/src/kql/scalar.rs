@@ -120,7 +120,6 @@ fn without_bang(written: &str) -> &str {
 fn element_type(how: &Membership, tested: Type) -> Option<Type> {
     match tested {
         Type::Dyn | Type::Unknown => (!matches!(how, Membership::Among)).then_some(Type::Str),
-        Type::Guid => None,
         other => Some(other),
     }
 }

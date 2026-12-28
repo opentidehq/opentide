@@ -6,7 +6,9 @@
 
 use vstd::prelude::*;
 
-use super::convert::{begins, beside, converted, has_null, is_plain_value, texts_of};
+use super::convert::{
+    begins, beside, cast_constant, converted, has_null, is_plain_value, one_as, texts_of,
+};
 use super::types::Type;
 use crate::form::{Choice, Constant, Op, Predicate, Term};
 use crate::profile::Profile;
@@ -74,7 +76,8 @@ pub(super) fn related(
     }
 }
 
-/// Two values compared. A dynamic one is first converted to the other's type.
+/// Two values compared. A dynamic one is first converted to the other's type,
+/// and for `==` and `!=` the right side of two types to the left's.
 fn compared(
     profile: &Profile,
     left: (Term, Type),
@@ -82,13 +85,19 @@ fn compared(
     right: (Term, Type),
     written: &str,
 ) -> Predicate {
+    let equality = matches!(op, Op::Eq(_));
+    let right = if equality {
+        real_read_as(profile, left.1, right)
+    } else {
+        right
+    };
     let (left, right) = bools_counted(profile, left, right);
     let (left, right) = spans_counted(left, right);
     let (lt, rt) = (left.1, right.1);
-    let (left, right) = alike(profile, left, right);
+    let (left, right) = alike(profile, left, right, equality);
     // `null == 1` is false and `null != 1` true, but `null == null` and
     // every order with a null are neither.
-    let test = if matches!(op, Op::Eq(_)) {
+    let test = if equality {
         let given = if written == "!=" || written == "<>" {
             Truth::True
         } else {
@@ -109,6 +118,29 @@ fn compared(
         test
     };
     test.written(written)
+}
+
+/// A real at the right of `==` or `!=` is read as a whole number or a `bool` at
+/// the left is: `5 == 5.5` and `true == 0.5` hold, `5.5 == 5` does not. A
+/// constant with no whole number stays, and equals none.
+fn real_read_as(profile: &Profile, left: Type, right: (Term, Type)) -> (Term, Type) {
+    let (right, rt) = right;
+    if !matches!(rt, Type::Real) {
+        return (right, rt);
+    }
+    if matches!(left, Type::Bool) {
+        return (converted(profile, right, rt, Type::Bool), Type::Bool);
+    }
+    if !left.is_whole() {
+        return (right, rt);
+    }
+    if right.as_constant().is_none() {
+        return (converted(profile, right, rt, Type::Long), Type::Long);
+    }
+    match cast_constant(&right, Type::Long) {
+        Some(whole) => (Term::constant(whole), Type::Long),
+        None => (right, rt),
+    }
 }
 
 /// A bool beside a number is 1 or 0.
@@ -154,23 +186,45 @@ fn year_one() -> Term {
 }
 
 /// The two sides, one converted where their types differ.
-fn alike(profile: &Profile, left: (Term, Type), right: (Term, Type)) -> (Term, Term) {
+fn alike(
+    profile: &Profile,
+    left: (Term, Type),
+    right: (Term, Type),
+    equality: bool,
+) -> (Term, Term) {
     let ((left, lt), (right, rt)) = (left, right);
     if lt.is_loose() && !rt.is_loose() {
         (converted(profile, left, lt, beside(rt)), right)
     } else if !lt.is_loose() && rt.is_loose() {
-        let right = converted(profile, right, rt, beside(lt));
+        let right = converted(profile, right, rt, read_beside(lt));
         (left, right)
     } else if lt.is_loose() || lt.is(rt) || (lt.is_number() && rt.is_number()) {
         (left, right)
-    } else if matches!(lt, Type::Str) {
-        // A text beside a number or a time is read as one.
+    } else if matches!(lt, Type::Str) && !equality {
+        // Kusto refuses an order of a text and another type.
         (converted(profile, left, lt, beside(rt)), right)
+    } else if matches!(lt, Type::Str) && matches!(rt, Type::Guid) {
+        // A guid is its text in lower case already.
+        (left, right)
+    } else if matches!(lt, Type::Str) {
+        // `s == 5` compares the texts: `"05"` is not it.
+        let right = one_as(profile, right, rt, Type::Str);
+        (left, right)
     } else if matches!(rt, Type::Str) {
-        let right = converted(profile, right, rt, beside(lt));
+        let right = converted(profile, right, rt, read_beside(lt));
         (left, right)
     } else {
         (left, right)
+    }
+}
+
+/// What a text or a dynamic value at the right is read as, beside a value of a
+/// type at the left: a guid's is a guid, in any letter case.
+fn read_beside(ty: Type) -> Type {
+    if matches!(ty, Type::Guid) {
+        Type::Guid
+    } else {
+        beside(ty)
     }
 }
 

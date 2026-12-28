@@ -115,8 +115,27 @@ fn text_as(text: &str, to: Type) -> Option<Constant> {
         Type::Int => Some(Constant::Int(i64::from(parsed_int(text)?))),
         Type::Long => Some(Constant::Int(parsed_long(text)?)),
         Type::Bool => Some(Constant::Bool(bool_of(text)?)),
+        Type::Guid if is_guid(text) => Some(Constant::Text(lowercased(text))),
         _ => None,
     }
+}
+
+/// Whether a text is a guid written with its dashes, in any letter case.
+fn is_guid(text: &str) -> bool {
+    let mut count = 0;
+    for c in text.chars() {
+        let dash = count == 8 || count == 13 || count == 18 || count == 23;
+        let fits = if dash {
+            c == '-'
+        } else {
+            c.is_ascii_hexdigit()
+        };
+        if !fits {
+            return false;
+        }
+        count += 1;
+    }
+    count == 36
 }
 
 /// The `bool` that a text writes, in any letter case.
@@ -210,7 +229,7 @@ fn element_as(profile: &Profile, of: &Json, to: Type) -> Option<Term> {
 }
 
 /// A value of a list as one of a type: a constant where that can be told here.
-fn one_as(profile: &Profile, term: Term, from: Type, to: Type) -> Term {
+pub(super) fn one_as(profile: &Profile, term: Term, from: Type, to: Type) -> Term {
     let is_real = matches!((from, to), (Type::Real, Type::Str)) && term.as_constant().is_some();
     match cast_constant(&term, to) {
         Some(made) => Term::constant(made),
@@ -226,10 +245,11 @@ fn one_as(profile: &Profile, term: Term, from: Type, to: Type) -> Term {
 
 /// The constant that a number or a `bool` is as another type, where the row of
 /// the pair would write an expression.
-fn cast_constant(of: &Term, to: Type) -> Option<Constant> {
+pub(super) fn cast_constant(of: &Term, to: Type) -> Option<Constant> {
     // A time and a duration are texts in a constant, which nothing here casts.
     let (value, _) = of.as_constant()?;
     match (&value.kind, to) {
+        (Is::Null, Type::Str) => Some(Constant::Text(String::new())),
         (Is::Real(bits), Type::Str) => Some(Constant::Text(real_text(*bits)?)),
         (Is::Real(bits), Type::Int | Type::Long) => Some(Constant::Int(whole_part(*bits)?)),
         // The fraction is cut first, which `tobool` does not do.
