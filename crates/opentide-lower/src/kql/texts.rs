@@ -45,7 +45,9 @@ use vstd::prelude::*;
 
 use super::convert::{converted, is_exact, member, nth, text_of, whole_of, without_flag};
 #[cfg(verus_keep_ghost)]
-use super::meaning::calls::{cut_text, extracted, extracted_all, split_text, steps_of};
+use super::meaning::calls::{
+    cut_text, extracted, extracted_all, next_step, path_steps, split_text, steps_of,
+};
 #[cfg(verus_keep_ghost)]
 use super::meaning::texts::text_of as meant;
 #[cfg(verus_keep_ghost)]
@@ -1360,12 +1362,28 @@ fn characters(text: &str) -> Vec<char> {
 }
 
 /// The text of the characters from one place to another.
-// unproved(pending #5243): proved with its callers.
+#[verus_spec(r =>
+    requires
+        from <= to <= of@.len(),
+    ensures
+        r@ == of@.subrange(from as int, to as int),
+)]
 fn text_between(of: &[char], from: usize, to: usize) -> String {
     let mut out = String::new();
     let mut i = from;
-    while i < to && i < of.len() {
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= i <= to,
+            to <= of@.len(),
+            out@ == of@.subrange(from as int, i as int),
+        decreases to - i,
+    ))]
+    while i < to {
         out.push(of[i]);
+        proof! {
+            assert(of@.subrange(from as int, i as int + 1)
+                =~= of@.subrange(from as int, i as int).push(of@[i as int]));
+        }
         i += 1;
     }
     out
@@ -1493,20 +1511,48 @@ fn steps(path: &str) -> Option<Vec<Constant>> {
 }
 
 /// Where a name after a `.` ends: before the next `.` or `[`.
-// unproved(pending #5243): proved with `steps`.
+#[verus_spec(r =>
+    requires
+        from <= of@.len(),
+    ensures
+        r == next_step(of@, from as nat),
+)]
 fn name_end(of: &[char], from: usize) -> usize {
     let mut i = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= i <= of@.len(),
+            next_step(of@, from as nat) == next_step(of@, i as nat),
+        decreases of@.len() - i,
+    ))]
     while i < of.len() && of[i] != '.' && of[i] != '[' {
+        proof! { reveal_with_fuel(next_step, 2); }
         i += 1;
     }
     i
 }
 
 /// Whether a name has none of the characters that a path reads.
-// unproved(pending #5243): proved with `steps`.
+#[verus_spec(r =>
+    requires
+        from <= to <= of@.len(),
+    ensures
+        r == forall|k: int|
+            from <= k < to ==> !(#[trigger] of@[k] == '*' || of@[k] == '?' || of@[k] == '@'
+                || of@[k] == ' '),
+)]
 fn is_plain_name(of: &[char], from: usize, to: usize) -> bool {
     let mut i = from;
-    while i < to && i < of.len() {
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= i <= to,
+            to <= of@.len(),
+            forall|k: int|
+                from <= k < i ==> !(#[trigger] of@[k] == '*' || of@[k] == '?' || of@[k] == '@'
+                    || of@[k] == ' '),
+        decreases to - i,
+    ))]
+    while i < to {
         let c = of[i];
         if c == '*' || c == '?' || c == '@' || c == ' ' {
             return false;
@@ -1517,9 +1563,22 @@ fn is_plain_name(of: &[char], from: usize, to: usize) -> bool {
 }
 
 /// Where the `]` that closes a step is.
-// unproved(pending #5243): proved with `steps`.
+#[verus_spec(r =>
+    requires
+        from <= of@.len(),
+    ensures
+        r matches Some(at) ==> from <= at < of@.len() && of@[at as int] == ']' && forall|k: int|
+            from <= k < at ==> of@[k] != ']',
+        r is None ==> forall|k: int| from <= k < of@.len() ==> of@[k] != ']',
+)]
 fn bracket_end(of: &[char], from: usize) -> Option<usize> {
     let mut i = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= i <= of@.len(),
+            forall|k: int| from <= k < i ==> of@[k] != ']',
+        decreases of@.len() - i,
+    ))]
     while i < of.len() {
         if of[i] == ']' {
             return Some(i);
