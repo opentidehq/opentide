@@ -463,6 +463,9 @@ pub(super) open spec fn rounds(name: Text) -> bool {
 /// function around it then takes as written.
 pub(super) open spec fn agrees_call(q: Asked, of: Expr) -> bool {
     of.says matches Says::Call(c) ==> {
+        // `MATCH(title, {..})`: the text that is asked for is no map.
+        &&& (c.name@ == "match"@ || c.name@ == "match_phrase"@) && c.args@.len() == 2
+            ==> !written_only(c.args@[0]) && !written_only(c.args@[1])
         &&& (c.name@ == "mv_min"@ || c.name@ == "mv_max"@) && c.args@.len() == 1 ==> {
             let t = meaning::type_of(q.cols, c.args@[0]);
             &&& !(t is Ip) && !(t is Version)
