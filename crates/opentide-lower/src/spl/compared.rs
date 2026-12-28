@@ -1689,6 +1689,40 @@ pub open spec fn order_means(op: Op) -> means::Op {
     }
 }
 
+/// A comparison reads only the operator, the case and the conversion of its test.
+proof fn lemma_compare_alike(
+    e: Env,
+    own: Map<Text, Text>,
+    p: means::Test,
+    of: means::Test,
+    t: Held,
+    b: Held,
+)
+    requires
+        p.op == of.op,
+        p.case == of.case,
+        p.convert == of.convert,
+        p.elements == means::Choice::Set(Elements::Single),
+        p.matches == means::Choice::Set(crate::words::Quantor::Any),
+        p.negated == means::Choice::Set(false),
+        p.missing == means::Choice::Set(Truth::False),
+        !(b is List),
+        !(b is Missing),
+    ensures
+        compare(e, own, p, t, b) == compare(e, own, of, t, b),
+{
+}
+
+/// A missing value compares with nothing.
+proof fn lemma_compare_missing(e: Env, own: Map<Text, Text>, p: means::Test, b: Held)
+    requires
+        !(b is List),
+        !(b is Missing),
+    ensures
+        compare(e, own, p, Held::Missing, b) is Unknown,
+{
+}
+
 /// A test of a list of several under `single` is undecided.
 proof fn lemma_single(
     e: Env,
@@ -1732,7 +1766,7 @@ proof fn lemma_single(
     assert forall|t: Held| #[trigger] matching(t) == compare(e, own, asked, t, b) by {
         let each = against.map_values(|v: Held| compare(e, own, p, t, v));
         assert(each =~= seq![compare(e, own, p, t, b)]);
-        assert(compare(e, own, p, t, b) == compare(e, own, asked, t, b));
+        lemma_compare_alike(e, own, p, asked, t, b);
         assert(each.contains(each[0]));
     }
     assert(!(against[0] is Missing));
@@ -1748,7 +1782,7 @@ proof fn lemma_single(
     assert(inner =~= matching);
     if tested is List {
         assert(matching(Held::Missing) == compare(e, own, asked, Held::Missing, b));
-        assert(compare(e, own, asked, Held::Missing, b) is Unknown);
+        lemma_compare_missing(e, own, asked, b);
     }
 }
 
