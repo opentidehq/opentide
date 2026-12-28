@@ -21,7 +21,7 @@ use crate::told::{self, one_meets, says_so, second, there};
 #[cfg(verus_keep_ghost)]
 use opentide_eql::reading::{Calc, Expr, How, Says};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::function::{all_texts, between, length, some_missing};
+use opentide_semantics::function::{all_texts, between, group_text, length};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::{as_text, shortest_digits, shortest_point, zeros};
 #[cfg(verus_keep_ghost)]
@@ -35,7 +35,7 @@ use opentide_semantics::number::{
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::pattern::{Chars, Part as Class, Tree, all_matches};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::test::{compare, said};
+use opentide_semantics::test::{compare, compared_with, said};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{
     Asks, contains, digits_value, ends, find, fits, fold, int_text, joined, leading, read_number,
@@ -46,7 +46,7 @@ use opentide_semantics::unicode::{Mapping, one_to_one, unicode_lower};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Key, Text, Value, key, keys, listed, one, scaled, two_to};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::words::{Case, Dialect, Half, Quotient, TextUnit, Whole};
+use opentide_semantics::words::{Case, Dialect, Elements, Half, Quotient, TextUnit, Whole};
 use vstd::prelude::*;
 
 verus! {
@@ -2186,29 +2186,52 @@ pub open spec fn index_holds(
     }
 }
 
+/// What the module's test says of one value beside another, letter for letter:
+/// a list stands for what it has.
+pub open spec fn test_says(q: Asked, op: Op, a: Value, b: Value) -> bool {
+    one_meets(q.env, q.own, op, Case::Exact, a, compared_with(seq![b], Elements::Any))
+}
+
+/// A value as a script compares it: with `~`, as the module's `lower` writes it
+/// with every letter lowered, which for a text is its lower case in Java.
+pub open spec fn compared_in_script(folded: bool, v: Value) -> Value {
+    if !folded {
+        v
+    } else {
+        match one(v) {
+            Value::Missing | Value::List(_) => Value::Missing,
+            x => Value::Str(unicode_lower(group_text(as_text(x)), true)),
+        }
+    }
+}
+
 /// The same of the values a script computed: the source, and then what is looked
-/// for. With `~` both are put in lower case, every letter of them. In a script
-/// `stringContains(s, "")` is false, though `startsWith` and `endsWith` find an
-/// empty text.
+/// for. With `~` both are put in lower case. In a script `stringContains(s, t)`
+/// is false where `t` is empty, though `startsWith` and `endsWith` find an empty
+/// text: over `{s:"abc",t:"b"}`, `{s:"a",t:""}`, Elasticsearch 9.5.6 finds only
+/// the first. A missing value is found nowhere, as the test says. Other kinds of
+/// values than texts are refused by Elasticsearch, and stand as the test has
+/// them.
 pub open spec fn script_holds(q: Asked, name: Text, folded: bool, given: Seq<Value>) -> bool {
-    if given.len() < 2 || some_missing(given) {
+    if given.len() < 2 {
         false
     } else if name == "cidrMatch"@ {
         in_one_of(q.env, q.own, given[0], given.skip(1).map_values(|v: Value| as_text(v)->0), true)
     } else if given.len() == 2 && (name == "startsWith"@ || name == "endsWith"@ || name
         == "stringContains"@) {
-        match (given[0], given[1]) {
-            (Value::Str(s), Value::Str(t)) => {
-                let (s, t) = (lowered_where(folded, s), lowered_where(folded, t));
-                if name == "startsWith"@ {
-                    starts(s, t)
-                } else if name == "endsWith"@ {
-                    ends(s, t)
-                } else {
-                    t.len() > 0 && contains(s, t)
-                }
-            },
-            _ => false,
+        let s = compared_in_script(folded, given[0]);
+        let t = compared_in_script(folded, given[1]);
+        if name == "startsWith"@ {
+            test_says(q, Op::Prefix, s, t)
+        } else if name == "endsWith"@ {
+            test_says(q, Op::Suffix, s, t)
+        } else {
+            test_says(q, Op::Contains, s, t) && !test_says(
+                q,
+                Op::Eq,
+                given[1],
+                Value::Str(Seq::empty()),
+            )
         }
     } else {
         says_so(q.env, boxed_name(name, folded), given)

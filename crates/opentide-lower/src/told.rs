@@ -721,6 +721,7 @@ pub proof fn lemma_test_tells(w: World, p: means::Test, at: Scope, v: Value, val
                 assert(gives(w, p.values[i], at, values[i]));
             }
             assert(of =~= values);
+            lemma_compared(values);
             lemma_test_holds(w, p, v, values);
         }
     }
@@ -750,35 +751,40 @@ proof fn lemma_beside(w: World, p: means::Test, t: Value, values: Seq<Value>)
 }
 
 /// A test in those words.
-proof fn lemma_test_spelled(w: World, p: means::Test, v: Value, values: Seq<Value>)
+proof fn lemma_test_spelled(
+    w: World,
+    p: means::Test,
+    v: Value,
+    values: Seq<Value>,
+    against: Seq<Value>,
+)
     requires
         usual(p),
-        forall|i: int| 0 <= i < values.len() ==> !((#[trigger] values[i]) is List),
+        against == compared_with(values, Elements::Any),
     ensures
         test(w.env, w.module.tokenizers, p, v, values) is True ==> !(one(v) is Missing && exists|
             i: int,
         |
-            0 <= i < values.len() && (#[trigger] values[i]) is Missing),
+            0 <= i < against.len() && (#[trigger] against[i]) is Missing),
         !(one(v) is Missing && exists|i: int|
-            0 <= i < values.len() && (#[trigger] values[i]) is Missing) ==> test(
+            0 <= i < against.len() && (#[trigger] against[i]) is Missing) ==> test(
             w.env,
             w.module.tokenizers,
             p,
             v,
             values,
         ) is True == match one(v) {
-            Value::List(items) => any(items.map_values(|t: Value| beside(w, p, t, values))) is True,
-            other => beside(w, p, other, values) is True,
+            Value::List(items) => any(items.map_values(|t: Value| beside(w, p, t, against))) is True,
+            other => beside(w, p, other, against) is True,
         },
 {
     hide(compare);
     hide(any);
     reveal(test);
-    lemma_compared(values);
     let own = w.module.tokenizers;
     let matching = |t: Value|
         {
-            let each = compared_with(values, Elements::Any).map_values(
+            let each = against.map_values(
                 |v: Value| compare(w.env, own, p, t, v),
             );
             if taken(w.env, p.matches) is Any {
@@ -787,7 +793,7 @@ proof fn lemma_test_spelled(w: World, p: means::Test, v: Value, values: Seq<Valu
                 all(each)
             }
         };
-    let says = |t: Value| beside(w, p, t, values);
+    let says = |t: Value| beside(w, p, t, against);
     assert(matching =~= says);
     if one(v) is List && one(v)->List_0.len() == 0 {
         reveal(any);
@@ -795,10 +801,10 @@ proof fn lemma_test_spelled(w: World, p: means::Test, v: Value, values: Seq<Valu
     }
     // With no values nothing is true, whatever is tested.
 
-    if values.len() == 0 {
+    if against.len() == 0 {
         reveal(any);
         assert forall|t: Value| #[trigger] says(t) is False by {
-            assert(values.map_values(|v: Value| compare(w.env, own, p, t, v)) =~= Seq::empty());
+            assert(against.map_values(|v: Value| compare(w.env, own, p, t, v)) =~= Seq::empty());
         }
         if let Value::List(items) = one(v) {
             let each = items.map_values(says);
@@ -814,60 +820,61 @@ proof fn lemma_nothing_meets(w: World, p: means::Test, b: Value)
 {
 }
 
-/// The same of the values themselves.
-proof fn lemma_test_holds(w: World, p: means::Test, v: Value, values: Seq<Value>)
+/// The same of the values themselves, a list standing for what it has.
+pub proof fn lemma_test_holds(w: World, p: means::Test, v: Value, values: Seq<Value>)
     requires
         usual(p),
-        forall|i: int| 0 <= i < values.len() ==> !((#[trigger] values[i]) is List),
     ensures
         (test(w.env, w.module.tokenizers, p, v, values) is True) == (exists|i: int, j: int|
-            0 <= i < listed(one(v)).len() && 0 <= j < values.len() && #[trigger] meets(
+            0 <= i < listed(one(v)).len() && 0 <= j < compared_with(values, Elements::Any).len()
+                && #[trigger] meets(
                 w,
                 p,
                 listed(one(v))[i],
-                values[j],
+                compared_with(values, Elements::Any)[j],
             )),
 {
     hide(compare);
     hide(meets);
-    lemma_test_spelled(w, p, v, values);
+    let against = compared_with(values, Elements::Any);
+    lemma_test_spelled(w, p, v, values, against);
     let all = listed(one(v));
     let holds = exists|i: int, j: int|
-        0 <= i < all.len() && 0 <= j < values.len() && #[trigger] meets(w, p, all[i], values[j]);
-    let said = all.map_values(|t: Value| beside(w, p, t, values));
+        0 <= i < all.len() && 0 <= j < against.len() && #[trigger] meets(w, p, all[i], against[j]);
+    let said = all.map_values(|t: Value| beside(w, p, t, against));
     assert(any(said) is True == holds) by {
         if any(said) is True {
             let i = choose|i: int| 0 <= i < said.len() && said[i] == Truth::True;
-            lemma_beside(w, p, all[i], values);
+            lemma_beside(w, p, all[i], against);
             let j = choose|j: int|
-                0 <= j < values.len() && #[trigger] meets(w, p, all[i], values[j]);
-            assert(meets(w, p, all[i], values[j]));
+                0 <= j < against.len() && #[trigger] meets(w, p, all[i], against[j]);
+            assert(meets(w, p, all[i], against[j]));
         }
         if holds {
             let (i, j) = choose|i: int, j: int|
-                0 <= i < all.len() && 0 <= j < values.len() && #[trigger] meets(
+                0 <= i < all.len() && 0 <= j < against.len() && #[trigger] meets(
                     w,
                     p,
                     all[i],
-                    values[j],
+                    against[j],
                 );
-            lemma_beside(w, p, all[i], values);
+            lemma_beside(w, p, all[i], against);
             assert(said.contains(said[i]));
         }
     }
     if !(one(v) is List) {
         assert(all =~= seq![one(v)]);
-        assert(said =~= seq![beside(w, p, one(v), values)]);
+        assert(said =~= seq![beside(w, p, one(v), against)]);
         assert(said.contains(said[0]));
         if one(v) is Missing && holds {
             let (i, j) = choose|i: int, j: int|
-                0 <= i < all.len() && 0 <= j < values.len() && #[trigger] meets(
+                0 <= i < all.len() && 0 <= j < against.len() && #[trigger] meets(
                     w,
                     p,
                     all[i],
-                    values[j],
+                    against[j],
                 );
-            lemma_nothing_meets(w, p, values[j]);
+            lemma_nothing_meets(w, p, against[j]);
         }
     }
 }

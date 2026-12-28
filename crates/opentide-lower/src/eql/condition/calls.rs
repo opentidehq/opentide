@@ -23,7 +23,7 @@ use crate::eql::value::Literal;
 use crate::esql::value::Ty;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Choice, Op, Predicate, Term};
+use crate::form::{Choice, Op, Predicate};
 use crate::glob::{Mark, like};
 #[cfg(verus_keep_ghost)]
 use crate::glob::{Part, is_like, parts};
@@ -37,7 +37,7 @@ use crate::texts::address::{addressed, as_own};
 use crate::told::{
     self, lemma_tests_tell, lemma_text_worth, one_meets, plain, tells, there, true_when, worth,
 };
-use crate::words::{Case, Truth};
+use crate::words::Case;
 use opentide_eql::reading::{Expr, Says};
 #[cfg(verus_keep_ghost)]
 use opentide_eql::reading::{lemma_parts_smaller, parts_of};
@@ -1667,76 +1667,6 @@ impl Lower<'_> {
             }
         }
         r
-    }
-
-    /// A condition that a script computes.
-    // unproved(pending #5241)
-    #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        ensures
-            final(self).goes_on(*old(self)),
-            final(self).merged == old(self).merged,
-            forall|node: Expr, q: Asked, w: World, at: Scope|
-                #![trigger answers(w, r, at, meaning::conditions::script_call(q, node))]
-                (node.says matches Says::Call { name: n, folded: f, args: a } && n@ == name@
-                    && f == folded && a@ == args@)
-                    && node.at == old(self).asking && old(self).fits(q, w, at)
-                    ==> answers(w, r, at, meaning::conditions::script_call(q, node)),
-    )]
-    fn script_call(
-        &mut self,
-        name: &str,
-        folded: bool,
-        args: &[Expr],
-        texts: Option<Vec<String>>,
-    ) -> Cond {
-        self.start(true);
-        let holds = self.script_holds(name, folded, args, texts.as_deref());
-        let of = self.answered(holds, true);
-        self.of_constants(of, &args.iter().collect::<Vec<_>>(), false)
-    }
-
-    /// Whether what a script asks of the values of a call holds.
-    // unproved(pending #5241)
-    fn script_holds(
-        &mut self,
-        name: &str,
-        folded: bool,
-        args: &[Expr],
-        texts: Option<&[String]>,
-    ) -> Predicate {
-        // A script finds an empty text in none.
-        if name == "stringContains"
-            && let Some(texts) = texts
-            && texts.iter().all(String::is_empty)
-        {
-            self.value(&args[0]);
-            self.s
-                .leave_out(args[0].at, "a script finds an empty text in none");
-            return Predicate::literal(Truth::False);
-        }
-        if name == "cidrMatch" {
-            let Some(networks) = texts else {
-                return self.boxed_predicate(name, folded, args);
-            };
-            let of = self.value(&args[0]).term;
-            return in_networks(&of, networks.to_vec(), true);
-        }
-        let mut of = self.value(&args[0]).term;
-        let op = if name == "startsWith" {
-            Op::Prefix(Case::Exact.into())
-        } else if name == "endsWith" {
-            Op::Suffix(Case::Exact.into())
-        } else {
-            Op::Contains(Case::Exact.into())
-        };
-        let mut what = self.value(&args[1]).term;
-        // With `~` a script writes both in lower case, as Java does.
-        if folded {
-            of = Term::call("lower", vec![of]).with("case", Case::Full);
-            what = Term::call("lower", vec![what]).with("case", Case::Full);
-        }
-        test(of, op, vec![what])
     }
 }
 

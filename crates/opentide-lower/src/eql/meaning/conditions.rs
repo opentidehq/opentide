@@ -10,7 +10,7 @@
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
 use super::values::{
-    all_stars, are_picks, as_double, calc_of, computed, index_finds, index_holds, is_below,
+    all_reads, all_stars, all_worked, are_picks, some_argument_stops, some_names, as_double, calc_of, computed, index_finds, index_holds, is_below,
     is_field, is_numeric, literal_in, matches_all, names_a_field, negated, number_written,
     one_text_in, patterns_in, reads, real_literal, run_from, run_reads, run_values, same_number,
     script_finds, script_holds, signed, stops, to_float, too_long, type_in, type_of_written,
@@ -1875,27 +1875,76 @@ pub open spec fn constant_args(q: Asked, args: Seq<Expr>) -> Seq<Value> {
     args.map_values(|x: Expr| constant(q, x))
 }
 
-/// A predicate that a script computes: of values known when the query is
-/// planned, where null gives no answer, and else of what each event has.
+/// What a script asks of the values it computed for a call written at `at`.
+/// Networks that are not written as texts are left to Elasticsearch.
+pub open spec fn script_says(
+    q: Asked,
+    at: ByteSpan,
+    name: Text,
+    folded: bool,
+    args: Seq<Expr>,
+    given: Seq<Value>,
+) -> bool {
+    if name == "cidrMatch"@ && !texts_follow(args) {
+        asked(q, text_of_call(name, folded), at)
+    } else {
+        script_holds(q, name, folded, given)
+    }
+}
+
+/// Whether a script runs for these picks of the fields its arguments read.
+pub open spec fn script_runs(q: Asked, args: Seq<Expr>, picks: Seq<Value>) -> bool {
+    &&& are_picks(q, all_reads(args), picks)
+    &&& !some_argument_stops(q, args, picks, false, args.len())
+}
+
+/// Whether a script runs for these picks and holds.
+pub open spec fn runs_and_holds(
+    q: Asked,
+    at: ByteSpan,
+    name: Text,
+    folded: bool,
+    args: Seq<Expr>,
+    picks: Seq<Value>,
+) -> bool {
+    script_runs(q, args, picks) && script_says(q, at, name, folded, args, all_worked(q, args, picks))
+}
+
+/// Whether a script runs for these picks and computes a value of each argument.
+pub open spec fn runs_with_values(q: Asked, args: Seq<Expr>, picks: Seq<Value>) -> bool {
+    &&& script_runs(q, args, picks)
+    &&& forall|i: int|
+        0 <= i < args.len() ==> there(#[trigger] all_worked(q, args, picks)[i])
+}
+
+/// Whether every field read is optional and no index has it.
+pub open spec fn none_mapped(q: Asked, read: Seq<(Text, bool)>) -> bool {
+    &&& read.len() > 0
+    &&& forall|i: int| 0 <= i < read.len() ==> (#[trigger] read[i]).1 && !is_mapped(q, read[i].0)
+}
+
+/// A predicate that a script computes. Of values known when the query is planned,
+/// null gives no answer. Else it is computed of what each event has, and where no
+/// index has a field it reads there is an answer only if every argument has a
+/// value nonetheless: over `{s:"a"}`, Elasticsearch 9.5.6 finds it with
+/// `startsWith(substring("abc", ?gone), "a")` and `not startsWith(substring("abc",
+/// ?gone), "b")`, and not with `startsWith(?gone, "a")`.
 pub open spec fn script_call(q: Asked, c: Expr) -> Option<bool> {
     match c.says {
-        Says::Call { name, folded, args } => if !mapped_in(q, c) {
-            let given = constant_args(q, args@);
-            if exists|i: int| 0 <= i < given.len() && #[trigger] given[i] is Missing {
+        Says::Call { name, folded, args } => {
+            let holds = exists|picks: Seq<Value>| #[trigger]
+                runs_and_holds(q, c.at, name@, folded, args@, picks);
+            let unanswered = if !some_names(args@) {
+                exists|i: int| 0 <= i < args@.len() && !there(#[trigger] constant(q, args@[i]))
+            } else {
+                none_mapped(q, all_reads(args@)) && !exists|picks: Seq<Value>| #[trigger]
+                    runs_with_values(q, args@, picks)
+            };
+            if unanswered {
                 None
             } else {
-                Some(script_holds(q, name@, folded, given))
+                Some(holds)
             }
-        } else {
-            Some(
-                exists|picks: Seq<Value>| #[trigger]
-                    are_picks(q, reads_all(args@), picks) && script_holds(
-                        q,
-                        name@,
-                        folded,
-                        each(q, args@, picks),
-                    ),
-            )
         },
         _ => None,
     }
