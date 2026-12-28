@@ -2,11 +2,13 @@
 //! and that it is what `meaning` says of them.
 
 #[cfg(verus_keep_ghost)]
+use crate::form::{Argument, Boxed};
+#[cfg(verus_keep_ghost)]
 use crate::form::{Chosen as _, Constant, Op, Predicate, Term, Value as _};
 #[cfg(verus_keep_ghost)]
-use crate::made::plainly;
-#[cfg(verus_keep_ghost)]
 use crate::made::{Reads as _, lemma_plain_options, lemma_test, lemma_usual};
+#[cfg(verus_keep_ghost)]
+use crate::made::{argument_says, box_says, plainly};
 #[cfg(verus_keep_ghost)]
 use crate::made::{compares, constant_says, each, put_in, says, says_term, terms_say};
 #[cfg(verus_keep_ghost)]
@@ -16,7 +18,10 @@ use crate::told::exact::only;
 #[cfg(verus_keep_ghost)]
 use crate::told::filled::{elsewhere, stays_truth, stays_worth};
 #[cfg(verus_keep_ghost)]
-use crate::told::{lemma_constant_worth, lemma_plain_gives, lemma_typed, plain, value_in, worth};
+use crate::told::{
+    asks, gives, lemma_asks_worth, lemma_constant_worth, lemma_plain_gives, lemma_typed, plain,
+    value_in, worth,
+};
 #[cfg(verus_keep_ghost)]
 use crate::words::{Elements, Truth as Word};
 #[cfg(verus_keep_ghost)]
@@ -45,10 +50,12 @@ use opentide_semantics::truth::{Truth, any};
 use opentide_semantics::value::{Text, Value, key, one};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::Case;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::{Depends, OnFailure, Repeats};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::fits::{const_of, read_as_meant, text_of};
+use super::fits::{const_of, gives_converted, read_as_meant, text_of};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
 #[cfg(verus_keep_ghost)]
@@ -345,24 +352,30 @@ pub(super) open spec fn equal_truth(
     if outright(of, values) {
         meaning::as_truth(meaning::boxed(q, "=="@, seq![v] + vs))
     } else {
-        any(
-            Seq::new(
-                values.len(),
-                |i: int|
-                    meaning::compared(
-                        q,
-                        Compare::Eq,
-                        v,
-                        of.ty,
-                        text_of(of),
-                        vs[i],
-                        values[i].ty,
-                        text_of(values[i]),
-                        "esql:mapping"@,
-                    ),
-            ),
-        )
+        any(Seq::new(values.len(), each_compared(q, of, values, v, vs)))
     }
+}
+
+/// What `meaning` says of the value and the one of the others at a place.
+pub(super) open spec fn each_compared(
+    q: Asked,
+    of: Val,
+    values: Seq<Val>,
+    v: Value,
+    vs: Seq<Value>,
+) -> spec_fn(int) -> Truth {
+    |i: int|
+        meaning::compared(
+            q,
+            Compare::Eq,
+            v,
+            of.ty,
+            text_of(of),
+            vs[i],
+            values[i].ty,
+            text_of(values[i]),
+            "esql:mapping"@,
+        )
 }
 
 pub(super) open spec fn equal_premise(
@@ -813,38 +826,11 @@ pub(super) proof fn lemma_all_pairs(
             means::Op::Eq,
             v,
             all_tested_as(ty, values, vs, n),
-        ) == any(
-            Seq::new(
-                n,
-                |i: int|
-                    meaning::compared(
-                        q,
-                        Compare::Eq,
-                        v,
-                        first.ty,
-                        text_of(first),
-                        vs[i],
-                        values[i].ty,
-                        text_of(values[i]),
-                        "esql:mapping"@,
-                    ),
-            ),
-        ),
+        ) == any(Seq::new(n, each_compared(q, first, values, v, vs))),
     decreases n,
 {
     let cmp = compared_to(w.env, w.module.tokenizers, means::Op::Eq, v);
-    let each = |i: int|
-        meaning::compared(
-            q,
-            Compare::Eq,
-            v,
-            first.ty,
-            text_of(first),
-            vs[i],
-            values[i].ty,
-            text_of(values[i]),
-            "esql:mapping"@,
-        );
+    let each = each_compared(q, first, values, v, vs);
     if n == 0 {
         assert(all_tested_as(ty, values, vs, n).map_values(cmp) =~= Seq::new(n, each));
     } else {
@@ -857,6 +843,296 @@ pub(super) proof fn lemma_all_pairs(
         lemma_any_add(before.map_values(cmp), Seq::new(m, each), last.map_values(cmp));
         assert(Seq::new(n, each) =~= Seq::new(m, each).push(each(m as int)));
     }
+}
+
+/// The lowering asks the engine how the value and the others compare exactly
+/// where `meaning` does, but for what `agrees_pair` leaves out.
+pub(super) proof fn lemma_outright(of: Val, values: Seq<Val>, v: Value, vs: Seq<Value>)
+    requires
+        forall|i: int|
+            0 <= i < values.len() ==> agrees_pair(
+                of.ty,
+                text_of(of),
+                v,
+                (#[trigger] values[i]).ty,
+                text_of(values[i]),
+                vs[i],
+            ),
+    ensures
+        outright(of, values) == (values.len() > 0 && (of.ty is Vector || exists|i: int|
+            0 <= i < values.len() && (#[trigger] values[i]).ty is Vector) || of.ty is Unknown
+            && exists|i: int| 0 <= i < values.len() && is_finer(#[trigger] values[i])),
+{
+    assert forall|i: int| 0 <= i < values.len() implies meaning::asks_outright(
+        of.ty,
+        text_of(of),
+        (#[trigger] values[i]).ty,
+        text_of(values[i]),
+    ) == (of.ty is Vector || values[i].ty is Vector || of.ty is Unknown && is_finer(values[i])) by {
+        assert(agrees_pair(of.ty, text_of(of), v, values[i].ty, text_of(values[i]), vs[i]));
+        assert(of.ty is Unknown ==> text_of(of) is None);
+        assert(values[i].ty is Unknown ==> text_of(values[i]) is None);
+    }
+    if values.len() > 0 && of.ty is Vector {
+        assert(meaning::asks_outright(of.ty, text_of(of), values[0].ty, text_of(values[0])));
+    }
+}
+
+/// The box of a call that its arguments decide asks the engine of them.
+pub(super) proof fn lemma_box_asks(of: Boxed, x: means::Term, args: Seq<Term>)
+    requires
+        x matches means::Term::Opaque(call) && box_says(of, call),
+        of.args@ == args.map_values(|x: Term| Argument::Of(x)),
+        of.reads == Some(Depends::Args),
+        of.same_answer == Some(Repeats::Always),
+        of.on_failure == Some(OnFailure::Missing),
+    ensures
+        asks(x, of.name@, args),
+{
+    let call = x->Opaque_0;
+    assert forall|i: int| 0 <= i < args.len() && plainly((#[trigger] args[i]).formal()) implies (
+    call.args[i] matches means::Argument::Term(None, t) && says_term(args[i].formal(), t)) by {
+        assert(argument_says(of.args@[i], call.args[i]));
+    }
+}
+
+/// A test of the box that `==` asks the engine for.
+pub(super) proof fn lemma_equal_boxed(
+    q: Asked,
+    w: World,
+    r: Predicate,
+    same: Term,
+    yes: Term,
+    args: Seq<Term>,
+    of: Val,
+    values: Seq<Val>,
+    at: Scope,
+    v: Value,
+    vs: Seq<Value>,
+)
+    requires
+        asked(q, w),
+        held(w, at, of, v),
+        held_each(w, at, values, vs),
+        equal_premise(q, of, values, v, vs),
+        outright(of, values),
+        compares(r.formal(), same.formal(), Op::Eq(None), each(seq![yes]), Word::Unknown.formal()),
+        forall|x: means::Term| #[trigger] says_term(same.formal(), x) ==> asks(x, "=="@, args),
+        args.len() == values.len() + 1,
+        args[0].formal() == of.term.formal(),
+        forall|i: int| 0 <= i < values.len() ==> #[trigger] args[i + 1].formal()
+            == values[i].term.formal(),
+        forall|x: means::Term| #[trigger]
+            says_term(yes.formal(), x) ==> (x matches means::Term::Const(v) && constant_says(
+                Constant::Bool(true).says(),
+                v,
+            )),
+    ensures
+        stays_truth(w, r, at, equal_truth(q, of, values, v, vs)),
+{
+    let asked_for = seq![v] + vs;
+    let b = meaning::boxed(q, "=="@, asked_for);
+    assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(w, same, here, b) by {
+        assert forall|x: means::Term| #[trigger] says_term(same.formal(), x) implies gives(
+            w,
+            x,
+            here,
+            b,
+        ) by {
+            assert forall|i: int| 0 <= i < args.len() implies plainly((#[trigger] args[i]).formal())
+                && worth(w, args[i], here, asked_for[i]) by {
+                let from = if i == 0 {
+                    of
+                } else {
+                    values[i - 1]
+                };
+                assert(args[i].formal() == from.term.formal()) by {
+                    if i > 0 {
+                        assert(args[(i - 1) + 1].formal() == values[i - 1].term.formal());
+                    }
+                }
+                assert(held(w, at, from, asked_for[i]));
+                lemma_same_worth(w, from.term, args[i], at, asked_for[i]);
+            }
+            lemma_asks_worth(w, x, "=="@, args, here, asked_for);
+        }
+    }
+    let truth = Value::Bool(true);
+    lemma_read_constant(w, Constant::Bool(true), yes, at);
+    lemma_one_twice(b);
+    lemma_one_twice(truth);
+    assert(one(truth) == truth);
+    lemma_tests_say(
+        w,
+        r,
+        r,
+        same,
+        Op::Eq(None),
+        means::Op::Eq,
+        seq![yes],
+        false,
+        at,
+        b,
+        seq![truth],
+    );
+    let cmp = compared_to(w.env, w.module.tokenizers, means::Op::Eq, b);
+    assert(seq![truth].map_values(cmp) =~= seq![cmp(truth)]);
+    lemma_any_one(cmp(truth));
+}
+
+// What `equal` puts in its test ---------------------------------------------------
+/// The readings of one of the others, put after the ones before.
+pub(super) proof fn lemma_held_read(
+    w: World,
+    at: Scope,
+    other: Val,
+    vs: Seq<Value>,
+    i: int,
+    ty: Ty,
+    read: Seq<Term>,
+    before: Seq<Val>,
+    after: Seq<Val>,
+    xs: Seq<Value>,
+)
+    requires
+        held(w, at, other, vs[i]),
+        ty is Unknown,
+        text_of(other) matches Some(s) && vs[i] == Value::Str(s) && read_as_meant(s),
+        held_each(w, at, before, xs),
+        forall|w: World, at: Scope, s: Text|
+            #![trigger stays_worth(w, other.term, at, Value::Str(s))]
+            text_of(other) == Some(s) && stays_worth(w, other.term, at, Value::Str(s)) && plainly(
+                other.term.formal(),
+            ) && read_as_meant(s) ==> read.len() == readings_of(s).len() && forall|k: int|
+            0 <= k < read.len() ==> plainly((#[trigger] read[k]).formal()) && stays_worth(
+                w,
+                read[k],
+                at,
+                readings_of(s)[k],
+            ),
+        after.len() == before.len() + read.len(),
+        forall|j: int| 0 <= j < before.len() ==> #[trigger] after[j] == before[j],
+        forall|k: int|
+            0 <= k < read.len() ==> (#[trigger] after[before.len() + k]).term.formal()
+                == read[k].formal() && after[before.len() + k].one,
+    ensures
+        held_each(w, at, after, xs + tested_as(ty, other, vs[i])),
+{
+    let s = text_of(other)->0;
+    assert(stays_worth(w, other.term, at, Value::Str(s)));
+    lemma_reading_kinds(s);
+    let all = xs + tested_as(ty, other, vs[i]);
+    assert(tested_as(ty, other, vs[i]) == readings_of(s));
+    assert forall|j: int| 0 <= j < after.len() implies held(w, at, #[trigger] after[j], all[j]) by {
+        if j < before.len() {
+            assert(held(w, at, before[j], xs[j]));
+        } else {
+            let k = j - before.len();
+            assert(after[before.len() + k].term.formal() == read[k].formal());
+            lemma_same_worth(w, read[k], after[j].term, at, readings_of(s)[k]);
+            assert(all[j] == readings_of(s)[k]);
+        }
+    }
+}
+
+/// One of the others, converted, put after the ones before.
+pub(super) proof fn lemma_held_one(
+    w: World,
+    at: Scope,
+    other: Val,
+    vs: Seq<Value>,
+    i: int,
+    ty: Ty,
+    made: Val,
+    before: Seq<Val>,
+    after: Seq<Val>,
+    xs: Seq<Value>,
+)
+    requires
+        held(w, at, other, vs[i]),
+        !(ty is Unknown && text_of(other) is Some),
+        text_of(other) matches Some(s) ==> vs[i] == Value::Str(s) && read_as_meant(s) && (ty is Time
+            ==> meaning::dated(s) is Some) && (ty is Ip ==> meaning::addressed(s) is Some),
+        gives_converted(other, ty, made),
+        held_each(w, at, before, xs),
+        after == before.push(made),
+    ensures
+        held_each(w, at, after, xs + tested_as(ty, other, vs[i])),
+{
+    let x = if text_of(other) is Some {
+        meaning::converted(ty, vs[i])
+    } else {
+        vs[i]
+    };
+    assert(tested_as(ty, other, vs[i]) =~= seq![x]);
+    assert(held(w, at, made, x)) by {
+        assert(stays_worth(w, other.term, at, vs[i]));
+        if text_of(other) is Some {
+            assert(stays_worth(w, made.term, at, meaning::converted(ty, vs[i])));
+            assert(!(x is List));
+        } else {
+            assert(made.term.formal() == other.term.formal());
+            lemma_same_worth(w, other.term, made.term, at, vs[i]);
+        }
+    }
+    let all = xs + seq![x];
+    assert forall|j: int| 0 <= j < after.len() implies held(w, at, #[trigger] after[j], all[j]) by {
+        if j < before.len() {
+            assert(held(w, at, before[j], xs[j]));
+        }
+    }
+}
+
+/// The texts among the others are read as `equal` reads them.
+pub(super) proof fn lemma_read_beside(
+    of: Val,
+    values: Seq<Val>,
+    v: Value,
+    vs: Seq<Value>,
+    ty: Ty,
+)
+    requires
+        forall|i: int|
+            0 <= i < values.len() ==> agrees_pair(
+                of.ty,
+                text_of(of),
+                v,
+                (#[trigger] values[i]).ty,
+                text_of(values[i]),
+                vs[i],
+            ),
+        ty == if text_of(of) is Some && values.len() > 0 {
+            values[0].ty
+        } else {
+            of.ty
+        },
+    ensures
+        texts_read(ty, values, vs),
+        text_of(of) is None ==> ty == of.ty,
+        text_of(of) is Some ==> ty is Text || ty is Unknown || ty is Null,
+{
+    if text_of(of) is Some && values.len() > 0 {
+        assert(agrees_pair(of.ty, text_of(of), v, values[0].ty, text_of(values[0]), vs[0]));
+        assert(text_of(values[0]) is Some ==> values[0].ty is Text);
+    }
+    assert forall|i: int| 0 <= i < values.len() implies (text_of(#[trigger] values[i]) matches Some(
+        s,
+    ) ==> vs[i] == Value::Str(s) && read_as_meant(s) && (ty is Time ==> meaning::dated(s) is Some)
+        && (ty is Ip ==> meaning::addressed(s) is Some)) by {
+        assert(agrees_pair(of.ty, text_of(of), v, values[i].ty, text_of(values[i]), vs[i]));
+    }
+}
+
+/// A value that is written the same is held the same.
+pub(super) proof fn lemma_same_held(w: World, at: Scope, of: Val, r: Val, v: Value)
+    requires
+        held(w, at, of, v),
+        r.term.formal() == of.term.formal(),
+        r.one == of.one,
+    ensures
+        held(w, at, r, v),
+{
+    lemma_same_worth(w, of.term, r.term, at, v);
 }
 
 // What a test says ----------------------------------------------------------------

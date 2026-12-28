@@ -10,9 +10,11 @@ use opentide_mir::Kind as Is;
 
 #[cfg(verus_keep_ghost)]
 use super::compared_proof::{
-    asked, compared_any, equal_premise, equal_truth, held, held_each, is_finer, lemma_ip_worth,
-    lemma_read_constant, lemma_readings_worth, lemma_same_worth, lemma_tests_say, readings_of,
-    tests_these, usual_op,
+    all_tested_as, asked, compared_any, equal_premise, equal_truth, held, held_each, is_finer,
+    lemma_all_pairs, lemma_box_asks, lemma_equal_boxed, lemma_held_one, lemma_held_read,
+    lemma_ip_worth, lemma_outright, lemma_read_beside, lemma_read_constant, lemma_readings_worth,
+    lemma_same_held, lemma_same_worth, lemma_tests_say, readings_of, tests_these, texts_read,
+    usual_op,
 };
 use super::condition::turned;
 use super::expr::{Lower, Stands, constant, pure, terms};
@@ -28,10 +30,12 @@ use super::value::{Ty, Val, address, versioned};
 use crate::form::Value as _;
 use crate::form::{Constant, Op, Predicate, Term};
 #[cfg(verus_keep_ghost)]
-use crate::made::plainly;
+use crate::made::{plainly, says_term};
 use crate::texts::time::instant;
 #[cfg(verus_keep_ghost)]
 use crate::texts::time::instant_in;
+#[cfg(verus_keep_ghost)]
+use crate::told::asks;
 #[cfg(verus_keep_ghost)]
 use crate::told::filled::{stays_truth, stays_worth};
 use crate::words::{Elements, Truth};
@@ -317,29 +321,6 @@ fn has_vector(values: &[Val]) -> bool {
     false
 }
 
-/// Whether the type of one of some values is one that only the mapping says.
-#[verus_verify]
-#[verus_spec(r =>
-    ensures
-        r == exists|i: int| 0 <= i < values@.len() && (#[trigger] values@[i]).ty is Unknown,
-)]
-fn has_unknown(values: &[Val]) -> bool {
-    let mut i = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            i <= values@.len(),
-            forall|j: int| 0 <= j < i ==> !((#[trigger] values@[j]).ty is Unknown),
-        decreases values@.len() - i,
-    ))]
-    while i < values.len() {
-        if matches!(values[i].ty, Ty::Unknown) {
-            return true;
-        }
-        i += 1;
-    }
-    false
-}
-
 /// Whether one of some values is a date with more than milliseconds.
 #[verus_verify]
 #[verus_spec(r =>
@@ -364,8 +345,7 @@ fn has_finer(values: &[Val]) -> bool {
 }
 
 /// Whether a value is one of some others.
-// unproved(pending #5242)
-#[verus_verify(external_body)]
+#[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     ensures
         forall|q: Asked, w: World, at: Scope, v: Value, vs: Seq<Value>|
@@ -379,23 +359,14 @@ fn has_finer(values: &[Val]) -> bool {
             ) ==> stays_truth(w, r, at, equal_truth(q, of, values@, v, vs)),
 )]
 pub(super) fn equal(of: Val, values: Vec<Val>) -> Predicate {
+    proof_decl! { let ghost given = of; let ghost others = values@; }
     // A vector is compared whole, where a list of anything else has no answer,
     // and the engine says how a finer date stands to a type that only the
     // mapping says.
     let vector = !values.is_empty() && (matches!(of.ty, Ty::Vector) || has_vector(&values));
-    let finer_beside = (matches!(of.ty, Ty::Unknown) && has_finer(&values))
-        || (finer(&of) && has_unknown(&values));
-    if vector || finer_beside {
-        let mut args = vec![of.term];
-        let mut i = 0;
-        while i < values.len() {
-            args.push(values[i].term.again());
-            i += 1;
-        }
-        // A test of what the box gives, so that `!=` can negate it.
-        let same = Term::boxed(pure("==", args));
-        let yes = vec![Term::constant(Constant::Bool(true))];
-        return Predicate::test(same, Op::Eq(None), yes, Truth::Unknown);
+    let asks_engine = vector || matches!(of.ty, Ty::Unknown) && has_finer(&values);
+    if asks_engine {
+        return equal_asked(of, &values);
     }
     let ty = if of.text().is_some() && !values.is_empty() {
         values[0].ty
@@ -403,23 +374,167 @@ pub(super) fn equal(of: Val, values: Vec<Val>) -> Predicate {
         of.ty
     };
     let of = converted(&of, ty);
+    proof_decl! { let ghost beside = of; }
     let mut each = Vec::new();
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= others.len(),
+            values@ == others,
+            forall|w: World, at: Scope, vs: Seq<Value>|
+                #![trigger held_each(w, at, others, vs)]
+                held_each(w, at, others, vs) && texts_read(ty, others, vs) ==> held_each(
+                    w,
+                    at,
+                    each@,
+                    all_tested_as(ty, others, vs, i as nat),
+                ),
+        decreases others.len() - i,
+    ))]
     while i < values.len() {
         let value = &values[i];
+        proof_decl! { let ghost before = each@; }
         if matches!(ty, Ty::Unknown) && value.text().is_some() {
             let read = readings(value);
             let mut n = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    n <= read@.len(),
+                    each@.len() == before.len() + n,
+                    forall|j: int| 0 <= j < before.len() ==> #[trigger] each@[j] == before[j],
+                    forall|k: int|
+                        0 <= k < n ==> (#[trigger] each@[before.len() + k]).term.formal()
+                            == read@[k].formal() && each@[before.len() + k].one,
+                decreases read@.len() - n,
+            ))]
             while n < read.len() {
                 each.push(Val::one(read[n].again(), Ty::Text));
                 n += 1;
             }
+            proof! {
+                assert forall|w: World, at: Scope, vs: Seq<Value>|
+                    #![trigger held_each(w, at, others, vs)]
+                    held_each(w, at, others, vs) && texts_read(ty, others, vs) implies held_each(
+                        w,
+                        at,
+                        each@,
+                        all_tested_as(ty, others, vs, (i + 1) as nat),
+                    ) by {
+                    assert(held(w, at, others[i as int], vs[i as int]));
+                    lemma_held_read(w, at, others[i as int], vs, i as int, ty, read@, before, each@, all_tested_as(ty, others, vs, i as nat));
+                }
+            }
         } else {
-            each.push(converted(value, ty));
+            let read = converted(value, ty);
+            proof_decl! { let ghost made = read; }
+            each.push(read);
+            proof! {
+                assert forall|w: World, at: Scope, vs: Seq<Value>|
+                    #![trigger held_each(w, at, others, vs)]
+                    held_each(w, at, others, vs) && texts_read(ty, others, vs) implies held_each(
+                        w,
+                        at,
+                        each@,
+                        all_tested_as(ty, others, vs, (i + 1) as nat),
+                    ) by {
+                    assert(held(w, at, others[i as int], vs[i as int]));
+                    lemma_held_one(w, at, others[i as int], vs, i as int, ty, made, before, each@, all_tested_as(ty, others, vs, i as nat));
+                }
+            }
         }
         i += 1;
     }
-    test(of, Op::Eq(None), each)
+    proof_decl! { let ghost tested = each@; }
+    let r = test(of, Op::Eq(None), each);
+    proof! {
+        assert forall|q: Asked, w: World, at: Scope, v: Value, vs: Seq<Value>|
+            #![trigger stays_truth(w, r, at, equal_truth(q, given, others, v, vs))]
+            asked(q, w) && held(w, at, given, v) && held_each(w, at, others, vs) && equal_premise(
+                q,
+                given,
+                others,
+                v,
+                vs,
+            ) implies stays_truth(w, r, at, equal_truth(q, given, others, v, vs)) by {
+            lemma_outright(given, others, v, vs);
+            lemma_read_beside(given, others, v, vs, ty);
+            lemma_same_held(w, at, given, beside, v);
+            let xs = all_tested_as(ty, others, vs, others.len());
+            assert(held_each(w, at, tested, xs));
+            lemma_all_pairs(q, w, given, v, ty, others, vs, others.len());
+            assert(stays_truth(w, r, at, compared_any(w.env, w.module.tokenizers, means::Op::Eq, v, xs)));
+        }
+    }
+    r
+}
+
+/// The box that asks the engine how a value and some others compare.
+#[verus_verify]
+#[verus_spec(r =>
+    requires
+        values@.len() > 0 && (of.ty is Vector || exists|i: int|
+            0 <= i < values@.len() && (#[trigger] values@[i]).ty is Vector) || of.ty is Unknown
+            && exists|i: int| 0 <= i < values@.len() && is_finer(#[trigger] values@[i]),
+    ensures
+        forall|q: Asked, w: World, at: Scope, v: Value, vs: Seq<Value>|
+            #![trigger stays_truth(w, r, at, equal_truth(q, of, values@, v, vs))]
+            asked(q, w) && held(w, at, of, v) && held_each(w, at, values@, vs) && equal_premise(
+                q,
+                of,
+                values@,
+                v,
+                vs,
+            ) ==> stays_truth(w, r, at, equal_truth(q, of, values@, v, vs)),
+)]
+fn equal_asked(of: Val, values: &[Val]) -> Predicate {
+    proof_decl! { let ghost given = of; }
+    let mut args = vec![of.term];
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= values@.len(),
+            args@.len() == i + 1,
+            args@[0].formal() == given.term.formal(),
+            forall|j: int| 0 <= j < i ==> #[trigger] args@[j + 1].formal() == values@[j].term.formal(),
+        decreases values@.len() - i,
+    ))]
+    while i < values.len() {
+        args.push(values[i].term.again());
+        i += 1;
+    }
+    proof_decl! { let ghost written = args@; }
+    let boxed = pure("==", args);
+    proof_decl! { let ghost call_of = boxed; }
+    // A test of what the box gives, so that `!=` can negate it.
+    let same = Term::boxed(boxed);
+    let yes = Term::constant(Constant::Bool(true));
+    proof_decl! { let ghost asked_of = same; let ghost truth = yes; }
+    let yes = vec![yes];
+    proof! { assert(yes@ =~= seq![truth]); }
+    let r = Predicate::test(same, Op::Eq(None), yes, Truth::Unknown);
+    proof! {
+        reveal_strlit("==");
+        assert forall|x: means::Term| #[trigger] says_term(asked_of.formal(), x) implies asks(
+            x,
+            "=="@,
+            written,
+        ) by {
+            lemma_box_asks(call_of, x, written);
+        }
+        assert forall|q: Asked, w: World, at: Scope, v: Value, vs: Seq<Value>|
+            #![trigger stays_truth(w, r, at, equal_truth(q, given, values@, v, vs))]
+            asked(q, w) && held(w, at, given, v) && held_each(w, at, values@, vs) && equal_premise(
+                q,
+                given,
+                values@,
+                v,
+                vs,
+            ) implies stays_truth(w, r, at, equal_truth(q, given, values@, v, vs)) by {
+            lemma_outright(given, values@, v, vs);
+            lemma_equal_boxed(q, w, r, asked_of, truth, written, given, values@, at, v, vs);
+        }
+    }
+    r
 }
 
 /// A text the query writes, as the type of what it stands beside.
