@@ -410,6 +410,7 @@ fn has_finer(values: &[Val]) -> bool {
 }
 
 /// Whether a value is one of some others.
+#[expect(clippy::too_many_lines, reason = "much of it is the proof")]
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     ensures
@@ -711,10 +712,7 @@ fn typed(says: &str, to: Ty) -> Option<Constant> {
 )]
 fn to_milliseconds(at: i64) -> i64 {
     match at.checked_rem_euclid(1_000_000) {
-        Some(rest) => match at.checked_sub(rest) {
-            Some(whole) => whole,
-            None => i64::MIN,
-        },
+        Some(rest) => at.checked_sub(rest).unwrap_or(i64::MIN),
         None => at,
     }
 }

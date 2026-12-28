@@ -68,6 +68,7 @@ impl Lower<'_> {
                 None => !meaning::is_casing(*of),
             },
     )]
+    #[expect(clippy::while_let_loop, reason = "the proof takes what ends the loop")]
     pub(super) fn cased<'e>(&self, of: &'e Expr) -> Option<(&'e Expr, bool)> {
         let (mut read, lower) = self.casing(of)?;
         proof! { lemma_reads_under(*of); }
@@ -261,6 +262,7 @@ impl Lower<'_> {
 
     /// Whether what `read` gives, in the case the call puts it in, is a text.
     /// What `under_not` gives stands under a `not`.
+    #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
     #[verus_verify(spinoff_prover)]
     #[verus_spec(r =>
         ensures
