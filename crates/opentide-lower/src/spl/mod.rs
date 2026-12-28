@@ -12,6 +12,7 @@
 
 mod aggregates;
 mod columns;
+mod compared;
 mod cuts;
 mod expression;
 #[cfg(verus_keep_ghost)]

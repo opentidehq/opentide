@@ -1,6 +1,7 @@
 //! The terms of `search`: tests of fields, words of the event, subsearches.
 
 use super::Lowering;
+use super::compared::{Value, any_case, equal, glob, in_order, unequal, value};
 use super::cuts;
 use super::expression::{is, macro_box};
 use super::plain::{
@@ -13,7 +14,7 @@ use crate::form::{
     Agg, Aggregate, Argument, Boxed, Choice, From as Who, Keys, Limit, Op, Order, Predicate, Reach,
     Term, Why,
 };
-use crate::words::{As, Case, Elements, OnEmpty, Truth, Wildcards, WordPart};
+use crate::words::{As, Case, OnEmpty, Truth, Wildcards, WordPart};
 
 /// The minor breakers of `segmenters.conf`. Every other character is a major one, but for those
 /// of [`in_word`]: `[ ] < > ( ) { } | ! ; , ' " * & ? +`, white space, control characters and
@@ -85,121 +86,11 @@ fn spoken(written: &str) -> String {
     out
 }
 
-/// A value of a search, as Splunk reads it.
-enum Value {
-    /// A number without quotes: compared as one with what reads as one.
-    Number(Term),
-    /// A text.
-    Text(String),
-    /// A text with `*`, as the module writes one: `\` before what is no
-    /// wildcard. And as it is, for an order, where a `*` is a character.
-    Glob(String, String),
-    /// A network.
-    Network(String),
-}
-
-/// A word of a search: a backslash takes itself, a quote and nothing else, and
-/// no `*` can be escaped.
-// unproved(pending #5244)
-fn value(written: &str) -> Value {
-    let (inside, bare) = match quoted(written) {
-        Some((inside, '"')) => (inside, false),
-        _ => (written, true),
-    };
-    let mut plain = String::new();
-    let mut glob = String::new();
-    let mut wild = false;
-    let mut rest = inside.chars().peekable();
-    while let Some(c) = rest.next() {
-        if c == '*' {
-            wild = true;
-            plain.push('*');
-            glob.push('*');
-            continue;
-        }
-        let c = match (c, rest.peek().copied()) {
-            ('\\', Some(next @ ('\\' | '"'))) => {
-                rest.next();
-                next
-            }
-            ('\\', _) => continue,
-            _ => c,
-        };
-        plain.push(c);
-        if c == '\\' {
-            glob.push('\\');
-        }
-        glob.push(c);
-    }
-    if wild {
-        return Value::Glob(glob, plain);
-    }
-    if bare {
-        let of = super::expression::constant(&plain);
-        if of.kind == Kind::Num {
-            return Value::Number(of.term);
-        }
-    }
-    if is_network(&plain) {
-        return Value::Network(plain);
-    }
-    Value::Text(plain)
-}
-
-/// `10.0.0.0/8`, `fe80::/10`.
-// unproved(pending #5244)
-fn is_network(of: &str) -> bool {
-    of.split_once('/').is_some_and(|(address, length)| {
-        address.parse::<std::net::IpAddr>().is_ok_and(|a| {
-            length
-                .parse::<u8>()
-                .is_ok_and(|n| n <= if a.is_ipv4() { 32 } else { 128 })
-        })
-    })
-}
-
 /// An `IN` whose list, or whose field, is not known here.
 // unproved(pending #5244)
 fn unread_list(of: &Among) -> Boxed {
     let args = vec![Argument::Of(Term::text(&of.text)), Argument::Row];
     Boxed::new("IN", Why::Unresolved, args)
-}
-
-fn any_case() -> Choice<Case> {
-    Choice::of(Case::Ascii)
-}
-
-/// A field that matches a value with wildcards.
-fn glob(of: Term, value: Term) -> Predicate {
-    is(of, Op::Glob(any_case(), Wildcards::Star), value)
-}
-
-/// A field that equals a value of a search.
-// unproved(pending #5244)
-fn equal(of: Term, value: &Value) -> Predicate {
-    match value {
-        Value::Number(n) => is(of, Op::Eq(Some(any_case())), n.again()).converted(As::Auto),
-        Value::Text(t) => is(of, Op::Eq(Some(any_case())), Term::text(t)).converted(As::Str),
-        Value::Glob(g, _) if g == "*" => Predicate::present(of),
-        Value::Glob(g, _) => glob(of, Term::text(g)),
-        Value::Network(net) => Predicate::some_of(vec![
-            is(of.again(), Op::Cidr, Term::text(net)),
-            is(of, Op::Eq(Some(any_case())), Term::text(net)).converted(As::Str),
-        ]),
-    }
-}
-
-/// A field no value of which equals one of a search, and which has one.
-// unproved(pending #5244)
-fn unequal(of: Term, value: &Value) -> Predicate {
-    match value {
-        Value::Glob(g, _) if g == "*" => glob(of, Term::text(g)).negated(),
-        Value::Network(_) => Predicate::all(vec![
-            Predicate::present(of.again()),
-            Predicate::not(Predicate::settle(equal(of, value))),
-        ]),
-        _ => equal(of, value).negated(),
-    }
 }
 
 /// Whether a term of the window says from when events were indexed, or until when. `None` for
@@ -483,16 +374,6 @@ impl Lowering<'_> {
         )
     }
 
-    /// The field of a comparison, as a term that a search compares. `None` for a name with a
-    /// wildcard, which is any field it matches.
-    // unproved(pending #5244)
-    fn compared_field(&self, name: &str, table: &Table) -> Option<Term> {
-        if name.contains('*') {
-            return None;
-        }
-        Some(self.field(name, table).plain())
-    }
-
     // unproved(pending #5237)
     fn compared(&mut self, of: &Compare, at: &At, table: &Table) -> Predicate {
         // A box at its place, so that a search nested in the value is kept.
@@ -515,25 +396,7 @@ impl Lowering<'_> {
         };
         let value = value(written);
         let negated = self.negated;
-        let order = |op: Op| {
-            let (of, to) = match &value {
-                Value::Number(n) => (As::Auto, n.again()),
-                Value::Text(t) | Value::Glob(_, t) | Value::Network(t) => (As::Str, Term::text(t)),
-            };
-            let test = is(field.again(), op, to)
-                .converted(of)
-                .with("case", Case::Ascii)
-                .elements(Elements::Single);
-            if negated {
-                // Splunk turns `NOT n<3` into `n>=3`, which a row without `n`
-                // fails too. One with several values fails `n<3` and passes
-                // this.
-                let missing = Predicate::not(Predicate::present(field.again()));
-                Predicate::some_of(vec![test, missing])
-            } else {
-                test
-            }
-        };
+        let order = |op: Op| in_order(&field, &value, op, negated);
         match of.sign {
             Some(Sign::Eq) => equal(field, &value).written("="),
             Some(Sign::Ne) => unequal(field, &value).written("!="),

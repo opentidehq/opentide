@@ -37,7 +37,7 @@ fn mapped(n: u128) -> bool {
 pub(crate) fn is_one_address(text: &str) -> bool {
     proof! {
         if read_address(text@) is Some {
-            lemma_no_slash(text@);
+            lemma_no_mark(text@, '/');
             lemma_without(text@, '/');
         }
     }
@@ -69,7 +69,7 @@ pub(crate) fn addressed(text: &str) -> bool {
 pub(crate) fn as_own(text: &str) -> String {
     proof! {
         if read_address(text@) is Some {
-            lemma_no_slash(text@);
+            lemma_no_mark(text@, '/');
             lemma_without(text@, '/');
         }
     }
@@ -399,15 +399,17 @@ proof fn lemma_without(s: Text, c: char)
 }
 
 /// The digits that a text begins with.
-proof fn lemma_leading(s: Text)
+proof fn lemma_leading(s: Text, c: char)
+    requires
+        !in_six(c),
     ensures
         leading(s) <= s.len(),
-        forall|i: int| 0 <= i < leading(s) ==> #[trigger] s[i] != '/',
+        forall|i: int| 0 <= i < leading(s) ==> #[trigger] s[i] != c,
     decreases s.len(),
 {
     if s.len() > 0 && '0' <= s[0] && s[0] <= '9' {
-        lemma_leading(s.skip(1));
-        assert forall|i: int| 0 <= i < leading(s) implies #[trigger] s[i] != '/' by {
+        lemma_leading(s.skip(1), c);
+        assert forall|i: int| 0 <= i < leading(s) implies #[trigger] s[i] != c by {
             if i > 0 {
                 assert(s.skip(1)[i - 1] == s[i]);
             }
@@ -416,15 +418,17 @@ proof fn lemma_leading(s: Text)
 }
 
 /// The hexadecimal digits that a text begins with.
-proof fn lemma_hex_leading(s: Text)
+proof fn lemma_hex_leading(s: Text, c: char)
+    requires
+        !in_six(c),
     ensures
         hex_leading(s) <= s.len(),
-        forall|i: int| 0 <= i < hex_leading(s) ==> #[trigger] s[i] != '/',
+        forall|i: int| 0 <= i < hex_leading(s) ==> #[trigger] s[i] != c,
     decreases s.len(),
 {
     if s.len() > 0 && hex_value(s[0]) is Some {
-        lemma_hex_leading(s.skip(1));
-        assert forall|i: int| 0 <= i < hex_leading(s) implies #[trigger] s[i] != '/' by {
+        lemma_hex_leading(s.skip(1), c);
+        assert forall|i: int| 0 <= i < hex_leading(s) implies #[trigger] s[i] != c by {
             if i > 0 {
                 assert(s.skip(1)[i - 1] == s[i]);
             }
@@ -432,44 +436,46 @@ proof fn lemma_hex_leading(s: Text)
     }
 }
 
-/// No address of IPv4 has a `/`.
-proof fn lemma_dotted(s: Text, many: nat, before: nat)
+/// No address of IPv4 has such a character.
+proof fn lemma_dotted(s: Text, many: nat, before: nat, c: char)
     requires
+        !in_six(c),
         dotted(s, many, before) is Some,
     ensures
-        forall|i: int| 0 <= i < s.len() ==> #[trigger] s[i] != '/',
+        forall|i: int| 0 <= i < s.len() ==> #[trigger] s[i] != c,
     decreases many,
 {
-    lemma_leading(s);
+    lemma_leading(s, c);
     let long = short_number(s, 3)->0;
     if many > 1 {
         let n = before * 256 + digits_value(s.take(long as int));
-        lemma_dotted(s.skip((long + 1) as int), (many - 1) as nat, n);
-        assert forall|i: int| long < i < s.len() implies #[trigger] s[i] != '/' by {
+        lemma_dotted(s.skip((long + 1) as int), (many - 1) as nat, n, c);
+        assert forall|i: int| long < i < s.len() implies #[trigger] s[i] != c by {
             assert(s.skip((long + 1) as int)[i - long - 1] == s[i]);
         }
     }
 }
 
 /// Nor have groups of hexadecimal digits.
-proof fn lemma_groups(s: Text, last: bool, many: nat, before: nat)
+proof fn lemma_groups(s: Text, last: bool, many: nat, before: nat, c: char)
     requires
+        !in_six(c),
         groups(s, last, many, before) is Some,
     ensures
-        forall|i: int| 0 <= i < s.len() ==> #[trigger] s[i] != '/',
+        forall|i: int| 0 <= i < s.len() ==> #[trigger] s[i] != c,
     decreases s.len(),
 {
     if last && many <= 6 && dotted(s, 4, 0) is Some {
-        lemma_dotted(s, 4, 0);
+        lemma_dotted(s, 4, 0, c);
     } else {
-        lemma_hex_leading(s);
+        lemma_hex_leading(s, c);
         let long = hex_leading(s);
         if long < s.len() {
             let n = before * 0x1_0000 + opentide_semantics::address::hex_number(
                 s.take(long as int),
             );
-            lemma_groups(s.skip((long + 1) as int), last, many + 1, n);
-            assert forall|i: int| long < i < s.len() implies #[trigger] s[i] != '/' by {
+            lemma_groups(s.skip((long + 1) as int), last, many + 1, n, c);
+            assert forall|i: int| long < i < s.len() implies #[trigger] s[i] != c by {
                 assert(s.skip((long + 1) as int)[i - long - 1] == s[i]);
             }
         }
@@ -490,32 +496,33 @@ proof fn lemma_gap(s: Text, at: nat)
     }
 }
 
-/// No address has a `/`.
-proof fn lemma_no_slash(s: Text)
+/// No address has a character that is no part of one, such as `/` or `*`.
+pub proof fn lemma_no_mark(s: Text, c: char)
     requires
+        !in_six(c),
         read_address(s) is Some,
     ensures
-        forall|i: int| 0 <= i < s.len() ==> #[trigger] s[i] != '/',
+        forall|i: int| 0 <= i < s.len() ==> #[trigger] s[i] != c,
 {
     if dotted(s, 4, 0) is Some {
-        lemma_dotted(s, 4, 0);
+        lemma_dotted(s, 4, 0, c);
     } else {
         assert(colons(s) is Some);
         let at = gap(s, 0);
         if at + 2 > s.len() {
-            lemma_groups(s, true, 0, 0);
+            lemma_groups(s, true, 0, 0, c);
         } else {
             lemma_gap(s, 0);
             let (high, low) = (s.take(at as int), s.skip(at as int + 2));
             assert(some_groups(high, false) is Some);
             assert(some_groups(low, true) is Some);
             if high.len() > 0 {
-                lemma_groups(high, false, 0, 0);
+                lemma_groups(high, false, 0, 0, c);
             }
             if low.len() > 0 {
-                lemma_groups(low, true, 0, 0);
+                lemma_groups(low, true, 0, 0, c);
             }
-            assert forall|i: int| 0 <= i < s.len() implies #[trigger] s[i] != '/' by {
+            assert forall|i: int| 0 <= i < s.len() implies #[trigger] s[i] != c by {
                 if i < at {
                     assert(high[i] == s[i]);
                 } else if i >= at + 2 {
