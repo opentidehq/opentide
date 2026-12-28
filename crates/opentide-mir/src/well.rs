@@ -7,7 +7,7 @@ use vstd::prelude::*;
 use opentide_semantics::formed;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
-use opentide_semantics::words::BoxRows;
+use opentide_semantics::words::{BoxRows, Negative};
 
 use crate::module::*;
 use crate::part::Part;
@@ -19,6 +19,17 @@ use crate::view::*;
 
 /// What is wrong, where something is.
 pub(crate) type Verdict = Result<(), &'static str>;
+
+/// What is wrong, unless all of these hold.
+macro_rules! rules {
+    ($($holds:expr, $says:literal;)*) => {{
+        $(
+            if !$holds {
+                return Err($says);
+            }
+        )*
+    }};
+}
 
 /// Whether some step is not a forbidden one.
 #[verus_spec(r =>
@@ -74,6 +85,30 @@ fn some_keyed(of: &Vec<Step>) -> bool {
     false
 }
 
+/// Whether the last step is a forbidden one.
+#[verus_spec(r =>
+    ensures
+        r == (steps_of(*of).len() > 0 && steps_of(*of).last().forbid),
+)]
+fn ends_forbidden(of: &Vec<Step>) -> bool {
+    !of.is_empty() && of[of.len() - 1].forbid
+}
+
+/// Whether no answer waits until `within` has passed.
+#[verus_spec(r =>
+    ensures
+        r == (match *of {
+            Some(of) => formed::always_is(chosen(of), false),
+            None => true,
+        }),
+)]
+fn never_settled(of: &Option<Choice<bool>>) -> bool {
+    match of {
+        Some(of) => always_is(false, of),
+        None => true,
+    }
+}
+
 /// Whether the keys of all steps have as many terms.
 #[verus_spec(r =>
     ensures
@@ -123,17 +158,6 @@ pub(crate) fn has_plan(of: &Vec<(String, Plan)>, name: &str) -> bool {
     }
     proof! { lemma_has_not(named_plans_of(*of), name@); }
     false
-}
-
-/// What is wrong, unless all of these hold.
-macro_rules! rules {
-    ($($holds:expr, $says:literal;)*) => {{
-        $(
-            if !$holds {
-                return Err($says);
-            }
-        )*
-    }};
 }
 
 /// What is wrong with a node that reads a source, or writes its rows.
@@ -216,6 +240,7 @@ fn group(of: &Plan) -> Verdict {
                 (names.len() == keys.terms.len()), "a key has no name";
                 names_once(names), "a name is set twice";
                 keyed_well(keys), "a key without `missing_key`";
+                is_listed(&keys.list), "the candidates of an open `list_key` are listed";
                 (!names.is_empty() || on_empty.is_some()), "a `group` without keys has no `on_empty`";
                 (max_groups.is_none() || past.is_some()), "a limit without `past`";
                 aggregates_well(aggs, false), "an aggregate lacks something, is for a `window`, or has the name of another";
@@ -241,9 +266,10 @@ fn rows_in_order(of: &Plan) -> Verdict {
             proof! { assert(aggregates_of(*aggs).len() == aggs.len() && keyed_of(*partition).terms == terms_of(partition.terms) && terms_of(partition.terms).len() == partition.terms.len()); }
             rules! {
                 keyed_well(partition), "a key without `missing_key`";
+                is_listed(&partition.list), "the candidates of an open `list_key` are listed";
                 never_each(partition), "`each` is for a `group`, a `join` or a `sequence`, and `every` for a `group`";
                 !aggs.is_empty(), "a `window` has no aggregate";
-                aggregates_well(aggs, true), "an aggregate lacks something, or has the name of another";
+                aggregates_well(aggs, true), "an aggregate lacks something, counts places and has a `where`, or has the name of another";
             }
         }
         Plan::Session {
@@ -256,6 +282,7 @@ fn rows_in_order(of: &Plan) -> Verdict {
             proof! { assert(keyed_of(*partition).terms == terms_of(partition.terms) && terms_of(partition.terms).len() == partition.terms.len()); }
             rules! {
                 keyed_well(partition), "a key without `missing_key`";
+                is_listed(&partition.list), "the candidates of an open `list_key` are listed";
                 never_each(partition), "`each` is for a `group`, a `join` or a `sequence`, and `every` for a `group`";
                 ((max_gap.is_none() && max_span.is_none()) || edge.is_some()), "a longest time without `edge`";
             }
@@ -269,6 +296,7 @@ fn rows_in_order(of: &Plan) -> Verdict {
             proof! { assert(keyed_of(*partition).terms == terms_of(partition.terms) && terms_of(partition.terms).len() == partition.terms.len()); }
             rules! {
                 keyed_well(partition), "a key without `missing_key`";
+                is_listed(&partition.list), "the candidates of an open `list_key` are listed";
                 never_each(partition), "`each` is for a `group`, a `join` or a `sequence`, and `every` for a `group`";
                 columns_once(state), "a name is set twice";
                 updates_well(steps), "a name is set twice";
@@ -278,6 +306,7 @@ fn rows_in_order(of: &Plan) -> Verdict {
             proof! { assert(keyed_of(*per).terms == terms_of(per.terms) && terms_of(per.terms).len() == per.terms.len()); }
             rules! {
                 keyed_well(per), "a key without `missing_key`";
+                is_listed(&per.list), "the candidates of an open `list_key` are listed";
                 never_each(per), "`each` is for a `group`, a `join` or a `sequence`, and `every` for a `group`";
             }
         }
@@ -302,6 +331,7 @@ fn sequence(of: &Plan) -> Verdict {
             reuse,
             within,
             edge,
+            settled,
             pick,
             missing,
             list,
@@ -314,7 +344,10 @@ fn sequence(of: &Plan) -> Verdict {
                 (within.is_none() || edge.is_some()), "a longest time without `edge`";
                 (!some_keyed(steps) || missing.is_some()), "a key without `missing_key`";
                 never_every(list), "a `list_key` of `every` is for a `group`";
+                is_listed(list), "the candidates of an open `list_key` are listed";
                 keys_agree(steps), "the keys of two steps differ in length";
+                (settled.is_some() || !ends_forbidden(steps)), "a forbidden last step needs `settled`";
+                (within.is_some() || never_settled(settled)), "`settled: true` needs `within`";
                 (never_pending(pick) || (always_is(true, in_order) && always_is(false, reuse))), "`pending` needs `in_order` and no `reuse`";
             }
         }
@@ -358,6 +391,7 @@ fn other(of: &Plan) -> Verdict {
                 renames_apart(names), "two columns of a `join` get one name";
                 (on.is_empty() || missing.is_some()), "a key without `missing_key`";
                 never_every(list), "a `list_key` of `every` is for a `group`";
+                is_listed(list), "the candidates of an open `list_key` are listed";
             }
         }
         Plan::Apply {
@@ -480,17 +514,28 @@ fn counts(of: &Function) -> bool {
     }
 }
 
-/// Whether a number is written in a base there is.
+/// What is wrong with how a number is written.
 #[verus_spec(r =>
     ensures
-        r == (function_of(*of) matches means::Function::FormatNumber { base, .. }
-            ==> formed::is_base(base)),
+        r is Ok <==> (function_of(*of) matches means::Function::FormatNumber { base, width, separator, negative, .. }
+            ==> formed::number_well(base, width, separator, negative)),
 )]
-fn has_base(of: &Function) -> bool {
-    match of {
-        Function::FormatNumber { base, .. } => matches!(*base, 2 | 8 | 10 | 16),
-        _ => true,
+fn written(of: &Function) -> Verdict {
+    if let Function::FormatNumber {
+        base,
+        width,
+        separator,
+        negative,
+        ..
+    } = of
+    {
+        rules! {
+            matches!(*base, 2 | 8 | 10 | 16), "a `base` is 2, 8, 10 or 16";
+            (width.is_none() || separator.is_none()), "`width` and `separator` are not for one number";
+            (matches!(negative, Negative::Sign) || *base != 10), "a complement is not in base 10";
+        }
     }
+    Ok(())
 }
 
 /// What is wrong with a call.
@@ -510,8 +555,8 @@ fn call(of: &Term) -> Verdict {
         rules! {
             (least <= args.len() && few), "a function has too few arguments, or too many";
             counts(f), "a `unit` is above 0";
-            has_base(f), "a `base` is 2, 8, 10 or 16";
         }
+        written(f)?;
     }
     Ok(())
 }

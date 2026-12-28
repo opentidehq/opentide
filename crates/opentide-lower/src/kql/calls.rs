@@ -289,6 +289,7 @@ pub(super) fn is_null(profile: &Profile, term: Term, ty: Type, negated: bool) ->
         }
         Type::Str => return settled(profile, (term, ty), Vec::new(), negated),
         Type::Unknown => "isnull::unknown",
+        Type::Dyn => "isnull::dynamic",
         _ => "isnull::other",
     };
     let test = made(profile, "conversion", row, vec![given(term)]);

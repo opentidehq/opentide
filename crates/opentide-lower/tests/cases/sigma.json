@@ -9414,5 +9414,532 @@
    }
   },
   "ids": []
+ },
+ {
+  "name": "a sum over what another correlation counts is a box",
+  "query": "title: c\ncorrelation:\n  type: value_sum\n  rules:\n    - many\n  group-by:\n    - u\n  timespan: 10m\n  condition:\n    field: n\n    gte: 1\n---\ntitle: many\nname: many\ncorrelation:\n  type: event_count\n  rules:\n    - r\n  group-by:\n    - u\n  timespan: 1m\n  condition:\n    gte: 2\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::value_sum"
+  ],
+  "says": "hand",
+  "source": "The specification does not say how many rows a correlation is, so not what the values of its rows add up to: the box answers for the whole correlation.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x",
+     "n": 5
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:30Z",
+    "fields": {
+     "f": "a",
+     "u": "x",
+     "n": 7
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "value_sum": {
+     "else": [
+      {
+       "u": "box"
+      }
+     ]
+    }
+   }
+  },
+  "rows": [
+   {
+    "u": "box"
+   }
+  ]
+ },
+ {
+  "name": "what a count has besides its keys, as the event at which it holds",
+  "query": "title: c\ncorrelation:\n  type: temporal_ordered\n  rules:\n    - many\n    - ok\n  group-by:\n    - user\n  timespan: 10m\n---\ntitle: many\nname: many\ncorrelation:\n  type: event_count\n  rules:\n    - fail\n  group-by:\n    - host\n  timespan: 1m\n  condition:\n    gte: 5\n---\ntitle: fail\nname: fail\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: fail\n  condition: s\n---\ntitle: ok\nname: ok\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: ok\n  condition: s\n",
+  "covers": [
+   "correlation::correlation.group-by"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#ordered-temporal-proximity-temporal_ordered",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "fail",
+     "host": "h",
+     "user": "u1"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "fail",
+     "host": "h",
+     "user": "u2"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "f": "fail",
+     "host": "h",
+     "user": "u3"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:03Z",
+    "fields": {
+     "f": "fail",
+     "host": "h",
+     "user": "u4"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:04Z",
+    "fields": {
+     "f": "fail",
+     "host": "h",
+     "user": "u5"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:05Z",
+    "fields": {
+     "f": "ok",
+     "host": "h",
+     "user": "u1"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:06Z",
+    "fields": {
+     "f": "ok",
+     "host": "h",
+     "user": "u5"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:nested_time": 0,
+    "sigma:missing_key": 0,
+    "sigma:nested_fields": 0
+   }
+  },
+  "rows": [
+   {
+    "1.f": "fail",
+    "1.host": "h",
+    "1.sigma::by::host": "h",
+    "1.sigma::count::1": 5,
+    "1.sigma::count::1::fixed": 5,
+    "1.sigma::first": "2026-01-01T00:00:00Z",
+    "1.sigma::first::fixed": "2026-01-01T00:00:00Z",
+    "1.sigma::last": "2026-01-01T00:00:04Z",
+    "1.sigma::rule": 0,
+    "1.sigma::time": "2026-01-01T00:00:04Z",
+    "1.user": "u5",
+    "2.f": "ok",
+    "2.host": "h",
+    "2.sigma::rule": 1,
+    "2.sigma::time": "2026-01-01T00:00:06Z",
+    "2.user": "u5",
+    "first": "2026-01-01T00:00:04Z",
+    "last": "2026-01-01T00:00:06Z",
+    "1.sigma::by::user": "u5",
+    "2.sigma::by::user": "u5"
+   }
+  ]
+ },
+ {
+  "name": "what a count has besides its keys, as nothing",
+  "query": "title: c\ncorrelation:\n  type: temporal_ordered\n  rules:\n    - many\n    - ok\n  group-by:\n    - user\n  timespan: 10m\n---\ntitle: many\nname: many\ncorrelation:\n  type: event_count\n  rules:\n    - fail\n  group-by:\n    - host\n  timespan: 1m\n  condition:\n    gte: 5\n---\ntitle: fail\nname: fail\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: fail\n  condition: s\n---\ntitle: ok\nname: ok\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: ok\n  condition: s\n",
+  "covers": [
+   "correlation::correlation.group-by"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#ordered-temporal-proximity-temporal_ordered",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "fail",
+     "host": "h",
+     "user": "u1"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "fail",
+     "host": "h",
+     "user": "u2"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "f": "fail",
+     "host": "h",
+     "user": "u3"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:03Z",
+    "fields": {
+     "f": "fail",
+     "host": "h",
+     "user": "u4"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:04Z",
+    "fields": {
+     "f": "fail",
+     "host": "h",
+     "user": "u5"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:05Z",
+    "fields": {
+     "f": "ok",
+     "host": "h",
+     "user": "u1"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:06Z",
+    "fields": {
+     "f": "ok",
+     "host": "h",
+     "user": "u5"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:nested_time": 0,
+    "sigma:missing_key": 0,
+    "sigma:nested_fields": 1
+   }
+  },
+  "rows": []
+ },
+ {
+  "name": "a count of the values of a field that the count under it does not group by, as the event at which it holds",
+  "query": "title: c\ncorrelation:\n  type: value_count\n  rules:\n    - many\n  timespan: 10m\n  condition:\n    field: user\n    gte: 1\n---\ntitle: many\nname: many\ncorrelation:\n  type: event_count\n  rules:\n    - fail\n  group-by:\n    - host\n  timespan: 1m\n  condition:\n    gte: 5\n---\ntitle: fail\nname: fail\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: fail\n  condition: s\n",
+  "covers": [
+   "correlation type::value_count"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-count-value_count",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "fail",
+     "host": "h",
+     "user": "u1"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "fail",
+     "host": "h",
+     "user": "u2"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "f": "fail",
+     "host": "h",
+     "user": "u3"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:03Z",
+    "fields": {
+     "f": "fail",
+     "host": "h",
+     "user": "u4"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:04Z",
+    "fields": {
+     "f": "fail",
+     "host": "h",
+     "user": "u5"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:05Z",
+    "fields": {
+     "f": "ok",
+     "host": "h",
+     "user": "u1"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:06Z",
+    "fields": {
+     "f": "ok",
+     "host": "h",
+     "user": "u5"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:nested_time": 0,
+    "sigma:missing_key": 0,
+    "sigma:nested_fields": 0
+   }
+  },
+  "ids": [
+   "e"
+  ]
+ },
+ {
+  "name": "a count of the values of a field that the count under it does not group by, as nothing",
+  "query": "title: c\ncorrelation:\n  type: value_count\n  rules:\n    - many\n  timespan: 10m\n  condition:\n    field: user\n    gte: 1\n---\ntitle: many\nname: many\ncorrelation:\n  type: event_count\n  rules:\n    - fail\n  group-by:\n    - host\n  timespan: 1m\n  condition:\n    gte: 5\n---\ntitle: fail\nname: fail\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: fail\n  condition: s\n",
+  "covers": [
+   "correlation type::value_count"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-count-value_count",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "fail",
+     "host": "h",
+     "user": "u1"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "fail",
+     "host": "h",
+     "user": "u2"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "f": "fail",
+     "host": "h",
+     "user": "u3"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:03Z",
+    "fields": {
+     "f": "fail",
+     "host": "h",
+     "user": "u4"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:04Z",
+    "fields": {
+     "f": "fail",
+     "host": "h",
+     "user": "u5"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:05Z",
+    "fields": {
+     "f": "ok",
+     "host": "h",
+     "user": "u1"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:06Z",
+    "fields": {
+     "f": "ok",
+     "host": "h",
+     "user": "u5"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:nested_time": 0,
+    "sigma:missing_key": 0,
+    "sigma:nested_fields": 1
+   }
+  },
+  "ids": []
+ },
+ {
+  "name": "a count has the fields that it groups by, whatever else it has",
+  "query": "title: c\ncorrelation:\n  type: temporal_ordered\n  rules:\n    - many\n    - ok\n  group-by:\n    - host\n  timespan: 10m\n---\ntitle: many\nname: many\ncorrelation:\n  type: event_count\n  rules:\n    - fail\n  group-by:\n    - host\n  timespan: 1m\n  condition:\n    gte: 5\n---\ntitle: fail\nname: fail\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: fail\n  condition: s\n---\ntitle: ok\nname: ok\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: ok\n  condition: s\n",
+  "covers": [
+   "correlation::correlation.group-by"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#ordered-temporal-proximity-temporal_ordered",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "fail",
+     "host": "h",
+     "user": "u1"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "fail",
+     "host": "h",
+     "user": "u2"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "f": "fail",
+     "host": "h",
+     "user": "u3"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:03Z",
+    "fields": {
+     "f": "fail",
+     "host": "h",
+     "user": "u4"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:04Z",
+    "fields": {
+     "f": "fail",
+     "host": "h",
+     "user": "u5"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:05Z",
+    "fields": {
+     "f": "ok",
+     "host": "h",
+     "user": "u1"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:06Z",
+    "fields": {
+     "f": "ok",
+     "host": "h",
+     "user": "u5"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:nested_time": 0,
+    "sigma:missing_key": 0
+   }
+  },
+  "rows": [
+   {
+    "1.f": "fail",
+    "1.host": "h",
+    "1.sigma::by::host": "h",
+    "1.sigma::count::1": 5,
+    "1.sigma::count::1::fixed": 5,
+    "1.sigma::first": "2026-01-01T00:00:00Z",
+    "1.sigma::first::fixed": "2026-01-01T00:00:00Z",
+    "1.sigma::last": "2026-01-01T00:00:04Z",
+    "1.sigma::rule": 0,
+    "1.sigma::time": "2026-01-01T00:00:04Z",
+    "1.user": "u5",
+    "2.f": "ok",
+    "2.host": "h",
+    "2.sigma::rule": 1,
+    "2.sigma::time": "2026-01-01T00:00:05Z",
+    "2.user": "u1",
+    "first": "2026-01-01T00:00:04Z",
+    "last": "2026-01-01T00:00:05Z",
+    "2.sigma::by::host": "h"
+   },
+   {
+    "1.f": "fail",
+    "1.host": "h",
+    "1.sigma::by::host": "h",
+    "1.sigma::count::1": 5,
+    "1.sigma::count::1::fixed": 5,
+    "1.sigma::first": "2026-01-01T00:00:00Z",
+    "1.sigma::first::fixed": "2026-01-01T00:00:00Z",
+    "1.sigma::last": "2026-01-01T00:00:04Z",
+    "1.sigma::rule": 0,
+    "1.sigma::time": "2026-01-01T00:00:04Z",
+    "1.user": "u5",
+    "2.f": "ok",
+    "2.host": "h",
+    "2.sigma::rule": 1,
+    "2.sigma::time": "2026-01-01T00:00:06Z",
+    "2.user": "u5",
+    "first": "2026-01-01T00:00:04Z",
+    "last": "2026-01-01T00:00:06Z",
+    "2.sigma::by::host": "h"
+   }
+  ]
  }
 ]

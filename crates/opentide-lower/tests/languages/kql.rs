@@ -109,6 +109,8 @@ fn a_hostile_query_gives_a_module_or_a_reason() {
         format!("{}T{}", "(".repeat(100), " | where a == 1)".repeat(100)),
         "let f = (x: long) { f(x) }; T | extend y = f(a)".to_owned(),
         format!("T | where a > {}d", "9".repeat(38)),
+        format!("print x = extract_json('${}', '1')", ".a".repeat(10_000)),
+        format!("print x = extract_json('${}', '1')", "[0]".repeat(20_000)),
     ];
     for query in queries {
         let start: String = query.chars().take(60).collect();
@@ -259,6 +261,29 @@ fn the_rows_of_an_as_are_never_a_table_of_the_workspace() {
         let module = lowered.module.write();
         assert!(module.contains(reads), "{query}: {module}");
         assert!(!module.contains(r#""name":"X""#), "{query}: {module}");
+    }
+}
+
+/// A `let` that nothing reads reads no parameter, so the argument is said to be
+/// left out, and its connective is no part that the module has lost (#5492).
+#[test]
+fn an_argument_that_only_an_unread_let_names_is_left_out() {
+    let left = |body: &str| {
+        left_out(&format!(
+            "let f = (p:bool) {{ {body} }}; T | where f(a or b)"
+        ))
+    };
+    let because = "a or b: the function does not read this argument".to_owned();
+    for (body, unread) in [
+        ("let q = p; true", true),
+        ("let q = p; let r = q; true", true),
+        ("let q = () { p }; true", true),
+        ("let q = p; q", false),
+        ("let q = p; let r = q; r", false),
+        ("let q = () { p }; q()", false),
+    ] {
+        let out = left(body);
+        assert_eq!(out.contains(&because), unread, "{body}: {out:?}");
     }
 }
 

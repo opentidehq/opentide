@@ -3,10 +3,13 @@ source: crates/opentide-mir/tests/fixtures.rs
 expression: "refused.join(\"\\n\")"
 ---
 aggregates-one-name-twice: an aggregate lacks something, is for a `window`, or has the name of another: {"aggs":[{"agg":"count",
+any-list-key: the candidates of an open `list_key` are listed: {"aggs":[],"input":{"nam
 begins-past-64-bits: a time in UTC between the years 1677 and 2262 is expected, such as `2026-01-01T09:00:00Z`: "9999-12-31T23:59:59Z","
 calendar-without-lookback: a key is missing `lookback`: {"times":[{"in":"cron","
+cap-per-of-nothing: the `per` of a `cap` is above 0: {"alert":{"cap":{"n":1,"
 cast-unit-of-nothing: a `unit` is above 0: {"input":{"name":"events
 charset: a charset is UTF-8, UTF-16LE, UTF-16BE or ISO-8859-1: "cp1252"}]]}},"profile":
+complement-in-base-10: a complement is not in base 10: {"input":{"name":"events
 constant-address: this constant is not of its type: "10.0.0.0/8","type":"ip"
 constant-time: this constant is not of its type: "2026-02-30T00:00:00Z","
 cron-with-a-start: only an `rrule` has a `start`: {"in":"cron","start":"20
@@ -14,22 +17,32 @@ cycle: a plan refers to itself, by way of others or not: {"alert":null,"language
 days-and-dates: hours have `days` or `dates`, and not both: {"dates":[1],"days":[1],
 duration-past-64-bits: a duration such as 1h30m is expected: "200000d"}]]}},"profile"
 edge: a longest time without `edge`: {"node":"sequence","orde
+empty-of-a-set: `empty` is a plain value of a `sum`, `avg`, `min` or `max`, or `list` or `missing` of a `list` or `set`: 0,"name":"s","of":{"fiel
+empty-that-is-open: `empty` is a plain value of a `sum`, `avg`, `min` or `max`, or `list` or `missing` of a `list` or `set`: {"id":"test:sum_empty","
+empty-that-nothing-reads: `empty` is a plain value of a `sum`, `avg`, `min` or `max`, or `list` or `missing` of a `list` or `set`: 0,"name":"s","of":{"fiel
 ends-past-64-bits: a time in UTC between the years 1677 and 2262 is expected, such as `2026-01-01T09:00:00Z`: "2500-01-01T00:00:00Z","
 every-in-a-join: a `list_key` of `every` is for a `group`: {"kind":"inner","left":{
 every-in-an-open-value: a `list_key` of `every` is for a `group`: {"kind":"inner","left":{
+every-of-nothing: a schedule's `every` is above 0: {"alert":{"schedule":{"e
 every-with-a-calendar: a schedule has one of `every`, `times` and `stream`: {"every":"5m","lookback"
 fill-on-empty: a `fill` without keys has no `on_empty`: {"axis":"t","from":{"con
 fill-step-of-nothing: a `fill`'s `step` is above 0: {"axis":"t","from":{"con
+forbidden-where-names-forbidden: a plan reads a name that nothing gives it `a`: {"edge":"stays","node":"
+forbidden-where-names-itself: a plan reads a name that nothing gives it `no`: {"edge":"stays","node":"
 format-letter: a date's format is expected, whose letters after a `%` this function has: "%Q"}]]}},"profile":"tes
 format-of-a-date-that-is-not-read: a date's format is expected, whose letters after a `%` this function has: "%D"}]]}},"profile":"tes
 format-of-nothing: a date's format is expected, whose letters after a `%` this function has: "%Y%"}]]}},"profile":"te
 format-that-is-not-read: a date's format is expected, whose letters after a `%` this function has: "%Y %U"}]]}},"profile":"
 from: a limit is set by rule, default or engine: "vendor","value":5},"nod
+guardrail-per-of-nothing: the `per` of a guardrail is above 0: {"alert":{"guardrails":[
 hop-size-of-nothing: a window's `size` is above 0: {"as":["from","to"],"inp
 hop-step-of-nothing: a window's `step` is above 0: {"as":["from","to"],"inp
 hours-not-a-time: `active` hours start and end at a time of day, `00:00` to `23:59`: {"alert":{"active":[{"da
 join-one-name-twice: two columns of a `join` get one name: {"kind":"inner","left":{
 keys-one-name-twice: a name is set twice: {"aggs":[],"input":{"nam
+length-negative: a length is not negative: "-1h"},"unit":"row"},"la
+length-negative-candidate: a length is not negative: "-1m"],"reason":"r"},"no
+length-negative-gap: a length is not negative: -1,"node":"session","ord
 letter-case: a key is missing `case`: {"missing":false,"op":"c
 map-both-sides: what stays and what goes are not for one `map`: {"drop_like":["event.*"]
 missing-key: a key without `missing_key`: {"aggs":[],"input":{"nam
@@ -45,13 +58,20 @@ open-op: the name of a comparison is expected: {"id":"o","open":["eq","
 open-without-reason: a key is missing `reason`: {"id":"x","open":[1,2]},
 parameter-of-nothing: a plan reads a name that nothing gives it `who`: {"input":{"name":"events
 pending-any-order: `pending` needs `in_order` and no `reuse`: {"in_order":false,"node"
+rank-within-of-a-sum: `rank_within` is for a `percentile`: 1},"name":"s","of":{"fie
 row-number-in-a-group: an aggregate lacks something, is for a `window`, or has the name of another: {"aggs":[{"agg":"row_num
 schedule-without-times: a schedule has one of `every`, `times` and `stream`: {"lookback":"10m"},"unit
 set-one-name-twice: a name is set twice: {"input":{"name":"events
+settled-missing: a forbidden last step needs `settled`: {"edge":"stays","node":"
+settled-without-within: `settled: true` needs `within`: {"node":"sequence","orde
 side-outside-a-join: a plan reads a name that nothing gives it `left`: {"input":{"kind":"inner"
+skip-missing-on-a-lag: `skip_missing` is for a `first` or a `last`: true}],"frame":"all","in
 snap-of-nothing: what the ends of a run are cut to must be above 0: {"alert":{"schedule":{"e
 state-one-name-twice: a name is set twice: {"emit":{"lit":true},"in
 step-of-no-rows: a step's `times` is at least 1: {"edge":"stays","node":"
+step-where-names-a-forbidden-step: a plan reads a name that nothing gives it `no`: {"edge":"stays","node":"
+step-where-names-a-later-step: a plan reads a name that nothing gives it `y`: {"edge":"stays","node":"
+step-where-names-itself: a plan reads a name that nothing gives it `x`: {"edge":"stays","node":"
 steps-one-name-twice: two steps have one name: {"edge":"stays","node":"
 stream-with-a-calendar: this key has no place here: [{"in":"cron","text":"0 
 time-past-64-bits: this constant is not of its type: "9999-12-31T23:59:59Z","
@@ -62,4 +82,6 @@ unknown-node: there is no such node: "sort"}},"profile":"test
 values-one-name-twice: a column is there twice: {"columns":["a","a"],"no
 vendor-function: there is no such function: "kql.parse_path"}]]}},"p
 version: this reads mir 1.0: "2.0","plans":{"main":{"
+where-on-a-row-number: an aggregate lacks something, counts places and has a `where`, or has the name of another: {"aggs":[{"agg":"row_num
 whole-number-past-an-int: this nests too deep, or holds a number that no text writes: {"alert":null,"language"
+width-beside-a-separator: `width` and `separator` are not for one number: {"input":{"name":"events
