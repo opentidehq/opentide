@@ -1205,7 +1205,7 @@ fn entry_texts(written: &Written) -> Vec<&str> {
             };
             let start = own().map(|piece| piece.start).min().unwrap();
             let end = own().map(|piece| piece.end).max().unwrap();
-            &written.query[start..end]
+            written.query.get(start..end).unwrap()
         })
         .collect()
 }
