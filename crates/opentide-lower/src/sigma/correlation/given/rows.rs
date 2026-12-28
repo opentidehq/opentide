@@ -775,12 +775,12 @@ pub(in super::super) proof fn lemma_number(
 
 /// Whether a value is a number, and no text of one.
 pub(in super::super) open spec fn is_number(v: Means) -> bool {
-    one(v) is Int || one(v) is Real
+    v is Int || v is Real
 }
 
 /// Whether a value is a number, or a text where those are to be read too.
 spec fn is_of(v: Means, texts: bool) -> bool {
-    is_number(v) || texts && one(v) is Str
+    is_number(v) || texts && v is Str
 }
 
 /// The names of the types of those.
@@ -810,9 +810,9 @@ proof fn lemma_same_text(e: Env, own: Map<Text, Text>, a: Text, b: Text)
 /// A value has the name of a type just where it is of that type.
 proof fn lemma_type_names(v: Means)
     ensures
-        type_name(v) == "int"@ <==> one(v) is Int,
-        type_name(v) == "real"@ <==> one(v) is Real,
-        type_name(v) == "string"@ <==> one(v) is Str,
+        type_name(v) == "int"@ <==> v is Int,
+        type_name(v) == "real"@ <==> v is Real,
+        type_name(v) == "string"@ <==> v is Str,
 {
     letters!["missing" "bool" "int" "real" "string" "time" "duration" "ip" "list" "map"];
 }
@@ -846,9 +846,9 @@ proof fn lemma_type_of_number(e: Env, own: Map<Text, Text>, v: Means, texts: boo
             words[j],
         ) is True == (words[j] == named) by {}
         if is_of(v, texts) {
-            let j = if one(v) is Int {
+            let j = if v is Int {
                 0int
-            } else if one(v) is Real {
+            } else if v is Real {
                 1
             } else {
                 2
@@ -1017,6 +1017,35 @@ proof fn lemma_worth_here(w: World, of: Term, says: spec_fn(Record) -> Means, at
     }
 }
 
+/// Whether what is read is never a list of one, as what a field has is not.
+pub(in super::super) open spec fn is_settled(says: spec_fn(Record) -> Means) -> bool {
+    forall|row: Record| one(#[trigger] says(row)) == says(row)
+}
+
+/// What a name of the correlation is in a row is no list of one.
+pub(in super::super) proof fn lemma_under_settled(
+    e: Env,
+    rules: correlated::Rules,
+    of: Correlation,
+    name: Word,
+    n: int,
+)
+    ensures
+        is_settled(under_row(e, rules, of, name, n)),
+{
+    let says = under_row(e, rules, of, name, n);
+    assert forall|row: Record| one(#[trigger] says(row)) == says(row) by {
+        let hit = hit_of(rules, of, n, Tuple { row, behind: Set::empty() });
+        opentide_semantics::value::lemma_one_is_settled(Means::Missing);
+        if let Some(field) = resolved(rules, of, name.text@, hit.rule) {
+            let own = opentide_semantics::value::column(Means::Map(row), field);
+            let kept = opentide_semantics::value::column(Means::Map(row), by_column(field));
+            opentide_semantics::value::lemma_one_is_settled(own);
+            opentide_semantics::value::lemma_one_is_settled(kept);
+        }
+    }
+}
+
 /// The term of a number reads the number, a text only where the product does.
 pub(in super::super) proof fn lemma_as_number(
     w: World,
@@ -1038,6 +1067,7 @@ pub(in super::super) proof fn lemma_as_number(
         reads_term(w, of.0, says),
         reads_term(w, of.1, says),
         reads_term(w, read, any_number_read(says)),
+        is_settled(says),
         are_names(words.0, true),
         are_names(words.1, false),
         x matches means::Term::Choose(ps, None) && cases_say(seq![(is_one, read)], ps),

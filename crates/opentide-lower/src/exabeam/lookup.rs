@@ -27,7 +27,7 @@ use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::nodes;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::test::compare;
+use opentide_semantics::test::{self, compare, stands_for};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::fold;
 #[cfg(verus_keep_ghost)]
@@ -126,19 +126,6 @@ pub open spec fn held(e: Env, key: Option<Text>, row: Record) -> Value {
     }
 }
 
-/// What a test compares with, for one value: the elements of a list, `missing`
-/// for an empty one.
-spec fn spread(v: Value) -> Seq<Value> {
-    match one(v) {
-        Value::List(items) => if items.len() == 0 {
-            seq![Value::Missing]
-        } else {
-            items
-        },
-        v => seq![v],
-    }
-}
-
 /// Values are compared as their text, in any letter case.
 proof fn lemma_as_texts(w: World, a: Value, b: Value)
     ensures
@@ -163,29 +150,32 @@ proof fn lemma_as_texts(w: World, a: Value, b: Value)
 proof fn lemma_compared_alone(own: Value)
     ensures
         opentide_semantics::test::compared_with(seq![own], opentide_semantics::words::Elements::Any)
-            == spread(own),
+            == stands_for(own),
+{
+    test::lemma_compared_alone(own);
+}
+
+/// What a value stands for in a test has the texts of its elements, and an empty list
+/// has none.
+proof fn lemma_stands_alike(own: Value)
+    ensures
+        one(own) matches Value::List(items) && items.len() == 0 ==> stands_for(own) == seq![
+            one(own),
+        ] && as_text(one(own)) is None,
+        !(one(own) matches Value::List(items) && items.len() == 0) ==> {
+            &&& stands_for(own).len() == listed(one(own)).len()
+            &&& forall|j: int|
+                0 <= j < stands_for(own).len() ==> as_text(#[trigger] stands_for(own)[j])
+                    == as_text(listed(one(own))[j])
+        },
 {
     lemma_one_is_settled(own);
-    let given = opentide_semantics::test::compared_with(
-        seq![own],
-        opentide_semantics::words::Elements::Any,
-    );
-    let each = seq![own].map_values(
-        |v: Value|
-            match one(v) {
-                Value::List(items) => if items.len() == 0 {
-                    seq![Value::Missing]
-                } else {
-                    items
-                },
-                v => seq![v],
-            },
-    );
-    assert(each =~= seq![spread(own)]);
-    reveal_with_fuel(Seq::flatten, 2);
-    assert(each.drop_first() =~= Seq::<Seq<Value>>::empty());
-    assert(each.flatten() =~= spread(own));
-    assert(given =~= spread(own));
+    if let Value::List(items) = one(own) {
+        assert forall|j: int| 0 <= j < items.len() implies as_text(one(#[trigger] items[j]))
+            == as_text(items[j]) by {
+            lemma_one_is_settled(items[j]);
+        }
+    }
 }
 
 /// Some element of one value equals some element of another exactly when the two
@@ -193,21 +183,22 @@ proof fn lemma_compared_alone(own: Value)
 proof fn lemma_met_same(w: World, u: Value, own: Value)
     ensures
         (exists|i: int, j: int|
-            0 <= i < listed(one(u)).len() && 0 <= j < spread(own).len() && compare(
+            0 <= i < listed(one(u)).len() && 0 <= j < stands_for(own).len() && compare(
                 w.env,
                 w.module.tokenizers,
                 asking(means::Op::Eq, Case::Simple, Some(As::Str)),
                 #[trigger] listed(one(u))[i],
-                #[trigger] spread(own)[j],
+                #[trigger] stands_for(own)[j],
             ) is True) == same_text(one(u), one(own)),
 {
     lemma_one_is_settled(u);
     lemma_one_is_settled(own);
     lemma_one_is_settled(one(own));
-    let given = spread(own);
+    let given = stands_for(own);
     let test = asking(means::Op::Eq, Case::Simple, Some(As::Str));
     let a = listed(one(u));
     let b = listed(one(one(own)));
+    lemma_stands_alike(own);
     assert forall|x: Value, y: Value|
         compare(w.env, w.module.tokenizers, test, x, y) is True <==> (as_text(x) matches Some(s)
             && as_text(y) matches Some(t) && fold(Case::Simple, s) == fold(Case::Simple, t)) by {
@@ -231,7 +222,10 @@ proof fn lemma_met_same(w: World, u: Value, own: Value)
                 #[trigger] a[i],
                 #[trigger] given[j],
             ) is True;
-        assert(0 <= j < listed(one(own)).len() && listed(one(own))[j] == given[j]);
+        assert(as_text(given[j]) is Some);
+        assert(0 <= j < listed(one(own)).len() && as_text(listed(one(own))[j]) == as_text(
+            given[j],
+        ));
         assert(as_text(listed(one(u))[i]) is Some);
     }
     if same_text(one(u), one(own)) {
@@ -242,7 +236,7 @@ proof fn lemma_met_same(w: World, u: Value, own: Value)
                 Case::Simple,
                 x,
             ) == fold(Case::Simple, y));
-        assert(0 <= j < given.len() && given[j] == listed(one(own))[j]);
+        assert(0 <= j < given.len() && as_text(given[j]) == as_text(listed(one(own))[j]));
         assert(compare(w.env, w.module.tokenizers, test, a[i], given[j]) is True);
     }
 }
@@ -265,7 +259,7 @@ proof fn lemma_looked_passes(w: World, how: How, u: Value, own: Value)
     lemma_one_is_settled(u);
     lemma_compared_alone(own);
     lemma_met_same(w, u, own);
-    let given = spread(own);
+    let given = stands_for(own);
     let test = asking(means::Op::Eq, Case::Simple, Some(As::Str));
     let a = listed(one(u));
     if one(u) is Missing {
@@ -326,21 +320,7 @@ proof fn lemma_above_zero(w: World, how: How, n: nat)
         seq![zero],
         opentide_semantics::words::Elements::Any,
     );
-    let each = seq![zero].map_values(
-        |v: Value|
-            match one(v) {
-                Value::List(items) => if items.len() == 0 {
-                    seq![Value::Missing]
-                } else {
-                    items
-                },
-                v => seq![v],
-            },
-    );
-    assert(each =~= seq![seq![zero]]);
-    reveal_with_fuel(Seq::flatten, 2);
-    assert(each.drop_first() =~= Seq::<Seq<Value>>::empty());
-    assert(each.flatten() =~= seq![zero]);
+    test::lemma_compared_alone(zero);
     assert(given =~= seq![zero]);
     let test = asking(means::Op::Gt, Case::Exact, None);
     let unit = two_to(1074);
