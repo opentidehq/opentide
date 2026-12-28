@@ -20,7 +20,11 @@ use super::Work;
 #[cfg(verus_keep_ghost)]
 use super::category_field;
 #[cfg(verus_keep_ghost)]
+use super::meaning::sequences::times;
+#[cfg(verus_keep_ghost)]
 use super::meaning::steps::{is_of_asked, is_of_step, keys_at, time_of};
+#[cfg(verus_keep_ghost)]
+use super::mirrors::stages;
 #[cfg(verus_keep_ghost)]
 use super::nodes::{
     Turned, apart_from, around, count_said, held, is_apart_from, is_asked, is_numbered,
@@ -40,7 +44,7 @@ use super::steps::{
 use super::steps::{
     are_asked, are_categories, are_fields, are_paired, are_parts, are_taken_apart, asks_no_time,
     has_keys, have_brackets, is_named, lemma_asks_own, lemma_is_step, lemma_meets_all,
-    lemma_same_entries, needed_of, none_optional,
+    lemma_same_entries, needed_of, none_optional, reads, same_step,
 };
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -59,16 +63,48 @@ use crate::words::{
 use opentide_mir::json;
 
 /// The most runs Elasticsearch takes of a step.
+#[verus_verify]
 const MOST_RUNS: i64 = 100;
+
+verus! {
+
+/// The steps as the lowering takes them: `stages`, with no more runs of `until` than
+/// Elasticsearch takes.
+pub(super) open(super) spec fn taken_stages(q: Matched) -> Seq<Written> {
+    match q.until {
+        Some(until) => q.terms@ + Seq::new(
+            ((if times(until) > 100 {
+                100
+            } else {
+                times(until)
+            }) - 1) as nat,
+            |i: int| Written { runs: None, ..until },
+        ),
+        None => q.terms@,
+    }
+}
+
+/// Where `until` has no more runs than that, they are the stages.
+pub(super) proof fn lemma_taken(q: Matched)
+    requires
+        q.until matches Some(until) ==> times(until) <= 100,
+    ensures
+        taken_stages(q) == stages(q),
+{
+    assert(taken_stages(q) =~= stages(q));
+}
+
+} // verus!
 
 impl Work<'_, '_> {
     // unproved(pending #5241)
     pub(super) fn sequence(&mut self, sequence: &Matched, at: ByteSpan) -> Plan {
         let all = stages_of(sequence);
         let terms = all.as_slice();
+        let written = sequence.terms.len();
         let optional = may_be_missing(&sequence.by, terms)
             || sequence.until.iter().any(|term| any_optional(&term.by));
-        if self.not_said(sequence, terms) {
+        if self.not_said(sequence, terms, written) {
             return self.unread_sequence(sequence, at);
         }
         let mut keys = Vec::new();
@@ -94,7 +130,8 @@ impl Work<'_, '_> {
             if n == 0 && sequence.until.is_some() {
                 (events, first) = self.first_of(events, &by);
             }
-            let step = numbered(n, events, by.terms, term.runs);
+            let runs = if n < written { term.runs } else { None };
+            let step = numbered(n, events, by.terms, runs);
             let step = self.beside(step, terms, n);
             steps.push(step);
         }
@@ -126,7 +163,7 @@ impl Work<'_, '_> {
         requires
             old(self).lower.renamed is None,
             n < terms.len(),
-            *term == terms[n as int],
+            same_step(*term, terms[n as int]),
             have_brackets(terms),
             are_fields(shared, terms),
             are_paired(shared, terms),
@@ -174,6 +211,8 @@ impl Work<'_, '_> {
         proof! {
             assert(by.names@.len() == by.needed@.len());
             assert(term.events is Some);
+            assert forall|w: World, row: Record| admits(w.module, w.env) implies #[trigger] own(w, row)
+                == was.step_asks(terms[n as int], *by, optional, true)(w, row) by {}
         }
         let events = self.step(term, by, optional, true);
         // A missing event is not asked what the others ask of their keys.
@@ -338,7 +377,7 @@ impl Work<'_, '_> {
 impl Work<'_, '_> {
     /// Whether no sequence of a module says what a sequence finds.
     // unproved(pending #5241)
-    fn not_said(&self, sequence: &Matched, terms: &[Written]) -> bool {
+    fn not_said(&self, sequence: &Matched, terms: &[&Written], written: usize) -> bool {
         let first_missing = sequence.terms.first().is_some_and(|term| term.missing);
         // Only a missing event at each end rules out such a sequence together, which
         // no forbidden step says.
@@ -348,9 +387,9 @@ impl Work<'_, '_> {
         (first_missing && (ends || sequence.until.is_some()))
             // A forbidden step reads the last row of a step of several, and the time
             // of its first is what a missing event before it is told apart by.
-            || (self.context.tiebreaker.is_some() && missing_before_runs(terms))
+            || (self.context.tiebreaker.is_some() && missing_before_runs(terms, written))
             // What a step that nests too deep asks of its keys is not known.
-            || terms.iter().chain(&sequence.until).any(too_deep)
+            || terms.iter().copied().chain(&sequence.until).any(too_deep)
             // A step that loses its alternatives reads every event.
             || self.loses_or(sequence, terms)
     }
@@ -358,7 +397,7 @@ impl Work<'_, '_> {
     /// Whether a step or `until` loses its alternatives: Elasticsearch puts what
     /// else it asks of a step beside them, and they then need not hold.
     // unproved(pending #5241)
-    fn loses_or(&self, sequence: &Matched, terms: &[Written]) -> bool {
+    fn loses_or(&self, sequence: &Matched, terms: &[&Written]) -> bool {
         let by = sequence.by.as_slice();
         let step = terms.iter().enumerate().any(|(n, term)| {
             open_or(term.events.as_ref())
@@ -371,7 +410,7 @@ impl Work<'_, '_> {
 
     /// Whether another step's category or condition is asked of step `n` too.
     // unproved(pending #5241)
-    fn asked_of_step(&self, by: &[Key], terms: &[Written], n: usize) -> bool {
+    fn asked_of_step(&self, by: &[Key], terms: &[&Written], n: usize) -> bool {
         !terms[n].missing
             && terms.iter().enumerate().any(|(m, term)| {
                 if m == n || term.missing {
@@ -483,27 +522,33 @@ impl Work<'_, '_> {
 
     /// A step with what is asked of it beside the others.
     #[verus_spec(r =>
+        with
+            Ghost(terms): Ghost<Seq<Written>>,
         requires
-            n < terms@.len(),
+            reads(all@, terms),
+            n < terms.len(),
         ensures
             is_asked(
                 step.formal(),
                 r.formal(),
-                terms@[n as int].missing,
+                terms[n as int].missing,
                 where_of(
                     time_column(self.context),
                     tie_column(self.context),
                     open_named(self.lower.s.follows().says().language, "tiebreaker"@),
-                    terms@,
+                    terms,
                     n as int,
                 ),
             ),
     )]
-    fn beside(&self, step: Step, terms: &[Written], n: usize) -> Step {
-        if terms[n].missing {
-            return self.forbidden(step, terms, n);
+    fn beside(&self, step: Step, all: &[&Written], n: usize) -> Step {
+        if all[n].missing {
+            proof_with! { Ghost(terms) }
+            let step = self.forbidden(step, all, n);
+            return step;
         }
-        let before = last_present(terms, n);
+        proof_with! { Ghost(terms) }
+        let before = last_present(all, n);
         proof_decl! { let ghost given = step.formal(); }
         match self.follows(before) {
             Some(follows) => {
@@ -519,20 +564,23 @@ impl Work<'_, '_> {
     /// The step of a missing event. It is looked for by time alone, so one at
     /// the time of an event beside it is not between them.
     #[verus_spec(r =>
+        with
+            Ghost(terms): Ghost<Seq<Written>>,
         requires
-            n < terms@.len(),
+            reads(all@, terms),
+            n < terms.len(),
         ensures
             is_asked(
                 step.formal(),
                 r.formal(),
                 true,
                 match tie_column(self.context) {
-                    Some(_) => Some(apart_from(time_column(self.context), around(terms@, n as int))),
+                    Some(_) => Some(apart_from(time_column(self.context), around(terms, n as int))),
                     None => None,
                 },
             ),
     )]
-    fn forbidden(&self, step: Step, terms: &[Written], n: usize) -> Step {
+    fn forbidden(&self, step: Step, all: &[&Written], n: usize) -> Step {
         proof_decl! { let ghost given = step.formal(); }
         let step = step.forbidden();
         proof_decl! { let ghost one = step.formal(); }
@@ -542,20 +590,22 @@ impl Work<'_, '_> {
         // that finds nothing has no time, so these are the nearest that find an
         // event. Of a step of several, a forbidden step reads the last row,
         // which is the one beside it on this side.
-        let before = last_present(terms, n);
-        let after = next_present(terms, n);
+        proof_with! { Ghost(terms) }
+        let before = last_present(all, n);
+        proof_with! { Ghost(terms) }
+        let after = next_present(all, n);
         match self.context.tiebreaker {
             Some(_) => {
                 let steps = [before, after];
                 proof! {
                     broadcast use vstd::slice::group_slice_axioms;
-                    assert(steps@ =~= seq![before, after] && terms@.len() == terms.len());
+                    assert(steps@ =~= seq![before, after] && terms.len() == all@.len() && all@.len() == all.len());
                 }
                 let apart = self.at_other_times(&steps);
                 proof_decl! { let ghost meets = apart.formal(); }
                 let r = step.only(apart);
                 proof! {
-                    assert(steps@ =~= around(terms@, n as int));
+                    assert(steps@ =~= around(terms, n as int));
                     lemma_asked_forbidden(given, one, two, r.formal());
                     lemma_asked_only_after(given, two, meets, r.formal(), apart_from(time_column(self.context), steps@));
                 }
@@ -586,22 +636,26 @@ impl Work<'_, '_> {
 
 /// The last step before step `n` that has an event.
 #[verus_spec(r =>
+    with
+        Ghost(terms): Ghost<Seq<Written>>,
     requires
-        n <= terms@.len(),
+        reads(all@, terms),
+        n <= terms.len(),
     ensures
-        place_of(r) == present_before(terms@, n as int),
+        place_of(r) == present_before(terms, n as int),
         r matches Some(m) ==> m < n,
 )]
-fn last_present(terms: &[Written], n: usize) -> Option<usize> {
+fn last_present(all: &[&Written], n: usize) -> Option<usize> {
     let mut i = n;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            i <= n <= terms@.len(),
-            present_before(terms@, i as int) == present_before(terms@, n as int),
+            i <= n <= terms.len(),
+            reads(all@, terms),
+            present_before(terms, i as int) == present_before(terms, n as int),
         decreases i,
     ))]
     while i > 0 {
-        if !terms[i - 1].missing {
+        if !all[i - 1].missing {
             return Some(i - 1);
         }
         i -= 1;
@@ -611,22 +665,26 @@ fn last_present(terms: &[Written], n: usize) -> Option<usize> {
 
 /// The first step from step `n` on that has an event.
 #[verus_spec(r =>
+    with
+        Ghost(terms): Ghost<Seq<Written>>,
     requires
-        n <= terms@.len(),
+        reads(all@, terms),
+        n <= terms.len(),
     ensures
-        place_of(r) == present_from(terms@, n as int),
-        r matches Some(m) ==> m < terms@.len(),
+        place_of(r) == present_from(terms, n as int),
+        r matches Some(m) ==> m < terms.len(),
 )]
-fn next_present(terms: &[Written], n: usize) -> Option<usize> {
+fn next_present(all: &[&Written], n: usize) -> Option<usize> {
     let mut i = n;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            n <= i <= terms@.len(),
-            present_from(terms@, i as int) == present_from(terms@, n as int),
-        decreases terms@.len() - i,
+            n <= i <= terms.len(),
+            reads(all@, terms),
+            present_from(terms, i as int) == present_from(terms, n as int),
+        decreases terms.len() - i,
     ))]
-    while i < terms.len() {
-        if !terms[i].missing {
+    while i < all.len() {
+        if !all[i].missing {
             return Some(i);
         }
         i += 1;
@@ -635,29 +693,61 @@ fn next_present(terms: &[Written], n: usize) -> Option<usize> {
 }
 
 /// The steps that are matched: `until [..] with runs=n` is that many steps less
-/// one, and then `until`.
-// unproved(pending #5241)
-fn stages_of(sequence: &Matched) -> Vec<Written> {
-    let mut all = sequence.terms.clone();
+/// one, and then `until`. Each of those is read as `until` is, but for its `runs`, which a
+/// step of `until` has none of.
+#[verus_spec(r =>
+    ensures
+        reads(r@, taken_stages(*sequence)),
+        forall|i: int|
+            0 <= i < sequence.terms@.len() ==> *#[trigger] r@[i] == sequence.terms@[i],
+)]
+fn stages_of(sequence: &Matched) -> Vec<&Written> {
+    let mut all: Vec<&Written> = Vec::new();
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= sequence.terms@.len(),
+            all@.len() == n,
+            forall|i: int| 0 <= i < n ==> *#[trigger] all@[i] == sequence.terms@[i],
+        decreases sequence.terms@.len() - n,
+    ))]
+    while n < sequence.terms.len() {
+        all.push(&sequence.terms[n]);
+        n += 1;
+    }
     if let Some(until) = &sequence.until {
-        let mut one = until.clone();
-        one.runs = None;
         // beyond: Elasticsearch refuses more than 100 runs.
-        for _ in 1..until.runs.unwrap_or(1).min(MOST_RUNS) {
-            all.push(one.clone());
+        let runs = match until.runs {
+            Some(runs) if runs > MOST_RUNS => MOST_RUNS,
+            Some(runs) if runs > 1 => runs,
+            _ => 1,
+        };
+        let mut one = 1;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                1 <= one <= runs <= MOST_RUNS,
+                all@.len() == sequence.terms@.len() + one - 1,
+                forall|i: int| 0 <= i < sequence.terms@.len() ==> *#[trigger] all@[i] == sequence.terms@[i],
+                forall|i: int| sequence.terms@.len() <= i < all@.len() ==> *#[trigger] all@[i] == *until,
+            decreases runs - one,
+        ))]
+        while one < runs {
+            all.push(until);
+            one += 1;
         }
     }
     all
 }
 
-/// Whether a missing event stands before a step of several runs.
+/// Whether a missing event stands before a step of several runs. Only the first `written`
+/// steps are written with their runs.
 // unproved(pending #5241)
-fn missing_before_runs(terms: &[Written]) -> bool {
+fn missing_before_runs(terms: &[&Written], written: usize) -> bool {
     let mut missing = false;
-    for term in terms {
+    for (n, term) in terms.iter().enumerate() {
         if term.missing {
             missing = true;
-        } else if missing && term.runs.is_some_and(|runs| runs > 1) {
+        } else if missing && n < written && term.runs.is_some_and(|runs| runs > 1) {
             return true;
         } else {
             missing = false;

@@ -15,10 +15,11 @@ use crate::words::{BoxRows, Dir, ListKey, PickKind, Place, StepTies};
 impl Work<'_, '_> {
     // unproved(pending #5241)
     pub(super) fn sample(&mut self, sample: &Sample, at: ByteSpan) -> Plan {
-        let terms = sample.terms.as_slice();
+        let terms: Vec<&Written> = sample.terms.iter().collect();
+        let terms = terms.as_slice();
         let optional = may_be_missing(&sample.by, terms);
         let same = same_keys(sample);
-        let deep = terms.iter().any(too_deep);
+        let deep = terms.iter().any(|term| too_deep(term));
         if deep || (!same && (optional || !unlike_keys(sample))) {
             return self.unread_sample(sample, at);
         }

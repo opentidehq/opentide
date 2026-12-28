@@ -105,76 +105,79 @@ impl Work<'_, '_> {
     #[verus_spec(r =>
         with
             Ghost(shared): Ghost<Seq<Key>>,
+            Ghost(terms): Ghost<Seq<Written>>,
         requires
-            keys@.len() == terms@.len(),
+            reads(all@, terms),
+            keys@.len() == terms.len(),
             forall|j: int|
-                0 <= j < terms@.len() ==> is_named(
+                0 <= j < terms.len() ==> is_named(
                     (#[trigger] keys@[j]).names@,
-                    keys_at(shared, terms@[j]),
+                    keys_at(shared, terms[j]),
                 ),
-            are_fields(shared, terms@),
+            are_fields(shared, terms),
         ensures
-            are_categories(r@, category_field(self.context), shared, terms@),
+            are_categories(r@, category_field(self.context), shared, terms),
     )]
     pub(super) fn category_keys<'e>(
         &self,
-        terms: &'e [Written],
+        all: &[&'e Written],
         keys: &[By],
     ) -> Vec<KeyedCategory<'e>> {
         let field = self.category();
         proof_decl! { let ghost wanted = category_field(self.context); }
-        let mut all: Vec<KeyedCategory<'e>> = Vec::new();
+        let mut found: Vec<KeyedCategory<'e>> = Vec::new();
         let mut step = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
-                step <= terms@.len(),
-                keys@.len() == terms@.len(),
+                step <= terms.len(),
+                reads(all@, terms),
+                keys@.len() == terms.len(),
                 field@ == wanted,
                 forall|j: int|
-                    0 <= j < terms@.len() ==> is_named(
+                    0 <= j < terms.len() ==> is_named(
                         (#[trigger] keys@[j]).names@,
-                        keys_at(shared, terms@[j]),
+                        keys_at(shared, terms[j]),
                     ),
-                are_fields(shared, terms@),
+                are_fields(shared, terms),
                 forall|k: int|
-                    0 <= k < all@.len() ==> is_category(#[trigger] all@[k], wanted, shared, terms@),
+                    0 <= k < found@.len() ==> is_category(#[trigger] found@[k], wanted, shared, terms),
                 forall|j: int|
-                    0 <= j < step && !terms@[j].missing && is_keyed(wanted, shared, #[trigger] terms@[j])
-                        ==> exists|k: int| 0 <= k < all@.len() && (#[trigger] all@[k]).step == j,
-            decreases terms@.len() - step,
+                    0 <= j < step && !terms[j].missing && is_keyed(wanted, shared, #[trigger] terms[j])
+                        ==> exists|k: int| 0 <= k < found@.len() && (#[trigger] found@[k]).step == j,
+            decreases terms.len() - step,
         ))]
-        while step < terms.len() && step < keys.len() {
-            let term = &terms[step];
+        while step < all.len() && step < keys.len() {
+            let term = all[step];
             let category = match &term.events {
                 Some(events) => events.category.as_ref(),
                 None => None,
             };
             let place = position_of(&keys[step].names, field);
-            proof_decl! { let ghost was = all@; }
-            proof! { lemma_keyed(wanted, shared, terms@, step as int, keys@[step as int].names@, place); }
+            proof_decl! { let ghost was = found@; }
+            proof! { lemma_keyed(wanted, shared, terms, step as int, keys@[step as int].names@, place); }
             if let (false, Some(category), Some(place)) = (term.missing, category, place) {
-                all.push(KeyedCategory {
+                found.push(KeyedCategory {
                     step,
                     place,
                     name: category.name.as_str(),
                 });
-                proof! { assert(all@[all@.len() - 1].step == step); }
+                proof! { assert(found@[found@.len() - 1].step == step); }
             }
             proof! {
                 assert forall|j: int|
-                    0 <= j < step + 1 && !terms@[j].missing && is_keyed(wanted, shared, #[trigger] terms@[j])
-                    implies exists|k: int| 0 <= k < all@.len() && (#[trigger] all@[k]).step == j by {
+                    0 <= j < step + 1 && !terms[j].missing && is_keyed(wanted, shared, #[trigger] terms[j])
+                    implies exists|k: int| 0 <= k < found@.len() && (#[trigger] found@[k]).step == j by {
                     if j < step {
                         let k = choose|k: int| 0 <= k < was.len() && (#[trigger] was[k]).step == j;
-                        assert(all@[k] == was[k]);
+                        assert(found@[k] == was[k]);
                     } else {
-                        assert(all@[all@.len() - 1].step == j);
+                        assert(found@[found@.len() - 1].step == j);
                     }
                 }
             }
             step += 1;
         }
-        all
+        found
     }
 
     /// The events of a step that are of the categories the other steps ask of
@@ -987,24 +990,26 @@ pub(super) fn step_name(n: usize) -> String {
 #[verus_spec(
     with
         Ghost(shared): Ghost<Seq<Key>>,
+        Ghost(terms): Ghost<Seq<Written>>,
     requires
-        old(keys)@.len() == terms@.len(),
+        reads(all@, terms),
+        old(keys)@.len() == terms.len(),
         forall|j: int|
-            0 <= j < terms@.len() ==> (#[trigger] old(keys)@[j]).needed@ == own_needed(
-                keys_at(shared, terms@[j]),
+            0 <= j < terms.len() ==> (#[trigger] old(keys)@[j]).needed@ == own_needed(
+                keys_at(shared, terms[j]),
             ),
     ensures
         final(keys)@.len() == old(keys)@.len(),
         forall|j: int|
-            0 <= j < terms@.len() ==> (#[trigger] final(keys)@[j]).names == old(keys)@[j].names
+            0 <= j < terms.len() ==> (#[trigger] final(keys)@[j]).names == old(keys)@[j].names
                 && final(keys)@[j].terms == old(keys)@[j].terms,
         forall|j: int|
-            0 <= j < terms@.len() && terms@[j].missing ==> (#[trigger] final(keys)@[j]).needed@
+            0 <= j < terms.len() && terms[j].missing ==> (#[trigger] final(keys)@[j]).needed@
                 == old(keys)@[j].needed@,
-        are_paired(shared, terms@) ==> forall|j: int|
-            0 <= j < terms@.len() ==> (#[trigger] final(keys)@[j]).needed@ == needed_of(
+        are_paired(shared, terms) ==> forall|j: int|
+            0 <= j < terms.len() ==> (#[trigger] final(keys)@[j]).needed@ == needed_of(
                 shared,
-                terms@,
+                terms,
                 j,
             ),
 )]
@@ -1012,7 +1017,7 @@ pub(super) fn step_name(n: usize) -> String {
     clippy::too_many_lines,
     reason = "most of it is the proof of the loops"
 )]
-pub(super) fn need_alike(terms: &[Written], keys: &mut [By]) {
+pub(super) fn need_alike(all: &[&Written], keys: &mut [By]) {
     // The keys that all steps have.
     let mut count = if keys.is_empty() {
         0
@@ -1037,56 +1042,59 @@ pub(super) fn need_alike(terms: &[Written], keys: &mut [By]) {
     }
     let mut place = 0;
     proof! {
-        assert forall|k: int| 0 <= k < terms@.len() implies #[trigger] alike_upto(shared, terms@, k, 0, keys@[k].needed@) by {
+        assert forall|k: int| 0 <= k < terms.len() implies #[trigger] alike_upto(shared, terms, k, 0, keys@[k].needed@) by {
             assert(keys@[k] == old(keys)@[k]);
         }
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             place <= count,
-            keys@.len() == terms@.len(),
-            old(keys)@.len() == terms@.len(),
+            reads(all@, terms),
+            keys@.len() == terms.len(),
+            old(keys)@.len() == terms.len(),
             forall|k: int| 0 <= k < keys@.len() ==> count <= (#[trigger] keys@[k]).needed@.len(),
             keys@.len() > 0 ==> exists|k: int| 0 <= k < keys@.len() && count == (#[trigger] keys@[k]).needed@.len(),
-            forall|k: int| 0 <= k < terms@.len() ==> (#[trigger] keys@[k]).names == old(keys)@[k].names
+            forall|k: int| 0 <= k < terms.len() ==> (#[trigger] keys@[k]).names == old(keys)@[k].names
                 && keys@[k].terms == old(keys)@[k].terms,
-            forall|k: int| 0 <= k < terms@.len() ==> #[trigger] alike_upto(shared, terms@, k, place as int, keys@[k].needed@),
+            forall|k: int| 0 <= k < terms.len() ==> #[trigger] alike_upto(shared, terms, k, place as int, keys@[k].needed@),
         decreases count - place,
     ))]
     while place < count {
         proof! {
-            assert forall|k: int| 0 <= k < terms@.len() implies place < (#[trigger] keys_at(shared, terms@[k])).len()
-                && keys@[k].needed@[place as int] == own_needed(keys_at(shared, terms@[k]))[place as int] by {
-                assert(alike_upto(shared, terms@, k, place as int, keys@[k].needed@));
+            assert forall|k: int| 0 <= k < terms.len() implies place < (#[trigger] keys_at(shared, terms[k])).len()
+                && keys@[k].needed@[place as int] == own_needed(keys_at(shared, terms[k]))[place as int] by {
+                assert(alike_upto(shared, terms, k, place as int, keys@[k].needed@));
                 assert(count <= keys@[k].needed@.len());
             }
         }
-        let any = needed_by_one(terms, keys, place);
+        proof_with! { Ghost(terms) }
+        let any = needed_by_one(all, keys, place);
         proof! {
-            assert(any == is_required(shared, terms@, place as int)) by {
+            assert(any == is_required(shared, terms, place as int)) by {
                 if any {
-                    let k = choose|k: int| 0 <= k < terms@.len() && !(#[trigger] terms@[k]).missing && keys@[k].needed@[place as int];
-                    assert(place < keys_at(shared, terms@[k]).len());
+                    let k = choose|k: int| 0 <= k < terms.len() && !(#[trigger] terms[k]).missing && keys@[k].needed@[place as int];
+                    assert(place < keys_at(shared, terms[k]).len());
                 }
-                if is_required(shared, terms@, place as int) {
+                if is_required(shared, terms, place as int) {
                     let k = choose|k: int|
-                        0 <= k < terms@.len() && !(#[trigger] terms@[k]).missing && 0 <= place < keys_at(shared, terms@[k]).len()
-                            && (keys_at(shared, terms@[k])[place as int].field matches Some(field) && !field.optional);
-                    assert(place < keys_at(shared, terms@[k]).len());
+                        0 <= k < terms.len() && !(#[trigger] terms[k]).missing && 0 <= place < keys_at(shared, terms[k]).len()
+                            && (keys_at(shared, terms[k])[place as int].field matches Some(field) && !field.optional);
+                    assert(place < keys_at(shared, terms[k]).len());
                     assert(keys@[k].needed@[place as int]);
                 }
             }
         }
         proof_decl! { let ghost was = keys@; }
         if any {
-            need(terms, keys, place);
+            proof_with! { Ghost(terms) }
+            need(all, keys, place);
         }
         proof! {
-            assert forall|k: int| 0 <= k < terms@.len() implies #[trigger] alike_upto(shared, terms@, k, place + 1, keys@[k].needed@) by {
-                assert(alike_upto(shared, terms@, k, place as int, was[k].needed@));
-                assert(place < keys_at(shared, terms@[k]).len());
-                assert(was[k].needed@[place as int] == own_needed(keys_at(shared, terms@[k]))[place as int]);
-                if !any && !terms@[k].missing {
+            assert forall|k: int| 0 <= k < terms.len() implies #[trigger] alike_upto(shared, terms, k, place + 1, keys@[k].needed@) by {
+                assert(alike_upto(shared, terms, k, place as int, was[k].needed@));
+                assert(place < keys_at(shared, terms[k]).len());
+                assert(was[k].needed@[place as int] == own_needed(keys_at(shared, terms[k]))[place as int]);
+                if !any && !terms[k].missing {
                     assert(!was[k].needed@[place as int]);
                 }
             }
@@ -1094,26 +1102,26 @@ pub(super) fn need_alike(terms: &[Written], keys: &mut [By]) {
         proof! {
             if keys@.len() > 0 {
                 let m = choose|m: int| 0 <= m < was.len() && count == (#[trigger] was[m]).needed@.len();
-                assert(alike_upto(shared, terms@, m, place + 1, keys@[m].needed@));
-                assert(alike_upto(shared, terms@, m, place as int, was[m].needed@));
+                assert(alike_upto(shared, terms, m, place + 1, keys@[m].needed@));
+                assert(alike_upto(shared, terms, m, place as int, was[m].needed@));
                 assert(count == keys@[m].needed@.len());
             }
         }
         place += 1;
     }
     proof! {
-        assert forall|j: int| 0 <= j < terms@.len() && terms@[j].missing implies (#[trigger] keys@[j]).needed@
+        assert forall|j: int| 0 <= j < terms.len() && terms[j].missing implies (#[trigger] keys@[j]).needed@
             == old(keys)@[j].needed@ by {
-            assert(alike_upto(shared, terms@, j, place as int, keys@[j].needed@));
-            assert(keys@[j].needed@ =~= own_needed(keys_at(shared, terms@[j])));
+            assert(alike_upto(shared, terms, j, place as int, keys@[j].needed@));
+            assert(keys@[j].needed@ =~= own_needed(keys_at(shared, terms[j])));
         }
-        if are_paired(shared, terms@) {
-            assert forall|j: int| 0 <= j < terms@.len() implies (#[trigger] keys@[j]).needed@ == needed_of(shared, terms@, j) by {
-                assert(alike_upto(shared, terms@, j, place as int, keys@[j].needed@));
+        if are_paired(shared, terms) {
+            assert forall|j: int| 0 <= j < terms.len() implies (#[trigger] keys@[j]).needed@ == needed_of(shared, terms, j) by {
+                assert(alike_upto(shared, terms, j, place as int, keys@[j].needed@));
                 let m = choose|m: int| 0 <= m < keys@.len() && count == (#[trigger] keys@[m]).needed@.len();
-                assert(alike_upto(shared, terms@, m, place as int, keys@[m].needed@));
-                assert(keys_at(shared, terms@[m]).len() == keys_at(shared, terms@[j]).len());
-                assert(keys@[j].needed@ =~= needed_of(shared, terms@, j));
+                assert(alike_upto(shared, terms, m, place as int, keys@[m].needed@));
+                assert(keys_at(shared, terms[m]).len() == keys_at(shared, terms[j]).len());
+                assert(keys@[j].needed@ =~= needed_of(shared, terms, j));
             }
         }
     }
@@ -1121,25 +1129,29 @@ pub(super) fn need_alike(terms: &[Written], keys: &mut [By]) {
 
 /// Whether a step with an event needs the key in this place.
 #[verus_spec(r =>
+    with
+        Ghost(terms): Ghost<Seq<Written>>,
     requires
-        keys@.len() == terms@.len(),
+        reads(all@, terms),
+        keys@.len() == terms.len(),
         forall|k: int| 0 <= k < keys@.len() ==> place < (#[trigger] keys@[k]).needed@.len(),
     ensures
         r == exists|k: int|
-            0 <= k < terms@.len() && !(#[trigger] terms@[k]).missing && keys@[k].needed@[place as int],
+            0 <= k < terms.len() && !(#[trigger] terms[k]).missing && keys@[k].needed@[place as int],
 )]
-fn needed_by_one(terms: &[Written], keys: &[By], place: usize) -> bool {
+fn needed_by_one(all: &[&Written], keys: &[By], place: usize) -> bool {
     let mut n = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            n <= terms@.len(),
-            keys@.len() == terms@.len(),
+            n <= terms.len(),
+            reads(all@, terms),
+            keys@.len() == terms.len(),
             forall|k: int| 0 <= k < keys@.len() ==> place < (#[trigger] keys@[k]).needed@.len(),
-            forall|k: int| 0 <= k < n ==> (#[trigger] terms@[k]).missing || !keys@[k].needed@[place as int],
-        decreases terms@.len() - n,
+            forall|k: int| 0 <= k < n ==> (#[trigger] terms[k]).missing || !keys@[k].needed@[place as int],
+        decreases terms.len() - n,
     ))]
-    while n < terms.len() {
-        if !terms[n].missing && keys[n].needed[place] {
+    while n < all.len() {
+        if !all[n].missing && keys[n].needed[place] {
             return true;
         }
         n += 1;
@@ -1149,38 +1161,42 @@ fn needed_by_one(terms: &[Written], keys: &[By], place: usize) -> bool {
 
 /// Makes every step with an event need the key in this place.
 #[verus_spec(
+    with
+        Ghost(terms): Ghost<Seq<Written>>,
     requires
-        old(keys)@.len() == terms@.len(),
+        reads(all@, terms),
+        old(keys)@.len() == terms.len(),
         forall|k: int| 0 <= k < old(keys)@.len() ==> place < (#[trigger] old(keys)@[k]).needed@.len(),
     ensures
         final(keys)@.len() == old(keys)@.len(),
         forall|k: int|
-            0 <= k < terms@.len() ==> (#[trigger] final(keys)@[k]).names == old(keys)@[k].names
-                && final(keys)@[k].terms == old(keys)@[k].terms && final(keys)@[k].needed@ == if terms@[k].missing {
+            0 <= k < terms.len() ==> (#[trigger] final(keys)@[k]).names == old(keys)@[k].names
+                && final(keys)@[k].terms == old(keys)@[k].terms && final(keys)@[k].needed@ == if terms[k].missing {
                 old(keys)@[k].needed@
             } else {
                 old(keys)@[k].needed@.update(place as int, true)
             },
 )]
-fn need(terms: &[Written], keys: &mut [By], place: usize) {
+fn need(all: &[&Written], keys: &mut [By], place: usize) {
     let mut n = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            n <= terms@.len(),
-            keys@.len() == terms@.len(),
-            old(keys)@.len() == terms@.len(),
+            n <= terms.len(),
+            reads(all@, terms),
+            keys@.len() == terms.len(),
+            old(keys)@.len() == terms.len(),
             forall|k: int| 0 <= k < old(keys)@.len() ==> place < (#[trigger] old(keys)@[k]).needed@.len(),
-            forall|k: int| n <= k < terms@.len() ==> #[trigger] keys@[k] == old(keys)@[k],
+            forall|k: int| n <= k < terms.len() ==> #[trigger] keys@[k] == old(keys)@[k],
             forall|k: int| 0 <= k < n ==> (#[trigger] keys@[k]).names == old(keys)@[k].names
-                && keys@[k].terms == old(keys)@[k].terms && keys@[k].needed@ == if terms@[k].missing {
+                && keys@[k].terms == old(keys)@[k].terms && keys@[k].needed@ == if terms[k].missing {
                     old(keys)@[k].needed@
                 } else {
                     old(keys)@[k].needed@.update(place as int, true)
                 },
-        decreases terms@.len() - n,
+        decreases terms.len() - n,
     ))]
-    while n < terms.len() {
-        if !terms[n].missing {
+    while n < all.len() {
+        if !all[n].missing {
             keys[n].needed[place] = true;
         }
         n += 1;
@@ -1194,96 +1210,100 @@ fn need(terms: &[Written], keys: &mut [By], place: usize) {
 #[verus_spec(r =>
     with
         Ghost(shared): Ghost<Seq<Key>>,
+        Ghost(terms): Ghost<Seq<Written>>,
     requires
-        keys@.len() == terms@.len(),
+        reads(all@, terms),
+        keys@.len() == terms.len(),
         forall|j: int|
-            0 <= j < terms@.len() ==> is_named(
+            0 <= j < terms.len() ==> is_named(
                 (#[trigger] keys@[j]).names@,
-                keys_at(shared, terms@[j]),
+                keys_at(shared, terms[j]),
             ),
-        are_fields(shared, terms@),
+        are_fields(shared, terms),
     ensures
-        are_parts(r@, shared, terms@),
-        none_rewritten(shared, terms@) ==> are_asked(r@, shared, terms@),
+        are_parts(r@, shared, terms),
+        none_rewritten(shared, terms) ==> are_asked(r@, shared, terms),
 )]
-pub(super) fn of_keys<'e>(terms: &'e [Written], keys: &[By]) -> Vec<KeyAsked<'e>> {
-    let mut all: Vec<KeyAsked<'e>> = Vec::new();
+pub(super) fn of_keys<'e>(all: &[&'e Written], keys: &[By]) -> Vec<KeyAsked<'e>> {
+    let mut found: Vec<KeyAsked<'e>> = Vec::new();
     let mut step = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            step <= terms@.len(),
-            keys@.len() == terms@.len(),
+            step <= terms.len(),
+            reads(all@, terms),
+            keys@.len() == terms.len(),
             forall|j: int|
-                0 <= j < terms@.len() ==> is_named(
+                0 <= j < terms.len() ==> is_named(
                     (#[trigger] keys@[j]).names@,
-                    keys_at(shared, terms@[j]),
+                    keys_at(shared, terms[j]),
                 ),
-            are_fields(shared, terms@),
-            are_parts(all@, shared, terms@),
-            none_rewritten(shared, terms@) ==> forall|k: int|
-                0 <= k < all@.len() ==> is_carried_as(#[trigger] all@[k], shared, terms@),
-            none_rewritten(shared, terms@) ==> forall|j: int, i: int|
-                0 <= j < step && !terms@[j].missing && #[trigger] is_carried(shared, terms@[j], i)
-                    ==> is_found(all@, shared, terms@, j, i),
-        decreases terms@.len() - step,
+            are_fields(shared, terms),
+            are_parts(found@, shared, terms),
+            none_rewritten(shared, terms) ==> forall|k: int|
+                0 <= k < found@.len() ==> is_carried_as(#[trigger] found@[k], shared, terms),
+            none_rewritten(shared, terms) ==> forall|j: int, i: int|
+                0 <= j < step && !terms[j].missing && #[trigger] is_carried(shared, terms[j], i)
+                    ==> is_found(found@, shared, terms, j, i),
+        decreases terms.len() - step,
     ))]
-    while step < terms.len() && step < keys.len() {
-        proof_decl! { let ghost first = all@; }
-        if !terms[step].missing {
-            let parts = conjuncts(&terms[step]);
+    while step < all.len() && step < keys.len() {
+        proof_decl! { let ghost first = found@; }
+        if !all[step].missing {
+            let parts = conjuncts(all[step]);
             let names = &keys[step].names;
             let mut i = 0;
             #[cfg_attr(verus_keep_ghost, verus_spec(
                 invariant
-                    step < terms@.len(),
-                    !terms@[step as int].missing,
+                    step < terms.len(),
+                    reads(all@, terms),
+                    !terms[step as int].missing,
                     i <= parts@.len(),
-                    parts@.len() == parts_of(terms@[step as int]).len(),
-                    forall|m: int| 0 <= m < parts@.len() ==> *#[trigger] parts@[m] == parts_of(terms@[step as int])[m].2,
-                    is_named(names@, keys_at(shared, terms@[step as int])),
-                    are_fields(shared, terms@),
-                    are_parts(all@, shared, terms@),
-                    none_rewritten(shared, terms@) ==> forall|k: int|
-                        0 <= k < all@.len() ==> is_carried_as(#[trigger] all@[k], shared, terms@),
-                    none_rewritten(shared, terms@) ==> forall|j: int, m: int|
-                        0 <= j < step && !terms@[j].missing && #[trigger] is_carried(shared, terms@[j], m)
-                            ==> is_found(all@, shared, terms@, j, m),
-                    none_rewritten(shared, terms@) ==> forall|m: int|
-                        0 <= m < i && #[trigger] is_carried(shared, terms@[step as int], m)
-                            ==> is_found(all@, shared, terms@, step as int, m),
+                    parts@.len() == parts_of(terms[step as int]).len(),
+                    forall|m: int| 0 <= m < parts@.len() ==> *#[trigger] parts@[m] == parts_of(terms[step as int])[m].2,
+                    is_named(names@, keys_at(shared, terms[step as int])),
+                    are_fields(shared, terms),
+                    are_parts(found@, shared, terms),
+                    none_rewritten(shared, terms) ==> forall|k: int|
+                        0 <= k < found@.len() ==> is_carried_as(#[trigger] found@[k], shared, terms),
+                    none_rewritten(shared, terms) ==> forall|j: int, m: int|
+                        0 <= j < step && !terms[j].missing && #[trigger] is_carried(shared, terms[j], m)
+                            ==> is_found(found@, shared, terms, j, m),
+                    none_rewritten(shared, terms) ==> forall|m: int|
+                        0 <= m < i && #[trigger] is_carried(shared, terms[step as int], m)
+                            ==> is_found(found@, shared, terms, step as int, m),
                 decreases parts@.len() - i,
             ))]
             while i < parts.len() {
                 let part = parts[i];
-                proof_decl! { let ghost before = all@; }
-                proof! { lemma_part(shared, terms@, step as int, i as int, names@); }
+                proof_decl! { let ghost before = found@; }
+                proof! { lemma_part(shared, terms, step as int, i as int, names@); }
                 if let Some(place) = asked_place(part, names) {
-                    proof! { lemma_first_key(shared, terms@, step as int, i as int, names@); }
+                    proof! { lemma_first_key(shared, terms, step as int, i as int, names@); }
                     if let Some(Some(name)) = names.get(place) {
-                        all.push(KeyAsked {
+                        found.push(KeyAsked {
                             step,
                             place,
                             name: name.clone(),
                             part,
                         });
                         proof! {
-                            let one = all@[all@.len() - 1];
-                            assert(stands_for(one, shared, terms@, step as int, i as int));
-                            assert(is_part_as(one, shared, terms@));
-                            if none_rewritten(shared, terms@) {
-                                assert(is_carried_as(one, shared, terms@));
+                            let one = found@[found@.len() - 1];
+                            assert(stands_for(one, shared, terms, step as int, i as int));
+                            assert(is_part_as(one, shared, terms));
+                            if none_rewritten(shared, terms) {
+                                assert(is_carried_as(one, shared, terms));
                             }
                         }
                     }
                 }
                 proof! {
                     assert forall|j: int, m: int|
-                        0 <= j < terms@.len() && #[trigger] is_found(before, shared, terms@, j, m) implies is_found(
-                        all@, shared, terms@, j, m) by {
-                        lemma_still_found(before, all@, shared, terms@, j, m);
+                        0 <= j < terms.len() && #[trigger] is_found(before, shared, terms, j, m) implies is_found(
+                        found@, shared, terms, j, m) by {
+                        lemma_still_found(before, found@, shared, terms, j, m);
                     }
-                    if none_rewritten(shared, terms@) && is_carried(shared, terms@[step as int], i as int) {
-                        assert(stands_for(all@[all@.len() - 1], shared, terms@, step as int, i as int));
+                    if none_rewritten(shared, terms) && is_carried(shared, terms[step as int], i as int) {
+                        assert(stands_for(found@[found@.len() - 1], shared, terms, step as int, i as int));
                     }
                 }
                 i += 1;
@@ -1293,13 +1313,13 @@ pub(super) fn of_keys<'e>(terms: &'e [Written], keys: &[By]) -> Vec<KeyAsked<'e>
     }
     proof! {
         assert forall|j: int, i: int|
-            none_rewritten(shared, terms@) && 0 <= j < terms@.len() && !terms@[j].missing
-                && #[trigger] is_carried(shared, terms@[j], i)
-            implies exists|k: int| 0 <= k < all@.len() && stands_for(#[trigger] all@[k], shared, terms@, j, i) by {
-            assert(is_found(all@, shared, terms@, j, i));
+            none_rewritten(shared, terms) && 0 <= j < terms.len() && !terms[j].missing
+                && #[trigger] is_carried(shared, terms[j], i)
+            implies exists|k: int| 0 <= k < found@.len() && stands_for(#[trigger] found@[k], shared, terms, j, i) by {
+            assert(is_found(found@, shared, terms, j, i));
         }
     }
-    all
+    found
 }
 
 /// The field a key is.
@@ -1323,7 +1343,7 @@ pub(super) fn any_optional(keys: &[Key]) -> bool {
 
 /// Whether a key of the query or of one of some steps may be missing.
 // unproved(pending #5241)
-pub(super) fn may_be_missing(shared: &[Key], terms: &[Written]) -> bool {
+pub(super) fn may_be_missing(shared: &[Key], terms: &[&Written]) -> bool {
     any_optional(shared) || terms.iter().any(|term| any_optional(&term.by))
 }
 
@@ -2615,6 +2635,24 @@ pub(super) proof fn lemma_same_entries(
             assert(two.other_met(mine, asked, n, k, w, row));
         }
     }
+}
+
+// The steps as they are read.
+/// Whether a step is read as another: all of it but `runs`.
+pub(super) open(super) spec fn same_step(one: Written, other: Written) -> bool {
+    &&& one.at == other.at
+    &&& one.events == other.events
+    &&& one.by == other.by
+    &&& one.missing == other.missing
+}
+
+/// Whether the steps that a function is given are read as these.
+pub(super) open(super) spec fn reads(all: Seq<&Written>, terms: Seq<Written>) -> bool {
+    &&& all.len() == terms.len()
+    &&& forall|j: int|
+        #![trigger all[j]]
+        #![trigger terms[j]]
+        0 <= j < terms.len() ==> same_step(*all[j], terms[j])
 }
 
 // What the events of a step are.
