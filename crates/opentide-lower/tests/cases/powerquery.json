@@ -9532,5 +9532,254 @@
         "t": 3
       }
     ]
+  },
+  {
+    "name": "join-takes-the-first-of-a-sorted-group",
+    "query": "| join a = (s = 'a' | columns k), b = (s = 'b' | group c = count() by k, u | sort -c) on k",
+    "covers": [
+      "command::join"
+    ],
+    "says": "documented",
+    "source": "https://app.scalyr.com/help/power-queries#join",
+    "events": [
+      {
+        "fields": {
+          "s": "a",
+          "k": 1
+        }
+      },
+      {
+        "fields": {
+          "s": "b",
+          "k": 1,
+          "u": "z"
+        }
+      },
+      {
+        "fields": {
+          "s": "b",
+          "k": 1,
+          "u": "a"
+        }
+      },
+      {
+        "fields": {
+          "s": "b",
+          "k": 1,
+          "u": "a"
+        }
+      }
+    ],
+    "rows": [
+      {
+        "k": 1,
+        "u": "a",
+        "c": 2
+      }
+    ]
+  },
+  {
+    "name": "join-takes-the-first-key-of-a-group",
+    "query": "| join a = (s = 'a' | columns k), b = (s = 'b' | group c = count() by k, u) on k",
+    "covers": [
+      "command::join"
+    ],
+    "says": "documented",
+    "source": "https://app.scalyr.com/help/power-queries#join",
+    "events": [
+      {
+        "fields": {
+          "s": "a",
+          "k": 1
+        }
+      },
+      {
+        "fields": {
+          "s": "b",
+          "k": 1,
+          "u": "z"
+        }
+      },
+      {
+        "fields": {
+          "s": "b",
+          "k": 1,
+          "u": "a"
+        }
+      },
+      {
+        "fields": {
+          "s": "b",
+          "k": 1,
+          "u": "a"
+        }
+      }
+    ],
+    "rows": [
+      {
+        "k": 1,
+        "u": "a",
+        "c": 2
+      }
+    ]
+  },
+  {
+    "name": "join-takes-the-first-of-a-limit-and-a-sort",
+    "query": "| join a = (s = 'a' | columns k), b = (s = 'b' | limit 10 | sort -v | columns k, w = v) on k",
+    "covers": [
+      "command::join"
+    ],
+    "says": "documented",
+    "source": "https://app.scalyr.com/help/power-queries#join",
+    "events": [
+      {
+        "fields": {
+          "s": "a",
+          "k": 1
+        }
+      },
+      {
+        "fields": {
+          "s": "b",
+          "k": 1,
+          "v": 1
+        }
+      },
+      {
+        "fields": {
+          "s": "b",
+          "k": 1,
+          "v": 2
+        }
+      }
+    ],
+    "rows": [
+      {
+        "k": 1,
+        "w": 2
+      }
+    ]
+  },
+  {
+    "name": "outer-join-takes-the-first-and-keeps-the-others",
+    "query": "| outer join a = (s = 'a' | columns k), b = (s = 'b' | group c = count() by k, v | sort -v) on k",
+    "covers": [
+      "command::join"
+    ],
+    "says": "documented",
+    "source": "https://app.scalyr.com/help/power-queries#join",
+    "events": [
+      {
+        "fields": {
+          "s": "a",
+          "k": 1
+        }
+      },
+      {
+        "fields": {
+          "s": "b",
+          "k": 1,
+          "v": 1
+        }
+      },
+      {
+        "fields": {
+          "s": "b",
+          "k": 1,
+          "v": 2
+        }
+      },
+      {
+        "fields": {
+          "s": "b",
+          "k": 3,
+          "v": 5
+        }
+      },
+      {
+        "fields": {
+          "s": "b",
+          "k": 3,
+          "v": 6
+        }
+      }
+    ],
+    "rows": [
+      {
+        "k": 1,
+        "v": 2,
+        "c": 1
+      },
+      {
+        "k": 3,
+        "v": 6,
+        "c": 1
+      },
+      {
+        "k": 3,
+        "v": 5,
+        "c": 1
+      }
+    ]
+  },
+  {
+    "name": "the-order-of-a-group-after-columns",
+    "query": "| group c = count() by k | columns k | limit 1",
+    "covers": [
+      "command::group"
+    ],
+    "says": "documented",
+    "source": "https://app.scalyr.com/help/power-queries#group",
+    "events": [
+      {
+        "fields": {
+          "k": "b"
+        }
+      },
+      {
+        "fields": {
+          "k": "a"
+        }
+      }
+    ],
+    "rows": [
+      {
+        "k": "a"
+      }
+    ]
+  },
+  {
+    "name": "the-order-of-a-top-whose-column-is-written-over",
+    "query": "| top 2 c = max(v) by k | let c = k == 'c' ? 9 : 0 | limit 1 | columns k",
+    "covers": [
+      "command::top"
+    ],
+    "says": "documented",
+    "source": "https://app.scalyr.com/help/power-queries#top",
+    "events": [
+      {
+        "fields": {
+          "k": "a",
+          "v": 1
+        }
+      },
+      {
+        "fields": {
+          "k": "b",
+          "v": 3
+        }
+      },
+      {
+        "fields": {
+          "k": "c",
+          "v": 2
+        }
+      }
+    ],
+    "rows": [
+      {
+        "k": "b"
+      }
+    ]
   }
 ]

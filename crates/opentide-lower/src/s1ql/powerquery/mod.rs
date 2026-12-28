@@ -59,7 +59,7 @@ impl Known {
 
     /// The column that a table of this query holds under a name: an event's
     /// `timestamp` is its time.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     pub(super) fn column(&self, name: &str) -> String {
         if name == "timestamp" && !self.fresh && !has(&self.defined, name) {
             return "$time".to_owned();
@@ -84,7 +84,7 @@ impl Known {
     }
 
     /// The names that a command sets beside the others.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     fn define(&mut self, names: Vec<String>) {
         for name in names {
             if !has(&self.defined, &name) {
@@ -95,7 +95,7 @@ impl Known {
 }
 
 /// What is known after a command that is lowered.
-// unproved(pending #5247): a hunt's stages come next
+// unproved(pending #5731): a hunt's stages come next
 pub(super) fn after(mut known: Known, stage: &Stage) -> Known {
     match &stage.does {
         Does::Filter(_) | Does::Unlimited => {}
@@ -155,7 +155,7 @@ pub(super) fn after(mut known: Known, stage: &Stage) -> Known {
 }
 
 /// The plan of a hunt.
-// unproved(pending #5247): a hunt's stages come next
+// unproved(pending #5731): a hunt's stages come next
 pub(super) fn plan<'q>(session: &mut Session<'q>, query: &'q str, hunt: &Hunt) -> Plan {
     let mut making = Making {
         session,
@@ -167,7 +167,7 @@ pub(super) fn plan<'q>(session: &mut Session<'q>, query: &'q str, hunt: &Hunt) -
 
 /// Whether the rows of a query are few without the default limit: it says a
 /// `limit`, a `group` or a `top`, also one that a module does not say.
-// unproved(pending #5247): a hunt's stages come next
+// unproved(pending #5731): a hunt's stages come next
 fn limited(stages: &[Stage]) -> bool {
     let mut i = 0;
     while i < stages.len() {
@@ -249,7 +249,7 @@ impl<'q> Making<'_, 'q> {
     }
 
     /// A plan under a name of its own, which is evaluated once.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     pub(super) fn shared(&mut self, what: &str, plan: Plan) -> Plan {
         let mut index: usize = 1;
         let mut name = format!("{what}::{index}");
@@ -262,7 +262,7 @@ impl<'q> Making<'_, 'q> {
 
     /// One query: where its rows come from, and its commands in turn. `whole` is a
     /// query whose rows SentinelOne gives all of.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     pub(super) fn pipeline(&mut self, hunt: &Hunt, whole: bool) -> (Plan, Known) {
         // One that is inside of too many gives any rows, all of them.
         if let Start::Unread(
@@ -298,7 +298,7 @@ impl<'q> Making<'_, 'q> {
     }
 
     /// Where the rows of a query come from.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     fn start(&mut self, start: &Start) -> (Plan, Known) {
         let mut known = Known::events();
         let source = Plan::source(&[SOURCE.to_owned()]);
@@ -333,7 +333,7 @@ impl<'q> Making<'_, 'q> {
     }
 
     /// One command.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     fn stage(&mut self, plan: Plan, mut known: Known, stage: &Stage) -> (Plan, Known) {
         let at = stage.at;
         let found = self.found(&stage.within);

@@ -10,7 +10,7 @@ use super::{Keys, Known, Making};
 use crate::form::Plan;
 
 /// Whether a list has a name.
-// unproved(pending #5247): a hunt's stages come next
+// unproved(pending #5731): a hunt's stages come next
 pub(super) fn has(names: &[String], name: &str) -> bool {
     let mut i = 0;
     while i < names.len() {
@@ -28,7 +28,7 @@ fn hidden(name: &str) -> bool {
 }
 
 /// How many values a value holds.
-// unproved(pending #5247): it only bounds what is written twice
+// unproved(pending #5731): it only bounds what is written twice
 pub(super) fn size(of: &Json) -> usize {
     let mut count: usize = 0;
     let mut open = vec![of];
@@ -57,7 +57,7 @@ pub(super) fn size(of: &Json) -> usize {
 
 impl Making<'_, '_> {
     /// What a key of an order is: a text ignores letter case.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     pub(super) fn sort_term(&self, of: Term, kind: Option<Kind>, at: ByteSpan) -> Term {
         if matches!(kind, Some(Kind::Number | Kind::Time | Kind::Bool)) {
             return of;
@@ -78,7 +78,7 @@ impl Making<'_, '_> {
     }
 
     /// An order over keys, a null's place in it being open.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     pub(super) fn order_of(&self, keys: Vec<(Term, Dir)>) -> Order {
         let why = self.session.profile.unknown("null-order");
         let mut made = Vec::with_capacity(keys.len());
@@ -91,7 +91,7 @@ impl Making<'_, '_> {
 
     /// The order of a table whose keys are columns. The page shows the null of a
     /// `group` before its other keys; no page places it in a `sort`.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     pub(super) fn order(&self, known: &Known, at: ByteSpan) -> Order {
         let Keys::Columns(columns) = &known.keys else {
             return Order::default();
@@ -115,7 +115,7 @@ impl Making<'_, '_> {
 
     /// Writes the keys of a `group` as columns of their own, where a command needs
     /// the order that they are.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     pub(super) fn ordered(&self, plan: Plan, known: &mut Known, at: ByteSpan) -> Plan {
         let Keys::Grouped(keys) = &known.keys else {
             return plan;
@@ -138,7 +138,7 @@ impl Making<'_, '_> {
     }
 
     /// Keeps the order as it is where a command writes over a column that it reads.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     pub(super) fn shield(
         &self,
         plan: Plan,
@@ -187,7 +187,7 @@ impl Making<'_, '_> {
 
     /// The columns of the order, for a command that keeps no other ones: those of
     /// the module's own are kept, and the others are set to one.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     pub(super) fn carried(
         &self,
         known: &Known,
@@ -223,7 +223,7 @@ impl Making<'_, '_> {
 
 /// The names that the order's columns have after a command that keeps no other
 /// ones, as `Making::carried` sets them.
-// unproved(pending #5247): a hunt's stages come next
+// unproved(pending #5731): a hunt's stages come next
 pub(super) fn carried_keys(keys: &Keys) -> Vec<(String, Dir)> {
     let mut made = Vec::new();
     match keys {

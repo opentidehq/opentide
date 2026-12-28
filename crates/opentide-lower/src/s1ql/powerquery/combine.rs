@@ -14,17 +14,26 @@ use crate::words::{
 
 use super::super::aside;
 use super::super::kind::{Kind, kind_of};
-use super::order::has;
-use super::{Known, Making};
+use super::order::{carried_keys, has};
+use super::{Keys, Known, Making};
 
 /// The different values a subquery gives before SentinelOne tests them with a
 /// Bloom filter.
 const MOST_VALUES: u32 = 5_000;
 
+/// A query that a `join` takes the first match of.
+struct Ranked {
+    plan: Plan,
+    /// The order of its rows.
+    order: Order,
+    /// Its columns, where those of its order are beside them.
+    names: Option<Vec<String>>,
+}
+
 impl Making<'_, '_> {
     /// What gives the values that each subquery of a command found: the column of
     /// a plan of its own, which is evaluated once.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     pub(super) fn found(&mut self, within: &[Within]) -> Vec<Term> {
         let mut found = Vec::with_capacity(within.len());
         let mut i = 0;
@@ -61,7 +70,7 @@ impl Making<'_, '_> {
 
     /// `dataset 'name'` as the source: a table of the tenant. The module names
     /// the columns that the query reads of it.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     pub(super) fn table(&self, name: &str, columns: &[String], at: ByteSpan) -> Plan {
         // A table without a name is none that can be read.
         if name.is_empty() {
@@ -72,9 +81,42 @@ impl Making<'_, '_> {
 
     /// One query of a `join` or a `union`, giving its columns under the names they
     /// have after.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     fn branch(&mut self, of: &Branch, at: ByteSpan) -> Plan {
-        let (mut plan, known) = self.pipeline(&of.hunt, false);
+        let (plan, known) = self.pipeline(&of.hunt, false);
+        self.renamed(plan, &known, of, false, at)
+    }
+
+    /// A query that a `join` takes the first match of: the columns of its order are
+    /// beside its own.
+    // unproved(pending #5731): a hunt's stages come next
+    fn ranked(&mut self, of: &Branch, at: ByteSpan) -> Ranked {
+        let (plan, mut known) = self.pipeline(&of.hunt, false);
+        let has_order = match &known.keys {
+            Keys::Columns(columns) => !columns.is_empty(),
+            Keys::Grouped(keys) => !keys.is_empty(),
+        };
+        let plan = self.renamed(plan, &known, of, has_order, at);
+        known.keys = Keys::Columns(carried_keys(&known.keys));
+        let names = of.columns.iter().map(|given| given.name.clone()).collect();
+        Ranked {
+            plan,
+            order: self.order(&known, at),
+            names: has_order.then_some(names),
+        }
+    }
+
+    /// The columns of a query under the names they have after, and those of its
+    /// order where it is asked for.
+    // unproved(pending #5731): a hunt's stages come next
+    fn renamed(
+        &self,
+        mut plan: Plan,
+        known: &Known,
+        of: &Branch,
+        ordered: bool,
+        at: ByteSpan,
+    ) -> Plan {
         // A query of events gives only the columns that are asked of it.
         if !known.fresh {
             let mut set = Vec::new();
@@ -87,6 +129,9 @@ impl Making<'_, '_> {
                     let read = self.term_at(Term::field(&read, None), at);
                     set.push((given.name.clone(), read));
                 }
+            }
+            if ordered {
+                self.carried(known, &mut set, &mut keep, at);
             }
             plan = plan
                 .project(set, keep)
@@ -104,7 +149,10 @@ impl Making<'_, '_> {
                 set.push((given.name.clone(), read));
             }
         }
-        if set.is_empty() {
+        if ordered {
+            self.carried(known, &mut set, &mut keep, at);
+        }
+        if set.is_empty() && !ordered {
             return plan;
         }
         plan.project(set, keep)
@@ -113,7 +161,7 @@ impl Making<'_, '_> {
 
     /// Makes those times of a query that are a number in the result the numbers
     /// they are, under the names they have before or after it is renamed.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     fn times(&self, plan: Plan, of: &Branch, before: bool, at: ByteSpan) -> Plan {
         let mut set = Vec::new();
         for given in &of.columns {
@@ -133,7 +181,7 @@ impl Making<'_, '_> {
     }
 
     /// `union (…), (…)`: the rows of every query.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     pub(super) fn union(
         &mut self,
         source: Plan,
@@ -156,7 +204,7 @@ impl Making<'_, '_> {
     }
 
     /// `join (…), (…) on x`.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     pub(super) fn join(&mut self, source: Plan, known: &mut Known, of: &Join) -> Plan {
         let at = of.at;
         if of.queries.len() < 2 || of.on.len() != of.queries.len() {
@@ -171,7 +219,15 @@ impl Making<'_, '_> {
         let mut rights = Vec::with_capacity(of.queries.len());
         let mut i = 1;
         while i < of.queries.len() {
-            rights.push(self.branch(&of.queries[i], at));
+            rights.push(if of.every {
+                Ranked {
+                    plan: self.branch(&of.queries[i], at),
+                    order: Order::default(),
+                    names: None,
+                }
+            } else {
+                self.ranked(&of.queries[i], at)
+            });
             i += 1;
         }
         for (i, right) in rights.into_iter().enumerate() {
@@ -184,12 +240,12 @@ impl Making<'_, '_> {
 
     /// Two queries joined on their keys. Without `sql` a row takes the first
     /// that matches it.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     #[expect(clippy::too_many_arguments, reason = "the parts of one join")]
     fn pair(
         &mut self,
         left: Plan,
-        right: Plan,
+        right: Ranked,
         left_keys: &[String],
         right_keys: &[String],
         kind: JoinKind,
@@ -199,6 +255,11 @@ impl Making<'_, '_> {
         // An outer join that takes one match still keeps each row of the right
         // that matches none.
         let outer = matches!(kind, JoinKind::Full) && !every;
+        let Ranked {
+            plan: right,
+            order,
+            names,
+        } = right;
         let (left, right) = if outer {
             (self.shared("join", left), self.shared("join", right))
         } else {
@@ -214,13 +275,14 @@ impl Making<'_, '_> {
                 per.push(self.term_at(Term::field(&right_keys[i], None), at));
                 i += 1;
             }
-            right
+            let first = right
                 .keep(
                     Limit::by(From::Engine, 1),
                     Per::by(per, MissingKey::Same),
-                    Order::default(),
+                    order,
                 )
-                .at(self.session.place(at), self.session.via())
+                .at(self.session.place(at), self.session.via());
+            self.without_order(first, names.as_deref(), at)
         };
         let kind = if outer { JoinKind::Left } else { kind };
         let on = self.on(left_keys, right_keys, at);
@@ -230,9 +292,10 @@ impl Making<'_, '_> {
             return joined;
         };
         let on = self.on(right_keys, left_keys, at);
+        let right = Plan::named(&right_name).at(self.session.place(at), self.session.via());
         let alone = Plan::join(
             JoinKind::Anti,
-            Plan::named(&right_name).at(self.session.place(at), self.session.via()),
+            self.without_order(right, names.as_deref(), at),
             Plan::named(&left_name).at(self.session.place(at), self.session.via()),
             on,
         )
@@ -240,7 +303,17 @@ impl Making<'_, '_> {
         Plan::union(vec![joined, alone]).at(self.session.place(at), self.session.via())
     }
 
-    // unproved(pending #5247): a hunt's stages come next
+    /// A table with these columns alone, without those of its order.
+    // unproved(pending #5731): a hunt's stages come next
+    fn without_order(&self, plan: Plan, names: Option<&[String]>, at: ByteSpan) -> Plan {
+        let Some(names) = names else {
+            return plan;
+        };
+        plan.project(Vec::new(), names.to_vec())
+            .at(self.session.place(at), self.session.via())
+    }
+
+    // unproved(pending #5731): a hunt's stages come next
     fn on(&self, left: &[String], right: &[String], at: ByteSpan) -> Per<(Term, Term)> {
         let mut pairs = Vec::with_capacity(left.len());
         let mut i = 0;
@@ -263,7 +336,7 @@ impl Making<'_, '_> {
 
     /// `lookup a, b from table by key = value`: the columns of the first row of
     /// the table that matches, null where none does.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     pub(super) fn lookup(
         &mut self,
         plan: Plan,
@@ -340,7 +413,7 @@ impl Making<'_, '_> {
 
     /// Whether a row of the table is one for the value, which may be known to be
     /// a text.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     fn key_test(
         &self,
         column: &str,
@@ -396,7 +469,7 @@ impl Making<'_, '_> {
 
     /// A test of a key's text, where the event may have a number: whether that
     /// is matched by its digits, or by nothing, no page says. Null matches null.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     fn number_as_text(&self, test: Predicate, is_string: bool, at: ByteSpan) -> Predicate {
         let strict = test.both_missing(Truth::True);
         if is_string {
@@ -409,7 +482,7 @@ impl Making<'_, '_> {
     }
 
     /// The range with the longest prefix comes first.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     fn longest_prefix(&self, column: &str, at: ByteSpan) -> Order {
         let range = self.term_at(Term::field(column, None), at);
         let slash = self.term_at(Term::text("/"), at);

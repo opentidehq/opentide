@@ -262,7 +262,7 @@ fn assigned_name(of: &ast::Assignment) -> String {
 }
 
 /// Whether every column a command makes has a name, and each a name of its own.
-// unproved(pending #5247): what a hunt's commands say of its names is not proved
+// unproved(pending #5731): what a hunt's commands say of its names is not proved
 fn named_once<'n>(names: impl IntoIterator<Item = &'n String>) -> bool {
     let mut seen = HashSet::new();
     names
@@ -506,7 +506,7 @@ fn limit(cx: &mut Cx, of: &ast::LimitStage) -> Result<Does, Unread> {
 }
 
 /// The parts of a format: `$$` is a `$`, and at the end it is the end of the line.
-// unproved(pending #5247): what a hunt's commands say of its names is not proved
+// unproved(pending #5731): what a hunt's commands say of its names is not proved
 fn pieces(format: &str) -> Option<Vec<Piece>> {
     let mut found = Vec::new();
     let mut text = String::new();

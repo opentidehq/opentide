@@ -42,7 +42,7 @@ pub(super) fn names(sets: &[Set]) -> Vec<String> {
 
 /// Whether every column that a command makes has a name, and each a name of its
 /// own. What a query gives otherwise is not known here.
-// unproved(pending #5247): a hunt's stages come next
+// unproved(pending #5731): a hunt's stages come next
 pub(super) fn named_once(names: &[String]) -> bool {
     let mut i = 0;
     while i < names.len() {
@@ -130,7 +130,7 @@ fn unsaid(of: &[Piece]) -> bool {
 
 /// How many of a command's aggregates over the table each is made of, one inside the
 /// other. One inside another stands before it.
-// unproved(pending #5247): a hunt's stages come next
+// unproved(pending #5731): a hunt's stages come next
 fn levels(windows: &[Window]) -> Vec<usize> {
     let mut levels: Vec<usize> = Vec::with_capacity(windows.len());
     for window in windows {
@@ -170,7 +170,7 @@ impl Making<'_, '_> {
 
     /// Puts what a command's expressions read of the whole table below it, an aggregate
     /// after those it reads.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     pub(super) fn windowed(
         &mut self,
         plan: Plan,
@@ -216,7 +216,7 @@ impl Making<'_, '_> {
     }
 
     /// One aggregate over the table; `None` where it has no value to read.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     fn table_wide(&mut self, of: &Window, found: &[Term]) -> Option<Aggregate> {
         let mut value = None;
         if let Some(part) = &of.of {
@@ -240,7 +240,7 @@ impl Making<'_, '_> {
     }
 
     /// The aggregates of one reach, in the order of the table.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     fn over(
         &mut self,
         plan: Plan,
@@ -259,7 +259,7 @@ impl Making<'_, '_> {
     }
 
     /// `filter x`: the rows that meet it.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     pub(super) fn filter(
         &mut self,
         plan: Plan,
@@ -276,7 +276,7 @@ impl Making<'_, '_> {
     }
 
     /// `columns a, b = x`: these columns and no others.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     pub(super) fn columns(
         &mut self,
         plan: Plan,
@@ -304,7 +304,7 @@ impl Making<'_, '_> {
     }
 
     /// `let a = x`: new columns beside the row's own.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     pub(super) fn assign(
         &mut self,
         plan: Plan,
@@ -347,7 +347,7 @@ impl Making<'_, '_> {
     }
 
     /// `sort a, -b`: each key is a column of its own.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     pub(super) fn sort(
         &mut self,
         plan: Plan,
@@ -375,7 +375,7 @@ impl Making<'_, '_> {
 
     /// A value that a command writes `twice`: one that is large is a column of its own
     /// before the command, which `n` tells from the others.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     pub(super) fn once(
         &self,
         value: Term,
@@ -394,7 +394,7 @@ impl Making<'_, '_> {
     }
 
     /// `limit n`, 10 with no number: the first rows in the order of the table.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     pub(super) fn limit(
         &mut self,
         plan: Plan,
@@ -421,7 +421,7 @@ impl Making<'_, '_> {
     }
 
     /// `parse "format" from x`: the columns that the format takes of a text.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     pub(super) fn parse(
         &mut self,
         plan: Plan,

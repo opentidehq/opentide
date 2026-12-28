@@ -141,19 +141,19 @@ struct Query {
 type Kinds = Vec<(String, Option<Kind>)>;
 
 impl Query {
-    // unproved(pending #5247): what a hunt's commands say of its names is not proved
+    // unproved(pending #5731): what a hunt's commands say of its names is not proved
     fn kind(&self, column: &str) -> Option<Kind> {
         let found = self.kinds.iter().find(|(name, _)| name == column);
         found.and_then(|(_, kind)| *kind)
     }
 
-    // unproved(pending #5247): what a hunt's commands say of its names is not proved
+    // unproved(pending #5731): what a hunt's commands say of its names is not proved
     fn has(&self, column: &str) -> bool {
         self.columns.iter().any(|given| given.name == column)
     }
 
     /// Makes a column that is a time the number it is.
-    // unproved(pending #5247): what a hunt's commands say of its names is not proved
+    // unproved(pending #5731): what a hunt's commands say of its names is not proved
     fn untimed(&mut self, column: &str) {
         for (name, kind) in &mut self.kinds {
             if name == column && *kind == Some(Kind::Time) {
@@ -165,7 +165,7 @@ impl Query {
         }
     }
 
-    // unproved(pending #5247): what a hunt's commands say of its names is not proved
+    // unproved(pending #5731): what a hunt's commands say of its names is not proved
     fn gives(&mut self, from: &str, name: &str, kind: Option<Kind>) {
         self.columns.push(Given {
             from: from.to_owned(),
@@ -185,7 +185,7 @@ impl Query {
 
 /// What is known of the columns of several queries: what every query that has the
 /// column says.
-// unproved(pending #5247): what a hunt's commands say of its names is not proved
+// unproved(pending #5731): what a hunt's commands say of its names is not proved
 fn agreed(queries: &[Query]) -> Kinds {
     let mut found: Kinds = Vec::new();
     for (name, kind) in queries.iter().flat_map(|query| &query.kinds) {
@@ -199,7 +199,7 @@ fn agreed(queries: &[Query]) -> Kinds {
 }
 
 /// The names of the columns of several queries, each once.
-// unproved(pending #5247): what a hunt's commands say of its names is not proved
+// unproved(pending #5731): what a hunt's commands say of its names is not proved
 fn all_columns(queries: &[Query]) -> Vec<String> {
     let mut names = Vec::new();
     for given in queries.iter().flat_map(|query| &query.columns) {
@@ -221,7 +221,7 @@ fn branch(cx: &Cx, of: &ast::Branch) -> (Cx, Made) {
 }
 
 /// The query that gives all of these columns by name.
-// unproved(pending #5247): what a hunt's commands say of its names is not proved
+// unproved(pending #5731): what a hunt's commands say of its names is not proved
 fn named_query(inner: &Cx, name: Option<String>, hunt: Hunt, columns: &[String]) -> Query {
     let mut query = Query {
         name,
@@ -336,7 +336,7 @@ fn join_keys(of: &ast::JoinStage, queries: &[Query]) -> Option<Vec<Vec<String>>>
 
 /// `a` as a column of the first query and `b` of the second, each with or without its
 /// query's name before it.
-// unproved(pending #5247): what a hunt's commands say of its names is not proved
+// unproved(pending #5731): what a hunt's commands say of its names is not proved
 fn sides(a: &str, b: &str, first: &Query, second: &Query) -> Option<(String, String)> {
     let column = |name: &str, query: &Query| {
         let bare = query
@@ -350,7 +350,7 @@ fn sides(a: &str, b: &str, first: &Query, second: &Query) -> Option<(String, Str
 }
 
 /// A key that is a time in one query and not in another is the number it is.
-// unproved(pending #5247): what a hunt's commands say of its names is not proved
+// unproved(pending #5731): what a hunt's commands say of its names is not proved
 fn key_times(queries: &mut [Query], keys: &[Vec<String>]) {
     let count = keys.first().map_or(0, Vec::len);
     for place in 0..count {
@@ -371,7 +371,7 @@ fn key_times(queries: &mut [Query], keys: &[Vec<String>]) {
 
 /// Puts the query's name before a column that two queries have and that is no key.
 /// `false` where a query that has one has no name.
-// unproved(pending #5247): what a hunt's commands say of its names is not proved
+// unproved(pending #5731): what a hunt's commands say of its names is not proved
 fn prefix(queries: &mut [Query], keys: &[Vec<String>]) -> bool {
     let all: Vec<Vec<String>> = queries
         .iter()
@@ -440,7 +440,7 @@ pub(super) fn union(
 
 /// The columns a query of a `union` gives of events: what its commands defined, their
 /// time and their message.
-// unproved(pending #5247): what a hunt's commands say of its names is not proved
+// unproved(pending #5731): what a hunt's commands say of its names is not proved
 fn of_events(inner: &Cx, hunt: Hunt) -> Query {
     let mut query = named_query(inner, None, hunt, &inner.scope.defined);
     if inner.scope.raw("timestamp") {

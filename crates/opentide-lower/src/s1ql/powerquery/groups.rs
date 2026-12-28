@@ -67,7 +67,7 @@ fn percentage(digits: &str) -> Option<Json> {
 
 /// Whether an aggregate of numbers surely reads a number or null on every row:
 /// there is then no text to tell of.
-// unproved(pending #5247): a hunt's stages come next
+// unproved(pending #5731): a hunt's stages come next
 fn sure(of: &Part) -> bool {
     match kind_of(of) {
         Some(Kind::Time) => true,
@@ -87,7 +87,7 @@ fn grouped(keys: Vec<(String, Term)>) -> Per<(String, Term)> {
 }
 
 impl Making<'_, '_> {
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     fn keys(&mut self, by: &[Set], found: &[Term]) -> Vec<(String, Term)> {
         let mut keys = Vec::with_capacity(by.len());
         let mut i = 0;
@@ -99,7 +99,7 @@ impl Making<'_, '_> {
     }
 
     /// `group a = count() by b`.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     pub(super) fn group(
         &mut self,
         plan: Plan,
@@ -149,7 +149,7 @@ impl Making<'_, '_> {
     }
 
     /// `top K score by f`: the K groups with the greatest score, and their rank.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     pub(super) fn top(
         &mut self,
         plan: Plan,
@@ -204,7 +204,7 @@ impl Making<'_, '_> {
     }
 
     /// The conditions of the rows that an aggregate reads.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     fn conditions(&mut self, when: &[Part], found: &[Term]) -> Vec<Predicate> {
         let mut made = Vec::with_capacity(when.len());
         let mut i = 0;
@@ -224,7 +224,7 @@ impl Making<'_, '_> {
     /// The aggregates that one of a `group` needs, the columns that they read, and, where its column is not one
     /// of them as it is, the value that the column is after the `group`. `n` tells
     /// its columns from those of the others.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     #[expect(clippy::too_many_lines, reason = "one arm for each aggregate")]
     fn aggregate(
         &mut self,
@@ -347,7 +347,7 @@ impl Making<'_, '_> {
 
     /// An aggregate of numbers is `NaN` where no row has one, and where a row has
     /// a text. `None` where the column is that as it is.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     fn numeric(
         &mut self,
         of: &hunt::Agg,
@@ -406,7 +406,7 @@ impl Making<'_, '_> {
 
     /// `any_true` and `all_true`: a count of the rows that `meets`, which is not 0,
     /// or, for `all`, is 0.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     fn counted(
         &mut self,
         of: &hunt::Agg,
@@ -429,7 +429,7 @@ impl Making<'_, '_> {
     }
 
     /// `estimate_distinct`: the different values, a null being one of them.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     fn distinct(
         &mut self,
         of: &hunt::Agg,
@@ -471,7 +471,7 @@ impl Making<'_, '_> {
 
     /// `first` and `last` in the order of a `sort` before, `newest` and `oldest`
     /// by the events' time.
-    // unproved(pending #5247): a hunt's stages come next
+    // unproved(pending #5731): a hunt's stages come next
     #[expect(clippy::too_many_arguments, reason = "the parts of one aggregate")]
     fn ends(
         &mut self,
@@ -491,8 +491,9 @@ impl Making<'_, '_> {
             }
             self.order(known, at)
         } else {
-            // They read the events' time, which a table no longer has.
-            if known.capped {
+            // They read the events' time, which a table no longer has, nor one that
+            // `columns` made.
+            if known.capped || known.fresh {
                 return Some(self.box_term(name, Why::Closed, at));
             }
             let time = self.term_at(Term::field("$time", None), at);

@@ -166,7 +166,7 @@ impl Cx {
     }
 
     /// What an aggregate gives: one that picks a value gives what it picks.
-    // unproved(pending #5247): what a hunt's commands say of its names is not proved
+    // unproved(pending #5731): what a hunt's commands say of its names is not proved
     fn aggregate_kind(&self, name: &str, args: &[Part]) -> Option<Kind> {
         match name {
             "min" | "max" | "any" | "first" | "last" | "newest" | "oldest" | "min_by"
@@ -179,7 +179,7 @@ impl Cx {
 
     /// `running_sum(x)`, `overall_count()`, `percent_of_total(x)` and their like: a
     /// column of the whole table. `None` where the command takes none.
-    // unproved(pending #5247): what a hunt's commands say of its names is not proved
+    // unproved(pending #5731): what a hunt's commands say of its names is not proved
     fn window(&mut self, name: &str, at: ByteSpan, args: &[Part]) -> Option<Says> {
         let windows = self.windows.as_mut()?;
         let (gives, so_far) = match (name, args.len()) {
@@ -250,7 +250,7 @@ impl Cx {
 }
 
 /// The column of an aggregate over the table that is put with the others.
-// unproved(pending #5247): what a hunt's commands say of its names is not proved
+// unproved(pending #5731): what a hunt's commands say of its names is not proved
 fn column_of(
     windows: &mut Vec<Window>,
     name: &str,
@@ -305,7 +305,7 @@ fn over(name: &str) -> Option<Over> {
 
 /// The function a name is in a hunt, given so many arguments: a hunt has arrays and the
 /// edges of its time range. `len` of a list is told by what it is given.
-// unproved(pending #5247): what a hunt's commands say of its names is not proved
+// unproved(pending #5731): what a hunt's commands say of its names is not proved
 fn hunt_function(name: &str, count: usize) -> Function {
     match name {
         "querystart" => Function::Start,
@@ -344,7 +344,7 @@ fn hunt_function(name: &str, count: usize) -> Function {
 }
 
 /// Whether a name is that of a function that gives a list.
-// unproved(pending #5247): what a hunt's commands say of its names is not proved
+// unproved(pending #5731): what a hunt's commands say of its names is not proved
 pub(super) fn gives_list(name: &str) -> bool {
     let name = match name.strip_prefix("array_") {
         Some(of) if !of.starts_with("agg") && !of.starts_with("from") => of,
@@ -374,7 +374,7 @@ pub(super) fn gives_list(name: &str) -> bool {
 }
 
 /// The aggregates of a `group`.
-// unproved(pending #5247): what a hunt's commands say of its names is not proved
+// unproved(pending #5731): what a hunt's commands say of its names is not proved
 pub(super) fn is_aggregate(name: &str) -> bool {
     matches!(
         name,
@@ -412,7 +412,7 @@ pub(super) fn is_aggregate(name: &str) -> bool {
 
 /// What an aggregate gives of these arguments; `None` for one that is not given what it
 /// takes.
-// unproved(pending #5247): what a hunt's commands say of its names is not proved
+// unproved(pending #5731): what a hunt's commands say of its names is not proved
 fn gives(name: &str, args: &[Part]) -> Option<Gives> {
     let digits = |of: &Part| match &of.says {
         Says::Literal(Literal::Number(digits)) => Some(digits.clone()),

@@ -31,7 +31,7 @@ pub(super) enum Kind {
 }
 
 impl Kind {
-    // unproved(pending #5247): what a hunt's commands say of its names is not proved
+    // unproved(pending #5731): what a hunt's commands say of its names is not proved
     pub(super) const fn what(self) -> Option<What> {
         match self {
             Self::Number => Some(What::Number),
@@ -58,7 +58,7 @@ pub(super) enum Lists {
 
 impl Lists {
     /// The same of one of two values.
-    // unproved(pending #5247): what a hunt's commands say of its names is not proved
+    // unproved(pending #5731): what a hunt's commands say of its names is not proved
     const fn or(self, other: Self) -> Self {
         match (self, other) {
             (Self::Null, one) | (one, Self::Null) => one,
@@ -69,7 +69,7 @@ impl Lists {
     }
 }
 
-// unproved(pending #5247): what a hunt's commands say of its names is not proved
+// unproved(pending #5731): what a hunt's commands say of its names is not proved
 const fn of_what(what: What) -> Kind {
     match what {
         What::Number => Kind::Number,
@@ -100,13 +100,13 @@ pub(super) struct Scope {
 
 impl Scope {
     /// Whether a name is the event's own field.
-    // unproved(pending #5247): what a hunt's commands say of its names is not proved
+    // unproved(pending #5731): what a hunt's commands say of its names is not proved
     pub fn raw(&self, name: &str) -> bool {
         !self.fresh && !self.defined.iter().any(|defined| defined == name)
     }
 
     /// The columns a command made are all there are.
-    // unproved(pending #5247): what a hunt's commands say of its names is not proved
+    // unproved(pending #5731): what a hunt's commands say of its names is not proved
     pub fn new_table(&mut self, kinds: Vec<(String, Option<Kind>)>) {
         self.fresh = true;
         self.defined.clear();
@@ -119,7 +119,7 @@ impl Scope {
     }
 
     /// A column beside the others, which is no copy.
-    // unproved(pending #5247): what a hunt's commands say of its names is not proved
+    // unproved(pending #5731): what a hunt's commands say of its names is not proved
     pub fn defines(&mut self, name: &str, kind: Option<Kind>) {
         match kind {
             Some(kind) => {
@@ -158,7 +158,7 @@ impl Collected {
         }
     }
 
-    // unproved(pending #5247): what a hunt's commands say of its names is not proved
+    // unproved(pending #5731): what a hunt's commands say of its names is not proved
     pub(super) fn column(&mut self, at: ByteSpan) -> String {
         match &self.direct {
             Some((whole, name)) if *whole == at => name.clone(),
@@ -229,7 +229,7 @@ impl Cx {
     }
 
     /// What a name stands for where it is written.
-    // unproved(pending #5247): what a hunt's commands say of its names is not proved
+    // unproved(pending #5731): what a hunt's commands say of its names is not proved
     pub(crate) fn name(&self, name: String, at: ByteSpan, levels: u32) -> Says {
         if !self.hunt {
             return Says::Field(name);
@@ -255,7 +255,7 @@ impl Cx {
     }
 
     /// A name as the command finds it: a field of the event, or a column.
-    // unproved(pending #5247): what a hunt's commands say of its names is not proved
+    // unproved(pending #5731): what a hunt's commands say of its names is not proved
     pub(super) fn column(&self, name: String) -> Says {
         if self.scope.raw(&name) {
             if !self.strict {
@@ -280,7 +280,7 @@ impl Cx {
     }
 
     /// Whether a name holds times after the commands that are read.
-    // unproved(pending #5247): what a hunt's commands say of its names is not proved
+    // unproved(pending #5731): what a hunt's commands say of its names is not proved
     fn holds_time(&self, name: &str) -> bool {
         if self.scope.raw(name) {
             return catalogued(name) == Some(Kind::Time);
@@ -301,7 +301,7 @@ impl Cx {
     }
 
     /// What an expression is known to hold.
-    // unproved(pending #5247): what a hunt's commands say of its names is not proved
+    // unproved(pending #5731): what a hunt's commands say of its names is not proved
     pub(super) fn kind(&self, of: &Part) -> Option<Kind> {
         match self.lists(of) {
             Lists::All => Some(Kind::List),
@@ -311,7 +311,7 @@ impl Cx {
     }
 
     /// Whether a value is a list. Of several values that it may be, a null says nothing.
-    // unproved(pending #5247): what a hunt's commands say of its names is not proved
+    // unproved(pending #5731): what a hunt's commands say of its names is not proved
     pub(super) fn lists(&self, of: &Part) -> Lists {
         let told = |list: bool| if list { Lists::All } else { Lists::None };
         match &of.says {
@@ -337,7 +337,7 @@ impl Cx {
     }
 
     /// `x == null` where SentinelOne accepts it: `x` is not there.
-    // unproved(pending #5247): what a hunt's commands say of its names is not proved
+    // unproved(pending #5731): what a hunt's commands say of its names is not proved
     pub(crate) fn absent(at: ByteSpan, left: Part, null: Part) -> Says {
         let missing = |of: Part| {
             let present = Says::Compare(
@@ -476,7 +476,7 @@ fn catalogued(name: &str) -> Option<Kind> {
 }
 
 /// The kinds a field has are all ones a module says.
-// unproved(pending #5247): what a hunt's commands say of its names is not proved
+// unproved(pending #5731): what a hunt's commands say of its names is not proved
 const fn of_what_kind(kind: Kind) -> What {
     match kind {
         Kind::Text => What::Text,
@@ -487,7 +487,7 @@ const fn of_what_kind(kind: Kind) -> What {
 }
 
 /// What an expression is known to give, as the lowering's `meaning::kind_of` defines it.
-// unproved(pending #5247): what a hunt's commands say of its names is not proved
+// unproved(pending #5731): what a hunt's commands say of its names is not proved
 fn kind_of(of: &Part) -> Option<What> {
     let plain = |what: Option<What>| match what {
         Some(What::Time) => Some(What::Number),
@@ -526,7 +526,7 @@ fn kind_of(of: &Part) -> Option<What> {
     }
 }
 
-// unproved(pending #5247): what a hunt's commands say of its names is not proved
+// unproved(pending #5731): what a hunt's commands say of its names is not proved
 fn kind_of_call(f: Function, args: &[Part]) -> Option<What> {
     use Function as F;
     match f {
@@ -558,7 +558,7 @@ fn kind_of_call(f: Function, args: &[Part]) -> Option<What> {
 }
 
 /// Whether a `timebucket` has a width that is read, of a time where it names one.
-// unproved(pending #5247): what a hunt's commands say of its names is not proved
+// unproved(pending #5731): what a hunt's commands say of its names is not proved
 fn bucketed(args: &[Part]) -> bool {
     let unit = match args {
         [unit] => unit,
@@ -572,7 +572,7 @@ fn bucketed(args: &[Part]) -> bool {
 }
 
 /// Whether a text names a length of `timebucket`: `1h`, `5 minutes`.
-// unproved(pending #5247): what a hunt's commands say of its names is not proved
+// unproved(pending #5731): what a hunt's commands say of its names is not proved
 fn is_width(unit: &str) -> bool {
     let unit = unit.trim();
     let word = unit.trim_start_matches(|c: char| c.is_ascii_digit());
@@ -629,7 +629,7 @@ fn shortcut_fields(name: &str) -> Vec<&'static str> {
 }
 
 /// How many parts a part is made of, itself one.
-// unproved(pending #5247): what a hunt's commands say of its names is not proved
+// unproved(pending #5731): what a hunt's commands say of its names is not proved
 fn parts_of(of: &Part) -> u32 {
     let mut count: u32 = 0;
     let mut open = vec![of];

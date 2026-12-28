@@ -584,3 +584,31 @@ fn a_map_that_gives_null_is_a_box_there() {
     let query = "| let a = array(1, 0) | columns m = a.map(func(x) -> x > 0 ? x : null)";
     assert_eq!(boxes(query), ["array_map"]);
 }
+
+/// `nolimit` lifts the most rows and groups that SentinelOne gives.
+#[test]
+fn a_nolimit_lifts_the_most_rows_and_groups() {
+    for (query, limit) in [
+        ("| limit 200000", "100000"),
+        ("| group count() by k", "100000"),
+    ] {
+        assert!(lowered(query).contains(limit), "{query}");
+        let query = format!("| nolimit {query}");
+        assert!(!lowered(&query).contains(limit), "{query}");
+    }
+}
+
+/// `oldest` and `newest` read the time of an event, which these tables no longer have.
+#[test]
+fn an_oldest_of_a_table_without_the_time_is_a_box() {
+    for before in [
+        "| columns timestamp, n",
+        "| columns n",
+        "| limit 5",
+        "| union (s = 'a'), (s = 'b')",
+    ] {
+        let query = format!("{before} | group o = oldest(n), y = newest(n)");
+        assert_eq!(boxes(&query), ["oldest", "newest"], "{query}");
+    }
+    assert!(boxes("| let m = n | group o = oldest(n)").is_empty());
+}

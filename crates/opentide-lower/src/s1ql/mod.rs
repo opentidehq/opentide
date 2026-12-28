@@ -277,7 +277,7 @@ fn alerting(s: Session<'_>, query: &str, part: &Part) -> Result<Lowered, Refused
 
 /// Tells the session the parts of a filter that match nothing whatever the event has,
 /// which a module says as `false`.
-// unproved(pending #5247): it only records; which parts, `nothing` is proved to say
+// unproved(pending #5731): it only records; which parts, `nothing` is proved to say
 fn aside(of: &Part, session: &mut Session<'_>) {
     let mut open = vec![of];
     while let Some(next) = open.pop() {
@@ -297,7 +297,7 @@ fn aside(of: &Part, session: &mut Session<'_>) {
 }
 
 /// The parts right inside a part.
-// unproved(pending #5247): it gives the parts of each form
+// unproved(pending #5731): it gives the parts of each form
 fn inside(of: &Part) -> Vec<&Part> {
     match &of.says {
         Says::All(parts) | Says::Any(parts) | Says::Each(_, parts) | Says::Call(_, _, parts) => {
