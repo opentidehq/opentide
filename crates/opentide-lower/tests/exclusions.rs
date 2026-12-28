@@ -97,10 +97,6 @@ fn a_term_takes_away_what_elasticsearch_would_match() {
             term("message", &caseless("cmd")),
             not(r#"message has the word "cmd" (any case)"#),
         ),
-        (
-            term("message", &caseless("a b")),
-            not(r#"(<term(message, "a b"), not computed>, else false)"#),
-        ),
     ] {
         assert_eq!(taken(ECS, &clause), expected, "{clause}");
     }
@@ -324,4 +320,107 @@ fn a_term_of_a_large_number_takes_away_what_elasticsearch_would_match() {
             r#"(<term(process.pid, "9007199254740993.0"), not computed>, else false) or process.pid has the word "9007199254740993.0" (any case)"#
         )
     );
+}
+
+/// Measured on Elasticsearch 9.5.6: the clauses that a comparison would get wrong.
+#[test]
+fn a_star_of_a_term_is_left_to_a_constant_keyword_field() {
+    let clause = term("data_stream.dataset", r#""value":"ng*nx""#);
+    let asked = r#"(<term(data_stream.dataset, "ng*nx"), not computed>, else false)"#;
+    assert_eq!(taken(ECS, &clause), not(asked), "{clause}");
+}
+
+#[test]
+fn a_caseless_pattern_of_a_constant_keyword_field_lowers_both_texts_whole() {
+    let clause = like("data_stream.dataset", &caseless("Ng*"));
+    let lowered = r#"not (({some: data_stream.dataset, as: t, where: {element: t} is like "*" (wildcards: *?) and lower({element: t}) (case: full) is like "ng*" (wildcards: *?}, else false), else false)"#;
+    assert_eq!(taken(ECS, &clause), lowered, "{clause}");
+}
+
+#[test]
+fn a_term_of_an_unknown_mapping_finds_a_boolean_or_asks_the_index() {
+    for (clause, expected) in [
+        (
+            term("my.field", &caseless("true")),
+            r#"my.field = "true" (any case of a to z) or my.field = true or my.field has the word "true" (any case)"#,
+        ),
+        // Written like an IPv6 address that is none: only the index reads it.
+        (
+            term("my.field", r#""value":"::ffff:1.2.3""#),
+            r#"(<term(my.field, "::ffff:1.2.3"), not computed>, else false) or false"#,
+        ),
+    ] {
+        assert_eq!(
+            taken(OWN, &clause),
+            either("my.field", expected),
+            "{clause}"
+        );
+    }
+}
+
+#[test]
+fn a_term_that_a_typed_field_reads_its_own_way_is_left_to_the_index() {
+    for (clause, field, value) in [
+        (term("source.port", &caseless("22")), "source.port", "22"),
+        (term("@timestamp", r#""value":1.5"#), "$time", "1.5"),
+        (term("@timestamp", r#""value":"now-1d""#), "$time", "now-1d"),
+        (
+            term("event.risk_score", r#""value":"1.2345678""#),
+            "event.risk_score",
+            "1.2345678",
+        ),
+    ] {
+        let asked = format!(r#"(<term({field}, "{value}"), not computed>, else false)"#);
+        assert_eq!(taken(ECS, &clause), not(&asked), "{clause}");
+    }
+}
+
+#[test]
+fn a_field_cut_into_words_has_no_token_of_two_words_or_of_a_capital() {
+    for clause in [
+        term("message", &caseless("a b")),
+        term("message", r#""value":"Cmd""#),
+    ] {
+        assert_eq!(taken(ECS, &clause), not("false"), "{clause}");
+    }
+}
+
+#[test]
+fn a_field_that_the_event_has_no_column_for_is_asked_of_the_event() {
+    for (clause, asked) in [
+        (
+            term("_id", r#""value":"a""#),
+            r#"term({row: true}, "_id", "a")"#,
+        ),
+        (
+            like("_id", r#""value":"a*""#),
+            r#"wildcard({row: true}, "_id", "a*")"#,
+        ),
+    ] {
+        let asked = format!("(<{asked}, not computed>, else false)");
+        assert_eq!(taken(ECS, &clause), not(&asked), "{clause}");
+    }
+}
+
+#[test]
+fn an_empty_should_takes_every_event_and_an_empty_pattern_none() {
+    let should = r#"{"bool":{"should":[],"minimum_should_match":1}}"#;
+    assert_eq!(taken(ECS, should), not("true"));
+    let clause = like("process.name", r#""value":"""#);
+    assert_eq!(taken(ECS, &clause), not("false"));
+}
+
+/// Java's `Double.toString`, as Elasticsearch writes a number into a text field.
+#[test]
+fn a_fraction_is_compared_as_java_writes_it() {
+    for (value, text) in [
+        ("1e7", "1.0E7"),
+        ("1e2", "100.0"),
+        ("1e-4", "1.0E-4"),
+        ("1e-3", "0.001"),
+    ] {
+        let clause = term("process.name", &format!(r#""value":{value}"#));
+        let expected = format!(r#"process.name = "{text}""#);
+        assert_eq!(taken(ECS, &clause), not(&expected), "{clause}");
+    }
 }
