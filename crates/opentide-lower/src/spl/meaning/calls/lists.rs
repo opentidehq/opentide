@@ -64,10 +64,10 @@ pub(in crate::spl) open spec fn given(
     } else if name == "mvdedup"@ && n == 1 {
         Some(once_each(args[0]))
     } else if name == "mvzip"@ && n == 2 {
-        Some(zipped(args[0], args[1], ","@))
+        zipped(args[0], args[1], ","@)
     } else if name == "mvzip"@ && n == 3 {
         match written_text(written[2]) {
-            Some(by) => Some(zipped(args[0], args[1], by)),
+            Some(by) => zipped(args[0], args[1], by),
             None => None,
         }
     } else if name == "mvfind"@ && n == 2 {
@@ -232,17 +232,27 @@ pub open spec fn once_each(of: Made) -> Made {
 }
 
 /// `mvzip(a, b, by)`: the values of the two in pairs, as far as the shorter goes.
-/// Nothing if either has none.
-pub open spec fn zipped(a: Made, b: Made, by: Text) -> Made {
+/// Nothing if either has none. One pair alone is still a `Multivalue` to Splunk
+/// (`isstr(mvzip(n, n))` is false), which a module has no value for: a box.
+pub open spec fn zipped(a: Made, b: Made, by: Text) -> Option<Made> {
     let len = if items(a).len() < items(b).len() {
         items(a).len()
     } else {
         items(b).len()
     };
-    many(
-        Seq::new(len, |i: int| Value::Str(text_in(items(a)[i]) + by + text_in(items(b)[i]))),
-        Ty::Str,
-    )
+    if len == 1 {
+        None
+    } else {
+        Some(
+            many(
+                Seq::new(
+                    len,
+                    |i: int| Value::Str(text_in(items(a)[i]) + by + text_in(items(b)[i])),
+                ),
+                Ty::Str,
+            ),
+        )
+    }
 }
 
 /// Whether a pattern, which is read, finds something in a text.
@@ -265,6 +275,22 @@ pub open spec fn reads(pattern: Text) -> bool {
     ) is Some
 }
 
+/// Whether a character is one of ASCII's.
+pub open spec fn ascii(c: char) -> bool {
+    c <= '\x7f'
+}
+
+/// Whether a pattern may ask for any letter case where it matters beyond ASCII. A
+/// module's `(?i)` folds ASCII only and Splunk's every letter (`(?i)é` finds `É`), so
+/// such a call is a box.
+pub open spec fn beyond_ascii_case(pattern: Text, s: Text) -> bool {
+    &&& opentide_semantics::text::contains(pattern, "(?"@)
+    &&& pattern.contains('i')
+    &&& exists|i: int|
+        0 <= i < pattern.len() && !ascii(#[trigger] pattern[i]) || exists|i: int|
+            0 <= i < s.len() && !ascii(#[trigger] s[i])
+}
+
 /// The first place from `i` on whose value the pattern finds something in.
 pub open spec fn first_found(values: Seq<Value>, pattern: Text, i: nat) -> Option<nat>
     decreases values.len() - i,
@@ -280,7 +306,8 @@ pub open spec fn first_found(values: Seq<Value>, pattern: Text, i: nat) -> Optio
 
 /// `mvfind(x, pattern)`: the place of the first value in which the pattern is found.
 pub open spec fn found_at(of: Made, pattern: Text) -> Option<Made> {
-    if !reads(pattern) {
+    if !reads(pattern) || exists|i: int|
+        0 <= i < items(of).len() && beyond_ascii_case(pattern, text_in(#[trigger] items(of)[i])) {
         None
     } else {
         Some(

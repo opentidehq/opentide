@@ -11,7 +11,7 @@ use super::super::plain;
 #[cfg(verus_keep_ghost)]
 use super::super::values::{Made, Ty, as_number, as_text_of, written_text};
 #[cfg(verus_keep_ghost)]
-use super::lists::{finds, reads};
+use super::lists::{beyond_ascii_case, finds, reads};
 #[cfg(verus_keep_ghost)]
 use super::{gone, items, made_bool, several, text_given, text_in};
 #[cfg(verus_keep_ghost)]
@@ -113,7 +113,7 @@ pub open spec fn whole_written(s: Text) -> bool {
 
 /// `isint(x)`: "true for a field's text of digits with a sign or none, and for a whole
 /// number the search computes; of another computed number it is a box". (A field of
-/// `-Infinity` is one too, Splunk.)
+/// `Infinity` or `-Infinity` is one too, Splunk.)
 pub open spec fn is_whole(of: Made) -> Option<Made> {
     if gone(of) || several(of) || !(of.ty is Num || of.ty is Field) {
         Some(outcome(false))
@@ -127,7 +127,7 @@ pub open spec fn is_whole(of: Made) -> Option<Made> {
         Some(
             outcome(
                 match as_text_of(of) {
-                    Some(s) => whole_written(s) || s == "-Infinity"@,
+                    Some(s) => whole_written(s) || s == "Infinity"@ || s == "-Infinity"@,
                     None => false,
                 },
             ),
@@ -143,7 +143,8 @@ pub open spec fn one_holds(of: Made, holds: spec_fn(Text) -> bool) -> bool {
 /// `match(x, pattern)`: whether the pattern is found in the value, "true for a list
 /// when one value matches". Nothing is undecided.
 pub open spec fn matched(of: Made, pattern: Text) -> Option<Made> {
-    if !reads(pattern) {
+    if !reads(pattern) || exists|i: int|
+        0 <= i < items(of).len() && beyond_ascii_case(pattern, text_in(#[trigger] items(of)[i])) {
         None
     } else if gone(of) {
         Some(undecided())
@@ -215,11 +216,13 @@ pub open spec fn address(s: Text) -> Option<Option<(bool, nat)>> {
 }
 
 /// `cidrmatch(network, ip)`. "A pattern without `/` matches nothing, and neither does
-/// a field of several values." A network that the module does not read is a box.
+/// a field of several values", which is undecided, as nothing is (Splunk:
+/// `isnull(cidrmatch("10.1.1.1", l))` is true). A network that the module does not
+/// read is a box.
 pub open spec fn in_net(network: Text, ip: Made) -> Option<Made> {
-    if gone(ip) {
+    if gone(ip) || several(ip) {
         Some(undecided())
-    } else if several(ip) || !network.contains('/') {
+    } else if !network.contains('/') {
         Some(outcome(false))
     } else if read_network(network) is None {
         None

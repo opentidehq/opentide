@@ -7,6 +7,8 @@ use super::super::super::plain as parts;
 #[cfg(verus_keep_ghost)]
 use super::super::values::{Made, Ty, as_text_of, written_text, written_whole};
 #[cfg(verus_keep_ghost)]
+use super::lists::beyond_ascii_case;
+#[cfg(verus_keep_ghost)]
 use super::{gone, items, made_number, made_text, many, nothing, several, text_given, text_in};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::coded::{Coding, decoded, from_url};
@@ -310,7 +312,7 @@ pub open spec fn rewritten(s: Text, found: Seq<Match>, new: Text, at: nat) -> Te
 /// is, it is a text, also where it reads the same.
 pub open spec fn replaced(of: Made, pattern: Text, new: Text) -> Option<Made> {
     match text_given(of) {
-        Some(s) => if read_anew(pattern) {
+        Some(s) => if read_anew(pattern) || beyond_ascii_case(pattern, s) {
             None
         } else {
             match regex_matches(
