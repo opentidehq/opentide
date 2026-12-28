@@ -608,7 +608,8 @@ impl Kql<'_> {
         let unit = self.typed(args[0], Type::Str, row);
         let to = self.typed(args[1], Type::Time, row);
         let from = self.typed(args[2], Type::Time, row);
-        value(calls::date_difference(&unit, to, from), Type::Long)
+        let ty = calls::difference_type(&unit);
+        value(calls::date_difference(&unit, to, from), ty)
     }
 
     /// `datetime_part(part, t)`.

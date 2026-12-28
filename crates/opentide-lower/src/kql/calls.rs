@@ -343,17 +343,43 @@ fn text_of_dynamic(profile: &Profile, of: Term, types: &[Type], number: usize) -
     }
 }
 
-/// `coalesce(a, b)`: an empty text is skipped too, and is what is left if all
-/// are.
+/// `coalesce(a, b)`: an empty text is skipped too, of a string and of a dynamic
+/// value alike, and is what is left if all are.
 pub(super) fn coalesced(terms: Vec<Term>, types: &[Type]) -> Option<(Term, Type)> {
     let ty = Type::one_of(types)?;
-    let of = Term::call("coalesce", terms);
-    let of = if matches!(ty, Type::Str) {
-        Term::call("coalesce", vec![of.with("empty", true), Term::text("")])
+    if matches!(ty, Type::Str) {
+        let first = Term::call("coalesce", terms).with("empty", true);
+        return Some((Term::call("coalesce", vec![first, Term::text("")]), ty));
+    }
+    if !ty.is_loose() || terms.len() < 2 {
+        return Some((Term::call("coalesce", terms), ty));
+    }
+    // Where all are empty or null, a dynamic value gives its last as it is.
+    let last = terms[terms.len() - 1].again();
+    let first = Term::call("coalesce", terms).with("empty", true);
+    let of = if is_filled(&last) {
+        first
     } else {
-        of
+        Term::call("coalesce", vec![first, last])
     };
     Some((of, ty))
+}
+
+/// Whether a constant is a null or an empty text.
+fn is_empty_or_null(of: &Json) -> bool {
+    match &of.kind {
+        Is::Null => true,
+        Is::Str(text) => text.is_empty(),
+        _ => false,
+    }
+}
+
+/// Whether a term is a constant that is neither null nor an empty text.
+fn is_filled(of: &Term) -> bool {
+    match of.as_constant() {
+        Some((value, _)) => !is_empty_or_null(value),
+        None => false,
+    }
 }
 
 /// `strcat_delim(by, a, b)`: the parts with the delimiter between each two.
@@ -412,9 +438,18 @@ pub(super) fn binned(
     } else {
         (value, ty)
     };
+    // By a real width, the bin of a whole number is a real.
+    let ty = if ty.is_whole() && matches!(width_ty, Type::Real) {
+        Type::Real
+    } else {
+        ty
+    };
     // A text is no width: Kusto refuses it. It takes a time, which no term
-    // holds as one.
-    if matches!(width_ty, Type::Str | Type::Bool | Type::Time) || is_no_width(&width) {
+    // holds as one. Below zero Kusto rounds up, where a module gives null.
+    if matches!(width_ty, Type::Str | Type::Bool | Type::Time)
+        || is_no_width(&width)
+        || is_below_zero(&width)
+    {
         return (not_lowered(name, vec![value, width]), ty);
     }
     let unknown = matches!(ty, Type::Unknown) && matches!(width_ty, Type::Span);
@@ -434,6 +469,18 @@ pub(super) fn binned(
     }
     let args = vec![given(value), given(width)];
     (made(profile, "function", "bin::other", args), ty)
+}
+
+/// Whether a term is a constant number below zero.
+fn is_below_zero(of: &Term) -> bool {
+    match of.as_constant() {
+        Some((value, _)) => match value.kind {
+            Is::Int(n) => n < 0,
+            Is::Real(bits) => f64::from_bits(bits) < 0.0,
+            _ => false,
+        },
+        None => false,
+    }
 }
 
 /// Whether a constant is a list or a null.
@@ -597,6 +644,15 @@ pub(super) fn date_difference(unit: &Term, to: Term, from: Term) -> Option<Term>
         .with("unit", unit.as_str())
         .with("count", "boundaries");
     Some(of)
+}
+
+/// What `datetime_diff` gives in a unit: Kusto counts weeks as a real, and
+/// every other unit as a long.
+pub(super) fn difference_type(unit: &Term) -> Type {
+    match text_of(unit) {
+        Some(unit) if lowercased(unit).as_str() == "week" => Type::Real,
+        _ => Type::Long,
+    }
 }
 
 /// The part of a date that a module names, for one of Kusto's.

@@ -509,7 +509,8 @@ pub(super) fn element(profile: &Profile, object: Term, index: (Term, Type)) -> T
         let named = member(object.again(), index.again());
         let numbered = nth(profile, object, index);
         Term::choose(vec![(is_text, named)], Some(numbered))
-    } else if ty.is_whole() {
+    } else if ty.is_whole() || matches!(ty, Type::Bool) {
+        // A `bool` is the index 1 or 0, also into a bag, which has none.
         let index = converted(profile, index, ty, Type::Long);
         nth(profile, object, index)
     } else {
