@@ -534,7 +534,7 @@ fn single(of: &Val) -> Predicate {
 
 /// Whether the element at hand is of a type.
 // unproved(pending #5242)
-fn element_is(ty: &str) -> Predicate {
+pub(super) fn element_is(ty: &str) -> Predicate {
     let of = Term::call("type_of", vec![Term::element("v")]);
     Predicate::test(of, Op::Eq(None), vec![Term::text(ty)], Truth::False)
 }

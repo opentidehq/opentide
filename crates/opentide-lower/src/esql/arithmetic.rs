@@ -39,7 +39,8 @@ use super::fits::{
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
-use super::once::{bound, held};
+use super::once::{bound, held, held_one};
+use super::texts::element_is;
 #[cfg(verus_keep_ghost)]
 use super::texts_proof::lemma_one_option;
 use super::value::{Length, Ty, Val, number};
@@ -113,6 +114,7 @@ impl Lower<'_> {
     pub(super) fn computed(
         &mut self,
         left: Val,
+        first: &Expr,
         operator: Sign,
         right: &Expr,
         stands: Stands,
@@ -139,7 +141,14 @@ impl Lower<'_> {
             let of = pure(sign, vec![left.term, right]);
             return Val::one(Term::boxed(of), if months { Ty::Time } else { Ty::Unknown });
         }
+        // Elasticsearch adds and subtracts an `unsigned_long` beside another alone,
+        // so one side that says it is one tells of both.
+        let unsigned =
+            matches!(operator, Sign::Minus) && (is_unsigned(first) || is_unsigned(right));
         let right = self.value(right, stands);
+        if unsigned {
+            return Val::one(unsigned_difference(left, right), Ty::Long);
+        }
         let ty = if matches!(right.ty, Ty::Span) && matches!(left.ty, Ty::Unknown) {
             Ty::Time
         } else {
@@ -231,6 +240,11 @@ impl Lower<'_> {
         if digits >= 0
             && let Some(as_it_is) = self.already_whole(&of)
         {
+            // With decimals written it is one value's function, null of several
+            // (`RoundIntEvaluator.java`).
+            if args.len() > 1 && !as_it_is.one {
+                return Some(Val::one(to_nearest(as_it_is.term), as_it_is.ty));
+            }
             return Some(as_it_is);
         }
         let Ok(digits) = u32::try_from(digits) else {
@@ -238,6 +252,15 @@ impl Lower<'_> {
         };
         if digits > 15 {
             return None;
+        }
+        if args.len() == 1 && !of.one && matches!(of.ty, Ty::Unknown) {
+            let (of, held) = held_one(&of);
+            let term = bound(whole_or_nearest(of.term), held);
+            return Some(Val {
+                term,
+                ty: of.ty,
+                one: false,
+            });
         }
         let term = if digits == 0 {
             to_nearest(of.term)
@@ -909,6 +932,57 @@ fn is_base(n: f64) -> bool {
 /// Ten to the power of `digits`, which is 15 at most.
 fn power_of_ten(digits: u32) -> i64 {
     10_i64.pow(digits)
+}
+
+/// `ROUND` without decimals of what may be a list: a list of whole numbers as it
+/// is (`EVALUATOR_IDENTITY` in `Round.java`), and else the nearest whole number
+/// of one value.
+// unproved(pending #5242)
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn whole_or_nearest(of: Term) -> Term {
+    let other = Term::call("list_filter", vec![of.again()])
+        .with("as", "v")
+        .with("where", Predicate::not(element_is("int")));
+    let none = Term::call("size", vec![other]);
+    let none = Predicate::test(none, Op::Eq(None), vec![whole(0)], Truth::False);
+    Term::choose(vec![(none, of.again())], Some(to_nearest(of)))
+}
+
+/// Whether an expression says that it is an `unsigned_long`. A column does not,
+/// and reads as a `long`.
+// unproved(pending #5242)
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn is_unsigned(of: &Expr) -> bool {
+    match &of.says {
+        Says::Call(call) => {
+            matches!(
+                call.name.as_str(),
+                "to_unsigned_long" | "to_ulong" | "to_ul"
+            )
+        }
+        Says::Cast(_, to) => to == "unsigned_long",
+        Says::Chain(first, _) => is_unsigned(first),
+        _ => false,
+    }
+}
+
+/// One `unsigned_long` less another: null below zero
+/// (`unsignedLongSubtractExact` in `NumericUtils.java`).
+// unproved(pending #5242)
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn unsigned_difference(left: Val, right: Val) -> Term {
+    let (sides, held) = held(vec![left, right]);
+    let not_below = Predicate::test(
+        sides[0].term.again(),
+        Op::Ge,
+        vec![sides[1].term.again()],
+        Truth::False,
+    );
+    let less = Term::call(
+        "subtract",
+        vec![sides[0].term.again(), sides[1].term.again()],
+    );
+    bound(Term::choose(vec![(not_below, less)], None), held)
 }
 
 /// The nearest whole number, halves away from zero.

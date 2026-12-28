@@ -677,7 +677,7 @@ fn all_in_other_case(patterns: &[String], lower: bool) -> bool {
 
 /// Whether a pattern is a text of itself: no character of it has a meaning.
 // unproved(pending #5242)
-fn is_plain(pattern: &str, regex: bool) -> bool {
+pub(super) fn is_plain(pattern: &str, regex: bool) -> bool {
     if regex {
         !pattern.contains([
             '.', '?', '+', '*', '|', '{', '}', '[', ']', '(', ')', '"', '\\', '#', '@', '&', '<',

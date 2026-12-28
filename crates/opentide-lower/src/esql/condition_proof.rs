@@ -506,6 +506,52 @@ pub(super) proof fn lemma_truth_negated(
     }
 }
 
+/// Nothing is said of a `NOT` over a condition that `lone` finds, which
+/// [`super::fits::agrees_left`] leaves out.
+pub(super) proof fn lemma_lone_left_out(l: Lower<'_>, r: Predicate, x: Expr, stands: Stands)
+    requires
+        super::fits::seen_lone(x),
+    ensures
+        forall|whole: Expr|
+            (whole.says matches Says::Not(y) && *y == x) ==> #[trigger] truth_of(
+                l,
+                r,
+                whole,
+                Stands { under_not: false, ..stands },
+            ),
+{
+    let out = Stands { under_not: false, ..stands };
+    assert forall|whole: Expr|
+        (whole.says matches Says::Not(y) && *y == x) implies #[trigger] truth_of(
+        l,
+        r,
+        whole,
+        out,
+    ) by {
+        assert forall|q: Asked, w: World, at: Scope|
+            fits(l, q, w, at) && covered(q, out.choosing, whole) && steady_under(
+                q,
+                out,
+                whole,
+            ) implies #[trigger] stays_truth(w, r, at, said_of(q, whole, out)) by {
+            if covered(q, out.choosing, whole) {
+                lemma_covered_left(q, out.choosing, whole);
+            }
+        }
+    }
+}
+
+/// What is covered of a `NOT` agrees with what it stands over.
+#[verifier::spinoff_prover]
+proof fn lemma_covered_left(q: Asked, choosing: bool, whole: Expr)
+    requires
+        covered(q, choosing, whole),
+    ensures
+        super::fits::agrees_left(q, whole),
+{
+    reveal_with_fuel(super::fits::everywhere, 2);
+}
+
 /// The same at one place.
 #[verifier::spinoff_prover]
 proof fn lemma_truth_negated_at(
