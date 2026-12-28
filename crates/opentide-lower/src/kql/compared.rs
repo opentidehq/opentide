@@ -22,6 +22,8 @@ use opentide_semantics::value::{Text, Value, one};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Case as MeansCase, Fraction, Kind};
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::utf8::is_ascii_chars;
 
 #[cfg(verus_keep_ghost)]
 use super::meaning::values::{
@@ -618,6 +620,9 @@ pub(super) fn between(
 }
 
 /// `a in (…)` and `a !in (…)`: whether it is one of the values.
+// unproved(pending #5243): KQL compares each member by its own type, and reads
+// the left side anew for each; one test converts the left side once, by the
+// first member that has one type, and has one `elements` and `missing` for all.
 pub(super) fn among(
     profile: &Profile,
     left: (Term, Type),
@@ -663,8 +668,21 @@ pub(super) fn among(
 }
 
 /// The type of the first value that has one type.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(t) => !loose(t) && exists|i: int| 0 <= i < values@.len() && (#[trigger] values@[i]).1 == t && forall|k: int| 0 <= k < i ==> loose((#[trigger] values@[k]).1),
+            None => forall|k: int| 0 <= k < values@.len() ==> loose((#[trigger] values@[k]).1),
+        },
+)]
 fn first_sure(values: &[(Term, Type)]) -> Option<Type> {
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= values@.len(),
+            forall|k: int| 0 <= k < i ==> loose((#[trigger] values@[k]).1),
+        decreases values@.len() - i,
+    ))]
     while i < values.len() {
         if !values[i].1.is_loose() {
             return Some(values[i].1);
@@ -676,6 +694,13 @@ fn first_sure(values: &[(Term, Type)]) -> Option<Type> {
 
 /// A test that gives the same whatever is in the texts it reads. One that is
 /// more than a column or a constant is still read, so that the module has it.
+// unproved(pending #5243): a test that reads nothing does not stop where a box
+// on its left does, so what it gives is said of a row only where no read stops.
+#[verus_spec(r =>
+    requires
+        plainly(tested.0.formal()),
+        forall|i: int| 0 <= i < values@.len() ==> plainly((#[trigger] values@[i]).formal()),
+)]
 pub(super) fn settled(
     profile: &Profile,
     tested: (Term, Type),
@@ -684,7 +709,14 @@ pub(super) fn settled(
 ) -> Predicate {
     let mut parts = Vec::new();
     read_anyway(profile, tested, gives, &mut parts);
+    proof_decl! { let ghost all = values@; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == all,
+            forall|i: int| 0 <= i < all.len() ==> plainly((#[trigger] all[i]).formal()),
+    ))]
     for value in values {
+        proof! { assert(value == all[iter.index() as int]); }
         read_anyway(profile, (value, Type::Str), gives, &mut parts);
     }
     if parts.is_empty() {
@@ -698,6 +730,10 @@ pub(super) fn settled(
 
 /// Adds a test that reads a value and gives what is asked, for any but a column
 /// or a constant.
+#[verus_spec(
+    requires
+        plainly(of.0.formal()),
+)]
 fn read_anyway(profile: &Profile, of: (Term, Type), gives: bool, parts: &mut Vec<Predicate>) {
     if is_plain_value(&of.0) {
         return;
@@ -713,10 +749,20 @@ fn read_anyway(profile: &Profile, of: (Term, Type), gives: bool, parts: &mut Vec
 /// ASCII, Kusto folds ASCII alone: `contains "kelvin"` is false of a Kelvin
 /// sign. Else it compares lower-case letters one by one, which is Unicode's
 /// simple folding but for a few letters.
+#[verus_spec(r =>
+    ensures
+        forall|s: Text| #[trigger] one_text(values@, s) && is_ascii_chars(s) ==> r.formal() == MeansCase::Ascii.formal(),
+)]
 pub(super) fn folds(profile: &Profile, values: &[Term]) -> Choice<Case> {
     let mut ascii = true;
     let mut simple = true;
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= values@.len(),
+            forall|s: Text| #[trigger] one_text(values@, s) && is_ascii_chars(s) ==> ascii,
+        decreases values@.len() - i,
+    ))]
     while i < values.len() {
         let Some(texts) = texts_of(&values[i]) else {
             return either_case(profile);
@@ -735,19 +781,29 @@ pub(super) fn folds(profile: &Profile, values: &[Term]) -> Choice<Case> {
 }
 
 /// A folding that is not known.
+// unproved(no-decision): it names the two letter cases that are open.
+#[verus_verify]
 fn either_case(profile: &Profile) -> Choice<Case> {
     let why = profile.unknown("letter-case");
     Choice::open(&why, Case::Ascii, Case::Simple)
 }
 
 /// Whether every character of these texts is of ASCII.
+#[verus_spec(r =>
+    ensures
+        r == forall|i: int| 0 <= i < texts@.len() ==> is_ascii_chars((#[trigger] texts@[i])@),
+)]
 fn all_ascii(texts: &[&str]) -> bool {
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= texts@.len(),
+            forall|k: int| 0 <= k < i ==> is_ascii_chars((#[trigger] texts@[k])@),
+        decreases texts@.len() - i,
+    ))]
     while i < texts.len() {
-        for c in texts[i].chars() {
-            if c as u32 > 0x7f {
-                return false;
-            }
+        if !texts[i].is_ascii() {
+            return false;
         }
         i += 1;
     }
@@ -755,6 +811,8 @@ fn all_ascii(texts: &[&str]) -> bool {
 }
 
 /// Whether simple folding does for every character of these texts.
+// unproved(vendor): which letters Kusto's lower case joins is its own.
+#[verus_verify(external_body)]
 fn all_simple(texts: &[&str]) -> bool {
     let mut i = 0;
     while i < texts.len() {
@@ -768,6 +826,7 @@ fn all_simple(texts: &[&str]) -> bool {
     true
 }
 
+// unproved(vendor): which letters Kusto's lower case joins is its own.
 /// Whether Unicode's simple folding joins a letter with just those that Kusto's
 /// lower case joins it with.
 fn folds_simply(c: char) -> bool {
@@ -833,7 +892,20 @@ pub(super) assume_specification [super::convert::begins](text: &str, with: &str)
         r == (with@.len() <= text@.len() && text@.take(with@.len() as int) == with@),
 ;
 
+pub(super) assume_specification<'a> [super::convert::texts_of](term: &'a Term) -> (r: Option<Vec<&'a str>>)
+    ensures
+        constant_in(*term) matches Some(Value::Str(s)) ==> (r matches Some(all) && all@.len() == 1
+            && all@[0]@ == s),
+;
+
+pub(super) assume_specification [super::convert::is_plain_value](term: &Term) -> bool;
+
 // ------------------------------------------------------------------ what the code makes
+/// Whether these are one value, written as this text.
+pub(super) open spec fn one_text(values: Seq<Term>, s: Text) -> bool {
+    values.len() == 1 && constant_in(values[0]) == Some(Value::Str(s))
+}
+
 /// The two comparisons joined, and turned where asked.
 proof fn lemma_within(
     w: World,
