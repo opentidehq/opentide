@@ -599,6 +599,120 @@ pub open spec fn gives_near(
     forall|x: Scope| fates_near(#[trigger] f(x), g(x), columns)
 }
 
+/// What `apply` gives of one outer row: its parameters read, the plan run on
+/// them, and each row found merged onto the outer one.
+pub open spec fn applied_row(
+    t: Tuple,
+    i: int,
+    f: spec_fn(Scope) -> Fate<Table>,
+    params: Sets,
+    left: bool,
+    at: Scope,
+) -> Fate<Table> {
+    let here = at.on(i as nat, t.row);
+    match set(Seq::empty(), params, here.part(0)) {
+        Err(stop) => Err(stop),
+        Ok(given) => match f(Scope { row: Seq::empty(), ..here.part(1).given(given) }) {
+            Err(stop) => Err(stop),
+            Ok(found) => Ok(
+                if found.len() == 0 && left {
+                    seq![t]
+                } else {
+                    found.map_values(
+                        |r: Tuple|
+                            Tuple { row: merged(t.row, r.row), behind: t.behind.union(r.behind) },
+                    )
+                },
+            ),
+        },
+    }
+}
+
+/// `apply`, for one outer row of each table.
+#[verifier::spinoff_prover]
+proof fn apply_row_near(
+    inner: spec_fn(Scope) -> Fate<Table>,
+    other: spec_fn(Scope) -> Fate<Table>,
+    params: Sets,
+    left: bool,
+    s: Tuple,
+    t: Tuple,
+    i: int,
+    columns: Columns,
+    own: Columns,
+    at: Scope,
+)
+    requires
+        all_heed(params.map_values(|s: (Text, Reads)| s.1), own),
+        gives_near(inner, other, columns),
+        near(s.row, t.row, columns.and(own)),
+        s.behind == t.behind,
+    ensures
+        fates_near(
+            applied_row(s, i, inner, params, left, at),
+            applied_row(t, i, other, params, left, at),
+            columns,
+        ),
+{
+    hide(near);
+    hide(read_all);
+    hide(merged);
+    hide(all_heed);
+    lemma_fewer(s.row, t.row, columns.and(own), own);
+    lemma_fewer(s.row, t.row, columns.and(own), columns);
+    let here = at.on(i as nat, s.row);
+    let there = at.on(i as nat, t.row);
+    read_all_near(params.map_values(|s: (Text, Reads)| s.1), own, here.part(0), s.row, t.row);
+    assert(Scope { row: s.row, ..here.part(0) } == here.part(0));
+    assert(Scope { row: t.row, ..here.part(0) } == there.part(0));
+    if let Ok(given) = set(Seq::empty(), params, here.part(0)) {
+        let x = Scope { row: Seq::empty(), ..here.part(1).given(given) };
+        assert(x == Scope { row: Seq::empty(), ..there.part(1).given(given) });
+        assert(fates_near(inner(x), other(x), columns));
+        if let (Ok(found), Ok(more)) = (inner(x), other(x)) {
+            assert forall|m: int| 0 <= m < found.len() implies near(
+                #[trigger] merged(s.row, found[m].row),
+                merged(t.row, more[m].row),
+                columns,
+            ) by {
+                assert(near(found[m].row, more[m].row, columns));
+                merged_near(s.row, t.row, found[m].row, more[m].row, columns);
+            }
+        }
+    }
+}
+
+/// `apply` is its rows' answers, in order, when it does not stop at `max`.
+#[verifier::spinoff_prover]
+proof fn apply_as_rows(
+    e: Env,
+    table: Table,
+    params: Sets,
+    inner: spec_fn(Scope) -> Fate<Table>,
+    left: bool,
+    max: Option<nat>,
+    past: Option<PastApply>,
+    at: Scope,
+    rows: Seq<int>,
+)
+    requires
+        !((max matches Some(most) && most < table.len()) && past == Some(PastApply::Fail)),
+        rows == if max matches Some(most) && most < table.len() {
+            shuffled(e, at.site.at(Crumb::Part(0)), all_rows(table)).take(max->0 as int)
+        } else {
+            all_rows(table)
+        },
+    ensures
+        apply(e, table, params, inner, left, max, past, at) == each_row(
+            rows.len(),
+            |k: int| applied_row(table[rows[k]], rows[k], inner, params, left, at),
+        ),
+{
+    reveal(apply);
+    broadcast use each_row_same;
+
+}
+
 /// `apply`.
 #[verifier::spinoff_prover]
 pub proof fn apply_rows(
@@ -646,31 +760,8 @@ pub proof fn apply_rows(
             below(a.len()),
         );
     }
-    let made = |t: Tuple, i: int, f: spec_fn(Scope) -> Fate<Table>|
-        {
-            let here = at.on(i as nat, t.row);
-            match set(Seq::empty(), params, here.part(0)) {
-                Err(stop) => Err(stop),
-                Ok(given) => match f(Scope { row: Seq::empty(), ..here.part(1).given(given) }) {
-                    Err(stop) => Err(stop),
-                    Ok(found) => Ok(
-                        if found.len() == 0 && left {
-                            seq![t]
-                        } else {
-                            found.map_values(
-                                |r: Tuple|
-                                    Tuple {
-                                        row: merged(t.row, r.row),
-                                        behind: t.behind.union(r.behind),
-                                    },
-                            )
-                        },
-                    ),
-                },
-            }
-        };
-    let f = |k: int| made(a[rows[k]], rows[k], inner);
-    let g = |k: int| made(b[rows[k]], rows[k], other);
+    let f = |k: int| applied_row(a[rows[k]], rows[k], inner, params, left, at);
+    let g = |k: int| applied_row(b[rows[k]], rows[k], other, params, left, at);
     assert forall|k: int| 0 <= k < rows.len() implies fates_near(
         #[trigger] f(k),
         g(k),
@@ -678,38 +769,17 @@ pub proof fn apply_rows(
     ) by {
         lemma_one(rows, below(a.len()), k);
         let i = rows[k];
-        let (s, t) = (a[i], b[i]);
-        assert(near(s.row, t.row, columns.and(own)));
-        lemma_fewer(s.row, t.row, columns.and(own), own);
-        lemma_fewer(s.row, t.row, columns.and(own), columns);
-        let here = at.on(i as nat, s.row);
-        let there = at.on(i as nat, t.row);
-        read_all_near(params.map_values(|s: (Text, Reads)| s.1), own, here.part(0), s.row, t.row);
-        assert(Scope { row: s.row, ..here.part(0) } == here.part(0));
-        assert(Scope { row: t.row, ..here.part(0) } == there.part(0));
-        if let Ok(given) = set(Seq::empty(), params, here.part(0)) {
-            let x = Scope { row: Seq::empty(), ..here.part(1).given(given) };
-            assert(x == Scope { row: Seq::empty(), ..there.part(1).given(given) });
-            assert(fates_near(inner(x), other(x), columns));
-            if let (Ok(found), Ok(more)) = (inner(x), other(x)) {
-                assert forall|m: int| 0 <= m < found.len() implies near(
-                    #[trigger] merged(s.row, found[m].row),
-                    merged(t.row, more[m].row),
-                    columns,
-                ) by {
-                    assert(near(found[m].row, more[m].row, columns));
-                    merged_near(s.row, t.row, found[m].row, more[m].row, columns);
-                }
-            }
-        }
+        assert(near(a[i].row, b[i].row, columns.and(own)) && a[i].behind == b[i].behind);
+        apply_row_near(inner, other, params, left, a[i], b[i], i, columns, own, at);
     }
     each_row_near(rows.len(), f, g, columns);
-    reveal(apply);
     broadcast use each_row_same;
 
     if !(over_it && past == Some(PastApply::Fail)) {
-        assert(apply(e, a, params, inner, left, max, past, at) == each_row(rows.len(), f));
-        assert(apply(e, b, params, other, left, max, past, at) == each_row(rows.len(), g));
+        apply_as_rows(e, a, params, inner, left, max, past, at, rows);
+        apply_as_rows(e, b, params, other, left, max, past, at, rows);
+    } else {
+        reveal(apply);
     }
 }
 

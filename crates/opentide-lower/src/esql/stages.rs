@@ -12,7 +12,8 @@
 //! relation allows each. A command, an aggregate or a part of one that nobody
 //! here computes is asked of the engine, by a name and by what it reads.
 //!
-//! [`query`] is the whole query, from the events to its rows.
+//! [`query`] is the whole query, from the events to its rows, as it is written
+//! or as Elastic Security runs a rule.
 //!
 //! Only ghost code: a normal build has none of it.
 //!
@@ -29,8 +30,6 @@
 //!   of it over no rows.
 //! - A sum of fractions is the exact sum rounded once, and the engine's is a
 //!   compensated one: in the last bit.
-//! - `COUNT_DISTINCT` under its precision is taken as exact: two values that
-//!   have one hash count once.
 //! - An aggregate inside `IN`, `LIKE`, `RLIKE` or `MATCH` of a `STATS`: the
 //!   engine is asked the whole of it by its text and the group's key.
 //! - `CHANGE_POINT` with `BY`: the columns after `BY` are not told apart from
@@ -42,8 +41,16 @@
 //!   names are the mapping's.
 //! - The first `STATS` of a `TS`, `TOP` with an output column, and every command
 //!   and aggregate that only the engine computes: any answer is allowed.
-//! - Whether a subquery of `IN` with a `SORT` and no `LIMIT` is cut at 10,000
-//!   rows, as one of `FROM` is: here it is not.
+//! - A query the engine refuses, as a `FORK` of more than eight branches, an
+//!   `IN (FROM …)` outside `WHERE` or a `LIMIT` before the first `STATS` of a
+//!   `TS`: what is said of it here is never asked.
+//! - Where an `IN (FROM …)` stands below a function or a comparison, whether its
+//!   query has a `SORT` is not looked for (`asks_ordered`): the order of a `TS`.
+//! - A `TS` among the subqueries of a `FROM` that has a `STATS`: its limits are
+//!   those of a query without one (`most_rows`).
+//! - The columns of a rule's query that is not aggregating, which Kibana gives
+//!   `METADATA _id` and a `KEEP` of it (`injectMetadataId`): the rows are the
+//!   same but for those, unless a command reads every column.
 #[cfg(verus_keep_ghost)]
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
@@ -106,6 +113,14 @@ pub ghost struct Told {
     pub text: Text,
     /// The events the query runs on.
     pub events: Seq<opentide_semantics::env::Event>,
+    /// Whether the query has no `SORT` and no `STATS` anywhere: in a branch, a
+    /// subquery and the query of an `IN` too. [`query`] says it.
+    pub unordered: bool,
+    /// Whether the rows of this pipeline are put newest first before its first
+    /// `LIMIT`: those of a `TS` in a query that is [`Told::unordered`]
+    /// (`AddImplicitTimestampSort` of `Analyzer.java`). [`query`] says it of
+    /// the query, [`step`] of a branch and a subquery.
+    pub newest: bool,
 }
 
 /// A table: what is known of its columns, and its rows in the order they come.
@@ -773,8 +788,7 @@ pub open spec fn expanded_row(r: Tuple, name: Text) -> Table {
     }
 }
 
-/// Those of each row, in the order of the rows. The engine keeps that order,
-/// though the page says that it may not (`MvExpandOperator.java`).
+/// Those of each row, in the order of the rows.
 pub open spec fn expanded_rows(rows: Table, name: Text) -> Table
     decreases rows.len(),
 {
@@ -785,12 +799,14 @@ pub open spec fn expanded_rows(rows: Table, name: Text) -> Table
     }
 }
 
-/// `MV_EXPAND name`.
+/// `MV_EXPAND name`: those rows in any order. "`MV_EXPAND` does not preserve
+/// the sort order from a preceding `SORT`. The output rows can be in any
+/// order" (`mv_expand.md`), though 9.5.6 was measured to keep it.
 pub open spec fn expand_command(name: Text, before: Flow, after: Flow) -> bool {
     let was = known_as(before.cols, name);
     &&& after.cols == set_column(before.cols, name, was.ty, true)
     &&& after.series == before.series
-    &&& after.rows == expanded_rows(before.rows, stored(before.cols, name))
+    &&& rearranged(expanded_rows(before.rows, stored(before.cols, name)), after.rows)
 }
 
 // FORK -----------------------------------------------------------------------------
@@ -832,7 +848,9 @@ pub open spec fn mixed(parts: Seq<(int, Tuple)>, after: Table) -> bool {
         }
 }
 
-/// The union of what the branches give.
+/// The union of what the branches give. A branch has no `LIMIT` of its own
+/// (`fork.md`, since 9.4; measured: one of 1,500 rows gives them all), and a
+/// `FORK` of more than eight branches is refused.
 pub open spec fn fork_union(before: Flow, outs: Seq<Flow>, after: Flow) -> bool {
     &&& after.cols == set_column(
         union_columns(outs.map_values(|o: Flow| o.cols)),
@@ -1189,15 +1207,24 @@ pub open spec fn is_extreme(values: Seq<Value>, greatest: bool, v: Value) -> boo
     }
 }
 
-/// `COUNT_DISTINCT`: exact while there are no more than its precision, 3,000
-/// where the query says none and never over 40,000 (`count_distinct.md`); past
-/// it an estimate, which is asked of the engine.
-pub open spec fn distinct_of(t: Told, values: Seq<Value>, precision: int) -> Value {
+/// `COUNT_DISTINCT`: "the approximate number of distinct values"
+/// (`count_distinct.md`), counted by the hashes of the values (HyperLogLog++,
+/// `HyperLogLogPlusPlus.java`). No value is 0, and one is 1. Up to its
+/// precision, 3,000 where the query says none and never over 40,000, "counts
+/// have been accurate up to the configured threshold. Although not
+/// guaranteed": the exact number or what the engine answers, which values of one
+/// hash can move (measured: 2,999 of 3,000 keywords `v1` to `v3000`, and 39,998
+/// of 39,999 longs at precision 40,000). Past it an estimate, which is asked of
+/// the engine.
+pub open spec fn is_distinct(t: Told, values: Seq<Value>, precision: int, v: Value) -> bool {
     let found = different(values);
-    if found.len() <= precision {
-        Value::Int(found.len() as int)
+    let said = ask(t, "COUNT_DISTINCT"@, seq![Value::List(in_rank(found)), Value::Int(precision)]);
+    if found.len() <= 1 {
+        v == Value::Int(found.len() as int)
+    } else if found.len() <= precision {
+        v == Value::Int(found.len() as int) || v == said
     } else {
-        ask(t, "COUNT_DISTINCT"@, seq![Value::List(in_rank(found)), Value::Int(precision)])
+        v == said
     }
 }
 
@@ -1459,7 +1486,7 @@ pub open spec fn aggregate_is(
         } else if name == "variance"@ && n == 1 {
             v == variance_of(values)
         } else if name == "count_distinct"@ {
-            v == distinct_of(t, values, precision_of(second_arg))
+            is_distinct(t, values, precision_of(second_arg), v)
         } else if name == "median"@ {
             v == percentile_of(t, values, Value::Int(50))
         } else if name == "percentile"@ && n == 2 {
@@ -2204,11 +2231,22 @@ pub open spec fn unbounded_sort(steps: Seq<Step>) -> bool {
                 && by@.len() == 0)
 }
 
-/// What a subquery of `FROM` gives of what its steps give: one whose `SORT` has
-/// no `LIMIT` is given one of 10,000
-/// (`PushDownFilterAndLimitIntoUnionAll.java`).
-pub open spec fn as_subquery(of: Pipeline, full: Flow, out: Flow) -> bool {
-    out == if unbounded_sort(of.steps@) {
+/// Whether a `FROM` is a union of several parts: two subqueries, or one beside
+/// an index. One subquery alone is read as it is.
+pub open spec fn is_union(of: Source) -> bool {
+    of.subqueries@.len() + (if of.indices@.len() > 0 {
+        1int
+    } else {
+        0int
+    }) >= 2
+}
+
+/// What a subquery of `FROM` gives of what its steps give: in a union, one
+/// whose `SORT` has no `LIMIT` after it is cut at 10,000 rows
+/// (`PushDownFilterAndLimitIntoUnionAll.java`, `appendLimitIfNeededForOrderBy`;
+/// measured: 10,000 of 10,201 beside an index, all 10,201 alone).
+pub open spec fn as_subquery(of: Pipeline, union: bool, full: Flow, out: Flow) -> bool {
+    out == if union && unbounded_sort(of.steps@) {
         Flow { rows: taken_first(full.rows, 10000), ..full }
     } else {
         full
@@ -2247,6 +2285,128 @@ pub open spec fn set_names(of: Option<Vec<String>>) -> Option<Seq<Text>> {
     }
 }
 
+// The order of a `TS` -------------------------------------------------------------
+/// Whether `@timestamp` is still the column of the events' own time, which the
+/// order the engine gives a `TS` reads. A `KEEP` without it, a `RENAME`, an
+/// `EVAL` or an `MV_EXPAND` of it and a union put another in its place
+/// (measured).
+pub open spec fn on_the_clock(cols: Columns) -> bool {
+    cols.clock && !cols.known.contains_key("@timestamp"@)
+}
+
+/// Whether a `LIMIT` after a step is not the first that the rows meet, or reads
+/// other columns: a `LIMIT` without `BY`, a `FORK`, and a `FROM` that is a
+/// union.
+pub open spec fn cuts_or_unites(s: Step) -> bool {
+    match s.does {
+        Does::Limit(_, by) => by@.len() == 0,
+        Does::Fork(_) => true,
+        Does::From(source) => is_union(source),
+        _ => false,
+    }
+}
+
+/// Whether nothing before step `i` of a pipeline [`cuts_or_unites`].
+pub open spec fn first_cut(steps: Seq<Step>, i: int) -> bool {
+    forall|j: int| 0 <= j < i ==> !cuts_or_unites(#[trigger] steps[j])
+}
+
+/// Whether the rows of a pipeline are those of a `TS`: it starts with one, or
+/// with a `FROM` of one subquery that does.
+pub open spec fn reads_series(of: Pipeline) -> bool
+    decreases of,
+{
+    if of.steps@.len() == 0 {
+        false
+    } else {
+        match of.steps@[0].does {
+            Does::From(source) => source.is_series || (source.indices@.len() == 0
+                && source.subqueries@.len() == 1 && reads_series(source.subqueries@[0])),
+            _ => false,
+        }
+    }
+}
+
+/// Whether the first `n` steps of a pipeline have a `SORT` or a `STATS`, also in
+/// a branch, a subquery or the query of an `IN`.
+pub open spec fn orders_in(of: Pipeline, n: nat) -> bool
+    decreases of, 1nat, n,
+{
+    if n == 0 || n > of.steps@.len() {
+        false
+    } else {
+        orders_in(of, (n - 1) as nat) || step_orders(of, n - 1)
+    }
+}
+
+/// Whether step `i` of a pipeline is a `SORT` or a `STATS`, or has one in a
+/// part of it.
+pub open spec fn step_orders(of: Pipeline, i: int) -> bool
+    decreases of, 0nat, 0nat,
+{
+    if !(0 <= i < of.steps@.len()) {
+        false
+    } else {
+        match of.steps@[i].does {
+            Does::Sort(_) => true,
+            Does::Stats(_) => true,
+            Does::From(source) => exists|j: int|
+                0 <= j < source.subqueries@.len() && orders_in(
+                    #[trigger] source.subqueries@[j],
+                    source.subqueries@[j].steps@.len(),
+                ),
+            Does::Fork(branches) => exists|j: int|
+                0 <= j < branches@.len() && orders_in(
+                    #[trigger] branches@[j],
+                    branches@[j].steps@.len(),
+                ),
+            Does::Where(condition) => asks_ordered(condition),
+            _ => false,
+        }
+    }
+}
+
+/// Whether a condition has, through `AND`, `OR` and `NOT`, an `IN (FROM …)` whose
+/// query has a `SORT` or a `STATS`. The engine takes the query of an `IN` in
+/// `WHERE` alone. Measured: `TS m | WHERE v IN (FROM o | STATS BY w)` gives the
+/// rows of `m` unsorted, one with `KEEP w` alone newest first, and one with an
+/// unbounded `SORT` in a `TS` is refused.
+pub open spec fn asks_ordered(of: Expr) -> bool
+    decreases of, 0nat, 0nat,
+{
+    match of.says {
+        Says::InQuery(_, _, query) => orders_in(*query, query.steps@.len()),
+        Says::All(parts) => exists|j: int|
+            0 <= j < parts@.len() && asks_ordered(#[trigger] parts@[j]),
+        Says::Any(parts) => exists|j: int|
+            0 <= j < parts@.len() && asks_ordered(#[trigger] parts@[j]),
+        Says::Not(inner) => asks_ordered(*inner),
+        _ => false,
+    }
+}
+
+/// What a subquery of `FROM` or `IN` is asked with: its rows are put newest
+/// first where they are a `TS`'s in a query that is [`Told::unordered`].
+pub open spec fn of_subquery(t: Told, of: Pipeline) -> Told {
+    Told { newest: t.unordered && reads_series(of), ..t }
+}
+
+/// What a branch of the `FORK` at step `i` is asked with: its rows are put
+/// newest first where those of the pipeline would be, and nothing before the
+/// `FORK` [`cuts_or_unites`].
+pub open spec fn of_branch(t: Told, of: Pipeline, i: int) -> Told {
+    Told { newest: t.newest && first_cut(of.steps@, i), ..t }
+}
+
+/// Whether step `i` of a pipeline puts its rows newest first before it cuts
+/// them: the first `LIMIT` of a `TS`'s rows, while `@timestamp` is the events'.
+/// "For `TS` queries without explicit `SORT` or `STATS`, inject an implicit `SORT`
+/// by `@timestamp DESC` … below each innermost `Limit`" (`Analyzer.java`,
+/// `AddImplicitTimestampSort`; measured).
+pub open spec fn sorted_before(t: Told, of: Pipeline, i: int, cols: Columns) -> bool {
+    t.newest && first_cut(of.steps@, i) && on_the_clock(cols)
+}
+
 /// The step `i` of a pipeline.
 pub open spec fn step(t: Told, of: Pipeline, i: int, before: Flow, after: Flow) -> bool
     decreases of, 0nat, 0nat,
@@ -2264,13 +2424,18 @@ pub open spec fn step(t: Told, of: Pipeline, i: int, before: Flow, after: Flow) 
                         0 <= j < source.subqueries@.len() ==> exists|full: Flow|
                             {
                                 &&& #[trigger] run(
-                                    t,
+                                    of_subquery(t, source.subqueries@[j]),
                                     source.subqueries@[j],
                                     source.subqueries@[j].steps@.len(),
                                     nothing(),
                                     full,
                                 )
-                                &&& as_subquery(source.subqueries@[j], full, #[trigger] subs[j])
+                                &&& as_subquery(
+                                    source.subqueries@[j],
+                                    is_union(source),
+                                    full,
+                                    #[trigger] subs[j],
+                                )
                             }
                     &&& from_command(t, source, subs, after)
                 },
@@ -2301,7 +2466,19 @@ pub open spec fn step(t: Told, of: Pipeline, i: int, before: Flow, after: Flow) 
                 unread
             },
             Does::Sort(by) => sort_command(t, by@, before, after),
-            Does::Limit(count, by) => limit_command(t, count, by@, before, after),
+            Does::Limit(count, by) => if by@.len() == 0 && sorted_before(t, of, i, before.cols) {
+                // The rows of a `TS` come newest first to their first `LIMIT`.
+                exists|sorted: Table| #[trigger]
+                    newest_first(before.rows, sorted) && limit_command(
+                        t,
+                        count,
+                        by@,
+                        Flow { rows: sorted, ..before },
+                        after,
+                    )
+            } else {
+                limit_command(t, count, by@, before, after)
+            },
             Does::Stats(stats) => if before.series {
                 // The first `STATS` of a `TS` reads each series by itself.
                 exists|said: Flow| #[trigger]
@@ -2344,7 +2521,7 @@ pub open spec fn step(t: Told, of: Pipeline, i: int, before: Flow, after: Flow) 
                     &&& #[trigger] outs.len() == branches@.len()
                     &&& forall|j: int|
                         0 <= j < branches@.len() ==> run(
-                            t,
+                            of_branch(t, of, i),
                             branches@[j],
                             branches@[j].steps@.len(),
                             before,
@@ -2429,11 +2606,14 @@ pub open spec fn only_column(cols: Columns, name: Text) -> bool {
 }
 
 /// What `IN (FROM …)` compares with: [`one_column`] has the values of the one
-/// column of what the subquery gives, row by row in some order.
+/// column of what the subquery gives, row by row in some order. Its rows are not
+/// cut: measured, a subquery of 10,201 rows with a `SORT` and no `LIMIT` finds
+/// its last, and one of 1,505 rows with neither finds its 1,500th. Only `WHERE`
+/// takes it.
 pub open spec fn says_column(t: Told, of: Pipeline) -> bool {
     exists|out: Flow, name: Text|
         {
-            &&& #[trigger] pipeline(t, of, nothing(), out)
+            &&& #[trigger] pipeline(of_subquery(t, of), of, nothing(), out)
             &&& #[trigger] only_column(out.cols, name)
             &&& reordered(
                 out.rows.map_values(|r: Tuple| value_at(r.row, out.cols.known[name].stored)),
@@ -2449,17 +2629,10 @@ pub open spec fn series_stats(of: Seq<Step>) -> bool {
     &&& exists|i: int| 0 <= i < of.len() && (#[trigger] of[i]).does is Stats
 }
 
-/// Whether a `TS` is sorted by time without being asked: one with no `SORT` and
-/// no `STATS` (`AddImplicitTimestampSort.java`).
-pub open spec fn sorted_by_time(of: Seq<Step>) -> bool {
-    &&& of.len() > 0 && (of[0].does matches Does::From(source) && source.is_series)
-    &&& forall|i: int|
-        0 <= i < of.len() ==> !((#[trigger] of[i]).does is Sort || of[i].does is Stats)
-}
-
 /// How many rows a query gives at most: 1,000 where it writes no `LIMIT`
 /// without `BY` and never more than 10,000 (`limit.md`); of a `TS` with a
-/// `STATS` 10,000 and 10,000,000 (`AnalyzerSettings.java`).
+/// `STATS` 10,000 and 10,000,000 (`AnalyzerSettings.java`, `AddImplicitLimit`
+/// of `Analyzer.java`; measured: 10,000 and 10,005 of 10,005 groups).
 pub open spec fn most_rows(series: bool, is_limited: bool) -> int {
     if series {
         if is_limited {
@@ -2506,36 +2679,92 @@ pub open spec fn newest_first(before: Table, after: Table) -> bool {
     )
 }
 
-/// The end of a query: the order a `TS` is given, the limit every query is
-/// given, and no hidden column.
-pub open spec fn ended(of: Query, last: Flow, after: Flow) -> bool {
+/// The end of a query: the order a `TS` is given where no `LIMIT` comes first,
+/// the `LIMIT` a run puts after it, the limit every query is given, and no
+/// hidden column.
+pub open spec fn ended(t: Told, of: Query, put: Option<nat>, last: Flow, after: Flow) -> bool {
+    let most = most_rows(series_stats(of.main.steps@), of.is_limited || put is Some);
+    let cut = match put {
+        Some(n) => if n < most {
+            n as int
+        } else {
+            most
+        },
+        None => most,
+    };
     exists|arranged: Table|
-        #![trigger taken_first(arranged, most_rows(series_stats(of.main.steps@), of.is_limited))]
+        #![trigger taken_first(arranged, cut)]
         {
-            &&& if sorted_by_time(of.main.steps@) {
+            &&& if t.newest && !of.is_limited && first_cut(
+                of.main.steps@,
+                of.main.steps@.len() as int,
+            ) && on_the_clock(last.cols) {
                 newest_first(last.rows, arranged)
             } else {
                 arranged == last.rows
             }
             &&& after.cols == last.cols
             &&& after.series == last.series
-            &&& after.rows == without_hidden(
-                last.cols,
-                taken_first(arranged, most_rows(series_stats(of.main.steps@), of.is_limited)),
-            )
+            &&& after.rows == without_hidden(last.cols, taken_first(arranged, cut))
         }
 }
 
-/// The whole query, from the events to its rows. One with a `SET` is the
-/// engine's to say.
-pub open spec fn query(t: Told, of: Query, after: Flow) -> bool {
+/// Whether a query is one that Kibana counts as aggregating: one with a
+/// `STATS` among its own commands (`computeIsESQLQueryAggregating`).
+pub open spec fn aggregating(of: Seq<Step>) -> bool {
+    exists|i: int| 0 <= i < of.len() && is_grouping(#[trigger] of[i])
+}
+
+/// Whether a step is a `STATS` that is not `INLINE`.
+pub open spec fn is_grouping(s: Step) -> bool {
+    match s.does {
+        Does::Stats(stats) => !stats.is_inline,
+        _ => false,
+    }
+}
+
+/// Whether a query's text ends in a `//` comment, so that what is put after it
+/// on its line is part of the comment.
+pub uninterp spec fn ends_in_comment(text: Text) -> bool;
+
+/// The `LIMIT` that a run puts after the query. Elastic Security runs a rule's
+/// query with `| limit` and the rule's page size after it, its `max_signals`
+/// and one (`buildEsqlSearchRequest` and `esqlExecutor` of Kibana 9.5.6), and
+/// reads what it gives. Kibana writes a query that is not aggregating again,
+/// without its comments, to put `METADATA _id` in it (`getTransformedQuery`,
+/// `injectMetadataId`), and sends an aggregating one as it is: there a `//`
+/// comment at the end takes the limit in (measured: all 4 rows of a rule of
+/// page size 2).
+pub open spec fn put_after(t: Told, of: Query, limit: Option<nat>) -> Option<nat> {
+    match limit {
+        Some(n) => if aggregating(of.main.steps@) && ends_in_comment(t.text) {
+            None
+        } else {
+            Some(n)
+        },
+        None => None,
+    }
+}
+
+/// The whole query, from the events to its rows: as it is written where
+/// `limit` is `None`, and as Elastic Security runs a rule whose page size is
+/// `limit` else ([`put_after`]). One with a `SET` is the engine's to say, of the
+/// text that it is sent.
+pub open spec fn query(t: Told, of: Query, limit: Option<nat>, after: Flow) -> bool {
+    let put = put_after(t, of, limit);
     if of.settings@.len() > 0 {
-        let said = ask(t, "ESQL_QUERY"@, seq![Value::Str(t.text)]);
+        let sent = match put {
+            Some(n) => t.text + " | limit "@ + int_text(n as int),
+            None => t.text,
+        };
+        let said = ask(t, "ESQL_QUERY"@, seq![Value::Str(sent)]);
         &&& after.cols == Columns { known: Map::empty(), open: true, ecs: false, clock: false }
         &&& after.rows.map_values(|r: Tuple| Value::Map(r.row)) == listed(said)
     } else {
+        let unordered = !orders_in(of.main, of.main.steps@.len());
+        let told = Told { unordered, newest: unordered && reads_series(of.main), ..t };
         exists|last: Flow| #[trigger]
-            pipeline(t, of.main, nothing(), last) && ended(of, last, after)
+            pipeline(told, of.main, nothing(), last) && ended(told, of, put, last, after)
     }
 }
 
@@ -3154,10 +3383,39 @@ proof fn case_precision()
 {
 }
 
-/// No value is 0 different ones.
+/// No value is 0 different ones, also at a precision below it.
 proof fn case_distinct_of_nothing(t: Told)
     ensures
-        distinct_of(t, Seq::empty(), 3000) == Value::Int(0),
+        is_distinct(t, Seq::empty(), 3000, Value::Int(0)),
+        is_distinct(t, Seq::empty(), -1, Value::Int(0)),
+{
+}
+
+/// One value is one, at any precision.
+proof fn case_distinct_of_one(t: Told, a: Value)
+    ensures
+        is_distinct(t, seq![a, a], 0, Value::Int(1)),
+        !is_distinct(t, seq![a, a], 0, Value::Int(2)),
+{
+    reveal_with_fuel(different, 3);
+    let s = seq![a, a];
+    assert(s.drop_last().drop_last() =~= Seq::<Value>::empty());
+    assert(different(s.drop_last()) =~= seq![a]);
+    assert(key(different(s.drop_last())[0]) == key(s.last()));
+    assert(different(s) =~= seq![a]);
+}
+
+/// Two values below the precision are two, or what the engine answers.
+proof fn case_distinct_of_two(t: Told, a: Value, b: Value)
+    requires
+        different(seq![a, b]).len() == 2,
+    ensures
+        is_distinct(t, seq![a, b], 3000, Value::Int(2)),
+        !is_distinct(t, seq![a, b], 1, Value::Int(2)) || ask(
+            t,
+            "COUNT_DISTINCT"@,
+            seq![Value::List(in_rank(different(seq![a, b]))), Value::Int(1)],
+        ) == Value::Int(2),
 {
 }
 
@@ -3322,6 +3580,85 @@ proof fn case_in_of_nothing(values: Seq<Value>)
         reordered(Seq::empty(), values),
     ensures
         values.len() == 0,
+{
+}
+
+/// A `FROM` of one subquery is no union, and one of a subquery beside an index
+/// is one.
+proof fn case_union(of: Source)
+    ensures
+        of.indices@.len() == 0 && of.subqueries@.len() == 1 ==> !is_union(of),
+        of.indices@.len() == 1 && of.subqueries@.len() == 1 ==> is_union(of),
+        of.subqueries@.len() == 0 ==> !is_union(of),
+{
+}
+
+/// A subquery of a union whose last `SORT` has no `LIMIT` after it is cut at
+/// 10,000 rows; alone it is not.
+proof fn case_unbounded_sort_cut(of: Pipeline, full: Flow, out: Flow)
+    requires
+        unbounded_sort(of.steps@),
+        full.rows.len() == 10201,
+    ensures
+        as_subquery(of, true, full, out) ==> out.rows.len() == 10000,
+        as_subquery(of, false, full, out) ==> out.rows.len() == 10201,
+{
+}
+
+/// The first `LIMIT` of a pipeline is the first its rows meet, and one after a
+/// `LIMIT` or a `FORK` is not.
+proof fn case_first_cut(steps: Seq<Step>)
+    requires
+        steps.len() == 2,
+        steps[0].does is Fork || (steps[0].does matches Does::Limit(_, by) && by@.len() == 0),
+    ensures
+        first_cut(steps, 0),
+        !first_cut(steps, 1),
+{
+    assert(cuts_or_unites(steps[0]));
+}
+
+/// `@timestamp` that a query writes itself is not the events' time.
+proof fn case_clock_written(cols: Columns, c: Column)
+    ensures
+        !on_the_clock(Columns { known: cols.known.insert("@timestamp"@, c), ..cols }),
+{
+    assert(Columns { known: cols.known.insert("@timestamp"@, c), ..cols }.known.contains_key(
+        "@timestamp"@,
+    ));
+}
+
+/// A `SORT` or a `STATS` among the steps of a pipeline orders it.
+proof fn case_orders(of: Pipeline, i: int)
+    requires
+        0 <= i < of.steps@.len(),
+        of.steps@[i].does is Sort || of.steps@[i].does is Stats,
+    ensures
+        orders_in(of, of.steps@.len()),
+{
+    lemma_orders_from(of, i, of.steps@.len());
+}
+
+/// What a step orders orders the steps from it on.
+proof fn lemma_orders_from(of: Pipeline, i: int, n: nat)
+    requires
+        0 <= i < n <= of.steps@.len(),
+        step_orders(of, i),
+    ensures
+        orders_in(of, n),
+    decreases n,
+{
+    if i < n - 1 {
+        lemma_orders_from(of, i, (n - 1) as nat);
+    }
+}
+
+/// A query run without a rule's limit is run as it is written, and one that is
+/// not aggregating has the rule's limit put after it.
+proof fn case_put_after(t: Told, of: Query, n: nat)
+    ensures
+        put_after(t, of, None) is None,
+        !aggregating(of.main.steps@) ==> put_after(t, of, Some(n)) == Some(n),
 {
 }
 
