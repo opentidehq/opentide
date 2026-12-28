@@ -31,7 +31,7 @@ use opentide_semantics::text::{
     contains, ends, glob as matched, is_exponent, is_number, leading, pieces, starts, unsigned,
 };
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Text, Value, lemma_one_is_settled, listed, one};
+use opentide_semantics::value::{Text, Value, key, keys, lemma_one_is_settled, listed, one};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -828,10 +828,77 @@ pub(super) proof fn lemma_text_compare(e: Env, own: Map<Text, Text>, op: Op, v: 
         (compare(e, own, asking(meant(op), Case::Exact, Some(As::Str)), v, Value::Str(x)) is True)
             == text_is(v, meant(op), x),
 {
-    reveal(on_texts);
+    hide(compare);
+    if op is Eq {
+        lemma_text_equal(e, own, v, x);
+    } else {
+        lemma_text_found(e, own, meant(op), v, x);
+    }
+}
+
+/// The same of equality.
+proof fn lemma_text_equal(e: Env, own: Map<Text, Text>, v: Value, x: Text)
+    ensures
+        (compare(
+            e,
+            own,
+            asking(means::Op::Eq, Case::Exact, Some(As::Str)),
+            v,
+            Value::Str(x),
+        ) is True) == text_is(v, means::Op::Eq, x),
+{
+    hide(opentide_semantics::text::read_number);
     lemma_one_is_settled(v);
     reveal(compare);
     assert(as_text(Value::Str(x)) == Some(x));
+}
+
+/// The same of the operators that look for one text in another.
+proof fn lemma_text_found(e: Env, own: Map<Text, Text>, op: means::Op, v: Value, x: Text)
+    requires
+        op is Prefix || op is Suffix || op is Contains || op == means::Op::Glob(
+            means::Choice::Set(Wildcards::Star),
+        ),
+    ensures
+        (compare(e, own, asking(op, Case::Exact, Some(As::Str)), v, Value::Str(x)) is True)
+            == text_is(v, op, x),
+{
+    hide(compare);
+    hide(on_texts);
+    lemma_texts_compared(e, own, op, v, x);
+    if let Some(s) = as_text(v) {
+        lemma_texts_found(e, own, op, s, x);
+    }
+}
+
+/// Such an operator compares the text of the value, when it has one.
+proof fn lemma_texts_compared(e: Env, own: Map<Text, Text>, op: means::Op, v: Value, x: Text)
+    requires
+        op is Prefix || op is Suffix || op is Contains || op is Glob,
+    ensures
+        (compare(e, own, asking(op, Case::Exact, Some(As::Str)), v, Value::Str(x)) is True) == (
+        as_text(v) matches Some(s) && on_texts(e, own, op, Case::Exact, s, x) is True),
+{
+    hide(opentide_semantics::text::read_number);
+    hide(opentide_semantics::value::keys);
+    hide(on_texts);
+    hide(opentide_semantics::value::key);
+    hide(opentide_semantics::test::in_network);
+    lemma_one_is_settled(v);
+    reveal(compare);
+    assert(as_text(Value::Str(x)) == Some(x));
+}
+
+/// What it says of two texts.
+proof fn lemma_texts_found(e: Env, own: Map<Text, Text>, op: means::Op, s: Text, x: Text)
+    requires
+        op is Prefix || op is Suffix || op is Contains || op == means::Op::Glob(
+            means::Choice::Set(Wildcards::Star),
+        ),
+    ensures
+        (on_texts(e, own, op, Case::Exact, s, x) is True) == text_is(Value::Str(s), op, x),
+{
+    reveal(on_texts);
 }
 
 /// A test of texts, not negated, passes when the text of one element of the value
@@ -909,17 +976,37 @@ proof fn lemma_number_compare(e: Env, own: Map<Text, Text>, op: means::Op, v: Va
             _ => ordered(Sign::Ge, v, u) == Value::Bool(true),
         },
 {
+    hide(compare);
+    if op is Eq {
+        lemma_number_equal(e, own, v, u);
+    } else {
+        lemma_number_ordered(e, own, op, v, u);
+    }
+}
+
+/// The same of equality.
+proof fn lemma_number_equal(e: Env, own: Map<Text, Text>, v: Value, u: Value)
+    requires
+        one_string(v),
+        one_string(u),
+    ensures
+        (compare(e, own, asking(means::Op::Eq, Case::Exact, Some(As::Number)), v, u) is True)
+            == same_number(v, u),
+{
     hide(opentide_semantics::text::read_number);
     hide(opentide_semantics::value::keys);
     lemma_as_it_is(v);
     lemma_as_it_is(u);
     lemma_counted(v);
     lemma_counted(u);
-    let p = asking(op, Case::Exact, Some(As::Number));
+    reveal(compare);
+    let p = asking(means::Op::Eq, Case::Exact, Some(As::Number));
     if v is Missing || u is Missing {
         assert(!(compare(e, own, p, v, u) is True));
     } else {
-        assert(opentide_semantics::test::conversion(op, Some(As::Number)) == Some(As::Number));
+        assert(opentide_semantics::test::conversion(means::Op::Eq, Some(As::Number)) == Some(
+            As::Number,
+        ));
         match (counted(v), counted(u)) {
             (Some(x), Some(y)) => {
                 assert(opentide_semantics::test::folded(Case::Exact, x) == x);
@@ -928,6 +1015,102 @@ proof fn lemma_number_compare(e: Env, own: Map<Text, Text>, op: means::Op, v: Va
             _ => {},
         }
     }
+}
+
+/// The same of an order.
+proof fn lemma_number_ordered(e: Env, own: Map<Text, Text>, op: means::Op, v: Value, u: Value)
+    requires
+        op is Lt || op is Le || op is Gt || op is Ge,
+        one_string(v),
+        one_string(u),
+    ensures
+        (compare(e, own, asking(op, Case::Exact, Some(As::Number)), v, u) is True) == match op {
+            means::Op::Lt => ordered(Sign::Lt, v, u) == Value::Bool(true),
+            means::Op::Le => ordered(Sign::Le, v, u) == Value::Bool(true),
+            means::Op::Gt => ordered(Sign::Gt, v, u) == Value::Bool(true),
+            _ => ordered(Sign::Ge, v, u) == Value::Bool(true),
+        },
+{
+    hide(compare);
+    hide(opentide_semantics::value::keys);
+    lemma_counted(v);
+    lemma_counted(u);
+    let p = asking(op, Case::Exact, Some(As::Number));
+    if v is Missing || u is Missing {
+        reveal(counted);
+        reveal(opentide_semantics::text::read_number);
+        reveal(compare);
+        assert(!(compare(e, own, p, v, u) is True));
+    } else if counted(v) is Some && counted(u) is Some {
+        lemma_numbers_ordered(e, own, op, v, u, counted(v)->0, counted(u)->0);
+    } else {
+        lemma_no_order(e, own, op, v, u);
+    }
+}
+
+/// Two values that are counted are compared by their numbers.
+proof fn lemma_numbers_ordered(
+    e: Env,
+    own: Map<Text, Text>,
+    op: means::Op,
+    v: Value,
+    u: Value,
+    x: Value,
+    y: Value,
+)
+    requires
+        op is Lt || op is Le || op is Gt || op is Ge,
+        one_string(v),
+        one_string(u),
+        !(v is Missing),
+        !(u is Missing),
+        opentide_semantics::test::as_number(v) == Some(x),
+        opentide_semantics::test::as_number(u) == Some(y),
+        x is Int || x is Real,
+        y is Int || y is Real,
+    ensures
+        (compare(e, own, asking(op, Case::Exact, Some(As::Number)), v, u) is True) == {
+            let stands = keys(key(x), key(y));
+            match op {
+                means::Op::Lt => stands is Before,
+                means::Op::Le => !(stands is After),
+                means::Op::Gt => stands is After,
+                _ => !(stands is Before),
+            }
+        },
+{
+    hide(opentide_semantics::text::read_number);
+    hide(opentide_semantics::value::keys);
+    hide(opentide_semantics::test::as_number);
+    lemma_as_it_is(v);
+    lemma_as_it_is(u);
+    reveal(compare);
+    assert(opentide_semantics::test::conversion(op, Some(As::Number)) == Some(As::Number));
+    assert(opentide_semantics::test::folded(Case::Exact, x) == x);
+    assert(opentide_semantics::test::folded(Case::Exact, y) == y);
+}
+
+/// A value that is not counted stands in no order.
+proof fn lemma_no_order(e: Env, own: Map<Text, Text>, op: means::Op, v: Value, u: Value)
+    requires
+        op is Lt || op is Le || op is Gt || op is Ge,
+        one_string(v),
+        one_string(u),
+        !(v is Missing),
+        !(u is Missing),
+        opentide_semantics::test::as_number(v) is None || opentide_semantics::test::as_number(
+            u,
+        ) is None,
+    ensures
+        !(compare(e, own, asking(op, Case::Exact, Some(As::Number)), v, u) is True),
+{
+    hide(opentide_semantics::text::read_number);
+    hide(opentide_semantics::value::keys);
+    hide(opentide_semantics::test::as_number);
+    lemma_as_it_is(v);
+    lemma_as_it_is(u);
+    reveal(compare);
+    assert(opentide_semantics::test::conversion(op, Some(As::Number)) == Some(As::Number));
 }
 
 /// The constant of a written number is read as the number that the text writes.
