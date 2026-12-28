@@ -346,6 +346,10 @@ proof fn lemma_steady_under(q: Asked, stands: Stands, of: Expr)
         Says::Not(x) => {
             lemma_steady_under(q, stands, *x);
         },
+        Says::Compare(op, left, right) => {
+            reveal(super::compared_said::reads_alike);
+            reveal_with_fuel(super::fits::everywhere, 2);
+        },
         _ => {},
     }
 }

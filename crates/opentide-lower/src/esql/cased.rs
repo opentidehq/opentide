@@ -15,6 +15,10 @@ use super::cased_proof::{
 use super::compared::test;
 #[cfg(verus_keep_ghost)]
 use super::compared_proof::{lemma_box_asks, single_test, terms_of, tests_these};
+#[cfg(verus_keep_ghost)]
+use super::compared_said::{
+    lemma_none_beside, lemma_none_guard, lemma_none_taken, reads_no_casing,
+};
 use super::condition::negated_if;
 #[cfg(verus_keep_ghost)]
 use super::condition_proof::{
@@ -157,13 +161,17 @@ impl Lower<'_> {
     /// `x` and ignores the letter case of ASCII, and where the text is in the
     /// other case it answers without a comparison: `==` is false, and `!=`, which
     /// it makes of a `NOT` before that, asks whether `x` has a value.
-    #[verus_verify(spinoff_prover, rlimit(40))]
+    #[verus_verify(spinoff_prover, rlimit(60))]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
             r matches Some(p) ==> (compare_of(*expr, operator, *left, *right) && reads_proved(casing_side(*left, *right))
                 ==> truth_of(*old(self), p, *expr, Stands { under_not, ..stands })),
+            // Where nothing is made of it, the engine reads no casing in the comparison,
+            // bar the one that an `OR` of equalities computes.
+            r is None ==> reads_no_casing(operator, *left, *right, stands.several, under_not),
     )]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     pub(super) fn recased(
         &mut self,
         expr: &Expr,
@@ -173,19 +181,28 @@ impl Lower<'_> {
         under_not: bool,
         stands: Stands,
     ) -> Option<Predicate> {
-        if stands.several || !matches!(operator, Compare::Eq | Compare::Ne) {
+        // An `OR` of equalities is one `IN`, whose casing the engine computes
+        // (`stands.several`); under a `NOT` it is read as where it stands alone.
+        if (stands.several && !under_not && matches!(operator, Compare::Eq))
+            || !matches!(operator, Compare::Eq | Compare::Ne)
+        {
+            proof! { lemma_none_guard(operator, *left, *right, stands.several, under_not); }
             return None;
         }
         // A side that names no column is what the other is compared with, also
         // where it is a casing itself: `TO_LOWER(s) == TO_LOWER("K")`.
-        let (read, lower, says) = match (self.cased(left), self.cased(right)) {
-            (Some((read, lower)), other) if other.is_none() || !right.has_name => {
-                (read, lower, right)
+        let cased_left = self.cased(left);
+        let cased_right = self.cased(right);
+        let take_right = cased_left.is_some() && (cased_right.is_none() || !right.has_name);
+        let take_left =
+            !take_right && cased_right.is_some() && (cased_left.is_none() || !left.has_name);
+        let (read, lower, says) = match (cased_left, cased_right) {
+            (Some((read, lower)), _) if take_right => (read, lower, right),
+            (_, Some((read, lower))) if take_left => (read, lower, left),
+            _ => {
+                proof! { lemma_none_taken(operator, *left, *right, stands.several, under_not); }
+                return None;
             }
-            (other, Some((read, lower))) if other.is_none() || !left.has_name => {
-                (read, lower, left)
-            }
-            _ => return None,
         };
         proof_decl! {
             let ghost before = *self;
@@ -224,7 +241,16 @@ impl Lower<'_> {
                 }
                 of
             }
-            None => return None,
+            None => {
+                proof! {
+                    if take_right {
+                        lemma_none_beside(operator, *left, *right, *left, *right, stands.several, under_not);
+                    } else {
+                        lemma_none_beside(operator, *right, *left, *left, *right, stands.several, under_not);
+                    }
+                }
+                return None;
+            }
         };
         proof_decl! { let ghost made = of; }
         let r = of.at(self.s.place(expr.at), self.s.via());
@@ -255,6 +281,7 @@ impl Lower<'_> {
                     && agrees_cased(q, casing, meaning::value(q, *read), says@, lower)
                     ==> stays_truth(w, r, at, cased_said(q, casing, meaning::value(q, *read), says@, differ, under_not)),
     )]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     pub(super) fn equal_in_case(
         &mut self,
         read: &Expr,

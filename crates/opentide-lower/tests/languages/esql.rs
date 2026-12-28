@@ -515,3 +515,132 @@ fn a_slice_to_the_greatest_place_lowers() {
     let module = lower(query, Context::default()).unwrap().module.write();
     assert!(module.contains(r#""call":"slice""#), "{module}");
 }
+
+/// Whether a part of a query reads nothing of the row, as `meaning::row_free`
+/// says.
+fn reads_no_row(of: &opentide_esql::reading::Expr) -> bool {
+    use opentide_esql::reading::{Kind, Says};
+    match &of.says {
+        Says::Null | Says::Bool(_) | Says::Number(_) | Says::Text(_) | Says::Interval(..) => true,
+        Says::List(items) => items.iter().all(|(_, item)| reads_no_row(item)),
+        Says::Minus(x) | Says::Cast(x, _) | Says::Not(x) | Says::IsNull(x, _) => reads_no_row(x),
+        Says::Chain(first, rest) => {
+            reads_no_row(first) && rest.iter().all(|(_, step)| reads_no_row(step))
+        }
+        Says::Call(call) => {
+            call.kind != Kind::Aggregate
+                && !matches!(
+                    call.name.as_str(),
+                    "match" | "match_phrase" | "kql" | "qstr"
+                )
+                && call.args.iter().all(reads_no_row)
+        }
+        Says::Compare(_, left, right) => reads_no_row(left) && reads_no_row(right),
+        Says::In(x, _, values) => reads_no_row(x) && values.iter().all(reads_no_row),
+        Says::Like(like) => reads_no_row(&like.of) && like.patterns.iter().all(reads_no_row),
+        Says::All(parts) | Says::Any(parts) => parts.iter().all(reads_no_row),
+        _ => false,
+    }
+}
+
+/// The expression and every part of it.
+fn each_part<'a>(
+    of: &'a opentide_esql::reading::Expr,
+    found: &mut Vec<&'a opentide_esql::reading::Expr>,
+) {
+    use opentide_esql::reading::Says;
+    found.push(of);
+    match &of.says {
+        Says::List(items) => {
+            for (_, item) in items {
+                each_part(item, found);
+            }
+        }
+        Says::Minus(x) | Says::Cast(x, _) | Says::Not(x) | Says::IsNull(x, _) => {
+            each_part(x, found);
+        }
+        Says::Chain(first, rest) => {
+            each_part(first, found);
+            for (_, step) in rest {
+                each_part(step, found);
+            }
+        }
+        Says::Call(call) => {
+            for arg in &call.args {
+                each_part(arg, found);
+            }
+        }
+        Says::Compare(_, left, right) | Says::Match(left, right) => {
+            each_part(left, found);
+            each_part(right, found);
+        }
+        Says::In(x, _, values) => {
+            each_part(x, found);
+            for value in values {
+                each_part(value, found);
+            }
+        }
+        Says::InQuery(x, _, _) => each_part(x, found),
+        Says::InTuples(operands, _) | Says::All(operands) | Says::Any(operands) => {
+            for operand in operands {
+                each_part(operand, found);
+            }
+        }
+        Says::Like(like) => {
+            each_part(&like.of, found);
+            for part in &like.patterns {
+                each_part(part, found);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The proofs of a comparison take it (`fits::named_free`) that the reader says
+/// an expression names a column wherever it reads the row: a part that reads no
+/// row has no name in it.
+#[test]
+fn a_part_that_reads_no_row_names_no_column() {
+    use opentide_esql::reading::{Does, read};
+    let mut queries: Vec<String> = crate::corpus_of("esql", opentide_esql::parses)
+        .into_iter()
+        .map(|(_, query)| query)
+        .collect();
+    queries.extend(
+        [
+            "FROM t | WHERE TO_LOWER(a) == \"k\" AND 1 < 2",
+            "FROM t | WHERE a == CONCAT(\"a\", b) OR NOT (c != 1)",
+            "FROM t | EVAL x = a == 1, y = 1 == 2, z = TO_LOWER(\"A\") == TO_LOWER(b)",
+            "FROM t | WHERE (a == 1) == true AND NOT NOT (b == 2)",
+            "FROM t | WHERE \"::ffff:10.0.0.1\" == v OR v < \"10.0.0.0\"",
+            "ROW a = 1 | WHERE a == 1 AND null == 1",
+        ]
+        .map(String::from),
+    );
+    let mut checked = 0;
+    for query in &queries {
+        let Ok(Some(read)) = read(query) else {
+            continue;
+        };
+        let mut parts = Vec::new();
+        for step in &read.main.steps {
+            match &step.does {
+                Does::Where(of) => each_part(of, &mut parts),
+                Does::Eval(fields) | Does::Row(fields) => {
+                    for field in fields {
+                        each_part(&field.value, &mut parts);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for part in parts {
+            checked += 1;
+            assert!(
+                !(reads_no_row(part) && part.has_name),
+                "{query}: {part:?} reads no row and has a name"
+            );
+        }
+    }
+    assert!(checked > 100, "{checked} parts checked");
+}

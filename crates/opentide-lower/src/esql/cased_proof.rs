@@ -710,7 +710,7 @@ pub(super) proof fn lemma_recased_text(
         op is Eq || op is Ne,
         differ == (op is Ne),
         (casing == left && beside == right) || (casing == right && beside == left),
-        !stands.several,
+        !stands.several || under_not || !(op is Eq),
         !meaning::is_casing(beside) || !beside.has_name,
         meaning::is_casing(casing),
         casing_of(casing, lower),
