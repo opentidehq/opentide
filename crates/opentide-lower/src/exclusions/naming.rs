@@ -4,6 +4,8 @@
 //! What is proved: a part keeps its canonical form ([`Added::renamed`]), but for the
 //! filters of a plan, and of these what `related` says.
 
+#[cfg(verus_keep_ghost)]
+use opentide_core::stitched::{Piece, holds};
 use opentide_core::stitched::{Place, Whose, place};
 use opentide_mir::Kind as Is;
 #[cfg(verus_keep_ghost)]
@@ -88,6 +90,38 @@ proof fn letters()
     reveal_strlit("const");
     reveal_strlit("example");
     reveal_strlit("empty");
+}
+
+/// A place as a module writes it.
+spec fn place_json(start: usize, end: usize) -> formal::Json {
+    formal::Json::List(seq![formal::Json::Int(start as int), formal::Json::Int(end as int)])
+}
+
+/// Whether the bytes from `start` to `end` are all this exclusion's.
+pub(super) open(super) spec fn adds(
+    pieces: Seq<Piece>,
+    start: usize,
+    end: usize,
+    n: usize,
+) -> bool {
+    exists|i: int|
+        0 <= i < pieces.len() && holds(#[trigger] pieces[i], start, end) && pieces[i].of
+            == Whose::Entry(n)
+}
+
+/// Whether a part has a place, and what stands there is all this exclusion's.
+spec fn is_all_of(pieces: Seq<Piece>, j: formal::Json, n: usize) -> bool {
+    exists|start: usize, end: usize|
+        get(j, "at"@) == Some(#[trigger] place_json(start, end)) && adds(pieces, start, end, n)
+}
+
+/// The exclusions that name a part that is of `of`.
+spec fn naming(of: Option<&Of>, is_node: bool, inside: bool) -> Seq<usize> {
+    match of {
+        Some(Of::Entry(n)) if !inside => seq![*n],
+        Some(Of::Entries(all)) if !inside && is_node => all@,
+        _ => Seq::empty(),
+    }
 }
 
 /// The values of some JSON.
@@ -191,9 +225,7 @@ impl Added<'_> {
     /// exclusion's only where all of them are.
     #[verus_spec(r =>
         ensures
-            r matches Of::Entry(n) ==> exists|i: int|
-                0 <= i < self.pieces@.len() && opentide_core::stitched::holds(#[trigger] self.pieces@[i], start, end)
-                    && self.pieces@[i].of == Whose::Entry(n),
+            r matches Of::Entry(n) ==> adds(self.pieces@, start, end, n),
     )]
     pub(super) fn owner(&self, start: usize, end: usize) -> Of {
         match place(self.pieces, start, end) {
@@ -258,16 +290,23 @@ impl Added<'_> {
     }
 
     /// Whose a part is, when it has a place.
-    // unproved(no-promise): it reads a place and asks `owner`
-    #[verus_spec]
+    #[verus_spec(r =>
+        ensures
+            r matches Some(Of::Entry(n)) ==> is_all_of(self.pieces@, json(*part), n),
+            r is Some ==> exists|start: usize, end: usize| get(json(*part), "at"@) == Some(#[trigger] place_json(start, end)),
+    )]
     fn of(&self, part: &Json) -> Option<Of> {
         let (start, end) = place_of(part)?;
         Some(self.owner(start, end))
     }
 
     /// The same; a filter without a place is where its test is.
-    // unproved(no-promise): it asks `of`
-    #[verus_spec]
+    #[verus_spec(r =>
+        ensures
+            r matches Some(Of::Entry(n)) ==> is_all_of(self.pieces@, json(*part), n)
+                || is_a(json(*part), "filter"@) && (get(json(*part), "where"@) matches Some(test)
+                    && is_all_of(self.pieces@, test, n)),
+    )]
     fn of_part(&self, part: &Json) -> Option<Of> {
         let of = self.of(part);
         if of.is_some() || !is_node(part, "filter") {
@@ -280,8 +319,10 @@ impl Added<'_> {
     }
 
     /// Whether a part has a place, and is of nothing but exclusions.
-    // unproved(no-promise): it asks `of`
-    #[verus_spec]
+    #[verus_spec(r =>
+        ensures
+            r ==> exists|start: usize, end: usize| get(json(*part), "at"@) == Some(#[trigger] place_json(start, end)),
+    )]
     fn is_added(&self, part: &Json) -> bool {
         match self.of(part) {
             Some(of) => of.is_added(),
@@ -345,8 +386,10 @@ impl Added<'_> {
 
     /// The exclusions that name a part that is of `of`: all of a node, but of any other
     /// part one, and none within a part that has the name.
-    // unproved(no-promise): it chooses what `via` names
-    #[verus_spec]
+    #[verus_spec(r =>
+        ensures
+            r@ == naming(of, is_node, inside),
+    )]
     fn names(of: Option<&Of>, is_node: bool, inside: bool) -> Vec<usize> {
         if inside {
             return Vec::new();
@@ -737,9 +780,12 @@ impl Added<'_> {
 
     /// The expansions of a part, after the exclusions that name it: a name that an
     /// exclusion calls comes after the exclusion's own.
-    // unproved(no-promise): `via` says nothing of what a part is
-    #[verus_spec]
+    #[verus_spec(r =>
+        ensures
+            json(via) matches formal::Json::List(before) ==> (json(r) matches formal::Json::List(after) && after.len() >= before.len()),
+    )]
     fn steps(&self, via: Json, named: &[usize], inside: bool) -> Json {
+        proof! { lemma_json(via); }
         let at = via.at;
         let steps = match via.kind {
             Is::List(steps) => steps,
@@ -747,6 +793,11 @@ impl Added<'_> {
         };
         let mut callers: Vec<usize> = Vec::new();
         let mut all: Vec<Json> = Vec::with_capacity(steps.len());
+        #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+            invariant
+                iter.seq() == steps@,
+                all@.len() == iter.index(),
+        ))]
         for step in steps {
             let of = self.of(&step);
             let at = step.at;
@@ -788,8 +839,11 @@ impl Added<'_> {
     }
 
     /// Some expansions with these exclusions before them, but for those that are there.
-    // unproved(no-promise): `via` says nothing of what a part is
-    #[verus_spec]
+    #[verus_spec(r =>
+        ensures
+            r@.len() >= steps@.len(),
+            r@.skip(r@.len() - steps@.len()) == steps@,
+    )]
     fn put_first(&self, mut steps: Vec<Json>, of: &[usize]) -> Vec<Json> {
         let mut all: Vec<Json> = Vec::with_capacity(steps.len());
         let mut i = 0;
@@ -814,7 +868,9 @@ impl Added<'_> {
                 ]));
             }
         }
+        proof_decl! { let ghost (new, old) = (all@, steps@); }
         all.append(&mut steps);
+        proof! { assert(all@.skip(new.len() as int) =~= old); }
         all
     }
 
@@ -942,20 +998,23 @@ fn is_node(part: &Json, kind: &str) -> bool {
 /// The place of a part.
 #[verus_spec(r =>
     ensures
-        r matches Some((start, end)) ==> get(json(*part), "at"@) == Some(formal::Json::List(seq![formal::Json::Int(start as int), formal::Json::Int(end as int)])),
+        r matches Some((start, end)) ==> get(json(*part), "at"@) == Some(place_json(start, end)),
 )]
 fn place_of(part: &Json) -> Option<(usize, usize)> {
     span(under(part, "at")?)
 }
 
 /// Whether one of some expansions has this name.
-// unproved(no-promise): it compares the names of `via`, which says nothing
-#[verus_spec]
+#[verus_spec(r =>
+    ensures
+        r == exists|i: int| 0 <= i < steps@.len() && get(json(#[trigger] steps@[i]), "name"@) == Some(formal::Json::Str(name@)),
+)]
 fn is_named(steps: &[Json], name: &str) -> bool {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= steps@.len(),
+            forall|k: int| 0 <= k < i ==> get(json(#[trigger] steps@[k]), "name"@) != Some(formal::Json::Str(name@)),
         decreases steps@.len() - i,
     ))]
     while i < steps.len() {
@@ -970,7 +1029,7 @@ fn is_named(steps: &[Json], name: &str) -> bool {
 /// A place, when that is what this is.
 #[verus_spec(r =>
     ensures
-        r matches Some((start, end)) ==> json(*at) == formal::Json::List(seq![formal::Json::Int(start as int), formal::Json::Int(end as int)]),
+        r matches Some((start, end)) ==> json(*at) == place_json(start, end),
 )]
 fn span(at: &Json) -> Option<(usize, usize)> {
     proof! { lemma_json(*at); }
@@ -995,7 +1054,7 @@ fn span(at: &Json) -> Option<(usize, usize)> {
 /// A place as a module writes it.
 #[verus_spec(r =>
     ensures
-        start <= i64::MAX && end <= i64::MAX ==> json(r) == formal::Json::List(seq![formal::Json::Int(start as int), formal::Json::Int(end as int)]),
+        start <= i64::MAX && end <= i64::MAX ==> json(r) == place_json(start, end),
 )]
 fn spanned(start: usize, end: usize) -> Json {
     let (first, last) = (edge(start), edge(end));

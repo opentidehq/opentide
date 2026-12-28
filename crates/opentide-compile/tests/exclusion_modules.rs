@@ -435,6 +435,26 @@ fn every_exclusion_is_named() {
     }
 }
 
+/// It is proved that naming the exclusions keeps the rows of each module of a language of
+/// expressions, but for one that looks a value up in a context table.
+#[test]
+fn what_naming_keeps_is_proved_of_the_languages_of_expressions() {
+    for case in cases() {
+        if matches!(
+            case.platform,
+            PlatformId::Graylog
+                | PlatformId::CarbonBlackCloud
+                | PlatformId::Datadog
+                | PlatformId::Harfanglab
+                | PlatformId::SentinelOne
+                | PlatformId::Exabeam
+        ) {
+            let looks_up = LOOKUPS.contains(&case.name.as_str());
+            assert_eq!(case.named.same_rows, !looks_up, "{}", case.name);
+        }
+    }
+}
+
 /// The cases with an entry that looks a value up in a context table: the engine has a
 /// filter of its own for it, and the module bounds that the author's query has not.
 const LOOKUPS: [&str; 2] = [

@@ -200,13 +200,21 @@ mod tests {
 
     /// The module of `a AND NOT b`, `b` an entry's that reads its field as a number.
     fn module(on_fail: &str) -> String {
-        let query = br#"{"mir":"1.0","language":"test","profile":"test/1","plans":{"main":{
+        named_module(on_fail, "main", "")
+    }
+
+    /// The same of a plan with this name, beside others.
+    fn named_module(on_fail: &str, plan: &str, others: &str) -> String {
+        let query = br#"{"mir":"1.0","language":"test","profile":"test/1","plans":{OTHERS"PLAN":{
             "node":"filter","input":{"node":"source","name":"events"},"where":{"all":[
                 {"test":{"field":"a"},"op":"eq","values":[{"const":1}],"missing":false,"at":[1,2]},
-                {"not":{"test":{"call":"cast","args":[{"field":"b"}],"to":"int","on_fail":"ON"},
+                {"not":{"test":{"call":"cast","args":[{"field":"b"}],"to":"int","on_fail":ON},
                     "op":"eq","values":[{"const":2}],"missing":false,"at":[10,11]},"at":[5,12]}
             ],"at":[0,12]}}},"alert":null}"#;
-        let query = String::from_utf8_lossy(query).replace("ON", on_fail);
+        let query = String::from_utf8_lossy(query)
+            .replace("OTHERS", others)
+            .replace("PLAN", plan)
+            .replace("ON", on_fail);
         let piece = |start, end, of| Piece { start, end, of };
         let added = Added {
             pieces: &[piece(1, 2, Whose::Query(0)), piece(10, 11, Whose::Entry(0))],
@@ -243,12 +251,28 @@ mod tests {
     /// rows from it.
     #[test]
     fn a_filter_is_split_only_when_no_part_can_fail_the_run() {
-        let split = module("missing");
+        let split = module("\"missing\"");
         assert_eq!(split.matches("\"node\":\"filter\"").count(), 2, "{split}");
         assert_eq!(split.matches("\"from\":\"rule\"").count(), 1, "{split}");
-        let whole = module("error");
+        let whole = module("\"error\"");
         assert_eq!(whole.matches("\"node\":\"filter\"").count(), 1, "{whole}");
+        // An option that may be any of its values may be this one.
+        let open = module(r#"{"open":"any","id":"x","reason":"y"}"#);
+        assert_eq!(open.matches("\"node\":\"filter\"").count(), 1, "{open}");
         for module in [split, whole] {
+            assert!(module.contains("exclusion::e"), "{module}");
+            assert!(!module.contains("[10,11]"), "{module}");
+        }
+    }
+
+    /// The names of plans are no keys of the module: one may be called as a key that holds
+    /// data, or a place.
+    #[test]
+    fn a_plan_may_have_any_name() {
+        for name in ["empty", "at", "via"] {
+            let main = format!(r#""main":{{"node":"ref","plan":"{name}"}},"#);
+            let module = named_module("\"missing\"", name, &main);
+            assert_eq!(module.matches("\"node\":\"filter\"").count(), 2, "{module}");
             assert!(module.contains("exclusion::e"), "{module}");
             assert!(!module.contains("[10,11]"), "{module}");
         }
