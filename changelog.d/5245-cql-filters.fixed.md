@@ -3,4 +3,4 @@
   - `x > ?{p=5}` compares with the default, `5`
   - `x = .5` can compare as a number, as `x = 0.5` does
   - An unknown regular expression flag is left to LogScale, not ignored
-  - `not` many times over no longer drops events at our depth limit
+  - A `not` nested past our depth limit no longer drops events that LogScale keeps
