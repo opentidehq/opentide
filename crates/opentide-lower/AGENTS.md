@@ -34,6 +34,7 @@ schemas and definitions are given to it, never fetched.
 | `words` | the text of every option's word; the words are `opentide-semantics`'s own types |
 | `profile` | a language's profile, read from TOML: the ten answers, the open values, and a row for each operator and function, whose expression is JSON with holes; `profile_of` is what its text says, and reading it is proved to give that |
 | `fill` | the holes of a row's expression, filled, proved: each argument stands where the row asks for it (`filling`), or a large one is written once (`once`) |
+| `alert` | the alert level a rule's block says, and its columns: `meaning` (ghost) is what a module's has to be for it, `written` writes the JSON, proved |
 | `session` | one lowering at work: named plans, places, expansions, and what the query's tree says must be kept |
 | `unread` | a part whose regular expression a module does not read becomes a box, and nothing else changes, proved |
 | `seal` | the last step, proved: no module leaves the crate unless it keeps the query |
