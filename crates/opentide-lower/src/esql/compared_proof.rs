@@ -339,7 +339,9 @@ pub(super) open spec fn agrees_pair(
     &&& plain_address(a) && plain_address(b)
     &&& a_text matches Some(s) ==> a == Value::Str(s) && read_as_meant(s)
     &&& b_text matches Some(s) ==> b == Value::Str(s) && read_as_meant(s) && (ta is Time
-        ==> meaning::dated(s) is Some) && (ta is Ip ==> meaning::addressed(s) is Some)
+        ==> meaning::dated(s) is Some) && (ta is Ip ==> meaning::addressed(
+        s,
+    ) is Some)
     // Beside a boolean in a column of no known type the theorem reads `true` and
     // `false` alone.
     &&& b_text matches Some(s) ==> (ta is Unknown && one(a) is Bool ==> fold(Case::Ascii, s)
