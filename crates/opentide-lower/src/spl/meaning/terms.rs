@@ -1141,20 +1141,32 @@ pub(in crate::spl) open spec fn may_set(of: plain::Asked) -> bool {
     }
 }
 
-/// Whether `earliest` or `latest` is written outside the condition.
+/// Whether a term of the window is written outside the condition: a window that is written
+/// beside a subsearch that may set one is Splunk's, whichever word it is. That the window
+/// holds as written beside `_index_earliest` or `_index_latest` alone is not measured (#5244).
 pub(in crate::spl) open spec fn window_written(of: plain::Search) -> bool {
-    exists|i: int|
-        0 <= i < of.times@.len() && ((#[trigger] of.times@[i]).word@ == "earliest"@
-            || of.times@[i].word@ == "latest"@)
+    of.times@.len() > 0
+}
+
+/// Whether the value of an `earliest` is the start of time, `0`: "All time" in Splunk, where
+/// `earliest=0` alone leaves the end open (review of #5642). What it leaves open is not
+/// measured here, so the window is Splunk's to say.
+pub(in crate::spl) open spec fn all_time(value: Text) -> bool {
+    let s = without_white_behind(value);
+    s.len() > 0 && leading(s) == s.len() && digits_value(s) == 0
 }
 
 /// Whether the window is replaced, so that both its ends are Splunk's: by an older
-/// word, a sign that is not `=`, a word of the window inside the condition, a
-/// subsearch that surely gives one, or one that may, where a window is written beside
-/// it (#5530, #5244). What such a word asks of an event is its own box, at its place
-/// in the condition.
+/// word, a sign that is not `=`, an `earliest` that is the start of time, a word of the
+/// window inside the condition, a subsearch that surely gives one, or one that may, where
+/// a window is written beside it (#5530, #5244). What such a word asks of an event is its
+/// own box, at its place in the condition.
 pub(in crate::spl) open spec fn window_replaced(of: plain::Search) -> bool {
     ||| exists|i: int| 0 <= i < of.times@.len() && !known_word((#[trigger] of.times@[i]).word@)
+    ||| exists|i: int|
+        0 <= i < of.times@.len() && (#[trigger] of.times@[i]).word@ == "earliest"@ && all_time(
+            of.times@[i].value@,
+        )
     ||| of.terms matches Some(terms) && {
         ||| somewhere(terms, |part: plain::Asked| has_time_word(part))
         ||| somewhere(terms, |part: plain::Asked| surely_sets(part))
@@ -1162,29 +1174,18 @@ pub(in crate::spl) open spec fn window_replaced(of: plain::Search) -> bool {
     }
 }
 
-/// Whether a word of the window is one of the two that select by the time an event was
-/// indexed: they set `_indextime` and never `_time`, so a box of the window is not
-/// asked of them.
-pub open spec fn indexed_word(word: Text) -> bool {
-    word == "_index_earliest"@ || word == "_index_latest"@
-}
-
-/// The terms that are written outside the condition and set `_time`, in the order
-/// written, as the values their boxes are asked: each text as it is written. A name
-/// is no part of a value (a box is asked its arguments, not what they are called), so
-/// the one end and the other are asked the same of them.
+/// The terms that are written outside the condition, in the order written, as the values
+/// their boxes are asked: each text as it is written, those of `_index_earliest` and
+/// `_index_latest` too, since what a subsearch does beside them is not measured. A name is
+/// no part of a value (a box is asked its arguments, not what they are called), so the
+/// one end and the other are asked the same of them.
 pub(in crate::spl) open spec fn written_setters(times: Seq<plain::When>, n: int) -> Seq<Value>
     decreases n,
 {
     if n <= 0 || n > times.len() {
         Seq::empty()
     } else {
-        let before = written_setters(times, n - 1);
-        if indexed_word(times[n - 1].word@) {
-            before
-        } else {
-            before.push(Value::Str(times[n - 1].value@))
-        }
+        written_setters(times, n - 1).push(Value::Str(times[n - 1].value@))
     }
 }
 
@@ -1268,7 +1269,8 @@ pub(in crate::spl) open spec fn window_setters(of: plain::Search) -> Seq<Value> 
 
 /// Where the window that the search sets starts, where it sets one. `last` is for
 /// `tstats`. Without an `earliest` the search sets no start: the run's own holds, which is
-/// from the start of time where the run has none.
+/// from the start of time where the run has none. That the start of the run holds beside a
+/// `latest` written alone is not measured on a run that has one (#5244).
 pub(in crate::spl) open spec fn window_from(on: On, of: plain::Search, last: bool) -> Option<
     Value,
 > {
