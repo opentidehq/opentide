@@ -12,11 +12,13 @@ use super::super::meaning::steps::{
     is_rewritten_part, is_sort, is_true, says_same,
 };
 #[cfg(verus_keep_ghost)]
-use super::super::written::{lemma_part_is_smaller, parts_in};
+use super::super::written::lemma_part_is_smaller;
 use super::alike::{all_one_text, exact, says_the_same};
 #[cfg(verus_keep_ghost)]
 use super::alike::{lemma_same_fields, lemma_symmetric, lemma_transitive};
 use super::{bare_of, calls_function, same_how, same_sign};
+#[cfg(verus_keep_ghost)]
+use opentide_eql::reading::parts_of as parts_in;
 
 /// Whether an `or` stays in a part that names a key. That is `holds_or`, but where
 /// Elasticsearch may first fold a branch away, which the meaning leaves open: there a branch

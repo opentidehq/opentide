@@ -12,6 +12,8 @@
 
 mod aggregates;
 mod columns;
+mod compared;
+mod cuts;
 mod expression;
 #[cfg(verus_keep_ghost)]
 mod held;
@@ -25,15 +27,25 @@ mod stages;
 mod statistics;
 mod table;
 mod time;
+#[cfg(verus_keep_ghost)]
+mod times;
 
 use std::sync::LazyLock;
 
 use crate::form::{Argument, Boxed, Choice, Limit, Plan, Predicate, Term, Why};
+#[cfg(verus_keep_ghost)]
+use crate::form::{Unknown, Value as _};
+#[cfg(verus_keep_ghost)]
+use crate::made::{open_json, put_in};
 use crate::profile::{Lowers, Profile};
 use crate::session::{Lowered, Refused, Session};
 use opentide_core::splunk_macros::{Catalogue, Expanded, MacroWorkspace, Tenant, expand};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
@@ -198,6 +210,75 @@ impl Lowering<'_> {
         &&& on.read == self.whole().read
         &&& held::fits(on, w, at)
     }
+
+    /// Whether a part of the lowering leaves what a search is read with as it was.
+    pub closed spec fn stays(self, of: Self) -> bool {
+        &&& self.whole() == of.whole()
+        &&& self.elements() == of.elements()
+        &&& self.session.keeps(of.session)
+        &&& self.spoken() == of.spoken()
+    }
+
+    /// What stays keeps who may ask for a time.
+    pub proof fn lemma_stays_timely(self, of: Self, on: meaning::On, w: World)
+        requires
+            self.stays(of),
+            of.timely(on, w),
+        ensures
+            self.timely(on, w),
+    {
+    }
+
+    /// Whether a JSON is what says the user's zone: the zone where it is known, and else
+    /// the open value that the profile names.
+    pub closed spec fn writes_zone(self, j: formal::Json) -> bool {
+        match self.zone {
+            Some(zone) => j == formal::Json::Str(zone@),
+            None => exists|why: Unknown|
+                why.name() == self.spoken() + seq![':'] + "zone"@ && j == #[trigger] open_json(
+                    why,
+                    formal::Json::Str("any"@),
+                ),
+        }
+    }
+
+    /// What says the zone, opened up for a proof.
+    pub proof fn lemma_writes(self, j: formal::Json)
+        requires
+            self.writes_zone(j),
+        ensures
+            self.whole().zone matches Some(zone) ==> j == formal::Json::Str(zone),
+            self.whole().zone is None ==> exists|why: Unknown|
+                why.name() == self.spoken() + seq![':'] + "zone"@ && j == #[trigger] open_json(
+                    why,
+                    formal::Json::Str("any"@),
+                ),
+            self.speaks_spl() ==> self.spoken() == "spl"@,
+    {
+    }
+
+    /// The language of the profile the lowering reads.
+    pub closed spec fn spoken(self) -> Text {
+        self.session.speaks()
+    }
+
+    /// Whether the lowering reads SPL's profile.
+    pub closed spec fn speaks_spl(self) -> bool {
+        self.spoken() == "spl"@
+    }
+
+    /// Whether the time of a search is asked with what the lowering has at hand: its
+    /// answers, run and zone. An unknown zone is opened with a text, as the meaning's
+    /// `zone_of` has it.
+    pub open spec fn timely(self, on: meaning::On, w: World) -> bool {
+        &&& admits(w.module, w.env)
+        &&& on.env == w.env
+        &&& on.now == w.run.now
+        &&& on.zone == self.whole().zone
+        &&& on.zone is None ==> self.speaks_spl() && (on.env.opened)(
+            meaning::open_name("zone"@),
+        ).value is Str
+    }
 }
 
 } // verus!
@@ -225,16 +306,6 @@ impl Lowering<'_> {
         table
     }
 
-    /// What is told once of a whole module.
-    // unproved(pending #5244)
-    fn note(&mut self, name: &'static str, max: u32, reason: &str) {
-        if !self.noted.contains(&name) {
-            self.noted.push(name);
-            self.session
-                .bound(name, Limit::by(crate::form::From::Engine, max), reason);
-        }
-    }
-
     /// The significant digits Splunk keeps, where a number may have some.
     fn digits(&mut self) {
         self.note(
@@ -259,23 +330,85 @@ impl Lowering<'_> {
         Predicate::truth(Term::boxed(of))
     }
 
-    fn zone(&self) -> Choice<&'static str> {
-        Choice::any(&self.session.profile.unknown("zone"))
-    }
-
-    /// A call of a format function with the user's zone.
-    // unproved(pending #5244)
-    fn zoned(&self, term: Term) -> Term {
-        match &self.zone {
-            Some(zone) => term.with("zone", zone.as_str()),
-            None => term.with("zone", self.zone()),
-        }
-    }
-
     // unproved(pending #5244)
     fn fresh(&mut self, what: &str) -> String {
         self.plans += 1;
         format!("{what}::{}", self.plans)
+    }
+}
+
+#[verus_verify]
+impl Lowering<'_> {
+    /// What is told once of a whole module.
+    #[verus_spec(
+        ensures
+            final(self).stays(*old(self)),
+    )]
+    fn note(&mut self, name: &'static str, max: u32, reason: &str) {
+        let mut told = false;
+        for one in &self.noted {
+            if *one == name {
+                told = true;
+            }
+        }
+        if !told {
+            self.noted.push(name);
+            self.session
+                .bound(name, Limit::by(crate::form::From::Engine, max), reason);
+        }
+    }
+
+    #[verus_spec(r =>
+        ensures
+            exists|why: Unknown| {
+                &&& why.name() == self.spoken() + seq![':'] + "zone"@
+                &&& r.formal() == #[trigger] open_json(why, formal::Json::Str("any"@))
+            },
+    )]
+    fn zone(&self) -> Choice<&'static str> {
+        let why = self.session.unknown("zone");
+        let r = Choice::any(&why);
+        proof! { assert(r.formal() == open_json(why, formal::Json::Str("any"@))); }
+        r
+    }
+
+    /// A call of a format function with the user's zone.
+    #[verus_spec(r =>
+        ensures
+            exists|j: formal::Json|
+                #[trigger] self.writes_zone(j) && put_in(term.formal(), "zone"@, j, r.formal()),
+    )]
+    fn zoned(&self, term: Term) -> Term {
+        let r = match &self.zone {
+            Some(zone) => term.with("zone", zone.as_str()),
+            None => term.with("zone", self.zone()),
+        };
+        proof! {
+            let j = choose|j: formal::Json| {
+                &&& #[trigger] put_in(term.formal(), "zone"@, j, r.formal())
+                &&& self.writes_zone(j)
+            };
+            match &self.zone {
+                Some(zone) => {
+                    assert(put_in(term.formal(), "zone"@, formal::Json::Str(zone@), r.formal()));
+                    assert(self.writes_zone(formal::Json::Str(zone@)));
+                },
+                None => {
+                    let why = choose|why: Unknown| {
+                        &&& why.name() == self.spoken() + seq![':']
+                            + "zone"@
+                        &&& put_in(
+                            term.formal(),
+                            "zone"@,
+                            #[trigger] open_json(why, formal::Json::Str("any"@)),
+                            r.formal(),
+                        )
+                    };
+                    assert(self.writes_zone(open_json(why, formal::Json::Str("any"@))));
+                },
+            }
+        }
+        r
     }
 }
 

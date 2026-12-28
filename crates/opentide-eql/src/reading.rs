@@ -323,14 +323,19 @@ pub enum Calc {
     Modulo,
 }
 
+#[verus_verify]
 impl Expr {
     /// The expressions directly in it, in the order of the query.
-    // unproved(pending #5241)
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r@.len() == parts_of(*self).len(),
+            forall|i: int| 0 <= i < r@.len() ==> *#[trigger] r@[i] == parts_of(*self)[i],
+    )]
     pub fn parts(&self) -> Vec<&Self> {
         let mut all = Vec::new();
         match &self.says {
-            Says::And(of) | Says::Or(of) | Says::Call { args: of, .. } => all.extend(of),
+            Says::And(of) | Says::Or(of) | Says::Call { args: of, .. } => push_all(&mut all, of),
             Says::Not(of) | Says::Signed { of, .. } => all.push(&**of),
             Says::Compare(left, _, right) => {
                 all.push(&**left);
@@ -338,18 +343,33 @@ impl Expr {
             }
             Says::Among { of, values, .. } => {
                 all.push(&**of);
-                all.extend(values);
+                push_all(&mut all, values);
             }
             Says::Math(first, rest) => {
                 all.push(&**first);
-                for (_, next) in rest {
-                    all.push(next);
+                let mut n = 0;
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        n <= rest@.len(),
+                        all@.len() == n + 1,
+                        *all@[0] == **first,
+                        forall|i: int| 0 <= i < n ==> *#[trigger] all@[i + 1] == rest@[i].1,
+                    decreases rest@.len() - n,
+                ))]
+                while n < rest.len() {
+                    all.push(&rest[n].1);
+                    n += 1;
                 }
             }
-            Says::Lineage { of, .. } => {
-                all.extend(of.as_ref().and_then(|events| events.condition.as_ref()));
+            Says::Lineage {
+                of: Some(events), ..
+            } => {
+                if let Some(condition) = &events.condition {
+                    all.push(condition);
+                }
             }
-            Says::Null
+            Says::Lineage { of: None, .. }
+            | Says::Null
             | Says::Bool(_)
             | Says::Text(_)
             | Says::Number(_)
@@ -357,10 +377,392 @@ impl Expr {
             | Says::Unnamed(_)
             | Says::Other(_) => {}
         }
+        proof! {
+            assert forall|i: int| 0 <= i < all@.len() implies *#[trigger] all@[i] == parts_of(*self)[i] by {
+                match &self.says {
+                    Says::Among { values, .. } if i > 0 => {
+                        assert(*all@[1 + (i - 1)] == values@[i - 1]);
+                    },
+                    Says::Math(_, rest) if i > 0 => {
+                        assert(*all@[(i - 1) + 1] == rest@[i - 1].1);
+                    },
+                    Says::And(of) | Says::Or(of) | Says::Call { args: of, .. } => {
+                        assert(*all@[0 + i] == of@[i]);
+                    },
+                    _ => {},
+                }
+            }
+        }
         all
+    }
+
+    /// Whether two expressions say the same, wherever each is written.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r == same_says(*self, *other),
+        decreases self,
+    )]
+    pub fn same(&self, other: &Self) -> bool {
+        if !same_words(&self.says, &other.says) {
+            return false;
+        }
+        let (mine, others) = (self.parts(), other.parts());
+        if mine.len() != others.len() {
+            return false;
+        }
+        proof! { lemma_parts_smaller(*self); }
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= mine@.len(),
+                mine@.len() == others@.len(),
+                mine@.len() == parts_of(*self).len(),
+                others@.len() == parts_of(*other).len(),
+                forall|i: int| 0 <= i < mine@.len() ==> *#[trigger] mine@[i] == parts_of(*self)[i],
+                forall|i: int| 0 <= i < others@.len() ==> *#[trigger] others@[i] == parts_of(*other)[i],
+                forall|i: int| 0 <= i < parts_of(*self).len() ==> is_smaller_than(#[trigger] parts_of(*self)[i], *self),
+                forall|i: int| 0 <= i < n ==> same_says(#[trigger] parts_of(*self)[i], parts_of(*other)[i]),
+            decreases mine@.len() - n,
+        ))]
+        while n < mine.len() {
+            proof! {
+                assert(*mine@[n as int] == parts_of(*self)[n as int]);
+                assert(*others@[n as int] == parts_of(*other)[n as int]);
+                assert(is_smaller_than(parts_of(*self)[n as int], *self));
+            }
+            if !mine[n].same(others[n]) {
+                proof! { assert(!same_says(parts_of(*self)[n as int], parts_of(*other)[n as int])); }
+                return false;
+            }
+            n += 1;
+        }
+        true
     }
 }
 
+/// Adds each of some expressions.
+#[verus_spec(
+    ensures
+        final(all)@.len() == old(all)@.len() + of@.len(),
+        forall|i: int| 0 <= i < old(all)@.len() ==> #[trigger] final(all)@[i] == old(all)@[i],
+        forall|i: int| 0 <= i < of@.len() ==> *#[trigger] final(all)@[old(all)@.len() + i] == of@[i],
+)]
+fn push_all<'e>(all: &mut Vec<&'e Expr>, of: &'e [Expr]) {
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= of@.len(),
+            all@.len() == old(all)@.len() + n,
+            forall|i: int| 0 <= i < old(all)@.len() ==> #[trigger] all@[i] == old(all)@[i],
+            forall|i: int| 0 <= i < n ==> *#[trigger] all@[old(all)@.len() + i] == of@[i],
+        decreases of@.len() - n,
+    ))]
+    while n < of.len() {
+        all.push(&of[n]);
+        n += 1;
+    }
+}
+
+/// Whether two expressions say the same beside their parts.
+#[verus_spec(r => ensures r == same_head(*one, *two))]
+fn same_words(one: &Says, two: &Says) -> bool {
+    match (one, two) {
+        (Says::And(_), Says::And(_))
+        | (Says::Or(_), Says::Or(_))
+        | (Says::Not(_), Says::Not(_))
+        | (Says::Null, Says::Null) => true,
+        (Says::Compare(_, one, _), Says::Compare(_, two, _)) => same_sign(*one, *two),
+        (
+            Says::Among {
+                negated: not_one,
+                how: one,
+                ..
+            },
+            Says::Among {
+                negated: not_two,
+                how: two,
+                ..
+            },
+        ) => *not_one == *not_two && same_how(*one, *two),
+        (Says::Bool(one), Says::Bool(two)) => *one == *two,
+        (Says::Text(one), Says::Text(two))
+        | (Says::Number(one), Says::Number(two))
+        | (Says::Unnamed(one), Says::Unnamed(two))
+        | (Says::Other(one), Says::Other(two)) => one == two,
+        (
+            Says::Field {
+                name: one,
+                optional: first,
+            },
+            Says::Field {
+                name: two,
+                optional: second,
+            },
+        ) => one == two && *first == *second,
+        (Says::Signed { minus: one, .. }, Says::Signed { minus: two, .. }) => *one == *two,
+        (Says::Math(_, one), Says::Math(_, two)) => same_operators(one, two),
+        (
+            Says::Call {
+                name: one,
+                folded: first,
+                ..
+            },
+            Says::Call {
+                name: two,
+                folded: second,
+                ..
+            },
+        ) => one == two && *first == *second,
+        (
+            Says::Lineage {
+                relation: one,
+                of: first,
+            },
+            Says::Lineage {
+                relation: two,
+                of: second,
+            },
+        ) => one == two && same_category(first, second),
+        _ => false,
+    }
+}
+
+#[verus_spec(r => ensures r == (one == two))]
+const fn same_sign(one: Sign, two: Sign) -> bool {
+    matches!(
+        (one, two),
+        (Sign::Eq, Sign::Eq)
+            | (Sign::Ne, Sign::Ne)
+            | (Sign::Lt, Sign::Lt)
+            | (Sign::Le, Sign::Le)
+            | (Sign::Gt, Sign::Gt)
+            | (Sign::Ge, Sign::Ge)
+    )
+}
+
+#[verus_spec(r => ensures r == (one == two))]
+const fn same_how(one: How, two: How) -> bool {
+    matches!(
+        (one, two),
+        (How::In, How::In)
+            | (How::InFold, How::InFold)
+            | (How::Is, How::Is)
+            | (How::Like, How::Like)
+            | (How::LikeFold, How::LikeFold)
+            | (How::Regex, How::Regex)
+            | (How::RegexFold, How::RegexFold)
+    )
+}
+
+/// Whether two runs have the same operators in the same order.
+#[verus_spec(r =>
+    ensures
+        r == (one@.len() == two@.len() && forall|i: int| 0 <= i < one@.len() ==> (#[trigger] one@[i]).0 == two@[i].0),
+)]
+fn same_operators(one: &[(Calc, Expr)], two: &[(Calc, Expr)]) -> bool {
+    if one.len() != two.len() {
+        return false;
+    }
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= one@.len(),
+            one@.len() == two@.len(),
+            forall|i: int| 0 <= i < n ==> (#[trigger] one@[i]).0 == two@[i].0,
+        decreases one@.len() - n,
+    ))]
+    while n < one.len() {
+        let same = matches!(
+            (one[n].0, two[n].0),
+            (Calc::Add, Calc::Add)
+                | (Calc::Subtract, Calc::Subtract)
+                | (Calc::Multiply, Calc::Multiply)
+                | (Calc::Divide, Calc::Divide)
+                | (Calc::Modulo, Calc::Modulo)
+        );
+        if !same {
+            return false;
+        }
+        n += 1;
+    }
+    true
+}
+
+/// Whether two lineages are of events of one category, or both of none.
+#[verus_spec(r => ensures r == (category_of(*one) == category_of(*two)))]
+#[expect(clippy::ref_option, reason = "Verus does not take `Option::as_deref`")]
+fn same_category(one: &Option<Box<Events>>, two: &Option<Box<Events>>) -> bool {
+    match (category(one), category(two)) {
+        (Some(one), Some(two)) => one == two,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// The name of the category some events are of.
+#[verus_spec(r =>
+    ensures
+        r is Some == category_of(*events) is Some,
+        r matches Some(name) ==> category_of(*events) == Some(name@),
+)]
+#[expect(clippy::ref_option, reason = "Verus does not take `Option::as_deref`")]
+fn category(events: &Option<Box<Events>>) -> Option<&str> {
+    match events {
+        Some(events) => match &events.category {
+            Some(category) => Some(category.name.as_str()),
+            None => None,
+        },
+        None => None,
+    }
+}
+
+verus! {
+
+/// The expressions directly in one, in the order of the query.
+pub open spec fn parts_of(of: Expr) -> Seq<Expr> {
+    match of.says {
+        Says::And(all) | Says::Or(all) | Says::Call { args: all, .. } => all@,
+        Says::Not(x) => seq![*x],
+        Says::Signed { of: x, .. } => seq![*x],
+        Says::Compare(a, _, b) => seq![*a, *b],
+        Says::Among { of: x, values, .. } => seq![*x] + values@,
+        Says::Math(first, rest) => seq![*first] + rest@.map_values(|next: (Calc, Expr)| next.1),
+        Says::Lineage { of: Some(events), .. } => match events.condition {
+            Some(condition) => seq![condition],
+            None => Seq::empty(),
+        },
+        _ => Seq::empty(),
+    }
+}
+
+/// Each part is smaller than what it stands in.
+pub proof fn lemma_parts_smaller(of: Expr)
+    ensures
+        forall|i: int|
+            0 <= i < parts_of(of).len() ==> is_smaller_than(#[trigger] parts_of(of)[i], of),
+{
+    assert forall|i: int| 0 <= i < parts_of(of).len() implies is_smaller_than(
+        #[trigger] parts_of(of)[i],
+        of,
+    ) by {
+        match of.says {
+            Says::And(all) | Says::Or(all) | Says::Call { args: all, .. } => {
+                assert(is_smaller_than(all, of));
+                assert(is_smaller_than(all@[i], all));
+            },
+            Says::Among { values, .. } => {
+                if i > 0 {
+                    assert(is_smaller_than(values, of));
+                    assert(is_smaller_than(values@[i - 1], values));
+                }
+            },
+            Says::Math(_, rest) => {
+                if i > 0 {
+                    assert(is_smaller_than(rest, of));
+                    assert(is_smaller_than(rest@[i - 1], rest));
+                    assert(is_smaller_than(rest@[i - 1].1, rest@[i - 1]));
+                }
+            },
+            _ => {},
+        }
+    }
+}
+
+/// The category of a lineage's events, where it names one.
+pub open spec fn category_of(events: Option<Box<Events>>) -> Option<Seq<char>> {
+    match events {
+        Some(events) => match events.category {
+            Some(category) => Some(category.name@),
+            None => None,
+        },
+        None => None,
+    }
+}
+
+/// Whether two expressions say the same beside their parts.
+pub open spec fn same_head(one: Says, two: Says) -> bool {
+    match (one, two) {
+        (Says::And(_), Says::And(_)) => true,
+        (Says::Or(_), Says::Or(_)) => true,
+        (Says::Not(_), Says::Not(_)) => true,
+        (Says::Null, Says::Null) => true,
+        (Says::Compare(_, a, _), Says::Compare(_, b, _)) => a == b,
+        (Says::Among { negated: n, how: a, .. }, Says::Among { negated: m, how: b, .. }) => n == m
+            && a == b,
+        (Says::Bool(a), Says::Bool(b)) => a == b,
+        (Says::Text(a), Says::Text(b)) => a@ == b@,
+        (Says::Number(a), Says::Number(b)) => a@ == b@,
+        (Says::Unnamed(a), Says::Unnamed(b)) => a@ == b@,
+        (Says::Other(a), Says::Other(b)) => a@ == b@,
+        (Says::Field { name: a, optional: n }, Says::Field { name: b, optional: m }) => a@ == b@
+            && n == m,
+        (Says::Signed { minus: a, .. }, Says::Signed { minus: b, .. }) => a == b,
+        (Says::Math(_, a), Says::Math(_, b)) => a@.len() == b@.len() && forall|i: int|
+            0 <= i < a@.len() ==> (#[trigger] a@[i]).0 == b@[i].0,
+        (Says::Call { name: a, folded: n, .. }, Says::Call { name: b, folded: m, .. }) => a@ == b@
+            && n == m,
+        (Says::Lineage { relation: a, of: n }, Says::Lineage { relation: b, of: m }) => a@ == b@
+            && category_of(n) == category_of(m),
+        _ => false,
+    }
+}
+
+/// Whether two expressions say the same, wherever each is written.
+pub open spec fn same_says(one: Expr, two: Expr) -> bool
+    decreases one,
+    via same_says_ends
+{
+    &&& same_head(one.says, two.says)
+    &&& parts_of(one).len() == parts_of(two).len()
+    &&& forall|i: int|
+        0 <= i < parts_of(one).len() ==> same_says(#[trigger] parts_of(one)[i], parts_of(two)[i])
+}
+
+#[via_fn]
+proof fn same_says_ends(one: Expr, two: Expr) {
+    lemma_parts_smaller(one);
+}
+
+/// What says the same as another says it both ways round.
+pub proof fn lemma_same_both_ways(one: Expr, two: Expr)
+    requires
+        same_says(one, two),
+    ensures
+        same_says(two, one),
+    decreases one,
+{
+    lemma_parts_smaller(one);
+    assert forall|i: int| 0 <= i < parts_of(two).len() implies same_says(
+        #[trigger] parts_of(two)[i],
+        parts_of(one)[i],
+    ) by {
+        assert(same_says(parts_of(one)[i], parts_of(two)[i]));
+        lemma_same_both_ways(parts_of(one)[i], parts_of(two)[i]);
+    }
+}
+
+/// And it says what a third says that the other says the same as.
+pub proof fn lemma_same_further(one: Expr, two: Expr, three: Expr)
+    requires
+        same_says(one, two),
+        same_says(two, three),
+    ensures
+        same_says(one, three),
+    decreases one,
+{
+    lemma_parts_smaller(one);
+    assert forall|i: int| 0 <= i < parts_of(one).len() implies same_says(
+        #[trigger] parts_of(one)[i],
+        parts_of(three)[i],
+    ) by {
+        assert(same_says(parts_of(one)[i], parts_of(two)[i]));
+        assert(same_says(parts_of(two)[i], parts_of(three)[i]));
+        lemma_same_further(parts_of(one)[i], parts_of(two)[i], parts_of(three)[i]);
+    }
+}
+
+} // verus!
 /// Where a query stops to parse, and what the parser says there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unread {
@@ -1164,5 +1566,37 @@ mod tests {
         let unread = read("any where").unwrap_err();
         assert_eq!(unread.at, ByteSpan::new(9, 9));
         assert!(!unread.says.is_empty());
+    }
+
+    #[test]
+    fn two_expressions_say_the_same_wherever_they_stand() {
+        for (one, two) in [
+            ("a == 1", "((a))==1"),
+            ("a in (\"x\")", "a  in  (\"\"\"x\"\"\")"),
+            ("f(a, b + 1) and not c", "f(a,(b+1)) and (not (c))"),
+            ("child of [x where a]", "child of [ x where (a) ]"),
+        ] {
+            assert!(condition(one).same(&condition(two)), "{one} {two}");
+        }
+        for (one, two) in [
+            ("a", "?a"),
+            ("a", "b"),
+            ("a == 1", "a != 1"),
+            ("a == 1", "a == 1.0"),
+            ("a in (1)", "a not in (1)"),
+            ("a in (1)", "a in~ (1)"),
+            ("a in (1)", "a in (1, 2)"),
+            ("a and b", "a or b"),
+            ("a + b", "a - b"),
+            ("-a", "+a"),
+            ("f(a)", "g(a)"),
+            ("f~(a)", "f(a)"),
+            ("true", "false"),
+            ("1", "\"1\""),
+            ("child of [x where a]", "child of [y where a]"),
+            ("child of [x where a]", "event of [x where a]"),
+        ] {
+            assert!(!condition(one).same(&condition(two)), "{one} {two}");
+        }
     }
 }

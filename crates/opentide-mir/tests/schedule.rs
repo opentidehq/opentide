@@ -3,8 +3,7 @@
 //!
 //! Verus: out of scope (rule 1): tests
 
-use opentide_mir::{Checked, Days, MonthDay, Timing, read};
-use opentide_semantics::words::Grammar;
+use opentide_mir::{Checked, Days, Grammar, MonthDay, Timing, read};
 
 /// A module whose alert level has this schedule and these hours.
 fn module(schedule: &str, active: &str) -> String {

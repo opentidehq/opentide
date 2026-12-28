@@ -4,15 +4,21 @@
 //! number, date, address or version a text is, `texts` defines and proves.
 
 #[cfg(verus_keep_ghost)]
+use crate::eql::meaning::values::{java_text, signed};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::{World, term};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::number::is_finite;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::text::int_text;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Value;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::two_to;
 #[cfg(verus_keep_ghost)]
 use vstd::float::FloatBitsProperties;
 use vstd::prelude::*;
@@ -58,7 +64,7 @@ pub enum Literal {
 
 impl Literal {
     /// Whether both are numbers, or both of another kind: Java puts no others in an order.
-    // unproved(pending #5241)
+    #[verus_spec(r => ensures r == of_a_kind(self.means(), other.means()))]
     pub const fn is_like(&self, other: &Self) -> bool {
         matches!(
             (self, other),
@@ -70,40 +76,135 @@ impl Literal {
     }
 
     /// Whether it is the number 0, with either sign.
-    // unproved(pending #5241)
+    #[verus_spec(r => ensures r == is_nought(self.means()))]
     pub fn is_zero(&self) -> bool {
         match self {
             Self::Int(n) => *n == 0,
-            Self::Real(x, _) => *x == 0.0,
+            Self::Real(x, _) => {
+                let bits = x.to_bits();
+                bits == 0 || bits == MINUS
+            }
             _ => false,
         }
     }
 
     /// Whether it is a number above 0.
-    // unproved(pending #5241)
+    #[verus_spec(r => ensures r == is_above_nought(self.means()))]
     pub fn is_above_zero(&self) -> bool {
         match self {
             Self::Int(n) => *n > 0,
-            Self::Real(x, _) => *x > 0.0,
+            // Up to infinity, which is above every number.
+            Self::Real(x, _) => {
+                let bits = x.to_bits();
+                0 < bits && bits <= 0x7ff0_0000_0000_0000
+            }
             _ => false,
         }
     }
 
     /// The number with the other sign, where there is one.
-    // unproved(pending #5241)
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Some(of) => (self is Int || self is Real) && (of is Int <==> self is Int) && (
+                self matches Self::Real(x, _) ==> x.is_finite_spec() ==> signed(
+                    true,
+                    Some(self.means()),
+                ) == Some(of.means()) && (of matches Self::Real(y, _) && y.is_finite_spec()))
+                    && (self is Int ==> signed(true, Some(self.means())) == Some(of.means())),
+                None => !(self is Int || self is Real) || self == Self::Int(i64::MIN),
+            },
+    )]
     pub fn negative(&self) -> Option<Self> {
         match self {
-            Self::Int(n) => n.checked_neg().map(Self::Int),
-            Self::Real(x, text) => {
-                let text = text
-                    .strip_prefix('-')
-                    .map_or_else(|| format!("-{text}"), str::to_owned);
-                Some(Self::Real(-x, text))
+            Self::Int(n) => {
+                if *n == i64::MIN {
+                    None
+                } else {
+                    Some(Self::Int(-*n))
+                }
+            }
+            Self::Real(x, _) => {
+                let bits = x.to_bits();
+                proof! {
+                    assert((bits ^ 0x8000_0000_0000_0000u64) == if bits >= 0x8000_0000_0000_0000u64 {
+                        sub(bits, 0x8000_0000_0000_0000u64)
+                    } else {
+                        add(bits, 0x8000_0000_0000_0000u64)
+                    }) by (bit_vector);
+                }
+                let y = double(bits ^ MINUS);
+                proof! {
+                    let flip = bits ^ 0x8000_0000_0000_0000u64;
+                    assert((if bits >= 0x8000_0000_0000_0000u64 {
+                        sub(bits, 0x8000_0000_0000_0000u64)
+                    } else {
+                        bits
+                    }) == (if flip >= 0x8000_0000_0000_0000u64 {
+                        sub(flip, 0x8000_0000_0000_0000u64)
+                    } else {
+                        flip
+                    })) by (bit_vector)
+                        requires
+                            flip == bits ^ 0x8000_0000_0000_0000u64,
+                    ;
+                }
+                Some(Self::Real(y, java_double(y)))
             }
             _ => None,
         }
     }
 }
+
+/// The bit of a double's sign.
+#[verus_verify]
+pub(crate) const MINUS: u64 = 0x8000_0000_0000_0000;
+
+verus! {
+
+/// The bits of a number are those of a finite double.
+pub(crate) proof fn lemma_finite(x: f64)
+    requires
+        is_finite(x.to_bits_spec()),
+    ensures
+        x.is_finite_spec(),
+{
+    let bits = x.to_bits_spec();
+    assert(two_to(52) == 0x10_0000_0000_0000) by (compute);
+    assert((bits / 0x10_0000_0000_0000u64) % 2048 != 2047 ==> (if bits >= 0x8000_0000_0000_0000u64 {
+        sub(bits, 0x8000_0000_0000_0000u64)
+    } else {
+        bits
+    }) < 0x7ff0_0000_0000_0000u64) by (bit_vector);
+}
+
+/// Whether two literals are both numbers, or of one other kind.
+pub open spec fn of_a_kind(a: Written, b: Written) -> bool {
+    ||| (a is Int || a is Real) && (b is Int || b is Real)
+    ||| a is Text && b is Text
+    ||| a is Bool && b is Bool
+    ||| a is Null && b is Null
+}
+
+/// Whether it is the number 0, with either sign.
+pub open spec fn is_nought(of: Written) -> bool {
+    match of {
+        Written::Int(n) => n == 0,
+        Written::Real(bits, _) => bits == 0 || bits == 0x8000_0000_0000_0000u64,
+        _ => false,
+    }
+}
+
+/// Whether it is a number above 0.
+pub open spec fn is_above_nought(of: Written) -> bool {
+    match of {
+        Written::Int(n) => n > 0,
+        Written::Real(bits, _) => 0 < bits <= 0x7ff0_0000_0000_0000u64,
+        _ => false,
+    }
+}
+
+} // verus!
 
 /// What a literal may stand for.
 #[verus_verify]
@@ -477,7 +578,10 @@ fn number(says: &str) -> Option<Reading> {
 
 /// A finite number as Java's `Double.toString` writes it, which is the text Elasticsearch
 /// compares a text field with: `1.50` is `1.5` and `1e10` is `1.0E10`.
-// unproved(pending #5241)
+// unproved(library): the digits are those that Rust's formatting finds, which `java_text`
+// takes to be `shortest_digits`
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures x.is_finite_spec() ==> r@ == java_text(x.to_bits_spec()))]
 pub fn java_double(x: f64) -> String {
     let size = x.abs();
     let plain = size == 0.0 || (1e-3..1e7).contains(&size);

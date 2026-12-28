@@ -277,6 +277,39 @@ fn a_term_that_may_be_a_phrase_is_a_box_where_it_is_none() {
     assert!(after.contains("\"unsupported\""), "{after}");
 }
 
+/// What only Splunk can say is asked by what is written, so two different parts never share an answer:
+/// `tag::a IN (x) NOT tag::b IN (x)` would find nothing.
+#[test]
+fn two_boxes_of_different_parts_are_asked_apart() {
+    let module = |query: &str| {
+        let lowered = lower(query, &Context::default()).unwrap();
+        lowered.module.write()
+    };
+    let lists = module("index=a a* IN (x) NOT b* IN (x)");
+    for part in ["a* IN (x)", "b* IN (x)"] {
+        assert!(
+            lists.contains(&format!("{{\"const\":\"{part}\"}}")),
+            "{lists}"
+        );
+    }
+    let macros = module("index=a a IN (`m`) NOT b IN (`m`)");
+    for field in ["a", "b"] {
+        assert!(
+            macros.contains(&format!("{{\"const\":\"{field}\"}}")),
+            "{macros}"
+        );
+    }
+    let searches = module("index=a a IN ([ search index=b ]) NOT b IN ([ search index=b ])");
+    for field in ["a", "b"] {
+        assert!(
+            searches.contains(&format!("{{\"const\":\"{field}\"}}")),
+            "{searches}"
+        );
+    }
+    let words = module("index=a CASE(x*y) NOT x*y");
+    assert!(words.contains("{\"const\":\"CASE\"}"), "{words}");
+}
+
 /// The older words, a sign that is not `=`, `IN`, a group and a subsearch set the window: nothing of it
 /// is stated, not even by an `earliest` beside them, and none of them is a field. The terms stay.
 #[test]
@@ -812,5 +845,34 @@ fn a_multisearch_that_is_not_first_is_a_box() {
         assert_eq!(lowered.gave_up, None, "{search}");
         let module = lowered.module.write();
         assert!(module.contains("\"multisearch\""), "{search}: {module}");
+    }
+}
+
+/// A parenthesis that touches a name is part of it: `join sum(x)` joins on the column of that
+/// name.
+#[test]
+fn a_join_by_a_column_named_like_a_call() {
+    let last = last_node("index=a | join sum(x) [ search index=b ]");
+    assert_eq!(last["node"], "join", "{last}");
+    let keys = &last["on"].as_array().unwrap()[0];
+    assert_eq!(keys[0]["args"][0]["field"], "sum(x)", "{last}");
+    assert_eq!(keys[1]["args"][0]["field"], "sum(x)", "{last}");
+}
+
+/// A macro or a subsearch may stand for any name, so what a command does is not known where one
+/// stands for a field, a table or a new name: the command is a box.
+#[test]
+fn a_macro_or_a_subsearch_for_a_name_is_a_box() {
+    for (search, command) in [
+        ("index=a | join h `m` [ search index=b ]", "join"),
+        ("index=a | lookup t k as `m` OUTPUT v", "lookup"),
+        ("index=a | lookup t k OUTPUT v as `m`", "lookup"),
+        ("index=a | lookup t k [ search b ] OUTPUT v", "lookup"),
+        ("index=a | convert ctime(`m`)", "convert"),
+        ("index=a | convert ctime(a) as `m`", "convert"),
+    ] {
+        let last = last_node(search);
+        assert_eq!(last["node"], "box", "{search}: {last}");
+        assert_eq!(last["box"], command, "{search}: {last}");
     }
 }

@@ -1,0 +1,1 @@
+| inputlookup max=10, assets.csv, start=1 where ip="10.0.0.1", host=web*

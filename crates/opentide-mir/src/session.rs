@@ -42,7 +42,7 @@ use crate::grouping::Gathered;
 use crate::grouping::{all_within, group_of, grouping_of, ints_of};
 use crate::keyed::{again, map_again};
 use crate::module::Plan;
-use crate::option::{amount_if, limit_if, word_if};
+use crate::option::{extent_if, limit_if, word_if};
 use crate::ordered::rows_ordered;
 #[cfg(verus_keep_ghost)]
 use crate::ordered::{all_stood, to_stood};
@@ -500,8 +500,8 @@ fn breaks(w: &Here<'_>, p: &Plan) -> Result<Breaks, Ended> {
         broadcast use lemma_open_both;
     }
     let r = Breaks {
-        max_gap: amount_if(w.env, max_gap)?,
-        max_span: amount_if(w.env, max_span)?,
+        max_gap: extent_if(w.env, max_gap)?,
+        max_span: extent_if(w.env, max_span)?,
         max_rows: limit_if(w.env, max_rows)?,
         edge: word_if(w.env, edge)?,
     };

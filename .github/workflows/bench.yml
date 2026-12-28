@@ -24,6 +24,10 @@
 # that job passed and left nothing to the second. Any other result of the first job is
 # bench-rust-no-reference, and the second job's two are bench-rust-again.
 #
+# The language server's cold start (the last two jobs) has a second machine too. When all
+# that fails is a p50 over its limit, the first job passes and names the scenarios (`over`),
+# and the second builds and measures all four again, held to the same budgets. It decides.
+#
 # Safety: no `pull_request_target`; a run has a read-only token and no secrets.
 # The benchmarks reach no tenant: `deploy` runs with --dry-run, and every measured
 # process gets proxies that lead nowhere (xtask/src/bench/measure.rs).
@@ -249,11 +253,50 @@ jobs:
   # held to tests/bench/lsp-cold-start.toml with budgets.toml's headroom
   # (scripts/perf/check_cold_start.py; docs/engine/THROUGHPUT.md). The servers are
   # built as they ship (native --release with LTO, WASI with the `wasi-lsp` profile); no tenant,
-  # no network.
+  # no network. When all that fails are p50s over their limits, the job passes and names
+  # the scenarios (`over`), and `lsp-cold-start-again` decides.
   lsp-cold-start:
     name: Benchmarks (language server cold start)
     concurrency:
       group: bench-${{ github.run_id }}-lsp-cold-start
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      over: ${{ steps.check.outputs.over }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/bench-cold-start
+
+      # --over: the step's output `over`, when `lsp-cold-start-again` decides.
+      - name: Check against the budgets
+        id: check
+        run: >-
+          python3 scripts/perf/check_cold_start.py tests/bench/lsp-cold-start.toml cold-start
+          --over "$GITHUB_OUTPUT"
+          --summary "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: bench-lsp-cold-start
+          path: cold-start
+          if-no-files-found: ignore
+          retention-days: 90
+
+  # The cold start's second opinion, on another machine: all four scenarios built and
+  # measured again, and held to the same budgets. It decides.
+  lsp-cold-start-again:
+    name: Benchmarks (language server cold start, second machine)
+    needs: lsp-cold-start
+    if: needs.lsp-cold-start.outputs.over != ''
+    concurrency:
+      group: bench-${{ github.run_id }}-lsp-cold-start-again
       cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -264,26 +307,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Rust
-        uses: ./.github/actions/rust-setup
-        with:
-          targets: wasm32-wasip1
-          tools: wasmtime@38.0.0
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "22"
-
-      - name: Build the language server, native and WASI
-        run: |
-          cargo build --locked --release -p opentide-lsp
-          # The WASI module as the release ships it (scripts/engine/build-wasm.sh wasi): opt-level s.
-          cargo build --locked --profile wasi-lsp -p opentide-lsp --target wasm32-wasip1
-
-      - name: Measure the cold start
-        run: >-
-          scripts/perf/cold-start.sh cold-start target/release/opentide-lsp
-          target/wasm32-wasip1/wasi-lsp/opentide-lsp.wasm
+      - uses: ./.github/actions/bench-cold-start
 
       - name: Check against the budgets
         run: >-
@@ -293,7 +317,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: bench-lsp-cold-start
+          name: bench-lsp-cold-start-again
           path: cold-start
           if-no-files-found: ignore
           retention-days: 90

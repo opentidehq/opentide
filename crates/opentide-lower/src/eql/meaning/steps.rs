@@ -8,9 +8,9 @@
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::{Asked, is_of, matches, selects, value_of};
 #[cfg(verus_keep_ghost)]
-use crate::eql::written::is_written_as;
-#[cfg(verus_keep_ghost)]
 use crate::told::there;
+#[cfg(verus_keep_ghost)]
+use opentide_eql::reading::same_says;
 #[cfg(verus_keep_ghost)]
 use opentide_eql::reading::{Expr, How, Key, Says, Sign, Term};
 #[cfg(verus_keep_ghost)]
@@ -634,7 +634,7 @@ pub open spec fn asks_same(by: Seq<Key>, one: Term, i: int, other: Term, j: int)
     &&& is_carried(by, one, i)
     &&& is_carried(by, other, j)
     &&& place_of(by, one, i) == place_of(by, other, j)
-    &&& is_written_as(parts_of(one)[i].2, parts_of(other)[j].2)
+    &&& same_says(parts_of(one)[i].2, parts_of(other)[j].2)
 }
 
 /// Whether an event of the step `to` meets part `i` of the step `from`.

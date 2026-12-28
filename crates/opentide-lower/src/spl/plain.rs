@@ -100,6 +100,8 @@ pub(super) struct Compare {
 /// `field IN (…)`.
 #[verus_verify]
 pub(super) struct Among {
+    /// The whole term, as it is written.
+    pub(super) text: String,
     /// The field, where there is one.
     pub(super) field: Option<String>,
     /// The values; none where a macro stands for the list.
@@ -329,12 +331,13 @@ pub(super) enum Does {
     /// `append`: the pipeline of its subsearch, where it has one.
     Append(Option<Pipeline>),
     /// `join`: the pipeline of its subsearch, where it has one, and the fields
-    /// it names.
+    /// it names; no field where a macro stands among them.
     Join(Option<Pipeline>, Vec<String>),
     /// `multisearch`: the pipeline of each subsearch, where it has one; none
     /// where a part is no subsearch.
     Multisearch(Option<Vec<Option<Pipeline>>>),
-    /// `lookup`; none where a macro stands in it, or a field has no name.
+    /// `lookup`; none where a macro or a subsearch stands in it, or a field has
+    /// no name.
     Lookup(Option<Lookup>),
     /// `inputlookup` that begins its pipeline; none where it names no table.
     Inputlookup(Option<Inputlookup>),
@@ -374,7 +377,7 @@ pub(super) enum WordKind {
     /// A text in quotes.
     Quoted,
     /// `f(a)`: where the parentheses hold one part, the function in small
-    /// letters and the name of that part.
+    /// letters and the name of that part. `None` too where that is a macro.
     Call(Option<(String, String)>),
     /// Anything else.
     Other,

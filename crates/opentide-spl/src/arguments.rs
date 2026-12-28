@@ -21,6 +21,8 @@ use opentide_parse::rowan::{GreenNodeData, GreenTokenData, Language as _, NodeOr
 use crate::check::{quoted, shown};
 use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode};
 
+mod rest;
+
 /// What is wrong with a command, and where.
 struct Finding {
     code: &'static str,
@@ -71,6 +73,13 @@ pub(crate) fn collect(
             K::HEAD_COMMAND | K::TAIL_COMMAND => head(node),
             K::CATALOG_COMMAND => catalog(node),
             K::REX_COMMAND => rex(node),
+            K::JOIN_COMMAND
+            | K::LOOKUP_COMMAND
+            | K::INPUTLOOKUP_COMMAND
+            | K::OUTPUTLOOKUP_COMMAND
+            | K::FOREACH_COMMAND
+            | K::SPATH_COMMAND
+            | K::TOJSON_COMMAND => rest::check(node),
             K::FILLNULL_COMMAND => fillnull(node),
             K::MVEXPAND_COMMAND => mvexpand(node),
             K::MAKEMV_COMMAND => makemv(node),
@@ -102,7 +111,7 @@ fn lowercase(text: &str) -> Cow<'_, str> {
 }
 
 /// The command's own word, in lower case.
-fn command_word(node: &SyntaxNode) -> Cow<'_, str> {
+pub(crate) fn command_word(node: &SyntaxNode) -> Cow<'_, str> {
     let green = node.green();
     let mut first = green.children().next();
     // A command the grammar has no rule of its own for has its word in a node.
@@ -281,7 +290,7 @@ fn eval_argument(call: &SyntaxNode) -> Option<SyntaxNode> {
 }
 
 /// Whether `node` is a call of `eval`.
-fn calls_eval(node: &SyntaxNode) -> bool {
+pub(crate) fn calls_eval(node: &SyntaxNode) -> bool {
     node.kind() == K::FUNCTION_CALL
         && node
             .green()
@@ -2071,7 +2080,7 @@ fn catalog(node: &SyntaxNode) -> Option<Finding> {
     let takes_step = match &*word {
         "reverse" | "accum" => false,
         "delta" | "autoregress" => true,
-        _ => return None,
+        _ => return rest::check(node),
     };
     let list = node.children().find(|n| n.kind() == K::ARGUMENT_LIST);
     let mut arguments = list.iter().flat_map(SyntaxNode::children).peekable();
@@ -2108,7 +2117,12 @@ fn catalog(node: &SyntaxNode) -> Option<Finding> {
                     range = Some(argument);
                 }
             }
-            K::IDENTIFIER | K::STR | K::GLOB | K::NUMBER | K::SEARCH_WORD if !field => field = true,
+            // `sum(bytes)` is a column that `stats` made.
+            K::IDENTIFIER | K::STR | K::GLOB | K::NUMBER | K::SEARCH_WORD | K::FUNCTION_CALL
+                if !field =>
+            {
+                field = true;
+            }
             _ if templated(&plain(&argument)) => return None,
             _ if field && !renamed && is_as(&argument) => {
                 let name = arguments.next_if(|n| n.kind() != K::COMMAND_OPTION);

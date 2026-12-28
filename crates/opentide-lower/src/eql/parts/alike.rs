@@ -9,9 +9,11 @@ use super::super::meaning::steps::{
     mirrored, operator_of, same_after, same_in, says_same,
 };
 #[cfg(verus_keep_ghost)]
-use super::super::written::{lemma_part_is_smaller, parts_in};
+use super::super::written::lemma_part_is_smaller;
 use super::{same_calc, same_how, same_sign};
 use crate::kuery::has_char;
+#[cfg(verus_keep_ghost)]
+use opentide_eql::reading::parts_of as parts_in;
 
 /// Whether two expressions say the same, wherever each is written.
 #[verus_spec(r =>

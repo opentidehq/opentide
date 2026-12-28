@@ -43,13 +43,11 @@ use super::nodes::{
 };
 #[cfg(verus_keep_ghost)]
 use super::parts::named;
-use super::parts::{asked_place, conjuncts, is_same};
+use super::parts::{asked_place, conjuncts};
 #[cfg(verus_keep_ghost)]
 use super::read::{
     Asks, both, drafts, events_of, every, lemma_filter, lemma_same, lemma_source, passes,
 };
-#[cfg(verus_keep_ghost)]
-use super::written::is_written_as;
 use super::{Work, in_category};
 #[cfg(verus_keep_ghost)]
 use crate::esql::value::doubled;
@@ -70,6 +68,8 @@ use crate::told::{
 #[cfg(verus_keep_ghost)]
 use crate::words::Case;
 use crate::words::{Dir, MissingKey, Place};
+#[cfg(verus_keep_ghost)]
+use opentide_eql::reading::same_says;
 
 /// The keys of a sequence or a sample.
 #[verus_verify]
@@ -964,7 +964,7 @@ fn is_own(asked: &[KeyAsked<'_>], step: usize, of: &KeyAsked<'_>) -> bool {
     ))]
     while i < asked.len() {
         let one = &asked[i];
-        if one.step == step && one.place == of.place && is_same(one.part, of.part) {
+        if one.step == step && one.place == of.place && one.part.same(of.part) {
             return true;
         }
         i += 1;
@@ -2207,7 +2207,7 @@ impl Work<'_, '_> {
 spec fn is_asked_by(one: KeyAsked, step: int, of: KeyAsked) -> bool {
     &&& one.step == step
     &&& one.place == of.place
-    &&& is_written_as(*one.part, *of.part)
+    &&& same_says(*one.part, *of.part)
 }
 
 spec fn asks_itself(asked: Seq<KeyAsked>, step: int, of: KeyAsked) -> bool {

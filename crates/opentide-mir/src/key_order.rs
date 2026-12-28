@@ -32,7 +32,7 @@ pub open(crate) spec fn chained(ab: Order, bc: Order, ac: Order) -> bool {
 }
 
 /// Texts turn round.
-proof fn lemma_texts_turn(a: Text, b: Text)
+pub(crate) proof fn lemma_texts_turn(a: Text, b: Text)
     ensures
         texts(b, a) == turned(texts(a, b)),
     decreases a.len(),
@@ -43,7 +43,7 @@ proof fn lemma_texts_turn(a: Text, b: Text)
 }
 
 /// Texts chain.
-proof fn lemma_texts_chain(a: Text, b: Text, c: Text)
+pub(crate) proof fn lemma_texts_chain(a: Text, b: Text, c: Text)
     ensures
         chained(texts(a, b), texts(b, c), texts(a, c)),
     decreases a.len(),

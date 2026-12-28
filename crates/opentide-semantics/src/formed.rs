@@ -1,6 +1,7 @@
 //! Which modules are well formed, and which environments a module admits
 //! (specs/mir.md, "The formal definition").
 
+use vstd::multiset::Multiset;
 use vstd::prelude::*;
 
 use crate::env::*;
@@ -645,17 +646,106 @@ pub open spec fn vouched(w: World, holds: Predicate, v: Value) -> bool {
     pred(w, holds, empty.given(seq![("answer"@, v)])) == Ok::<Truth, Stop>(Truth::True)
 }
 
-/// Whether two askings must be answered alike: "whether equal inputs give
-/// equal answers", for a box that `reads` nothing but its arguments. Two calls
-/// of one name for which a profile vouches different things are two boxes.
+/// The columns of a row that are there: "a column that is missing" is none.
+pub open spec fn columns_there(r: Record) -> Record {
+    r.filter(|c: (Text, Value)| !(c.1 is Missing))
+}
+
+/// The rows that a box reads of a table, each as often as it is there: a table
+/// has no order.
+pub open spec fn rows_read(of: Table) -> Multiset<Record> {
+    of.map_values(|t: Tuple| columns_there(t.row)).to_multiset()
+}
+
+/// Whether two boxes are given the same rows to read, input by input.
+pub open spec fn same_rows(a: Seq<Table>, b: Seq<Table>) -> bool {
+    &&& a.len() == b.len()
+    &&& forall|i: int| 0 <= i < a.len() ==> rows_read(#[trigger] a[i]) == rows_read(b[i])
+}
+
+/// Whether two askings must be answered alike: "whether equal inputs give equal
+/// answers", where "the inputs are the arguments, wherever the call stands and
+/// whatever else the row holds; and with `reads` `group` or `table`, the rows it
+/// reads too". Two calls of one name for which a profile vouches different
+/// things are two boxes. A term or a predicate that reads a group or a table has
+/// no inputs, so an asking does not hold those rows and nothing is said of two
+/// of them.
 pub open spec fn must_agree(a: Ask, b: Ask) -> bool {
-    let alike = |x: Opaque, y: Opaque|
-        x.name == y.name && x.holds == y.holds && x.reads is Args && y.reads is Args;
+    let alike = |x: Opaque, y: Opaque| x.name == y.name && x.holds == y.holds && x.reads == y.reads;
     &&& alike(a.call, b.call)
     &&& a.args == b.args
-    &&& a.inputs == b.inputs
+    &&& (a.call.reads is Group || a.call.reads is Table) ==> a.inputs.len() > 0 && same_rows(
+        a.inputs,
+        b.inputs,
+    )
     &&& (a.call.repeats is Always && b.call.repeats is Always) || (!(a.call.repeats is Never) && !(
     b.call.repeats is Never) && a.site.run == b.site.run)
+}
+
+/// Of a plan that reads a `table`, "whether equal inputs give equal answers",
+/// and "a table has no order": the same rows in another order are equal inputs.
+proof fn lemma_a_table_has_no_order(a: Ask, b: Ask)
+    requires
+        a.call == b.call && a.args == b.args && a.call.reads is Table && a.call.repeats is Always,
+        0 < a.inputs.len() == b.inputs.len(),
+        forall|i: int|
+            0 <= i < a.inputs.len() ==> (#[trigger] a.inputs[i]).to_multiset()
+                == b.inputs[i].to_multiset(),
+    ensures
+        must_agree(a, b),
+{
+    assert forall|i: int| 0 <= i < a.inputs.len() implies rows_read(#[trigger] a.inputs[i])
+        == rows_read(b.inputs[i]) by {
+        lemma_mapped_alike(a.inputs[i], b.inputs[i], |t: Tuple| columns_there(t.row));
+    }
+}
+
+/// With other numbers of rows nothing is said.
+proof fn lemma_other_rows_say_nothing(a: Ask, b: Ask, i: int)
+    requires
+        a.call.reads is Table,
+        0 <= i < a.inputs.len() == b.inputs.len(),
+        a.inputs[i].len() != b.inputs[i].len(),
+    ensures
+        !must_agree(a, b),
+{
+    broadcast use vstd::seq_lib::group_to_multiset_ensures;
+
+    assert(rows_read(a.inputs[i]).len() == a.inputs[i].len());
+    assert(rows_read(b.inputs[i]).len() == b.inputs[i].len());
+}
+
+/// The same items in another order stay the same when each is made another.
+proof fn lemma_mapped_alike<A, B>(x: Seq<A>, y: Seq<A>, f: spec_fn(A) -> B)
+    requires
+        x.to_multiset() == y.to_multiset(),
+    ensures
+        x.map_values(f).to_multiset() == y.map_values(f).to_multiset(),
+    decreases x.len(),
+{
+    broadcast use vstd::multiset::group_multiset_axioms;
+
+    x.to_multiset_ensures();
+    y.to_multiset_ensures();
+    if x.len() == 0 {
+        assert(x.map_values(f) =~= y.map_values(f));
+    } else {
+        let (n, last) = (x.len() - 1, x.last());
+        assert(x[n] == last);
+        assert(x.to_multiset().count(last) > 0);
+        assert(y.contains(last));
+        let j = y.index_of(last);
+        lemma_mapped_alike(x.remove(n), y.remove(j), f);
+        assert(x.map_values(f).remove(n) =~= x.remove(n).map_values(f));
+        assert(y.map_values(f).remove(j) =~= y.remove(j).map_values(f));
+        x.map_values(f).to_multiset_ensures();
+        y.map_values(f).to_multiset_ensures();
+        let (a, b) = (x.map_values(f), y.map_values(f));
+        assert(a[n] == f(last) && b[j] == f(last));
+        assert(a.to_multiset().count(f(last)) > 0 && b.to_multiset().count(f(last)) > 0);
+        assert(a.to_multiset() =~= a.remove(n).to_multiset().insert(f(last)));
+        assert(b.to_multiset() =~= b.remove(j).to_multiset().insert(f(last)));
+    }
 }
 
 /// An environment that knows nothing.

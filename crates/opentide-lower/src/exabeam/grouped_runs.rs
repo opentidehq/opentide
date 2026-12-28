@@ -98,20 +98,6 @@ pub open spec fn has_group(groups: Seq<opentide_semantics::keys::Group>, v: Seq<
     exists|g: int| 0 <= g < groups.len() && results::same_key(v, (#[trigger] groups[g]).values)
 }
 
-/// Whether some row has a key that the result shows as this one.
-pub open spec fn has_row(
-    s: Setting,
-    k: Known,
-    once: bool,
-    before: Seq<Row>,
-    keys: Seq<Named>,
-    of: Seq<Value>,
-) -> bool {
-    exists|i: int, v: Seq<Value>|
-        0 <= i < before.len() && #[trigger] results::is_in_group(s, k, once, before[i].row, keys, v)
-            && of == results::as_numbers(v)
-}
-
 /// A group of the node with its key as the row of the group shows it.
 pub open spec fn as_shown(of: opentide_semantics::keys::Group) -> opentide_semantics::keys::Group {
     opentide_semantics::keys::Group { values: results::as_numbers(of.values), rows: of.rows }
@@ -186,7 +172,7 @@ pub open spec fn is_run(
         }
     } else {
         forall|g: int|
-            0 <= g < groups.len() ==> has_row(
+            0 <= g < groups.len() ==> results::has_row(
                 s,
                 k,
                 once,
@@ -373,7 +359,7 @@ pub(super) proof fn lemma_members_of(
         results::are_members(s, k, once, before, keys, groups[g].values, groups[g].rows),
         groups[g].rows.len() > 0,
         results::are_members(s, k, once, before, keys, as_shown(groups[g]).values, groups[g].rows),
-        has_row(s, k, once, before, keys, as_shown(groups[g]).values),
+        results::has_row(s, k, once, before, keys, as_shown(groups[g]).values),
 {
     let group = groups[g];
     lemma_as_shown(group);
@@ -907,7 +893,7 @@ pub proof fn lemma_group_runs(
         }
     } else {
         assert(!one_empty);
-        assert forall|g: int| 0 <= g < groups.len() implies has_row(
+        assert forall|g: int| 0 <= g < groups.len() implies results::has_row(
             s,
             k,
             once,

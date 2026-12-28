@@ -609,6 +609,7 @@ mod tests {
     fn sample(name: &str) -> String {
         match name {
             "join" => "index=main | join host [ search index=x ]".to_owned(),
+            "fieldformat" => "index=main | fieldformat a=1".to_owned(),
             "foreach" => "index=main | foreach a [ eval b=1 ]".to_owned(),
             "rex" => "index=main | rex field=_raw \"(?<x>.)\"".to_owned(),
             "rename" => "index=main | rename a as b".to_owned(),

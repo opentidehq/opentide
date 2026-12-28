@@ -19,6 +19,7 @@ use opentide_semantics::value::{scaled, texts, two_to};
 use opentide_semantics::words::{ListKey, PickKind};
 
 use crate::constant::compare;
+use crate::indexed::repeated;
 use crate::module::*;
 #[cfg(verus_keep_ghost)]
 use crate::part::part_of;
@@ -53,165 +54,102 @@ proof fn lemma_always<T>(c: means::Choice<T>, f: spec_fn(T) -> bool, i: int)
 
 } // verus!
 
-/// Whether no name stands twice.
-#[verus_spec(r =>
-    ensures
-        r == formed::each_once(names_of(*of)),
-)]
-pub(crate) fn names_once(of: &Vec<String>) -> bool {
-    proof! { reveal(formed::each_once); }
-    let mut j: usize = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            j <= of@.len(),
-            names_of(*of).len() == of@.len(),
-            forall|a: int, b: int| 0 <= a < b < j ==> #[trigger] names_of(*of)[a] != #[trigger] names_of(*of)[b],
-        decreases of@.len() - j,
-    ))]
-    while j < of.len() {
-        let mut i: usize = 0;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                i <= j < of@.len(),
-                names_of(*of).len() == of@.len(),
-                forall|a: int| 0 <= a < i ==> #[trigger] names_of(*of)[a] != names_of(*of)[j as int],
-            decreases j - i,
-        ))]
-        while i < j {
-            if of[i].as_str() == of[j].as_str() {
-                proof! {
-                    reveal(formed::each_once);
-                    assert(names_of(*of)[i as int] == names_of(*of)[j as int]);
-                }
-                return false;
-            }
-            i += 1;
-        }
-        j += 1;
-    }
-    proof! { reveal(formed::each_once); }
-    true
+verus! {
+
+/// Whether some texts are the first of these.
+spec fn are_first(names: Seq<String>, all: Seq<Seq<char>>) -> bool {
+    forall|k: int| 0 <= k < names.len() ==> (#[trigger] names[k])@ == all[k]
 }
 
-/// The same for the names of columns.
-#[verus_spec(r =>
+/// No name stands twice when `repeated` finds none that does.
+proof fn lemma_once(names: Seq<String>, all: Seq<Seq<char>>, twice: Option<usize>)
+    requires
+        are_first(names, all),
+        names.len() == all.len(),
+        twice matches Some(j) ==> j < names.len() && exists|a: int|
+            0 <= a < j && (#[trigger] names[a])@ == names[j as int]@,
+        twice is None ==> forall|a: int, b: int|
+            0 <= a < b < names.len() ==> (#[trigger] names[a])@ != (#[trigger] names[b])@,
     ensures
-        r == formed::each_once(formed::set_names(columns_of(*of))),
-)]
-pub(crate) fn columns_once(of: &Vec<(String, Term)>) -> bool {
-    proof! { reveal(formed::each_once); }
-    let mut j: usize = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            j <= of@.len(),
-            formed::set_names(columns_of(*of)).len() == of@.len(),
-            forall|a: int, b: int| 0 <= a < b < j ==> #[trigger] formed::set_names(columns_of(*of))[a] != #[trigger] formed::set_names(columns_of(*of))[b],
-        decreases of@.len() - j,
-    ))]
-    while j < of.len() {
-        let mut i: usize = 0;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                i <= j < of@.len(),
-                formed::set_names(columns_of(*of)).len() == of@.len(),
-                forall|a: int| 0 <= a < i ==> #[trigger] formed::set_names(columns_of(*of))[a] != formed::set_names(columns_of(*of))[j as int],
-            decreases j - i,
-        ))]
-        while i < j {
-            if of[i].0.as_str() == of[j].0.as_str() {
-                proof! {
-                    reveal(formed::each_once);
-                    assert(formed::set_names(columns_of(*of))[i as int] == formed::set_names(columns_of(*of))[j as int]);
-                }
-                return false;
-            }
-            i += 1;
+        twice is None == formed::each_once(all),
+{
+    reveal(formed::each_once);
+    if let Some(j) = twice {
+        let a = choose|a: int| 0 <= a < j && (#[trigger] names[a])@ == names[j as int]@;
+        assert(all[a] == all[j as int]);
+    } else {
+        assert forall|a: int, b: int| 0 <= a < b < all.len() implies #[trigger] all[a]
+            != #[trigger] all[b] by {
+            assert(names[a]@ != names[b]@);
         }
-        j += 1;
     }
-    proof! { reveal(formed::each_once); }
-    true
 }
 
-/// The same for the names of steps.
-#[verus_spec(r =>
-    ensures
-        r == formed::each_once(formed::sequence_names(steps_of(*of))),
-)]
-pub(crate) fn steps_once(of: &Vec<Step>) -> bool {
-    proof! { reveal(formed::each_once); }
-    let mut j: usize = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            j <= of@.len(),
-            formed::sequence_names(steps_of(*of)).len() == of@.len(),
-            forall|a: int, b: int| 0 <= a < b < j ==> #[trigger] formed::sequence_names(steps_of(*of))[a] != #[trigger] formed::sequence_names(steps_of(*of))[b],
-        decreases of@.len() - j,
-    ))]
-    while j < of.len() {
-        let mut i: usize = 0;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                i <= j < of@.len(),
-                formed::sequence_names(steps_of(*of)).len() == of@.len(),
-                forall|a: int| 0 <= a < i ==> #[trigger] formed::sequence_names(steps_of(*of))[a] != formed::sequence_names(steps_of(*of))[j as int],
-            decreases j - i,
-        ))]
-        while i < j {
-            if of[i].name.as_str() == of[j].name.as_str() {
-                proof! {
-                    reveal(formed::each_once);
-                    assert(formed::sequence_names(steps_of(*of))[i as int] == formed::sequence_names(steps_of(*of))[j as int]);
-                }
-                return false;
+} // verus!
+
+/// A function that says whether no name of a list stands twice, by the names in
+/// their order.
+macro_rules! once {
+    ($(#[$doc:meta])* $name:ident, $one:ty, $item:ident => $text:expr, $means:expr) => {
+        $(#[$doc])*
+        #[verus_spec(r =>
+            ensures
+                r == formed::each_once($means(*of)),
+        )]
+        pub(crate) fn $name(of: &Vec<$one>) -> bool {
+            proof_decl! { let ghost all = $means(*of); }
+            let mut names: Vec<String> = Vec::new();
+            let mut i: usize = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i <= of@.len(),
+                    all == $means(*of),
+                    all.len() == of@.len(),
+                    names@.len() == i,
+                    are_first(names@, all),
+                decreases of@.len() - i,
+            ))]
+            while i < of.len() {
+                let $item = &of[i];
+                names.push($text.clone());
+                i += 1;
             }
-            i += 1;
+            let twice = repeated(&names);
+            proof! { lemma_once(names@, all, twice); }
+            twice.is_none()
         }
-        j += 1;
-    }
-    proof! { reveal(formed::each_once); }
-    true
+    };
 }
 
-/// The same for the names of aggregates.
-#[verus_spec(r =>
-    ensures
-        r == formed::each_once(formed::aggregate_names(aggregates_of(*of))),
-)]
-fn aggregates_once(of: &Vec<Aggregate>) -> bool {
-    proof! { reveal(formed::each_once); }
-    let mut j: usize = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            j <= of@.len(),
-            formed::aggregate_names(aggregates_of(*of)).len() == of@.len(),
-            forall|a: int, b: int| 0 <= a < b < j ==> #[trigger] formed::aggregate_names(aggregates_of(*of))[a] != #[trigger] formed::aggregate_names(aggregates_of(*of))[b],
-        decreases of@.len() - j,
-    ))]
-    while j < of.len() {
-        let mut i: usize = 0;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                i <= j < of@.len(),
-                formed::aggregate_names(aggregates_of(*of)).len() == of@.len(),
-                forall|a: int| 0 <= a < i ==> #[trigger] formed::aggregate_names(aggregates_of(*of))[a] != formed::aggregate_names(aggregates_of(*of))[j as int],
-            decreases j - i,
-        ))]
-        while i < j {
-            if of[i].name.as_str() == of[j].name.as_str() {
-                proof! {
-                    reveal(formed::each_once);
-                    assert(formed::aggregate_names(aggregates_of(*of))[i as int] == formed::aggregate_names(aggregates_of(*of))[j as int]);
-                }
-                return false;
-            }
-            i += 1;
-        }
-        j += 1;
-    }
-    proof! { reveal(formed::each_once); }
-    true
-}
+once!(
+    /// Whether no name stands twice.
+    names_once, String, one => one, names_of
+);
+once!(
+    /// The same for the names of columns.
+    columns_once, (String, Term), one => one.0,
+    |of: Vec<(String, Term)>| formed::set_names(columns_of(of))
+);
+once!(
+    /// The same for the names of steps.
+    steps_once, Step, one => one.name,
+    |of: Vec<Step>| formed::sequence_names(steps_of(of))
+);
+once!(
+    /// The same for the names of aggregates.
+    aggregates_once, Aggregate, one => one.name,
+    |of: Vec<Aggregate>| formed::aggregate_names(aggregates_of(of))
+);
+once!(
+    /// The same for the names of plans.
+    plans_once, (String, Plan), one => one.0,
+    |of: Vec<(String, Plan)>| first_names(named_plans_of(of))
+);
+once!(
+    /// The same for the names of tokenizers.
+    tokenizers_once, (String, String), one => one.0,
+    |of: Vec<(String, String)>| first_names(renames_of(of))
+);
 
 /// Whether a length is above 0, whatever it is.
 #[verus_spec(r =>
@@ -801,7 +739,7 @@ proof fn lemma_doubles(bits: u64)
     ensures
         r == formed::leads_on(value_of(*of)),
 )]
-fn leads_on(of: &Value) -> bool {
+pub(crate) fn leads_on(of: &Value) -> bool {
     match of {
         Value::Int(n) | Value::Duration(n) => *n > 0,
         Value::Real(bits) => {
@@ -1093,86 +1031,6 @@ proof fn lemma_before(a: Seq<char>, b: Seq<char>, c: Seq<char>)
 }
 
 } // verus!
-
-/// The same for the names of plans.
-#[verus_spec(r =>
-    ensures
-        r == formed::each_once(first_names(named_plans_of(*of))),
-)]
-pub(crate) fn plans_once(of: &Vec<(String, Plan)>) -> bool {
-    proof! { reveal(formed::each_once); }
-    let mut j: usize = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            j <= of@.len(),
-            first_names(named_plans_of(*of)).len() == of@.len(),
-            forall|a: int, b: int| 0 <= a < b < j ==> #[trigger] first_names(named_plans_of(*of))[a] != #[trigger] first_names(named_plans_of(*of))[b],
-        decreases of@.len() - j,
-    ))]
-    while j < of.len() {
-        let mut i: usize = 0;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                i <= j < of@.len(),
-                first_names(named_plans_of(*of)).len() == of@.len(),
-                forall|a: int| 0 <= a < i ==> #[trigger] first_names(named_plans_of(*of))[a] != first_names(named_plans_of(*of))[j as int],
-            decreases j - i,
-        ))]
-        while i < j {
-            if of[i].0.as_str() == of[j].0.as_str() {
-                proof! {
-                    reveal(formed::each_once);
-                    assert(first_names(named_plans_of(*of))[i as int] == first_names(named_plans_of(*of))[j as int]);
-                }
-                return false;
-            }
-            i += 1;
-        }
-        j += 1;
-    }
-    proof! { reveal(formed::each_once); }
-    true
-}
-
-/// The same for the names of tokenizers.
-#[verus_spec(r =>
-    ensures
-        r == formed::each_once(first_names(renames_of(*of))),
-)]
-pub(crate) fn tokenizers_once(of: &Vec<(String, String)>) -> bool {
-    proof! { reveal(formed::each_once); }
-    let mut j: usize = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            j <= of@.len(),
-            first_names(renames_of(*of)).len() == of@.len(),
-            forall|a: int, b: int| 0 <= a < b < j ==> #[trigger] first_names(renames_of(*of))[a] != #[trigger] first_names(renames_of(*of))[b],
-        decreases of@.len() - j,
-    ))]
-    while j < of.len() {
-        let mut i: usize = 0;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                i <= j < of@.len(),
-                first_names(renames_of(*of)).len() == of@.len(),
-                forall|a: int| 0 <= a < i ==> #[trigger] first_names(renames_of(*of))[a] != first_names(renames_of(*of))[j as int],
-            decreases j - i,
-        ))]
-        while i < j {
-            if of[i].0.as_str() == of[j].0.as_str() {
-                proof! {
-                    reveal(formed::each_once);
-                    assert(first_names(renames_of(*of))[i as int] == first_names(renames_of(*of))[j as int]);
-                }
-                return false;
-            }
-            i += 1;
-        }
-        j += 1;
-    }
-    proof! { reveal(formed::each_once); }
-    true
-}
 
 /// Whether a new name stands with the first of its column's.
 #[verus_spec(r =>
