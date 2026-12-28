@@ -17,7 +17,9 @@ use opentide_semantics::value::{Record, Text, Value, listed};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::meaning::{Layout, On, can_hold, column_of, is_arrival, may_have, read};
+use super::meaning::{Layout, On, can_hold, column_of, is_arrival, is_time, may_have, read};
+#[cfg(verus_keep_ghost)]
+use super::table::{Column, Kind};
 
 verus! {
 
@@ -44,10 +46,14 @@ pub open spec fn asked_of(w: World, of: Whole, cols: Layout, row: Record) -> On 
     }
 }
 
-/// Whether a value holds no other by a name. Splunk's fields hold texts and lists of
-/// them: "Fields are texts" (profile, "fields").
+/// Whether nothing in a list is a list, a map or missing. Splunk's fields hold texts
+/// and lists of them: "Fields are texts" (profile, "fields").
 pub open spec fn is_flat(v: Value) -> bool {
-    forall|i: int| 0 <= i < listed(v).len() ==> !(#[trigger] listed(v)[i] is Map)
+    forall|i: int|
+        0 <= i < listed(v).len() ==> {
+            let x = #[trigger] listed(v)[i];
+            !(x is List) && !(x is Map) && (x is Missing ==> v is Missing)
+        }
 }
 
 /// Whether a row has what the layout says of its columns.
@@ -59,9 +65,18 @@ pub open spec fn laid_out(on: On) -> bool {
             read(on, column_of(name)),
         )
     &&& forall|name: Text|
-        !#[trigger] may_have(on.cols, name) ==> read(on, column_of(name)) is Missing
-    &&& on.cols.clock is Own ==> read(on, "$time"@) is Time
-    &&& is_arrival(on.cols, "_indextime"@) ==> read(on, "$arrived"@) is Time || read(
+        !#[trigger] may_have(on.cols, name) ==> read(
+            on,
+            column_of(name),
+        ) is Missing
+        // A column that nobody knows holds no time.
+    &&& forall|name: Text|
+        !on.cols.known.contains_key(name) ==> can_hold(
+            Column { kind: Kind::Text, list: true, evaluated: false },
+            #[trigger] read(on, column_of(name)),
+        )
+    &&& on.cols.clock is Own ==> is_time(read(on, "$time"@))
+    &&& is_arrival(on.cols, "_indextime"@) ==> is_time(read(on, "$arrived"@)) || read(
         on,
         "$arrived"@,
     ) is Missing
@@ -82,6 +97,8 @@ pub open spec fn fits(on: On, w: World, at: Scope) -> bool {
             &&& at.elements.contains_key(element)
             &&& at.elements[element] == on.held[element]
             &&& !(on.held[element] is List)
+            &&& !(on.held[element] is Map)
+            &&& !(on.held[element] is Time)
         }
     &&& laid_out(on)
 }

@@ -41,7 +41,9 @@ source = "Splunk 10.6.1: `search u!=bob` with u of admin, bob drops the row; `wh
 to = "conversion"
 says = """
 Values have no types: what is written says what is compared. In `search`, a number without \\
-quotes is one where the field reads as one, and else a text; in quotes it is a text. In `where`, a number asks for a \\
+quotes is one where the field reads as one, and else a text, as it is written: `v<1.50` keeps 1.5.2, and `v<1.5` \\
+does not. In quotes it is a text. A `*` inside a value is matched against the value, though Splunk's index can lose \\
+such an event (`S*G01` on `SC-MG-G01`). In `where`, a number asks for a \\
 number, and a field that is none makes `=` and `!=` false; a quoted text asks for texts; two fields are numbers when \\
 both read as one. `+` adds two numbers and joins anything else; the other signs give nothing for a text. A number \\
 written with a point keeps its significant digits: 2.5*1.11 is 2.8, which is a bound of the module."""

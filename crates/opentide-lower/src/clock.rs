@@ -15,11 +15,11 @@ use vstd::prelude::*;
 verus! {
 
 /// Whether every character is a digit.
-spec fn digits(s: Text) -> bool {
+pub(crate) open spec fn digits(s: Text) -> bool {
     forall|i: int| 0 <= i < s.len() ==> '0' <= #[trigger] s[i] && s[i] <= '9'
 }
 
-spec fn ten_to(many: nat) -> int
+pub(crate) open spec fn ten_to(many: nat) -> int
     decreases many,
 {
     if many == 0 {
@@ -30,7 +30,7 @@ spec fn ten_to(many: nat) -> int
 }
 
 /// The last digits of a number that has no more are the number.
-proof fn lemma_last_digits(n: int, many: nat)
+pub(crate) proof fn lemma_last_digits(n: int, many: nat)
     requires
         0 <= n < ten_to(many),
     ensures
@@ -227,7 +227,7 @@ proof fn lemma_month(doy: int)
 }
 
 /// The date of a day is a date, and that day's.
-proof fn lemma_date(days: int)
+pub(crate) proof fn lemma_date(days: int)
     requires
         -719468 <= days <= 2_000_000,
     ensures
