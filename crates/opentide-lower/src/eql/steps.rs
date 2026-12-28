@@ -7,6 +7,8 @@ use opentide_eql::reading::{Expr, Key, Term as Written};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
@@ -19,7 +21,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::meaning::column_of;
 #[cfg(verus_keep_ghost)]
-use super::meaning::steps::{Log, asked_at};
+use super::meaning::steps::{Log, asked_at, key_value};
 #[cfg(verus_keep_ghost)]
 use super::nodes::{
     apart_from, apart_from_one, held, is_apart_from, is_same_time, lemma_apart, lemma_order_said,
@@ -27,7 +29,9 @@ use super::nodes::{
 };
 use super::parts::{asked_place, conjuncts, is_same};
 #[cfg(verus_keep_ghost)]
-use super::condition::asked_of;
+use super::condition::{asked_of, renamed};
+#[cfg(verus_keep_ghost)]
+use super::meaning::value_of;
 #[cfg(verus_keep_ghost)]
 use super::read::events_of;
 #[cfg(verus_keep_ghost)]
@@ -41,12 +45,13 @@ use crate::index::test;
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::says_order;
 #[cfg(verus_keep_ghost)]
-use crate::made::{says, says_term};
+use crate::made::{dressed, lemma_dressed_term, says, says_term};
 #[cfg(verus_keep_ghost)]
-use crate::told::{lemma_all_tells, lemma_plain_gives, tells, tests};
+use crate::told::{gives, lemma_all_tells, lemma_plain_gives, tells, tests, worth};
 use crate::words::{Dir, MissingKey, Place};
 
 /// The keys of a sequence or a sample.
+#[verus_verify]
 pub(super) struct By {
     /// What they are.
     pub(super) terms: Vec<Term>,
@@ -303,39 +308,124 @@ impl Work<'_, '_> {
     }
 }
 
+#[verus_verify]
 impl Work<'_, '_> {
     /// The keys of a step: those of the whole query first, then its own.
-    // unproved(pending #5241)
+    #[verus_spec(r =>
+        requires
+            self.lower.renamed is None,
+        ensures
+            is_by(*self, r, shared@ + own@),
+    )]
     pub(super) fn keys(&self, shared: &[Key], own: &[Key]) -> By {
         let mut by = By {
             terms: Vec::new(),
             needed: Vec::new(),
             names: Vec::new(),
         };
-        for key in shared.iter().chain(own) {
-            let term = match &key.field {
-                Some(field) => {
-                    let term = self.lower.column(&field.name);
-                    by.needed.push(!field.optional);
-                    by.names.push(Some(field.name.clone()));
-                    term
-                }
-                // Elasticsearch takes only fields.
-                None => {
-                    by.needed.push(false);
-                    by.names.push(None);
-                    Term::boxed(Boxed::new(
-                        "by",
-                        Why::Unsupported,
-                        vec![Argument::Of(Term::text(&key.text))],
-                    ))
-                }
-            };
-            by.terms.push(term.at(key.at, &[]));
+        let mut i = 0;
+        proof! { assert(by.needed@ =~= own_needed(shared@.take(0))); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= shared@.len(),
+                self.lower.renamed is None,
+                is_by(*self, by, shared@.take(i as int)),
+            decreases shared@.len() - i,
+        ))]
+        while i < shared.len() {
+            proof_with! { Ghost(shared@.take(i as int)) }
+            self.add_key(&mut by, &shared[i]);
+            proof! { assert(shared@.take(i + 1) =~= shared@.take(i as int).push(shared@[i as int])); }
+            i += 1;
         }
+        proof! {
+            assert(shared@.take(i as int) =~= shared@);
+            assert(shared@ + own@.take(0) =~= shared@);
+        }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= own@.len(),
+                self.lower.renamed is None,
+                is_by(*self, by, shared@ + own@.take(i as int)),
+            decreases own@.len() - i,
+        ))]
+        while i < own.len() {
+            proof_with! { Ghost(shared@ + own@.take(i as int)) }
+            self.add_key(&mut by, &own[i]);
+            proof! {
+                assert(shared@ + own@.take(i + 1)
+                    =~= (shared@ + own@.take(i as int)).push(own@[i as int]));
+            }
+            i += 1;
+        }
+        proof! { assert(own@.take(i as int) =~= own@); }
         by
     }
 
+    /// One key more.
+    #[verus_spec(
+        with
+            Ghost(before): Ghost<Seq<Key>>,
+        requires
+            self.lower.renamed is None,
+            is_by(*self, *old(by), before),
+        ensures
+            is_by(*self, *final(by), before.push(*key)),
+    )]
+    fn add_key(&self, by: &mut By, key: &Key) {
+        let term = match &key.field {
+            Some(field) => {
+                let term = self.lower.column(&field.name);
+                by.needed.push(!field.optional);
+                by.names.push(Some(field.name.clone()));
+                proof! {
+                    assert forall|w: World, at: Scope| admits(w.module, w.env) implies #[trigger] worth(
+                        w, term, at, key_value(self.log_of(w), *key, at.row)) by {
+                        let q = asked_of(w, self.lower.of_ecs(), self.lower.source@, renamed(self.lower.renamed), at.row);
+                        assert(renamed(self.lower.renamed) =~= Seq::empty());
+                        assert(self.lower.fits(q, w, at));
+                        assert(key_value(self.log_of(w), *key, at.row) == value_of(q, field.name@));
+                    }
+                    assert(is_key_term(*self, term, *key));
+                }
+                term
+            }
+            // Elasticsearch takes only fields.
+            None => {
+                by.needed.push(false);
+                by.names.push(None);
+                Term::boxed(Boxed::new(
+                    "by",
+                    Why::Unsupported,
+                    vec![Argument::Of(Term::text(&key.text))],
+                ))
+            }
+        };
+        proof_decl! { let ghost plain = term; }
+        let term = term.at(key.at, &[]);
+        proof! {
+            if key.field is Some {
+                lemma_placed_key(*self, term, plain, *key);
+            }
+        }
+        by.terms.push(term);
+        proof! {
+            let keys = before.push(*key);
+            assert(by.needed@ =~= own_needed(keys));
+            assert forall|i: int| 0 <= i < keys.len() && (#[trigger] keys[i]).field is Some implies is_key_term(
+                *self, by.terms@[i], keys[i]) by {
+                if i < before.len() {
+                    assert(keys[i] == before[i]);
+                    assert(by.terms@[i] == old(by).terms@[i]);
+                }
+            }
+        }
+    }
+
+}
+
+impl Work<'_, '_> {
     /// The events of a step, with the keys the query says each has.
     // unproved(pending #5241)
     pub(super) fn step(&mut self, term: &Written, by: &By, optional: bool, timed: bool) -> Plan {
@@ -546,6 +636,76 @@ pub(super) proof fn lemma_asked_in_log(
             row,
         ),
 {
+}
+
+// The keys of a step.
+/// Whether some names are those of some keys, none for a key that is no field.
+pub(super) open(super) spec fn is_named(names: Seq<Option<String>>, keys: Seq<Key>) -> bool {
+    &&& names.len() == keys.len()
+    &&& forall|i: int|
+        #![trigger keys[i]]
+        #![trigger names[i]]
+        0 <= i < keys.len() ==> match keys[i].field {
+            Some(field) => names[i] matches Some(name) && name@ == field.name@,
+            None => names[i] is None,
+        }
+}
+
+/// Which keys have to have a value as they are written: a field without `?`.
+pub(super) open(super) spec fn own_needed(keys: Seq<Key>) -> Seq<bool> {
+    keys.map_values(|key: Key| key.field matches Some(field) && !field.optional)
+}
+
+/// Whether a term reads what a key holds.
+pub(super) open(super) spec fn is_key_term(work: Work, term: Term, key: Key) -> bool {
+    forall|w: World, at: Scope|
+        admits(w.module, w.env) ==> #[trigger] worth(
+            w,
+            term,
+            at,
+            key_value(work.log_of(w), key, at.row),
+        )
+}
+
+/// Whether these are the keys of a step as they are read. Nothing is said of the term of a
+/// key that is no field.
+pub(super) open(super) spec fn is_by(work: Work, by: By, keys: Seq<Key>) -> bool {
+    &&& is_named(by.names@, keys)
+    &&& by.needed@ == own_needed(keys)
+    &&& by.terms@.len() == keys.len()
+    &&& forall|i: int|
+        0 <= i < keys.len() && (#[trigger] keys[i]).field is Some ==> is_key_term(
+            work,
+            by.terms@[i],
+            keys[i],
+        )
+}
+
+/// A place changes nothing of what a term reads.
+proof fn lemma_placed_key(work: Work, placed: Term, term: Term, key: Key)
+    requires
+        is_key_term(work, term, key),
+        dressed(placed.formal(), term.formal()),
+    ensures
+        is_key_term(work, placed, key),
+{
+    assert forall|w: World, at: Scope| admits(w.module, w.env) implies #[trigger] worth(
+        w,
+        placed,
+        at,
+        key_value(work.log_of(w), key, at.row),
+    ) by {
+        let v = key_value(work.log_of(w), key, at.row);
+        assert(worth(w, term, at, v));
+        assert forall|x: means::Term| #[trigger] says_term(placed.formal(), x) implies gives(
+            w,
+            x,
+            at,
+            v,
+        ) by {
+            lemma_dressed_term(placed.formal(), term.formal(), x);
+        }
+    }
 }
 
 } // verus!
