@@ -11,11 +11,11 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      5  box substring (unsupported)
      5  box toint (unsupported)
      5  open kql:column-exists
-     4  box tolong (unsupported)
      4  open kql:letter-case
      2  box make-series (unsupported)
      2  box row_window_session (unsupported)
      2  box the mean of no value (unsupported)
+     2  box tolong (unsupported)
      1  box a call of a member (unsupported)
      1  box bag_pack (unsupported)
      1  box division by zero (unsupported)

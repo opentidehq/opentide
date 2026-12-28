@@ -825,7 +825,7 @@ id = "spl-short-chart-where"
 reason = "Kept on purpose. Splunk takes a chart's `where` with no comparison, with a comparison of nothing or of no aggregate, and with words after it, and cuts no series as its author meant."
 ours = "rejects"
 short = [
-  '\| chart count by a where (?!(useother=f|(count|sum\(a\)|in|notin|top5|5) ((in|notin) (count|in|notin|top5|5)|[<>] 5))$)',
+  '\| chart count by a where (?!(useother=f|(count|sum\(a\)|in|notin|top5|5) ((in|notin) (count|in|notin|top5|5)|[<>] (count|in|notin|top5|5)))$)',
 ]
 
 [[spl]]
