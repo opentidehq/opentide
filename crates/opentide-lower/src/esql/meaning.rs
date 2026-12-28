@@ -36,11 +36,18 @@
 //!   bits"): past a type's range.
 //! - A null part of an `AND` or `OR` that a comparison or a function of a `WHERE`
 //!   holds, which the engine drops there too (`PruneFilters.java`): for a null.
+//! - `SUBSTRING` with a negative length, which fails the whole query where a row
+//!   reaches it (`process` of `Substring.java` has no `warnExceptions`): this file
+//!   gives null.
+//! - A number or a boolean that an event has for a `keyword` field, beside a
+//!   comparison, `LIKE` or `RLIKE`: the engine reads its text
+//!   (`KeywordFieldMapper.java`) and this file the number.
 //! - A constant that is not a literal in an `OR` of tests of one casing
 //!   (`CombineDisjunctions.java` takes any constant): for a letter that is not
 //!   ASCII, and for a text in the other case under a `NOT`.
-//! - A column that an `EVAL` gave a constant other than null stands for the
-//!   constant (`PropagateEvalFoldables.java`): for a null, under a `NOT`.
+//! - A column that an `EVAL` gave a constant stands for the constant
+//!   (`PropagateEvalFoldables.java`), and only one of type `null` is seen to be
+//!   one: for a null, under a `NOT`.
 #[cfg(verus_keep_ghost)]
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
@@ -386,10 +393,14 @@ pub open spec fn number_type(t: Ty) -> bool {
     t is Int || t is Long || t is Double
 }
 
-/// The type of a sum, difference, product, quotient or rest.
+/// The type of a sum, difference, product, quotient or rest. Beside a `null`
+/// it is the type of the other side (`commonType` of
+/// `EsqlDataTypeConverter.java`), so `null + 1` is an `integer` null.
 pub open spec fn joined_type(a: Ty, b: Ty) -> Ty {
-    if a is Null || b is Null {
-        Ty::Null
+    if a is Null {
+        b
+    } else if b is Null {
+        a
     } else if a is Time || b is Time {
         Ty::Time
     } else if a is Span && b is Span {
@@ -1594,31 +1605,47 @@ pub open spec fn written_text(c: Call, i: int) -> Option<Text> {
     }
 }
 
-/// The whole number the query writes at a place, `-` before it or not.
-pub open spec fn written_whole(c: Call, i: int) -> Option<int> {
-    match written(c, i) {
-        Some(x) => match x.says {
-            Says::Number(s) => match written_number(s@, false) {
+/// The whole number that an expression writes: a literal, `-` before it or not,
+/// and `CEIL`, `FLOOR` or `ROUND` of one, which give a whole number as it is
+/// (`toEvaluator` of `Ceil.java` and `Floor.java`, `Round.java`) and are worked
+/// out before a row is read, so the engine takes them for constants.
+pub open spec fn whole_written(x: Expr) -> Option<int>
+    decreases x,
+{
+    match x.says {
+        Says::Number(s) => match written_number(s@, false) {
+            Value::Int(n) => Some(n),
+            _ => None,
+        },
+        Says::Minus(y) => match y.says {
+            Says::Number(s) => match written_number(s@, true) {
                 Value::Int(n) => Some(n),
-                _ => None,
-            },
-            Says::Minus(y) => match y.says {
-                Says::Number(s) => match written_number(s@, true) {
-                    Value::Int(n) => Some(n),
-                    _ => None,
-                },
                 _ => None,
             },
             _ => None,
         },
+        Says::Call(c) => if (c.name@ == "ceil"@ || c.name@ == "floor"@ || c.name@ == "round"@)
+            && c.args@.len() == 1 {
+            whole_written(c.args@[0])
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+/// The whole number the query writes at a place ([`whole_written`]).
+pub open spec fn written_whole(c: Call, i: int) -> Option<int> {
+    match written(c, i) {
+        Some(x) => whole_written(x),
         None => None,
     }
 }
 
 /// Whether the query writes a number at a place.
 pub open spec fn writes_number(c: Call, i: int) -> bool {
-    written(c, i) matches Some(x) && (x.says is Number || (x.says matches Says::Minus(y)
-        && y.says is Number))
+    written_whole(c, i) is Some || (written(c, i) matches Some(x) && (x.says is Number || (
+    x.says matches Says::Minus(y) && y.says is Number)))
 }
 
 /// Whether a call has options.
@@ -1723,12 +1750,34 @@ pub open spec fn furthest(
     }
 }
 
+/// The text a string function reads of a value. Of a column it is accepted for,
+/// `keyword` or `text`, an event may have a number or a boolean: the field keeps
+/// its text (`optimizedTextOrNull` in `parseCreateField` of
+/// `KeywordFieldMapper.java`). The text of a fraction is as the document writes
+/// it, which the value does not say.
+pub open spec fn text_of(v: Value) -> Value {
+    match one(v) {
+        Value::Int(n) => Value::Str(int_text(n)),
+        Value::Bool(b) => Value::Str(
+            if b {
+                "true"@
+            } else {
+                "false"@
+            },
+        ),
+        Value::Str(s) => Value::Str(s),
+        Value::Real(r) => Value::Real(r),
+        _ => Value::Missing,
+    }
+}
+
 /// `SUBSTRING`: "by code points, from 1; 0 is 1, and a negative start counts from
 /// the end and stops at the first. A box where the query does not write the start
 /// as a number."
 pub open spec fn substring(q: Asked, c: Call, args: Seq<Value>) -> Value {
     match written_whole(c, 1) {
-        Some(start) => match one(args[0]) {
+        Some(start) => match text_of(args[0]) {
+            Value::Real(_) => call_box(q, c, args),
             Value::Str(s) => {
                 let from = if start > 0 {
                     start - 1
@@ -1772,7 +1821,8 @@ pub open spec fn locate(q: Asked, c: Call, args: Seq<Value>) -> Value {
     if args.len() > 2 {
         call_box(q, c, args)
     } else {
-        match (one(args[0]), one(args[1])) {
+        match (text_of(args[0]), text_of(args[1])) {
+            (Value::Real(_), _) | (_, Value::Real(_)) => call_box(q, c, args),
             (Value::Str(s), Value::Str(v)) => Value::Int(
                 match find(s, v, 0) {
                     Some(at) => at as int + 1,
@@ -1788,7 +1838,8 @@ pub open spec fn locate(q: Asked, c: Call, args: Seq<Value>) -> Value {
 /// the query does not write the pattern, or where the new text has a backslash."
 /// "$1 is a group, a dot is no line break, null gives null."
 pub open spec fn replace(q: Asked, c: Call, args: Seq<Value>) -> Value {
-    match (one(args[0]), one(args[2])) {
+    match (text_of(args[0]), text_of(args[2])) {
+        (Value::Real(_), _) | (_, Value::Real(_)) => call_box(q, c, args),
         (Value::Str(s), Value::Str(new)) => match written_text(c, 1) {
             Some(written) => {
                 let folds = starts(written, "(?i)"@);
@@ -1841,7 +1892,8 @@ pub open spec fn algorithm(name: Text) -> Option<Algorithm> {
 /// `HASH`: "where the query writes md5, sha1, sha256 or sha512; else a box."
 pub open spec fn hashed(q: Asked, c: Call, args: Seq<Value>) -> Value {
     match written_text(c, 0) {
-        Some(name) if algorithm(name) is Some => match one(args[1]) {
+        Some(name) if algorithm(name) is Some => match text_of(args[1]) {
+            Value::Real(_) => call_box(q, c, args),
             Value::Str(s) => Value::Str(hash(algorithm(name)->0, s)),
             _ => Value::Missing,
         },
@@ -2337,6 +2389,13 @@ pub open spec fn called(
     if c.kind is Aggregate {
         // Aggregates are not said here.
         Value::Missing
+    } else if (name == "mv_min"@ || name == "mv_max"@) && there(args[0]) && (t is Ip || t is Version
+        || (t is Unknown && second(q.env, ids[0]))) {
+        // The engine compares the bytes it keeps (`process` for `BytesRef` in
+        // `MvMin.java`): addresses in the order of IPv6 and versions by their
+        // parts, neither as texts. Where only the mapping says the type, which
+        // order it is is open.
+        call_box(q, c, args)
     } else if name == "abs"@ || name == "mv_sum"@ {
         // Past the type of the argument there is none (`absExact` in `Abs.java`,
         // `addExact` in `MvSum.java`).
