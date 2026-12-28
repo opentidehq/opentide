@@ -16235,5 +16235,54 @@
   "ids": [
    "b"
   ]
+ },
+ {
+  "name": "a name that only begins like an element is a field of its own",
+  "query": "p := splitString(field=s, by=\",\") | p[0].x := \"1\" | \"p[0].x\"=1",
+  "covers": [
+   "function::splitString"
+  ],
+  "says": "hand",
+  "source": "an element is named name[index], and no more: https://library.humio.com/crowdstrike-query-language/syntax-array.html",
+  "events": [
+   {
+    "fields": {
+     "s": "a,b"
+    }
+   },
+   {
+    "fields": {
+     "s": "c,d"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "an element of an array whose name has a bracket",
+  "query": "splitString(field=s, by=\",\", as=\"x[y\") | select([\"x[y[0]\"]) | \"x[y[0]\"=a",
+  "covers": [
+   "function::select"
+  ],
+  "says": "hand",
+  "source": "the index stands in the last brackets: https://library.humio.com/crowdstrike-query-language/syntax-array.html",
+  "events": [
+   {
+    "fields": {
+     "s": "a,b"
+    }
+   },
+   {
+    "fields": {
+     "s": "c,d"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
  }
 ]

@@ -591,10 +591,7 @@ impl Columns {
 impl Columns {
     /// Whether a name is that of one element of an array that is one column.
     fn in_list(&self, name: &str) -> bool {
-        name.ends_with(']')
-            && name
-                .split_once('[')
-                .is_some_and(|(base, _)| self.lists.contains(base))
+        names::before_open(name).is_some_and(|base| self.lists.contains(&base))
     }
 
     /// A column the query writes.

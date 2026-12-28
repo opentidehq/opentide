@@ -52,7 +52,7 @@ verus! {
 pub closed spec fn known_number(cols: Layout, name: Text) -> bool {
     let at = last_open(name);
     &&& !cols.elements.contains_key(name)
-    &&& !(0 <= at && cols.lists.contains(column_of(name.take(at))))
+    &&& !(0 <= at && name.last() == ']' && cols.lists.contains(column_of(name.take(at))))
     &&& !cols.lists.contains(column_of(name))
     &&& cols.numbers.contains(column_of(name)) || (!cols.made.contains(column_of(name)) && ((name
         == "@timestamp"@ && !cols.no_time) || (name == "@ingesttimestamp"@ && !cols.changed)))
@@ -126,6 +126,7 @@ proof fn lemma_list_item(q: Asked, name: Text, base: Text, n: int)
         no_dollar_written(q.cols),
         !q.cols.elements.contains_key(name),
         last_open(name) >= 0,
+        name.last() == ']',
         base == name.take(last_open(name)),
         q.cols.lists.contains(column_of(base)),
         index_of(name) == Some(n as nat),
@@ -365,6 +366,7 @@ impl Lowerer<'_> {
     #[verus_spec(r =>
         requires
             last_open(name@) >= 0,
+            name@.len() > 0 && name@.last() == ']',
             base@ == name@.take(last_open(name@)),
             cols.layout().lists.contains(column_of(base@)),
             !cols.layout().elements.contains_key(name@),

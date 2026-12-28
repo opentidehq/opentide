@@ -232,22 +232,25 @@ pub open spec fn last_open(name: Text) -> int
     }
 }
 
-/// The list that a name such as `a[2]` is in: `a`, where that column is one.
+/// The list that a name such as `a[2]` is in: `a`, where that column is one. A name
+/// that only begins like one, as `a[0].x`, is a field of its own.
 pub open spec fn list_of(q: Asked, name: Text) -> Option<Text> {
     let at = last_open(name);
-    if 0 <= at && q.cols.lists.contains(column_of(name.take(at))) {
+    if 0 <= at && name.last() == ']' && q.cols.lists.contains(column_of(name.take(at))) {
         Some(name.take(at))
     } else {
         None
     }
 }
 
-/// The number between the last `[` and the `]` that ends a name. No list is that long
+/// The number between the last `[` and the `]` that ends a name, written without a
+/// leading zero: `a[01]` is not `a[1]`. No list is that long
 /// that a number above `i64::MAX` would be in it.
 pub open spec fn index_of(name: Text) -> Option<nat> {
     let at = last_open(name);
     let digits = name.subrange(at + 1, name.len() - 1);
-    if 0 <= at < name.len() - 1 && name.last() == ']' && digits.len() > 0 && (forall|i: int|
+    if 0 <= at < name.len() - 1 && name.last() == ']' && digits.len() > 0 && (digits.len() == 1
+        || digits[0] != '0') && (forall|i: int|
         0 <= i < digits.len() ==> '0' <= #[trigger] digits[i] <= '9') && digits_value(digits)
         <= i64::MAX {
         Some(digits_value(digits))

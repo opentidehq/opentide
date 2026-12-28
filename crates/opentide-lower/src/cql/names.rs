@@ -398,20 +398,26 @@ pub(super) fn text_of(of: &[char], from: usize, to: usize) -> String {
     out
 }
 
-/// What a name has before its last `[`, where it has one.
+/// The list that a name such as `a[2]` is of: what stands before its last `[`, where
+/// it ends with `]`.
 #[verus_spec(r =>
     ensures
-        r matches Some(before) ==> 0 <= last_open(name@) && before@ == name@.take(last_open(name@)),
-        r is None ==> last_open(name@) < 0,
+        r matches Some(before) ==> 0 <= last_open(name@) && name@.len() > 0 && name@.last() == ']'
+            && before@ == name@.take(last_open(name@)),
+        r is None ==> last_open(name@) < 0 || name@.len() == 0 || name@.last() != ']',
 )]
 pub(super) fn before_open(name: &str) -> Option<String> {
     let all = chars_of(name);
+    if all.is_empty() || all[all.len() - 1] != ']' {
+        return None;
+    }
     let mut left = all.len();
     proof! { assert(name@.take(left as int) =~= name@); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             left <= all@.len(),
             all@ == name@,
+            name@.len() > 0 && name@.last() == ']',
             last_open(name@) == last_open(name@.take(left as int)),
         decreases left,
     ))]
@@ -498,6 +504,11 @@ pub(super) fn index_of(name: &str) -> Option<i64> {
     if at == end - 1 {
         return None;
     }
+    // A leading zero is no index: `a[01]` is not `a[1]`.
+    if at + 1 < end - 1 && all[at] == '0' {
+        proof! { assert(name@.subrange(at as int, end - 1)[0] == '0'); }
+        return None;
+    }
     let mut value: i64 = 0;
     let mut next = at;
     proof_decl! { let ghost digits = name@.subrange(at as int, end - 1); }
@@ -511,6 +522,7 @@ pub(super) fn index_of(name: &str) -> Option<i64> {
             last_open(name@) == at - 1,
             digits == name@.subrange(at as int, end - 1),
             forall|i: int| 0 <= i < next - at ==> '0' <= #[trigger] digits[i] <= '9',
+            digits.len() == 1 || digits[0] != '0',
             0 <= value,
             value == digits_value(digits.take(next - at)),
         decreases end - next,
@@ -572,7 +584,9 @@ mod tests {
         for (name, index) in [
             ("a[0]", Some(0)),
             ("a[12]", Some(12)),
-            ("a[007]", Some(7)),
+            ("a[007]", None),
+            ("a[01]", None),
+            ("a[10]", Some(10)),
             ("a[b[2]", Some(2)),
             ("a[9223372036854775807]", Some(i64::MAX)),
             ("a[9223372036854775808]", None),
