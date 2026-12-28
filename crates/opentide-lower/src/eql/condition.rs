@@ -16,6 +16,7 @@ mod script;
 
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::{self, Asked, column_of, is_float, kind, read_as, selects, source_at};
+use crate::eql::parts::is_same;
 use crate::eql::value::{Literal, java_double, wild};
 use crate::esql::value::{Ty, number, stored};
 use crate::form::{Constant, Op, Predicate, Term, Unknown};
@@ -228,8 +229,8 @@ impl Merged {
         gather_looked_for(node, &mut all);
         let mut twice: Vec<Expr> = Vec::new();
         for (n, one) in all.iter().enumerate() {
-            let again = all[..n].iter().any(|before| before.same(one));
-            if again && !twice.iter().any(|known| known.same(one)) {
+            let again = all[..n].iter().any(|before| is_same(before, one));
+            if again && !twice.iter().any(|known| is_same(known, one)) {
                 twice.push((*one).clone());
             }
         }
@@ -1014,7 +1015,7 @@ impl Lower<'_> {
         }
         // Another `==` may make a list of it.
         if matches!(sign, Sign::Eq | Sign::Ne)
-            && (self.merged.twice.iter()).any(|one| one.same(without_plus(left)))
+            && (self.merged.twice.iter()).any(|one| is_same(one, without_plus(left)))
             && self.is_another_in_a_list(left, right)
         {
             return self.not_followed(left, right, sign);
