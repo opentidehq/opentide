@@ -17,9 +17,11 @@
 //! Each of these is known. The source named is Elasticsearch 9.5.6's, and the end
 //! of the line says where an answer can differ.
 //!
-//! - Arithmetic with a literal that the engine moves to the other side of a
-//!   comparison (`SimplifyComparisonsArithmetics.java`): past a type's range, where
-//!   the sum overflows.
+//! - Arithmetic with a whole literal that the engine moves to the other side of a
+//!   comparison (`SimplifyComparisonsArithmetics.java`). `+`, `-` and `*` of whole
+//!   numbers: past a type's range, where the sum overflows. `*` and `/` of doubles
+//!   too (`MulDivSimplifier`), where the last digit differs: `d * 3 == 1` is
+//!   `d == 1.0 / 3` to the engine, which `d` = 0.33333333333333337 does not meet.
 //! - `x IS NULL AND …`, where it puts null for `x` in the other parts
 //!   (`PropagateNullable.java`): under a `NOT`.
 //! - Contradictions it finds between operands that are not columns
@@ -988,9 +990,8 @@ pub open spec fn dotted_numbers(s: Text) -> bool {
 /// characters, so `"9" < "10"` holds for the one and not for the other.
 pub open spec fn version_like(s: Text) -> bool {
     exists|n: int|
-        0 < n <= s.len() && (n == s.len() || s[n] == '-' || s[n] == '+') && #[trigger] dotted_numbers(
-            s.take(n),
-        )
+        0 < n <= s.len() && (n == s.len() || s[n] == '-' || s[n] == '+')
+            && #[trigger] dotted_numbers(s.take(n))
 }
 
 /// Whether only the mapping says in which order two sides are compared: both have
@@ -1182,8 +1183,7 @@ pub open spec fn cased_other(q: Asked, of: Expr) -> Option<((Seq<Text>, Text), S
 pub open spec fn one_of_several_others(q: Asked, parts: Seq<Expr>, i: int) -> bool {
     &&& cased_other(q, parts[i]) matches Some((of, texts))
     &&& texts.len() == 1
-    &&& exists|j: int|
-        0 <= j < parts.len() && tests_other(q, #[trigger] parts[j], of, texts[0])
+    &&& exists|j: int| 0 <= j < parts.len() && tests_other(q, #[trigger] parts[j], of, texts[0])
 }
 
 /// Whether a part tests the same casing of the same operand for a text other than
@@ -1304,13 +1304,7 @@ pub ghost struct OneTest {
 
 /// The test that `casing == constant` is, `nots` saying whether it is `!=`.
 pub open spec fn test_of(q: Asked, casing: Expr, x: Value, constant: Value, nots: nat) -> OneTest {
-    OneTest {
-        x,
-        text: constant->Str_0,
-        kept: unchanged(q, casing, constant->Str_0),
-        made: 0,
-        nots,
-    }
+    OneTest { x, text: constant->Str_0, kept: unchanged(q, casing, constant->Str_0), made: 0, nots }
 }
 
 /// The test under `== to`, `!= to` where `ne`: `BooleanFunctionEqualsElimination.java`
@@ -1334,11 +1328,14 @@ pub open spec fn compared_with_bool(t: OneTest, to: bool, ne: bool) -> OneTest {
 
 /// The test with the query's `NOT` before it.
 pub open spec fn under_not(t: OneTest) -> OneTest {
-    OneTest { nots: if t.nots == 0 {
-        1
-    } else {
-        0
-    }, ..t }
+    OneTest {
+        nots: if t.nots == 0 {
+            1
+        } else {
+            0
+        },
+        ..t
+    }
 }
 
 /// What a condition comes down to where it is one test of a casing once the rules
@@ -1425,6 +1422,7 @@ pub open spec fn one_test(q: Asked, of: Expr) -> Option<OneTest>
                 0 <= j < parts@.len() && j != i ==> folds(q, #[trigger] parts@[j], true) {
             let i = choose|i: int|
                 0 <= i < parts@.len() && one_test(q, #[trigger] parts@[i]) is Some && forall|j: int|
+
                     0 <= j < parts@.len() && j != i ==> folds(q, #[trigger] parts@[j], true);
             one_test(q, parts@[i])
         } else {
@@ -1435,6 +1433,7 @@ pub open spec fn one_test(q: Asked, of: Expr) -> Option<OneTest>
                 0 <= j < parts@.len() && j != i ==> folds(q, #[trigger] parts@[j], false) {
             let i = choose|i: int|
                 0 <= i < parts@.len() && one_test(q, #[trigger] parts@[i]) is Some && forall|j: int|
+
                     0 <= j < parts@.len() && j != i ==> folds(q, #[trigger] parts@[j], false);
             one_test(q, parts@[i])
         } else {
@@ -1449,8 +1448,7 @@ pub open spec fn one_test(q: Asked, of: Expr) -> Option<OneTest>
 pub open spec fn said_again(q: Asked, of: Expr) -> Option<OneTest>
     decreases of, 1nat, 0nat,
 {
-    if exists|column: (Seq<Text>, Text), text: Text| #[trigger]
-        where_left_as(q, of, column, text) {
+    if exists|column: (Seq<Text>, Text), text: Text| #[trigger] where_left_as(q, of, column, text) {
         let (column, text) = choose|column: (Seq<Text>, Text), text: Text| #[trigger]
             where_left_as(q, of, column, text);
         Some(
@@ -3582,10 +3580,8 @@ pub open spec fn row_free(of: Expr) -> bool
         Says::Like(like) => row_free(*like.of) && forall|i: int|
             0 <= i < like.patterns@.len() ==> row_free(#[trigger] like.patterns@[i]),
         Says::Not(x) => row_free(*x),
-        Says::All(parts) => forall|i: int|
-            0 <= i < parts@.len() ==> row_free(#[trigger] parts@[i]),
-        Says::Any(parts) => forall|i: int|
-            0 <= i < parts@.len() ==> row_free(#[trigger] parts@[i]),
+        Says::All(parts) => forall|i: int| 0 <= i < parts@.len() ==> row_free(#[trigger] parts@[i]),
+        Says::Any(parts) => forall|i: int| 0 <= i < parts@.len() ==> row_free(#[trigger] parts@[i]),
         _ => false,
     }
 }
