@@ -99,9 +99,20 @@ sequence-every main[0, 0, 0, 1]: goes
 sequence-every main[0, 1, 0, 1]: goes
 sequence-first-and-last-by-order main[0, 0, 0, 1]: goes
 sequence-first-and-last-by-order main[0, 1, 0, 1]: goes
+sequence-forbidden-after-the-last-row main[0, 0, 0, 1]: goes
+sequence-forbidden-after-the-last-row main[0, 1, 0, 1]: goes
+sequence-forbidden-after-the-last-row main[0, 2, 0, 1]: goes
+sequence-forbidden-before-the-first-row main[0, 0, 0, 1]: goes
+sequence-forbidden-before-the-first-row main[0, 1, 0, 1]: goes
+sequence-forbidden-before-the-first-row main[0, 2, 0, 1]: goes
 sequence-forbidden-between main[0, 0, 0, 1]: goes
 sequence-forbidden-between main[0, 1, 0, 1]: goes
 sequence-forbidden-between main[0, 2, 0, 1]: goes
+sequence-forbidden-between-any-order main[0, 0, 0, 1]: goes
+sequence-forbidden-between-any-order main[0, 1, 0, 1]: goes
+sequence-forbidden-between-any-order main[0, 2, 0, 1]: goes
+sequence-forbidden-own-row main[0, 0, 0, 1]: goes
+sequence-forbidden-own-row main[0, 2, 0, 1]: goes
 sequence-forbidden-ties-apart main[0, 0, 0, 1]: goes
 sequence-forbidden-ties-apart main[0, 1, 0, 1]: goes
 sequence-forbidden-ties-pick-first main[0, 0, 0, 1]: goes
@@ -116,6 +127,8 @@ sequence-key-each main[0, 0, 0, 1]: goes
 sequence-key-each main[0, 1, 0, 1]: goes
 sequence-pending main[0, 0, 0, 1]: goes
 sequence-pending main[0, 1, 0, 1]: goes
+sequence-pending-copies main[0, 0, 0, 0, 1]: goes
+sequence-pending-copies main[0, 1, 0, 0, 1]: goes
 sequence-pending-forbidden-between main[0, 0, 0, 1]: goes
 sequence-pending-forbidden-between main[0, 1, 0, 1]: goes
 sequence-pending-forbidden-between main[0, 2, 0, 1]: goes
@@ -129,10 +142,20 @@ sequence-pending-ruled-out main[0, 2, 0, 1]: goes
 sequence-pending-runs main[0, 0, 0, 1]: goes
 sequence-pending-tie-of-one-event main[0, 0, 0, 1]: goes
 sequence-pending-tie-of-one-event main[0, 1, 0, 1]: goes
+sequence-pending-within-without-a-time main[0, 0, 0, 1]: goes
+sequence-pending-within-without-a-time main[0, 1, 0, 1]: goes
+sequence-pending-within-without-a-time main[0, 2, 0, 1]: goes
+sequence-pick-places-each-row main[0, 0, 0, 0, 1]: goes
+sequence-pick-places-each-row main[0, 1, 0, 0, 1]: goes
 sequence-reuse-no main[0, 0, 0, 1]: goes
 sequence-reuse-no main[0, 1, 0, 1]: goes
+sequence-reuse-times main[0, 0, 0, 0, 1]: goes
 sequence-reuse-yes main[0, 0, 0, 1]: goes
 sequence-reuse-yes main[0, 1, 0, 1]: goes
+sequence-settled-at-exactly-within main[0, 0, 0, 1]: goes
+sequence-settled-at-exactly-within main[0, 1, 0, 1]: goes
+sequence-settled-without-a-time main[0, 0, 0, 1]: goes
+sequence-settled-without-a-time main[0, 1, 0, 1]: goes
 sequence-step-within main[0, 0, 0, 1]: goes
 sequence-step-within main[0, 1, 0, 1]: goes
 sequence-step-within-once main[0, 0, 0, 1]: goes
@@ -145,6 +168,9 @@ sequence-ties-together main[0, 0, 0, 1]: goes
 sequence-ties-together main[0, 1, 0, 1]: goes
 sequence-times-in-any-order main[0, 0, 0, 1]: goes
 sequence-times-in-any-order main[0, 1, 0, 1]: goes
+sequence-times-tied-together main[0, 0, 0, 1]: goes
+sequence-times-tied-together main[0, 1, 0, 1]: goes
+sequence-times-tied-together main[0, 1, 1]: of no filter
 sequence-until-closed main[0, 0, 0, 1]: goes
 sequence-until-closed main[0, 1, 0, 1]: goes
 sequence-until-closed main[0, 3, 1]: goes
