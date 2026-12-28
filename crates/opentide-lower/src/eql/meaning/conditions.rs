@@ -13,7 +13,7 @@ use super::values::{
     all_stars, are_picks, as_double, calc_of, computed, index_finds, index_holds, is_below,
     is_field, is_numeric, literal_in, matches_all, names_a_field, negated, number_written,
     one_text_in, reads, real_literal, run_from, run_reads, run_values, same_number, script_finds,
-    script_holds, signed, to_float, too_long, type_in, zero_signed,
+    script_holds, signed, stops, to_float, too_long, type_in, worked, zero_signed,
 };
 #[cfg(verus_keep_ghost)]
 use super::{Asked, asked, is_float, is_mapped, kind, open_name, read_as, unread, value_of};
@@ -189,23 +189,23 @@ pub open spec fn each(q: Asked, of: Seq<Expr>, picks: Seq<Value>) -> Seq<Value>
     }
 }
 
-/// Whether it is `substring` or `indexOf`, whose places "read as a default" where
-/// they are missing.
-pub open spec fn has_places(of: Expr) -> bool {
-    of.says matches Says::Call { name, args, .. } && (name@ == "substring"@ || name@ == "indexOf"@)
-        && args@.len() >= 2
-}
-
 /// The value of an expression that reads no field that is mapped: `null` where
-/// it names a field, for "a function of a missing value gives null", but for what
-/// a missing place leaves.
+/// it names one, for "a function of a missing value gives null", but where the
+/// value is only a place, at any depth, which "reads as a default".
+/// `length(substring("abc", ?gone)) == 3` holds (measured). One that names no
+/// field is computed when the query is planned: no script stops it.
 pub open spec fn constant(q: Asked, of: Expr) -> Value {
-    if of.says is Null || names_a_field(of) && !has_places(of) {
+    if of.says is Null {
         Value::Missing
     } else {
+        let none = Seq::new(reads(of).len(), |i: int| Value::Missing);
         match literal_in(of) {
             Some(w) => itself(w),
-            None => computed(q, of, Seq::new(reads(of).len(), |i: int| Value::Missing)),
+            None => if !names_a_field(of) && stops(q, of, none, false) {
+                worked(q, of, none)
+            } else {
+                computed(q, of, none)
+            },
         }
     }
 }
