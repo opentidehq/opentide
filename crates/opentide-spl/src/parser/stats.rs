@@ -12,6 +12,8 @@ use super::{eats, lemma_kinds, ready, tried};
 #[cfg(verus_keep_ghost)]
 use crate::grammar as g;
 #[cfg(verus_keep_ghost)]
+use crate::grammar::pipeline as gp;
+#[cfg(verus_keep_ghost)]
 use crate::grammar::stats as gs;
 #[cfg(verus_keep_ghost)]
 use crate::grammar::words as w;
@@ -1351,23 +1353,7 @@ fn aggregate(p: &mut Parser<'_>) -> bool {
     }
 }
 
-#[cfg(verus_keep_ghost)]
-verus! {
-
-/// Whether the command `name`, in lower case, is of the chart family.
-pub(crate) open spec fn chart_name(name: Seq<char>) -> bool {
-    name == "chart"@ || name == "timechart"@ || name == "sichart"@ || name == "sitimechart"@
-}
-
-/// Whether it is `geostats`.
-pub(crate) open spec fn geo_name(name: Seq<char>) -> bool {
-    !chart_name(name) && name == "geostats"@
-}
-
-} // verus!
-
-/// `stats`, `chart`, `geostats` and their variants; `name` is the command in
-/// lower case.
+/// `stats`, `chart`, `geostats` and their variants; `name` is the command.
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -1377,15 +1363,15 @@ pub(crate) open spec fn geo_name(name: Seq<char>) -> bool {
         eats(
             final(p)@,
             old(p)@,
-            gs::stats_command(old(p)@.toks, old(p)@.pos, chart_name(name@), geo_name(name@)),
+            gs::stats_command(old(p)@.toks, old(p)@.pos, gp::charts(name@), gp::geo(name@)),
         ),
         final(p)@.left() < old(p)@.left(),
 )]
 pub(super) fn stats_command(p: &mut Parser<'_>, name: &str) {
     let (family, keyword) =
-        if name == "chart" || name == "timechart" || name == "sichart" || name == "sitimechart" {
+        if is(name, "chart") || is(name, "timechart") || is(name, "sichart") || is(name, "sitimechart") {
             (Family::Chart, K::CHART_KW)
-        } else if name == "geostats" {
+        } else if is(name, "geostats") {
             (Family::Geostats, K::GEOSTATS_KW)
         } else {
             (Family::Stats, K::STATS_KW)

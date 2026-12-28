@@ -37,31 +37,6 @@ broadcast use group_follows;
 
 } // verus!
 
-/// Whether `word` is a command: one with a rule anywhere, or one the catalog
-/// knows. Such a word starts a command, not a field, where both could.
-pub(super) fn is_known_command(word: &str) -> bool {
-    is_rest_command(word)
-        || super::table::is_table_command(word)
-        || is_catalogued(word)
-        || matches!(
-            word,
-            "search"
-                | "where"
-                | "eval"
-                | "tstats"
-                | "mstats"
-                | "stats"
-                | "eventstats"
-                | "streamstats"
-                | "sistats"
-                | "chart"
-                | "timechart"
-                | "sichart"
-                | "sitimechart"
-                | "geostats"
-        )
-}
-
 /// Whether `word` has a rule of its own in this module.
 #[verus_spec(r => ensures r == gr::named(word@))]
 pub(super) fn is_rest_command(word: &str) -> bool {

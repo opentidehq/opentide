@@ -6,11 +6,16 @@
 //! Proved (docs/internal/proofs.md): each function reads the rule of [`crate::grammar`] its
 //! contract names, but for a parse that hits a limit and says so.
 
-use super::{Context, SUBSEARCH_WEIGHT_LEVELS, close, eat, end, is, kind, leaf, on, pipeline, reserved};
+use super::{
+    Context, SUBSEARCH_WEIGHT_LEVELS, begin, close, eat, end, is, is_known_command, kind, leaf, on,
+    pipeline, reserved,
+};
 #[cfg(verus_keep_ghost)]
 use super::{eats, lemma_kinds, ready, tried};
 #[cfg(verus_keep_ghost)]
 use crate::grammar as g;
+#[cfg(verus_keep_ghost)]
+use crate::grammar::pipeline as gp;
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::{CompletedMarker, Marker, Parser};
 #[cfg(verus_keep_ghost)]
@@ -239,44 +244,84 @@ fn starts_term_kind(kind: K) -> bool {
         )
 }
 
-/// Whether a macro at the current token is followed by more terms (then the
-/// stage is a search that starts with the macro; alone, it is the stage).
-pub(super) fn more_terms_after_macro(p: &Parser<'_>) -> bool {
-    starts_term_kind(kind(p, 1))
+/// Whether more of the stage follows the macro at the current token: a term, a reserved word or a
+/// comma. Alone, the macro is the stage.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live(),
+        p@.cut() || r == gp::goes_on(p@.toks, p@.pos),
+)]
+pub(super) fn goes_on_after_macro(p: &Parser<'_>) -> bool {
+    let next = kind(p, 1);
+    starts_term_kind(next) || matches!(next, K::COMMA)
+}
+
+/// Whether what follows the current word makes it a field, at the head of a stage.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live(),
+        p@.cut() || r == gp::heads_comparison(p@.toks, p@.pos + 1),
+)]
+pub(super) fn heads_comparison(p: &Parser<'_>) -> bool {
+    compares(p, 1)
+        || loose(kind(p, 1))
+        || (on(p, 1, K::IDENT) && p.nth_text(1) == "IN" && on(p, 2, K::L_PAREN))
 }
 
 /// Whether a subsearch body that starts here is search terms, not a command:
 /// anything but a bare name or a macro (`[ foo ... ]` runs `foo`; `[ a=1 ]`
 /// searches).
-// unproved(pending #5186)
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live(),
+        p@.cut() || r == gp::bare(p@.toks, p@.pos),
+)]
 pub(super) fn starts_bare_head(p: &Parser<'_>) -> bool {
-    match kind(p, 0) {
-        // A macro followed by more terms starts a search; alone it is a command.
-        K::MACRO_TOKEN => more_terms_after_macro(p),
-        K::IDENT => {
-            if matches!(boolean(p), Some(K::NOT_KW)) || directive(p).is_some() {
-                return true;
-            }
-            if super::rest::is_known_command(super::folded(p.current_text()).as_ref()) {
-                return false;
-            }
-            compares(p, 1)
-                || loose(kind(p, 1))
-                || (on(p, 1, K::IDENT) && p.nth_text(1) == "IN" && on(p, 2, K::L_PAREN))
-        }
-        kind => starts_term_kind(kind),
+    if !on(p, 0, K::IDENT) {
+        return starts_term(p) && !on(p, 0, K::MACRO_TOKEN);
     }
+    matches!(boolean(p), Some(K::NOT_KW))
+        || directive(p).is_some()
+        || heads_comparison(p) && !is_known_command(p.current_text())
 }
 
 /// `search [expression]`.
-// unproved(pending #5186)
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, g::search(old(p)@.toks, old(p)@.pos + 1, false, false)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 9nat,
+)]
 pub(super) fn search_command(p: &mut Parser<'_>) {
-    let m = p.start();
-    p.bump_as(K::SEARCH_KW.raw());
+    let m = begin(p, K::SEARCH_KW);
     if starts_expression(p) {
         search_expression_plain(p);
     }
-    m.complete(p, K::SEARCH_COMMAND.raw());
+    end(p, m, K::SEARCH_COMMAND);
+}
+
+/// A macro that stands for a command, and what follows it: what its expansion makes of that, only
+/// the macro says, so it is read as terms.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, g::search(old(p)@.toks, old(p)@.pos, false, false)),
+    decreases old(p)@.left(), 8nat,
+)]
+pub(super) fn macro_stage(p: &mut Parser<'_>) {
+    search_expression(p, K::MACRO_STAGE, false, false);
 }
 
 /// Terms with no `search` keyword. A query's first stage may start with a

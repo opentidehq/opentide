@@ -12,9 +12,11 @@ pub(crate) mod table;
 
 #[cfg(verus_keep_ghost)]
 use crate::grammar as g;
+#[cfg(verus_keep_ghost)]
+use crate::grammar::pipeline as gp;
 use crate::lexer::lex;
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
-use opentide_parse::{CompletedMarker, Grammar, Input, Parse, Marker, Parser, build};
+use opentide_parse::{CompletedMarker, Grammar, Input, Marker, Parse, Parser, TokenSet, build};
 #[cfg(verus_keep_ghost)]
 use opentide_parse::{Cursor, Tok, group_follows};
 use vstd::prelude::*;
@@ -42,7 +44,8 @@ pub const GRAMMAR: Grammar = Grammar {
 };
 
 /// Where a pipeline is: the query, or the body of a `[ ... ]`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[verus_verify]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Context {
     Query,
     Subsearch,
@@ -82,10 +85,6 @@ fn ends_in_an_escape(input: &Input<'_>) -> bool {
                     K::COMMENT | K::STRING_TOKEN | K::ERROR_TOKEN
                 )
             })
-}
-
-pub(super) fn at(p: &mut Parser<'_>, kind: K) -> bool {
-    p.at(kind.raw())
 }
 
 /// Whether the current token is the name `text` (no expected-set update).
@@ -278,115 +277,233 @@ pub(super) fn close(p: &mut Parser<'_>, kind: K, missing: &str) {
     }
 }
 
+/// The kinds a stage that cannot be read is skipped to: in a query, and in a subsearch.
+#[verus_spec(ensures true)]
+const PIPES: TokenSet = K::set(&[K::PIPE]);
+#[verus_spec(ensures true)]
+const PIPE_OR_BRACKET: TokenSet = K::set(&[K::PIPE, K::R_BRACKET]);
+
+/// Whether the pipeline ends here: at the end of the query, and at the `]` of a subsearch.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        !r ==> p@.live(),
+        p@.cut() || r == gp::ends(p@.toks, p@.pos, ctx is Subsearch),
+)]
+fn at_end(p: &Parser<'_>, ctx: Context) -> bool {
+    proof! {
+        reveal(lexed);
+    }
+    p.at_eof() || matches!(ctx, Context::Subsearch) && on(p, 0, K::R_BRACKET)
+}
+
 /// A pipeline: stages between pipes. A leading pipe is allowed; so is a
 /// trailing one in the query (Splunk ignores an empty last stage), not in a
 /// subsearch, and an empty stage anywhere else is an error.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(
+            old(p)@,
+            gp::pipeline(old(p)@.toks, old(p)@.pos, ctx is Subsearch),
+        ),
+    decreases old(p)@.left(), 45nat,
+)]
 pub(super) fn pipeline(p: &mut Parser<'_>, ctx: Context) {
     let m = p.start();
-    let piped = p.eat(K::PIPE.raw());
+    let piped = eat(p, K::PIPE);
     first_stage(p, ctx, piped);
-    loop {
-        if p.at_eof() || (ctx == Context::Subsearch && at(p, K::R_BRACKET)) {
-            break;
-        }
-        if at(p, K::PIPE) {
-            p.bump();
-            if p.at_eof() || (ctx == Context::Subsearch && at(p, K::R_BRACKET)) {
-                if ctx == Context::Subsearch {
-                    p.error("missing a command after `|`");
-                }
-                break;
-            }
-            command_stage(p, false);
-        } else {
-            // Something a stage cannot continue with: a stray `)` or `]`, a
-            // term after a command that takes none.
-            let stop = if ctx == Context::Subsearch {
-                const { K::set(&[K::PIPE, K::R_BRACKET]) }
-            } else {
-                const { K::set(&[K::PIPE]) }
-            };
-            p.err_until("unexpected token", stop);
-        }
+    stages(p, ctx);
+    end(p, m, K::PIPELINE);
+}
+
+/// The stages after the first one, each with its pipe.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, gp::stages(old(p)@.toks, old(p)@.pos, ctx is Subsearch)),
+    decreases old(p)@.left(), 44nat,
+)]
+fn stages(p: &mut Parser<'_>, ctx: Context) {
+    proof_decl! {
+        let ghost begun = p@;
+        let ghost t = p@.toks;
+        let ghost whole = gp::stages(t, p@.pos, ctx is Subsearch);
     }
-    m.complete(p, K::PIPELINE.raw());
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            begun == old(p)@,
+            t == begun.toks,
+            whole == gp::stages(t, begun.pos, ctx is Subsearch),
+            p@.follows(begun),
+            p@.level(begun),
+            p@.left() <= begun.left(),
+            p@.cut() || if p@.errors == begun.errors {
+                whole == gp::stages(t, p@.pos, ctx is Subsearch)
+            } else {
+                p@.errors.len() > begun.errors.len() && whole is None
+            },
+        decreases p@.left(),
+    ))]
+    while !at_end(p, ctx) {
+        stage(p, ctx);
+    }
+}
+
+/// One pipe and the stage after it, which may be missing at the end of a query.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        old(p)@.cut() || !gp::ends(old(p)@.toks, old(p)@.pos, ctx is Subsearch),
+    ensures
+        ready(*final(p)),
+        final(p)@.left() < old(p)@.left(),
+        eats(final(p)@, old(p)@, gp::stage(old(p)@.toks, old(p)@.pos, ctx is Subsearch)),
+    decreases old(p)@.left(), 43nat,
+)]
+fn stage(p: &mut Parser<'_>, ctx: Context) {
+    if !eat(p, K::PIPE) {
+        // Something a stage cannot go on with: a stray `)` or `]`, a term after a command that
+        // takes none.
+        p.err_until(
+            "unexpected token",
+            match ctx {
+                Context::Query => PIPES,
+                Context::Subsearch => PIPE_OR_BRACKET,
+            },
+        );
+    } else if !at_end(p, ctx) {
+        command_stage(p, false);
+    } else if matches!(ctx, Context::Subsearch) {
+        p.error("missing a command after `|`");
+    }
 }
 
 /// The first stage. With no leading pipe, a query's first stage is search
 /// terms (`tstats count` searches for the word `tstats`); after a pipe it is
 /// a command. A subsearch's body runs a leading word as a command and takes
 /// anything else as terms.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(
+            old(p)@,
+            gp::first_stage(old(p)@.toks, old(p)@.pos, ctx is Subsearch, piped),
+        ),
+    decreases old(p)@.left(), 44nat,
+)]
 fn first_stage(p: &mut Parser<'_>, ctx: Context, piped: bool) {
-    if p.at_eof() || (ctx == Context::Subsearch && at(p, K::R_BRACKET)) {
+    let sub = matches!(ctx, Context::Subsearch);
+    if at_end(p, ctx) {
         p.error("expected a command or a search");
-        return;
-    }
-    if piped && ctx == Context::Query {
-        if at(p, K::MACRO_TOKEN) && search::more_terms_after_macro(p) {
-            search::bare_search(p);
-        } else {
-            command_stage(p, true);
-        }
-        return;
-    }
-    match ctx {
-        Context::Query => {
-            if at_word(p, "search") {
-                search::search_command(p);
-            } else if at(p, K::MACRO_TOKEN) && !search::more_terms_after_macro(p) {
-                search::macro_call(p);
-            } else {
-                search::bare_search(p);
-            }
-        }
-        Context::Subsearch => {
-            if search::starts_bare_head(p) {
-                search::bare_search(p);
-            } else {
-                command_stage(p, true);
-            }
-        }
+    } else if sub && search::starts_bare_head(p) {
+        search::bare_search(p);
+    } else if sub || piped {
+        command_stage(p, true);
+    } else if at_word(p, "search") && !search::heads_comparison(p) {
+        search::search_command(p);
+    } else if on(p, 0, K::MACRO_TOKEN) && !search::goes_on_after_macro(p) {
+        search::macro_call(p);
+    } else {
+        search::bare_search(p);
     }
 }
 
-/// The commands of the stats family.
-const STATS_COMMANDS: [&str; 9] = [
-    "stats",
-    "eventstats",
-    "streamstats",
-    "sistats",
-    "chart",
-    "timechart",
-    "sichart",
-    "sitimechart",
-    "geostats",
-];
-
-/// A stage after a pipe: a command, or a macro that stands for one.
+/// A stage after a pipe: a command, or a macro that stands for one or for its start.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gp::command(old(p)@.toks, old(p)@.pos, first)),
+    decreases old(p)@.left(), 43nat,
+)]
 fn command_stage(p: &mut Parser<'_>, first: bool) {
-    if at(p, K::MACRO_TOKEN) {
-        search::macro_call(p);
-    } else if at(p, K::IDENT) && !reserved(p) {
-        let name = folded(p.current_text());
-        match name.as_ref() {
-            "search" => search::search_command(p),
-            "where" => expr::where_command(p),
-            "eval" => expr::eval_command(p),
-            "tstats" | "mstats" => stats::tstats_command(p),
-            name if STATS_COMMANDS.contains(&name) => stats::stats_command(p, name),
-            name if table::is_table_command(name) => table::command(p, name),
-            name if rest::is_rest_command(name) => rest::command(p, name, first),
-            name => rest::catalog_or_unknown(p, name),
-        }
-    } else {
-        let stop = const { K::set(&[K::PIPE, K::R_BRACKET]) };
-        if p.at_eof() || stop.contains(p.current()) {
-            // An empty stage: the error, with no empty node.
-            p.error("expected a command");
+    if on(p, 0, K::MACRO_TOKEN) {
+        if search::goes_on_after_macro(p) {
+            search::macro_stage(p);
         } else {
-            p.err_until("expected a command", stop);
+            search::macro_call(p);
         }
+    } else if on(p, 0, K::IDENT) && !reserved(p) {
+        let name = p.current_text();
+        named_command(p, name, first);
+    } else if at_end(p, Context::Subsearch) || on(p, 0, K::PIPE) {
+        // An empty stage: the error, with no empty node.
+        p.error("expected a command");
+    } else {
+        p.err_until("expected a command", PIPE_OR_BRACKET);
     }
+}
+
+/// The command `name`, which is the current token.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        old(p)@.cut() || g::on(old(p)@.toks, old(p)@.pos, K::IDENT) && name@ == old(p)@.toks[old(p)@.pos].text,
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gp::named(old(p)@.toks, old(p)@.pos, first)),
+    decreases old(p)@.left(), 42nat,
+)]
+fn named_command(p: &mut Parser<'_>, name: &str, first: bool) {
+    if is(name, "search") {
+        search::search_command(p);
+    } else if is(name, "where") {
+        expr::where_command(p);
+    } else if is(name, "eval") {
+        expr::eval_command(p);
+    } else if is(name, "tstats") || is(name, "mstats") {
+        stats::tstats_command(p);
+    } else if is_stats_command(name) {
+        stats::stats_command(p, name);
+    } else if table::is_table_command(name) {
+        table::command(p, name);
+    } else if rest::is_rest_command(name) {
+        rest::command(p, name, first);
+    } else {
+        rest::catalog_or_unknown(p, name);
+    }
+}
+
+/// Whether `word` is a command of the stats family.
+#[verus_spec(r => ensures r == gp::aggregates(word@))]
+fn is_stats_command(word: &str) -> bool {
+    is(word, "stats")
+        || is(word, "timechart")
+        || is(word, "chart")
+        || is(word, "eventstats")
+        || is(word, "streamstats")
+        || is(word, "geostats")
+        || is(word, "sistats")
+        || is(word, "sichart")
+        || is(word, "sitimechart")
+}
+
+/// Whether `word` is a command: one with a rule anywhere, or one the catalog
+/// knows. Such a word starts a command, not a field, where both could.
+#[verus_spec(r => ensures r == gp::known(word@))]
+fn is_known_command(word: &str) -> bool {
+    is(word, "search")
+        || is(word, "where")
+        || is(word, "eval")
+        || is(word, "tstats")
+        || is(word, "mstats")
+        || is_stats_command(word)
+        || table::is_table_command(word)
+        || rest::is_rest_command(word)
+        || rest::is_catalogued(word)
 }
 
 // The contract: what the code above is proved against, with `crate::grammar`. Ghost only, erased

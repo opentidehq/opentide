@@ -2,7 +2,7 @@
 
 use super::stats::{stats_command, tstats_command};
 use super::{
-    assignments, condition, directive, exactly, compares, left, loose, on, onward, reserved, rest, search,
+    ahead, assignments, condition, directive, exactly, compares, left, loose, on, onward, reserved, rest, search,
     spells, starts_term, table, word,
 };
 use crate::syntax::SyntaxKind as K;
@@ -17,6 +17,11 @@ pub open spec fn charts(text: Seq<char>) -> bool {
         text,
         "sitimechart"@,
     )
+}
+
+/// Whether `text` is `geostats`.
+pub open spec fn geo(text: Seq<char>) -> bool {
+    !charts(text) && spells(text, "geostats"@)
 }
 
 /// Whether `text` is a command of the stats family.
@@ -80,7 +85,7 @@ pub open spec fn named(t: Seq<Tok>, i: int, first: bool) -> Option<int>
     } else if spells(name, "tstats"@) || spells(name, "mstats"@) {
         tstats_command(t, i)
     } else if aggregates(name) {
-        stats_command(t, i, charts(name), spells(name, "geostats"@))
+        stats_command(t, i, charts(name), geo(name))
     } else if table::named(name) {
         table::command(t, i)
     } else if rest::named(name) {
@@ -119,28 +124,42 @@ pub open spec fn first_stage(t: Seq<Tok>, i: int, sub: bool, piped: bool) -> Opt
         command(t, i, true)
     } else if word(t, i, "search"@) && !heads_comparison(t, i + 1) {
         search(t, i + 1, false, false)
+    } else if on(t, i, K::MACRO_TOKEN) && !goes_on(t, i) {
+        Some(i + 1)
     } else {
         search(t, i, false, false)
     }
 }
 
-/// `("|" stage)* "|"?`, after a stage. Splunk skips an empty last stage, but in a subsearch.
+/// `"|" command?`, after a stage that ended before the pipeline does. Splunk skips an empty last
+/// stage, but in a subsearch.
+pub open spec fn stage(t: Seq<Tok>, i: int, sub: bool) -> Option<int>
+    decreases left(t, i), 43nat,
+{
+    if !on(t, i, K::PIPE) {
+        None
+    } else if !ends(t, i + 1, sub) {
+        command(t, i + 1, false)
+    } else if sub {
+        None
+    } else {
+        Some(i + 1)
+    }
+}
+
+/// `stage*`, to the end of the pipeline.
 pub open spec fn stages(t: Seq<Tok>, i: int, sub: bool) -> Option<int>
-    decreases left(t, i), 0nat,
+    decreases left(t, i), 44nat,
 {
     if ends(t, i, sub) {
         Some(i)
-    } else if !on(t, i, K::PIPE) {
-        None
-    } else if ends(t, i + 1, sub) {
-        if sub {
-            None
-        } else {
-            Some(i + 1)
-        }
     } else {
-        match onward(i + 1, command(t, i + 1, false)) {
-            Some(e) => stages(t, e, sub),
+        match stage(t, i, sub) {
+            Some(e) => if ahead(t, i, e) {
+                stages(t, e, sub)
+            } else {
+                None
+            },
             None => None,
         }
     }
