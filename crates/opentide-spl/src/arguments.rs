@@ -120,7 +120,12 @@ fn command_word(node: &SyntaxNode) -> Cow<'_, str> {
 ///
 /// Read from the green tree, which makes no cursor for a node or a token.
 fn plain(node: &SyntaxNode) -> Cow<'_, str> {
-    let green = node.green();
+    plain_text(node.green())
+}
+
+/// [`plain`] in the green tree.
+// unproved(pending #5394)
+fn plain_text(green: &GreenNodeData) -> Cow<'_, str> {
     let mut children = green.children();
     if let (Some(NodeOrToken::Token(only)), None) = (children.next(), children.next()) {
         return Cow::Borrowed(shown_part(only));
@@ -1609,41 +1614,70 @@ fn twice(items: &[Item], word: &str, family: Family) -> Option<Finding> {
 
 // ------------------------------------------------------- the other commands
 
-/// The options of a command that takes fields: `name`, its parts, and where it is. `delim` of
-/// `makemv` is a keyword, with no node of its own.
+/// Whether a part of `green` is of a kind `wanted`. It walks the green tree, which allocates nothing.
 // unproved(pending #5394)
-fn own_options(node: &SyntaxNode) -> Vec<(String, TextRange, Vec<SyntaxElement>)> {
+fn has_part(green: &GreenNodeData, wanted: impl Fn(K) -> bool) -> bool {
+    green
+        .children()
+        .any(|part| wanted(Lang::kind_from_raw(part.kind())))
+}
+
+/// An option of a command that takes fields.
+struct OwnOption<'a> {
+    /// Its name, in lower case.
+    name: Cow<'a, str>,
+    at: TextRange,
+    /// Whether a blank is beside its `=`.
+    spaced: bool,
+}
+
+/// The options of a command that takes fields. `delim` of `makemv` is a keyword, with no node of its
+/// own. It walks the green tree: a node made for each part would cost as much as the check.
+// unproved(pending #5394)
+fn own_options(node: &SyntaxNode) -> Vec<OwnOption<'_>> {
     let mut found = Vec::new();
-    for child in node.children_with_tokens() {
-        match child {
+    let mut parts = node.green().children();
+    let mut start = node.text_range().start();
+    while let Some(part) = parts.next() {
+        let from = start;
+        start += part.text_len();
+        match part {
             NodeOrToken::Node(option)
-                if matches!(option.kind(), K::COMMAND_OPTION | K::DEDUP_OPTION) =>
+                if matches!(
+                    Lang::kind_from_raw(option.kind()),
+                    K::COMMAND_OPTION | K::DEDUP_OPTION
+                ) =>
             {
-                found.push((
-                    option_name(&option).to_ascii_lowercase(),
-                    option.text_range(),
-                    option.children_with_tokens().collect(),
-                ));
+                let name = match name_of_option(option) {
+                    Cow::Borrowed(name) => lowercase(name),
+                    Cow::Owned(name) => Cow::Owned(name.to_ascii_lowercase()),
+                };
+                found.push(OwnOption {
+                    name,
+                    at: TextRange::new(from, start),
+                    spaced: blank_beside_eq(option.children().map(kind_of)),
+                });
             }
-            NodeOrToken::Token(word) if word.kind() == K::DELIM_KW => {
-                let mut end = word.text_range().end();
-                let mut parts = Vec::new();
-                for part in std::iter::successors(word.next_sibling_or_token(), |part| {
-                    part.next_sibling_or_token()
-                }) {
-                    let is_value = part.as_node().is_some();
-                    // Another word: this one has no value.
-                    if !is_value && part.kind() != K::EQ && !is_blank(&part) {
-                        break;
-                    }
-                    end = part.text_range().end();
-                    parts.push(part);
-                    if is_value {
-                        break;
-                    }
-                }
-                let range = TextRange::new(word.text_range().start(), end);
-                found.push((word.text().to_ascii_lowercase(), range, parts));
+            NodeOrToken::Token(word) if Lang::kind_from_raw(word.kind()) == K::DELIM_KW => {
+                // Up to its value, or to another word: then it has no value.
+                let mut value = false;
+                let rest = parts.clone().take_while(|part| {
+                    let goes_on = !value
+                        && (part.as_node().is_some()
+                            || kind_of(*part) == K::EQ
+                            || is_blank(kind_of(*part)));
+                    value |= part.as_node().is_some();
+                    goes_on
+                });
+                let (kinds, len) = rest.fold((Vec::new(), start), |(mut kinds, end), part| {
+                    kinds.push(kind_of(part));
+                    (kinds, end + part.text_len())
+                });
+                found.push(OwnOption {
+                    name: lowercase(word.text()),
+                    at: TextRange::new(from, len),
+                    spaced: blank_beside_eq(kinds.into_iter()),
+                });
             }
             _ => {}
         }
@@ -1651,39 +1685,75 @@ fn own_options(node: &SyntaxNode) -> Vec<(String, TextRange, Vec<SyntaxElement>)
     found
 }
 
+/// The kind of a part of the green tree.
+// unproved(pending #5394)
+fn kind_of(part: NodeOrToken<&GreenNodeData, &GreenTokenData>) -> K {
+    Lang::kind_from_raw(part.kind())
+}
+
+/// Whether an `=` of `parts` has a blank before or after it.
+// unproved(pending #5394)
+fn blank_beside_eq(parts: impl Iterator<Item = K>) -> bool {
+    let mut before = None;
+    for part in parts {
+        if before.is_some_and(|b| (b == K::EQ && is_blank(part)) || (is_blank(b) && part == K::EQ))
+        {
+            return true;
+        }
+        before = Some(part);
+    }
+    false
+}
+
 /// What Splunk refuses of an option whatever it is: one the command does not `take` (all of them,
 /// where that is empty), one given twice, and one with a blank beside its `=`, which Splunk reads
 /// as several words.
 // unproved(pending #5394)
 fn wrong_option(node: &SyntaxNode, takes: &[&str]) -> Option<Finding> {
+    wrong_among(node, &own_options(node), takes)
+}
+
+/// [`wrong_option`] of the `options` read already.
+// unproved(pending #5394)
+fn wrong_among(node: &SyntaxNode, options: &[OwnOption<'_>], takes: &[&str]) -> Option<Finding> {
     let mut seen = BTreeSet::new();
-    for (name, range, parts) in own_options(node) {
-        if templated(&name) {
+    for option in options {
+        let name = &*option.name;
+        if templated(name) {
             continue;
         }
-        let shown_name = quoted(&name);
-        let spaced = parts
-            .windows(2)
-            .any(|pair| pair.iter().any(|p| p.kind() == K::EQ) && pair.iter().any(is_blank));
-        let message = if !takes.is_empty() && !takes.contains(&name.as_str()) {
-            format!("`{}` takes no option `{shown_name}`", command_word(node))
-        } else if spaced {
-            format!("leave no blank beside the `=` of `{shown_name}`")
-        } else if seen.contains(&name) {
-            format!("write the option `{shown_name}` once")
+        let message = if !takes.is_empty() && !takes.contains(&name) {
+            format!(
+                "`{}` takes no option `{}`",
+                command_word(node),
+                quoted(name)
+            )
+        } else if option.spaced {
+            format!("leave no blank beside the `=` of `{}`", quoted(name))
+        } else if options.len() > 1 && !seen.insert(name) {
+            format!("write the option `{}` once", quoted(name))
         } else {
-            seen.insert(name);
             continue;
         };
-        return Some(Finding::new(message, range));
+        return Some(Finding::new(message, option.at));
     }
     None
 }
 
-/// Whether an element separates two words.
+/// Whether a part separates two words.
 // unproved(pending #5394)
-fn is_blank(element: &SyntaxElement) -> bool {
-    matches!(element.kind(), K::WHITESPACE | K::COMMENT)
+fn is_blank(kind: K) -> bool {
+    matches!(kind, K::WHITESPACE | K::COMMENT)
+}
+
+/// Whether two parts of `node` touch, as in `a"b"`, which is one name in two nodes.
+// unproved(pending #5394)
+fn has_glued_parts(node: &SyntaxNode) -> bool {
+    let mut after_node = false;
+    node.green().children().any(|part| {
+        let is_node = part.as_node().is_some();
+        std::mem::replace(&mut after_node, is_node) && is_node
+    })
 }
 
 /// Whether a node touches another one: `a"b"` is one name in two nodes.
@@ -1695,15 +1765,16 @@ fn is_part(node: &SyntaxNode) -> bool {
         .any(|beside| beside.as_node().is_some())
 }
 
-/// `dedup a a` and `fillnull a a`: a field twice.
+/// `dedup a a` and `fillnull a a`: a field twice. `children` are the command's.
 // unproved(pending #5394)
-fn field_twice(node: &SyntaxNode) -> Option<Finding> {
+fn field_twice(node: &SyntaxNode, children: &[SyntaxNode]) -> Option<Finding> {
+    let glued = has_glued_parts(node);
+    let fields = children.iter().filter(|child| {
+        matches!(child.kind(), K::IDENTIFIER | K::STR | K::GLOB) && !(glued && is_part(child))
+    });
     let mut seen = BTreeSet::new();
-    for child in node.children() {
-        if !matches!(child.kind(), K::IDENTIFIER | K::STR | K::GLOB) || is_part(&child) {
-            continue;
-        }
-        let name = plain(&child).into_owned();
+    for child in fields {
+        let name = plain(child);
         if seen.contains(&name) {
             return Some(Finding::new(
                 format!(
@@ -1722,40 +1793,42 @@ fn field_twice(node: &SyntaxNode) -> Option<Finding> {
 /// `dedup a a`: a field twice; `dedup 0 a`: a number that keeps nothing.
 // unproved(pending #5394)
 fn dedup(node: &SyntaxNode) -> Option<Finding> {
-    if let Some(number) = node.children().find(|n| n.kind() == K::NUMBER)
-        && !is_positive(&plain(&number))
+    let children: Vec<SyntaxNode> = node.children().collect();
+    if let Some(number) = children.iter().find(|n| n.kind() == K::NUMBER)
+        && !is_positive(&plain(number))
     {
         return Some(Finding::new(
             format!(
                 "`dedup {}` keeps nothing: the number must be 1 or more",
-                plain(&number)
+                plain(number)
             ),
             number.text_range(),
         ));
     }
-    field_twice(node)
+    field_twice(node, &children)
         .or_else(|| wrong_option(node, &[]))
         .or_else(|| {
-            node.children()
+            children
+                .iter()
                 .filter(|n| n.kind() == K::DEDUP_OPTION)
-                .find_map(|n| not_boolean(&n))
+                .find_map(not_boolean)
         })
 }
 
 /// `sort limit=x a`, and `sort num( a)`, where the blank ends the key.
 // unproved(pending #5394)
 fn sort(node: &SyntaxNode) -> Option<Finding> {
-    wrong_option(node, &[])
+    if let Some(found) = wrong_option(node, &[]) {
+        return Some(found);
+    }
+    node.children()
+        .filter(|n| n.kind() == K::COMMAND_OPTION && option_name(n).eq_ignore_ascii_case("limit"))
+        .find_map(|n| not_whole(&n, 0))
         .or_else(|| {
             node.children()
                 .filter(|n| {
-                    n.kind() == K::COMMAND_OPTION && option_name(n).eq_ignore_ascii_case("limit")
+                    n.kind() == K::SORT_ITEM && has_part(n.green(), |k| k == K::FUNCTION_CALL)
                 })
-                .find_map(|n| not_whole(&n, 0))
-        })
-        .or_else(|| {
-            node.children()
-                .filter(|n| n.kind() == K::SORT_ITEM)
                 .filter_map(|item| item.children().find(|n| n.kind() == K::FUNCTION_CALL))
                 .find_map(|key| several_words(&key))
         })
@@ -1767,7 +1840,7 @@ fn sort(node: &SyntaxNode) -> Option<Finding> {
 fn several_words(key: &SyntaxNode) -> Option<Finding> {
     let split = key
         .descendants_with_tokens()
-        .any(|part| is_blank(&part) || part.kind() == K::COMMA);
+        .any(|part| is_blank(part.kind()) || part.kind() == K::COMMA);
     let empty = key.children().count() < 2;
     (split || empty).then(|| {
         Finding::new(
@@ -1783,7 +1856,8 @@ fn several_words(key: &SyntaxNode) -> Option<Finding> {
 /// `fillnull k=v`, `fillnull a a`.
 // unproved(pending #5394)
 fn fillnull(node: &SyntaxNode) -> Option<Finding> {
-    wrong_option(node, &["value"]).or_else(|| field_twice(node))
+    wrong_option(node, &["value"])
+        .or_else(|| field_twice(node, &node.children().collect::<Vec<_>>()))
 }
 
 /// `mvexpand k=v a`, `mvexpand a limit=x`, `mvexpand 'a b'`.
@@ -1812,18 +1886,22 @@ fn mvexpand(node: &SyntaxNode) -> Option<Finding> {
 /// `makemv k=v a`, `makemv delim="," tokenizer="(.)" a`.
 // unproved(pending #5394)
 fn makemv(node: &SyntaxNode) -> Option<Finding> {
-    if let Some(found) = wrong_option(node, &["delim", "tokenizer", "allowempty", "setsv"]) {
+    let options = own_options(node);
+    let takes = ["delim", "tokenizer", "allowempty", "setsv"];
+    if let Some(found) = wrong_among(node, &options, &takes) {
         return Some(found);
     }
-    let options = own_options(node);
-    let has = |name: &str| options.iter().find(|(n, ..)| n == name);
+    let has = |name: &str| options.iter().find(|option| option.name == name);
     if has("delim").is_some()
-        && let Some((_, range, _)) = has("tokenizer")
+        && let Some(tokenizer) = has("tokenizer")
     {
         return Some(Finding::new(
             "`makemv` splits by `delim` or by `tokenizer`, not by both".to_owned(),
-            *range,
+            tokenizer.at,
         ));
+    }
+    if has("allowempty").or_else(|| has("setsv")).is_none() {
+        return None;
     }
     node.children()
         .filter(|n| {
@@ -2058,7 +2136,13 @@ fn catalog(node: &SyntaxNode) -> Option<Finding> {
 }
 
 fn option_name(option: &SyntaxNode) -> Cow<'_, str> {
-    let mut parts = option.green().children();
+    name_of_option(option.green())
+}
+
+/// [`option_name`] in the green tree.
+// unproved(pending #5394)
+fn name_of_option(option: &GreenNodeData) -> Cow<'_, str> {
+    let mut parts = option.children();
     let only = match parts.next() {
         Some(NodeOrToken::Node(name)) => {
             let mut tokens = name.children();
@@ -2080,7 +2164,7 @@ fn option_name(option: &SyntaxNode) -> Cow<'_, str> {
             Cow::Borrowed(shown_part(only))
         }
         _ => Cow::Owned(
-            plain(option)
+            plain_text(option)
                 .split_once('=')
                 .map_or_else(String::new, |(name, _)| name.to_owned()),
         ),
