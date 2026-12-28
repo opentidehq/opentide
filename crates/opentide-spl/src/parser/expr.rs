@@ -755,7 +755,7 @@ pub(super) fn item(p: &mut Parser<'_>) {
     ensures
         ready(*final(p)),
         final(p)@.reads(old(p)@, g::equated(old(p)@.toks, old(p)@.pos)),
-    decreases old(p)@.left(), 19nat,
+    decreases old(p)@.left(), 17nat,
 )]
 fn equated(p: &mut Parser<'_>) {
     if eat(p, K::EQ) {
@@ -774,7 +774,7 @@ fn equated(p: &mut Parser<'_>) {
     ensures
         ready(*final(p)),
         eats(final(p)@, old(p)@, g::assigned(old(p)@.toks, old(p)@.pos)),
-    decreases old(p)@.left(), 20nat,
+    decreases old(p)@.left(), 18nat,
 )]
 fn assigned(p: &mut Parser<'_>) {
     let named = match kind(p, 0) {
@@ -792,6 +792,24 @@ fn assigned(p: &mut Parser<'_>) {
     }
 }
 
+/// An assignment, a `-` glued to its name included.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, g::assignment(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 19nat,
+)]
+fn signed(p: &mut Parser<'_>) {
+    // `-time = _time`: a `-` glued to the name is part of it (ESCU's o365
+    // searches, #4030); `- time` is not.
+    if on(p, 0, K::MINUS) && on(p, 1, K::IDENT) && on(p, 2, K::EQ) && p.touches(0) {
+        p.bump();
+    }
+    assigned(p);
+}
+
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -802,12 +820,7 @@ fn assigned(p: &mut Parser<'_>) {
 )]
 fn assignment(p: &mut Parser<'_>) {
     let m = p.start();
-    // `-time = _time`: a `-` glued to the name is part of it (ESCU's o365
-    // searches, #4030); `- time` is not.
-    if on(p, 0, K::MINUS) && on(p, 1, K::IDENT) && on(p, 2, K::EQ) && p.touches(0) {
-        p.bump();
-    }
-    assigned(p);
+    signed(p);
     m.complete(p, K::ASSIGNMENT.raw());
 }
 

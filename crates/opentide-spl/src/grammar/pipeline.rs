@@ -2,8 +2,8 @@
 
 use super::stats::{stats_command, tstats_command};
 use super::{
-    ahead, assignments, condition, directive, exactly, compares, left, loose, on, onward, reserved, rest, search,
-    spells, starts_term, table, word,
+    ahead, assignments, compares, condition, directive, exactly, left, loose, on, onward, reserved,
+    rest, search, spells, starts_term, table, word,
 };
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::Tok;

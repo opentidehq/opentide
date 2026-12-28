@@ -1912,6 +1912,7 @@ fn restricted(p: &mut Parser<'_>) {
 }
 
 /// The data model of `tstats`, its `where` and its `by`.
+#[cfg_attr(verus_keep_ghost, verus_verify(spinoff_prover))]
 #[verus_spec(
     requires
         ready(*old(p)),
