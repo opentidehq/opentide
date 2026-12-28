@@ -9,6 +9,8 @@ use std::net::{IpAddr, Ipv6Addr};
 use opentide_esql::reading::{Compare, Expr, Says, Sign};
 use opentide_mir::Kind as Is;
 
+#[cfg(verus_keep_ghost)]
+use super::among_proof::lemma_proved_among;
 use super::cased::is_plain;
 use super::compared::boolean_written;
 #[cfg(verus_keep_ghost)]
@@ -111,7 +113,13 @@ impl Lower<'_> {
                 self.comparison(expr, *operator, left, right, under_not, stands)
             }
             Says::In(..) | Says::InQuery(..) | Says::InTuples(..) => {
-                self.one_of(expr, under_not, stands)
+                let of = self.one_of(expr, under_not, stands);
+                proof! {
+                    if proved(*expr) {
+                        lemma_proved_among(*expr, Stands { under_not, ..stands });
+                    }
+                }
+                of
             }
             Says::IsNull(operand, not) => {
                 let of = self.value(operand, stands);
