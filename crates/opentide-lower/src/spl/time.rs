@@ -129,6 +129,11 @@ impl Lowering<'_> {
     /// The time `earliest=` or `latest=` gives.
     // unproved(pending #5244)
     pub(super) fn moment(&mut self, of: &str) -> Option<Term> {
+        // With a sign and no unit, it is so many seconds from now.
+        let signed = of.strip_prefix(['+', '-']);
+        if signed.is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit())) {
+            return self.relative(Term::now(), &format!("{of}s"));
+        }
         if let Ok(seconds) = of.parse::<i64>() {
             // `earliest=1` is the usual way to write "from the start".
             return seconds
