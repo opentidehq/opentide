@@ -127,7 +127,8 @@ pub open spec fn before_events() -> Asked {
 /// of `aAbB0 éz😀｡`, whole numbers and doubles with and without a sign, up to `2^63 - 1`
 /// and `1e308`), each asked as `any where c` and `any where not (c)`, 1,904 are as
 /// `constants` says and 77 are orders of a text with a character above U+FFFF (`paired`);
-/// 19 Elasticsearch refuses, as it refuses `-4.9e-324` (`double overflow`).
+/// Elasticsearch refuses 19: 13 write `\u00e9`, which EQL does not read, and 6 `-4.9e-324`
+/// (`double overflow`).
 pub open spec fn compared(left: Expr, sign: Sign, right: Expr) -> Settled {
     let q = before_events();
     match constants(q, constant(q, left), sign, constant(q, right)) {
