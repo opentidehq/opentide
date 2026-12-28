@@ -846,3 +846,102 @@ fn call_reads_more(profile: &Profile, call: &Call) -> bool {
 fn str_is(a: &str, b: &str) -> bool {
     a == b
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+
+    /// Every box of the module of a rule.
+    fn boxes(rule: &str) -> Vec<Value> {
+        fn gather(of: &Value, out: &mut Vec<Value>) {
+            match of {
+                Value::Object(members) => {
+                    if members.contains_key("box") {
+                        out.push(of.clone());
+                    }
+                    members.values().for_each(|v| gather(v, out));
+                }
+                Value::Array(items) => items.iter().for_each(|v| gather(v, out)),
+                _ => {}
+            }
+        }
+        let made = super::super::lower(rule).expect("lowered");
+        let module = serde_json::from_str(&made.module.write()).expect("JSON");
+        let mut out = Vec::new();
+        gather(&module, &mut out);
+        out
+    }
+
+    /// The rule of one condition on one event.
+    fn rule(part: &str) -> String {
+        format!("rule r {{ events: $e.metadata.event_type = \"A\" {part} condition: $e }}")
+    }
+
+    /// A sum of more operands than are lowered, which is one box of them all.
+    fn long(first: &str) -> String {
+        format!("{first}{} = 1", " + 1".repeat(40))
+    }
+
+    /// The box of the whole part.
+    fn whole(part: &str) -> Value {
+        let made = boxes(&rule(part));
+        made.into_iter()
+            .find(|b| b["box"] == "yaral")
+            .expect("a box")
+    }
+
+    #[test]
+    fn a_box_is_told_the_reads_and_then_the_part_s_text() {
+        let part = long("$e.principal.port");
+        let made = whole(&part);
+        let args = made["args"].as_array().expect("arguments");
+        assert_eq!(args.len(), 2, "{args:?}");
+        assert_eq!(args[0]["field"], "principal.port");
+        assert_eq!(args[1]["const"], part.trim_end_matches(" = 1"));
+    }
+
+    #[test]
+    fn a_box_names_what_its_answer_depends_on_only_where_that_is_its_arguments() {
+        let told = whole(&long("$e.principal.port"));
+        assert_eq!(told["reads"], "args");
+        assert_eq!(told["same_answer"], "always");
+        assert_eq!(told["on_failure"], "missing");
+        // A window's bound is in the text by its name alone.
+        let not = whole(&long("window_start"));
+        assert_eq!(not.get("reads"), None, "{not}");
+        // How a call may fail is what its row says, and this row says nothing.
+        let fails = whole(&long("net.lookup($e.principal.ip)"));
+        assert_eq!(fails.get("on_failure"), None, "{fails}");
+    }
+
+    #[test]
+    fn a_box_under_any_is_told_the_element() {
+        let made = whole(&long("any $e.principal.ip"));
+        assert_eq!(made["args"][0]["element"], "$m1", "{made}");
+    }
+
+    #[test]
+    fn a_box_with_no_element_to_stand_for_a_path_is_told_its_outermost_list() {
+        // A sum that stands alone is no test that `any` reads.
+        let part = long("any $e.principal.ip");
+        let made = whole(part.trim_end_matches(" = 1"));
+        assert_eq!(made["args"].as_array().map(Vec::len), Some(2), "{made}");
+        assert_eq!(made["args"][0]["field"], "principal.ip", "{made}");
+    }
+
+    #[test]
+    fn a_count_read_twice_has_one_column() {
+        let module = super::super::lower(
+            "rule r { events: $e.principal.hostname = $h match: $h over 5m \
+             condition: #e > 1 and #e < 9 }",
+        )
+        .expect("lowered")
+        .module
+        .write();
+        assert_eq!(
+            module.matches("\"name\":\"$count.e\"").count(),
+            1,
+            "{module}"
+        );
+    }
+}
