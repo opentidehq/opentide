@@ -66,13 +66,7 @@ pub open spec fn settled_says(names: Names, query: Text, cols: Layout, says: Say
 }
 
 /// What stands in a column is no list of one.
-pub proof fn lemma_settled_column(
-    names: Names,
-    query: Text,
-    cols: Layout,
-    column: Text,
-    says: Says,
-)
+pub proof fn lemma_settled_column(names: Names, query: Text, cols: Layout, column: Text, says: Says)
     requires
         forall|q: crate::cql::meaning::Asked| #[trigger] says(q) == read(q, column),
     ensures
@@ -80,9 +74,9 @@ pub proof fn lemma_settled_column(
 {
     assert forall|w: World, here: Scope|
         has_plans(w, names) && #[trigger] sound(ground(w), query, cols, here.row) implies {
-            let v = says(asked(ground(w), query, cols, here.row));
-            one(v) == v
-        } by {
+        let v = says(asked(ground(w), query, cols, here.row));
+        one(v) == v
+    } by {
         let q = asked(ground(w), query, cols, here.row);
         assert(says(q) == read(q, column));
         lemma_one_is_settled(opentide_semantics::value::column(Value::Map(q.row), column));
@@ -98,9 +92,9 @@ pub proof fn lemma_settled_field(names: Names, query: Text, cols: Layout, name: 
 {
     assert forall|w: World, here: Scope|
         has_plans(w, names) && #[trigger] sound(ground(w), query, cols, here.row) implies {
-            let v = says(asked(ground(w), query, cols, here.row));
-            one(v) == v
-        } by {
+        let v = says(asked(ground(w), query, cols, here.row));
+        one(v) == v
+    } by {
         let q = asked(ground(w), query, cols, here.row);
         assert(says(q) == field(q, name));
         super::columns::lemma_field_one(q, name);

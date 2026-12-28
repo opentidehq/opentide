@@ -1518,7 +1518,9 @@ proof fn lemma_aggregate(
             let rows = in_picked_order(w.env, table, read_rows, there);
             assert(as_ordered(picked(w.env, turn, table.len()), read_rows) == rows);
             lemma_picked_rows(w.env, table, read_rows, there);
-            assert forall|k: int| 0 <= k < rows.len() implies good(table[#[trigger] rows[k]].row) by {
+            assert forall|k: int| 0 <= k < rows.len() implies good(
+                table[#[trigger] rows[k]].row,
+            ) by {
                 assert(read_rows.contains(rows[k]));
                 let j = choose|j: int| 0 <= j < read_rows.len() && read_rows[j] == rows[k];
                 assert(0 <= read_rows[j] < table.len());
@@ -1530,7 +1532,8 @@ proof fn lemma_aggregate(
                 assert(read_rows.contains(rows[j]));
             }
             assert(is_order(order, read_rows.len())) by {
-                assert forall|i: int, j: int| 0 <= i < j < read_rows.len() implies #[trigger] order[i]
+                assert forall|i: int, j: int|
+                    0 <= i < j < read_rows.len() implies #[trigger] order[i]
                     != #[trigger] order[j] by {
                     assert(read_rows[order[i]] == rows[i]);
                     assert(read_rows[order[j]] == rows[j]);

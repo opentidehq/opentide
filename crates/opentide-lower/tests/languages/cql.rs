@@ -899,3 +899,21 @@ fn a_free_search_after_the_event_is_gone_asks_nothing_of_it_where_it_asks_nothin
     assert!(either.contains("cql:parameter_default"), "{either}");
     assert!(either.contains("\"box\":\"free text\""), "{either}");
 }
+
+/// Writing over the name of an array that is one column is a box for now: the stage that does
+/// it is not proved (#5245). An element of it is never written, and a name beside it is.
+#[test]
+fn writing_over_an_array_that_is_one_column_is_a_box() {
+    boxes(
+        ":=",
+        &[
+            (r#"p := splitString(field=x, by=",") | p := 1"#, true),
+            (
+                r#"p := splitString(field=x, by=",") | case { x=abc | p := 1 ; * | p := 2 } | p=1"#,
+                true,
+            ),
+            (r#"p := splitString(field=x, by=",") | q := 1"#, false),
+            (r#"p := splitString(field=x, by=",") | p[0].x := 1"#, false),
+        ],
+    );
+}

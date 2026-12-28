@@ -514,17 +514,8 @@ proof fn lemma_numbered_row(
     reveal_with_fuel(each, 2);
     reveal_with_fuel(over, 2);
     let here = at.part(3).part(part[i].row as nat);
-    let f = |a: int| nodes::windowed(
-        e,
-        made[a],
-        framing,
-        ways,
-        rows,
-        part,
-        i,
-        at.part(1).site,
-        here,
-    );
+    let f = |a: int|
+        nodes::windowed(e, made[a], framing, ways, rows, part, i, at.part(1).site, here);
     assert(f(0) == Ok::<Value, Stop>(Value::Int(i + 1)));
     let said = each(1, f)->Ok_0;
     assert(said =~= seq![Value::Int(i + 1)]);
@@ -1701,17 +1692,8 @@ proof fn lemma_made_row(
     let framing = opentide_semantics::meaning::frame(w, frame);
     let part = turn.map_values(|x: Placed| x.row);
     let here = top.part(3).part(turn[i].row as nat);
-    let f = |a: int| nodes::windowed(
-        w.env,
-        made[a],
-        framing,
-        ways,
-        rows,
-        turn,
-        i,
-        top.part(1).site,
-        here,
-    );
+    let f = |a: int|
+        nodes::windowed(w.env, made[a], framing, ways, rows, turn, i, top.part(1).site, here);
     let n = aggs.len();
     reveal(opentide_semantics::meaning::aggs);
     reveal(opentide_semantics::meaning::agg);
@@ -2367,7 +2349,9 @@ proof fn lemma_aggregate_over(
             let rows = in_picked_order(w.env, table, kept, there);
             assert(as_ordered(picked(w.env, turn, table.len()), kept) == rows);
             lemma_picked_members(w.env, table, kept, there);
-            assert forall|k: int| 0 <= k < rows.len() implies good(table[#[trigger] rows[k]].row) by {
+            assert forall|k: int| 0 <= k < rows.len() implies good(
+                table[#[trigger] rows[k]].row,
+            ) by {
                 assert(rows.contains(rows[k]));
                 assert(kept.contains(rows[k]));
                 let m = choose|m: int| 0 <= m < kept.len() && kept[m] == rows[k];
@@ -2391,7 +2375,9 @@ proof fn lemma_aggregate_over(
             let every = order.map_values(|i: int| one(read(table[kept[i]].row)));
             assert(every =~= rows.map_values(|i: int| one(read(table[i].row))));
         } else {
-            assert forall|k: int| 0 <= k < kept.len() implies good(table[#[trigger] kept[k]].row) by {
+            assert forall|k: int| 0 <= k < kept.len() implies good(
+                table[#[trigger] kept[k]].row,
+            ) by {
                 assert(0 <= kept[k] < table.len());
             }
             lemma_items(w, a, table, kept, own, read, good);
