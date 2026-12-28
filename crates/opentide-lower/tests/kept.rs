@@ -636,6 +636,44 @@ fn an_eql_box_shows_all_that_is_asked() {
     }
 }
 
+/// The event that a box is given has no `@timestamp`, which is the module's `$time`, so the
+/// time is given beside it. And a box of a part that is not read answers the same wherever
+/// it stands, as one of an operator does.
+#[test]
+fn an_eql_box_of_an_event_is_told_its_time_and_goes_by_it_alone() {
+    let given = r#""args":[{"row":true},{"field":"$time"}"#;
+    for condition in [
+        r#"(@timestamp > "2024-03") == 5"#,
+        r#"process.args[0] == "-c""#,
+        "n + 1 == 2 + args[0]",
+        "5",
+    ] {
+        let module = lower("eql", &format!("any where {condition}"))
+            .module
+            .write();
+        let boxes = module.matches(r#""box":"#).count();
+        assert!(boxes > 0, "{condition}: {module}");
+        for says in [
+            given,
+            r#""reads":"args""#,
+            r#""same_answer":"always""#,
+            r#""on_failure":"missing""#,
+        ] {
+            assert_eq!(module.matches(says).count(), boxes, "{condition}: {module}");
+        }
+    }
+}
+
+/// Whether an index has a key is asked of the field that is read, not of the one it stands
+/// in the place of.
+#[test]
+fn an_eql_key_in_anothers_place_asks_for_its_own_mapping() {
+    let query = "sequence [a where not ?x > 1] by ?x [b where true] by ?y";
+    let module = lower("eql", query).module.write();
+    assert!(module.contains("eql:unmapped:x"), "{module}");
+    assert!(module.contains("eql:unmapped:y"), "{module}");
+}
+
 /// Elasticsearch drops what else such a step asks, asks for minus zero, or goes by how a
 /// step is written: no module says so, so each is a box and never another answer.
 #[test]

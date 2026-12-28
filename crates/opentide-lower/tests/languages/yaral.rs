@@ -551,6 +551,53 @@ fn assert_boxed_whole(query: &str, name: &str, why: &str) {
     assert_eq!(main["args"][0]["const"], why, "{query}");
 }
 
+/// Events that may be absent are joined in each order where they are tested
+/// against each other, and once where an event that has to be there has all that
+/// they share.
+#[test]
+fn absent_events_are_joined_in_each_order_where_they_are_tested() {
+    // Each group is the names of events that share a variable no other has.
+    let rule = |groups: &[&str], tied: bool| {
+        let mut events = "$x = $z.principal.hostname\n".to_owned();
+        let mut condition = "$z".to_owned();
+        for (n, group) in groups.iter().enumerate() {
+            for (m, name) in group.chars().enumerate() {
+                if tied || m == 0 {
+                    events += &format!("$x = ${name}.principal.hostname\n");
+                }
+                events += &format!("$y{n} = ${name}.target.hostname\n");
+                condition += &format!(" and !${name}");
+            }
+        }
+        format!("rule r {{ events: {events} match: $x by 5m condition: {condition} }}")
+    };
+    let joins = |groups: &[&str]| {
+        let module = module_of(&rule(groups, true));
+        assert_eq!(boxes(&module), [""; 0], "{groups:?}");
+        let nodes = having(&module, "node");
+        nodes.iter().filter(|o| o["node"] == "join").count()
+    };
+    assert_eq!(joins(&["a", "b", "c"]), 3);
+    assert_eq!(joins(&["ab"]), 4);
+    assert_eq!(joins(&["ab", "c"]), 5);
+    assert_eq!(joins(&["abc"]), 9);
+    // What the second group is joined to is there once in each of its orders.
+    assert_eq!(joins(&["ab", "cd"]), 12);
+    assert_eq!(joins(&["ab", "cde"]), 21);
+    let many = "many absent events joined with each other";
+    for groups in [&["abcd"][..], &["abc", "def"], &["ab", "cd", "ef"]] {
+        assert_boxed_whole(&rule(groups, true), "yaral.condition", many);
+    }
+    let apart = "an absent event joined only with one that may be absent";
+    assert_boxed_whole(&rule(&["ab"], false), "yaral.condition", apart);
+    // `$d` is joined with `$c` alone, though `$c` is tested against `$a`.
+    let rule = "rule r { events: $x = $a.principal.hostname $x = $c.principal.hostname \
+                $d.principal.hostname = $c.target.hostname \
+                $a.src.hostname != $c.src.hostname match: $x by 5m \
+                condition: $a and #c >= 0 and #d >= 0 }";
+    assert_boxed_whole(rule, "yaral.condition", apart);
+}
+
 /// `$a.x` would be a column of either stage.
 #[test]
 fn two_stages_of_one_name_make_the_query_a_box() {
