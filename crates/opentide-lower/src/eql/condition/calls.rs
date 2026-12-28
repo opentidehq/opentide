@@ -14,8 +14,8 @@ use crate::eql::meaning::conditions::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::{
-    all_reads, boxed_name, index_holds as index_says, is_field as field_in, literal_in, names_a_field, reads,
-    type_in, wildcard_shape,
+    all_reads, boxed_name, index_holds as index_says, is_field as field_in, literal_in,
+    names_a_field, reads, type_in, wildcard_shape,
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::{self, Asked, asked, is_mapped, read_as, value_of};

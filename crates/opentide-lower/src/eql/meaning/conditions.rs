@@ -831,6 +831,16 @@ pub proof fn lemma_step_smaller(q: Asked, side: Expr, double: bool, n: Option<in
 }
 
 // Comparisons.
+/// What a comparison takes a side for: one that is planned as `null` and names no
+/// field is it, `n == null + 1` as `n == null`.
+pub open spec fn planned(q: Asked, of: Expr) -> Value {
+    if planned_null(of) && !names_a_field(of) {
+        Value::Missing
+    } else {
+        constant(q, of)
+    }
+}
+
 /// A side that reads a mapped field, beside one that names none.
 pub open spec fn beside_constant(
     q: Asked,
@@ -839,7 +849,7 @@ pub open spec fn beside_constant(
     sign: Sign,
     other: Expr,
 ) -> bool {
-    let v = constant(q, other);
+    let v = planned(q, other);
     if v is Missing {
         // `null`, also one that is computed when the query is planned.
         match sign {
@@ -945,7 +955,7 @@ pub open spec fn names_on_the_way(of: Expr) -> bool {
 /// `null+1+1+1+1+1+1+1+1+1 == null` (measured).
 pub open spec fn named_beside_null(left: Expr, sign: Sign, right: Expr) -> bool {
     !is_order(sign) && {
-        ||| right.says is Null && names_on_the_way(left)
+        ||| planned_null(right) && !names_a_field(right) && names_on_the_way(left)
         ||| left.says is Null && names_a_field(right) && names_on_the_way(right)
     }
 }
@@ -1017,7 +1027,7 @@ pub open spec fn of_values(
     } else if mapped_in(q, right) {
         Some(beside_constant(q, at, right, mirrored(sign), left))
     } else {
-        constants(q, constant(q, left), sign, constant(q, right))
+        constants(q, constant(q, left), sign, planned(q, right))
     }
 }
 
