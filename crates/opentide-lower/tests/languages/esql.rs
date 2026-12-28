@@ -408,6 +408,22 @@ fn a_key_with_parameters_is_repeated_beside_the_aggregates() {
     assert!(module.contains(&key), "{module}");
 }
 
+/// The engine does not compute a casing that it compares with a text it works
+/// out first, so neither does the module: `TO_LOWER` of the Kelvin sign is `k`.
+#[test]
+fn a_casing_compared_with_a_computed_text_is_asked_as_it_is_written() {
+    for query in [
+        r#"TO_LOWER(y) == TO_LOWER("K")"#,
+        r#"TO_UPPER("k") != TO_UPPER(y)"#,
+        r#"TO_LOWER(y) == CONCAT("", "k")"#,
+    ] {
+        let query = format!("FROM t | WHERE {query}");
+        let module = lower(&query, Context::default()).unwrap().module.write();
+        assert!(!module.contains(r#""call":"lower""#), "{query}: {module}");
+        assert!(!module.contains(r#""call":"upper""#), "{query}: {module}");
+    }
+}
+
 /// The engine makes one `IN` of the tests of one casing for two texts in an
 /// `OR`, and computes the casing. It rewrites a comparison wherever it stands,
 /// so one within another operand of several is read as it is read alone.

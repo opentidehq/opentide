@@ -17,7 +17,7 @@ use super::compared_proof::{
     tests_these, texts_read, usual_op,
 };
 use super::condition::turned;
-use super::expr::{Lower, Stands, constant, pure, terms};
+use super::expr::{Lower, Stands, pure, terms};
 #[cfg(verus_keep_ghost)]
 use super::fits::{compare_of, gives_converted, keeps, read_as_meant, text_of, truth_of};
 #[cfg(verus_keep_ghost)]

@@ -145,20 +145,25 @@ impl Lower<'_> {
         if stands.several || !matches!(operator, Compare::Eq | Compare::Ne) {
             return None;
         }
+        // A side that names no column is what the other is compared with, also
+        // where it is a casing itself: `TO_LOWER(s) == TO_LOWER("K")`.
         let (read, lower, says) = match (self.cased(left), self.cased(right)) {
-            (Some((read, lower)), None) => (read, lower, right),
-            (None, Some((read, lower))) => (read, lower, left),
+            (Some((read, lower)), other) if other.is_none() || !right.has_name => {
+                (read, lower, right)
+            }
+            (other, Some((read, lower))) if other.is_none() || !left.has_name => {
+                (read, lower, left)
+            }
             _ => return None,
         };
         let differ = matches!(operator, Compare::Ne);
         let of = match self.string(says) {
             Some(text) => self.equal_in_case(read, lower, &text, differ, under_not, stands),
             // One it computes first, from no column.
+            // The engine compares with that too, and not with the computed
+            // casing, so it is asked the comparison as the query writes it.
             None if !matches!(says.says, Says::Null) && !says.has_name => {
-                let left = self.value(left, stands).term;
-                let right = self.value(right, stands).term;
-                let sign = if differ { "!=" } else { "==" };
-                Predicate::truth(Term::boxed(pure(sign, vec![left, right])))
+                Predicate::truth(self.opaque(expr).term)
             }
             None => return None,
         };
