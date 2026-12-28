@@ -15,8 +15,8 @@ use crate::eql::meaning::answer;
 use crate::eql::meaning::matches;
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::steps::{
-    Log, asked_at, bare, bare_is_part, field_of, fields_of, has_values, is_event_of, is_lost_or,
-    is_of_step, is_required, is_rewritten, key_values, keys_at, time_of,
+    Log, asked_at, bare, bare_is_part, conjuncts, field_of, fields_of, has_values, is_event_of,
+    is_lost_or, is_of_step, is_required, is_rewritten, key_values, keys_at, names_of, time_of,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::there;
@@ -25,7 +25,7 @@ use opentide_eql::reading::{Expr, Length, Says, Sequence, Term};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::as_keys;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Key, Order, Record, Value, key, keys};
+use opentide_semantics::value::{Key, Order, Record, Text, Value, key, keys};
 use vstd::prelude::*;
 
 verus! {
@@ -691,6 +691,47 @@ pub open spec fn is_optimized(sequence: Sequence) -> bool {
         )
 }
 
+/// The type that the mapping gives a field (`long`, `integer`), or none where no index
+/// has the field. The mapping is not known here: nothing is said of what this is.
+pub uninterp spec fn mapped(log: Log, name: Text) -> Option<Text>;
+
+/// Whether the condition of a step asks for a field that no index has, `?nope`, in a
+/// missing event or beside a key in one part. Elasticsearch works out what such a field
+/// makes of the condition before anything else. Measured: `![b where ?nope == "x"]` is an
+/// error then ("got LocalExec"), and of `k != "q" or ?nope : "x"` only the part on the key
+/// `k` is left, which is asked of the other steps too. Not modelled.
+pub open spec fn asks_unmapped(log: Log, sequence: Sequence) -> bool {
+    exists|n: int, name: Text|
+        0 <= n < steps(sequence).len() && #[trigger] is_unmapped_in(
+            log,
+            names_of(keys_at(sequence.by@, steps(sequence)[n])),
+            steps(sequence)[n],
+            name,
+        )
+}
+
+/// Whether a step with these keys asks so for a field.
+pub open spec fn is_unmapped_in(log: Log, keys: Seq<Text>, term: Term, name: Text) -> bool {
+    &&& mapped(log, name) is None
+    &&& !keys.contains(name)
+    &&& term.events matches Some(events) && (events.condition matches Some(condition) && {
+        ||| term.missing && fields_of(condition).contains(name)
+        ||| exists|i: int|
+            0 <= i < conjuncts(condition).len() && names_both(
+                (#[trigger] conjuncts(condition)[i]).0,
+                keys,
+                name,
+            )
+    })
+}
+
+/// Whether a part names a key, and a field.
+pub open spec fn names_both(part: Expr, keys: Seq<Text>, name: Text) -> bool {
+    &&& fields_of(part).contains(name)
+    &&& exists|i: int|
+        0 <= i < fields_of(part).len() && keys.contains(#[trigger] fields_of(part)[i])
+}
+
 /// The request names a tiebreaker and an event that a step or `until` reads lacks it.
 /// The profile says such an event may be missed beside another of its time. Measured:
 /// also where no other has its time, an event may be missed, or read as two steps.
@@ -729,8 +770,8 @@ pub open spec fn is_until_keyless(log: Log, sequence: Sequence) -> bool {
         }
 }
 
-/// The first step finds 1,000 events or more, the request's `fetch_size`. Elasticsearch
-/// then reads in pages: `until` is read from after the first of each page, and no
+/// The first step finds 1,000 events or more, the `fetch_size` of a request that names
+/// none, which is meant here. Elasticsearch then reads in pages: `until` is read from after the first of each page, and no
 /// comparison was made past one page.
 pub open spec fn is_paged(log: Log, sequence: Sequence) -> bool {
     Seq::new(log.events.len(), |i: int| i).filter(|i: int| is_start(log, sequence, i)).len() >= 1000

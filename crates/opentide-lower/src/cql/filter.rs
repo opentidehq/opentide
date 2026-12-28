@@ -1551,6 +1551,7 @@ proof fn lemma_star_compare(e: Env, own: Map<Text, Text>, op: Op, v: Value)
 }
 
 /// The glob `*` holds where there is a value, and negated where there is none.
+#[verifier::rlimit(40)]
 proof fn lemma_star_tells(
     w: World,
     p: means::Predicate,

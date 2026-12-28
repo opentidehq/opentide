@@ -19,9 +19,9 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::meaning::sequences::{
-    Occurrence, has_leading, has_trailing, is_one_moment, is_optimized, is_refused,
-    is_refused_keyless, is_start, is_timed, is_until_keyless, is_without_tiebreaker, row_of,
-    span_of, times,
+    Occurrence, asks_unmapped, has_leading, has_trailing, is_one_moment, is_optimized, is_refused,
+    is_refused_keyless, is_start, is_timed, is_until_keyless, is_without_tiebreaker, mapped,
+    row_of, span_of, times,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::steps::{
@@ -244,7 +244,8 @@ pub open spec fn are_apart(log: Log) -> bool {
 
 /// Whether two events of one moment are both found by the first step. The profile says of it
 /// that they are "not in any order": Elasticsearch lets the first of them wait, and only an
-/// event after all of them follow it, which no order of the module's engine does.
+/// event after all of them follow it, which no order of the module's engine does. Wider than
+/// it has to be: two of different keys gave no other answer in any log measured.
 pub open spec fn has_tied_starts(log: Log, q: Sequence) -> bool {
     exists|i: int, j: int|
         0 <= i < j < log.events.len() && #[trigger] is_start(log, q, i) && #[trigger] is_start(
@@ -272,15 +273,47 @@ pub open spec fn is_read_at_all(log: Log, q: Sequence, i: int) -> bool {
 }
 
 /// Whether two values that are one key to a module are none to Elasticsearch: it joins values
-/// of one type only, and a `long` 1 is no `double` 1.0 (#5673).
+/// of one type only, and a `long` 1 is no `double` 1.0 (#5673). Nor is it an `integer` 1, where
+/// the two keys are fields that the mapping gives those types.
 pub open spec fn joins_unlike(log: Log, q: Sequence) -> bool {
     exists|n: int, m: int, i: int, j: int, one: Seq<Value>, other: Seq<Value>|
         {
             &&& #[trigger] has_place(log, q, n, i, one)
             &&& #[trigger] has_place(log, q, m, j, other)
             &&& as_keys(one) == as_keys(other)
-            &&& one != other
+            &&& one != other || are_mapped_apart(log, q, n, m, one)
         }
+}
+
+/// Whether one of these values is a number and the mapping gives the key it has in step `n`
+/// another type than the one it has in step `m`. More than Elasticsearch keeps apart: a
+/// `float` and a `half_float` do join.
+pub open spec fn are_mapped_apart(
+    log: Log,
+    q: Sequence,
+    n: int,
+    m: int,
+    values: Seq<Value>,
+) -> bool {
+    exists|p: int|
+        0 <= p < values.len() && ((#[trigger] values[p]) is Int || values[p] is Real) && mapped_at(
+            log,
+            q,
+            n,
+            p,
+        ) != mapped_at(log, q, m, p)
+}
+
+/// The type that the mapping gives key `p` of step `n`, `until` after the last.
+pub open spec fn mapped_at(log: Log, q: Sequence, n: int, p: int) -> Option<Text> {
+    let all = match q.until {
+        Some(until) => stages(q).push(until),
+        None => stages(q),
+    };
+    match keys_at(q.by@, all[n])[p].field {
+        Some(field) => mapped(log, field.name@),
+        None => None,
+    }
 }
 
 /// Whether an event has these values under the keys of step `n`, `until` after the last.
@@ -313,6 +346,7 @@ pub open spec fn is_told(log: Log, q: Sequence, ties: opentide_semantics::words:
     &&& !is_refused(log, q)
     &&& !is_refused_keyless(log, q)
     &&& !is_optimized(q)
+    &&& !asks_unmapped(log, q)
     &&& !is_without_tiebreaker(log, q)
     &&& !is_until_keyless(log, q)
     &&& !has_tied_starts(log, q)

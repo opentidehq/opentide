@@ -23,7 +23,9 @@ use vstd::prelude::*;
 
 verus! {
 
-/// What a sequence or a sample is asked of.
+/// What a sequence or a sample is asked of. The request has a filter beside the query, as
+/// that of each rule in Elastic Security has (the times it looks at): without any,
+/// Elasticsearch loses more than `is_lost_or` names, such as `[any where s : ("q", "r")]`.
 pub ghost struct Log {
     /// What Elasticsearch answers where nobody else can say.
     pub env: Env,
@@ -721,7 +723,8 @@ pub open spec fn is_of_step(log: Log, by: Seq<Key>, terms: Seq<Term>, n: int, ro
 /// A step that names no category and whose whole condition is alternatives, such as
 /// `[any where a == 1 or b == 2]`. Elasticsearch may add what it asks beside the `or`
 /// and then lose the `or`: with `sequence [any where n == 5 or s == "q"]
-/// [b where true]`, an event that meets neither is taken. Not modelled.
+/// [b where true]`, an event that meets neither is taken. Measured: only by a request
+/// without a filter, so this leaves out more than it has to. Not modelled.
 pub open spec fn is_lost_or(term: Term) -> bool {
     term.events matches Some(events) && events.category is None && (events.condition matches Some(
         condition,

@@ -1445,6 +1445,7 @@ spec fn comes(e: Env, f: means::Function, values: Seq<Value>, v: Value) -> bool 
 }
 
 /// A function with no part of its own gives what `core` says of one that does the same.
+#[verifier::rlimit(40)]
 proof fn lemma_core(e: Env, f: means::Function, g: means::Function, values: Seq<Value>)
     requires
         closed_off(g),
