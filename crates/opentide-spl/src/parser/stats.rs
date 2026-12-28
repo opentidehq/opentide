@@ -412,7 +412,7 @@ pub(super) fn prefix_clause(p: &mut Parser<'_>) {
         tried(final(p)@, old(p)@, r, w::option_value(old(p)@.toks, old(p)@.pos)),
         r ==> final(p)@.left() < old(p)@.left(),
         final(p)@.cut() || r == w::starts_option_value(old(p)@.toks, old(p)@.pos),
-    decreases old(p)@.left(), 7nat,
+    decreases old(p)@.left(), 8nat,
 )]
 pub(super) fn option_value(p: &mut Parser<'_>) -> bool {
     match kind(p, 0) {
@@ -446,6 +446,7 @@ pub(super) fn option_value(p: &mut Parser<'_>) -> bool {
 }
 
 /// `name=value`.
+#[cfg_attr(verus_keep_ghost, verus_verify(spinoff_prover))]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -499,8 +500,62 @@ fn aggregate_argument(p: &mut Parser<'_>) -> bool {
     true
 }
 
+/// A call of an aggregate, at its name.
+#[cfg_attr(verus_keep_ghost, verus_verify(spinoff_prover))]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        old(p)@.cut() || w::call(old(p)@.toks, old(p)@.pos),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gs::call_rest(old(p)@.toks, old(p)@.pos + 2)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 6nat,
+)]
+fn stats_call(p: &mut Parser<'_>) {
+    let call = p.start();
+    leaf(p, K::IDENTIFIER, K::IDENT);
+    p.bump();
+    call_rest(p);
+    call.complete(p, K::FUNCTION_CALL.raw());
+}
+
+/// What an aggregate starts with, before its alias. `false`, with nothing read, when none starts
+/// here.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        tried(final(p)@, old(p)@, r, gs::item_head(old(p)@.toks, old(p)@.pos)),
+        r ==> final(p)@.left() < old(p)@.left(),
+        final(p)@.cut() || r == gs::item_at(old(p)@.toks, old(p)@.pos),
+    decreases old(p)@.left(), 7nat,
+)]
+fn item_head(p: &mut Parser<'_>) -> bool {
+    if at_call(p) && super::at_word(p, "eval") {
+        expr::name_or_call(p);
+    } else if at_call(p) {
+        stats_call(p);
+    } else if at_ident(p) {
+        name_leaf(p);
+    } else {
+        proof! {
+            if !p@.cut() {
+                assert(!w::call(p@.toks, p@.pos));
+                assert(!w::identifier(p@.toks, p@.pos));
+                assert(gs::item_head(p@.toks, p@.pos) is None);
+            }
+        }
+        return false;
+    }
+    true
+}
+
 /// `count`, `dc(src) as c`, `values(*) as *`, `min(eval(if(...))) as e`.
 /// `false`, with nothing read, when none starts here.
+#[cfg_attr(verus_keep_ghost, verus_verify(spinoff_prover))]
 #[verus_spec(r =>
     requires
         ready(*old(p)),
@@ -509,21 +564,11 @@ fn aggregate_argument(p: &mut Parser<'_>) -> bool {
         tried(final(p)@, old(p)@, r, gs::item(old(p)@.toks, old(p)@.pos)),
         r ==> final(p)@.left() < old(p)@.left(),
         final(p)@.cut() || r == gs::item_at(old(p)@.toks, old(p)@.pos),
-    decreases old(p)@.left(), 6nat,
+    decreases old(p)@.left(), 8nat,
 )]
 fn aggregate_item(p: &mut Parser<'_>) -> bool {
     let m = p.start();
-    if at_call(p) && super::at_word(p, "eval") {
-        expr::name_or_call(p);
-    } else if at_call(p) {
-        let call = p.start();
-        leaf(p, K::IDENTIFIER, K::IDENT);
-        p.bump();
-        call_rest(p);
-        call.complete(p, K::FUNCTION_CALL.raw());
-    } else if at_ident(p) {
-        name_leaf(p);
-    } else {
+    if !item_head(p) {
         m.abandon(p);
         return false;
     }
@@ -583,20 +628,17 @@ fn call_rest(p: &mut Parser<'_>) {
     close(p, K::R_PAREN, "missing `)`");
 }
 
-/// `as` and the name of the result, when `as` is here.
+/// The name after `as`.
+#[cfg_attr(verus_keep_ghost, verus_verify(spinoff_prover))]
 #[verus_spec(
     requires
         ready(*old(p)),
     ensures
         ready(*final(p)),
-        final(p)@.reads(old(p)@, gs::alias(old(p)@.toks, old(p)@.pos)),
-    decreases old(p)@.left(), 5nat,
+        final(p)@.reads(old(p)@, gs::aliased(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 6nat,
 )]
-fn alias(p: &mut Parser<'_>) {
-    if !kw(p, "as") {
-        return;
-    }
-    p.bump_as(K::AS_KW.raw());
+fn aliased(p: &mut Parser<'_>) {
     if at_field(p) {
         let kind = p.current();
         let name = p.start();
@@ -614,6 +656,23 @@ fn alias(p: &mut Parser<'_>) {
     } else {
         p.error("expected a name after `as`");
     }
+}
+
+/// `as` and the name of the result, when `as` is here.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, gs::alias(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 7nat,
+)]
+fn alias(p: &mut Parser<'_>) {
+    if !kw(p, "as") {
+        return;
+    }
+    p.bump_as(K::AS_KW.raw());
+    aliased(p);
 }
 
 /// The `( ... )` glued to an alias, with the alias as one call-shaped name.
@@ -1079,7 +1138,7 @@ fn over_clause(p: &mut Parser<'_>) {
         ready(*final(p)),
         eats(final(p)@, old(p)@, gs::chart_where(old(p)@.toks, old(p)@.pos)),
         final(p)@.left() < old(p)@.left(),
-    decreases old(p)@.left(), 25nat,
+    decreases old(p)@.left(), 26nat,
 )]
 fn chart_where(p: &mut Parser<'_>) {
     let m = begin(p, K::WHERE_KW);
@@ -1091,6 +1150,20 @@ fn chart_where(p: &mut Parser<'_>) {
     end(p, m, K::CHART_WHERE);
 }
 
+/// The comparison after an aggregate and the options after it.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, gs::bounded(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 24nat,
+)]
+fn bounded(p: &mut Parser<'_>) {
+    limit(p);
+    options_and_commas(p);
+}
+
 /// The aggregate, the comparison and the options after them.
 #[verus_spec(
     requires
@@ -1098,12 +1171,11 @@ fn chart_where(p: &mut Parser<'_>) {
     ensures
         ready(*final(p)),
         final(p)@.reads(old(p)@, gs::picked(old(p)@.toks, old(p)@.pos)),
-    decreases old(p)@.left(), 24nat,
+    decreases old(p)@.left(), 25nat,
 )]
 fn picked(p: &mut Parser<'_>) {
     subject(p);
-    limit(p);
-    options_and_commas(p);
+    bounded(p);
 }
 
 /// The aggregate a chart's `where` picks by.
@@ -1415,8 +1487,38 @@ pub(super) fn stats_command(p: &mut Parser<'_>, name: &str) {
     end(p, m, K::STATS_COMMAND);
 }
 
+/// The aggregates, and the error when there are none where one is needed.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.follows(old(p)@),
+        final(p)@.level(old(p)@),
+        final(p)@.cut() || match gs::aggregates(old(p)@.toks, old(p)@.pos, family == Family::Chart, family == Family::Stats, false, false) {
+            Some((a, any, some)) => final(p)@.pos == a && if any || family == Family::Stats && w::keyword(
+                old(p)@.toks,
+                a,
+                "by"@,
+            ) || family == Family::Geostats && some {
+                final(p)@.errors == old(p)@.errors
+            } else {
+                final(p)@.errors.len() > old(p)@.errors.len()
+            },
+            None => final(p)@.errors.len() > old(p)@.errors.len(),
+        },
+    decreases old(p)@.left(), 27nat,
+)]
+fn needed_aggregates(p: &mut Parser<'_>, family: Family) {
+    let (any, options) = aggregates(p, family);
+    let grouped = matches!(family, Family::Stats) && kw(p, "by");
+    // geostats takes options and no aggregate at all.
+    if !(any || grouped || matches!(family, Family::Geostats) && options) {
+        p.error("expected an aggregate");
+    }
+}
+
 /// What follows the command of the stats family: aggregates and clauses.
-#[cfg_attr(verus_keep_ghost, verus_verify(spinoff_prover))]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -1435,12 +1537,7 @@ pub(super) fn stats_command(p: &mut Parser<'_>, name: &str) {
 )]
 fn stats_arguments(p: &mut Parser<'_>, family: Family) {
     let chart = matches!(family, Family::Chart);
-    let (any, options) = aggregates(p, family);
-    let grouped = matches!(family, Family::Stats) && kw(p, "by");
-    // geostats takes options and no aggregate at all.
-    if !(any || grouped || matches!(family, Family::Geostats) && options) {
-        p.error("expected an aggregate");
-    }
+    needed_aggregates(p, family);
     proof_decl!{ let ghost mid = p@; }
     arguments_end(p, chart);
     proof!{
@@ -1535,6 +1632,7 @@ fn tstats_keyword(p: &Parser<'_>) -> Option<K> {
 }
 
 /// `prestats=t` and the other options that are keywords.
+#[cfg_attr(verus_keep_ghost, verus_verify(spinoff_prover))]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -1554,8 +1652,7 @@ fn tstats_keyword(p: &Parser<'_>) -> Option<K> {
     decreases old(p)@.left(), 6nat,
 )]
 fn tstats_option(p: &mut Parser<'_>, keyword: K) {
-    let m = p.start();
-    p.bump_as(keyword.raw());
+    let m = begin(p, keyword);
     if eat(p, K::EQ) {
         if !option_value(p) {
             p.error("missing the value of the option");
@@ -1563,7 +1660,7 @@ fn tstats_option(p: &mut Parser<'_>, keyword: K) {
     } else {
         p.error("expected `=`");
     }
-    m.complete(p, K::TSTATS_OPTION.raw());
+    end(p, m, K::TSTATS_OPTION);
 }
 
 /// Macros and options before or after tstats's aggregates.
@@ -1716,7 +1813,24 @@ fn from_model(p: &mut Parser<'_>) {
     }
 }
 
+/// The terms after the `where` of a `tstats`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, gs::where_terms(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 10nat,
+)]
+fn where_terms(p: &mut Parser<'_>) {
+    if !search::starts_expression(p) {
+        p.error("expected a search term");
+    }
+    search::search_expression_before_by(p);
+}
+
 /// `where` and its search, when `where` is here.
+#[cfg_attr(verus_keep_ghost, verus_verify(spinoff_prover))]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -1730,10 +1844,17 @@ fn where_search(p: &mut Parser<'_>) {
         return;
     }
     p.bump_as(K::WHERE_KW.raw());
-    if !search::starts_expression(p) {
-        p.error("expected a search term");
+    proof_decl! { let ghost mid = p@; }
+    where_terms(p);
+    proof! {
+        let t = old(p)@.toks;
+        let i = old(p)@.pos;
+        if !p@.cut() {
+            assert(mid.pos == i + 1);
+            assert(mid.toks == t);
+            assert(gs::filtered(t, i) == gs::where_terms(t, i + 1));
+        }
     }
-    search::search_expression_before_by(p);
 }
 
 /// `tstats [options] aggregates [from datamodel=x] [where terms] [by|groupby ...]`.
@@ -1745,7 +1866,7 @@ fn where_search(p: &mut Parser<'_>) {
         ready(*final(p)),
         eats(final(p)@, old(p)@, gs::tstats_command(old(p)@.toks, old(p)@.pos)),
         final(p)@.left() < old(p)@.left(),
-    decreases old(p)@.left(), 28nat,
+    decreases old(p)@.left(), 29nat,
 )]
 pub(super) fn tstats_command(p: &mut Parser<'_>) {
     let m = begin(p, K::TSTATS_KW);
@@ -1755,6 +1876,7 @@ pub(super) fn tstats_command(p: &mut Parser<'_>) {
 }
 
 /// The aggregates of `tstats`, with the options before and after them.
+#[cfg_attr(verus_keep_ghost, verus_verify(spinoff_prover))]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -1769,6 +1891,22 @@ fn counted(p: &mut Parser<'_>) {
     tstats_preamble(p);
 }
 
+/// The `where` and the `by` after what a `tstats` counts in.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, gs::restricted(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 27nat,
+)]
+fn restricted(p: &mut Parser<'_>) {
+    where_search(p);
+    if at_tstats_grouping(p) {
+        by_clause(p, false, true);
+    }
+}
+
 /// The data model of `tstats`, its `where` and its `by`.
 #[verus_spec(
     requires
@@ -1776,14 +1914,11 @@ fn counted(p: &mut Parser<'_>) {
     ensures
         ready(*final(p)),
         final(p)@.reads(old(p)@, gs::narrowed(old(p)@.toks, old(p)@.pos)),
-    decreases old(p)@.left(), 27nat,
+    decreases old(p)@.left(), 28nat,
 )]
 fn narrowed(p: &mut Parser<'_>) {
     from_model(p);
-    where_search(p);
-    if at_tstats_grouping(p) {
-        by_clause(p, false, true);
-    }
+    restricted(p);
 }
 
 #[cfg(test)]

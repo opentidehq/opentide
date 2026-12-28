@@ -166,6 +166,23 @@ pub open spec fn glued_rest(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
+/// The name after `as`.
+pub open spec fn aliased(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 4nat,
+{
+    if field(t, i) {
+        if on(t, i + 1, K::L_PAREN) && touching(t, i) {
+            glued_rest(t, i + 2)
+        } else {
+            Some(i + 1)
+        }
+    } else if on(t, i, K::GLOB_TOKEN) || on(t, i, K::STRING_TOKEN) {
+        Some(i + 1)
+    } else {
+        None
+    }
+}
+
 /// `("as" (FIELD glued? | GLOB | STRING))?`, after an aggregate. A parenthesis that touches the
 /// alias is part of it.
 pub open spec fn alias(t: Seq<Tok>, i: int) -> Option<int>
@@ -173,16 +190,8 @@ pub open spec fn alias(t: Seq<Tok>, i: int) -> Option<int>
 {
     if !keyword(t, i, "as"@) {
         Some(i)
-    } else if field(t, i + 1) {
-        if on(t, i + 2, K::L_PAREN) && touching(t, i + 1) {
-            glued_rest(t, i + 3)
-        } else {
-            Some(i + 2)
-        }
-    } else if on(t, i + 1, K::GLOB_TOKEN) || on(t, i + 1, K::STRING_TOKEN) {
-        Some(i + 2)
     } else {
-        None
+        aliased(t, i + 1)
     }
 }
 
@@ -191,11 +200,11 @@ pub open spec fn item_at(t: Seq<Tok>, i: int) -> bool {
     call(t, i) || identifier(t, i)
 }
 
-/// `item: ("eval" "(" list? ")" | name "(" arguments? ")" | IDENT) alias`, at an [`item_at`].
-pub open spec fn item(t: Seq<Tok>, i: int) -> Option<int>
+/// What an aggregate starts with, before its alias: a call, or a name.
+pub open spec fn item_head(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 6nat,
 {
-    let read = if call(t, i) && word(t, i, "eval"@) {
+    if call(t, i) && word(t, i, "eval"@) {
         name_or_call(t, i)
     } else if call(t, i) {
         call_rest(t, i + 2)
@@ -203,8 +212,14 @@ pub open spec fn item(t: Seq<Tok>, i: int) -> Option<int>
         Some(name_end(t, i))
     } else {
         None
-    };
-    match onward(i, read) {
+    }
+}
+
+/// `item: ("eval" "(" list? ")" | name "(" arguments? ")" | IDENT) alias`, at an [`item_at`].
+pub open spec fn item(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 7nat,
+{
+    match onward(i, item_head(t, i)) {
         Some(e) => alias(t, e),
         None => None,
     }
@@ -442,25 +457,32 @@ pub open spec fn threshold(t: Seq<Tok>, i: int) -> Option<int> {
     }
 }
 
-/// `aggregate limit options`.
-pub open spec fn picked(t: Seq<Tok>, i: int) -> Option<int>
+/// The comparison after an aggregate and the options after it.
+pub open spec fn bounded(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 24nat,
 {
-    match onward(i, subject(t, i)) {
-        Some(s) => match onward(i, limit(t, s)) {
-            Some(l) => match options(t, l, false) {
-                Some((e, _)) => Some(e),
-                None => None,
-            },
+    match onward(i, limit(t, i)) {
+        Some(l) => match options(t, l, false) {
+            Some((e, _)) => Some(e),
             None => None,
         },
         None => None,
     }
 }
 
+/// `aggregate limit options`.
+pub open spec fn picked(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 25nat,
+{
+    match onward(i, subject(t, i)) {
+        Some(s) => bounded(t, s),
+        None => None,
+    }
+}
+
 /// `"where" options picked?`, at the `where`: options alone will do.
 pub open spec fn chart_where(t: Seq<Tok>, i: int) -> Option<int>
-    decreases left(t, i), 25nat,
+    decreases left(t, i), 26nat,
 {
     match options(t, i + 1, false) {
         Some((j, any)) => if j < i {
@@ -683,16 +705,25 @@ pub open spec fn model(t: Seq<Tok>, i: int) -> Option<int> {
     }
 }
 
+/// The terms after the `where` of a `tstats`.
+pub open spec fn where_terms(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 10nat,
+{
+    if starts_search(t, i) {
+        search(t, i, true, true)
+    } else {
+        None
+    }
+}
+
 /// `("where" search)?`, the search not empty, and ended by a `by`.
 pub open spec fn filtered(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 11nat,
 {
     if !keyword(t, i, "where"@) {
         Some(i)
-    } else if starts_search(t, i + 1) {
-        search(t, i + 1, true, true)
     } else {
-        None
+        where_terms(t, i + 1)
     }
 }
 
@@ -720,22 +751,29 @@ pub open spec fn counted(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
-/// `model filtered by?`, where a `tstats` counts.
-pub open spec fn narrowed(t: Seq<Tok>, i: int) -> Option<int>
+/// The `where` and the `by` after what a `tstats` counts in.
+pub open spec fn restricted(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 27nat,
 {
+    match onward(i, filtered(t, i)) {
+        Some(e) => tstats_by(t, e),
+        None => None,
+    }
+}
+
+/// `model filtered by?`, where a `tstats` counts.
+pub open spec fn narrowed(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 28nat,
+{
     match onward(i, model(t, i)) {
-        Some(d) => match onward(i, filtered(t, d)) {
-            Some(e) => tstats_by(t, e),
-            None => None,
-        },
+        Some(d) => restricted(t, d),
         None => None,
     }
 }
 
 /// `"tstats" counted narrowed`, at the command.
 pub open spec fn tstats_command(t: Seq<Tok>, i: int) -> Option<int>
-    decreases left(t, i), 28nat,
+    decreases left(t, i), 29nat,
 {
     match onward(i, counted(t, i + 1)) {
         Some(c) => narrowed(t, c),

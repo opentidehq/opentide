@@ -748,6 +748,50 @@ pub(super) fn item(p: &mut Parser<'_>) {
     }
 }
 
+/// `"=" expr`, after the name of an assignment.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, g::equated(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 19nat,
+)]
+fn equated(p: &mut Parser<'_>) {
+    if eat(p, K::EQ) {
+        if expression(p).is_none() {
+            p.error("expected an expression");
+        }
+    } else {
+        p.error("expected `=`");
+    }
+}
+
+/// An assignment from its name on.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, g::assigned(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 20nat,
+)]
+fn assigned(p: &mut Parser<'_>) {
+    let named = match kind(p, 0) {
+        K::STRING_TOKEN => Some((K::STR, K::STRING_TOKEN)),
+        K::IDENT => Some((K::IDENTIFIER, K::IDENT)),
+        K::DYNAMIC_NAME => Some((K::IDENTIFIER, K::DYNAMIC_NAME)),
+        K::TEMPLATE_NAME => Some((K::IDENTIFIER, K::TEMPLATE_NAME)),
+        _ => None,
+    };
+    if let Some((node, token)) = named {
+        leaf(p, node, token);
+        equated(p);
+    } else {
+        p.error("expected a field name");
+    }
+}
+
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -763,25 +807,7 @@ fn assignment(p: &mut Parser<'_>) {
     if on(p, 0, K::MINUS) && on(p, 1, K::IDENT) && on(p, 2, K::EQ) && p.touches(0) {
         p.bump();
     }
-    let named = match kind(p, 0) {
-        K::STRING_TOKEN => Some((K::STR, K::STRING_TOKEN)),
-        K::IDENT => Some((K::IDENTIFIER, K::IDENT)),
-        K::DYNAMIC_NAME => Some((K::IDENTIFIER, K::DYNAMIC_NAME)),
-        K::TEMPLATE_NAME => Some((K::IDENTIFIER, K::TEMPLATE_NAME)),
-        _ => None,
-    };
-    if let Some((node, token)) = named {
-        leaf(p, node, token);
-        if eat(p, K::EQ) {
-            if expression(p).is_none() {
-                p.error("expected an expression");
-            }
-        } else {
-            p.error("expected `=`");
-        }
-    } else {
-        p.error("expected a field name");
-    }
+    assigned(p);
     m.complete(p, K::ASSIGNMENT.raw());
 }
 

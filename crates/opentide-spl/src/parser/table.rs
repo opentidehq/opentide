@@ -1628,6 +1628,7 @@ fn expansion(p: &mut Parser<'_>) {
 }
 
 /// `makemv [delim="x"] [options] field`; `delim` is a keyword.
+#[cfg_attr(verus_keep_ghost, verus_verify(spinoff_prover))]
 #[verus_spec(
     requires
         ready(*old(p)),

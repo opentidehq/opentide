@@ -445,8 +445,26 @@ pub open spec fn assignment(t: Seq<Tok>, i: int) -> Option<int>
     } else {
         i
     };
-    if assignable(t, name) && on(t, name + 1, K::EQ) {
-        expr(t, name + 2, OR as int)
+    assigned(t, name)
+}
+
+/// An assignment from its name on.
+pub open spec fn assigned(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 20nat,
+{
+    if assignable(t, i) {
+        equated(t, i + 1)
+    } else {
+        None
+    }
+}
+
+/// `"=" expr`.
+pub open spec fn equated(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 19nat,
+{
+    if on(t, i, K::EQ) {
+        expr(t, i + 1, OR as int)
     } else {
         None
     }
@@ -837,27 +855,34 @@ pub open spec fn starts_listed(t: Seq<Tok>, i: int, search: bool) -> bool {
     }
 }
 
-/// `value (","? value)* ","? ")"`.
-pub open spec fn listed(t: Seq<Tok>, i: int, search: bool) -> Option<int>
+/// One value of a list.
+pub open spec fn listed_value(t: Seq<Tok>, i: int, search: bool) -> Option<int>
     decreases left(t, i), 3nat,
 {
-    if !starts_listed(t, i, search) {
-        None
+    if starts_listed(t, i, search) {
+        value(t, i)
     } else {
-        match value(t, i) {
-            Some(e) => if ahead(t, i, e) {
-                more_listed(t, e, search)
-            } else {
-                None
-            },
-            None => None,
-        }
+        None
+    }
+}
+
+/// `value (","? value)* ","? ")"`.
+pub open spec fn listed(t: Seq<Tok>, i: int, search: bool) -> Option<int>
+    decreases left(t, i), 4nat,
+{
+    match listed_value(t, i, search) {
+        Some(e) => if ahead(t, i, e) {
+            more_listed(t, e, search)
+        } else {
+            None
+        },
+        None => None,
     }
 }
 
 /// `(","? value)* ","? ")"`, after a value.
 pub open spec fn more_listed(t: Seq<Tok>, i: int, search: bool) -> Option<int>
-    decreases left(t, i), 4nat,
+    decreases left(t, i), 5nat,
 {
     if on(t, i, K::COMMA) {
         if search && on(t, i + 1, K::R_PAREN) {

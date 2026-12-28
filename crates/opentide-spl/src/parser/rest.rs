@@ -386,6 +386,7 @@ fn lookup(p: &mut Parser<'_>) {
 
 /// `a as b, c`: lookup fields with commas and options anywhere; stops at `output`. Before it
 /// there must be a field, unless something stood for them.
+#[cfg_attr(verus_keep_ghost, verus_verify(spinoff_prover))]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -448,24 +449,16 @@ fn lookup_fields(p: &mut Parser<'_>, outputs: bool, stands: bool) {
     }
 }
 
-/// `a as b`: a field of the table, and the event's. `false`, with nothing read, when none starts
-/// here.
-#[verus_spec(r =>
+/// `as name` after a field of a `lookup`, when it is here.
+#[verus_spec(
     requires
         ready(*old(p)),
     ensures
         ready(*final(p)),
-        tried(final(p)@, old(p)@, r, gr::matched(old(p)@.toks, old(p)@.pos)),
-        r ==> final(p)@.left() < old(p)@.left(),
-        final(p)@.cut() || r == gr::column_at(old(p)@.toks, old(p)@.pos),
+        final(p)@.reads(old(p)@, gr::renamed(old(p)@.toks, old(p)@.pos)),
     decreases old(p)@.left(), 21nat,
 )]
-fn lookup_field(p: &mut Parser<'_>) -> bool {
-    let item = p.start();
-    if !column(p) {
-        item.abandon(p);
-        return false;
-    }
+fn column_alias(p: &mut Parser<'_>) {
     if kw(p, "as") {
         let alias = p.start();
         p.bump_as(K::AS_KW.raw());
@@ -476,6 +469,27 @@ fn lookup_field(p: &mut Parser<'_>) -> bool {
         }
         alias.complete(p, K::LOOKUP_ALIAS.raw());
     }
+}
+
+/// `a as b`: a field of the table, and the event's. `false`, with nothing read, when none starts
+/// here.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        tried(final(p)@, old(p)@, r, gr::matched(old(p)@.toks, old(p)@.pos)),
+        r ==> final(p)@.left() < old(p)@.left(),
+        final(p)@.cut() || r == gr::column_at(old(p)@.toks, old(p)@.pos),
+    decreases old(p)@.left(), 22nat,
+)]
+fn lookup_field(p: &mut Parser<'_>) -> bool {
+    let item = p.start();
+    if !column(p) {
+        item.abandon(p);
+        return false;
+    }
+    column_alias(p);
     item.complete(p, K::LOOKUP_FIELD.raw());
     true
 }
