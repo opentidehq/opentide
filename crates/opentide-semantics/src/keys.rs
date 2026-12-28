@@ -96,6 +96,55 @@ pub open spec fn with_ints(v: Value) -> Value
     }
 }
 
+/// A value shown with its whole numbers as `int`s is the same key, and is no value or a
+/// list of one exactly when the value was.
+pub proof fn lemma_ints_are_the_same_key(v: Value)
+    ensures
+        key(with_ints(v)) == key(v),
+        with_ints(v) is Missing <==> v is Missing,
+        one(v) == v ==> one(with_ints(v)) == with_ints(v),
+    decreases v,
+{
+    match v {
+        Value::Real(r) => {
+            reveal_with_fuel(one, 2);
+            let (n, d) = fraction(v);
+            if d > 0 && n % d == 0 {
+                vstd::arithmetic::div_mod::lemma_fundamental_div_mod(n, d);
+                assert(n / d * d == n) by (nonlinear_arith)
+                    requires
+                        n == d * (n / d) + n % d,
+                        n % d == 0,
+                ;
+            }
+        },
+        Value::List(items) => {
+            assert forall|i: int| 0 <= i < items.len() implies key(
+                with_ints(#[trigger] items[i]),
+            ) == key(items[i]) by {
+                lemma_ints_are_the_same_key(items[i]);
+            }
+            let shown = with_ints(v)->List_0;
+            assert(shown.len() == items.len());
+            if items.len() == 1 {
+                assert(shown[0] == with_ints(items[0]));
+                lemma_one_is_settled(v);
+            } else {
+                assert(key(with_ints(v))->List_0 =~= key(v)->List_0);
+            }
+        },
+        Value::Map(items) => {
+            assert forall|i: int| 0 <= i < items.len() implies key(
+                with_ints((#[trigger] items[i]).1),
+            ) == key(items[i].1) by {
+                lemma_ints_are_the_same_key(items[i].1);
+            }
+            assert(key(with_ints(v))->Map_0 =~= key(v)->Map_0);
+        },
+        _ => {},
+    }
+}
+
 /// The keys once each: "the row is in the group of each different element".
 pub open spec fn different_keys(all: Seq<Seq<Value>>) -> Seq<Seq<Value>>
     decreases all.len(),
