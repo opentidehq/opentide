@@ -367,7 +367,7 @@ impl Object {
                 && *member.1 == self@[index as int].1,
             r is None ==> index >= self@.len(),
     )]
-    pub(crate) fn member_at(&self, index: usize) -> Option<(&String, &Json)> {
+    pub fn member_at(&self, index: usize) -> Option<(&String, &Json)> {
         self.0.get_index(index)
     }
 
@@ -1486,6 +1486,23 @@ mod tests {
         assert_eq!(object.take("b"), None);
         let keys: Vec<&str> = object.0.keys().map(String::as_str).collect();
         assert_eq!(keys, ["a", "c"]);
+    }
+
+    /// `member_at` gives the members in order, by name and value, and nothing past
+    /// the last.
+    #[test]
+    fn member_at_gives_the_member_at_a_place() {
+        let mut object = Object::new();
+        object.put("b".to_owned(), Json::Int(2));
+        object.put("a".to_owned(), Json::Int(1));
+        let at = |i| {
+            object
+                .member_at(i)
+                .map(|(name, one)| (name.as_str(), one.clone()))
+        };
+        assert_eq!(at(0), Some(("b", Json::Int(2))));
+        assert_eq!(at(1), Some(("a", Json::Int(1))));
+        assert_eq!(at(2), None);
     }
 
     /// A typed read of the value is the typed read of its text.
