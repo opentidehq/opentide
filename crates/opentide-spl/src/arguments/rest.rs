@@ -154,7 +154,6 @@ struct Word<'a> {
 
 impl Word<'_> {
     /// The word without its double quotes.
-    // unproved(pending #5394)
     fn unquoted(&self) -> Cow<'_, str> {
         unquoted(&self.text)
     }
