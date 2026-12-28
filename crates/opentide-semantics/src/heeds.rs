@@ -5,7 +5,7 @@ use vstd::prelude::*;
 
 use crate::aggregate::{AggregateOf, Item};
 #[cfg(verus_keep_ghost)]
-use crate::aggregate::{aggregate, exact, items_of};
+use crate::aggregate::{aggregate, exact, items_of, own_scope};
 use crate::demand::Columns;
 #[cfg(verus_keep_ghost)]
 use crate::demand::*;
@@ -380,7 +380,7 @@ pub proof fn aggregate_near(
     }
     assert forall|some: Seq<int>| all(#[trigger] as_ordered(order, some), below(s.len())) by {
         reveal(all);
-        lemma_as_ordered(order, some, s.len() as int);
+        all_as_ordered(order, some, below(s.len()));
     }
     assert(exact(e, a, s, rows, turn, own) == exact(e, a, t, rows, turn, own));
 }

@@ -232,7 +232,17 @@ spec fn window_row(
     match each(
         aggs.len(),
         |a: int|
-            windowed(e, aggs[a], frame, order, table, part, i, at.part(1).site, at.part(3).part(part[i].row as nat)),
+            windowed(
+                e,
+                aggs[a],
+                frame,
+                order,
+                table,
+                part,
+                i,
+                at.part(1).site,
+                at.part(3).part(part[i].row as nat),
+            ),
     ) {
         Err(stop) => Err(stop),
         Ok(values) => {

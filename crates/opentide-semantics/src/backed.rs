@@ -915,53 +915,61 @@ pub broadcast proof fn path_backed(
     hide(holds_on);
     hide(chains);
     reveal(path);
-    broadcast use crate::spent::each_is_there;
-
     let n = table.len();
-    let hold = |c: Seq<int>| all(c, below(n));
     let link = |i: int|
         {
             let here = |n: nat| at.part(n).on(i as nat, table[i].row);
-            match (
-                from(here(0)),
-                to(here(1)),
-                match time {
-                    Some(time) => time(here(2)),
-                    None => Ok(Value::Missing),
-                },
-                holds_on(start, table, i, at.part(3)),
-                holds_on(end, table, i, at.part(4)),
-            ) {
-                (Ok(f), Ok(t), Ok(when), Ok(starts), Ok(ends)) => Ok(
-                    Link {
-                        from: key(f),
-                        to: key(t),
-                        time: match time {
-                            Some(_) => Some(key(when)),
-                            None => None,
-                        },
-                        // "`start` is a test on the first row, `end` on the
-                        // last."
-                        starts: starts || start is None,
-                        ends: ends || end is None,
+            match both(
+                both(from(here(0)), to(here(1))),
+                both(
+                    match time {
+                        Some(time) => time(here(2)),
+                        None => Ok(Value::Missing),
                     },
+                    both(
+                        holds_on(start, table, i, at.part(3)),
+                        holds_on(end, table, i, at.part(4)),
+                    ),
                 ),
-                (Err(stop), _, _, _, _) => Err(stop),
-                (_, Err(stop), _, _, _) => Err(stop),
-                (_, _, Err(stop), _, _) => Err(stop),
-                (_, _, _, Err(stop), _) => Err(stop),
-                (_, _, _, _, Err(stop)) => Err(stop),
+            ) {
+                Err(stop) => Err(stop),
+                Ok(((f, t), (when, (starts, ends)))) => Ok(
+                    seq![
+                        Link {
+                            row: i,
+                            from: key(f),
+                            to: key(t),
+                            time: match time {
+                                Some(_) => Some(key(when)),
+                                None => None,
+                            },
+                            starts: starts || start is None,
+                            ends: ends || end is None,
+                        },
+                    ],
+                ),
             }
         };
-    if let Ok(links) = each(n, link) {
-        let first = all_rows(table).filter(|i: int| links[i].starts && max != Some(0nat));
-        let of = first.map_values(|i: int| chains(links, seq![i], max, links.len()));
-        all_there(table);
-        all_kept(all_rows(table), |i: int| links[i].starts && max != Some(0nat), below(n));
+    let of_table = |l: Link| 0 <= l.row < n;
+    assert forall|i: int| 0 <= i < n implies all_of(#[trigger] link(i), of_table) by {
+        reveal(all);
+    }
+    all_each_row(n, link, of_table);
+    if let Ok(links) = each_row(n, link) {
+        let many = links.len();
+        let hold = |c: Seq<int>| all(c, below(many));
+        let numbers = Seq::new(many, |i: int| i);
+        let opens = |i: int| links[i].starts && max != Some(0nat);
+        let first = numbers.filter(opens);
+        let of = first.map_values(|i: int| chains(links, seq![i], max, many));
+        assert(all(numbers, below(many))) by {
+            reveal(all);
+        }
+        all_kept(numbers, opens, below(many));
         assert forall|i: int| 0 <= i < of.len() implies all(#[trigger] of[i], hold) by {
-            lemma_one(first, below(n), i);
-            all_single(first[i], below(n));
-            lemma_chains(links, seq![first[i]], max, links.len());
+            lemma_one(first, below(many), i);
+            all_single(first[i], below(many));
+            lemma_chains(links, seq![first[i]], max, many);
         }
         all_flat(of, hold);
         let ends = |c: Seq<int>| min <= c.len() && links[c.last()].ends;
@@ -969,17 +977,24 @@ pub broadcast proof fn path_backed(
         all_kept(of.flatten(), ends, hold);
         let row = |c: Seq<int>|
             with(
-                over(prefixed(names.0, table[c[0]].row), prefixed(names.1, table[c.last()].row)),
+                over(
+                    prefixed(names.0, table[links[c[0]].row].row),
+                    prefixed(names.1, table[links[c.last()].row].row),
+                ),
                 names.2,
                 Value::Int(c.len() as int),
             );
+        let read = |c: Seq<int>| c.map_values(|i: int| links[i].row);
         let rows = kept.map_values(
-            |c: Seq<int>| Tuple { row: row(c), behind: behind(those(table, c)) },
+            |c: Seq<int>| Tuple { row: row(c), behind: behind(those(table, read(c))) },
         );
         assert forall|i: int| 0 <= i < rows.len() implies within(#[trigger] rows[i], ids) by {
             lemma_one(kept, hold, i);
-            lemma_those(table, kept[i], ids);
-            lemma_behind(those(table, kept[i]), ids);
+            assert(all(read(kept[i]), below(n))) by {
+                reveal(all);
+            }
+            lemma_those(table, read(kept[i]), ids);
+            lemma_behind(those(table, read(kept[i])), ids);
         }
         assert(backed(rows, ids)) by {
             reveal(all);
