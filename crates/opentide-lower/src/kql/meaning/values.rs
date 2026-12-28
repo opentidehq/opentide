@@ -5,6 +5,8 @@ use super::super::tree::Sign;
 #[cfg(verus_keep_ghost)]
 use super::super::types::Type;
 #[cfg(verus_keep_ghost)]
+use super::texts::letters_only;
+#[cfg(verus_keep_ghost)]
 use super::{Asked, Tabled, kept_as, loose, number_type, type_named, whole_type};
 #[cfg(verus_keep_ghost)]
 use crate::fill::{Absent, Given, expression_gives};
@@ -487,7 +489,14 @@ pub(in crate::kql) open spec fn written_text(to: Type, s: Text) -> Option<Value>
         } else {
             match read_number(s) {
                 Some(Value::Int(n)) => Some(Value::Bool(n != 0)),
-                _ => text_read(to, s),
+                // As measured, of a number with a fraction or an exponent and
+                // of another word null.
+                Some(_) => Some(Value::Missing),
+                None => if s.len() == 0 || letters_only(Some(Value::Str(s))) {
+                    Some(Value::Missing)
+                } else {
+                    text_read(to, s)
+                },
             }
         }
     } else if to == Type::Guid && s.len() < 32 {

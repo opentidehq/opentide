@@ -28,7 +28,7 @@ use super::values::{
     both_of, brought, by_box, by_row, compared, compared_to, converted, dated, either_revived,
     element, guid_like, held_as, indexed, pair, property, read_constant, readings, real_ticks,
     related, revived, sum, test_of, text_box, text_read, ticks_of, timed_value, unlike, whole_text,
-    written,
+    written, written_text,
 };
 #[cfg(verus_keep_ghost)]
 use super::{
@@ -2933,6 +2933,18 @@ proof fn lemma_substring_from_true(s: Text)
     assert(just(Value::Bool(true))(Ok::<Value, Stop>(Value::Bool(true))));
     assert(cut_text(s, 1, None) =~= s.subrange(1, s.len() as int));
     assert(cut(Ok(Value::Str(s.subrange(1, s.len() as int)))));
+}
+
+/// A word that is neither `true` nor `false` is no `bool`.
+proof fn lemma_no_bool_in_a_word(s: Text)
+    requires
+        fold(Case::Ascii, s) != "true"@,
+        fold(Case::Ascii, s) != "false"@,
+        read_number(s) is None,
+        super::texts::letters_only(Some(Value::Str(s))),
+    ensures
+        written_text(Type::Bool, s) == Some(Value::Missing),
+{
 }
 
 } // verus!
