@@ -422,6 +422,72 @@ fn a_rename_whose_pairs_meet_otherwise_is_a_box() {
     }
 }
 
+/// Splunk's `sed` starts again on the rest of the text after each match: with `g`, and only with it,
+/// what looks back is a box, and so is what may match nothing where that changes the text.
+#[test]
+fn a_sed_that_goes_on_otherwise_is_a_box() {
+    let boxed = |sed: &str| {
+        let query = format!("index=a | rex field=x mode=sed \"{sed}\"");
+        let lowered = lower(&query, &Context::default()).unwrap();
+        lowered.module.write().contains("\"box\":\"rex\"")
+    };
+    let nested = format!("s/{}a{}/-/g", "(".repeat(300), ")".repeat(300));
+    let long = format!("s/{}/-/g", "a".repeat(3000));
+    for sed in [
+        "s/x*/-/g",
+        "s/x?$/-/g",
+        "s/(a|b*)/-/g",
+        "s/(a|)b{0,2}/-/g",
+        "s/(?:a?)[b]*/-/g",
+        "s/(?=c)/-/g",
+        "s/$/-/g",
+        "s/[[:space:]]*/-/g",
+        "s/[[z]|q*|]/-/g",
+        "s/[[:alpha:][z]|q*|]/-/g",
+        "s/[a&&z]|x*/-/g",
+        "s/[z~~z]|x*/-/g",
+        "s/[^\\s\\S]|x*/-/g",
+        "s/\\p{L}*/-/g",
+        "s/(?x) x* #c/-/g",
+        "s/a*?//g",
+        "s/|a//g",
+        "s/^(a?|ab)//g",
+        "s/(?m)^a/-/g",
+        "s/\\Aa/-/g",
+        "s/(a)?\\1/-/g",
+        "s/(?i)a*/-/g",
+        "s/\\bfoo/-/g",
+        "s/(?<=b)a/-/g",
+        nested.as_str(),
+        long.as_str(),
+    ] {
+        assert!(boxed(sed), "{sed}");
+    }
+    for sed in [
+        "s/x*/-/",
+        "s/\\bfoo/-/",
+        "s/^/-/g",
+        "s/^ +| +$//g",
+        "s/x*y/-/g",
+        "s/\\s*$//g",
+        "s/^\\s*/-/g",
+        "s/[0-9]*//g",
+        "s/\\<b\\>/-/g",
+        "s/[[:alpha:]_-]+/-/g",
+        "s/(a|b*)//g",
+        "s/\\\\\\\\bin/-/g",
+        "s/(\\d)(?=(\\d{3})+$)/\\1,/g",
+        "s/(a|b)c?/-/g",
+        "s/(?:a)[]*]/-/g",
+        "s/[^]a]{2,}?/-/g",
+        "s/(?<n>a)+/-/g",
+        "s/(?i)a/-/g",
+        "s/\\d{1,3}/-/g",
+    ] {
+        assert!(!boxed(sed), "{sed}");
+    }
+}
+
 /// `_indextime` is the time an event was indexed until a stage sets it or takes it away, and never in
 /// rows that are no events.
 #[test]

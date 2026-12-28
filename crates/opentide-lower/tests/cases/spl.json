@@ -3349,6 +3349,39 @@
     ]
   },
   {
+    "name": "rex: sed of the blanks around",
+    "query": "| makeresults | eval x=\"  ab  \" | rex field=x mode=sed \"s/^ +| +$/-/g\" | table x",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "option::rex:field", "option::rex:mode", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"x": "-ab-"}
+    ]
+  },
+  {
+    "name": "rex: sed that takes the blanks at the end",
+    "query": "| makeresults | eval x=\"  a b  \" | rex field=x mode=sed \"s/ *$//g\" | table x",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "option::rex:field", "option::rex:mode", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"x": "  a b"}
+    ]
+  },
+  {
+    "name": "rex: sed of the start with what may be nothing",
+    "query": "| makeresults | eval x=\"ab\" | rex field=x mode=sed \"s/^ */-/g\" | table x",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "option::rex:field", "option::rex:mode", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"x": "-ab"}
+    ]
+  },
+  {
     "name": "rex: nothing found keeps a list that is there",
     "query": "| makeresults | eval f=split(\"b,c\",\",\"), x=split(\"p,q\",\",\") | rex field=f \"(?<x>[0-9])\" | table x",
     "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "option::rex:field", "eval::split", "command::table"],
@@ -3392,6 +3425,7 @@
     "covers": ["command::search", "command::table", "command::fillnull"],
     "says": "measured",
     "source": "Splunk 10.6.1, asked over the same events",
+    "environment": {"open": {"spl:fillnull:id": 1, "spl:fillnull:n": 1, "spl:fillnull:u": 1}},
     "events": [
       {"fields": {"index": "main", "id": "1", "u": "Admin", "n": "3"}},
       {"fields": {"index": "main", "id": "2", "u": "bob", "n": "10"}},
@@ -3411,6 +3445,42 @@
       {"id": "6", "n": "x", "u": "010"},
       {"id": "7", "n": "10", "u": "bob"},
       {"id": "8", "n": "-4", "u": "Bob"}
+    ]
+  },
+  {
+    "name": "fillnull: a column that no row has a value in",
+    "query": "| makeresults | eval a=\"\", b=null() | fillnull | table a b",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::null", "command::fillnull", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "environment": {"open": {"spl:fillnull:a": 1, "spl:fillnull:b": 0}},
+    "events": [],
+    "rows": [
+      {"a": ""}
+    ]
+  },
+  {
+    "name": "fillnull: a column named that no row has a value in",
+    "query": "| makeresults | eval a=\"\", b=null() | fillnull a b | table a b",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::null", "command::fillnull", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"a": "", "b": "0"}
+    ]
+  },
+  {
+    "name": "fillnull: columns that differ in whether a row has a value",
+    "query": "| makeresults | eval n=split(\"1,2\",\",\") | mvexpand n | eval u=if(n=\"1\",\"p\",null()), w=null() | fillnull | table n u w",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::null", "eval::if", "command::fillnull", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "environment": {"open": {"spl:fillnull:n": 1, "spl:fillnull:u": 1, "spl:fillnull:w": 0}},
+    "events": [],
+    "rows": [
+      {"n": "1", "u": "p"},
+      {"n": "2", "u": "0"}
     ]
   },
   {
