@@ -664,22 +664,40 @@ proof fn lemma_utc(at: int)
     lemma_calendar(at);
     let c = civil("UTC"@, at);
     let days = day_number(c.year, c.month, c.day);
-    let into = c.second * second() + c.nano;
-    assert(at == (days * 86400 + c.second) * second() + c.nano);
-    assert(at == second() * (days * 86400 + c.second) + c.nano);
-    lemma_fundamental_div_mod_converse(at, second(), days * 86400 + c.second, c.nano);
-    lemma_fundamental_div_mod_converse(at / second(), 86400, days, c.second);
-    assert(at == day() * days + into && 0 <= into < day()) by (nonlinear_arith)
+    lemma_of_a_day(at, days, c.second, c.nano);
+}
+
+/// The days, seconds and seconds of a day of a time that they make.
+#[verifier::spinoff_prover]
+proof fn lemma_of_a_day(at: int, days: int, seconds: int, nano: int)
+    requires
+        at == (days * 86400 + seconds) * second() + nano,
+        0 <= seconds < 86400,
+        0 <= nano < second(),
+    ensures
+        seconds == (at % day()) / second(),
+        days == at / day(),
+        days * 86400 + seconds == at / second(),
+{
+    let of_day = seconds * second() + nano;
+    assert(second() == 1_000_000_000 && day() == 86400 * second());
+    assert(at == second() * (days * 86400 + seconds) + nano) by (nonlinear_arith)
         requires
-            at == (days * 86400 + c.second) * second() + c.nano,
-            into == c.second * second() + c.nano,
-            0 <= c.second < 86400,
-            0 <= c.nano < second(),
+            at == (days * 86400 + seconds) * second() + nano,
+    ;
+    lemma_fundamental_div_mod_converse(at, second(), days * 86400 + seconds, nano);
+    lemma_fundamental_div_mod_converse(at / second(), 86400, days, seconds);
+    assert(at == day() * days + of_day && 0 <= of_day < day()) by (nonlinear_arith)
+        requires
+            at == (days * 86400 + seconds) * second() + nano,
+            of_day == seconds * second() + nano,
+            0 <= seconds < 86400,
+            0 <= nano < second(),
             second() == 1_000_000_000,
             day() == 86400 * second(),
     ;
-    lemma_fundamental_div_mod_converse(at, day(), days, into);
-    lemma_fundamental_div_mod_converse(into, second(), c.second, c.nano);
+    lemma_fundamental_div_mod_converse(at, day(), days, of_day);
+    lemma_fundamental_div_mod_converse(of_day, second(), seconds, nano);
 }
 
 /// The unit of a module for one that `datetime_diff` counts in, weeks apart.
