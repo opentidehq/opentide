@@ -433,7 +433,8 @@ pub open spec fn python_name(r: Text) -> bool {
 /// How many characters after a `(` give the group a name: `?<name>`, and no look
 /// behind (`?<=`, `?<!`).
 pub open spec fn name_length(r: Text) -> Option<nat> {
-    if !(r.len() >= 2 && r[0] == '?' && r[1] == '<') || (r.len() > 2 && (r[2] == '=' || r[2] == '!')) {
+    if !(r.len() >= 2 && r[0] == '?' && r[1] == '<') || (r.len() > 2 && (r[2] == '=' || r[2]
+        == '!')) {
         None
     } else {
         match closing(r, 2) {
