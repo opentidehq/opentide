@@ -700,7 +700,6 @@ fn by_wildcard(texts: &[String]) -> (Vec<String>, Vec<String>) {
 }
 
 /// The text a regular expression alone matches, where one does.
-// unproved(library): Lucene's automaton tells it
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
@@ -722,7 +721,6 @@ fn every_text(pattern: &str) -> bool {
 }
 
 /// A regular expression as the index reads it: a run of `*`, `+` and `?` is one.
-// unproved(library): it is `opentide-lucene`'s reading of Elasticsearch's rule
 #[verus_verify(external_body)]
 #[verus_spec(r => ensures r@ == squashed(pattern@, 0, 0))]
 fn collapsed(pattern: &str) -> String {
