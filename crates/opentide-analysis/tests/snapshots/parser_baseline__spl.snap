@@ -6734,7 +6734,12 @@ spl_subsearch_truncation warning 0:13-0:24 `transaction` holds events in memory 
 25..29 property
 30..40 property
 40..41 operator
-41..62 string
+41..45 function
+45..46 punctuation.bracket
+46..52 property
+52..54 operator
+54..61 string
+61..62 punctuation.bracket
 63..71 property
 71..72 operator
 72..76 function

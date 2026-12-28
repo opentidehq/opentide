@@ -753,7 +753,6 @@ fn a_word_that_is_not_known_is_not_reported() {
         r#"| join type=a`t` a [search b=1]"#,
         r#"| foreach `options` a itemstr=x [eval c=1]"#,
         r#"| convert ctime(a) [search b=1] c"#,
-        r#"| transaction a endswith=eval(`m`, b=1)"#,
         r#"| appendpipe `options` a [stats count]"#,
         r#"| convert ctime($field$) as $name$"#,
         r#"| convert `conversions` b"#,

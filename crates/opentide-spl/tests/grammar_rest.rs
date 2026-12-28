@@ -676,6 +676,8 @@ fn a_filter_of_a_transaction_has_one_condition() {
         "index=a | transaction x startswith=eval(NOT (a=1))",
         "index=a | transaction x startswith=eval(isnull(a))",
         "index=a | transaction x startswith=eval(true())",
+        // A macro may give the condition.
+        "index=a | transaction x startswith=eval(`m`, a=1)",
         // A text in quotes does not end the condition.
         "index=a | transaction x startswith=eval(like(a,\"b%\") AND c=1)",
         "index=a | transaction x endswith=eval((match(a,\"b\")) OR match(a,\"c\"))",
@@ -888,4 +890,6 @@ fn a_subsearch_knows_the_commands_of_the_catalog() {
     let query = "index=a [ rest /services/a ]";
     assert_clean(&[query]);
     assert_eq!(texts(query, "CATALOG_COMMAND"), ["rest /services/a"]);
+    // `rest` with a wrong argument, as Splunk reads it, and not a comparison.
+    assert_refused(&[("index=a [ rest=1 ]", PARSE, "unexpected '='", "=")]);
 }
