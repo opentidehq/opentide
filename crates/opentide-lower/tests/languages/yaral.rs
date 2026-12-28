@@ -590,6 +590,12 @@ fn absent_events_are_joined_in_each_order_where_they_are_tested() {
     }
     let apart = "an absent event joined only with one that may be absent";
     assert_boxed_whole(&rule(&["ab"], false), "yaral.condition", apart);
+    // `$d` is joined with `$c` alone, though `$c` is tested against `$a`.
+    let rule = "rule r { events: $x = $a.principal.hostname $x = $c.principal.hostname \
+                $d.principal.hostname = $c.target.hostname \
+                $a.src.hostname != $c.src.hostname match: $x by 5m \
+                condition: $a and #c >= 0 and #d >= 0 }";
+    assert_boxed_whole(rule, "yaral.condition", apart);
 }
 
 /// `$a.x` would be a column of either stage.
