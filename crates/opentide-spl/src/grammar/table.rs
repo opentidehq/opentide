@@ -314,11 +314,8 @@ pub open spec fn dedup_fields(t: Seq<Tok>, i: int, counted: bool, any: bool) -> 
 /// Whether a key's type and its parenthesis are at token `i`: `num(`. Any other name with a
 /// parenthesis is a field's: `sort sum(b)`.
 pub open spec fn typed(t: Seq<Tok>, i: int) -> bool {
-    call(t, i) && touching(t, i) && (word(t, i, "auto"@) || word(t, i, "num"@) || word(
-        t,
-        i,
-        "str"@,
-    ) || word(t, i, "ip"@))
+    call(t, i) && touching(t, i) && (word(t, i, "auto"@) || word(t, i, "num"@) || word(t, i, "str"@)
+        || word(t, i, "ip"@))
 }
 
 /// A key's type is a name, as every field is.

@@ -32,8 +32,8 @@ use vstd::prelude::*;
 verus! {
 
 broadcast use group_follows;
-
 // How far a token may be glued into a word (see [`glue`]): each takes what the ones before it take.
+
 /// What no word goes on with.
 pub const NO: u8 = 0;
 
@@ -82,6 +82,19 @@ pub(super) fn is_table_command(word: &str) -> bool {
     decreases old(p)@.left(), 22nat,
 )]
 pub(super) fn command(p: &mut Parser<'_>, name: &str) {
+    // Each rule is proved by its own function: what it says is not looked into here.
+    verus_exec_expr! { {
+        hide(gt::fields);
+        hide(gt::renamings);
+        hide(gt::dedup);
+        hide(gt::sort);
+        hide(gt::head);
+        hide(gt::tail);
+        hide(gt::rex);
+        hide(gt::fillnull);
+        hide(gt::mvexpand);
+        hide(gt::makemv);
+    } };
     let m = p.start();
     let node = if is(name, "table") {
         p.bump_as(K::TABLE_KW.raw());
@@ -237,7 +250,10 @@ fn run(p: &mut Parser<'_>, most: u8) -> Word {
         single: true,
         wild: on(p, 0, K::GLOB_TOKEN),
     };
-    let mut depth: usize = if on(p, 0, K::L_PAREN) { 1 } else { 0 };
+    let mut depth: usize = 0;
+    if on(p, 0, K::L_PAREN) {
+        depth = 1;
+    }
     let kind = name_kind(p.current());
     p.bump_as(kind);
     proof! { p.lemma_length(); }
@@ -677,7 +693,8 @@ fn dedup_option(p: &mut Parser<'_>, keyword: K) {
 #[verus_spec(
     requires
         ready(*old(p)),
-        old(p)@.pos > 0,
+        // The word of the command was read.
+        old(p)@.cut() || old(p)@.pos > 0,
     ensures
         ready(*final(p)),
         final(p)@.reads(old(p)@, gt::dedup(old(p)@.toks, old(p)@.pos - 1)),
@@ -1116,7 +1133,8 @@ fn word_option(p: &mut Parser<'_>) {
 #[verus_spec(
     requires
         ready(*old(p)),
-        old(p)@.pos > 0,
+        // The word of the command was read.
+        old(p)@.cut() || old(p)@.pos > 0,
     ensures
         ready(*final(p)),
         final(p)@.reads(old(p)@, gt::tail(old(p)@.toks, old(p)@.pos - 1)),
@@ -1330,7 +1348,8 @@ fn expanded(p: &mut Parser<'_>) {
 #[verus_spec(
     requires
         ready(*old(p)),
-        old(p)@.pos > 0,
+        // The word of the command was read.
+        old(p)@.cut() || old(p)@.pos > 0,
     ensures
         ready(*final(p)),
         final(p)@.reads(old(p)@, gt::mvexpand(old(p)@.toks, old(p)@.pos - 1)),
@@ -1351,7 +1370,8 @@ fn mvexpand(p: &mut Parser<'_>) {
 #[verus_spec(
     requires
         ready(*old(p)),
-        old(p)@.pos > 0,
+        // The word of the command was read.
+        old(p)@.cut() || old(p)@.pos > 0,
     ensures
         ready(*final(p)),
         final(p)@.reads(old(p)@, gt::makemv(old(p)@.toks, old(p)@.pos - 1)),
