@@ -373,7 +373,8 @@ fn a_result_and_a_split_field_have_different_names() {
     }
 }
 
-/// A comma before the number of results does not make it a field.
+/// A comma before the number of results does not make it a field. With no field left, the parser
+/// says it, so any error counts.
 #[test]
 fn a_number_after_a_comma_is_still_the_number_of_results() {
     for (query, wrong) in [
@@ -388,7 +389,7 @@ fn a_number_after_a_comma_is_still_the_number_of_results() {
         ("| sort 2 , 2", false),
         ("| sort , -2", false),
     ] {
-        assert_eq!(found(query).len(), usize::from(wrong), "{query}");
+        assert_eq!(refused(query), wrong, "{query}");
     }
 }
 
@@ -532,5 +533,57 @@ fn a_backslash_before_a_space_joins_the_next_comparison() {
         r"index=a C:\dir\ b=1",
     ] {
         assert!(found(taken).is_empty(), "{taken}: {:?}", found(taken));
+    }
+}
+
+/// `limit` is the one option of `sort`. Any other name with a value is a key, as often as it is there.
+#[test]
+fn sort_has_one_option() {
+    for query in [
+        "a | sort keepevents=t keepevents=t a",
+        "a | sort foo=1 a foo=2",
+        "a | sort limit=3 foo=1 foo=1 a",
+        "a | sort foo = 1 a",
+    ] {
+        assert!(!refused(query), "{query}");
+    }
+    for query in [
+        "a | sort limit=3 limit=3 a",
+        "a | sort LIMIT=3 a limit=4",
+        "a | sort foo=1 limit=x a",
+        "a | dedup a keepevents=t keepevents=t",
+    ] {
+        assert!(refused(query), "{query}");
+    }
+}
+
+/// `prestats=t` hands the next command results under names of its own, so two may ask for one.
+#[test]
+fn tstats_takes_a_name_twice_for_the_next_command() {
+    for on in ["t", "true", "TRUE", "1", "yes", "\"t\"", "`p`"] {
+        let query = format!("| tstats prestats={on} count count");
+        assert!(!refused(&query), "{query}");
+    }
+    for query in [
+        "| tstats count AS a sum(b) AS a prestats=t",
+        "| tstats prestats=t count by count",
+        "| tstats prestats=t append=t count count",
+        "| tstats prestats=t count by h, h",
+        "| tstats prestats=t count where index=i by _time _time",
+    ] {
+        assert!(!refused(query), "{query}");
+    }
+    for query in [
+        "| tstats count count",
+        "| tstats prestats=f count count",
+        "| tstats prestats=0 count count",
+        "| tstats append=t count count",
+        "| tstats count by count",
+        "| tstats count by h, h",
+        "| tstats prestats=f count by h, h",
+        "| tstats prestats=t avg",
+        "| sistats count count",
+    ] {
+        assert!(refused(query), "{query}");
     }
 }
