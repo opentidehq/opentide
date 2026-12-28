@@ -12,7 +12,8 @@
 //!
 //! Verus: proved ([`filtered`]): of an admitted world, each plan that is a filtered
 //! source gives the rows it gave that no clause holds for. What it makes of the steps of
-//! an EQL sequence is not told. [`excepted`] is held to the goldens.
+//! an EQL sequence is not told. And [`excepted`]: within the limits of the Falco
+//! lowering, the rows of the new plan are sifted from those of the old one.
 
 use opentide_core::json::Json as Filter;
 use opentide_mir::{Checked, Kind as Is};
@@ -44,12 +45,19 @@ use super::Entry;
 #[cfg(verus_keep_ghost)]
 use super::apart::less;
 #[cfg(verus_keep_ghost)]
+use super::noted::{
+    is_kept, lemma_note_gone, lemma_nothing, lemma_one_list, lemma_one_object, lemma_said,
+    members_say,
+};
+#[cfg(verus_keep_ghost)]
 use super::related::{is_a, lemma_inside, lemma_node};
 #[cfg(not(verus_keep_ghost))]
 use super::unchecked;
 #[cfg(verus_keep_ghost)]
 use super::{lemma_plans, unchecked};
 use crate::falco;
+#[cfg(verus_keep_ghost)]
+use crate::falco::excluded::{lemma_one_each, sifted_by, theorem_excepted, within_exceptions};
 use crate::form::{From, Json, Plan, Predicate, Value as _};
 use crate::form::{copy, list, object, text, under};
 use crate::index::{any_of, negated};
@@ -58,7 +66,7 @@ use crate::kuery::{meaning as kibana, reads_all};
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::{is_node, lemma_filter_says};
 #[cfg(verus_keep_ghost)]
-use crate::made::{lemma_dress, lemma_dressed};
+use crate::made::{lemma_all, lemma_dress, lemma_dressed};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
     lemma_json, lemma_one_form, lemma_one_form_plan, listed, members_of, module_says, says,
@@ -67,7 +75,7 @@ use crate::made::{
 use crate::session::Lowered;
 #[cfg(verus_keep_ghost)]
 use crate::told::{
-    kept, lemma_filter_tells, lemma_kept_twice, lemma_not_tells, lemma_one_of_tells, tells,
+    kept, lemma_filter_tells, lemma_kept_twice, lemma_not_tells, lemma_one_of_tells, one_of, tells,
     true_when,
 };
 
@@ -517,7 +525,7 @@ pub fn filtered(
         invariant
             i <= entries@.len(),
             tests@.len() == i,
-            names@.len() == i,
+            names.len() == i,
             forall|k: int, w: World, at: Scope|
                 #![trigger true_when(w, tests@[k], at, meaning::holds(meaning::Asked { env: w.env, own: w.module.tokenizers, lucene: read.lucene, ecs: read.ecs, row: at.row }, entries@[k].1))]
                 0 <= k < i && admits(w.module, w.env) ==> true_when(w, tests@[k], at, meaning::holds(meaning::Asked { env: w.env, own: w.module.tokenizers, lucene: read.lucene, ecs: read.ecs, row: at.row }, entries@[k].1)),
@@ -611,37 +619,138 @@ pub fn filtered(
 /// # Errors
 ///
 /// When the module does not check: a bug, never the query's.
+#[verus_spec(r =>
+    ensures
+        r matches Ok(it) ==> excepted_rows(lowered.module@, it.module@, *definitions, exceptions_of(entries@)),
+)]
+#[expect(clippy::too_many_lines, reason = "the proof stands with what it is of")]
 pub fn excepted(
     lowered: Lowered,
     entries: &[(Entry, falco::Exception)],
     definitions: &falco::Definitions,
 ) -> Result<Lowered, String> {
-    let exceptions: Vec<&falco::Exception> = entries.iter().map(|(_, one)| one).collect();
-    let mut names = Vec::new();
-    let mut tests = Vec::new();
-    let made = falco::excepted(&exceptions, definitions)?;
-    for ((entry, _), test) in entries.iter().zip(made) {
-        // One without values excludes nothing.
-        if let Some(test) = test {
-            let mut test = copy(test.draft());
-            unplace(&mut test);
-            names.push(entry);
-            tests.push(Predicate::from_json(test));
-        }
+    let mut exceptions: Vec<&falco::Exception> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= entries@.len(),
+            exceptions@ == exceptions_of(entries@).take(i as int),
+        decreases entries@.len() - i
+    ))]
+    while i < entries.len() {
+        exceptions.push(&entries[i].1);
+        i += 1;
+        proof! { assert(exceptions@ =~= exceptions_of(entries@).take(i as int)); }
     }
+    proof! { assert(exceptions@ =~= exceptions_of(entries@)); }
+    let made = falco::excepted(&exceptions, definitions)?;
+    proof! { lemma_one_each(made@, exceptions@, *definitions); }
+    let mut names: Vec<&Entry> = Vec::new();
+    let mut placed: Vec<Json> = Vec::new();
+    let mut tests: Vec<Predicate> = Vec::new();
+    proof_decl! { let ghost mut which: Seq<int> = Seq::empty(); }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= made@.len(),
+            made@.len() == entries@.len(),
+            names.len() == which.len(),
+            placed@.len() == which.len(),
+            tests@.len() == which.len(),
+            forall|k: int| 0 <= k < which.len() ==> 0 <= #[trigger] which[k] < i && made@[which[k]] is Some,
+            forall|j: int| 0 <= j < i && (#[trigger] made@[j]) is Some ==> exists|k: int| 0 <= k < which.len() && which[k] == j,
+            forall|k: int| 0 <= k < which.len() ==> json(#[trigger] placed@[k]) == made@[which[k]]->0.formal(),
+            forall|k: int| 0 <= k < which.len() ==> canonical((#[trigger] tests@[k]).formal()) == canonical(json(placed@[k]))
+                && (is_plain(json(placed@[k])) ==> is_plain(tests@[k].formal())),
+        decreases made@.len() - i
+    ))]
+    while i < made.len() {
+        // One without values excludes nothing.
+        if let Some(test) = &made[i] {
+            names.push(&entries[i].0);
+            placed.push(copy(test.draft()));
+            tests.push(Predicate::from_json(unplaced(copy(test.draft()))));
+            proof_decl! { let ghost was = which; }
+            proof! {
+                which = which.push(i as int);
+                assert forall|j: int| 0 <= j < i + 1 && (#[trigger] made@[j]) is Some implies exists|k: int| 0 <= k < which.len() && which[k] == j by {
+                    if j < i {
+                        let k = choose|k: int| 0 <= k < was.len() && was[k] == j;
+                        assert(which[k] == j);
+                    } else {
+                        assert(which[was.len() as int] == j);
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    proof_decl! { let ghost es = exceptions@; }
     if tests.is_empty() {
+        proof! {
+            assert forall|j: int| 0 <= j < es.len() implies falco::meaning::exception_text(*#[trigger] es[j]) is Nothing by {
+                if made@[j] is Some {
+                    let k = choose|k: int| 0 <= k < which.len() && which[k] == j;
+                }
+            }
+        }
         return Ok(lowered);
     }
+    let draft = copy(lowered.module.json());
+    if !has_main(&draft) {
+        return Err("the module has no plan".to_owned());
+    }
+    // The tests as they were made, read beside the module's own: what they say is what
+    // the same say without their places, which are places of no text.
+    proof_decl! { let ghost made_tests = placed@; }
+    let check = Excluded {
+        names: via(&names),
+        meets: Predicate::from_json(object(vec![("all", list(placed))])),
+    };
+    let _placed_module = match Checked::of(over_main(copy(lowered.module.json()), &check)) {
+        Ok(module) => module,
+        Err(problems) => return Err(unchecked(&problems)),
+    };
+    proof_decl! { let ghost bare = tests@; }
     let excluded = Excluded::of(&names, tests);
-    let mut draft = copy(lowered.module.json());
-    let main = member_mut(&mut draft, "plans").and_then(|plans| member_mut(plans, "main"));
-    let main = main.ok_or("the module has no plan")?;
-    *main = excluded.over(copy(main));
-    let module = Checked::of(draft).map_err(|problems| super::unchecked(&problems))?;
+    let module = match Checked::of(over_main(draft, &excluded)) {
+        Ok(module) => module,
+        Err(problems) => return Err(unchecked(&problems)),
+    };
+    proof! {
+        let (a, b, c) = (lowered.module.form(), module.form(), _placed_module.form());
+        let (m, n) = (lowered.module@, module@);
+        lemma_replaced_main(a, b, m, n, excluded.meets.formal());
+        let check_form = check.meets.formal();
+        assert(check_form->Object_0 =~= seq![("all"@, listed(made_tests))]);
+        lemma_replaced_main(a, c, m, _placed_module@, check_form);
+        let whole = _placed_module@.plans["main"@]->Filter_condition;
+        lemma_all_of(check_form, made_tests, whole);
+        let d = *definitions;
+        let may = exceptions_of(entries@);
+        assert(es == may);
+        if within_exceptions(d, may) {
+            let condition = n.plans["main"@]->Filter_condition;
+            let (q, named) = lemma_gathered(excluded.meets, bare, condition);
+            assert forall|k: int, s: means::Predicate|
+                #![trigger says(bare[k].formal(), s)]
+                0 <= k < which.len() && says(bare[k].formal(), s) implies says(made@[which[k]]->0.formal(), s) by {
+                let other = whole->All_0[k];
+                assert(says(json(made_tests[k]), other));
+                lemma_one_form(bare[k].formal(), json(made_tests[k]), s, other);
+            }
+            assert forall|w: World, at: Scope| admits(w.module, w.env) implies #[trigger] sifted_at(w, at, m.plans["main"@], n.plans["main"@], d, may) by {
+                theorem_excepted(w, m.plans["main"@], n.plans["main"@], at, d, may, made@, q, named, bare, which);
+            }
+        }
+    }
     Ok(Lowered {
         module,
+        left_out: lowered.left_out,
+        gave_up: lowered.gave_up,
+        mended: lowered.mended,
         as_drafted: false,
-        ..lowered
+        unread: lowered.unread,
     })
 }
 
@@ -652,6 +761,198 @@ spec fn none_of(hold: Seq<bool>) -> bool {
     !exists|i: int| 0 <= i < hold.len() && hold[i]
 }
 
+/// Whether `c` says that none of `q` holds, `q` any of `named`, each of which says what
+/// the test in its place does.
+spec fn gathers(
+    c: means::Predicate,
+    q: means::Predicate,
+    named: Seq<Predicate>,
+    tests: Seq<Predicate>,
+) -> bool {
+    &&& c == means::Predicate::Not(Box::new(means::Predicate::Settle(Box::new(q))))
+    &&& one_of(q, named)
+    &&& named.len() == tests.len()
+    &&& forall|k: int, p: means::Predicate|
+        #![trigger says(named[k].formal(), p)]
+        0 <= k < tests.len() && says(named[k].formal(), p) ==> says(tests[k].formal(), p)
+}
+
+/// Whether what some tests are gathered into is read as that.
+spec fn gathered(meets: Predicate, tests: Seq<Predicate>) -> bool {
+    forall|c: means::Predicate| #[trigger]
+        says(meets.formal(), c) ==> exists|q: means::Predicate, named: Seq<Predicate>|
+            gathers(c, q, named, tests)
+}
+
+/// The parts of what tests are gathered into.
+proof fn lemma_gathered(meets: Predicate, tests: Seq<Predicate>, c: means::Predicate) -> (r: (
+    means::Predicate,
+    Seq<Predicate>,
+))
+    requires
+        gathered(meets, tests),
+        says(meets.formal(), c),
+    ensures
+        gathers(c, r.0, r.1, tests),
+{
+    choose|q: means::Predicate, named: Seq<Predicate>| gathers(c, q, named, tests)
+}
+
+/// The exceptions of some entries, in their order.
+pub open spec fn exceptions_of<'a>(entries: Seq<(Entry, falco::Exception)>) -> Seq<
+    &'a falco::Exception,
+> {
+    Seq::new(entries.len(), |i: int| &entries[i].1)
+}
+
+/// Whether at a place the rows of the new plan are sifted from those of the old one.
+pub open spec fn sifted_at(
+    w: World,
+    at: Scope,
+    p: means::Plan,
+    q: means::Plan,
+    d: falco::Definitions,
+    exceptions: Seq<&falco::Exception>,
+) -> bool {
+    sifted_by(table(w, q, at), table(w, p, at.part(0)), w, d, exceptions)
+}
+
+/// What `excepted` makes of a module: the same one where no exception says anything, and
+/// else one whose plan `main` alone is another, which, within the limits of the Falco
+/// lowering, gives rows sifted from those the old one gives.
+pub open spec fn excepted_rows(
+    m: means::Module,
+    n: means::Module,
+    d: falco::Definitions,
+    exceptions: Seq<&falco::Exception>,
+) -> bool {
+    ||| n == m && forall|i: int|
+        0 <= i < exceptions.len() ==> falco::meaning::exception_text(
+            *#[trigger] exceptions[i],
+        ) is Nothing
+    ||| {
+        &&& m.plans.dom().contains("main"@)
+        &&& n == means::Module { plans: m.plans.insert("main"@, n.plans["main"@]), ..m }
+        &&& within_exceptions(d, exceptions) ==> forall|w: World, at: Scope|
+            admits(w.module, w.env) ==> #[trigger] sifted_at(
+                w,
+                at,
+                m.plans["main"@],
+                n.plans["main"@],
+                d,
+                exceptions,
+            )
+    }
+}
+
+/// Whether a module's JSON is another one with a filter of `meets` over its plan `main`.
+spec fn replaced(a: formal::Json, b: formal::Json, meets: formal::Json) -> bool {
+    &&& forall|name: Seq<char>| name != "plans"@ ==> #[trigger] get(b, name) == get(a, name)
+    &&& get(a, "plans"@) matches Some(formal::Json::Object(x)) ==> (get(b, "plans"@) matches Some(
+        formal::Json::Object(y),
+    ) && x.len() == y.len() && forall|i: int|
+        0 <= i < x.len() ==> (#[trigger] x[i]).0 == y[i].0 && if x[i].0 == "main"@ {
+            &&& is_a(y[i].1, "filter"@)
+            &&& get(y[i].1, "input"@) == Some(x[i].1)
+            &&& get(y[i].1, "where"@) == Some(meets)
+        } else {
+            y[i].1 == x[i].1
+        })
+}
+
+/// Such a module has the other's plans, but `main`, which is a filter of the other's.
+proof fn lemma_replaced_main(
+    a: formal::Json,
+    b: formal::Json,
+    m: means::Module,
+    n: means::Module,
+    meets: formal::Json,
+)
+    requires
+        is_form(a, m),
+        is_form(b, n),
+        replaced(a, b, meets),
+        get(a, "plans"@) matches Some(p) && get(p, "main"@) is Some,
+    ensures
+        m.plans.dom().contains("main"@),
+        n == (means::Module { plans: m.plans.insert("main"@, n.plans["main"@]), ..m }),
+        n.plans["main"@] matches means::Plan::Filter { input, condition } && *input
+            == m.plans["main"@] && says(meets, condition),
+        is_plain(meets),
+{
+    lemma_plans(a, m);
+    lemma_plans(b, n);
+    lemma_same_but_plans(a, b, m, n);
+    let (x, y) = (get(a, "plans"@)->0->Object_0, get(b, "plans"@)->0->Object_0);
+    lemma_inside(a, "plans"@);
+    lemma_inside(b, "plans"@);
+    reveal_strlit("node");
+    reveal_strlit("filter");
+    assert forall|name: Seq<char>|
+        #![trigger m.plans.dom().contains(name)]
+        m.plans.dom().contains(name) == n.plans.dom().contains(name) && (name != "main"@
+            && m.plans.dom().contains(name) ==> m.plans[name] == n.plans[name]) by {
+        lemma_member_rel(x, y, name, |p: formal::Json, q: formal::Json| true);
+        if name != "main"@ {
+            lemma_member_rel(x, y, name, |p: formal::Json, q: formal::Json| p == q);
+            if m.plans.dom().contains(name) {
+                lemma_inside(formal::Json::Object(x), name);
+                let one = member(x, name)->0;
+                assert(member(y, name) == Some(one));
+                assert(n.plans.dom().contains(name));
+                lemma_one_form_plan(one, one, m.plans[name], n.plans[name]);
+            }
+        }
+    }
+    let rel = |p: formal::Json, q: formal::Json|
+        is_a(q, "filter"@) && get(q, "input"@) == Some(p) && get(q, "where"@) == Some(meets);
+    lemma_member_rel(x, y, "main"@, rel);
+    lemma_inside(formal::Json::Object(x), "main"@);
+    lemma_inside(formal::Json::Object(y), "main"@);
+    let (p, q) = (member(x, "main"@)->0, member(y, "main"@)->0);
+    assert(m.plans.dom().contains("main"@));
+    assert(n.plans.dom().contains("main"@));
+    let filter = n.plans["main"@];
+    lemma_filter_says(q, filter);
+    lemma_inside(q, "input"@);
+    lemma_inside(q, "where"@);
+    lemma_one_form_plan(p, p, *filter->Filter_input, m.plans["main"@]);
+    assert(n.plans =~= m.plans.insert("main"@, n.plans["main"@]));
+}
+
+/// What `all` of some values is read as is all of what they say, each plain.
+proof fn lemma_all_of(j: formal::Json, of: Seq<Json>, c: means::Predicate)
+    requires
+        j == formal::Json::Object(seq![("all"@, listed(of))]),
+        says(j, c),
+        is_plain(j),
+    ensures
+        c matches means::Predicate::All(qs) && qs.len() == of.len() && forall|k: int|
+            0 <= k < of.len() ==> says(json(#[trigger] of[k]), qs[k]) && is_plain(json(of[k])),
+{
+    let all = listed(of)->List_0;
+    lemma_all(all, c);
+    reveal_with_fuel(is_plain, 3);
+    assert(is_plain(j->Object_0[0].1));
+    assert forall|k: int| 0 <= k < of.len() implies says(json(#[trigger] of[k]), c->All_0[k])
+        && is_plain(json(of[k])) by {
+        assert(all[k] == json(of[k]));
+    }
+}
+
+/// Whether some plans by their names are others but for `main`, a filter of the other's.
+spec fn replaced_plans(a: formal::Json, b: formal::Json, meets: formal::Json) -> bool {
+    a matches formal::Json::Object(x) ==> (b matches formal::Json::Object(y) && x.len() == y.len()
+        && forall|i: int|
+        0 <= i < x.len() ==> (#[trigger] x[i]).0 == y[i].0 && if x[i].0 == "main"@ {
+            &&& is_a(y[i].1, "filter"@)
+            &&& get(y[i].1, "input"@) == Some(x[i].1)
+            &&& get(y[i].1, "where"@) == Some(meets)
+        } else {
+            y[i].1 == x[i].1
+        })
+}
+
 /// Whether some plans by their names are others, each sifted.
 spec fn over_plans(a: formal::Json, b: formal::Json, meets: formal::Json) -> bool {
     a matches formal::Json::Object(x) ==> (b matches formal::Json::Object(y) && x.len() == y.len()
@@ -660,6 +961,104 @@ spec fn over_plans(a: formal::Json, b: formal::Json, meets: formal::Json) -> boo
 }
 
 } // verus!
+
+/// Whether a module has a plan `main`.
+#[verus_spec(r =>
+    ensures
+        r == (get(json(*module), "plans"@) matches Some(p) && get(p, "main"@) is Some),
+)]
+fn has_main(module: &Json) -> bool {
+    match under(module, "plans") {
+        Some(plans) => under(plans, "main").is_some(),
+        None => false,
+    }
+}
+
+/// A module with `excluded` over its plan `main`. All else stays.
+#[verus_spec(r =>
+    ensures
+        replaced(json(module), json(r), excluded.meets.formal()),
+)]
+fn over_main(module: Json, excluded: &Excluded) -> Json {
+    proof! { lemma_json(module); }
+    proof_decl! { let ghost j = json(module); }
+    let at = module.at;
+    let members = match module.kind {
+        Is::Object(members) => members,
+        kind => return Json { at, kind },
+    };
+    let mut all: Vec<(String, Json)> = Vec::new();
+    proof_decl! { let ghost of = members_of(members@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == members@,
+            of == members_of(members@),
+            all@.len() == iter.index(),
+            forall|i: int| 0 <= i < all@.len() ==> (#[trigger] all@[i]).0@ == members@[i].0@,
+            forall|i: int| 0 <= i < all@.len() && (#[trigger] members@[i]).0@ != "plans"@ ==> json(all@[i].1) == json(members@[i].1),
+            forall|i: int| 0 <= i < all@.len() && (#[trigger] members@[i]).0@ == "plans"@ ==> replaced_plans(json(members@[i].1), json(all@[i].1), excluded.meets.formal()),
+    ))]
+    for (name, one) in members {
+        let one = if name.as_str() == "plans" {
+            over_main_named(one, excluded)
+        } else {
+            one
+        };
+        all.push((name, one));
+    }
+    let r = Json {
+        at,
+        kind: Is::Object(all),
+    };
+    proof! {
+        lemma_json(r);
+        let (x, y) = (of, members_of(all@));
+        assert forall|name: Seq<char>| name != "plans"@ implies #[trigger] get(json(r), name) == get(j, name) by {
+            lemma_member_rel(x, y, name, |a: formal::Json, b: formal::Json| a == b);
+        }
+        let meets = excluded.meets.formal();
+        lemma_member_rel(x, y, "plans"@, |a: formal::Json, b: formal::Json| replaced_plans(a, b, meets));
+    }
+    r
+}
+
+/// The plans of a module, with `excluded` over `main`.
+#[verus_spec(r =>
+    ensures
+        replaced_plans(json(plans), json(r), excluded.meets.formal()),
+)]
+fn over_main_named(plans: Json, excluded: &Excluded) -> Json {
+    proof! { lemma_json(plans); }
+    let at = plans.at;
+    let members = match plans.kind {
+        Is::Object(members) => members,
+        kind => return Json { at, kind },
+    };
+    let mut all: Vec<(String, Json)> = Vec::new();
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == members@,
+            all@.len() == iter.index(),
+            forall|i: int| 0 <= i < all@.len() ==> (#[trigger] all@[i]).0@ == members@[i].0@,
+            forall|i: int| 0 <= i < all@.len() && (#[trigger] members@[i]).0@ != "main"@ ==> json(all@[i].1) == json(members@[i].1),
+            forall|i: int| 0 <= i < all@.len() && (#[trigger] members@[i]).0@ == "main"@ ==> is_a(json(all@[i].1), "filter"@)
+                && get(json(all@[i].1), "input"@) == Some(json(members@[i].1)) && get(json(all@[i].1), "where"@) == Some(excluded.meets.formal()),
+    ))]
+    for (name, one) in members {
+        let one = if name.as_str() == "main" {
+            excluded.over(one)
+        } else {
+            one
+        };
+        all.push((name, one));
+    }
+    let r = Json {
+        at,
+        kind: Is::Object(all),
+    };
+    proof! { lemma_json(r); }
+    r
+}
 /// The filter of some exclusions.
 #[verus_verify]
 struct Excluded {
@@ -680,6 +1079,7 @@ impl Excluded {
                 #![trigger true_when(w, r.meets, at, none_of(hold))]
                 hold.len() == tests@.len() && (forall|i: int| 0 <= i < tests@.len() ==> true_when(w, #[trigger] tests@[i], at, hold[i]))
                     ==> true_when(w, r.meets, at, none_of(hold)),
+            gathered(r.meets, tests@),
     )]
     fn of(entries: &[&Entry], tests: Vec<Predicate>) -> Self {
         let mut named: Vec<Predicate> = Vec::new();
@@ -733,6 +1133,13 @@ impl Excluded {
                     lemma_one_of_tells(w, q, given, at, hold);
                     lemma_not_tells(w, q, at, any);
                 }
+            }
+        }
+        proof! {
+            assert forall|c: means::Predicate| #[trigger] says(meets.formal(), c) implies exists|q: means::Predicate, named: Seq<Predicate>|
+                gathers(c, q, named, tests@) by {
+                let q = *c->Not_0->Settle_0;
+                assert(gathers(c, q, given, tests@));
             }
         }
         Self {
@@ -973,33 +1380,137 @@ fn is_node_of(part: &Json, kind: &str) -> bool {
 }
 
 /// Whether what is under this key is data, in which nothing is a part of a plan.
-#[verus_spec]
+#[verus_spec(r => ensures r == (name@ == "const"@ || name@ == "example"@ || name@ == "empty"@))]
 fn is_data(name: &str) -> bool {
     name == "const" || name == "example" || name == "empty"
 }
 
-/// Takes the places of a part away, and what it was expanded from.
-fn unplace(part: &mut Json) {
-    match &mut part.kind {
-        Is::List(all) => all.iter_mut().for_each(unplace),
-        Is::Object(members) => {
-            members.retain(|(name, _)| !matches!(name.as_str(), "at" | "via"));
-            members
-                .iter_mut()
-                .filter(|(name, _)| !is_data(name))
-                .for_each(|(_, one)| unplace(one));
-        }
-        _ => {}
+/// A part without its places and what it was expanded from, but in data and where the
+/// keys are names: it says what it did.
+#[expect(clippy::too_many_lines, reason = "one walk of a part, with its proof")]
+#[verus_spec(r =>
+    ensures
+        canonical(json(r)) == canonical(json(part)),
+        is_plain(json(part)) ==> is_plain(json(r)),
+    decreases json(part),
+)]
+fn unplaced(part: Json) -> Json {
+    proof! {
+        lemma_json(part);
+        reveal_strlit("at");
+        reveal_strlit("via");
     }
+    proof_decl! { let ghost j = json(part); }
+    let at = part.at;
+    let kind = match part.kind {
+        Is::List(items) => {
+            let mut all: Vec<Json> = Vec::new();
+            #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+                invariant
+                    iter.seq() == items@,
+                    j == json(part),
+                    j == listed(items@),
+                    all@.len() == iter.index(),
+                    forall|k: int| 0 <= k < all@.len() ==> canonical(json(#[trigger] all@[k])) == canonical(json(items@[k]))
+                        && (is_plain(json(items@[k])) ==> is_plain(json(all@[k]))),
+            ))]
+            for one in items {
+                proof! { assert(j->List_0[iter.index() as int] == json(one)); }
+                all.push(unplaced(one));
+            }
+            proof! {
+                lemma_one_list(listed(items@)->List_0, listed(all@)->List_0);
+                reveal_with_fuel(is_plain, 2);
+                if is_plain(j) {
+                    assert forall|k: int| 0 <= k < all@.len() implies is_plain(#[trigger] listed(all@)->List_0[k]) by {
+                        assert(is_plain(j->List_0[k]));
+                    }
+                }
+            }
+            Is::List(all)
+        }
+        Is::Object(members) => {
+            let mut all: Vec<(String, Json)> = Vec::new();
+            proof_decl! {
+                let ghost before = members_of(members@);
+                let ghost whole = formal::Json::Object(before);
+                let ghost mut from: Seq<int> = Seq::empty();
+            }
+            proof! {
+                assert(before.take(0) =~= Seq::empty());
+                assert(members_of(all@) =~= Seq::empty());
+                lemma_nothing();
+            }
+            #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+                invariant
+                    iter.seq() == members@,
+                    j == json(part),
+                    j == whole,
+                    before == members_of(members@),
+                    whole == formal::Json::Object(before),
+                    members_say(before.take(iter.index() as int), members_of(all@)),
+                    from.len() == all@.len(),
+                    forall|a: int| 0 <= a < from.len() ==> 0 <= #[trigger] from[a] < iter.index() && all@[a].0@ == members@[from[a]].0@,
+                    forall|a: int, b: int| 0 <= a < b < from.len() ==> from[a] < from[b],
+                    forall|a: int| 0 <= a < from.len() ==> (is_plain(json(members@[#[trigger] from[a]].1)) ==> is_plain(json(all@[a].1))),
+            ))]
+            for (name, one) in members {
+                proof_decl! {
+                    let ghost i = iter.index() as int;
+                    let ghost was = all@;
+                    let ghost first = before.take(i);
+                }
+                proof! {
+                    reveal_strlit("at");
+                    reveal_strlit("via");
+                    assert(before[i] == (name@, json(one)));
+                    assert(before.take(i + 1) =~= first.push(before[i]));
+                    assert(is_smaller_than_lexicographic((whole->Object_0[i].1,), (whole,)));
+                }
+                if name.as_str() == "at" || name.as_str() == "via" {
+                    proof! { lemma_note_gone(first, members_of(was), before[i]); }
+                } else {
+                    let value = if is_name_or_data(&name) {
+                        one
+                    } else {
+                        unplaced(one)
+                    };
+                    proof! { lemma_said(first, members_of(was), name@, before[i].1, json(value)); }
+                    all.push((name, value));
+                    proof! {
+                        assert(members_of(all@) =~= members_of(was).push((name@, json(value))));
+                        from = from.push(i);
+                    }
+                }
+            }
+            proof! {
+                assert(before.take(before.len() as int) =~= before);
+                lemma_one_object(before, members_of(all@));
+                if is_plain(j) {
+                    reveal_with_fuel(is_plain, 2);
+                    let after = members_of(all@);
+                    assert forall|a: int, b: int| 0 <= a < b < after.len() implies (#[trigger] after[a]).0 != (#[trigger] after[b]).0 by {
+                        assert(before[from[a]].0 != before[from[b]].0);
+                    }
+                    assert forall|a: int| 0 <= a < after.len() implies is_plain((#[trigger] after[a]).1) by {
+                        assert(is_plain(before[from[a]].1));
+                    }
+                }
+            }
+            Is::Object(all)
+        }
+        kind => kind,
+    };
+    let r = Json { at, kind };
+    proof! { lemma_json(r); }
+    r
 }
 
-fn member_mut<'j>(of: &'j mut Json, key: &str) -> Option<&'j mut Json> {
-    let Is::Object(members) = &mut of.kind else {
-        return None;
-    };
-    members
-        .iter_mut()
-        .find_map(|(name, one)| (name == key).then_some(one))
+/// Whether what is under this key has names for its keys, or is data: `at` is no place
+/// there.
+#[verus_spec(r => ensures r == is_kept(name@))]
+fn is_name_or_data(name: &str) -> bool {
+    name == "plans" || name == "tokenizers" || name == "names" || is_data(name)
 }
 
 /// What names exclusions on a part of a module: notes, which say nothing of what it is.
