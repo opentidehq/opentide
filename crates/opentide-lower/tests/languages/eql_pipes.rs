@@ -65,3 +65,65 @@ fn a_pipe_that_elasticsearch_refuses_is_a_box() {
         assert_eq!(boxes(query), Vec::<String>::new(), "{query}");
     }
 }
+
+/// Of sequences Elasticsearch keeps one window of places, and moves it back inside the rows
+/// once, at the end. Of eleven sequences (twelve events of one category), 9.5.6 gave
+/// `head 13 | tail 4 | head 1` the tenth (`10`, `11`), `tail 13 | head 4 | tail 1` the second,
+/// `head 13 | tail 4 | tail 2 | head 1` the last, and `head 5 | tail 3 | head 2` of nine events
+/// the third and the fourth. A `keep` of each pipe gives the eighth, the ninth, the tenth and
+/// the same, because each one is clipped to the rows first: so the pipe that turns a second
+/// time, and every pipe after it, is asked. A chain with one turn is the same
+/// either way, and is lowered (cases of `tests/cases/eql.json`).
+#[test]
+fn a_chain_of_sequences_that_turns_twice_is_asked_from_the_second_turn() {
+    let both = "sequence [a where true] [a where true]";
+    let keeps = |pipes: &str| boxes(&format!("{both} | {pipes}"));
+    assert_eq!(keeps("head 13 | tail 4 | head 1"), [asked("head", &["1"])]);
+    assert_eq!(keeps("tail 13 | head 4 | tail 1"), [asked("tail", &["1"])]);
+    assert_eq!(keeps("head 5 | tail 3 | head 2"), [asked("head", &["2"])]);
+    assert_eq!(
+        keeps("head 13 | tail 4 | tail 2 | head 1"),
+        [asked("head", &["1"])]
+    );
+    // Every pipe after it is asked, also one that turns no more.
+    assert_eq!(
+        keeps("head 13 | tail 4 | head 3 | head 2 | tail 1"),
+        [
+            asked("head", &["2"]),
+            asked("head", &["3"]),
+            asked("tail", &["1"])
+        ]
+    );
+    // One turn, or none, however many pipes.
+    for pipes in [
+        "head 13 | tail 4",
+        "tail 13 | head 4",
+        "head 13 | head 4 | tail 3",
+        "head 13 | tail 4 | tail 2",
+        "tail 5 | tail 2 | head 1",
+        "head 2 | head 1",
+    ] {
+        assert_eq!(keeps(pipes), Vec::<String>::new(), "{pipes}");
+    }
+    // Events have their own rule, `skip`, and turn as often as they please.
+    for pipes in [
+        "head 5 | tail 3 | head 2",
+        "tail 6 | head 3 | tail 2 | head 1",
+    ] {
+        let query = format!("any where true | {pipes}");
+        assert_eq!(boxes(&query), Vec::<String>::new(), "{query}");
+    }
+}
+
+/// Every pipe after a box is a box: the rows it keeps are not known.
+#[test]
+fn every_pipe_after_a_pipe_that_is_a_box_is_a_box() {
+    assert_eq!(
+        boxes("any where true | head 2, 3 | head 1 | tail 4"),
+        [
+            asked("head", &["1"]),
+            asked("head", &["2", "3"]),
+            asked("tail", &["4"])
+        ]
+    );
+}

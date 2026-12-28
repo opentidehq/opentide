@@ -44,6 +44,10 @@ struct Run {
     kind: Option<bool>,
     /// The first pipe's end, and how many places are left of its window.
     first: Option<(bool, u32)>,
+    /// Of sequences, whether the last pipe was a `tail`.
+    last: Option<bool>,
+    /// Of sequences, whether a pipe has already counted from the other end than the one before.
+    turned: bool,
 }
 
 /// What one pipe does.
@@ -69,7 +73,11 @@ fn counted(pipe: &Pipe) -> Option<u32> {
 /// is not of the first one's kind counts from where the first would have stopped,
 /// also where there are fewer events: `head 10 | tail 2` is the ninth and the
 /// tenth. Where the query asks for nothing, the first pipe keeps the latest events
-/// whichever it is.
+/// whichever it is. Of sequences, Elasticsearch keeps one window of places and moves
+/// it back inside the rows at the end: what a `keep` of each pipe gives is the same
+/// until a pipe turns twice from one end to the other (`head 13 | tail 4 | head 1`
+/// of eleven sequences is the tenth, and three `keep`s give the eighth), so that
+/// pipe, and all after it, are asked.
 fn step(run: &mut Run, of: Rows, pipe: &Pipe) -> Step {
     let Some(count) = counted(pipe) else {
         run.boxed = true;
@@ -81,6 +89,14 @@ fn step(run: &mut Run, of: Rows, pipe: &Pipe) -> Step {
     }
     let tail = pipe.name == "tail";
     if of == Rows::Sequences {
+        if run.last.is_some_and(|last| last != tail) {
+            if run.turned {
+                run.boxed = true;
+                return Step::Box;
+            }
+            run.turned = true;
+        }
+        run.last = Some(tail);
         return Step::Keep {
             count,
             latest: tail,
