@@ -32,7 +32,7 @@ use vstd::utf8::is_ascii_chars;
 
 #[cfg(verus_keep_ghost)]
 use super::compared::one_text;
-use super::compared::{folds, settled};
+use super::compared::{folds, has_run_time_list, settled};
 use super::convert::{begins, converted, ends, on_row, text_of, texts_of, without_flag};
 use super::literal;
 #[cfg(verus_keep_ghost)]
@@ -214,6 +214,7 @@ pub(super) fn on_text(
     let whole_row = on_row(&tested.0);
     // A dynamic value is a list of them, or else its text.
     let listed = matches!(op, TextOp::Listed) || ends(written, "in~");
+    let run_time = has_run_time_list(&values);
     let values = as_texts(profile, values, listed);
     proof_decl! { let ghost texts = values@; }
     let Some((operator, searched)) = operator(profile, op, &values) else {
@@ -263,6 +264,9 @@ pub(super) fn on_text(
     let first = Predicate::test(term, operator, values, missing);
     proof_decl! { let ghost a1 = first.formal(); }
     let second = first.matching(matching);
+    // A list made at run time has the elements of any type: each is read as a
+    // text, as the tested value is.
+    let second = if run_time { second.converted(As::Str) } else { second };
     proof_decl! { let ghost a2 = second.formal(); }
     let test = second.written(written);
     proof_decl! { let ghost a3 = test.formal(); }
@@ -276,6 +280,8 @@ pub(super) fn on_text(
                     && said_of_text(q, op, written@, a, (x, tl), input[0], s)
                 implies may_be(w, r, at, on_text_may(q, written@, a, tl, just(Value::Str(s)), input[0].1, Some(Value::Str(s)))) by {
                 let (looked, cs, neg) = text_operator(written@)->0;
+                assert(!loose(input[0].1));
+                assert(!run_time);
                 assert(texts[0] == input[0].0);
                 assert(texts =~= seq![input[0].0]);
                 assert(one_text(texts, s));
@@ -301,6 +307,42 @@ pub(super) fn on_text(
         }
     }
     r
+}
+
+/// `has_all` of values of which some are lists made at run time: each value is
+/// found on its own, and a list that has nothing in it is found by every text.
+// unproved(pending #5243): a list of nothing is true of any text.
+pub(super) fn all_found(
+    profile: &Profile,
+    op: TextOp,
+    written: &str,
+    tested: &(Term, Type),
+    values: Vec<(Term, Type)>,
+) -> Predicate {
+    let mut parts = Vec::with_capacity(values.len());
+    for (value, ty) in values {
+        let run_time = ty.is_loose() && value.as_constant().is_none();
+        let nothing = Predicate::test(
+            Term::call("to_json", vec![value.again()]),
+            Op::Eq(None),
+            vec![Term::text("[]")],
+            Truth::False,
+        );
+        let found = on_text(
+            profile,
+            op,
+            written,
+            (tested.0.again(), tested.1),
+            vec![(value, ty)],
+            Quantor::All,
+        );
+        parts.push(if run_time {
+            Predicate::some_of(vec![found, nothing])
+        } else {
+            found
+        });
+    }
+    Predicate::all(parts)
 }
 
 /// The values as texts; a list stays a list, and one of no known type stays.

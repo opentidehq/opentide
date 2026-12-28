@@ -71,7 +71,7 @@ use super::convert::{
 use super::types::Type;
 use crate::form::{Choice, Constant, Duration, Op, Predicate, Term};
 use crate::profile::Profile;
-use crate::words::{Case, Elements, Truth};
+use crate::words::{As, Case, Elements, Truth};
 
 /// A comparison of two values, by its operator.
 #[verus_verify]
@@ -762,14 +762,15 @@ pub(super) fn among(
 ) -> Predicate {
     let (left, lt) = left;
     let negated = begins(written, "!");
+    let run_time = has_run_time_list(&values);
     let to = match first_sure(&values) {
         Some(ty) => beside(ty),
         None => lt,
     };
-    let left = if lt.is_loose() || (matches!(lt, Type::Str) && !matches!(to, Type::Str)) {
-        converted(profile, left, lt, to)
+    let (left, left_ty) = if lt.is_loose() || (matches!(lt, Type::Str) && !matches!(to, Type::Str)) {
+        (converted(profile, left, lt, to), to)
     } else {
-        left
+        (left, lt)
     };
     let mut of = Vec::with_capacity(values.len());
     for (value, ty) in values {
@@ -786,6 +787,12 @@ pub(super) fn among(
     // string is never null, and a list beside one has none left.
     let neither = !lt.is_loose() && has_null(&of);
     let test = Predicate::test(left, Op::Eq(None), of, missing);
+    // A list made at run time has the elements of any type: each is read as the
+    // tested value's type.
+    let test = match read_as_of(left_ty) {
+        Some(to) if run_time => test.converted(to),
+        _ => test,
+    };
     let test = if neither {
         test.both_missing(Truth::Unknown)
     } else {
@@ -849,6 +856,42 @@ fn first_sure(values: &[(Term, Type)]) -> Option<Type> {
         i += 1;
     }
     None
+}
+
+/// Whether a value of a list is one that is made at run time and may be a list
+/// of any type: a dynamic value that the query does not write.
+#[verus_spec(r =>
+    ensures
+        r ==> exists|i: int| 0 <= i < values@.len() && loose((#[trigger] values@[i]).1),
+)]
+pub(super) fn has_run_time_list(values: &[(Term, Type)]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= values@.len(),
+        decreases values@.len() - i,
+    ))]
+    while i < values.len() {
+        if values[i].1.is_loose() && values[i].0.as_constant().is_none() {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// What the elements of a list made at run time are read as, beside a value of
+/// a type.
+// unproved(pending #5243): part of [`among`].
+#[verus_verify]
+pub(super) fn read_as_of(ty: Type) -> Option<As> {
+    match ty {
+        Type::Str => Some(As::Str),
+        Type::Int | Type::Long | Type::Real => Some(As::Number),
+        Type::Bool => Some(As::Bool),
+        Type::Time => Some(As::Time),
+        _ => None,
+    }
 }
 
 /// A test that gives the same whatever is in the texts it reads. One that is
