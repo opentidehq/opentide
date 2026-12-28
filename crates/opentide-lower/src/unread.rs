@@ -8,9 +8,10 @@
 //! What is proved: a part becomes a box exactly when `unread_in` holds of it, and
 //! the box is the one `box_of` writes out; no other part is changed, nor what a
 //! constant holds. Where a part that states its dialect has no box, every pattern
-//! it writes is read (`lemma_none_missed`), and two parts that ask different
-//! questions have boxes that ask different questions (`lemma_boxes_differ`).
-//! Each lemma says what it leaves out. Trusted: what `opentide-mir` answers of a
+//! it holds as a constant text, or open over such texts, is read
+//! (`lemma_none_missed`), and two parts that ask different questions have boxes
+//! that ask different questions (`lemma_boxes_differ`). Each lemma says what it
+//! leaves out. Trusted: what `opentide-mir` answers of a
 //! pattern is what `mir_reads` names (`ask_mir`).
 
 #[cfg(verus_keep_ghost)]
@@ -80,13 +81,13 @@ pub open spec fn constant_of(v: formal::Json) -> formal::Json {
 /// What a value holds under a key is smaller than it.
 proof fn lemma_smaller(j: formal::Json, key: Seq<char>)
     ensures
-        get(j, key) matches Some(v) ==> decreases_to!(j => v),
+        get(j, key) matches Some(v) ==> is_smaller_than(v, j),
 {
     if let Some(v) = get(j, key) {
         let of = j->Object_0;
         lemma_member(of, key);
         let i = choose|i: int| 0 <= i < of.len() && (#[trigger] of[i]).0 == key && of[i].1 == v;
-        assert(decreases_to!(of => of[i]));
+        assert(is_smaller_than(of[i], of));
     }
 }
 
@@ -336,8 +337,9 @@ pub open spec fn around_among(is_test: bool, of: Seq<(Seq<char>, formal::Json)>)
     of.filter(|m: (Seq<char>, formal::Json)| is_around(is_test, m.0))
 }
 
-/// What an option is set to, as a term: a constant, and an open one stays open,
-/// over the same candidates.
+/// What an option is set to, as a term: a constant. One that is open over listed
+/// candidates stays open over them, each a constant; one open over `any` lists
+/// none and becomes a constant that holds the object as it is.
 pub open spec fn option_json(v: formal::Json) -> formal::Json {
     match (v, get(v, "open"@)) {
         (formal::Json::Object(of), Some(formal::Json::List(_))) => formal::Json::Object(
@@ -421,10 +423,12 @@ pub open spec fn question_of(made: formal::Json) -> (Option<formal::Json>, Optio
     (get(of, "box"@), get(of, "args"@))
 }
 
-/// Where a part has no box and states its dialect, every pattern it writes as a
-/// constant is read, under every case it may have and for everything asked of
-/// it: the evaluator never stops on one. Not said of an open dialect, nor of
-/// `full` where the case is open over `any` ([`cases_of`]).
+/// Where a part has no box and states its dialect, every pattern it holds as a
+/// constant text, or open over such texts ([`texts_of`]), is read, under every
+/// case it may have and for everything asked of it: the evaluator never stops on
+/// one of these. Left out, so it may stop there: a computed pattern, also one
+/// that chooses between constants; a constant list among `values`; an open
+/// dialect; and `full` where the case is open over `any` ([`cases_of`]).
 pub proof fn lemma_none_missed(j: formal::Json)
     requires
         box_of(j) is None,
@@ -1119,8 +1123,8 @@ fn constant(of: Json) -> Json {
     r
 }
 
-/// What an option is set to, as a term. An open one stays open, over the same
-/// candidates.
+/// What an option is set to, as a term. One open over listed candidates stays
+/// open over them; one open over `any` becomes a constant.
 #[verus_spec(r => ensures json(r) == option_json(json(*of)))]
 fn option(of: &Json) -> Json {
     proof! { lemma_json(*of); }
@@ -1286,7 +1290,7 @@ fn constants<'j>(of: &'j Json, to: &mut Vec<&'j str>) {
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 i <= any@.len(),
-                decreases_to!(json(*of) => values(any@)),
+                is_smaller_than(values(any@), json(*of)),
                 strings(to@) == strings(old(to)@) + texts_among(values(any@), i as int),
             decreases any@.len() - i,
         ))]
@@ -1522,7 +1526,7 @@ fn case_of(of: &Json) -> Option<Case> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Asks, Case, Dialect, Is, Json, ask_mir, boxing};
+    use super::{Asks, Case, Dialect, Is, Json, ask_mir, asked_of, asked_span, boxing, cases_in};
     use opentide_mir::read_text;
 
     fn read(part: &str) -> Json {
@@ -1693,5 +1697,49 @@ mod tests {
             stays(&format!(r#"{{"{key}":{part}}}"#));
         }
         is_boxed(&format!(r#"{{"of":{part}}}"#));
+    }
+
+    /// What a part leaves open is asked in every way. Some of this changes no
+    /// box, so it is read from the helpers.
+    #[test]
+    fn what_a_part_leaves_open_is_asked_every_way() {
+        let open = read(r#"{"all":{"open":[true,false]},"case":{"open":"any"}}"#);
+        assert!(asked_span(&open) == [Asks::Whole, Asks::Part]);
+        assert!(asked_of(&open, "all", Asks::Groups, Asks::First) == [Asks::Groups, Asks::First]);
+        assert!(matches!(
+            cases_in(&open)[..],
+            [Case::Exact, Case::Ascii, Case::Simple]
+        ));
+        // In Oniguruma's dialect the first match is read and every one is not:
+        // here only the second ask of the two is unread.
+        is_boxed(
+            r#"{"call":"replace","args":[{"field":"a"},{"const":"a"},{"const":""}],"dialect":"oniguruma","first":{"open":[true,false]}}"#,
+        );
+        is_boxed(
+            r#"{"op":"regex","values":[{"open":[{"const":"a"},{"open":[{"const":"\\p{Greek}"}]}]}],"dialect":"re2"}"#,
+        );
+    }
+
+    /// The flags and the dialect of a part are the ones asked with, and its box
+    /// stands where it stood.
+    #[test]
+    fn a_box_is_of_its_part_where_it_stands() {
+        let test = |dialect: &str, pattern: &str, more: &str| {
+            format!(
+                r#"{{"op":"regex","values":[{{"const":"{pattern}"}}],"dialect":"{dialect}"{more}}}"#
+            )
+        };
+        stays(&test("re2", "a", ""));
+        is_boxed(&test("re2", "a", r#","flags":"x""#));
+        stays(&test("rust", r"\\u0041", ""));
+        is_boxed(&test("re2", r"\\u0041", ""));
+        becomes(
+            r#"{"call":"capture","pattern":"\\p{Greek}","dialect":"java","from":"rule","via":[1]}"#,
+            r#"{"box":"capture","args":[{"const":"\\p{Greek}"},["dialect",{"const":"java"}]],"why":"unsupported","reads":"args","same_answer":"always","on_failure":"missing","from":"rule","via":[1]}"#,
+            1,
+        );
+        let mut part = read(&test("re2", "a", r#","flags":"x""#));
+        part.at = 7;
+        assert_eq!(boxing(part, &mut Vec::new()).at, 7);
     }
 }
