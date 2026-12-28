@@ -2,11 +2,10 @@
 
 use super::Lowering;
 use super::compared::{Value, any_case, equal, glob, loose_backslash, signed, value};
-use super::cuts;
 use super::expression::{is, macro_box};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{On, terms};
-use super::plain::{Among, Asked, Asks, At, Compare, Directive, Given, Pipeline, Search, When};
+use super::plain::{Among, Asked, Asks, At, Compare, Given, Pipeline, Search, When};
 use super::read::quoted;
 use super::stages::MOST_OF_A_SUBSEARCH;
 use super::table::{Kind, Table, own, whole};
@@ -14,13 +13,14 @@ use super::table::{Kind, Table, own, whole};
 use super::times::{
     asked_time, asked_word, is_start, is_text, lemma_asked_word, lemma_dressed_worth,
 };
+use super::words::spoken;
 use crate::form::{
     Agg, Aggregate, Argument, Boxed, Choice, From as Who, Keys, Limit, Op, Order, Predicate, Reach,
     Term, Why,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::worth;
-use crate::words::{As, Case, Depends, OnEmpty, OnFailure, Repeats, Truth, Wildcards, WordPart};
+use crate::words::{As, Case, Depends, OnEmpty, OnFailure, Repeats, Truth, Wildcards};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
@@ -28,76 +28,6 @@ use opentide_semantics::formed::admits;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 use vstd::prelude::*;
-
-/// The minor breakers of `segmenters.conf`. Every other character is a major one, but for those
-/// of [`in_word`]: `[ ] < > ( ) { } | ! ; , ' " * & ? +`, white space, control characters and
-/// all beyond ASCII (measured).
-const MINOR: &str = r"/:=@.$#%\_-";
-
-/// Whether a character is no breaker.
-// unproved(pending #5244)
-fn in_word(c: char) -> bool {
-    c.is_ascii_alphanumeric() || "^`~".contains(c)
-}
-
-/// Whether a text has a major breaker, so that no term of an event has it. A `*` is a wildcard.
-// unproved(pending #5244)
-fn is_cut(of: &str) -> bool {
-    let coded = |(at, _)| {
-        let rest = of.get(at..).unwrap_or_default().to_ascii_lowercase();
-        CODES.iter().any(|code| rest.starts_with(code))
-    };
-    of.contains("--")
-        || of.contains(|c| !(in_word(c) || MINOR.contains(c) || c == '*'))
-        || of.match_indices('%').any(coded)
-}
-
-/// The major breakers of several characters, but for `--`. Each is one thing, in either letter
-/// case: `20` is no word of `a%20b`, and `b` is one.
-const CODES: [&str; 16] = [
-    "%2520", "%2526", "%20", "%21", "%26", "%28", "%29", "%2b", "%2c", "%3a", "%3b", "%3d", "%5b",
-    "%5d", "%7c", "%0a",
-];
-
-/// What a word of an event is, by what is looked for.
-#[derive(Clone, Copy)]
-enum Cut {
-    /// Words with a breaker between them, a phrase: the text is compared, where one of
-    /// [`CODES`] is no more than its characters. `cmd.exe` is not in `%20cmd.exe`.
-    Written,
-    /// One word: the index has it, where [`CODES`] part words.
-    Indexed,
-    /// `TERM(x)` with a minor breaker: what stands between two major breakers. A word right
-    /// after one of [`CODES`] is glued to it, as the text is compared too.
-    Term,
-}
-
-impl Cut {
-    /// What the module calls it, and the pattern of one word.
-    // unproved(pending #5244)
-    fn tokenizer(self) -> (&'static str, &'static str) {
-        match self {
-            Self::Written => (cuts::WRITTEN_NAME, cuts::WRITTEN),
-            Self::Indexed => (cuts::INDEXED_NAME, cuts::INDEXED),
-            Self::Term => (cuts::TERM_NAME, cuts::TERM),
-        }
-    }
-}
-
-/// A text without the backslashes that Splunk drops: each takes the character after it.
-// unproved(pending #5244)
-fn spoken(written: &str) -> String {
-    let mut out = String::new();
-    let mut rest = written.chars();
-    while let Some(c) = rest.next() {
-        out.push(if c == '\\' {
-            rest.next().unwrap_or(c)
-        } else {
-            c
-        });
-    }
-    out
-}
 
 /// An `IN` whose list, or whose field, is not known here.
 // unproved(pending #5244)
@@ -397,108 +327,12 @@ impl Lowering<'_> {
         made.at(of.at.span, &of.at.via)
     }
 
-    /// `TERM(x)` and `CASE(x)`.
-    // unproved(pending #5237)
-    fn directive(&mut self, of: &Directive, at: &At, table: &Table) -> Predicate {
-        let whole = of.is_term;
-        match Self::inside(of) {
-            // No word of an event has a major breaker in it, so Splunk finds nothing; `NOT TERM(a b)`
-            // drops what has the phrase all the same (measured). Neither is a test of a word.
-            Some(inside) if !(whole && is_cut(&inside)) => {
-                if !whole {
-                    return self.words(&inside, table, false, Case::Exact);
-                }
-                if !inside.contains(|c| MINOR.contains(c)) {
-                    return self.words(&inside, table, false, Case::Ascii);
-                }
-                let term = self.words(&inside, table, true, Case::Ascii);
-                // With a `*` it finds one or the other, by how the events were indexed (measured).
-                let (start, end) = (inside.starts_with('*'), inside.ends_with('*'));
-                if start && end || !(self.loose || start || end) {
-                    return term;
-                }
-                // Under a `NOT` or an `OR` it finds what the phrase does (measured), and further
-                // down too, unless Splunk moves it into the search that reads the index.
-                let phrase = self.words(&inside, table, false, Case::Ascii);
-                let only_splunk = self.unread(&of.text, at);
-                Predicate::some_of(vec![term, Predicate::all(vec![phrase, only_splunk])])
-            }
-            _ => self.unread(&of.text, at),
-        }
-    }
-
     /// A test this lowering does not know, with every search nested in it.
     // unproved(pending #5237)
-    fn unread(&mut self, written: &str, at: &At) -> Predicate {
+    pub(super) fn unread(&mut self, written: &str, at: &At) -> Predicate {
         let args = vec![Argument::Of(Term::text(written)), Argument::Row];
         let boxed = Term::boxed(Boxed::new("search", Why::Unsupported, args));
         Predicate::truth(boxed.at(at.span, &at.via))
-    }
-
-    /// The text of a directive, without the quotes around it; `None` where a macro, a search, a
-    /// quoted part makes it one that is not known here.
-    // unproved(pending #5244)
-    fn inside(of: &Directive) -> Option<String> {
-        let written = of.inside.as_deref()?;
-        let bare = written
-            .strip_prefix('"')
-            .and_then(|rest| rest.strip_suffix('"'))
-            .unwrap_or(written);
-        (!bare.contains(['"', '`'])).then(|| spoken(bare))
-    }
-
-    /// Words of the event's text.
-    // unproved(pending #5244)
-    fn words(&mut self, of: &str, table: &Table, large: bool, case: Case) -> Predicate {
-        if of.chars().all(|c| c == '*') {
-            return Predicate::literal(Truth::True);
-        }
-        let start = of.starts_with('*');
-        let end = of.ends_with('*');
-        let inner = of.trim_matches('*');
-        // Splunk writes these two as others in its index, and a `*` between two
-        // letters crosses words nobody lists.
-        if inner.contains('*') || (start && end) && inner.chars().any(char::is_whitespace) {
-            let mut args = vec![
-                Argument::Of(table.read("_raw")),
-                Argument::Of(Term::text(of)),
-            ];
-            if matches!(case, Case::Exact) {
-                args.push(Argument::Of(Term::text("CASE")));
-            }
-            let mut name = Boxed::new("search", Why::Unsupported, args);
-            name.reads = Some(Depends::Args);
-            name.same_answer = Some(Repeats::Always);
-            return self.unsure(name);
-        }
-        // White space alone is no word, and is looked for as it is (measured).
-        if start && end || inner.chars().all(char::is_whitespace) {
-            return is(
-                table.read("_raw"),
-                Op::Contains(Choice::of(case)),
-                Term::text(inner),
-            );
-        }
-        let part = match (start, end) {
-            (true, _) => WordPart::Suffix,
-            (_, true) => WordPart::Prefix,
-            _ => WordPart::Whole,
-        };
-        let cut = if large {
-            Cut::Term
-        } else if !start && inner.chars().all(in_word) {
-            // With a `*` before it, a word would be found at the end of a code.
-            Cut::Indexed
-        } else {
-            Cut::Written
-        };
-        let (name, pattern) = cut.tokenizer();
-        self.session.tokenizer(name, pattern);
-        is(
-            table.read("_raw"),
-            Op::Word(Choice::of(case), Choice::of(name), part),
-            Term::text(inner),
-        )
     }
 
     // unproved(pending #5237)

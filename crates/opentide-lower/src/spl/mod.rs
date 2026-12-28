@@ -29,6 +29,7 @@ mod table;
 mod time;
 #[cfg(verus_keep_ghost)]
 mod times;
+mod words;
 
 use std::sync::LazyLock;
 
