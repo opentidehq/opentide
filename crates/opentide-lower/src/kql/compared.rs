@@ -882,15 +882,14 @@ pub(super) fn has_run_time_list(values: &[(Term, Type)]) -> bool {
 }
 
 /// What the elements of a list made at run time are read as, beside a value of
-/// a type.
+/// a type: a text's are texts. A number's, a `bool`'s and a time's are not read
+/// yet: a text that is none of them makes the test unknown where Kusto's
+/// conversion gives null, which `!in` finds true.
 // unproved(pending #5243): part of [`among`].
 #[verus_verify]
 pub(super) fn read_as_of(ty: Type) -> Option<As> {
     match ty {
         Type::Str => Some(As::Str),
-        Type::Int | Type::Long | Type::Real => Some(As::Number),
-        Type::Bool => Some(As::Bool),
-        Type::Time => Some(As::Time),
         _ => None,
     }
 }
