@@ -254,6 +254,9 @@ fn not_below_0(count: Term) -> Term {
 }
 
 /// `array_slice(of, from, to)`: the end is in the slice, and -1 is the last.
+// unproved(pending #5243): a slice with both ends below 0 and `to` below `from`
+// is written as a count that reaches back past the start, and a value that is no
+// list is sliced as a list of one.
 pub(super) fn array_slice(of: Term, from: Term, to: &Term) -> Option<Term> {
     let count = slice_length(whole_of(&from)?, whole_of(to)?)?;
     if count <= 0 {
@@ -264,6 +267,7 @@ pub(super) fn array_slice(of: Term, from: Term, to: &Term) -> Option<Term> {
 }
 
 /// How many elements a slice has, where both its ends count from one side.
+// unproved(pending #5243): proved with `array_slice`.
 fn slice_length(from: i64, to: i64) -> Option<i64> {
     if to == -1 {
         Some(i64::from(i32::MAX))
@@ -306,6 +310,8 @@ pub(super) fn split(of: Term, by: Term) -> Option<Term> {
 }
 
 /// `split(of, by, which)`: one of the parts, as a list.
+// unproved(pending #5243): that the part is read from the same parts that are
+// tested is not shown.
 pub(super) fn split_part(parts: Term, which: Term) -> Option<Term> {
     if whole_of(&which)? < 0 {
         // All parts, as in rows. (Of a `print` below -1, Kusto gives null.)
@@ -318,6 +324,11 @@ pub(super) fn split_part(parts: Term, which: Term) -> Option<Term> {
 }
 
 /// Whether what `replace_string` replaces is an empty text, which is in none.
+#[verus_spec(r =>
+    ensures
+        r matches Some(none) ==> (constant_text(*what) matches Some(text) && none == (text.len()
+            == 0)),
+)]
 pub(super) fn replaces_nothing(what: &Term) -> Option<bool> {
     Some(text_of(what)?.is_empty())
 }
@@ -356,6 +367,8 @@ pub(super) fn replace_string(of: Term, what: Term, by: Term) -> Term {
 }
 
 /// `replace_regex(of, what, new)` and `replace(what, new, of)`.
+// unproved(pending #5243): the rewrite is written as `${1}` where the meaning has
+// `$1`, and a pattern's `(?i)` is read as a letter case.
 pub(super) fn replace_regex(of: Term, what: &Term, new: &Term) -> Option<Term> {
     let new = rewritten(text_of(new)?)?;
     Some(replaced(of, text_of(what)?, &new))
@@ -363,6 +376,8 @@ pub(super) fn replace_regex(of: Term, what: &Term, new: &Term) -> Option<Term> {
 
 /// `trim`, `trim_start` and `trim_end`: one match at each end, not as many as
 /// there are.
+// unproved(pending #5243): the patterns are written with `\A(?:…)` and `(?:…)$`
+// and replace every match, the meaning's with `^(?:…)` and takes the first.
 pub(super) fn trim(what: &Term, mut of: Term, start: bool, end: bool) -> Option<Term> {
     let what = text_of(what)?;
     let (flags, what) = match without_flag(what) {
@@ -379,6 +394,7 @@ pub(super) fn trim(what: &Term, mut of: Term, start: bool, end: bool) -> Option<
 }
 
 /// The pattern that matches at the start of a text only.
+// unproved(pending #5243): proved with `trim`.
 fn at_the_start(flags: &str, what: &str) -> String {
     let mut out = String::new();
     out.push_str(flags);
@@ -389,6 +405,7 @@ fn at_the_start(flags: &str, what: &str) -> String {
 }
 
 /// The pattern that matches at the end of a text only.
+// unproved(pending #5243): proved with `trim`.
 fn at_the_end(flags: &str, what: &str) -> String {
     let mut out = String::new();
     out.push_str(flags);
@@ -399,6 +416,7 @@ fn at_the_end(flags: &str, what: &str) -> String {
 }
 
 /// Every match of a pattern replaced; `new` as a module writes it.
+// unproved(pending #5243): proved with `replace_regex`.
 fn replaced(of: Term, pattern: &str, new: &str) -> Term {
     let (case, pattern) = split_flag(pattern);
     Term::call("replace", vec![of, Term::text(pattern), Term::text(new)])
@@ -489,12 +507,14 @@ pub(super) fn captured_by(pattern: &str, case: Case, group: i64, text: Term) -> 
 }
 
 /// Whether a pattern has no group of a number.
+// unproved(pending #5243): its count is `groups`'.
 pub(super) fn past_groups(pattern: &str, group: i64) -> bool {
     let count = groups(pattern);
     i128::from(group) > i128::from(count)
 }
 
 /// What a group that no pattern has gives, as a type.
+// unproved(pending #5243): what an absent group gives is not stated.
 pub(super) fn nothing_of(to: Type) -> Term {
     if matches!(to, Type::Str) {
         Term::text("")
@@ -563,6 +583,7 @@ fn may_skip_the_group(pattern: &str) -> bool {
 }
 
 /// `extract_json(path, of)`.
+// unproved(pending #5243): `at_path` over `member` and `nth` is not shown.
 pub(super) fn extract_json(profile: &Profile, path: &Term, of: Term) -> Option<Term> {
     let steps = steps(text_of(path)?)?;
     // Each step is one call inside the next: a longer path is deeper than a module
@@ -582,6 +603,8 @@ pub(super) fn extract_json(profile: &Profile, path: &Term, of: Term) -> Option<T
 }
 
 /// `format_datetime(of, format)`.
+// unproved(pending #5243): that the letters of `strftime` give what `stamp`
+// does is not shown.
 pub(super) fn format_datetime(of: Term, format: &Term) -> Option<Term> {
     let format = strftime(text_of(format)?)?;
     Some(Term::call("format_time", vec![of]).with("format", format.as_str()))
@@ -589,6 +612,7 @@ pub(super) fn format_datetime(of: Term, format: &Term) -> Option<Term> {
 
 /// The next name of a bag, as JSON writes it before its value; `None` for one
 /// that the bag has already, or one that is not written.
+// unproved(pending #5243): that the parts write the JSON of `bag` is not shown.
 pub(super) fn bag_key(names: &mut Vec<String>, key: &Term) -> Option<Term> {
     let key = text_of(key)?.to_owned();
     if is_among(names, &key) {
@@ -605,6 +629,7 @@ pub(super) fn bag_key(names: &mut Vec<String>, key: &Term) -> Option<Term> {
 }
 
 /// A value as the JSON a bag has of it: a time is a text.
+// unproved(pending #5243): proved with `bag_key`.
 pub(super) fn as_json(profile: &Profile, value: Term, ty: Type) -> Term {
     let value = if matches!(ty, Type::Time | Type::Span) {
         let there = Predicate::present(value.again());
@@ -620,6 +645,7 @@ pub(super) fn as_json(profile: &Profile, value: Term, ty: Type) -> Term {
 }
 
 /// The value that the parts of a JSON text write.
+// unproved(pending #5243): proved with `bag_key`.
 pub(super) fn from_parts(parts: Vec<Term>) -> Term {
     Term::call("parse_json", vec![Term::call("concat", parts)])
 }
@@ -714,6 +740,7 @@ pub(super) fn range(from: i64, to: i64, step: i64) -> Option<Term> {
 }
 
 /// Where the type of `typeof(…)` is written, when an argument is one.
+// unproved(no-promise): reads where a type is written.
 pub(super) fn typeof_argument(of: &Expr) -> Option<ByteSpan> {
     match &of.says {
         Says::Call(call)
@@ -1296,6 +1323,7 @@ fn characters(text: &str) -> Vec<char> {
 }
 
 /// The text of the characters from one place to another.
+// unproved(pending #5243): proved with its callers.
 fn text_between(of: &[char], from: usize, to: usize) -> String {
     let mut out = String::new();
     let mut i = from;
@@ -1316,6 +1344,7 @@ fn is_at(of: &[char], at: usize, c: char) -> bool {
 }
 
 /// What replaces a match, `\1` being a group, as a module writes it.
+// unproved(pending #5243): proved with `replace_regex`.
 fn rewritten(of: &str) -> Option<String> {
     let chars = characters(of);
     let mut out = String::new();
@@ -1399,6 +1428,7 @@ fn groups(pattern: &str) -> u64 {
 }
 
 /// The steps of a plain path: `$.a[0]['b']`.
+// unproved(pending #5243): that the steps are `path_steps`' is not shown.
 fn steps(path: &str) -> Option<Vec<Constant>> {
     let chars = characters(path);
     if !is_at(&chars, 0, '$') {
@@ -1426,6 +1456,7 @@ fn steps(path: &str) -> Option<Vec<Constant>> {
 }
 
 /// Where a name after a `.` ends: before the next `.` or `[`.
+// unproved(pending #5243): proved with `steps`.
 fn name_end(of: &[char], from: usize) -> usize {
     let mut i = from;
     while i < of.len() && of[i] != '.' && of[i] != '[' {
@@ -1435,6 +1466,7 @@ fn name_end(of: &[char], from: usize) -> usize {
 }
 
 /// Whether a name has none of the characters that a path reads.
+// unproved(pending #5243): proved with `steps`.
 fn is_plain_name(of: &[char], from: usize, to: usize) -> bool {
     let mut i = from;
     while i < to && i < of.len() {
@@ -1448,6 +1480,7 @@ fn is_plain_name(of: &[char], from: usize, to: usize) -> bool {
 }
 
 /// Where the `]` that closes a step is.
+// unproved(pending #5243): proved with `steps`.
 fn bracket_end(of: &[char], from: usize) -> Option<usize> {
     let mut i = from;
     while i < of.len() {
@@ -1460,6 +1493,7 @@ fn bracket_end(of: &[char], from: usize) -> Option<usize> {
 }
 
 /// The step between brackets: a name in `'`, or a number that is 0 at least.
+// unproved(pending #5243): proved with `steps`.
 fn in_brackets(of: &[char], from: usize, to: usize) -> Option<Constant> {
     if from + 1 < to && is_at(of, from, '\'') && is_at(of, to - 1, '\'') {
         return Some(Constant::Text(text_between(of, from + 1, to - 1)));
@@ -1469,12 +1503,14 @@ fn in_brackets(of: &[char], from: usize, to: usize) -> Option<Constant> {
 }
 
 /// The number that a text writes.
+// unproved(pending #5243): proved with `steps`.
 fn element_number(text: &str) -> Option<i64> {
     text.parse().ok()
 }
 
 /// A format of `format_datetime` in strftime's letters; `None` for one with a
 /// specifier those do not have.
+// unproved(pending #5243): proved with `format_datetime`.
 fn strftime(format: &str) -> Option<String> {
     let chars = characters(format);
     let mut out = String::new();
@@ -1498,6 +1534,7 @@ fn strftime(format: &str) -> Option<String> {
 }
 
 /// The letters of strftime for a run of one letter.
+// unproved(pending #5243): proved with `format_datetime`.
 fn specifier(letter: char, run: usize) -> Option<&'static str> {
     Some(match (letter, run) {
         ('y', 4) => "%Y",
@@ -1516,11 +1553,13 @@ fn specifier(letter: char, run: usize) -> Option<&'static str> {
 }
 
 /// Whether a format gives a character as it is.
+// unproved(pending #5243): proved with `format_datetime`.
 fn stands_for_itself(c: char) -> bool {
     matches!(c, ' ' | '/' | '-' | ':' | ',' | '.' | '_' | '[' | ']')
 }
 
 /// A text as JSON writes it.
+// unproved(pending #5243): proved with `bag_key`.
 fn quoted(of: &str) -> String {
     use std::fmt::Write as _;
     let mut out = String::from("\"");
