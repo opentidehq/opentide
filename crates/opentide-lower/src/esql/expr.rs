@@ -22,8 +22,8 @@ use super::arithmetic::negated_number;
 #[cfg(verus_keep_ghost)]
 use super::expr_proof::{
     chain_so_far, lemma_beside_aggregates, lemma_chain_end, lemma_chain_next, lemma_chain_start,
-    lemma_condition_value, lemma_opaque, lemma_placed, lemma_same_chain, lemma_same_state,
-    lemma_span, lemma_unread, lemma_untyped,
+    lemma_condition_value, lemma_opaque, lemma_opaque_box, lemma_placed, lemma_same_chain,
+    lemma_same_state, lemma_span, lemma_unread, lemma_untyped,
 };
 #[cfg(verus_keep_ghost)]
 use super::fits::{
@@ -396,7 +396,15 @@ pub fn pure(name: &str, args: Vec<Term>) -> Boxed {
 }
 
 /// A box of a call that nothing but its arguments decides, each already said.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        r.name@ == name@,
+        r.args == args,
+        r.why is Unsupported,
+        r.reads == Some(Depends::Args),
+        r.same_answer == Some(Repeats::Always),
+        r.on_failure == Some(OnFailure::Missing),
+)]
 pub fn pure_of(name: &str, args: Vec<Argument>) -> Boxed {
     let mut of = Boxed::new(name, Why::Unsupported, args);
     of.reads = Some(Depends::Args);
@@ -464,7 +472,12 @@ pub fn in_32_bits(of: &Term) -> Predicate {
 #[verus_verify]
 impl Lower<'_> {
     /// The text of a part of the query.
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    // unproved(library): `str::get`.
+    #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r@ == meaning::source_at(self.text@, at),
+    ))]
     pub fn of(&self, at: ByteSpan) -> String {
         self.text
             .get(at.start..at.end)
@@ -771,8 +784,6 @@ impl Lower<'_> {
     /// Something whose value the query's text does not give: a parameter, a
     /// part that is too deep, a name or a text that does not read. A box of its
     /// text, which takes the event's row where it may read a column.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             gives_opaque(*self, r, *expr),
@@ -786,8 +797,11 @@ impl Lower<'_> {
         if expr.has_parameter {
             of.why = Why::Unresolved;
         }
+        proof_decl! { let ghost boxed = of; }
+        let term = Term::boxed(of);
+        proof! { lemma_opaque_box(*self, *expr, boxed, term); }
         Val {
-            term: Term::boxed(of),
+            term,
             ty: Ty::Unknown,
             one: false,
         }

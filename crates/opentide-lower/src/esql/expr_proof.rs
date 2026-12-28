@@ -5,8 +5,10 @@
 //! Only ghost code: a normal build has none of it.
 
 use opentide_esql::reading::{Expr, Says, Sign};
+use opentide_semantics::canonical::member;
 use opentide_semantics::env::Scope;
-use opentide_semantics::meaning::{World, pred, term};
+use opentide_semantics::json as formal;
+use opentide_semantics::meaning::{World, pred, term, visible};
 use opentide_semantics::module as means;
 use opentide_semantics::spelled::lemma_bool;
 use opentide_semantics::truth::Truth;
@@ -15,18 +17,21 @@ use vstd::prelude::*;
 
 use super::expr::{Lower, Stands};
 use super::fits::{
-    agrees_chain, agrees_chain_types, agrees_interval, agrees_number, agrees_range, agrees_read,
-    calendar, chain_step, cols_of, column_in, const_of, covered, everywhere, fits, gives_chain,
-    gives_constant, gives_expr, gives_opaque, keeps, refused, representable, said_of, shaped,
-    steady, steady_under, truth_of, typed, whole_literal, worth_of, written_only,
+    agrees_chain, agrees_chain_types, agrees_interval, agrees_number, agrees_opaque, agrees_range,
+    agrees_read, calendar, chain_step, cols_of, column_in, const_of, covered, everywhere, fits,
+    gives_chain, gives_constant, gives_expr, gives_opaque, keeps, refused, representable, said_of,
+    shaped, steady, steady_under, takes_row, truth_of, typed, whole_literal, worth_of,
+    written_only,
 };
 use super::meaning::{self, Asked};
 use super::value::{Ty, Val};
-use crate::form::{Constant, Duration, Predicate, Term, Value as _};
-use crate::made::{dressed, lemma_dressed_term, plainly, says_term};
+use crate::form::{Argument, Boxed, Constant, Duration, Predicate, Term, Value as _};
+use crate::made::{argument_says, box_says, dressed, lemma_dressed_term, plainly, says_term};
 use crate::told::exact::{comes_to, may_be, only};
 use crate::told::filled::{elsewhere, stays_truth, stays_worth};
 use crate::told::{alike, gives, worth};
+use crate::told::{argument_gives, lemma_box_gives};
+use crate::words::{Depends, OnFailure, Repeats};
 
 verus! {
 
@@ -504,6 +509,78 @@ pub(super) proof fn lemma_opaque(l: Lower<'_>, r: Val, of: Expr, stands: Stands)
         } by {
             assert(typed(q.cols, of));
             assert(meaning::value(q, of) == meaning::opaque(q, of));
+            reveal_with_fuel(everywhere, 1);
+            assert(agrees_opaque(of));
+        }
+    }
+}
+
+/// The box of a part's text is what `meaning` asks, where it takes the row.
+pub(super) proof fn lemma_opaque_box(l: Lower<'_>, of: Expr, b: Boxed, made: Term)
+    requires
+        b.name@ == meaning::source_at(l.text@, of.at),
+        b.args@ == if takes_row(of) {
+            seq![Argument::Row]
+        } else {
+            seq![]
+        },
+        b.reads == Some(Depends::Args),
+        b.same_answer == Some(Repeats::Always),
+        b.on_failure == Some(OnFailure::Missing),
+        made.formal() == formal::Json::Object(b.says()),
+        forall|x: means::Term| #[trigger]
+            says_term(made.formal(), x) ==> (x matches means::Term::Opaque(call) && box_says(
+                b,
+                call,
+            )),
+    ensures
+        const_of(made) is None,
+        column_in(made) is None,
+        forall|q: Asked, w: World, at: Scope|
+            #![trigger stays_worth(w, made, at, meaning::opaque(q, of))]
+            fits(l, q, w, at) && takes_row(of) ==> stays_worth(w, made, at, meaning::opaque(q, of)),
+{
+    reveal_strlit("box");
+    reveal_strlit("args");
+    reveal_strlit("why");
+    reveal_strlit("reads");
+    reveal_strlit("same_answer");
+    reveal_strlit("on_failure");
+    reveal_strlit("const");
+    reveal_strlit("field");
+    let says = b.says();
+    assert(says.len() == 6);
+    assert(says[0].0 == "box"@ && says[1].0 == "args"@ && says[2].0 == "why"@);
+    assert(says[3].0 == "reads"@ && says[4].0 == "same_answer"@ && says[5].0 == "on_failure"@);
+    reveal_with_fuel(member, 8);
+    assert(member(says, "const"@) is None);
+    assert(member(says, "field"@) is None);
+    assert forall|q: Asked, w: World, at: Scope|
+        #![trigger stays_worth(w, made, at, meaning::opaque(q, of))]
+        fits(l, q, w, at) && takes_row(of) implies stays_worth(
+        w,
+        made,
+        at,
+        meaning::opaque(q, of),
+    ) by {
+        assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(
+            w,
+            made,
+            here,
+            meaning::opaque(q, of),
+        ) by {
+            assert forall|x: means::Term| #[trigger] says_term(made.formal(), x) implies gives(
+                w,
+                x,
+                here,
+                meaning::opaque(q, of),
+            ) by {
+                let call = x->Opaque_0;
+                let args = seq![Value::Map(visible(q.row))];
+                assert(argument_says(b.args@[0], call.args[0]));
+                assert(argument_gives(w, call.args[0], here, args[0]));
+                lemma_box_gives(w, call, here, args);
+            }
         }
     }
 }

@@ -1529,8 +1529,8 @@ proof fn lemma_zero(r: Term)
 
 #[cfg(test)]
 mod tests {
-    use opentide_mir::Kind as Is;
     use opentide_core::ByteSpan;
+    use opentide_mir::Kind as Is;
 
     use super::{first, mapped_one, name_of};
     use crate::form::{Constant, Term, under};

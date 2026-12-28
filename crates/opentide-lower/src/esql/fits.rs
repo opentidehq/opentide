@@ -488,6 +488,7 @@ pub(super) open spec fn covered(q: Asked, choosing: bool, of: Expr) -> bool {
                 &&& agrees_chain(q, e)
                 &&& agrees_minus(q, e)
                 &&& agrees_interval(e)
+                &&& agrees_opaque(e)
                 &&& agrees_range(q, e)
                 &&& agrees_number(e)
                 &&& agrees_call(q, e)
@@ -848,7 +849,19 @@ pub(super) open spec fn gives_opaque(l: Lower<'_>, r: Val, of: Expr) -> bool {
     &&& const_of(r.term) is None && column_in(r.term) is None
     &&& forall|q: Asked, w: World, at: Scope|
         #![trigger stays_worth(w, r.term, at, meaning::opaque(q, of))]
-        fits(l, q, w, at) ==> stays_worth(w, r.term, at, meaning::opaque(q, of))
+        fits(l, q, w, at) && takes_row(of) ==> stays_worth(w, r.term, at, meaning::opaque(q, of))
+}
+
+/// Whether the box of an expression's text takes the event's row: where the
+/// expression may read a column.
+pub(super) open spec fn takes_row(of: Expr) -> bool {
+    of.has_name || of.says is Name || of.says is Deep
+}
+
+/// A parameter reads no column, so its box takes no row, where `meaning` asks
+/// with the row (`FROM logs | WHERE x == ?`).
+pub(super) open spec fn agrees_opaque(of: Expr) -> bool {
+    of.says is Parameter ==> takes_row(of)
 }
 
 /// What a term that reads a column gives: the column of the row, a list of one
