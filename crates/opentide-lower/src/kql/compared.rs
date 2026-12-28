@@ -40,7 +40,11 @@ use crate::made::{
     Reads as _, compares, each, lemma_plain_options, lemma_test, plainly, put_in, says, says_term,
 };
 #[cfg(verus_keep_ghost)]
-use crate::told::exact::may_be;
+use crate::told::exact::{
+    May, all_of, comes_to, lemma_all_comes, lemma_dressed_may, lemma_not_comes, may_be, not_of,
+};
+#[cfg(verus_keep_ghost)]
+use crate::profile::RowsSay;
 #[cfg(verus_keep_ghost)]
 use crate::told::value_in;
 #[cfg(verus_keep_ghost)]
@@ -155,6 +159,7 @@ pub(super) fn related(
                 at,
                 compared_to(q, written@, a, left.1, b, right.1, constant_in(right.0)),
             ) by {
+            lemma_compared(q, w, at, written@, left, right, made, r, a, b);
         }
     }
     r
@@ -171,18 +176,7 @@ pub(super) fn related(
         plainly(left.0.formal()),
         plainly(right.0.formal()),
     ensures
-        forall|q: Asked, w: World, at: Scope, a: Comes, b: Comes, r2: Predicate|
-            #![trigger asks(q, w, at), worth_any(w, left.0, at, a), worth_any(w, right.0, at, b), turned(written@, r, r2)]
-            q.rows == profile.says().rows && asks(q, w, at) && worth_any(w, left.0, at, a) && worth_any(w, right.0, at, b) && turned(
-                written@,
-                r,
-                r2,
-            ) && said_of(q, written@, a, left.1, b, right.1, left.0, right.0) ==> may_be(
-                w,
-                r2,
-                at,
-                compared_to(q, written@, a, left.1, b, right.1, constant_in(right.0)),
-            ),
+        compared_says(profile.says().rows, written@, left, right, r),
 )]
 fn compared(
     profile: &Profile,
@@ -272,6 +266,7 @@ fn compared(
     proof_decl! { let ghost third = test.formal(); }
     let r = test.written(written);
     proof! {
+        reveal(compared_says);
         assert forall|q: Asked, w: World, at: Scope, a: Comes, b: Comes, r2: Predicate|
             #![trigger asks(q, w, at), worth_any(w, x0, at, a), worth_any(w, y0, at, b), turned(written@, r, r2)]
             q.rows == profile.says().rows && asks(q, w, at) && worth_any(w, x0, at, a) && worth_any(w, y0, at, b) && turned(
@@ -510,6 +505,25 @@ fn read_beside(ty: Type) -> Type {
 }
 
 /// `a between (b .. c)`: `a >= b and a <= c`.
+///
+/// Not said of a span that ends the range: the code adds it by `add`, and KQL's
+/// meaning by a row of the profile, of which nothing is known.
+#[verus_spec(r =>
+    requires
+        written@ == "between"@ || written@ == "!between"@,
+        plainly(value.0.formal()),
+        plainly(from.0.formal()),
+        plainly(to.0.formal()),
+    ensures
+        forall|q: Asked, w: World, at: Scope, a: Comes, lo: Comes, hi: Comes|
+            #![trigger asks(q, w, at), worth_any(w, value.0, at, a), worth_any(w, from.0, at, lo), worth_any(w, to.0, at, hi)]
+            q.rows == profile.says().rows && asks(q, w, at) && worth_any(w, value.0, at, a) && worth_any(w, from.0, at, lo) && worth_any(w, to.0, at, hi)
+                && !(from.1 == Type::Time && to.1 == Type::Span)
+                && said_of(q, ">="@, a, value.1, lo, from.1, value.0, from.0)
+                && said_of(q, "<="@, a, value.1, hi, to.1, value.0, to.0)
+                ==> may_be(w, r, at, between_may(q, written@, a, value.1, lo, from.1, hi, to.1)),
+)]
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
 pub(super) fn between(
     profile: &Profile,
     value: (Term, Type),
@@ -518,6 +532,13 @@ pub(super) fn between(
     written: &str,
 ) -> Predicate {
     let (value, ty) = value;
+    proof_decl! {
+        let ghost x = value;
+        let ghost y = from.0;
+        let ghost z = to.0;
+        let ghost thi = to.1;
+        let ghost tlo = from.1;
+    }
     // `t between (start .. 1d)` ends a day after its start.
     let to = if matches!(from.1, Type::Time) && matches!(to.1, Type::Span) {
         let end = Term::call("add", vec![from.0.again(), to.0]);
@@ -525,14 +546,75 @@ pub(super) fn between(
     } else {
         to
     };
-    let low = compared(profile, (value.again(), ty), Op::Ge, from, ">=");
+    proof_decl! {
+        let ghost z2 = to.0;
+        let ghost thi2 = to.1;
+    }
+    proof! {
+        reveal_strlit(">=");
+        reveal_strlit("<=");
+        reveal_strlit("!");
+        reveal_strlit("between");
+        reveal_strlit("!between");
+        reveal_strlit("!=");
+        reveal_strlit("<>");
+    }
+    let again = value.again();
+    proof_decl! { let ghost x2 = again; }
+    proof_decl! {
+        let ghost under = (again, ty);
+        let ghost upper = (value, ty);
+        let ghost bottom = from;
+        let ghost top = to;
+    }
+    let low = compared(profile, (again, ty), Op::Ge, from, ">=");
     let high = compared(profile, (value, ty), Op::Le, to, "<=");
-    let within = Predicate::all(vec![low, high]);
-    if begins(written, "!") {
-        Predicate::not(within).written(written)
+    proof_decl! {
+        let ghost lowest = low;
+        let ghost highest = high;
+    }
+    let parts = vec![low, high];
+    proof! { assert(parts@ =~= seq![lowest, highest]); }
+    let within = Predicate::all(parts);
+    proof_decl! { let ghost all = within; }
+    let negated = begins(written, "!");
+    proof! {
+        assert(negated == (written@ == "!between"@)) by {
+            if written@ == "between"@ {
+                assert(written@.take(1)[0] != "!"@[0]);
+            } else {
+                assert(written@.take(1) =~= "!"@);
+            }
+        }
+    }
+    proof_decl! { let ghost mut inner = all; }
+    let r = if negated {
+        let not = Predicate::not(within);
+        proof! { inner = not; }
+        not.written(written)
     } else {
         within.written(written)
+    };
+    proof! {
+        assert forall|q: Asked, w: World, at: Scope, a: Comes, lo: Comes, hi: Comes|
+            #![trigger asks(q, w, at), worth_any(w, x, at, a), worth_any(w, y, at, lo), worth_any(w, z, at, hi)]
+            q.rows == profile.says().rows && asks(q, w, at) && worth_any(w, x, at, a) && worth_any(w, y, at, lo) && worth_any(w, z, at, hi)
+                && !(tlo == Type::Time && thi == Type::Span)
+                && said_of(q, ">="@, a, ty, lo, tlo, x, y)
+                && said_of(q, "<="@, a, ty, hi, thi, x, z)
+            implies may_be(w, r, at, between_may(q, written@, a, ty, lo, tlo, hi, thi)) by {
+            assert(z2 == z && thi2 == thi);
+            let first = compared_values(q, ">="@, a, ty, lo, tlo);
+            let second = compared_values(q, "<="@, a, ty, hi, thi);
+            assert(worth_any(w, x2, at, a));
+            assert(turned(">="@, lowest, lowest));
+            assert(turned("<="@, highest, highest));
+            lemma_compared(q, w, at, ">="@, under, bottom, lowest, lowest, a, lo);
+            lemma_compared(q, w, at, "<="@, upper, top, highest, highest, a, hi);
+            lemma_within(w, at, lowest, highest, all, inner, r, negated, first, second);
+        }
     }
+    r
 }
 
 /// `a in (…)` and `a !in (…)`: whether it is one of the values.
@@ -746,7 +828,149 @@ pub(super) assume_specification [super::convert::one_as](profile: &Profile, term
             ),
 ;
 
+pub(super) assume_specification [super::convert::begins](text: &str, with: &str) -> (r: bool)
+    ensures
+        r == (with@.len() <= text@.len() && text@.take(with@.len() as int) == with@),
+;
+
 // ------------------------------------------------------------------ what the code makes
+/// The two comparisons joined, and turned where asked.
+proof fn lemma_within(
+    w: World,
+    at: Scope,
+    low: Predicate,
+    high: Predicate,
+    all: Predicate,
+    inner: Predicate,
+    r: Predicate,
+    negated: bool,
+    first: May,
+    second: May,
+)
+    requires
+        may_be(w, low, at, first),
+        may_be(w, high, at, second),
+        forall|p: means::Predicate| #[trigger]
+            says(all.formal(), p) ==> (p matches means::Predicate::All(ps)
+                && crate::made::each_says(seq![low, high], ps)),
+        negated ==> forall|p: means::Predicate| #[trigger]
+            says(inner.formal(), p) ==> (p matches means::Predicate::Not(q) && says(all.formal(), *q)),
+        !negated ==> inner == all,
+        crate::made::dressed(r.formal(), inner.formal()),
+    ensures
+        may_be(
+            w,
+            r,
+            at,
+            if negated {
+                not_of(all_of(seq![first, second]))
+            } else {
+                all_of(seq![first, second])
+            },
+        ),
+{
+    let both = all_of(seq![first, second]);
+    assert forall|p: means::Predicate| #[trigger] says(all.formal(), p) implies comes_to(w, p, at, both) by {
+        let ps = p->All_0;
+        assert(says(seq![low, high][0].formal(), ps[0]));
+        assert(says(seq![low, high][1].formal(), ps[1]));
+        assert forall|i: int| 0 <= i < ps.len() implies comes_to(w, #[trigger] ps[i], at, seq![first, second][i]) by {
+            if i == 0 {
+            } else {
+                assert(i == 1);
+            }
+        }
+        lemma_all_comes(w, ps, at, seq![first, second]);
+    }
+    if negated {
+        assert forall|p: means::Predicate| #[trigger] says(inner.formal(), p) implies comes_to(w, p, at, not_of(both)) by {
+            lemma_not_comes(w, *p->Not_0, at, both);
+        }
+        lemma_dressed_may(w, r, inner, at, not_of(both));
+    } else {
+        lemma_dressed_may(w, r, inner, at, both);
+    }
+}
+
+/// What [`compared`] gives: of two sides that come to these, the test comes to
+/// what KQL's comparison does, where [`said_of`] holds.
+#[verifier::opaque]
+pub(super) closed spec fn compared_says(
+    rows: RowsSay,
+    written: Text,
+    left: (Term, Type),
+    right: (Term, Type),
+    r: Predicate,
+) -> bool {
+    forall|q: Asked, w: World, at: Scope, a: Comes, b: Comes, r2: Predicate|
+        #![trigger asks(q, w, at), worth_any(w, left.0, at, a), worth_any(w, right.0, at, b), turned(written, r, r2)]
+        q.rows == rows && asks(q, w, at) && worth_any(w, left.0, at, a) && worth_any(w, right.0, at, b) && turned(
+            written,
+            r,
+            r2,
+        ) && said_of(q, written, a, left.1, b, right.1, left.0, right.0) ==> may_be(
+            w,
+            r2,
+            at,
+            compared_to(q, written, a, left.1, b, right.1, constant_in(right.0)),
+        )
+}
+
+/// [`compared_says`] of one query.
+proof fn lemma_compared(
+    q: Asked,
+    w: World,
+    at: Scope,
+    written: Text,
+    left: (Term, Type),
+    right: (Term, Type),
+    r: Predicate,
+    r2: Predicate,
+    a: Comes,
+    b: Comes,
+)
+    requires
+        compared_says(q.rows, written, left, right, r),
+        asks(q, w, at),
+        worth_any(w, left.0, at, a),
+        worth_any(w, right.0, at, b),
+        turned(written, r, r2),
+        said_of(q, written, a, left.1, b, right.1, left.0, right.0),
+    ensures
+        may_be(
+            w,
+            r2,
+            at,
+            compared_to(q, written, a, left.1, b, right.1, constant_in(right.0)),
+        ),
+{
+    reveal(compared_says);
+}
+
+/// What KQL says of `between`, where no span ends the range.
+pub(super) open spec fn between_may(
+    q: Asked,
+    written: Text,
+    a: Comes,
+    ta: Type,
+    lo: Comes,
+    tlo: Type,
+    hi: Comes,
+    thi: Type,
+) -> May {
+    let within = all_of(
+        seq![
+            compared_values(q, ">="@, a, ta, lo, tlo),
+            compared_values(q, "<="@, a, ta, hi, thi),
+        ],
+    );
+    if written == "!between"@ {
+        not_of(within)
+    } else {
+        within
+    }
+}
+
 /// The comparison that a written operator is.
 pub(super) open spec fn relation_of(written: Text) -> Option<Relation> {
     if written == "=="@ {
