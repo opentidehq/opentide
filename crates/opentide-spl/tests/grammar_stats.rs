@@ -637,7 +637,12 @@ fn a_chart_where_keeps_what_it_ranks_by_and_what_it_compares_with() {
             "{query}"
         );
     }
-    for (value, kind) in [("5", "NUMBER"), ("\"5\"", "STR"), ("-5", "SEARCH_WORD")] {
+    for (value, kind) in [
+        ("5", "NUMBER"),
+        ("\"5\"", "STR"),
+        ("1e5", "SEARCH_WORD"),
+        ("-5", "SEARCH_WORD"),
+    ] {
         let query = format!("index=a | timechart count by b where sum < {value}");
         let (root, _) = parse(&query);
         let last = root
