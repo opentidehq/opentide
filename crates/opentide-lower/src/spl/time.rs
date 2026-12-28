@@ -153,7 +153,8 @@ fn amount(of: &str) -> Option<(i64, Unit)> {
         invariant
             of_chars@ == of@,
             digits <= of@.len(),
-            forall|i: int| 0 <= i < digits ==> vstd::std_specs::char::is_ascii_digit(#[trigger] of@[i]),
+            forall|i: int| 0 <= i < digits ==>
+                vstd::std_specs::char::is_ascii_digit(#[trigger] of@[i]),
             many == digits_value(of@.take(digits as int)),
         decreases of@.len() - digits,
     ))]
@@ -579,7 +580,10 @@ impl Lowering<'_> {
                         after_part(rest),
                         goal,
                     ) by {
-                        lemma_day_step(*self, on, w, sc, before, made, rest, "%Y-%m-%d"@, terms::Unit::Days(1), goal);
+                        lemma_day_step(
+                            *self, on, w, sc, before, made, rest, "%Y-%m-%d"@,
+                            terms::Unit::Days(1), goal,
+                        );
                     }
                 }
                 Some(made)
@@ -599,7 +603,10 @@ impl Lowering<'_> {
                         after_part(rest),
                         goal,
                     ) by {
-                        lemma_day_step(*self, on, w, sc, before, made, rest, "%Y-%m-01"@, terms::Unit::Months(1), goal);
+                        lemma_day_step(
+                            *self, on, w, sc, before, made, rest, "%Y-%m-01"@,
+                            terms::Unit::Months(1), goal,
+                        );
                     }
                 }
                 Some(made)
@@ -619,7 +626,10 @@ impl Lowering<'_> {
                         after_part(rest),
                         goal,
                     ) by {
-                        lemma_day_step(*self, on, w, sc, before, made, rest, "%Y-01-01"@, terms::Unit::Months(12), goal);
+                        lemma_day_step(
+                            *self, on, w, sc, before, made, rest, "%Y-01-01"@,
+                            terms::Unit::Months(12), goal,
+                        );
                     }
                 }
                 Some(made)
@@ -696,13 +706,18 @@ impl Lowering<'_> {
             reveal(carries);
             assert forall|on: On, w: World, sc: Scope, rest: Text, goal: int|
                 #![trigger old(self).timely(on, w), on_way(on, w, sc, before, rest, goal)]
-                old(self).timely(on, w) && on_way(on, w, sc, before, rest, goal) && rest.len() > 0 && says_step(
+                old(self).timely(on, w)
+                    && on_way(on, w, sc, before, rest, goal)
+                    && rest.len() > 0
+                    && says_step(
                     part,
                     rest[0],
                     first_part(rest),
                 ) implies on_way(on, w, sc, made, after_part(rest), goal) by {
                 lemma_step_read(on, w, sc, before, rest, goal);
-                lemma_move_step(on, w, sc, before, given, made, rest, written, minus, many, by, length, goal);
+                lemma_move_step(
+                    on, w, sc, before, given, made, rest, written, minus, many, by, length, goal,
+                );
             }
         }
         Some(made)
@@ -811,7 +826,8 @@ impl Lowering<'_> {
         ensures
             final(self).stays(*old(self)),
             forall|on: On, w: World, sc: Scope|
-                #[trigger] asked_time(*old(self), on, w, sc, of@) ==> (r matches Some(term) && worth(
+                #[trigger] asked_time(*old(self), on, w, sc, of@) ==> (
+                    r matches Some(term) && worth(
                     w,
                     term,
                     sc,
@@ -833,7 +849,8 @@ impl Lowering<'_> {
             let r = self.relative(now, &seconds);
             proof! {
                 assert forall|on: On, w: World, sc: Scope|
-                    #[trigger] asked_time(me, on, w, sc, of@) implies (r matches Some(term) && worth(
+                    #[trigger] asked_time(me, on, w, sc, of@) implies (
+                        r matches Some(term) && worth(
                     w,
                     term,
                     sc,
@@ -897,7 +914,8 @@ impl Lowering<'_> {
             let r = self.relative(now, of);
             proof! {
                 assert forall|on: On, w: World, sc: Scope|
-                    #[trigger] asked_time(me, on, w, sc, of@) implies (r matches Some(term) && worth(
+                    #[trigger] asked_time(me, on, w, sc, of@) implies (
+                        r matches Some(term) && worth(
                     w,
                     term,
                     sc,
