@@ -12,6 +12,7 @@
 //! Verus: pending #5241
 
 mod asked;
+mod before;
 mod calls;
 #[cfg(verus_keep_ghost)]
 pub(super) mod chain;
@@ -26,6 +27,8 @@ mod planned;
 mod script;
 mod scripted;
 mod shape;
+mod texts;
+mod truth;
 
 #[cfg(test)]
 use self::merged::copy_of;
@@ -49,8 +52,8 @@ use self::planned::{
 #[cfg(verus_keep_ghost)]
 use self::shape::any_mapped;
 use self::shape::{
-    Nulls, any_text, calculation, constant, has_null, is_condition, is_field, is_minus_zero,
-    is_null, is_one_text, is_remainder, nulls_in, reads_a_field, reads_a_sure_field,
+    Nulls, any_text, calculation, has_null, is_condition, is_field, is_minus_zero, is_null,
+    is_one_text, is_remainder, nulls_in, reads_a_field, reads_a_sure_field,
     texts_but_null, without_plus,
 };
 use crate::called::plain_call;
@@ -506,6 +509,7 @@ impl Lower<'_> {
                 #![trigger answers(w, r, at, meaning::conditions::answer(q, whole, *node))]
                 old(self).fits(q, w, at) && old(self).merged.is_of(whole)
                     ==> answers(w, r, at, meaning::conditions::answer(q, whole, *node)),
+        decreases node, 4nat,
     )]
     pub(super) fn condition(&mut self, node: &Expr) -> Cond {
         let part = self.part(node);
@@ -531,7 +535,7 @@ impl Lower<'_> {
                 #![trigger lowered_as(w, r, at, q, whole, *node)]
                 old(self).fits(q, w, at) && old(self).merged.is_of(whole)
                     ==> lowered_as(w, r, at, q, whole, *node),
-        decreases node, 1nat,
+        decreases node, 3nat,
     )]
     fn part(&mut self, node: &Expr) -> Part {
         let mark = settled(node);
@@ -703,11 +707,16 @@ impl Lower<'_> {
                 #![trigger answers(w, r, at, meaning::conditions::answer(q, whole, *node))]
                 old(self).fits(q, w, at) && old(self).merged.is_of(whole)
                     ==> answers(w, r, at, meaning::conditions::answer(q, whole, *node)),
+        decreases node, 2nat,
     )]
     fn leaf(&mut self, node: &Expr) -> Cond {
         self.asking = node.at;
         match &node.says {
-            Says::Compare(left, sign, right) => self.comparison(left, *sign, right),
+            Says::Compare(left, sign, right) => {
+                proof! { assert(is_smaller_than(*left, *node) && is_smaller_than(*right, *node)); }
+                proof_with! { Ghost(*node) }
+                self.comparison(left, *sign, right)
+            }
             Says::Among {
                 of,
                 negated,

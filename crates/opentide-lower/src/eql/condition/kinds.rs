@@ -1417,36 +1417,6 @@ impl Lower<'_> {
         }
     }
 
-    /// The same of a run, also of its first operators.
-    #[verus_spec(r =>
-        ensures
-            forall|q: Asked, w: World, at: Scope|
-                #![trigger self.fits(q, w, at)]
-                self.fits(q, w, at) ==> r == (double_typed(q, *first) || exists|i: int|
-                    0 <= i < rest@.len() && double_typed(q, (#[trigger] rest@[i]).1)),
-    )]
-    pub(super) fn double_run(&self, first: &Expr, rest: &[(Calc, Expr)]) -> bool {
-        if self.double_typed(first) {
-            return true;
-        }
-        let mut n = 0;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                n <= rest@.len(),
-                forall|q: Asked, w: World, at: Scope, i: int|
-                    #![trigger self.fits(q, w, at), rest@[i]]
-                    self.fits(q, w, at) && 0 <= i < n ==> !double_typed(q, rest@[i].1),
-            decreases rest@.len() - n,
-        ))]
-        while n < rest.len() {
-            if self.double_typed(&rest[n].1) {
-                return true;
-            }
-            n += 1;
-        }
-        false
-    }
-
     /// Whether a list with a literal finds another number of what a script
     /// computes than `==` does, which rounds none and takes a sign and a factor
     /// over: `-x == 0.0` is `x == -0.0`.

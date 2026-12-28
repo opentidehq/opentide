@@ -579,6 +579,7 @@ proof fn lemma_asked(
     requires
         values_read(old, new, args, given),
         old.reads.script matches Some(before) && before@.len() == 0,
+        !old.reads.places,
         old.fits(q, w, at),
         says_held(q, w, at.row, r, old.asking, name, folded, args, given),
     ensures
@@ -1144,7 +1145,7 @@ fn computes_from_a_field(args: &[Expr]) -> bool {
         made_call(r, lower_full(), seq![of]),
         plainly(r.formal()),
 )]
-fn in_lower_case(of: Term) -> Term {
+pub(super) fn in_lower_case(of: Term) -> Term {
     proof_decl! { let ghost given = seq![of]; }
     let args = vec![of];
     proof! { assert(args@ =~= given); }
@@ -1157,7 +1158,7 @@ fn in_lower_case(of: Term) -> Term {
 
 verus! {
 
-spec fn lower_full() -> means::Function {
+pub(super) open(super) spec fn lower_full() -> means::Function {
     means::Function::Lower { case: means::Choice::Set(Folding::Full) }
 }
 
@@ -1195,7 +1196,7 @@ proof fn lemma_lower_made(first: Term, r: Term, args: Seq<Term>)
 }
 
 /// The lower case of a value is that of its text.
-proof fn lemma_lowered_worth(w: World, of: Term, r: Term, at: Scope, v: Value)
+pub(super) proof fn lemma_lowered_worth(w: World, of: Term, r: Term, at: Scope, v: Value)
     requires
         made_call(r, lower_full(), seq![of]),
         worth(w, of, at, v),

@@ -594,24 +594,43 @@ pub open spec fn from_end(at: int, len: int) -> int {
     }
 }
 
+/// The UTF-16 units of a text, and 0 where it has no length.
+pub open spec fn counted(s: Text) -> int {
+    if fits(length(s, TextUnit::Utf16) as int) {
+        length(s, TextUnit::Utf16) as int
+    } else {
+        0
+    }
+}
+
 /// `substring` of a text: from a place to one that is not in it, in UTF-16
 /// units; "a negative place counts from the end". A character a place is in the
-/// middle of is left out.
+/// middle of is left out, and what is past the end is nothing.
+///
+/// A text of Elasticsearch is a Java string, whose length an `i32` holds. Here a
+/// text is any sequence: one too long for an `i64` has no length, as `length`
+/// says of it, and a place counted from its end is one counted from 0.
 pub open spec fn sliced(s: Text, start: int, stop: Option<int>) -> Text {
-    let len = length(s, TextUnit::Utf16) as int;
+    let len = counted(s);
     let from = from_end(start, len);
     let to = match stop {
         None => len,
-        Some(stop) => if from_end(stop, len) < len {
-            from_end(stop, len)
-        } else {
-            len
-        },
+        Some(stop) => from_end(stop, len),
     };
     if from >= to {
         Seq::empty()
     } else {
         between(s, TextUnit::Utf16, from, to)
+    }
+}
+
+/// [`sliced`] as a value. The rest of a text from a place on is missing where
+/// the text has no length to run to.
+pub open spec fn slice_value(s: Text, start: int, stop: Option<int>) -> Value {
+    if start >= 0 && stop is None && !fits(length(s, TextUnit::Utf16) as int) {
+        Value::Missing
+    } else {
+        Value::Str(sliced(s, start, stop))
     }
 }
 
@@ -630,7 +649,7 @@ pub open spec fn substring_of(q: Asked, folded: bool, args: Seq<Expr>, given: Se
         other
     } else {
         match as_text(given[0]) {
-            Some(s) => Value::Str(sliced(s, start->0, stop)),
+            Some(s) => slice_value(s, start->0, stop),
             None => Value::Missing,
         }
     }
@@ -660,6 +679,16 @@ pub open spec fn first_at(s: Text, v: Text, start: int, k: nat) -> Value
     }
 }
 
+/// [`first_at`] from a place. A rest from a place is missing where the text has
+/// no length, as in [`slice_value`], and nothing is found in it.
+pub open spec fn placed_at(s: Text, v: Text, start: int) -> Value {
+    if start > 0 && !fits(length(s, TextUnit::Utf16) as int) {
+        Value::Missing
+    } else {
+        first_at(s, v, start, 0)
+    }
+}
+
 /// `indexOf`: "null where it is not found"; a negative start is 0. A box "where
 /// the text is empty or not written in the query", as is a start that is not
 /// written.
@@ -672,7 +701,7 @@ pub open spec fn index_of(q: Asked, folded: bool, args: Seq<Expr>, given: Seq<Va
     };
     match (text_in(args[1]), start) {
         (Some(part), Some(start)) => match as_text(given[0]) {
-            Some(s) => first_at(lowered_where(folded, s), lowered_where(folded, part), start, 0),
+            Some(s) => placed_at(lowered_where(folded, s), lowered_where(folded, part), start),
             None => Value::Missing,
         },
         _ => other,
@@ -694,7 +723,8 @@ pub open spec fn last_at(s: Text, v: Text, k: nat) -> Option<nat>
 
 /// What stands between the first `left` of a text and the next `right`, or with
 /// `greedy` the last; "empty where there is none". With `~` the places are
-/// those in the lower case of the three, and the text is cut from the source.
+/// those in the lower case of the three, and the text is cut from the source,
+/// by places [`counted`] in the lower case.
 pub open spec fn found_between(
     s: Text,
     left: Text,
@@ -714,12 +744,17 @@ pub open spec fn found_between(
                 find(all, r, start)
             };
             match stop {
-                Some(stop) if stop >= start => between(
-                    s,
-                    TextUnit::Utf16,
-                    units(all, start as int),
-                    units(all, stop as int),
-                ),
+                Some(stop) if stop >= start => if folded {
+                    let from = counted(all.take(start as int));
+                    between(
+                        s,
+                        TextUnit::Utf16,
+                        from,
+                        from + counted(all.subrange(start as int, stop as int)),
+                    )
+                } else {
+                    all.subrange(start as int, stop as int)
+                },
                 _ => Seq::empty(),
             }
         },
