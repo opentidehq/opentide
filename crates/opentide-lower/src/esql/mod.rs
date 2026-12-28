@@ -6,6 +6,7 @@
 //!
 //! Verus: pending #5242
 
+mod among;
 mod arithmetic;
 mod call;
 mod cased;
