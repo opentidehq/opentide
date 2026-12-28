@@ -8,8 +8,9 @@ use vstd::prelude::*;
 use super::column::{as_one, lemma_one_is_one};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
-    Asked, Several, Sort, What, answer, any_case, as_other, beside, compared, field_of, is_nothing,
-    is_theirs, of_sort, one_of_theirs, over_values, some, sort_of, theirs, undecided, values_of,
+    Asked, Several, Sort, What, answer, any_case, as_other, beside, compared, counts_absent,
+    field_of, is_nothing, is_theirs, of_sort, one_of_theirs, over_values, some, sort_of, theirs,
+    undecided, values_of,
 };
 use super::sort::{Kind, is_a, letter_case};
 #[cfg(verus_keep_ghost)]
@@ -47,7 +48,9 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::test::{compare, compared_with, on_texts, said};
+use opentide_semantics::test::{
+    compare, compared_with, lemma_compared_alone, lemma_compared_push, on_texts,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::fold;
 #[cfg(verus_keep_ghost)]
@@ -148,20 +151,7 @@ proof fn lemma_against_none(q: Asked)
         against(q, Seq::empty()).len() == 0,
 {
     let how = ways()[answer(q, "lists"@, 4)];
-    let none = Seq::<Value>::empty();
-    let each = none.map_values(
-        |v: Value|
-            match one(v) {
-                Value::List(items) => if items.len() == 0 {
-                    seq![Value::Missing]
-                } else {
-                    items
-                },
-                v => seq![v],
-            },
-    );
-    assert(each =~= Seq::empty());
-    assert(each.flatten() =~= Seq::empty());
+    lemma_compared_push(Seq::empty(), Value::Missing, how);
 }
 
 /// One more field is what it has, after the others.
@@ -177,72 +167,9 @@ proof fn lemma_against_push(q: Asked, before: Seq<Value>, last: What)
     let v = field_of(q, name_of(last));
     lemma_one_is_one(opentide_semantics::value::column(Value::Map(q.row), name_of(last)));
     assert(one(v) == v);
-    let each = |v: Value|
-        match one(v) {
-            Value::List(items) => if items.len() == 0 {
-                seq![Value::Missing]
-            } else {
-                items
-            },
-            v => seq![v],
-        };
-    assert(before.push(v).map_values(each) =~= before.map_values(each).push(each(v)));
-    before.map_values(each).lemma_flatten_push(each(v));
-    assert(against(q, before.push(v)) =~= against(q, before) + values_of(q, name_of(last)));
-}
-
-/// The operator of a place is the one of the definition that says it.
-proof fn lemma_place_op(op: Op, o: means::Op, before: bool, after: bool)
-    requires
-        op_says(op, o),
-        is_place(op, before, after),
-    ensures
-        match (before, after) {
-            (false, false) => o is Eq,
-            (false, true) => o is Prefix,
-            (true, false) => o is Suffix,
-            (true, true) => o is Contains,
-        },
-{
-}
-
-/// Two texts stand beside each other as the operator of the place says.
-proof fn lemma_beside_texts(
-    q: Asked,
-    own: Map<Text, Text>,
-    o: means::Op,
-    case: Case,
-    before: bool,
-    after: bool,
-    a: Text,
-    b: Text,
-)
-    requires
-        match (before, after) {
-            (false, false) => o is Eq,
-            (false, true) => o is Prefix,
-            (true, false) => o is Suffix,
-            (true, true) => o is Contains,
-        },
-    ensures
-        (if o is Eq {
-            said(fold(case, a) == fold(case, b))
-        } else {
-            on_texts(q.env, own, o, case, a, b)
-        }) == said(beside(fold(case, a), fold(case, b), before, after)),
-{
-    reveal(on_texts);
-}
-
-/// A constant that is no text is beside nothing.
-proof fn lemma_no_text(q: Asked, own: Map<Text, Text>, t: means::Test, a: Value, b: Value)
-    requires
-        converts(t, Some(As::Str)),
-        t.op is Eq || t.op is Prefix || t.op is Suffix || t.op is Contains,
-        as_text(one(b)) is None,
-    ensures
-        compare(q.env, own, t, a, b) == Truth::Unknown,
-{
+    lemma_compared_push(before, v, how);
+    lemma_compared_alone(v);
+    assert(compared_with(seq![v], how) =~= values_of(q, name_of(last)));
 }
 
 /// Two values compared as texts say what the meaning does.
@@ -267,22 +194,30 @@ proof fn lemma_beside_one(
         compare(q.env, own, t, a, b) == is_theirs(case, before, after, a)(b),
 {
     hide(compare);
-    lemma_one_is_one(a);
-    lemma_one_is_one(b);
-    assert(taken(q.env, t.case) == case);
-    lemma_place_op(op, t.op, before, after);
     match as_text(b) {
         Some(text) => {
+            assert(taken(q.env, t.case) == case);
+            reveal(on_texts);
             lemma_texts(q, own, t, a, b, text);
-            if let Some(mine) = as_text(a) {
-                lemma_beside_texts(q, own, t.op, case, before, after, mine, text);
-            }
         },
         None => {
-            assert(as_text(one(b)) is None);
-            lemma_no_text(q, own, t, a, b);
+            lemma_beside_no_text(q, own, t, a, b);
         },
     }
+}
+
+/// A test of texts says nothing beside a value that has none.
+proof fn lemma_beside_no_text(q: Asked, own: Map<Text, Text>, t: means::Test, a: Value, b: Value)
+    requires
+        converts(t, Some(As::Str)),
+        t.op is Eq || t.op is Prefix || t.op is Suffix || t.op is Contains,
+        as_text(b) is None,
+    ensures
+        compare(q.env, own, t, a, b) is Unknown,
+{
+    lemma_one_is_one(a);
+    lemma_one_is_one(b);
+    assert(as_text(one(b)) is None);
 }
 
 /// The same of one truth value.
@@ -408,7 +343,7 @@ spec fn says_other(
     after: bool,
     both: bool,
 ) -> Truth {
-    if both && one(v) is Missing && theirs(q, set)(Value::Missing) {
+    if both && counts_absent(q, v) && theirs(q, set)(Value::Missing) {
         Truth::True
     } else {
         undecided(q, over_values(q, v, one_of_theirs(q, set, case, before, after)))
