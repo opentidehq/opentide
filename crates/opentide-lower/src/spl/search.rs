@@ -5,8 +5,8 @@ use super::Lowering;
 use super::asked::{
     asks_alike, lemma_all_said, lemma_among_part, lemma_any_said, lemma_compare_part,
     lemma_directive_part, lemma_empty_part, lemma_macro_part, lemma_not_said, lemma_part_dressed,
-    lemma_restored, lemma_said_alike, lemma_smaller, lemma_turned_back, lemma_unheard,
-    lemma_unread_part, lemma_word_part, no_rows, part_said,
+    lemma_part_grown, lemma_restored, lemma_said_alike, lemma_smaller, lemma_turned_back,
+    lemma_unheard, lemma_unread_part, lemma_word_part, no_rows, part_said,
 };
 #[cfg(verus_keep_ghost)]
 use super::compared::{by_shape, compare_said, lemma_refused, lemma_signed_said};
@@ -25,6 +25,8 @@ use super::table::{Kind, Table, own, whole};
 use super::times::{
     asked_time, asked_word, is_start, is_text, lemma_asked_word, lemma_dressed_worth,
 };
+#[cfg(verus_keep_ghost)]
+use super::words::within;
 #[cfg(verus_keep_ghost)]
 use super::words::{lemma_macro_tells, macro_so};
 use super::words::{spoken, unquote};
@@ -295,6 +297,7 @@ impl Lowering<'_> {
     /// it is not false.
     #[verus_spec(r =>
         ensures
+            within(old(self).session.cuts(), final(self).session.cuts()),
             asks_alike(*final(self), *old(self)),
             !of.is_time ==> *final(self) == *old(self),
             compare_said(*old(self), *table, r, *of),
@@ -356,7 +359,8 @@ impl Lowering<'_> {
     #[verus_spec(r =>
         ensures
             no_rows(*of) ==> asks_alike(*final(self), *old(self)),
-            part_said(*old(self), *table, r, *of),
+            no_rows(*of) ==> within(old(self).session.cuts(), final(self).session.cuts()),
+            part_said(*old(self), final(self).session.cuts(), *table, r, *of),
         decreases *of,
     )]
     #[expect(clippy::too_many_lines, reason = "one arm for each kind of term")]
@@ -372,8 +376,10 @@ impl Lowering<'_> {
                         made@.len() == i,
                         of.asks matches Asks::All(of_all) && of_all == all,
                         no_rows(*of) ==> asks_alike(*self, *old(self)),
+                        no_rows(*of) ==> within(old(self).session.cuts(), self.session.cuts()),
                         no_rows(*of) ==> forall|k: int|
-                            0 <= k < i ==> part_said(*old(self), *table, #[trigger] made@[k], all@[k]),
+                            0 <= k < i ==> part_said(*old(self), self.session.cuts(), *table,
+                                #[trigger] made@[k], all@[k]),
                     decreases all@.len() - i,
                 ))]
                 while i < all.len() {
@@ -383,7 +389,13 @@ impl Lowering<'_> {
                     proof! {
                         if no_rows(*of) {
                             assert(no_rows(all@[i as int]));
-                            lemma_said_alike(before, *old(self), *table, one, all@[i as int]);
+                            lemma_said_alike(self.session.cuts(), before, *old(self), *table, one,
+                                all@[i as int]);
+                            assert forall|k: int| 0 <= k < i implies part_said(*old(self),
+                                self.session.cuts(), *table, #[trigger] made@[k], all@[k]) by {
+                                lemma_part_grown(*old(self), before.session.cuts(),
+                                    self.session.cuts(), *table, made@[k], all@[k]);
+                            }
                         }
                     }
                     made.push(one);
@@ -393,9 +405,9 @@ impl Lowering<'_> {
                 let r = Predicate::all(made);
                 proof! {
                     if no_rows(*of) {
-                        lemma_all_said(*old(self), *table, r, *of, all@, parts);
+                        lemma_all_said(self.session.cuts(), *old(self), *table, r, *of, all@, parts);
                     } else {
-                        lemma_unheard(*old(self), *table, r, *of);
+                        lemma_unheard(self.session.cuts(), *old(self), *table, r, *of);
                     }
                 }
                 r
@@ -413,8 +425,10 @@ impl Lowering<'_> {
                         made@.len() == i,
                         of.asks matches Asks::Any(of_any) && of_any == any,
                         no_rows(*of) ==> asks_alike(*self, inner),
+                        no_rows(*of) ==> within(old(self).session.cuts(), self.session.cuts()),
                         no_rows(*of) ==> forall|k: int|
-                            0 <= k < i ==> part_said(inner, *table, #[trigger] made@[k], any@[k]),
+                            0 <= k < i ==> part_said(inner, self.session.cuts(), *table,
+                                #[trigger] made@[k], any@[k]),
                     decreases any@.len() - i,
                 ))]
                 while i < any.len() {
@@ -424,7 +438,13 @@ impl Lowering<'_> {
                     proof! {
                         if no_rows(*of) {
                             assert(no_rows(any@[i as int]));
-                            lemma_said_alike(before, inner, *table, one, any@[i as int]);
+                            lemma_said_alike(self.session.cuts(), before, inner, *table, one,
+                                any@[i as int]);
+                            assert forall|k: int| 0 <= k < i implies part_said(inner,
+                                self.session.cuts(), *table, #[trigger] made@[k], any@[k]) by {
+                                lemma_part_grown(inner, before.session.cuts(),
+                                    self.session.cuts(), *table, made@[k], any@[k]);
+                            }
                         }
                     }
                     made.push(one);
@@ -442,9 +462,9 @@ impl Lowering<'_> {
                 let r = Predicate::some_of(made);
                 proof! {
                     if no_rows(*of) {
-                        lemma_any_said(*old(self), inner, *table, r, *of, any@, parts);
+                        lemma_any_said(self.session.cuts(), *old(self), inner, *table, r, *of, any@, parts);
                     } else {
-                        lemma_unheard(*old(self), *table, r, *of);
+                        lemma_unheard(self.session.cuts(), *old(self), *table, r, *of);
                     }
                 }
                 r
@@ -471,52 +491,52 @@ impl Lowering<'_> {
                 let r = Predicate::not(settled);
                 proof! {
                     if no_rows(*of) {
-                        lemma_not_said(*old(self), inner, *table, r, *of, **one, read, kept);
+                        lemma_not_said(self.session.cuts(), *old(self), inner, *table, r, *of, **one, read, kept);
                     } else {
-                        lemma_unheard(*old(self), *table, r, *of);
+                        lemma_unheard(self.session.cuts(), *old(self), *table, r, *of);
                     }
                 }
                 r
             }
             Asks::Compare(compare) => {
                 let r = self.compared(compare, &of.at, table);
-                proof! { lemma_compare_part(*old(self), *table, r, *of, *compare); }
+                proof! { lemma_compare_part(self.session.cuts(), *old(self), *table, r, *of, *compare); }
                 r
             }
             Asks::Among(among) => {
                 self.note_list(among, &of.at);
                 let r = self.among(among, &of.at, table);
-                proof! { lemma_among_part(*old(self), *table, r, *of, *among); }
+                proof! { lemma_among_part(self.session.cuts(), *old(self), *table, r, *of, *among); }
                 r
             }
             Asks::Macro(called) => {
                 let r = self.macro_asked(called);
-                proof! { lemma_macro_part(*old(self), *table, r, *of, *called); }
+                proof! { lemma_macro_part(self.session.cuts(), *old(self), *table, r, *of, *called); }
                 r
             }
             Asks::Rows(pipeline, written) => {
                 let p = pipeline.as_ref();
                 let r = self.subsearch(p, written, &of.at, table);
-                proof! { lemma_unheard(*old(self), *table, r, *of); }
+                proof! { lemma_unheard(self.session.cuts(), *old(self), *table, r, *of); }
                 r
             }
             Asks::Directive(directive) => {
                 let r = self.directive(directive, &of.at, table);
                 proof! {
                     self.lemma_same_but_cuts(*old(self));
-                    lemma_directive_part(*old(self), *table, r, *of, *directive);
+                    lemma_directive_part(self.session.cuts(), *old(self), *table, r, *of, *directive);
                 }
                 r
             }
             Asks::Unread(written) => {
                 let r = self.unread(written, &of.at);
-                proof! { lemma_unread_part(*old(self), *table, r, *of, written@); }
+                proof! { lemma_unread_part(self.session.cuts(), *old(self), *table, r, *of, written@); }
                 r
             }
             // `TERM()` and `CASE()` ask nothing, as `TERM( )` and `""` do (measured).
             Asks::Word(written) if written.as_str() == "TERM()" || written.as_str() == "CASE()" => {
                 let r = Predicate::literal(Truth::True);
-                proof! { lemma_empty_part(*old(self), *table, r, *of, written@); }
+                proof! { lemma_empty_part(self.session.cuts(), *old(self), *table, r, *of, written@); }
                 r
             }
             Asks::Word(written) => {
@@ -525,20 +545,21 @@ impl Lowering<'_> {
                 let r = self.words(&word, table, false, Case::Ascii);
                 proof! {
                     self.lemma_same_but_cuts(*old(self));
-                    lemma_word_part(*old(self), *table, r, *of, written@, word@);
+                    lemma_word_part(self.session.cuts(), *old(self), *table, r, *of, written@, word@);
                 }
                 r
             }
         };
         proof_decl! { let ghost bare = made; }
         let r = made.at(of.at.span, &of.at.via);
-        proof! { lemma_part_dressed(*old(self), *table, r, bare, *of); }
+        proof! { lemma_part_dressed(self.session.cuts(), *old(self), *table, r, bare, *of); }
         r
     }
 
     /// Notes an `IN` whose field says when.
     #[verus_spec(
         ensures
+            within(old(self).session.cuts(), final(self).session.cuts()),
             asks_alike(*final(self), *old(self)),
     )]
     fn note_list(&mut self, of: &Among, at: &At) {

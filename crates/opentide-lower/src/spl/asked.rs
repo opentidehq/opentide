@@ -21,7 +21,10 @@ use super::plain::{Among, Asked, Asks, Called, Compare, Directive};
 #[cfg(verus_keep_ghost)]
 use super::table::Table;
 #[cfg(verus_keep_ghost)]
-use super::words::{directive_holds, heard_directive, heard_words, words_hold, words_said};
+use super::words::{
+    directive_holds, heard_directive, heard_words, lemma_spelled_within, within, words_hold,
+    words_said,
+};
 #[cfg(verus_keep_ghost)]
 use crate::form::{Predicate, Value as _};
 #[cfg(verus_keep_ghost)]
@@ -47,24 +50,31 @@ use opentide_semantics::value::Text;
 verus! {
 
 /// What is taken for granted of a condition.
-pub(in crate::spl) open spec fn heard_asked(on: On, w: World, of: Asked, loose: bool) -> bool
+pub(in crate::spl) open spec fn heard_asked(
+    cuts: Map<Text, Text>,
+    on: On,
+    w: World,
+    of: Asked,
+    loose: bool,
+) -> bool
     decreases of,
 {
     match of.asks {
         Asks::All(parts) => forall|i: int|
-            0 <= i < parts@.len() ==> heard_asked(on, w, #[trigger] parts@[i], loose),
+            0 <= i < parts@.len() ==> heard_asked(cuts, on, w, #[trigger] parts@[i], loose),
         Asks::Any(parts) => forall|i: int|
-            0 <= i < parts@.len() ==> heard_asked(on, w, #[trigger] parts@[i], true),
-        Asks::Not(part) => heard_asked(on, w, *part, true),
+            0 <= i < parts@.len() ==> heard_asked(cuts, on, w, #[trigger] parts@[i], true),
+        Asks::Not(part) => heard_asked(cuts, on, w, *part, true),
         Asks::Compare(c) => heard_compare(on, c),
         Asks::Among(among) => heard_among(on, among),
         Asks::Word(written) => written@ == "TERM()"@ || written@ == "CASE()"@ || heard_words(
+            cuts,
             on,
             w,
             terms::unescaped(terms::unquoted(written@)),
             Case::Ascii,
         ),
-        Asks::Directive(d) => heard_directive(on, w, d),
+        Asks::Directive(d) => heard_directive(cuts, on, w, d),
         // Subsearches follow: nothing is claimed of a condition that holds one.
         Asks::Rows(..) => false,
         _ => true,
@@ -110,21 +120,104 @@ pub(in crate::spl) open spec fn asks_alike(me: Lowering, of: Lowering) -> bool {
 /// What [`Lowering::search_test`] ensures of its predicate.
 pub(in crate::spl) open spec fn part_said(
     me: Lowering,
+    cuts: Map<Text, Text>,
     table: Table,
     r: Predicate,
     of: Asked,
 ) -> bool {
     forall|on: On, w: World, at: Scope|
-        me.fits(table, on, w, at) && heard_asked(on, w, of, me.loose) ==> #[trigger] true_when(
+        me.fits(table, on, w, at) && heard_asked(cuts, on, w, of, me.loose)
+            ==> #[trigger] true_when(w, r, at, asked_holds(on, of, me.loose, me.negated))
+}
+
+/// What is taken for granted for more cuts is taken for granted for fewer.
+pub(in crate::spl) proof fn lemma_heard_within(
+    less: Map<Text, Text>,
+    more: Map<Text, Text>,
+    on: On,
+    w: World,
+    of: Asked,
+    loose: bool,
+)
+    requires
+        heard_asked(more, on, w, of, loose),
+        within(less, more),
+    ensures
+        heard_asked(less, on, w, of, loose),
+    decreases of,
+{
+    match of.asks {
+        Asks::All(parts) => {
+            assert forall|i: int| 0 <= i < parts@.len() implies heard_asked(
+                less,
+                on,
+                w,
+                #[trigger] parts@[i],
+                loose,
+            ) by {
+                lemma_smaller(of, i);
+                assert(heard_asked(more, on, w, parts@[i], loose));
+                lemma_heard_within(less, more, on, w, parts@[i], loose);
+            }
+        },
+        Asks::Any(parts) => {
+            assert forall|i: int| 0 <= i < parts@.len() implies heard_asked(
+                less,
+                on,
+                w,
+                #[trigger] parts@[i],
+                true,
+            ) by {
+                lemma_smaller(of, i);
+                assert(heard_asked(more, on, w, parts@[i], true));
+                lemma_heard_within(less, more, on, w, parts@[i], true);
+            }
+        },
+        Asks::Not(part) => {
+            lemma_heard_within(less, more, on, w, *part, true);
+        },
+        Asks::Word(written) => {
+            if written@ != "TERM()"@ && written@ != "CASE()"@ {
+                lemma_spelled_within(less, more, on.own);
+            }
+        },
+        Asks::Directive(d) => {
+            lemma_spelled_within(less, more, on.own);
+        },
+        _ => {},
+    }
+}
+
+/// What is said of a part for some cuts is said for more of them.
+pub(in crate::spl) proof fn lemma_part_grown(
+    me: Lowering,
+    less: Map<Text, Text>,
+    more: Map<Text, Text>,
+    table: Table,
+    r: Predicate,
+    of: Asked,
+)
+    requires
+        part_said(me, less, table, r, of),
+        within(less, more),
+    ensures
+        part_said(me, more, table, r, of),
+{
+    assert forall|on: On, w: World, at: Scope|
+        me.fits(table, on, w, at) && heard_asked(
+            more,
+            on,
             w,
-            r,
-            at,
-            asked_holds(on, of, me.loose, me.negated),
-        )
+            of,
+            me.loose,
+        ) implies #[trigger] true_when(w, r, at, asked_holds(on, of, me.loose, me.negated)) by {
+        lemma_heard_within(less, more, on, w, of, me.loose);
+    }
 }
 
 /// A part whose truth is decided, said by a predicate that holds where it is true.
 pub(in crate::spl) proof fn lemma_said_of(
+    cuts: Map<Text, Text>,
     me: Lowering,
     table: Table,
     r: Predicate,
@@ -133,23 +226,20 @@ pub(in crate::spl) proof fn lemma_said_of(
 )
     requires
         forall|on: On, w: World, at: Scope|
-            me.fits(table, on, w, at) && heard_asked(on, w, of, me.loose) ==> #[trigger] true_when(
-                w,
-                r,
-                at,
-                so(on),
-            ),
+            me.fits(table, on, w, at) && heard_asked(cuts, on, w, of, me.loose)
+                ==> #[trigger] true_when(w, r, at, so(on)),
         forall|on: On| #[trigger] truth_at(on, of, me.loose) == terms::said(so(on)),
     ensures
-        part_said(me, table, r, of),
+        part_said(me, cuts, table, r, of),
 {
     assert forall|on: On, w: World, at: Scope|
-        me.fits(table, on, w, at) && heard_asked(on, w, of, me.loose) implies #[trigger] true_when(
-        w,
-        r,
-        at,
-        asked_holds(on, of, me.loose, me.negated),
-    ) by {
+        me.fits(table, on, w, at) && heard_asked(
+            cuts,
+            on,
+            w,
+            of,
+            me.loose,
+        ) implies #[trigger] true_when(w, r, at, asked_holds(on, of, me.loose, me.negated)) by {
         assert(true_when(w, r, at, so(on)));
         assert(truth_at(on, of, me.loose) == terms::said(so(on)));
     }
@@ -157,6 +247,7 @@ pub(in crate::spl) proof fn lemma_said_of(
 
 /// How a part is written into the module says what it said.
 pub(in crate::spl) proof fn lemma_part_dressed(
+    cuts: Map<Text, Text>,
     me: Lowering,
     table: Table,
     r: Predicate,
@@ -164,18 +255,19 @@ pub(in crate::spl) proof fn lemma_part_dressed(
     of: Asked,
 )
     requires
-        part_said(me, table, bare, of),
+        part_said(me, cuts, table, bare, of),
         dressed(r.formal(), bare.formal()),
     ensures
-        part_said(me, table, r, of),
+        part_said(me, cuts, table, r, of),
 {
     assert forall|on: On, w: World, at: Scope|
-        me.fits(table, on, w, at) && heard_asked(on, w, of, me.loose) implies #[trigger] true_when(
-        w,
-        r,
-        at,
-        asked_holds(on, of, me.loose, me.negated),
-    ) by {
+        me.fits(table, on, w, at) && heard_asked(
+            cuts,
+            on,
+            w,
+            of,
+            me.loose,
+        ) implies #[trigger] true_when(w, r, at, asked_holds(on, of, me.loose, me.negated)) by {
         let holds = asked_holds(on, of, me.loose, me.negated);
         assert(true_when(w, bare, at, holds));
         assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
@@ -265,6 +357,7 @@ proof fn lemma_any_of(on: On, of: Asked, parts: Seq<Asked>, loose: bool, negated
 
 /// Every one of the parts.
 pub(in crate::spl) proof fn lemma_all_said(
+    cuts: Map<Text, Text>,
     me: Lowering,
     table: Table,
     r: Predicate,
@@ -275,22 +368,24 @@ pub(in crate::spl) proof fn lemma_all_said(
     requires
         of.asks matches Asks::All(all) && all@ == parts,
         made.len() == parts.len(),
-        forall|i: int| 0 <= i < parts.len() ==> part_said(me, table, #[trigger] made[i], parts[i]),
+        forall|i: int|
+            0 <= i < parts.len() ==> part_said(me, cuts, table, #[trigger] made[i], parts[i]),
         forall|p: means::Predicate| #[trigger]
             says(r.formal(), p) ==> (p matches means::Predicate::All(ps) && crate::made::each_says(
                 made,
                 ps,
             )),
     ensures
-        part_said(me, table, r, of),
+        part_said(me, cuts, table, r, of),
 {
     assert forall|on: On, w: World, at: Scope|
-        me.fits(table, on, w, at) && heard_asked(on, w, of, me.loose) implies #[trigger] true_when(
-        w,
-        r,
-        at,
-        asked_holds(on, of, me.loose, me.negated),
-    ) by {
+        me.fits(table, on, w, at) && heard_asked(
+            cuts,
+            on,
+            w,
+            of,
+            me.loose,
+        ) implies #[trigger] true_when(w, r, at, asked_holds(on, of, me.loose, me.negated)) by {
         let holds = asked_holds(on, of, me.loose, me.negated);
         let hold = Seq::new(parts.len(), |i: int| asked_holds(on, parts[i], me.loose, me.negated));
         lemma_all_of(on, of, parts, me.loose, me.negated);
@@ -323,8 +418,8 @@ pub(in crate::spl) proof fn lemma_all_said(
                 at,
                 hold[i],
             ) by {
-                assert(part_said(me, table, made[i], parts[i]));
-                assert(heard_asked(on, w, parts[i], me.loose));
+                assert(part_said(me, cuts, table, made[i], parts[i]));
+                assert(heard_asked(cuts, on, w, parts[i], me.loose));
                 assert(true_when(w, made[i], at, hold[i]));
                 assert(says(made[i].formal(), ps[i]));
             }
@@ -335,6 +430,7 @@ pub(in crate::spl) proof fn lemma_all_said(
 
 /// One of the parts, each of which is read as under a `NOT` or an `OR`.
 pub(in crate::spl) proof fn lemma_any_said(
+    cuts: Map<Text, Text>,
     me: Lowering,
     inner: Lowering,
     table: Table,
@@ -351,22 +447,23 @@ pub(in crate::spl) proof fn lemma_any_said(
             inner.fits(table, on, w, at) == me.fits(table, on, w, at),
         made.len() == parts.len(),
         forall|i: int|
-            0 <= i < parts.len() ==> part_said(inner, table, #[trigger] made[i], parts[i]),
+            0 <= i < parts.len() ==> part_said(inner, cuts, table, #[trigger] made[i], parts[i]),
         forall|p: means::Predicate| #[trigger]
             says(r.formal(), p) ==> (p matches means::Predicate::Any(ps) && crate::made::each_says(
                 made,
                 ps,
             )),
     ensures
-        part_said(me, table, r, of),
+        part_said(me, cuts, table, r, of),
 {
     assert forall|on: On, w: World, at: Scope|
-        me.fits(table, on, w, at) && heard_asked(on, w, of, me.loose) implies #[trigger] true_when(
-        w,
-        r,
-        at,
-        asked_holds(on, of, me.loose, me.negated),
-    ) by {
+        me.fits(table, on, w, at) && heard_asked(
+            cuts,
+            on,
+            w,
+            of,
+            me.loose,
+        ) implies #[trigger] true_when(w, r, at, asked_holds(on, of, me.loose, me.negated)) by {
         let holds = asked_holds(on, of, me.loose, me.negated);
         let hold = Seq::new(parts.len(), |i: int| asked_holds(on, parts[i], true, me.negated));
         lemma_any_of(on, of, parts, me.loose, me.negated);
@@ -394,9 +491,9 @@ pub(in crate::spl) proof fn lemma_any_said(
                 at,
                 hold[i],
             ) by {
-                assert(part_said(inner, table, made[i], parts[i]));
+                assert(part_said(inner, cuts, table, made[i], parts[i]));
                 assert(inner.fits(table, on, w, at));
-                assert(heard_asked(on, w, parts[i], true));
+                assert(heard_asked(cuts, on, w, parts[i], true));
                 assert(true_when(w, made[i], at, hold[i]));
                 assert(says(made[i].formal(), ps[i]));
             }
@@ -407,6 +504,7 @@ pub(in crate::spl) proof fn lemma_any_said(
 
 /// `NOT`: the part is read the other way round, and what is undecided in it is dropped.
 pub(in crate::spl) proof fn lemma_not_said(
+    cuts: Map<Text, Text>,
     me: Lowering,
     inner: Lowering,
     table: Table,
@@ -422,7 +520,7 @@ pub(in crate::spl) proof fn lemma_not_said(
         inner.negated == !me.negated,
         forall|table: Table, on: On, w: World, at: Scope| #[trigger]
             inner.fits(table, on, w, at) == me.fits(table, on, w, at),
-        part_said(inner, table, one, part),
+        part_said(inner, cuts, table, one, part),
         forall|p: means::Predicate| #[trigger]
             says(settled.formal(), p) ==> (p matches means::Predicate::Settle(q) && says(
                 one.formal(),
@@ -434,19 +532,20 @@ pub(in crate::spl) proof fn lemma_not_said(
                 *q,
             )),
     ensures
-        part_said(me, table, r, of),
+        part_said(me, cuts, table, r, of),
 {
     assert forall|on: On, w: World, at: Scope|
-        me.fits(table, on, w, at) && heard_asked(on, w, of, me.loose) implies #[trigger] true_when(
-        w,
-        r,
-        at,
-        asked_holds(on, of, me.loose, me.negated),
-    ) by {
+        me.fits(table, on, w, at) && heard_asked(
+            cuts,
+            on,
+            w,
+            of,
+            me.loose,
+        ) implies #[trigger] true_when(w, r, at, asked_holds(on, of, me.loose, me.negated)) by {
         let held = asked_holds(on, part, true, !me.negated);
         assert(asked_holds(on, of, me.loose, me.negated) == !held);
         assert(inner.fits(table, on, w, at));
-        assert(heard_asked(on, w, part, inner.loose));
+        assert(heard_asked(cuts, on, w, part, inner.loose));
         assert(true_when(w, one, at, asked_holds(on, part, inner.loose, inner.negated)));
         assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
             w,
@@ -495,9 +594,15 @@ pub(in crate::spl) proof fn lemma_smaller(of: Asked, i: int)
 }
 
 /// What is taken for granted of a condition holds of none with a subsearch.
-pub(in crate::spl) proof fn lemma_heard_no_rows(on: On, w: World, of: Asked, loose: bool)
+pub(in crate::spl) proof fn lemma_heard_no_rows(
+    cuts: Map<Text, Text>,
+    on: On,
+    w: World,
+    of: Asked,
+    loose: bool,
+)
     requires
-        heard_asked(on, w, of, loose),
+        heard_asked(cuts, on, w, of, loose),
     ensures
         no_rows(of),
     decreases of,
@@ -506,44 +611,52 @@ pub(in crate::spl) proof fn lemma_heard_no_rows(on: On, w: World, of: Asked, loo
         Asks::All(parts) => {
             assert forall|i: int| 0 <= i < parts@.len() implies no_rows(#[trigger] parts@[i]) by {
                 lemma_smaller(of, i);
-                assert(heard_asked(on, w, parts@[i], loose));
-                lemma_heard_no_rows(on, w, parts@[i], loose);
+                assert(heard_asked(cuts, on, w, parts@[i], loose));
+                lemma_heard_no_rows(cuts, on, w, parts@[i], loose);
             }
         },
         Asks::Any(parts) => {
             assert forall|i: int| 0 <= i < parts@.len() implies no_rows(#[trigger] parts@[i]) by {
                 lemma_smaller(of, i);
-                assert(heard_asked(on, w, parts@[i], true));
-                lemma_heard_no_rows(on, w, parts@[i], true);
+                assert(heard_asked(cuts, on, w, parts@[i], true));
+                lemma_heard_no_rows(cuts, on, w, parts@[i], true);
             }
         },
         Asks::Not(part) => {
-            lemma_heard_no_rows(on, w, *part, true);
+            lemma_heard_no_rows(cuts, on, w, *part, true);
         },
         _ => {},
     }
 }
 
 /// So anything may be said of one.
-pub(in crate::spl) proof fn lemma_unheard(me: Lowering, table: Table, r: Predicate, of: Asked)
+pub(in crate::spl) proof fn lemma_unheard(
+    cuts: Map<Text, Text>,
+    me: Lowering,
+    table: Table,
+    r: Predicate,
+    of: Asked,
+)
     requires
         !no_rows(of),
     ensures
-        part_said(me, table, r, of),
+        part_said(me, cuts, table, r, of),
 {
     assert forall|on: On, w: World, at: Scope|
-        me.fits(table, on, w, at) && heard_asked(on, w, of, me.loose) implies #[trigger] true_when(
-        w,
-        r,
-        at,
-        asked_holds(on, of, me.loose, me.negated),
-    ) by {
-        lemma_heard_no_rows(on, w, of, me.loose);
+        me.fits(table, on, w, at) && heard_asked(
+            cuts,
+            on,
+            w,
+            of,
+            me.loose,
+        ) implies #[trigger] true_when(w, r, at, asked_holds(on, of, me.loose, me.negated)) by {
+        lemma_heard_no_rows(cuts, on, w, of, me.loose);
     }
 }
 
 /// What holds of a lowering that reads a condition alike holds of the other.
 pub(in crate::spl) proof fn lemma_said_alike(
+    cuts: Map<Text, Text>,
     me: Lowering,
     of: Lowering,
     table: Table,
@@ -552,12 +665,13 @@ pub(in crate::spl) proof fn lemma_said_alike(
 )
     requires
         asks_alike(me, of),
-        part_said(me, table, r, part),
+        part_said(me, cuts, table, r, part),
     ensures
-        part_said(of, table, r, part),
+        part_said(of, cuts, table, r, part),
 {
     assert forall|on: On, w: World, at: Scope|
         of.fits(table, on, w, at) && heard_asked(
+            cuts,
             on,
             w,
             part,
@@ -568,6 +682,7 @@ pub(in crate::spl) proof fn lemma_said_alike(
 }
 
 pub(in crate::spl) proof fn lemma_compare_part(
+    cuts: Map<Text, Text>,
     me: Lowering,
     table: Table,
     r: Predicate,
@@ -578,15 +693,16 @@ pub(in crate::spl) proof fn lemma_compare_part(
         of.asks == Asks::Compare(c),
         compare_said(me, table, r, c),
     ensures
-        part_said(me, table, r, of),
+        part_said(me, cuts, table, r, of),
 {
     assert forall|on: On, w: World, at: Scope|
-        me.fits(table, on, w, at) && heard_asked(on, w, of, me.loose) implies #[trigger] true_when(
-        w,
-        r,
-        at,
-        asked_holds(on, of, me.loose, me.negated),
-    ) by {
+        me.fits(table, on, w, at) && heard_asked(
+            cuts,
+            on,
+            w,
+            of,
+            me.loose,
+        ) implies #[trigger] true_when(w, r, at, asked_holds(on, of, me.loose, me.negated)) by {
         assert(heard_compare(on, c));
         assert(true_when(w, r, at, compare_holds(on, c, me.negated)));
     }
@@ -594,6 +710,7 @@ pub(in crate::spl) proof fn lemma_compare_part(
 
 /// An `IN`, which is two-valued.
 pub(in crate::spl) proof fn lemma_among_part(
+    cuts: Map<Text, Text>,
     me: Lowering,
     table: Table,
     r: Predicate,
@@ -604,23 +721,25 @@ pub(in crate::spl) proof fn lemma_among_part(
         of.asks == Asks::Among(among),
         among_said(me, table, r, among),
     ensures
-        part_said(me, table, r, of),
+        part_said(me, cuts, table, r, of),
 {
     let so = |on: On| terms::among(on, among);
     assert forall|on: On, w: World, at: Scope|
-        me.fits(table, on, w, at) && heard_asked(on, w, of, me.loose) implies #[trigger] true_when(
-        w,
-        r,
-        at,
-        so(on),
-    ) by {
+        me.fits(table, on, w, at) && heard_asked(
+            cuts,
+            on,
+            w,
+            of,
+            me.loose,
+        ) implies #[trigger] true_when(w, r, at, so(on)) by {
         assert(heard_among(on, among));
         assert(true_when(w, r, at, terms::among(on, among)));
     }
-    lemma_said_of(me, table, r, of, so);
+    lemma_said_of(cuts, me, table, r, of, so);
 }
 
 pub(in crate::spl) proof fn lemma_macro_part(
+    cuts: Map<Text, Text>,
     me: Lowering,
     table: Table,
     r: Predicate,
@@ -637,22 +756,24 @@ pub(in crate::spl) proof fn lemma_macro_part(
                 terms::macro_says(on, called),
             ),
     ensures
-        part_said(me, table, r, of),
+        part_said(me, cuts, table, r, of),
 {
     let so = |on: On| terms::macro_says(on, called);
     assert forall|on: On, w: World, at: Scope|
-        me.fits(table, on, w, at) && heard_asked(on, w, of, me.loose) implies #[trigger] true_when(
-        w,
-        r,
-        at,
-        so(on),
-    ) by {
+        me.fits(table, on, w, at) && heard_asked(
+            cuts,
+            on,
+            w,
+            of,
+            me.loose,
+        ) implies #[trigger] true_when(w, r, at, so(on)) by {
         assert(true_when(w, r, at, terms::macro_says(on, called)));
     }
-    lemma_said_of(me, table, r, of, so);
+    lemma_said_of(cuts, me, table, r, of, so);
 }
 
 pub(in crate::spl) proof fn lemma_directive_part(
+    cuts: Map<Text, Text>,
     me: Lowering,
     table: Table,
     r: Predicate,
@@ -662,30 +783,28 @@ pub(in crate::spl) proof fn lemma_directive_part(
     requires
         of.asks == Asks::Directive(directive),
         forall|on: On, w: World, at: Scope|
-            me.fits(table, on, w, at) && heard_directive(on, w, directive) ==> #[trigger] true_when(
-                w,
-                r,
-                at,
-                directive_holds(on, directive, me.loose),
-            ),
+            me.fits(table, on, w, at) && heard_directive(cuts, on, w, directive)
+                ==> #[trigger] true_when(w, r, at, directive_holds(on, directive, me.loose)),
     ensures
-        part_said(me, table, r, of),
+        part_said(me, cuts, table, r, of),
 {
     let so = |on: On| directive_holds(on, directive, me.loose);
     assert forall|on: On, w: World, at: Scope|
-        me.fits(table, on, w, at) && heard_asked(on, w, of, me.loose) implies #[trigger] true_when(
-        w,
-        r,
-        at,
-        so(on),
-    ) by {
-        assert(heard_directive(on, w, directive));
+        me.fits(table, on, w, at) && heard_asked(
+            cuts,
+            on,
+            w,
+            of,
+            me.loose,
+        ) implies #[trigger] true_when(w, r, at, so(on)) by {
+        assert(heard_directive(cuts, on, w, directive));
         assert(true_when(w, r, at, directive_holds(on, directive, me.loose)));
     }
-    lemma_said_of(me, table, r, of, so);
+    lemma_said_of(cuts, me, table, r, of, so);
 }
 
 pub(in crate::spl) proof fn lemma_unread_part(
+    cuts: Map<Text, Text>,
     me: Lowering,
     table: Table,
     r: Predicate,
@@ -702,23 +821,25 @@ pub(in crate::spl) proof fn lemma_unread_part(
                 terms::splunk_says(on, "search"@, written),
             ),
     ensures
-        part_said(me, table, r, of),
+        part_said(me, cuts, table, r, of),
 {
     let so = |on: On| terms::splunk_says(on, "search"@, written);
     assert forall|on: On, w: World, at: Scope|
-        me.fits(table, on, w, at) && heard_asked(on, w, of, me.loose) implies #[trigger] true_when(
-        w,
-        r,
-        at,
-        so(on),
-    ) by {
+        me.fits(table, on, w, at) && heard_asked(
+            cuts,
+            on,
+            w,
+            of,
+            me.loose,
+        ) implies #[trigger] true_when(w, r, at, so(on)) by {
         assert(true_when(w, r, at, terms::splunk_says(on, "search"@, written)));
     }
-    lemma_said_of(me, table, r, of, so);
+    lemma_said_of(cuts, me, table, r, of, so);
 }
 
 /// `TERM()` and `CASE()` alone: nothing is heard of them, so nothing is to be shown.
 pub(in crate::spl) proof fn lemma_empty_part(
+    cuts: Map<Text, Text>,
     me: Lowering,
     table: Table,
     r: Predicate,
@@ -731,17 +852,18 @@ pub(in crate::spl) proof fn lemma_empty_part(
         forall|p: means::Predicate| #[trigger]
             says(r.formal(), p) ==> p == means::Predicate::Lit(Truth::True),
     ensures
-        part_said(me, table, r, of),
+        part_said(me, cuts, table, r, of),
 {
     let so = |on: On| true;
     lemma_nothing_asked(r);
     assert forall|on: On| #[trigger] truth_at(on, of, me.loose) == terms::said(so(on)) by {
         assert(terms::word(on, written));
     }
-    lemma_said_of(me, table, r, of, so);
+    lemma_said_of(cuts, me, table, r, of, so);
 }
 
 pub(in crate::spl) proof fn lemma_word_part(
+    cuts: Map<Text, Text>,
     me: Lowering,
     table: Table,
     r: Predicate,
@@ -754,9 +876,9 @@ pub(in crate::spl) proof fn lemma_word_part(
         written != "TERM()"@,
         written != "CASE()"@,
         word == terms::unescaped(terms::unquoted(written)),
-        words_said(me, table, r, word, false, Case::Ascii),
+        words_said(me, cuts, table, r, word, false, Case::Ascii),
     ensures
-        part_said(me, table, r, of),
+        part_said(me, cuts, table, r, of),
 {
     hide(terms::unescaped);
     hide(terms::unquoted);
@@ -764,19 +886,20 @@ pub(in crate::spl) proof fn lemma_word_part(
     reveal(words_said);
     let so = |on: On| words_hold(on, word, false, Case::Ascii);
     assert forall|on: On, w: World, at: Scope|
-        me.fits(table, on, w, at) && heard_asked(on, w, of, me.loose) implies #[trigger] true_when(
-        w,
-        r,
-        at,
-        so(on),
-    ) by {
-        assert(heard_words(on, w, word, Case::Ascii));
+        me.fits(table, on, w, at) && heard_asked(
+            cuts,
+            on,
+            w,
+            of,
+            me.loose,
+        ) implies #[trigger] true_when(w, r, at, so(on)) by {
+        assert(heard_words(cuts, on, w, word, Case::Ascii));
         assert(true_when(w, r, at, words_hold(on, word, false, Case::Ascii)));
     }
     assert forall|on: On| #[trigger] truth_at(on, of, me.loose) == terms::said(so(on)) by {
         assert(terms::word(on, written) == words_hold(on, word, false, Case::Ascii));
     }
-    lemma_said_of(me, table, r, of, so);
+    lemma_said_of(cuts, me, table, r, of, so);
 }
 
 /// The flag that was put back leaves the lowering reading as before.

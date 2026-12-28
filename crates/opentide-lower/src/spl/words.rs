@@ -541,11 +541,47 @@ spec fn cut_pattern(of: Cut) -> Text {
     }
 }
 
-/// Whether a module declares the tokenizers of a search.
-pub open spec fn declared(own: Map<Text, Text>) -> bool {
-    &&& own.contains_key(cuts::WRITTEN_NAME@) && own[cuts::WRITTEN_NAME@] == cuts::WRITTEN@
-    &&& own.contains_key(cuts::INDEXED_NAME@) && own[cuts::INDEXED_NAME@] == cuts::INDEXED@
-    &&& own.contains_key(cuts::TERM_NAME@) && own[cuts::TERM_NAME@] == cuts::TERM@
+/// Whether a module spells the tokenizers that it declares as a search does: `own` of each
+/// name of `cuts`, those that the lowering asked for, is the pattern of that name. A module
+/// declares only those it uses.
+pub open spec fn spelled(cuts: Map<Text, Text>, own: Map<Text, Text>) -> bool {
+    &&& cuts.contains_key(cuts::WRITTEN_NAME@) ==> own.contains_key(cuts::WRITTEN_NAME@)
+        && own[cuts::WRITTEN_NAME@] == cuts::WRITTEN@
+    &&& cuts.contains_key(cuts::INDEXED_NAME@) ==> own.contains_key(cuts::INDEXED_NAME@)
+        && own[cuts::INDEXED_NAME@] == cuts::INDEXED@
+    &&& cuts.contains_key(cuts::TERM_NAME@) ==> own.contains_key(cuts::TERM_NAME@)
+        && own[cuts::TERM_NAME@] == cuts::TERM@
+}
+
+/// Every name of `less` is one of `more`: cuts are only added.
+pub(super) open spec fn within(less: Map<Text, Text>, more: Map<Text, Text>) -> bool {
+    forall|name: Text| #[trigger] less.contains_key(name) ==> more.contains_key(name)
+}
+
+/// What is spelled for more cuts is spelled for fewer.
+pub(super) proof fn lemma_spelled_within(
+    less: Map<Text, Text>,
+    more: Map<Text, Text>,
+    own: Map<Text, Text>,
+)
+    requires
+        spelled(more, own),
+        within(less, more),
+    ensures
+        spelled(less, own),
+{
+}
+
+/// A module with the one tokenizer of a phrase spells what it declares, so what takes
+/// [`spelled`] for granted is said of such a module.
+proof fn lemma_one_tokenizer_is_spelled() {
+    reveal_strlit("spl::word");
+    reveal_strlit("spl::indexed");
+    reveal_strlit("spl::term");
+    let own = Map::<Text, Text>::empty().insert(cuts::WRITTEN_NAME@, cuts::WRITTEN@);
+    assert(cuts::INDEXED_NAME@.len() != cuts::WRITTEN_NAME@.len());
+    assert(cuts::TERM_NAME@[5] != cuts::WRITTEN_NAME@[5]);
+    assert(spelled(own, own));
 }
 
 } // verus!
@@ -901,9 +937,15 @@ pub open spec fn raw_is_text(on: On) -> bool {
 }
 
 /// What a test of words takes for granted of the event and the module.
-pub open spec fn heard_words(on: On, w: World, of: Text, case: Case) -> bool {
+pub open spec fn heard_words(
+    cuts: Map<Text, Text>,
+    on: On,
+    w: World,
+    of: Text,
+    case: Case,
+) -> bool {
     &&& admits(w.module, w.env)
-    &&& declared(on.own)
+    &&& spelled(cuts, on.own)
     &&& raw_is_text(on)
     &&& clear_of_codes(
         on,
@@ -1325,7 +1367,7 @@ proof fn lemma_has_words(
     requires
         case is Exact || case is Ascii,
         stars_end(of, lo, hi),
-        declared(on.own),
+        on.own.contains_key(cut_name(cut)) && on.own[cut_name(cut)] == cut_pattern(cut),
         !(terms::star_before(of) && terms::star_behind(of)),
         !terms::all_blank(of.subrange(lo, hi)),
         part == part_of(of),
@@ -1433,7 +1475,7 @@ proof fn lemma_words_meaning(
         large ==> case is Ascii,
         stars_end(of, lo, hi),
         lo < of.len(),
-        declared(on.own),
+        on.own.contains_key(cut_name(cut)) && on.own[cut_name(cut)] == cut_pattern(cut),
         clear_of_codes(
             on,
             case,
@@ -1506,13 +1548,19 @@ verus! {
 /// What [`Lowering::directive`] takes for granted of the event and the module. The meaning
 /// takes a `'` off and looks for one, where the lowering does neither; and a `TERM` with a
 /// minor breaker and a `*` inside is a box of other arguments.
-pub(super) open spec fn heard_directive(on: On, w: World, of: Directive) -> bool {
+pub(super) open spec fn heard_directive(
+    cuts: Map<Text, Text>,
+    on: On,
+    w: World,
+    of: Directive,
+) -> bool {
     &&& admits(w.module, w.env)
-    &&& declared(on.own)
+    &&& spelled(cuts, on.own)
     &&& raw_is_text(on)
     &&& of.inside matches Some(inside) ==> {
         let held = terms::unescaped(terms::unquoted(inside@));
         &&& heard_words(
+            cuts,
             on,
             w,
             held,
@@ -1947,6 +1995,7 @@ proof fn lemma_words_box(
 }
 
 proof fn lemma_box_branch(
+    cuts: Map<Text, Text>,
     me: Lowering,
     table: Table,
     r: Predicate,
@@ -1975,7 +2024,7 @@ proof fn lemma_box_branch(
         wild(terms::between_stars(of)) || terms::star_before(of) && terms::star_behind(of) && (
         terms::has_blank(terms::between_stars(of))),
     ensures
-        words_said(me, table, r, of, large, case),
+        words_said(me, cuts, table, r, of, large, case),
 {
     hide(field);
     hide(terms::between_stars);
@@ -1984,7 +2033,7 @@ proof fn lemma_box_branch(
     hide(terms::star_behind);
     reveal(words_said);
     assert forall|on: On, w: World, at: Scope|
-        me.fits(table, on, w, at) && heard_words(on, w, of, case) && (large ==> !wild(
+        me.fits(table, on, w, at) && heard_words(cuts, on, w, of, case) && (large ==> !wild(
             terms::between_stars(of),
         )) implies #[trigger] true_when(w, r, at, words_hold(on, of, large, case)) by {
         assert(worth(w, raw, at, field(on, "_raw"@)));
@@ -2004,6 +2053,7 @@ closed spec fn text_asked(j: formal::Json, raw: formal::Json, v: Text, case: Cas
 }
 
 proof fn lemma_contains_branch(
+    cuts: Map<Text, Text>,
     me: Lowering,
     table: Table,
     r: Predicate,
@@ -2034,13 +2084,13 @@ proof fn lemma_contains_branch(
         terms::star_before(of) && terms::star_behind(of) || terms::all_blank(of.subrange(lo, hi)),
         large ==> !terms::all_blank(of.subrange(lo, hi)),
     ensures
-        words_said(me, table, r, of, large, case),
+        words_said(me, cuts, table, r, of, large, case),
 {
     hide(field);
     reveal(words_said);
     reveal(stars_end);
     assert forall|on: On, w: World, at: Scope|
-        me.fits(table, on, w, at) && heard_words(on, w, of, case) && (large ==> !wild(
+        me.fits(table, on, w, at) && heard_words(cuts, on, w, of, case) && (large ==> !wild(
             terms::between_stars(of),
         )) implies #[trigger] true_when(w, r, at, words_hold(on, of, large, case)) by {
         assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
@@ -2109,6 +2159,7 @@ proof fn lemma_parts_of(
 }
 
 proof fn lemma_words_branch(
+    cuts: Map<Text, Text>,
     me: Lowering,
     table: Table,
     r: Predicate,
@@ -2139,8 +2190,9 @@ proof fn lemma_words_branch(
         !terms::all_blank(of.subrange(lo, hi)),
         part == part_of(of),
         cut == cut_of(of, large, of.subrange(lo, hi)),
+        cuts.contains_key(cut_name(cut)),
     ensures
-        words_said(me, table, r, of, large, case),
+        words_said(me, cuts, table, r, of, large, case),
 {
     hide(field);
     hide(terms::between_stars);
@@ -2151,7 +2203,7 @@ proof fn lemma_words_branch(
     reveal(words_said);
     reveal(stars_end);
     assert forall|on: On, w: World, at: Scope|
-        me.fits(table, on, w, at) && heard_words(on, w, of, case) && (large ==> !wild(
+        me.fits(table, on, w, at) && heard_words(cuts, on, w, of, case) && (large ==> !wild(
             terms::between_stars(of),
         )) implies #[trigger] true_when(w, r, at, words_hold(on, of, large, case)) by {
         assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
@@ -2286,7 +2338,7 @@ proof fn lemma_word_test(
         large ==> case is Ascii,
         stars_end(of, lo, hi),
         lo < of.len(),
-        declared(on.own),
+        on.own.contains_key(cut_name(cut)) && on.own[cut_name(cut)] == cut_pattern(cut),
         clear_of_codes(
             on,
             case,
@@ -2525,6 +2577,7 @@ verus! {
 
 /// Nothing but `*`s, or nothing: every event has it.
 proof fn lemma_every_event(
+    cuts: Map<Text, Text>,
     me: Lowering,
     table: Table,
     r: Predicate,
@@ -2541,7 +2594,7 @@ proof fn lemma_every_event(
         lo == of.len(),
         large ==> terms::has_minor(of),
     ensures
-        words_said(me, table, r, of, large, case),
+        words_said(me, cuts, table, r, of, large, case),
 {
     reveal(words_said);
     reveal(stars_end);
@@ -2579,9 +2632,15 @@ spec fn read_inside(of: Directive, read: Option<Text>) -> bool {
 }
 
 /// What [`Lowering::directive`] ensures of its predicate.
-spec fn said_as_meant(me: Lowering, table: Table, r: Predicate, of: Directive) -> bool {
+spec fn said_as_meant(
+    me: Lowering,
+    cuts: Map<Text, Text>,
+    table: Table,
+    r: Predicate,
+    of: Directive,
+) -> bool {
     forall|on: On, w: World, at: Scope|
-        me.fits(table, on, w, at) && heard_directive(on, w, of) ==> #[trigger] true_when(
+        me.fits(table, on, w, at) && heard_directive(cuts, on, w, of) ==> #[trigger] true_when(
             w,
             r,
             at,
@@ -2593,6 +2652,7 @@ spec fn said_as_meant(me: Lowering, table: Table, r: Predicate, of: Directive) -
 #[verifier::opaque]
 pub(super) open spec fn words_said(
     me: Lowering,
+    cuts: Map<Text, Text>,
     table: Table,
     r: Predicate,
     of: Text,
@@ -2600,9 +2660,36 @@ pub(super) open spec fn words_said(
     case: Case,
 ) -> bool {
     forall|on: On, w: World, at: Scope|
-        me.fits(table, on, w, at) && heard_words(on, w, of, case) && (large ==> !wild(
+        me.fits(table, on, w, at) && heard_words(cuts, on, w, of, case) && (large ==> !wild(
             terms::between_stars(of),
         )) ==> #[trigger] true_when(w, r, at, words_hold(on, of, large, case))
+}
+
+/// What is said of words for some cuts is said for more of them, which takes more for granted.
+proof fn lemma_words_grown(
+    me: Lowering,
+    less: Map<Text, Text>,
+    more: Map<Text, Text>,
+    table: Table,
+    r: Predicate,
+    of: Text,
+    large: bool,
+    case: Case,
+)
+    requires
+        words_said(me, less, table, r, of, large, case),
+        within(less, more),
+    ensures
+        words_said(me, more, table, r, of, large, case),
+{
+    reveal(words_said);
+    assert forall|on: On, w: World, at: Scope|
+        me.fits(table, on, w, at) && heard_words(more, on, w, of, case) && (large ==> !wild(
+            terms::between_stars(of),
+        )) implies #[trigger] true_when(w, r, at, words_hold(on, of, large, case)) by {
+        lemma_spelled_within(less, more, on.own);
+        assert(heard_words(less, on, w, of, case));
+    }
 }
 
 /// What [`Lowering::unread`] ensures of its predicate.
@@ -2617,6 +2704,7 @@ spec fn boxed_said(r: Predicate, written: Text) -> bool {
 }
 
 proof fn lemma_said_boxed(
+    cuts: Map<Text, Text>,
     me: Lowering,
     table: Table,
     r: Predicate,
@@ -2630,7 +2718,7 @@ proof fn lemma_said_boxed(
             terms::between_stars(t),
         )),
     ensures
-        said_as_meant(me, table, r, of),
+        said_as_meant(me, cuts, table, r, of),
 {
     hide(terms::unescaped);
     hide(terms::unquoted);
@@ -2644,7 +2732,7 @@ proof fn lemma_said_boxed(
     hide(clear_of_codes);
     reveal(wild);
     assert forall|on: On, w: World, at: Scope|
-        me.fits(table, on, w, at) && heard_directive(on, w, of) implies #[trigger] true_when(
+        me.fits(table, on, w, at) && heard_directive(cuts, on, w, of) implies #[trigger] true_when(
         w,
         r,
         at,
@@ -2656,6 +2744,7 @@ proof fn lemma_said_boxed(
 }
 
 proof fn lemma_said_word(
+    cuts: Map<Text, Text>,
     me: Lowering,
     table: Table,
     r: Predicate,
@@ -2671,9 +2760,9 @@ proof fn lemma_said_word(
         } else {
             Case::Exact
         },
-        words_said(me, table, r, held, false, case),
+        words_said(me, cuts, table, r, held, false, case),
     ensures
-        said_as_meant(me, table, r, of),
+        said_as_meant(me, cuts, table, r, of),
 {
     hide(terms::unescaped);
     hide(terms::unquoted);
@@ -2683,7 +2772,7 @@ proof fn lemma_said_word(
     hide(terms::worded);
     reveal(words_said);
     assert forall|on: On, w: World, at: Scope|
-        me.fits(table, on, w, at) && heard_directive(on, w, of) implies #[trigger] true_when(
+        me.fits(table, on, w, at) && heard_directive(cuts, on, w, of) implies #[trigger] true_when(
         w,
         r,
         at,
@@ -2702,19 +2791,26 @@ proof fn lemma_not_empty(held: Text)
 {
 }
 
-proof fn lemma_said_term(me: Lowering, table: Table, r: Predicate, of: Directive, held: Text)
+proof fn lemma_said_term(
+    cuts: Map<Text, Text>,
+    me: Lowering,
+    table: Table,
+    r: Predicate,
+    of: Directive,
+    held: Text,
+)
     requires
         read_inside(of, Some(held)),
         of.is_term,
         !terms::has_major(held),
         terms::has_minor(held),
         !wild(terms::between_stars(held)),
-        words_said(me, table, r, held, true, Case::Ascii),
+        words_said(me, cuts, table, r, held, true, Case::Ascii),
         terms::star_before(held) && terms::star_behind(held) || !me.loose && !terms::star_before(
             held,
         ) && !terms::star_behind(held),
     ensures
-        said_as_meant(me, table, r, of),
+        said_as_meant(me, cuts, table, r, of),
 {
     hide(terms::unescaped);
     hide(terms::unquoted);
@@ -2726,7 +2822,7 @@ proof fn lemma_said_term(me: Lowering, table: Table, r: Predicate, of: Directive
     hide(words_hold);
     reveal(words_said);
     assert forall|on: On, w: World, at: Scope|
-        me.fits(table, on, w, at) && heard_directive(on, w, of) implies #[trigger] true_when(
+        me.fits(table, on, w, at) && heard_directive(cuts, on, w, of) implies #[trigger] true_when(
         w,
         r,
         at,
@@ -2738,6 +2834,7 @@ proof fn lemma_said_term(me: Lowering, table: Table, r: Predicate, of: Directive
 }
 
 proof fn lemma_said_either(
+    cuts: Map<Text, Text>,
     me: Lowering,
     second: Lowering,
     table: Table,
@@ -2759,8 +2856,8 @@ proof fn lemma_said_either(
         me.loose || terms::star_before(held) || terms::star_behind(held),
         forall|table: Table, on: On, w: World, at: Scope| #[trigger]
             second.fits(table, on, w, at) == me.fits(table, on, w, at),
-        words_said(me, table, term, held, true, Case::Ascii),
-        words_said(second, table, phrase, held, false, Case::Ascii),
+        words_said(me, cuts, table, term, held, true, Case::Ascii),
+        words_said(second, cuts, table, phrase, held, false, Case::Ascii),
         boxed_said(boxed, of.text@),
         forall|p: means::Predicate| #[trigger]
             says(r.formal(), p) ==> (p matches means::Predicate::Any(ps) && ps.len() == 2 && says(
@@ -2773,7 +2870,7 @@ proof fn lemma_said_either(
                 ps[0],
             ) && says(boxed.formal(), ps[1])),
     ensures
-        said_as_meant(me, table, r, of),
+        said_as_meant(me, cuts, table, r, of),
 {
     hide(terms::unescaped);
     hide(terms::unquoted);
@@ -2785,14 +2882,14 @@ proof fn lemma_said_either(
     hide(terms::splunk_says);
     hide(words_hold);
     assert forall|on: On, w: World, at: Scope|
-        me.fits(table, on, w, at) && heard_directive(on, w, of) implies #[trigger] true_when(
+        me.fits(table, on, w, at) && heard_directive(cuts, on, w, of) implies #[trigger] true_when(
         w,
         r,
         at,
         directive_holds(on, of, me.loose),
     ) by {
         assert(second.fits(table, on, w, at));
-        lemma_words_both(me, second, table, of, held, term, phrase, boxed, on, w, at);
+        lemma_words_both(cuts, me, second, table, of, held, term, phrase, boxed, on, w, at);
         lemma_term_or_phrase(
             on,
             w,
@@ -2811,6 +2908,7 @@ proof fn lemma_said_either(
 
 /// What the three parts hold for, at one place.
 proof fn lemma_words_both(
+    cuts: Map<Text, Text>,
     me: Lowering,
     second: Lowering,
     table: Table,
@@ -2828,11 +2926,11 @@ proof fn lemma_words_both(
         terms::has_minor(held),
         !wild(terms::between_stars(held)),
         of.inside matches Some(inside) && held == terms::unescaped(terms::unquoted(inside@)),
-        heard_directive(on, w, of),
+        heard_directive(cuts, on, w, of),
         me.fits(table, on, w, at),
         second.fits(table, on, w, at),
-        words_said(me, table, term, held, true, Case::Ascii),
-        words_said(second, table, phrase, held, false, Case::Ascii),
+        words_said(me, cuts, table, term, held, true, Case::Ascii),
+        words_said(second, cuts, table, phrase, held, false, Case::Ascii),
         boxed_said(boxed, of.text@),
     ensures
         true_when_of(w, term.formal(), at, words_hold(on, held, true, Case::Ascii)),
@@ -2847,7 +2945,7 @@ proof fn lemma_words_both(
     hide(words_hold);
     hide(clear_of_codes);
     reveal(words_said);
-    assert(heard_words(on, w, held, Case::Ascii));
+    assert(heard_words(cuts, on, w, held, Case::Ascii));
     assert(true_when(w, term, at, words_hold(on, held, true, Case::Ascii)));
     assert(true_when(w, phrase, at, words_hold(on, held, false, Case::Ascii)));
     assert(true_when(w, boxed, at, terms::splunk_says(on, "search"@, of.text@)));
@@ -3021,6 +3119,8 @@ impl Lowering<'_> {
     #[verus_spec(r =>
         ensures
             final(self).same_but_cuts(*old(self)),
+            within(old(self).session.cuts(), final(self).session.cuts()),
+            final(self).session.cuts().contains_key(cut_name(cut)),
             cut_asked(r.formal(), raw.formal(), v@, case, cut, part),
     )]
     fn words_cut(&mut self, raw: Term, v: &str, case: Case, cut: Cut, part: WordPart) -> Predicate {
@@ -3046,7 +3146,8 @@ impl Lowering<'_> {
             case is Exact || case is Ascii,
         ensures
             final(self).same_but_cuts(*old(self)),
-            words_said(*old(self), *table, r, of@, large, case),
+            within(old(self).session.cuts(), final(self).session.cuts()),
+            words_said(*old(self), final(self).session.cuts(), *table, r, of@, large, case),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     pub(super) fn words(&mut self, of: &str, table: &Table, large: bool, case: Case) -> Predicate {
@@ -3057,7 +3158,7 @@ impl Lowering<'_> {
             let r = Predicate::literal(Truth::True);
             proof! {
                 old(self).lemma_same_self();
-                lemma_every_event(*old(self), *table, r, of@, large, case, lo, hi);
+                lemma_every_event(self.session.cuts(), *old(self), *table, r, of@, large, case, lo, hi);
             }
             return r;
         }
@@ -3094,7 +3195,8 @@ impl Lowering<'_> {
                 && terms::has_blank(terms::between_stars(of@)),
         ensures
             final(self).same_but_cuts(*old(self)),
-            words_said(*old(self), *table, r, of@, large, case),
+            within(old(self).session.cuts(), final(self).session.cuts()),
+            words_said(*old(self), final(self).session.cuts(), *table, r, of@, large, case),
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
@@ -3112,7 +3214,7 @@ impl Lowering<'_> {
         let r = self.words_unsure(read, of, case);
         proof! {
             old(self).lemma_same_self();
-            lemma_box_branch(*old(self), *table, r, raw, of@, large, case);
+            lemma_box_branch(self.session.cuts(), *old(self), *table, r, raw, of@, large, case);
         }
         r
     }
@@ -3136,7 +3238,8 @@ impl Lowering<'_> {
             !(word.start && word.end && word.made.blank),
         ensures
             final(self).same_but_cuts(*old(self)),
-            words_said(*old(self), *table, r, of@, large, case),
+            within(old(self).session.cuts(), final(self).session.cuts()),
+            words_said(*old(self), final(self).session.cuts(), *table, r, of@, large, case),
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
@@ -3171,8 +3274,7 @@ impl Lowering<'_> {
         if start && end || all_blank {
             let r = words_in(read, inner.as_str(), case);
             proof! {
-                lemma_contains_branch(
-                    *old(self),
+                lemma_contains_branch(self.session.cuts(), *old(self),
                     *table,
                     r,
                     raw,
@@ -3192,8 +3294,7 @@ impl Lowering<'_> {
         let part = part_for(start, end);
         let r = self.words_cut(read, inner.as_str(), case, cut, part);
         proof! {
-            lemma_words_branch(
-                *old(self),
+            lemma_words_branch(self.session.cuts(), *old(self),
                 *table,
                 r,
                 raw,
@@ -3214,8 +3315,9 @@ impl Lowering<'_> {
         requires
         ensures
             final(self).same_but_cuts(*old(self)),
+            within(old(self).session.cuts(), final(self).session.cuts()),
             forall|on: On, w: World, at: Scope|
-                old(self).fits(*table, on, w, at) && heard_directive(on, w, *of)
+                old(self).fits(*table, on, w, at) && heard_directive(final(self).session.cuts(), on, w, *of)
                     ==> #[trigger] true_when(w, r, at, directive_holds(on, *of, old(self).loose)),
     )]
     pub(super) fn directive(&mut self, of: &Directive, at: &At, table: &Table) -> Predicate {
@@ -3233,19 +3335,19 @@ impl Lowering<'_> {
         // drops what has the phrase all the same (measured). Neither is a test of a word.
         let Some(inside) = inside else {
             let r = self.unread(&of.text, at);
-            proof! { old(self).lemma_same_self(); lemma_said_boxed(me, *table, r, *of, read); }
+            proof! { old(self).lemma_same_self(); lemma_said_boxed(self.session.cuts(), me, *table, r, *of, read); }
             return r;
         };
         if whole && is_cut(inside.as_str()) {
             let r = self.unread(&of.text, at);
-            proof! { old(self).lemma_same_self(); lemma_said_boxed(me, *table, r, *of, read); }
+            proof! { old(self).lemma_same_self(); lemma_said_boxed(self.session.cuts(), me, *table, r, *of, read); }
             return r;
         }
         proof_decl! { let ghost held = inside@; }
         if !whole || !has_minor_mark(inside.as_str()) {
             let case = if whole { Case::Ascii } else { Case::Exact };
             let r = self.words(inside.as_str(), table, false, case);
-            proof! { reveal(Lowering::same_but_cuts); lemma_said_word(me, *table, r, *of, held, case); }
+            proof! { reveal(Lowering::same_but_cuts); lemma_said_word(self.session.cuts(), me, *table, r, *of, held, case); }
             return r;
         }
         // With a `*` inside it is Splunk's to say.
@@ -3259,19 +3361,20 @@ impl Lowering<'_> {
             proof! {
                 old(self).lemma_same_self();
                 reveal(Lowering::same_but_cuts);
-                lemma_said_boxed(me, *table, r, *of, read);
+                lemma_said_boxed(self.session.cuts(), me, *table, r, *of, read);
             }
             return r;
         }
         // With a `*` at an end it finds one or the other, by how the events were indexed
         // (measured).
         let term = self.words(inside.as_str(), table, true, Case::Ascii);
+        proof_decl! { let ghost first_cuts = self.session.cuts(); }
         proof_decl! { let ghost first_part = term; }
         let chars = characters(inside.as_str());
         proof! { lemma_not_empty(held); }
         let (start, end) = (chars[0] == '*', chars[chars.len() - 1] == '*');
         if start && end || !(self.loose || start || end) {
-            proof! { reveal(Lowering::same_but_cuts); lemma_said_term(me, *table, term, *of, held); }
+            proof! { reveal(Lowering::same_but_cuts); lemma_said_term(self.session.cuts(), me, *table, term, *of, held); }
             return term;
         }
         // Under a `NOT` or an `OR` it finds what the phrase does (measured), and further
@@ -3294,8 +3397,17 @@ impl Lowering<'_> {
             reveal(Lowering::same_but_cuts);
             assert(pair[0] == second_part && pair[1] == boxed_part);
             assert(outer[0] == first_part && outer[1] == all_part);
-            lemma_said_either(
+            lemma_words_grown(
                 me,
+                first_cuts,
+                self.session.cuts(),
+                *table,
+                first_part,
+                held,
+                true,
+                Case::Ascii,
+            );
+            lemma_said_either(self.session.cuts(), me,
                 second,
                 *table,
                 *of,

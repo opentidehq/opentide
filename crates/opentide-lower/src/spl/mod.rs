@@ -410,6 +410,7 @@ impl Lowering<'_> {
     /// Notes a term of a condition that says when.
     #[verus_spec(
         ensures
+            final(self).session == old(self).session,
             final(self).stays(*old(self)),
             final(self).negated == old(self).negated,
             final(self).loose == old(self).loose,
