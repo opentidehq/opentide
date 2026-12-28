@@ -18,7 +18,7 @@ use opentide_esql::reading::{Call, Compare, Expr, Kind, Says, Sign};
 use opentide_semantics::canonical::get;
 use opentide_semantics::env::{Env, Scope};
 use opentide_semantics::formed::admits;
-use opentide_semantics::function::{different, present, trimmed_end};
+use opentide_semantics::function::{date_diff, different, present, trimmed_end};
 use opentide_semantics::json::{self as formal, as_text};
 use opentide_semantics::meaning::World;
 use opentide_semantics::number::{Operation, arithmetic, divide, is_finite};
@@ -28,7 +28,7 @@ use opentide_semantics::text::{
 use opentide_semantics::truth::{Truth, not};
 use opentide_semantics::unicode::unicode_space;
 use opentide_semantics::value::{Text, Value, column, key, listed, one};
-use opentide_semantics::words::{Case, Dialect};
+use opentide_semantics::words::{Case, DateCount, DateUnit, Dialect};
 use vstd::prelude::*;
 
 use super::expr;
@@ -1102,7 +1102,7 @@ pub(super) open spec fn has_code(name: Text) -> bool {
     name == "substring"@ || name == "locate"@ || name == "replace"@ || name == "hash"@ || name
         == "mv_union"@ || name == "mv_slice"@ || name == "mv_sort"@ || name == "greatest"@ || name
         == "least"@ || name == "date_extract"@ || name == "day_name"@ || name == "month_name"@
-        || name == "to_dateperiod"@ || name == "to_timeduration"@
+        || name == "to_dateperiod"@ || name == "to_timeduration"@ || name == "date_diff"@
 }
 
 /// The functions of texts are proved for texts, whole numbers and truth values,
@@ -1395,9 +1395,50 @@ pub(super) open spec fn agrees_date_value(of: Expr, v: Value) -> bool {
     }
 }
 
+/// Whether what a function of dates is given is a time, or nothing to it.
+pub(super) open spec fn instant(v: Value) -> bool {
+    one(v) is Time || one(v) is Missing || one(v) is List
+}
+
+/// Whether an `integer` holds a number.
+pub(super) open spec fn of_32_bits(n: int) -> bool {
+    -0x8000_0000 <= n <= 0x7fff_ffff
+}
+
+/// Whether an `integer` holds how many minutes, hours, days, weeks, months and
+/// years pass from one time to another. It does between any two times that a
+/// module holds, which are of the years 1677 to 2262.
+pub(super) open spec fn counts_fit(a: int, b: int) -> bool {
+    let passed = |unit: DateUnit| of_32_bits(date_diff(a, b, unit, DateCount::Elapsed, "UTC"@));
+    &&& passed(DateUnit::Minute)
+    &&& passed(DateUnit::Hour)
+    &&& passed(DateUnit::Day)
+    &&& passed(DateUnit::Week)
+    &&& passed(DateUnit::Month)
+    &&& passed(DateUnit::Year)
+}
+
+/// Whether a `DATE_DIFF` is counted alike: its dates are read alike, what the
+/// query does not write is a time (Elasticsearch refuses another, as
+/// `DATE_DIFF("ms", TO_LONG(a), b)`), and the count of a unit that the lowering
+/// does not cut to 32 bits is within them ([`counts_fit`]).
+pub(super) open spec fn agrees_difference(q: Asked, c: Call) -> bool {
+    let from = meaning::value(q, c.args@[1]);
+    let to = meaning::value(q, c.args@[2]);
+    &&& agrees_date_value(c.args@[1], from)
+    &&& agrees_date_value(c.args@[2], to)
+    &&& meaning::text_literal(c.args@[1]) is None ==> instant(from)
+    &&& meaning::text_literal(c.args@[2]) is None ==> instant(to)
+    &&& (one(meaning::converted(Ty::Time, from)), one(meaning::converted(Ty::Time, to))) matches (
+        Value::Time(a),
+        Value::Time(b),
+    ) ==> counts_fit(a, b)
+}
+
 /// Whether the values of a call of a function of dates are read alike.
 #[verifier::opaque]
 pub(super) open spec fn agrees_date_functions(q: Asked, c: Call) -> bool {
+    &&& c.name@ == "date_diff"@ && c.args@.len() == 3 ==> agrees_difference(q, c)
     &&& c.name@ == "date_extract"@ && c.args@.len() == 2 ==> agrees_date_value(
         c.args@[1],
         meaning::value(q, c.args@[1]),
