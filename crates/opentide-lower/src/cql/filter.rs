@@ -1,28 +1,88 @@
 //! Filters: field filters, free text, regular expressions and the connectives.
 //!
+//! What is proved: a field against a value and a free search hold exactly where
+//! `meaning` says so, wherever the row is seen. What a named group takes is not
+//! claimed.
+//!
 //! Verus: pending #5245
 
 use opentide_core::ByteSpan;
 use opentide_cql::reading::{self, Asks, Compared, Operand, Sign};
+use opentide_mir::spelled::{characters, writes_number};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::{get, member};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Env, Scope};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json::as_text;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::test::{compare, on_texts};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::{contains, fold, glob as matched, is_number, pieces};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{
+    Text, Value, column, leaves, lemma_one_is_settled, listed, one, own,
+};
+use vstd::prelude::*;
 
-use crate::form::{From, Op, Predicate, Term, Why};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+use crate::form::{Choice, From, Op, Predicate, Term, Why};
+#[cfg(verus_keep_ghost)]
+use crate::made::{
+    Reads as _, case_says, dressed, lemma_dressed, lemma_marked, op_says, put_in, says, says_term,
+};
+use crate::placed::{literal, put, term};
+use crate::tested::{How, tested};
+#[cfg(verus_keep_ghost)]
+use crate::tested::{asking, lemma_made_so_tells, made_so};
+#[cfg(verus_keep_ghost)]
+use crate::told::fields::lemma_any_value;
+#[cfg(verus_keep_ghost)]
+use crate::told::many::lemma_leaves_are_flat;
+#[cfg(verus_keep_ghost)]
+use crate::told::{gives, lemma_literal_tells, lemma_row_gives, tells, there, true_when, worth};
 use crate::words::{As, Case, Truth, Wildcards};
 
+#[cfg(verus_keep_ghost)]
+use super::compared::{
+    as_texts, lemma_any_passes, lemma_one_passes, lemma_text_compare, lemma_written, meant, text_is,
+};
 pub(super) use super::compared::{number, text_test};
+#[cfg(verus_keep_ghost)]
+use super::meaning;
+#[cfg(verus_keep_ghost)]
+use super::meaning::{
+    Asked, compared, counted, equals, field, found, free, needed_number, open_name, ordered, other,
+    parameter_text, read, sent, some_found, some_matches, text_filter, text_matches,
+    written_number,
+};
+#[cfg(verus_keep_ghost)]
+use super::patterns::found_in;
 pub(super) use super::patterns::{Regexp, literal_regexp, regexp};
+#[cfg(verus_keep_ghost)]
+use super::seen::{Place, lemma_field_seen, lemma_seen, one_string, vendors};
 use super::text::{self, Pattern};
 use super::{Columns, DEPTH, Event, Flow, KEPT, Lowerer};
 
 /// The column that holds the event as it was sent.
+#[verus_verify]
 pub(super) const RAW: &str = "@rawstring";
 
 /// A filter as a predicate, with the columns its named groups add.
+#[verus_verify]
 pub(super) struct Cond {
     pub test: Predicate,
     pub extracts: Vec<(String, Term)>,
 }
 
+#[verus_verify]
 impl Cond {
+    #[verus_spec(r => ensures r.test == test, r.extracts@.len() == 0)]
     pub(super) fn of(test: Predicate) -> Self {
         Self {
             test,
@@ -61,8 +121,778 @@ impl Lowerer<'_> {
         }
         self.node(flow, at, |plan| plan.map(set));
     }
+}
 
+#[verus_verify]
+impl Lowerer<'_> {
+    /// What a named group of an expression takes from a value.
+    #[verus_spec()]
+    pub(super) fn capture(&self, of: Term, re: &Regexp, group: u32) -> Term {
+        let term = Term::call("capture", vec![of])
+            .with("pattern", re.pattern.as_str())
+            .with("dialect", "java")
+            .with("group", group)
+            .with("case", self.case(re.insensitive, "regex_case"));
+        if re.flags.is_empty() {
+            term
+        } else {
+            term.with("flags", re.flags)
+        }
+    }
+
+    /// The columns an expression adds, from a value written anew for each.
+    #[verus_spec()]
+    pub(super) fn captures(&self, of: &Term, re: &Regexp, at: ByteSpan) -> Vec<(String, Term)> {
+        let mut r = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant i <= re.groups@.len(),
+            decreases re.groups@.len() - i
+        ))]
+        while i < re.groups.len() {
+            let from = term(&self.s, of.again(), at);
+            let captured = self.capture(from, re, re.groups[i].1);
+            r.push((re.groups[i].0.clone(), term(&self.s, captured, at)));
+            i += 1;
+        }
+        r
+    }
+
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==>
+                true_when(w, r.test, s, compared(q, *filter, at)),
+    )]
+    fn field_filter(&self, filter: &Compared, cols: &Columns, at: ByteSpan) -> Cond {
+        let Some(name) = &filter.field else {
+            return Cond::of(self.boxed_test(at, "filter", Why::Dynamic, cols));
+        };
+        let name_at = filter.field_at;
+        let value_at = filter.value_at;
+        let sign = filter.sign;
+        match &filter.value {
+            Operand::Regex(of) => self.expression_filter(name, of, sign, cols, (at, name_at)),
+            Operand::Parameter(of) => Cond::of(self.parameter_filter(name, sign, of, cols, at)),
+            Operand::Text(value) => {
+                Cond::of(self.compare(name, sign, value, cols, (at, name_at, value_at)))
+            }
+        }
+    }
+
+    /// `field = /regex/`, or `!=`.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==>
+                true_when(w, r.test, s, meaning::regex_filter(q, name@, sign, *of, at)),
+    )]
+    fn expression_filter(
+        &self,
+        name: &str,
+        of: &reading::Regex,
+        sign: Sign,
+        cols: &Columns,
+        (at, name_at): (ByteSpan, ByteSpan),
+    ) -> Cond {
+        let regex = literal_regexp(of);
+        let (Some(re), Sign::Eq | Sign::Ne) = (regex, sign) else {
+            return Cond::of(self.boxed_test(at, "regex", Why::Unsupported, cols));
+        };
+        let negated = matches!(sign, Sign::Ne);
+        let read = self.read(name, cols, name_at).0;
+        proof_decl! { let ghost tested_term = read; }
+        let test = self.regex_test(read, &re, negated);
+        proof_decl! { let ghost made = test; }
+        let extracts = if negated {
+            Vec::new()
+        } else {
+            self.captures(&self.read(name, cols, name_at).0, &re, at)
+        };
+        let test = test.written(word(sign));
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                implies true_when(w, test, s, meaning::regex_filter(q, name@, sign, *of, at)) by {
+                lemma_seen(self.place(*cols), q, w, s);
+                lemma_field_seen(self.place(*cols), q, w, s, name@);
+                let v = field(q, name@);
+                assert(worth(w, tested_term, s, v));
+                assert(true_when(w, made, s, found(q, v, of.pattern@, of.flags@) != negated));
+                lemma_as_dressed(w, test, made, s, meaning::regex_filter(q, name@, sign, *of, at));
+            }
+        }
+        Cond { test, extracts }
+    }
+
+    /// `field op value`, the value being written.
+    #[verus_spec(r =>
+        ensures
+            get(r.formal(), "from"@) is None,
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==>
+                true_when(w, r, s, text_filter(q, name@, sign, value@)),
+    )]
+    pub(super) fn compare(
+        &self,
+        name: &str,
+        sign: Sign,
+        value: &str,
+        cols: &Columns,
+        (at, name_at, value_at): (ByteSpan, ByteSpan, ByteSpan),
+    ) -> Predicate {
+        let negated = matches!(sign, Sign::Ne);
+        let (read, numeric) = self.read(name, cols, name_at);
+        proof_decl! { let ghost tested_term = read; }
+        let test = match sign {
+            Sign::Eq | Sign::Ne => self.equality(read, numeric, value, negated, (at, value_at)),
+            Sign::Like => self.like(read, value, value_at),
+            Sign::Lt | Sign::Le | Sign::Gt | Sign::Ge => {
+                self.order_written(read, sign, value, value_at)
+            }
+        };
+        proof_decl! { let ghost made = test; }
+        let r = test.written(word(sign));
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                implies true_when(w, r, s, text_filter(q, name@, sign, value@)) by {
+                lemma_seen(self.place(*cols), q, w, s);
+                lemma_field_seen(self.place(*cols), q, w, s, name@);
+                let v = field(q, name@);
+                assert(worth(w, tested_term, s, v));
+                assert(numeric == meaning::is_number(q, name@));
+                lemma_as_dressed(w, r, made, s, text_filter(q, name@, sign, value@));
+            }
+        }
+        r
+    }
+
+    /// `field = value`, or `!=`, by what the pattern asks.
+    #[verus_spec(r =>
+        ensures
+            get(r.formal(), "from"@) is None,
+            forall|q: Asked, w: World, s: Scope, v: Value|
+                #![trigger q.env, worth(w, read, s, v)]
+                q.env == w.env && worth(w, read, s, v) && one_string(v) ==> true_when(w, r, s, equals(q, v, value@, numeric) != negated),
+    )]
+    fn equality(
+        &self,
+        read: Term,
+        numeric: bool,
+        value: &str,
+        negated: bool,
+        (at, value_at): (ByteSpan, ByteSpan),
+    ) -> Predicate {
+        match text::pattern(value) {
+            Pattern::Any => self.there_or_not(read, negated, at),
+            Pattern::Exact(exact) => {
+                proof! {
+                    if exact@.len() > 0 {
+                        assert(exact@[0] != '*');
+                    }
+                }
+                self.exact(read, numeric, &exact, negated, value_at)
+            }
+            _ => self.starred(read, value, negated, at, value_at),
+        }
+    }
+
+    /// `field op ?name`.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==>
+                true_when(w, r, s, match sign {
+                    Sign::Eq | Sign::Ne | Sign::Like => text_filter(q, name@, sign, parameter_text(q, *parameter)),
+                    _ => ordered(sign, field(q, name@), needed_number(q, *parameter)) == Value::Bool(true),
+                }),
+    )]
+    fn parameter_filter(
+        &self,
+        name: &str,
+        sign: Sign,
+        parameter: &reading::Parameter,
+        cols: &Columns,
+        at: ByteSpan,
+    ) -> Predicate {
+        match sign {
+            Sign::Eq | Sign::Ne | Sign::Like => {
+                self.parameter_text_filter(name, sign, parameter, cols, at)
+            }
+            Sign::Lt | Sign::Le | Sign::Gt | Sign::Ge => {
+                self.parameter_order(name, sign, parameter, cols, at)
+            }
+        }
+    }
+
+    /// The same, where the parameter stands for a text: without a value it is `*`.
+    #[verus_spec(r =>
+        requires
+            sign is Eq || sign is Ne || sign is Like,
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==>
+                true_when(w, r, s, text_filter(q, name@, sign, parameter_text(q, *parameter))),
+    )]
+    fn parameter_text_filter(
+        &self,
+        name: &str,
+        sign: Sign,
+        parameter: &reading::Parameter,
+        cols: &Columns,
+        at: ByteSpan,
+    ) -> Predicate {
+        let any = self.anything(name, sign, cols, at);
+        match &parameter.default {
+            Some(default) if !is_star(default.as_str()) => {
+                let stated = self.compare(name, sign, default.as_str(), cols, (at, at, at));
+                proof_decl! { let ghost compared_as = stated; }
+                let stated = stated.from(From::Default);
+                proof_decl! { let ghost defaulted = stated; }
+                let stated = put(&self.s, stated, at);
+                proof_decl! { let ghost (first, second) = (stated, any); }
+                let r = self.either_test("parameter_default", stated, any, cols, at);
+                proof! {
+                    assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                        implies true_when(w, r, s, text_filter(q, name@, sign, parameter_text(q, *parameter))) by {
+                        lemma_star_filter(self.place(*cols), q, w, s, name@, sign);
+                        reveal_strlit("*");
+                        if other(q, "parameter_default"@) {
+                            assert(true_when(w, second, s, text_filter(q, name@, sign, "*"@)));
+                        } else {
+                            assert(true_when(w, compared_as, s, text_filter(q, name@, sign, default@)));
+                            lemma_as_marked(w, defaulted, compared_as, s, text_filter(q, name@, sign, default@));
+                            lemma_as_written(w, first, defaulted, s, text_filter(q, name@, sign, default@));
+                            assert(true_when(w, first, s, text_filter(q, name@, sign, default@)));
+                        }
+                    }
+                }
+                r
+            }
+            _ => {
+                proof! {
+                    assert forall|q: Asked| #[trigger] parameter_text(q, *parameter) == "*"@ by {
+                        reveal_strlit("*");
+                    }
+                }
+                any
+            }
+        }
+    }
+
+    /// `field = *`, as a parameter without a value asks it.
+    #[verus_spec(r =>
+        requires
+            sign is Eq || sign is Ne || sign is Like,
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==>
+                true_when(w, r, s, text_filter(q, name@, sign, "*"@)),
+    )]
+    fn anything(&self, name: &str, sign: Sign, cols: &Columns, at: ByteSpan) -> Predicate {
+        // Without a value the parameter is `*`.
+        let negated = matches!(sign, Sign::Ne);
+        let read = self.read(name, cols, at).0;
+        proof_decl! { let ghost tested_term = read; }
+        let r = self.star_test(read, negated, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                implies true_when(w, r, s, text_filter(q, name@, sign, "*"@)) by {
+                lemma_field_seen(self.place(*cols), q, w, s, name@);
+                lemma_star_filter(self.place(*cols), q, w, s, name@, sign);
+                let v = field(q, name@);
+                assert(worth(w, tested_term, s, v));
+            }
+        }
+        r
+    }
+
+    /// The glob `*`: whether there is a value, as a default.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, s: Scope, v: Value|
+                #![trigger worth(w, read, s, v)]
+                worth(w, read, s, v) && one_string(v) ==> true_when(w, r, s, there(v) != negated),
+    )]
+    fn star_test(&self, read: Term, negated: bool, at: ByteSpan) -> Predicate {
+        let made = Term::text("*");
+        proof_decl! { let ghost first = made; }
+        let star = term(&self.s, made, at);
+        proof_decl! { let ghost (tested_term, given) = (read, star); }
+        let op = Op::Glob(Choice::of(Case::Exact), Wildcards::Star);
+        let how = How {
+            all: false,
+            every: None,
+            converted: Some(As::Str),
+            negated,
+            missing: if negated { Truth::True } else { Truth::False },
+        };
+        let values = vec![star];
+        proof_decl! { let ghost all = values@; }
+        let test = tested(read, op, values, how);
+        proof_decl! { let ghost test_made = test; }
+        let test = test.from(From::Default);
+        proof_decl! { let ghost defaulted = test; }
+        let r = put(&self.s, test, at);
+        proof! {
+            assert(all =~= seq![given]);
+            Case::Exact.lemma_reads();
+            Wildcards::Star.lemma_reads();
+            assert forall|w: World, s: Scope, v: Value|
+                #![trigger worth(w, tested_term, s, v)]
+                worth(w, tested_term, s, v) && one_string(v) implies true_when(w, r, s, there(v) != negated) by {
+                crate::told::lemma_text_worth(w, first, s, "*"@);
+                assert(worth(w, given, s, Value::Str("*"@)));
+                assert forall|p: means::Predicate| #[trigger] says(test_made.formal(), p) implies tells(w, p, s, there(v) != negated) by {
+                    lemma_star_tells(w, p, tested_term, op, all, how, s, v);
+                }
+                lemma_as_marked(w, defaulted, test_made, s, there(v) != negated);
+                lemma_as_written(w, r, defaulted, s, there(v) != negated);
+            }
+        }
+        r
+    }
+
+    /// The same, where a number is needed: a default that writes one, or an open
+    /// number, which is all there is without it.
+    #[verus_spec(r =>
+        requires
+            sign is Lt || sign is Le || sign is Gt || sign is Ge,
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==>
+                true_when(w, r, s, ordered(sign, field(q, name@), needed_number(q, *parameter)) == Value::Bool(true)),
+    )]
+    fn parameter_order(
+        &self,
+        name: &str,
+        sign: Sign,
+        parameter: &reading::Parameter,
+        cols: &Columns,
+        at: ByteSpan,
+    ) -> Predicate {
+        let read = self.read(name, cols, at).0;
+        let bound = self.needed_bound(parameter, cols, at);
+        proof_decl! { let ghost (tested_term, given) = (read, bound); }
+        let test = self.order(read, sign, bound);
+        proof_decl! { let ghost made = test; }
+        let r = test.written(word(sign));
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                implies true_when(w, r, s, ordered(sign, field(q, name@), needed_number(q, *parameter)) == Value::Bool(true)) by {
+                lemma_seen(self.place(*cols), q, w, s);
+                lemma_field_seen(self.place(*cols), q, w, s, name@);
+                let v = field(q, name@);
+                assert(worth(w, tested_term, s, v));
+                let u = choose|u: Value| #[trigger] worth(w, given, s, u) && one_string(u)
+                    && counted(u) == counted(needed_number(q, *parameter));
+                assert(ordered(sign, v, u) == ordered(sign, v, needed_number(q, *parameter)));
+                lemma_as_dressed(w, r, made, s, ordered(sign, v, needed_number(q, *parameter)) == Value::Bool(true));
+            }
+        }
+        r
+    }
+
+    /// The number that an order against a parameter takes.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==>
+                exists|u: Value| #[trigger] worth(w, r, s, u) && one_string(u)
+                    && counted(u) == counted(needed_number(q, *parameter)),
+    )]
+    fn needed_bound(&self, parameter: &reading::Parameter, cols: &Columns, at: ByteSpan) -> Term {
+        let made = Term::any(&self.unknown("parameter_value"));
+        proof_decl! { let ghost asked = made; }
+        let open = term(&self.s, made, at);
+        proof_decl! { let ghost left = open; }
+        match &parameter.default {
+            Some(default) if writes_number(characters(default.as_str()).as_slice()) => {
+                let made = number(default.as_str());
+                proof_decl! { let ghost first = made; }
+                let stated = term(&self.s, made, at);
+                proof_decl! { let ghost second = stated; }
+                let r = self.either_term("parameter_default", stated, open, cols, at);
+                proof! {
+                    assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                        implies exists|u: Value| #[trigger] worth(w, r, s, u) && one_string(u)
+                            && counted(u) == counted(needed_number(q, *parameter)) by {
+                        lemma_seen(self.place(*cols), q, w, s);
+                        lemma_open_number(w, asked, left, s, open_name("parameter_value"@));
+                        lemma_written(default@);
+                        reveal_strlit("*");
+                        let x = (w.env.opened)(open_name("parameter_value"@)).value;
+                        if other(q, "parameter_default"@) {
+                            assert(!is_number("*"@));
+                            assert(worth(w, r, s, x));
+                        } else {
+                            let u = written_number(default@);
+                            assert(worth(w, first, s, u));
+                            assert(worth(w, second, s, u));
+                            assert(worth(w, r, s, u));
+                        }
+                    }
+                }
+                r
+            }
+            _ => {
+                proof! {
+                    assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                        implies exists|u: Value| #[trigger] worth(w, open, s, u) && one_string(u)
+                            && counted(u) == counted(needed_number(q, *parameter)) by {
+                        lemma_seen(self.place(*cols), q, w, s);
+                        lemma_open_number(w, asked, open, s, open_name("parameter_value"@));
+                        reveal_strlit("*");
+                        assert(!is_number("*"@));
+                        assert(worth(w, open, s, (w.env.opened)(open_name("parameter_value"@)).value));
+                    }
+                }
+                open
+            }
+        }
+    }
+
+    /// The values of the event a row was made from, where they are still there.
+    #[verus_spec(r =>
+        ensures
+            r is None <==> cols.layout().event is Lost,
+            r matches Some(of) ==> forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==>
+                worth(w, of, s, event_value(q)),
+    )]
+    pub(super) fn event(&self, cols: &Columns, at: ByteSpan) -> Option<Term> {
+        proof! { super::lemma_event_kept(*cols); }
+        match cols.event {
+            Event::Row => {
+                self.all_read(cols);
+                let made = Term::row();
+                proof_decl! { let ghost asked = made; }
+                let of = term(&self.s, made, at);
+                proof! {
+                    assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                        implies worth(w, of, s, event_value(q)) by {
+                        lemma_seen(self.place(*cols), q, w, s);
+                        lemma_row_value(w, asked, of, q, s);
+                    }
+                }
+                Some(of)
+            }
+            Event::Kept => {
+                let of = self.column_of_row(KEPT, at);
+                proof! {
+                    assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                        implies worth(w, of, s, event_value(q)) by {
+                        lemma_seen(self.place(*cols), q, w, s);
+                        reveal_strlit("$event");
+                        assert(KEPT@ =~= "$event"@);
+                        assert(worth(w, of, s, read(q, KEPT@)));
+                    }
+                }
+                Some(of)
+            }
+            Event::Lost => None,
+        }
+    }
+
+    /// A text searched for in the event.
+    #[verus_spec(r =>
+        ensures
+            get(r.formal(), "from"@) is None,
+            forall|w: World, s: Scope, v: Value|
+                #![trigger worth(w, row, s, v)]
+                worth(w, row, s, v) ==> true_when(w, r, s, meaning::all_stars(value@)
+                    || some_matches(listed(one(v)), meaning::anywhere(value@), Case::Exact)),
+    )]
+    pub(super) fn contains_row(&self, row: Term, value: &str, at: ByteSpan) -> Predicate {
+        let letters = characters(value);
+        let (from, to) = trimmed(letters.as_slice());
+        if from == to {
+            let made = Predicate::literal(Truth::True);
+            proof! {
+                assert(meaning::all_stars(value@));
+                reveal_strlit("from");
+                reveal_strlit("lit");
+                assert("from"@.len() == 4 && "lit"@.len() == 3);
+                reveal_with_fuel(member, 2);
+                assert(get(made.formal(), "from"@) is None);
+                assert forall|w: World, s: Scope| #[trigger] true_when(w, made, s, true) by {
+                    assert forall|p: means::Predicate| #[trigger] says(made.formal(), p) implies tells(w, p, s, true) by {
+                        lemma_literal_tells(w, Truth::True, s);
+                    }
+                }
+            }
+            return made;
+        }
+        let mut core = String::new();
+        let mut starry = false;
+        let mut i = from;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                from <= i <= to <= letters@.len(),
+                core@ == letters@.subrange(from as int, i as int),
+                !starry ==> forall|k: int| 0 <= k < core@.len() ==> #[trigger] core@[k] != '*',
+                starry ==> exists|k: int| 0 <= k < core@.len() && #[trigger] core@[k] == '*',
+            decreases to - i
+        ))]
+        while i < to {
+            proof_decl! { let ghost was = core@; }
+            core.push(letters[i]);
+            if letters[i] == '*' {
+                starry = true;
+            }
+            proof! {
+                assert(core@ =~= letters@.subrange(from as int, i + 1));
+                assert(core@[was.len() as int] == letters@[i as int]);
+                assert forall|k: int| 0 <= k < was.len() implies core@[k] == #[trigger] was[k] by {}
+            }
+            i += 1;
+        }
+        proof! {
+            lemma_trimmed(value@, from as int, to as int);
+            Case::Exact.lemma_reads();
+            Wildcards::Star.lemma_reads();
+        }
+        if starry {
+            let mut around = "*".to_owned();
+            around.push_str(core.as_str());
+            around.push('*');
+            proof! {
+                reveal_strlit("*");
+                assert(around@ =~= text::stars(1) + core@ + text::stars(1));
+            }
+            let glob = text::glob(around.as_str());
+            let op = Op::Glob(Choice::of(Case::Exact), Wildcards::Star);
+            let r = self.search(row, op, glob.as_str(), at);
+            proof! {
+                text::lemma_runs_ask_one((from + 1) as nat, core@, (letters@.len() - to + 1) as nat);
+                assert forall|w: World, s: Scope, v: Value|
+                    #![trigger worth(w, row, s, v)]
+                    worth(w, row, s, v) implies true_when(w, r, s, meaning::all_stars(value@)
+                        || some_matches(listed(one(v)), meaning::anywhere(value@), Case::Exact)) by {
+                    lemma_searched(listed(one(v)), means::Op::Glob(means::Choice::Set(Wildcards::Star)), glob@, meaning::anywhere(value@));
+                }
+            }
+            r
+        } else {
+            let op = Op::Contains(Choice::of(Case::Exact));
+            let r = self.search(row, op, core.as_str(), at);
+            proof! {
+                text::lemma_asks_part((from + 1) as nat, core@, (letters@.len() - to + 1) as nat);
+                assert forall|w: World, s: Scope, v: Value|
+                    #![trigger worth(w, row, s, v)]
+                    worth(w, row, s, v) implies true_when(w, r, s, meaning::all_stars(value@)
+                        || some_matches(listed(one(v)), meaning::anywhere(value@), Case::Exact)) by {
+                    lemma_searched(listed(one(v)), means::Op::Contains, core@, meaning::anywhere(value@));
+                }
+            }
+            r
+        }
+    }
+
+    /// A test of the values of the event by a written text.
+    #[verus_spec(r =>
+        requires
+            match op {
+                Op::Contains(c) => c.formal() == Case::Exact.formal(),
+                Op::Glob(c, wildcards) => c.formal() == Case::Exact.formal() && wildcards is Star,
+                _ => false,
+            },
+        ensures
+            get(r.formal(), "from"@) is None,
+            forall|w: World, s: Scope, v: Value|
+                #![trigger worth(w, row, s, v)]
+                worth(w, row, s, v) ==> true_when(w, r, s, some_so(listed(one(v)), meant_search(op), written@)),
+    )]
+    fn search(&self, row: Term, op: Op, written: &str, at: ByteSpan) -> Predicate {
+        let made = Term::text(written);
+        proof_decl! { let ghost first = made; }
+        let value = term(&self.s, made, at);
+        proof_decl! { let ghost (tested_term, given) = (row, value); }
+        let values = vec![value];
+        proof_decl! { let ghost all = values@; }
+        let r = text_test(row, op, values, Truth::False);
+        proof! {
+            assert(all =~= seq![given]);
+            Case::Exact.lemma_reads();
+            Wildcards::Star.lemma_reads();
+            assert forall|w: World, s: Scope, v: Value|
+                #![trigger worth(w, tested_term, s, v)]
+                worth(w, tested_term, s, v) implies true_when(w, r, s, some_so(listed(one(v)), meant_search(op), written@)) by {
+                crate::told::lemma_text_worth(w, first, s, written@);
+                let u = Value::Str(written@);
+                assert(worth(w, given, s, u));
+                let holds = some_so(listed(one(v)), meant_search(op), written@);
+                assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, s, holds) by {
+                    lemma_search_tells(w, p, tested_term, op, all, s, v, written@);
+                }
+            }
+        }
+        r
+    }
+
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==>
+                true_when(w, r.test, s, free(q, *value, at)),
+    )]
+    fn free_text(&self, value: &Operand, cols: &Columns, at: ByteSpan) -> Cond {
+        match value {
+            Operand::Regex(of) => self.free_regex(of, cols, at),
+            Operand::Parameter(of) => Cond::of(self.free_parameter(of, cols, at)),
+            Operand::Text(written) => Cond::of(self.free_written(written, cols, at)),
+        }
+    }
+
+    /// A text that the query writes, searched for in the event.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==>
+                true_when(w, r, s, meaning::free_text(q, written@, Case::Exact, at)),
+    )]
+    fn free_written(&self, written: &str, cols: &Columns, at: ByteSpan) -> Predicate {
+        // A search for anything is met by every row, whatever it holds.
+        if only_stars(written) {
+            return literal(&self.s, true, at);
+        }
+        // After a stage that makes other rows there is no event to search.
+        let Some(row) = self.event(cols, at) else {
+            let r = self.boxed_test(at, "free text", Why::Unsupported, cols);
+            proof! {
+                assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                    implies true_when(w, r, s, meaning::free_text(q, written@, Case::Exact, at)) by {
+                    lemma_seen(self.place(*cols), q, w, s);
+                }
+            }
+            return r;
+        };
+        proof_decl! { let ghost searched = row; }
+        let r = self.contains_row(row, written, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                implies true_when(w, r, s, meaning::free_text(q, written@, Case::Exact, at)) by {
+                lemma_seen(self.place(*cols), q, w, s);
+                lemma_event_values(q);
+                assert(worth(w, searched, s, event_value(q)));
+            }
+        }
+        r
+    }
+
+    /// A parameter searched for in the event.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==>
+                true_when(w, r, s, meaning::free_text(q, parameter_text(q, *of), Case::Exact, at)),
+    )]
+    fn free_parameter(&self, of: &reading::Parameter, cols: &Columns, at: ByteSpan) -> Predicate {
+        let any = literal(&self.s, true, at);
+        let default = match &of.default {
+            Some(default) if !only_stars(default.as_str()) => default.as_str(),
+            _ => {
+                proof! {
+                    assert forall|q: Asked| meaning::all_stars(#[trigger] parameter_text(q, *of)) by {
+                        reveal_strlit("*");
+                    }
+                }
+                return any;
+            }
+        };
+        let stated = match self.event(cols, at) {
+            // Where the event is gone, the default is a box.
+            None => self.boxed_test(at, "free text", Why::Unsupported, cols),
+            Some(row) => {
+                proof_decl! { let ghost searched = row; }
+                let found = self.contains_row(row, default, at);
+                proof_decl! { let ghost inner = found; }
+                let found = found.from(From::Default);
+                proof_decl! { let ghost defaulted = found; }
+                let found = put(&self.s, found, at);
+                proof! {
+                    assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                        implies true_when(w, found, s, meaning::free_text(q, default@, Case::Exact, at)) by {
+                        lemma_seen(self.place(*cols), q, w, s);
+                        lemma_event_values(q);
+                        assert(worth(w, searched, s, event_value(q)));
+                        lemma_as_marked(w, defaulted, inner, s, meaning::free_text(q, default@, Case::Exact, at));
+                        lemma_as_written(w, found, defaulted, s, meaning::free_text(q, default@, Case::Exact, at));
+                    }
+                }
+                found
+            }
+        };
+        proof_decl! { let ghost (first, second) = (stated, any); }
+        let r = self.either_test("parameter_default", stated, any, cols, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                implies true_when(w, r, s, meaning::free_text(q, parameter_text(q, *of), Case::Exact, at)) by {
+                lemma_seen(self.place(*cols), q, w, s);
+                reveal_strlit("*");
+                if other(q, "parameter_default"@) {
+                    assert(meaning::all_stars("*"@));
+                    assert(true_when(w, second, s, true));
+                } else {
+                    assert(true_when(w, first, s, meaning::free_text(q, default@, Case::Exact, at)));
+                }
+            }
+        }
+        r
+    }
+
+    /// A regular expression searched for in any value of the event.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==>
+                true_when(w, r.test, s, free(q, Operand::Regex(*of), at)),
+    )]
+    fn free_regex(&self, of: &reading::Regex, cols: &Columns, at: ByteSpan) -> Cond {
+        let Some(re) = literal_regexp(of) else {
+            let r = self.boxed_test(at, "regex", Why::Unsupported, cols);
+            return Cond::of(r);
+        };
+        let Some(row) = self.event(cols, at) else {
+            let r = self.boxed_test(at, "free text", Why::Unsupported, cols);
+            proof! {
+                assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                    implies true_when(w, r, s, free(q, Operand::Regex(*of), at)) by {
+                    lemma_seen(self.place(*cols), q, w, s);
+                }
+            }
+            return Cond::of(r);
+        };
+        proof_decl! { let ghost searched = row; }
+        let test = self.regex_test(row, &re, false);
+        let extracts = self.free_captures(&re, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                implies true_when(w, test, s, free(q, Operand::Regex(*of), at)) by {
+                lemma_seen(self.place(*cols), q, w, s);
+                lemma_event_values(q);
+                let v = event_value(q);
+                assert(worth(w, searched, s, v));
+                assert(true_when(w, test, s, found_in(q, v, of.pattern@, of.flags@)));
+                assert(found_in(q, v, of.pattern@, of.flags@) == some_found(q, listed(one(v)), *of));
+            }
+        }
+        Cond { test, extracts }
+    }
+
+    /// The named groups of a free-text expression, which come from
+    /// `@rawstring` where it matches there.
+    #[verus_spec()]
+    fn free_captures(&self, re: &Regexp, at: ByteSpan) -> Vec<(String, Term)> {
+        let mut r = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant i <= re.groups@.len(),
+            decreases re.groups@.len() - i
+        ))]
+        while i < re.groups.len() {
+            let from = term(&self.s, Term::field(RAW, None), at);
+            let captured = term(&self.s, self.capture(from, re, re.groups[i].1), at);
+            let test = self.regex_test(term(&self.s, Term::field(RAW, None), at), re, false);
+            let test = put(&self.s, test, at);
+            let elsewhere = term(&self.s, Term::any(&self.unknown("free_text_capture")), at);
+            let chosen = Term::choose(vec![(test, captured)], Some(elsewhere));
+            r.push((re.groups[i].0.clone(), term(&self.s, chosen, at)));
+            i += 1;
+        }
+        r
+    }
+}
+
+impl Lowerer<'_> {
     /// A filter as a predicate.
+    // unproved(pending #5245)
     pub(super) fn condition(&mut self, filter: &reading::Filter, cols: &Columns) -> Cond {
         let at = filter.at;
         if self.depth >= DEPTH {
@@ -118,228 +948,431 @@ impl Lowerer<'_> {
             extracts: cond.extracts,
         }
     }
+}
 
-    /// What a named group of an expression takes from a value.
-    pub(super) fn capture(&self, of: Term, re: &Regexp, group: u32) -> Term {
-        let term = Term::call("capture", vec![of])
-            .with("pattern", re.pattern.as_str())
-            .with("dialect", "java")
-            .with("group", group)
-            .with("case", self.case(re.insensitive, "regex_case"));
-        if re.flags.is_empty() {
-            term
-        } else {
-            term.with("flags", re.flags)
+/// Where a text starts and ends without the stars at its ends.
+#[verus_spec(r =>
+    ensures
+        r.0 <= r.1 <= letters@.len(),
+        forall|i: int| 0 <= i < r.0 ==> #[trigger] letters@[i] == '*',
+        forall|i: int| r.1 <= i < letters@.len() ==> #[trigger] letters@[i] == '*',
+        r.0 < r.1 ==> letters@[r.0 as int] != '*',
+        r.0 == r.1 ==> meaning::all_stars(letters@),
+)]
+fn trimmed(letters: &[char]) -> (usize, usize) {
+    let mut from = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= letters@.len(),
+            forall|i: int| 0 <= i < from ==> #[trigger] letters@[i] == '*',
+        decreases letters@.len() - from
+    ))]
+    while from < letters.len() && letters[from] == '*' {
+        from += 1;
+    }
+    let mut to = letters.len();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= to <= letters@.len(),
+            forall|i: int| to <= i < letters@.len() ==> #[trigger] letters@[i] == '*',
+            from < letters@.len() ==> letters@[from as int] != '*',
+        decreases to
+    ))]
+    while to > from && letters[to - 1] == '*' {
+        to -= 1;
+    }
+    (from, to)
+}
+
+/// Whether a text is `*` alone.
+#[verus_spec(r => ensures r == (of@ == "*"@))]
+fn is_star(of: &str) -> bool {
+    proof! { reveal_strlit("*"); }
+    let letters = characters(of);
+    let r = letters.len() == 1 && letters[0] == '*';
+    proof! {
+        if r {
+            assert(of@ =~= "*"@);
         }
     }
+    r
+}
 
-    /// The columns an expression adds, from a value read anew for each.
-    pub(super) fn captures(
-        &self,
-        of: &dyn Fn() -> Term,
-        re: &Regexp,
-        at: ByteSpan,
-    ) -> Vec<(String, Term)> {
-        re.groups
-            .iter()
-            .map(|(name, group)| {
-                let from = self.at(of(), at);
-                (name.clone(), self.at(self.capture(from, re, *group), at))
-            })
-            .collect()
-    }
-
-    fn field_filter(&mut self, filter: &Compared, cols: &Columns, at: ByteSpan) -> Cond {
-        let Some(name) = &filter.field else {
-            return Cond::of(self.boxed_test(at, "filter", Why::Dynamic, cols));
-        };
-        let name_at = filter.field_at;
-        let value_at = filter.value_at;
-        let sign = filter.sign;
-        let negated = sign == Sign::Ne;
-        match &filter.value {
-            Operand::Regex(of) => {
-                let regex = literal_regexp(of);
-                let (Some(re), Sign::Eq | Sign::Ne) = (regex, sign) else {
-                    return Cond::of(self.boxed_test(at, "regex", Why::Unsupported, cols));
-                };
-                let read = self.read(name, cols, name_at).0;
-                let test = self.regex_test(read, &re, negated);
-                let extracts = if negated {
-                    Vec::new()
-                } else {
-                    let source = |of: &Self| of.read(name, cols, name_at).0;
-                    self.captures(&|| source(self), &re, at)
-                };
-                Cond {
-                    test: test.written(sign.as_str()),
-                    extracts,
-                }
-            }
-            Operand::Parameter(of) => Cond::of(self.parameter_filter(name, sign, of, cols, at)),
-            Operand::Text(value) => {
-                Cond::of(self.compare(name, sign, value, cols, (at, name_at, value_at)))
-            }
+/// Whether a text is `*` alone or several, or nothing.
+#[verus_spec(r => ensures r == meaning::all_stars(of@))]
+fn only_stars(of: &str) -> bool {
+    let letters = characters(of);
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            letters@ == of@,
+            i <= letters@.len(),
+            forall|k: int| 0 <= k < i ==> #[trigger] letters@[k] == '*',
+        decreases letters@.len() - i
+    ))]
+    while i < letters.len() {
+        if letters[i] != '*' {
+            proof! { assert(of@[i as int] != '*'); }
+            return false;
         }
+        i += 1;
     }
+    true
+}
 
-    /// `field op value`, the value being written.
-    // unproved(pending #5245)
-    pub(super) fn compare(
-        &mut self,
-        name: &str,
-        sign: Sign,
-        value: &str,
-        cols: &Columns,
-        (at, name_at, value_at): (ByteSpan, ByteSpan, ByteSpan),
-    ) -> Predicate {
-        let negated = sign == Sign::Ne;
-        let (read, numeric) = self.read(name, cols, name_at);
-        let test = match sign {
-            Sign::Eq | Sign::Ne => match text::pattern(value) {
-                Pattern::Any => self.there_or_not(read, negated, at),
-                Pattern::Exact(exact) => self.exact(read, numeric, &exact, negated, value_at),
-                _ => self.starred(read, value, negated, at, value_at),
-            },
-            Sign::Like => self.like(read, value, value_at),
-            Sign::Lt | Sign::Le | Sign::Gt | Sign::Ge => {
-                self.order_written(read, sign, value, value_at)
-            }
-        };
-        test.written(sign.as_str())
-    }
-
-    /// `field op ?name`.
-    fn parameter_filter(
-        &mut self,
-        name: &str,
-        sign: Sign,
-        parameter: &reading::Parameter,
-        cols: &Columns,
-        at: ByteSpan,
-    ) -> Predicate {
-        let default = parameter.default.as_deref();
-        match sign {
-            Sign::Eq | Sign::Ne | Sign::Like => {
-                // Without a value the parameter is `*`.
-                let negated = sign == Sign::Ne;
-                let read = self.read(name, cols, at).0;
-                let star = self.at(Term::text("*"), at);
-                let any = text_test(
-                    read,
-                    Op::Glob(Case::Exact.into(), Wildcards::Star),
-                    vec![star],
-                    if negated { Truth::True } else { Truth::False },
-                )
-                .from(From::Default);
-                let any = self.at(if negated { any.negated() } else { any }, at);
-                match default {
-                    Some(default) if default != "*" => {
-                        let stated = self.compare(name, sign, default, cols, (at, at, at));
-                        let stated = self.at(stated.from(From::Default), at);
-                        self.either_test("parameter_default", stated, any, cols, at)
-                    }
-                    _ => any,
-                }
-            }
-            Sign::Lt | Sign::Le | Sign::Gt | Sign::Ge => {
-                let op = match sign {
-                    Sign::Lt => Op::Lt,
-                    Sign::Le => Op::Le,
-                    Sign::Gt => Op::Gt,
-                    _ => Op::Ge,
-                };
-                let read = self.read(name, cols, at).0;
-                let value = self.at(Term::any(&self.unknown("parameter_value")), at);
-                Predicate::test(read, op, vec![value], Truth::False)
-                    .converted(As::Number)
-                    .written(sign.as_str())
-            }
-        }
-    }
-
-    /// The values of the event a row was made from, where they are still there.
-    pub(super) fn event(&self, cols: &Columns, at: ByteSpan) -> Option<Term> {
-        let term = match cols.event {
-            Event::Row => {
-                self.everything(cols);
-                Term::row()
-            }
-            Event::Kept => Term::field(KEPT, None),
-            Event::Lost => return None,
-        };
-        Some(self.at(term, at))
-    }
-
-    /// A text searched for in the event.
-    pub(super) fn contains_row(&self, row: Term, value: &str, at: ByteSpan) -> Predicate {
-        let core = value.trim_matches('*');
-        if core.is_empty() {
-            return Predicate::literal(Truth::True);
-        }
-        let (op, value) = if core.contains('*') {
-            (
-                Op::Glob(Case::Exact.into(), Wildcards::Star),
-                text::glob(&format!("*{core}*")),
-            )
-        } else {
-            (Op::Contains(Case::Exact.into()), core.to_owned())
-        };
-        let value = self.at(Term::text(&value), at);
-        text_test(row, op, vec![value], Truth::False)
-    }
-
-    fn free_text(&mut self, value: &Operand, cols: &Columns, at: ByteSpan) -> Cond {
-        // A search for anything is met by every row, whatever it holds.
-        let written = match value {
-            Operand::Parameter(of) => of.default.as_deref().unwrap_or("*"),
-            Operand::Regex(_) => "",
-            Operand::Text(other) => other,
-        };
-        if !written.is_empty() && written.trim_matches('*').is_empty() {
-            return Cond::of(Predicate::literal(Truth::True));
-        }
-        // After a stage that makes other rows there is no event to search.
-        let Some(row) = self.event(cols, at) else {
-            return Cond::of(self.boxed_test(at, "free text", Why::Unsupported, cols));
-        };
-        match value {
-            Operand::Regex(of) => {
-                let Some(re) = literal_regexp(of) else {
-                    return Cond::of(self.boxed_test(at, "regex", Why::Unsupported, cols));
-                };
-                let test = self.regex_test(row, &re, false);
-                let extracts = self.free_captures(&re, at);
-                Cond { test, extracts }
-            }
-            Operand::Parameter(of) => {
-                let any = self.at(Predicate::literal(Truth::True), at);
-                Cond::of(match of.default.as_deref() {
-                    Some(default) if default != "*" => {
-                        let stated = self.contains_row(row, default, at);
-                        let stated = self.at(stated.from(From::Default), at);
-                        self.either_test("parameter_default", stated, any, cols, at)
-                    }
-                    _ => any,
-                })
-            }
-            Operand::Text(value) => Cond::of(self.contains_row(row, value, at)),
-        }
-    }
-
-    /// The named groups of a free-text expression, which come from
-    /// `@rawstring` where it matches there.
-    fn free_captures(&self, re: &Regexp, at: ByteSpan) -> Vec<(String, Term)> {
-        let raw = || Term::field(RAW, None);
-        self.captures(&raw, re, at)
-            .into_iter()
-            .map(|(name, captured)| {
-                let test = self.regex_test(self.at(raw(), at), re, false);
-                let test = self.at(test, at);
-                let elsewhere = self.at(Term::any(&self.unknown("free_text_capture")), at);
-                let term = Term::choose(vec![(test, captured)], Some(elsewhere));
-                (name, self.at(term, at))
-            })
-            .collect()
+/// A sign as the query writes it, `like` in lower case.
+#[verus_spec()]
+fn word(sign: Sign) -> &'static str {
+    match sign {
+        Sign::Eq => "=",
+        Sign::Ne => "!=",
+        Sign::Like => "like",
+        Sign::Lt => "<",
+        Sign::Le => "<=",
+        Sign::Gt => ">",
+        Sign::Ge => ">=",
     }
 }
+
+verus! {
+
+/// What the event is read as where it is still there: every value of the row, or
+/// what the column that keeps them holds.
+pub(super) closed spec fn event_value(q: Asked) -> Value {
+    if q.cols.event is Kept {
+        read(q, "$event"@)
+    } else {
+        Value::List(leaves(Value::Map(q.row.filter(|c: (Text, Value)| !own(c.0)))))
+    }
+}
+
+/// Its elements are the values that free text reads.
+proof fn lemma_event_values(q: Asked)
+    requires
+        !(q.cols.event is Lost),
+    ensures
+        sent(q) == Some(listed(one(event_value(q)))),
+{
+    if q.cols.event is Kept {
+        lemma_one_is_settled(column(Value::Map(q.row), "$event"@));
+    } else {
+        let row = Value::Map(q.row.filter(|c: (Text, Value)| !own(c.0)));
+        let of = leaves(row);
+        lemma_leaves_are_flat(row);
+        assert(sent(q) matches Some(x) && x =~= of) by {
+            assert(q.row.filter(|c: (Text, Value)| !own(c.0)) =~= row->Map_0);
+        }
+        if of.len() == 1 {
+            assert(!(of[0] is List));
+            assert(one(Value::List(of)) == of[0]) by {
+                reveal_with_fuel(one, 3);
+            }
+            assert(listed(of[0]) =~= of);
+        }
+    }
+}
+
+/// The row as a term has that value.
+proof fn lemma_row_value(w: World, asked: Term, of: Term, q: Asked, s: Scope)
+    requires
+        forall|x: means::Term| #[trigger] says_term(asked.formal(), x) ==> x == means::Term::Row,
+        forall|x: means::Term| #[trigger]
+            says_term(of.formal(), x) ==> says_term(asked.formal(), x),
+        q.row == s.row,
+        q.cols.event is Row,
+    ensures
+        worth(w, of, s, event_value(q)),
+{
+    lemma_row_gives(w, s);
+    assert(q.row.filter(|c: (Text, Value)| !own(c.0)) =~= s.row.filter(
+        |c: (Text, Value)| !own(c.0),
+    ));
+    assert forall|x: means::Term| #[trigger] says_term(of.formal(), x) implies gives(
+        w,
+        x,
+        s,
+        event_value(q),
+    ) by {
+        assert(says_term(asked.formal(), x));
+    }
+}
+
+/// An open value of the run is one string.
+proof fn lemma_open_number(w: World, asked: Term, of: Term, s: Scope, name: Text)
+    requires
+        vendors(w.env),
+        forall|x: means::Term| #[trigger]
+            says_term(asked.formal(), x) ==> (x matches means::Term::Open(open) && open.id == name
+                && open.candidates is None),
+        forall|x: means::Term| #[trigger]
+            says_term(of.formal(), x) ==> says_term(asked.formal(), x),
+    ensures
+        worth(w, of, s, (w.env.opened)(name).value),
+        one_string((w.env.opened)(name).value),
+{
+    assert forall|x: means::Term| #[trigger] says_term(of.formal(), x) implies gives(
+        w,
+        x,
+        s,
+        (w.env.opened)(name).value,
+    ) by {
+        assert(says_term(asked.formal(), x));
+        lemma_any_value(w, x->Open_0, s);
+    }
+}
+
+/// What a predicate tells, it tells with the operator written beside it.
+proof fn lemma_as_dressed(w: World, r: Predicate, made: Predicate, s: Scope, holds: bool)
+    requires
+        dressed(r.formal(), made.formal()),
+        true_when(w, made, s, holds),
+    ensures
+        true_when(w, r, s, holds),
+{
+    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies says(
+        made.formal(),
+        p,
+    ) by {
+        lemma_dressed(r.formal(), made.formal(), p);
+    }
+}
+
+/// What a predicate tells, it tells with who wrote it beside it.
+proof fn lemma_as_marked(w: World, r: Predicate, made: Predicate, s: Scope, holds: bool)
+    requires
+        get(made.formal(), "from"@) is None,
+        put_in(made.formal(), "from"@, From::Default.formal(), r.formal()),
+        true_when(w, made, s, holds),
+    ensures
+        true_when(w, r, s, holds),
+{
+    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies says(
+        made.formal(),
+        p,
+    ) by {
+        lemma_marked(r.formal(), made.formal(), From::Default.formal(), p);
+    }
+}
+
+/// What a predicate tells, it tells as it was written.
+proof fn lemma_as_written(w: World, r: Predicate, made: Predicate, s: Scope, holds: bool)
+    requires
+        forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> says(made.formal(), p),
+        true_when(w, made, s, holds),
+    ensures
+        true_when(w, r, s, holds),
+{
+}
+
+/// `field = *` asks only that the field is there.
+proof fn lemma_star_filter(of: Place, q: Asked, w: World, s: Scope, name: Text, sign: Sign)
+    requires
+        of.sees(q, w, s),
+        sign is Eq || sign is Ne || sign is Like,
+    ensures
+        text_filter(q, name, sign, "*"@) == (there(field(q, name)) != (sign is Ne)),
+{
+    reveal_strlit("*");
+    let v = field(q, name);
+    lemma_field_seen(of, q, w, s, name);
+    assert(meaning::all_stars("*"@));
+    if sign is Like {
+        assert(meaning::anywhere("*"@) =~= text::stars(3));
+        text::lemma_asks_any(3);
+        lemma_one_is_settled(v);
+        assert(as_text(v) is Some <==> there(v));
+    }
+}
+
+/// The glob `*` matches every text.
+proof fn lemma_star_matches()
+    ensures
+        forall|s: Text| #[trigger] matched(s, pieces("*"@, Wildcards::Star, Case::Exact)),
+{
+    reveal_strlit("*");
+    assert("*"@ =~= text::stars(1));
+    assert("*"@.skip(1).len() == 0);
+    assert(pieces("*"@, Wildcards::Star, Case::Exact) =~= meaning::pieces(
+        text::stars(1),
+        Case::Exact,
+    )) by {
+        reveal_with_fuel(pieces, 3);
+    }
+    text::lemma_asks_any(1);
+}
+
+/// The glob `*` meets every text.
+proof fn lemma_star_compare(e: Env, own: Map<Text, Text>, op: Op, v: Value)
+    requires
+        op matches Op::Glob(c, wildcards) && c.formal() == Case::Exact.formal()
+            && wildcards is Star,
+        one_string(v),
+    ensures
+        (compare(
+            e,
+            own,
+            asking(meant(op), Case::Exact, Some(As::Str)),
+            v,
+            Value::Str("*"@),
+        ) is True) == there(v),
+{
+    lemma_star_matches();
+    lemma_text_compare(e, own, op, v, "*"@);
+}
+
+/// The glob `*` holds where there is a value, and negated where there is none.
+proof fn lemma_star_tells(
+    w: World,
+    p: means::Predicate,
+    of: Term,
+    op: Op,
+    given: Seq<Term>,
+    how: How,
+    at: Scope,
+    v: Value,
+)
+    requires
+        made_so(p, of, op, given, how),
+        op matches Op::Glob(c, wildcards) && c.formal() == Case::Exact.formal()
+            && wildcards is Star,
+        given.len() == 1,
+        worth(w, of, at, v),
+        worth(w, given[0], at, Value::Str("*"@)),
+        one_string(v),
+        !how.all,
+        how.every is None,
+        how.converted == Some(As::Str),
+        how.missing == if how.negated {
+            Truth::True
+        } else {
+            Truth::False
+        },
+    ensures
+        tells(w, p, at, there(v) != how.negated),
+{
+    let t = p->Test_0;
+    Case::Exact.lemma_reads();
+    Wildcards::Star.lemma_reads();
+    assert(op_says(op, t.op));
+    assert(case_says(op, t.case));
+    let u = Value::Str("*"@);
+    let values = seq![u];
+    assert forall|i: int| 0 <= i < given.len() implies worth(
+        w,
+        #[trigger] given[i],
+        at,
+        values[i],
+    ) by {}
+    lemma_made_so_tells(w, p, of, op, given, how, at, v, values);
+    lemma_one_passes(w.env, w.module.tokenizers, t.op, Case::Exact, how, v, u);
+    lemma_star_compare(w.env, w.module.tokenizers, op, v);
+    assert(t.op == meant(op));
+}
+
+/// A search of the values of the event holds where the text of one is so.
+proof fn lemma_search_tells(
+    w: World,
+    p: means::Predicate,
+    of: Term,
+    op: Op,
+    given: Seq<Term>,
+    at: Scope,
+    v: Value,
+    x: Text,
+)
+    requires
+        made_so(p, of, op, given, as_texts(false, Truth::False)),
+        match op {
+            Op::Contains(c) => c.formal() == Case::Exact.formal(),
+            Op::Glob(c, wildcards) => c.formal() == Case::Exact.formal() && wildcards is Star,
+            _ => false,
+        },
+        given.len() == 1,
+        worth(w, of, at, v),
+        worth(w, given[0], at, Value::Str(x)),
+    ensures
+        tells(w, p, at, some_so(listed(one(v)), meant_search(op), x)),
+{
+    hide(compare);
+    let t = p->Test_0;
+    Case::Exact.lemma_reads();
+    Wildcards::Star.lemma_reads();
+    assert(op_says(op, t.op));
+    assert(case_says(op, t.case));
+    let u = Value::Str(x);
+    let values = seq![u];
+    assert forall|i: int| 0 <= i < given.len() implies worth(
+        w,
+        #[trigger] given[i],
+        at,
+        values[i],
+    ) by {}
+    lemma_made_so_tells(w, p, of, op, given, as_texts(false, Truth::False), at, v, values);
+    lemma_any_passes(w.env, w.module.tokenizers, t.op, Case::Exact, v, x);
+    let all = listed(one(v));
+    assert forall|i: int| 0 <= i < all.len() implies (compare(
+        w.env,
+        w.module.tokenizers,
+        asking(t.op, Case::Exact, Some(As::Str)),
+        #[trigger] all[i],
+        u,
+    ) is True) == text_is(all[i], meant_search(op), x) by {
+        lemma_text_compare(w.env, w.module.tokenizers, op, all[i], x);
+    }
+}
+
+/// The operator that a search is read as.
+spec fn meant_search(op: Op) -> means::Op {
+    if op is Contains {
+        means::Op::Contains
+    } else {
+        means::Op::Glob(means::Choice::Set(Wildcards::Star))
+    }
+}
+
+/// Whether the text of one of some values is so beside a written one.
+spec fn some_so(of: Seq<Value>, op: means::Op, x: Text) -> bool {
+    exists|i: int| 0 <= i < of.len() && text_is(#[trigger] of[i], op, x)
+}
+
+/// A test that asks of each text what a pattern does finds what `meaning` finds.
+proof fn lemma_searched(of: Seq<Value>, op: means::Op, x: Text, p: Text)
+    requires
+        forall|s: Text| #[trigger]
+            matched(s, meaning::pieces(p, Case::Exact)) == match op {
+                means::Op::Contains => contains(s, x),
+                _ => matched(s, pieces(x, Wildcards::Star, Case::Exact)),
+            },
+        op is Contains || op is Glob,
+    ensures
+        some_so(of, op, x) == some_matches(of, p, Case::Exact),
+{
+    assert forall|i: int| 0 <= i < of.len() implies text_is(#[trigger] of[i], op, x)
+        == text_matches(of[i], p, Case::Exact) by {
+        if let Some(s) = as_text(of[i]) {
+            assert(fold(Case::Exact, s) == s);
+            assert(matched(s, meaning::pieces(p, Case::Exact)) == match op {
+                means::Op::Contains => contains(s, x),
+                _ => matched(s, pieces(x, Wildcards::Star, Case::Exact)),
+            });
+        }
+    }
+}
+
+/// A text without the stars at its ends.
+proof fn lemma_trimmed(of: Text, from: int, to: int)
+    requires
+        0 <= from < to <= of.len(),
+        forall|i: int| 0 <= i < from ==> #[trigger] of[i] == '*',
+        forall|i: int| to <= i < of.len() ==> #[trigger] of[i] == '*',
+        of[from] != '*',
+    ensures
+        !meaning::all_stars(of),
+        meaning::anywhere(of) == text::stars((from + 1) as nat) + of.subrange(from, to)
+            + text::stars((of.len() - to + 1) as nat),
+{
+    assert(meaning::anywhere(of) =~= text::stars((from + 1) as nat) + of.subrange(from, to)
+        + text::stars((of.len() - to + 1) as nat));
+}
+
+} // verus!

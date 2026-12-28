@@ -549,6 +549,7 @@ pub open spec fn needed_number(q: Asked, p: Parameter) -> Value {
 /// else its [`number`]. A limit of ours, not LogScale's, which has the text
 /// `true`, no number: a module reads it so where it converts to a number
 /// (#5689).
+#[verifier::opaque]
 pub open spec fn counted(v: Value) -> Option<Value> {
     match v {
         Value::Bool(b) => Some(
@@ -605,7 +606,7 @@ pub open spec fn ordered(sign: Sign, a: Value, b: Value) -> Value {
 pub open spec fn equals(q: Asked, v: Value, p: Text, numeric: bool) -> bool {
     if p.len() > 0 && all_stars(p) {
         there(v)
-    } else if writes_number(p) && (numeric || !other(q, "number_equality"@)) {
+    } else if writes_number(p) && (numeric || other(q, "number_equality"@)) {
         same_number(v, Value::Str(p))
     } else {
         text_matches(v, p, Case::Exact)

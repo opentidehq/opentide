@@ -47,7 +47,7 @@ pub mod nodes;
 #[cfg(verus_keep_ghost)]
 pub use dressed::{
     dressed, lemma_dress, lemma_dressed, lemma_dressed_plainly, lemma_dressed_plan,
-    lemma_dressed_term, lemma_one_form, lemma_one_form_plan,
+    lemma_dressed_term, lemma_marked, lemma_one_form, lemma_one_form_plan,
 };
 
 verus! {
@@ -943,8 +943,9 @@ pub proof fn lemma_plain_options(
         get(j, "elements"@) is None,
         get(j, "negated"@) is None,
         get(j, "both_missing"@) is None,
+        get(j, "from"@) is None,
 {
-    letters!["match" "as" "elements" "negated" "both_missing" "test" "op" "values" "missing" "case"
+    letters!["match" "as" "elements" "negated" "both_missing" "from" "test" "op" "values" "missing" "case"
         "wildcards" "dialect" "flags" "span" "tokenizer" "part"];
     lemma_compares(j, of, op, values, missing);
     lemma_own_options(op, "match"@);
@@ -952,6 +953,7 @@ pub proof fn lemma_plain_options(
     lemma_own_options(op, "elements"@);
     lemma_own_options(op, "negated"@);
     lemma_own_options(op, "both_missing"@);
+    lemma_own_options(op, "from"@);
 }
 
 /// An operator has no options but its own.

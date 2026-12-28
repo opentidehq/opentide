@@ -694,3 +694,30 @@ fn a_file_without_include_needs_all_its_columns_known() {
         ],
     );
 }
+
+#[test]
+fn a_number_is_one_with_a_bare_point_too() {
+    let made = module("x = .5");
+    assert!(made.contains("cql:number_equality"), "{made}");
+}
+
+#[test]
+fn a_default_that_is_a_number_bounds_an_order() {
+    let made = module("x > ?{p=5}");
+    assert!(made.contains("cql:parameter_default"), "{made}");
+    assert!(made.contains("cql:parameter_value"), "{made}");
+    // A default that is no number leaves the number open.
+    let open = module("x > ?{p=a}");
+    assert!(!open.contains("cql:parameter_default"), "{open}");
+}
+
+#[test]
+fn a_free_search_after_the_event_is_gone_asks_nothing_of_it_where_it_asks_nothing() {
+    let after = |search: &str| module(&format!("count() | {search}"));
+    // An empty text is in every row.
+    assert!(!after("\"\"").contains("\"box\":\"free text\""));
+    // A parameter with a default is the default, or `*`.
+    let either = after("?{p=a}");
+    assert!(either.contains("cql:parameter_default"), "{either}");
+    assert!(either.contains("\"box\":\"free text\""), "{either}");
+}

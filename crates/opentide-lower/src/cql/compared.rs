@@ -13,8 +13,11 @@
 use opentide_core::ByteSpan;
 use opentide_cql::reading::Sign;
 use opentide_mir::Value as Read;
+use opentide_mir::spelled::{characters, writes_number};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Env, Scope};
+use opentide_semantics::canonical::{get, member};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Env, Scope, taken_if};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::as_text;
 #[cfg(verus_keep_ghost)]
@@ -25,22 +28,24 @@ use opentide_semantics::module as means;
 use opentide_semantics::test::{compare, lemma_compared_ones, on_texts};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{
-    contains, ends, glob as matched, is_exponent, is_number as writes_number, leading, pieces,
-    starts, unsigned,
+    contains, ends, glob as matched, is_exponent, is_number, leading, pieces, starts, unsigned,
 };
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Text, Value, listed, one};
+use opentide_semantics::value::{Text, Value, lemma_one_is_settled, listed, one};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Choice, Constant, Op, Predicate, Term};
 #[cfg(verus_keep_ghost)]
-use crate::made::{Reads as _, case_says, op_says, says};
+use crate::made::{Reads as _, case_says, each as each_json, lemma_plain_options, op_says, says};
 use crate::placed::{plain_term, put};
 use crate::tested::{How, tested};
 #[cfg(verus_keep_ghost)]
-use crate::tested::{against, asking, lemma_made_so_tells, made_so, passes};
+use crate::tested::{
+    against, asking, beside, decided, lemma_made_open, lemma_made_so_tells, lemma_open_tells,
+    made_so, passes,
+};
 use crate::texts::number::double;
 #[cfg(verus_keep_ghost)]
 use crate::told::{
@@ -54,7 +59,7 @@ use crate::words::{As, Case, Truth, Wildcards};
 use super::Lowerer;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
-    self, Asked, counted, equals, ordered, same_number, text_matches, written_number,
+    self, Asked, counted, equals, ordered, other, same_number, text_matches, written_number,
 };
 #[cfg(verus_keep_ghost)]
 use super::seen::one_string;
@@ -70,6 +75,7 @@ use opentide_semantics::spelled::lemma_pred;
 /// sent with a number, so a value of another type is read as its text.
 #[verus_spec(r =>
     ensures
+            get(r.formal(), "from"@) is None,
         forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> made_so(p, of, op, values@, as_texts(false, missing)),
 )]
 pub(super) fn text_test(of: Term, op: Op, values: Vec<Term>, missing: Truth) -> Predicate {
@@ -129,6 +135,7 @@ impl Lowerer<'_> {
         requires
             usual(op),
         ensures
+            get(r.formal(), "from"@) is None,
             forall|w: World, s: Scope, v: Value, u: Value|
                 #![trigger worth(w, read, s, v), worth(w, value, s, u)]
                 worth(w, read, s, v) && worth(w, value, s, u) && one_string(v) && one_string(u) ==>
@@ -171,6 +178,7 @@ impl Lowerer<'_> {
         requires
             of_texts(op),
         ensures
+            get(r.formal(), "from"@) is None,
             forall|w: World, s: Scope, v: Value|
                 #![trigger worth(w, read, s, v)]
                 worth(w, read, s, v) && one_string(v) ==> true_when(w, r, s, text_is(v, meant(op), written@) != negated),
@@ -204,6 +212,7 @@ impl Lowerer<'_> {
     /// Whether there is a value, or, negated, that there is none.
     #[verus_spec(r =>
         ensures
+            get(r.formal(), "from"@) is None,
             forall|w: World, s: Scope, v: Value|
                 #![trigger worth(w, read, s, v)]
                 worth(w, read, s, v) ==> true_when(w, r, s, there(v) != negated),
@@ -220,6 +229,12 @@ impl Lowerer<'_> {
             there_is
         };
         proof! {
+            reveal_strlit("from");
+            reveal_strlit("present");
+            reveal_strlit("not");
+            assert("from"@.len() == 4 && "present"@.len() == 7 && "not"@.len() == 3);
+            reveal_with_fuel(member, 2);
+            assert(get(r.formal(), "from"@) is None);
             assert forall|w: World, s: Scope, v: Value|
                 #![trigger worth(w, tested_term, s, v)]
                 worth(w, tested_term, s, v) implies true_when(w, r, s, there(v) != negated) by {
@@ -250,6 +265,7 @@ impl Lowerer<'_> {
         requires
             exists|i: int| 0 <= i < value@.len() && #[trigger] value@[i] == '*',
         ensures
+            get(r.formal(), "from"@) is None,
             forall|q: Asked, numeric: bool, w: World, s: Scope, v: Value|
                 #![trigger worth(w, read, s, v), equals(q, v, value@, numeric)]
                 worth(w, read, s, v) && one_string(v) ==> true_when(w, r, s, equals(q, v, value@, numeric) != negated),
@@ -307,6 +323,7 @@ impl Lowerer<'_> {
         requires
             forall|i: int| 0 <= i < exact@.len() ==> #[trigger] exact@[i] != '*',
         ensures
+            get(r.formal(), "from"@) is None,
             forall|w: World, s: Scope, v: Value|
                 #![trigger worth(w, read, s, v)]
                 worth(w, read, s, v) && one_string(v) ==> true_when(w, r, s, text_matches(v, exact@, Case::Exact) != negated),
@@ -335,6 +352,7 @@ impl Lowerer<'_> {
     /// A value that is the same number as a written one.
     #[verus_spec(r =>
         ensures
+            get(r.formal(), "from"@) is None,
             forall|w: World, s: Scope, v: Value|
                 #![trigger worth(w, read, s, v)]
                 worth(w, read, s, v) && one_string(v) ==> true_when(w, r, s, same_number(v, Value::Str(exact@)) != negated),
@@ -368,6 +386,7 @@ impl Lowerer<'_> {
     /// `like`: the text stands somewhere in the value, and `*` in it is any run.
     #[verus_spec(r =>
         ensures
+            get(r.formal(), "from"@) is None,
             forall|w: World, s: Scope, v: Value|
                 #![trigger worth(w, read, s, v)]
                 worth(w, read, s, v) && one_string(v) ==> true_when(w, r, s, text_matches(v, meaning::anywhere(value@), Case::Exact)),
@@ -417,6 +436,7 @@ impl Lowerer<'_> {
         requires
             sign is Lt || sign is Le || sign is Gt || sign is Ge,
         ensures
+            get(r.formal(), "from"@) is None,
             forall|w: World, s: Scope, v: Value, u: Value|
                 #![trigger worth(w, read, s, v), worth(w, bound, s, u)]
                 worth(w, read, s, v) && worth(w, bound, s, u) && one_string(v) && one_string(u) ==>
@@ -447,6 +467,7 @@ impl Lowerer<'_> {
         requires
             sign is Lt || sign is Le || sign is Gt || sign is Ge,
         ensures
+            get(r.formal(), "from"@) is None,
             forall|w: World, s: Scope, v: Value|
                 #![trigger worth(w, read, s, v)]
                 worth(w, read, s, v) && one_string(v) ==> true_when(w, r, s, ordered(sign, v, Value::Str(value@)) == Value::Bool(true)),
@@ -477,11 +498,99 @@ impl Lowerer<'_> {
     }
 }
 
+#[verus_verify]
 impl Lowerer<'_> {
-    /// A value equal to a written one. Whether two writings of one number are
-    /// equal is not settled, so a number against a field of unknown type is a
-    /// comparison as text or as numbers.
-    // unproved(pending #5245)
+    /// A value that is the same number as a written one, or has the same text:
+    /// nobody says which.
+    #[verus_spec(r =>
+        requires
+            forall|i: int| 0 <= i < exact@.len() ==> #[trigger] exact@[i] != '*',
+        ensures
+            get(r.formal(), "from"@) is None,
+            forall|q: Asked, w: World, s: Scope, v: Value|
+                #![trigger q.env, worth(w, read, s, v)]
+                q.env == w.env && worth(w, read, s, v) && one_string(v) ==> true_when(w, r, s, (if other(q, "number_equality"@) {
+                    same_number(v, Value::Str(exact@))
+                } else {
+                    text_matches(v, exact@, Case::Exact)
+                }) != negated),
+    )]
+    fn number_or_text(&self, read: Term, exact: &str, negated: bool, at: ByteSpan) -> Predicate {
+        let made = Term::text(exact);
+        proof_decl! { let ghost first = made; }
+        let value = plain_term(&self.s, made, at);
+        let missing = if negated { Truth::True } else { Truth::False };
+        let why = self.unknown("number_equality");
+        proof_decl! { let ghost (tested_term, given, named) = (read, value, why); }
+        let values = vec![value];
+        proof_decl! { let ghost all = values@; }
+        let test = Predicate::test(read, Op::Eq(None), values, missing);
+        proof_decl! { let ghost bare = test.formal(); }
+        let test = test.converted(Choice::open(&why, As::Str, As::Number));
+        proof_decl! { let ghost opened = test.formal(); }
+        let r = if negated { test.negated() } else { test };
+        proof! {
+            assert(all =~= seq![given]);
+            let how = How { all: false, every: None, converted: None, negated, missing };
+            As::Str.lemma_reads();
+            As::Number.lemma_reads();
+            reveal_strlit("from");
+            reveal_strlit("as");
+            reveal_strlit("negated");
+            lemma_plain_options(bare, tested_term.formal(), Op::Eq(None), each_json(all), missing.formal());
+            assert(get(opened, "from"@) == get(bare, "from"@));
+            assert(get(r.formal(), "from"@) == get(opened, "from"@));
+            assert forall|q: Asked, w: World, s: Scope, v: Value|
+                #![trigger q.env, worth(w, tested_term, s, v)]
+                q.env == w.env && worth(w, tested_term, s, v) && one_string(v) implies true_when(w, r, s, (if other(q, "number_equality"@) {
+                    same_number(v, Value::Str(exact@))
+                } else {
+                    text_matches(v, exact@, Case::Exact)
+                }) != negated) by {
+                let to = if other(q, "number_equality"@) { As::Number } else { As::Str };
+                let holds = (if other(q, "number_equality"@) {
+                    same_number(v, Value::Str(exact@))
+                } else {
+                    text_matches(v, exact@, Case::Exact)
+                }) != negated;
+                let u = Value::Str(exact@);
+                crate::told::lemma_text_worth(w, first, s, exact@);
+                assert(worth(w, given, s, u));
+                assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, s, holds) by {
+                    lemma_made_open(seq![bare, opened, r.formal()], tested_term, Op::Eq(None), all, how, named, As::Str, As::Number, p);
+                    let t = p->Test_0;
+                    lemma_read_as(Op::Eq(None), t);
+                    assert(taken_if(w.env, t.convert) == Some(to));
+                    let done = How { converted: Some(to), ..how };
+                    lemma_open_tells(w, t, done, to, s, v, u);
+                    lemma_one_passes(w.env, w.module.tokenizers, t.op, Case::Exact, done, v, u);
+                    if other(q, "number_equality"@) {
+                        lemma_number_compare(w.env, w.module.tokenizers, means::Op::Eq, v, u);
+                    } else {
+                        lemma_text_compare(w.env, w.module.tokenizers, Op::Eq(None), v, exact@);
+                        text::lemma_asks_whole(exact@);
+                        lemma_as_it_is(v);
+                        assert(text_matches(v, exact@, Case::Exact) == text_is(v, means::Op::Eq, exact@));
+                    }
+                }
+            }
+        }
+        r
+    }
+
+    /// A value equal to a written one with no star. Whether two writings of one
+    /// number are equal is not settled, so a number against a field of unknown
+    /// type is a comparison as text or as numbers.
+    #[verus_spec(r =>
+        requires
+            forall|i: int| 0 <= i < exact@.len() ==> #[trigger] exact@[i] != '*',
+            !(exact@.len() > 0 && meaning::all_stars(exact@)),
+        ensures
+            get(r.formal(), "from"@) is None,
+            forall|q: Asked, w: World, s: Scope, v: Value|
+                #![trigger q.env, worth(w, read, s, v)]
+                q.env == w.env && worth(w, read, s, v) && one_string(v) ==> true_when(w, r, s, equals(q, v, exact@, numeric) != negated),
+    )]
     pub(super) fn exact(
         &self,
         read: Term,
@@ -490,16 +599,10 @@ impl Lowerer<'_> {
         negated: bool,
         at: ByteSpan,
     ) -> Predicate {
-        match (text::is_number(exact), numeric) {
+        let letters = characters(exact);
+        match (writes_number(letters.as_slice()), numeric) {
             (true, true) => self.exact_number(read, exact, negated, at),
-            (true, false) => {
-                let value = plain_term(&self.s, Term::text(exact), at);
-                let missing = if negated { Truth::True } else { Truth::False };
-                let test = Predicate::test(read, Op::Eq(None), vec![value], missing).converted(
-                    Choice::open(&self.unknown("number_equality"), As::Str, As::Number),
-                );
-                if negated { test.negated() } else { test }
-            }
+            (true, false) => self.number_or_text(read, exact, negated, at),
             (false, _) => self.exact_text(read, exact, negated, at),
         }
     }
@@ -513,7 +616,7 @@ pub(super) open spec fn as_texts(negated: bool, missing: Truth) -> How {
 }
 
 /// Whether an operator is one of these, in the letter case that is written.
-spec fn usual(op: Op) -> bool {
+pub(super) open spec fn usual(op: Op) -> bool {
     match op {
         Op::Eq(None) | Op::Lt | Op::Le | Op::Gt | Op::Ge => true,
         Op::Prefix(c) | Op::Suffix(c) | Op::Contains(c) => c.formal() == Case::Exact.formal(),
@@ -523,12 +626,12 @@ spec fn usual(op: Op) -> bool {
 }
 
 /// Whether it is one of texts.
-spec fn of_texts(op: Op) -> bool {
+pub(super) open spec fn of_texts(op: Op) -> bool {
     usual(op) && !(op is Lt || op is Le || op is Gt || op is Ge)
 }
 
 /// What the definition reads such an operator as.
-spec fn meant(op: Op) -> means::Op {
+pub(super) open spec fn meant(op: Op) -> means::Op {
     match op {
         Op::Eq(_) => means::Op::Eq,
         Op::Lt => means::Op::Lt,
@@ -585,9 +688,9 @@ proof fn lemma_absent_tells(w: World, x: means::Term, at: Scope, v: Value)
 /// The characters that a number is written with leave no place for a star.
 proof fn lemma_no_number_has_a_star(of: Text)
     ensures
-        writes_number(of) ==> forall|i: int| 0 <= i < of.len() ==> #[trigger] of[i] != '*',
+        is_number(of) ==> forall|i: int| 0 <= i < of.len() ==> #[trigger] of[i] != '*',
 {
-    if writes_number(of) {
+    if is_number(of) {
         let body = unsigned(of);
         let whole = leading(body);
         let rest = body.skip(whole as int);
@@ -718,17 +821,64 @@ pub(super) proof fn lemma_one_passes(
 }
 
 /// Texts are compared as the definition's operators on texts say.
-proof fn lemma_text_compare(e: Env, own: Map<Text, Text>, op: Op, v: Value, x: Text)
+pub(super) proof fn lemma_text_compare(e: Env, own: Map<Text, Text>, op: Op, v: Value, x: Text)
     requires
         of_texts(op),
-        one_string(v),
     ensures
         (compare(e, own, asking(meant(op), Case::Exact, Some(As::Str)), v, Value::Str(x)) is True)
             == text_is(v, meant(op), x),
 {
     reveal(on_texts);
-    lemma_as_it_is(v);
+    lemma_one_is_settled(v);
+    reveal(compare);
     assert(as_text(Value::Str(x)) == Some(x));
+}
+
+/// A test of texts, not negated, passes when the text of one element of the value
+/// does.
+pub(super) proof fn lemma_any_passes(
+    e: Env,
+    own: Map<Text, Text>,
+    op: means::Op,
+    case: Case,
+    v: Value,
+    x: Text,
+)
+    ensures
+        passes(e, own, op, case, as_texts(false, Truth::False), v, seq![Value::Str(x)]) == (exists|
+            i: int,
+        |
+            0 <= i < listed(one(v)).len() && compare(
+                e,
+                own,
+                asking(op, case, Some(As::Str)),
+                #[trigger] listed(one(v))[i],
+                Value::Str(x),
+            ) is True),
+{
+    hide(compare);
+    let u = Value::Str(x);
+    let values = seq![u];
+    lemma_compared_ones(values, Elements::Any);
+    assert(against(values) =~= values);
+    assert(values[0] == u);
+    let of = listed(one(v));
+    let p = asking(op, case, Some(As::Str));
+    assert forall|i: int| 0 <= i < of.len() implies (beside(
+        e,
+        own,
+        op,
+        case,
+        Some(As::Str),
+        #[trigger] of[i],
+        values,
+        true,
+        false,
+    ) == (compare(e, own, p, of[i], u) is True)) by {
+        if compare(e, own, p, of[i], u) is True {
+            assert(decided(e, own, op, case, Some(As::Str), of[i], values[0], true));
+        }
+    }
 }
 
 /// A value is counted as the definition's conversion to a number reads it, and
@@ -740,6 +890,7 @@ proof fn lemma_counted(v: Value)
         counted(v) == opentide_semantics::test::as_number(v),
         counted(v) matches Some(x) ==> (x is Int || x is Real),
 {
+    reveal(counted);
     reveal(opentide_semantics::text::read_number);
 }
 
@@ -780,11 +931,12 @@ proof fn lemma_number_compare(e: Env, own: Map<Text, Text>, op: means::Op, v: Va
 }
 
 /// The constant of a written number is read as the number that the text writes.
-proof fn lemma_written(of: Text)
+pub(super) proof fn lemma_written(of: Text)
     ensures
         one_string(written_number(of)),
         counted(written_number(of)) == counted(Value::Str(of)),
 {
+    reveal(counted);
 }
 
 /// A text stands anywhere in another exactly where the pattern of it between stars
@@ -800,7 +952,7 @@ proof fn lemma_anywhere(v: Value, x: Text)
 }
 
 /// Whether the text of a value is so beside a written one.
-spec fn text_is(v: Value, op: means::Op, x: Text) -> bool {
+pub(super) open spec fn text_is(v: Value, op: means::Op, x: Text) -> bool {
     as_text(v) matches Some(s) && match op {
         means::Op::Eq => s == x,
         means::Op::Prefix => starts(s, x),

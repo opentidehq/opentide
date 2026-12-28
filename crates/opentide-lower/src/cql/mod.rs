@@ -385,6 +385,15 @@ spec fn event_of(event: Event) -> meaning::Event {
     }
 }
 
+/// The layout says where the event is.
+proof fn lemma_event_kept(cols: Columns)
+    ensures
+        cols.layout().event is Row <==> cols.event is Row,
+        cols.layout().event is Kept <==> cols.event is Kept,
+        cols.layout().event is Lost <==> cols.event is Lost,
+{
+}
+
 /// The columns that some names have in a module.
 spec fn columns_of(names: Set<Text>) -> Set<Text> {
     names.map(|name: Text| meaning::column_of(name))

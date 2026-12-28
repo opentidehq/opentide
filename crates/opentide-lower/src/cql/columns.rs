@@ -260,7 +260,6 @@ pub proof fn lemma_field_one_string(q: Asked, name: Text)
     requires
         sound(q),
         !q.cols.elements.contains_key(name),
-        name.len() > 0,
     ensures
         one_string(field(q, name)),
         is_number(q, name) ==> numeral(field(q, name)) || field(q, name) is Missing,

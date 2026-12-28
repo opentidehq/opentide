@@ -627,7 +627,7 @@ impl Lowerer<'_> {
             Predicate::literal(Truth::True)
         };
         let source = |of: &Self| of.read(&field, cols, call.at).0;
-        let extracts = self.captures(&|| source(self), &re, call.at);
+        let extracts = self.captures(&source(self), &re, call.at);
         Some(Cond { test, extracts })
     }
 

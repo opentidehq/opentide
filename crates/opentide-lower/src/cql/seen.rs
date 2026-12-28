@@ -288,7 +288,6 @@ pub proof fn lemma_answer_one_string(
 pub proof fn lemma_field_seen(of: Place, q: Asked, w: World, s: Scope, name: Text)
     requires
         of.sees(q, w, s),
-        name.len() > 0,
     ensures
         one_string(field(q, name)),
         is_number(q, name) ==> numeral(field(q, name)) || field(q, name) is Missing,

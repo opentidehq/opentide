@@ -45,6 +45,8 @@ use opentide_semantics::json as formal;
 
 use super::Lowerer;
 #[cfg(verus_keep_ghost)]
+use super::compared::lemma_any_passes;
+#[cfg(verus_keep_ghost)]
 use super::compared::lemma_one_passes;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
@@ -53,6 +55,8 @@ use super::meaning::{
 };
 #[cfg(verus_keep_ghost)]
 use super::seen::one_string;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{listed, one};
 
 /// A regular expression as the module writes it.
 #[verus_verify]
@@ -355,6 +359,10 @@ impl Lowerer<'_> {
                 #![trigger q.env, worth(w, of, s, v), found(q, v, pattern, flags)]
                 q.env == w.env && worth(w, of, s, v) && one_string(v) && reads(*re, pattern, flags) ==>
                     true_when(w, r, s, found(q, v, pattern, flags) != negated),
+            forall|q: Asked, w: World, s: Scope, v: Value, pattern: Text, flags: Text|
+                #![trigger q.env, worth(w, of, s, v), found_in(q, v, pattern, flags)]
+                q.env == w.env && worth(w, of, s, v) && !negated && reads(*re, pattern, flags) ==>
+                    true_when(w, r, s, found_in(q, v, pattern, flags)),
     )]
     pub(super) fn regex_test(&self, of: Term, re: &Regexp, negated: bool) -> Predicate {
         let written = Term::text(&re.pattern);
@@ -400,6 +408,36 @@ impl Lowerer<'_> {
                 }
             }
         }
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope, v: Value, pattern: Text, flags: Text|
+                #![trigger q.env, worth(w, tested_term, s, v), found_in(q, v, pattern, flags)]
+                q.env == w.env && worth(w, tested_term, s, v) && !negated && reads(*re, pattern, flags) implies
+                    true_when(w, r, s, found_in(q, v, pattern, flags)) by {
+                lemma_text_worth(w, first, s, re.pattern@);
+                let u = Value::Str(re.pattern@);
+                let values = seq![u];
+                assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, s, found_in(q, v, pattern, flags)) by {
+                    let t = p->Test_0;
+                    Case::Exact.lemma_reads();
+                    Dialect::Java.lemma_reads();
+                    Span::Part.lemma_reads();
+                    assert(op_says(op, t.op));
+                    assert(case_says(op, t.case));
+                    if re.insensitive {
+                        let why = choose|why: Unknown| why.name() == open_name("regex_case"@) && #[trigger] two_cases(why) == letters.formal();
+                        lemma_open_option(why, Case::Ascii, Case::Simple, t.case);
+                    }
+                    assert forall|i: int| 0 <= i < all.len() implies worth(w, #[trigger] all[i], s, values[i]) by {}
+                    lemma_made_so_tells(w, p, tested_term, op, all, how, s, v, values);
+                    let case = opentide_semantics::env::taken(w.env, t.case);
+                    lemma_any_passes(w.env, w.module.tokenizers, t.op, case, v, re.pattern@);
+                    let of = opentide_semantics::value::listed(opentide_semantics::value::one(v));
+                    assert forall|i: int| 0 <= i < of.len() implies (compare(w.env, w.module.tokenizers, asking(t.op, case, Some(As::Str)), #[trigger] of[i], u) is True) == found(q, of[i], pattern, flags) by {
+                        lemma_regex_compare(w.env, w.module.tokenizers, t.op, case, of[i], re.pattern@);
+                    }
+                }
+            }
+        }
         r
     }
 }
@@ -421,6 +459,12 @@ pub(super) open spec fn reads(re: Regexp, pattern: Text, flags: Text) -> bool {
     &&& read_pattern(pattern) == Some(re.pattern@)
     &&& same_flags(re.flags@, module_flags(flags))
     &&& re.insensitive == all_flags(pattern, flags).contains('i')
+}
+
+/// Whether an expression finds something in an element of a value.
+pub(super) open spec fn found_in(q: Asked, v: Value, pattern: Text, flags: Text) -> bool {
+    exists|i: int|
+        0 <= i < listed(one(v)).len() && found(q, #[trigger] listed(one(v))[i], pattern, flags)
 }
 
 /// Whether two writings of flags search alike.
@@ -532,7 +576,6 @@ proof fn lemma_regex_compare(
     requires
         op matches means::Op::Regex(d, _, span) && d == means::Choice::Set(Dialect::Java) && span
             == means::Choice::Set(Span::Part),
-        one_string(v),
     ensures
         (compare(e, own, asking(op, case, Some(As::Str)), v, Value::Str(pattern)) is True) == (
         as_text(v) matches Some(s) && (regex_matches(
@@ -545,6 +588,8 @@ proof fn lemma_regex_compare(
         ) matches Some(of) && of.len() > 0)),
 {
     reveal(on_texts);
+    reveal(compare);
+    opentide_semantics::value::lemma_one_is_settled(v);
     assert(as_text(Value::Str(pattern)) == Some(pattern));
 }
 

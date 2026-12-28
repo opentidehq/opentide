@@ -315,7 +315,7 @@ pub(super) proof fn lemma_asks_whole(x: Text)
 }
 
 /// Stars alone ask nothing of a text.
-proof fn lemma_asks_any(n: nat)
+pub(super) proof fn lemma_asks_any(n: nat)
     requires
         n > 0,
     ensures
@@ -327,6 +327,82 @@ proof fn lemma_asks_any(n: nat)
         assert(runs(n) + Seq::<Piece>::empty() =~= runs(n));
         assert(s.skip(s.len() as int).len() == 0);
         assert(matched(s.skip(s.len() as int), Seq::empty()));
+    }
+}
+
+/// Runs of stars in a row ask what one asks.
+pub(super) proof fn lemma_runs_ask_one(before: nat, x: Text, behind: nat)
+    requires
+        before > 0,
+        behind > 0,
+    ensures
+        forall|s: Text| #[trigger]
+            matched(s, meaning::pieces(stars(before) + x + stars(behind), Case::Exact)) == matched(
+                s,
+                meaning::pieces(stars(1) + x + stars(1), Case::Exact),
+            ),
+{
+    let inside = meaning::pieces(x, Case::Exact);
+    lemma_shape(before, x, behind);
+    lemma_shape(1, x, 1);
+    let many = inside + runs(behind);
+    let few = inside + runs(1);
+    assert(meaning::pieces(stars(before) + x + stars(behind), Case::Exact) =~= runs(before) + many);
+    assert(meaning::pieces(stars(1) + x + stars(1), Case::Exact) =~= runs(1) + few);
+    assert forall|s: Text| #[trigger]
+        matched(s, meaning::pieces(stars(before) + x + stars(behind), Case::Exact)) == matched(
+            s,
+            meaning::pieces(stars(1) + x + stars(1), Case::Exact),
+        ) by {
+        lemma_runs(s, before, many);
+        lemma_runs(s, 1, few);
+        assert forall|at: int| 0 <= at <= s.len() implies matched(#[trigger] s.skip(at), many)
+            == matched(s.skip(at), few) by {
+            lemma_last_run(s.skip(at), inside, behind);
+        }
+    }
+}
+
+/// The same of the runs at the end.
+proof fn lemma_last_run(s: Text, p: Seq<Piece>, n: nat)
+    requires
+        n > 0,
+    ensures
+        matched(s, p + runs(n)) == matched(s, p + runs(1)),
+    decreases p.len(), s.len(),
+{
+    if p.len() == 0 {
+        assert(p + runs(n) =~= runs(n));
+        assert(p + runs(1) =~= runs(1));
+        lemma_runs(s, n, Seq::empty());
+        lemma_runs(s, 1, Seq::empty());
+        assert(runs(n) + Seq::<Piece>::empty() =~= runs(n));
+        assert(runs(1) + Seq::<Piece>::empty() =~= runs(1));
+        assert(s.skip(s.len() as int).len() == 0);
+        assert(matched(s.skip(s.len() as int), Seq::empty()));
+    } else {
+        assert((p + runs(n)).skip(1) =~= p.skip(1) + runs(n));
+        assert((p + runs(1)).skip(1) =~= p.skip(1) + runs(1));
+        assert((p + runs(n))[0] == p[0]);
+        assert((p + runs(1))[0] == p[0]);
+        match p[0] {
+            Piece::Run => {
+                lemma_last_run(s, p.skip(1), n);
+                if s.len() > 0 {
+                    lemma_last_run(s.skip(1), p, n);
+                }
+            },
+            Piece::One => {
+                if s.len() > 0 {
+                    lemma_last_run(s.skip(1), p.skip(1), n);
+                }
+            },
+            Piece::Is(c) => {
+                if starts(s, c) {
+                    lemma_last_run(s.skip(c.len() as int), p.skip(1), n);
+                }
+            },
+        }
     }
 }
 

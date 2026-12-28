@@ -365,9 +365,9 @@ pub struct Call {
     pub negated: bool,
 }
 
+#[verus_verify]
 impl Sign {
     /// As the query writes it, `like` in lower case.
-    // unproved(pending #5245)
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
@@ -380,7 +380,9 @@ impl Sign {
             Self::Ge => ">=",
         }
     }
+}
 
+impl Sign {
     // unproved(pending #5245)
     fn of(written: &str) -> Option<Self> {
         [
