@@ -44,6 +44,8 @@ use opentide_semantics::words::{Case, WordPart};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::zone::{ahead, shown_at};
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::std_specs::char::is_white_space;
 
 verus! {
 
@@ -75,7 +77,7 @@ pub(in crate::spl) open spec fn macro_says(on: On, of: plain::Called) -> bool {
 // ---- What a text of the search says
 /// A text as Splunk reads it: without the quotes around its parts, `\\` and `\"` as
 /// one character, and "a backslash before anything but `\` and `"` is dropped, in a
-/// word as in a value" (#5529).
+/// word as in a value" (#5529). So `\*` is a `*`, a wildcard, also in quotes (#5244).
 pub open spec fn spoken(s: Text) -> Text
     decreases s.len(),
 {
@@ -143,10 +145,11 @@ pub open spec fn trimmed(s: Text) -> Text
 }
 
 /// The number that a field's value reads as, also with spaces around it: `v=5` finds
-/// `" 5"` and `"5 "` as it finds `+5`, `5.` and `5e0`, and `0x5` is a text (#5244).
+/// `" 5"` and `"5 "` as it finds `+5`, `5.` and `5e0`, and `0x5` is a text. So is a
+/// number past a double: `v<5` finds `1e400`, `v>5` does not (#5244).
 pub open spec fn number_of(x: Value) -> Option<Value> {
     match x {
-        Value::Str(s) => read_number(trimmed(s)),
+        Value::Str(s) => written_number(trimmed(s)),
         _ => number(x),
     }
 }
@@ -233,7 +236,6 @@ pub(in crate::spl) open spec fn ordered(
         Truth::False
     } else {
         let x = as_splunk_has(listed(one(v))[0]);
-        // not measured: a field's value past a double beside a number.
         if !in_quotes && written_number(t) is Some && number_of(x) is Some {
             said(stands(sign, keys(key(number_of(x)->0), key(written_number(t)->0))))
         } else {
@@ -308,13 +310,21 @@ pub(in crate::spl) open spec fn compared(
     }
 }
 
-/// Whether a value without quotes ends in a backslash that no backslash is before:
-/// `v=x\` finds neither `x` nor `x\`, while `v=x\\` finds `x\` (#5244).
+/// How many backslashes stand at the end of a text.
+pub open spec fn backslashes_behind(s: Text) -> nat
+    decreases s.len(),
+{
+    if s.len() > 0 && s.last() == '\\' {
+        1 + backslashes_behind(s.drop_last())
+    } else {
+        0
+    }
+}
+
+/// Whether a value without quotes ends in a backslash that pairs with none: `v=x\`
+/// and `v=x\\\` find neither `x\` nor `x\\`, while `v=x\\` finds `x\` (#5244).
 pub open spec fn loose_backslash(value: Text) -> bool {
-    // not measured: three backslashes at the end.
-    &&& !quoted(value)
-    &&& value.len() > 0 && value.last() == '\\'
-    &&& !(value.len() > 1 && value[value.len() - 2] == '\\')
+    !quoted(value) && backslashes_behind(value) % 2 == 1
 }
 
 /// A comparison. One that lacks a part, one whose value is not a word, a number or a
@@ -351,8 +361,13 @@ pub(in crate::spl) open spec fn listed_is(
     value: plain::Given,
 ) -> bool {
     match value {
-        // not measured: a loose backslash in a list.
-        plain::Given::Written(w) => equals(on, name, spoken(w@), quoted(w@)),
+        // `v IN (x\, x)` finds `x` and not `x\`: what `x\` alone asks is Splunk's to say
+        // (#5244).
+        plain::Given::Written(w) => if loose_backslash(w@) {
+            says_so(on.env, "search"@, seq![Value::Str(w@), whole_row(on), Value::Str(name)])
+        } else {
+            equals(on, name, spoken(w@), quoted(w@))
+        },
         plain::Given::Macro(called) => macro_box(on, called, seq![Value::Str(name)]),
         plain::Given::Unread(written) => says_so(
             on.env,
@@ -566,7 +581,7 @@ pub open spec fn unescaped(s: Text) -> Text
 
 /// A word or a phrase, in any case.
 pub open spec fn word(on: On, written: Text) -> bool {
-    // not measured: `\*`.
+    // `\*` is a `*` (#5244): `unescaped` drops the backslash before the `*`s are read.
     worded(on, unescaped(unquoted(written)), Case::Ascii)
 }
 
@@ -841,9 +856,11 @@ pub ghost enum Unit {
     Months(int),
 }
 
-/// The units that are read, and their spellings (page "Time modifiers"). Quarters,
+/// The units that are read, and their spellings (page "Time modifiers"), in any case of
+/// A to Z: `-1D` is `-1d`, `-1M` a minute, `-1Mon` a month (#5244, measured). Quarters,
 /// days of the week and what is below a second are Splunk's to say.
 pub open spec fn unit(s: Text) -> Option<Unit> {
+    let s = fold(Case::Ascii, s);
     if s == "s"@ || s == "sec"@ || s == "secs"@ || s == "second"@ || s == "seconds"@ {
         Some(Unit::Fixed(nanos()))
     } else if s == "m"@ || s == "min"@ || s == "mins"@ || s == "minute"@ || s == "minutes"@ {
@@ -909,11 +926,11 @@ pub open spec fn snapped(zone: Text, at: int, to: Text) -> Option<int> {
     }
 }
 
-/// How many small letters stand at the start of a text.
+/// How many letters, A to Z in either case, stand at the start of a text.
 pub open spec fn run(s: Text) -> nat
     decreases s.len(),
 {
-    if s.len() > 0 && 'a' <= s[0] && s[0] <= 'z' {
+    if s.len() > 0 && ('a' <= s[0] && s[0] <= 'z' || 'A' <= s[0] && s[0] <= 'Z') {
         1 + run(s.skip(1))
     } else {
         0
@@ -921,10 +938,11 @@ pub open spec fn run(s: Text) -> nat
 }
 
 /// A relative time from an instant: offsets, each a sign, an amount and a unit
-/// (`-5d`, and `-h` for one hour), and one snap (`@d`), read from the left, so that
+/// (`-5d`, and `-h` for one hour), and snaps (`@d`, and several: `@d@h`), each read from
+/// the left, so that
 /// "the offset is applied first, then the snap", and `@d-2h` moves after it (page
 /// "Time modifiers").
-pub open spec fn relative(on: On, s: Text, at: int, has_snap: bool) -> Option<int>
+pub open spec fn relative(on: On, s: Text, at: int) -> Option<int>
     decreases s.len(),
 {
     if s.len() == 0 {
@@ -948,7 +966,7 @@ pub open spec fn relative(on: On, s: Text, at: int, has_snap: bool) -> Option<in
         match unit(name) {
             Some(by) => match moved(on, at, by, signed) {
                 Some(next) => if rest.len() < s.len() {
-                    relative(on, rest, next, has_snap)
+                    relative(on, rest, next)
                 } else {
                     None
                 },
@@ -956,13 +974,13 @@ pub open spec fn relative(on: On, s: Text, at: int, has_snap: bool) -> Option<in
             },
             None => None,
         }
-    } else if s[0] == '@' && !has_snap {
+    } else if s[0] == '@' {
         let body = s.skip(1);
         let length = run(body) as int;
         let rest = body.skip(length);
         match snapped(zone_of(on), at, body.take(length)) {
             Some(next) => if rest.len() < s.len() {
-                relative(on, rest, next, true)
+                relative(on, rest, next)
             } else {
                 None
             },
@@ -990,11 +1008,26 @@ pub open spec fn seconds_off(s: Text) -> Option<int> {
     }
 }
 
+/// A value without the white space at its end, as Rust's `char::is_whitespace` has it:
+/// the space, the tab, the line ends and the others.
+pub open spec fn without_white_behind(s: Text) -> Text
+    decreases s.len(),
+{
+    if s.len() > 0 && is_white_space(s.last()) {
+        without_white_behind(s.drop_last())
+    } else {
+        s
+    }
+}
+
 /// The instant, in nanoseconds, that a value of a word of the window stands for: `now`,
 /// a whole number of seconds since the epoch, seconds with a sign, or offsets and a
 /// snap. None for every other value, which is Splunk's to say (exact times, fractions,
-/// `@w`, `@q`, months in an offset), also where it was measured.
-pub open spec fn moment(on: On, s: Text) -> Option<int> {
+/// `@w`, `@q`, months in an offset), also where it was measured. White space behind the
+/// value is left out (`"-1d "` is `-1d`); with white space in front it is an error, and
+/// stays unread. `now` is in small letters only (#5244, measured).
+pub open spec fn moment(on: On, value: Text) -> Option<int> {
+    let s = without_white_behind(value);
     if s == "now"@ || s == "now()"@ {
         Some(to_second(on.now))
     } else if s.len() > 0 && leading(s) == s.len() {
@@ -1002,7 +1035,7 @@ pub open spec fn moment(on: On, s: Text) -> Option<int> {
     } else if seconds_off(s) is Some {
         Some(to_second(on.now) + seconds_off(s)->0 * nanos())
     } else if s.len() > 0 && (s[0] == '+' || s[0] == '-' || s[0] == '@') {
-        relative(on, s, to_second(on.now), false)
+        relative(on, s, to_second(on.now))
     } else {
         None
     }
