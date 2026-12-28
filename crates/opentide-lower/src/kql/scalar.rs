@@ -13,7 +13,7 @@ use super::searched::{self, TextOp};
 use super::texts::or_empty;
 use super::tree::{Argument, Call, Expr, Name, Of, Primary, Says, Set, Sign, Stands, Tabular};
 use super::types::{Table, Type};
-use super::{Held, Kql, arithmetic, compared};
+use super::{Held, Kql, arithmetic, calls, compared};
 use crate::form::{
     Aggregate, Argument as BoxArgument, Boxed, Constant, Keys, Predicate, Term, Via, Why,
 };
@@ -117,6 +117,7 @@ fn without_bang(written: &str) -> &str {
 /// The type that Kusto converts each element of a list or a table to: the
 /// tested value's, and a text beside a value of several types, but with `in`.
 /// Beside a guid they stay as they are.
+// unproved(pending #5243)
 fn element_type(how: &Membership, tested: Type) -> Option<Type> {
     match tested {
         Type::Dyn | Type::Unknown => (!matches!(how, Membership::Among)).then_some(Type::Str),
@@ -347,6 +348,7 @@ impl Kql<'_> {
     }
 
     /// `a == b`, `a has b`.
+    // unproved(pending #5243)
     fn comparison(
         &mut self,
         at: ByteSpan,
@@ -359,6 +361,14 @@ impl Kql<'_> {
         let right = self.term(right, row);
         let profile = self.s.profile;
         if let Some(how) = compared::relation(written, on_row(&left.0)) {
+            // A `decimal` is typed as a real, and Kusto writes `5` where a real is
+            // `5.0`: in a query with one, a text beside a real is a box.
+            let real_at_text = matches!((left.1, right.1), (Type::Str, Type::Real));
+            let right = if real_at_text && self.source.contains("decimal") {
+                (calls::untold_text(right.0), Type::Str)
+            } else {
+                right
+            };
             let test = compared::related(profile, how, left, right, written);
             return Expressed::Test(test);
         }

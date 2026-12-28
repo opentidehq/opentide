@@ -345,6 +345,7 @@ fn text_of_dynamic(profile: &Profile, of: Term, types: &[Type], number: usize) -
 
 /// `coalesce(a, b)`: an empty text is skipped too, of a string and of a dynamic
 /// value alike, and is what is left if all are.
+// unproved(pending #5243)
 pub(super) fn coalesced(terms: Vec<Term>, types: &[Type]) -> Option<(Term, Type)> {
     let ty = Type::one_of(types)?;
     if matches!(ty, Type::Str) {
@@ -354,32 +355,12 @@ pub(super) fn coalesced(terms: Vec<Term>, types: &[Type]) -> Option<(Term, Type)
     if !ty.is_loose() || terms.len() < 2 {
         return Some((Term::call("coalesce", terms), ty));
     }
-    // Where all are empty or null, a dynamic value gives its last as it is.
-    let last = terms[terms.len() - 1].again();
-    let first = Term::call("coalesce", terms).with("empty", true);
-    let of = if is_filled(&last) {
-        first
-    } else {
-        Term::call("coalesce", vec![first, last])
-    };
-    Some((of, ty))
-}
-
-/// Whether a constant is a null or an empty text.
-fn is_empty_or_null(of: &Json) -> bool {
-    match &of.kind {
-        Is::Null => true,
-        Is::Str(text) => text.is_empty(),
-        _ => false,
-    }
-}
-
-/// Whether a term is a constant that is neither null nor an empty text.
-fn is_filled(of: &Term) -> bool {
-    match of.as_constant() {
-        Some((value, _)) => !is_empty_or_null(value),
-        None => false,
-    }
+    // Where all are empty or null, a dynamic value gives its last as it is. Each
+    // is written once: a `coalesce` in a `coalesce` would else double at each.
+    let mut first = terms;
+    let last = first.pop()?;
+    let first = Term::call("coalesce", first).with("empty", true);
+    Some((Term::call("coalesce", vec![first, last]), ty))
 }
 
 /// `strcat_delim(by, a, b)`: the parts with the delimiter between each two.
@@ -392,6 +373,11 @@ pub(super) fn delimited(between: &Term, parts: Vec<Term>) -> Term {
         all.push(part);
     }
     Term::call("concat", all)
+}
+
+/// The text of a value that nothing here writes as Kusto does, a box.
+pub(super) fn untold_text(of: Term) -> Term {
+    not_lowered("tostring", vec![of])
 }
 
 /// A box for a call whose arguments are read already.
@@ -425,6 +411,7 @@ pub(super) fn rounded(
 }
 
 /// `bin(x, w)` and `floor(x, w)`.
+// unproved(pending #5243)
 pub(super) fn binned(
     profile: &Profile,
     name: &str,
@@ -472,6 +459,7 @@ pub(super) fn binned(
 }
 
 /// Whether a term is a constant number below zero.
+// unproved(pending #5243)
 fn is_below_zero(of: &Term) -> bool {
     match of.as_constant() {
         Some((value, _)) => match value.kind {
@@ -648,6 +636,7 @@ pub(super) fn date_difference(unit: &Term, to: Term, from: Term) -> Option<Term>
 
 /// What `datetime_diff` gives in a unit: Kusto counts weeks as a real, and
 /// every other unit as a long.
+// unproved(pending #5243)
 pub(super) fn difference_type(unit: &Term) -> Type {
     match text_of(unit) {
         Some(unit) if lowercased(unit).as_str() == "week" => Type::Real,

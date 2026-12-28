@@ -108,6 +108,7 @@ fn constant_as(term: &Term, to: Type) -> Option<Constant> {
 }
 
 /// A constant text as a constant of another type.
+// unproved(pending #5243)
 fn text_as(text: &str, to: Type) -> Option<Constant> {
     match to {
         Type::Time => Some(Constant::Time(literal::datetime(text)?)),
@@ -116,11 +117,26 @@ fn text_as(text: &str, to: Type) -> Option<Constant> {
         Type::Long => Some(Constant::Int(parsed_long(text)?)),
         Type::Bool => Some(Constant::Bool(bool_of(text)?)),
         Type::Guid if is_guid(text) => Some(Constant::Text(lowercased(text))),
+        Type::Guid if is_no_guid(text) => Some(Constant::Missing),
         _ => None,
     }
 }
 
+/// Whether Kusto reads no guid from a text: every way of writing one that it
+/// reads has 32 hexadecimal digits at least.
+// unproved(pending #5243)
+fn is_no_guid(text: &str) -> bool {
+    let mut digits: usize = 0;
+    for c in text.chars() {
+        if c.is_ascii_hexdigit() {
+            digits = digits.saturating_add(1);
+        }
+    }
+    digits < 32
+}
+
 /// Whether a text is a guid written with its dashes, in any letter case.
+// unproved(pending #5243)
 fn is_guid(text: &str) -> bool {
     let mut count = 0;
     for c in text.chars() {
@@ -169,18 +185,18 @@ pub(super) fn converts(from: Type, to: Type) -> bool {
 /// The values of a list as Kusto compares them with a value of a type: each
 /// element of a constant list, and each value of another type, as one of that
 /// type. Beside a text a null is left out.
+// unproved(pending #5243)
 pub(super) fn elements_as(
     profile: &Profile,
     values: Vec<(Term, Type)>,
     to: Type,
 ) -> Vec<(Term, Type)> {
-    let drops = matches!(to, Type::Str);
     let mut out = Vec::with_capacity(values.len());
     for (value, ty) in values {
-        if let Some(list) = elements_of_list(profile, &value, to, drops) {
+        if let Some(list) = elements_of_list(profile, &value, to) {
             put_list(list, to, &mut out);
-        } else if drops && is_null(&value) {
-            // A string is in no list for a null in it.
+        } else if is_dropped(&value, to) {
+            // It matches nothing.
         } else if converts(ty, to) {
             out.push((one_as(profile, value, ty, to), to));
         } else {
@@ -192,7 +208,8 @@ pub(super) fn elements_as(
 
 /// The elements of a constant list, each converted; `None` for any other value,
 /// and for a list that is of that type already.
-fn elements_of_list(profile: &Profile, of: &Term, to: Type, drops: bool) -> Option<Vec<Term>> {
+// unproved(pending #5243)
+fn elements_of_list(profile: &Profile, of: &Term, to: Type) -> Option<Vec<Term>> {
     let (value, None) = of.as_constant()? else {
         return None;
     };
@@ -203,7 +220,7 @@ fn elements_of_list(profile: &Profile, of: &Term, to: Type, drops: bool) -> Opti
     let mut changed = false;
     let mut i = 0;
     while i < all.len() {
-        if drops && matches!(all[i].kind, Is::Null) {
+        if is_left_out(&all[i], to) {
             changed = true;
         } else if let Some(made) = element_as(profile, &all[i], to) {
             elements.push(made);
@@ -229,7 +246,13 @@ fn element_as(profile: &Profile, of: &Json, to: Type) -> Option<Term> {
 }
 
 /// A value of a list as one of a type: a constant where that can be told here.
+// unproved(pending #5243)
 pub(super) fn one_as(profile: &Profile, term: Term, from: Type, to: Type) -> Term {
+    // A whole constant typed as a real, `toreal(5)`, is written as one: `5.0`.
+    let term = match (from, to, whole_of(&term)) {
+        (Type::Real, Type::Str, Some(whole)) => Term::constant(Constant::Real(real_from(whole))),
+        _ => term,
+    };
     let is_real = matches!((from, to), (Type::Real, Type::Str)) && term.as_constant().is_some();
     match cast_constant(&term, to) {
         Some(made) => Term::constant(made),
@@ -245,13 +268,15 @@ pub(super) fn one_as(profile: &Profile, term: Term, from: Type, to: Type) -> Ter
 
 /// The constant that a number or a `bool` is as another type, where the row of
 /// the pair would write an expression.
+// unproved(pending #5243)
 pub(super) fn cast_constant(of: &Term, to: Type) -> Option<Constant> {
     // A time and a duration are texts in a constant, which nothing here casts.
     let (value, _) = of.as_constant()?;
     match (&value.kind, to) {
         (Is::Null, Type::Str) => Some(Constant::Text(String::new())),
         (Is::Real(bits), Type::Str) => Some(Constant::Text(real_text(*bits)?)),
-        (Is::Real(bits), Type::Int | Type::Long) => Some(Constant::Int(whole_part(*bits)?)),
+        (Is::Real(bits), Type::Int) => Some(Constant::Int(whole_part(*bits)?)),
+        (Is::Real(bits), Type::Long) => Some(Constant::Int(long_part(*bits)?)),
         // The fraction is cut first, which `tobool` does not do.
         (Is::Real(bits), Type::Bool) => Some(Constant::Bool(real_of(*bits).abs() >= 1.0)),
         (Is::Bool(b), Type::Int | Type::Long | Type::Real) => Some(Constant::Int(i64::from(*b))),
@@ -265,7 +290,29 @@ fn real_of(bits: u64) -> f64 {
     f64::from_bits(bits)
 }
 
+/// A whole number as the nearest real.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "a real is what the value is typed as"
+)]
+// unproved(pending #5243)
+fn real_from(whole: i64) -> f64 {
+    whole as f64
+}
+
 /// A real number without its fraction, as far as the row `real::long` casts one.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "cutting the fraction is the conversion, and the bounds hold the rest"
+)]
+// unproved(pending #5243)
+fn long_part(bits: u64) -> Option<i64> {
+    let of = real_of(bits);
+    let fits = (-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&of);
+    fits.then_some(of as i64)
+}
+
+/// A real number without its fraction, as far as the row `real::int` casts one.
 #[expect(
     clippy::cast_possible_truncation,
     reason = "cutting the fraction is the conversion, and the bounds hold the rest"
@@ -306,9 +353,25 @@ fn put_list(elements: Vec<Term>, to: Type, out: &mut Vec<(Term, Type)>) {
     }
 }
 
-/// Whether a term is the constant null.
-fn is_null(of: &Term) -> bool {
-    matches!(of.as_constant(), Some((value, None)) if matches!(value.kind, Is::Null))
+/// Whether a value of a list matches nothing and is left out: a null beside a
+/// text, and beside a guid a text that is none. A null written beside a guid
+/// stays: it leaves `!in` unknown.
+// unproved(pending #5243)
+fn is_left_out(of: &Json, to: Type) -> bool {
+    match &of.kind {
+        Is::Null => matches!(to, Type::Str),
+        Is::Str(text) => matches!(to, Type::Guid) && is_no_guid(text),
+        _ => false,
+    }
+}
+
+/// [`is_left_out`] of a term that is a constant.
+// unproved(pending #5243)
+fn is_dropped(of: &Term, to: Type) -> bool {
+    match of.as_constant() {
+        Some((value, None)) => is_left_out(value, to),
+        _ => false,
+    }
 }
 
 /// [`has_null`] of values with their types.
@@ -500,6 +563,7 @@ fn is_past_one(number: &Term) -> bool {
 }
 
 /// `a[b]`: a member of a bag or an element of a list, by what the index is.
+// unproved(pending #5243)
 pub(super) fn element(profile: &Profile, object: Term, index: (Term, Type)) -> Term {
     let (index, ty) = index;
     if ty.is_loose() {
@@ -727,7 +791,7 @@ pub(super) fn without_flag(pattern: &str) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{real_text, whole_part};
+    use super::{is_no_guid, long_part, real_text, whole_part};
 
     #[test]
     fn a_real_is_written_without_an_exponent_where_kql_writes_none() {
@@ -755,6 +819,33 @@ mod tests {
             (-2_147_483_649.0, None),
         ] {
             assert_eq!(whole_part(f64::to_bits(of)), whole, "{of}");
+        }
+    }
+
+    #[test]
+    fn a_real_is_cut_to_a_long_as_far_as_one_goes() {
+        for (of, whole) in [
+            (3_000_000_000.5, Some(3_000_000_000)),
+            (-1.9, Some(-1)),
+            (-9_223_372_036_854_775_808.0, Some(i64::MIN)),
+            (9_223_372_036_854_775_808.0, None),
+            (f64::NAN, None),
+        ] {
+            assert_eq!(long_part(f64::to_bits(of)), whole, "{of}");
+        }
+    }
+
+    #[test]
+    fn a_text_is_surely_no_guid_only_where_no_way_of_writing_one_fits() {
+        for (text, none) in [
+            ("", true),
+            ("a", true),
+            ("74be27de-1e4e-49d9-b579-fe0b331d364", true),
+            ("74be27de1e4e49d9b579fe0b331d3642", false),
+            ("urn:uuid:74be27de-1e4e-49d9-b579-fe0b331d3642", false),
+            ("{0x1,0x2,0x3,{0x4,0x5,0x6,0x7,0x8,0x9,0xa,0xb}}", true),
+        ] {
+            assert_eq!(is_no_guid(text), none, "{text}");
         }
     }
 }

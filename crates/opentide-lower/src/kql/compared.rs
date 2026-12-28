@@ -7,7 +7,7 @@
 use vstd::prelude::*;
 
 use super::convert::{
-    begins, beside, cast_constant, converted, has_null, is_plain_value, one_as, texts_of,
+    begins, beside, cast_constant, converted, has_null, is_plain_value, one_as, text_of, texts_of,
 };
 use super::types::Type;
 use crate::form::{Choice, Constant, Op, Predicate, Term};
@@ -78,6 +78,7 @@ pub(super) fn related(
 
 /// Two values compared. A dynamic one is first converted to the other's type,
 /// and for `==` and `!=` the right side of two types to the left's.
+// unproved(pending #5243)
 fn compared(
     profile: &Profile,
     left: (Term, Type),
@@ -104,7 +105,9 @@ fn compared(
             Truth::False
         };
         let test = Predicate::test(left, op, vec![right], given);
-        if matches!(lt, Type::Str) || matches!(rt, Type::Str) {
+        // A text beside a guid is read as one, and is null where it is none.
+        let text_at_right = matches!(rt, Type::Str) && !matches!(lt, Type::Guid);
+        if matches!(lt, Type::Str) || text_at_right {
             test
         } else {
             test.both_missing(Truth::Unknown)
@@ -123,6 +126,7 @@ fn compared(
 /// A real at the right of `==` or `!=` is read as a whole number or a `bool` at
 /// the left is: `5 == 5.5` and `true == 0.5` hold, `5.5 == 5` does not. A
 /// constant with no whole number stays, and equals none.
+// unproved(pending #5243)
 fn real_read_as(profile: &Profile, left: Type, right: (Term, Type)) -> (Term, Type) {
     let (right, rt) = right;
     if !matches!(rt, Type::Real) {
@@ -186,6 +190,7 @@ fn year_one() -> Term {
 }
 
 /// The two sides, one converted where their types differ.
+// unproved(pending #5243)
 fn alike(
     profile: &Profile,
     left: (Term, Type),
@@ -203,8 +208,8 @@ fn alike(
     } else if matches!(lt, Type::Str) && !equality {
         // Kusto refuses an order of a text and another type.
         (converted(profile, left, lt, beside(rt)), right)
-    } else if matches!(lt, Type::Str) && matches!(rt, Type::Guid) {
-        // A guid is its text in lower case already.
+    } else if matches!(lt, Type::Str) && matches!(rt, Type::Guid) && text_of(&right).is_some() {
+        // A guid that is written is its text in lower case already.
         (left, right)
     } else if matches!(lt, Type::Str) {
         // `s == 5` compares the texts: `"05"` is not it.
@@ -220,6 +225,7 @@ fn alike(
 
 /// What a text or a dynamic value at the right is read as, beside a value of a
 /// type at the left: a guid's is a guid, in any letter case.
+// unproved(pending #5243)
 fn read_beside(ty: Type) -> Type {
     if matches!(ty, Type::Guid) {
         Type::Guid

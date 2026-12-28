@@ -601,6 +601,7 @@ impl Kql<'_> {
     }
 
     /// `datetime_diff(unit, to, from)`.
+    // unproved(pending #5243)
     fn datetime_diff(&mut self, args: &[&Expr], row: &mut Row<'_>) -> Option<Expressed> {
         if args.len() != 3 {
             return None;
@@ -681,6 +682,7 @@ impl Kql<'_> {
     }
 
     /// The arguments of a call, each read as the row of the name asks.
+    // unproved(pending #5243)
     fn passed(
         &mut self,
         name: &str,
@@ -713,6 +715,7 @@ impl Kql<'_> {
     }
 
     /// A call by the profile's row of the name, or a box.
+    // unproved(pending #5243)
     fn by_row(&mut self, name: &str, args: &[&Expr], row: &mut Row<'_>) -> Expressed {
         let profile = self.s.profile;
         let found = rows::row_of(profile, "function", name, args.len());
@@ -736,6 +739,7 @@ impl Kql<'_> {
 
     /// The term that the profile's row of a function makes of arguments. A name
     /// that neither the profile nor the catalogue has is not resolved.
+    // unproved(pending #5243)
     fn function_row(&mut self, name: &str, given: Vec<Given>) -> Term {
         let found = rows::row_of(self.s.profile, "function", name, given.len());
         let why = if found.is_some() || self.in_catalogue(name) {
