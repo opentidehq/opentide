@@ -9,6 +9,10 @@ use opentide_mir::Kind as Is;
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::fold;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Text;
 use vstd::prelude::*;
 
 use super::literal;
@@ -18,6 +22,8 @@ use super::meaning::Asked;
 use super::meaning::values::{as_written, asks, converted as value_converted, counted};
 #[cfg(verus_keep_ghost)]
 use super::own::constant_in;
+#[cfg(verus_keep_ghost)]
+use super::texts::reads::{constant_int, constant_text};
 use super::rows::{given, made, of_row};
 use super::types::Type;
 use crate::form::{
@@ -31,6 +37,8 @@ use crate::profile::Profile;
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::{Comes, worth_any};
 use crate::words::{Case, Truth};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::Case as FoldCase;
 
 /// A name in two parts: `string::long`.
 #[verus_spec(r =>
@@ -80,6 +88,12 @@ fn parsed_long(text: &str) -> Option<i64> {
 }
 
 /// A text with the letters of ASCII in lower case.
+// STUB: for the steps' proof (kql/calls.rs, kql/texts.rs); proved with convert.rs.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r@ == fold(FoldCase::Ascii, text@),
+)]
 pub(super) fn lowercased(text: &str) -> String {
     text.to_ascii_lowercase()
 }
@@ -465,6 +479,13 @@ pub(super) fn as_text(of: &Json) -> Option<&str> {
 }
 
 /// The constant text of a term, where it is one.
+// STUB: for the steps' proof (kql/calls.rs, kql/texts.rs); proved with convert.rs.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r matches Some(t) ==> constant_text(*term) == Some(t@),
+        r is None ==> constant_text(*term) is None,
+)]
 pub(super) fn text_of(term: &Term) -> Option<&str> {
     match term.as_constant() {
         Some((value, None)) => as_text(value),
@@ -473,6 +494,13 @@ pub(super) fn text_of(term: &Term) -> Option<&str> {
 }
 
 /// The whole number a term is, where it is one.
+// STUB: for the steps' proof (kql/calls.rs, kql/texts.rs); proved with convert.rs.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r matches Some(n) ==> constant_int(*term) == Some(n as int),
+        r is None ==> constant_int(*term) is None,
+)]
 pub(super) fn whole_of(term: &Term) -> Option<i64> {
     match term.as_constant() {
         Some((value, None)) => match value.kind {
@@ -810,6 +838,13 @@ pub(super) fn one_row() -> Plan {
 }
 
 /// A pattern without the `(?i)` before it.
+// STUB: for the steps' proof (kql/calls.rs, kql/texts.rs); proved with convert.rs.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r matches Some(rest) ==> pattern@ == "(?i)"@ + rest@,
+        r is None ==> !(exists|rest: Text| pattern@ == #[trigger] ("(?i)"@ + rest)),
+)]
 pub(super) fn without_flag(pattern: &str) -> Option<&str> {
     pattern.strip_prefix("(?i)")
 }

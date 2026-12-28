@@ -1,0 +1,387 @@
+//! What the steps of `texts` and of the dates in `calls` rest on: the constant
+//! that a term writes, and how the calls that are made there are read.
+use opentide_semantics::canonical::{get, member};
+use opentide_semantics::env::{Fate, Scope, Stop, each};
+use opentide_semantics::form;
+use opentide_semantics::json as formal;
+use opentide_semantics::meaning::World;
+use opentide_semantics::alike::lemma_word;
+use opentide_semantics::module as means;
+use opentide_semantics::module::CaptureGroup;
+use opentide_semantics::words::{Case, Dialect, NoMatch};
+use opentide_semantics::value::{Text, Value, one};
+use vstd::prelude::*;
+
+use crate::called::{lemma_called, lemma_calls, lemma_option, made_call};
+use crate::form::{Term, Value as _};
+use crate::made::{Reads as _, put_in};
+use crate::made::{call_json, each as each_written, lemma_read_term, says_function, says_term};
+use crate::told::lemma_each;
+use crate::told::outcomes::drafts::{lemma_call_worth_any, lemma_wider_worth_any};
+use crate::told::outcomes::{Comes, called, comes, lemma_plain_comes, no_own, of_each, worth_any};
+
+macro_rules! each_reveal {
+    () => { verus_proof_expr! {{ reveal_strlit("lower"); reveal_strlit("upper"); reveal_strlit("length"); reveal_strlit("substring"); reveal_strlit("concat"); reveal_strlit("trim"); reveal_strlit("replace"); reveal_strlit("capture"); reveal_strlit("split"); reveal_strlit("join"); reveal_strlit("truncate"); reveal_strlit("cast"); reveal_strlit("add"); reveal_strlit("subtract"); reveal_strlit("multiply"); reveal_strlit("divide"); reveal_strlit("modulo"); reveal_strlit("abs"); reveal_strlit("floor"); reveal_strlit("ceil"); reveal_strlit("sqrt"); reveal_strlit("log"); reveal_strlit("pow"); reveal_strlit("round"); reveal_strlit("least"); reveal_strlit("greatest"); reveal_strlit("coalesce"); reveal_strlit("bin"); reveal_strlit("date_diff"); reveal_strlit("date_part"); reveal_strlit("format_time"); reveal_strlit("parse_time"); reveal_strlit("format_number"); reveal_strlit("parse_json"); reveal_strlit("to_json"); reveal_strlit("get"); reveal_strlit("list"); reveal_strlit("size"); reveal_strlit("list_distinct"); reveal_strlit("list_sort"); reveal_strlit("list_sum"); reveal_strlit("list_concat"); reveal_strlit("list_zip"); reveal_strlit("reverse"); reveal_strlit("bit_and"); reveal_strlit("bit_or"); reveal_strlit("bit_xor"); reveal_strlit("sin"); reveal_strlit("cos"); reveal_strlit("tan"); reveal_strlit("asin"); reveal_strlit("acos"); reveal_strlit("atan"); reveal_strlit("exp"); reveal_strlit("atan2"); reveal_strlit("type_of"); reveal_strlit("index_of"); reveal_strlit("slice"); reveal_strlit("entries"); reveal_strlit("list_map"); reveal_strlit("list_filter"); reveal_strlit("url_decode"); reveal_strlit("base64_decode"); reveal_strlit("hex_decode"); reveal_strlit("hash"); reveal_strlit("args"); reveal_strlit("lists"); reveal_strlit("field"); reveal_strlit("const"); reveal_strlit("row"); reveal_strlit("unit"); reveal_strlit("case"); reveal_strlit("dialect"); reveal_strlit("flags"); reveal_strlit("first"); reveal_strlit("pattern"); reveal_strlit("group"); reveal_strlit("no_match"); reveal_strlit("all"); reveal_strlit("max"); reveal_strlit("empty"); reveal_strlit("part"); reveal_strlit("zone"); reveal_strlit("count"); reveal_strlit("format"); reveal_strlit("on_fail"); reveal_strlit("missing"); }} };
+}
+
+pub(in crate::kql) use each_reveal;
+
+verus! {
+
+// ------------------------------------------------------------------ constants
+/// The text that a term writes as a constant, without a type.
+pub(in crate::kql) open spec fn constant_text(of: Term) -> Option<Text> {
+    match (get(of.formal(), "const"@), get(of.formal(), "type"@)) {
+        (Some(formal::Json::Str(s)), Some(formal::Json::Str(_))) => None,
+        (Some(formal::Json::Str(s)), _) => Some(s),
+        _ => None,
+    }
+}
+
+/// The whole number that a term writes as a constant.
+pub(in crate::kql) open spec fn constant_int(of: Term) -> Option<int> {
+    match (get(of.formal(), "const"@), get(of.formal(), "type"@)) {
+        (Some(formal::Json::Int(n)), Some(formal::Json::Str(_))) => None,
+        (Some(formal::Json::Int(n)), _) => Some(n),
+        _ => None,
+    }
+}
+
+/// Whether each value that may come is a text. A module's functions of texts
+/// give nothing for nothing, where KQL takes it for "".
+pub(in crate::kql) open spec fn texts(may: Comes) -> bool {
+    forall|f: Fate<Value>| #[trigger] may(f) ==> (f matches Ok(v) ==> one(v) is Str)
+}
+
+// ------------------------------------------------------------------ calls
+/// A call of a core function comes to whatever `more` has of each outcome of
+/// its function.
+pub(in crate::kql) proof fn lemma_comes_through(
+    w: World,
+    r: Term,
+    f: means::Function,
+    args: Seq<Term>,
+    at: Scope,
+    may: Seq<Comes>,
+    more: Comes,
+)
+    requires
+        no_own(f),
+        made_call(r, f, args),
+        args.len() == may.len(),
+        forall|i: int| 0 <= i < args.len() ==> worth_any(w, #[trigger] args[i], at, may[i]),
+        forall|out: Fate<Value>| #[trigger] of_each(may, called(w.env, f, false))(out) ==> more(out),
+    ensures
+        worth_any(w, r, at, more),
+{
+    lemma_call_worth_any(w, r, f, false, args, at, may);
+    lemma_wider_worth_any(w, r, at, of_each(may, called(w.env, f, false)), more);
+}
+
+/// Of two parts: the first stop, or both values.
+pub(in crate::kql) proof fn lemma_two(fates: Seq<Fate<Value>>)
+    requires
+        fates.len() == 2,
+    ensures
+        each(fates.len(), |i: int| fates[i]) == (match (fates[0], fates[1]) {
+            (Err(stop), _) => Err::<Seq<Value>, Stop>(stop),
+            (_, Err(stop)) => Err(stop),
+            (Ok(a), Ok(b)) => Ok(seq![a, b]),
+        }),
+{
+    reveal_with_fuel(each, 3);
+    let f = |i: int| fates[i];
+    assert(f(0) == fates[0] && f(1) == fates[1]);
+    if let (Ok(a), Ok(b)) = (fates[0], fates[1]) {
+        assert(Seq::<Value>::empty().push(a).push(b) =~= seq![a, b]);
+    }
+}
+
+/// Of three.
+pub(in crate::kql) proof fn lemma_three(fates: Seq<Fate<Value>>)
+    requires
+        fates.len() == 3,
+    ensures
+        each(fates.len(), |i: int| fates[i]) == (match (fates[0], fates[1], fates[2]) {
+            (Err(stop), _, _) => Err::<Seq<Value>, Stop>(stop),
+            (_, Err(stop), _) => Err(stop),
+            (_, _, Err(stop)) => Err(stop),
+            (Ok(a), Ok(b), Ok(c)) => Ok(seq![a, b, c]),
+        }),
+{
+    reveal_with_fuel(each, 4);
+    let f = |i: int| fates[i];
+    assert(f(0) == fates[0] && f(1) == fates[1] && f(2) == fates[2]);
+    if let (Ok(a), Ok(b), Ok(c)) = (fates[0], fates[1], fates[2]) {
+        assert(Seq::<Value>::empty().push(a).push(b).push(c) =~= seq![a, b, c]);
+    }
+}
+
+/// Of one.
+pub(in crate::kql) proof fn lemma_single(fates: Seq<Fate<Value>>)
+    requires
+        fates.len() == 1,
+    ensures
+        each(fates.len(), |i: int| fates[i]) == (match fates[0] {
+            Err(stop) => Err::<Seq<Value>, Stop>(stop),
+            Ok(a) => Ok(seq![a]),
+        }),
+{
+    reveal_with_fuel(each, 2);
+    let f = |i: int| fates[i];
+    assert(f(0) == fates[0]);
+    if let Ok(a) = fates[0] {
+        assert(Seq::<Value>::empty().push(a) =~= seq![a]);
+    }
+}
+
+// ------------------------------------------------------------------ how calls are read
+/// A call of `split`.
+pub(in crate::kql) proof fn lemma_made_split(r: Term, args: Seq<Term>)
+    requires
+        r.formal() == call_json("split"@, each_written(args)),
+    ensures
+        made_call(r, means::Function::Split, args),
+{
+    each_reveal!();
+    lemma_calls("split"@, each_written(args));
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == means::Function::Split
+        && crate::made::terms_say(each_written(args), xs)) by {
+        let deep = lemma_called(r.formal(), "split"@, each_written(args), x);
+        reveal(form::function_form);
+    }
+}
+
+/// A call of `add`.
+pub(in crate::kql) proof fn lemma_made_add(r: Term, args: Seq<Term>)
+    requires
+        r.formal() == call_json("add"@, each_written(args)),
+    ensures
+        made_call(r, means::Function::Add, args),
+{
+    each_reveal!();
+    lemma_calls("add"@, each_written(args));
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == means::Function::Add
+        && crate::made::terms_say(each_written(args), xs)) by {
+        let deep = lemma_called(r.formal(), "add"@, each_written(args), x);
+        reveal(form::function_form);
+    }
+}
+
+/// A call of `multiply`.
+pub(in crate::kql) proof fn lemma_made_multiply(r: Term, args: Seq<Term>)
+    requires
+        r.formal() == call_json("multiply"@, each_written(args)),
+    ensures
+        made_call(r, means::Function::Multiply, args),
+{
+    each_reveal!();
+    lemma_calls("multiply"@, each_written(args));
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == means::Function::Multiply
+        && crate::made::terms_say(each_written(args), xs)) by {
+        let deep = lemma_called(r.formal(), "multiply"@, each_written(args), x);
+        reveal(form::function_form);
+    }
+}
+
+/// A call of `list`.
+pub(in crate::kql) proof fn lemma_made_list(r: Term, args: Seq<Term>)
+    requires
+        r.formal() == call_json("list"@, each_written(args)),
+    ensures
+        made_call(r, means::Function::List, args),
+{
+    each_reveal!();
+    lemma_calls("list"@, each_written(args));
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == means::Function::List
+        && crate::made::terms_say(each_written(args), xs)) by {
+        let deep = lemma_called(r.formal(), "list"@, each_written(args), x);
+        reveal(form::function_form);
+    }
+}
+
+/// A call of `get`.
+pub(in crate::kql) proof fn lemma_made_get(r: Term, args: Seq<Term>)
+    requires
+        r.formal() == call_json("get"@, each_written(args)),
+    ensures
+        made_call(r, means::Function::Get, args),
+{
+    each_reveal!();
+    lemma_calls("get"@, each_written(args));
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == means::Function::Get
+        && crate::made::terms_say(each_written(args), xs)) by {
+        let deep = lemma_called(r.formal(), "get"@, each_written(args), x);
+        reveal(form::function_form);
+    }
+}
+
+/// A call of `slice`.
+pub(in crate::kql) proof fn lemma_made_slice(r: Term, args: Seq<Term>)
+    requires
+        r.formal() == call_json("slice"@, each_written(args)),
+    ensures
+        made_call(r, means::Function::Slice, args),
+{
+    each_reveal!();
+    lemma_calls("slice"@, each_written(args));
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == means::Function::Slice
+        && crate::made::terms_say(each_written(args), xs)) by {
+        let deep = lemma_called(r.formal(), "slice"@, each_written(args), x);
+        reveal(form::function_form);
+    }
+}
+
+/// A call of `greatest`.
+pub(in crate::kql) proof fn lemma_made_greatest(r: Term, args: Seq<Term>)
+    requires
+        r.formal() == call_json("greatest"@, each_written(args)),
+    ensures
+        made_call(r, means::Function::Greatest, args),
+{
+    each_reveal!();
+    lemma_calls("greatest"@, each_written(args));
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == means::Function::Greatest
+        && crate::made::terms_say(each_written(args), xs)) by {
+        let deep = lemma_called(r.formal(), "greatest"@, each_written(args), x);
+        reveal(form::function_form);
+    }
+}
+
+/// A call of `coalesce` without options.
+pub(in crate::kql) proof fn lemma_made_coalesce(r: Term, args: Seq<Term>)
+    requires
+        r.formal() == call_json("coalesce"@, each_written(args)),
+    ensures
+        made_call(r, means::Function::Coalesce { empty: means::Choice::Set(false) }, args),
+{
+    each_reveal!();
+    lemma_calls("coalesce"@, each_written(args));
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == (means::Function::Coalesce {
+        empty: means::Choice::Set(false),
+    }) && crate::made::terms_say(each_written(args), xs)) by {
+        let deep = lemma_called(r.formal(), "coalesce"@, each_written(args), x);
+        reveal(form::function_form);
+        reveal(form::coalesce_form);
+    }
+}
+
+/// A call of `replace` of texts.
+pub(in crate::kql) proof fn lemma_made_replace_text(first: Term, r: Term, args: Seq<Term>)
+    requires
+        first.formal() == call_json("replace"@, each_written(args)),
+        put_in(first.formal(), "case"@, Case::Exact.formal(), r.formal()),
+    ensures
+        made_call(r, (means::Function::Replace { dialect: None, case: means::Choice::Set(Case::Exact), first: means::Choice::Set(false) }), args),
+{
+    each_reveal!();
+    reveal_strlit("replace");
+    Case::Exact.lemma_reads();
+    lemma_calls("replace"@, each_written(args));
+    lemma_option(first.formal(), "replace"@, each_written(args), "case"@, Case::Exact.formal(), r.formal());
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == (means::Function::Replace { dialect: None, case: means::Choice::Set(Case::Exact), first: means::Choice::Set(false) })
+        && crate::made::terms_say(each_written(args), xs)) by {
+        let deep = lemma_called(r.formal(), "replace"@, each_written(args), x);
+        reveal(form::function_form);
+        reveal(form::replace_form);
+    }
+}
+
+/// A call of `replace` of a pattern.
+pub(in crate::kql) proof fn lemma_made_replace_regex(first: Term, m0: Term, r: Term, args: Seq<Term>, case_of: Case)
+    requires
+        first.formal() == call_json("replace"@, each_written(args)),
+        put_in(first.formal(), "dialect"@, Dialect::Re2.formal(), m0.formal()),
+        put_in(m0.formal(), "case"@, case_of.formal(), r.formal()),
+    ensures
+        made_call(r, (means::Function::Replace { dialect: Some((means::Choice::Set(Dialect::Re2), Seq::empty())), case: means::Choice::Set(case_of), first: means::Choice::Set(false) }), args),
+{
+    each_reveal!();
+    reveal_strlit("replace");
+    Dialect::Re2.lemma_reads();
+    case_of.lemma_reads();
+    lemma_calls("replace"@, each_written(args));
+    lemma_option(first.formal(), "replace"@, each_written(args), "dialect"@, Dialect::Re2.formal(), m0.formal());
+    lemma_option(m0.formal(), "replace"@, each_written(args), "case"@, case_of.formal(), r.formal());
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == (means::Function::Replace { dialect: Some((means::Choice::Set(Dialect::Re2), Seq::empty())), case: means::Choice::Set(case_of), first: means::Choice::Set(false) })
+        && crate::made::terms_say(each_written(args), xs)) by {
+        let deep = lemma_called(r.formal(), "replace"@, each_written(args), x);
+        reveal(form::function_form);
+        reveal(form::replace_form);
+    }
+}
+
+/// A call of `capture` of one group.
+pub(in crate::kql) proof fn lemma_made_capture(first: Term, m0: Term, m1: Term, m2: Term, r: Term, args: Seq<Term>, pattern: &str, case_of: Case, group: int)
+    requires
+        first.formal() == call_json("capture"@, each_written(args)),
+        put_in(first.formal(), "pattern"@, formal::Json::Str(pattern@), m0.formal()),
+        put_in(m0.formal(), "dialect"@, Dialect::Re2.formal(), m1.formal()),
+        put_in(m1.formal(), "case"@, case_of.formal(), m2.formal()),
+        put_in(m2.formal(), "group"@, formal::Json::Int(group), r.formal()),
+        0 <= group,
+    ensures
+        made_call(r, (means::Function::Capture { pattern: pattern@, dialect: means::Choice::Set(Dialect::Re2), case: means::Choice::Set(case_of), flags: Seq::empty(), group: Some(CaptureGroup::Number(group as nat)), no_match: means::Choice::Set(NoMatch::Missing), all: means::Choice::Set(false), max: None }), args),
+{
+    each_reveal!();
+    reveal_strlit("capture");
+    Dialect::Re2.lemma_reads();
+    case_of.lemma_reads();
+    lemma_calls("capture"@, each_written(args));
+    lemma_option(first.formal(), "capture"@, each_written(args), "pattern"@, formal::Json::Str(pattern@), m0.formal());
+    lemma_option(m0.formal(), "capture"@, each_written(args), "dialect"@, Dialect::Re2.formal(), m1.formal());
+    lemma_option(m1.formal(), "capture"@, each_written(args), "case"@, case_of.formal(), m2.formal());
+    lemma_option(m2.formal(), "capture"@, each_written(args), "group"@, formal::Json::Int(group), r.formal());
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == (means::Function::Capture { pattern: pattern@, dialect: means::Choice::Set(Dialect::Re2), case: means::Choice::Set(case_of), flags: Seq::empty(), group: Some(CaptureGroup::Number(group as nat)), no_match: means::Choice::Set(NoMatch::Missing), all: means::Choice::Set(false), max: None })
+        && crate::made::terms_say(each_written(args), xs)) by {
+        let deep = lemma_called(r.formal(), "capture"@, each_written(args), x);
+        reveal(form::function_form);
+        reveal(form::capture_form);
+    }
+}
+
+/// A call of `capture` of every match.
+pub(in crate::kql) proof fn lemma_made_capture_all(first: Term, m0: Term, m1: Term, m2: Term, m3: Term, r: Term, args: Seq<Term>, pattern: &str, case_of: Case, group: int)
+    requires
+        first.formal() == call_json("capture"@, each_written(args)),
+        put_in(first.formal(), "pattern"@, formal::Json::Str(pattern@), m0.formal()),
+        put_in(m0.formal(), "dialect"@, Dialect::Re2.formal(), m1.formal()),
+        put_in(m1.formal(), "case"@, case_of.formal(), m2.formal()),
+        put_in(m2.formal(), "group"@, formal::Json::Int(group), m3.formal()),
+        put_in(m3.formal(), "all"@, formal::Json::Bool(true), r.formal()),
+        0 <= group,
+    ensures
+        made_call(r, (means::Function::Capture { pattern: pattern@, dialect: means::Choice::Set(Dialect::Re2), case: means::Choice::Set(case_of), flags: Seq::empty(), group: Some(CaptureGroup::Number(group as nat)), no_match: means::Choice::Set(NoMatch::Missing), all: means::Choice::Set(true), max: None }), args),
+{
+    each_reveal!();
+    reveal_strlit("capture");
+    Dialect::Re2.lemma_reads();
+    case_of.lemma_reads();
+    lemma_word(true, formal::Json::Bool(true));
+    lemma_calls("capture"@, each_written(args));
+    lemma_option(first.formal(), "capture"@, each_written(args), "pattern"@, formal::Json::Str(pattern@), m0.formal());
+    lemma_option(m0.formal(), "capture"@, each_written(args), "dialect"@, Dialect::Re2.formal(), m1.formal());
+    lemma_option(m1.formal(), "capture"@, each_written(args), "case"@, case_of.formal(), m2.formal());
+    lemma_option(m2.formal(), "capture"@, each_written(args), "group"@, formal::Json::Int(group), m3.formal());
+    lemma_option(m3.formal(), "capture"@, each_written(args), "all"@, formal::Json::Bool(true), r.formal());
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == (means::Function::Capture { pattern: pattern@, dialect: means::Choice::Set(Dialect::Re2), case: means::Choice::Set(case_of), flags: Seq::empty(), group: Some(CaptureGroup::Number(group as nat)), no_match: means::Choice::Set(NoMatch::Missing), all: means::Choice::Set(true), max: None })
+        && crate::made::terms_say(each_written(args), xs)) by {
+        let deep = lemma_called(r.formal(), "capture"@, each_written(args), x);
+        reveal(form::function_form);
+        reveal(form::capture_form);
+    }
+}
+
+} // verus!
