@@ -7,8 +7,8 @@ use opentide_esql::Catalog;
 use opentide_esql::reading::{Expr, Says, Sign};
 use opentide_mir::Kind as Is;
 #[cfg(verus_keep_ghost)]
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
