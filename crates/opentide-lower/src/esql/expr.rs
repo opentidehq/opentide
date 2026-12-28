@@ -944,7 +944,6 @@ pub open spec fn open_name(name: Text, field: Option<Text>) -> Text {
 
 } // verus!
 /// Whether a name after `::` is one of the conversions' types.
-// unproved(library): the catalog of the types.
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures

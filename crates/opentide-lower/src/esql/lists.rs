@@ -1,7 +1,7 @@
 //! The functions of lists that have code: `GREATEST`, `LEAST`, `MV_UNION`,
 //! `MV_SORT` and `MV_SLICE`.
 //!
-//! Verus: proved, in `lists_proof`.
+//! Verus: proved in #5242
 
 use opentide_esql::reading::Expr;
 

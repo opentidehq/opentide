@@ -1,4 +1,4 @@
-//! Verus: the list that `once::mapped_one` takes out of a term begins with the
+//! The list that `once::mapped_one` takes out of a term begins with the
 //! term's value. The term is read from the list's reading, so what stops the one
 //! from being read stops the other.
 
