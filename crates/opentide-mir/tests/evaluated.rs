@@ -281,6 +281,89 @@ fn an_answer_that_names_no_tokenizer_does_not_fit() {
     assert_eq!(rows(&json!({"value": 3})), Err("fit cut".to_owned()));
 }
 
+/// "`evaluate` MUST refuse it by name": a pattern that is not read, wherever the
+/// module writes it, and also where no row reaches it.
+#[test]
+fn a_pattern_that_is_not_read_is_refused_where_no_row_reaches_it() {
+    let bad = r"\pL\pN";
+    let source = json!({"node": "source", "name": "events"});
+    // A filter that no row gets past.
+    let none = json!({"node": "filter", "input": source, "where": {"lit": false}});
+    let module = |main: Json| {
+        json!({"mir": "1.0", "language": "test", "profile": "test/1", "alert": null,
+            "plans": {"main": main}})
+    };
+    let test = |dialect: Json, values: Json| {
+        module(json!({"node": "filter", "input": none, "where": {
+            "test": {"field": "u"}, "op": "regex", "dialect": dialect, "case": "simple",
+            "span": "part", "missing": false, "values": [values],
+        }}))
+    };
+    let set = |term: Json| module(json!({"node": "map", "input": none, "set": [["v", term]]}));
+    let open = |of: Json| json!({"open": of, "id": "x", "reason": "nobody measured it"});
+    let constant = json!({"const": bad});
+    let tried = [
+        ("a test", test(json!("rust"), constant.clone())),
+        (
+            "a candidate",
+            test(json!("rust"), open(json!([{"const": "a"}, constant]))),
+        ),
+        (
+            "a branch",
+            test(
+                json!("rust"),
+                json!({"choose": [[{"lit": false}, constant]], "else": {"const": "a"}}),
+            ),
+        ),
+        (
+            "a capture",
+            set(
+                json!({"call": "capture", "args": [{"field": "u"}], "pattern": bad,
+                "dialect": "rust", "case": "simple"}),
+            ),
+        ),
+        (
+            "a replacement",
+            set(
+                json!({"call": "replace", "dialect": "rust", "case": "simple", "first": false,
+                "args": [{"field": "u"}, constant, {"const": ""}]}),
+            ),
+        ),
+        (
+            "before a box",
+            module(json!({"node": "filter",
+                "input": {"node": "filter", "input": source, "where": {"test": {
+                    "box": "unknown", "why": "closed", "args": [],
+                    "reads": "args", "on_failure": "missing", "same_answer": "always",
+                }, "op": "eq", "values": [{"const": true}], "missing": false}},
+                "where": {"test": {"field": "u"}, "op": "regex", "dialect": "rust",
+                    "case": "simple", "span": "part", "missing": false,
+                    "values": [constant]}})),
+        ),
+    ];
+    let trace = trace(&json!({"now": "2026-01-01T12:00:00Z", "events": [{
+        "id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"u": "a"},
+    }]}));
+    let said = |module: &Json| {
+        let module = read(&module.to_string()).unwrap_or_else(|why| {
+            let why: Vec<String> = why.iter().map(|p| format!("{p:?}")).collect();
+            panic!("{why:?}: {module}")
+        });
+        let env = environment(&json!({}), &json!({}), Picks::First);
+        let said = evaluate(&module, &trace, &env).map(drop);
+        said.map_err(|what| lacks(&what))
+    };
+    for (place, module) in tried {
+        assert_eq!(said(&module), Err(format!("pattern {bad}")), "{place}");
+    }
+    // A tokenizer is a pattern of `pcre`, read also where no test cuts by it.
+    let mut own = module(none.clone());
+    own["tokenizers"] = json!({"own": "("});
+    assert_eq!(said(&own), Err("pattern (".to_owned()));
+    // With no dialect the pattern means nothing yet, and no row asks for one.
+    assert_eq!(said(&test(open(json!("any")), constant)), Ok(()));
+}
+
 /// A module with an open `any` of the id `x` in each place that a typed answer
 /// is tried in.
 fn places() -> [(&'static str, Json); 14] {

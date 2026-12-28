@@ -77,21 +77,6 @@ struct Known {
 /// both results what the difference is in, and wants the reference's result.
 const KNOWN: &[Known] = &[
     Known {
-        name: "pattern-not-reached",
-        issue: "#4928",
-        why: "`evaluate` refuses a pattern it does not read only when it gets to it, where the \
-              text has \"MUST refuse it by name\"",
-        holds: |case, got| {
-            // It gives a result, or first misses a box further on.
-            got["lacks"].as_str().is_none_or(|l| l.starts_with("box "))
-                && case["outcomes"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .all(|o| o.get("unread").is_some())
-        },
-    },
-    Known {
         name: "fill-step-of-the-other-kind",
         issue: "#4928",
         why: "a `step` that is no distance between `from` and `to` \"measures nothing\", so a \
