@@ -582,3 +582,30 @@ pub(super) proof fn lemma_by_row(
 }
 
 } // verus!
+
+#[cfg(test)]
+mod tests {
+    use super::{looked_up, row_of};
+
+    #[test]
+    fn a_row_is_looked_up_by_what_it_is_of_and_its_name() {
+        let profile = crate::kql::profile().expect("KQL's profile is read");
+        assert!(looked_up(profile, "conversion", "dynamic::long").is_some());
+        assert!(looked_up(profile, "function", "dynamic::long").is_none());
+        assert!(looked_up(profile, "conversion", "dynamic::nothing").is_none());
+    }
+
+    #[test]
+    fn a_row_for_a_number_of_arguments_goes_before_the_one_for_any() {
+        let profile = crate::kql::profile().expect("KQL's profile is read");
+        for (name, count, row) in [
+            ("startofday", 1, "startofday::1"),
+            ("startofday", 2, "startofday::2"),
+            ("bin::datetime", 3, "bin::datetime"),
+        ] {
+            let found = row_of(profile, "function", name, count).expect(row);
+            let asked = looked_up(profile, "function", row).expect(row);
+            assert!(std::ptr::eq(found, asked), "{name} of {count}");
+        }
+    }
+}
