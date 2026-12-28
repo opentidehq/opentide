@@ -2685,4 +2685,17 @@ proof fn lemma_start_of_a_dynamic(q: Asked, x: Comes, needle: Option<Value>)
 {
 }
 
+/// `substring` from a null start is "".
+proof fn lemma_substring_of_null(s: Text)
+    ensures
+        substring(just(Value::Str(s)), seq![just(Value::Str(s)), just(Value::Missing)])(
+            Ok(Value::Str(Seq::empty())),
+        ),
+{
+    let cut = substring(just(Value::Str(s)), seq![just(Value::Str(s)), just(Value::Missing)]);
+    assert(just(Value::Str(s))(Ok::<Value, Stop>(Value::Str(s))));
+    assert(just(Value::Missing)(Ok::<Value, Stop>(Value::Missing)));
+    assert(cut(Ok(Value::Str(Seq::empty()))));
+}
+
 } // verus!
