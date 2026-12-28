@@ -1,0 +1,26 @@
+{
+  "about": "a width of the other kind than the value gives missing, and a text is no time and no duration",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          ["time_by_number", {"call": "bin", "args": [{"const": "2026-01-01T10:30:00Z", "type": "time"}], "width": 5}],
+          ["number_by_duration", {"call": "bin", "args": [{"const": 7}], "width": "5s"}],
+          ["text_of_a_time", {"call": "bin", "args": [{"const": "2026-01-01T10:30:00Z"}], "width": "1h"}],
+          ["text_of_a_duration", {"call": "bin", "args": [{"const": "90m"}], "width": "1h"}],
+          ["duration", {"call": "bin", "args": [{"const": "90m", "type": "duration"}], "width": "1h"}],
+          ["text_of_a_number", {"call": "bin", "args": [{"const": "7"}], "width": 5}]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}}]},
+  "expect": [{"rows": [{"events": ["a"], "columns": {"duration": "1h", "text_of_a_number": 5}}]}]
+}

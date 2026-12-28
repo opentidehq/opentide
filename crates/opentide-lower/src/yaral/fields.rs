@@ -8,6 +8,9 @@ use std::collections::BTreeSet;
 
 use opentide_core::ByteSpan;
 use opentide_yaral::catalog::{TypeKind, Udm};
+use vstd::prelude::*;
+
+use super::named::Names;
 /// A step as the query writes it: `.name`, `["k"]` or `[0]`.
 pub(super) use opentide_yaral::reading::Step as Raw;
 
@@ -16,6 +19,8 @@ use crate::profile::Profile;
 use crate::words::{DropKeep, Maps, Truth};
 
 /// One step of a path.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Step {
     /// `.name`. `repeated` is what the catalogue says, unless an index or a
@@ -30,7 +35,9 @@ pub(super) enum Step {
 }
 
 /// What a path reads when the event does not have it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Zero {
     Text,
     Int,
@@ -63,6 +70,8 @@ impl Zero {
 }
 
 /// A path as the query writes it, typed.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone)]
 pub(super) struct Path {
     pub steps: Vec<Step>,
@@ -71,7 +80,17 @@ pub(super) struct Path {
     pub list: bool,
 }
 
+impl Path {
+    /// Whether a field of it is a repeated one, of which no element is picked.
+    pub(super) fn repeats(&self) -> bool {
+        let repeated = |s: &Step| matches!(s, Step::Field { repeated: true, .. });
+        self.steps.iter().any(repeated)
+    }
+}
+
 /// The data source a path starts with, if it names one.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Root {
     Event,
@@ -214,6 +233,18 @@ pub(super) fn written(steps: &[Step]) -> String {
     out
 }
 
+/// A column's name up to its first key, without the places in it: the path of
+/// the map or the repeated field that it is a part of.
+pub(super) fn without_places(name: &str) -> String {
+    let path = name.split("[\"").next().unwrap_or_default();
+    let mut names = path.split('[');
+    let mut out = names.next().unwrap_or_default().to_owned();
+    for rest in names {
+        out.push_str(rest.split_once(']').map_or("", |(_, after)| after));
+    }
+    out
+}
+
 fn call(name: &str, args: Vec<Term>) -> Term {
     Term::call(name, args)
 }
@@ -282,6 +313,8 @@ fn value_of(element: Option<&str>, steps: &[Step], at: ByteSpan) -> Term {
 }
 
 /// Where an input's rows come from.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Source {
     Events,
@@ -299,6 +332,8 @@ pub(super) enum Source {
 type Level = (Vec<(String, Term)>, Vec<(String, String)>);
 
 /// The columns of one event variable, and how its source gets them.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub(super) struct Input {
     pub var: String,
     /// What its columns are named by above a join. A bare field has no variable.
@@ -308,14 +343,15 @@ pub(super) struct Input {
     pub at: ByteSpan,
     /// What is set and unnested at each depth.
     depths: Vec<Level>,
-    names: BTreeSet<String>,
     /// The paths the reference has to carry.
-    pub table: BTreeSet<String>,
+    pub table: Names,
     /// The columns with a zero value, and that value.
     pub zeros: Vec<(String, Term)>,
 }
 
 /// The repeated levels of a path read under `any` or `all`.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub(super) struct Quantified {
     /// Each level's list, and the name of its element.
     pub levels: Vec<(Term, String)>,
@@ -331,20 +367,19 @@ impl Input {
             source,
             at,
             depths: vec![(Vec::new(), Vec::new())],
-            names: BTreeSet::new(),
-            table: BTreeSet::new(),
+            table: Names::default(),
             zeros: Vec::new(),
         }
     }
 
     fn set(&mut self, depth: usize, name: &str, term: Term) {
-        if !self.names.insert(format!("{depth}\u{0}{name}")) {
-            return;
-        }
         while self.depths.len() <= depth {
             self.depths.push((Vec::new(), Vec::new()));
         }
-        if let Some((set, _)) = self.depths.get_mut(depth) {
+        // The first term of a name at a depth stays.
+        if let Some((set, _)) = self.depths.get_mut(depth)
+            && !set.iter().any(|(n, _)| n == name)
+        {
             set.push((name.to_owned(), term));
         }
     }
@@ -428,6 +463,19 @@ impl Input {
         name
     }
 
+    /// The column of a map or a repeated field in the event itself, before
+    /// anything is unnested: of a field below a repeated one, all its values.
+    /// A map that is not there is left as it is.
+    pub(super) fn whole(&mut self, path: &Path, at: ByteSpan) -> String {
+        let name = format!("$whole.{}", written(&path.steps));
+        let mut value = value_of(None, &path.steps, at);
+        if path.repeats() {
+            value = call("coalesce", vec![value, empty_list()]).at(at, &[]);
+        }
+        self.set(0, &name, value);
+        name
+    }
+
     /// The column that has each value of several fields in a copy of the event
     /// of its own: `group(principal.ip, target.ip)`.
     pub(super) fn gathered(&mut self, profile: &Profile, of: &[Path], at: ByteSpan) -> String {
@@ -435,8 +483,7 @@ impl Input {
             .iter()
             .map(|path| {
                 let value = value_of(None, &path.steps, at);
-                let many = |s: &Step| matches!(s, Step::Field { repeated: true, .. });
-                if path.steps.iter().any(many) {
+                if path.repeats() {
                     return call("coalesce", vec![value, empty_list()]).at(at, &[]);
                 }
                 let value = match path.zero.term(profile) {
@@ -543,9 +590,10 @@ impl Input {
     /// The columns this input made, which a join has to carry.
     pub(super) fn columns(&self) -> Vec<String> {
         let mut out = Vec::new();
+        let mut seen = BTreeSet::new();
         for (set, _) in &self.depths {
             for (name, _) in set {
-                if !out.contains(name) {
+                if seen.insert(name) {
                     out.push(name.clone());
                 }
             }

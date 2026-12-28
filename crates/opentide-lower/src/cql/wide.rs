@@ -36,6 +36,7 @@ pub(super) fn open(all: &mut Vec<Since>, stage: usize, known: Names) {
 }
 
 /// A later stage sets a column.
+// unproved(library): it changes each of a slice in turn, and claims nothing
 #[verus_verify(external_body)]
 pub(super) fn set(all: &mut [Since], name: &str) {
     for one in all {
@@ -86,6 +87,23 @@ impl Reads {
             .into_iter()
             .map(|(stage, names)| (stage, names.into_iter().collect()))
             .collect()
+    }
+}
+
+#[verus_verify]
+impl Lowerer<'_> {
+    /// Notes that all columns of a row are read.
+    // unproved(library): it writes down in a `RefCell` what was read, and claims nothing
+    #[verus_verify(external_body)]
+    pub(super) fn all_read(&self, cols: &Columns) {
+        self.everything(cols);
+    }
+
+    /// Notes that a column is read by its name.
+    // unproved(library): it writes down in a `RefCell` what was read, and claims nothing
+    #[verus_verify(external_body)]
+    pub(super) fn read_by_name(&self, name: &str, cols: &Columns) {
+        self.wants(name, cols);
     }
 }
 

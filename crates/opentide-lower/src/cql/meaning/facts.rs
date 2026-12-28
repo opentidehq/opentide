@@ -31,10 +31,11 @@ proof fn fact_an_event_without_the_field(q: Asked)
 }
 
 /// No pattern equals a field that is not there.
-proof fn fact_nothing_equals_a_missing_value(q: Asked, p: Text)
+proof fn fact_nothing_equals_a_missing_value(q: Asked, p: Text, numeric: bool)
     ensures
-        !equals(q, Value::Missing, p),
+        !equals(q, Value::Missing, p, numeric),
 {
+    reveal(counted);
 }
 
 /// "not equals keeps events without the field", "not before a filter keeps
@@ -60,6 +61,7 @@ proof fn fact_not_equals_holds_without_the_field(
         holds(q, Filter { at, is: Asks::Not(inner) }, 0),
         !holds(q, Filter { at, is: Asks::Field(equal) }, 0),
 {
+    reveal(counted);
     reveal_with_fuel(holds, 2);
 }
 
@@ -204,6 +206,41 @@ proof fn fact_a_part_is_in_its_case()
     assert(!glob(big, p.skip(1)));
 }
 
+/// What `x like b` asks of a row: that `b` is in the text of `x`.
+proof fn lemma_like_b(q: Asked, at: ByteSpan, of: Compared)
+    requires
+        of.field matches Some(name) && name@ == "x"@,
+        of.sign is Like,
+        of.value matches Operand::Text(p) && p@ == "b"@,
+    ensures
+        holds(q, Filter { at, is: Asks::Field(of) }, 0) == text_matches(
+            field(q, "x"@),
+            anywhere("b"@),
+            Case::Exact,
+        ),
+{
+    hide(field);
+    hide(text_matches);
+    reveal_with_fuel(holds, 1);
+}
+
+/// Which texts have `b` in them.
+proof fn lemma_b_anywhere(s: Text)
+    ensures
+        text_matches(Value::Str(s), anywhere("b"@), Case::Exact) == glob(
+            s,
+            seq![Piece::Run, Piece::Is(seq!['b']), Piece::Run],
+        ),
+{
+    hide(glob);
+    reveal_strlit("b");
+    assert(pieces(anywhere("b"@), Case::Exact) =~= seq![
+        Piece::Run,
+        Piece::Is(seq!['b']),
+        Piece::Run,
+    ]);
+}
+
 /// "like is a part of the value": `x like b` holds for `abc` and not for `ABC`.
 proof fn fact_like_is_a_part(q: Asked, at: ByteSpan, of: Compared)
     requires
@@ -222,13 +259,13 @@ proof fn fact_like_is_a_part(q: Asked, at: ByteSpan, of: Compared)
             0,
         ),
 {
-    reveal_strlit("b");
-    reveal_with_fuel(holds, 1);
-    assert(pieces(anywhere("b"@), Case::Exact) =~= seq![
-        Piece::Run,
-        Piece::Is(seq!['b']),
-        Piece::Run,
-    ]);
+    hide(field);
+    hide(holds);
+    hide(text_matches);
+    hide(glob);
+    lemma_like_b(q, at, of);
+    lemma_b_anywhere(seq!['a', 'b', 'c']);
+    lemma_b_anywhere(seq!['A', 'B', 'C']);
     fact_a_part_is_found();
     fact_a_part_is_in_its_case();
 }
@@ -246,6 +283,7 @@ proof fn fact_a_text_is_below_nothing(q: Asked, at: ByteSpan, of: Compared, inne
         !holds(q, Filter { at, is: Asks::Field(of) }, 0),
         holds(q, Filter { at, is: Asks::Not(inner) }, 0),
 {
+    reveal(counted);
     reveal_strlit("abc");
     reveal_with_fuel(holds, 2);
     assert("abc"@.skip(0) =~= "abc"@);
@@ -411,7 +449,7 @@ proof fn fact_an_array_ends_at_its_first_gap(q: Asked)
 /// Past our limit a filter is a box.
 proof fn fact_too_deep_is_a_box(q: Asked, filter: Filter)
     ensures
-        holds(q, filter, DEPTH as nat) == unsaid(q, "deep"@, filter.at),
+        holds(q, filter, DEPTH as nat) == unsaid(q, "filter"@, filter.at),
 {
 }
 

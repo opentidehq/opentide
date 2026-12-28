@@ -369,8 +369,8 @@ fn macro_fault(text: &str) -> Option<String> {
 /// `mvexpand`: `... | mvexpand x` has the findings of `... | mvexpand(x)`.
 fn mvexpand_fault(text: &str) -> Option<String> {
     let (head, field) = text.rsplit_once(" | mvexpand ")?;
-    // A field name: a letter or `_` first (`mvexpand(1abc)` reads a number).
-    if !is_field(field) {
+    // A name of `mvexpand` may start with a digit, as Splunk 10.6.1 takes it.
+    if !is_field(field.trim_start_matches(|c: char| c.is_ascii_digit())) {
         return None;
     }
     let called = format!("{head} | mvexpand({field})");
@@ -898,16 +898,11 @@ mod tests {
         assert!(search_fault("==1", std::slice::from_ref(&error)).is_some());
         assert_eq!(search_fault("a==1", &[error]), None);
         assert_eq!(mvexpand_fault(SEEDS[10]), None);
-        // A name that starts with a digit is no field: `mvexpand(1abc)` reads a number.
         let digit = "index=a | mvexpand 1abc";
         assert_eq!(mvexpand_fault(digit), None);
         let (diagnostics, tokens) = analysis(digit);
         exercise(digit, &diagnostics, &tokens);
-        assert_ne!(
-            sorted_codes(digit),
-            sorted_codes("index=a | mvexpand(1abc)"),
-            "the two read apart"
-        );
+        assert_eq!(errors("index=a | mvexpand(1abc)"), Vec::<String>::new());
         assert_eq!(mvexpand_fault("index=a | mvexpand _b1"), None);
         assert!(is_field("_b1") && is_field("a") && is_field("B_2"));
         assert!(!is_field("1abc") && !is_field("") && !is_field("a-b"));

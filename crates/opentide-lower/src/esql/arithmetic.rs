@@ -1,0 +1,991 @@
+//! Numbers: the signs, the operators, `LOG` and `ROUND`.
+//!
+//! Verus: pending #5242
+
+use opentide_esql::reading::{Expr, Says, Sign};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::alike::lemma_word;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Env, Fate, Scope, Stop, taken};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::function::{call, function};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::number::{
+    Operation, arithmetic, divide, fraction, int_value, operand, ratio, towards_zero,
+};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::{digits_value, leading, read_number, unsigned};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Text;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Value, one};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::Quotient;
+
+use super::expr::{Lower, Stands, constant, pure, whole};
+#[cfg(verus_keep_ghost)]
+use super::fits::{
+    agrees_chain_types, agrees_interval, agrees_minus, agrees_minus_types, agrees_range,
+    agrees_read, agrees_written_types, bare, calendar, chain_step, cols_of, column_in, const_of,
+    covered, everywhere, filled_row, fits, gives_call, gives_chain, gives_constant, gives_expr,
+    holds_values, int_of, keeps, lemma_leading, negates, negation_row, number_says, proved,
+    refused, representable, rows_hold, shaped, steady, text_of, typed, whole_literal, written_only,
+};
+#[cfg(verus_keep_ghost)]
+use super::meaning::{self, Asked};
+use super::once::{bound, held, held_one};
+use super::texts::element_is;
+#[cfg(verus_keep_ghost)]
+use super::texts_proof::lemma_one_option;
+use super::value::{Length, Ty, Val, number};
+#[cfg(verus_keep_ghost)]
+use crate::called::{comes_out, lemma_call_worth, lemma_called, made_call};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+use crate::form::{Constant, Duration, Op, Predicate, Term, copy};
+#[cfg(verus_keep_ghost)]
+use crate::made::{call_json, each, plainly, put_in, says_function, says_term, terms_say};
+#[cfg(verus_keep_ghost)]
+use crate::told::filled::{elsewhere, stays_worth};
+#[cfg(verus_keep_ghost)]
+use crate::told::value_in;
+#[cfg(verus_keep_ghost)]
+use crate::told::worth;
+use crate::words::Truth;
+use vstd::prelude::*;
+
+#[verus_verify]
+impl Lower<'_> {
+    /// `-a`.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            forall|of: Expr| #[trigger] negates(of, *operand) && proved(of) ==> gives_expr(*old(self), r, of, stands)
+                && bare(*old(self), r, of, stands),
+    )]
+    pub(super) fn negative(&mut self, operand: &Expr, stands: Stands) -> Val {
+        let literal = match &operand.says {
+            Says::Number(written) => number(&negated_number(written)),
+            _ => None,
+        };
+        if let Some((of, ty)) = literal {
+            let r = constant(of, ty);
+            proof! { lemma_negative_number(*old(self), r, of, ty, *operand, stands); }
+            return r;
+        }
+        let span = match self.fixed_span(operand) {
+            Some(of) => 0_i64.checked_sub(of),
+            None => None,
+        };
+        if let Some(of) = span {
+            let r = constant(Constant::Duration(Duration(of)), Ty::Span);
+            proof! { lemma_negative_span(*old(self), r, of, *operand, stands); }
+            return r;
+        }
+        let of = self.value(operand, stands);
+        if matches!(of.ty, Ty::Unknown) {
+            self.narrow = true;
+        }
+        let (ty, one) = (of.ty, of.one);
+        let negated = self.filled("operator", "neg", "-", vec![of]);
+        // The smallest `integer` has no number on the other side of 0.
+        let term = if matches!(ty, Ty::Int) {
+            within_32_bits(negated.term)
+        } else {
+            negated.term
+        };
+        Val { term, ty, one }
+    }
+
+    /// `a + b`, `a - b`, `a * b`, `a / b` and `a % b`.
+    // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+    )]
+    pub(super) fn computed(
+        &mut self,
+        left: Val,
+        first: &Expr,
+        operator: Sign,
+        right: &Expr,
+        stands: Stands,
+    ) -> Val {
+        // A month has no fixed length, and neither has a date plus one.
+        let months = matches!(self.span(right), Some(Length::Months(_)));
+        if months
+            || matches!(
+                left.ty,
+                Ty::Other | Ty::Ip | Ty::Version | Ty::Vector | Ty::Summary
+            )
+        {
+            let sign = if matches!(operator, Sign::Plus) {
+                "+"
+            } else {
+                "-"
+            };
+            // A text that names a column would say that every row has one answer.
+            let right = if months {
+                Term::text(&self.of(right.outer))
+            } else {
+                self.value(right, stands).term
+            };
+            let of = pure(sign, vec![left.term, right]);
+            return Val::one(Term::boxed(of), if months { Ty::Time } else { Ty::Unknown });
+        }
+        // Elasticsearch adds and subtracts an `unsigned_long` beside another alone,
+        // so one side that says it is one tells of both.
+        let unsigned =
+            matches!(operator, Sign::Minus) && (is_unsigned(first) || is_unsigned(right));
+        let right = self.value(right, stands);
+        if unsigned {
+            return Val::one(unsigned_difference(left, right), Ty::Long);
+        }
+        let ty = if matches!(right.ty, Ty::Span) && matches!(left.ty, Ty::Unknown) {
+            Ty::Time
+        } else {
+            left.ty.with(right.ty)
+        };
+        if matches!(ty, Ty::Unknown) {
+            self.narrow = true;
+        }
+        // A sum, a difference and a product of `integer`s may leave 32 bits.
+        let room = !matches!(ty, Ty::Int) || has_room(&left, operator, &right);
+        let term = match operator {
+            Sign::Minus => Term::call("subtract", vec![left.term, right.term]),
+            Sign::Times => Term::call("multiply", vec![left.term, right.term]),
+            Sign::Modulo => {
+                let of = self.filled("operator", "mod", "%", vec![left, right]);
+                return Val::one(of.term, ty);
+            }
+            Sign::Over => match ty {
+                Ty::Int => whole_quotient(left, right, i64::from(i32::MIN)),
+                Ty::Long => whole_quotient(left, right, i64::MIN),
+                Ty::Double => divided(&left, &right, "real"),
+                _ => {
+                    // One answer for each pair of fields that decide it.
+                    let of = undecided(&left, &right);
+                    let whole = self.unknown("whole_numbers", Some(&of));
+                    let (sides, held) = held(vec![left, right]);
+                    let truncated = truncated_quotient(&sides[0], &sides[1], i64::MIN);
+                    let quotient = divided(&sides[0], &sides[1], "real");
+                    bound(Term::open(&whole, truncated, quotient), held)
+                }
+            },
+            Sign::Plus => Term::call("add", vec![left.term, right.term]),
+        };
+        let term = if room || matches!(operator, Sign::Over) {
+            term
+        } else {
+            within_32_bits(term)
+        };
+        Val::one(term, ty)
+    }
+
+    /// `LOG` of the last argument, to the base of the first of two.
+    // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+    )]
+    pub(super) fn log(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
+        if args.len() == 1 {
+            let of = self.value(&args[0], stands).term;
+            return Some(Val::one(Term::call("log", vec![of]), Ty::Double));
+        }
+        if args.len() != 2 {
+            return None;
+        }
+        let base = self.value(&args[0], stands);
+        let n = base.number()?;
+        if !is_base(n) {
+            return None;
+        }
+        let base = match base.int() {
+            Some(n) => Constant::Int(n),
+            None => Constant::Real(n),
+        };
+        let base = copy(Term::constant(base).as_constant()?.0);
+        let of = self.value(&args[1], stands).term;
+        let term = Term::call("log", vec![of]).with("base", base);
+        Some(Val::one(term, Ty::Double))
+    }
+
+    /// `ROUND`, which the engine computes with numbers of the type it is given.
+    // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+    )]
+    pub(super) fn rounded(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
+        if args.is_empty() || args.len() > 2 {
+            return None;
+        }
+        let of = self.value(&args[0], stands);
+        let digits = if args.len() > 1 {
+            self.value(&args[1], stands).int()?
+        } else {
+            0
+        };
+        if digits >= 0
+            && let Some(as_it_is) = self.already_whole(&of)
+        {
+            // With decimals written it is one value's function, null of several
+            // (`RoundIntEvaluator.java`).
+            if args.len() > 1 && !as_it_is.one {
+                return Some(Val::one(to_nearest(as_it_is.term), as_it_is.ty));
+            }
+            return Some(as_it_is);
+        }
+        let Ok(digits) = u32::try_from(digits) else {
+            return None;
+        };
+        if digits > 15 {
+            return None;
+        }
+        if args.len() == 1 && !of.one && matches!(of.ty, Ty::Unknown) {
+            let (of, held) = held_one(&of);
+            let term = bound(whole_or_nearest(of.term), held);
+            return Some(Val {
+                term,
+                ty: of.ty,
+                one: false,
+            });
+        }
+        let term = if digits == 0 {
+            to_nearest(of.term)
+        } else {
+            let scale = power_of_ten(digits);
+            let widened = Term::call("cast", vec![of.term]).with("to", "real");
+            let scaled = to_nearest(Term::call("multiply", vec![widened, whole(scale)]));
+            Term::call("divide", vec![scaled, whole(scale)]).with("result", "real")
+        };
+        Some(Val::one(term, of.ty))
+    }
+}
+
+verus! {
+
+/// `-` before a number that the lowering reads is that number.
+proof fn lemma_negative_number(
+    l: Lower<'_>,
+    r: Val,
+    of: Constant,
+    ty: Ty,
+    operand: Expr,
+    stands: Stands,
+)
+    requires
+        operand.says matches Says::Number(s) && number_says(seq!['-'] + s@, of, ty),
+        gives_constant(r, of, ty),
+    ensures
+        forall|e: Expr| #[trigger]
+            negates(e, operand) ==> gives_expr(l, r, e, stands) && bare(l, r, e, stands),
+{
+    reveal(bare);
+    let cols = cols_of(l.env);
+    let written = match operand.says {
+        Says::Number(s) => s@,
+        _ => Seq::empty(),
+    };
+    let negative = seq!['-'] + written;
+    let v = value_in(of)->0;
+    assert(negative.skip(1) =~= written);
+    assert(unsigned(negative) == written);
+    assert(meaning::written_number(written, true) == v);
+    assert forall|e: Expr| #[trigger] negates(e, operand) implies gives_expr(l, r, e, stands)
+        && bare(l, r, e, stands) by {
+        if typed(cols, e) {
+            assert(agrees_minus_types(e));
+            assert(typed(cols, operand));
+            assert(agrees_written_types(operand));
+            match of {
+                Constant::Int(n) => {
+                    assert(read_number(negative) == Some(Value::Int(n as int)));
+                    assert(negative[0] == '-');
+                    assert(leading(written) == written.len());
+                    assert(written.len() > 0);
+                    assert(n == -(digits_value(written) as int));
+                    assert(meaning::number_literal_type(written) == ty);
+                },
+                _ => {
+                    if leading(written) == written.len() {
+                        lemma_leading(written);
+                        assert forall|i: int| 0 <= i < negative.len() implies negative[i] == '-'
+                            || '0' <= #[trigger] negative[i] <= '9' by {
+                            if i > 0 {
+                                assert(negative[i] == written[i - 1]);
+                            }
+                        }
+                    }
+                },
+            }
+            assert(r.ty == meaning::type_of(cols, operand));
+            assert(meaning::type_of(cols, e) == meaning::type_of(cols, operand));
+            assert(meaning::single(cols, e));
+            assert(meaning::text_literal(e) is None);
+            assert(text_of(r) is None);
+            assert(whole_literal(e) == int_of(r));
+            assert(shaped(cols, r, e));
+        }
+        assert forall|q: Asked, w: World, at: Scope|
+            fits(l, q, w, at) implies #[trigger] stays_worth(w, r.term, at, meaning::value(q, e))
+            && !(meaning::value(q, e) is List) by {
+            assert(meaning::value(q, e) == v);
+        }
+    }
+}
+
+/// `-` before a span that the query writes is the span the other way round.
+proof fn lemma_negative_span(l: Lower<'_>, r: Val, of: i64, operand: Expr, stands: Stands)
+    requires
+        operand.says is Interval || operand.says is Text,
+        operand.says is Interval ==> exists|n: i64|
+            of == -n && #[trigger] meaning::interval_value(operand) == Value::Duration(n as int),
+        gives_constant(r, Constant::Duration(Duration(of)), Ty::Span),
+    ensures
+        forall|e: Expr| #[trigger] negates(e, operand) ==> gives_expr(l, r, e, stands),
+{
+    let cols = cols_of(l.env);
+    assert forall|e: Expr| #[trigger] negates(e, operand) implies gives_expr(l, r, e, stands) by {
+        reveal(meaning::negated);
+        if typed(cols, e) {
+            assert(operand.says is Interval);
+            assert(meaning::type_of(cols, operand) is Span);
+            assert(shaped(cols, r, e));
+        }
+        assert forall|q: Asked, w: World, at: Scope|
+            fits(l, q, w, at) && covered(q, stands.choosing, e) implies #[trigger] stays_worth(
+            w,
+            r.term,
+            at,
+            meaning::value(q, e),
+        ) && !(meaning::value(q, e) is List) by {
+            assert(typed(q.cols, e));
+            assert(operand.says is Interval);
+            assert(meaning::value(q, operand) == meaning::interval_value(operand));
+            assert(meaning::value(q, e) == Value::Duration(of as int));
+        }
+    }
+}
+
+/// What is known of `-x` beside its term is what is known of `x`.
+proof fn lemma_negative_shape(
+    cols: meaning::Columns,
+    aggregated: bool,
+    of: Val,
+    r: Val,
+    operand: Expr,
+    e: Expr,
+)
+    requires
+        negates(e, operand),
+        aggregated || written_only(operand) || !typed(cols, operand) || shaped(cols, of, operand),
+        const_of(r.term) is None,
+        column_in(r.term) is None,
+        r.ty == of.ty,
+        r.one == of.one,
+        operand.says matches Says::Number(s) ==> refused(seq!['-'] + s@) && !(read_number(
+            seq!['-'] + s@,
+        ) matches Some(Value::Int(_))),
+    ensures
+        !aggregated && typed(cols, e) ==> shaped(cols, r, e),
+{
+    hide(agrees_chain_types);
+    if !aggregated && typed(cols, e) {
+        assert(agrees_read(e));
+        assert(typed(cols, operand));
+        assert(meaning::type_of(cols, e) == meaning::type_of(cols, operand));
+        assert(meaning::single(cols, e));
+        assert(meaning::text_literal(e) is None);
+        assert(whole_literal(e) is None);
+    }
+}
+
+/// The row of `-x` over a value gives what `meaning` says of `-` before it.
+proof fn lemma_negated_value(q: Asked, x: Expr, v: Value)
+    requires
+        negation_row(q.env, q.own, q.now, v) == negation_row(q.env, q.own, q.now, one(v)),
+        one(v) is Missing || one(v) is List ==> negation_row(q.env, q.own, q.now, v) is Missing,
+        !(one(v) is Duration),
+        !(negation_row(q.env, q.own, q.now, one(v)) is List),
+    ensures
+        meaning::negated(q, meaning::type_of(q.cols, x), v) == meaning::narrow(
+            meaning::type_of(q.cols, x),
+            negation_row(q.env, q.own, q.now, v),
+        ),
+{
+    reveal(meaning::negated);
+    assert(meaning::of_row(q, "operator"@, "neg"@, seq![one(v)]) == negation_row(
+        q.env,
+        q.own,
+        q.now,
+        one(v),
+    ));
+}
+
+/// `-` before a span that a module has no number for is no span either.
+proof fn lemma_negated_span(q: Asked, x: Expr)
+    requires
+        x.says is Interval,
+        meaning::span_of(x) is None,
+    ensures
+        meaning::value(q, x) is Missing,
+{
+    assert(meaning::interval_value(x) is Missing);
+}
+
+/// What the premises of `-x` say of `x` and of its value.
+proof fn lemma_negated_premises(q: Asked, choosing: bool, stands: Stands, e: Expr, x: Expr)
+    requires
+        negates(e, x),
+        covered(q, choosing, e),
+        steady(q, stands, e),
+    ensures
+        covered(q, choosing, x),
+        steady(q, stands, x),
+        agrees_minus(q, e),
+        agrees_range(q, e),
+        agrees_interval(x),
+{
+    reveal_with_fuel(everywhere, 2);
+    assert(covered(q, choosing, x));
+}
+
+/// What names a side of no known type: its column, or `?`.
+pub(super) open spec fn side_name(of: Val) -> Text {
+    match column_in(of.term) {
+        Some(name) => name,
+        None => "?"@,
+    }
+}
+
+/// The names of the sides of no known type, between `/`.
+pub(super) open spec fn undecided_names(left: Val, right: Val) -> Text {
+    if left.ty is Unknown && right.ty is Unknown {
+        side_name(left).push('/') + side_name(right)
+    } else if left.ty is Unknown {
+        side_name(left)
+    } else if right.ty is Unknown {
+        side_name(right)
+    } else {
+        Seq::empty()
+    }
+}
+
+/// `r` is `of` kept to the 32 bits of an `integer`: of a whole number or nothing
+/// it has that number where it has 32, and nothing else.
+pub(super) open spec fn narrowed(r: Term, of: Term) -> bool {
+    &&& plainly(r.formal())
+    &&& const_of(r) is None && column_in(r) is None
+    &&& forall|w: World, at: Scope, v: Value|
+        #![trigger stays_worth(w, of, at, v)]
+        stays_worth(w, of, at, v) && (v is Int || v is Missing) ==> stays_worth(
+            w,
+            r,
+            at,
+            meaning::narrow(Ty::Int, v),
+        )
+}
+
+/// What `multiply` and `divide` give of two values that are neither missing
+/// nor a list.
+#[verifier::spinoff_prover]
+proof fn lemma_applied(
+    e: Env,
+    f: means::Function,
+    of: Seq<Value>,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
+    requires
+        f is Multiply || f is Divide,
+        of.len() == 2,
+    ensures
+        f is Multiply ==> function(e, f, of, inner) == Ok::<Value, Stop>(
+            arithmetic(Operation::Multiply, of[0], of[1]),
+        ),
+        f matches means::Function::Divide { result } ==> function(e, f, of, inner) == Ok::<
+            Value,
+            Stop,
+        >(divide(of[0], of[1], taken(e, result))),
+{
+    reveal(function);
+}
+
+/// A number times 2 to the 32nd, divided by it and cut toward zero, is itself.
+proof fn lemma_back(n: int)
+    ensures
+        towards_zero(n * SPREAD, SPREAD as int) == n,
+{
+    vstd::arithmetic::div_mod::lemma_div_multiples_vanish(n, SPREAD as int);
+    vstd::arithmetic::div_mod::lemma_div_multiples_vanish(-n, SPREAD as int);
+    assert(SPREAD * n == n * SPREAD && SPREAD * (-n) == -(n * SPREAD)) by (nonlinear_arith);
+}
+
+/// What `multiply` and then `divide`, cut toward zero, give by 2 to the 32nd.
+#[verifier::spinoff_prover]
+proof fn lemma_spread(e: Env, v: Value, m: Value)
+    requires
+        v is Int || v is Missing,
+        m == (if v is Int {
+            int_value(v->Int_0 * SPREAD)
+        } else {
+            Value::Missing
+        }),
+    ensures
+        comes_out(e, means::Function::Multiply, seq![v, Value::Int(SPREAD as int)], m),
+        comes_out(
+            e,
+            means::Function::Divide { result: means::Choice::Set(Quotient::Truncate) },
+            seq![m, Value::Int(SPREAD as int)],
+            meaning::narrow(Ty::Int, v),
+        ),
+{
+    let s = Value::Int(SPREAD as int);
+    let factors = seq![v, s];
+    assert(factors.map_values(|x: Value| one(x)) =~= factors);
+    assert(factors[0] == v && factors[1] == s);
+    assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
+        call(e, means::Function::Multiply, factors, false, inner) == Ok::<Value, Stop>(m) by {
+        lemma_applied(e, means::Function::Multiply, factors, inner);
+        reveal(call);
+    }
+    let sides = seq![m, s];
+    let by = means::Function::Divide { result: means::Choice::Set(Quotient::Truncate) };
+    assert(sides.map_values(|x: Value| one(x)) =~= sides);
+    assert(sides[0] == m && sides[1] == s);
+    if v is Int {
+        let n = v->Int_0;
+        assert(one(v) == v && one(m) == m && one(s) == s);
+        if -0x8000_0000 <= n <= 0x7fff_ffff {
+            assert(m == Value::Int(n * SPREAD));
+            lemma_back(n);
+            assert((n * SPREAD) * 1 == n * SPREAD && 1 * SPREAD == SPREAD) by (nonlinear_arith);
+            assert(fraction(m) == (n * SPREAD, 1int) && fraction(s) == (SPREAD as int, 1int));
+            assert(ratio(m, s) == (n * SPREAD, SPREAD as int));
+            assert(operand(m) == Some(m) && operand(s) == Some(s));
+            assert(divide(m, s, Quotient::Truncate) == v);
+        } else {
+            assert(m is Missing);
+        }
+    }
+    assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
+        call(e, by, sides, false, inner) == Ok::<Value, Stop>(meaning::narrow(Ty::Int, v)) by {
+        lemma_applied(e, by, sides, inner);
+        reveal(call);
+    }
+}
+
+proof fn lemma_within(of: Term, scale: Term, again: Term, product: Term, first: Term, r: Term)
+    requires
+        forall|w: World, at: Scope| #[trigger] worth(w, scale, at, Value::Int(SPREAD as int)),
+        forall|w: World, at: Scope| #[trigger] worth(w, again, at, Value::Int(SPREAD as int)),
+        product.formal() == call_json("multiply"@, each(seq![of, scale])),
+        forall|x: means::Term| #[trigger]
+            says_term(product.formal(), x) ==> (x matches means::Term::Call(f, xs, false)
+                && terms_say(each(seq![of, scale]), xs) && says_function(
+                call_json("multiply"@, each(seq![of, scale])),
+                f,
+            )),
+        first.formal() == call_json("divide"@, each(seq![product, again])),
+        plainly(first.formal()),
+        put_in(first.formal(), "result"@, formal::Json::Str("truncate"@), r.formal()),
+    ensures
+        narrowed(r, of),
+{
+    reveal_strlit("result");
+    reveal_strlit("row");
+    reveal_strlit("call");
+    reveal_strlit("args");
+    reveal_strlit("lists");
+    reveal_strlit("field");
+    reveal_strlit("const");
+    reveal_strlit("multiply");
+    reveal_strlit("divide");
+    let factors = seq![of, scale];
+    let sides = seq![product, again];
+    let by = means::Function::Divide { result: means::Choice::Set(Quotient::Truncate) };
+    assert(made_call(product, means::Function::Multiply, factors)) by {
+        assert forall|x: means::Term| #[trigger] says_term(product.formal(), x) implies (
+        x matches means::Term::Call(g, xs, false) && g == means::Function::Multiply && terms_say(
+            each(factors),
+            xs,
+        )) by {
+            lemma_times(each(factors), x->Call_0);
+        }
+    }
+    lemma_one_option(
+        first.formal(),
+        "divide"@,
+        each(sides),
+        "result"@,
+        formal::Json::Str("truncate"@),
+        r.formal(),
+    );
+    assert(made_call(r, by, sides)) by {
+        assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+        x matches means::Term::Call(g, xs, false) && g == by && terms_say(each(sides), xs)) by {
+            let deep = lemma_called(r.formal(), "divide"@, each(sides), x);
+            lemma_word(Quotient::Truncate, formal::Json::Str("truncate"@));
+            reveal(opentide_semantics::form::function_form);
+            reveal(opentide_semantics::form::divide_form);
+        }
+    }
+    assert forall|w: World, at: Scope, v: Value|
+        #![trigger stays_worth(w, of, at, v)]
+        stays_worth(w, of, at, v) && (v is Int || v is Missing) implies stays_worth(
+        w,
+        r,
+        at,
+        meaning::narrow(Ty::Int, v),
+    ) by {
+        let s = Value::Int(SPREAD as int);
+        let m = if v is Int {
+            int_value(v->Int_0 * SPREAD)
+        } else {
+            Value::Missing
+        };
+        lemma_spread(w.env, v, m);
+        assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(
+            w,
+            r,
+            here,
+            meaning::narrow(Ty::Int, v),
+        ) by {
+            assert(worth(w, of, here, v));
+            assert(worth(w, scale, here, s));
+            assert(worth(w, again, here, s));
+            lemma_call_worth(w, product, means::Function::Multiply, factors, here, seq![v, s], m);
+            lemma_call_worth(w, r, by, sides, here, seq![m, s], meaning::narrow(Ty::Int, v));
+        }
+    }
+}
+
+/// A call of `multiply` without options is one.
+proof fn lemma_times(args: formal::Json, f: means::Function)
+    requires
+        says_function(call_json("multiply"@, args), f),
+    ensures
+        f == means::Function::Multiply,
+{
+    reveal_strlit("multiply");
+    reveal_strlit("call");
+    reveal_strlit("args");
+    reveal(says_function);
+    reveal(opentide_semantics::form::function_form);
+    reveal_with_fuel(opentide_semantics::canonical::member, 3);
+    let j = call_json("multiply"@, args);
+}
+
+/// `-` before anything else is the row of `-x` over its value.
+proof fn lemma_negative_row(
+    l: Lower<'_>,
+    after: Lower<'_>,
+    of: Val,
+    negated: Val,
+    r: Val,
+    operand: Expr,
+    stands: Stands,
+)
+    requires
+        keeps(l, after),
+        gives_expr(l, of, operand, stands),
+        filled_row(after, negated, "operator"@, "neg"@, seq![of]),
+        const_of(negated.term) is None,
+        column_in(negated.term) is None,
+        of.ty is Int ==> narrowed(r.term, negated.term),
+        !(of.ty is Int) ==> r.term == negated.term,
+        r.ty == of.ty,
+        r.one == of.one,
+        operand.says matches Says::Number(s) ==> refused(seq!['-'] + s@) && !(read_number(
+            seq!['-'] + s@,
+        ) matches Some(Value::Int(_))),
+        operand.says is Interval && agrees_interval(operand) && representable(
+            meaning::span_of(operand),
+        ) && !calendar(meaning::span_of(operand)) ==> meaning::span_of(operand) is None,
+    ensures
+        forall|e: Expr| #[trigger] negates(e, operand) ==> gives_expr(l, r, e, stands),
+{
+    let cols = cols_of(l.env);
+    assert forall|e: Expr| #[trigger] negates(e, operand) implies gives_expr(l, r, e, stands) by {
+        assert(plainly(r.term.formal()));
+        lemma_negative_shape(cols, l.aggs is Some, of, r, operand, e);
+        assert forall|q: Asked, w: World, at: Scope|
+            fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) implies {
+            &&& #[trigger] stays_worth(w, r.term, at, meaning::value(q, e))
+            &&& r.one ==> !(meaning::value(q, e) is List)
+        } by {
+            lemma_negative_worth(l, after, of, negated, r, operand, e, stands, q, w, at);
+        }
+    }
+}
+
+/// The same of one question.
+proof fn lemma_negative_worth(
+    l: Lower<'_>,
+    after: Lower<'_>,
+    of: Val,
+    negated: Val,
+    r: Val,
+    operand: Expr,
+    e: Expr,
+    stands: Stands,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        negates(e, operand),
+        keeps(l, after),
+        gives_expr(l, of, operand, stands),
+        filled_row(after, negated, "operator"@, "neg"@, seq![of]),
+        fits(l, q, w, at),
+        covered(q, stands.choosing, e),
+        steady(q, stands, e),
+        !written_only(operand),
+        of.ty is Int ==> narrowed(r.term, negated.term),
+        !(of.ty is Int) ==> r.term == negated.term,
+        operand.says matches Says::Number(s) ==> refused(seq!['-'] + s@) && !(read_number(
+            seq!['-'] + s@,
+        ) matches Some(Value::Int(_))),
+        operand.says is Interval && agrees_interval(operand) && representable(
+            meaning::span_of(operand),
+        ) && !calendar(meaning::span_of(operand)) ==> meaning::span_of(operand) is None,
+    ensures
+        stays_worth(w, r.term, at, meaning::value(q, e)),
+        of.one ==> !(meaning::value(q, e) is List),
+{
+    lemma_negated_premises(q, stands.choosing, stands, e, operand);
+    let v = meaning::value(q, operand);
+    assert(stays_worth(w, of.term, at, v));
+    assert(fits(after, q, w, at));
+    assert(holds_values(w, at, seq![of], seq![v]));
+    let row = meaning::of_row(q, "operator"@, "neg"@, seq![v]);
+    assert(rows_hold());
+    assert(row == negation_row(q.env, q.own, q.now, v));
+    assert(stays_worth(w, negated.term, at, row));
+    if operand.says is Interval {
+        lemma_negated_span(q, operand);
+    }
+    assert(!(one(v) is Duration));
+    lemma_negated_value(q, operand, v);
+    if operand.says is Number {
+        assert(meaning::value(q, e) is Missing);
+    }
+    assert(meaning::value(q, e) == meaning::negated(q, meaning::type_of(q.cols, operand), v));
+    assert(typed(q.cols, operand));
+    assert(shaped(cols_of(l.env), of, operand));
+    assert(of.ty == meaning::type_of(q.cols, operand));
+    assert(agrees_range(q, e));
+    if of.ty is Int {
+        assert(row is Int || row is Missing);
+    }
+}
+
+} // verus!
+/// A number with a `-` before it, as the query would write it.
+#[verus_spec(r =>
+    ensures
+        r@ == seq!['-'] + written@,
+)]
+pub fn negated_number(written: &str) -> String {
+    let mut of = String::new();
+    of.push('-');
+    of.push_str(written);
+    proof! { assert(of@ =~= seq!['-'] + written@); }
+    of
+}
+
+/// 2 to the 32nd. A whole number times it has 64 bits exactly where the number
+/// has 32.
+#[verus_verify]
+const SPREAD: i64 = 0x1_0000_0000;
+
+/// A whole number as `integer` has it: null past 32 bits. A module computes with
+/// 64, so the number is multiplied by [`SPREAD`] and divided by it again. That
+/// writes it once, however large it is.
+#[verus_spec(r =>
+    ensures
+        narrowed(r, of),
+)]
+pub(super) fn within_32_bits(of: Term) -> Term {
+    let scale = whole(SPREAD);
+    let again = whole(SPREAD);
+    proof_decl! {
+        let ghost written = of;
+        let ghost scaled = scale;
+        let ghost under = again;
+    }
+    let factors = vec![of, scale];
+    proof! { assert(factors@ =~= seq![written, scaled]); }
+    let spread = Term::call("multiply", factors);
+    proof_decl! { let ghost product = spread; }
+    let sides = vec![spread, again];
+    proof! { assert(sides@ =~= seq![product, under]); }
+    let divided = Term::call("divide", sides);
+    proof_decl! { let ghost first = divided; }
+    let r = divided.with("result", "truncate");
+    proof! {
+        lemma_within(written, scaled, under, product, first, r);
+    }
+    r
+}
+
+/// Whether two numbers that the query writes out have a sum, difference or
+/// product of 32 bits.
+// unproved(pending #5242)
+fn has_room(left: &Val, operator: Sign, right: &Val) -> bool {
+    let (Some(a), Some(b)) = (left.int(), right.int()) else {
+        return false;
+    };
+    let result = match operator {
+        Sign::Plus => a.checked_add(b),
+        Sign::Minus => a.checked_sub(b),
+        Sign::Times => a.checked_mul(b),
+        Sign::Over | Sign::Modulo => None,
+    };
+    matches!(result, Some(n) if (-0x8000_0000..=0x7fff_ffff).contains(&n))
+}
+
+/// Two whole numbers divided, cut toward zero. The smallest number of their
+/// type by -1 is itself, which neither `integer` nor the 64 bits of a module
+/// would give.
+// unproved(pending #5242)
+fn whole_quotient(left: Val, right: Val, least: i64) -> Term {
+    if told_apart(&left, &right, least) {
+        return divided(&left, &right, "truncate");
+    }
+    let (sides, held) = held(vec![left, right]);
+    bound(truncated_quotient(&sides[0], &sides[1], least), held)
+}
+
+/// Whether a number that the query writes says that one side is not the
+/// smallest number or the other not -1.
+// unproved(pending #5242)
+fn told_apart(left: &Val, right: &Val, least: i64) -> bool {
+    matches!(left.int(), Some(n) if n != least) || matches!(right.int(), Some(n) if n != -1)
+}
+
+/// The same of two sides that a module writes as they are.
+// unproved(pending #5242)
+fn truncated_quotient(left: &Val, right: &Val, least: i64) -> Term {
+    let quotient = divided(left, right, "truncate");
+    if told_apart(left, right, least) {
+        return quotient;
+    }
+    let wraps = Predicate::all(vec![
+        is_one_number(&left.term, least),
+        is_one_number(&right.term, -1),
+    ]);
+    Term::choose(vec![(wraps, whole(least))], Some(quotient))
+}
+
+/// Whether a value is this number. A list of several is none.
+// unproved(pending #5242)
+fn is_one_number(of: &Term, number: i64) -> Predicate {
+    let numbers = vec![whole(number)];
+    Predicate::test(of.again(), Op::Eq(None), numbers, Truth::False).with("elements", "single")
+}
+
+/// One side by the other.
+fn divided(left: &Val, right: &Val, result: &str) -> Term {
+    Term::call("divide", vec![left.term.again(), right.term.again()]).with("result", result)
+}
+
+/// The names of the sides of no known type, between `/`.
+#[verus_spec(r =>
+    ensures
+        r@ == undecided_names(*left, *right),
+)]
+fn undecided(left: &Val, right: &Val) -> String {
+    let mut of = String::new();
+    let first = matches!(left.ty, Ty::Unknown);
+    if first {
+        of.push_str(left.column().unwrap_or("?"));
+    }
+    if matches!(right.ty, Ty::Unknown) {
+        if first {
+            of.push('/');
+        }
+        of.push_str(right.column().unwrap_or("?"));
+    }
+    proof! { assert(of@ =~= undecided_names(*left, *right)); }
+    of
+}
+
+/// Whether a number can be the base of a logarithm.
+// unproved(library): `f64::abs`, which vstd does not specify.
+fn is_base(n: f64) -> bool {
+    n > 0.0 && (n - 1.0).abs() > 0.0
+}
+
+/// Ten to the power of `digits`, which is 15 at most.
+fn power_of_ten(digits: u32) -> i64 {
+    10_i64.pow(digits)
+}
+
+/// `ROUND` without decimals of what may be a list: a list of whole numbers as it
+/// is (`EVALUATOR_IDENTITY` in `Round.java`), and else the nearest whole number
+/// of one value.
+// unproved(pending #5242)
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn whole_or_nearest(of: Term) -> Term {
+    let other = Term::call("list_filter", vec![of.again()])
+        .with("as", "v")
+        .with("where", Predicate::not(element_is("int")));
+    let none = Term::call("size", vec![other]);
+    let none = Predicate::test(none, Op::Eq(None), vec![whole(0)], Truth::False);
+    Term::choose(vec![(none, of.again())], Some(to_nearest(of)))
+}
+
+/// Whether an expression says that it is an `unsigned_long`. A column does not,
+/// and reads as a `long`.
+// unproved(pending #5242)
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn is_unsigned(of: &Expr) -> bool {
+    match &of.says {
+        Says::Call(call) => {
+            matches!(
+                call.name.as_str(),
+                "to_unsigned_long" | "to_ulong" | "to_ul"
+            )
+        }
+        Says::Cast(_, to) => to == "unsigned_long",
+        Says::Chain(first, _) => is_unsigned(first),
+        _ => false,
+    }
+}
+
+/// One `unsigned_long` less another: null below zero
+/// (`unsignedLongSubtractExact` in `NumericUtils.java`).
+// unproved(pending #5242)
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn unsigned_difference(left: Val, right: Val) -> Term {
+    let (sides, held) = held(vec![left, right]);
+    let not_below = Predicate::test(
+        sides[0].term.again(),
+        Op::Ge,
+        vec![sides[1].term.again()],
+        Truth::False,
+    );
+    let less = Term::call(
+        "subtract",
+        vec![sides[0].term.again(), sides[1].term.again()],
+    );
+    bound(Term::choose(vec![(not_below, less)], None), held)
+}
+
+/// The nearest whole number, halves away from zero.
+fn to_nearest(of: Term) -> Term {
+    Term::call("round", vec![of]).with("half", "away")
+}

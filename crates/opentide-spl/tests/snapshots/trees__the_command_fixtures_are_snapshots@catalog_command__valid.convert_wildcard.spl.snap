@@ -34,8 +34,7 @@ SOURCE_FILE@0..67
             IDENT@37..42 "ctime"
           L_PAREN@42..43 "("
           GLOB@43..49
-            STAR@43..44 "*"
-            IDENT@44..49 "ttime"
+            GLOB_TOKEN@43..49 "*ttime"
           R_PAREN@49..50 ")"
         WHITESPACE@50..51 " "
         FUNCTION_CALL@51..67

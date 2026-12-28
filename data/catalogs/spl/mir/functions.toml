@@ -310,18 +310,18 @@ of = "eval"
 names = ["mvdedup"]
 takes = ["any"]
 gives = "list"
-term = '{"call": "list_distinct", "args": [{"arg": 0}]}'
+term = '{"choose": [[{"present": {"call": "list_distinct", "args": [{"arg": 0}]}}, {"call": "list_distinct", "args": [{"arg": 0}]}]]}'
 status = "measured"
-source = "Splunk 10.6.1: `mvdedup(l)` of b, a, b → b, a"
+source = "Splunk 10.6.1: `mvdedup(l)` of b, a, b → b, a; of a field without a value → no field"
 
 [[row]]
 of = "eval"
 names = ["mvsort"]
 takes = ["any"]
 gives = "list"
-term = '{"call": "list_sort", "args": [{"arg": 0}]}'
+term = '{"choose": [[{"present": {"call": "list_sort", "args": [{"arg": 0}]}}, {"call": "list_sort", "args": [{"arg": 0}]}]]}'
 status = "measured"
-source = "Splunk 10.6.1: `mvsort(ln)` of 3, 10, x → 10, 3, x: as texts"
+source = "Splunk 10.6.1: `mvsort(ln)` of 3, 10, x → 10, 3, x: as texts; of a field without a value → no field"
 
 [[row]]
 of = "eval"

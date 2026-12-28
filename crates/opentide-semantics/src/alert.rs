@@ -1010,13 +1010,13 @@ pub open spec fn each_carried(w: World, x: crate::module::Term, rows: Table) -> 
 
 /// "`payload`: terms over an alert's rows, each giving their different
 /// values": the value when there is one, a list of several, and `missing` for
-/// none.
+/// none. It "shows its values the same way" as a `group` its keys.
 pub open spec fn carried(w: World, x: crate::module::Term, rows: Table) -> Value {
     let kept = different(present(each_carried(w, x, rows)));
     if kept.len() == 0 {
         Value::Missing
     } else {
-        one(Value::List(kept))
+        with_ints(one(Value::List(kept)))
     }
 }
 

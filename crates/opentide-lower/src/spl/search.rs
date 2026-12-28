@@ -1,431 +1,624 @@
 //! The terms of `search`: tests of fields, words of the event, subsearches.
 
 use super::Lowering;
-use super::expression::{is, macro_box};
-use super::plain::{
-    Among, Asked, Asks, At, Compare, Directive, Given, Pipeline, Search, Sign, When,
+#[cfg(verus_keep_ghost)]
+use super::asked::{
+    asks_alike, lemma_all_said, lemma_among_part, lemma_any_said, lemma_compare_part,
+    lemma_directive_part, lemma_empty_part, lemma_macro_part, lemma_not_said, lemma_part_dressed,
+    lemma_part_grown, lemma_restored, lemma_said_alike, lemma_smaller, lemma_turned_back,
+    lemma_unheard, lemma_unread_part, lemma_word_part, no_rows, part_said,
 };
-use super::read::quoted;
+#[cfg(verus_keep_ghost)]
+use super::compared::{by_shape, compare_said, lemma_refused, lemma_signed_said};
+use super::compared::{glob, loose_backslash, signed, value};
+use super::expression::{is, macro_box};
+#[cfg(verus_keep_ghost)]
+use super::held;
+#[cfg(verus_keep_ghost)]
+use super::meaning::{On, terms, whole_row};
+use super::plain::{Among, Asked, Asks, At, Called, Compare, Given, Pipeline, Search, When};
+use super::read::is_when;
+use super::settled;
 use super::stages::MOST_OF_A_SUBSEARCH;
 use super::table::{Kind, Table, own, whole};
-use crate::form::{
-    Agg, Aggregate, Argument, Boxed, Choice, From as Who, Keys, Limit, Op, Order, Plan, Predicate,
-    Reach, Term, Why,
+#[cfg(verus_keep_ghost)]
+use super::times::{
+    asked_time, asked_word, is_start, is_text, lemma_asked_word, lemma_dressed_worth,
 };
-use crate::words::{As, Case, Elements, OnEmpty, Truth, Wildcards, WordPart};
+#[cfg(verus_keep_ghost)]
+use super::words::within;
+#[cfg(verus_keep_ghost)]
+use super::words::{lemma_macro_tells, macro_so};
+use super::words::{spoken, unquote};
+use crate::form::{
+    Agg, Aggregate, Argument, Boxed, Choice, From as Who, Keys, Limit, Op, Order, Predicate, Reach,
+    Term, Why,
+};
+#[cfg(verus_keep_ghost)]
+use crate::told::true_when;
+#[cfg(verus_keep_ghost)]
+use crate::told::worth;
+use crate::words::{Case, Depends, OnEmpty, OnFailure, Repeats, Truth};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Value as Held;
+use vstd::prelude::*;
 
-/// What cuts an event into words, and those words into smaller ones
-/// (`segmenters.conf`).
-const MAJOR: &str = r#"\s\[\]<>(){}|!;,'"*&?+"#;
-const MINOR: &str = r"/:=@.$#%\\_-";
-
-/// Whether a character is a major breaker, but for the two wildcards.
-// unproved(pending #5237)
-fn breaks(c: char) -> bool {
-    c.is_whitespace() || r#"[]<>(){}|!;,'"&+"#.contains(c)
-}
-
-/// A value of a search, as Splunk reads it.
-enum Value {
-    /// A number without quotes: compared as one with what reads as one.
-    Number(Term),
-    /// A text.
-    Text(String),
-    /// A text with `*`, as the module writes one: `\` before what is no
-    /// wildcard.
-    Glob(String),
-    /// A network.
-    Network(String),
-}
-
-/// A word of a search: a backslash takes itself, a quote and nothing else, and
-/// no `*` can be escaped.
+/// Whether a term of the window says from when events were indexed, or until when. `None` for
+/// another one.
 // unproved(pending #5244)
-fn value(written: &str) -> Value {
-    let (inside, bare) = match quoted(written) {
-        Some((inside, '"')) => (inside, false),
-        _ => (written, true),
-    };
-    let mut plain = String::new();
-    let mut glob = String::new();
-    let mut wild = false;
-    let mut rest = inside.chars().peekable();
-    while let Some(c) = rest.next() {
-        if c == '*' {
-            wild = true;
-            glob.push('*');
-            continue;
-        }
-        let c = match (c, rest.peek().copied()) {
-            ('\\', Some(next @ ('\\' | '"'))) => {
-                rest.next();
-                next
-            }
-            ('\\', _) => continue,
-            _ => c,
-        };
-        plain.push(c);
-        if c == '\\' {
-            glob.push('\\');
-        }
-        glob.push(c);
+fn arrival(of: &When) -> Option<bool> {
+    match of.word.as_str() {
+        "_index_earliest" => Some(true),
+        "_index_latest" => Some(false),
+        _ => None,
     }
-    if wild {
-        return Value::Glob(glob);
-    }
-    if bare {
-        let of = super::expression::constant(&plain);
-        if of.kind == Kind::Num {
-            return Value::Number(of.term);
-        }
-    }
-    if is_network(&plain) {
-        return Value::Network(plain);
-    }
-    Value::Text(plain)
 }
 
-/// `10.0.0.0/8`, `fe80::/10`.
+/// Whether a subsearch ends in a `return` of fields alone, none of them a word of the window or
+/// one whose value is read as a search: `return 5 src, dest`.
 // unproved(pending #5244)
-fn is_network(of: &str) -> bool {
-    of.split_once('/').is_some_and(|(address, length)| {
-        address.parse::<std::net::IpAddr>().is_ok_and(|a| {
-            length
-                .parse::<u8>()
-                .is_ok_and(|n| n <= if a.is_ipv4() { 32 } else { 128 })
-        })
+fn returns_fields(of: &Pipeline) -> bool {
+    of.stages.last().is_some_and(|last| {
+        last.name == "return"
+            && last.given.iter().all(|(name, given)| {
+                name.is_none()
+                    && given.split([' ', ',']).all(|word| {
+                        !word.contains(['$', '=', '"', '`'])
+                            && !matches!(word, "search" | "query")
+                            && !is_when(word)
+                    })
+            })
     })
 }
 
-fn any_case() -> Choice<Case> {
-    Choice::of(Case::Ascii)
-}
-
-/// A field that matches a value with wildcards.
-fn glob(of: Term, value: Term) -> Predicate {
-    is(of, Op::Glob(any_case(), Wildcards::Star), value)
-}
-
-/// A field that equals a value of a search.
-// unproved(pending #5244)
-fn equal(of: Term, value: &Value) -> Predicate {
-    match value {
-        Value::Number(n) => is(of, Op::Eq(Some(any_case())), n.again()).converted(As::Auto),
-        Value::Text(t) => is(of, Op::Eq(Some(any_case())), Term::text(t)).converted(As::Str),
-        Value::Glob(g) if g == "*" => Predicate::present(of),
-        Value::Glob(g) => glob(of, Term::text(g)),
-        Value::Network(net) => Predicate::some_of(vec![
-            is(of.again(), Op::Cidr, Term::text(net)),
-            is(of, Op::Eq(Some(any_case())), Term::text(net)).converted(As::Str),
-        ]),
-    }
-}
-
-/// A field no value of which equals one of a search, and which has one.
-// unproved(pending #5244)
-fn unequal(of: Term, value: &Value) -> Predicate {
-    match value {
-        Value::Glob(g) if g == "*" => glob(of, Term::text(g)).negated(),
-        Value::Network(_) => Predicate::all(vec![
-            Predicate::present(of.again()),
-            Predicate::not(Predicate::settle(equal(of, value))),
-        ]),
-        _ => equal(of, value).negated(),
-    }
-}
-
 impl Lowering<'_> {
-    /// The source, with the window that `earliest=` and `latest=` set.
+    /// The events in the window that `earliest=` and `latest=` set, for `search` or `tstats`, once
+    /// the other terms are read.
     // unproved(pending #5244)
-    pub(super) fn window(&mut self, plan: Plan, times: &[When]) -> Plan {
-        let mut from = None;
-        let mut to = None;
-        let mut arrived = false;
-        for time in times {
-            let name = time.word.as_str();
-            arrived |= name.starts_with("_index");
-            let at = self.moment(&time.value).unwrap_or_else(|| {
-                let args = vec![Argument::Of(Term::text(&time.value))];
-                let mut of = Boxed::new(name, Why::Unsupported, args);
-                of.same_answer = Some(crate::words::Repeats::Run);
-                Term::boxed(of)
-            });
-            let at = at.at(time.at.span, &time.at.via);
-            if matches!(name, "latest" | "_index_latest" | "endtimeu") {
-                to = Some(at);
+    pub(super) fn window(&mut self, table: Table, times: &[When], tstats: bool) -> Table {
+        let inside: Vec<String> = std::mem::take(&mut self.timed)
+            .into_iter()
+            .filter(|(_, sure)| *sure || !times.is_empty())
+            .map(|(text, _)| text)
+            .collect();
+        let (indexed, times): (Vec<&When>, Vec<&When>) =
+            times.iter().partition(|t| t.word.starts_with("_index_"));
+        // Of several with one word, the value that is greatest as a text counts, and for `tstats`
+        // the last one (measured).
+        let counts = |word: &str| {
+            if tstats {
+                return times.iter().rfind(|t| t.word == word).copied();
+            }
+            let same = times.iter().filter(|t| t.word == word);
+            same.max_by(|a, b| a.value.cmp(&b.value)).copied()
+        };
+        let known = |t: &&When| matches!(t.word.as_str(), "earliest" | "latest");
+        let (from, to) = if inside.is_empty() && times.iter().all(known) {
+            let mut end = |word| counts(word).map(|t| self.end(t));
+            (end("earliest"), end("latest"))
+        } else {
+            // What the others set, and those within the condition, and what they leave of these two,
+            // only Splunk can say.
+            let end = |name| Some(Self::unsaid(name, &times, &inside));
+            (end("earliest"), end("latest"))
+        };
+        let between = |from: Option<Term>, to: Option<Term>| {
+            let from = from.unwrap_or_else(|| Term::edge(true));
+            Reach::Between(from, to.unwrap_or_else(Term::now))
+        };
+        if let [one] = indexed.as_slice()
+            && times.is_empty()
+            && inside.is_empty()
+            && let Some(starts) = arrival(one)
+        {
+            let at = Some(self.end(one));
+            let reach = if starts {
+                between(at, None)
             } else {
-                from = Some(at);
-            }
+                between(None, at)
+            };
+            let by = crate::words::Clock::Arrived;
+            return table.with(|plan| plan.window_of(reach).clock(by));
         }
-        if from.is_none() && to.is_none() {
-            return plan;
-        }
-        let from = from.unwrap_or_else(|| Term::edge(true));
-        let plan = plan.window_of(Reach::Between(from, to.unwrap_or_else(Term::now)));
-        if arrived {
-            plan.clock(crate::words::Clock::Arrived)
+        let table = if from.is_some() || to.is_some() {
+            table.with(|plan| plan.window_of(between(from, to)))
         } else {
-            plan
+            table
+        };
+        // Those of the time an event was indexed hold beside it, each of them (measured).
+        let mut all = Vec::new();
+        for one in indexed {
+            let test = match arrival(one) {
+                Some(starts) => {
+                    let op = if starts { Op::Ge } else { Op::Lt };
+                    is(table.read("_indextime"), op, self.end(one))
+                }
+                None => self.unread(&format!("{}{}", one.word, one.value), &one.at),
+            };
+            all.push(test.at(one.at.span, &one.at.via));
         }
+        if all.is_empty() {
+            return table;
+        }
+        table.with(|plan| plan.filter(Predicate::all(all)))
     }
+}
 
-    /// A condition of `search`, at its place. What a search keeps is one.
-    // unproved(pending #5237)
-    pub(super) fn search_test(&mut self, of: &Asked, table: &Table) -> Predicate {
-        let made = match &of.asks {
-            Asks::All(all) => {
-                Predicate::all(all.iter().map(|c| self.search_test(c, table)).collect())
-            }
-            Asks::Any(any) => {
-                Predicate::some_of(any.iter().map(|c| self.search_test(c, table)).collect())
-            }
-            Asks::Not(one) => {
-                self.negated = !self.negated;
-                let one = self.search_test(one, table);
-                self.negated = !self.negated;
-                Predicate::not(Predicate::settle(one))
-            }
-            Asks::Compare(compare) => self.compared(compare, &of.at, table),
-            Asks::Among(among) => self.among(among, table),
-            Asks::Macro(called) => self.unsure(macro_box(called, vec![Argument::Row])),
-            Asks::Rows(pipeline, written) => {
-                self.subsearch(pipeline.as_ref(), written, &of.at, table)
-            }
-            Asks::Directive(directive) => self.directive(directive, &of.at, table),
-            Asks::Unread(written) => self.unread(written, &of.at),
-            // As `TERM( )` and `""`, it asks nothing (measured).
-            Asks::Word(written) if matches!(written.as_str(), "TERM()" | "CASE()") => {
-                Predicate::literal(Truth::True)
-            }
-            Asks::Word(written) => {
-                let word = quoted(written).map_or(written.as_str(), |(inside, _)| inside);
-                let word = word.replace("\\\"", "\"").replace("\\\\", "\\");
-                self.words(&word, table, false, Case::Ascii)
+#[verus_verify]
+impl Lowering<'_> {
+    /// The time that a term of the window gives, or the box that asks Splunk for it.
+    #[verus_spec(r =>
+        ensures
+            final(self).stays(*old(self)),
+            forall|on: On, w: World, sc: Scope|
+                #[trigger] asked_time(*old(self), on, w, sc, of.value@) ==> worth(
+                    w,
+                    r,
+                    sc,
+                    terms::end_of(on, of.word@, of.value@),
+                ),
+    )]
+    fn end(&mut self, of: &When) -> Term {
+        proof_decl! { let ghost me = *self; }
+        let read = self.moment(&of.value);
+        proof_decl! { let ghost moved = read; }
+        let time = match read {
+            Some(time) => time,
+            None => {
+                let by = [of];
+                proof! { assert(by@ =~= seq![of]); }
+                let inside: [String; 0] = [];
+                Self::unsaid(&of.word, &by, &inside)
             }
         };
-        made.at(of.at.span, &of.at.via)
-    }
-
-    /// `TERM(x)` and `CASE(x)`.
-    // unproved(pending #5237)
-    fn directive(&mut self, of: &Directive, at: &At, table: &Table) -> Predicate {
-        let whole = of.is_term;
-        match Self::inside(of) {
-            // No word of an event has a major breaker in it, so Splunk finds nothing; `NOT TERM(a b)`
-            // drops what has the phrase all the same (measured). Neither is a test of a word.
-            Some(inside) if !(whole && inside.contains(breaks)) => {
-                let small = whole && inside.contains(|c: char| "/:=@.$#%\\_-".contains(c));
-                let case = if whole { Case::Ascii } else { Case::Exact };
-                self.words(&inside, table, small, case)
+        proof_decl! { let ghost bare = time; }
+        let r = time.at(of.at.span, &of.at.via);
+        proof! {
+            assert forall|on: On, w: World, sc: Scope|
+                #[trigger] asked_time(me, on, w, sc, of.value@) implies worth(
+                w,
+                r,
+                sc,
+                terms::end_of(on, of.word@, of.value@),
+            ) by {
+                if moved is None {
+                    assert(worth(w, bare, sc, asked_word(w, of.word@, of.value@)));
+                }
+                lemma_dressed_worth(w, r, bare, sc, terms::end_of(on, of.word@, of.value@));
             }
-            _ => self.unread(&of.text, at),
         }
+        r
     }
 
-    /// A test this lowering does not know, with every search nested in it.
-    // unproved(pending #5237)
-    fn unread(&mut self, written: &str, at: &At) -> Predicate {
-        let args = vec![Argument::Of(Term::text(written)), Argument::Row];
-        let boxed = Term::boxed(Boxed::new("search", Why::Unsupported, args));
-        Predicate::truth(boxed.at(at.span, &at.via))
-    }
-
-    /// The text of a directive, without the quotes around it; `None` where a macro, a search, a
-    /// quoted part or a backslash, which Splunk drops, makes it one that is not known here.
-    // unproved(pending #5237)
-    fn inside(of: &Directive) -> Option<String> {
-        let written = of.inside.as_deref()?;
-        let bare = written
-            .strip_prefix('"')
-            .and_then(|rest| rest.strip_suffix('"'))
-            .unwrap_or(written);
-        (!bare.contains(['"', '\\', '`'])).then(|| bare.to_owned())
-    }
-
-    /// Words of the event's text.
-    // unproved(pending #5244)
-    fn words(&mut self, of: &str, table: &Table, large: bool, case: Case) -> Predicate {
-        if of.chars().all(|c| c == '*') {
-            return Predicate::literal(Truth::True);
+    /// An end of the window that is Splunk's to say, by the terms that set it and what sets it
+    /// from within the condition. It is where those terms are, so that a nested search is kept.
+    #[verus_spec(r =>
+        ensures
+            by@.len() == 1 && by@[0].word@ == name@ && inside@.len() == 0 ==> forall|
+                w: World,
+                sc: Scope,
+            |
+                admits(w.module, w.env) ==> #[trigger] worth(
+                    w,
+                    r,
+                    sc,
+                    asked_word(w, name@, by@[0].value@),
+                ),
+    )]
+    fn unsaid(name: &str, by: &[&When], inside: &[String]) -> Term {
+        let mut args: Vec<Argument> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= by@.len(),
+                args@.len() == i,
+                i > 0 && by@[0].word@ == name@ ==> is_text(args@[0], by@[0].value@),
+            decreases by@.len() - i,
+        ))]
+        while i < by.len() {
+            let t = by[i];
+            let text = Term::text(&t.value);
+            args.push(if t.word.as_str() == name {
+                Argument::Of(text)
+            } else {
+                Argument::Named(t.word.clone(), text)
+            });
+            i += 1;
         }
-        let start = of.starts_with('*');
-        let end = of.ends_with('*');
-        let inner = of.trim_matches('*');
-        // Splunk writes these two as others in its index, and a `*` between two
-        // letters crosses words nobody lists.
-        if inner.contains('*') || (start && end) && inner.chars().any(char::is_whitespace) {
-            let mut name = Boxed::new(
-                "search",
-                Why::Unsupported,
-                vec![
-                    Argument::Of(table.read("_raw")),
-                    Argument::Of(Term::text(of)),
-                ],
-            );
-            name.reads = Some(crate::words::Depends::Args);
-            name.same_answer = Some(crate::words::Repeats::Always);
-            return self.unsure(name);
+        let mut j = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                j <= inside@.len(),
+                args@.len() == by@.len() + j,
+                by@.len() > 0 && by@[0].word@ == name@ ==> is_text(args@[0], by@[0].value@),
+            decreases inside@.len() - j,
+        ))]
+        while j < inside.len() {
+            args.push(Argument::Of(Term::text(&inside[j])));
+            j += 1;
         }
-        // White space alone is no word, and is looked for as it is (measured).
-        if start && end || inner.chars().all(char::is_whitespace) {
-            return is(
-                table.read("_raw"),
-                Op::Contains(Choice::of(case)),
-                Term::text(inner),
-            );
+        // `@w` is another time in another run, so the start of the run is asked with it.
+        args.push(Argument::Of(Term::now()));
+        let mut of = Boxed::new(name, Why::Unsupported, args);
+        of.reads = Some(Depends::Args);
+        of.same_answer = Some(Repeats::Always);
+        of.on_failure = Some(OnFailure::Missing);
+        proof_decl! { let ghost made = of; }
+        let of = Term::boxed(of);
+        proof! {
+            if by@.len() == 1 && by@[0].word@ == name@ && inside@.len() == 0 {
+                assert forall|w: World, sc: Scope| admits(w.module, w.env) implies #[trigger] worth(
+                    w,
+                    of,
+                    sc,
+                    asked_word(w, name@, by@[0].value@),
+                ) by {
+                    lemma_asked_word(w, of, made, sc, name@, by@[0].value@);
+                }
+            }
         }
-        let part = match (start, end) {
-            (true, _) => WordPart::Suffix,
-            (_, true) => WordPart::Prefix,
-            _ => WordPart::Whole,
-        };
-        let name = if large {
-            self.session.tokenizer("spl::term", &format!("[^{MAJOR}]+"));
-            "spl::term"
-        } else {
-            self.session
-                .tokenizer("spl::word", &format!("[^{MAJOR}{MINOR}]+"));
-            "spl::word"
-        };
-        is(
-            table.read("_raw"),
-            Op::Word(Choice::of(case), Choice::of(name), part),
-            Term::text(inner),
-        )
+        if by.is_empty() {
+            return of;
+        }
+        let (first, last) = (by[0], by[by.len() - 1]);
+        let mut span = first.at.span;
+        if last.at.span.end > span.end {
+            span.end = last.at.span.end;
+        }
+        proof_decl! { let ghost bare = of; }
+        let r = of.at(span, &first.at.via);
+        proof! {
+            if by@.len() == 1 && by@[0].word@ == name@ && inside@.len() == 0 {
+                assert forall|w: World, sc: Scope| admits(w.module, w.env) implies #[trigger] worth(
+                    w,
+                    r,
+                    sc,
+                    asked_word(w, name@, by@[0].value@),
+                ) by {
+                    let v = asked_word(w, name@, by@[0].value@);
+                    assert(worth(w, bare, sc, v));
+                    lemma_dressed_worth(w, r, bare, sc, v);
+                }
+            }
+        }
+        r
     }
+}
 
-    /// The field of a comparison, as a term that a search compares. `None` for a name with a
-    /// wildcard, which is any field it matches.
-    // unproved(pending #5244)
-    fn compared_field(&self, name: &str, table: &Table) -> Option<Term> {
-        if name.contains('*') {
-            return None;
-        }
-        Some(self.field(name, table).plain())
-    }
-
-    // unproved(pending #5237)
+#[verus_verify]
+impl Lowering<'_> {
+    /// `field sign value`: true where the meaning's comparison is, and under a `NOT` where
+    /// it is not false.
+    #[verus_spec(r =>
+        ensures
+            within(old(self).session.cuts(), final(self).session.cuts()),
+            asks_alike(*final(self), *old(self)),
+            !of.is_time ==> *final(self) == *old(self),
+            compare_said(*old(self), *table, r, *of),
+    )]
     fn compared(&mut self, of: &Compare, at: &At, table: &Table) -> Predicate {
-        let refused = |this: &Self| {
-            this.unsure(Boxed::new(
-                "search",
-                Why::Unsupported,
-                vec![Argument::Of(Term::text(&of.text)), Argument::Row],
-            ))
+        let field = match &of.field {
+            Some(name) => self.compared_field(name, table),
+            None => None,
         };
-        let field = of.field.as_deref();
-        let (Some(field), Some(written)) = (
-            field.and_then(|name| self.compared_field(name, table)),
-            &of.value,
-        ) else {
-            return refused(self);
+        // A box at its place, so that a search nested in the value is kept.
+        let (Some(field), Some(written)) = (field, &of.value) else {
+            return self.compare_unsaid(of, at, table);
         };
         if of.is_time {
-            return refused(self);
+            self.note_time(of.text.clone(), true);
+            return self.compare_unsaid(of, at, table);
         }
-        let written = match written {
-            Given::Written(written) => written,
-            Given::Unread(_) => return self.unread(&of.text, at),
-            Given::Macro(_) | Given::List => return refused(self),
+        let Given::Written(written) = written else {
+            return self.compare_unsaid(of, at, table);
         };
-        let value = value(written);
-        let negated = self.negated;
-        let order = |op: Op| {
-            let (of, to) = match &value {
-                Value::Number(n) => (As::Auto, n.again()),
-                Value::Text(t) | Value::Glob(t) | Value::Network(t) => (As::Str, Term::text(t)),
-            };
-            let test = is(field.again(), op, to)
-                .converted(of)
-                .with("case", Case::Ascii)
-                .elements(Elements::Single);
-            if negated {
-                // Splunk turns `NOT n<3` into `n>=3`, which a row without `n`
-                // fails too. One with several values fails `n<3` and passes
-                // this.
-                let missing = Predicate::not(Predicate::present(field.again()));
-                Predicate::some_of(vec![test, missing])
-            } else {
-                test
+        if loose_backslash(written) {
+            return self.compare_unsaid(of, at, table);
+        }
+        let Some(sign) = of.sign else {
+            return self.compare_unsaid(of, at, table);
+        };
+        let taken = value(written);
+        proof_decl! { let ghost tested = field; }
+        let r = signed(field, sign, &taken, self.negated);
+        proof! {
+            let name = of.field->0@;
+            lemma_signed_said(*old(self), *table, r, *of, name, sign, written@, tested, taken);
+        }
+        r
+    }
+
+    /// A comparison that is Splunk's to say.
+    #[verus_spec(r =>
+        requires
+            by_shape(*of),
+        ensures
+            *final(self) == *old(self),
+            compare_said(*old(self), *table, r, *of),
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "the contract names the table")
+    )]
+    fn compare_unsaid(&mut self, of: &Compare, at: &At, table: &Table) -> Predicate {
+        let r = self.unread(&of.text, at);
+        proof! { lemma_refused(*old(self), *table, r, *of); }
+        r
+    }
+}
+
+#[verus_verify]
+impl Lowering<'_> {
+    /// A condition of `search`, at its place. What a search keeps is one.
+    #[verus_spec(r =>
+        ensures
+            no_rows(*of) ==> asks_alike(*final(self), *old(self)),
+            no_rows(*of) ==> within(old(self).session.cuts(), final(self).session.cuts()),
+            part_said(*old(self), final(self).session.cuts(), *table, r, *of),
+        decreases *of,
+    )]
+    #[expect(clippy::too_many_lines, reason = "one arm for each kind of term")]
+    pub(super) fn search_test(&mut self, of: &Asked, table: &Table) -> Predicate {
+        proof! { old(self).lemma_same_self(); }
+        let made = match &of.asks {
+            Asks::All(all) => {
+                let mut made: Vec<Predicate> = Vec::new();
+                let mut i = 0;
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        i <= all@.len(),
+                        made@.len() == i,
+                        of.asks matches Asks::All(of_all) && of_all == all,
+                        no_rows(*of) ==> asks_alike(*self, *old(self)),
+                        no_rows(*of) ==> within(old(self).session.cuts(), self.session.cuts()),
+                        no_rows(*of) ==> forall|k: int|
+                            0 <= k < i ==> part_said(*old(self), self.session.cuts(), *table,
+                                #[trigger] made@[k], all@[k]),
+                    decreases all@.len() - i,
+                ))]
+                while i < all.len() {
+                    proof_decl! { let ghost before = *self; }
+                    proof! { lemma_smaller(*of, i as int); }
+                    let one = self.search_test(&all[i], table);
+                    proof! {
+                        if no_rows(*of) {
+                            assert(no_rows(all@[i as int]));
+                            lemma_said_alike(self.session.cuts(), before, *old(self), *table, one,
+                                all@[i as int]);
+                            assert forall|k: int| 0 <= k < i implies part_said(*old(self),
+                                self.session.cuts(), *table, #[trigger] made@[k], all@[k]) by {
+                                lemma_part_grown(*old(self), before.session.cuts(),
+                                    self.session.cuts(), *table, made@[k], all@[k]);
+                            }
+                        }
+                    }
+                    made.push(one);
+                    i += 1;
+                }
+                proof_decl! { let ghost parts = made@; }
+                let r = Predicate::all(made);
+                proof! {
+                    if no_rows(*of) {
+                        lemma_all_said(self.session.cuts(), *old(self), *table, r, *of, all@, parts);
+                    } else {
+                        lemma_unheard(self.session.cuts(), *old(self), *table, r, *of);
+                    }
+                }
+                r
+            }
+            Asks::Any(any) => {
+                let loose = self.loose;
+                self.loose = true;
+                proof_decl! { let ghost inner = *self; }
+                proof! { inner.lemma_flags(*old(self)); }
+                let mut made: Vec<Predicate> = Vec::new();
+                let mut i = 0;
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        i <= any@.len(),
+                        made@.len() == i,
+                        of.asks matches Asks::Any(of_any) && of_any == any,
+                        no_rows(*of) ==> asks_alike(*self, inner),
+                        no_rows(*of) ==> within(old(self).session.cuts(), self.session.cuts()),
+                        no_rows(*of) ==> forall|k: int|
+                            0 <= k < i ==> part_said(inner, self.session.cuts(), *table,
+                                #[trigger] made@[k], any@[k]),
+                    decreases any@.len() - i,
+                ))]
+                while i < any.len() {
+                    proof_decl! { let ghost before = *self; }
+                    proof! { lemma_smaller(*of, i as int); }
+                    let one = self.search_test(&any[i], table);
+                    proof! {
+                        if no_rows(*of) {
+                            assert(no_rows(any@[i as int]));
+                            lemma_said_alike(self.session.cuts(), before, inner, *table, one,
+                                any@[i as int]);
+                            assert forall|k: int| 0 <= k < i implies part_said(inner,
+                                self.session.cuts(), *table, #[trigger] made@[k], any@[k]) by {
+                                lemma_part_grown(inner, before.session.cuts(),
+                                    self.session.cuts(), *table, made@[k], any@[k]);
+                            }
+                        }
+                    }
+                    made.push(one);
+                    i += 1;
+                }
+                proof_decl! { let ghost read = *self; }
+                self.loose = loose;
+                proof! {
+                    self.lemma_flags(read);
+                    if no_rows(*of) {
+                        lemma_restored(*self, read, *old(self), inner);
+                    }
+                }
+                proof_decl! { let ghost parts = made@; }
+                let r = Predicate::some_of(made);
+                proof! {
+                    if no_rows(*of) {
+                        lemma_any_said(self.session.cuts(), *old(self), inner, *table, r, *of, any@, parts);
+                    } else {
+                        lemma_unheard(self.session.cuts(), *old(self), *table, r, *of);
+                    }
+                }
+                r
+            }
+            Asks::Not(one) => {
+                let loose = self.loose;
+                self.negated = !self.negated;
+                self.loose = true;
+                proof_decl! { let ghost inner = *self; }
+                proof! { inner.lemma_flags(*old(self)); }
+                let part = self.search_test(one, table);
+                proof_decl! { let ghost read = part; }
+                proof_decl! { let ghost after = *self; }
+                self.loose = loose;
+                self.negated = !self.negated;
+                proof! {
+                    self.lemma_flags(after);
+                    if no_rows(*of) {
+                        lemma_turned_back(*self, after, *old(self), inner);
+                    }
+                }
+                let settled = Predicate::settle(part);
+                proof_decl! { let ghost kept = settled; }
+                let r = Predicate::not(settled);
+                proof! {
+                    if no_rows(*of) {
+                        lemma_not_said(self.session.cuts(), *old(self), inner, *table, r, *of, **one, read, kept);
+                    } else {
+                        lemma_unheard(self.session.cuts(), *old(self), *table, r, *of);
+                    }
+                }
+                r
+            }
+            Asks::Compare(compare) => {
+                let r = self.compared(compare, &of.at, table);
+                proof! { lemma_compare_part(self.session.cuts(), *old(self), *table, r, *of, *compare); }
+                r
+            }
+            Asks::Among(among) => {
+                self.note_list(among, &of.at);
+                let r = self.among(among, &of.at, table);
+                proof! { lemma_among_part(self.session.cuts(), *old(self), *table, r, *of, *among); }
+                r
+            }
+            Asks::Macro(called) => {
+                let r = self.macro_asked(called);
+                proof! { lemma_macro_part(self.session.cuts(), *old(self), *table, r, *of, *called); }
+                r
+            }
+            Asks::Rows(pipeline, written) => {
+                let p = pipeline.as_ref();
+                let r = self.subsearch(p, written, &of.at, table);
+                proof! { lemma_unheard(self.session.cuts(), *old(self), *table, r, *of); }
+                r
+            }
+            Asks::Directive(directive) => {
+                let r = self.directive(directive, &of.at, table);
+                proof! {
+                    self.lemma_same_but_cuts(*old(self));
+                    lemma_directive_part(self.session.cuts(), *old(self), *table, r, *of, *directive);
+                }
+                r
+            }
+            Asks::Unread(written) => {
+                let r = self.unread(written, &of.at);
+                proof! { lemma_unread_part(self.session.cuts(), *old(self), *table, r, *of, written@); }
+                r
+            }
+            // `TERM()` and `CASE()` ask nothing, as `TERM( )` and `""` do (measured).
+            Asks::Word(written) if written.as_str() == "TERM()" || written.as_str() == "CASE()" => {
+                let r = Predicate::literal(Truth::True);
+                proof! { lemma_empty_part(self.session.cuts(), *old(self), *table, r, *of, written@); }
+                r
+            }
+            Asks::Word(written) => {
+                let word = unquote(written);
+                let word = spoken(&word);
+                let r = self.words(&word, table, false, Case::Ascii);
+                proof! {
+                    self.lemma_same_but_cuts(*old(self));
+                    lemma_word_part(self.session.cuts(), *old(self), *table, r, *of, written@, word@);
+                }
+                r
             }
         };
-        match of.sign {
-            Some(Sign::Eq) => equal(field, &value).written("="),
-            Some(Sign::Ne) => unequal(field, &value).written("!="),
-            Some(Sign::Lt) => order(Op::Lt),
-            Some(Sign::Le) => order(Op::Le),
-            Some(Sign::Gt) => order(Op::Gt),
-            Some(Sign::Ge) => order(Op::Ge),
-            None => refused(self),
+        proof_decl! { let ghost bare = made; }
+        let r = made.at(of.at.span, &of.at.via);
+        proof! { lemma_part_dressed(self.session.cuts(), *old(self), *table, r, bare, *of); }
+        r
+    }
+
+    /// Notes an `IN` whose field says when.
+    #[verus_spec(
+        ensures
+            within(old(self).session.cuts(), final(self).session.cuts()),
+            asks_alike(*final(self), *old(self)),
+    )]
+    fn note_list(&mut self, of: &Among, at: &At) {
+        let timed = match &of.field {
+            Some(field) => is_when(field),
+            None => false,
+        };
+        if timed {
+            let written = self.session.written(at.span).to_owned();
+            self.note_time(written, true);
         }
     }
 
-    /// `field IN (a, b*)`.
-    // unproved(pending #5237)
-    fn among(&mut self, of: &Among, table: &Table) -> Predicate {
-        let field = of.field.as_deref();
-        let (Some(field), Some(list)) = (
-            field.and_then(|name| self.compared_field(name, table)),
-            &of.values,
-        ) else {
-            return self.unsure(Boxed::new("IN", Why::Unresolved, vec![Argument::Row]));
-        };
-        let mut texts = Vec::new();
-        let mut numbers = Vec::new();
-        let mut globs = Vec::new();
-        let mut rest = Vec::new();
-        for (one, at) in list {
-            let written = match one {
-                Given::Written(written) => written,
-                Given::Macro(called) => {
-                    rest.push(self.unsure(macro_box(called, vec![Argument::Row])));
-                    continue;
-                }
-                Given::Unread(written) => {
-                    rest.push(self.unread(written, at));
-                    continue;
-                }
-                // A list holds no list.
-                Given::List => {
-                    let args = vec![Argument::Row];
-                    rest.push(self.unsure(Boxed::new("IN", Why::Unresolved, args)));
-                    continue;
-                }
+    /// A macro that nobody gave, as a term of a condition.
+    #[verus_spec(r =>
+        ensures
+            forall|on: On, w: World, at: Scope|
+                admits(w.module, w.env) && held::fits(on, w, at) ==> #[trigger] true_when(
+                    w,
+                    r,
+                    at,
+                    terms::macro_says(on, *called),
+                ),
+    )]
+    fn macro_asked(&self, called: &Called) -> Predicate {
+        let made = settled(macro_box(called, vec![Argument::Row]));
+        proof_decl! { let ghost kept = made; }
+        let r = self.unsure(made);
+        proof! {
+            let rest = match &called.given {
+                Some(given) => seq![Held::Str(given@)],
+                None => Seq::empty(),
             };
-            match value(written) {
-                Value::Number(n) => numbers.push(n),
-                Value::Text(t) => texts.push(Term::text(&t)),
-                Value::Glob(g) if g != "*" => globs.push(Term::text(&g)),
-                other => rest.push(equal(field.again(), &other)),
+            let more = rest;
+            if called.given is Some {
+                assert(kept.args@[1] == kept.args@.last());
+            }
+            assert forall|on: On, w: World, at: Scope|
+                admits(w.module, w.env) && held::fits(on, w, at) implies #[trigger] true_when(
+                w,
+                r,
+                at,
+                terms::macro_says(on, *called),
+            ) by {
+                assert(seq![whole_row(on)] + Seq::<Held>::empty() + rest =~= seq![whole_row(on)] + more);
+                    lemma_macro_tells(r, kept, more, on, w, at);
+                let so = macro_so(on, kept.name@, more);
+                assert(true_when(w, r, at, so));
+                assert(terms::macro_says(on, *called) == so);
             }
         }
-        let mut all = Vec::new();
-        if !texts.is_empty() {
-            let op = Op::Eq(Some(any_case()));
-            all.push(Predicate::test(field.again(), op, texts, Truth::False).converted(As::Str));
-        }
-        if !numbers.is_empty() {
-            let op = Op::Eq(Some(any_case()));
-            all.push(Predicate::test(field.again(), op, numbers, Truth::False).converted(As::Auto));
-        }
-        if !globs.is_empty() {
-            let op = Op::Glob(any_case(), Wildcards::Star);
-            all.push(Predicate::test(field, op, globs, Truth::False).converted(As::Str));
-        }
-        all.extend(rest);
-        match all.pop() {
-            Some(one) if all.is_empty() => one,
-            Some(one) => {
-                all.push(one);
-                Predicate::some_of(all)
-            }
-            None => Predicate::literal(Truth::False),
-        }
+        r
     }
+}
 
-    /// `[ … | fields a, b ]`: the rows a subsearch gives are the condition, one
-    /// `or` the other, each with all its fields.
-    // unproved(pending #5244)
+#[verus_verify]
+impl Lowering<'_> {
+    // unproved(pending #5244): nothing is claimed of it until the next change proves it.
+    #[cfg_attr(verus_keep_ghost, verifier::external_body)]
     fn subsearch(
         &mut self,
         pipeline: Option<&Pipeline>,
@@ -439,22 +632,28 @@ impl Lowering<'_> {
         let inner = self.pipeline(pipeline);
         let names: Vec<String> = inner
             .columns
-            .keys()
+            .names()
+            .iter()
             .filter(|n| !n.starts_with('_'))
             .cloned()
             .collect();
         let text = inner
             .columns
-            .keys()
+            .names()
+            .iter()
             .any(|n| matches!(n.as_str(), "search" | "query"));
-        if !inner.closed || text || names.is_empty() {
+        let when = inner.columns.names().iter().any(|n| is_when(n));
+        if when || text || (!inner.closed && !returns_fields(pipeline)) {
+            self.timed.push((written.to_owned(), when));
+        }
+        if !inner.closed || text || when || names.is_empty() {
             // Its fields are the condition's, and the search does not say them.
             let mut unknown = Boxed::new(
                 "subsearch",
                 Why::Dynamic,
                 vec![Argument::Of(Term::text(written)), Argument::Row],
             );
-            unknown.same_answer = Some(crate::words::Repeats::Run);
+            unknown.same_answer = Some(Repeats::Run);
             return Predicate::truth(Term::boxed(unknown).at(at.span, &at.via));
         }
         let limit = Limit::by(Who::Default, MOST_OF_A_SUBSEARCH);
@@ -469,7 +668,7 @@ impl Lowering<'_> {
         for (i, name) in names.iter().enumerate() {
             let param = format!("p{i}");
             let there = self.field(name, table);
-            let column = inner.columns.get(name).copied();
+            let column = inner.columns.get(name);
             let mut here = Term::field(&own(name), None);
             if column.is_some_and(|c| c.kind == Kind::Time) {
                 here = super::table::seconds(here);

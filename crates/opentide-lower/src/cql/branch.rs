@@ -91,7 +91,7 @@ impl Lowerer<'_> {
                         // A filter that is not lowered still picks its rows.
                         let filter = call.function().is_some_and(is_filter);
                         filter.then(|| {
-                            Cond::of(self.boxed_test(call.at, &call.name, Why::Unsupported))
+                            Cond::of(self.boxed_test(call.at, &call.name, Why::Unsupported, cols))
                         })
                     });
                     // `field =~ f()` is a stage wider than its call.
@@ -228,6 +228,7 @@ impl Lowerer<'_> {
     }
 
     /// A guard, which picks the rows, and the branch's stages.
+    // unproved(pending #5245)
     fn match_branch(&mut self, branch: &Matched, field: &Arg, cols: &Columns) -> Option<Branch> {
         let guard_at = branch.at;
         let name = field.literal()?;
@@ -242,9 +243,9 @@ impl Lowerer<'_> {
             Guard::Regex(regex) => {
                 let re = literal_regexp(regex)?;
                 let read = self.read(&name, cols, name_at).0;
-                let test = self.regex_test(read, &re, Truth::False);
+                let test = self.regex_test(read, &re, false);
                 let source = |of: &Self| of.read(&name, cols, name_at).0;
-                let extracts = self.captures(&|| source(self), &re, guard_at);
+                let extracts = self.captures(&source(self), &re, guard_at);
                 Cond { test, extracts }
             }
             Guard::Call(Called::Plain(call)) => {

@@ -6,26 +6,31 @@ use opentide_semantics::env::{Env, Tuple};
 use opentide_semantics::keys::as_keys;
 use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
-use opentide_semantics::value::{Record, Text, Value, key, one, over};
+use opentide_semantics::value::{Key, Record, Text, Value, key, one, over};
 use opentide_semantics::words::{Edges, MissingKey};
 use opentide_sigma::rule::{Correlation, Word};
 use vstd::prelude::*;
 
 use super::super::super::correlated::{
-    Hit, Rules, alike, as_a_number, choice, counted_for, fields_of, group_of, holds_both_ends,
-    is_grouped, near, numbers, on_a_grid, percent, read_for, span, under, value_below, when,
+    Hit, Rules, as_a_number, as_counted, as_key, choice, counted_for, fields_of, group_of,
+    holds_both_ends, is_grouped, near, numbers, on_a_grid, percent, read_for, span, under,
+    value_below, when,
 };
 use super::super::are_once;
+use super::super::grid::{
+    Grid, lemma_part, lemma_places as lemma_grid_places, lemma_width, part_of, part_read,
+};
 use super::super::says::{
     all_prepared, by_column, has_all_numbers, has_numbers, is_first, read_column, reading,
-    same_fields, seen, time_column, value_column,
+    same_but_made, seen, time_column, value_column,
 };
 use super::can_count;
 use super::rows::{Count, How, Says, count_name, distinct_plan, fixed_name, plan_of, read_of};
 use super::totals::{
-    counted_value, fresh, kept, lemma_a_number, lemma_aggregated, lemma_alike_text,
-    lemma_as_a_number, lemma_first_of, lemma_fresh_names, lemma_in_order_over, lemma_kept_field,
-    lemma_kept_own, lemma_names_once, lemma_seen_kept, lemma_seen_new, plain_number, reads_as,
+    counted_value, fresh, kept, lemma_a_number, lemma_aggregated, lemma_as_a_number,
+    lemma_counted_text, lemma_first_of, lemma_fresh_names, lemma_in_order_over, lemma_kept_field,
+    lemma_kept_own, lemma_key_text, lemma_names_once, lemma_seen_kept, lemma_seen_new,
+    plain_number, reads_as,
 };
 use crate::told::windowed::{
     Windowed, frame_of, frames, has_key, made_of, ones, row_with, values_of, windowed_row, windows,
@@ -71,23 +76,6 @@ pub open spec fn key_reads(once: Seq<&Word>) -> Seq<spec_fn(Record) -> Value> {
     once.map_values(|w: &Word| read_of(Says::Column(by_column(w.text@))))
 }
 
-/// The part of a grid that a row lies in.
-pub open spec fn bin_read(tc: Text, s: int) -> spec_fn(Record) -> Value {
-    |row: Record|
-        {
-            let v = seen(row, tc);
-            opentide_semantics::number::bin(
-                v,
-                Value::Duration(s),
-                match one(v) {
-                    Value::Time(_) => Value::Time(0),
-                    Value::Duration(_) => Value::Duration(0),
-                    _ => Value::Int(0),
-                },
-            )
-        }
-}
-
 /// The window over the time frame that ends at each row.
 pub open spec fn sliding_of(e: Env, once: Seq<&Word>, tc: Text, s: int) -> Windowed {
     Windowed {
@@ -100,8 +88,8 @@ pub open spec fn sliding_of(e: Env, once: Seq<&Word>, tc: Text, s: int) -> Windo
 }
 
 /// The window over the part of a grid that each row lies in.
-pub open spec fn grid_of(e: Env, once: Seq<&Word>, tc: Text, s: int) -> Windowed {
-    Windowed { by: key_reads(once).push(bin_read(tc, s)), missing: missing_keys(e), frame: None }
+pub open spec fn grid_of(e: Env, once: Seq<&Word>, tc: Text, g: Grid) -> Windowed {
+    Windowed { by: key_reads(once).push(part_read(tc, g)), missing: missing_keys(e), frame: None }
 }
 
 // ---- what their aggregates are ----
@@ -219,11 +207,14 @@ proof fn lemma_key_at(
         }),
 {
     let h = hits[i];
-    assert(seen(rows[i].row, by_column(of.group_by@[g].text@)) == alike(
+    assert(seen(rows[i].row, by_column(of.group_by@[g].text@)) == as_key(
         e,
-        under(rules, of, of.group_by@[g], h),
+        rules,
+        of,
+        of.group_by@[g],
+        h,
     ));
-    lemma_alike_text(e, under(rules, of, of.group_by@[g], h));
+    lemma_key_text(e, rules, of, of.group_by@[g], h);
 }
 
 /// The place in the group of the field that a key is of.
@@ -455,7 +446,7 @@ proof fn lemma_sliding(
 }
 
 /// Rounded down to a step, two numbers are one exactly when they are as many steps.
-proof fn lemma_steps(a: int, b: int, s: int)
+pub(in super::super) proof fn lemma_steps(a: int, b: int, s: int)
     requires
         s > 0,
     ensures
@@ -473,16 +464,39 @@ proof fn lemma_steps(a: int, b: int, s: int)
     ;
 }
 
-/// The bin of a row's time.
-proof fn lemma_bin(row: Record, tc: Text, t: int, s: int)
+/// A time behind the keys compares with them, and makes no key miss a part.
+proof fn lemma_pushed_time(vi: Seq<Value>, vj: Seq<Value>, x: Value, y: Value, missing: MissingKey)
     requires
-        seen(row, tc) == Value::Time(t),
-        s > 0,
-        i64::MIN + s <= t <= i64::MAX,
+        x is Time || x is Int,
+        y is Time || y is Int,
     ensures
-        (bin_read(tc, s))(row) == Value::Time((t / s) * s),
+        as_keys(vi.push(x)) == as_keys(vj.push(y)) <==> as_keys(vi) == as_keys(vj) && key(x) == key(
+            y,
+        ),
+        has_key(missing, vj.push(y)) == has_key(missing, vj),
 {
-    lemma_steps(t, t, s);
+    assert(as_keys(vi.push(x)) =~= as_keys(vi).push(key(x)));
+    assert(as_keys(vj.push(y)) =~= as_keys(vj).push(key(y)));
+    let (ki, kj) = (as_keys(vi), as_keys(vj));
+    assert(ki.push(key(x)) == kj.push(key(y)) <==> ki == kj && key(x) == key(y)) by {
+        if ki.push(key(x)) == kj.push(key(y)) {
+            assert(ki =~= ki.push(key(x)).drop_last());
+            assert(kj =~= kj.push(key(y)).drop_last());
+            assert(ki.push(key(x)).last() == key(x));
+            assert(kj.push(key(y)).last() == key(y));
+        }
+    }
+    let before = ones(vj);
+    let after = ones(vj.push(y));
+    assert(after =~= before.push(y));
+    if opentide_semantics::keys::lacks(before) {
+        let k = choose|k: int| 0 <= k < before.len() && (#[trigger] before[k]) is Missing;
+        assert(after[k] is Missing);
+    }
+    if opentide_semantics::keys::lacks(after) {
+        let k = choose|k: int| 0 <= k < after.len() && (#[trigger] after[k]) is Missing;
+        assert(before[k] is Missing);
+    }
 }
 
 /// The part of a grid that a row lies in has those that are counted for it.
@@ -508,14 +522,15 @@ proof fn lemma_gridded(
         is_grouped(e, rules, of, hits[i]),
     ensures
         ({
-            let by = grid_of(e, once, time_column(rules, of), s).by;
+            let by = grid_of(e, once, time_column(rules, of), super::super::grid::grid(of)).by;
             let missing = missing_keys(e);
             (has_key(missing, values_of(by, rows[j].row)) && as_keys(values_of(by, rows[i].row))
                 == as_keys(values_of(by, rows[j].row))) <==> counted_for(e, rules, of, hits, i, j)
         }),
 {
     let tc = time_column(rules, of);
-    let by = grid_of(e, once, tc, s).by;
+    let g = super::super::grid::grid(of);
+    let by = grid_of(e, once, tc, g).by;
     let vi = values_of(key_reads(once), rows[i].row);
     let vj = values_of(key_reads(once), rows[j].row);
     lemma_grouping(e, rules, of, once, hits, rows, i, j);
@@ -524,39 +539,15 @@ proof fn lemma_gridded(
     lemma_when(e, rules, of, hits, rows, j, s);
     let a = when(e, hits[i])->Time_0;
     let b = when(e, hits[j])->Time_0;
-    lemma_bin(rows[i].row, tc, a, s);
-    lemma_bin(rows[j].row, tc, b, s);
-    lemma_steps(a, b, s);
-    lemma_steps(b, a, s);
-    let (x, y) = (Value::Time((a / s) * s), Value::Time((b / s) * s));
+    lemma_width(of);
+    lemma_part(rows[i].row, tc, a, g);
+    lemma_part(rows[j].row, tc, b, g);
+    lemma_grid_places(of, a, b);
+    lemma_grid_places(of, b, a);
+    let (x, y) = (part_of(a, g), part_of(b, g));
     assert(values_of(by, rows[i].row) =~= vi.push(x));
     assert(values_of(by, rows[j].row) =~= vj.push(y));
-    assert(as_keys(vi.push(x)) =~= as_keys(vi).push(key(x)));
-    assert(as_keys(vj.push(y)) =~= as_keys(vj).push(key(y)));
-    let (ki, kj) = (as_keys(vi), as_keys(vj));
-    assert(ki.push(key(x)) == kj.push(key(y)) <==> ki == kj && key(x) == key(y)) by {
-        if ki.push(key(x)) == kj.push(key(y)) {
-            assert(ki =~= ki.push(key(x)).drop_last());
-            assert(kj =~= kj.push(key(y)).drop_last());
-            assert(ki.push(key(x)).last() == key(x));
-            assert(kj.push(key(y)).last() == key(y));
-        }
-    }
-    // A time is never missing, so the bin makes no key miss a part.
-    let grouped = has_key(missing_keys(e), vj);
-    assert(has_key(missing_keys(e), vj.push(y)) == grouped) by {
-        let before = ones(vj);
-        let after = ones(vj.push(y));
-        assert(after =~= before.push(y));
-        if opentide_semantics::keys::lacks(before) {
-            let k = choose|k: int| 0 <= k < before.len() && (#[trigger] before[k]) is Missing;
-            assert(after[k] is Missing);
-        }
-        if opentide_semantics::keys::lacks(after) {
-            let k = choose|k: int| 0 <= k < after.len() && (#[trigger] after[k]) is Missing;
-            assert(before[k] is Missing);
-        }
-    }
+    lemma_pushed_time(vi, vj, x, y, missing_keys(e));
     if once.len() == 0 {
         if of.group_by@.len() > 0 {
             let k = choose|k: int|
@@ -674,13 +665,13 @@ proof fn lemma_of_field(
             super::super::super::correlated::how_many(
                 hits,
                 order,
-                |hit: Hit| alike(e, under(rules, of, fields_of(of)[k], hit)),
+                |hit: Hit| as_counted(e, rules, of, fields_of(of)[k], hit),
             ),
         ),
 {
     let name = fields_of(of)[k];
     let says = Says::Column(value_column(name.text@));
-    let value = |hit: Hit| alike(e, under(rules, of, name, hit));
+    let value = |hit: Hit| as_counted(e, rules, of, name, hit);
     assert forall|t: int| 0 <= t < order.len() implies #[trigger] every_of(says, rows, order)[t]
         == value(hits[order[t]]) by {
         lemma_field_value(e, rules, of, hits, rows, order[t], k);
@@ -819,7 +810,7 @@ proof fn lemma_of_numbers(
             let values = super::super::super::correlated::values_in(
                 hits,
                 order,
-                |hit: Hit| as_a_number(under(rules, of, fields_of(of)[0], hit)),
+                |hit: Hit| as_a_number(e, under(e, rules, of, fields_of(of)[0], hit)),
             );
             given_by(
                 e,
@@ -841,11 +832,11 @@ proof fn lemma_of_numbers(
 {
     let name = fields_of(of)[0];
     let says = Says::Column(value_column(name.text@));
-    let value = |hit: Hit| as_a_number(under(rules, of, name, hit));
+    let value = |hit: Hit| as_a_number(e, under(e, rules, of, name, hit));
     assert forall|t: int| 0 <= t < order.len() implies #[trigger] every_of(says, rows, order)[t]
         == value(hits[order[t]]) && plain_number(value(hits[order[t]])) by {
         lemma_field_value(e, rules, of, hits, rows, order[t], 0);
-        lemma_as_a_number(under(rules, of, name, hits[order[t]]));
+        lemma_as_a_number(e, under(e, rules, of, name, hits[order[t]]));
     }
     assert(every_of(says, rows, order) =~= order.map_values(|j: int| value(hits[j])));
 }
@@ -914,9 +905,9 @@ proof fn lemma_field_value(
             let v = (read_of(Says::Column(value_column(name.text@))))(rows[i].row);
             &&& one(v) == v
             &&& v == if of.kind->0.text@ == "value_count"@ {
-                alike(e, under(rules, of, name, hits[i]))
+                as_counted(e, rules, of, name, hits[i])
             } else {
-                as_a_number(under(rules, of, name, hits[i]))
+                as_a_number(e, under(e, rules, of, name, hits[i]))
             }
         }),
 {
@@ -963,14 +954,14 @@ proof fn lemma_combined(
     let fields = fields_of(of);
     let names = super::rows::column_names(fields);
     let under_them = super::rows::under_names(names, rows[i].row);
-    let all = fields.map_values(|name: Word| alike(e, under(rules, of, name, hits[i])));
+    let all = fields.map_values(|name: Word| as_counted(e, rules, of, name, hits[i]));
     assert forall|k: int| 0 <= k < fields.len() implies #[trigger] under_them[k] == all[k] by {
         lemma_field_value(e, rules, of, hits, rows, i, k);
     }
     assert(under_them =~= all);
     assert forall|k: int| 0 <= k < fields.len() implies (#[trigger] all[k]) is Str
         || all[k] is Missing by {
-        lemma_alike_text(e, under(rules, of, fields[k], hits[i]));
+        lemma_counted_text(e, rules, of, fields[k], hits[i]);
     }
     if absent {
         letters!["="];
@@ -1063,15 +1054,18 @@ proof fn lemma_read_kept(of: Says, a: Record, b: Record)
     }
 }
 
-/// The columns that a window sets.
+/// The columns that a window sets, the `a`th from the rows of the frame in the order `orders[a]`.
 pub open spec fn set_of(
     w: World,
     aggs: Seq<means::Aggregate>,
     reads: Seq<spec_fn(Record) -> Value>,
     rows: Seq<Tuple>,
-    order: Seq<int>,
+    orders: Seq<Seq<int>>,
 ) -> Record {
-    Seq::new(aggs.len(), |a: int| (aggs[a].name, frame_value(w, aggs[a], reads[a], rows, order)))
+    Seq::new(
+        aggs.len(),
+        |a: int| (aggs[a].name, frame_value(w, aggs[a], reads[a], rows, orders[a])),
+    )
 }
 
 /// What an aggregate gives of the rows of a frame.
@@ -1091,7 +1085,7 @@ proof fn lemma_column(
     aggs: Seq<means::Aggregate>,
     reads: Seq<spec_fn(Record) -> Value>,
     rows: Seq<Tuple>,
-    order: Seq<int>,
+    orders: Seq<Seq<int>>,
     row: Record,
     n: int,
     c: Count,
@@ -1103,19 +1097,20 @@ proof fn lemma_column(
         reads_as(w.env, aggs[n], c.how),
         forall|i: int, k: int|
             0 <= i < k < aggs.len() ==> (#[trigger] aggs[i]).name != (#[trigger] aggs[k]).name,
-        order.len() == among.len(),
+        orders[n].len() == among.len(),
         forall|t: int|
-            0 <= t < order.len() ==> (reads[n])(rows[#[trigger] order[t]].row) == (read_of(c.of))(
-                from[among[t]].row,
-            ),
+            0 <= t < orders[n].len() ==> (reads[n])(rows[#[trigger] orders[n][t]].row) == (read_of(
+                c.of,
+            ))(from[among[t]].row),
         c.how is Sum || c.how is Avg || c.how is Percentile ==> forall|t: int|
             0 <= t < among.len() ==> plain_number(#[trigger] every_of(c.of, from, among)[t]),
     ensures
-        seen(over(row, set_of(w, aggs, reads, rows, order)), aggs[n].name) == one(
+        seen(over(row, set_of(w, aggs, reads, rows, orders)), aggs[n].name) == one(
             counted_value(w.env, c.how, every_of(c.of, from, among)),
         ),
 {
-    let cols = set_of(w, aggs, reads, rows, order);
+    let order = orders[n];
+    let cols = set_of(w, aggs, reads, rows, orders);
     assert forall|i: int, k: int| 0 <= i < k < cols.len() implies (#[trigger] cols[i]).0 != (
     #[trigger] cols[k]).0 by {
         assert(cols[i].0 == aggs[i].name && cols[k].0 == aggs[k].name);
@@ -1136,16 +1131,16 @@ proof fn lemma_untouched(
     aggs: Seq<means::Aggregate>,
     reads: Seq<spec_fn(Record) -> Value>,
     rows: Seq<Tuple>,
-    order: Seq<int>,
+    orders: Seq<Seq<int>>,
     row: Record,
     name: Text,
 )
     requires
         forall|n: int| 0 <= n < aggs.len() ==> !(#[trigger] aggs[n]).name.is_prefix_of(name),
     ensures
-        seen(over(row, set_of(w, aggs, reads, rows, order)), name) == seen(row, name),
+        seen(over(row, set_of(w, aggs, reads, rows, orders)), name) == seen(row, name),
 {
-    let cols = set_of(w, aggs, reads, rows, order);
+    let cols = set_of(w, aggs, reads, rows, orders);
     assert forall|n: int| 0 <= n < cols.len() implies !(#[trigger] cols[n]).0.is_prefix_of(
         name,
     ) by {
@@ -1271,29 +1266,66 @@ proof fn lemma_least_time(
     }
 }
 
-/// How the rows of the second window stand to those of the frame which the product takes: the
-/// frame that ends at the row, read by the first window, or that of the grid, read by the second.
+/// How the rows of the second window stand to those of the frame which the product takes for the
+/// row `i` of the input: that which ends at the row, read by the first window, or that of the grid,
+/// read by the second. Each aggregate reads it in an order of its own.
 spec fn taken_from(
     w: World,
+    rules: Rules,
+    of: Correlation,
     both: Both,
+    hits: Seq<Hit>,
     rows: Seq<Tuple>,
-    order: Seq<int>,
+    i: int,
     out1: Seq<Tuple>,
     which1: Seq<int>,
-    order1: Seq<int>,
-    order2: Seq<int>,
+    orders1: Seq<Seq<int>>,
+    orders2: Seq<Seq<int>>,
     row1: Record,
     row2: Record,
 ) -> bool {
-    &&& in_rows(order, rows)
-    &&& row2 == over(row1, set_of(w, both.a2, both.r2, out1, order2))
-    &&& !on_a_grid(w.env) ==> order == order1 && exists|before: Record|
-        row1 == #[trigger] over(before, set_of(w, both.a1, both.r1, rows, order1))
-    &&& on_a_grid(w.env) ==> order.len() == order2.len() && forall|t: int|
-        0 <= t < order2.len() ==> {
-            &&& 0 <= #[trigger] order2[t] < out1.len()
-            &&& order[t] == which1[order2[t]]
-            &&& same_kept(out1[order2[t]].row, rows[order[t]].row)
+    &&& row2 == over(row1, set_of(w, both.a2, both.r2, out1, orders2))
+    &&& !on_a_grid(w.env) ==> (exists|before: Record|
+        row1 == #[trigger] over(before, set_of(w, both.a1, both.r1, rows, orders1))) && forall|
+        n: int,
+    |
+        0 <= n < both.a1.len() ==> read_for(w.env, rules, of, hits, i, #[trigger] orders1[n])
+            && in_rows(orders1[n], rows)
+    &&& on_a_grid(w.env) ==> forall|n: int|
+        0 <= n < both.a2.len() ==> grid_taken(
+            w.env,
+            rules,
+            of,
+            hits,
+            rows,
+            i,
+            out1,
+            which1,
+            #[trigger] orders2[n],
+        )
+}
+
+/// Whether the rows of the second window that are in `order` are of the rows of the input that are
+/// counted for the row `i`.
+spec fn grid_taken(
+    e: Env,
+    rules: Rules,
+    of: Correlation,
+    hits: Seq<Hit>,
+    rows: Seq<Tuple>,
+    i: int,
+    out1: Seq<Tuple>,
+    which1: Seq<int>,
+    order: Seq<int>,
+) -> bool {
+    let of_input = order.map_values(|x: int| which1[x]);
+    &&& read_for(e, rules, of, hits, i, of_input)
+    &&& in_rows(of_input, rows)
+    &&& forall|t: int|
+        0 <= t < order.len() ==> {
+            &&& 0 <= #[trigger] order[t] < out1.len()
+            &&& of_input[t] == which1[order[t]]
+            &&& same_kept(out1[order[t]].row, rows[of_input[t]].row)
         }
 }
 
@@ -1310,7 +1342,7 @@ proof fn lemma_grid_column(
     order: Seq<int>,
     out1: Seq<Tuple>,
     which1: Seq<int>,
-    order2: Seq<int>,
+    orders2: Seq<Seq<int>>,
     row1: Record,
     n: int,
     c: Count,
@@ -1321,26 +1353,27 @@ proof fn lemma_grid_column(
         laid(w.env, both.a2, both.r2, n, both.a2[n].name, c),
         says_kept(c.of),
         in_rows(order, rows),
-        order.len() == order2.len(),
+        order.len() == orders2[n].len(),
         forall|t: int|
-            0 <= t < order2.len() ==> {
-                &&& 0 <= #[trigger] order2[t] < out1.len()
-                &&& order[t] == which1[order2[t]]
-                &&& same_kept(out1[order2[t]].row, rows[order[t]].row)
+            0 <= t < orders2[n].len() ==> {
+                &&& 0 <= #[trigger] orders2[n][t] < out1.len()
+                &&& order[t] == which1[orders2[n][t]]
+                &&& same_kept(out1[orders2[n][t]].row, rows[order[t]].row)
             },
         c.how is Sum || c.how is Avg || c.how is Percentile ==> forall|t: int|
             0 <= t < order.len() ==> plain_number(#[trigger] every_of(c.of, rows, order)[t]),
     ensures
-        seen(over(row1, set_of(w, both.a2, both.r2, out1, order2)), both.a2[n].name) == one(
+        seen(over(row1, set_of(w, both.a2, both.r2, out1, orders2)), both.a2[n].name) == one(
             counted_value(w.env, c.how, every_of(c.of, rows, order)),
         ),
 {
+    let order2 = orders2[n];
     assert forall|t: int| 0 <= t < order2.len() implies (both.r2[n])(out1[#[trigger] order2[t]].row)
         == (read_of(c.of))(rows[order[t]].row) by {
         assert((both.r2[n])(out1[order2[t]].row) == (read_of(c.of))(out1[order2[t]].row));
         lemma_read_kept(c.of, out1[order2[t]].row, rows[order[t]].row);
     }
-    lemma_column(w, both.a2, both.r2, out1, order2, row1, n, c, rows, order);
+    lemma_column(w, both.a2, both.r2, out1, orders2, row1, n, c, rows, order);
 }
 
 /// A column of the first window, which the second does not set, has what its count gives of the
@@ -1350,8 +1383,8 @@ proof fn lemma_slid_column(
     both: Both,
     rows: Seq<Tuple>,
     out1: Seq<Tuple>,
-    order1: Seq<int>,
-    order2: Seq<int>,
+    orders1: Seq<Seq<int>>,
+    orders2: Seq<Seq<int>>,
     before: Record,
     n: int,
     c: Count,
@@ -1359,99 +1392,123 @@ proof fn lemma_slid_column(
     requires
         named_apart(both),
         laid(w.env, both.a1, both.r1, n, both.a1[n].name, c),
-        in_rows(order1, rows),
+        in_rows(orders1[n], rows),
         forall|x: int|
             0 <= x < both.a2.len() ==> !(#[trigger] both.a2[x]).name.is_prefix_of(both.a1[n].name),
         c.how is Sum || c.how is Avg || c.how is Percentile ==> forall|t: int|
-            0 <= t < order1.len() ==> plain_number(#[trigger] every_of(c.of, rows, order1)[t]),
+            0 <= t < orders1[n].len() ==> plain_number(
+                #[trigger] every_of(c.of, rows, orders1[n])[t],
+            ),
     ensures
         seen(
             over(
-                over(before, set_of(w, both.a1, both.r1, rows, order1)),
-                set_of(w, both.a2, both.r2, out1, order2),
+                over(before, set_of(w, both.a1, both.r1, rows, orders1)),
+                set_of(w, both.a2, both.r2, out1, orders2),
             ),
             both.a1[n].name,
-        ) == one(counted_value(w.env, c.how, every_of(c.of, rows, order1))),
+        ) == one(counted_value(w.env, c.how, every_of(c.of, rows, orders1[n]))),
 {
+    let order1 = orders1[n];
     assert forall|t: int| 0 <= t < order1.len() implies (both.r1[n])(rows[#[trigger] order1[t]].row)
         == (read_of(c.of))(rows[order1[t]].row) by {
         assert((both.r1[n])(rows[order1[t]].row) == (read_of(c.of))(rows[order1[t]].row));
     }
-    lemma_column(w, both.a1, both.r1, rows, order1, before, n, c, rows, order1);
+    lemma_column(w, both.a1, both.r1, rows, orders1, before, n, c, rows, order1);
     lemma_untouched(
         w,
         both.a2,
         both.r2,
         out1,
-        order2,
-        over(before, set_of(w, both.a1, both.r1, rows, order1)),
+        orders2,
+        over(before, set_of(w, both.a1, both.r1, rows, orders1)),
         both.a1[n].name,
     );
 }
 
-/// A column of a count is that of the frame which the product takes.
+/// Whether a column of this count reads numbers in every frame, where it needs them.
+spec fn reads_numbers(c: Count, rows: Seq<Tuple>) -> bool {
+    c.how is Sum || c.how is Avg || c.how is Percentile ==> forall|order: Seq<int>, t: int|
+        in_rows(order, rows) && 0 <= t < order.len() ==> plain_number(
+            #[trigger] every_of(c.of, rows, order)[t],
+        )
+}
+
+/// A column of a count is that of the frame which the product takes, in an order of its own.
 proof fn lemma_count_column(
     w: World,
+    rules: Rules,
+    of: Correlation,
     both: Both,
+    hits: Seq<Hit>,
     rows: Seq<Tuple>,
-    order: Seq<int>,
+    i: int,
     out1: Seq<Tuple>,
     which1: Seq<int>,
-    order1: Seq<int>,
-    order2: Seq<int>,
+    orders1: Seq<Seq<int>>,
+    orders2: Seq<Seq<int>>,
     row1: Record,
     row2: Record,
     name: Text,
     c: Count,
-    v: Value,
-)
+) -> (order: Seq<int>)
     requires
         named_apart(both),
         has_cell(w.env, both, name, c),
         says_kept(c.of),
-        taken_from(w, both, rows, order, out1, which1, order1, order2, row1, row2),
-        given_by(w.env, c, rows, order, v),
+        taken_from(w, rules, of, both, hits, rows, i, out1, which1, orders1, orders2, row1, row2),
+        reads_numbers(c, rows),
     ensures
-        seen(row2, read_column(w.env, name)) == v,
-        plain_number(v),
+        read_for(w.env, rules, of, hits, i, order),
+        in_rows(order, rows),
+        seen(row2, read_column(w.env, name)) == one(
+            counted_value(w.env, c.how, every_of(c.of, rows, order)),
+        ),
 {
     let e = w.env;
     let n = choose|n: int| #[trigger] cell(e, both, name, n, c);
-    lemma_a_number(e, c.how, every_of(c.of, rows, order));
     lemma_fresh_names(n + 1);
-    assert(one(v) == v);
     if on_a_grid(e) {
         letters!["::fixed"];
         assert(read_column(e, name) == fixed_name(n + 1));
-        lemma_grid_column(w, both, rows, order, out1, which1, order2, row1, n, c);
+        assert(grid_taken(e, rules, of, hits, rows, i, out1, which1, orders2[n]));
+        let order = orders2[n].map_values(|x: int| which1[x]);
+        lemma_grid_column(w, both, rows, order, out1, which1, orders2, row1, n, c);
+        order
     } else {
         let before = choose|before: Record|
-            row1 == #[trigger] over(before, set_of(w, both.a1, both.r1, rows, order1));
+            row1 == #[trigger] over(before, set_of(w, both.a1, both.r1, rows, orders1));
+        assert(read_for(e, rules, of, hits, i, orders1[n]));
         lemma_apart(both, n);
-        lemma_slid_column(w, both, rows, out1, order1, order2, before, n, c);
+        lemma_slid_column(w, both, rows, out1, orders1, orders2, before, n, c);
+        orders1[n]
     }
 }
 
 /// The column of the first time is that of the frame which the product takes.
 proof fn lemma_first_column(
     w: World,
+    rules: Rules,
+    of: Correlation,
     both: Both,
     tc: Text,
+    hits: Seq<Hit>,
     rows: Seq<Tuple>,
-    order: Seq<int>,
+    i: int,
     out1: Seq<Tuple>,
     which1: Seq<int>,
-    order1: Seq<int>,
-    order2: Seq<int>,
+    orders1: Seq<Seq<int>>,
+    orders2: Seq<Seq<int>>,
     row1: Record,
     row2: Record,
-)
+) -> (order: Seq<int>)
     requires
         named_apart(both),
         exists|n: int| #[trigger] first_cell(w.env, both, tc, n),
         says_kept(Says::Column(tc)),
-        taken_from(w, both, rows, order, out1, which1, order1, order2, row1, row2),
+        taken_from(w, rules, of, both, hits, rows, i, out1, which1, orders1, orders2, row1, row2),
     ensures
+        read_for(w.env, rules, of, hits, i, order),
+        in_rows(order, rows),
         seen(row2, read_column(w.env, "sigma::first"@)) == one(
             counted_value(w.env, How::Min, every_of(Says::Column(tc), rows, order)),
         ),
@@ -1463,12 +1520,128 @@ proof fn lemma_first_column(
     if on_a_grid(e) {
         letters!["sigma::first" "sigma::first::fixed" "::fixed"];
         assert(read_column(e, "sigma::first"@) =~= "sigma::first::fixed"@);
-        lemma_grid_column(w, both, rows, order, out1, which1, order2, row1, n, c);
+        assert(grid_taken(e, rules, of, hits, rows, i, out1, which1, orders2[n]));
+        let order = orders2[n].map_values(|x: int| which1[x]);
+        lemma_grid_column(w, both, rows, order, out1, which1, orders2, row1, n, c);
+        order
     } else {
         let before = choose|before: Record|
-            row1 == #[trigger] over(before, set_of(w, both.a1, both.r1, rows, order1));
+            row1 == #[trigger] over(before, set_of(w, both.a1, both.r1, rows, orders1));
+        assert(read_for(e, rules, of, hits, i, orders1[0]));
         lemma_apart(both, 0);
-        lemma_slid_column(w, both, rows, out1, order1, order2, before, n, c);
+        lemma_slid_column(w, both, rows, out1, orders1, orders2, before, n, c);
+        orders1[n]
+    }
+}
+
+/// The keys of the different ones of some values: each of their keys, once.
+proof fn lemma_different_keys(of: Seq<Value>)
+    ensures
+        ({
+            let found = opentide_semantics::function::different(of).map_values(|v: Value| key(v));
+            &&& found.no_duplicates()
+            &&& forall|k: Key| #[trigger]
+                found.contains(k) <==> of.map_values(|v: Value| key(v)).contains(k)
+        }),
+    decreases of.len(),
+{
+    let keyed = |v: Value| key(v);
+    if of.len() == 0 {
+        assert(of.map_values(keyed) =~= Seq::<Key>::empty());
+    } else {
+        let (rest, last) = (of.drop_last(), of.last());
+        lemma_different_keys(rest);
+        let before = opentide_semantics::function::different(rest);
+        let was = before.map_values(keyed);
+        let all = of.map_values(keyed);
+        assert(all =~= rest.map_values(keyed).push(key(last)));
+        assert(opentide_semantics::test::has_key(before, last) <==> was.contains(key(last))) by {
+            if opentide_semantics::test::has_key(before, last) {
+                let j = choose|j: int|
+                    0 <= j < before.len() && key(#[trigger] before[j]) == key(last);
+                assert(was[j] == key(last));
+            }
+            if was.contains(key(last)) {
+                let j = choose|j: int| 0 <= j < was.len() && was[j] == key(last);
+                assert(key(before[j]) == key(last));
+            }
+        }
+        let found = opentide_semantics::function::different(of).map_values(keyed);
+        if !was.contains(key(last)) {
+            assert(found =~= was.push(key(last)));
+        } else {
+            assert(found =~= was);
+        }
+        assert forall|k: Key| #[trigger] found.contains(k) <==> all.contains(k) by {
+            vstd::seq_lib::lemma_seq_contains_after_push(rest.map_values(keyed), key(last), k);
+            vstd::seq_lib::lemma_seq_contains_after_push(was, key(last), k);
+        }
+    }
+}
+
+/// A count of different values is one in whichever order a frame is read.
+proof fn lemma_distinct_frame(e: Env, of: Says, rows: Seq<Tuple>, a: Seq<int>, b: Seq<int>)
+    requires
+        forall|j: int| #[trigger] a.contains(j) <==> b.contains(j),
+    ensures
+        counted_value(e, How::Distinct, every_of(of, rows, a)) == counted_value(
+            e,
+            How::Distinct,
+            every_of(of, rows, b),
+        ),
+{
+    let keyed = |v: Value| key(v);
+    let (x, y) = (every_of(of, rows, a), every_of(of, rows, b));
+    let (p, q) = (
+        opentide_semantics::function::present(x),
+        opentide_semantics::function::present(y),
+    );
+    lemma_same_values(of, rows, a, b);
+    lemma_same_values(of, rows, b, a);
+    lemma_different_keys(p);
+    lemma_different_keys(q);
+    let found_p = opentide_semantics::function::different(p).map_values(keyed);
+    let found_q = opentide_semantics::function::different(q).map_values(keyed);
+    assert forall|k: Key| #[trigger]
+        p.map_values(keyed).contains(k) <==> q.map_values(keyed).contains(k) by {
+        if p.map_values(keyed).contains(k) {
+            let t = choose|t: int| 0 <= t < p.len() && p.map_values(keyed)[t] == k;
+            assert(p.contains(p[t]));
+            let u = choose|u: int| 0 <= u < q.len() && q[u] == p[t];
+            assert(q.map_values(keyed)[u] == k);
+        }
+        if q.map_values(keyed).contains(k) {
+            let t = choose|t: int| 0 <= t < q.len() && q.map_values(keyed)[t] == k;
+            assert(q.contains(q[t]));
+            let u = choose|u: int| 0 <= u < p.len() && p[u] == q[t];
+            assert(p.map_values(keyed)[u] == k);
+        }
+    }
+    assert(found_p.to_set() =~= found_q.to_set());
+    found_p.unique_seq_to_set();
+    found_q.unique_seq_to_set();
+}
+
+/// What is there of one order of some rows is there of another of the same.
+proof fn lemma_same_values(of: Says, rows: Seq<Tuple>, a: Seq<int>, b: Seq<int>)
+    requires
+        forall|j: int| #[trigger] a.contains(j) ==> b.contains(j),
+    ensures
+        forall|v: Value| #[trigger]
+            opentide_semantics::function::present(every_of(of, rows, a)).contains(v)
+                ==> opentide_semantics::function::present(every_of(of, rows, b)).contains(v),
+{
+    let (x, y) = (every_of(of, rows, a), every_of(of, rows, b));
+    let there = |v: Value| !(v is Missing);
+    assert forall|v: Value| #[trigger] x.filter(there).contains(v) implies y.filter(there).contains(
+        v,
+    ) by {
+        x.lemma_filter_contains_rev(there, v);
+        let t = choose|t: int| 0 <= t < x.len() && x[t] == v;
+        assert(a.contains(a[t]));
+        let u = choose|u: int| 0 <= u < b.len() && b[u] == a[t];
+        assert(y[u] == v);
+        y.lemma_filter_contains(there, u);
     }
 }
 
@@ -1483,7 +1656,7 @@ proof fn lemma_made(
     out: Seq<Tuple>,
     which: Seq<int>,
     k: int,
-) -> (order: Seq<int>)
+) -> (orders: Seq<Seq<int>>)
     requires
         windows(w, aggs, of, reads, rows, out, which),
         forall|n: int| 0 <= n < aggs.len() ==> fresh((#[trigger] aggs[n]).name),
@@ -1491,25 +1664,38 @@ proof fn lemma_made(
     ensures
         0 <= which[k] < rows.len(),
         has_key(of.missing, values_of(of.by, rows[which[k]].row)),
-        frame_of(of, rows, which[k], order),
-        in_rows(order, rows),
+        orders.len() == aggs.len(),
+        forall|n: int|
+            0 <= n < aggs.len() ==> frame_of(of, rows, which[k], #[trigger] orders[n]) && in_rows(
+                orders[n],
+                rows,
+            ),
         out[k].behind == rows[which[k]].behind,
-        out[k].row == over(rows[which[k]].row, set_of(w, aggs, reads, rows, order)),
+        out[k].row == over(rows[which[k]].row, set_of(w, aggs, reads, rows, orders)),
         same_kept(out[k].row, rows[which[k]].row),
 {
     assert(made_of(w, aggs, of, reads, rows, which[k], out[k]));
     let i = which[k];
-    let order = choose|order: Seq<int>| #[trigger]
-        frame_of(of, rows, i, order) && out[k] == windowed_row(w, aggs, reads, rows, i, order);
+    let orders = choose|orders: Seq<Seq<int>>| #[trigger]
+        windowed_row(w, aggs, reads, rows, i, orders) == out[k] && orders.len() == aggs.len()
+            && forall|n: int| 0 <= n < aggs.len() ==> frame_of(of, rows, i, #[trigger] orders[n]);
     assert(which.contains(i));
-    assert forall|t: int| 0 <= t < order.len() implies 0 <= #[trigger] order[t] < rows.len() by {
-        assert(order.contains(order[t]));
-        assert(frames(of, rows, i, order[t]));
+    assert forall|n: int| 0 <= n < aggs.len() implies in_rows(#[trigger] orders[n], rows) by {
+        let order = orders[n];
+        assert(frame_of(of, rows, i, order));
+        assert forall|t: int| 0 <= t < order.len() implies 0 <= #[trigger] order[t]
+            < rows.len() by {
+            assert(order.contains(order[t]));
+            assert(frames(of, rows, i, order[t]));
+        }
     }
-    assert(set_of(w, aggs, reads, rows, order) =~= Seq::new(
+    assert(set_of(w, aggs, reads, rows, orders) =~= Seq::new(
         aggs.len(),
         |a: int|
-            (aggs[a].name, crate::told::windowed::aggregate_of(w, aggs[a], reads[a], rows, order)),
+            (
+                aggs[a].name,
+                crate::told::windowed::aggregate_of(w, aggs[a], reads[a], rows, orders[a]),
+            ),
     ));
     assert forall|name: Text| kept(name) implies #[trigger] seen(out[k].row, name) == seen(
         rows[i].row,
@@ -1520,9 +1706,9 @@ proof fn lemma_made(
         ) by {
             assert(fresh(aggs[n].name));
         }
-        lemma_untouched(w, aggs, reads, rows, order, rows[i].row, name);
+        lemma_untouched(w, aggs, reads, rows, orders, rows[i].row, name);
     }
-    order
+    orders
 }
 
 /// The frame of a grid, read by the second window over the rows of the first, has the rows of the
@@ -1553,7 +1739,12 @@ proof fn lemma_grid_order(
         forall|x: int|
             0 <= x < out1.len() ==> same_kept((#[trigger] out1[x]).row, rows[which1[x]].row),
         0 <= m < out1.len(),
-        frame_of(grid_of(e, once, time_column(rules, of), s), out1, m, order2),
+        frame_of(
+            grid_of(e, once, time_column(rules, of), super::super::grid::grid(of)),
+            out1,
+            m,
+            order2,
+        ),
     ensures
         read_for(e, rules, of, hits, which1[m], order2.map_values(|x: int| which1[x])),
         forall|t: int|
@@ -1564,7 +1755,7 @@ proof fn lemma_grid_order(
             },
 {
     let tc = time_column(rules, of);
-    let grid = grid_of(e, once, tc, s);
+    let grid = grid_of(e, once, tc, super::super::grid::grid(of));
     let order = order2.map_values(|x: int| which1[x]);
     let i = which1[m];
     assert(which1.contains(i));
@@ -1654,11 +1845,10 @@ proof fn lemma_has_numbers(
     rows: Seq<Tuple>,
     both: Both,
     i: int,
-    order: Seq<int>,
     out1: Seq<Tuple>,
     which1: Seq<int>,
-    order1: Seq<int>,
-    order2: Seq<int>,
+    orders1: Seq<Seq<int>>,
+    orders2: Seq<Seq<int>>,
     row1: Record,
     row2: Record,
     names: Seq<Seq<Text>>,
@@ -1668,39 +1858,87 @@ proof fn lemma_has_numbers(
         can_count(of, nested),
         named_apart(both),
         counted(w.env, both, plan_of(of), names),
-        read_for(w.env, rules, of, hits, i, order),
-        taken_from(w, both, rows, order, out1, which1, order1, order2, row1, row2),
+        taken_from(w, rules, of, both, hits, rows, i, out1, which1, orders1, orders2, row1, row2),
     ensures
         has_numbers(w.env, rules, of, hits, i, row2, names),
 {
     let e = w.env;
-    lemma_numbers(e, rules, of, nested, hits, rows, order);
+    let none = Seq::<int>::empty();
+    assert(in_rows(none, rows));
+    lemma_numbers(e, rules, of, nested, hits, rows, none);
     lemma_plan_kept(of, nested);
     let r = reading(e, of);
     let read = names[r];
+    let plan = plan_of(of)[r];
+    assert(read.len() == plan.len());
+    super::rows::lemma_kinds();
+    assert(numbers(e, rules, of, hits, none).len() > 0);
+    assert(read.len() > 0);
+    assert forall|n: int| 0 <= n < read.len() implies reads_numbers(#[trigger] plan[n], rows) by {
+        let c = plan[n];
+        if c.how is Sum || c.how is Avg || c.how is Percentile {
+            assert forall|order: Seq<int>, t: int|
+                in_rows(order, rows) && 0 <= t < order.len() implies plain_number(
+                #[trigger] every_of(c.of, rows, order)[t],
+            ) by {
+                lemma_numbers(e, rules, of, nested, hits, rows, order);
+                let all = numbers(e, rules, of, hits, order);
+                assert(given_by(e, plan[n], rows, order, all[n]));
+            }
+        }
+    }
+    assert(has_cell(e, both, names[r][0], plan_of(of)[r][0]));
+    assert(says_kept(plan_of(of)[r][0].of));
+    let order = lemma_count_column(
+        w,
+        rules,
+        of,
+        both,
+        hits,
+        rows,
+        i,
+        out1,
+        which1,
+        orders1,
+        orders2,
+        row1,
+        row2,
+        read[0],
+        plan[0],
+    );
+    lemma_numbers(e, rules, of, nested, hits, rows, order);
     let all = numbers(e, rules, of, hits, order);
-    assert(read.len() == plan_of(of)[r].len());
     assert forall|n: int| 0 <= n < read.len() implies seen(row2, read_column(e, #[trigger] read[n]))
         == all[n] && super::super::says::is_a_number(all[n]) by {
-        let c = plan_of(of)[r][n];
+        let c = plan[n];
         assert(has_cell(e, both, names[r][n], plan_of(of)[r][n]));
         assert(says_kept(plan_of(of)[r][n].of));
-        assert(given_by(e, plan_of(of)[r][n], rows, order, all[n]));
-        lemma_count_column(
-            w,
-            both,
-            rows,
-            order,
-            out1,
-            which1,
-            order1,
-            order2,
-            row1,
-            row2,
-            read[n],
-            c,
-            all[n],
-        );
+        assert(given_by(e, plan[n], rows, order, all[n]));
+        lemma_a_number(e, c.how, every_of(c.of, rows, order));
+        assert(one(all[n]) == all[n]);
+        if n > 0 {
+            // Only counts of different values come several to a reading.
+            assert(c.how is Distinct && plan[0].how is Distinct);
+            let own = lemma_count_column(
+                w,
+                rules,
+                of,
+                both,
+                hits,
+                rows,
+                i,
+                out1,
+                which1,
+                orders1,
+                orders2,
+                row1,
+                row2,
+                read[n],
+                c,
+            );
+            assert forall|j: int| #[trigger] own.contains(j) <==> order.contains(j) by {}
+            lemma_distinct_frame(e, c.of, rows, own, order);
+        }
     }
     assert(read_for(e, rules, of, hits, i, order));
 }
@@ -1742,7 +1980,7 @@ proof fn lemma_row(
         windows(
             w,
             both.a2,
-            grid_of(w.env, once, time_column(rules, of), s),
+            grid_of(w.env, once, time_column(rules, of), super::super::grid::grid(of)),
             both.r2,
             out1,
             out2,
@@ -1761,11 +1999,11 @@ proof fn lemma_row(
     let e = w.env;
     let tc = time_column(rules, of);
     let sliding = sliding_of(e, once, tc, s);
-    let grid = grid_of(e, once, tc, s);
+    let grid = grid_of(e, once, tc, super::super::grid::grid(of));
     lemma_all_fresh(both);
-    let order2 = lemma_made(w, both.a2, grid, both.r2, out1, out2, which2, k);
+    let orders2 = lemma_made(w, both.a2, grid, both.r2, out1, out2, which2, k);
     let m = which2[k];
-    let order1 = lemma_made(w, both.a1, sliding, both.r1, rows, out1, which1, m);
+    let orders1 = lemma_made(w, both.a1, sliding, both.r1, rows, out1, which1, m);
     let i = which1[m];
     lemma_first_of_two(e, rules, of, once, hits, rows, s, w, both, out1, which1);
     assert(is_grouped(e, rules, of, hits[i])) by {
@@ -1773,34 +2011,66 @@ proof fn lemma_row(
     }
     let row1 = out1[m].row;
     let row2 = out2[k].row;
-    let order = if on_a_grid(e) {
-        order2.map_values(|x: int| which1[x])
-    } else {
-        order1
-    };
     if on_a_grid(e) {
-        lemma_grid_order(e, rules, of, once, hits, rows, s, out1, which1, m, order2);
+        assert forall|n: int| 0 <= n < both.a2.len() implies grid_taken(
+            e,
+            rules,
+            of,
+            hits,
+            rows,
+            i,
+            out1,
+            which1,
+            #[trigger] orders2[n],
+        ) by {
+            let order2 = orders2[n];
+            lemma_grid_order(e, rules, of, once, hits, rows, s, out1, which1, m, order2);
+            let order = order2.map_values(|x: int| which1[x]);
+            assert(in_rows(order, rows)) by {
+                assert(hits.len() == rows.len()) by {
+                    reveal(all_prepared);
+                }
+                assert forall|t: int| 0 <= t < order.len() implies 0 <= #[trigger] order[t]
+                    < rows.len() by {
+                    assert(order.contains(order[t]));
+                    assert(counted_for(e, rules, of, hits, i, order[t]));
+                }
+            }
+        }
     } else {
-        lemma_slid_order(e, rules, of, once, hits, rows, s, i, order1);
-    }
-    assert(in_rows(order, rows)) by {
-        assert(hits.len() == rows.len()) by {
-            reveal(all_prepared);
+        assert forall|n: int| 0 <= n < both.a1.len() implies read_for(
+            e,
+            rules,
+            of,
+            hits,
+            i,
+            #[trigger] orders1[n],
+        ) && in_rows(orders1[n], rows) by {
+            lemma_slid_order(e, rules, of, once, hits, rows, s, i, orders1[n]);
         }
-        assert forall|t: int| 0 <= t < order.len() implies 0 <= #[trigger] order[t]
-            < rows.len() by {
-            assert(order.contains(order[t]));
-            assert(counted_for(e, rules, of, hits, i, order[t]));
-        }
     }
-    assert(row1 == over(rows[i].row, set_of(w, both.a1, both.r1, rows, order1)));
-    assert(taken_from(w, both, rows, order, out1, which1, order1, order2, row1, row2));
+    assert(row1 == over(rows[i].row, set_of(w, both.a1, both.r1, rows, orders1)));
+    assert(taken_from(
+        w,
+        rules,
+        of,
+        both,
+        hits,
+        rows,
+        i,
+        out1,
+        which1,
+        orders1,
+        orders2,
+        row1,
+        row2,
+    ));
     assert(opentide_semantics::value::in_order(row2)) by {
         assert(opentide_semantics::value::in_order(rows[i].row)) by {
             lemma_row_in_order(e, rules, of, hits, rows, i);
         }
-        lemma_in_order_over(rows[i].row, set_of(w, both.a1, both.r1, rows, order1));
-        lemma_in_order_over(row1, set_of(w, both.a2, both.r2, out1, order2));
+        lemma_in_order_over(rows[i].row, set_of(w, both.a1, both.r1, rows, orders1));
+        lemma_in_order_over(row1, set_of(w, both.a2, both.r2, out1, orders2));
     }
     assert forall|name: Text| kept(name) implies #[trigger] seen(row2, name) == seen(
         rows[i].row,
@@ -1818,11 +2088,10 @@ proof fn lemma_row(
         rows,
         both,
         i,
-        order,
         out1,
         which1,
-        order1,
-        order2,
+        orders1,
+        orders2,
         row1,
         row2,
         names,
@@ -1830,8 +2099,23 @@ proof fn lemma_row(
     if inner {
         lemma_kept_own(Seq::empty());
         assert(says_kept(Says::Column(tc)));
+        let order = lemma_first_column(
+            w,
+            rules,
+            of,
+            both,
+            tc,
+            hits,
+            rows,
+            i,
+            out1,
+            which1,
+            orders1,
+            orders2,
+            row1,
+            row2,
+        );
         lemma_least_time(e, rules, of, hits, rows, s, i, order);
-        lemma_first_column(w, both, tc, rows, order, out1, which1, order1, order2, row1, row2);
     }
 }
 
@@ -1913,7 +2197,7 @@ proof fn lemma_first_of_two(
         (#[trigger] out1[x]).row,
         rows[which1[x]].row,
     ) by {
-        let order = lemma_made(w, both.a1, sliding, both.r1, rows, out1, which1, x);
+        let orders = lemma_made(w, both.a1, sliding, both.r1, rows, out1, which1, x);
     }
 }
 
@@ -1931,12 +2215,17 @@ proof fn lemma_same_keys(
     requires
         0 <= i < rows.len() ==> same_kept(row, rows[i].row),
     ensures
-        0 <= i < rows.len() ==> values_of(grid_of(e, once, time_column(rules, of), s).by, row)
-            == values_of(grid_of(e, once, time_column(rules, of), s).by, rows[i].row),
+        0 <= i < rows.len() ==> values_of(
+            grid_of(e, once, time_column(rules, of), super::super::grid::grid(of)).by,
+            row,
+        ) == values_of(
+            grid_of(e, once, time_column(rules, of), super::super::grid::grid(of)).by,
+            rows[i].row,
+        ),
 {
     if 0 <= i < rows.len() {
         let tc = time_column(rules, of);
-        let by = grid_of(e, once, tc, s).by;
+        let by = grid_of(e, once, tc, super::super::grid::grid(of)).by;
         let a = values_of(by, row);
         let b = values_of(by, rows[i].row);
         assert forall|k: int| 0 <= k < by.len() implies #[trigger] a[k] == b[k] by {
@@ -1992,7 +2281,7 @@ pub(super) proof fn lemma_two_windows(
         windows(
             w,
             both.a2,
-            grid_of(w.env, once, time_column(rules, of), s),
+            grid_of(w.env, once, time_column(rules, of), super::super::grid::grid(of)),
             both.r2,
             out1,
             out2,
@@ -2020,7 +2309,7 @@ pub(super) proof fn lemma_two_windows(
     let e = w.env;
     let tc = time_column(rules, of);
     let sliding = sliding_of(e, once, tc, s);
-    let grid = grid_of(e, once, tc, s);
+    let grid = grid_of(e, once, tc, super::super::grid::grid(of));
     let which = which2.map_values(|m: int| which1[m]);
     lemma_all_fresh(both);
     lemma_first_of_two(e, rules, of, once, hits, rows, s, w, both, out1, which1);
@@ -2082,12 +2371,12 @@ pub(super) proof fn lemma_two_windows(
         let i = #[trigger] which[k];
         &&& out2[k].behind == rows[i].behind
         &&& opentide_semantics::value::in_order(out2[k].row)
-        &&& same_fields(rows[i].row, out2[k].row)
+        &&& same_but_made(rows[i].row, out2[k].row)
         &&& has_numbers(e, rules, of, hits, i, out2[k].row, names)
     } by {
         let i = which[k];
         assert(has_row(e, rules, of, inner, hits, rows, which[k], out2[k], names));
-        assert forall|name: Text| !super::super::says::is_own(name) implies #[trigger] seen(
+        assert forall|name: Text| !super::super::says::is_made(name) implies #[trigger] seen(
             rows[i].row,
             name,
         ) == seen(out2[k].row, name) by {
@@ -2118,17 +2407,22 @@ proof fn lemma_has_grid_key(
     ensures
         has_key(
             missing_keys(e),
-            values_of(grid_of(e, once, time_column(rules, of), s).by, rows[i].row),
+            values_of(
+                grid_of(e, once, time_column(rules, of), super::super::grid::grid(of)).by,
+                rows[i].row,
+            ),
         ),
 {
     let tc = time_column(rules, of);
-    let by = grid_of(e, once, tc, s).by;
+    let g = super::super::grid::grid(of);
+    let by = grid_of(e, once, tc, g).by;
     let v = values_of(key_reads(once), rows[i].row);
     lemma_grouping(e, rules, of, once, hits, rows, i, i);
     lemma_when(e, rules, of, hits, rows, i, s);
     let a = when(e, hits[i])->Time_0;
-    lemma_bin(rows[i].row, tc, a, s);
-    let x = Value::Time((a / s) * s);
+    lemma_width(of);
+    lemma_part(rows[i].row, tc, a, g);
+    let x = part_of(a, g);
     assert(values_of(by, rows[i].row) =~= v.push(x));
     if missing_keys(e) == MissingKey::Drop {
         let before = ones(v);
@@ -2261,13 +2555,13 @@ proof fn lemma_marked_fields(e: Env, tc: Text, before: Record, row: Record)
         forall|name: Text| kept(name) ==> #[trigger] seen(row, name) == seen(before, name),
     ensures
         opentide_semantics::value::in_order(over(row, marks(e, tc, row))),
-        same_fields(before, over(row, marks(e, tc, row))),
+        same_but_made(before, over(row, marks(e, tc, row))),
 {
     let cols = marks(e, tc, row);
     let row3 = over(row, cols);
     lemma_marks(e, tc, row);
     lemma_in_order_over(row, cols);
-    assert forall|name: Text| !super::super::says::is_own(name) implies #[trigger] seen(
+    assert forall|name: Text| !super::super::says::is_made(name) implies #[trigger] seen(
         before,
         name,
     ) == seen(row3, name) by {
@@ -2333,7 +2627,7 @@ proof fn lemma_marked_times(
         ({
             let row3 = over(t.row, marks(e, time_column(rules, of), t.row));
             &&& opentide_semantics::value::in_order(row3)
-            &&& same_fields(rows[i].row, row3)
+            &&& same_but_made(rows[i].row, row3)
             &&& super::super::says::is_marked(e, rules, of, hits, i, row3)
         }),
 {
@@ -2349,13 +2643,11 @@ proof fn lemma_marked_times(
     assert forall|g: int| 0 <= g < of.group_by@.len() implies seen(
         row3,
         by_column((#[trigger] of.group_by@[g]).text@),
-    ) == alike(e, under(rules, of, of.group_by@[g], hits[i])) by {
+    ) == as_key(e, rules, of, of.group_by@[g], hits[i]) by {
         let field = of.group_by@[g].text@;
         lemma_marked_key(e, tc, before, row, field);
-        assert(seen(before, by_column(field)) == alike(
-            e,
-            under(rules, of, of.group_by@[g], hits[i]),
-        )) by {
+        assert(seen(before, by_column(field)) == as_key(e, rules, of, of.group_by@[g], hits[i]))
+            by {
             reveal(all_prepared);
             let h = hits[i];
         }
@@ -2421,7 +2713,7 @@ pub proof fn lemma_marked_rows(
         let i = #[trigger] which[k];
         &&& made[k].behind == rows[i].behind
         &&& opentide_semantics::value::in_order(made[k].row)
-        &&& same_fields(rows[i].row, made[k].row)
+        &&& same_but_made(rows[i].row, made[k].row)
         &&& has_numbers(e, rules, of, hits, i, made[k].row, names)
         &&& super::super::says::is_marked(e, rules, of, hits, i, made[k].row)
     } by {

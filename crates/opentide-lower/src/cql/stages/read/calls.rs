@@ -20,7 +20,9 @@ use super::super::super::flow::{Says, Stage, all_alike, assigns, each_by};
 #[cfg(verus_keep_ghost)]
 use super::super::super::meaning::values::call_value;
 #[cfg(verus_keep_ghost)]
-use super::super::super::meaning::{self, Asked, Layout, args_of, argument, column_of, unticked};
+use super::super::super::meaning::{
+    self, Asked, Layout, args_of, argument, column_of, last_open, unticked,
+};
 #[cfg(verus_keep_ghost)]
 use super::super::{self as stages, Event, Events, rows};
 #[cfg(verus_keep_ghost)]
@@ -61,15 +63,14 @@ pub open spec fn composed(stages: Seq<Stage>) -> Stage
     }
 }
 
-/// Whether a name can be written as a column: it is not empty, and neither it nor what
-/// stands before one of its `[` is an array that is one column.
+/// Whether a name can be written as a column: it is not empty, and it is neither an array
+/// that is one column nor an element of one. A name that only begins like an element, as
+/// `a[0].x`, is a field of its own.
 pub open spec fn writable(cols: Layout, name: Text) -> bool {
+    let at = last_open(name);
     &&& name.len() > 0
-    &&& forall|k: int|
-        #![trigger name.take(k)]
-        0 <= k <= name.len() && (k == name.len() || name[k] == '[') ==> !cols.lists.contains(
-            column_of(name.take(k)),
-        )
+    &&& !cols.lists.contains(column_of(name))
+    &&& !(0 <= at && name.last() == ']' && cols.lists.contains(column_of(name.take(at))))
 }
 
 /// A stage, and then the fields that the named groups of its expressions add.

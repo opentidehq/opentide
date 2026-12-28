@@ -20,8 +20,9 @@ use opentide_semantics::value::Value as Means;
 use opentide_semantics::words::Method;
 
 use crate::arithmetic::operand;
-use crate::deviation::{percentile, variance};
-use crate::given::{Ended, Given, Kernel, Lacks};
+use crate::bounds::Unsettled;
+use crate::deviation::{deviation, percentile, variance};
+use crate::given::{Ended, Given, Lacks};
 #[cfg(verus_keep_ghost)]
 use crate::given::{are_open, given_by, lacking, lemma_open_both};
 #[cfg(verus_keep_ghost)]
@@ -56,19 +57,6 @@ pub open(crate) spec fn is_given(
         Err(Ended::Lacks(what)) => lacking(g, what),
         Err(_) => false,
     }
-}
-
-/// A value as what a sum is of.
-pub open(crate) spec fn summand(v: Means) -> Means {
-    match numbers::operand(v) {
-        Some(v) => v,
-        None => Means::Missing,
-    }
-}
-
-/// What a sum is of.
-pub open(crate) spec fn summands(read: Seq<Means>) -> Seq<Means> {
-    formal_present(read.map_values(|v: Means| summand(v)))
 }
 
 /// A list of the first values, up to so many, or another value for none.
@@ -147,28 +135,36 @@ pub open(crate) spec fn most_of(e: Env, of: Option<Choice<u64>>) -> Option<nat> 
 /// What a sum, a mean or a spread is of.
 #[verus_spec(r =>
     ensures
-        values_of(r) == summands(values_of(*read)),
+        values_of(r) == formal::summed(values_of(*read)),
         forall|i: int| 0 <= i < r@.len() ==> adds(#[trigger] r@[i]),
 )]
 fn to_add(read: &Vec<Value>) -> Vec<Value> {
-    let mut out: Vec<Value> = Vec::new();
+    let mut out: Vec<Value> = Vec::with_capacity(read.len());
     let mut i: usize = 0;
     proof_decl! {
         let ghost all = values_of(*read);
-        let ghost of = |v: Means| summand(v);
+        let ghost of = |v: Means|
+            match numbers::operand(v) {
+                Some(v) => v,
+                None => Means::Missing,
+            };
     }
     proof! {
         reveal(Seq::filter);
         assert(all.take(0).map_values(of) =~= Seq::empty());
-        assert(values_of(out) =~= summands(all.take(0)));
+        assert(values_of(out) =~= formal::summed(all.take(0)));
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= read@.len(),
             all == values_of(*read),
             all.len() == read@.len(),
-            of == (|v: Means| summand(v)),
-            values_of(out) == summands(all.take(i as int)),
+            of == (|v: Means|
+                match numbers::operand(v) {
+                    Some(v) => v,
+                    None => Means::Missing,
+                }),
+            values_of(out) == formal::summed(all.take(i as int)),
             forall|i: int| 0 <= i < out@.len() ==> adds(#[trigger] out@[i]),
         decreases read@.len() - i,
     ))]
@@ -179,7 +175,7 @@ fn to_add(read: &Vec<Value>) -> Vec<Value> {
             let next = all.take(i + 1).map_values(of);
             assert(next.drop_last() =~= all.take(i as int).map_values(of));
             assert(all[i as int] == value_of(read@[i as int]));
-            assert(next.last() == summand(value_of(read@[i as int])));
+            assert(next.last() == of(value_of(read@[i as int])));
         }
         if let Some(v) = operand(&read[i]) {
             out.push(v);
@@ -255,21 +251,6 @@ fn some_listed(
     Ok(Value::List(all))
 }
 
-/// A standard deviation from the variance: a number has no proved root yet.
-#[verus_spec(r =>
-    ensures
-        match r {
-            Ok(r) => !(value_of(v) is Real) && r == v,
-            Err(why) => why == Ended::Lacks(Lacks::Function(Kernel::RealFunction)),
-        },
-)]
-fn root(v: Value) -> Result<Value, Ended> {
-    match v {
-        Value::Real(_) => Err(Ended::Lacks(Lacks::Function(Kernel::RealFunction))),
-        v => Ok(v),
-    }
-}
-
 /// An aggregate's value, of `read`, the values in order without `missing`, or
 /// of `every`, with it.
 #[verus_verify(spinoff_prover)]
@@ -297,23 +278,6 @@ pub(crate) fn aggregated(g: &Given<'_>, a: &Aggregate, every: &Vec<Value>) -> Re
         assert(values_of(sums).len() == sums@.len());
         assert(values_of(read).len() == read@.len());
         assert(values_of(*every).len() == every@.len());
-        assert(summands(values_of(read)) == formal_present(
-            values_of(read).map_values(
-                |v: Means|
-                    match numbers::operand(v) {
-                        Some(v) => v,
-                        None => Means::Missing,
-                    },
-            ),
-        )) by {
-            assert(values_of(read).map_values(|v: Means| summand(v)) =~= values_of(read).map_values(
-                |v: Means|
-                    match numbers::operand(v) {
-                        Some(v) => v,
-                        None => Means::Missing,
-                    },
-            ));
-        }
     }
     match &a.agg {
         Agg::Count => how_many(read.len()),
@@ -342,7 +306,10 @@ pub(crate) fn aggregated(g: &Given<'_>, a: &Aggregate, every: &Vec<Value>) -> Re
             if sums.is_empty() {
                 return Ok(Value::Missing);
             }
-            root(variance(&sums, word(g, over)?, word(g, of_one)?))
+            match deviation(&sums, word(g, over)?, word(g, of_one)?) {
+                Ok(v) => Ok(v),
+                Err(Unsettled) => Err(Ended::Lacks(Lacks::Budget)),
+            }
         }
         Agg::Percentile(p, method) => {
             if sums.is_empty() {

@@ -177,12 +177,12 @@ impl Lowering<'_, '_> {
     }
 
     /// What is missing in a joined row that has no event of an input.
-    pub(super) fn there(&self, input: usize) -> Term {
+    pub(super) fn there(&self, input: usize, ctx: Ctx) -> Term {
         let own = self
             .inputs
             .get(input)
             .is_some_and(|i| matches!(i.source, Source::Events | Source::Detections));
-        self.named(input, if own { "$id" } else { ROW }, Ctx::Above)
+        self.named(input, if own { "$id" } else { ROW }, ctx)
     }
 
     /// `$e` as a test of how many there are, or nothing where a part says

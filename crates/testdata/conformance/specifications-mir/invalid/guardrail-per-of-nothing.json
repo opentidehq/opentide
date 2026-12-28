@@ -1,0 +1,13 @@
+{
+  "about": "the `per` of a guardrail is above 0",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {"node": "source", "name": "events"}
+    },
+    "alert": {"schedule": {"every": "1h", "lookback": "1h"}, "unit": "row", "guardrails": [{"n": 1, "per": "0s"}]}
+  },
+  "says": "'per': '0s'}]} is not valid"
+}

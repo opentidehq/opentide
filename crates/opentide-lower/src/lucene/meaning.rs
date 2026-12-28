@@ -25,9 +25,18 @@ use crate::indexed::{
 use crate::kuery::Mapped;
 #[cfg(verus_keep_ghost)]
 use crate::kuery::meaning::{
-    a_word, ascii, bound_of, event, folds_apart, kind, like_word, literal_of, never_in_a_word, odd,
-    odd_address, one_part, past_all, stands_for, unsure, whole_word, worded, words_of,
+    a_word, ascii, bound_of, event, finds_no_whole, folds_apart, kind, left_to_index, like_word,
+    literal_of, never_in_a_word, odd, one_part, past_all, stands_for, unsure, whole_word, worded,
+    words_of,
 };
+#[cfg(verus_keep_ghost)]
+pub use crate::texts::address::one_address;
+#[cfg(verus_keep_ghost)]
+pub use crate::texts::loose::{begins, has_maths, loose_in, unsuffixed};
+pub use crate::texts::number::past_doubles;
+pub use crate::texts::number::whole_number;
+#[cfg(verus_keep_ghost)]
+pub use crate::texts::time::iso_in;
 #[cfg(verus_keep_ghost)]
 use crate::told::{one_meets, says_so, second, there};
 #[cfg(verus_keep_ghost)]
@@ -42,6 +51,7 @@ use opentide_semantics::module::{Choice, Op};
 use opentide_semantics::value::{Record, Text, Value, column, one};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Case, Dialect as Grammar, Span};
+pub use opentide_spec::std_specs::trimmed;
 use vstd::prelude::*;
 
 verus! {
@@ -243,11 +253,6 @@ pub uninterp spec fn of_wildcards(name: Text) -> bool;
 
 /// What the Graylog Schema says of a field: data too.
 pub uninterp spec fn schemed(name: Text) -> Schemed;
-
-/// Whether a text begins with another.
-pub open spec fn begins(text: Text, with: Text) -> bool {
-    text.len() >= with.len() && text.take(with.len() as int) == with
-}
 
 /// How the index keeps a field.
 pub open spec fn kept(q: Asked, name: Text) -> Kept {
@@ -588,8 +593,11 @@ pub open spec fn equals(
         Kept::Wildcard | Kept::Constant => is_read(q, v, Ty::Text, read(text, quoted, Ty::Text)),
         Kept::Stamp => is_read(q, v, Ty::Time, stamped(text)),
         // "A network that the index refuses" is a box where the field may be of any
-        // type, as in Kibana's language.
-        Kept::Whole(ty) if ty is Unknown && odd_address(text) => boxed(q, ":"@, v, text),
+        // type, as in Kibana's language; so is a number that a `long` field may not
+        // read as its nearest double.
+        Kept::Whole(ty) if ty is Unknown && left_to_index(text) => boxed(q, ":"@, v, text),
+        // No whole number is, and a range would cut the text to one.
+        Kept::Whole(ty) if (ty is Int || ty is Long) && finds_no_whole(text) => false,
         Kept::Whole(ty) => is_read(q, v, ty, read(text, quoted, ty)),
         Kept::Rounded | Kept::Other => if quoted {
             phrased(q, v, text, near)
@@ -642,20 +650,6 @@ pub open spec fn digits_in(text: Text) -> nat
     }
 }
 
-/// A text without the blanks around it.
-pub uninterp spec fn trimmed(text: Text) -> Text;
-
-/// The number without the suffix that Java reads after one: `5d`, `5f`.
-pub uninterp spec fn unsuffixed(text: Text) -> Text;
-
-/// Whether a text is "from `now`" or has date math in it.
-pub uninterp spec fn has_maths(text: Text) -> bool;
-
-/// How the index reads a text beside a date that is none as `date_in` has them: a
-/// whole number is milliseconds. So is a number with a fraction, which is left
-/// to the index to read: `7.0` and `7.9` find the seventh millisecond.
-pub uninterp spec fn loose_in(text: Text) -> Loose;
-
 /// "The index reads a text as one of the field's type."
 pub open spec fn read(text: Text, quoted: bool, ty: Ty) -> Reads {
     match ty {
@@ -672,7 +666,7 @@ pub open spec fn read(text: Text, quoted: bool, ty: Ty) -> Reads {
         } else {
             None
         },
-        Ty::Ip => if odd(text) || text.contains('%') {
+        Ty::Ip => if odd(text) || text.contains('%') || text.contains(':') && !is_address(text) {
             index_reads(text)
         } else if is_address(text) {
             plainly_read(text, true, ty)
@@ -693,8 +687,9 @@ pub open spec fn fraction(text: Text) -> Reads {
     } else if number_in(plain) is Some {
         let of = Written::Text(plain);
         Some((of, beside(of, Ty::Double)))
-    } else if java_word(text) {
-        // Java reads hexadecimal ones, `Infinity` and `NaN` too.
+    } else if java_word(text) || past_doubles(plain) {
+        // Java reads hexadecimal ones, `Infinity` and `NaN` too, and one past every
+        // double as infinite.
         index_reads(text)
     } else {
         None
@@ -723,9 +718,6 @@ pub open spec fn dated(text: Text) -> Reads {
         }
     }
 }
-
-/// The time in ISO 8601 that a text is in the one format of Graylog's own field.
-pub uninterp spec fn iso_in(text: Text) -> Option<Text>;
 
 /// "`timestamp` is asked in its one format, or from `now`; any other text finds
 /// nothing."
@@ -1089,9 +1081,9 @@ pub open spec fn end_of(bound: Bound) -> End {
     }
 }
 
-/// Whether an end is a network that the index refuses.
+/// Whether an end is one that only the index reads beside a field of unknown type.
 pub open spec fn odd_end(end: End) -> bool {
-    end.text matches Some(text) && odd_address(text)
+    end.text matches Some(text) && left_to_index(text)
 }
 
 /// Whether an end is none, or of ASCII.
@@ -1231,12 +1223,6 @@ pub open spec fn between(q: Asked, name: Text, v: Value, ty: Ty, low: Edge, high
 /// "A field has the type the vendor gives it", of those it does not mark as cut into
 /// parts.
 pub uninterp spec fn typed_by_vendor(name: Text) -> Typed;
-
-/// Whether a text is digits, with a `-` before them or not, and one of 64 bits.
-pub uninterp spec fn whole_number(text: Text) -> bool;
-
-/// Whether a text is one address.
-pub uninterp spec fn one_address(text: Text) -> bool;
 
 /// Whether a text has a character that separates the parts of a path: "`\` and `/`
 /// are the same character, so a text with one of them is a box".

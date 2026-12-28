@@ -1,0 +1,2 @@
+``` prod:inputlookup_command valid
+| inputlookup append=t, assets, max=5 where host=a, owner=b | outputlookup append=t, owners, create_empty=f

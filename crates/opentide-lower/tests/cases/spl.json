@@ -1536,6 +1536,19 @@
     ]
   },
   {
+    "name": "eval: mvmap of a name in single quotes",
+    "query": "index=main | eval y=mvmap('a b', 'a b' + 1), z=mvmap(c, 'c' + 1)",
+    "covers": ["command::search", "command::eval", "eval::mvmap", "option::eval:assignment"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same values",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "a b": ["1", "2"], "c": ["3", "4"]}}
+    ],
+    "rows": [
+      {"id": "1", "index": "main", "a b": ["1", "2"], "c": ["3", "4"], "y": [2, 3], "z": [4, 5]}
+    ]
+  },
+  {
     "name": "eval: mvmap",
     "query": "index=main | eval a=mvmap('t{}', 't{}'.\"!\")",
     "covers": ["command::search", "command::eval", "eval::mvmap", "option::eval:assignment"],
@@ -1552,9 +1565,9 @@
       {"fields": {"index": "main", "id": "8"}}
     ],
     "rows": [
-      {"id": "1", "index": "main", "t{}": ["a", "b", "a"]},
+      {"id": "1", "index": "main", "t{}": ["a", "b", "a"], "a": ["a!", "b!", "a!"]},
       {"id": "2", "index": "main"},
-      {"id": "3", "index": "main", "t{}": ["b", "c"]},
+      {"id": "3", "index": "main", "t{}": ["b", "c"], "a": ["b!", "c!"]},
       {"id": "4", "index": "main"},
       {"id": "5", "index": "main"},
       {"id": "6", "index": "main"},
@@ -1850,6 +1863,7 @@
       {"fields": {"index": "main", "id": "7"}},
       {"fields": {"index": "main", "id": "8"}}
     ],
+    "last_digits": true,
     "rows": [
       {"a": 0.0, "b": 0.0, "c": 0.0, "d": 1.0, "id": "1", "index": "main"},
       {"a": 0.6931471805599453, "b": 0.30102999566398114, "c": 1.0, "d": 1.4142135623730951, "id": "2", "index": "main"},
@@ -2990,6 +3004,61 @@
     ]
   },
   {
+    "name": "rename: the same with the greater name last",
+    "query": "| makeresults | eval a=\"1\", b=\"2\", c=\"3\" | rename a as c, b as a | table a b c",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rename", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"a": "2", "c": "1"}
+    ]
+  },
+  {
+    "name": "rename: a chain in the order it is written",
+    "query": "| makeresults | eval a=\"1\", b=\"2\", c=\"3\" | rename a as b, b as c | table a b c",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rename", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"c": "1"}
+    ]
+  },
+  {
+    "name": "rename: one name twice",
+    "query": "| makeresults | eval a=\"1\", b=\"2\" | rename a as x, a as y | table a b x y",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rename", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"b": "2", "y": "1"}
+    ]
+  },
+  {
+    "name": "rename: a pair whose name no column has",
+    "query": "| makeresults | eval b=\"2\", c=\"3\" | rename b as c, a as b | table a b c",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rename", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"c": "2"}
+    ]
+  },
+  {
+    "name": "rename: a pair that moves a column that is not there",
+    "query": "| makeresults | eval a=\"1\", c=\"3\" | rename b as c, a as b | table a b c",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rename", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"b": "1"}
+    ]
+  },
+  {
     "name": "regex: a filter",
     "query": "index=main | regex p=\"\\.exe$\"",
     "covers": ["command::search", "command::regex"],
@@ -3176,6 +3245,83 @@
     ]
   },
   {
+    "name": "rex: over a field that the event has",
+    "query": "| makeresults | eval user=\"old\", _raw=\"user=bob\" | rex \"user=(?<user>\\w+)\" | table user",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"user": "bob"}
+    ]
+  },
+  {
+    "name": "rex: no match leaves the field",
+    "query": "| makeresults | eval user=\"old\", _raw=\"none\" | rex \"user=(?<user>\\w+)\" | table user",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"user": "old"}
+    ]
+  },
+  {
+    "name": "rex: the second of two into one field",
+    "query": "| makeresults | eval _raw=\"a=1 b=2\" | rex \"a=(?<x>\\d)\" | rex \"b=(?<x>\\d)\" | table x",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"x": "2"}
+    ]
+  },
+  {
+    "name": "rex: all matches over a field, each group from the first match on",
+    "query": "| makeresults | eval x=\"old\", y=\"oy\", _raw=\"a=1 b=2 a=3\" | rex max_match=0 \"a=(?<x>\\d)|b=(?<y>\\d)\" | table x y",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "option::rex:max_match", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"x": ["1", "3"], "y": ["oy", "2"]}
+    ]
+  },
+  {
+    "name": "rex: a field of several values adds to what is there",
+    "query": "| makeresults | eval f=split(\"a=1,b,a=3\",\",\"), x=\"old\" | rex field=f \"a=(?<x>\\d)\" | table x",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::rex", "option::rex:field", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"x": ["old", "1", "3"]}
+    ]
+  },
+  {
+    "name": "rex: a list of one value writes over",
+    "query": "| makeresults | eval f=split(\"a=1\",\",\"), x=\"old\" | rex field=f \"a=(?<x>\\d)\" | table x",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::rex", "option::rex:field", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"x": "1"}
+    ]
+  },
+  {
+    "name": "rex: a group that did not match leaves its field",
+    "query": "| makeresults | eval x=\"old\", _raw=\"b=1\" | rex \"(a=(?<x>\\d))|(b=(?<y>\\d))\" | table x y",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"x": "old", "y": "1"}
+    ]
+  },
+  {
     "name": "rex: sed",
     "query": "index=main | rex field=ip mode=sed \"s/(\\d+)\\.(\\d+)/\\2.\\1/g\"",
     "covers": ["command::search", "command::rex", "option::rex:field", "option::rex:mode"],
@@ -3200,6 +3346,50 @@
       {"id": "6", "index": "main", "ip": "0.10.6.0"},
       {"id": "7", "index": "main", "ip": "0.10.5.0"},
       {"id": "8", "index": "main"}
+    ]
+  },
+  {
+    "name": "rex: sed of the blanks around",
+    "query": "| makeresults | eval x=\"  ab  \" | rex field=x mode=sed \"s/^ +| +$/-/g\" | table x",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "option::rex:field", "option::rex:mode", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"x": "-ab-"}
+    ]
+  },
+  {
+    "name": "rex: sed that takes the blanks at the end",
+    "query": "| makeresults | eval x=\"  a b  \" | rex field=x mode=sed \"s/ *$//g\" | table x",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "option::rex:field", "option::rex:mode", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"x": "  a b"}
+    ]
+  },
+  {
+    "name": "rex: sed of the start with what may be nothing",
+    "query": "| makeresults | eval x=\"ab\" | rex field=x mode=sed \"s/^ */-/g\" | table x",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "option::rex:field", "option::rex:mode", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"x": "-ab"}
+    ]
+  },
+  {
+    "name": "rex: nothing found keeps a list that is there",
+    "query": "| makeresults | eval f=split(\"b,c\",\",\"), x=split(\"p,q\",\",\") | rex field=f \"(?<x>[0-9])\" | table x",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "option::rex:field", "eval::split", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"x": ["p", "q"]}
     ]
   },
   {
@@ -3235,6 +3425,7 @@
     "covers": ["command::search", "command::table", "command::fillnull"],
     "says": "measured",
     "source": "Splunk 10.6.1, asked over the same events",
+    "environment": {"open": {"spl:fillnull:id": 1, "spl:fillnull:n": 1, "spl:fillnull:u": 1}},
     "events": [
       {"fields": {"index": "main", "id": "1", "u": "Admin", "n": "3"}},
       {"fields": {"index": "main", "id": "2", "u": "bob", "n": "10"}},
@@ -3254,6 +3445,42 @@
       {"id": "6", "n": "x", "u": "010"},
       {"id": "7", "n": "10", "u": "bob"},
       {"id": "8", "n": "-4", "u": "Bob"}
+    ]
+  },
+  {
+    "name": "fillnull: a column that no row has a value in",
+    "query": "| makeresults | eval a=\"\", b=null() | fillnull | table a b",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::null", "command::fillnull", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "environment": {"open": {"spl:fillnull:a": 1, "spl:fillnull:b": 0}},
+    "events": [],
+    "rows": [
+      {"a": ""}
+    ]
+  },
+  {
+    "name": "fillnull: a column named that no row has a value in",
+    "query": "| makeresults | eval a=\"\", b=null() | fillnull a b | table a b",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::null", "command::fillnull", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"a": "", "b": "0"}
+    ]
+  },
+  {
+    "name": "fillnull: columns that differ in whether a row has a value",
+    "query": "| makeresults | eval n=split(\"1,2\",\",\") | mvexpand n | eval u=if(n=\"1\",\"p\",null()), w=null() | fillnull | table n u w",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::null", "eval::if", "command::fillnull", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "environment": {"open": {"spl:fillnull:n": 1, "spl:fillnull:u": 1, "spl:fillnull:w": 0}},
+    "events": [],
+    "rows": [
+      {"n": "1", "u": "p"},
+      {"n": "2", "u": "0"}
     ]
   },
   {
@@ -3577,6 +3804,128 @@
       {"a": "6", "count": 1},
       {"a": "8", "count": 4},
       {"a": "9", "count": 1}
+    ]
+  },
+  {
+    "name": "mvexpand: a makemv that leaves no value",
+    "query": "| makeresults | eval a=\"\" | makemv delim=\",\" a | mvexpand a | stats count",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::makemv", "option::makemv:delim", "command::mvexpand", "command::stats", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"count": 0}
+    ]
+  },
+  {
+    "name": "mvexpand: a makemv of delimiters alone",
+    "query": "| makeresults | eval a=\",,\" | makemv delim=\",\" a | mvexpand a | stats count",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::makemv", "option::makemv:delim", "command::mvexpand", "command::stats", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"count": 0}
+    ]
+  },
+  {
+    "name": "mvexpand: a makemv that leaves a value",
+    "query": "| makeresults | eval a=\",x,y\" | makemv delim=\",\" a | mvexpand a | table a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::makemv", "option::makemv:delim", "command::mvexpand", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"a": "x"},
+      {"a": "y"}
+    ]
+  },
+  {
+    "name": "mvexpand: a split that gives no value",
+    "query": "| makeresults | eval a=split(\"\", \",\") | mvexpand a | stats count",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "command::stats", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"count": 1}
+    ]
+  },
+  {
+    "name": "mvexpand: values that found nothing",
+    "query": "| makeresults | eval h=\"1\" | stats values(b) as b count by h | mvexpand b | stats count",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::stats", "option::stats:by", "aggregate::values", "command::mvexpand", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"count": 1}
+    ]
+  },
+  {
+    "name": "mvexpand: mvdedup of a field without a value",
+    "query": "| makeresults | eval a=\"\" | makemv delim=\",\" a | eval c=mvdedup(a) | mvexpand c | stats count",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::makemv", "option::makemv:delim", "command::mvexpand", "command::stats", "aggregate::count", "eval::mvdedup"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"count": 1}
+    ]
+  },
+  {
+    "name": "mvexpand: mvsort of a field without a value",
+    "query": "| makeresults | eval a=\"\" | makemv delim=\",\" a | eval c=mvsort(a) | mvexpand c | stats count",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::makemv", "option::makemv:delim", "command::mvexpand", "command::stats", "aggregate::count", "eval::mvsort"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"count": 1}
+    ]
+  },
+  {
+    "name": "mvexpand: sed of a field without a value",
+    "query": "| makeresults | eval f=\"\", k=\"K\" | makemv delim=\",\" f | rex field=f mode=sed \"s/a/b/\" | mvexpand f | stats count",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "option::rex:field", "option::rex:mode", "command::makemv", "option::makemv:delim", "command::mvexpand", "command::stats", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"count": 1}
+    ]
+  },
+  {
+    "name": "mvexpand: rex that found nothing in a list",
+    "query": "| makeresults | eval f=split(\"b,c\",\",\") | rex field=f \"(?<x>[0-9])\" | mvexpand x | stats count",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "option::rex:field", "command::mvexpand", "command::stats", "aggregate::count", "eval::split"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"count": 1}
+    ]
+  },
+  {
+    "name": "mvexpand: rex that found nothing for a field without a value",
+    "query": "| makeresults | eval x=\"\", f=\"b\" | makemv delim=\",\" x | rex field=f max_match=0 \"(?<x>[0-9])\" | mvexpand x | stats count",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "option::rex:field", "command::mvexpand", "command::stats", "aggregate::count", "option::rex:max_match", "command::makemv", "option::makemv:delim"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"count": 0}
+    ]
+  },
+  {
+    "name": "makemv: a field without a value is found by no search",
+    "query": "| makeresults | eval a=\"\", b=\"1\" | makemv delim=\",\" a | search a=* | stats count",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::makemv", "option::makemv:delim", "command::search", "command::stats", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"count": 0}
     ]
   },
   {
@@ -4971,6 +5320,161 @@
     "ids": ["a"]
   },
   {
+    "name": "search: an order beside a NOT drops a row without the field",
+    "query": "index=main NOT a=1 n<3",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "_raw": "k=1 a=1 n=2", "k": "1", "a": "1", "n": "2"}},
+      {"fields": {"index": "main", "id": "2", "_raw": "k=1 a=2 n=2", "k": "1", "a": "2", "n": "2"}},
+      {"fields": {"index": "main", "id": "3", "_raw": "k=1 a=2", "k": "1", "a": "2"}},
+      {"fields": {"index": "main", "id": "4", "_raw": "k=1 a=2 n=x", "k": "1", "a": "2", "n": "x"}},
+      {"fields": {"index": "main", "id": "5", "_raw": "k=1 a=2 n=5", "k": "1", "a": "2", "n": "5"}},
+      {"fields": {"index": "main", "id": "6", "_raw": "k=1 n=1", "k": "1", "n": "1"}}
+    ],
+    "ids": ["b", "f"]
+  },
+  {
+    "name": "words: a NOT over an OR beside a TERM",
+    "query": "index=main NOT ((a OR b) TERM(cmd.exe))",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "environment": {"boxes": {"search": {"else": false, "cases": []}}},
+    "events": [
+      {"fields": {"index": "main", "id": "1", "_raw": "k=1 a cmd.exe", "k": "1"}},
+      {"fields": {"index": "main", "id": "2", "_raw": "k=1 b cmd.exe", "k": "1"}},
+      {"fields": {"index": "main", "id": "3", "_raw": "k=1 b other", "k": "1"}},
+      {"fields": {"index": "main", "id": "4", "_raw": "k=1 c cmd.exe", "k": "1"}},
+      {"fields": {"index": "main", "id": "5", "_raw": "k=1 a %20cmd.exe", "k": "1"}}
+    ],
+    "ids": ["c", "d", "e"]
+  },
+  {
+    "name": "search: savedsearch names a saved search, no field",
+    "query": "index=main savedsearch=x",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1: the name is a saved search's, and there is none of that name, so the search is an error",
+    "environment": {"boxes": {"search": {"else": false, "cases": []}}},
+    "events": [
+      {"fields": {"index": "main", "id": "1", "savedsearch": "x", "_raw": "one"}}
+    ],
+    "ids": []
+  },
+  {
+    "name": "search: savedsplunk names a saved search, no field",
+    "query": "index=main savedsplunk!=x",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1: the name is a saved search's, and there is none of that name, so the search is an error",
+    "environment": {"boxes": {"search": {"else": false, "cases": []}}},
+    "events": [
+      {"fields": {"index": "main", "id": "1", "savedsplunk": "y", "_raw": "one"}}
+    ],
+    "ids": []
+  },
+  {
+    "name": "search: savedsearch in a list is no field either",
+    "query": "index=main savedsearch IN (x)",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1: the name is a saved search's, and there is none of that name, so the search is an error",
+    "environment": {"boxes": {"IN": {"else": false, "cases": []}}},
+    "events": [
+      {"fields": {"index": "main", "id": "1", "savedsearch": "x", "_raw": "one"}}
+    ],
+    "ids": []
+  },
+  {
+    "name": "search: tag::a names a tag, no field",
+    "query": "index=main tag::a=x",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1: the name is a tag of the field's value, and there is none of that name",
+    "environment": {"boxes": {"search": {"else": false, "cases": []}}},
+    "events": [
+      {"fields": {"index": "main", "id": "1", "a": "v", "tag::a": "x", "_raw": "one"}}
+    ],
+    "ids": []
+  },
+  {
+    "name": "search: hosttag is a field",
+    "query": "index=main hosttag=x",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "hosttag": "x", "_raw": "one"}},
+      {"fields": {"index": "main", "id": "2", "_raw": "two"}}
+    ],
+    "ids": ["a"]
+  },
+  {
+    "name": "search: eventtypetag is a field",
+    "query": "index=main eventtypetag=x",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "eventtypetag": "y", "_raw": "one"}},
+      {"fields": {"index": "main", "id": "2", "eventtypetag": "x", "_raw": "two"}}
+    ],
+    "ids": ["b"]
+  },
+  {
+    "name": "words: a phrase in single quotes",
+    "query": "index=main 'foo bar'",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "_raw": "x 'foo bar' y"}},
+      {"fields": {"index": "main", "id": "2", "_raw": "x foo bar y"}}
+    ],
+    "ids": ["a"]
+  },
+  {
+    "name": "words: CASE keeps single quotes",
+    "query": "index=main CASE('Foo')",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "_raw": "x 'Foo' y"}},
+      {"fields": {"index": "main", "id": "2", "_raw": "x Foo y"}},
+      {"fields": {"index": "main", "id": "3", "_raw": "x 'foo' y"}}
+    ],
+    "ids": ["a"]
+  },
+  {
+    "name": "words: single quotes are characters of the word",
+    "query": "index=main 'foo'",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "_raw": "x 'Foo' y"}},
+      {"fields": {"index": "main", "id": "2", "_raw": "x Foo y"}}
+    ],
+    "ids": ["a"]
+  },
+  {
+    "name": "words: a hard space is no blank",
+    "query": "index=main \"*a\u00a0b*\"",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "_raw": "x a\u00a0b y"}},
+      {"fields": {"index": "main", "id": "2", "_raw": "x pa\u00a0bq y"}},
+      {"fields": {"index": "main", "id": "3", "_raw": "x a b y"}},
+      {"fields": {"index": "main", "id": "4", "_raw": "x ab y"}}
+    ],
+    "ids": ["a", "b"]
+  },
+  {
     "name": "words: a TERM without its quotes",
     "query": "index=main TERM(\"user=bob\")",
     "covers": ["command::search"],
@@ -5193,5 +5697,1583 @@
     ],
     "environment": {"boxes": {"regex": "fails"}},
     "ids": ["a"]
+  },
+  {
+    "name": "words: %20 is one breaker",
+    "query": "index=main b",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q a%20b"}},
+      {"fields": {"index": "main", "_raw": "q a%2520b"}},
+      {"fields": {"index": "main", "_raw": "q a%2Db"}},
+      {"fields": {"index": "main", "_raw": "q a%3ab"}},
+      {"fields": {"index": "main", "_raw": "q a%3Ab"}},
+      {"fields": {"index": "main", "_raw": "q a---b"}},
+      {"fields": {"index": "main", "_raw": "q a--b"}},
+      {"fields": {"index": "main", "_raw": "q a-b"}},
+      {"fields": {"index": "main", "_raw": "q a-"}},
+      {"fields": {"index": "main", "_raw": "q é-b"}},
+      {"fields": {"index": "main", "_raw": "q a%20-b"}}
+    ],
+    "ids": ["a", "b", "d", "e", "f", "g", "h", "j", "k"]
+  },
+  {
+    "name": "words: no word is inside %20",
+    "query": "index=main 20b",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q a%20b"}},
+      {"fields": {"index": "main", "_raw": "q a%2520b"}},
+      {"fields": {"index": "main", "_raw": "q a%2Db"}},
+      {"fields": {"index": "main", "_raw": "q a%3ab"}},
+      {"fields": {"index": "main", "_raw": "q a%3Ab"}},
+      {"fields": {"index": "main", "_raw": "q a---b"}},
+      {"fields": {"index": "main", "_raw": "q a--b"}},
+      {"fields": {"index": "main", "_raw": "q a-b"}},
+      {"fields": {"index": "main", "_raw": "q a-"}},
+      {"fields": {"index": "main", "_raw": "q é-b"}},
+      {"fields": {"index": "main", "_raw": "q a%20-b"}}
+    ],
+    "ids": []
+  },
+  {
+    "name": "words: %3D is one breaker",
+    "query": "index=main foo",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "cmd --encoded x"}},
+      {"fields": {"index": "main", "_raw": "cmd -encoded x"}},
+      {"fields": {"index": "main", "_raw": "cmd%20encoded%3Dfoo x"}},
+      {"fields": {"index": "main", "_raw": "cmd encoded"}},
+      {"fields": {"index": "main", "_raw": "cmd a%zencoded"}}
+    ],
+    "ids": ["c"]
+  },
+  {
+    "name": "words: no word is inside %3D",
+    "query": "index=main 3Dfoo",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "cmd --encoded x"}},
+      {"fields": {"index": "main", "_raw": "cmd -encoded x"}},
+      {"fields": {"index": "main", "_raw": "cmd%20encoded%3Dfoo x"}},
+      {"fields": {"index": "main", "_raw": "cmd encoded"}},
+      {"fields": {"index": "main", "_raw": "cmd a%zencoded"}}
+    ],
+    "ids": []
+  },
+  {
+    "name": "words: TERM is cut at two hyphens",
+    "query": "index=main TERM(-b)",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q a%20b"}},
+      {"fields": {"index": "main", "_raw": "q a%2520b"}},
+      {"fields": {"index": "main", "_raw": "q a%2Db"}},
+      {"fields": {"index": "main", "_raw": "q a%3ab"}},
+      {"fields": {"index": "main", "_raw": "q a%3Ab"}},
+      {"fields": {"index": "main", "_raw": "q a---b"}},
+      {"fields": {"index": "main", "_raw": "q a--b"}},
+      {"fields": {"index": "main", "_raw": "q a-b"}},
+      {"fields": {"index": "main", "_raw": "q a-"}},
+      {"fields": {"index": "main", "_raw": "q é-b"}},
+      {"fields": {"index": "main", "_raw": "q a%20-b"}}
+    ],
+    "ids": ["f", "j", "k"]
+  },
+  {
+    "name": "words: a letter beyond ASCII parts words",
+    "query": "index=main cole",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q école x"}},
+      {"fields": {"index": "main", "_raw": "q cole x"}},
+      {"fields": {"index": "main", "_raw": "q aéb x"}}
+    ],
+    "ids": ["a", "b"]
+  },
+  {
+    "name": "words: TERM is cut at a letter beyond ASCII",
+    "query": "index=main TERM(b)",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q école x"}},
+      {"fields": {"index": "main", "_raw": "q cole x"}},
+      {"fields": {"index": "main", "_raw": "q aéb x"}}
+    ],
+    "ids": ["c"]
+  },
+  {
+    "name": "words: a backslash is dropped from a word",
+    "query": "index=main a\\sb",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q asb"}},
+      {"fields": {"index": "main", "_raw": "q a\\sb"}}
+    ],
+    "ids": ["a"]
+  },
+  {
+    "name": "words: a term beside %20 and two hyphens",
+    "query": "index=main TERM(b.c)",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q b.c%20x"}},
+      {"fields": {"index": "main", "_raw": "q b.c%20 d"}},
+      {"fields": {"index": "main", "_raw": "q x%20-b.c"}},
+      {"fields": {"index": "main", "_raw": "q x%20b.c"}},
+      {"fields": {"index": "main", "_raw": "q b.c--x"}},
+      {"fields": {"index": "main", "_raw": "q x--b.c"}},
+      {"fields": {"index": "main", "_raw": "q b.c-x"}},
+      {"fields": {"index": "main", "_raw": "q B.C"}}
+    ],
+    "ids": ["a", "b", "e", "f", "h"]
+  },
+  {
+    "name": "words: a term that begins with a breaker, after %20",
+    "query": "index=main TERM(-b.c)",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q b.c%20x"}},
+      {"fields": {"index": "main", "_raw": "q b.c%20 d"}},
+      {"fields": {"index": "main", "_raw": "q x%20-b.c"}},
+      {"fields": {"index": "main", "_raw": "q x%20b.c"}},
+      {"fields": {"index": "main", "_raw": "q b.c--x"}},
+      {"fields": {"index": "main", "_raw": "q x--b.c"}},
+      {"fields": {"index": "main", "_raw": "q b.c-x"}},
+      {"fields": {"index": "main", "_raw": "q B.C"}}
+    ],
+    "ids": ["c"]
+  },
+  {
+    "name": "words: a phrase is compared with the text, %20 and all",
+    "query": "index=main b.c",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q b.c%20x"}},
+      {"fields": {"index": "main", "_raw": "q b.c%20 d"}},
+      {"fields": {"index": "main", "_raw": "q x%20-b.c"}},
+      {"fields": {"index": "main", "_raw": "q x%20b.c"}},
+      {"fields": {"index": "main", "_raw": "q b.c--x"}},
+      {"fields": {"index": "main", "_raw": "q x--b.c"}},
+      {"fields": {"index": "main", "_raw": "q b.c-x"}},
+      {"fields": {"index": "main", "_raw": "q B.C"}}
+    ],
+    "ids": ["a", "b", "c", "e", "f", "g", "h"]
+  },
+  {
+    "name": "words: a CASE further down is a phrase",
+    "query": "index=main | search CASE(b.c)",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q b.c%20x"}},
+      {"fields": {"index": "main", "_raw": "q b.c%20 d"}},
+      {"fields": {"index": "main", "_raw": "q x%20-b.c"}},
+      {"fields": {"index": "main", "_raw": "q x%20b.c"}},
+      {"fields": {"index": "main", "_raw": "q b.c--x"}},
+      {"fields": {"index": "main", "_raw": "q x--b.c"}},
+      {"fields": {"index": "main", "_raw": "q b.c-x"}},
+      {"fields": {"index": "main", "_raw": "q B.C"}}
+    ],
+    "ids": ["a", "b", "c", "e", "f", "g"]
+  },
+  {
+    "name": "words: a phrase begins after one of two hyphens",
+    "query": "index=main -enc",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "cmd --enc x"}},
+      {"fields": {"index": "main", "_raw": "cmd -enc x"}},
+      {"fields": {"index": "main", "_raw": "cmd%20--enc x"}},
+      {"fields": {"index": "main", "_raw": "cmd enc x"}},
+      {"fields": {"index": "main", "_raw": "cmd -encoded"}}
+    ],
+    "ids": ["a", "b", "c"]
+  },
+  {
+    "name": "words: a phrase that ends with %20",
+    "query": "index=main \"a%20\"",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q a%20b"}},
+      {"fields": {"index": "main", "_raw": "q a%20-b"}},
+      {"fields": {"index": "main", "_raw": "q a%2520"}}
+    ],
+    "ids": ["b"]
+  },
+  {
+    "name": "words: any control character parts words",
+    "query": "index=main b",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q a\u0001b"}},
+      {"fields": {"index": "main", "_raw": "q ab"}},
+      {"fields": {"index": "main", "_raw": "q a^b"}},
+      {"fields": {"index": "main", "_raw": "q a`b"}},
+      {"fields": {"index": "main", "_raw": "q a~b"}}
+    ],
+    "ids": ["a", "b"]
+  },
+  {
+    "name": "words: a TERM drops a backslash",
+    "query": "index=main TERM(a\\\\sb)",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q a\\sb"}},
+      {"fields": {"index": "main", "_raw": "q asb"}}
+    ],
+    "ids": ["a"]
+  },
+  {
+    "name": "words: a CASE drops a backslash",
+    "query": "index=main CASE(a\\sb)",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q a\\sb"}},
+      {"fields": {"index": "main", "_raw": "q asb"}},
+      {"fields": {"index": "main", "_raw": "q aSb"}}
+    ],
+    "ids": ["b"]
+  },
+  {
+    "name": "search: an order takes a pattern as a text",
+    "query": "index=main n<a\\\\b*",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "n": "a\\]"}},
+      {"fields": {"index": "main", "n": "a\\c"}},
+      {"fields": {"index": "main", "n": "a\\b!x"}}
+    ],
+    "ids": ["a", "c"]
+  },
+  {
+    "name": "words: a wildcard before a word does not reach into %20",
+    "query": "index=main *20",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q %20b.c"}},
+      {"fields": {"index": "main", "_raw": "q x20 y"}},
+      {"fields": {"index": "main", "_raw": "q sha256=ab%20cd%7Cef"}}
+    ],
+    "ids": ["b"]
+  },
+  {
+    "name": "words: a wildcard before a word does not reach into %2B",
+    "query": "index=main *b",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q x%2Bfoo"}},
+      {"fields": {"index": "main", "_raw": "q xb y"}}
+    ],
+    "ids": ["b"]
+  },
+  {
+    "name": "words: a tilde and a caret are part of a word",
+    "query": "index=main a~b^c",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q x%20a~b^c"}},
+      {"fields": {"index": "main", "_raw": "q a~b c"}},
+      {"fields": {"index": "main", "_raw": "q xa~b^c"}}
+    ],
+    "ids": ["a"]
+  },
+  {
+    "name": "window: the older of two hours is read",
+    "query": "index=main earliest=-2h earliest=-1h",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z"},
+      {"fields": {"index": "main", "age": "110"}, "time": "2026-12-24T22:10:00Z"},
+      {"fields": {"index": "main", "age": "130"}, "time": "2026-12-24T21:50:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z"}
+    ],
+    "ids": ["a", "b", "c", "d"]
+  },
+  {
+    "name": "window: -9m counts before -10h",
+    "query": "index=main earliest=-9m earliest=-10h",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "1"}, "time": "2026-12-24T23:59:00Z"},
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z"}
+    ],
+    "ids": ["a"]
+  },
+  {
+    "name": "window: now counts before -2h",
+    "query": "index=main latest=now latest=-2h",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z"},
+      {"fields": {"index": "main", "age": "110"}, "time": "2026-12-24T22:10:00Z"},
+      {"fields": {"index": "main", "age": "130"}, "time": "2026-12-24T21:50:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z"}
+    ],
+    "ids": ["a", "b", "c", "d", "e", "f"]
+  },
+  {
+    "name": "window: a number without a unit is seconds",
+    "query": "index=main earliest=-600",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "1"}, "time": "2026-12-24T23:59:00Z"},
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:49:59Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z"},
+      {"fields": {"index": "main", "age": "9"}, "time": "2026-12-24T23:50:01Z"}
+    ],
+    "ids": ["a", "d"]
+  },
+  {
+    "name": "window: Earliest is a field",
+    "query": "index=main Earliest=-1h",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z"},
+      {"fields": {"index": "main", "age": "110"}, "time": "2026-12-24T22:10:00Z"},
+      {"fields": {"index": "main", "age": "130"}, "time": "2026-12-24T21:50:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z"}
+    ],
+    "ids": []
+  },
+  {
+    "name": "window: hoursago sets the start",
+    "query": "index=main hoursago=2",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z"},
+      {"fields": {"index": "main", "age": "110"}, "time": "2026-12-24T22:10:00Z"},
+      {"fields": {"index": "main", "age": "130"}, "time": "2026-12-24T21:50:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z"}
+    ],
+    "environment": {"boxes": {"earliest": {"else": {"type": "time", "value": "2026-12-24T22:00:00Z"}}, "latest": {"else": {"type": "time", "value": "2026-12-25T00:00:00Z"}}}},
+    "ids": ["a", "b", "c", "d"]
+  },
+  {
+    "name": "window: != sets the window as = does",
+    "query": "index=main earliest!=-1h",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z"},
+      {"fields": {"index": "main", "age": "110"}, "time": "2026-12-24T22:10:00Z"},
+      {"fields": {"index": "main", "age": "130"}, "time": "2026-12-24T21:50:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z"}
+    ],
+    "environment": {"boxes": {"earliest": {"else": {"type": "time", "value": "2026-12-24T23:00:00Z"}}, "latest": {"else": {"type": "time", "value": "2026-12-25T00:00:00Z"}}}},
+    "ids": ["a", "b"]
+  },
+  {
+    "name": "window: a signed number is before now",
+    "query": "index=main latest=-3600",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z"},
+      {"fields": {"index": "main", "age": "110"}, "time": "2026-12-24T22:10:00Z"},
+      {"fields": {"index": "main", "age": "130"}, "time": "2026-12-24T21:50:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z"}
+    ],
+    "ids": ["c", "d", "e", "f"]
+  },
+  {
+    "name": "window: a word of the window in quotes",
+    "query": "index=main \"earliest\"=-1h",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z"},
+      {"fields": {"index": "main", "age": "110"}, "time": "2026-12-24T22:10:00Z"},
+      {"fields": {"index": "main", "age": "130"}, "time": "2026-12-24T21:50:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z"}
+    ],
+    "ids": ["a", "b"]
+  },
+  {
+    "name": "window: the terms hold beside an older word",
+    "query": "index=main hoursago=2 age=70",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z"},
+      {"fields": {"index": "main", "age": "110"}, "time": "2026-12-24T22:10:00Z"},
+      {"fields": {"index": "main", "age": "130"}, "time": "2026-12-24T21:50:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z"}
+    ],
+    "environment": {"boxes": {"earliest": {"else": {"type": "time", "value": "2026-12-24T22:00:00Z"}}, "latest": {"else": {"type": "time", "value": "2026-12-25T00:00:00Z"}}}},
+    "ids": ["c"]
+  },
+  {
+    "name": "window: a branch of OR has the window for itself",
+    "query": "index=main earliest=-1h OR age=300",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1; the box is given what Splunk says of the branch",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z"}
+    ],
+    "environment": {"boxes": {"search": {"else": false}, "earliest": {"else": {"type": "time", "value": "2026-12-18T01:21:00Z"}}, "latest": {"else": {"type": "time", "value": "2026-12-25T00:00:00Z"}}}},
+    "ids": ["b"]
+  },
+  {
+    "name": "window: a branch of OR, after it",
+    "query": "index=main age=300 OR earliest=-1h",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1; the box is given what Splunk says of the branch",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z"}
+    ],
+    "environment": {"boxes": {"search": {"else": false}, "earliest": {"else": {"type": "time", "value": "2026-12-18T01:21:00Z"}}, "latest": {"else": {"type": "time", "value": "2026-12-25T00:00:00Z"}}}},
+    "ids": ["b"]
+  },
+  {
+    "name": "window: IN sets it too",
+    "query": "index=main earliest IN (-2h) age=70",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z"},
+      {"fields": {"index": "main", "age": "110"}, "time": "2026-12-24T22:10:00Z"},
+      {"fields": {"index": "main", "age": "130"}, "time": "2026-12-24T21:50:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z"}
+    ],
+    "environment": {"boxes": {"earliest": {"else": {"type": "time", "value": "2026-12-24T22:00:00Z"}}, "latest": {"else": {"type": "time", "value": "2026-12-25T00:00:00Z"}}}},
+    "ids": ["c"]
+  },
+  {
+    "name": "window: one in a group replaces the one outside",
+    "query": "index=main earliest=-1h (earliest=-3h)",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z"},
+      {"fields": {"index": "main", "age": "110"}, "time": "2026-12-24T22:10:00Z"},
+      {"fields": {"index": "main", "age": "130"}, "time": "2026-12-24T21:50:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z"}
+    ],
+    "environment": {"boxes": {"search": {"else": true}, "earliest": {"else": {"type": "time", "value": "2026-12-24T21:00:00Z"}}, "latest": {"else": {"type": "time", "value": "2026-12-25T00:00:00Z"}}}},
+    "ids": ["a", "b", "c", "d", "e"]
+  },
+  {
+    "name": "window: a signed number is after now",
+    "query": "index=main latest=+600",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z"},
+      {"fields": {"index": "main", "age": "110"}, "time": "2026-12-24T22:10:00Z"},
+      {"fields": {"index": "main", "age": "130"}, "time": "2026-12-24T21:50:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z"}
+    ],
+    "ids": ["a", "b", "c", "d", "e", "f"]
+  },
+  {
+    "name": "tstats: the last of two starts counts",
+    "query": "| tstats count where index=main earliest=-2h earliest=-1h",
+    "covers": ["command::tstats", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z"},
+      {"fields": {"index": "main", "age": "110"}, "time": "2026-12-24T22:10:00Z"},
+      {"fields": {"index": "main", "age": "130"}, "time": "2026-12-24T21:50:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z"}
+    ],
+    "rows": [{"count": 2}]
+  },
+  {
+    "name": "tstats: the last of two ends counts",
+    "query": "| tstats count where index=main latest=-2h latest=-1h",
+    "covers": ["command::tstats", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z"},
+      {"fields": {"index": "main", "age": "110"}, "time": "2026-12-24T22:10:00Z"},
+      {"fields": {"index": "main", "age": "130"}, "time": "2026-12-24T21:50:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z"}
+    ],
+    "rows": [{"count": 4}]
+  },
+  {
+    "name": "tstats: a word of the window in quotes is a field",
+    "query": "| tstats count where index=main \"earliest\"=-1h",
+    "covers": ["command::tstats", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z"},
+      {"fields": {"index": "main", "age": "110"}, "time": "2026-12-24T22:10:00Z"},
+      {"fields": {"index": "main", "age": "130"}, "time": "2026-12-24T21:50:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z"}
+    ],
+    "rows": [{"count": 0}]
+  },
+  {
+    "name": "window: when it happened and when it was indexed",
+    "query": "index=main earliest=-1h _index_earliest=-1h",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z", "arrived": "2026-12-24T23:55:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z", "arrived": "2026-12-24T22:55:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z", "arrived": "2026-12-24T23:20:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z", "arrived": "2026-12-24T23:40:00Z"}
+    ],
+    "ids": ["a"]
+  },
+  {
+    "name": "window: two starts of indexing both hold",
+    "query": "index=main _index_earliest=-30m _index_earliest=-10m",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z", "arrived": "2026-12-24T23:55:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z", "arrived": "2026-12-24T22:55:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z", "arrived": "2026-12-24T23:20:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z", "arrived": "2026-12-24T23:40:00Z"}
+    ],
+    "ids": ["a"]
+  },
+  {
+    "name": "window: an end of indexing beside a start",
+    "query": "index=main _index_earliest=-1h _index_latest=-10m",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z", "arrived": "2026-12-24T23:55:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z", "arrived": "2026-12-24T22:55:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z", "arrived": "2026-12-24T23:20:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z", "arrived": "2026-12-24T23:40:00Z"}
+    ],
+    "ids": ["c", "d"]
+  },
+  {
+    "name": "window: a start of indexing alone",
+    "query": "index=main _index_earliest=-1h",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z", "arrived": "2026-12-24T23:55:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z", "arrived": "2026-12-24T22:55:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z", "arrived": "2026-12-24T23:20:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z", "arrived": "2026-12-24T23:40:00Z"}
+    ],
+    "ids": ["a", "c", "d"]
+  },
+  {
+    "name": "window: an end of indexing alone",
+    "query": "index=main _index_latest=-30m",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T00:00:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "10"}, "time": "2026-12-24T23:50:00Z", "arrived": "2026-12-24T23:55:00Z"},
+      {"fields": {"index": "main", "age": "50"}, "time": "2026-12-24T23:10:00Z", "arrived": "2026-12-24T22:55:00Z"},
+      {"fields": {"index": "main", "age": "70"}, "time": "2026-12-24T22:50:00Z", "arrived": "2026-12-24T23:20:00Z"},
+      {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z", "arrived": "2026-12-24T23:40:00Z"}
+    ],
+    "ids": ["b", "c"]
+  },
+  {
+    "name": "fields: a removed _indextime is gone",
+    "query": "index=main | fields - _indextime | where isnotnull(_indextime) | table h",
+    "covers": ["command::search", "command::fields", "command::where", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "h": "a"}},
+      {"fields": {"index": "main", "h": "b"}}
+    ],
+    "rows": []
+  },
+  {
+    "name": "fields: _* takes _indextime too",
+    "query": "index=main | fields - _* | where isnotnull(_indextime) | table h",
+    "covers": ["command::search", "command::fields", "command::where", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "h": "a"}},
+      {"fields": {"index": "main", "h": "b"}}
+    ],
+    "rows": []
+  },
+  {
+    "name": "fields: a removed _indextime that was set is gone",
+    "query": "index=main | eval _indextime=3 | fields - _indextime | where isnotnull(_indextime) | table h",
+    "covers": ["command::search", "command::fields", "command::where", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "h": "a"}},
+      {"fields": {"index": "main", "h": "b"}}
+    ],
+    "rows": []
+  },
+  {
+    "name": "rename: _indextime has only its new name",
+    "query": "index=main | rename _indextime as t | eval old=if(isnull(_indextime), \"gone\", \"there\"), new=if(isnull(t), \"gone\", \"there\") | table h old new",
+    "covers": ["command::search", "command::rename", "command::eval", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "h": "a"}},
+      {"fields": {"index": "main", "h": "b"}}
+    ],
+    "rows": [{"h": "a", "old": "gone", "new": "there"}, {"h": "b", "old": "gone", "new": "there"}]
+  },
+  {
+    "name": "append: _indextime stays where it was not removed",
+    "query": "index=main h=a | fields - _indextime | append [ search index=main h=b ] | eval at=if(isnull(_indextime), \"gone\", \"there\") | table h at",
+    "covers": ["command::search", "command::fields", "command::append", "command::eval", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "h": "a"}},
+      {"fields": {"index": "main", "h": "b"}}
+    ],
+    "rows": [{"h": "a", "at": "gone"}, {"h": "b", "at": "there"}]
+  },
+  {
+    "name": "rename: to, the arrow and commas",
+    "query": "index=main | rename u to user, h -> host, , n , as , k | table id user host k u h n",
+    "covers": ["command::search", "command::rename", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "h": "web1", "u": "Admin", "n": "3"}},
+      {"fields": {"index": "main", "id": "2", "h": "web1", "u": "bob", "n": "10"}},
+      {"fields": {"index": "main", "id": "3", "h": "db1", "n": "2"}},
+      {"fields": {"index": "main", "id": "4", "h": "db1", "u": "", "n": "4"}},
+      {"fields": {"index": "main", "id": "5", "h": "web2", "u": "10", "n": "9"}},
+      {"fields": {"index": "main", "id": "6", "h": "db1", "u": "010", "n": "8"}},
+      {"fields": {"index": "main", "id": "7", "u": "bob", "n": "7"}},
+      {"fields": {"index": "main", "id": "8", "h": "web2", "u": "Bob", "n": "1"}}
+    ],
+    "rows": [
+      {"id": "8", "user": "Bob", "host": "web2", "k": "1"},
+      {"id": "7", "user": "bob", "k": "7"},
+      {"id": "6", "user": "010", "host": "db1", "k": "8"},
+      {"id": "5", "user": "10", "host": "web2", "k": "9"},
+      {"id": "4", "user": "", "host": "db1", "k": "4"},
+      {"id": "3", "host": "db1", "k": "2"},
+      {"id": "2", "user": "bob", "host": "web1", "k": "10"},
+      {"id": "1", "user": "Admin", "host": "web1", "k": "3"}
+    ]
+  },
+  {
+    "name": "rename: a name of several tokens",
+    "query": "index=main | stats sum(n) by h | rename sum(n) as total",
+    "covers": ["command::search", "command::stats", "aggregate::sum", "option::stats:by", "command::rename"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "h": "web1", "u": "Admin", "n": "3"}},
+      {"fields": {"index": "main", "id": "2", "h": "web1", "u": "bob", "n": "10"}},
+      {"fields": {"index": "main", "id": "3", "h": "db1", "n": "2"}},
+      {"fields": {"index": "main", "id": "4", "h": "db1", "u": "", "n": "4"}},
+      {"fields": {"index": "main", "id": "5", "h": "web2", "u": "10", "n": "9"}},
+      {"fields": {"index": "main", "id": "6", "h": "db1", "u": "010", "n": "8"}},
+      {"fields": {"index": "main", "id": "7", "u": "bob", "n": "7"}},
+      {"fields": {"index": "main", "id": "8", "h": "web2", "u": "Bob", "n": "1"}}
+    ],
+    "rows": [
+      {"h": "db1", "total": 14},
+      {"h": "web1", "total": 13},
+      {"h": "web2", "total": 10}
+    ]
+  },
+  {
+    "name": "rename: a quote inside a word is no part of the name",
+    "query": "index=main | rename \"a\"b as c | table id c ab",
+    "covers": ["command::search", "command::rename", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "a>b": "1", "xa": "2", "xb": "3", "y": "4", "a\\b": "p", "ab": "q", "sum(n)": "5"}},
+      {"fields": {"index": "main", "id": "2", "a>b": "6", "y": "7", "ab": "r"}},
+      {"fields": {"index": "main", "id": "3", "xa": "8", "a\\b": "s"}}
+    ],
+    "rows": [
+      {"id": "3"},
+      {"id": "2", "c": "r"},
+      {"id": "1", "c": "q"}
+    ]
+  },
+  {
+    "name": "rename: a quoted wildcard with the rest of its word",
+    "query": "index=main | stats count as a.c, dc(u) as a.u by h | rename \"a\".* as b.*",
+    "covers": ["command::search", "command::stats", "aggregate::dc", "aggregate::count", "option::stats:by", "command::rename"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "h": "web1", "u": "Admin", "n": "3"}},
+      {"fields": {"index": "main", "id": "2", "h": "web1", "u": "bob", "n": "10"}},
+      {"fields": {"index": "main", "id": "3", "h": "db1", "n": "2"}},
+      {"fields": {"index": "main", "id": "4", "h": "db1", "u": "", "n": "4"}},
+      {"fields": {"index": "main", "id": "5", "h": "web2", "u": "10", "n": "9"}},
+      {"fields": {"index": "main", "id": "6", "h": "db1", "u": "010", "n": "8"}},
+      {"fields": {"index": "main", "id": "7", "u": "bob", "n": "7"}},
+      {"fields": {"index": "main", "id": "8", "h": "web2", "u": "Bob", "n": "1"}}
+    ],
+    "rows": [
+      {"h": "db1", "b.c": 3, "b.u": 2},
+      {"h": "web1", "b.c": 2, "b.u": 2},
+      {"h": "web2", "b.c": 2, "b.u": 2}
+    ]
+  },
+  {
+    "name": "table: names of several tokens",
+    "query": "index=main | table id sum(n), a>b",
+    "covers": ["command::search", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "a>b": "1", "xa": "2", "xb": "3", "y": "4", "a\\b": "p", "ab": "q", "sum(n)": "5"}},
+      {"fields": {"index": "main", "id": "2", "a>b": "6", "y": "7", "ab": "r"}},
+      {"fields": {"index": "main", "id": "3", "xa": "8", "a\\b": "s"}}
+    ],
+    "rows": [
+      {"id": "3"},
+      {"id": "2", "a>b": "6"},
+      {"id": "1", "sum(n)": "5", "a>b": "1"}
+    ]
+  },
+  {
+    "name": "table: a word that the parser cuts at a quote",
+    "query": "index=main | table \"i\"d, a\"b\" x\"a\"",
+    "covers": ["command::search", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "a>b": "1", "xa": "2", "xb": "3", "y": "4", "a\\b": "p", "ab": "q", "sum(n)": "5"}},
+      {"fields": {"index": "main", "id": "2", "a>b": "6", "y": "7", "ab": "r"}},
+      {"fields": {"index": "main", "id": "3", "xa": "8", "a\\b": "s"}}
+    ],
+    "rows": [
+      {"id": "3", "xa": "8"},
+      {"id": "2", "ab": "r"},
+      {"id": "1", "ab": "q", "xa": "2"}
+    ]
+  },
+  {
+    "name": "table: a backslash in a name",
+    "query": "index=main | table id a\\\\b",
+    "covers": ["command::search", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "a>b": "1", "xa": "2", "xb": "3", "y": "4", "a\\b": "p", "ab": "q", "sum(n)": "5"}},
+      {"fields": {"index": "main", "id": "2", "a>b": "6", "y": "7", "ab": "r"}},
+      {"fields": {"index": "main", "id": "3", "xa": "8", "a\\b": "s"}}
+    ],
+    "rows": [
+      {"id": "3", "a\\b": "s"},
+      {"id": "2"},
+      {"id": "1", "a\\b": "p"}
+    ]
+  },
+  {
+    "name": "fields: names of several tokens and a wildcard",
+    "query": "index=main | table id a>b xa xb y | fields id a>b, x*",
+    "covers": ["command::search", "command::table", "command::fields"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "a>b": "1", "xa": "2", "xb": "3", "y": "4", "a\\b": "p", "ab": "q", "sum(n)": "5"}},
+      {"fields": {"index": "main", "id": "2", "a>b": "6", "y": "7", "ab": "r"}},
+      {"fields": {"index": "main", "id": "3", "xa": "8", "a\\b": "s"}}
+    ],
+    "rows": [
+      {"id": "3", "xa": "8"},
+      {"id": "2", "a>b": "6"},
+      {"id": "1", "a>b": "1", "xa": "2", "xb": "3"}
+    ]
+  },
+  {
+    "name": "fields: without a name of several tokens",
+    "query": "index=main | fields - a>b, sum(n) | table id a>b y sum(n)",
+    "covers": ["command::search", "command::fields", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "a>b": "1", "xa": "2", "xb": "3", "y": "4", "a\\b": "p", "ab": "q", "sum(n)": "5"}},
+      {"fields": {"index": "main", "id": "2", "a>b": "6", "y": "7", "ab": "r"}},
+      {"fields": {"index": "main", "id": "3", "xa": "8", "a\\b": "s"}}
+    ],
+    "rows": [
+      {"id": "3"},
+      {"id": "2", "y": "7"},
+      {"id": "1", "y": "4"}
+    ]
+  },
+  {
+    "name": "fields: without a wildcard of several tokens",
+    "query": "index=main | stats sum(n), count by h | fields - sum(*)",
+    "covers": ["command::search", "command::stats", "aggregate::sum", "aggregate::count", "option::stats:by", "command::fields"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "h": "web1", "u": "Admin", "n": "3"}},
+      {"fields": {"index": "main", "id": "2", "h": "web1", "u": "bob", "n": "10"}},
+      {"fields": {"index": "main", "id": "3", "h": "db1", "n": "2"}},
+      {"fields": {"index": "main", "id": "4", "h": "db1", "u": "", "n": "4"}},
+      {"fields": {"index": "main", "id": "5", "h": "web2", "u": "10", "n": "9"}},
+      {"fields": {"index": "main", "id": "6", "h": "db1", "u": "010", "n": "8"}},
+      {"fields": {"index": "main", "id": "7", "u": "bob", "n": "7"}},
+      {"fields": {"index": "main", "id": "8", "h": "web2", "u": "Bob", "n": "1"}}
+    ],
+    "rows": [
+      {"h": "db1", "count": 3},
+      {"h": "web1", "count": 2},
+      {"h": "web2", "count": 2}
+    ]
+  },
+  {
+    "name": "sort: limit wins over the number",
+    "query": "index=main | sort 4 limit=2 id",
+    "covers": ["command::search", "command::sort", "option::sort:limit"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "h": "web1", "u": "Admin", "n": "3"}},
+      {"fields": {"index": "main", "id": "2", "h": "web1", "u": "bob", "n": "10"}},
+      {"fields": {"index": "main", "id": "3", "h": "db1", "n": "2"}},
+      {"fields": {"index": "main", "id": "4", "h": "db1", "u": "", "n": "4"}},
+      {"fields": {"index": "main", "id": "5", "h": "web2", "u": "10", "n": "9"}},
+      {"fields": {"index": "main", "id": "6", "h": "db1", "u": "010", "n": "8"}},
+      {"fields": {"index": "main", "id": "7", "u": "bob", "n": "7"}},
+      {"fields": {"index": "main", "id": "8", "h": "web2", "u": "Bob", "n": "1"}}
+    ],
+    "ids": ["a", "b"]
+  },
+  {
+    "name": "sort: limit wins over a number after it",
+    "query": "index=main | sort limit=3 1 id",
+    "covers": ["command::search", "command::sort", "option::sort:limit"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "h": "web1", "u": "Admin", "n": "3"}},
+      {"fields": {"index": "main", "id": "2", "h": "web1", "u": "bob", "n": "10"}},
+      {"fields": {"index": "main", "id": "3", "h": "db1", "n": "2"}},
+      {"fields": {"index": "main", "id": "4", "h": "db1", "u": "", "n": "4"}},
+      {"fields": {"index": "main", "id": "5", "h": "web2", "u": "10", "n": "9"}},
+      {"fields": {"index": "main", "id": "6", "h": "db1", "u": "010", "n": "8"}},
+      {"fields": {"index": "main", "id": "7", "u": "bob", "n": "7"}},
+      {"fields": {"index": "main", "id": "8", "h": "web2", "u": "Bob", "n": "1"}}
+    ],
+    "ids": ["a", "b", "c"]
+  },
+  {
+    "name": "sort: a name with parentheses is a field",
+    "query": "index=main | stats sum(n) by h | sort 1 sum(n)",
+    "covers": ["command::search", "command::stats", "aggregate::sum", "option::stats:by", "command::sort"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "h": "web1", "u": "Admin", "n": "3"}},
+      {"fields": {"index": "main", "id": "2", "h": "web1", "u": "bob", "n": "10"}},
+      {"fields": {"index": "main", "id": "3", "h": "db1", "n": "2"}},
+      {"fields": {"index": "main", "id": "4", "h": "db1", "u": "", "n": "4"}},
+      {"fields": {"index": "main", "id": "5", "h": "web2", "u": "10", "n": "9"}},
+      {"fields": {"index": "main", "id": "6", "h": "db1", "u": "010", "n": "8"}},
+      {"fields": {"index": "main", "id": "7", "u": "bob", "n": "7"}},
+      {"fields": {"index": "main", "id": "8", "h": "web2", "u": "Bob", "n": "1"}}
+    ],
+    "rows": [
+      {"h": "web2", "sum(n)": 10}
+    ]
+  },
+  {
+    "name": "sort: a comma after a sign",
+    "query": "index=main | sort 4 -,h id",
+    "covers": ["command::search", "command::sort"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "h": "web1", "u": "Admin", "n": "3"}},
+      {"fields": {"index": "main", "id": "2", "h": "web1", "u": "bob", "n": "10"}},
+      {"fields": {"index": "main", "id": "3", "h": "db1", "n": "2"}},
+      {"fields": {"index": "main", "id": "4", "h": "db1", "u": "", "n": "4"}},
+      {"fields": {"index": "main", "id": "5", "h": "web2", "u": "10", "n": "9"}},
+      {"fields": {"index": "main", "id": "6", "h": "db1", "u": "010", "n": "8"}},
+      {"fields": {"index": "main", "id": "7", "u": "bob", "n": "7"}},
+      {"fields": {"index": "main", "id": "8", "h": "web2", "u": "Bob", "n": "1"}}
+    ],
+    "ids": ["a", "b", "e", "h"]
+  },
+  {
+    "name": "sort: desc with an option after it",
+    "query": "index=main | sort h, -id desc limit=3",
+    "covers": ["command::search", "command::sort", "option::sort:limit"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "h": "web1", "u": "Admin", "n": "3"}},
+      {"fields": {"index": "main", "id": "2", "h": "web1", "u": "bob", "n": "10"}},
+      {"fields": {"index": "main", "id": "3", "h": "db1", "n": "2"}},
+      {"fields": {"index": "main", "id": "4", "h": "db1", "u": "", "n": "4"}},
+      {"fields": {"index": "main", "id": "5", "h": "web2", "u": "10", "n": "9"}},
+      {"fields": {"index": "main", "id": "6", "h": "db1", "u": "010", "n": "8"}},
+      {"fields": {"index": "main", "id": "7", "u": "bob", "n": "7"}},
+      {"fields": {"index": "main", "id": "8", "h": "web2", "u": "Bob", "n": "1"}}
+    ],
+    "ids": ["a", "e", "h"]
+  },
+  {
+    "name": "sort: d with an option after it",
+    "query": "index=main | sort id d limit=2",
+    "covers": ["command::search", "command::sort", "option::sort:limit"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "h": "web1", "u": "Admin", "n": "3"}},
+      {"fields": {"index": "main", "id": "2", "h": "web1", "u": "bob", "n": "10"}},
+      {"fields": {"index": "main", "id": "3", "h": "db1", "n": "2"}},
+      {"fields": {"index": "main", "id": "4", "h": "db1", "u": "", "n": "4"}},
+      {"fields": {"index": "main", "id": "5", "h": "web2", "u": "10", "n": "9"}},
+      {"fields": {"index": "main", "id": "6", "h": "db1", "u": "010", "n": "8"}},
+      {"fields": {"index": "main", "id": "7", "u": "bob", "n": "7"}},
+      {"fields": {"index": "main", "id": "8", "h": "web2", "u": "Bob", "n": "1"}}
+    ],
+    "ids": ["g", "h"]
+  },
+  {
+    "name": "dedup: the count after commas and an option",
+    "query": "index=main | dedup , keepempty=1 , 2 h",
+    "covers": ["command::search", "command::dedup", "option::dedup:keepempty"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "h": "web1", "u": "Admin", "n": "3"}},
+      {"fields": {"index": "main", "id": "2", "h": "web1", "u": "bob", "n": "10"}},
+      {"fields": {"index": "main", "id": "3", "h": "db1", "n": "2"}},
+      {"fields": {"index": "main", "id": "4", "h": "db1", "u": "", "n": "4"}},
+      {"fields": {"index": "main", "id": "5", "h": "web2", "u": "10", "n": "9"}},
+      {"fields": {"index": "main", "id": "6", "h": "db1", "u": "010", "n": "8"}},
+      {"fields": {"index": "main", "id": "7", "u": "bob", "n": "7"}},
+      {"fields": {"index": "main", "id": "8", "h": "web2", "u": "Bob", "n": "1"}}
+    ],
+    "ids": ["a", "b", "d", "e", "f", "g", "h"]
+  },
+  {
+    "name": "dedup: an option after sortby, as a text",
+    "query": "index=main | dedup h sortby -id keepempty=\"t\"",
+    "covers": ["command::search", "command::dedup", "option::dedup:keepempty"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "h": "web1", "u": "Admin", "n": "3"}},
+      {"fields": {"index": "main", "id": "2", "h": "web1", "u": "bob", "n": "10"}},
+      {"fields": {"index": "main", "id": "3", "h": "db1", "n": "2"}},
+      {"fields": {"index": "main", "id": "4", "h": "db1", "u": "", "n": "4"}},
+      {"fields": {"index": "main", "id": "5", "h": "web2", "u": "10", "n": "9"}},
+      {"fields": {"index": "main", "id": "6", "h": "db1", "u": "010", "n": "8"}},
+      {"fields": {"index": "main", "id": "7", "u": "bob", "n": "7"}},
+      {"fields": {"index": "main", "id": "8", "h": "web2", "u": "Bob", "n": "1"}}
+    ],
+    "ids": ["b", "f", "g", "h"]
+  },
+  {
+    "name": "dedup: options that say no",
+    "query": "index=main | dedup consecutive=0 h keepempty=0",
+    "covers": ["command::search", "command::dedup", "option::dedup:consecutive", "option::dedup:keepempty"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "h": "web1", "u": "Admin", "n": "3"}},
+      {"fields": {"index": "main", "id": "2", "h": "web1", "u": "bob", "n": "10"}},
+      {"fields": {"index": "main", "id": "3", "h": "db1", "n": "2"}},
+      {"fields": {"index": "main", "id": "4", "h": "db1", "u": "", "n": "4"}},
+      {"fields": {"index": "main", "id": "5", "h": "web2", "u": "10", "n": "9"}},
+      {"fields": {"index": "main", "id": "6", "h": "db1", "u": "010", "n": "8"}},
+      {"fields": {"index": "main", "id": "7", "u": "bob", "n": "7"}},
+      {"fields": {"index": "main", "id": "8", "h": "web2", "u": "Bob", "n": "1"}}
+    ],
+    "ids": ["b", "f", "h"]
+  },
+  {
+    "name": "makemv: the field before delim",
+    "query": "index=main | eval a=\",x,,y\" | makemv a delim=\",\" | table id a",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "command::makemv", "option::makemv:delim", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "h": "web1", "u": "Admin", "n": "3"}},
+      {"fields": {"index": "main", "id": "2", "h": "web1", "u": "bob", "n": "10"}}
+    ],
+    "rows": [
+      {"id": "2", "a": ["x", "y"]},
+      {"id": "1", "a": ["x", "y"]}
+    ]
+  },
+  {
+    "name": "makemv: a number without quotes as delim",
+    "query": "index=main | eval a=\"x2y3z\" | makemv delim=2 a | table id a",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "command::makemv", "option::makemv:delim", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "h": "web1", "u": "Admin", "n": "3"}},
+      {"fields": {"index": "main", "id": "2", "h": "web1", "u": "bob", "n": "10"}}
+    ],
+    "rows": [
+      {"id": "2", "a": ["x", "y3z"]},
+      {"id": "1", "a": ["x", "y3z"]}
+    ]
+  },
+  {
+    "name": "makemv: a sign without quotes as delim",
+    "query": "index=main | eval a=\"x;y\" | makemv a delim=; | table id a",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "command::makemv", "option::makemv:delim", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "h": "web1", "u": "Admin", "n": "3"}},
+      {"fields": {"index": "main", "id": "2", "h": "web1", "u": "bob", "n": "10"}}
+    ],
+    "rows": [
+      {"id": "2", "a": ["x", "y"]},
+      {"id": "1", "a": ["x", "y"]}
+    ]
+  },
+  {
+    "name": "rex: a pattern without quotes",
+    "query": "index=main | rex field=p (?<name>\\w+)\\.(?<ext>\\w+) | table id name ext",
+    "covers": ["command::search", "command::rex", "option::rex:field", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "p": "C:\\Windows\\cmd.exe", "ip": "10.1.2.3"}},
+      {"fields": {"index": "main", "id": "2", "p": "/usr/bin/ssh -v", "ip": "192.168.0.1"}},
+      {"fields": {"index": "main", "id": "3", "p": "a.b", "ip": "x.y"}},
+      {"fields": {"index": "main", "id": "4", "ip": "d\\d 5"}},
+      {"fields": {"index": "main", "id": "5", "p": "powershell.exe -enc"}}
+    ],
+    "rows": [
+      {"id": "5", "name": "powershell", "ext": "exe"},
+      {"id": "4"},
+      {"id": "3", "name": "a", "ext": "b"},
+      {"id": "2"},
+      {"id": "1", "name": "cmd", "ext": "exe"}
+    ]
+  },
+  {
+    "name": "rex: two backslashes without quotes are one",
+    "query": "index=main | rex field=ip (?<part>\\\\d+) | table id part",
+    "covers": ["command::search", "command::rex", "option::rex:field", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "p": "C:\\Windows\\cmd.exe", "ip": "10.1.2.3"}},
+      {"fields": {"index": "main", "id": "2", "p": "/usr/bin/ssh -v", "ip": "192.168.0.1"}},
+      {"fields": {"index": "main", "id": "3", "p": "a.b", "ip": "x.y"}},
+      {"fields": {"index": "main", "id": "4", "ip": "d\\d 5"}},
+      {"fields": {"index": "main", "id": "5", "p": "powershell.exe -enc"}}
+    ],
+    "rows": [
+      {"id": "5"},
+      {"id": "4", "part": "5"},
+      {"id": "3"},
+      {"id": "2", "part": "192"},
+      {"id": "1", "part": "10"}
+    ]
+  },
+  {
+    "name": "rex: three backslashes without quotes are a backslash",
+    "query": "index=main | rex field=ip (?<part>d\\\\\\d) | table id part",
+    "covers": ["command::search", "command::rex", "option::rex:field", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "p": "C:\\Windows\\cmd.exe", "ip": "10.1.2.3"}},
+      {"fields": {"index": "main", "id": "2", "p": "/usr/bin/ssh -v", "ip": "192.168.0.1"}},
+      {"fields": {"index": "main", "id": "3", "p": "a.b", "ip": "x.y"}},
+      {"fields": {"index": "main", "id": "4", "ip": "d\\d 5"}},
+      {"fields": {"index": "main", "id": "5", "p": "powershell.exe -enc"}}
+    ],
+    "rows": [
+      {"id": "5"},
+      {"id": "4", "part": "d\\d"},
+      {"id": "3"},
+      {"id": "2"},
+      {"id": "1"}
+    ]
+  },
+  {
+    "name": "rex: sed without quotes, two backslashes",
+    "query": "index=main | rex field=ip mode=sed s/\\\\d/X/g | table id ip",
+    "covers": ["command::search", "command::rex", "option::rex:field", "option::rex:mode", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "p": "C:\\Windows\\cmd.exe", "ip": "10.1.2.3"}},
+      {"fields": {"index": "main", "id": "2", "p": "/usr/bin/ssh -v", "ip": "192.168.0.1"}},
+      {"fields": {"index": "main", "id": "3", "p": "a.b", "ip": "x.y"}},
+      {"fields": {"index": "main", "id": "4", "ip": "d\\d 5"}},
+      {"fields": {"index": "main", "id": "5", "p": "powershell.exe -enc"}}
+    ],
+    "rows": [
+      {"id": "5"},
+      {"id": "4", "ip": "d\\d X"},
+      {"id": "3", "ip": "x.y"},
+      {"id": "2", "ip": "XXX.XXX.X.X"},
+      {"id": "1", "ip": "XX.X.X.X"}
+    ]
+  },
+  {
+    "name": "rex: sed with three backslashes",
+    "query": "index=main | rex field=ip mode=sed \"s/\\\\\\d/X/g\" | table id ip",
+    "covers": ["command::search", "command::rex", "option::rex:field", "option::rex:mode", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "p": "C:\\Windows\\cmd.exe", "ip": "10.1.2.3"}},
+      {"fields": {"index": "main", "id": "2", "p": "/usr/bin/ssh -v", "ip": "192.168.0.1"}},
+      {"fields": {"index": "main", "id": "3", "p": "a.b", "ip": "x.y"}},
+      {"fields": {"index": "main", "id": "4", "ip": "d\\d 5"}},
+      {"fields": {"index": "main", "id": "5", "p": "powershell.exe -enc"}}
+    ],
+    "rows": [
+      {"id": "5"},
+      {"id": "4", "ip": "dX 5"},
+      {"id": "3", "ip": "x.y"},
+      {"id": "2", "ip": "192.168.0.1"},
+      {"id": "1", "ip": "10.1.2.3"}
+    ]
+  },
+  {
+    "name": "head: a comma after the number",
+    "query": "index=main | head 5,",
+    "covers": ["command::search", "command::head"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "h": "web1", "u": "Admin", "n": "3"}},
+      {"fields": {"index": "main", "id": "2", "h": "web1", "u": "bob", "n": "10"}},
+      {"fields": {"index": "main", "id": "3", "h": "db1", "n": "2"}},
+      {"fields": {"index": "main", "id": "4", "h": "db1", "u": "", "n": "4"}},
+      {"fields": {"index": "main", "id": "5", "h": "web2", "u": "10", "n": "9"}},
+      {"fields": {"index": "main", "id": "6", "h": "db1", "u": "010", "n": "8"}},
+      {"fields": {"index": "main", "id": "7", "u": "bob", "n": "7"}},
+      {"fields": {"index": "main", "id": "8", "h": "web2", "u": "Bob", "n": "1"}}
+    ],
+    "ids": ["d", "e", "f", "g", "h"]
+  },
+  {
+    "name": "tail: commas around the number",
+    "query": "index=main | tail ,5,",
+    "covers": ["command::search", "command::tail"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "h": "web1", "u": "Admin", "n": "3"}},
+      {"fields": {"index": "main", "id": "2", "h": "web1", "u": "bob", "n": "10"}},
+      {"fields": {"index": "main", "id": "3", "h": "db1", "n": "2"}},
+      {"fields": {"index": "main", "id": "4", "h": "db1", "u": "", "n": "4"}},
+      {"fields": {"index": "main", "id": "5", "h": "web2", "u": "10", "n": "9"}},
+      {"fields": {"index": "main", "id": "6", "h": "db1", "u": "010", "n": "8"}},
+      {"fields": {"index": "main", "id": "7", "u": "bob", "n": "7"}},
+      {"fields": {"index": "main", "id": "8", "h": "web2", "u": "Bob", "n": "1"}}
+    ],
+    "ids": ["a", "b", "c", "d", "e"]
+  },
+  {
+    "name": "fillnull: the option after a field, a name of several tokens",
+    "query": "index=main | fillnull y value=x a>b | table id y a>b",
+    "covers": ["command::search", "command::fillnull", "option::fillnull:value", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "a>b": "1", "xa": "2", "xb": "3", "y": "4", "a\\b": "p", "ab": "q", "sum(n)": "5"}},
+      {"fields": {"index": "main", "id": "2", "a>b": "6", "y": "7", "ab": "r"}},
+      {"fields": {"index": "main", "id": "3", "xa": "8", "a\\b": "s"}}
+    ],
+    "rows": [
+      {"id": "3", "y": "x", "a>b": "x"},
+      {"id": "2", "y": "7", "a>b": "6"},
+      {"id": "1", "y": "4", "a>b": "1"}
+    ]
+  },
+  {
+    "name": "fillnull: two backslashes without quotes",
+    "query": "index=main | fillnull value=a\\\\b y | table id y",
+    "covers": ["command::search", "command::fillnull", "option::fillnull:value", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "a>b": "1", "xa": "2", "xb": "3", "y": "4", "a\\b": "p", "ab": "q", "sum(n)": "5"}},
+      {"fields": {"index": "main", "id": "2", "a>b": "6", "y": "7", "ab": "r"}},
+      {"fields": {"index": "main", "id": "3", "xa": "8", "a\\b": "s"}}
+    ],
+    "rows": [
+      {"id": "3", "y": "a\\b"},
+      {"id": "2", "y": "7"},
+      {"id": "1", "y": "4"}
+    ]
+  },
+  {
+    "name": "mvexpand: a field in quotes before its limit",
+    "query": "index=main | eval a=split(\"p.q\", \".\") | mvexpand \"a\" limit=0 | table id a",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "command::mvexpand", "option::mvexpand:limit", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "h": "web1", "u": "Admin", "n": "3"}},
+      {"fields": {"index": "main", "id": "2", "h": "web1", "u": "bob", "n": "10"}},
+      {"fields": {"index": "main", "id": "3", "h": "db1", "n": "2"}}
+    ],
+    "rows": [
+      {"id": "3", "a": "p"},
+      {"id": "3", "a": "q"},
+      {"id": "2", "a": "p"},
+      {"id": "2", "a": "q"},
+      {"id": "1", "a": "p"},
+      {"id": "1", "a": "q"}
+    ]
+  },
+  {
+    "name": "rex: a pattern without quotes that looks like an option",
+    "query": "index=main | rex field=s user=(?<who>\\w+) | table id who",
+    "covers": ["command::search", "command::rex", "option::rex:field", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "s": "x user=bob y"}},
+      {"fields": {"index": "main", "id": "2", "s": "user bob"}},
+      {"fields": {"index": "main", "id": "3"}}
+    ],
+    "rows": [
+      {"id": "3"},
+      {"id": "2"},
+      {"id": "1", "who": "bob"}
+    ]
+  },
+  {
+    "name": "window: a unit is read in any case",
+    "query": "index=main earliest=-1D@D",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T10:30:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "1"}, "time": "2026-12-23T23:59:59Z"},
+      {"fields": {"index": "main", "age": "2"}, "time": "2026-12-24T00:00:00Z"},
+      {"fields": {"index": "main", "age": "3"}, "time": "2026-12-25T10:00:00Z"}
+    ],
+    "ids": ["b", "c"]
+  },
+  {
+    "name": "window: several snaps are read one after another",
+    "query": "index=main earliest=@d@h",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T10:30:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "1"}, "time": "2026-12-24T23:59:59Z"},
+      {"fields": {"index": "main", "age": "2"}, "time": "2026-12-25T00:00:00Z"},
+      {"fields": {"index": "main", "age": "3"}, "time": "2026-12-25T10:10:00Z"}
+    ],
+    "ids": ["b", "c"]
+  },
+  {
+    "name": "window: white space behind a value is left out",
+    "query": "index=main earliest=\"-3600 \"",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T10:30:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "1"}, "time": "2026-12-25T09:29:59Z"},
+      {"fields": {"index": "main", "age": "2"}, "time": "2026-12-25T09:30:00Z"}
+    ],
+    "ids": ["b"]
+  },
+  {
+    "name": "window: a value with white space in front is asked of Splunk",
+    "query": "index=main earliest=\" -1h\"",
+    "covers": ["command::search"],
+    "says": "hand",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T10:30:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "1"}, "time": "2026-12-25T09:00:00Z"},
+      {"fields": {"index": "main", "age": "2"}, "time": "2026-12-25T09:45:00Z"}
+    ],
+    "environment": {"boxes": {"earliest": {"else": {"type": "time", "value": "2026-12-25T09:40:00Z"}}}},
+    "ids": ["b"]
+  },
+  {
+    "name": "search: an order takes a number as it is written",
+    "query": "index=main v<1.50",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over made rows",
+    "events": [
+      {"fields": {"index": "main", "v": "1.5.2"}},
+      {"fields": {"index": "main", "v": "1.49x"}},
+      {"fields": {"index": "main", "v": "05x"}},
+      {"fields": {"index": "main", "v": "1.5a"}},
+      {"fields": {"index": "main", "v": "1.50a"}},
+      {"fields": {"index": "main", "v": ""}},
+      {"fields": {"index": "main", "v": "1.4"}},
+      {"fields": {"index": "main", "v": "1.6"}},
+      {"fields": {"index": "main", "v": ["1", "1"]}},
+      {"fields": {"index": "main"}}
+    ],
+    "ids": ["a", "b", "c", "f", "g"]
+  },
+  {
+    "name": "search: NOT of an order with a number as it is written",
+    "query": "index=main NOT v<1.50",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over made rows",
+    "events": [
+      {"fields": {"index": "main", "v": "1.5.2"}},
+      {"fields": {"index": "main", "v": "1.5a"}},
+      {"fields": {"index": "main", "v": "1.4"}},
+      {"fields": {"index": "main", "v": ["1", "2"]}},
+      {"fields": {"index": "main"}}
+    ],
+    "ids": ["b", "d"]
+  },
+  {
+    "name": "search: an order with a number as the module writes it",
+    "query": "index=main v<1.5",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over made rows",
+    "events": [
+      {"fields": {"index": "main", "v": "1.49x"}},
+      {"fields": {"index": "main", "v": "05x"}},
+      {"fields": {"index": "main", "v": "1.5.2"}}
+    ],
+    "ids": ["a", "b"]
+  },
+  {
+    "name": "search: below a number with a leading zero",
+    "query": "index=main v<05",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over made rows",
+    "events": [
+      {"fields": {"index": "main", "v": "1.50"}},
+      {"fields": {"index": "main", "v": "1.5"}},
+      {"fields": {"index": "main", "v": "1.6"}},
+      {"fields": {"index": "main", "v": "5x"}},
+      {"fields": {"index": "main", "v": "1.5.2"}},
+      {"fields": {"index": "main", "v": "05x"}}
+    ],
+    "ids": ["a", "b", "c"]
+  },
+  {
+    "name": "search: above a number with a leading zero",
+    "query": "index=main v>05",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over made rows",
+    "events": [
+      {"fields": {"index": "main", "v": "1.5.2"}},
+      {"fields": {"index": "main", "v": "05x"}},
+      {"fields": {"index": "main", "v": "5x"}},
+      {"fields": {"index": "main", "v": "1.5"}}
+    ],
+    "ids": ["a", "b", "c"]
+  },
+  {
+    "name": "search: below a number with an exponent",
+    "query": "index=main v<1e1",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over made rows",
+    "events": [
+      {"fields": {"index": "main", "v": "1.5.2"}},
+      {"fields": {"index": "main", "v": "1.50"}},
+      {"fields": {"index": "main", "v": "1.5a"}},
+      {"fields": {"index": "main", "v": "05x"}},
+      {"fields": {"index": "main", "v": "1e1x"}},
+      {"fields": {"index": "main", "v": "5x"}}
+    ],
+    "ids": ["a", "b", "c", "d"]
+  },
+  {
+    "name": "search: at most a number",
+    "query": "index=main v<=5",
+    "covers": ["command::search"],
+    "says": "documented",
+    "source": "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Search",
+    "events": [
+      {"fields": {"index": "main", "v": "4"}},
+      {"fields": {"index": "main", "v": "5"}},
+      {"fields": {"index": "main", "v": "5.0"}},
+      {"fields": {"index": "main", "v": "5.5"}},
+      {"fields": {"index": "main", "v": "6"}}
+    ],
+    "ids": ["a", "b", "c"]
+  },
+  {
+    "name": "search: at least a number",
+    "query": "index=main v>=5",
+    "covers": ["command::search"],
+    "says": "documented",
+    "source": "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Search",
+    "events": [
+      {"fields": {"index": "main", "v": "4"}},
+      {"fields": {"index": "main", "v": "5"}},
+      {"fields": {"index": "main", "v": "5.0"}},
+      {"fields": {"index": "main", "v": "5.5"}},
+      {"fields": {"index": "main", "v": "6"}}
+    ],
+    "ids": ["b", "c", "d", "e"]
+  },
+  {
+    "name": "window: a week is seven days",
+    "query": "index=main earliest=-1w",
+    "covers": ["command::search"],
+    "says": "documented",
+    "source": "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/SearchTimeModifiers",
+    "now": "2026-12-25T10:30:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "1"}, "time": "2026-12-18T10:29:59Z"},
+      {"fields": {"index": "main", "age": "2"}, "time": "2026-12-18T10:30:00Z"}
+    ],
+    "ids": ["b"]
+  },
+  {
+    "name": "window: from the start of the month",
+    "query": "index=main earliest=@mon",
+    "covers": ["command::search"],
+    "says": "documented",
+    "source": "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/SearchTimeModifiers",
+    "now": "2026-12-25T10:30:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "1"}, "time": "2026-11-30T23:59:59Z"},
+      {"fields": {"index": "main", "age": "2"}, "time": "2026-12-01T00:00:00Z"}
+    ],
+    "ids": ["b"]
   }
 ]

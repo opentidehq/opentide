@@ -1,13 +1,15 @@
 //! Where a part stands and how the query writes it (`at`, `via`, `written`) say
 //! nothing of what the part is: read with them or without, it is the same.
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::canonical::get;
+use opentide_semantics::canonical::{canonical, get};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::form::{self, only, predicate_form, readers};
+use opentide_semantics::form::{self, is_plain, only, predicate_form, readers};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::same_module::theorem_same_part;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -40,6 +42,31 @@ pub proof fn lemma_dressed(j: formal::Json, of: formal::Json, p: means::Predicat
     reveal(form::predicate_form);
     reveal(form::test_form);
     reveal(form::op_form);
+    assert(predicate_form(readers(deep), of) == Some(p));
+    reveal(says);
+    reveal(form::readers);
+    assert((readers(deep + 1).predicate)(of) == Some(p));
+}
+
+/// Nor does who wrote it say anything of it: a predicate read with that is read
+/// without.
+pub proof fn lemma_marked(j: formal::Json, of: formal::Json, who: formal::Json, p: means::Predicate)
+    requires
+        put_in(of, "from"@, who, j),
+        get(of, "from"@) is None,
+        says(j, p),
+    ensures
+        says(of, p),
+{
+    letters!["at" "via" "written" "all" "any" "not" "settle" "lit" "present" "empty_list" "truth" "some" "every" "as" "where"
+     "test" "op" "values" "match" "case" "elements" "negated" "missing" "both_missing" "dialect" "flags" "span" "wildcards"
+     "tokenizer" "part" "from" "open" "id" "reason" "example"];
+    let deep = lemma_read(j, p);
+    reveal(form::predicate_form);
+    reveal(form::test_form);
+    reveal(form::op_form);
+    reveal(form::only);
+    assert forall|keys: Seq<Seq<char>>| #[trigger] only(j, keys) implies only(of, keys) by {}
     assert(predicate_form(readers(deep), of) == Some(p));
     reveal(says);
     reveal(form::readers);
@@ -303,6 +330,52 @@ pub proof fn lemma_dressed_plan(j: formal::Json, of: formal::Json, p: means::Pla
     reveal(says_plan);
     reveal(form::readers);
     assert((readers(deep + 1).plan)(of) == Some(p));
+}
+
+} // verus!
+
+verus! {
+
+/// Two values with one canonical form are one predicate: they differ in what says
+/// nothing of a module (`at`, `via`, `written`, `reason`) and in defaults alone.
+pub proof fn lemma_one_form(
+    a: formal::Json,
+    b: formal::Json,
+    p: means::Predicate,
+    q: means::Predicate,
+)
+    requires
+        canonical(a) == canonical(b),
+        is_plain(a),
+        is_plain(b),
+        says(a, p),
+        says(b, q),
+    ensures
+        p == q,
+{
+    reveal(says);
+    let n = choose|deep: nat| (#[trigger] readers(deep).predicate)(a) == Some(p);
+    let m = choose|deep: nat| (#[trigger] readers(deep).predicate)(b) == Some(q);
+    theorem_same_part(a, n);
+    theorem_same_part(b, m);
+}
+
+/// The same of two plans.
+pub proof fn lemma_one_form_plan(a: formal::Json, b: formal::Json, p: means::Plan, q: means::Plan)
+    requires
+        canonical(a) == canonical(b),
+        is_plain(a),
+        is_plain(b),
+        says_plan(a, p),
+        says_plan(b, q),
+    ensures
+        p == q,
+{
+    reveal(says_plan);
+    let n = choose|deep: nat| (#[trigger] readers(deep).plan)(a) == Some(p);
+    let m = choose|deep: nat| (#[trigger] readers(deep).plan)(b) == Some(q);
+    theorem_same_part(a, n);
+    theorem_same_part(b, m);
 }
 
 } // verus!

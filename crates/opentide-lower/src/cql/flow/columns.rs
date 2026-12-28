@@ -183,7 +183,7 @@ pub open spec fn can_set(cols: Layout, name: Text) -> bool {
     let at = last_open(name);
     &&& name.len() > 0
     &&& !cols.lists.contains(column_of(name))
-    &&& !(0 <= at && cols.lists.contains(column_of(name.take(at))))
+    &&& !(0 <= at && name.last() == ']' && cols.lists.contains(column_of(name.take(at))))
 }
 
 /// Whether a value is one that a field holds: no map, and not a list of one.

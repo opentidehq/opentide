@@ -1,0 +1,24 @@
+{
+  "about": "a forbidden last step needs `settled`: with it and without it a rule alerts on different things",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "sequence",
+        "steps": [
+          {"name": "x", "input": {"node": "source", "name": "events"}, "by": []},
+          {"name": "no", "input": {"node": "source", "name": "events"}, "by": [], "forbid": true}
+        ],
+        "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+        "ties": "pick",
+        "within": "1h",
+        "edge": "stays",
+        "pick": "every"
+      }
+    },
+    "alert": null
+  },
+  "says": "a forbidden last step needs settled"
+}

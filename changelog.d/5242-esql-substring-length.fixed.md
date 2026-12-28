@@ -1,0 +1,1 @@
+- **ES|QL's `SUBSTRING` of a negative length is null** ([#5242](https://github.com/opentidehq/opentide/issues/5242)). Elasticsearch fails the value, as in `SUBSTRING(s, 2, -1)`.

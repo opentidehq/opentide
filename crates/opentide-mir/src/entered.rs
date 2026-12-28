@@ -8,7 +8,7 @@ use opentide_semantics::part::plan;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Fate, Scope as Sees, Table, each, each_row};
+use opentide_semantics::env::{Fate, Scope as Sees, Table, both as formal_both, each, each_row};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::{KeyedBy, RowKey, as_keys, place_of, read_all, row_keys};
 #[cfg(verus_keep_ghost)]
@@ -34,6 +34,7 @@ use crate::by_key::to_keys;
 #[cfg(verus_keep_ghost)]
 use crate::by_order::{all_run, lead, to_place};
 use crate::by_order::{first_value, place};
+use crate::family::both;
 #[cfg(verus_keep_ghost)]
 use crate::family::{Family, agrees, gives, is_here};
 use crate::given::{Ended, Lacks};
@@ -65,6 +66,10 @@ pub(crate) struct Entered {
     /// The row.
     pub(crate) line: Line,
     /// Its number in its step's table.
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(dead_code, reason = "only the contracts read it")
+    )]
     pub(crate) nth: usize,
     /// Its key; none where it stands alone.
     pub(crate) key: Option<Vec<Value>>,
@@ -187,18 +192,18 @@ pub open(crate) spec fn of_entered(by: ReadBy, table: Table) -> Family<Seq<Entry
         |i: int|
             {
                 let here = |n: nat| s.part(n).on(i as nat, table[i].row);
-                match (
-                    row_keys(
-                        KeyedBy { terms: reads(f, by.by), missing: by.how.0, list: by.how.1 },
-                        here(0),
+                match formal_both(
+                    formal_both(
+                        row_keys(
+                            KeyedBy { terms: reads(f, by.by), missing: by.how.0, list: by.how.1 },
+                            here(0),
+                        ),
+                        place_of(ordering(f, by.order), here(1)),
                     ),
-                    place_of(ordering(f, by.order), here(1)),
                     lead(ordering(f, by.order), here(2)),
                 ) {
-                    (Err(stop), _, _) => Err(stop),
-                    (_, Err(stop), _) => Err(stop),
-                    (_, _, Err(stop)) => Err(stop),
-                    (Ok(keys), Ok(place), Ok(time)) => Ok(under_keys(table, i, keys, time, place)),
+                    Err(stop) => Err(stop),
+                    Ok(((keys, place), time)) => Ok(under_keys(table, i, keys, time, place)),
                 }
             }
 }
@@ -220,22 +225,22 @@ pub(crate) proof fn lemma_entries(f: World, q: SequenceOf, by: ReadBy, table: Ta
         {
             let t = table[i];
             let here = |n: nat| s.part(n).on(i as nat, t.row);
-            match (
-                row_keys(
-                    KeyedBy { terms: reads(f, by.by), missing: q.missing, list: q.list },
-                    here(0),
+            match formal_both(
+                formal_both(
+                    row_keys(
+                        KeyedBy { terms: reads(f, by.by), missing: q.missing, list: q.list },
+                        here(0),
+                    ),
+                    place_of(q.order, here(1)),
                 ),
-                place_of(q.order, here(1)),
                 if q.order.len() > 0 {
                     (q.order[0].term)(here(2))
                 } else {
                     Ok(Means::Missing)
                 },
             ) {
-                (Err(stop), _, _) => Err(stop),
-                (_, Err(stop), _) => Err(stop),
-                (_, _, Err(stop)) => Err(stop),
-                (Ok(keys), Ok(place), Ok(time)) => Ok(
+                Err(stop) => Err(stop),
+                Ok(((keys, place), time)) => Ok(
                     keys.map_values(
                         |k: RowKey|
                             Entry {
@@ -477,11 +482,16 @@ fn entered_row(
             assert(agrees(*w, given, each(by@.len(), of_terms(terms_of(*by))(f, s))));
         }
     }
-    let values = found?;
-    hold_ways(w.budget, &values, how.1)?;
-    let keys = keys_of(&values, how.0, how.1);
-    let stands = place(w, order, ways, on)?;
-    let time = first_value(w, order, on)?;
+    let keys = match found {
+        Ok(values) => {
+            hold_ways(w.budget, &values, how.1)?;
+            Ok(keys_of(&values, how.0, how.1))
+        }
+        Err(why) => Err(why),
+    };
+    let stands = place(w, order, ways, on);
+    let time = first_value(w, order, on);
+    let ((keys, stands), time) = both(both(keys, stands), time)?;
     Ok(under_each(rows, i, &keys, &time, &stands))
 }
 

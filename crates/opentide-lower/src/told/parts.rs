@@ -34,7 +34,7 @@ use opentide_semantics::reading::each_row_same;
 use opentide_semantics::sequence::{
     Entry, Found, Search, SequenceOf, Shared, Slot, StepOf, Who, allowed, before, beside, cut_off,
     entries, every, extends, fits, has_settled, near, none_forbidden, once_each, output, rows_of,
-    slots, time_of, who,
+    slots, who,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, key, one, over, turned, with};
@@ -604,6 +604,11 @@ pub open spec fn under_names(names: Seq<Text>, rows: Seq<Tuple>) -> Record
     } else {
         over(under_names(names, rows.drop_last()), prefixed(names[rows.len() - 1], rows.last().row))
     }
+}
+
+/// The least time of some rows, or the greatest.
+pub open spec fn time_of(found: Found, latest: bool) -> Value {
+    extreme(found.map_values(|r: Entry| r.at), latest)
 }
 
 /// The row of a match: `name.column` for each step, `first` and `last` the least and

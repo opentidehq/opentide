@@ -42,7 +42,7 @@ pub(super) struct Search {
 pub(super) struct When {
     /// Where it is.
     pub(super) at: At,
-    /// Its word, in small letters.
+    /// Its word, and its sign where that is no `=`: `earliest`, `earliest!=`.
     pub(super) word: String,
     /// Its value, without double quotes.
     pub(super) value: String,
@@ -100,6 +100,8 @@ pub(super) struct Compare {
 /// `field IN (…)`.
 #[verus_verify]
 pub(super) struct Among {
+    /// The whole term, as it is written.
+    pub(super) text: String,
     /// The field, where there is one.
     pub(super) field: Option<String>,
     /// The values; none where a macro stands for the list.
@@ -195,6 +197,8 @@ pub(super) enum Says {
     Compare(Sign, String, Box<Expr>, Box<Expr>),
     /// `a IN (b, c)`.
     Among(Box<Expr>, Vec<Expr>),
+    /// `a IN `m``: a macro nobody gave stands for the list.
+    AmongMacro(Box<Expr>, Called),
     /// `a LIKE b`.
     Like(Box<Expr>, Box<Expr>),
     /// `a + b . c`: the first, and each other with the join before it.
@@ -307,8 +311,8 @@ pub(super) enum Does {
     /// `regex`: its one part; none where it has not one, or one of another
     /// shape.
     Regex(Option<Tested>),
-    /// `rex` and `erex`: what the one pattern holds between its quotes, as it
-    /// is written; none where there is not one.
+    /// `rex` and `erex`: what the one pattern holds between its quotes, or all
+    /// of one without quotes, as it is written; none where there is not one.
     Rex(Option<String>),
     /// `fillnull`: the fields it names; none where one is no name.
     Fill(Option<Vec<String>>),
@@ -327,12 +331,13 @@ pub(super) enum Does {
     /// `append`: the pipeline of its subsearch, where it has one.
     Append(Option<Pipeline>),
     /// `join`: the pipeline of its subsearch, where it has one, and the fields
-    /// it names.
+    /// it names; no field where a macro stands among them.
     Join(Option<Pipeline>, Vec<String>),
     /// `multisearch`: the pipeline of each subsearch, where it has one; none
     /// where a part is no subsearch.
     Multisearch(Option<Vec<Option<Pipeline>>>),
-    /// `lookup`; none where a macro stands in it, or a field has no name.
+    /// `lookup`; none where a macro or a subsearch stands in it, or a field has
+    /// no name.
     Lookup(Option<Lookup>),
     /// `inputlookup` that begins its pipeline; none where it names no table.
     Inputlookup(Option<Inputlookup>),
@@ -372,7 +377,7 @@ pub(super) enum WordKind {
     /// A text in quotes.
     Quoted,
     /// `f(a)`: where the parentheses hold one part, the function in small
-    /// letters and the name of that part.
+    /// letters and the name of that part. `None` too where that is a macro.
     Call(Option<(String, String)>),
     /// Anything else.
     Other,

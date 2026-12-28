@@ -1,0 +1,1 @@
+index=i | table sum(b) a>b count(eval(a=1))

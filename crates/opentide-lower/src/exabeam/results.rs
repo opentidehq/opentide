@@ -28,7 +28,7 @@ use opentide_semantics::function::{extreme, group_of, present};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::as_text;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::keys::as_keys;
+use opentide_semantics::keys::{as_keys, with_ints};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::{reply, said_of_all, visible};
 #[cfg(verus_keep_ghost)]
@@ -597,6 +597,12 @@ pub open spec fn same_key(a: Seq<Value>, b: Seq<Value>) -> bool {
     as_keys(a) == as_keys(b)
 }
 
+/// A key as the result shows it: a whole number is that number, also where the event has
+/// it as 3.0.
+pub open spec fn as_numbers(of: Seq<Value>) -> Seq<Value> {
+    of.map_values(|v: Value| with_ints(v))
+}
+
 /// Whether a row is of the group whose key is this one, or the same as it.
 pub open spec fn belongs(
     s: Setting,
@@ -971,6 +977,20 @@ pub open spec fn is_made_of_group(
         }
 }
 
+/// Whether some row has a key that the result shows as this one.
+pub open spec fn has_row(
+    s: Setting,
+    k: Known,
+    once: bool,
+    before: Seq<Row>,
+    keys: Seq<Named>,
+    of: Seq<Value>,
+) -> bool {
+    exists|i: int, v: Seq<Value>|
+        0 <= i < before.len() && #[trigger] is_in_group(s, k, once, before[i].row, keys, v) && of
+            == as_numbers(v)
+}
+
 /// Whether a result has one row for each group: every row that has a key is in one of
 /// them, no two are of one key, and none is empty. With no fields to group by, all rows
 /// are one group, and of no rows there may be one: "no page says whether an aggregation
@@ -1018,15 +1038,14 @@ pub open spec fn is_grouped_by(
                 }
             } else {
                 forall|g: int|
-                    0 <= g < found.len() ==> exists|i: int|
-                        0 <= i < before.len() && is_in_group(
-                            s,
-                            k,
-                            of.group is None,
-                            (#[trigger] before[i]).row,
-                            keys,
-                            #[trigger] found[g],
-                        )
+                    0 <= g < found.len() ==> #[trigger] has_row(
+                        s,
+                        k,
+                        of.group is None,
+                        before,
+                        keys,
+                        found[g],
+                    )
             }
         }
 }
@@ -1259,9 +1278,13 @@ pub open spec fn is_first(s: Setting, k: Known, n: nat, before: Seq<Row>, after:
 /// them is not said.
 pub open spec fn is_boxed(s: Setting, at: ByteSpan, before: Seq<Row>, out: Seq<Row>) -> bool {
     exists|ask: Ask| #[trigger]
-        is_asked_of(s, ask, at, before) && (said_of_all(reply(s.env, ask), ask.inputs) matches Ok(
-            found,
-        ) && found.map_values(|one: Tuple| one.row) == out.map_values(|one: Row| one.row))
+        is_asked_of(s, ask, at, before) && (said_of_all(
+            reply(s.env, ask),
+            None,
+            ask.inputs,
+        ) matches Ok(found) && found.map_values(|one: Tuple| one.row) == out.map_values(
+            |one: Row| one.row,
+        ))
 }
 
 /// Whether a box is asked for this form of these rows. A form that nobody can compute
@@ -1496,13 +1519,15 @@ pub open spec fn most_values() -> nat {
 }
 
 /// Whether a value is one of a field: "for each distinct value of the field". A list
-/// gives each of its elements.
+/// gives each of its elements. A whole number is that number, also where the event has it
+/// as 3.0.
 pub open spec fn is_value_of(q: Asked, field: Named, v: Value) -> bool {
     let own = value_of(q, field);
     &&& !(v is Missing)
     &&& match own {
-        Value::List(items) => exists|n: int| 0 <= n < items.len() && one(#[trigger] items[n]) == v,
-        _ => own == v,
+        Value::List(items) => exists|n: int|
+            0 <= n < items.len() && with_ints(one(#[trigger] items[n])) == v,
+        _ => with_ints(own) == v,
     }
 }
 

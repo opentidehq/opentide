@@ -20,4 +20,4 @@ SOURCE_FILE@0..17
     JOIN_COMMAND@13..17
       JOIN_KW@13..17 "join"
 --
-17..17: expected a subsearch (expected COMMA)
+17..17: expected a subsearch

@@ -1,0 +1,45 @@
+{
+  "about": "the named groups of a pattern that names none are a map of nothing for each match, and no match is still missing",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          [
+            "first",
+            {"call": "to_json", "args": [{"call": "capture", "args": [{"const": "a1b"}], "pattern": "[a-z]", "dialect": "re2", "case": "exact", "group": "named"}]}
+          ],
+          [
+            "all",
+            {
+              "call": "to_json",
+              "args": [{"call": "capture", "args": [{"const": "a1b"}], "pattern": "[a-z]", "dialect": "re2", "case": "exact", "group": "named", "all": true}]
+            }
+          ],
+          [
+            "none",
+            {
+              "call": "coalesce",
+              "args": [{"call": "capture", "args": [{"const": "1"}], "pattern": "[a-z]", "dialect": "re2", "case": "exact", "group": "named"}, {"const": "missing"}]
+            }
+          ],
+          [
+            "empty",
+            {
+              "call": "to_json",
+              "args": [{"call": "capture", "args": [{"const": "1"}], "pattern": "[a-z]", "dialect": "re2", "case": "exact", "group": "named", "no_match": "empty"}]
+            }
+          ]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}}]},
+  "expect": [{"rows": [{"events": ["a"], "columns": {"all": "[{},{}]", "empty": "{}", "first": "{}", "none": "missing"}}]}]
+}

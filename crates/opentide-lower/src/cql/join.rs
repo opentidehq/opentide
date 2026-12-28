@@ -3,12 +3,12 @@
 //! Verus: pending #5245
 
 use opentide_core::ByteSpan;
+use vstd::prelude::verus_verify;
 
 use crate::form::{
     Choice, Constant, Duration, From, Keys, Limit, Op, Order, Plan, Predicate, Reach, Term,
 };
 use crate::words::{Case, Clash, Dir, JoinKind, MissingKey, OnEmpty, Place, Truth, Wildcards};
-use vstd::prelude::*;
 
 use super::filter::text_test;
 use super::names::Names;

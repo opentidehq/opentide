@@ -180,12 +180,6 @@ impl<'q> Lowerer<'q> {
         self.query.get(at.start..at.end).unwrap_or_default()
     }
 
-    /// Notes that all columns of a row are read.
-    #[verus_verify(external_body)]
-    pub(super) fn all_read(&self, cols: &Columns) {
-        self.everything(cols);
-    }
-
     /// A stage of which only the text is known: any events at all may be behind it.
     #[verus_spec(
         requires

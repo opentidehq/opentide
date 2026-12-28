@@ -37,6 +37,8 @@ opentide-sigma.workspace = true
 opentide-spec.workspace = true
 opentide-spl.workspace = true
 opentide-yaral.workspace = true
+# What a pattern of SPL's `sed` may match, read without compiling it.
+regex-syntax.workspace = true
 rowan.workspace = true
 serde.workspace = true
 toml.workspace = true

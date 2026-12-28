@@ -371,6 +371,7 @@ impl Lowerer<'_> {
 
     /// `regex()`: a filter, unless `strict=false`, and a column for each
     /// named group.
+    // unproved(pending #5245)
     fn regex_call(&mut self, call: &Call, cols: &Columns) -> Option<Cond> {
         if !call.only(&["field", "regex", "flags", "strict", "repeat", "limit"]) {
             return None;
@@ -397,12 +398,12 @@ impl Lowerer<'_> {
         };
         let read = self.read(&field, cols, call.at).0;
         let test = if strict {
-            self.regex_test(read, &re, Truth::False)
+            self.regex_test(read, &re, false)
         } else {
             Predicate::literal(Truth::True)
         };
         let source = |of: &Self| of.read(&field, cols, call.at).0;
-        let extracts = self.captures(&|| source(self), &re, call.at);
+        let extracts = self.captures(&source(self), &re, call.at);
         Some(Cond { test, extracts })
     }
 

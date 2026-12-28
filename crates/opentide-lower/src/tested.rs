@@ -11,7 +11,7 @@
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::{get, has_key};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Env, Fate, Scope, Stop, each, taken};
+use opentide_semantics::env::{Env, Fate, Scope, Stop, each, taken, taken_if};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::equation::saying;
 #[cfg(verus_keep_ghost)]
@@ -25,7 +25,7 @@ use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::spelled::{lemma_pred, nth_term};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::test::{compare, compared_with, test};
+use opentide_semantics::test::{compare, compared_with, lemma_compared_some, test};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::{Truth as Said, all, any};
 #[cfg(verus_keep_ghost)]
@@ -35,15 +35,19 @@ use opentide_semantics::words::Word as _;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use crate::form::Unknown;
+#[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Op, Predicate, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
     Reads as _, case_says, compares, each as each_json, lemma_one, lemma_plain_options, lemma_read,
-    lemma_test, one as one_json, op_says, put_in, says, says_term,
+    lemma_test, one as one_json, op_says, open_json, put_in, says, says_term,
 };
 #[cfg(verus_keep_ghost)]
-use crate::told::{alike, gives, lemma_each, plain, tells, worth};
+use crate::told::fields::lemma_open_option;
+#[cfg(verus_keep_ghost)]
+use crate::told::{alike, gives, lemma_each, plain, second, tells, worth};
 #[cfg(verus_keep_ghost)]
 use crate::words::Case;
 use crate::words::{As, Elements, Quantor, Truth};
@@ -74,6 +78,7 @@ pub struct How {
 /// A test put together so.
 #[verus_spec(r =>
     ensures
+        get(r.formal(), "from"@) is None,
         forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> made_so(p, of, op, values@, how),
 )]
 pub fn tested(of: Term, op: Op, values: Vec<Term>, how: How) -> Predicate {
@@ -97,6 +102,16 @@ pub fn tested(of: Term, op: Op, values: Vec<Term>, how: How) -> Predicate {
     }
     proof! {
         let r = made.formal();
+        reveal_strlit("from");
+        reveal_strlit("test");
+        reveal_strlit("op");
+        reveal_strlit("values");
+        reveal_strlit("missing");
+        reveal_strlit("match");
+        reveal_strlit("elements");
+        reveal_strlit("as");
+        reveal_strlit("negated");
+        lemma_unmarked(seq![start, second, third, fourth, r], of, op, values@, how);
         assert forall|p: means::Predicate| #[trigger] says(r, p) implies made_so(p, of, op, values@, how) by {
             lemma_made(seq![start, second, third, fourth, r], of, op, values@, how, p);
         }
@@ -168,7 +183,12 @@ pub open spec fn put_so(p: means::Test, how: How) -> bool {
 }
 
 /// What an option adds to a test, where it adds any.
-spec fn adds(of: formal::Json, key: Seq<char>, v: Option<formal::Json>, r: formal::Json) -> bool {
+pub open spec fn adds(
+    of: formal::Json,
+    key: Seq<char>,
+    v: Option<formal::Json>,
+    r: formal::Json,
+) -> bool {
     match v {
         Some(v) => put_in(of, key, v, r),
         None => r == of,
@@ -263,6 +283,188 @@ proof fn lemma_made(
     ) by {
         assert(all[i] == values[i].formal());
     }
+}
+
+/// A test that is made with a conversion that is left open, and then negated or
+/// not, converts to the candidate that is taken and has the other options of
+/// `how`.
+pub proof fn lemma_made_open(
+    parts: Seq<formal::Json>,
+    of: Term,
+    op: Op,
+    values: Seq<Term>,
+    how: How,
+    why: Unknown,
+    a: As,
+    b: As,
+    p: means::Predicate,
+)
+    requires
+        parts.len() == 3,
+        how.converted is None,
+        !how.all,
+        how.every is None,
+        compares(parts[0], of.formal(), op, each_json(values), how.missing.formal()),
+        put_in(
+            parts[0],
+            "as"@,
+            open_json(why, formal::Json::List(seq![a.formal(), b.formal()])),
+            parts[1],
+        ),
+        adds(
+            parts[1],
+            "negated"@,
+            if how.negated {
+                Some(formal::Json::Bool(true))
+            } else {
+                None
+            },
+            parts[2],
+        ),
+        says(parts[2], p),
+    ensures
+        p matches means::Predicate::Test(t) && says_term(of.formal(), t.test) && op_says(op, t.op)
+            && case_says(op, t.case) && t.values.len() == values.len() && (forall|i: int|
+            0 <= i < values.len() ==> says_term((#[trigger] values[i]).formal(), t.values[i]))
+            && put_so(means::Test { convert: None, ..t }, how) && (forall|e: Env| #[trigger]
+            taken_if(e, t.convert) == Some(
+                if second(e, why.name()) {
+                    b
+                } else {
+                    a
+                },
+            )),
+{
+    letters!["match" "as" "elements" "negated" "both_missing" "from" "at" "via" "written" "test" "op" "values" "missing" "case"
+        "wildcards" "dialect" "flags" "span" "tokenizer" "part" "open" "id" "reason"];
+    let (first, last, missing) = (parts[0], parts[2], how.missing.formal());
+    let open = open_json(why, formal::Json::List(seq![a.formal(), b.formal()]));
+    lemma_plain_options(first, of.formal(), op, each_json(values), missing);
+    lemma_test(first, last, of.formal(), op, each_json(values), missing, p);
+    how.missing.lemma_reads();
+    lemma_yes();
+    assert(get(last, "as"@) == Some(open));
+    let t = p->Test_0;
+    let c = t.convert->0;
+    assert(t.convert is Some);
+    lemma_open_option(why, a, b, c);
+    let all = each_json(values)->List_0;
+    let ps = t.values;
+    assert forall|i: int| 0 <= i < values.len() implies says_term(
+        (#[trigger] values[i]).formal(),
+        ps[i],
+    ) by {
+        assert(all[i] == values[i].formal());
+    }
+}
+
+/// Two tests that differ only in how their conversion is written, with one taken,
+/// say the same.
+proof fn lemma_same_test(
+    e: Env,
+    own: Map<Text, Text>,
+    t: means::Test,
+    set: means::Test,
+    v: Value,
+    values: Seq<Value>,
+)
+    requires
+        set == (means::Test { convert: set.convert, ..t }),
+        taken_if(e, t.convert) == taken_if(e, set.convert),
+    ensures
+        test(e, own, t, v, values) == test(e, own, set, v, values),
+{
+    hide(compare);
+    assert forall|x: Value, y: Value| #[trigger]
+        compare(e, own, t, x, y) == compare(e, own, set, x, y) by {
+        reveal(compare);
+    }
+    reveal(test);
+    let given = compared_with(values, taken(e, t.elements));
+    let matching = |p: means::Test|
+        |a: Value|
+            {
+                let each = given.map_values(|b: Value| compare(e, own, p, a, b));
+                if taken(e, p.matches) is Any {
+                    any(each)
+                } else {
+                    all(each)
+                }
+            };
+    assert forall|a: Value| #[trigger] matching(t)(a) == matching(set)(a) by {
+        assert(given.map_values(|b: Value| compare(e, own, t, a, b)) =~= given.map_values(
+            |b: Value| compare(e, own, set, a, b),
+        ));
+    }
+    assert(matching(t) =~= matching(set));
+}
+
+/// Such a test tells what one says that names the candidate taken.
+pub proof fn lemma_open_tells(
+    w: World,
+    t: means::Test,
+    how: How,
+    to: As,
+    at: Scope,
+    v: Value,
+    u: Value,
+)
+    requires
+        how.converted == Some(to),
+        put_so(means::Test { convert: None, ..t }, How { converted: None, ..how }),
+        taken_if(w.env, t.convert) == Some(to),
+        gives(w, t.test, at, v),
+        t.values.len() == 1,
+        gives(w, t.values[0], at, u),
+    ensures
+        tells(
+            w,
+            means::Predicate::Test(t),
+            at,
+            passes(w.env, w.module.tokenizers, t.op, taken(w.env, t.case), how, v, seq![u]),
+        ),
+{
+    let (e, own) = (w.env, w.module.tokenizers);
+    let values = seq![u];
+    let set = means::Test { convert: Some(means::Choice::Set(to)), ..t };
+    let holds = passes(e, own, t.op, taken(e, t.case), how, v, values);
+    assert(put_so(set, how));
+    lemma_passes(e, own, set, how, v, values);
+    lemma_same_test(e, own, t, set, v, values);
+    reveal(tells);
+    reveal(gives);
+    let p = means::Predicate::Test(t);
+    assert forall|here: Scope| #[trigger] alike(here, at) implies (pred(w, p, here) matches Ok(s)
+        && (s is True <==> holds)) by {
+        lemma_pred(w, p, here);
+        assert(alike(here.part(0), at));
+        assert(alike(here.part(1), at));
+        let f = nth_term(w, t.values, here.part(1));
+        lemma_each(1, f);
+        assert(alike(here.part(1).part(0), at));
+        assert(f(0) is Ok);
+        if let Ok(all) = each(1, f) {
+            assert(f(0) == Ok::<Value, Stop>(all[0]));
+            assert(all =~= values);
+        }
+    }
+}
+
+/// A test that is made so does not say who wrote it.
+proof fn lemma_unmarked(parts: Seq<formal::Json>, of: Term, op: Op, values: Seq<Term>, how: How)
+    requires
+        parts.len() == 5,
+        compares(parts[0], of.formal(), op, each_json(values), how.missing.formal()),
+        get(parts[1], "from"@) == get(parts[0], "from"@),
+        get(parts[2], "from"@) == get(parts[1], "from"@),
+        get(parts[3], "from"@) == get(parts[2], "from"@),
+        get(parts[4], "from"@) == get(parts[3], "from"@),
+    ensures
+        get(parts[4], "from"@) is None,
+{
+    letters!["match" "as" "elements" "negated" "both_missing" "from" "at" "via" "written" "test" "op" "values" "missing" "case"
+        "wildcards" "dialect" "flags" "span" "tokenizer" "part"];
+    lemma_plain_options(parts[0], of.formal(), op, each_json(values), how.missing.formal());
 }
 
 /// A list with a member put in it is read as `present` of what it was.
@@ -395,8 +597,12 @@ pub open spec fn passes(
     v: Value,
     values: Seq<Value>,
 ) -> bool {
+    let none = values.len() == 0;
     let values = against(values);
-    if one(v) is Missing && exists|j: int|
+    if none {
+        // Nothing to compare: `all` of it is true, and `any` false.
+        how.all != how.negated
+    } else if one(v) is Missing && exists|j: int|
         0 <= j < values.len() && (#[trigger] values[j]) is Missing {
         how.missing is True
     } else if how.missing is True {
@@ -653,9 +859,18 @@ pub proof fn lemma_passes(
         };
     assert(inner =~= each_one);
     assert(compared_with(values, taken(e, p.elements)) == given);
+    lemma_compared_some(values, Elements::Any);
     let t = one(v);
     let of = listed(t);
-    if of.len() > 0 {
+    if values.len() == 0 {
+        let none = given.map_values(|b: Value| compare(e, own, p, t, b));
+        assert(none =~= Seq::empty());
+        assert(each_one(t) == if how.all {
+            Said::True
+        } else {
+            Said::False
+        });
+    } else if of.len() > 0 {
         lemma_comes(e, own, p, how, v, given, true);
         lemma_comes(e, own, p, how, v, given, false);
         if !(t is List) {

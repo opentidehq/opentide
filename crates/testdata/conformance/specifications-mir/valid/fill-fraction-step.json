@@ -1,0 +1,27 @@
+{
+  "about": "the points of a `fill` are `from + k*step`, exact, also with a step that is no whole number",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "fill",
+        "input": {"node": "source", "name": "events"},
+        "keys": [],
+        "axis": "t",
+        "from": {"const": 0},
+        "to": {"const": 4},
+        "step": 1.5,
+        "set": [],
+        "on_empty": "row"
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": []
+  },
+  "expect": [{"rows": [{"events": [], "columns": {"t": 0}}, {"events": [], "columns": {"t": 1.5}}, {"events": [], "columns": {"t": 3}}]}]
+}

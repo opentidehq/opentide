@@ -9,8 +9,8 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{
-    Crumb, Env, Fate, Scope as Sees, Site, Stop, Table, Tuple, behind, each, each_row, shuffled,
-    taken_if,
+    Crumb, Env, Fate, Scope as Sees, Site, Stop, Table, Tuple, behind, both, each, each_row,
+    shuffled, taken_if,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::equation::group_is;
@@ -19,7 +19,7 @@ use opentide_semantics::formed::extends;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::{
     Group, Groups, KeyedBy, RowKey, choices, different_keys, grouped_by, joined_by, keys_of,
-    product, read_all, those, with_row,
+    product, read_all, those, with_ints, with_row,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::{World, aggs, keyed};
@@ -41,6 +41,7 @@ use crate::aggregates::{all_over_rows, columns_of_aggs};
 use crate::by_key::{grouped, how_keyed};
 #[cfg(verus_keep_ghost)]
 use crate::by_key::{is_how, lemma_key_values, to_groups};
+use crate::family;
 #[cfg(verus_keep_ghost)]
 use crate::family::{Family, agrees, gives, is_here};
 use crate::given::{Ended, Given, Lacks, Row};
@@ -49,7 +50,7 @@ use crate::given::{given_by, lacking, lemma_some_env};
 use crate::grouping::Gathered;
 #[cfg(verus_keep_ghost)]
 use crate::grouping::{all_within, are_rows, group_of, grouping_of, ints_of, within};
-use crate::keyed::all_again;
+use crate::keyed::{all_again, all_with_ints};
 use crate::module::Plan;
 #[cfg(verus_keep_ghost)]
 use crate::option::{chosen_if, limit_of_if};
@@ -104,6 +105,12 @@ pub ghost struct Limits {
     pub on_empty: Option<means::Choice<OnEmpty>>,
 }
 
+/// The columns of a group's key: "a `group` shows a whole number that fits an
+/// `int` as that `int`".
+pub open(crate) spec fn shown_keys(names: Seq<Text>, values: Seq<Means>) -> Record {
+    Seq::new(names.len(), |c: int| (names[c], with_ints(values[c])))
+}
+
 /// The row of one group.
 pub open(crate) spec fn group_row(
     f: World,
@@ -125,13 +132,15 @@ pub open(crate) spec fn group_row(
     } else {
         Ok(g.values)
     };
-    match (values, aggregates(f.env, aggs(f, of.aggs), table, rows, s.part(3))) {
-        (Err(stop), _) => Err(stop),
-        (_, Err(stop)) => Err(stop),
-        (Ok(values), Ok(more)) => Ok(
+    match both(
+        values,
+        aggregates(f.env, aggs(f, of.aggs), table, rows, s.part(3).site, s.part(3).part(k)),
+    ) {
+        Err(stop) => Err(stop),
+        Ok((values, more)) => Ok(
             seq![
                 Tuple {
-                    row: over(over(Seq::empty(), paired(of.names, values)), more),
+                    row: over(over(Seq::empty(), shown_keys(of.names, values)), more),
                     behind: behind(those(table, rows)),
                 },
             ],
@@ -282,14 +291,10 @@ proof fn lemma_group(f: World, of: GroupBy, limits: Limits, table: Table, s: See
     broadcast use each_row_same;
 
     assert forall|values: Seq<Means>|
-        Seq::new(of.names.len(), |c: int| (of.names[c], values[c])) == #[trigger] paired(
-            of.names,
-            values,
-        ) by {
-        assert(Seq::new(of.names.len(), |c: int| (of.names[c], values[c])) =~= paired(
-            of.names,
-            values,
-        ));
+        Seq::new(of.names.len(), |c: int| (of.names[c], with_ints(values[c])))
+            == #[trigger] shown_keys(of.names, values) by {
+        assert(Seq::new(of.names.len(), |c: int| (of.names[c], with_ints(values[c])))
+            =~= shown_keys(of.names, values));
     }
 }
 
@@ -631,10 +636,10 @@ fn key_values(
                 to_values(r),
                 read_all(
                     keyed(f, keyed_of(*keys)).terms,
-                    s.part(9).part(0).on(n as nat, record_of(table@[n as int].row)),
+                    s.part(9).part(0).on(n as nat, record_of(*table@[n as int].row)),
                 ),
             ) by {
-                let own = s.part(9).part(0).on(n as nat, record_of(table@[n as int].row));
+                let own = s.part(9).part(0).on(n as nat, record_of(*table@[n as int].row));
                 assert(is_here(*w, on, f, own));
                 lemma_key_values(f, keyed_of(*keys), own);
                 assert(agrees(
@@ -710,37 +715,38 @@ fn one_group(
     let more = all_over_rows(w, aggs, table, &some, at);
     proof_decl! { let ghost then = to_columns(agg_names(aggs@), more); }
     proof! {
-        assert forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) implies agrees(
+        assert forall|f: World, s: Sees, k: nat| is_here(*w, at, f, s) implies agrees(
             *w,
             then,
-            aggregates(
+            #[trigger] aggregates(
                 f.env,
                 opentide_semantics::meaning::aggs(f, aggregates_of(*aggs)),
                 lines_of(table@),
                 ints_of(some@),
-                s.part(9).part(3),
+                s.part(9).part(3).site,
+                s.part(9).part(3).part(k),
             ),
         ) by {
-            assert(is_here(*w, at, f, s.part(9).part(3)));
+            let turn = s.part(9).part(3).site;
+            assert(is_here(*w, at, f, s.part(9).part(3).part(k)));
         }
     }
-    let (values, more) = match (values, more) {
-        (Err(why), _) => return Err(why),
-        (_, Err(why)) => return Err(why),
-        (Ok(values), Ok(more)) => (values, more),
-    };
+    let (values, more) = family::both(values, more)?;
     let mut row: Row = Vec::new();
     proof! {
         assert(record_of(row) =~= Seq::empty());
         assert(names_of(*names).len() == names@.len());
     }
-    lay(&mut row, names, &values);
+    let shown = all_with_ints(&values);
+    proof! {
+        assert(values_of(values).len() == values@.len());
+        assert(paired(names_of(*names), values_of(shown)) =~= shown_keys(
+            names_of(*names), values_of(values)));
+    }
+    lay(&mut row, names, &shown);
     lay(&mut row, &columns_of_aggs(aggs), &more);
     let mut out: Vec<Line> = Vec::new();
-    out.push(Line {
-        row,
-        behind: events_behind(table, &some, w.budget)?,
-    });
+    out.push(Line::new(row, events_behind(table, &some, w.budget)?));
     proof! { assert(lines_of(out@) =~= seq![line_of(out@[0])]); }
     Ok(out)
 }
@@ -932,7 +938,7 @@ fn group_made(w: &Here<'_>, p: &Plan, rows: &Vec<Line>, at: Scope<'_>) -> Result
     let (kept, may_lack) = groups_kept(w.env, all, names.len(), most, past, on_empty)?;
     proof! {
         let n = names@.len();
-        let e = lemma_some_env(*w.env.env);
+        let e = lemma_some_env(*w.env);
         let site: Site = arbitrary();
         let given = with_empty(plain_of(every), n, on_empty);
         assert(all_keyed(given, n)) by {

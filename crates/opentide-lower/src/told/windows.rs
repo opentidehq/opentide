@@ -11,16 +11,17 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::aggregate::{AggregateOf, Item, aggregate, items_of};
+use opentide_semantics::aggregate::{AggregateOf, Item, aggregate, items_of, own_scope};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Table, is_order};
+use opentide_semantics::env::{Site, Table, is_order, picked, shuffled};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::equation::{expand_is, union_is, window_is};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::placed;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::{
-    Reads, against, as_keys, choices, different_keys, distance, first_in, keys_of, last_in, product,
+    Reads, against, as_keys, as_ordered, choices, different_keys, distance, first_in, keys_of,
+    last_in, product,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::{says, tables};
@@ -513,7 +514,17 @@ proof fn lemma_numbered_row(
     reveal_with_fuel(each, 2);
     reveal_with_fuel(over, 2);
     let here = at.part(3).part(part[i].row as nat);
-    let f = |a: int| nodes::windowed(e, made[a], framing, ways, rows, part, i, here);
+    let f = |a: int| nodes::windowed(
+        e,
+        made[a],
+        framing,
+        ways,
+        rows,
+        part,
+        i,
+        at.part(1).site,
+        here,
+    );
     assert(f(0) == Ok::<Value, Stop>(Value::Int(i + 1)));
     let said = each(1, f)->Ok_0;
     assert(said =~= seq![Value::Int(i + 1)]);
@@ -1690,7 +1701,17 @@ proof fn lemma_made_row(
     let framing = opentide_semantics::meaning::frame(w, frame);
     let part = turn.map_values(|x: Placed| x.row);
     let here = top.part(3).part(turn[i].row as nat);
-    let f = |a: int| nodes::windowed(w.env, made[a], framing, ways, rows, turn, i, here);
+    let f = |a: int| nodes::windowed(
+        w.env,
+        made[a],
+        framing,
+        ways,
+        rows,
+        turn,
+        i,
+        top.part(1).site,
+        here,
+    );
     let n = aggs.len();
     reveal(opentide_semantics::meaning::aggs);
     reveal(opentide_semantics::meaning::agg);
@@ -1780,6 +1801,7 @@ proof fn lemma_windowed(
             rows,
             turn,
             i,
+            at.part(1).site,
             here,
         ) matches Ok(v) && is_said_at(
             w.env,
@@ -1843,7 +1865,17 @@ proof fn lemma_windowed(
             } by {
                 assert(within(there, here));
             }
-            lemma_aggregate_over(w, a, rows, framed, here.part(1), read[k], meets[k], good);
+            lemma_aggregate_over(
+                w,
+                a,
+                rows,
+                framed,
+                at.part(1).site,
+                here.part(1),
+                read[k],
+                meets[k],
+                good,
+            );
         },
     }
 }
@@ -2262,6 +2294,7 @@ proof fn lemma_aggregate_over(
     a: means::Aggregate,
     table: Table,
     members: Seq<int>,
+    turn: Site,
     here: Scope,
     value: Option<spec_fn(Record) -> Value>,
     meets: Option<spec_fn(Record) -> bool>,
@@ -2282,8 +2315,14 @@ proof fn lemma_aggregate_over(
                 &&& a.condition matches Some(q) ==> tells(w, q, there, (meets->Some_0)(there.row))
             },
     ensures
-        aggregate(w.env, opentide_semantics::meaning::agg(w, a), table, members, here) matches Ok(v)
-            && is_said(w.env, a, table, meeting(table, members, meets), value, v),
+        aggregate(
+            w.env,
+            opentide_semantics::meaning::agg(w, a),
+            table,
+            members,
+            turn,
+            here,
+        ) matches Ok(v) && is_said(w.env, a, table, meeting(table, members, meets), value, v),
 {
     reveal(opentide_semantics::meaning::agg);
     reveal(opentide_semantics::meaning::says);
@@ -2291,9 +2330,20 @@ proof fn lemma_aggregate_over(
     assert(made.agg == a);
     assert(made.order is None);
     assert(made.of is None <==> a.of is None);
+    let own = own_scope(a, here);
     let kept = meeting(table, members, meets);
     if a.condition is Some {
-        lemma_passing(w, a.condition->Some_0, table, members, here, meets->Some_0, good);
+        assert forall|there: Scope|
+            #![trigger within(there, own)]
+            within(there, own) && good(there.row) implies tells(
+            w,
+            a.condition->Some_0,
+            there,
+            (meets->Some_0)(there.row),
+        ) by {
+            assert(within(there, here));
+        }
+        lemma_passing(w, a.condition->Some_0, table, members, own, meets->Some_0, good);
         lemma_filtered_rows(members, members, |m: int| (meets->Some_0)(table[m].row));
     }
     assert(kept.no_duplicates());
@@ -2306,39 +2356,64 @@ proof fn lemma_aggregate_over(
     }
     if a.of is Some {
         let read = value->Some_0;
-        let turn = in_picked_order(w.env, table, kept, here);
-        lemma_picked_members(w.env, table, kept, here);
-        assert forall|k: int| 0 <= k < turn.len() implies good(table[#[trigger] turn[k]].row) by {
-            assert(turn.contains(turn[k]));
-            assert(kept.contains(turn[k]));
-            let m = choose|m: int| 0 <= m < kept.len() && kept[m] == turn[k];
-            assert(0 <= kept[m] < table.len());
-        }
+        let x = a.of->Some_0;
         assert forall|there: Scope|
-            #![trigger within(there, here)]
-            within(there, here) && good(there.row) implies gives(
-            w,
-            a.of->Some_0,
-            there,
-            read(there.row),
-        ) by {}
-        lemma_items(w, a, table, turn, here, read, good);
-        let order = Seq::new(turn.len(), |j: int| kept.index_of(turn[j]));
-        assert forall|j: int| 0 <= j < turn.len() implies 0 <= #[trigger] order[j] < kept.len()
-            && kept[order[j]] == turn[j] by {
-            assert(turn.contains(turn[j]));
-            assert(kept.contains(turn[j]));
+            #![trigger within(there, own)]
+            within(there, own) && good(there.row) implies gives(w, x, there, read(there.row)) by {
+            assert(within(there, here));
         }
-        assert(is_order(order, kept.len())) by {
-            assert forall|i: int, j: int| 0 <= i < j < kept.len() implies #[trigger] order[i]
-                != #[trigger] order[j] by {
-                assert(kept[order[i]] == turn[i]);
-                assert(kept[order[j]] == turn[j]);
-                assert(turn[i] != turn[j]);
+        if opentide_semantics::aggregate::by_row(a) {
+            let there = Scope { site: turn, ..here };
+            let rows = in_picked_order(w.env, table, kept, there);
+            assert(as_ordered(picked(w.env, turn, table.len()), kept) == rows);
+            lemma_picked_members(w.env, table, kept, there);
+            assert forall|k: int| 0 <= k < rows.len() implies good(table[#[trigger] rows[k]].row) by {
+                assert(rows.contains(rows[k]));
+                assert(kept.contains(rows[k]));
+                let m = choose|m: int| 0 <= m < kept.len() && kept[m] == rows[k];
+                assert(0 <= kept[m] < table.len());
             }
+            lemma_items(w, a, table, rows, own, read, good);
+            let order = Seq::new(rows.len(), |j: int| kept.index_of(rows[j]));
+            assert forall|j: int| 0 <= j < rows.len() implies 0 <= #[trigger] order[j] < kept.len()
+                && kept[order[j]] == rows[j] by {
+                assert(rows.contains(rows[j]));
+                assert(kept.contains(rows[j]));
+            }
+            assert(is_order(order, kept.len())) by {
+                assert forall|i: int, j: int| 0 <= i < j < kept.len() implies #[trigger] order[i]
+                    != #[trigger] order[j] by {
+                    assert(kept[order[i]] == rows[i]);
+                    assert(kept[order[j]] == rows[j]);
+                    assert(rows[i] != rows[j]);
+                }
+            }
+            let every = order.map_values(|i: int| one(read(table[kept[i]].row)));
+            assert(every =~= rows.map_values(|i: int| one(read(table[i].row))));
+        } else {
+            assert forall|k: int| 0 <= k < kept.len() implies good(table[#[trigger] kept[k]].row) by {
+                assert(0 <= kept[k] < table.len());
+            }
+            lemma_items(w, a, table, kept, own, read, good);
+            let items = items_of(made, table, kept, own)->Ok_0;
+            let values = items.map_values(|i: opentide_semantics::aggregate::Item| i.value);
+            let order = picked(w.env, own.site, items.len());
+            assert(values.len() == kept.len());
+            assert(is_order(order, kept.len())) by {
+                assert(is_order(Seq::new(items.len(), |i: int| i), items.len()));
+            }
+            let every = order.map_values(|i: int| one(read(table[kept[i]].row)));
+            assert forall|k: int| 0 <= k < order.len() implies #[trigger] every[k]
+                == items[order[k]].value by {
+                assert(values[order[k]] == items[order[k]].value);
+                assert(kept.map_values(|i: int| one(read(table[i].row)))[order[k]] == one(
+                    read(table[kept[order[k]]].row),
+                ));
+            }
+            assert(every =~= shuffled(w.env, own.site, items).map_values(
+                |i: opentide_semantics::aggregate::Item| i.value,
+            ));
         }
-        let every = order.map_values(|i: int| one(read(table[kept[i]].row)));
-        assert(every =~= turn.map_values(|i: int| one(read(table[i].row))));
     }
 }
 
@@ -2416,6 +2491,7 @@ spec fn made_row(
                 rows,
                 part,
                 i,
+                at.part(1).site,
                 at.part(3).part(part[i].row as nat),
             ),
     ) {

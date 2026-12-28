@@ -15,15 +15,21 @@ use opentide_mir::{Checked, Kind as Is, Problem};
 use opentide_semantics::canonical::{get, member};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
 use vstd::prelude::*;
 
 use crate::alert::Alert;
-use crate::form::{Argument, Boxed, Json, Limit, Plan, Value, Via, Why, copy, list, object, text};
+#[cfg(verus_keep_ghost)]
+use crate::alert::{lemma_rule_around, meaning::is_alert};
+use crate::form::{
+    Argument, Boxed, Json, Limit, Plan, Unknown, Value, Via, Why, copy, list, object, put, text,
+};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
-    cut_members, cuts_of, each, lemma_absent, lemma_after, lemma_cuts_names, lemma_json,
-    lemma_module, lemma_module_cuts, lemma_module_once, lemma_there, listed, members_of,
-    module_says, nodes::is_node, written,
+    cut_members, cuts_of, each, lemma_absent, lemma_after, lemma_cuts_names, lemma_form_is_object,
+    lemma_json, lemma_module, lemma_module_alert, lemma_module_cuts, lemma_module_once,
+    lemma_there, listed, members_of, module_says, nodes::is_node, written,
 };
 use crate::mend::mended;
 #[cfg(verus_keep_ghost)]
@@ -72,32 +78,45 @@ pub struct Lowered {
     pub unread: Vec<String>,
 }
 
+#[verus_verify]
 impl Lowered {
-    /// The module with the rule around the query, checked again.
+    /// The module with the rule around the query, checked again. It is this one but
+    /// for its alert level, which is the rule's.
     ///
     /// # Errors
     ///
     /// Why the module cannot say it.
+    #[verus_spec(r =>
+        ensures
+            r matches Ok(it) ==> it@ == (means::Module { alert: it@.alert, ..self.module@ }),
+            r matches Ok(it) ==> it@.alert matches Some(rule) && is_alert(alert, rule),
+    )]
     pub fn with_alert(&self, alert: Alert) -> Result<Checked, String> {
-        let mut draft = opentide_mir::read_text(&self.module.write())
-            .map_err(|at| format!("the module does not read back at {at}"))?;
-        if let Is::Object(members) = &mut draft.kind {
-            let json = alert.json();
-            match members.iter_mut().find(|(name, _)| name == "alert") {
-                Some((_, of)) => *of = json,
-                None => members.push(("alert".to_owned(), json)),
+        proof_decl! { let ghost before = self.module.form(); }
+        let mut draft = copy(self.module.json());
+        proof! { lemma_form_is_object(before, self.module@); }
+        put(&mut draft, "alert", alert.json());
+        match Checked::of(draft) {
+            Ok(it) => {
+                proof! { lemma_rule_around(before, self.module@, it.form(), it@); }
+                Ok(it)
             }
+            Err(problems) => Err(unsaid(&problems)),
         }
-        Checked::of(draft).map_err(|problems| {
-            problems.first().map_or_else(
-                || "it is not well formed".to_owned(),
-                |one| match &one.name {
-                    Some(name) => format!("{}: {name}", one.says),
-                    None => one.says.to_owned(),
-                },
-            )
-        })
     }
+}
+
+/// Why a module does not hold a rule, in words.
+// unproved(no-promise): the wording of the first problem
+#[verus_verify(external_body)]
+fn unsaid(problems: &[Problem]) -> String {
+    problems.first().map_or_else(
+        || "it is not well formed".to_owned(),
+        |one| match &one.name {
+            Some(name) => format!("{}: {name}", one.says),
+            None => one.says.to_owned(),
+        },
+    )
 }
 
 /// Why a query has no module.
@@ -135,7 +154,6 @@ pub struct Session<'q> {
     bounds: Vec<Json>,
     tokenizers: Vec<(String, String)>,
     left_out: Vec<LeftOut>,
-    alert: Option<Alert>,
     outline: Outline,
     via: Vec<Via>,
     outside: Vec<Option<ByteSpan>>,
@@ -165,6 +183,7 @@ impl<'q> Session<'q> {
             final(self).alone() == old(self).alone(),
             final(self).set_aside() == old(self).set_aside(),
             final(self).call() == old(self).call(),
+            final(self).speaks() == old(self).speaks(),
     )]
     pub fn tokenizer(&mut self, name: &str, pattern: &str) {
         if !declares(&self.tokenizers, name) {
@@ -183,6 +202,12 @@ impl<'q> Session<'q> {
 
 #[verus_verify]
 impl Session<'_> {
+    /// The profile it follows.
+    #[verus_verify]
+    pub(crate) const fn profile(&self) -> &'static Profile {
+        self.profile
+    }
+
     /// What is made from here to [`Self::step_in`] is in the first `depth` of
     /// these expansions only: a definition that several places read is made at
     /// the first of them, and is not that place's.
@@ -243,6 +268,15 @@ impl Session<'_> {
         );
     }
 
+    /// Why a value of the profile it follows is open.
+    #[verus_spec(r =>
+        ensures
+            r.name() == self.speaks() + seq![':'] + name@,
+    )]
+    pub(crate) fn unknown(&self, name: &str) -> Unknown {
+        self.profile.unknown(name)
+    }
+
     /// A limit that no node can state.
     #[verus_spec(
         ensures
@@ -251,6 +285,7 @@ impl Session<'_> {
             final(self).cuts() == old(self).cuts(),
             final(self).set_aside() == old(self).set_aside(),
             final(self).call() == old(self).call(),
+            final(self).speaks() == old(self).speaks(),
     )]
     pub fn bound(&mut self, name: &str, max: Limit<u32>, reason: &str) {
         self.bounds.push(object(vec![
@@ -339,20 +374,6 @@ impl Session<'_> {
         self.plan(&name, plan, false)
     }
 
-    /// The rule around the query: when it runs, and what its rows raise. A query
-    /// of its own has none.
-    #[verus_spec(
-        ensures
-            final(self).named() == old(self).named(),
-            final(self).alone() == old(self).alone(),
-            final(self).cuts() == old(self).cuts(),
-            final(self).set_aside() == old(self).set_aside(),
-            final(self).call() == old(self).call(),
-    )]
-    pub fn alert(&mut self, alert: Alert) {
-        self.alert = Some(alert);
-    }
-
     /// What the query's tree was said to have.
     #[cfg(test)]
     pub(crate) fn outline(&self) -> &Outline {
@@ -382,7 +403,6 @@ impl<'q> Session<'q> {
             bounds: Vec::new(),
             tokenizers: Vec::new(),
             left_out: Vec::new(),
-            alert: None,
             outline: Outline {
                 shapes: Vec::new(),
                 stages: Vec::new(),
@@ -557,6 +577,11 @@ pub closed spec fn alone(self) -> Seq<Seq<char>> {
     self.once@.map_values(|one: String| one@)
 }
 
+/// The language of the profile it follows.
+pub closed spec fn speaks(self) -> Seq<char> {
+    self.profile.says().language
+}
+
 /// Whether it has the plans of another, and says the rest that a module has of its
 /// query as that did.
 pub open spec fn keeps(self, of: Self) -> bool {
@@ -588,6 +613,7 @@ pub open spec fn keeps(self, of: Self) -> bool {
             r matches Ok(it) ==> it.as_drafted ==> it.left_out@ == self.set_aside(),
             r matches Ok(it) ==> it.as_drafted ==> it.module@.tokenizers == self.cuts(),
             r matches Ok(it) ==> it.as_drafted ==> it.module@.once == self.alone().to_set(),
+            r matches Ok(it) ==> it.as_drafted ==> it.module@.alert is None,
     )]
     pub fn finish_boxing(self, main: Plan) -> Result<Lowered, Refused> {
         let mut unread = Vec::new();
@@ -644,6 +670,7 @@ pub open spec fn keeps(self, of: Self) -> bool {
             r matches Ok(it) ==> it.as_drafted ==> it.left_out@ == self.set_aside(),
             r matches Ok(it) ==> it.as_drafted ==> it.module@.tokenizers == self.cuts(),
             r matches Ok(it) ==> it.as_drafted ==> it.module@.once == self.alone().to_set(),
+            r matches Ok(it) ==> it.as_drafted ==> it.module@.alert is None,
     )]
     pub fn finish(self, main: Plan) -> Result<Lowered, Refused> {
         let mut plans = self.plans;
@@ -684,7 +711,7 @@ pub open spec fn keeps(self, of: Self) -> bool {
                 lemma_there(written(more@), more@.len() - 1);
             }
         }
-        let draft = assembled(self.profile, plans, raised(self.alert), more);
+        let draft = assembled(self.profile, plans, more);
         let guide = Guide::of(&draft, &self.outline);
         let kept = copy(&draft);
         match seal(draft, &self.outline, &guide, self.text.len()) {
@@ -694,6 +721,7 @@ pub open spec fn keeps(self, of: Self) -> bool {
                     lemma_module(module.form(), members_of(plans@), module@);
                     lemma_module_cuts(module.form(), self.tokenizers@, module@);
                     lemma_module_once(module.form(), self.once@, module@);
+                    lemma_module_alert(module.form(), module@);
                 }
                 Ok(Lowered {
                     module,
@@ -746,16 +774,17 @@ fn redrawn(
 /// The draft of a module. What else it says goes in under its own names.
 #[verus_spec(r =>
     requires
-        forall|i: int| 0 <= i < more@.len() ==> (#[trigger] more@[i]).0@ != "plans"@,
+        forall|i: int| 0 <= i < more@.len() ==> (#[trigger] more@[i]).0@ != "plans"@
+            && more@[i].0@ != "alert"@,
     ensures
         get(json(r), "plans"@) == Some(formal::Json::Object(members_of(plans@))),
         get(json(r), "tokenizers"@) == member(written(more@), "tokenizers"@),
         get(json(r), "once"@) == member(written(more@), "once"@),
+        get(json(r), "alert"@) == Some(formal::Json::Null),
 )]
 fn assembled(
     profile: &Profile,
     plans: Vec<(String, Json)>,
-    alert: Json,
     more: Vec<(&'static str, Json)>,
 ) -> Json {
     let named = Json {
@@ -768,7 +797,7 @@ fn assembled(
         ("language", text(profile.language())),
         ("profile", text(profile.name())),
         ("plans", named),
-        ("alert", alert),
+        ("alert", no_rule()),
     ];
     proof_decl! { let ghost first = written(of@); }
     proof! { assert(first[3] == ("plans"@, json(named))); }
@@ -799,6 +828,10 @@ fn assembled(
             }
         }
         lemma_there(all, 3);
+        assert forall|n: int| 4 < n < all.len() implies (#[trigger] all[n]).0 != "alert"@ by {
+            assert(all[n] == written(more@)[n - 5]);
+        }
+        lemma_there(all, 4);
         reveal_strlit("mir");
         reveal_strlit("language");
         reveal_strlit("profile");
@@ -820,12 +853,6 @@ fn assembled(
 
 verus! {
 
-/// A rule's alert level, of which nothing is said here.
-#[cfg(verus_keep_ghost)]
-#[verifier::external_type_specification]
-#[verifier::external_body]
-pub struct ExAlert(Alert);
-
 /// Whether one of some plans has a name.
 pub open spec fn is_named(plans: Seq<(Seq<char>, formal::Json)>, name: Seq<char>) -> bool {
     exists|i: int| 0 <= i < plans.len() && (#[trigger] plans[i]).0 == name
@@ -838,16 +865,16 @@ pub open spec fn refers(j: formal::Json, name: Seq<char>) -> bool {
 
 } // verus!
 
-/// The rule around a query, where it has one.
-#[verus_verify(external_body)]
-fn raised(alert: Option<Alert>) -> Json {
-    alert.map_or(
-        Json {
-            at: 0,
-            kind: Is::Null,
-        },
-        Value::json,
-    )
+/// `null`, which a query of its own has in place of an alert level.
+#[verus_spec(r =>
+    ensures
+        json(r) == formal::Json::Null,
+)]
+const fn no_rule() -> Json {
+    Json {
+        at: 0,
+        kind: Is::Null,
+    }
 }
 
 #[verus_spec(r => ensures json(r) == each(of@))]
@@ -1006,13 +1033,7 @@ fn one_box(profile: &'static Profile, query: &str) -> Option<Checked> {
         ("language", text(&profile.language)),
         ("profile", text(&profile.name)),
         ("plans", object(vec![("main", main.json())])),
-        (
-            "alert",
-            Json {
-                at: 0,
-                kind: Is::Null,
-            },
-        ),
+        ("alert", no_rule()),
     ]);
     seal(draft, &Outline::default(), &Guide::default(), query.len()).ok()
 }

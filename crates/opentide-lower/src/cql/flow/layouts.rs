@@ -34,7 +34,7 @@ verus! {
 /// The array that a name is an element of, where the pipeline has it as one column.
 pub open spec fn array_of(cols: Layout, name: Text) -> Option<Text> {
     let at = last_open(name);
-    if 0 <= at && cols.lists.contains(column_of(name.take(at))) {
+    if 0 <= at && name.last() == ']' && cols.lists.contains(column_of(name.take(at))) {
         Some(name.take(at))
     } else {
         None

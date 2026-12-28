@@ -44,7 +44,9 @@ use crate::made::nodes::{lemma_group_says, says_aggregate};
 #[cfg(verus_keep_ghost)]
 use crate::made::says_plan;
 #[cfg(verus_keep_ghost)]
-use crate::told::folded::{every, group_at, lemma_one_row, lemma_read_order, read_order, row_said};
+use crate::told::folded::{
+    every, group_at, group_own, lemma_one_row, lemma_read_order, read_order, row_said,
+};
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::{Ground, Names, ground, has_plans, lemma_node, lemma_table_of, table_of};
 
@@ -84,7 +86,8 @@ pub open spec fn says_at(
         opentide_semantics::meaning::agg(w, a),
         rows,
         every(rows.len()),
-        group_at(at),
+        group_at(at).site,
+        group_own(at),
     ) matches Ok(v) && said(
         w.env,
         arranged(events(ground(w), s, rows), read_order(w.env, rows, at)),
@@ -223,7 +226,8 @@ pub proof fn lemma_group_folds(
                         opentide_semantics::meaning::agg(w, of[k]),
                         rows,
                         every(rows.len()),
-                        group_at(at),
+                        group_at(at).site,
+                        group_own(at),
                     )->Ok_0,
             );
             assert forall|k: int| 0 <= k < of.len() implies (#[trigger] of[k]).name == columns[k]
@@ -232,7 +236,8 @@ pub proof fn lemma_group_folds(
                 opentide_semantics::meaning::agg(w, of[k]),
                 rows,
                 every(rows.len()),
-                group_at(at),
+                group_at(at).site,
+                group_own(at),
             ) == Ok::<Value, Stop>(values[k]) && said[k](w.env, read, values[k]) by {
                 assert(says_of(names, s, aggs[k], columns[k], said[k]));
                 assert(says_at(names, s, aggs[k], columns[k], said[k], w, of[k], rows, at));

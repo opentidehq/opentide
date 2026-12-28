@@ -11,7 +11,7 @@ use crate::words::{Case, Dialect, Span, Truth};
 use super::filter::RAW;
 use super::filter::text_test;
 use super::names::Names;
-use super::{Columns, Flow, Lowerer};
+use super::{Columns, Flow, Lowerer, wide};
 use opentide_cql::reading::Call;
 
 /// The most columns a `parseCsv()` names.
@@ -370,7 +370,7 @@ impl Lowerer<'_> {
         for (column, _) in &keys {
             flow.cols.set(column, false);
         }
-        super::wide::open(&mut flow.cols.open, self.stage_key(at), Names::new());
+        wide::open(&mut flow.cols.open, self.stage_key(at), Names::new());
         true
     }
 

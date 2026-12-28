@@ -198,6 +198,7 @@ fn side_values(
     at: Scope<'_>,
 ) -> Result<Vec<Value>, Ended> {
     let mut out: Vec<Value> = Vec::with_capacity(on.len());
+    let mut gone = false;
     let mut i: usize = 0;
     proof_decl! {
         let ghost xs = side_terms(*p, first);
@@ -225,7 +226,7 @@ fn side_values(
                 term_of(on@[k].1)
             },
             each_one == of_terms(xs),
-            all_give(*w, at, each_one, i as nat, Ok(values_of(out))),
+            all_give(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(values_of(out)) }),
         decreases on@.len() - i,
     ))]
     while i < on.len() {
@@ -248,17 +249,26 @@ fn side_values(
         }
         match made {
             Ok(v) => {
-                proof! { lemma_next(*w, at, each_one, i as nat, values_of(out), value_of(v)); }
+                proof! { lemma_next(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(values_of(out)) }, Ok(value_of(v))); }
                 proof_decl! { let ghost before = values_of(out); }
                 out.push(v);
                 proof! { assert(values_of(out) =~= before.push(value_of(v))); }
             }
+            Err(Ended::Row) => {
+                proof! {
+                    lemma_next(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(values_of(out)) }, Err(Ended::Row));
+                }
+                gone = true;
+            }
             Err(why) => {
-                proof! { lemma_stops(*w, at, each_one, i as nat, on@.len(), values_of(out), why); }
+                proof! { lemma_stops(*w, at, each_one, i as nat, on@.len(), if gone { Err(Ended::Row) } else { Ok(values_of(out)) }, why); }
                 return Err(why);
             }
         }
         i += 1;
+    }
+    if gone {
+        return Err(Ended::Row);
     }
     Ok(out)
 }
@@ -380,7 +390,7 @@ pub(crate) fn keys_of_side(
                 to_keys(made),
                 #[trigger] each_one(f, s)(i as int),
             ) by {
-                let own = s.on(i as nat, record_of(rows@[i as int].row));
+                let own = s.on(i as nat, record_of(*rows@[i as int].row));
                 assert(is_here(*w, on, f, own));
                 assert(agrees(*w, given, formal::row_keys(side_by(f, *p, first), own)));
             }
@@ -389,13 +399,13 @@ pub(crate) fn keys_of_side(
         match made {
             Ok(keys) => {
                 proof_decl! { let ghost before = all_keys(out@); }
-                proof! { lemma_next(*w, at, each_one, i as nat, before, row_keys_of(keys@)); }
+                proof! { lemma_next(*w, at, each_one, i as nat, Ok(before), Ok(row_keys_of(keys@))); }
                 out.push(keys);
                 proof! { assert(all_keys(out@) =~= before.push(row_keys_of(out@[i as int]@))); }
             }
             Err(why) => {
                 proof! {
-                    lemma_stops(*w, at, each_one, i as nat, rows@.len(), all_keys(out@), why);
+                    lemma_stops(*w, at, each_one, i as nat, rows@.len(), Ok(all_keys(out@)), why);
                 }
                 return Err(why);
             }
@@ -767,6 +777,7 @@ pub(crate) fn every_match(
     at: Scope<'_>,
 ) -> Result<Vec<Vec<usize>>, Ended> {
     let mut out: Vec<Vec<usize>> = Vec::with_capacity(of.left.len());
+    let mut gone = false;
     let mut i: usize = 0;
     proof_decl! {
         let ghost both = both_of(*of);
@@ -780,13 +791,13 @@ pub(crate) fn every_match(
         invariant
             all_held(*w, plan(plan_of(*p))),
             i <= of.left@.len(),
-            out@.len() == i,
+            !gone ==> out@.len() == i,
             p is Join,
             is_paired(*of),
             both == both_of(*of),
             each_one == of_matches(*p, both),
             all_rows_of(out@, of.right@.len() as int),
-            all_give(*w, at, each_one, i as nat, Ok(all_matches(out@))),
+            all_give(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(all_matches(out@)) }),
         decreases of.left@.len() - i,
     ))]
     while i < of.left.len() {
@@ -805,19 +816,28 @@ pub(crate) fn every_match(
         match made {
             Ok(rows) => {
                 proof_decl! { let ghost before = all_matches(out@); }
-                proof! { lemma_next(*w, at, each_one, i as nat, before, ints_of(rows@)); }
+                proof! { lemma_next(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(all_matches(out@)) }, Ok(ints_of(rows@))); }
                 out.push(rows);
-                proof! { assert(all_matches(out@) =~= before.push(ints_of(out@[i as int]@))); }
+                proof! { assert(all_matches(out@) =~= before.push(ints_of(out@[out@.len() - 1]@))); }
+            }
+            Err(Ended::Row) => {
+                proof! {
+                    lemma_next(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(all_matches(out@)) }, Err(Ended::Row));
+                }
+                gone = true;
             }
             Err(why) => {
                 proof! {
                     lemma_stops(
-                        *w, at, each_one, i as nat, of.left@.len(), all_matches(out@), why);
+                        *w, at, each_one, i as nat, of.left@.len(), if gone { Err(Ended::Row) } else { Ok(all_matches(out@)) }, why);
                 }
                 return Err(why);
             }
         }
         i += 1;
+    }
+    if gone {
+        return Err(Ended::Row);
     }
     Ok(out)
 }

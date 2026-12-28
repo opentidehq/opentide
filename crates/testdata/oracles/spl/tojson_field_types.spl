@@ -1,0 +1,1 @@
+index=main | tojson auto(user*), num(bytes) str("a b")

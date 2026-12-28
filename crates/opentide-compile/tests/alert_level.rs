@@ -53,13 +53,12 @@ fn fixtures() -> PathBuf {
 /// gives the columns the level reads.
 fn module(level: Level) -> Value {
     let Level { alert, missing, .. } = level;
-    let mut query = Session::new(&PROFILE, "rows");
+    let query = Session::new(&PROFILE, "rows");
     let columns: Vec<(String, Term)> = alert
         .columns()
         .into_iter()
         .map(|name| (name.to_owned(), Term::field(name, None)))
         .collect();
-    query.alert(alert);
     let rows = Plan::source(&["rows".to_owned()]);
     let lowered = query
         .finish(if columns.is_empty() {
@@ -68,8 +67,11 @@ fn module(level: Level) -> Value {
             rows.map(columns)
         })
         .unwrap();
-    assert_eq!(lowered.gave_up, None, "the checker refuses the level");
-    let module: Value = serde_json::from_str(&lowered.module.write()).unwrap();
+    assert_eq!(lowered.gave_up, None, "the checker refuses the query");
+    let module = lowered
+        .with_alert(alert)
+        .expect("the checker takes the level");
+    let module: Value = serde_json::from_str(&module.write()).unwrap();
     json!({ "alert": module["alert"], "missing": missing })
 }
 

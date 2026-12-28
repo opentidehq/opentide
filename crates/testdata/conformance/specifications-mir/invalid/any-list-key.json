@@ -1,0 +1,21 @@
+{
+  "about": "what a `list_key` may be depends on the node, so an `any` may not stand for one: its candidates are listed",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "group",
+        "input": {"node": "source", "name": "events"},
+        "keys": [["a", {"field": "x"}]],
+        "aggs": [],
+        "on_empty": "row",
+        "missing_key": "same",
+        "list_key": {"open": "any", "id": "lists", "reason": "r"}
+      }
+    },
+    "alert": null
+  },
+  "says": "plans.main.list_key: {'open': 'any'"
+}

@@ -268,8 +268,9 @@ fn is_stage(node: &SyntaxNode) -> bool {
         .is_some_and(|parent| parent.kind() == K::PIPELINE)
 }
 
-/// The class of a stage other than a macro (which `classify` takes first, as not told): a bare
-/// search by its terms, a command by its name.
+/// The class of a stage other than a macro alone (which `classify` takes first, as not told): a
+/// bare search by its terms, a command by its name. A macro stage is no command of ours either,
+/// and the macro in it is not told.
 fn stage_shape(stage: &SyntaxNode, kind: K) -> QueryShape {
     match kind {
         K::BARE_SEARCH => COMMANDS.shape("search"),
@@ -609,6 +610,7 @@ mod tests {
     fn sample(name: &str) -> String {
         match name {
             "join" => "index=main | join host [ search index=x ]".to_owned(),
+            "fieldformat" => "index=main | fieldformat a=1".to_owned(),
             "foreach" => "index=main | foreach a [ eval b=1 ]".to_owned(),
             "rex" => "index=main | rex field=_raw \"(?<x>.)\"".to_owned(),
             "rename" => "index=main | rename a as b".to_owned(),
@@ -625,6 +627,26 @@ mod tests {
             .iter()
             .map(|command| command.name.clone())
             .collect()
+    }
+
+    /// A macro that more follows stands for a command nobody can know, as a macro alone does.
+    #[test]
+    fn a_macro_stage_is_not_told_as_a_macro_alone_is_not() {
+        for text in [
+            "index=main | `m` a=1",
+            "| `m` a=1",
+            "| `cim_x`",
+            "| `cim_x` a=1",
+            "index=main | `m` by host",
+        ] {
+            assert_eq!(shape(text), QueryShape::Unknown, "{text}");
+            assert!(time_relative(text), "{text}");
+            assert!(
+                matches!(rebased(text), Err(NotRebasable::Unsupported)),
+                "{text}"
+            );
+            assert!(source_filter(text).is_none(), "{text}");
+        }
     }
 
     #[test]

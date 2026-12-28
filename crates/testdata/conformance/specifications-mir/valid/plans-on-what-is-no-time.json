@@ -1,0 +1,69 @@
+{
+  "about": "where a hop, a session and a window's span find no time, there is no window, no gap and no row in the frame",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "union",
+        "tag": "from",
+        "inputs": [
+          {
+            "node": "map",
+            "input": {"node": "hop", "input": {"node": "source", "name": "events"}, "time": {"field": "t"}, "size": "1h", "step": "30m", "as": ["s", "e"]},
+            "keep": [],
+            "set": []
+          },
+          {
+            "node": "map",
+            "input": {
+              "node": "session",
+              "input": {"node": "source", "name": "events"},
+              "partition": [],
+              "order": [{"by": {"field": "$id"}, "dir": "asc", "missing": "last"}],
+              "time": {"field": "t"},
+              "max_gap": "1m",
+              "edge": "stays",
+              "as": "n",
+              "first": "since"
+            },
+            "keep": ["n", "since"],
+            "set": []
+          },
+          {
+            "node": "map",
+            "input": {
+              "node": "window",
+              "input": {"node": "source", "name": "events"},
+              "partition": [],
+              "order": [{"by": {"field": "$id"}, "dir": "asc", "missing": "last"}],
+              "frame": {"span": ["-10m", "0s"], "of": {"field": "t"}, "edges": "[]"},
+              "aggs": [{"name": "n", "agg": "count"}]
+            },
+            "keep": ["n"],
+            "set": []
+          }
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"t": "soon"}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"t": "later"}}
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {"events": ["a"], "columns": {"from": 1, "n": 1, "since": "soon"}},
+        {"events": ["b"], "columns": {"from": 1, "n": 1, "since": "soon"}},
+        {"events": ["a"], "columns": {"from": 2, "n": 0}},
+        {"events": ["b"], "columns": {"from": 2, "n": 0}}
+      ]
+    }
+  ]
+}

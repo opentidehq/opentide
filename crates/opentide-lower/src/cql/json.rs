@@ -12,7 +12,7 @@ use crate::words::{Case, Truth};
 
 use super::filter::RAW;
 use super::names::Names;
-use super::{Flow, Lowerer};
+use super::{Flow, Lowerer, wide};
 use opentide_cql::reading::Call;
 
 /// The column of the object.
@@ -128,7 +128,7 @@ impl Lowerer<'_> {
         for (name, _) in &names {
             flow.cols.set(name, name == "@timestamp");
         }
-        super::wide::open(&mut flow.cols.open, self.stage_key(at), Names::new());
+        wide::open(&mut flow.cols.open, self.stage_key(at), Names::new());
         true
     }
 

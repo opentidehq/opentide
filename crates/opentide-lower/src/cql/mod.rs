@@ -16,6 +16,9 @@ mod asks;
 mod branch;
 mod buckets;
 mod call;
+#[cfg(verus_keep_ghost)]
+pub mod columns;
+mod compared;
 mod compute;
 mod correlate;
 mod expr;
@@ -33,8 +36,13 @@ mod matches;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
 mod names;
+mod patterns;
+mod place;
+mod read;
 mod reshape;
 mod saved;
+#[cfg(verus_keep_ghost)]
+pub mod seen;
 mod sequences;
 #[cfg(verus_keep_ghost)]
 pub mod stages;
@@ -411,6 +419,15 @@ spec fn event_of(event: Event) -> meaning::Event {
     }
 }
 
+/// The layout says where the event is.
+proof fn lemma_event_kept(cols: Columns)
+    ensures
+        cols.layout().event is Row <==> cols.event is Row,
+        cols.layout().event is Kept <==> cols.event is Kept,
+        cols.layout().event is Lost <==> cols.event is Lost,
+{
+}
+
 /// The columns that some names have in a module.
 spec fn columns_of(names: Set<Text>) -> Set<Text> {
     names.map(|name: Text| meaning::column_of(name))
@@ -423,7 +440,7 @@ proof fn lemma_columns_of_both(one: Set<Text>, other: Set<Text>)
 {
     let of = |name: Text| meaning::column_of(name);
     assert forall|a: Text, b: Text| #[trigger] of(a) == #[trigger] of(b) implies a == b by {
-        flow::columns::lemma_columns_apart(a, b);
+        columns::lemma_columns_apart(a, b);
     }
     let both = one.intersect(other);
     assert forall|c: Text| #[trigger]
@@ -453,7 +470,7 @@ proof fn lemma_columns_of(names: Set<Text>, one: Text)
 {
     let of = |name: Text| meaning::column_of(name);
     assert forall|a: Text, b: Text| #[trigger] of(a) == #[trigger] of(b) implies a == b by {
-        flow::columns::lemma_columns_apart(a, b);
+        columns::lemma_columns_apart(a, b);
     }
     let (more, less) = (names.insert(one), names.remove(one));
     assert forall|c: Text| #[trigger]
@@ -487,6 +504,43 @@ spec fn elements_of(all: Seq<Element>) -> Map<Text, Text>
         Map::empty()
     } else {
         elements_of(all.drop_last()).insert(all.last().name@, all.last().element@)
+    }
+}
+
+/// The names that stand for elements are those that are gone through.
+proof fn lemma_around(cols: Columns, at: int)
+    requires
+        0 <= at < cols.elements@.len(),
+    ensures
+        cols.layout().around[at] == cols.elements@[at].name@,
+        cols.layout().elements.contains_key(cols.elements@[at].name@),
+{
+    lemma_named_element(cols.elements@, at);
+}
+
+/// Each of some names stands for an element.
+proof fn lemma_named_element(all: Seq<Element>, at: int)
+    requires
+        0 <= at < all.len(),
+    ensures
+        elements_of(all).contains_key(all[at].name@),
+    decreases all.len(),
+{
+    if at < all.len() - 1 {
+        lemma_named_element(all.drop_last(), at);
+        assert(all.drop_last()[at] == all[at]);
+    }
+}
+
+/// Where no name stands for an element, none is gone through.
+proof fn lemma_none_around(cols: Columns)
+    requires
+        cols.layout().elements == Map::<Text, Text>::empty(),
+    ensures
+        cols.layout().around.len() == 0,
+{
+    if cols.elements@.len() > 0 {
+        lemma_named_element(cols.elements@, 0);
     }
 }
 
@@ -857,48 +911,8 @@ impl Columns {
             r == stages::read::calls::writable(self.layout(), name@),
     )]
     fn free(&self, name: &str) -> bool {
-        let all = names::chars_of(name);
-        if all.is_empty() {
-            return false;
-        }
-        let lists = self.lists.list();
-        let mut next = 0;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                next <= lists@.len(),
-                all@ == name@,
-                names::texts_of(lists@).to_set() == self.lists_named(),
-                forall|i: int| 0 <= i < next ==> !names::is_part(name@, (#[trigger] lists@[i])@),
-            decreases lists@.len() - next,
-        ))]
-        while next < lists.len() {
-            if names::part_of(&all, &lists[next]) {
-                proof! {
-                    let list = lists@[next as int]@;
-                    lemma_columns_of(self.lists_named(), list);
-                    assert(names::texts_of(lists@)[next as int] == list);
-                    assert(self.lists_named().contains(list));
-                    assert(name@.take(list.len() as int) == list);
-                }
-                return false;
-            }
-            next += 1;
-        }
-        proof! {
-            assert forall|k: int| #![trigger name@.take(k)]
-                0 <= k <= name@.len() && (k == name@.len() || name@[k] == '[')
-                implies !self.layout().lists.contains(meaning::column_of(name@.take(k))) by {
-                let part = name@.take(k);
-                lemma_columns_of(self.lists_named(), part);
-                if self.lists_named().contains(part) {
-                    assert(names::texts_of(lists@).contains(part));
-                    let i = choose|i: int| 0 <= i < lists@.len() && names::texts_of(lists@)[i] == part;
-                    assert(lists@[i]@ == part);
-                    assert(names::is_part(name@, lists@[i]@));
-                }
-            }
-        }
-        true
+        proof! { lemma_columns_of(self.lists_named(), name@); }
+        !name.is_empty() && !self.lists.contains(name) && !self.in_list(name)
     }
 }
 
