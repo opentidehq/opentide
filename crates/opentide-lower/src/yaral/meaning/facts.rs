@@ -918,6 +918,20 @@ proof fn capture_all_gives_the_group(
     assert(texts =~= seq![Value::Str(seq!['1'])]);
 }
 
+/// Two `group` calls that gather the same fields are at one element; calls of
+/// another number of fields are at their own.
+proof fn a_group_is_known_by_its_fields(a: Call, b: Call)
+    ensures
+        a.args@ == b.args@ ==> group_key(a) == group_key(b),
+        a.args@.len() != b.args@.len() ==> group_key(a) != group_key(b),
+{
+    assert(group_key(a).len() == 1 + a.args@.len());
+    assert(group_key(b).len() == 1 + b.args@.len());
+    if a.args@ == b.args@ {
+        assert(group_key(a) =~= group_key(b));
+    }
+}
+
 // ----- Search, grouped fields, functions, limits -----
 /// "Search ignores case by default, and a setting of the screen changes it"
 /// (profile): a search's comparison folds where the setting says so, and a

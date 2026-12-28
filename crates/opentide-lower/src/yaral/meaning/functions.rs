@@ -39,7 +39,7 @@ use crate::told::filled::{row_truth, row_value};
 #[cfg(verus_keep_ghost)]
 use crate::yaral::meaning::asked::{Asked, Defined, defined};
 #[cfg(verus_keep_ghost)]
-use crate::yaral::meaning::fields::{elements, item, seen, whole};
+use crate::yaral::meaning::fields::{elements, item, named, seen, steps_of, whole};
 
 verus! {
 
@@ -597,9 +597,21 @@ pub open spec fn unix_seconds(q: Asked, args: Seq<Value>) -> Value {
     }
 }
 
-/// The name under which a copy says which value of `group` it has.
-pub open spec fn group_key() -> Seq<Text> {
-    seq!["group()"@]
+/// The name under which a copy says which value of one `group` it has: the
+/// fields it gathers, in their order. Two calls that gather the same fields are
+/// one, and each other one is at its own element.
+pub open spec fn group_key(call: Call) -> Seq<Text> {
+    seq!["group()"@] + Seq::new(
+        call.args@.len(),
+        |i: int|
+            match call.args@[i].value {
+                Some(part) => match part.is {
+                    Kind::Field(path) => path.of@ + seq!['.'] + named(steps_of(path)),
+                    _ => Seq::empty(),
+                },
+                None => Seq::empty(),
+            },
+    )
 }
 
 /// Each of several values once, at its first place.
@@ -645,8 +657,8 @@ pub open spec fn group_values(q: Asked, call: Call) -> Seq<Value> {
 /// the empty text where there is none.
 pub open spec fn group(q: Asked, call: Call) -> Value {
     let copy = seen(q, Seq::empty()).copy;
-    let at = if copy.dom().contains(group_key()) {
-        copy[group_key()] as int
+    let at = if copy.dom().contains(group_key(call)) {
+        copy[group_key(call)] as int
     } else {
         0
     };
