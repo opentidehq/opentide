@@ -17,6 +17,8 @@ use super::Lowering;
 use super::expression::{as_tested, asks, base_test, number_of, on_text};
 use super::expression::{constant, is};
 #[cfg(verus_keep_ghost)]
+use super::held;
+#[cfg(verus_keep_ghost)]
 use super::meaning::{
     self, On, field as field_of, known_of, plain as as_splunk_has, seconds_of, terms,
 };
@@ -65,7 +67,7 @@ use opentide_semantics::meaning::{World, pred};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::number::{as_real, number};
+use opentide_semantics::number::{as_real, doublings, nearest_size, number};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::spelled::{lemma_pred, nth_term};
 #[cfg(verus_keep_ghost)]
@@ -78,7 +80,9 @@ use opentide_semantics::text::{
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::{Truth as Said, any};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Order, Text, Value as Held, key, keys, listed, one, texts};
+use opentide_semantics::value::{
+    Order, Text, Value as Held, key, keys, listed, one, texts, two_to,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::written::lemma_decimal;
 #[cfg(verus_keep_ghost)]
@@ -2535,6 +2539,201 @@ pub open spec fn settled(on: On, name: Text) -> bool {
     &&& !(known_of(on.cols, name).kind is Time) ==> forall|i: int|
         0 <= i < listed(one(v)).len() ==> !(#[trigger] listed(one(v))[i] is Time)
     &&& scalars(v)
+}
+
+/// What a row holds where the parts of the proof meet is [`settled`].
+pub proof fn lemma_settled(on: On, w: World, at: Scope, name: Text)
+    requires
+        held::fits(on, w, at),
+    ensures
+        settled(on, name),
+{
+    let v = field_of(on, name);
+    if on.cols.elements.contains_key(name) {
+        let element = on.cols.elements[name];
+        let held = on.held[element];
+        assert(v == held);
+        assert(listed(one(v)) =~= seq![v]);
+    } else {
+        let at = meaning::place_of(on.cols, name);
+        assert(v == meaning::read(on, at));
+        opentide_semantics::value::lemma_one_is_settled(
+            opentide_semantics::value::column(Held::Map(on.row), at),
+        );
+        assert(one(v) == v);
+        assert(held::is_flat(v));
+        if name == "_time"@ && on.cols.clock is Own {
+            assert(meaning::is_time(v));
+        } else if meaning::is_arrival(on.cols, name) {
+            assert(meaning::is_time(v) || v is Missing);
+        } else {
+            let column = meaning::column_of(name);
+            assert(v == meaning::read(on, column));
+            let of = known_of(on.cols, name);
+            assert(meaning::can_hold(of, v));
+            if of.kind is Time {
+                if !(v is Missing) {
+                    assert(listed(v) =~= seq![v]);
+                    assert(meaning::is_of(of.kind, listed(v)[0]));
+                }
+            } else {
+                assert forall|i: int| 0 <= i < listed(v).len() implies !(#[trigger] listed(
+                    v,
+                )[i] is Time) by {
+                    if !(v is Missing) {
+                        assert(meaning::is_of(of.kind, listed(v)[i]));
+                    }
+                }
+            }
+        }
+        if there(v) {
+            if let Held::List(items) = v {
+                if items.len() == 0 {
+                    assert(items =~= Seq::empty());
+                }
+            }
+        }
+    }
+    if known_of(on.cols, name).kind is Time && !(v is Missing) {
+        lemma_has_seconds(v);
+    }
+}
+
+/// How often a fraction below a power of 2 is halved to have 53 binary digits.
+proof fn lemma_doublings(n: nat, d: nat, k: nat)
+    requires
+        d > 0,
+        n < two_to(53 + k) * d,
+    ensures
+        doublings(n, d) <= k,
+        n < two_to(53) * (d * two_to(doublings(n, d))),
+    decreases k,
+{
+    assert(two_to(53) >= 2) by (compute);
+    assert(two_to(0) == 1) by (compute);
+    if n < two_to(53) * d || n < 2 * d {
+        assert(doublings(n, d) == 0);
+        assert(n < two_to(53) * d) by (nonlinear_arith)
+            requires
+                n < two_to(53) * d || n < 2 * d,
+                two_to(53) >= 2,
+        ;
+        assert(d * two_to(0) == d);
+    } else {
+        assert(k > 0);
+        let less = (k - 1) as nat;
+        assert(two_to(53 + k) == 2 * two_to(53 + less));
+        assert(n < two_to(53 + less) * (2 * d)) by (nonlinear_arith)
+            requires
+                n < two_to(53 + k) * d,
+                two_to(53 + k) == 2 * two_to(53 + less),
+        ;
+        lemma_doublings(n, 2 * d, less);
+        let below = doublings(n, 2 * d);
+        assert(doublings(n, d) == 1 + below);
+        assert(two_to(1 + below) == 2 * two_to(below));
+        assert(d * two_to(1 + below) == (2 * d) * two_to(below)) by (nonlinear_arith)
+            requires
+                two_to(1 + below) == 2 * two_to(below),
+        ;
+    }
+}
+
+proof fn lemma_two_to(a: nat, b: nat)
+    ensures
+        two_to(a + b) == two_to(a) * two_to(b),
+        two_to(a) >= 1,
+    decreases a,
+{
+    if a > 0 {
+        lemma_two_to((a - 1) as nat, b);
+        assert(two_to(a + b) == 2 * two_to((a + b - 1) as nat));
+        assert((a - 1) as nat + b == (a + b - 1) as nat);
+        assert(two_to(a) * two_to(b) == 2 * (two_to((a - 1) as nat) * two_to(b)))
+            by (nonlinear_arith)
+            requires
+                two_to(a) == 2 * two_to((a - 1) as nat),
+        ;
+    } else {
+        assert(a + b == b);
+        assert(two_to(a) == 1);
+    }
+}
+
+/// A time has its seconds.
+pub proof fn lemma_has_seconds(time: Held)
+    requires
+        meaning::is_time(time),
+    ensures
+        scalar(seconds_of(time)),
+        seconds_of(time) is Real,
+{
+    let t = time->Time_0;
+    assert(one(time) == time);
+    let size = (if t < 0 {
+        -t
+    } else {
+        t
+    }) as nat;
+    let per = 1_000_000_000nat;
+    let units = size * two_to(1074);
+    assert(two_to(63) == 0x8000_0000_0000_0000) by (compute);
+    assert(two_to(29) < 1_000_000_000) by (compute);
+    lemma_two_to(63, 1074);
+    lemma_two_to(29, 1108);
+    lemma_two_to(1108, 29);
+    lemma_two_to(1074, 0);
+    assert(63nat + 1074 == 29nat + 1108);
+    assert(units <= two_to(63) * two_to(1074)) by (nonlinear_arith)
+        requires
+            units == size * two_to(1074),
+            size <= two_to(63),
+    ;
+    assert(units < two_to(53 + 1055) * per) by (nonlinear_arith)
+        requires
+            units <= two_to(63) * two_to(1074),
+            two_to(63) * two_to(1074) == two_to(29) * two_to(1108),
+            two_to(29) < per,
+            two_to(1108) >= 1,
+            two_to(53 + 1055) == two_to(1108),
+    ;
+    lemma_doublings(units, per, 1055);
+    let power = doublings(units, per);
+    let over = per * two_to(power);
+    lemma_two_to(power, 0);
+    assert(over > 0) by (nonlinear_arith)
+        requires
+            over == per * two_to(power),
+            two_to(power) >= 1,
+            per > 0,
+    ;
+    let low = opentide_semantics::number::down(units as int, over as int);
+    assert(two_to(53) == 2 * two_to(52)) by (compute);
+    assert(low < two_to(53)) by (nonlinear_arith)
+        requires
+            low == units as int / over as int,
+            units < two_to(53) * over,
+            over > 0,
+    ;
+    let near = opentide_semantics::number::rounded(
+        units as int,
+        over as int,
+        opentide_semantics::words::Half::Even,
+    );
+    assert(near <= low + 1);
+    let bits = nearest_size(size, per);
+    assert(bits == power * two_to(52) + near);
+    assert(two_to(52) == 0x10_0000_0000_0000) by (compute);
+    assert(two_to(53) == 0x20_0000_0000_0000) by (compute);
+    assert(bits < 2047 * two_to(52)) by (nonlinear_arith)
+        requires
+            bits == power * two_to(52) + near,
+            power <= 1055,
+            near <= two_to(53),
+            two_to(52) == 0x10_0000_0000_0000,
+            two_to(53) == 0x20_0000_0000_0000,
+    ;
+    assert(opentide_semantics::number::nearest(t, per as int) is Some);
 }
 
 /// What a search compares with is, value by value, what Splunk has.
