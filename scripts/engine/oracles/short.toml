@@ -1040,6 +1040,44 @@ frames = ["| tstats {}"]
 tokens = ["count", "sum(a)", "by", "_time", "a", ",", "span=1h", "where", "prestats=t", "as"]
 length = 3
 
+# What a join, a lookup and a lookup's file may hold before and among their names.
+[[spl]]
+name = "join"
+frames = ["index=i | join {}"]
+tokens = ["a", "true", ",", "type=left", "sum(b)", "lookup:t", "[search b]", "\"c d\""]
+length = 4
+
+[[spl]]
+name = "lookup"
+frames = ["index=i | lookup {}"]
+tokens = ["t", "a", ",", "as", "output", "local=t", "sum(b)", "\"c d\""]
+length = 4
+
+# A table that is no file is no table of `outputlookup`'s: Splunk looks for it.
+[[spl]]
+name = "lookup files"
+frames = ["| inputlookup {}", "index=i | outputlookup {}"]
+tokens = ["t.csv", ",", "max=1", "append=t", "where a=1", "start=0"]
+length = 3
+
+[[spl]]
+name = "foreach and tojson"
+frames = ["index=i | foreach {} [eval b=1]", "index=i | tojson {}"]
+tokens = ["a", "b*", ",", "sum(c)", "\"d e\"", "true", "mode=multivalue", "auto(f)"]
+length = 3
+
+[[spl]]
+name = "one assignment of fieldformat"
+frames = ["index=i | fieldformat {}"]
+tokens = ["a", "b", "=", "1", "-", "+", "\"c d\"", "sum(a)"]
+length = 4
+
+[[spl]]
+name = "a catalog command's arguments"
+frames = ["index=i | highlight {}"]
+tokens = ["a", "\"c d\"", "b=1", "a<1", "\"c d\"!=1", "sum(a)", "b*", ",", "true"]
+length = 3
+
 # The commands of fields and rows cut their arguments at blanks and commas (#5186): what runs on.
 [[spl]]
 name = "names that run on"

@@ -1448,3 +1448,19 @@ index=main v>05
 ## search: below a number with an exponent
 index=main v<1e1
 {"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,16],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"any":[{"all":[{"present":{"args":[{"field":"v"}],"call":"cast","to":"real"}},{"as":"auto","case":"ascii","elements":"single","missing":false,"op":"lt","test":{"field":"v"},"values":[{"const":10.0,"type":"real"}]}]},{"all":[{"not":{"present":{"args":[{"field":"v"}],"call":"cast","to":"real"}}},{"as":"string","case":"ascii","elements":"single","missing":false,"op":"lt","test":{"field":"v"},"values":[{"const":"1e1"}]}]}],"at":[11,16]}],"at":[0,16]}}},"profile":"spl/1"}
+
+## search: at most a number
+index=main v<=5
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,15],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"auto","at":[11,15],"case":"ascii","elements":"single","missing":false,"op":"le","test":{"field":"v"},"values":[{"const":5}]}],"at":[0,15]}}},"profile":"spl/1"}
+
+## search: at least a number
+index=main v>=5
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,15],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"auto","at":[11,15],"case":"ascii","elements":"single","missing":false,"op":"ge","test":{"field":"v"},"values":[{"const":5}]}],"at":[0,15]}}},"profile":"spl/1"}
+
+## window: a week is seven days
+index=main earliest=-1w
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,23],"input":{"name":"events","node":"source","window":{"from":{"args":[{"run":"now"},{"const":"7d","type":"duration"}],"at":[11,23],"call":"subtract"},"to":{"run":"now"}}},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}}},"profile":"spl/1"}
+
+## window: from the start of the month
+index=main earliest=@mon
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"name":"events","node":"source","window":{"from":{"args":[{"args":[{"run":"now"}],"call":"format_time","format":"%Y-%m-01","zone":"UTC"}],"at":[11,24],"call":"parse_time","format":"%Y-%m-%d","zone":"UTC"},"to":{"run":"now"}}},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}}},"profile":"spl/1"}

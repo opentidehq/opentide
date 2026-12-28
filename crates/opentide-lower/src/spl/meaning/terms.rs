@@ -258,7 +258,8 @@ pub open spec fn said(b: bool) -> Truth {
 
 /// The names that are no field: the page of `search` calls them search modifiers,
 /// which ask what only the tenant knows. So does a name with a `*`, of which no page
-/// says which fields it reads.
+/// says which fields it reads. `eventtype`, which that page has too, is a field of the
+/// events that Splunk found it for.
 pub open spec fn no_field(name: Text) -> bool {
     ||| name == "savedsearch"@
     ||| name == "savedsplunk"@
@@ -906,7 +907,7 @@ pub open spec fn moved(on: On, at: int, by: Unit, many: int) -> Option<int> {
     }
 }
 
-/// An instant cut back to the start of a unit: "snapping rounds backward" (page "Time
+/// An instant cut back to the start of a unit: a snap always goes back (page "Time
 /// modifiers"). Seconds, minutes and hours are cut from the epoch, also for a user
 /// whose clocks are half an hour off; days, months and years on the user's clocks
 /// (#5244, measured). A snap to a week or a quarter is Splunk's to say.
@@ -939,9 +940,8 @@ pub open spec fn run(s: Text) -> nat
 
 /// A relative time from an instant: offsets, each a sign, an amount and a unit
 /// (`-5d`, and `-h` for one hour), and snaps (`@d`, and several: `@d@h`), each read from
-/// the left, so that
-/// "the offset is applied first, then the snap", and `@d-2h` moves after it (page
-/// "Time modifiers").
+/// the left, so that an offset before a snap is applied first, and `@d-2h` moves after it
+/// (page "Time modifiers").
 pub open spec fn relative(on: On, s: Text, at: int) -> Option<int>
     decreases s.len(),
 {
@@ -1165,7 +1165,7 @@ pub(in crate::spl) open spec fn window_from(on: On, of: plain::Search, last: boo
 }
 
 /// Where it ends. With only `earliest` it ends at the start of the run, with its
-/// fraction of a second (#5244, measured; page "Time modifiers": "If you omit latest,
+/// fraction of a second (#5244, measured; SPL2's page "Time modifiers": "If you omit latest,
 /// the current time (now) is used").
 pub(in crate::spl) open spec fn window_to(on: On, of: plain::Search, last: bool) -> Value {
     if window_replaced(of) {

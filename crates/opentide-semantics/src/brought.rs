@@ -374,7 +374,8 @@ proof fn lemma_answered(
     reveal(answered);
     broadcast use each_row_backed;
 
-    assert forall|says: Reply| backed_if(#[trigger] said_of_all(says, found), ids) by {
+    assert forall|says: Reply, names: Option<Seq<Text>>|
+        backed_if(#[trigger] said_of_all(says, names, found), ids) by {
         reveal(said_of_all);
         all_flat(found, from_those(ids));
         lemma_behind(found.flatten(), ids);

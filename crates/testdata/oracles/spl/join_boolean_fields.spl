@@ -1,0 +1,1 @@
+index=main | join true, false [search index=web]

@@ -19,7 +19,7 @@ use std::borrow::Cow;
 use opentide_core::{Diagnostic, LineIndex, Range, codes, suggest};
 use opentide_parse::rowan::{GreenNodeData, Language as _, NodeOrToken, TextRange};
 
-use crate::arguments::is_aggregate_eval;
+use crate::arguments::{calls_eval, command_word, is_aggregate_eval};
 use crate::catalog::one_typo;
 use crate::check::{quoted, shown};
 use crate::operands::{Operands, is_number};
@@ -398,38 +398,48 @@ pub(crate) fn collect<'n>(
     operands: &mut Operands<'_, 'n>,
     out: &mut Vec<Diagnostic>,
 ) {
-    let mut inside: Vec<&SyntaxNode> = Vec::new();
+    // Each with whether it is in a reset's condition.
+    let mut inside: Vec<(&SyntaxNode, bool)> = Vec::new();
     let mut until = None;
+    let mut in_reset = false;
     for node in nodes {
         let range = node.text_range();
         let covered = until.is_some_and(|end| range.end() <= end);
         let kind = node.kind();
         operands.see(node, kind, range);
         let checked = match kind {
-            K::WHERE_COMMAND | K::EVAL_COMMAND | K::HEAD_COMMAND => true,
-            K::FUNCTION_CALL => is_aggregate_eval(node),
+            // `fieldformat`'s assignment: one of `eval` is in its command.
+            K::WHERE_COMMAND
+            | K::EVAL_COMMAND
+            | K::HEAD_COMMAND
+            | K::ASSIGNMENT
+            | K::FORMAT_ASSIGNMENT => true,
+            K::FUNCTION_CALL => is_aggregate_eval(node) || is_filter_eval(node),
             K::COMMAND_OPTION => is_reset(node),
             _ => false,
         };
         if !covered && checked {
             until = Some(range.end());
+            in_reset = kind == K::COMMAND_OPTION;
         } else if !covered {
             continue;
         }
         if !range.is_empty() {
-            inside.push(node);
+            inside.push((node, in_reset));
         }
     }
     let first = out.len();
     let mut walk = Walk {
         lines,
         malformed: operands.malformed,
+        in_reset: false,
         done: Vec::new(),
         found: Vec::new(),
     };
     // One buffer for the parts of every node.
     let mut parts = Vec::new();
-    for node in inside.into_iter().rev() {
+    for (node, in_reset) in inside.into_iter().rev() {
+        walk.in_reset = in_reset;
         let start = node.text_range().start();
         let end = node.text_range().end();
         parts.clear();
@@ -455,6 +465,8 @@ struct Walk<'a, 'n> {
     lines: &'a LineIndex<'a>,
     /// Whether a number of the tree may be none (`crate::operands`).
     malformed: bool,
+    /// Whether the node is in a reset's condition.
+    in_reset: bool,
     /// What is done and has no parent yet, the first of the text on top.
     done: Vec<Made<'n>>,
     found: Vec<Diagnostic>,
@@ -505,6 +517,8 @@ impl Walk<'_, '_> {
             K::NUMBER if self.malformed && !is_number(node) => Kind::Unknown,
             K::NUMBER => Kind::Number,
             K::BOOLEAN => Kind::Value,
+            // A reset takes a text it is given as a field's value: `1="x"`, `abs("x")`.
+            K::STR if self.in_reset => Kind::Value,
             K::STR => {
                 if node.text().char_at(0.into()) == Some('"') {
                     Kind::Text
@@ -566,8 +580,10 @@ impl Walk<'_, '_> {
                 Kind::Unknown
             }
             K::ASSIGNMENT => {
+                // `fieldformat` shows a condition as `True` or `False`.
                 if let [target, value] = parts
                     && value.kind == Kind::Condition
+                    && node.parent().is_none_or(|n| n.kind() == K::EVAL_COMMAND)
                 {
                     let message = format!(
                         "`eval` cannot give `{}` a condition's result (true or false): Splunk refuses the search; write `if({}, 1, 0)`",
@@ -586,9 +602,33 @@ impl Walk<'_, '_> {
             K::BIN_EXPR if !unread => self.binary(node, parts),
             // `count(eval(...))`: what the aggregate is over may be of any type.
             K::FUNCTION_CALL if is_aggregate_eval(node) => Kind::Unknown,
+            K::FUNCTION_CALL if is_filter_eval(node) => {
+                if !unread {
+                    self.filter_eval(node, parts);
+                }
+                Kind::Unknown
+            }
             K::FUNCTION_CALL => self.joined_call(node, parts, unread),
             _ => Kind::Unknown,
         }
+    }
+
+    /// The `eval(...)` of a filter of `transaction`: it needs one condition.
+    // unproved(pending #5394)
+    fn filter_eval(&mut self, node: &SyntaxNode, parts: &[Made<'_>]) {
+        let arguments = parts.get(1..).unwrap_or_default();
+        let fault = match arguments {
+            [one] if matches!(one.kind, Kind::Condition | Kind::Unknown) => return,
+            [one] => format!("and {}", one.is()),
+            _ => format!("and it has {} arguments", arguments.len()),
+        };
+        self.report(
+            codes::SPL_TYPE_MISMATCH,
+            format!(
+                "`eval(...)` in a filter of `transaction` needs one condition, {fault}: Splunk refuses the search"
+            ),
+            node.text_range(),
+        );
     }
 
     fn unary(&mut self, node: &SyntaxNode, parts: &[Made<'_>]) -> Kind {
@@ -612,6 +652,8 @@ impl Walk<'_, '_> {
                 return Kind::Unknown;
             }
             return match of.kind {
+                // Splunk takes a `+` before anything, and it changes nothing.
+                kind if sign.kind() == K::PLUS => kind,
                 Kind::Unknown => Kind::Unknown,
                 Kind::Text if of.lead.is_some() => Kind::Text,
                 Kind::Number | Kind::Value | Kind::Open => Kind::Number,
@@ -865,6 +907,9 @@ fn lead(node: &SyntaxNode, kind: Kind, parts: &[Made<'_>]) -> Option<Kind> {
         K::FUNCTION_CALL if parts.first().is_some_and(|name| name.lead.is_some()) => {
             Some(Kind::Value)
         }
+        K::UNARY_EXPR if node.first_token().is_some_and(|t| t.kind() == K::PLUS) => {
+            parts.first().and_then(|of| of.lead)
+        }
         K::UNARY_EXPR => Some(Kind::Number),
         K::BIN_EXPR if parts.iter().any(|p| p.lead.is_some()) && multiplies(node) => parts
             .first()
@@ -902,6 +947,28 @@ fn is_reset(node: &SyntaxNode) -> bool {
                 name.eq_ignore_ascii_case("reset_before")
                     || name.eq_ignore_ascii_case("reset_after")
             })
+}
+
+/// Whether `node` is the `eval(...)` of a `startswith=` or an `endswith=` of `transaction`. In
+/// capitals, or with a blank before its parenthesis, it is a text to Splunk.
+fn is_filter_eval(node: &SyntaxNode) -> bool {
+    // The first two are read from the green tree: this is asked of every call.
+    calls_eval(node)
+        && matches!(
+            node.green().children().nth(1),
+            Some(NodeOrToken::Token(token)) if token.text() == "("
+        )
+        && node.parent().is_some_and(|option| {
+            option.kind() == K::COMMAND_OPTION
+                && option.first_child().is_some_and(|name| {
+                    let name = name.text().to_string();
+                    name.eq_ignore_ascii_case("startswith") || name.eq_ignore_ascii_case("endswith")
+                })
+                && option
+                    .ancestors()
+                    .find(|a| a.kind() == K::CATALOG_COMMAND)
+                    .is_some_and(|command| command_word(&command) == "transaction")
+        })
 }
 
 /// Whether it is a value that `AND`, `OR`, `XOR` and `NOT` refuse.
