@@ -236,7 +236,12 @@ proof fn lemma_grows_on(a: Lowering, b: Lowering, c: Lowering)
 }
 
 /// Whether these arguments are terms that are worth these values.
-pub(super) open spec fn carry(w: World, args: Seq<Argument>, at: Scope, values: Seq<Value>) -> bool {
+pub(super) open spec fn carry(
+    w: World,
+    args: Seq<Argument>,
+    at: Scope,
+    values: Seq<Value>,
+) -> bool {
     &&& args.len() == values.len()
     &&& forall|i: int|
         0 <= i < args.len() ==> (#[trigger] args[i] matches Argument::Of(term) && plainly(
@@ -270,14 +275,7 @@ proof fn lemma_carry_add(
 
 /// A box whose arguments are worth these values has the vendor's answer for
 /// them.
-proof fn lemma_boxed_worth(
-    w: World,
-    q: Asked,
-    at: Scope,
-    of: Boxed,
-    made: Term,
-    values: Seq<Value>,
-)
+proof fn lemma_boxed_worth(w: World, q: Asked, at: Scope, of: Boxed, made: Term, values: Seq<Value>)
     requires
         answers_boxes(q, w),
         forall|x: means::Term| #[trigger]
@@ -299,8 +297,9 @@ proof fn lemma_boxed_worth(
         let call = x->Opaque_0;
         assert(box_says(of, call));
         reveal(gives);
-        assert forall|here: Scope| #[trigger] alike(here, at) implies (term(w, x, here) matches Ok(u)
-            && u == v) by {
+        assert forall|here: Scope| #[trigger] alike(here, at) implies (term(w, x, here) matches Ok(
+            u,
+        ) && u == v) by {
             let f = nth_argument(w, call.args, here);
             lemma_box(w, call, here);
             lemma_each(values.len(), f);
@@ -434,6 +433,10 @@ impl Lowering<'_, '_> {
                     own,
                 ) ==> worth(w, r, s, box_value(q, name@, *expr, own)),
         decreases *expr, if own { 5nat } else { 0nat },
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "one walk, with its proof")
     )]
     fn part_box(&mut self, expr: &Part, name: &str, why: Why, ctx: Ctx, own: bool) -> Term {
         let at = expr.at;
@@ -669,7 +672,6 @@ impl Lowering<'_, '_> {
     }
 
     /// What the query writes at a place, which a box is told.
-    // unproved(library): it cuts the text at bytes, which the parser gave
     #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures

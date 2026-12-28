@@ -112,7 +112,8 @@ proof fn lemma_value_of_one(args: Seq<Argument>, i: int)
     requires
         0 <= i < values_of(args).len(),
     ensures
-        exists|k: int| 0 <= k < args.len() && (#[trigger] args[k]).value == Some(values_of(args)[i]),
+        exists|k: int|
+            0 <= k < args.len() && (#[trigger] args[k]).value == Some(values_of(args)[i]),
     decreases args.len(),
 {
     let rest = args.drop_last();
@@ -197,8 +198,7 @@ pub(super) open spec fn pointed(parts: Seq<&Part>) -> Seq<Part> {
     parts.map_values(|part: &Part| *part)
 }
 
-}
-
+} // verus!
 /// Puts the parts right under a part at the end of `out`, in their order.
 #[verus_spec(
     ensures

@@ -146,9 +146,13 @@ proof fn lemma_told_of_list(q: Asked, part: Part)
     hide(field_value);
     hide(column_value);
     match part.is {
-        Kind::And(parts) | Kind::Or(parts) | Kind::Of(_, parts) | Kind::If(parts) | Kind::Array(
-            parts,
-        ) | Kind::Broken(parts) | Kind::Deep(parts, _) => {
+        Kind::And(parts)
+        | Kind::Or(parts)
+        | Kind::Of(_, parts)
+        | Kind::If(parts)
+        | Kind::Array(parts)
+        | Kind::Broken(parts)
+        | Kind::Deep(parts, _) => {
             broadcast use lemma_flat;
 
             let all = told_each(q, parts@);
@@ -277,7 +281,12 @@ proof fn lemma_told_here(q: Asked, part: Part)
     hide(own_told);
     hide(children);
     match part.is {
-        Kind::And(_) | Kind::Or(_) | Kind::Of(..) | Kind::If(_) | Kind::Array(_) | Kind::Broken(_)
+        Kind::And(_)
+        | Kind::Or(_)
+        | Kind::Of(..)
+        | Kind::If(_)
+        | Kind::Array(_)
+        | Kind::Broken(_)
         | Kind::Deep(..) => lemma_told_of_list(q, part),
         Kind::Not(_) | Kind::Minus(_) | Kind::Compare(..) | Kind::In(..) => lemma_told_of_pair(
             q,
@@ -367,7 +376,10 @@ pub(super) proof fn lemma_within(part: Part)
     lemma_within_under(part, n);
     let under = preorders_under(part, n);
     assert(preorder(part) =~= seq![part] + under);
-    assert forall|k: int| 0 < k < preorder(part).len() implies decreases_to!(part
+    assert forall|k: int|
+        0 < k < preorder(
+            part,
+        ).len() implies decreases_to!(part
         => #[trigger] preorder(part)[k]) by {
         assert(preorder(part)[k] == under[k - 1]);
     }
@@ -387,7 +399,8 @@ proof fn lemma_within_under(part: Part, n: nat)
         n <= children(part).len(),
     ensures
         forall|k: int|
-            0 <= k < preorders_under(part, n).len() ==> decreases_to!(part
+            0 <= k < preorders_under(part, n).len()
+                ==> decreases_to!(part
                 => #[trigger] preorders_under(part, n)[k]),
         simple(part) ==> forall|k: int|
             0 <= k < preorders_under(part, n).len() ==> simple_one(
@@ -403,7 +416,8 @@ proof fn lemma_within_under(part: Part, n: nat)
         let before = preorders_under(part, (n - 1) as nat);
         let all = preorders_under(part, n);
         assert(all =~= before + preorder(one));
-        assert forall|k: int| 0 <= k < all.len() implies decreases_to!(part => #[trigger] all[k]) by {
+        assert forall|k: int|
+            0 <= k < all.len() implies decreases_to!(part => #[trigger] all[k]) by {
             if k >= before.len() {
                 let j = k - before.len();
                 assert(all[k] == preorder(one)[j]);
