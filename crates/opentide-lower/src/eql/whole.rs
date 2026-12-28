@@ -3,6 +3,8 @@
 //! (`is_left_out`).
 //!
 //! Only ghost code: a normal build has none of it.
+pub(super) mod joined;
+
 #[cfg(verus_keep_ghost)]
 use opentide_eql::reading::{Says, Sequence as Matched, Term as Written};
 #[cfg(verus_keep_ghost)]
