@@ -464,8 +464,7 @@ impl Lower<'_> {
 
 /// The bins of a number, of a width the query writes. What they are is not
 /// stated: [`super::fits::agrees_truncation`] leaves them out.
-// unproved(pending #5242)
-#[verus_verify(external_body)]
+#[verus_verify]
 #[verus_spec(r =>
     ensures
         r matches Some(v) ==> (plainly(of.term.formal()) ==> plainly(v.term.formal())),
@@ -482,14 +481,14 @@ fn binned_by_number(width: &Val, of: Val) -> Option<Val> {
 
 /// Whether a number is more than zero.
 // unproved(library): a comparison of floating point numbers.
+#[verus_verify(external_body)]
 fn is_above_zero(n: f64) -> bool {
     n > 0.0
 }
 
 /// The first instant of the month or the year a time is in; none for a span of
 /// other months.
-// unproved(pending #5242): that the instant it writes out reads back as itself.
-#[verus_verify(external_body)]
+#[verus_verify]
 #[verus_spec(r =>
     ensures
         r matches Some(t) ==> (plainly(of.term.formal()) ==> plainly(t.formal())),

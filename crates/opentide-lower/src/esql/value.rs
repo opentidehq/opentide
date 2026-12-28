@@ -236,7 +236,8 @@ impl Val {
     }
 
     /// The number it is, where the query writes one.
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    // unproved(library): the doubles that Verus has no arithmetic of.
+    #[verus_verify(external_body)]
     pub fn number(&self) -> Option<f64> {
         match self.term.as_constant()?.0.kind {
             #[expect(clippy::cast_precision_loss, reason = "a base or a percentage")]
