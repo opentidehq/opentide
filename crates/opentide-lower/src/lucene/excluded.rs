@@ -1,5 +1,8 @@
 //! What a query with its exclusions gives, `(Q) AND NOT (E)`: the events that `Q` finds
-//! and `E` does not describe.
+//! and `E` does not describe. So too beside the filter that deploy adds to an Elastic
+//! rule, which leaves out the events that a clause of an exclusion holds for.
+#[cfg(verus_keep_ghost)]
+use opentide_core::json::Json;
 #[cfg(verus_keep_ghost)]
 use opentide_lucene::Dialect;
 #[cfg(verus_keep_ghost)]
@@ -19,13 +22,19 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Asked, crowded, gone, holds, said, unstated};
 #[cfg(verus_keep_ghost)]
-use super::{Context, asked_of, keeps, lemma_same_said, same_says};
+use super::{Context, asked_of, keeps, lemma_same_said, same_says, told};
+#[cfg(verus_keep_ghost)]
+use crate::exclusions::Entry;
 #[cfg(verus_keep_ghost)]
 use crate::exclusions::apart::{lemma_named_gives, lemma_without, less, without};
+#[cfg(verus_keep_ghost)]
+use crate::exclusions::filters::{lemma_gives, narrowed, taken};
 #[cfg(verus_keep_ghost)]
 use crate::exclusions::related::same_rows;
 #[cfg(verus_keep_ghost)]
 use crate::kuery::{meaning as kibana, reads_all};
+#[cfg(verus_keep_ghost)]
+use crate::told::tells;
 
 verus! {
 
@@ -176,6 +185,64 @@ pub proof fn theorem_excluded(
         if let Ok(rows) = table(w, input, at.part(0)) {
             lemma_without(rows, hold, found, described);
         }
+    }
+}
+
+/// **The module of a query of Elastic's Lucene with the exclusions of a filter gives the
+/// events that its own module gives and no clause holds for, and no others.**
+///
+/// `m` is the module of the query alone, `n` the one `filtered` makes of it for the
+/// `entries` of a rule with these `indices`.
+pub proof fn theorem_filtered(
+    m: Module,
+    n: Module,
+    context: Context<'_>,
+    part: Part,
+    entries: Seq<(Entry, Json)>,
+    indices: Seq<&str>,
+)
+    requires
+        m.plans.dom().contains("main"@),
+        keeps(m.plans["main"@], context, part),
+        narrowed(m, n, entries, indices),
+    ensures
+        n.plans.dom().contains("main"@),
+        forall|w: World, at: Scope|
+            admits(w.module, w.env) ==> {
+                let ecs = indices.len() > 0 && kibana::hold_ecs(indices);
+                #[trigger] table(w, n.plans["main"@], at) == less(
+                    table(w, m.plans["main"@], at),
+                    |row: Record| taken(w, m.language == "lucene"@, ecs, row, entries),
+                )
+            },
+{
+    let names = kibana::sources(context.indices@);
+    let asked = context.indices@.len() > 0 && kibana::hold_ecs(context.indices@);
+    let condition = m.plans["main"@]->Filter_condition;
+    assert forall|w: World, at: Scope| admits(w.module, w.env) implies #[trigger] table(
+        w,
+        n.plans["main"@],
+        at,
+    ) == less(
+        table(w, m.plans["main"@], at),
+        |row: Record|
+            taken(
+                w,
+                m.language == "lucene"@,
+                indices.len() > 0 && kibana::hold_ecs(indices),
+                row,
+                entries,
+            ),
+    ) by {
+        let hold = |row: Record| holds(asked_of(w, context.dialect, asked, row), part);
+        assert forall|here: Scope| #[trigger] tells(w, condition, here, hold(here.row)) by {
+            assert(told(w, condition, here, context, part));
+        }
+        lemma_gives(m, n, entries, indices, w, at, names, hold);
+    }
+    assert(m.plans.dom().contains("main"@));
+    if entries.len() > 0 {
+        assert(n.plans.dom().contains("main"@));
     }
 }
 

@@ -708,6 +708,7 @@ proof fn lemma_more_items(s: Text, j: Json, others: Text, left: Seq<Json>, rest:
 }
 
 /// The name of a member and its value: `inner` is what follows its first `"`.
+#[verifier::spinoff_prover]
 proof fn lemma_one_member(inner: Text, name: Text, body: Text, j: Json, after: Text, rest: Text)
     requires
         string_rest(inner) == Some((name, seq![':'] + body)),
