@@ -60,7 +60,7 @@ use crate::told::exact::{May, all_of, any_of, not_of, only};
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::{Comes, just, told_truth, told_value};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Env, Fate, Stop};
+use opentide_semantics::env::{Env, Event, Fate, Stop};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
@@ -75,6 +75,8 @@ mod checks;
 pub(super) mod texts;
 #[cfg(verus_keep_ghost)]
 pub(super) mod times;
+#[cfg(verus_keep_ghost)]
+pub(super) mod tables;
 #[cfg(verus_keep_ghost)]
 pub(super) mod values;
 
@@ -103,8 +105,37 @@ pub(super) ghost struct Asked {
     pub(super) stored: Map<Text, Text>,
     /// What the numbers of `Stands::Given` stand for.
     pub(super) given: Map<nat, Bound>,
-    /// What a tabular expression gives, which the tables' meaning says.
-    pub(super) tables: spec_fn(Tabular) -> Tabled,
+    /// The rows of a `join`'s two sides, where `$left` (`true`) and `$right`
+    /// (`false`) read them: in its `on` alone.
+    pub(super) sides: Map<bool, Side>,
+    /// The rows of the group an aggregate is asked of, in `summarize`.
+    pub(super) group: Option<Seq<Record>>,
+    /// The rows a function that reads others is asked of, where a `serialize`,
+    /// a `sort` or a `top` gives them an order: all of them, and the number of
+    /// this one.
+    pub(super) around: Option<(Seq<Record>, int)>,
+    /// The events the run sees, of every table of the workspace: a table that
+    /// the query names gives those whose source has its name.
+    pub(super) events: Seq<Event>,
+    /// The columns of each table that the catalogue publishes, with their
+    /// types; none of a table it does not know.
+    pub(super) catalog: spec_fn(Text) -> Option<Seq<(Text, Type)>>,
+    /// The columns of an event that are the module's own, by their names in
+    /// KQL ("fields": `TimeGenerated`, or `Timestamp` in advanced hunting, is
+    /// `$time`, `Type` is `$source`).
+    pub(super) fields: Map<Text, Text>,
+}
+
+/// One row of a side of a `join`, with what is known of its columns.
+pub(super) ghost struct Side {
+    /// The row.
+    pub(super) row: Record,
+    /// Its known columns, with their types.
+    pub(super) columns: Seq<(Text, Type)>,
+    /// Whether it may have others.
+    pub(super) open: bool,
+    /// The name a column has in it, where it is not its own.
+    pub(super) stored: Map<Text, Text>,
 }
 
 /// What a parameter or a name of rows stands for.
@@ -125,11 +156,23 @@ pub(super) ghost struct Tabled {
     pub(super) stored: Map<Text, Text>,
     /// Its rows, in each order that KQL may give them.
     pub(super) may: spec_fn(Fate<Seq<Record>>) -> bool,
+    /// What the numbers of `Stands::Given` stand for after it: what was given
+    /// before it, with the rows that each `as` in it names.
+    pub(super) given: Map<nat, Bound>,
 }
 
 /// What an expression is asked of where no row is.
 pub(super) open spec fn outside(q: Asked) -> Asked {
-    Asked { row: Seq::empty(), columns: Seq::empty(), open: false, stored: Map::empty(), ..q }
+    Asked {
+        row: Seq::empty(),
+        columns: Seq::empty(),
+        open: false,
+        stored: Map::empty(),
+        sides: Map::empty(),
+        around: None,
+        group: None,
+        ..q
+    }
 }
 
 /// The type of a column, by the first of the columns that has the name.
@@ -281,7 +324,7 @@ pub(super) open spec fn type_of(q: Asked, e: Expr) -> Type
         Says::Member(..) | Says::Index(..) => Type::Dyn,
         Says::Call(c) => call_type(q, e),
         Says::Scalar(t) => {
-            let columns = (q.tables)(*t).columns;
+            let columns = tables::tabled(outside(q), *t).columns;
             if columns.len() > 0 {
                 columns[0].1
             } else {
@@ -312,7 +355,15 @@ pub(super) open spec fn type_of(q: Asked, e: Expr) -> Type
             None => Type::Unknown,
         },
         Says::Dynamic(_) => Type::Dyn,
-        Says::Side(..) | Says::Star | Says::Unread(_) => Type::Unknown,
+        Says::Side(left, name) => if q.sides.dom().contains(left) {
+            match found(q.sides[left].columns, name@) {
+                Some(ty) => ty,
+                None => Type::Unknown,
+            }
+        } else {
+            Type::Unknown
+        },
+        Says::Star | Says::Unread(_) => Type::Unknown,
     }
 }
 
@@ -789,8 +840,29 @@ pub(super) open spec fn plain(q: Asked, e: Expr) -> Comes
             written_here(q, *a),
             name@,
         ),
-        // `join`'s meaning reads the sides.
-        Says::Side(..) => anything(),
+        // "`$left.a`, `$right.a`": the column of the row of that side. Kusto
+        // refuses them outside a `join`'s or a `lookup`'s `on` (the join
+        // operator's page: "denoted as `$left`").
+        Says::Side(left, name) => if q.sides.dom().contains(left) {
+            let side = q.sides[left];
+            let at = Asked {
+                row: side.row,
+                columns: side.columns,
+                open: side.open,
+                stored: side.stored,
+                ..q
+            };
+            match found(side.columns, name@) {
+                Some(ty) => read(at, name@, ty),
+                None => if side.open {
+                    read(at, name@, Type::Unknown)
+                } else {
+                    anything()
+                },
+            }
+        } else {
+            anything()
+        },
         Says::Index(a, at) => {
             let element = values::indexed(
                 value(q, *a),
@@ -806,20 +878,29 @@ pub(super) open spec fn plain(q: Asked, e: Expr) -> Comes
             }
         },
         Says::Call(_) => call(q, e),
-        Says::Scalar(t) => values::scalar_of((q.tables)(*t)),
+        // "`toscalar`" of rows that no row of the stage around it reads.
+        Says::Scalar(t) => values::scalar_of(tables::tabled(outside(q), *t)),
         Says::Name(n) => match found(q.columns, n.text@) {
             Some(ty) => read(q, n.text@, ty),
             None => match n.stands {
                 Stands::Let(l) => match l.of {
                     Of::Value(v) => value(outside(q), v),
+                    // "A query parameter": the value the run is given, which
+                    // the query does not say.
+                    Of::Unset(_) => values::by_box(q, n.text@, Seq::empty()),
+                    // Kusto refuses a table, or a function, where a value
+                    // stands ("tabular expression is not expected"; the `let`
+                    // statement's page).
                     _ => anything(),
                 },
                 Stands::Given(k) => if q.given.dom().contains(k as nat) {
                     match q.given[k as nat] {
                         Bound::Value(may, _) => may,
+                        // Kusto refuses rows where a value stands, as above.
                         Bound::Table(_) => anything(),
                     }
                 } else {
+                    // Nothing gives it: no query reads it so.
                     anything()
                 },
                 Stands::Nothing => if q.open {
@@ -829,18 +910,24 @@ pub(super) open spec fn plain(q: Asked, e: Expr) -> Comes
                 },
             },
         },
+        // A literal whose value nothing here reads is KQL's to say: the box
+        // of a literal, asked of its text.
         Says::Literal(literal) => match literal.value {
             Some((c, _)) => match values::written(c) {
                 Some(v) => just(v),
-                None => anything(),
+                None => values::by_box(q, "literal"@, seq![just(Value::Str(literal.strings@))]),
             },
-            None => anything(),
+            None => values::by_box(q, "literal"@, seq![just(Value::Str(literal.strings@))]),
         },
         Says::Dynamic(c) => match values::written(c) {
             Some(v) => values::either_revived(just(v)),
-            None => anything(),
+            None => values::by_box(q, "dynamic"@, Seq::empty()),
         },
-        Says::Star | Says::Unread(_) => anything(),
+        // Kusto refuses `*` as a value: only a search, `* has …` and their
+        // like ([`texts::star`]) and a call's `*` (`Argument::Star`) read it.
+        Says::Star => anything(),
+        // One that no page here says: KQL's, the box of its name.
+        Says::Unread(name) => values::by_box(q, name@, Seq::empty()),
     }
 }
 
@@ -868,7 +955,9 @@ pub(super) open spec fn chain(q: Asked, e: Expr, n: nat) -> Comes
 
 // ------------------------------------------------------------------ sets
 /// The table that a member of a set names, if it names one.
-pub(super) open spec fn table_named(q: Asked, x: Expr) -> Option<Tabled> {
+pub(super) open spec fn table_named(q: Asked, x: Expr) -> Option<Tabled>
+    decreases x, 0nat, 0nat,
+{
     match x.says {
         Says::Name(n) => if found(q.columns, n.text@) is Some {
             None
@@ -883,7 +972,7 @@ pub(super) open spec fn table_named(q: Asked, x: Expr) -> Option<Tabled> {
                     None
                 },
                 Stands::Let(l) => match l.of {
-                    Of::Table(t) => Some((q.tables)(t)),
+                    Of::Table(t) => Some(tables::tabled(outside(q), t)),
                     _ => None,
                 },
                 Stands::Nothing => None,
@@ -905,7 +994,7 @@ pub(super) open spec fn members(q: Asked, e: Expr) -> texts::Members
             } else {
                 texts::listed_members(member_values(q, e), member_kinds(q, e))
             },
-            Set::Table(t) => texts::column_members((q.tables)(*t)),
+            Set::Table(t) => texts::column_members(tables::tabled(outside(q), *t)),
         },
         _ => |m: Fate<Seq<texts::Member>>| true,
     }
@@ -1053,6 +1142,8 @@ pub(super) open spec fn call(q: Asked, e: Expr) -> Comes
                 ),
                 _ => anything(),
             },
+            // "An aggregate … of the rows of its group", in `summarize`.
+            None if q.group is Some && tables::grouped::is_aggregate(c.name@) => tables::grouped::aggregate(q, e),
             None => {
                 let args = arguments(q, e);
                 let types = argument_types(q, e);
@@ -1161,49 +1252,59 @@ pub(super) open spec fn bound(q: Asked, e: Expr, n: nat) -> Map<nat, Bound>
     decreases e, 0nat, 2nat, n,
 {
     match e.says {
-        Says::Call(c) => match c.stands {
-            Stands::Let(l) => match l.of {
-                Of::Function(f) => if 0 < n <= f.takes@.len() {
-                    let p = f.takes@[n - 1];
-                    let at = if n - 1 < positional(c.args@, 0) {
-                        Some((n - 1) as nat)
-                    } else {
-                        named(c.args@, p.name@, 0)
-                    };
-                    let (may, from) = match at {
-                        Some(i) => if i < c.args@.len() {
-                            (
-                                argument(q, e, i as int),
-                                match c.args@[i as int] {
-                                    Argument::Of(a) => type_of(q, a),
-                                    Argument::Named(_, Some(a), _) => type_of(q, a),
-                                    _ => Type::Unknown,
-                                },
-                            )
-                        } else {
-                            (anything(), Type::Unknown)
-                        },
-                        None => match p.default {
-                            Some(d) => (value(outside(q), d), type_of(outside(q), d)),
-                            None => (anything(), Type::Unknown),
-                        },
-                    };
-                    let to = match p.ty {
-                        Some(ty) => ty,
-                        None => from,
-                    };
-                    bound(q, e, (n - 1) as nat).insert(
-                        p.number as nat,
-                        if p.is_table {
-                            Bound::Value(anything(), Type::Unknown)
-                        } else {
-                            Bound::Value(values::converted(q, may, from, to), to)
-                        },
-                    )
+        Says::Call(c) => bound_call(q, c, n, 0),
+        _ => q.given,
+    }
+}
+
+/// The same of a call whose arguments stand `shift` places later than the
+/// parameters they are for: `T | invoke f(a)` gives `f` the rows before it
+/// first, and `a` second.
+pub(super) open spec fn bound_call(q: Asked, c: Call, n: nat, shift: nat) -> Map<nat, Bound>
+    decreases c, 1nat, n,
+{
+    match c.stands {
+        Stands::Let(l) => match l.of {
+            Of::Function(f) => if shift < n <= f.takes@.len() {
+                let p = f.takes@[n - 1];
+                let k = (n - 1 - shift) as nat;
+                let at = if k < positional(c.args@, 0) {
+                    Some(k)
                 } else {
-                    q.given
-                },
-                _ => q.given,
+                    named(c.args@, p.name@, 0)
+                };
+                let (may, from) = match at {
+                    Some(i) => if i < c.args@.len() {
+                        match c.args@[i as int] {
+                            Argument::Of(a) => (value(q, a), type_of(q, a)),
+                            Argument::Named(_, Some(a), _) => (value(q, a), type_of(q, a)),
+                            _ => (anything(), Type::Unknown),
+                        }
+                    } else {
+                        (anything(), Type::Unknown)
+                    },
+                    None => match p.default {
+                        Some(d) => (value(outside(q), d), type_of(outside(q), d)),
+                        // Kusto refuses a call without an argument that has
+                        // no default.
+                        None => (anything(), Type::Unknown),
+                    },
+                };
+                let to = match p.ty {
+                    Some(ty) => ty,
+                    None => from,
+                };
+                bound_call(q, c, (n - 1) as nat, shift).insert(
+                    p.number as nat,
+                    if p.is_table {
+                        // Rows: those of the table its argument names.
+                        Bound::Table(tables::table_argument(q, c, at, p.name@))
+                    } else {
+                        Bound::Value(values::converted(q, may, from, to), to)
+                    },
+                )
+            } else {
+                q.given
             },
             _ => q.given,
         },
