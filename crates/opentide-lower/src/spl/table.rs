@@ -1,14 +1,39 @@
 //! What is known of the rows between two stages.
+//!
+//! What is proved: the term that reads a field has the value that
+//! `meaning::field` says the field holds, and what is said of a column is what
+//! `meaning::known_of` says of it.
 
-use std::collections::BTreeMap;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Text, Value, column as column_at, one as alone};
+use vstd::prelude::*;
 
+use super::columns::Columns;
+#[cfg(verus_keep_ghost)]
+use super::meaning::{self, Layout};
+#[cfg(verus_keep_ghost)]
+use crate::cast::as_kind;
+pub(super) use crate::cast::{moment, number, seconds};
+use crate::esql::value::stored;
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{Choice, Constant, Order, Plan, Term};
+#[cfg(verus_keep_ghost)]
+use crate::made::{plainly, says_term};
 use crate::profile::Profile;
-use crate::words::{As, Dir, Place};
+#[cfg(verus_keep_ghost)]
+use crate::told::{gives, lemma_plain_gives, worth};
+use crate::words::{Dir, Place};
 
 /// What a value is, as far as the search's text says.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Kind {
+pub enum Kind {
     /// A field of an event: a text, read as a number where it is one.
     Text,
     /// A number.
@@ -20,8 +45,10 @@ pub(super) enum Kind {
 }
 
 /// A column.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Column {
+pub struct Column {
     pub kind: Kind,
     /// Whether it may have several values.
     pub list: bool,
@@ -30,12 +57,53 @@ pub(super) struct Column {
     pub evaluated: bool,
 }
 
+verus! {
+
+/// Of a field nothing is known.
+pub open spec fn any_text() -> Column {
+    Column { kind: Kind::Text, list: true, evaluated: false }
+}
+
+/// One value of a kind.
+pub open spec fn one_of(kind: Kind) -> Column {
+    Column { kind, list: false, evaluated: false }
+}
+
+impl Table {
+    /// What it says of the columns, where these names stand for elements.
+    pub open spec fn layout(self, elements: Map<Text, Text>) -> Layout {
+        Layout { known: self.columns.known(), closed: self.closed, clock: self.clock, elements }
+    }
+}
+
+/// The time that a column of a kind holds: a number is one of seconds.
+pub open spec fn time_in(kind: Kind, v: Value) -> Value {
+    if kind is Time {
+        v
+    } else {
+        as_kind(v, crate::words::Kind::Time, Some(1_000_000_000int))
+    }
+}
+
+/// Whether a term reads this column of the row, wherever it stands.
+pub open spec fn reads(of: Term, name: Text) -> bool {
+    &&& plainly(of.formal())
+    &&& forall|w: World, at: Scope| #[trigger]
+        worth(w, of, at, alone(column_at(Value::Map(at.row), name)))
+}
+
+} // verus!
+
+#[verus_verify]
 impl Column {
+    /// Of a field nothing is known.
+    #[verus_spec(ensures Self::TEXT == any_text())]
     pub(super) const TEXT: Self = Self {
         kind: Kind::Text,
         list: true,
         evaluated: false,
     };
+    #[verus_spec(r => ensures r == one_of(kind))]
     pub(super) const fn one(kind: Kind) -> Self {
         Self {
             kind,
@@ -46,8 +114,10 @@ impl Column {
 }
 
 /// What `_time` is.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Clock {
+pub enum Clock {
     /// The event's own.
     Own,
     /// A column, if there is one.
@@ -57,7 +127,8 @@ pub(super) enum Clock {
 }
 
 /// The order rows run in.
-pub(super) enum Running {
+#[verus_verify]
+pub enum Running {
     /// By these keys; `true` is descending.
     By(Vec<(Term, bool)>),
     /// Nobody says.
@@ -65,21 +136,28 @@ pub(super) enum Running {
 }
 
 /// The rows after a stage.
-pub(super) struct Table {
+#[verus_verify]
+pub struct Table {
     pub plan: Plan,
-    pub columns: BTreeMap<String, Column>,
+    pub columns: Columns,
     /// Whether it has no other column.
     pub closed: bool,
     pub clock: Clock,
     pub order: Running,
 }
 
+#[verus_verify]
 impl Table {
     /// Before the first stage.
+    #[verus_spec(r =>
+        ensures
+            r.columns.known() == Map::<Text, Column>::empty(),
+            r.closed && r.clock is Gone && r.order is Unknown,
+    )]
     pub(super) fn nothing() -> Self {
         Self {
             plan: Plan::values(Vec::new(), Vec::new()),
-            columns: BTreeMap::new(),
+            columns: Columns::new(),
             closed: true,
             clock: Clock::Gone,
             order: Running::Unknown,
@@ -87,21 +165,32 @@ impl Table {
     }
 
     /// The events of a source, newest first.
+    #[verus_spec(r =>
+        ensures
+            r.plan == plan && r.columns.known() == Map::<Text, Column>::empty(),
+            !r.closed && r.clock is Own,
+            r.order matches Running::By(keys) && keys@.len() == 1 && keys@[0].1 && reads(keys@[0].0, "$time"@),
+    )]
     pub(super) fn events(plan: Plan) -> Self {
         Self {
             plan,
-            columns: BTreeMap::new(),
+            columns: Columns::new(),
             closed: false,
             clock: Clock::Own,
-            order: Running::By(vec![(Term::field("$time", None), true)]),
+            order: Running::By(vec![(read_column("$time"), true)]),
         }
     }
 
     /// Rows of which nothing is known.
+    #[verus_spec(r =>
+        ensures
+            r.plan == plan && r.columns.known() == Map::<Text, Column>::empty(),
+            !r.closed && r.clock is Column && r.order is Unknown,
+    )]
     pub(super) fn unknown(plan: Plan) -> Self {
         Self {
             plan,
-            columns: BTreeMap::new(),
+            columns: Columns::new(),
             closed: false,
             clock: Clock::Column,
             order: Running::Unknown,
@@ -109,8 +198,12 @@ impl Table {
     }
 
     /// Rows with these columns.
-    // unproved(pending #5244)
-    pub(super) fn of(plan: Plan, columns: BTreeMap<String, Column>, order: Running) -> Self {
+    #[verus_spec(r =>
+        ensures
+            r.plan == plan && r.columns == columns && r.order == order && r.closed,
+            r.clock == if columns.known().contains_key("_time"@) { Clock::Column } else { Clock::Gone },
+    )]
+    pub(super) fn of(plan: Plan, columns: Columns, order: Running) -> Self {
         let clock = if columns.contains_key("_time") {
             Clock::Column
         } else {
@@ -126,6 +219,13 @@ impl Table {
     }
 
     /// The same, with another plan.
+    #[verus_spec(r =>
+        requires
+            call_requires(make, (self.plan,)),
+        ensures
+            call_ensures(make, (self.plan,), r.plan),
+            r.columns == self.columns && r.closed == self.closed && r.clock == self.clock && r.order == self.order,
+    )]
     pub(super) fn with(self, make: impl FnOnce(Plan) -> Plan) -> Self {
         Self {
             plan: make(self.plan),
@@ -134,69 +234,121 @@ impl Table {
     }
 
     /// What is known of a column.
-    // unproved(pending #5244)
+    #[verus_spec(r =>
+        ensures
+            r == meaning::known_of(self.layout(Map::empty()), name@),
+    )]
     pub(super) fn column(&self, name: &str) -> Column {
-        match (name, self.clock) {
-            ("_time", Clock::Own) => return Column::one(Kind::Time),
-            ("_indextime", _) if !self.columns.contains_key(name) && !self.closed => {
-                return Column::one(Kind::Time);
-            }
-            _ => {}
+        let own_time = name == "_time" && matches!(self.clock, Clock::Own);
+        if own_time || self.is_arrival(name) {
+            return Column::one(Kind::Time);
         }
-        self.columns.get(name).copied().unwrap_or(Column::TEXT)
+        match self.columns.get(name) {
+            Some(column) => column,
+            None => Column::TEXT,
+        }
+    }
+
+    /// Whether it is still the time at which the event was indexed.
+    #[verus_spec(r =>
+        ensures
+            r == meaning::is_arrival(self.layout(Map::empty()), name@),
+    )]
+    fn is_arrival(&self, name: &str) -> bool {
+        name == "_indextime" && !self.closed && !self.columns.contains_key(name)
     }
 
     /// Whether rows may have it.
-    // unproved(pending #5244)
+    #[verus_spec(r =>
+        ensures
+            r == meaning::may_have(self.layout(Map::empty()), name@),
+    )]
     pub(super) fn may_have(&self, name: &str) -> bool {
         !self.closed
             || self.columns.contains_key(name)
-            || (name == "_time" && self.clock == Clock::Own)
+            || (name == "_time" && matches!(self.clock, Clock::Own))
     }
 
     /// The term that reads a column.
-    // unproved(pending #5244)
+    #[verus_spec(r =>
+        ensures
+            reads(r, meaning::place_of(self.layout(Map::empty()), name@)),
+    )]
     pub(super) fn read(&self, name: &str) -> Term {
-        match name {
-            "_time" if self.clock == Clock::Own => Term::field("$time", None),
-            "_indextime" if !self.closed && !self.columns.contains_key(name) => {
-                Term::field("$arrived", None)
-            }
-            _ => Term::field(&own(name), None),
+        if name == "_time" && matches!(self.clock, Clock::Own) {
+            read_column("$time")
+        } else if self.is_arrival(name) {
+            read_column("$arrived")
+        } else {
+            read_column(&own(name))
         }
     }
 
     /// The time a row has, for what goes by time.
-    // unproved(pending #5244)
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Some(time) => match self.clock {
+                    Clock::Own => reads(time, "$time"@),
+                    Clock::Column => plainly(time.formal()) && forall|w: World, at: Scope| #[trigger] worth(w, time, at, time_in(meaning::known_of(self.layout(Map::empty()), "_time"@).kind, alone(column_at(Value::Map(at.row), "_time"@)))),
+                    Clock::Gone => false,
+                },
+                None => self.clock is Gone,
+            },
+    )]
     pub(super) fn time(&self) -> Option<Term> {
         match self.clock {
-            Clock::Own => Some(Term::field("$time", None)),
-            Clock::Column if self.column("_time").kind == Kind::Time => {
-                Some(Term::field("_time", None))
+            Clock::Own => Some(read_column("$time")),
+            Clock::Column => {
+                let read = read_column("_time");
+                let known = self.column("_time");
+                proof_decl! { let ghost column = read; }
+                let time = if matches!(known.kind, Kind::Time) {
+                    read
+                } else {
+                    moment(read)
+                };
+                proof! {
+                    assert forall|w: World, at: Scope| #[trigger] worth(w, time, at, time_in(known.kind, alone(column_at(Value::Map(at.row), "_time"@)))) by {
+                        assert(worth(w, column, at, alone(column_at(Value::Map(at.row), "_time"@))));
+                    }
+                }
+                Some(time)
             }
-            Clock::Column => Some(moment(Term::field("_time", None))),
             Clock::Gone => None,
         }
     }
 
     /// A column a stage sets.
-    // unproved(pending #5244)
+    #[verus_spec(
+        ensures
+            final(self).plan == old(self).plan && final(self).order == old(self).order && final(self).closed == old(self).closed,
+            final(self).columns.known() == old(self).columns.known().insert(name@, column),
+            final(self).clock == if name@ == "_time"@ { Clock::Column } else { old(self).clock },
+    )]
     pub(super) fn set(&mut self, name: &str, column: Column) {
         if name == "_time" {
             self.clock = Clock::Column;
         }
-        self.columns.insert(name.to_owned(), column);
+        self.columns.insert(name, column);
     }
 
     /// A column a stage takes away.
-    // unproved(pending #5244)
+    #[verus_spec(
+        ensures
+            final(self).plan == old(self).plan && final(self).order == old(self).order && final(self).closed == old(self).closed,
+            final(self).columns.known() == old(self).columns.known().remove(name@),
+            final(self).clock == if name@ == "_time"@ { Clock::Gone } else { old(self).clock },
+    )]
     pub(super) fn unset(&mut self, name: &str) {
         if name == "_time" {
             self.clock = Clock::Gone;
         }
         self.columns.remove(name);
     }
+}
 
+impl Table {
     /// The order it runs in, for the node that reads it.
     // unproved(pending #5244)
     pub(super) fn running(&self, profile: &Profile) -> Choice<Order> {
@@ -216,14 +368,25 @@ impl Table {
     }
 }
 
-/// A field's name as a module writes it: a `$` at its start is twice there.
-// unproved(pending #5244)
-pub(super) fn own(name: &str) -> String {
-    if name.starts_with('$') {
-        format!("${name}")
-    } else {
-        name.to_owned()
+/// The term that reads a column of the row.
+#[verus_spec(r => ensures reads(r, name@))]
+fn read_column(name: &str) -> Term {
+    let r = Term::field(name, None);
+    proof! {
+        assert forall|w: World, at: Scope| #[trigger] worth(w, r, at, alone(column_at(Value::Map(at.row), name@))) by {
+            let v = alone(column_at(Value::Map(at.row), name@));
+            assert forall|x: opentide_semantics::module::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, at, v) by {
+                lemma_plain_gives(w, x, at, v);
+            }
+        }
     }
+    r
+}
+
+/// A field's name as a module writes it: a `$` at its start is twice there.
+#[verus_spec(r => ensures r@ == meaning::column_of(name@))]
+pub(super) fn own(name: &str) -> String {
+    stored(name)
 }
 
 /// An order with what lacks a key last.
@@ -236,25 +399,6 @@ pub(super) fn ordered(keys: impl Iterator<Item = (Term, bool)>) -> Order {
         })
         .collect(),
     )
-}
-
-/// The time so many seconds are.
-pub(super) fn moment(of: Term) -> Term {
-    Term::call("cast", vec![of])
-        .with("to", As::Time)
-        .with("unit", "1s")
-}
-
-/// The seconds a time is.
-pub(super) fn seconds(of: Term) -> Term {
-    Term::call("cast", vec![of])
-        .with("to", "real")
-        .with("unit", "1s")
-}
-
-/// A number, or nothing.
-pub(super) fn number(of: Term) -> Term {
-    Term::call("cast", vec![of]).with("to", "real")
 }
 
 /// A whole number.

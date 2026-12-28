@@ -1690,6 +1690,7 @@ pub proof fn lemma_lasting(d: Duration, c: means::Choice<int>)
 {
     letters!["value" "from" "open"];
     reveal(form::lasting);
+    reveal(form::a_length);
     reveal(form::a_duration);
     lemma_length(d.0 as int);
     assert forall|who: From| form::lasting(#[trigger] by_whom(d.formal(), who)) == Some(c) implies c

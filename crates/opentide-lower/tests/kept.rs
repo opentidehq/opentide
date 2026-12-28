@@ -653,6 +653,7 @@ fn an_eql_part_no_module_says_is_a_box() {
         "not ((a == 1 and b == 2) == true)".to_owned(),
         format!("{either} and (a == 1 or n == 4)"),
         format!("1 < 2 and {either}"),
+        format!("1.50 == 1.5 and {either}"),
         format!("{either} and true"),
         format!("{either} and ?z != 1"),
         format!("{either} and not ?z == 1"),
@@ -727,10 +728,83 @@ fn an_eql_part_no_module_says_is_a_box() {
         ("s regex~ \"İ.?\"".to_owned(), true),
         ("s regex~ (\"\", \"zz[q-r]\")".to_owned(), true),
         ("s regex~ (\"y\", \"zz[q-r]\")".to_owned(), false),
+        ("a / 0 == 1".to_owned(), true),
+        ("a / 0.0 == 1".to_owned(), true),
+        ("a / 2 == 1".to_owned(), false),
         (sum(32), false),
         (sum(33), true),
     ] {
         let module = lower("eql", &format!("any where {condition}"))
+            .module
+            .write();
+        assert_eq!(module.contains(r#""box""#), boxed, "{condition}: {module}");
+    }
+}
+
+/// In an `or` Elasticsearch makes `==` of a list of one, and a list of two `==`: a list
+/// alone is rounded.
+#[test]
+fn an_eql_list_that_may_be_no_list_is_a_box() {
+    for (condition, boxed) in [
+        ("length(s) in (1.5) or n == 2", true),
+        ("length(s) in (1.4) or n == 2", true),
+        ("length(s) in (1.5) and n == 2", false),
+        ("length(s) in (1.5, 7) or n == 2", false),
+        ("length(s) in (1.5, 1.5) or n == 2", true),
+        ("length(s) in (2) or n == 2", false),
+        ("(-length(s)) in (0.0) or n == 2", true),
+        ("(-length(s)) in (0) or n == 2", false),
+        ("(-length(s)) in (2.0) or n == 2", false),
+        ("(-length(s)) == 0.0 or n == 2", false),
+        ("(-length(s)) == 0.0 or (-length(s)) == 9", true),
+        ("(-length(s)) == 1.5 or -length(s) == 9", true),
+        ("(+length(s)) == 1.5 or length(s) == 9", true),
+        ("length(s) in (-0.0) or n == 2", true),
+        ("length(s) == 1.5 or length(s) == 9", true),
+        ("9 == length(s) or 1.5 == length(s)", true),
+        ("length(s) == 1.5 or length(s) in (9)", true),
+        ("length(s) == 1.5 or length(k) == 9", false),
+        ("length(s) == 1.5 and length(s) == 9", false),
+        ("length(s) == 2 or length(s) == 9", false),
+        ("not (length(s) != 1.5 and length(s) != 9)", true),
+        (
+            "(length(s) != 1.5 and n == 9) == false or length(s) == 9",
+            true,
+        ),
+        ("(length(s) != 1.5 and length(s) != 9) == false", true),
+        ("n * 1 == 1.5 or n * 1 == 9", true),
+        ("-(length(s)) == 0 * 0.3", true),
+        ("-(length(s)) == 1 * 0.3", false),
+        ("-(length(s)) == 0 * 3", false),
+    ] {
+        let module = lower("eql", &format!("any where {condition}"));
+        let module = module.module.write();
+        assert_eq!(module.contains(r#""box""#), boxed, "{condition}: {module}");
+    }
+}
+
+/// The index rounds a literal beside a `float`, and a sign before the field goes over to it.
+#[test]
+fn an_eql_float_beside_what_is_computed_is_a_box() {
+    let context = opentide_lower::eql::Context {
+        indices: &["logs-*"],
+        ..Default::default()
+    };
+    for (condition, boxed) in [
+        ("event.risk_score == 0.1 + 0.2", true),
+        ("-event.risk_score == 0.1 + 0.2", true),
+        ("event.risk_score == 1 + 2", false),
+        ("event.risk_score * 1 == 0.1 + 0.2", false),
+        (
+            "gen_ai.request.temperature * 49 == 1 or gen_ai.request.temperature * 49 == 3",
+            true,
+        ),
+        ("gen_ai.request.temperature * 49 == 1 or n == 3", false),
+        ("(-(event.risk_score * 0)) in (0) or n == 3", true),
+    ] {
+        let query = format!("any where {condition}");
+        let module = opentide_lower::eql::lower(&query, context)
+            .unwrap_or_else(|e| panic!("{e}"))
             .module
             .write();
         assert_eq!(module.contains(r#""box""#), boxed, "{condition}: {module}");
@@ -806,8 +880,8 @@ fn an_eql_step_that_keeps_its_or_is_no_box() {
     }
 }
 
-/// Of a `double` that a negative number takes a factor of, Elasticsearch asks for
-/// minus zero, and of one that divides, the wrong side: those are boxes.
+/// Of a `double` that divides, Elasticsearch asks for the wrong side, and a zero
+/// that is worked out is not told from minus zero: those are boxes.
 #[test]
 fn an_eql_factor_of_a_double_is_a_box_where_no_module_says_it() {
     let context = opentide_lower::eql::Context {
@@ -815,9 +889,22 @@ fn an_eql_factor_of_a_double_is_a_box_where_no_module_says_it() {
         ..Default::default()
     };
     for (condition, boxed) in [
-        ("event.risk_score * -1 == 0", true),
-        ("event.risk_score / -3 != 0", true),
-        ("-event.risk_score * 49 < 0", true),
+        ("event.risk_score * -1 == 0", false),
+        ("event.risk_score / -3 != 0", false),
+        ("-event.risk_score * 49 < 0", false),
+        ("event.risk_score * 0 == 1 - 1", true),
+        ("event.risk_score * 0 == 60 * 60", false),
+        ("event.risk_score == 0.1 + 0.2", true),
+        ("event.risk_score == 1 + 2", false),
+        ("event.risk_score * 1 == 0.0 * -1", true),
+        ("event.risk_score == -0.0", false),
+        // The mapping of these says which number a literal is beside them.
+        ("custom.field == -0.0", true),
+        ("custom.field in (-0.0, 1)", true),
+        ("(custom.field * 1) in (0.3)", true),
+        ("(custom.field * 1) in (3.0)", false),
+        ("(custom.field * 1.0) in (0.3)", false),
+        ("(custom.field * event.risk_score) in (0.3)", true),
         ("2 / event.risk_score < 4", true),
         ("event.risk_score * (48 + 1) == 1", true),
         ("event.risk_score * 49 == 0", false),
