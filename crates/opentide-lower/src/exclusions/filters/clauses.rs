@@ -46,7 +46,7 @@ use crate::index::{Val, any_of, element, equal, some_is, test};
 #[cfg(verus_keep_ghost)]
 use crate::index::{each_is, lemma_either};
 #[cfg(verus_keep_ghost)]
-use crate::indexed::{Stands, all_stand, some_value, stands, text_of};
+use crate::indexed::{Stands, all_stand, boolean_in, some_value, stands, text_of};
 #[cfg(verus_keep_ghost)]
 use crate::kuery::meaning::{
     a_word, column_of, constant, kind, like_word, literal_of, never_in_a_word, odd_address,
@@ -89,6 +89,10 @@ impl Clauses {
                 admits(w.module, w.env) && short(*of, depth as nat) ==> true_when(w, p, at, meaning::holds(asked_of(w, self.lucene, self.ecs, at.row), *of)),
         decreases depth, 0nat,
     )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the proof of each shape stands with it"
+    )]
     pub(super) fn clause(&self, of: &Filter, depth: usize) -> Option<Predicate> {
         let (name, body) = only(of)?;
         if kuery::same(name, "bool") {
@@ -128,9 +132,7 @@ impl Clauses {
                 let mut made = made?;
                 proof_decl! { let ghost given = made@; }
                 let r = if made.len() == 1 {
-                    let one = made.pop();
-                    let Some(one) = one else { return None };
-                    one
+                    made.pop()?
                 } else if made.is_empty() {
                     Predicate::literal(Truth::True)
                 } else {
@@ -143,7 +145,9 @@ impl Clauses {
                         let q = asked_of(w, self.lucene, self.ecs, at.row);
                         let hold = Seq::new(all@.len(), |i: int| meaning::holds(q, all@[i]));
                         assert forall|i: int| 0 <= i < given.len() implies true_when(w, #[trigger] given[i], at, hold[i]) by {
-                            assert(short(all@[i], (depth - 1) as nat));
+                            assert(short(*of, depth as nat));
+                            assert(meaning::filter_of(*of) == Some(all@));
+                            assert(short(meaning::filter_of(*of)->0[i], (depth - 1) as nat));
                         }
                         meaning::lemma_filter(q, *of);
                         assert(meaning::holds(q, *of) == forall|i: int| 0 <= i < hold.len() ==> hold[i]) by {
@@ -212,7 +216,9 @@ impl Clauses {
                         let q = asked_of(w, self.lucene, self.ecs, at.row);
                         let hold = Seq::new(any@.len(), |i: int| meaning::holds(q, any@[i]));
                         assert forall|i: int| 0 <= i < given.len() implies true_when(w, #[trigger] given[i], at, hold[i]) by {
-                            assert(short(any@[i], (depth - 1) as nat));
+                            assert(short(*of, depth as nat));
+                            assert(meaning::should_of(*of) == Some(any@));
+                            assert(short(meaning::should_of(*of)->0[i], (depth - 1) as nat));
                         }
                         meaning::lemma_should(q, *of);
                         if any@.len() == 0 {
@@ -273,7 +279,7 @@ impl Clauses {
             },
         decreases depth, 1nat,
     )]
-    fn each(&self, all: &Vec<Filter>, depth: usize) -> Option<Vec<Predicate>> {
+    fn each(&self, all: &[Filter], depth: usize) -> Option<Vec<Predicate>> {
         let mut made: Vec<Predicate> = Vec::new();
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -604,9 +610,7 @@ fn members(of: &Filter) -> Option<Vec<(&str, &Filter)>> {
         decreases count - i
     ))]
     while i < count {
-        let Some((name, one)) = object.member_at(i) else {
-            return None;
-        };
+        let (name, one) = object.member_at(i)?;
         all.push((name.as_str(), one));
         i += 1;
     }
@@ -660,7 +664,6 @@ fn is_scalar(of: &Filter) -> bool {
     ensures
         r@ == text_of(meaning::written(*value)),
 )]
-#[expect(clippy::cast_possible_truncation, reason = "no u64 is wider")]
 fn text_of_value(value: &Filter) -> String {
     match value {
         Filter::Str(text) => text.clone(),
@@ -848,6 +851,45 @@ fn token(of: &Term, text: &str, caseless: bool, wild: bool, sent: &str) -> Predi
     }
 }
 
+/// The same with `case_insensitive`, which finds a boolean too.
+#[verus_spec(r =>
+    requires
+        plainly(of.formal()),
+    ensures
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) ==> true_when(w, r, at, meaning_any_case(w, v, text@)),
+)]
+fn any_case(of: &Term, text: &str) -> Predicate {
+    let kept = same(of, text, true);
+    let is = if kuery::same(text, "true") {
+        Some(true)
+    } else if kuery::same(text, "false") {
+        Some(false)
+    } else {
+        None
+    };
+    let Some(is) = is else {
+        return kept;
+    };
+    let boolean = same_boolean(of, is);
+    proof_decl! { let ghost given = seq![kept, boolean]; }
+    let r = any_of(vec![kept, boolean]);
+    proof! {
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) implies true_when(w, r, at, meaning_any_case(w, v, text@)) by {
+            let a = meaning_same(w, v, text@, true);
+            let b = one_meets(w.env, w.module.tokenizers, means::Op::Eq, opentide_semantics::words::Case::Exact, v, seq![Value::Bool(is)]);
+            let hold = seq![a, b];
+            assert((exists|i: int| 0 <= i < hold.len() && hold[i]) == (a || b)) by {
+                assert(hold[0] == a && hold[1] == b);
+            }
+            assert(meaning_any_case(w, v, text@) == (a || b));
+            assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, at, a || b) by {
+                lemma_one_of_tells(w, p, given, at, hold);
+            }
+        }
+    }
+    r
+}
+
 /// `term` of a field that keeps its values whole and whose type nobody gave.
 #[verus_spec(r =>
     requires
@@ -861,35 +903,12 @@ fn token(of: &Term, text: &str, caseless: bool, wild: bool, sent: &str) -> Predi
 )]
 fn any_term(of: &Term, value: &Filter, text: &str, caseless: bool) -> Predicate {
     if caseless {
-        let kept = same(of, text, true);
-        let is = if kuery::same(text, "true") {
-            Some(true)
-        } else if kuery::same(text, "false") {
-            Some(false)
-        } else {
-            None
-        };
-        let Some(is) = is else {
-            return kept;
-        };
-        // A boolean is found too.
-        let boolean = same_boolean(of, is);
-        proof_decl! { let ghost given = seq![kept, boolean]; }
-        let r = any_of(vec![kept, boolean]);
+        let r = any_case(of, text);
         proof! {
             assert forall|w: World, at: Scope, v: Value, q: Asked|
                 #![trigger worth(w, *of, at, v), meaning::any_term(q, v, *value, caseless)]
-                admits(w.module, w.env) && q.env == w.env && q.own == w.module.tokenizers && small(*value) && worth(w, *of, at, v) implies true_when(w, r, at, meaning::any_term(q, v, *value, caseless)) by {
-                let a = meaning_same(w, v, text@, true);
-                let b = one_meets(w.env, w.module.tokenizers, means::Op::Eq, opentide_semantics::words::Case::Exact, v, seq![Value::Bool(is)]);
-                let hold = seq![a, b];
-                assert((exists|i: int| 0 <= i < hold.len() && hold[i]) == (a || b)) by {
-                    assert(hold[0] == a && hold[1] == b);
-                }
-                assert(meaning::any_term(q, v, *value, caseless) == (a || b));
-                assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, at, a || b) by {
-                    lemma_one_of_tells(w, p, given, at, hold);
-                }
+                q.env == w.env && q.own == w.module.tokenizers && worth(w, *of, at, v) implies true_when(w, r, at, meaning::any_term(q, v, *value, caseless)) by {
+                assert(meaning::any_term(q, v, *value, caseless) == meaning_any_case(w, v, text@));
             }
         }
         return r;
@@ -961,7 +980,7 @@ fn literal_for(value: &Filter, ty: Ty) -> Option<(Literal, Vec<Reading>)> {
     ensures
         forall|ss: Seq<Stands>| #[trigger] all_stand(all@, ss) ==> r == exists|i: int| 0 <= i < ss.len() && ((#[trigger] ss[i]) is Unread || ss[i] is Moment),
 )]
-fn only_the_index(all: &Vec<Reading>) -> bool {
+fn only_the_index(all: &[Reading]) -> bool {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -1125,7 +1144,7 @@ fn single(c: char) -> String {
     ensures
         r == exists|i: int| 0 <= i < parts(all@).len() && (#[trigger] parts(all@)[i]) is One,
 )]
-fn has_one(all: &Vec<Mark>) -> bool {
+fn has_one(all: &[Mark]) -> bool {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -1183,7 +1202,7 @@ fn dangles(pattern: &str) -> bool {
         deep(r@) == meaning::between_runs(parts(all@)),
         r@.len() >= 1,
 )]
-fn pieces(all: &Vec<Mark>) -> Vec<String> {
+fn pieces(all: &[Mark]) -> Vec<String> {
     let mut out: Vec<String> = vec![String::new()];
     let mut i = 0;
     proof! {
@@ -1239,7 +1258,7 @@ fn pieces(all: &Vec<Mark>) -> Vec<String> {
     ensures
         forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) ==> true_when(w, r, at, meaning::whole_like(v, pattern@, caseless)),
 )]
-fn whole_like(of: &Term, all: &Vec<Mark>, pattern: &str, caseless: bool) -> Predicate {
+fn whole_like(of: &Term, all: &[Mark], pattern: &str, caseless: bool) -> Predicate {
     if pattern.chars().next().is_none() {
         let r = Predicate::literal(Truth::False);
         proof! {
@@ -1350,7 +1369,7 @@ fn lower_text(text: &str) -> String {
             #![trigger worth(w, *of, at, v)]
             admits(w.module, w.env) && worth(w, *of, at, v) ==> true_when(w, r, at, meaning_token_like(w, v, pattern@, caseless)),
 )]
-fn token_like(of: &Term, texts: &Vec<String>, pattern: &str, caseless: bool) -> Predicate {
+fn token_like(of: &Term, texts: &[String], pattern: &str, caseless: bool) -> Predicate {
     proof_decl! { let ghost all = deep(texts@); }
     proof! { assert(all.len() == texts@.len()); }
     if texts.len() == 1 {
@@ -1382,7 +1401,7 @@ fn token_like(of: &Term, texts: &Vec<String>, pattern: &str, caseless: bool) -> 
     ensures
         r == forall|i: int| 0 <= i < deep(texts@).len() ==> (#[trigger] deep(texts@)[i]).len() == 0,
 )]
-fn are_empty(texts: &Vec<String>) -> bool {
+fn are_empty(texts: &[String]) -> bool {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -1406,7 +1425,7 @@ fn are_empty(texts: &Vec<String>) -> bool {
     ensures
         r == forall|i: int| 0 <= i < deep(texts@).len() ==> meaning::in_token_case(#[trigger] deep(texts@)[i], caseless),
 )]
-fn each_in_token_case(texts: &Vec<String>, caseless: bool) -> bool {
+fn each_in_token_case(texts: &[String], caseless: bool) -> bool {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -1471,6 +1490,18 @@ pub(super) open spec fn short(clause: Filter, depth: nat) -> bool
             None => meaning::leaf_of(clause) matches Some(leaf) ==> small(leaf.value),
         },
     }
+}
+
+/// A text in any case of A to Z, or the boolean that it writes.
+spec fn meaning_any_case(w: World, v: Value, text: Text) -> bool {
+    meaning_same(w, v, text, true) || (boolean_in(text) matches Some(is) && one_meets(
+        w.env,
+        w.module.tokenizers,
+        means::Op::Eq,
+        opentide_semantics::words::Case::Exact,
+        v,
+        seq![Value::Bool(is)],
+    ))
 }
 
 /// What the index says of an event, the name of a field and a text.
