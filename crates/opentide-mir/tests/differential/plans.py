@@ -862,8 +862,10 @@ class Plans:
         }
         if within is not None:
             out["edge"] = g.option(g.pick(["stays", "splits"]), ["stays", "splits"])
-        in_order = True if "pending" in str(out["pick"]) else g.weighted([(3, True), (1, False)])
-        reuse = False if "pending" in str(out["pick"]) else g.weighted([(3, False), (1, True)])
+        # The answer to an open `any` stands in the environment, not in the node.
+        waits_once = pick == "pending" or "pending" in str(out["pick"])
+        in_order = True if waits_once else g.weighted([(3, True), (1, False)])
+        reuse = False if waits_once else g.weighted([(3, False), (1, True)])
         if not in_order or g.chance(0.1):
             out["in_order"] = in_order
         if reuse or g.chance(0.1):

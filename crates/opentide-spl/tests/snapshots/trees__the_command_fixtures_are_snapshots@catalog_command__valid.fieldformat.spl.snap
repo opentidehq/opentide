@@ -1,0 +1,89 @@
+---
+source: crates/opentide-spl/tests/trees.rs
+expression: render(&body(path))
+input_file: crates/testdata/corpus/spl/catalog_command__valid.fieldformat.spl
+---
+SOURCE_FILE@0..144
+  PIPELINE@0..144
+    BARE_SEARCH@0..10
+      FIELD_VALUE@0..10
+        FIELD_REF@0..5
+          IDENTIFIER@0..5
+            IDENT@0..5 "index"
+        EQ@5..6 "="
+        FIELD_VALUE_RHS@6..10
+          IDENTIFIER@6..10
+            IDENT@6..10 "main"
+    WHITESPACE@10..11 " "
+    PIPE@11..12 "|"
+    WHITESPACE@12..13 " "
+    CATALOG_COMMAND@13..61
+      CATALOG_COMMAND_NAME@13..24
+        CATALOG_COMMAND_WORD@13..24 "fieldformat"
+      WHITESPACE@24..25 " "
+      ARGUMENT_LIST@25..61
+        FORMAT_ASSIGNMENT@25..61
+          FORMAT_NAME@25..35
+            IDENT@25..28 "sum"
+            IDENT@28..29 "("
+            IDENT@29..34 "bytes"
+            IDENT@34..35 ")"
+          EQ@35..36 "="
+          FUNCTION_CALL@36..61
+            IDENTIFIER@36..44
+              IDENT@36..44 "tostring"
+            L_PAREN@44..45 "("
+            IDENTIFIER@45..50
+              IDENT@45..50 "bytes"
+            COMMA@50..51 ","
+            WHITESPACE@51..52 " "
+            STR@52..60
+              STRING_TOKEN@52..60 "\"commas\""
+            R_PAREN@60..61 ")"
+    WHITESPACE@61..62 " "
+    PIPE@62..63 "|"
+    WHITESPACE@63..64 " "
+    CATALOG_COMMAND@64..95
+      CATALOG_COMMAND_NAME@64..75
+        CATALOG_COMMAND_WORD@64..75 "fieldformat"
+      WHITESPACE@75..76 " "
+      ARGUMENT_LIST@76..95
+        FORMAT_ASSIGNMENT@76..95
+          FORMAT_NAME@76..87
+            IDENT@76..81 "total"
+            IDENT@81..82 "-"
+            IDENT@82..87 "count"
+          WHITESPACE@87..88 " "
+          EQ@88..89 "="
+          WHITESPACE@89..90 " "
+          BIN_EXPR@90..95
+            IDENTIFIER@90..91
+              IDENT@90..91 "a"
+            DOT@91..92 "."
+            STR@92..95
+              STRING_TOKEN@92..95 "\"%\""
+    WHITESPACE@95..96 " "
+    PIPE@96..97 "|"
+    WHITESPACE@97..98 " "
+    CATALOG_COMMAND@98..117
+      CATALOG_COMMAND_NAME@98..109
+        CATALOG_COMMAND_WORD@98..109 "fieldformat"
+      WHITESPACE@109..110 " "
+      ARGUMENT_LIST@110..117
+        ASSIGNMENT@110..117
+          STR@110..115
+            STRING_TOKEN@110..115 "\"a b\""
+          EQ@115..116 "="
+          NUMBER@116..117
+            NUMBER_TOKEN@116..117 "1"
+    WHITESPACE@117..118 " "
+    PIPE@118..119 "|"
+    WHITESPACE@119..120 " "
+    CATALOG_COMMAND@120..144
+      CATALOG_COMMAND_NAME@120..131
+        CATALOG_COMMAND_WORD@120..131 "fieldformat"
+      WHITESPACE@131..132 " "
+      ARGUMENT_LIST@132..144
+        MACRO_CALL@132..144
+          MACRO_TOKEN@132..144 "`assignment`"
+--

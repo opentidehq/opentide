@@ -56,6 +56,7 @@ use crate::table::{ids_of, line_of, lines_of};
 use crate::units::rows_given;
 #[cfg(verus_keep_ghost)]
 use crate::units::starts;
+use crate::unread::refuse_unread;
 #[cfg(verus_keep_ghost)]
 use crate::value::record_of;
 #[cfg(verus_keep_ghost)]
@@ -440,11 +441,16 @@ pub fn evaluate(m: &Checked, t: &Trace, given: &Environment) -> Result<Vec<Raise
         assert(came.ids() =~= trace_of(*t).events.map_values(|v: Event| v.id));
         assert(given_by(of) == over(given_of(*given), trace_of(*t)));
     }
-    let r = match all_runs(module, &of, &reads, t) {
+    // An unread pattern is said before anything that a row may lack.
+    let patterns = budget::of(given);
+    let r = match refuse_unread(module, &of, &patterns) {
         Err(why) => Err(why),
-        Ok(turns) => match &module.alert {
-            None => of_query(module, &of, t, &turns),
-            Some(rule) => of_rule(module, rule, &of, &reads, t, &turns),
+        Ok(()) => match all_runs(module, &of, &reads, t) {
+            Err(why) => Err(why),
+            Ok(turns) => match &module.alert {
+                None => of_query(module, &of, t, &turns),
+                Some(rule) => of_rule(module, rule, &of, &reads, t, &turns),
+            },
         },
     };
     match r {

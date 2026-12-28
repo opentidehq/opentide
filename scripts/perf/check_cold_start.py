@@ -16,14 +16,20 @@ benchmark budget (`tests/bench/budgets.toml`, whose `[policy]` it reads):
   the slowest is about 1.3 times the fastest here.
 
     check_cold_start.py BUDGETS REPORT_DIR [--policy tests/bench/budgets.toml] [--summary FILE]
+                        [--over FILE]
 
 REPORT_DIR holds one `<id>.json` per scenario, the report `lsp-bench.mjs --out` writes. A
 scenario with no report or no reference, a report with failed runs or another run count than
 the budgets ask for, or a report no scenario names fails too, so that a scenario cannot drop out
 of the gate unnoticed.
 
-Exit status: 0 every scenario within its budget, 1 a scenario failed, 2 usage error or an
-unreadable file.
+One machine can be slower than another of the same CPU model. With `--over FILE`, a run whose
+only failures are p50s over their limits passes: it appends `over=<scenario ids>`, separated by
+commas, to FILE (`$GITHUB_OUTPUT`), and a second machine decides. Any other failure, alone or
+beside a slow p50, fails as without `--over`, and nothing is written.
+
+Exit status: 0 every scenario within its budget, or all left to a second machine (`--over`), 1 a
+scenario failed, 2 usage error or an unreadable file.
 """
 
 from __future__ import annotations
@@ -84,6 +90,8 @@ class Row:
     held_to: str
     cpu: str
     failure: str | None
+    #: The failure is a p50 over its limit, and nothing else.
+    over_limit: bool = False
 
 
 class UsageError(Exception):
@@ -199,6 +207,7 @@ def check_report(
     limit, held_to = min(limits) if limits else (None, "nothing")
     p50 = report.get("summary", {}).get(METRIC, {}).get("p50")
     failure: str | None = None
+    over_limit = False
     if report.get("failed"):
         failure = f"{report['failed']} run(s) failed"
     elif report.get("runs") != budgets.runs:
@@ -208,6 +217,7 @@ def check_report(
     elif limit is None:
         failure = "no target and no CPU baseline applies: add one to the budgets"
     elif p50 > limit:
+        over_limit = True
         failure = f"p50 {p50:.1f} ms is over {limit:.1f} ms (held to {held_to})"
     return Row(
         scenario=scenario,
@@ -216,6 +226,7 @@ def check_report(
         held_to=held_to,
         cpu=cpu,
         failure=failure,
+        over_limit=over_limit,
     )
 
 
@@ -282,6 +293,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("reports", type=Path)
     parser.add_argument("--policy", type=Path, default=ROOT / "tests/bench/budgets.toml")
     parser.add_argument("--summary", type=Path)
+    parser.add_argument("--over", type=Path)
     args = parser.parse_args(argv)
     try:
         if not args.reports.is_dir():
@@ -291,10 +303,19 @@ def main(argv: list[str] | None = None) -> int:
         print(f"check_cold_start: {error}", file=sys.stderr)
         return 2
     summary = summary_markdown(rows, failures)
+    slow = [row.scenario.id for row in rows if row.over_limit]
+    # Every failure is a slow p50: a report that is missing or unbudgeted has no row.
+    second = args.over is not None and bool(slow) and len(slow) == len(failures)
+    if second:
+        summary += f"\nOnly p50s over their limits: a second machine decides: {', '.join(slow)}\n"
     print(summary, end="")
     if args.summary:
         with args.summary.open("a", encoding="utf-8") as handle:
             handle.write(summary)
+    if second:
+        with args.over.open("a", encoding="utf-8") as handle:
+            handle.write(f"over={','.join(slow)}\n")
+        return 0
     for failure in failures:
         print(f"error: {failure}", file=sys.stderr)
     return 1 if failures else 0

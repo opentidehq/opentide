@@ -59,7 +59,7 @@ impl Word for Truth {
 }
 
 /// What a row with a missing key does.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum MissingKey {
     /// "A value like any other, equal to itself."
     Same,
@@ -80,7 +80,7 @@ impl Word for MissingKey {
 }
 
 /// "What a key of several values does."
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum ListKey {
     /// "It is one value."
     Whole,
@@ -105,7 +105,7 @@ impl Word for ListKey {
 }
 
 /// The grammar of a calendar's expression. It is never open.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Grammar {
     /// "Five fields, Splunk's."
     Cron,
@@ -126,7 +126,7 @@ impl Word for Grammar {
 }
 
 /// Which ends belong to a window.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Edges {
     /// Both.
     Closed,
@@ -150,7 +150,7 @@ impl Word for Edges {
 }
 
 /// Which time of an event a window is of.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Clock {
     /// When it happened.
     Time,
@@ -168,7 +168,7 @@ impl Word for Clock {
 }
 
 /// The direction of an order.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Dir {
     /// The least first.
     Asc,
@@ -186,7 +186,7 @@ impl Word for Dir {
 }
 
 /// Where a missing value stands in an order.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Place {
     /// First, whatever the direction.
     First,
@@ -204,7 +204,7 @@ impl Word for Place {
 }
 
 /// Whether something stays.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum DropKeep {
     /// It goes.
     Drop,
@@ -222,7 +222,7 @@ impl Word for DropKeep {
 }
 
 /// What `expand` makes of a map.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Maps {
     /// One element.
     One,
@@ -240,7 +240,7 @@ impl Word for Maps {
 }
 
 /// What `max_groups` does to the groups that stay.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum PastGroups {
     /// They are whole.
     Whole,
@@ -258,7 +258,7 @@ impl Word for PastGroups {
 }
 
 /// "Whether no input still gives a row."
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum OnEmpty {
     /// It does.
     Row,
@@ -276,7 +276,7 @@ impl Word for OnEmpty {
 }
 
 /// "What a distance equal to the limit does."
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Edge {
     /// It is within the limit.
     Stays,
@@ -294,7 +294,7 @@ impl Word for Edge {
 }
 
 /// What rows tied with the last one kept do.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum KeepTies {
     /// "The engine picks."
     Pick,
@@ -312,7 +312,7 @@ impl Word for KeepTies {
 }
 
 /// What the rows past a `keep` do.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum PastKeep {
     /// They are cut.
     Cut,
@@ -333,7 +333,7 @@ impl Word for PastKeep {
 }
 
 /// What the input rows past the `max` of an `apply` do.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum PastApply {
     /// They are not run.
     Cut,
@@ -351,7 +351,7 @@ impl Word for PastApply {
 }
 
 /// "Whose value stays" when a column is on both sides, unless it is missing.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Clash {
     /// The left's.
     Left,
@@ -369,7 +369,7 @@ impl Word for Clash {
 }
 
 /// How tied rows stand in a sequence.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum StepTies {
     /// "Never in order."
     Apart,
@@ -390,7 +390,7 @@ impl Word for StepTies {
 }
 
 /// "Which occurrences are output."
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum PickKind {
     /// "All occurrences."
     Every,
@@ -411,7 +411,7 @@ impl Word for PickKind {
 }
 
 /// What a deviation is of.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Over {
     /// A sample: n - 1.
     Sample,
@@ -429,7 +429,7 @@ impl Word for Over {
 }
 
 /// "What a sample of one value gives."
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum OfOne {
     /// No value.
     Missing,
@@ -447,7 +447,7 @@ impl Word for OfOne {
 }
 
 /// How a percentile is read.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Method {
     /// The value at the nearest rank.
     Nearest,
@@ -465,7 +465,7 @@ impl Word for Method {
 }
 
 /// How many must match.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Quantor {
     /// One.
     Any,
@@ -483,7 +483,7 @@ impl Word for Quantor {
 }
 
 /// What a pattern must match.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Span {
     /// "The whole text."
     Whole,
@@ -501,7 +501,7 @@ impl Word for Span {
 }
 
 /// What stands for any text in a glob.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Wildcards {
     /// `*` any run, `?` one character.
     StarMark,
@@ -522,7 +522,7 @@ impl Word for Wildcards {
 }
 
 /// Whose regular expressions.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Dialect {
     /// RE2's.
     Re2,
@@ -552,7 +552,7 @@ impl Word for Dialect {
 }
 
 /// How a value's words must stand in the text.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum WordPart {
     /// As written, and no word crosses either end.
     Whole,
@@ -579,7 +579,7 @@ impl Word for WordPart {
 }
 
 /// What letter case does.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Case {
     /// It counts.
     Exact,
@@ -603,7 +603,7 @@ impl Word for Case {
 }
 
 /// What both sides of a test are converted to.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum As {
     /// A number.
     Number,
@@ -633,7 +633,7 @@ impl Word for As {
 }
 
 /// What a tested list of several values does.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Elements {
     /// "Some element matches."
     Any,
@@ -657,7 +657,7 @@ impl Word for Elements {
 }
 
 /// What the alerts past a cap do.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum PastCap {
     /// They are lost.
     Drop,
@@ -681,7 +681,7 @@ impl Word for PastCap {
 }
 
 /// What the length of a text counts.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum TextUnit {
     /// UTF-8 bytes.
     Byte,
@@ -702,7 +702,7 @@ impl Word for TextUnit {
 }
 
 /// Which end of a text.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum TextSide {
     /// Both.
     Both,
@@ -723,7 +723,7 @@ impl Word for TextSide {
 }
 
 /// What a pattern that does not match gives.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum NoMatch {
     /// No value.
     Missing,
@@ -741,7 +741,7 @@ impl Word for NoMatch {
 }
 
 /// What a text past a length gives.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum PastLength {
     /// Its start.
     Cut,
@@ -759,7 +759,7 @@ impl Word for PastLength {
 }
 
 /// What a conversion that fails gives.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum OnFail {
     /// No value.
     Missing,
@@ -777,7 +777,7 @@ impl Word for OnFail {
 }
 
 /// What a URL with a broken escape gives.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum OnUrlFail {
     /// No value.
     Missing,
@@ -798,7 +798,7 @@ impl Word for OnUrlFail {
 }
 
 /// What a whole number does with a fraction.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Fraction {
     /// It is cut off, towards zero.
     Cut,
@@ -822,7 +822,7 @@ impl Word for Fraction {
 }
 
 /// What a division gives.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Quotient {
     /// A real number.
     Real,
@@ -843,7 +843,7 @@ impl Word for Quotient {
 }
 
 /// Which whole division a remainder is of.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Whole {
     /// The one towards zero.
     Truncate,
@@ -861,7 +861,7 @@ impl Word for Whole {
 }
 
 /// Where a half is rounded to.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Half {
     /// Away from zero.
     Away,
@@ -882,7 +882,7 @@ impl Word for Half {
 }
 
 /// What a `+` of a URL becomes.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Plus {
     /// It stays.
     Keep,
@@ -900,7 +900,7 @@ impl Word for Plus {
 }
 
 /// Which rows a join gives.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum JoinKind {
     /// The pairs.
     Inner,
@@ -917,7 +917,7 @@ pub enum JoinKind {
 }
 
 /// How a box plan answers.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum BoxRows {
     /// "Each input row gives one row."
     Each,
@@ -928,7 +928,7 @@ pub enum BoxRows {
 }
 
 /// What a box's answer depends on.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Depends {
     /// Its arguments.
     Args,
@@ -941,7 +941,7 @@ pub enum Depends {
 }
 
 /// "Whether equal inputs give equal answers."
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Repeats {
     /// They do.
     Always,
@@ -952,7 +952,7 @@ pub enum Repeats {
 }
 
 /// What a box does when it fails.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum OnFailure {
     /// It gives no value.
     Missing,
@@ -963,7 +963,7 @@ pub enum OnFailure {
 }
 
 /// What an alert is about.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Unit {
     /// The run's rows.
     Run,
@@ -976,7 +976,7 @@ pub enum Unit {
 }
 
 /// How a count is compared.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum TriggerOp {
     /// Greater.
     Gt,
@@ -993,7 +993,7 @@ pub enum TriggerOp {
 }
 
 /// The types a value is cast to.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Kind {
     /// `true` or `false`.
     Bool,
@@ -1016,7 +1016,7 @@ pub enum Kind {
 }
 
 /// What a difference of dates counts.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum DateUnit {
     /// Seconds.
     Second,
@@ -1035,7 +1035,7 @@ pub enum DateUnit {
 }
 
 /// How it counts them.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum DateCount {
     /// "Whole units passed."
     Elapsed,
@@ -1044,7 +1044,7 @@ pub enum DateCount {
 }
 
 /// A part of a date.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum DatePart {
     /// The year.
     Year,
@@ -1065,7 +1065,7 @@ pub enum DatePart {
 }
 
 /// How a negative number is written.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Negative {
     /// With a sign.
     Sign,
@@ -1076,7 +1076,7 @@ pub enum Negative {
 }
 
 /// The digests.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Algorithm {
     /// MD5.
     Md5,
@@ -1089,7 +1089,7 @@ pub enum Algorithm {
 }
 
 /// The character sets a coded text's bytes are read in. It is never open.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Charset {
     /// UTF-8.
     Utf8,

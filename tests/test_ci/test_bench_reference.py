@@ -339,3 +339,29 @@ def test_no_undecided_slow_time_passes_and_becomes_a_reference() -> None:
         " && 'bench-rust' || 'bench-rust-no-reference' }}",
         "bench-rust-again",
     ]
+
+
+def test_a_slow_cold_start_passes_only_with_a_second_machine_to_decide() -> None:
+    """Broken, one of these can leave the workflow green on a slow cold start."""
+    import yaml
+
+    path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "bench.yml"
+    jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+    first, second = jobs["lsp-cold-start"], jobs["lsp-cold-start-again"]
+    assert "if" not in first
+    assert first["outputs"] == {"over": "${{ steps.check.outputs.over }}"}
+    assert second["needs"] == "lsp-cold-start"
+    assert second["if"] == "needs.lsp-cold-start.outputs.over != ''"
+    checks = []
+    for job in (first, second):
+        assert not any("continue-on-error" in part for part in [job, *job["steps"]])
+        uses = [step.get("uses") for step in job["steps"]]
+        assert "./.github/actions/bench-cold-start" in uses
+        (check,) = [s for s in job["steps"] if s.get("name") == "Check against the budgets"]
+        assert "if" not in check
+        checks.append(check)
+    command = "python3 scripts/perf/check_cold_start.py tests/bench/lsp-cold-start.toml cold-start"
+    summary = '--summary "$GITHUB_STEP_SUMMARY"'
+    assert checks[0]["id"] == "check"
+    assert checks[0]["run"] == f'{command} --over "$GITHUB_OUTPUT" {summary}'
+    assert checks[1]["run"] == f"{command} {summary}"

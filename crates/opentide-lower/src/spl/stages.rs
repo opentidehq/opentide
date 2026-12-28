@@ -1187,8 +1187,11 @@ impl Lowering<'_> {
             if parts.peek().is_some_and(|p| says(p, "as")) {
                 parts.next();
                 match parts.next() {
-                    Some(name) => into.clone_from(&name.name),
-                    None => return Err(table),
+                    // A macro may be any name.
+                    Some(name) if !matches!(name.kind, WordKind::Other) => {
+                        into.clone_from(&name.name);
+                    }
+                    _ => return Err(table),
                 }
             }
             if field.contains('*') {
