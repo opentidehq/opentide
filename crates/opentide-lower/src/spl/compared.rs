@@ -7,7 +7,7 @@
 //! it does not; the order [`in_order`] holds exactly when [`code_orders`] does, or,
 //! under a `NOT`, when there is no value too. The lemmas at the end say when those are
 //! what `meaning::terms` says of the search: [`lemma_said`], [`lemma_equals`] and
-//! [`lemma_ordered`].
+//! [`lemma_ordered`], and [`lemma_compared_means`] of a whole comparison.
 use opentide_mir::spelled::characters;
 use opentide_mir::{Network, network};
 use vstd::prelude::*;
@@ -24,6 +24,7 @@ use super::meaning::{
 };
 #[cfg(verus_keep_ghost)]
 use super::plain;
+use super::plain::Sign;
 use super::table::{Kind, Table};
 use crate::cast;
 #[cfg(verus_keep_ghost)]
@@ -38,6 +39,8 @@ use crate::made::{
     Reads as _, lemma_plain_options, lemma_test, lemma_test_cased, put_in, put_later, says,
     says_term,
 };
+#[cfg(verus_keep_ghost)]
+use crate::made::{dressed, lemma_dressed};
 #[cfg(verus_keep_ghost)]
 use crate::tested::{How, asking, beside, comes_to, decided, lemma_made_so_tells, made_so, passes};
 #[cfg(verus_keep_ghost)]
@@ -760,6 +763,57 @@ pub(super) fn in_order(field: &Term, value: &Value, op: Op, negated: bool) -> Pr
         r
     } else {
         test
+    }
+}
+
+/// A comparison of a field and a written value, by its sign. What `compared` does
+/// once it has the field and the value.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, u: Held, t: Text, q: bool|
+            #![trigger worth(w, field, at, u), reads_as(*value, t, q)]
+            worth(w, field, at, u) && reads_as(*value, t, q) && scalars(u) && written_back(*value, t)
+                ==> true_when(w, r, at, code_compares(sign, u, *value, t, negated)),
+)]
+pub(super) fn signed(field: Term, sign: Sign, value: &Value, negated: bool) -> Predicate {
+    proof_decl! { let ghost tested = field; }
+    match sign {
+        Sign::Eq => {
+            let first = equal(field, value);
+            proof_decl! { let ghost before = first.formal(); }
+            let r = first.written("=");
+            proof! {
+                assert forall|w: World, at: Scope, u: Held, t: Text, q: bool|
+                    #![trigger worth(w, tested, at, u), reads_as(*value, t, q)]
+                    worth(w, tested, at, u) && reads_as(*value, t, q) implies
+                    true_when(w, r, at, code_equals(u, *value, t)) by {
+                    assert(says_when(w, before, at, code_equals(u, *value, t)));
+                    lemma_still_says(w, at, r.formal(), before, code_equals(u, *value, t));
+                }
+            }
+            r
+        }
+        Sign::Ne => {
+            let first = unequal(field, value);
+            proof_decl! { let ghost before = first.formal(); }
+            let r = first.written("!=");
+            proof! {
+                assert forall|w: World, at: Scope, u: Held, t: Text, q: bool|
+                    #![trigger worth(w, tested, at, u), reads_as(*value, t, q)]
+                    worth(w, tested, at, u) && reads_as(*value, t, q) && scalars(u)
+                    && written_back(*value, t) implies
+                    true_when(w, r, at, there(u) && !code_equals(u, *value, t)) by {
+                    let holds = there(u) && !code_equals(u, *value, t);
+                    assert(says_when(w, before, at, holds));
+                    lemma_still_says(w, at, r.formal(), before, holds);
+                }
+            }
+            r
+        }
+        Sign::Lt => in_order(&field, value, Op::Lt, negated),
+        Sign::Le => in_order(&field, value, Op::Le, negated),
+        Sign::Gt => in_order(&field, value, Op::Gt, negated),
+        Sign::Ge => in_order(&field, value, Op::Ge, negated),
     }
 }
 
@@ -3238,6 +3292,87 @@ pub(in crate::spl) proof fn lemma_ordered(on: On, name: Text, of: Value, op: Op,
         assert(one(y) == y) by {
             opentide_semantics::value::lemma_one_is_settled(u);
         }
+    }
+}
+
+/// What [`signed`] writes holds of the value `u` that is tested.
+pub(in crate::spl) open spec fn code_compares(
+    sign: plain::Sign,
+    u: Held,
+    of: Value,
+    t: Text,
+    negated: bool,
+) -> bool {
+    match sign {
+        plain::Sign::Eq => code_equals(u, of, t),
+        plain::Sign::Ne => there(u) && !code_equals(u, of, t),
+        _ => code_orders(u, of, t, op_of(sign)) || (negated && !there(u)),
+    }
+}
+
+/// The operator that a sign of order is written with.
+pub(in crate::spl) open spec fn op_of(sign: plain::Sign) -> Op {
+    match sign {
+        plain::Sign::Lt => Op::Lt,
+        plain::Sign::Le => Op::Le,
+        plain::Sign::Gt => Op::Gt,
+        _ => Op::Ge,
+    }
+}
+
+/// A draft with how it is written added says what it said.
+proof fn lemma_still_says(w: World, at: Scope, j: formal::Json, of: formal::Json, holds: bool)
+    requires
+        dressed(j, of),
+        says_when(w, of, at, holds),
+    ensures
+        says_when(w, j, at, holds),
+{
+    assert forall|p: means::Predicate| #[trigger] says(j, p) implies tells(w, p, at, holds) by {
+        lemma_dressed(j, of, p);
+    }
+}
+
+/// [`signed`] is the meaning's comparison: true exactly when it is, and, under a `NOT`,
+/// whenever it is not false.
+pub(in crate::spl) proof fn lemma_compared_means(
+    on: On,
+    name: Text,
+    sign: plain::Sign,
+    of: Value,
+    written: Text,
+    negated: bool,
+)
+    requires
+        settled(on, name),
+        reads_as(of, terms::spoken(written), terms::quoted(written)),
+        written_back(of, terms::spoken(written)),
+        terms::spoken(written) == seq!['*'] || forall|i: int|
+            0 <= i < listed(one(field_of(on, name))).len() ==> alike_to_both(
+                as_splunk_has(#[trigger] listed(one(field_of(on, name)))[i]),
+                of,
+            ),
+        !(sign is Eq || sign is Ne) ==> forall|i: int|
+            0 <= i < listed(one(field_of(on, name))).len() ==> alike_to_both(
+                as_splunk_has(#[trigger] listed(one(field_of(on, name)))[i]),
+                of,
+            ),
+    ensures
+        code_compares(sign, seen(on, name), of, terms::spoken(written), negated) == if negated && !(
+        sign is Eq || sign is Ne) {
+            !(terms::compared(on, name, sign, written) is False)
+        } else {
+            terms::compared(on, name, sign, written) is True
+        },
+        scalars(seen(on, name)),
+{
+    let (t, q) = (terms::spoken(written), terms::quoted(written));
+    lemma_seen(on, name);
+    if sign is Eq || sign is Ne {
+        lemma_equals(on, name, of, t, q);
+    } else {
+        assert(sign_of(op_of(sign)) == sign);
+        lemma_ordered(on, name, of, op_of(sign), t, q);
     }
 }
 

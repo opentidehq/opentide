@@ -1,12 +1,10 @@
 //! The terms of `search`: tests of fields, words of the event, subsearches.
 
 use super::Lowering;
-use super::compared::{Value, any_case, equal, glob, in_order, loose_backslash, unequal, value};
+use super::compared::{Value, any_case, equal, glob, loose_backslash, signed, value};
 use super::cuts;
 use super::expression::{is, macro_box};
-use super::plain::{
-    Among, Asked, Asks, At, Compare, Directive, Given, Pipeline, Search, Sign, When,
-};
+use super::plain::{Among, Asked, Asks, At, Compare, Directive, Given, Pipeline, Search, When};
 use super::read::quoted;
 use super::stages::MOST_OF_A_SUBSEARCH;
 use super::table::{Kind, Table, own, whole};
@@ -397,16 +395,8 @@ impl Lowering<'_> {
         if loose_backslash(written) {
             return refused(self);
         }
-        let value = value(written);
-        let negated = self.negated;
-        let order = |op: Op| in_order(&field, &value, op, negated);
         match of.sign {
-            Some(Sign::Eq) => equal(field, &value).written("="),
-            Some(Sign::Ne) => unequal(field, &value).written("!="),
-            Some(Sign::Lt) => order(Op::Lt),
-            Some(Sign::Le) => order(Op::Le),
-            Some(Sign::Gt) => order(Op::Gt),
-            Some(Sign::Ge) => order(Op::Ge),
+            Some(sign) => signed(field, sign, &value(written), self.negated),
             None => refused(self),
         }
     }
