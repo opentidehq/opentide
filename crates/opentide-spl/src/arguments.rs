@@ -40,6 +40,7 @@ impl Finding {
 
 /// Reports the first argument Splunk refuses of each command of `nodes`. `broken` are the ranges a
 /// syntax error spoils: it is reported already, and Splunk stops there.
+// unproved(pending #5394)
 pub(crate) fn collect(
     nodes: &[SyntaxNode],
     broken: &[(usize, usize)],
@@ -1673,6 +1674,7 @@ fn wrong_option(node: &SyntaxNode, takes: &[&str]) -> Option<Finding> {
 }
 
 /// Whether an element separates two words.
+// unproved(pending #5394)
 fn is_blank(element: &SyntaxElement) -> bool {
     matches!(element.kind(), K::WHITESPACE | K::COMMENT)
 }
@@ -1702,6 +1704,7 @@ fn field_twice(node: &SyntaxNode) -> Option<Finding> {
 }
 
 /// `dedup a a`: a field twice; `dedup 0 a`: a number that keeps nothing.
+// unproved(pending #5394)
 fn dedup(node: &SyntaxNode) -> Option<Finding> {
     if let Some(number) = node.children().find(|n| n.kind() == K::NUMBER)
         && !is_positive(&plain(&number))
@@ -1724,6 +1727,7 @@ fn dedup(node: &SyntaxNode) -> Option<Finding> {
 }
 
 /// `sort limit=x a`, and `sort num( a)`, where the blank ends the key.
+// unproved(pending #5394)
 fn sort(node: &SyntaxNode) -> Option<Finding> {
     wrong_option(node, &[])
         .or_else(|| {
@@ -1821,6 +1825,7 @@ fn is_positive(number: &str) -> bool {
 }
 
 /// `rename x* as a`: the wildcards of the two names must match.
+// unproved(pending #5394)
 fn rename(node: &SyntaxNode) -> Option<Finding> {
     for item in node.children().filter(|n| n.kind() == K::RENAME_ITEM) {
         let mut names = [String::new(), String::new()];
@@ -1873,6 +1878,7 @@ fn rename(node: &SyntaxNode) -> Option<Finding> {
 }
 
 /// `head 0`, `tail 1.5`, `head limit=x`; and `head x > 5`, which needs its parentheses.
+// unproved(pending #5394)
 fn head(node: &SyntaxNode) -> Option<Finding> {
     if let Some(found) = wrong_option(node, &[]) {
         return Some(found);
@@ -2129,6 +2135,7 @@ fn twice_escaped(word: &str) -> String {
 }
 
 /// `rex "a(b)"`: a pattern that sets no field; `rex mode=sed "a"`: no `sed` command.
+// unproved(pending #5394)
 fn rex(node: &SyntaxNode) -> Option<Finding> {
     if let Some(found) = wrong_option(node, &[]) {
         return Some(found);

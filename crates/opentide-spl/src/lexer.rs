@@ -1065,6 +1065,7 @@ const NOT_CALLS: &[&str] = &[
 
 /// The classes of the commands whose spelling decides how the rest of the
 /// stage lexes.
+// unproved(pending #5394)
 fn command_class(word: &str) -> (Class, Spelling) {
     let plain = Spelling::default();
     // A command's name is read in any case, as the parser does (#4691).
