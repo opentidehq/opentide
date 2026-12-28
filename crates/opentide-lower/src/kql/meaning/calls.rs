@@ -11,10 +11,11 @@ use super::texts::text_of;
 use super::times::{moved, of_time, part_of, period_of, stamp};
 #[cfg(verus_keep_ghost)]
 use super::values::{
-    Rowed, anything, bind, by_row, converted, either, indexed, mapped, of_all, readings, row_for,
+    Rowed, anything, as_written, bind, by_box, by_row, converted, either, either_revived, indexed,
+    mapped, of_all, readings, real_of, row_for,
 };
 #[cfg(verus_keep_ghost)]
-use super::{Asked, either_type, found, loose, read, type_named};
+use super::{Asked, either_type, found, loose, number_type, read, type_named, whole_type};
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::{Comes, just};
 #[cfg(verus_keep_ghost)]
@@ -22,14 +23,14 @@ use opentide_semantics::function::{captured, group_text, numbered_group, rewritt
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::grammar::read_json;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::json::{json_text, shown, value_of};
+use opentide_semantics::json::{Json, json_text, shown, value_of};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module::CaptureGroup;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::{Operation, arithmetic, whole};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{
-    Asks, digits_value, find, joined, read_pattern, regex_matches, second, split,
+    Asks, digits_value, find, fold, joined, read_pattern, regex_matches, second, split,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value, column, one, with};
@@ -133,6 +134,27 @@ pub(in crate::kql) open spec fn case_type(types: Seq<Type>) -> Type
     }
 }
 
+/// Whether a period that the query writes is the week, in any case.
+pub(in crate::kql) open spec fn of_weeks(c: Option<Value>) -> bool {
+    c matches Some(Value::Str(p)) && fold(Case::Ascii, p) == "week"@
+}
+
+/// The type of `bin`: a `long` of two whole numbers, a `real` where one of two
+/// numbers is, else the first's.
+pub(in crate::kql) open spec fn binned_type(types: Seq<Type>) -> Type {
+    if types.len() == 0 {
+        Type::Unknown
+    } else if types.len() == 1 {
+        types[0]
+    } else if whole_type(types[0]) && whole_type(types[1]) {
+        Type::Long
+    } else if number_type(types[0]) && number_type(types[1]) {
+        Type::Real
+    } else {
+        types[0]
+    }
+}
+
 /// The type a function of KQL gives.
 pub(in crate::kql) open spec fn builtin_type(
     name: Text,
@@ -173,7 +195,9 @@ pub(in crate::kql) open spec fn builtin_type(
     } else if name == "now"@ || name == "ago"@ || name == "datetime_add"@ || name
         == "ingestion_time"@ {
         Type::Time
-    } else if name == "bin"@ || name == "floor"@ || name == "toscalar"@ || name == "materialize"@ {
+    } else if name == "bin"@ || name == "floor"@ {
+        binned_type(types)
+    } else if name == "toscalar"@ || name == "materialize"@ {
         first
     } else if name == "column_ifexists"@ || name == "columnifexists"@ {
         match first_constant {
@@ -184,6 +208,8 @@ pub(in crate::kql) open spec fn builtin_type(
                 Type::Unknown
             },
         }
+    } else if name == "datetime_diff"@ && of_weeks(first_constant) {
+        Type::Real
     } else if name == "datetime_diff"@ || name == "datetime_part"@ || name == "datepart"@ {
         Type::Long
     } else {
@@ -227,18 +253,23 @@ pub(in crate::kql) open spec fn to_call(
 
 /// `parse_json(tostring(x))`: x, but for a text, which is parsed.
 pub(in crate::kql) open spec fn reparsed(q: Asked, x: Comes) -> Comes {
-    by_row(q, "conversion"@, "dynamic::reparsed"@, seq![x])
+    either_revived(by_row(q, "conversion"@, "dynamic::reparsed"@, seq![x]))
 }
 
-/// `parse_json`: of a text the row's; of a `dynamic` itself, or what its text
-/// is parsed to. As measured, `"x"` is the text "x", "" and `null` are null, and
-/// `{a:1}` and `[1,` stay texts. Of a key that a text names twice the last is
-/// read over rows (`print` of constants reads the first, and its `tostring` has
-/// both): the row says which.
-pub(in crate::kql) open spec fn parsed(q: Asked, a: Comes, from: Type) -> Comes {
+/// `parse_json`: of a text the row's, its strings read as KQL reads JSON
+/// ([`either_revived`]); of a `dynamic` itself, also where it is a string. As
+/// measured, `"x"` is the text "x", "" and `null` are null, and `{a:1}` and
+/// `[1,` stay texts. Of a key that a text names twice the last is read over
+/// rows (`print` of constants reads the first, and its `tostring` has both):
+/// the row says which. A column of no known type may be a string, which is
+/// parsed.
+///
+/// Known difference (#5624): a `dynamic` string that the query writes may also
+/// be parsed.
+pub(in crate::kql) open spec fn parsed(q: Asked, a: Comes, from: Type, written: bool) -> Comes {
     if from == Type::Str {
-        by_row(q, "function"@, "parse_json"@, seq![a])
-    } else if loose(from) {
+        either_revived(by_row(q, "function"@, "parse_json"@, seq![a]))
+    } else if from == Type::Unknown || (from == Type::Dyn && written) {
         either(a, reparsed(q, a))
     } else {
         a
@@ -281,6 +312,21 @@ pub(in crate::kql) open spec fn is_true(v: Value) -> bool {
     one(v) == Value::Bool(true)
 }
 
+/// A value of a choice as the choice's type: the typed side wins, and a
+/// `dynamic` is converted to it.
+///
+/// Known difference (#5624): a `dynamic` beside a number, a `bool` or a time
+/// in `iff`, `case` or `coalesce` may stay as it is.
+pub(in crate::kql) open spec fn taken(q: Asked, a: Comes, from: Type, to: Type) -> Comes {
+    let made = converted(q, a, from, to);
+    if loose(from) && (number_type(to) || to == Type::Bool || to == Type::Time || to
+        == Type::Span) {
+        either(made, a)
+    } else {
+        made
+    }
+}
+
 /// `case` from the argument with this number on: the value after the first
 /// condition that is true, else the last.
 pub(in crate::kql) open spec fn case_from(
@@ -293,7 +339,7 @@ pub(in crate::kql) open spec fn case_from(
     decreases args.len() - i,
 {
     if i + 2 < args.len() {
-        let then = converted(q, args[i + 1int], types[i + 1int], to);
+        let then = taken(q, args[i + 1int], types[i + 1int], to);
         let rest = case_from(q, args, types, to, i + 2);
         bind(
             converted(q, args[i as int], types[i as int], Type::Bool),
@@ -305,22 +351,21 @@ pub(in crate::kql) open spec fn case_from(
                 },
         )
     } else {
-        converted(q, args[i as int], types[i as int], to)
+        taken(q, args[i as int], types[i as int], to)
     }
 }
 
-/// The first value that is not null, and of strings not "".
-pub(in crate::kql) open spec fn first_present(values: Seq<Value>, text: bool) -> Value
+/// The first value that is neither null nor "", and where all are one of
+/// those, the last as it is.
+pub(in crate::kql) open spec fn first_present(values: Seq<Value>) -> Value
     decreases values.len(),
 {
     if values.len() == 0 {
-        if text {
-            Value::Str(Seq::empty())
-        } else {
-            Value::Missing
-        }
-    } else if values[0] is Missing || (text && one(values[0]) == Value::Str(Seq::empty())) {
-        first_present(values.drop_first(), text)
+        Value::Missing
+    } else if values.len() == 1 {
+        values[0]
+    } else if values[0] is Missing || values[0] == Value::Str(Seq::empty()) {
+        first_present(values.drop_first())
     } else {
         values[0]
     }
@@ -441,8 +486,9 @@ pub(in crate::kql) open spec fn part_at(parts: Seq<Value>, at: Value) -> Comes {
     }
 }
 
-/// The rewrite of `replace_regex`, where `\1` is a group, as the definition of
-/// a module writes it, where `$1` is.
+/// The rewrite of `replace_regex`, where `\1` is a group and `\\` a `\`, as
+/// the definition of a module writes it, where `$1` is a group. Any other `\`
+/// stays, with what follows it.
 pub(in crate::kql) open spec fn dollars(rewrite: Text) -> Text
     decreases rewrite.len(),
 {
@@ -450,13 +496,21 @@ pub(in crate::kql) open spec fn dollars(rewrite: Text) -> Text
         rewrite
     } else if rewrite.len() >= 2 && rewrite[0] == '\\' && '0' <= rewrite[1] <= '9' {
         seq!['$', rewrite[1]] + dollars(rewrite.skip(2))
-    } else if rewrite.len() >= 2 && rewrite[0] == '\\' && rewrite[1] != '$' {
-        seq![rewrite[1]] + dollars(rewrite.skip(2))
+    } else if rewrite.len() >= 2 && rewrite[0] == '\\' && rewrite[1] == '\\' {
+        seq!['\\'] + dollars(rewrite.skip(2))
     } else if rewrite[0] == '$' {
         seq!['$', '$'] + dollars(rewrite.skip(1))
     } else {
         seq![rewrite[0]] + dollars(rewrite.skip(1))
     }
+}
+
+/// Whether a rewrite has a `\` that no group's number follows, which a module
+/// may decline.
+pub(in crate::kql) open spec fn odd_rewrite(rewrite: Text) -> bool {
+    exists|i: int|
+        0 <= i < rewrite.len() && #[trigger] rewrite[i] == '\\' && !(i + 1 < rewrite.len() && '0'
+            <= rewrite[i + 1] <= '9')
 }
 
 /// `replace_regex(s, pattern, rewrite)`: every match.
@@ -615,14 +669,72 @@ pub(in crate::kql) open spec fn path_text(v: Value) -> Value {
     }
 }
 
-/// `extract_json`: what stands at the path, as a text; "" without it. Of a key
-/// that a text names twice the last is read, as measured over rows.
+/// The member of an object under a name, the last of that name.
+pub(in crate::kql) open spec fn member_of(items: Seq<(Text, Json)>, name: Text) -> Option<Json>
+    decreases items.len(),
+{
+    if items.len() == 0 {
+        None
+    } else if items.last().0 == name {
+        Some(items.last().1)
+    } else {
+        member_of(items.drop_last(), name)
+    }
+}
+
+/// What the JSON itself has at the end of a path's steps, where `null` is
+/// apart from nothing.
+pub(in crate::kql) open spec fn json_at(j: Json, steps: Seq<Value>) -> Option<Json>
+    decreases steps.len(),
+{
+    if steps.len() == 0 {
+        Some(j)
+    } else {
+        match (j, steps[0]) {
+            (Json::Object(items), Value::Str(name)) => match member_of(items, name) {
+                Some(x) => json_at(x, steps.drop_first()),
+                None => None,
+            },
+            (Json::List(items), Value::Int(n)) => if 0 <= n < items.len() {
+                json_at(items[n], steps.drop_first())
+            } else {
+                None
+            },
+            _ => None,
+        }
+    }
+}
+
+/// The text that KQL gives of a number with a fraction or an exponent, a list
+/// or a bag at the end of a path: over rows as the JSON writes it (`1.50`), of
+/// constants as KQL writes the value. None where nobody says.
+pub(in crate::kql) uninterp spec fn json_written(text: Text, steps: Seq<Value>) -> Option<Text>;
+
+/// `extract_json`: what stands at the path, as a text; "" without it, and
+/// "null" of a `null`. Of a key that a text names twice the last is read, as
+/// measured over rows.
+///
+/// Known difference (#5624): a `null` at the path may read as absent, and a
+/// number, a list or a bag may be written as a module writes it, not as the
+/// JSON does ([`json_written`]).
 pub(in crate::kql) open spec fn at_path(text: Text, steps: Seq<Value>) -> Comes {
     match read_json(text) {
-        Some(j) => mapped(
-            readings(walked(just(value_of(j)), steps), Type::Dyn, false, false),
-            |v: Value| path_text(v),
-        ),
+        Some(j) => {
+            let read = mapped(
+                readings(walked(just(value_of(j)), steps), Type::Dyn, false, false),
+                |v: Value| path_text(v),
+            );
+            match json_at(j, steps) {
+                Some(Json::Null) => either(read, just(Value::Str("null"@))),
+                Some(Json::Real(_)) | Some(Json::List(_)) | Some(Json::Object(_)) => {
+                    match json_written(text, steps) {
+                        Some(s) => either(read, just(Value::Str(s))),
+                        None => read,
+                    }
+                },
+                _ => read,
+            }
+        },
         None => just(Value::Str(Seq::empty())),
     }
 }
@@ -727,21 +839,26 @@ pub(in crate::kql) open spec fn sliced(v: Value, start: int, end: int) -> Value 
     }
 }
 
-/// So many numbers, times or spans, a step apart.
+/// So many numbers, times or spans, a step apart; null where the step leads
+/// away from the end.
 pub(in crate::kql) open spec fn steps_of(
     from: int,
     to: int,
     step: int,
     make: spec_fn(int) -> Value,
 ) -> Value {
-    let count = if step > 0 && from <= to {
-        (to - from) / step + 1
-    } else if step < 0 && from >= to {
-        (from - to) / (-step) + 1
+    let up = step > 0 && from <= to;
+    let down = step < 0 && from >= to;
+    if up || down {
+        let count = if up {
+            (to - from) / step + 1
+        } else {
+            (from - to) / (-step) + 1
+        };
+        Value::List(Seq::new(count as nat, |i: int| make(from + i * step)))
     } else {
-        0
-    };
-    Value::List(Seq::new(count as nat, |i: int| make(from + i * step)))
+        Value::Missing
+    }
 }
 
 /// `range(from, to)` and `range(from, to, step)` of constants.
@@ -764,7 +881,8 @@ pub(in crate::kql) open spec fn range_of(from: Value, to: Value, step: Option<Va
 }
 
 // ------------------------------------------------------------------ bags
-/// The bag of keys and values in turn; a null value stays, as measured.
+/// The bag of keys and values in turn; a null value stays and a key "" is
+/// left out, as measured.
 pub(in crate::kql) open spec fn bag(values: Seq<Value>) -> Record
     decreases values.len(),
 {
@@ -772,14 +890,56 @@ pub(in crate::kql) open spec fn bag(values: Seq<Value>) -> Record
         Seq::empty()
     } else {
         let before = bag(values.take(values.len() - 2));
-        with(before, text_of(values[values.len() - 2]), values.last())
+        let key = text_of(values[values.len() - 2]);
+        if key.len() == 0 {
+            before
+        } else {
+            with(before, key, values.last())
+        }
     }
+}
+
+/// Whether a bag is given a key "", which a module may decline.
+pub(in crate::kql) open spec fn empty_key(consts: Seq<Option<Value>>) -> bool {
+    exists|i: int|
+        0 <= i < consts.len() && i % 2 == 0 && #[trigger] consts[i] == Some(
+            Value::Str(Seq::empty()),
+        )
 }
 
 /// Whether every key of a bag is a constant.
 pub(in crate::kql) open spec fn keys_written(consts: Seq<Option<Value>>) -> bool {
     consts.len() % 2 == 0 && forall|i: int|
         0 <= i < consts.len() && i % 2 == 0 ==> (#[trigger] consts[i] matches Some(Value::Str(_)))
+}
+
+// ------------------------------------------------------------------ `bin`
+/// Whether a width is a number or a span that is not positive.
+pub(in crate::kql) open spec fn not_positive(w: Value) -> bool {
+    match w {
+        Value::Int(k) => k <= 0,
+        Value::Duration(k) => k <= 0,
+        _ => false,
+    }
+}
+
+/// `bin(v, w)` of such a width, as measured: of a whole number or a span by a
+/// negative one the width times the rounded-down quotient; of 0, and of a
+/// `datetime`, null.
+pub(in crate::kql) open spec fn binned_back(v: Value, w: Value) -> Value {
+    match (one(v), w) {
+        (Value::Int(a), Value::Int(b)) => if b < 0 {
+            Value::Int(((-a) / (-b)) * b)
+        } else {
+            Value::Missing
+        },
+        (Value::Duration(a), Value::Duration(b)) => if b < 0 {
+            Value::Duration(((-a) / (-b)) * b)
+        } else {
+            Value::Missing
+        },
+        _ => Value::Missing,
+    }
 }
 
 // ------------------------------------------------------------------ the call
@@ -845,17 +1005,18 @@ pub(in crate::kql) open spec fn builtin(
         typed,
         q.columns,
     );
-    let text = |i: int| converted(q, args[i], types[i], Type::Str);
+    let text = |i: int|
+        as_written(converted(q, args[i], types[i], Type::Str), types[i], Type::Str, consts[i]);
     let time = |i: int| converted(q, args[i], types[i], Type::Time);
     let texts = Seq::new(n, |i: int| text(i));
     if conversion_target(name) is Some {
         if n == 1 {
-            to_call(q, name, args[0], types[0], to)
+            as_written(to_call(q, name, args[0], types[0], to), types[0], to, consts[0])
         } else {
             anything()
         }
     } else if is_parse_json(name) && n == 1 {
-        parsed(q, args[0], types[0])
+        parsed(q, args[0], types[0], written[0])
     } else if (name == "isnull"@ || name == "isnotnull"@ || name == "notnull"@) && n == 1 {
         let null = by_row(q, "conversion"@, null_row(types[0]), seq![args[0]]);
         if name == "isnull"@ {
@@ -878,8 +1039,8 @@ pub(in crate::kql) open spec fn builtin(
         case_from(q, args, types, to, 0)
     } else if name == "coalesce"@ && n >= 1 {
         of_all(
-            Seq::new(n, |i: int| converted(q, args[i], types[i], to)),
-            |v: Seq<Value>| first_present(v, to == Type::Str),
+            Seq::new(n, |i: int| taken(q, args[i], types[i], to)),
+            |v: Seq<Value>| first_present(v),
         )
     } else if name == "strcat"@ && n >= 1 {
         of_all(texts, |v: Seq<Value>| joined_values(v, Seq::empty()))
@@ -896,12 +1057,22 @@ pub(in crate::kql) open spec fn builtin(
     } else if (name == "bin"@ || name == "floor"@) && n == 2 && consts[1] is Some {
         // "Counted from the year 1: `bin(t, 7d)` is the Monday."
         let origin = just(Value::Time(-62_135_596_800 * second()));
-        if types[0] == Type::Time {
+        let rows = if types[0] == Type::Time {
             by_row(q, "function"@, "bin::datetime"@, seq![args[0], args[1], origin])
         } else if loose(types[0]) {
             by_row(q, "function"@, "bin::unknown"@, seq![args[0], args[1], origin])
         } else {
             by_row(q, "function"@, "bin::other"@, seq![args[0], args[1]])
+        };
+        let width = consts[1]->0;
+        let back = either(mapped(args[0], |v: Value| binned_back(v, width)), by_box(q, name, args));
+        if not_positive(width) && (whole_type(types[0]) || types[0] == Type::Time || types[0]
+            == Type::Span) {
+            back
+        } else if not_positive(width) && loose(types[0]) {
+            either(rows, back)
+        } else {
+            rows
         }
     } else if (name == "column_ifexists"@ || name == "columnifexists"@) && n == 2 {
         match consts[0] {
@@ -935,11 +1106,14 @@ pub(in crate::kql) open spec fn builtin(
         )
     } else if (name == "replace_regex"@ || name == "replace"@) && n == 3 {
         match (consts[1], consts[2]) {
-            (Some(Value::Str(pattern)), Some(Value::Str(rewrite))) => replaced_pattern(
-                text(0),
-                pattern,
-                rewrite,
-            ),
+            (Some(Value::Str(pattern)), Some(Value::Str(rewrite))) => {
+                let replaced = replaced_pattern(text(0), pattern, rewrite);
+                if odd_rewrite(rewrite) {
+                    either(replaced, by_box(q, name, args))
+                } else {
+                    replaced
+                }
+            },
             _ => anything(),
         }
     } else if name == "extract"@ && (n == 3 || (n == 4 && typed is Some)) {
@@ -967,11 +1141,12 @@ pub(in crate::kql) open spec fn builtin(
             ) is Some {
                 let steps = path_steps(path.drop_first())->0;
                 let found = bind(text(1), |s: Value| at_path(text_of(s), steps));
-                if n == 3 {
+                let typed_found = if n == 3 {
                     converted(q, found, Type::Str, to)
                 } else {
                     found
-                }
+                };
+                either(typed_found, by_box(q, name, args))
             } else {
                 anything()
             },
@@ -1028,9 +1203,19 @@ pub(in crate::kql) open spec fn builtin(
                         Value::Time(a) => of_time(
                             time(2),
                             |b: int|
-                                match (period_of(period, a), period_of(period, b)) {
-                                    (Some(x), Some(y)) => Some(Value::Int(x - y)),
-                                    _ => None,
+                                {
+                                    let unit = fold(Case::Ascii, period);
+                                    match (period_of(unit, a), period_of(unit, b)) {
+                                        // Of weeks a `real`.
+                                        (Some(x), Some(y)) => Some(
+                                            if unit == "week"@ {
+                                                real_of(Value::Int(x - y))
+                                            } else {
+                                                Value::Int(x - y)
+                                            },
+                                        ),
+                                        _ => None,
+                                    }
                                 },
                         ),
                         Value::Missing => just(Value::Missing),
@@ -1053,7 +1238,12 @@ pub(in crate::kql) open spec fn builtin(
         }
     } else if (name == "bag_pack"@ || name == "pack"@ || name == "pack_dictionary"@)
         && keys_written(consts) {
-        of_all(args, |v: Seq<Value>| Value::Map(bag(v)))
+        let packed = of_all(args, |v: Seq<Value>| Value::Map(bag(v)));
+        if empty_key(consts) {
+            either(packed, by_box(q, name, args))
+        } else {
+            packed
+        }
     } else if name == "pack_array"@ {
         of_all(args, |v: Seq<Value>| Value::List(v))
     } else if name == "range"@ && (n == 2 || n == 3) {
@@ -1067,7 +1257,11 @@ pub(in crate::kql) open spec fn builtin(
                     None
                 },
             ) {
-                Some(list) => just(list),
+                Some(list) => if list is Missing {
+                    either(just(list), by_box(q, name, args))
+                } else {
+                    just(list)
+                },
                 None => anything(),
             }
         } else {

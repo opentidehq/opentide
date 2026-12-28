@@ -11,6 +11,28 @@
 //! [`texts`] the operators on texts, [`calls`] the functions, [`times`] the
 //! calendar. `checks` proves what this says of measured cases.
 //!
+//! # Known differences
+//!
+//! Where a module is known to differ from KQL and it is not being changed now,
+//! the meaning allows KQL's answer or exactly the other, and the item says so
+//! with "Known difference (#5624)":
+//!
+//! - a `dynamic` beside a number, a `bool` or a time in `iff`, `case` or
+//!   `coalesce` may stay as it is (`calls::taken`);
+//! - a text in JSON that looks like a time or a `guid` may stay the text it is
+//!   (`values::either_revived`);
+//! - a `null` at `extract_json`'s path may read as absent, and a number, list
+//!   or bag there may be written as a module writes it (`calls::at_path`);
+//! - a `decimal` is a `real`, so `tostring(todecimal(1))` may be "1.0";
+//! - a `real` column may be missed by a searched number that is written with a
+//!   point or an exponent (`texts::star_column`);
+//! - of a `""` that the query writes, `in` a list with a null may be false
+//!   (`texts::null_said`);
+//! - a `dynamic` string that the query writes may be parsed by `parse_json`
+//!   (`calls::parsed`);
+//! - past 64 bits KQL's `long` wraps round, where a module gives null, as the
+//!   `arithmetic` rows of the profile say.
+//!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
 use super::tree::{
@@ -135,7 +157,7 @@ pub(super) open spec fn number_type(t: Type) -> bool {
     t == Type::Int || t == Type::Long || t == Type::Real
 }
 
-/// The type of one of two values.
+/// The type of one of two values: the typed side wins over a loose one.
 pub(super) open spec fn either_type(a: Type, b: Type) -> Type {
     if a == b {
         a
@@ -143,8 +165,12 @@ pub(super) open spec fn either_type(a: Type, b: Type) -> Type {
         Type::Long
     } else if number_type(a) && number_type(b) {
         Type::Real
-    } else if a == Type::Dyn || b == Type::Dyn {
+    } else if loose(a) && loose(b) {
         Type::Dyn
+    } else if loose(a) {
+        b
+    } else if loose(b) {
+        a
     } else {
         Type::Unknown
     }
@@ -177,8 +203,11 @@ pub(super) open spec fn type_named(name: Text) -> Type {
 
 /// The type of the sum, difference, product, quotient or rest of two values:
 /// "real if one is", a whole number otherwise (a `long`, as measured, also of
-/// two `int`s), and times as KQL counts them.
+/// two `int`s), and times as KQL counts them. `datetime + dynamic` is a
+/// `datetime`, the `dynamic` being a span there.
 pub(super) open spec fn result_type(sign: Sign, a: Type, b: Type) -> Type {
+    let moves = sign == Sign::Plus && ((a == Type::Time && loose(b)) || (loose(a) && b
+        == Type::Time));
     // A loose side is taken as the other's type.
     let (a, b) = (
         if loose(a) {
@@ -192,7 +221,9 @@ pub(super) open spec fn result_type(sign: Sign, a: Type, b: Type) -> Type {
             b
         },
     );
-    if a == Type::Time && b == Type::Time {
+    if moves {
+        Type::Time
+    } else if a == Type::Time && b == Type::Time {
         Type::Span
     } else if a == Type::Time || b == Type::Time {
         Type::Time
@@ -561,26 +592,35 @@ pub(super) open spec fn shaped(q: Asked, e: Expr) -> May
                 constant(q, *right),
             )
         } else {
-            values::compared(
+            values::compared_to(
                 q,
                 op@,
                 value(q, *left),
                 type_of(q, *left),
                 value(q, *right),
                 type_of(q, *right),
+                constant(q, *right),
             )
         },
         Says::Among(op, left, set) => if left.says is Star {
             texts::star_among(q, op@, members(q, e))
         } else {
-            texts::among(q, op@, value(q, *left), type_of(q, *left), members(q, e))
+            texts::among(
+                q,
+                op@,
+                value(q, *left),
+                type_of(q, *left),
+                constant(q, *left),
+                members(q, e),
+            )
         },
         // `a between (b .. c)` is `a >= b and a <= c`, and `a` is read twice. A
         // `datetime` may end a span after its start: `t between (b .. 1d)`.
         Says::Between(op, of, low, high) => {
             let (a, ta) = (value(q, *of), type_of(q, *of));
             let (lo, tlo) = (value(q, *low), type_of(q, *low));
-            let span = type_of(q, *high) == Type::Span && ta == Type::Time;
+            let span = type_of(q, *high) == Type::Span && (ta == Type::Time || (loose(ta) && tlo
+                == Type::Time));
             let hi = if span {
                 values::sum(q, Sign::Plus, lo, tlo, value(q, *high), Type::Span, None)
             } else {
@@ -631,12 +671,20 @@ pub(super) open spec fn plain(q: Asked, e: Expr) -> Comes
         ),
         // `join`'s meaning reads the sides.
         Says::Side(..) => anything(),
-        Says::Index(a, at) => values::indexed(
-            value(q, *a),
-            type_of(q, *a),
-            written_here(q, *a),
-            value(q, *at),
-        ),
+        Says::Index(a, at) => {
+            let element = values::indexed(
+                value(q, *a),
+                type_of(q, *a),
+                written_here(q, *a),
+                value(q, *at),
+            );
+            if type_of(q, *at) == Type::Bool {
+                // `d[true]` is `d[1]`, which a module may also decline.
+                values::either(element, values::by_box(q, "[]"@, seq![value(q, *a), value(q, *at)]))
+            } else {
+                element
+            }
+        },
         Says::Call(_) => call(q, e),
         Says::Scalar(t) => values::scalar_of((q.tables)(*t)),
         Says::Name(n) => match found(q.columns, n.text@) {
@@ -669,7 +717,7 @@ pub(super) open spec fn plain(q: Asked, e: Expr) -> Comes
             None => anything(),
         },
         Says::Dynamic(c) => match values::written(c) {
-            Some(v) => just(v),
+            Some(v) => values::either_revived(just(v)),
             None => anything(),
         },
         Says::Star | Says::Unread(_) => anything(),
@@ -743,7 +791,9 @@ pub(super) open spec fn members(q: Asked, e: Expr) -> texts::Members
     }
 }
 
-/// What each member of a list comes to.
+/// What each member of a list comes to. A `dynamic` literal in the list keeps
+/// its texts, as measured: `s in (dynamic(["2024-01-02"]))` is true of
+/// "2024-01-02".
 pub(super) open spec fn member_values(q: Asked, e: Expr) -> Seq<Comes>
     decreases e, 0nat, 1nat,
 {
@@ -753,7 +803,12 @@ pub(super) open spec fn member_values(q: Asked, e: Expr) -> Seq<Comes>
                 of@.len(),
                 |i: int|
                     if 0 <= i < of@.len() {
-                        value(q, of@[i])
+                        match of@[i].says {
+                            Says::Dynamic(c) if values::written(c) is Some => just(
+                                values::written(c)->0,
+                            ),
+                            _ => value(q, of@[i]),
+                        }
                     } else {
                         values::anything()
                     },
@@ -786,6 +841,29 @@ pub(super) open spec fn member_kinds(q: Asked, e: Expr) -> Seq<(Type, bool)>
 }
 
 // ------------------------------------------------------------------ calls
+/// Whether a call is `tostring(todecimal(x))`.
+pub(super) open spec fn of_a_decimal(c: Call) -> bool {
+    c.name@ == "tostring"@ && c.args@.len() == 1 && match c.args@[0] {
+        Argument::Of(a) => match a.says {
+            Says::Call(inner) => inner.name@ == "todecimal"@ && own_function(inner) is None,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// A number's text without a ".0" at its end.
+pub(super) open spec fn without_point_zero(v: Value) -> Value {
+    match v {
+        Value::Str(s) => if s.len() > 2 && s[s.len() - 2] == '.' && s[s.len() - 1] == '0' {
+            Value::Str(s.take(s.len() - 2))
+        } else {
+            v
+        },
+        _ => v,
+    }
+}
+
 /// What the argument with this number comes to: a value's outcomes.
 pub(super) open spec fn argument(q: Asked, e: Expr, i: int) -> Comes
     decreases e, 0nat, 0nat,
@@ -868,7 +946,7 @@ pub(super) open spec fn call(q: Asked, e: Expr) -> Comes
                         calls::builtin(q, c.name@, args, types, consts, written, None),
                     )
                 } else {
-                    calls::builtin(
+                    let made = calls::builtin(
                         q,
                         c.name@,
                         args,
@@ -876,7 +954,14 @@ pub(super) open spec fn call(q: Asked, e: Expr) -> Comes
                         consts,
                         written,
                         calls::typed_by(c.args@),
-                    )
+                    );
+                    if of_a_decimal(c) {
+                        // Known difference (#5624): a `decimal` is a `real`,
+                        // which is written with ".0" where KQL writes none.
+                        values::either(made, values::mapped(made, |v: Value| without_point_zero(v)))
+                    } else {
+                        made
+                    }
                 }
             },
         },

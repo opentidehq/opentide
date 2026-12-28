@@ -16,12 +16,13 @@ use super::super::types::Type;
 use super::calls::{builtin, cut_text, typed_by};
 #[cfg(verus_keep_ghost)]
 use super::texts::{
-    Looked, Member, ascii_text, held, needle_of, of_members, on_text, spread_all, text_operator,
+    Looked, Member, ascii_text, equals_member, held, needle_of, of_members, on_text, set_box,
+    spread_all, text_operator,
 };
 #[cfg(verus_keep_ghost)]
 use super::values::{
-    both_of, by_row, compared, element, held_as, pair, property, readings, related, test_of,
-    written,
+    both_of, by_row, compared, compared_to, element, held_as, pair, property, readings, related,
+    test_of, unlike, written,
 };
 #[cfg(verus_keep_ghost)]
 use super::{
@@ -348,7 +349,8 @@ proof fn lemma_compared(q: Asked, op: Text, a: Value, ta: Type, b: Value, tb: Ty
     requires
         ta != Type::Dyn && ta != Type::Unknown,
         tb != Type::Dyn && tb != Type::Unknown,
-        ta == tb || (super::number_type(ta) && super::number_type(tb)),
+        ta == tb || (super::number_type(ta) && super::number_type(tb) && !(super::whole_type(ta)
+            && tb == Type::Real)),
     ensures
         compared(q, op, just(a), ta, just(b), tb) == related(q, op, one(a), one(b)),
 {
@@ -362,7 +364,15 @@ proof fn lemma_compare_test(q: Asked, e: Expr, op: Text, x: Expr, y: Expr)
         text_operator(op) is None,
         op != "matches regex"@,
     ensures
-        test(q, e) == compared(q, op, value(q, x), type_of(q, x), value(q, y), type_of(q, y)),
+        test(q, e) == compared_to(
+            q,
+            op,
+            value(q, x),
+            type_of(q, x),
+            value(q, y),
+            type_of(q, y),
+            constant(q, y),
+        ),
 {
     reveal_with_fuel(test, 2);
     reveal_with_fuel(shaped, 2);
@@ -581,11 +591,15 @@ proof fn lemma_among_two(q: Asked, e: Expr, x: Expr, a: Expr, b: Expr, list: Seq
         list[1].written && constant(q, b) is Some,
         !(list[0].value is List),
         !(list[1].value is List),
+        !(a.says is Dynamic),
+        !(b.says is Dynamic),
+        !unlike(type_of(q, x), list[0].ty),
+        !unlike(type_of(q, x), list[1].ty),
     ensures
         test(q, e) == any_of(
             seq![
-                compared(q, "=="@, value(q, x), type_of(q, x), just(list[0].value), list[0].ty),
-                compared(q, "=="@, value(q, x), type_of(q, x), just(list[1].value), list[1].ty),
+                equals_member(q, value(q, x), type_of(q, x), constant(q, x), list[0]),
+                equals_member(q, value(q, x), type_of(q, x), constant(q, x), list[1]),
             ],
         ),
 {
@@ -612,19 +626,22 @@ proof fn lemma_among_two(q: Asked, e: Expr, x: Expr, a: Expr, b: Expr, list: Seq
     assert(said == super::texts::listed_members(values, kinds));
     lemma_listed_members(values, kinds, fates);
     assert(said =~= exactly);
+    let (left, tl, lc) = (value(q, x), type_of(q, x), constant(q, x));
     let equal = |of: Seq<Member>|
-        any_of(
-            of.map_values(
-                |m: Member| compared(q, "=="@, value(q, x), type_of(q, x), just(m.value), m.ty),
-            ),
-        );
+        any_of(of.map_values(|m: Member| equals_member(q, left, tl, lc, m)));
     lemma_of_members(said, list, equal);
-    assert(list.map_values(
-        |m: Member| compared(q, "=="@, value(q, x), type_of(q, x), just(m.value), m.ty),
-    ) =~= seq![
-        compared(q, "=="@, value(q, x), type_of(q, x), just(list[0].value), list[0].ty),
-        compared(q, "=="@, value(q, x), type_of(q, x), just(list[1].value), list[1].ty),
+    assert(list.map_values(|m: Member| equals_member(q, left, tl, lc, m)) =~= seq![
+        equals_member(q, left, tl, lc, list[0]),
+        equals_member(q, left, tl, lc, list[1]),
     ]);
+    let boxed = set_box(q, "in"@, left, tl, said);
+    assert forall|t: Fate<Truth>| !#[trigger] boxed(t) by {
+        assert forall|some: Seq<Member>| #[trigger] said(Ok::<Seq<Member>, Stop>(some)) implies !(
+        exists|i: int| 0 <= i < some.len() && unlike(tl, #[trigger] some[i].ty)) by {
+            assert(some == list);
+        }
+    }
+    assert(test(q, e) =~= of_members(said, equal));
 }
 
 /// Where each member comes to one thing, a spelt-out list is one list.
@@ -1473,6 +1490,7 @@ proof fn lemma_builtin(
     requires
         calls_of(e, name, of),
         !super::calls::is_parse_json(name),
+        name != "tostring"@ || of.len() != 1 || !(of[0].says is Call),
         values.len() == of.len(),
         types.len() == of.len(),
         forall|i: int| 0 <= i < of.len() ==> #[trigger] value(q, of[i]) == values[i],
@@ -1638,6 +1656,8 @@ proof fn lemma_to_converts(q: Asked, e: Expr, of: Expr, held: Value, v: Value, t
             seq![of],
         ),
         value(q, of) == just(held),
+        !(of.says is Call),
+        constant(q, of) is None,
         type_of(q, of) == (if to_long {
             Type::Real
         } else {
@@ -1894,17 +1914,14 @@ proof fn lemma_coalesce(q: Asked, e: Expr, x: Expr, y: Expr, n: Value)
     assert(types.drop_last() =~= seq![Type::Long]);
     reveal_with_fuel(super::calls::any_type, 3);
     assert(super::calls::any_type(types) == Type::Long);
-    let converted = Seq::new(
-        2,
-        |i: int| super::values::converted(q, values[i], types[i], Type::Long),
-    );
-    assert(converted =~= values);
+    let taken = Seq::new(2, |i: int| super::calls::taken(q, values[i], types[i], Type::Long));
+    assert(taken =~= values);
     let got = if n is Missing {
         Value::Int(1)
     } else {
         n
     };
-    let make = |v: Seq<Value>| super::calls::first_present(v, false);
+    let make = |v: Seq<Value>| super::calls::first_present(v);
     assert(make(seq![n, Value::Int(1)]) == got) by {
         reveal_with_fuel(super::calls::first_present, 3);
         assert(seq![n, Value::Int(1)].drop_first() =~= seq![Value::Int(1)]);

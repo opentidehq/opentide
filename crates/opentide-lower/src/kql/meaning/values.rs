@@ -37,6 +37,8 @@ use opentide_semantics::number::{Operation, arithmetic, cast};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::test::compare;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::text::{digits_at, fold, read_number, second};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::{Truth, not};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, column, one, value_at};
@@ -354,17 +356,153 @@ pub(in crate::kql) open spec fn real_of(v: Value) -> Value {
     cast(v, Kind::Real, None, Fraction::Cut)
 }
 
+/// What KQL reads in this text as a value of this type; none where nobody
+/// says.
+pub(in crate::kql) uninterp spec fn text_read(to: Type, s: Text) -> Option<Value>;
+
+/// The first moment of the year 1, from which KQL counts a time's ticks.
+pub(in crate::kql) open spec fn year_one() -> int {
+    -62_135_596_800 * second()
+}
+
+/// So many ticks of 100 nanoseconds, as a `timespan`, or as the `datetime`
+/// that many after the year 1.
+pub(in crate::kql) open spec fn of_ticks(n: int, to: Type) -> Value {
+    if to == Type::Time {
+        Value::Time(year_one() + 100 * n)
+    } else {
+        Value::Duration(100 * n)
+    }
+}
+
+/// A whole number of ticks as a `datetime` or a `timespan`; of anything else
+/// null.
+pub(in crate::kql) open spec fn ticked(v: Value, to: Type) -> Value {
+    match one(v) {
+        Value::Int(n) => of_ticks(n, to),
+        _ => Value::Missing,
+    }
+}
+
+/// The text of a `bool`.
+pub(in crate::kql) open spec fn bool_text(b: bool) -> Text {
+    if b {
+        "True"@
+    } else {
+        "False"@
+    }
+}
+
+/// What a text that the query writes is, read as a value of a type: a whole
+/// number by its digits, a `bool` as `true`, `false` or a number that is not
+/// 0, and else what [`text_read`] says.
+pub(in crate::kql) open spec fn written_text(to: Type, s: Text) -> Option<Value> {
+    if whole_type(to) {
+        match read_number(s) {
+            Some(Value::Int(n)) => Some(Value::Int(n)),
+            _ => text_read(to, s),
+        }
+    } else if to == Type::Bool {
+        if fold(Case::Ascii, s) == "true"@ {
+            Some(Value::Bool(true))
+        } else if fold(Case::Ascii, s) == "false"@ {
+            Some(Value::Bool(false))
+        } else {
+            match read_number(s) {
+                Some(Value::Int(n)) => Some(Value::Bool(n != 0)),
+                _ => text_read(to, s),
+            }
+        }
+    } else {
+        text_read(to, s)
+    }
+}
+
+/// What a constant that the query writes is as a value of another type, where
+/// that can be said while translating: null as a string is "", a text is read
+/// ([`written_text`]), a `real` as a whole number is cut and as a `bool` true
+/// when not 0, a whole number is a time's ticks, and a `bool` is "True" or
+/// "False".
+pub(in crate::kql) open spec fn read_constant(from: Type, to: Type, c: Value) -> Option<Value> {
+    match c {
+        Value::Missing => if to == Type::Str {
+            Some(Value::Str(Seq::empty()))
+        } else {
+            None
+        },
+        Value::Str(s) => if from == Type::Str && to != Type::Str {
+            written_text(to, s)
+        } else {
+            None
+        },
+        Value::Real(_) => if whole_type(to) {
+            Some(cast(c, Kind::Int, None, Fraction::Cut))
+        } else if to == Type::Bool && from == Type::Real {
+            Some(Value::Bool(nonzero(Some(c))))
+        } else {
+            None
+        },
+        Value::Int(n) => if whole_type(from) && (to == Type::Time || to == Type::Span) {
+            Some(of_ticks(n, to))
+        } else {
+            None
+        },
+        Value::Bool(b) => if from == Type::Bool && to == Type::Str {
+            Some(Value::Str(bool_text(b)))
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+/// A conversion of a constant may also give what the constant reads as
+/// ([`read_constant`]); `c` is the constant, where the query writes one.
+pub(in crate::kql) open spec fn as_written(
+    may: Comes,
+    from: Type,
+    to: Type,
+    c: Option<Value>,
+) -> Comes {
+    match c {
+        Some(v) => match read_constant(from, to, v) {
+            Some(w) => either(may, just(w)),
+            None => may,
+        },
+        None => may,
+    }
+}
+
 /// A value of one type as one of another, by the profile's row of kind
-/// `conversion`; a pair without a row is unsaid.
+/// `conversion`; a pair without a row is unsaid. An `int` may also go by the
+/// `long` row, for it is one, and a `guid` is a `string` of lower-case
+/// letters.
 pub(in crate::kql) open spec fn converted(q: Asked, v: Comes, from: Type, to: Type) -> Comes {
+    let name = type_name(from) + "::"@ + type_name(to);
     if from == to || loose(to) || (from == Type::Int && to == Type::Long) {
         v
     } else if whole_type(from) && to == Type::Real {
         // No row: the number may stay as it is.
         either(v, mapped(v, |x: Value| real_of(x)))
+    } else if whole_type(from) && (to == Type::Time || to == Type::Span) {
+        // No row: the number counts ticks.
+        either(mapped(v, |x: Value| ticked(x, to)), by_box(q, name, seq![v]))
+    } else if from == Type::Guid && to == Type::Str {
+        either(v, by_row(q, "conversion"@, name, seq![v]))
     } else {
-        let name = type_name(from) + "::"@ + type_name(to);
-        by_row(q, "conversion"@, name, seq![v])
+        let long = type_name(Type::Long) + "::"@ + type_name(to);
+        if from == Type::Int && row_for("conversion"@, long, 1) is Some {
+            if row_for("conversion"@, name, 1) is Some {
+                either(
+                    by_row(q, "conversion"@, name, seq![v]),
+                    by_row(q, "conversion"@, long, seq![v]),
+                )
+            } else {
+                by_row(q, "conversion"@, long, seq![v])
+            }
+        } else {
+            by_row(q, "conversion"@, name, seq![v])
+        }
     }
 }
 
@@ -412,31 +550,62 @@ pub(in crate::kql) open spec fn related(q: Asked, op: Text, a: Value, b: Value) 
     }
 }
 
-/// Two values brought to types that compare. "A `dynamic` is converted to the
-/// type of what it is compared with"; a `bool` beside a number is a number.
-pub(in crate::kql) open spec fn brought(q: Asked, a: Comes, ta: Type, b: Comes, tb: Type) -> Option<
-    (Comes, Comes),
-> {
+/// Whether an operator asks if two values are equal.
+pub(in crate::kql) open spec fn equality(op: Text) -> bool {
+    op == "=="@ || op == "!="@ || op == "<>"@
+}
+
+/// Whether a value of type `tb` must be converted before it is compared with
+/// one of type `ta`: numbers compare as they are, but for a `real` at the right
+/// of a whole number.
+pub(in crate::kql) open spec fn unlike(ta: Type, tb: Type) -> bool {
+    ta != tb && !(number_type(ta) && number_type(tb) && !(whole_type(ta) && tb == Type::Real))
+}
+
+/// Two values brought to types that compare; `equal` for `==` and `!=`. "A
+/// `dynamic` is converted to the type of what it is compared with"; a `bool`
+/// beside a number is a number. For `==` the right side is otherwise read as
+/// the left's type: a `real` beside a whole number is cut, one beside a `bool`
+/// is true when not 0, and a text is read. `<` and its like convert nothing
+/// else, which KQL refuses.
+pub(in crate::kql) open spec fn brought(
+    q: Asked,
+    equal: bool,
+    a: Comes,
+    ta: Type,
+    b: Comes,
+    tb: Type,
+) -> Option<(Comes, Comes)> {
     if loose(ta) && !loose(tb) {
         Some((converted(q, a, ta, tb), b))
     } else if !loose(ta) && loose(tb) {
         Some((a, converted(q, b, tb, ta)))
-    } else if (loose(ta) && loose(tb)) || ta == tb || (number_type(ta) && number_type(tb)) {
+    } else if (loose(ta) && loose(tb)) || ta == tb {
         Some((a, b))
+    } else if number_type(ta) && number_type(tb) {
+        if equal && whole_type(ta) && tb == Type::Real {
+            Some((a, converted(q, b, tb, ta)))
+        } else {
+            Some((a, b))
+        }
+    } else if equal && ta == Type::Bool && tb == Type::Real {
+        Some((a, converted(q, b, tb, ta)))
     } else if ta == Type::Bool && number_type(tb) {
         Some((converted(q, a, Type::Bool, Type::Long), b))
     } else if number_type(ta) && tb == Type::Bool {
         Some((a, converted(q, b, Type::Bool, Type::Long)))
-    } else if ta == Type::Str && tb == Type::Guid {
-        Some((converted(q, a, Type::Str, Type::Guid), b))
-    } else if ta == Type::Guid && tb == Type::Str {
-        Some((a, converted(q, b, Type::Str, Type::Guid)))
+    } else if equal && (ta == Type::Str || tb == Type::Str) {
+        Some((a, converted(q, b, tb, ta)))
+    } else if equal && (ta == Type::Time || ta == Type::Span) && whole_type(tb) {
+        Some((a, converted(q, b, tb, ta)))
     } else {
         None
     }
 }
 
-/// `a == b`, `a < b` and their like.
+/// `a == b`, `a < b` and their like. A column of no known type may also be
+/// compared as what it holds. Of an equality of two types that are not alike a
+/// module may also answer by a box of the operator's name.
 pub(in crate::kql) open spec fn compared(
     q: Asked,
     op: Text,
@@ -445,9 +614,43 @@ pub(in crate::kql) open spec fn compared(
     b: Comes,
     tb: Type,
 ) -> May {
-    match brought(q, a, ta, b, tb) {
-        Some((a, b)) => both_of(a, b, |x: Value, y: Value| related(q, op, one(x), one(y))),
+    let holds = |x: Value, y: Value| related(q, op, one(x), one(y));
+    let core = match brought(q, equality(op), a, ta, b, tb) {
+        Some((x, y)) => both_of(x, y, holds),
         None => anything_said(),
+    };
+    let natural = ta == Type::Unknown || tb == Type::Unknown;
+    let boxed = equality(op) && !loose(ta) && !loose(tb) && unlike(ta, tb);
+    if natural || boxed {
+        |t: Fate<Truth>|
+            {
+                ||| core(t)
+                ||| natural && both_of(a, b, holds)(t)
+                ||| boxed && told_truth(by_box(q, op, seq![a, b]))(t)
+            }
+    } else {
+        core
+    }
+}
+
+/// [`compared`], where `c` is the right side's constant: for `==` and `!=` it
+/// may also be read as the left's type while translating ([`read_constant`]).
+pub(in crate::kql) open spec fn compared_to(
+    q: Asked,
+    op: Text,
+    a: Comes,
+    ta: Type,
+    b: Comes,
+    tb: Type,
+    c: Option<Value>,
+) -> May {
+    match c {
+        Some(v) if equality(op) && ta != tb => match read_constant(tb, ta, v) {
+            Some(w) => |t: Fate<Truth>|
+                compared(q, op, a, ta, b, tb)(t) || compared(q, op, a, ta, just(w), ta)(t),
+            None => compared(q, op, a, ta, b, tb),
+        },
+        _ => compared(q, op, a, ta, b, tb),
     }
 }
 
@@ -489,9 +692,110 @@ pub(in crate::kql) open spec fn nonzero(c: Option<Value>) -> bool {
     }
 }
 
-/// `a + b` and its like, by the types: a loose side is converted to the
-/// other's type.
-pub(in crate::kql) open spec fn sum(
+/// A sign as KQL writes it, which names the box of it.
+pub(in crate::kql) open spec fn sign_name(sign: Sign) -> Text {
+    match sign {
+        Sign::Plus => "+"@,
+        Sign::Minus => "-"@,
+        Sign::Times => "*"@,
+        Sign::Over => "/"@,
+        Sign::Modulo => "%"@,
+    }
+}
+
+/// The nanoseconds that a `dynamic` counts beside a time: a number is ticks of
+/// 100 nanoseconds, cut, a `bool` one tick or none, a `timespan` itself and a
+/// `datetime` the time since the year 1. A text counts only beside a
+/// `timespan` (`texts`), as the span that it reads as.
+pub(in crate::kql) open spec fn ticks_in(v: Value, texts: bool) -> Option<int> {
+    match v {
+        Value::Int(n) => Some(100 * n),
+        Value::Real(_) => match cast(v, Kind::Int, None, Fraction::Cut) {
+            Value::Int(n) => Some(100 * n),
+            _ => None,
+        },
+        Value::Bool(b) => Some(
+            if b {
+                100
+            } else {
+                0
+            },
+        ),
+        Value::Duration(n) => Some(n),
+        Value::Time(n) => Some(n - year_one()),
+        Value::Str(s) => if texts {
+            match text_read(Type::Span, s) {
+                Some(Value::Duration(n)) => Some(n),
+                _ => None,
+            }
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+/// `d + t` or `d - t` of a `dynamic` `d` and a `datetime` or a `timespan` `t`,
+/// `typed` being `t`'s type; `first` when `d` stands at the left. Beside a
+/// `datetime` `d` counts as a `timespan` for `+` and as a `datetime` for `-`.
+/// Where it counts as neither, or a side is null, the result is null.
+pub(in crate::kql) open spec fn timed_value(
+    sign: Sign,
+    typed: Type,
+    d: Value,
+    t: Value,
+    first: bool,
+) -> Value {
+    match (ticks_in(d, typed == Type::Span), one(t)) {
+        (Some(x), Value::Time(at)) if typed == Type::Time => if sign == Sign::Plus {
+            Value::Time(at + x)
+        } else if first {
+            Value::Duration(year_one() + x - at)
+        } else {
+            Value::Duration(at - (year_one() + x))
+        },
+        (Some(x), Value::Duration(y)) if typed == Type::Span => if sign == Sign::Plus {
+            Value::Duration(x + y)
+        } else if first {
+            Value::Duration(x - y)
+        } else {
+            Value::Duration(y - x)
+        },
+        _ => Value::Missing,
+    }
+}
+
+/// The same of what the two sides come to.
+pub(in crate::kql) open spec fn timed(
+    sign: Sign,
+    typed: Type,
+    a: Comes,
+    b: Comes,
+    first: bool,
+) -> Comes {
+    bind(
+        a,
+        |x: Value|
+            mapped(
+                b,
+                |y: Value|
+                    if first {
+                        timed_value(sign, typed, x, y, true)
+                    } else {
+                        timed_value(sign, typed, y, x, false)
+                    },
+            ),
+    )
+}
+
+/// Whether arithmetic reads a `bool` of one side as a number.
+pub(in crate::kql) open spec fn bool_counts(a: Type, b: Type) -> bool {
+    a == Type::Bool && (number_type(b) || b == Type::Bool || b == Type::Span)
+}
+
+/// The arithmetic of two values by the profile's row, a loose side converted
+/// to the other's type and a `bool` beside a number to a number.
+pub(in crate::kql) open spec fn by_types(
     q: Asked,
     sign: Sign,
     a: Comes,
@@ -502,15 +806,80 @@ pub(in crate::kql) open spec fn sum(
 ) -> Comes {
     let (x, tx) = if loose(ta) && !loose(tb) {
         (converted(q, a, ta, tb), tb)
+    } else if bool_counts(ta, tb) {
+        (converted(q, a, Type::Bool, Type::Long), Type::Long)
     } else {
         (a, ta)
     };
     let (y, ty) = if loose(tb) && !loose(ta) {
         (converted(q, b, tb, ta), ta)
+    } else if bool_counts(tb, ta) {
+        (converted(q, b, Type::Bool, Type::Long), Type::Long)
     } else {
         (b, tb)
     };
     by_row(q, "arithmetic"@, arithmetic_row(sign, tx, ty, nonzero(divisor)), seq![x, y])
+}
+
+/// `a + b` and its like.
+///
+/// - A loose side is converted to the other's type.
+/// - `+` and `-` of a loose value and a time are what [`timed_value`] says, or
+///   a box of the sign's name.
+/// - A `bool` beside a number is a number, also by such a box.
+/// - A column of no known type may also be taken as what it holds.
+pub(in crate::kql) open spec fn sum(
+    q: Asked,
+    sign: Sign,
+    a: Comes,
+    ta: Type,
+    b: Comes,
+    tb: Type,
+    divisor: Option<Value>,
+) -> Comes {
+    let core = by_types(q, sign, a, ta, b, tb, divisor);
+    let boxed = by_box(q, sign_name(sign), seq![a, b]);
+    let natural = if ta == Type::Unknown || tb == Type::Unknown {
+        either(
+            core,
+            by_row(q, "arithmetic"@, arithmetic_row(sign, ta, tb, nonzero(divisor)), seq![a, b]),
+        )
+    } else {
+        core
+    };
+    let adds = sign == Sign::Plus || sign == Sign::Minus;
+    let first = loose(ta) && (tb == Type::Time || tb == Type::Span);
+    let second_is = loose(tb) && (ta == Type::Time || ta == Type::Span);
+    if adds && (first || second_is) {
+        let typed = if first {
+            tb
+        } else {
+            ta
+        };
+        let kusto = either(timed(sign, typed, a, b, first), boxed);
+        if typed == Type::Time && sign == Sign::Plus {
+            // What `by_types` gives, a time and a time, is not KQL's.
+            if ta == Type::Unknown || tb == Type::Unknown {
+                either(
+                    kusto,
+                    by_row(
+                        q,
+                        "arithmetic"@,
+                        arithmetic_row(sign, ta, tb, nonzero(divisor)),
+                        seq![a, b],
+                    ),
+                )
+            } else {
+                kusto
+            }
+        } else {
+            either(natural, kusto)
+        }
+    } else if bool_counts(ta, tb) || bool_counts(tb, ta) {
+        either(core, boxed)
+    } else {
+        natural
+    }
 }
 
 /// `-a` of a number or a span.
@@ -520,6 +889,94 @@ pub(in crate::kql) open spec fn negated(a: Comes, ty: Type) -> Comes {
     } else {
         anything()
     }
+}
+
+// ------------------------------------------------------------------ JSON as KQL reads it
+/// Whether a text starts as a date does, `2024-01-02`, with nothing or a time
+/// after it.
+pub(in crate::kql) open spec fn dated(s: Text) -> bool {
+    &&& s.len() >= 10
+    &&& digits_at(s, 0, 4)
+    &&& s[4] == '-'
+    &&& digits_at(s, 5, 2)
+    &&& s[7] == '-'
+    &&& digits_at(s, 8, 2)
+    &&& s.len() == 10 || s[10] == ' ' || s[10] == 'T' || s[10] == 't'
+}
+
+/// Whether a character is a hexadecimal digit.
+pub(in crate::kql) open spec fn hex(c: char) -> bool {
+    ('0' <= c && c <= '9') || ('a' <= c && c <= 'f') || ('A' <= c && c <= 'F')
+}
+
+/// Whether a text is a `guid` with its dashes.
+pub(in crate::kql) open spec fn guid_like(s: Text) -> bool {
+    s.len() == 36 && forall|i: int|
+        0 <= i < 36 ==> if i == 8 || i == 13 || i == 18 || i == 23 {
+            #[trigger] s[i] == '-'
+        } else {
+            hex(s[i])
+        }
+}
+
+/// What KQL's reader of JSON makes of a string: a `guid` in small letters, a
+/// date as a `datetime`, any other text as it is.
+pub(in crate::kql) open spec fn revived_text(s: Text) -> Value {
+    if guid_like(s) {
+        Value::Str(fold(Case::Ascii, s))
+    } else if dated(s) {
+        match text_read(Type::Time, s) {
+            Some(w) => w,
+            None => Value::Str(s),
+        }
+    } else {
+        Value::Str(s)
+    }
+}
+
+/// A value that was read from JSON, with [`revived_text`] of each string in it.
+pub(in crate::kql) open spec fn revived(v: Value) -> Value
+    decreases v, 1nat, 0nat,
+{
+    match v {
+        Value::Str(s) => revived_text(s),
+        Value::List(items) => Value::List(revived_items(items, items.len())),
+        Value::Map(r) => Value::Map(revived_members(r, r.len())),
+        _ => v,
+    }
+}
+
+/// The same of the first `n` elements.
+pub(in crate::kql) open spec fn revived_items(items: Seq<Value>, n: nat) -> Seq<Value>
+    decreases items, 0nat, n,
+{
+    if 0 < n <= items.len() {
+        revived_items(items, (n - 1) as nat).push(revived(items[n - 1]))
+    } else {
+        Seq::empty()
+    }
+}
+
+/// The same of the first `n` members of a bag.
+pub(in crate::kql) open spec fn revived_members(
+    r: opentide_semantics::value::Record,
+    n: nat,
+) -> opentide_semantics::value::Record
+    decreases r, 0nat, n,
+{
+    if 0 < n <= r.len() {
+        revived_members(r, (n - 1) as nat).push((r[n - 1].0, revived(r[n - 1].1)))
+    } else {
+        Seq::empty()
+    }
+}
+
+/// What was read from JSON as KQL has it, or with its strings left as they are.
+///
+/// Known difference (#5624): a text in JSON that looks like a time or a `guid`
+/// may stay the text it is.
+pub(in crate::kql) open spec fn either_revived(may: Comes) -> Comes {
+    either(may, mapped(may, |v: Value| revived(v)))
 }
 
 // ------------------------------------------------------------------ access
