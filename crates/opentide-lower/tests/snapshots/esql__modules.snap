@@ -2537,6 +2537,10 @@ FROM t | EVAL n = null | WHERE NOT (n AND c == 1) | KEEP id
 FROM t | WHERE NOT (x == null AND c == 1) | KEEP id
 {"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[44,51],"input":{"at":[9,41],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,41],"not":{"all":[{"any":[{"all":[{"at":[20,29],"elements":"single","missing":"unknown","op":"eq","test":{"at":[20,21],"field":"x"},"values":[{"at":[25,29],"const":null}]},{"at":[34,40],"elements":"single","missing":"unknown","op":"eq","test":{"at":[34,35],"field":"c"},"values":[{"at":[39,40],"const":1}]}],"at":[20,40]},{"lit":true}]},{"lit":"unknown"}],"at":[20,40]}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
 
+## two writings of one address are one value
+FROM logs-* | WHERE NOT (source.ip == "::1" AND source.ip == "0::1") | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[71,78],"input":{"at":[14,68],"input":{"at":[0,11],"name":"logs-*","node":"source"},"node":"filter","where":{"at":[20,68],"not":{"all":[{"at":[25,43],"elements":"single","missing":"unknown","op":"eq","test":{"at":[25,34],"field":"source.ip"},"values":[{"const":"::1","type":"ip"}]},{"at":[48,67],"elements":"single","missing":"unknown","op":"eq","test":{"at":[48,57],"field":"source.ip"},"values":[{"const":"0::1","type":"ip"}]}],"at":[25,67]}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
 ## NOT NOT is gone before the letter case is looked at
 FROM t | WHERE NOT NOT TO_LOWER(s) == "A" | KEEP id
 {"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[44,51],"input":{"at":[9,41],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,41],"not":{"at":[19,41],"not":{"at":[23,41],"lit":false}}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
