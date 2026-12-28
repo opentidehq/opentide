@@ -967,12 +967,22 @@ pub open spec fn asks_outright(ta: Ty, a_text: Option<Text>, tb: Ty, b_text: Opt
     ||| tb is Unknown && b_text is None && (a_text matches Some(s) && finer(s))
 }
 
-/// Whether a text could be a version: digits between dots.
-pub open spec fn version_like(s: Text) -> bool {
-    &&& s.contains('.')
+/// Whether a text is numbers with dots between them.
+pub open spec fn dotted_numbers(s: Text) -> bool {
     &&& s.len() > 0 && s[0] != '.' && s.last() != '.'
     &&& forall|i: int| 0 <= i < s.len() ==> (#[trigger] s[i]) == '.' || ('0' <= s[i] && s[i] <= '9')
     &&& !exists|i: int| 0 <= i && i + 2 <= s.len() && #[trigger] s.subrange(i, i + 2) == ".."@
+}
+
+/// Whether a text could be a version: numbers with dots between them, one number
+/// too, and after `-` or `+` anything (`"10"`, `"1.2.3"`, `"1.0.0-beta"`). A
+/// `version` orders such texts by their numbers and a `keyword` by their
+/// characters, so `"9" < "10"` holds for the one and not for the other.
+pub open spec fn version_like(s: Text) -> bool {
+    exists|n: int|
+        0 < n <= s.len() && (n == s.len() || s[n] == '-' || s[n] == '+') && #[trigger] dotted_numbers(
+            s.take(n),
+        )
 }
 
 /// Whether only the mapping says in which order two sides are compared: both have
