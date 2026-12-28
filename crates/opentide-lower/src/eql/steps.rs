@@ -4,12 +4,21 @@
 //! Verus: pending #5241
 
 use opentide_eql::reading::{Expr, Key, Term as Written};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+use vstd::prelude::*;
 
 use super::condition::fields_in;
+#[cfg(verus_keep_ghost)]
+use super::nodes::{lemma_order_said, order_said, time_column};
 use super::parts::{alternative, conjuncts};
 use super::{Work, in_category};
 use crate::esql::value::stored;
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Choice, Op, Order, Plan, Predicate, Term, Why};
+#[cfg(verus_keep_ghost)]
+use crate::made::nodes::says_order;
 use crate::words::{Dir, MissingKey, Place, Truth};
 
 /// The keys of a sequence or a sample.
@@ -98,32 +107,52 @@ impl Work<'_, '_> {
         });
         Predicate::all(each.collect())
     }
+}
 
+#[verus_verify]
+impl Work<'_, '_> {
     /// The column of the time.
-    // unproved(pending #5241)
+    #[verus_spec(r =>
+        ensures
+            r@ == time_column(self.context),
+    )]
     pub(super) fn time(&self) -> String {
         match self.context.timestamp {
-            None | Some("@timestamp") => "$time".to_owned(),
-            Some(other) => stored(other),
+            Some(other) if other != "@timestamp" => stored(other),
+            _ => "$time".to_owned(),
         }
     }
 
     /// The order of the events: their time, and the field that breaks ties. The events
     /// that lack that field are first or last among those of their time.
-    // unproved(pending #5241)
+    #[verus_spec(r =>
+        ensures
+            forall|o: means::Choice<Seq<means::OrderKey>>| #[trigger]
+                says_order(r.formal(), o) ==> o == means::Choice::Set(order_said(self.context, untied)),
+    )]
     pub(super) fn ordered(&self, untied: Place) -> Order {
         let mut keys = vec![(
             Term::field(&self.time(), None),
-            Dir::Asc.into(),
-            Place::First.into(),
+            Choice::of(Dir::Asc),
+            Choice::of(Place::First),
         )];
+        proof_decl! { let ghost first = keys@[0]; }
         if let Some(name) = self.context.tiebreaker {
             let by = Term::field(&stored(name), None);
-            keys.push((by, Dir::Asc.into(), untied.into()));
+            keys.push((by, Choice::of(Dir::Asc), Choice::of(untied)));
         }
-        Order(keys)
+        let r = Order(keys);
+        proof! {
+            assert forall|o: means::Choice<Seq<means::OrderKey>>| #[trigger]
+                says_order(r.formal(), o) implies o == means::Choice::Set(order_said(self.context, untied)) by {
+                lemma_order_said(r, self.context, untied, o);
+            }
+        }
+        r
     }
+}
 
+impl Work<'_, '_> {
     /// The keys of a step: those of the whole query first, then its own.
     // unproved(pending #5241)
     pub(super) fn keys(&self, shared: &[Key], own: &[Key]) -> By {
