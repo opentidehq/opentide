@@ -26,6 +26,7 @@ mod planned;
 mod script;
 mod scripted;
 mod shape;
+mod texts;
 
 #[cfg(test)]
 use self::merged::copy_of;

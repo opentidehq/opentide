@@ -15,17 +15,17 @@ use crate::cast::as_kind;
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::{
     all_reads, all_worked, are_picks, boxed_name, calc_of, called, combined, divides_by_a_literal,
-    first_at, found_between, is_whole, lemma_literal_node, lemma_run_prefix, lemma_under_number,
-    lemma_unsigned, literal_in, lowered_where, may, may_after, may_be_signed, may_each,
-    may_each_of, may_write, minus, minus_after, minus_each, minus_each_of, named_after,
-    names_a_field, numeric, picked, place_in, places_from, reads, run_made, run_may, run_minus,
-    run_names, run_reads, run_type, run_types, sliced, some_argument_stops, some_names,
-    some_operand_stops, stops, string_of, strings_of, text_in, too_long, type_in, type_of_written,
-    under_zero, worked, worked_each, writes, written_as_ipv6 as ipv6_written,
+    is_whole, lemma_literal_node, lemma_run_prefix, lemma_under_number, lemma_unsigned, literal_in,
+    lowered_where, may, may_after, may_be_signed, may_each, may_each_of, may_write, minus,
+    minus_after, minus_each, minus_each_of, named_after, names_a_field, numeric, picked, place_in,
+    places_from, reads, run_made, run_may, run_minus, run_names, run_reads, run_type, run_types,
+    sliced, some_argument_stops, some_names, some_operand_stops, stops, string_of, strings_of,
+    text_in, too_long, type_in, type_of_written, under_zero, worked, worked_each, writes,
+    written_as_ipv6 as ipv6_written,
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::{Asked, column_of, kind, read_as, unread, value_of};
-use crate::eql::value::{Literal, literally};
+use crate::eql::value::Literal;
 use crate::esql::value::Ty;
 use crate::form::{Choice, Constant, Op, Predicate, Term};
 use crate::index::{Val, pure, test};
@@ -50,8 +50,8 @@ use crate::told::{
     lemma_text_worth, lemma_type_gives, one_meets, plain, second, tells, there, true_when,
     type_said, value_in, worth,
 };
+use crate::words::Case;
 use crate::words::Kind;
-use crate::words::{Case, Dialect};
 use opentide_eql::reading::{Calc, Expr, Says};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::alike::lemma_word;
@@ -102,6 +102,9 @@ use super::Reads;
 use super::chain;
 #[cfg(verus_keep_ghost)]
 use super::renamed;
+#[cfg(verus_keep_ghost)]
+use super::texts::{between_value, found_value, sliced_value};
+use super::texts::{cut, found_at, taken_between};
 use super::{Bound, Lower, calculation, element, is_minus_zero, literal_of};
 #[cfg(verus_keep_ghost)]
 use crate::eql::value::{is_above_nought, is_nought};
@@ -327,7 +330,7 @@ const NAMED: usize = 4;
         made_call(r, utf16_length(), seq![of]),
         plainly(r.formal()),
 )]
-fn utf16(of: Term) -> Term {
+pub(super) fn utf16(of: Term) -> Term {
     proof_decl! { let ghost given = seq![of]; }
     let args = vec![of];
     proof! { assert(args@ =~= given); }
@@ -340,6 +343,7 @@ fn utf16(of: Term) -> Term {
 
 #[verus_spec(r =>
     ensures
+        plainly(r.formal()),
         forall|w: World, at: Scope| #[trigger] worth(w, r, at, Value::Int(n as int)),
         forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> x == means::Term::Const(
             Value::Int(n as int),
@@ -365,7 +369,7 @@ verus! {
 
 // What a function of texts is asked ------------------------------------------
 /// A place a literal writes, where Elasticsearch keeps it: 32 bits of one.
-spec fn place_written(literal: Option<Literal>) -> Option<int> {
+pub(super) open(super) spec fn place_written(literal: Option<Literal>) -> Option<int> {
     match literal {
         Some(Literal::Int(n)) => if -0x8000_0000 <= n <= 0x7fff_ffff {
             Some(n as int)
@@ -377,7 +381,7 @@ spec fn place_written(literal: Option<Literal>) -> Option<int> {
 }
 
 /// A text a literal writes that is not empty.
-spec fn text_written(literal: Option<Literal>) -> Option<Seq<char>> {
+pub(super) open(super) spec fn text_written(literal: Option<Literal>) -> Option<Seq<char>> {
     match literal {
         Some(Literal::Text(text)) => if text@.len() > 0 {
             Some(text@)
@@ -389,7 +393,7 @@ spec fn text_written(literal: Option<Literal>) -> Option<Seq<char>> {
 }
 
 /// What `indexOf` looks for, and from where.
-spec fn sought(literals: Seq<Option<Literal>>) -> Option<(Seq<char>, int)> {
+pub(super) open(super) spec fn sought(literals: Seq<Option<Literal>>) -> Option<(Seq<char>, int)> {
     if literals.len() != 2 && literals.len() != 3 {
         None
     } else {
@@ -406,7 +410,9 @@ spec fn sought(literals: Seq<Option<Literal>>) -> Option<(Seq<char>, int)> {
 }
 
 /// The two texts `between` takes what stands between, and whether up to the last.
-spec fn sides_sought(literals: Seq<Option<Literal>>) -> Option<(Seq<char>, Seq<char>, bool)> {
+pub(super) open(super) spec fn sides_sought(literals: Seq<Option<Literal>>) -> Option<
+    (Seq<char>, Seq<char>, bool),
+> {
     if literals.len() != 3 && literals.len() != 4 {
         None
     } else {
@@ -422,30 +428,6 @@ spec fn sides_sought(literals: Seq<Option<Literal>>) -> Option<(Seq<char>, Seq<c
             (Some(left), Some(right), Some(greedy)) => Some((left, right, greedy)),
             _ => None,
         }
-    }
-}
-
-/// `substring` of a value.
-spec fn sliced_value(v: Value, from: int, to: Option<int>) -> Value {
-    match as_text(v) {
-        Some(s) => Value::Str(sliced(s, from, to)),
-        None => Value::Missing,
-    }
-}
-
-/// `indexOf` of a value.
-spec fn found_value(v: Value, what: Seq<char>, from: int, folded: bool) -> Value {
-    match as_text(v) {
-        Some(s) => first_at(lowered_where(folded, s), lowered_where(folded, what), from, 0),
-        None => Value::Missing,
-    }
-}
-
-/// `between` of a value.
-spec fn between_value(v: Value, sides: (Seq<char>, Seq<char>, bool), folded: bool) -> Value {
-    match as_text(v) {
-        Some(s) => Value::Str(found_between(s, sides.0, sides.1, sides.2, folded)),
-        None => Value::Missing,
     }
 }
 
@@ -1136,7 +1118,7 @@ fn joined_texts(
         },
 )]
 #[expect(clippy::ref_option, reason = "the proof names the literal itself")]
-fn place(literal: &Option<Literal>) -> Option<i64> {
+pub(super) fn place(literal: &Option<Literal>) -> Option<i64> {
     match literal {
         Some(Literal::Int(n)) if *n >= -0x8000_0000 && *n <= 0x7fff_ffff => Some(*n),
         _ => None,
@@ -1169,114 +1151,6 @@ fn sliced_of(of: &Term, literals: &[Option<Literal>]) -> Option<Term> {
     } else {
         None
     }
-}
-
-/// `indexOf`, from the start or from a place.
-// unproved(pending #5241)
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    requires
-        plainly(of.formal()),
-    ensures
-        r is Some <==> sought(literals@) is Some,
-        r matches Some(t) ==> plainly(t.formal()) && forall|w: World, at: Scope, v: Value|
-            #![trigger worth(w, *of, at, v)]
-            admits(w.module, w.env) && worth(w, *of, at, v) ==> worth(
-                w,
-                t,
-                at,
-                found_value(v, (sought(literals@)->0).0, (sought(literals@)->0).1, case == Case::Simple),
-            ),
-)]
-fn found_at(of: &Term, literals: &[Option<Literal>], case: Case) -> Option<Term> {
-    let [_, Some(Literal::Text(what)), rest @ ..] = literals else {
-        return None;
-    };
-    if what.is_empty() {
-        return None;
-    }
-    let from = match rest {
-        [] => 0,
-        [from] => place(from)?,
-        _ => return None,
-    };
-    // With `~` a script looks in the lower case of both texts, as Java writes it,
-    // and counts the place there.
-    let (of, what, case) = if matches!(case, Case::Simple) {
-        let of = Term::call("lower", vec![of.again()]).with("case", Case::Full);
-        (of, what.to_lowercase(), Case::Exact)
-    } else {
-        (of.again(), what.clone(), case)
-    };
-    if from <= 0 {
-        return Some(place_of(of, &what, case));
-    }
-    let rest = cut(&of, from, None);
-    // Where `from` is in the middle of a character, the rest begins after it:
-    // what is skipped is what the rest does not have.
-    let skipped = Term::call("subtract", vec![utf16(of), utf16(rest.again())]);
-    let found = place_of(rest, &what, case);
-    Some(Term::call("add", vec![found, skipped]))
-}
-
-/// `between`: what stands between two texts.
-// unproved(pending #5241)
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    requires
-        plainly(of.formal()),
-    ensures
-        r is Some <==> sides_sought(literals@) is Some,
-        r matches Some(t) ==> plainly(t.formal()) && forall|w: World, at: Scope, v: Value|
-            #![trigger worth(w, *of, at, v)]
-            admits(w.module, w.env) && worth(w, *of, at, v) ==> worth(
-                w,
-                t,
-                at,
-                between_value(v, sides_sought(literals@)->0, case == Case::Simple),
-            ),
-)]
-fn taken_between(of: &Term, literals: &[Option<Literal>], case: Case) -> Option<Term> {
-    let [
-        _,
-        Some(Literal::Text(left)),
-        Some(Literal::Text(right)),
-        rest @ ..,
-    ] = literals
-    else {
-        return None;
-    };
-    if left.is_empty() || right.is_empty() {
-        return None;
-    }
-    let greedy = match rest {
-        [] => false,
-        [Some(Literal::Bool(greedy))] => *greedy,
-        _ => return None,
-    };
-    let run = if greedy { ".*" } else { ".*?" };
-    if matches!(case, Case::Simple) {
-        return Some(taken_in_lower_case(of, left, right, run));
-    }
-    let (left, right) = (literally(left), literally(right));
-    let of = captured(of.again(), &format!("{left}({run}){right}"), case);
-    Some(of.with("no_match", "empty"))
-}
-
-/// The same with `~`: the places are those in the lower case of the three, as
-/// Java writes it, and what stands between them is cut from the text as it is.
-// unproved(pending #5241)
-#[verus_verify(external_body)]
-fn taken_in_lower_case(of: &Term, left: &str, right: &str, run: &str) -> Term {
-    let lowered = Term::call("lower", vec![of.again()]).with("case", Case::Full);
-    let left = literally(&left.to_lowercase());
-    let right = literally(&right.to_lowercase());
-    let before = captured(lowered.again(), &format!("^(.*?{left})"), Case::Exact);
-    let between = captured(lowered, &format!("{left}({run}){right}"), Case::Exact);
-    // Where there is none, nothing is taken.
-    let start = Term::call("coalesce", vec![utf16(before), whole(0)]);
-    let count = Term::call("coalesce", vec![utf16(between), whole(0)]);
-    Term::call("substring", vec![of.again(), start, count]).with("unit", "utf16")
 }
 
 /// The name of the function an operator is.
@@ -1958,91 +1832,6 @@ fn written_as_ipv6(of: &Val) -> Predicate {
     r
 }
 
-/// `substring`: a place before 0 counts from the end, and both are cut at the
-/// ends.
-// unproved(pending #5241)
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    requires
-        plainly(of.formal()),
-        -0x8000_0000 <= from <= 0x7fff_ffff,
-        to matches Some(to) ==> -0x8000_0000 <= to <= 0x7fff_ffff,
-    ensures
-        plainly(r.formal()),
-        forall|w: World, at: Scope, v: Value|
-            #![trigger worth(w, *of, at, v)]
-            admits(w.module, w.env) && worth(w, *of, at, v) ==> worth(
-                w,
-                r,
-                at,
-                sliced_value(
-                    v,
-                    from as int,
-                    match to {
-                        Some(to) => Some(to as int),
-                        None => None,
-                    },
-                ),
-            ),
-)]
-fn cut(of: &Term, from: i64, to: Option<i64>) -> Term {
-    let part = |from: Term, count: Term| {
-        Term::call("substring", vec![of.again(), from, count]).with("unit", "utf16")
-    };
-    let length = || utf16(of.again());
-    if from >= 0 {
-        match to {
-            None => return part(whole(from), length()),
-            Some(to) if to >= 0 => return part(whole(from), whole((to - from).max(0))),
-            Some(_) => {}
-        }
-    }
-    let place = |n: i64| {
-        if n >= 0 {
-            whole(n)
-        } else {
-            let from_end = Term::call("add", vec![length(), whole(n)]);
-            Term::call("greatest", vec![from_end, whole(0)])
-        }
-    };
-    let end = to.map_or_else(length, place);
-    let count = Term::call("subtract", vec![end, place(from)]);
-    part(place(from), Term::call("greatest", vec![count, whole(0)]))
-}
-
-// unproved(pending #5241)
-#[verus_verify(external_body)]
-fn captured(of: Term, pattern: &str, case: Case) -> Term {
-    Term::call("capture", vec![of])
-        .with("pattern", pattern)
-        .with("dialect", Dialect::Re2)
-        .with("flags", "s")
-        .with("case", case)
-        .with("group", crate::form::int(1))
-}
-
-/// Where a text is in another, from 0; missing where it is not.
-// unproved(pending #5241)
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    requires
-        plainly(of.formal()),
-    ensures
-        plainly(r.formal()),
-        forall|w: World, at: Scope, v: Value|
-            #![trigger worth(w, of, at, v)]
-            admits(w.module, w.env) && worth(w, of, at, v) ==> worth(
-                w,
-                r,
-                at,
-                found_value(v, what@, 0, case == Case::Simple),
-            ),
-)]
-fn place_of(of: Term, what: &str, case: Case) -> Term {
-    let pattern = format!("^(.*?){}", literally(what));
-    utf16(captured(of, &pattern, case))
-}
-
 /// A value, and the sign of the zero it may be.
 #[verus_verify]
 pub(super) struct Number {
@@ -2070,7 +1859,7 @@ pub(super) open spec fn under(w: World, v: Value) -> bool {
     one_meets(w.env, w.module.tokenizers, means::Op::Lt, LetterCase::Exact, v, seq![Value::Int(0)])
 }
 
-proof fn lemma_two_to_positive(n: nat)
+pub(super) proof fn lemma_two_to_positive(n: nat)
     ensures
         two_to(n) > 0,
     decreases n,
@@ -2147,7 +1936,7 @@ proof fn lemma_minus_where(w: World, x: means::Term, at: Scope, below: bool)
 }
 
 /// The function of one of the calls of arithmetic.
-spec fn operator(name: Seq<char>) -> means::Function {
+pub(super) open(super) spec fn operator(name: Seq<char>) -> means::Function {
     if name == "add"@ {
         means::Function::Add
     } else if name == "subtract"@ {
@@ -2158,7 +1947,7 @@ spec fn operator(name: Seq<char>) -> means::Function {
 }
 
 /// A call of one of them without options is that function.
-proof fn lemma_operator_made(name: Seq<char>, args: Seq<Term>, r: Term)
+pub(super) proof fn lemma_operator_made(name: Seq<char>, args: Seq<Term>, r: Term)
     requires
         name == "add"@ || name == "subtract"@ || name == "multiply"@,
         forall|x: means::Term| #[trigger]
@@ -2193,7 +1982,7 @@ proof fn lemma_operator_read(name: Seq<char>, args: formal::Json, f: means::Func
 }
 
 /// What an operator of arithmetic gives.
-spec fn operated(e: Env, f: means::Function, a: Value, b: Value) -> Value {
+pub(super) open(super) spec fn operated(e: Env, f: means::Function, a: Value, b: Value) -> Value {
     match f {
         means::Function::Add => arithmetic(Operation::Add, a, b),
         means::Function::Subtract => arithmetic(Operation::Subtract, a, b),
@@ -2381,7 +2170,7 @@ proof fn lemma_operator_sides(e: Env, f: means::Function, a: Value, b: Value)
     lemma_one_is_settled(b);
 }
 
-proof fn lemma_operator_out(e: Env, f: means::Function, a: Value, b: Value)
+pub(super) proof fn lemma_operator_out(e: Env, f: means::Function, a: Value, b: Value)
     requires
         f is Add || f is Subtract || f is Multiply || f is Divide || f is Modulo,
     ensures
@@ -2597,7 +2386,7 @@ proof fn lemma_sign_product(a: bool, b: bool)
 }
 
 /// How many UTF-16 units a value has as a text; nothing of a list of several.
-spec fn length_value(v: Value) -> Value {
+pub(super) open(super) spec fn length_value(v: Value) -> Value {
     match as_text(v) {
         Some(s) => int_value(length(s, TextUnit::Utf16) as int),
         None => Value::Missing,
@@ -2630,11 +2419,11 @@ proof fn lemma_utf16_made(first: Term, r: Term, args: Seq<Term>)
     }
 }
 
-spec fn utf16_length() -> means::Function {
+pub(super) open(super) spec fn utf16_length() -> means::Function {
     means::Function::Length { unit: means::Choice::Set(TextUnit::Utf16) }
 }
 
-proof fn lemma_length_out(e: Env, v: Value)
+pub(super) proof fn lemma_length_out(e: Env, v: Value)
     ensures
         comes_out(e, utf16_length(), seq![v], length_value(v)),
 {
@@ -7860,6 +7649,7 @@ pub(super) proof fn lemma_values_ran(
     requires
         values_read(old, new, args, given),
         old.reads.script matches Some(before) && before@.len() == 0,
+        !old.reads.places,
         old.fits(q, w, at),
         forall|here: Scope, picks: Seq<Value>|
             #![trigger each_worth(w, terms_of(given), here, all_worked(q, args, picks))]

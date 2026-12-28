@@ -579,6 +579,7 @@ proof fn lemma_asked(
     requires
         values_read(old, new, args, given),
         old.reads.script matches Some(before) && before@.len() == 0,
+        !old.reads.places,
         old.fits(q, w, at),
         says_held(q, w, at.row, r, old.asking, name, folded, args, given),
     ensures
