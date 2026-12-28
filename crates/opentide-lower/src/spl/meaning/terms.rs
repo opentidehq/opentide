@@ -259,12 +259,11 @@ pub open spec fn said(b: bool) -> Truth {
 /// The names that are no field: the page of `search` calls them search modifiers,
 /// which ask what only the tenant knows. So does a name with a `*`, of which no page
 /// says which fields it reads. `eventtype`, which that page has too, is a field of the
-/// events that Splunk found it for.
+/// events that Splunk found it for, and `hosttag` and `eventtypetag`, which it lists,
+/// are plain fields (#5244, measured).
 pub open spec fn no_field(name: Text) -> bool {
     ||| name == "savedsearch"@
     ||| name == "savedsplunk"@
-    ||| name == "eventtypetag"@
-    ||| name == "hosttag"@
     ||| name.len() >= 5 && name.take(5) == "tag::"@
     ||| name.contains('*')
 }
@@ -582,10 +581,16 @@ pub open spec fn unescaped(s: Text) -> Text
     }
 }
 
-/// A word or a phrase, in any case.
+/// A word or a phrase, in any case. The words `TERM()` and `CASE()`, in capitals, ask
+/// nothing: "every event has them" (profile, "words"; #5244, measured). `term()` and
+/// `case()` are words like any other.
 pub open spec fn word(on: On, written: Text) -> bool {
     // `\*` is a `*` (#5244): `unescaped` drops the backslash before the `*`s are read.
-    worded(on, unescaped(unquoted(written)), Case::Ascii)
+    written == "TERM()"@ || written == "CASE()"@ || worded(
+        on,
+        unescaped(unquoted(written)),
+        Case::Ascii,
+    )
 }
 
 // ---- `TERM` and `CASE`
