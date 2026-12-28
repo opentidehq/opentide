@@ -16,18 +16,20 @@ use opentide_semantics::keys::{
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::sequence::{
-    Entry, Found, Search, SequenceOf, Shared, Slot, allowed, cut_off, entries, every, extends,
-    fits, has_settled, none_forbidden, one_per_key, output, rows_of, sequence, slots, time_of, who,
+    Entry, Found, Search, SequenceOf, Shared, Slot, allowed, cut_off, end_of, entries, every,
+    extends, fits, has_settled, none_forbidden, one_per_key, output, rows_of, sequence, slots, who,
 };
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Key, Record, Text, Value, key, one, with};
+use opentide_semantics::value::{
+    Key, Record, Text, Value, key, lemma_one_is_the_same_key, one, with,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{ListKey, MissingKey, PickKind};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::sequences::{
-    Reading, is_bare, is_covered, joined, keys_match, lemma_all_pass, lemma_each_row_is,
+    Reading, end_time, is_bare, is_covered, joined, keys_match, lemma_all_pass, lemma_each_row_is,
     lemma_one_passes, lemma_one_per_key, occurrence, one_of_each, reads_steps, rows_at, times_at,
 };
 #[cfg(verus_keep_ghost)]
@@ -47,6 +49,7 @@ pub open spec fn is_loose(s: SequenceOf) -> bool {
     &&& s.until is None
     &&& !s.settled
     &&& s.pick is One
+    &&& !(s.ties is Pick)
     &&& !(s.missing is Alone)
     &&& s.order.len() == 1
 }
@@ -945,9 +948,39 @@ proof fn lemma_output(x: Search, s: SequenceOf, r: Reading, d: Drawn, n: nat)
     }
 }
 
+/// The time of the first row of an occurrence, or of the last.
+proof fn lemma_end(x: Search, s: SequenceOf, r: Reading, d: Drawn, latest: bool)
+    requires
+        is_loose(s),
+        x.seq == s,
+        d.at.len() > 0,
+    ensures
+        end_of(x, s.ties, entries_of(s, r, d), latest).at == end_time(
+            s,
+            times_at(s, r, d.at),
+            latest,
+        ),
+        end_of(x, s.ties, entries_of(s, r, d), latest).place == seq![
+            key(end_time(s, times_at(s, r, d.at), latest)),
+        ],
+    decreases d.at.len(),
+{
+    let f = entries_of(s, r, d);
+    let times = times_at(s, r, d.at);
+    let n = d.at.len() - 1;
+    lemma_one_is_the_same_key((r.time)(s.steps[n].table[d.at[n]].row));
+    if d.at.len() > 1 {
+        let less = Drawn { key: d.key, at: d.at.drop_last() };
+        lemma_end(x, s, r, less, latest);
+        assert(f.drop_last() =~= entries_of(s, r, less));
+        assert(times.drop_last() =~= times_at(s, r, less.at));
+    }
+}
+
 /// The row of an occurrence.
 proof fn lemma_row_of(x: Search, s: SequenceOf, r: Reading, d: Drawn)
     requires
+        is_loose(s),
         is_search(x, s, r),
         d.at.len() == s.steps.len(),
     ensures
@@ -955,6 +988,8 @@ proof fn lemma_row_of(x: Search, s: SequenceOf, r: Reading, d: Drawn)
 {
     let f = entries_of(s, r, d);
     lemma_output(x, s, r, d, s.steps.len());
+    lemma_end(x, s, r, d, false);
+    lemma_end(x, s, r, d, true);
     assert(f.map_values(|e: Entry| e.at) =~= times_at(s, r, d.at));
     assert(f.map_values(|e: Entry| e.tuple) =~= rows_at(s, d.at));
 }
@@ -1165,7 +1200,10 @@ proof fn lemma_search(
         shuffled(
             e,
             scope.site.at(opentide_semantics::env::Crumb::Part(2)),
-            opentide_semantics::sequence::once_each(tables.flatten() + until),
+            opentide_semantics::function::sorted(
+                opentide_semantics::sequence::once_each(tables.flatten() + until),
+                opentide_semantics::sequence::by_event(e.came),
+            ),
         ),
         by_place,
     );
