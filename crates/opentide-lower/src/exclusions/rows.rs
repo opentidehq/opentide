@@ -1,5 +1,5 @@
-//! A filter that is made into two keeps the same rows: those of which every test is
-//! true, whichever of the two asks it.
+//! A filter that is made into two, in a plan that comes apart, keeps the same rows: those
+//! of which every test is true, whichever of the two asks it.
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Scope, Stop, Table};
 #[cfg(verus_keep_ghost)]

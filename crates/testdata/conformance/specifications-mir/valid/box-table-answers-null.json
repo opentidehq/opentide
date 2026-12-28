@@ -1,0 +1,7 @@
+{
+  "about": "an answer of `null` from a box with `rows: any` is no rows",
+  "module": {"mir": "1.0", "language": "test", "profile": "test/1", "plans": {"main": {"node": "box", "box": "lookup", "why": "closed", "inputs": [{"node": "source", "name": "events"}]}}, "alert": null},
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "e1", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"a": 1}}]},
+  "environment": {"boxes": {"lookup": {"else": null}}},
+  "expect": [{"rows": []}]
+}

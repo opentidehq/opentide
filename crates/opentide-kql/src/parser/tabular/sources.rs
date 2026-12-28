@@ -3,9 +3,9 @@
 //! `search` and `find`.
 
 use super::{
-    paren_tabular,
+    paren_tabular, range_starts,
     shared::{
-        Item, at_known_hint, at_named_option, gluable, list, list_until, option_after_name,
+        Item, Values, at_known_hint, at_named_option, gluable, list, list_until, option_after_name,
         options, refuse_unless_pattern, table_call, typed_columns, with_options,
     },
     source,
@@ -234,6 +234,25 @@ pub(super) fn search_operator(p: &mut P<'_>) -> K {
     K::SEARCH_OPERATOR
 }
 
+#[verus_verify]
+const OPERATOR_BARE: &str = "a `join` or a `lookup` takes `print`, `union`, `range`, `search` and `find` in parentheses only: `join (union A, B) on x`";
+
+/// Whether a source operator starts here: `print`, `union`, `search`, `find`,
+/// or a `range` that is no name.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        p@.cut() || r == g::operator_starts(p@.toks, p@.pos),
+)]
+fn at_operator(p: &P<'_>) -> bool {
+    match p.current() {
+        K::PRINT_KW | K::UNION_KW | K::SEARCH_KW | K::FIND_KW => true,
+        K::RANGE_KW => range_starts(p),
+        _ => false,
+    }
+}
+
 /// `join` and `lookup`: options, the right side, `on`, conditions. A `join`
 /// may say `where` and one predicate over both sides in place of its `on`
 /// (#5200); Kusto refuses that of a `lookup`.
@@ -251,8 +270,11 @@ pub(super) fn join(p: &mut P<'_>) -> K {
     proof! { reveal(g::join_); }
     let join = matches!(p.current(), K::JOIN_KW);
     p.bump();
-    options(p);
+    options(p, Values::Free);
     let s = p.start();
+    if at_operator(p) {
+        p.error(OPERATOR_BARE);
+    }
     source(p);
     p.done(s, K::TABULAR_SOURCE);
     if join && p.eat(K::WHERE_KW) {
@@ -282,7 +304,7 @@ pub(super) fn union_operator(p: &mut P<'_>) {
     proof! { reveal(g::union_); }
     let m = p.start();
     p.bump();
-    options(p);
+    options(p, Values::Free);
     list(p, Item::UnionLeg);
     p.done(m, K::UNION_OPERATOR);
 }
@@ -311,7 +333,7 @@ pub(super) fn union_leg(p: &mut P<'_>) {
 }
 
 /// A table or a table pattern (`Sec*`, `*Events`, `Sec*Events`, `*`): a run
-/// of touching words, numbers, timespans and stars that starts with a word or
+/// of touching words, whole numbers and stars that starts with a word or
 /// a star, consumed as it is read, as [`column_ref`] reads a column pattern.
 /// With a star it is a pattern, as Kusto takes in a union and a search's `in`
 /// list; without one it is a single name, closed as `plain`, or left a bare
@@ -357,7 +379,7 @@ fn table_run(p: &mut P<'_>, plain: Option<K>) -> bool {
                 star = true;
                 p.bump();
             }
-            K::NUMBER | K::TIMESPAN => p.bump(),
+            K::NUMBER => p.bump(),
             _ => p.bump_as(K::IDENT),
         }
         if !(touches && gluable(p)) {
@@ -504,7 +526,7 @@ pub(super) fn externaldata(p: &mut P<'_>) {
     proof! { reveal(g::externaldata_); }
     let m = p.start();
     p.bump();
-    options(p);
+    options(p, Values::Free);
     typed_columns(p);
     p.expect(K::L_BRACKET);
     list_until(p, K::R_BRACKET, Item::Expr);
@@ -610,7 +632,7 @@ fn find_options(p: &mut P<'_>) -> bool {
             let value = p.nth_text(2);
             reserved::same(value, "all") || reserved::same(value, "hotcache")
         };
-        option_after_name(p, K::OPERATOR_OPTION);
+        option_after_name(p, K::OPERATOR_OPTION, Values::Checked);
         if !value_ok {
             p.expected("`all` or `hotcache`");
         }
@@ -642,7 +664,7 @@ fn find_options(p: &mut P<'_>) -> bool {
         if !(at_named_option(p, &names) || p.at(K::HINT_NAME) && at_known_hint(p)) {
             break;
         }
-        option_after_name(p, K::OPERATOR_OPTION);
+        option_after_name(p, K::OPERATOR_OPTION, Values::Free);
         any = true;
     }
     any
@@ -705,7 +727,7 @@ fn search_options(p: &mut P<'_>) {
                 || reserved::same(value, "case_insensitive")
                 || reserved::same(value, "case_sensitive")
         };
-        option_after_name(p, K::OPERATOR_OPTION);
+        option_after_name(p, K::OPERATOR_OPTION, Values::Free);
         if kind && !value_ok {
             p.expected("`default`, `case_insensitive` or `case_sensitive`");
         }

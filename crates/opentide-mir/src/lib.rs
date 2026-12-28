@@ -83,6 +83,7 @@ mod built;
 mod by_key;
 mod by_order;
 mod called;
+mod came;
 mod canonical;
 mod cap;
 mod captures;
@@ -159,6 +160,7 @@ mod opening;
 mod option;
 mod order;
 mod ordered;
+mod parsed;
 mod part;
 mod parted;
 mod past;
@@ -231,6 +233,14 @@ mod words;
 mod work;
 mod write;
 mod zone;
+
+/// What a module's text is read with, for a lowering that reads the texts of a query: the
+/// characters of a text, the digits in them, and the days of the calendar.
+pub mod spelled {
+    pub use crate::moment::{day_of, days_of};
+    pub use crate::numeral::writes_number;
+    pub use crate::read::{characters, digits, part, whole};
+}
 
 pub use address::{Network, network};
 pub use arithmetic::{Operation, arithmetic, divide};

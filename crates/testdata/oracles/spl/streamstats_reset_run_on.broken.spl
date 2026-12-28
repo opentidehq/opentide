@@ -1,0 +1,1 @@
+index=main | streamstats reset_before=(action=1)count(user)

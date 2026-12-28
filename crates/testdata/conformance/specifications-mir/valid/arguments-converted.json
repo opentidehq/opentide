@@ -1,0 +1,35 @@
+{
+  "about": "a function of numbers reads a text that is one, a bool is no number to it, no text is a time, and a text is no place",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          ["sum", {"call": "add", "args": [{"const": "1"}, {"const": "2"}]}],
+          ["sum_of_a_bool", {"call": "add", "args": [{"const": true}, {"const": "2"}]}],
+          ["root", {"call": "sqrt", "args": [{"const": "16"}]}],
+          ["bits", {"call": "bit_and", "args": [{"const": "7"}, {"const": 2.0}]}],
+          ["half", {"call": "bit_and", "args": [{"const": 1.5}, {"const": 1}]}],
+          ["printed", {"call": "format_number", "args": [{"const": true}]}],
+          ["cut", {"call": "substring", "args": [{"const": "abcd"}, {"const": 1.0}, {"const": "2"}], "unit": "char"}],
+          ["hour", {"call": "date_part", "args": [{"field": "t"}], "part": "hour"}],
+          ["binned", {"call": "bin", "args": [{"field": "t"}], "width": "1h"}],
+          ["hour_of_a_time", {"call": "date_part", "args": [{"const": "2026-01-01T10:30:00Z", "type": "time"}], "part": "hour"}],
+          ["place", {"call": "get", "args": [{"field": "l"}, {"const": 1.0}]}],
+          ["text_key", {"call": "get", "args": [{"field": "l"}, {"const": "1"}]}],
+          ["number_key", {"call": "get", "args": [{"field": "m"}, {"const": 1}]}],
+          ["named", {"call": "get", "args": [{"field": "m"}, {"const": "1"}]}],
+          ["kept", {"call": "url_decode", "args": [{"const": 5}], "plus": "keep", "on_fail": "keep"}]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"t": "2026-01-01T10:30:00Z", "l": [5, 6], "m": {"1": "x"}}}]},
+  "expect": [{"rows": [{"events": ["a"], "columns": {"sum": 3, "root": 4, "bits": 2, "cut": "bc", "hour_of_a_time": 10, "place": 6, "named": "x", "kept": "5"}}]}]
+}

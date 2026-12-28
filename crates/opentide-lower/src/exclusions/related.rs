@@ -1,8 +1,8 @@
 //! What naming the exclusions makes of a plan: other notes on its parts, and two filters
 //! of one that asks a test of the query and one of an exclusion. Read as the definition
-//! reads them, the two plans give the same rows.
+//! reads them, the two give the same rows where the plan comes apart.
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::canonical::{canonical, get, member};
+use opentide_semantics::canonical::{canonical, canonical_items, get, member};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
@@ -63,6 +63,78 @@ pub open spec fn divides(all: Seq<Json>, a: Seq<Json>, b: Seq<Json>) -> bool {
     forall|j: Json| #[trigger] all.contains(j) <==> a.contains(j) || b.contains(j)
 }
 
+/// Nothing is divided into nothing.
+pub proof fn lemma_divides_none()
+    ensures
+        divides(Seq::empty(), Seq::empty(), Seq::empty()),
+{
+}
+
+/// One more value, in one of the two.
+pub proof fn lemma_divides_one(all: Seq<Json>, a: Seq<Json>, b: Seq<Json>, one: Json)
+    requires
+        divides(all, a, b),
+    ensures
+        divides(all.push(one), a.push(one), b),
+        divides(all.push(one), a, b.push(one)),
+{
+    assert forall|j: Json| #[trigger]
+        all.push(one).contains(j) <==> all.contains(j) || j == one by {
+        lemma_pushed(all, one, j);
+    }
+    assert forall|j: Json| #[trigger] a.push(one).contains(j) <==> a.contains(j) || j == one by {
+        lemma_pushed(a, one, j);
+    }
+    assert forall|j: Json| #[trigger] b.push(one).contains(j) <==> b.contains(j) || j == one by {
+        lemma_pushed(b, one, j);
+    }
+}
+
+/// What a list has with one more.
+proof fn lemma_pushed(of: Seq<Json>, one: Json, j: Json)
+    ensures
+        of.push(one).contains(j) <==> of.contains(j) || j == one,
+{
+    let more = of.push(one);
+    if of.contains(j) {
+        let i = choose|i: int| 0 <= i < of.len() && of[i] == j;
+        assert(more[i] == j);
+    }
+    assert(more[of.len() as int] == one);
+    if more.contains(j) && j != one {
+        let i = choose|i: int| 0 <= i < more.len() && more[i] == j;
+        assert(of[i] == j);
+    }
+}
+
+/// A test that says what another says gathers what it gathers.
+pub proof fn lemma_gathers_said(a: Json, b: Json, of: Seq<Json>)
+    requires
+        gathers(a, of),
+        same_said(a, b),
+    ensures
+        gathers(b, of),
+{
+    letters!["all" "at" "via" "written" "reason" "plans" "tokenizers" "names" "const" "example" "empty"];
+    if !(of.len() == 1 && canonical(a) == canonical(of[0])) {
+        lemma_get_says(a->Object_0, b->Object_0, "all"@);
+        let (x, y) = (get(a, "all"@)->0, get(b, "all"@)->0);
+        reveal_with_fuel(canonical, 1);
+        reveal_with_fuel(canonical_items, 1);
+        assert(canonical(x) == canonical(y));
+        assert(y is List);
+        let (all, more) = (x->List_0, y->List_0);
+        assert(canonical(x)->List_0.len() == all.len());
+        assert(canonical(y)->List_0.len() == more.len());
+        assert forall|i: int| 0 <= i < of.len() implies canonical(#[trigger] more[i]) == canonical(
+            of[i],
+        ) by {
+            assert(canonical(x)->List_0[i] == canonical(all[i]));
+            assert(canonical(y)->List_0[i] == canonical(more[i]));
+        }
+    }
+}
+
 /// Whether two tests share out what a third asks.
 pub open spec fn shared(whole: Json, one: Json, other: Json) -> bool {
     exists|all: Seq<Json>, a: Seq<Json>, b: Seq<Json>|
@@ -111,13 +183,13 @@ pub proof fn lemma_inside(j: Json, name: Seq<char>)
     requires
         get(j, name) is Some,
     ensures
-        decreases_to!(j => get(j, name)->0),
+        is_smaller_than_lexicographic((get(j, name)->0,), (j,)),
         is_plain(j) ==> is_plain(get(j, name)->0),
 {
     let of = j->Object_0;
     lemma_known_as(of, name);
     let i = choose|i: int| 0 <= i < of.len() && #[trigger] of[i] == (name, member(of, name)->0);
-    assert(decreases_to!(j => of[i].1));
+    assert(is_smaller_than_lexicographic((of[i].1,), (j,)));
     reveal_with_fuel(is_plain, 1);
 }
 
@@ -343,23 +415,42 @@ pub proof fn lemma_related(a: Json, b: Json, p: Plan, q: Plan)
 }
 
 /// Whether two modules give the same rows for each of their plans, in every admitted
-/// world.
+/// world. Besides its plans a module has nothing that they read but its tokenizers. What
+/// its bounds and its alert say is not told here.
 pub open spec fn same_rows(m: Module, n: Module) -> bool {
+    &&& n == Module { plans: n.plans, bounds: n.bounds, alert: n.alert, ..m }
     &&& n.plans.dom() == m.plans.dom()
     &&& forall|w: World, name: Seq<char>, a: Scope, b: Scope|
         admits(w.module, w.env) && m.plans.dom().contains(name) && #[trigger] within(a, b)
             ==> #[trigger] table(w, m.plans[name], a) == table(w, n.plans[name], b)
 }
 
+/// Whether some plans by their names are others, one for one.
+pub open spec fn plans_say(a: Json, b: Json) -> bool {
+    a matches Json::Object(x) ==> (b matches Json::Object(y) && x.len() == y.len() && forall|i: int|
+
+        0 <= i < x.len() ==> (#[trigger] x[i]).0 == y[i].0 && related(x[i].1, y[i].1))
+}
+
 /// Whether the plans of one module are those of another, by name.
 pub open spec fn plans_related(a: Json, b: Json) -> bool {
-    get(a, "plans"@) matches Some(Json::Object(x)) ==> (get(b, "plans"@) matches Some(
-        Json::Object(y),
-    ) && {
-        &&& x.len() == y.len()
-        &&& forall|i: int|
-            0 <= i < x.len() ==> (#[trigger] x[i]).0 == y[i].0 && related(x[i].1, y[i].1)
-    })
+    match (get(a, "plans"@), get(b, "plans"@)) {
+        (Some(x), Some(y)) => plans_say(x, y),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// Whether a module's member of this name has no place and names no exclusion, so that it
+/// stays as it is.
+pub open spec fn stays(name: Seq<char>) -> bool {
+    name == "language"@ || name == "profile"@ || name == "once"@ || name == "tokenizers"@ || name
+        == "context"@
+}
+
+/// Whether those members of one module are the other's.
+pub open spec fn rest_stays(a: Json, b: Json) -> bool {
+    forall|name: Seq<char>| #[trigger] stays(name) ==> get(a, name) == get(b, name)
 }
 
 /// What a name stands for in both.
@@ -388,6 +479,7 @@ proof fn lemma_plan_related(x: Seq<(Seq<char>, Json)>, y: Seq<(Seq<char>, Json)>
 pub proof fn theorem_related(a: Json, b: Json, m: Module, n: Module)
     requires
         plans_related(a, b),
+        n == (Module { plans: n.plans, bounds: n.bounds, alert: n.alert, ..m }),
         is_plain(a),
         is_plain(b),
         get(a, "plans"@) matches Some(Json::Object(x)) && module_says(m, x),

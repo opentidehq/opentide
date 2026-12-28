@@ -11,7 +11,12 @@
 //! where it is undecided.
 
 mod aggregates;
+mod columns;
 mod expression;
+#[cfg(verus_keep_ghost)]
+mod held;
+#[cfg(verus_keep_ghost)]
+pub mod meaning;
 mod place;
 mod plain;
 mod read;
@@ -27,8 +32,15 @@ use crate::form::{Argument, Boxed, Choice, Limit, Plan, Predicate, Term, Why};
 use crate::profile::{Lowers, Profile};
 use crate::session::{Lowered, Refused, Session};
 use opentide_core::splunk_macros::{Catalogue, Expanded, MacroWorkspace, Tenant, expand};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Text;
 use plain::Pipeline;
 use table::Table;
+use vstd::prelude::*;
 
 #[expect(
     clippy::expect_used,
@@ -125,13 +137,16 @@ fn whole<'q>(
         element: None,
         noted: Vec::new(),
         negated: false,
+        loose: false,
+        timed: Vec::new(),
     };
     let table = lowering.pipeline(&pipeline);
     lowering.session.finish_boxing(table.plan)
 }
 
 /// One search at work.
-struct Lowering<'q> {
+#[verus_verify]
+pub struct Lowering<'q> {
     session: Session<'q>,
     /// The text that was read: the search with its macros expanded.
     read: &'q str,
@@ -143,13 +158,56 @@ struct Lowering<'q> {
     noted: Vec<&'static str>,
     /// Whether an odd number of `NOT` stand around the terms being read.
     negated: bool,
+    /// Whether a `TERM` read here may find what the phrase does: one of a stage after the
+    /// first, or under a `NOT` or an `OR`.
+    loose: bool,
+    /// What sets the window from within the condition being read, as it is written: a term in a
+    /// group or a branch, or a subsearch that gives one. Whether it surely does: a subsearch
+    /// whose columns are not all known only may, which matters beside a window that is written.
+    timed: Vec<(String, bool)>,
 }
 
+verus! {
+
+impl Lowering<'_> {
+    /// The name in the search that stands for the element a list function looks at,
+    /// with the element's own.
+    pub closed spec fn elements(self) -> Map<Text, Text> {
+        match self.element {
+            Some((field, element)) => Map::empty().insert(field@, element@),
+            None => Map::empty(),
+        }
+    }
+
+    /// What does not change in the whole search.
+    pub closed spec fn whole(self) -> held::Whole {
+        held::Whole {
+            zone: match self.zone {
+                Some(zone) => Some(zone@),
+                None => None,
+            },
+            read: self.read@,
+        }
+    }
+
+    /// Whether what a condition or a value is asked of is what the lowering has at
+    /// hand: these columns, the element it looks at, and a row that holds them.
+    pub open spec fn fits(self, table: Table, on: meaning::On, w: World, at: Scope) -> bool {
+        &&& on.cols == table.layout(self.elements())
+        &&& on.zone == self.whole().zone
+        &&& on.read == self.whole().read
+        &&& held::fits(on, w, at)
+    }
+}
+
+} // verus!
 impl Lowering<'_> {
     /// Every stage, one after the other.
     // unproved(pending #5244)
     fn pipeline(&mut self, of: &Pipeline) -> Table {
         let negated = std::mem::take(&mut self.negated);
+        let loose = std::mem::take(&mut self.loose);
+        let timed = std::mem::take(&mut self.timed);
         let mut table = Table::nothing();
         for (i, stage) in of.stages.iter().enumerate() {
             let made = self.stage(stage, table, i == 0);
@@ -162,6 +220,8 @@ impl Lowering<'_> {
             table.plan = self.session.eased(table.plan);
         }
         self.negated = negated;
+        self.loose = loose;
+        self.timed = timed;
         table
     }
 

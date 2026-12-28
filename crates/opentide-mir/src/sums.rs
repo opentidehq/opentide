@@ -294,6 +294,7 @@ fn small_sum(of: &Vec<Value>) -> Option<i128> {
 }
 
 /// The sum of some values, or their mean.
+#[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
         forall|i: int| 0 <= i < of@.len() ==> adds(#[trigger] of@[i]),

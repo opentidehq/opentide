@@ -69,8 +69,10 @@ source = "https://docs.splunk.com/Documentation/Splunk/latest/Admin/Limitsconf"
 to = "time"
 says = """
 A run selects by `_time`, from included to excluded; `_index_earliest` selects by `_indextime`. \\
-`earliest=` and `latest=` replace the window. `now()` is the time the search started. Spans up to hours are cut from \\
-the epoch; days, months and years where the user is, whose zone the search does not say. `-1d` is a day of the \\
+`earliest=` and `latest=` replace the window, in small letters only. Of two with one word, the one that is greatest as \\
+a text counts, and two `_index_earliest` both hold. A branch of an `OR` has them for itself. `now()` is the time the \\
+search started. Spans up to hours are cut from the epoch; days, months and years where the user is, whose zone the \\
+search does not say. `-1d` is a day of the \\
 calendar."""
 status = "measured"
 source = 'Splunk 10.6.1: `relative_time(t, "@d")` for a user in Asia/Kolkata is 18:30 UTC; https://docs.splunk.com/Documentation/Splunk/latest/Search/Specifytimemodifiersinyoursearch'
@@ -87,8 +89,11 @@ source = "Splunk 10.6.1: `where false() | stats count` → 0, `| stats sum(id)` 
 to = "words"
 says = """
 The event is cut by the major breakers of segmenters.conf (white space, brackets, quotes, \\
-`| ! ; , * & ? +`) and those words again by the minor ones (`/ : = @ . - $ # % \\\\ _`). A word or a phrase in quotes \\
-is found where no word crosses its ends, in any case; `TERM(x)` goes by the major ones alone. \\
+`| ! ; , * & ? +`, `--`, codes as `%20` and `%3D`, control characters and all beyond ASCII) and those words again by \\
+the minor ones (`/ : = @ . - $ # % \\\\ _`). A code is one breaker: `b` is a word of `a%20b`, and `20b` is none. A word, \\
+or a phrase with a breaker in it, is found where no letter or digit goes on at its ends, in any case, so `cmd.exe` is \\
+not in `%20cmd.exe`. `TERM(x)` goes by the major breakers alone, and is a phrase under `NOT` or `OR` and in a later `search`. A backslash is \\
+dropped, and takes the character after it. \\
 `""`, `TERM()` and `CASE()` ask nothing: every event has them."""
 status = "measured"
 source = "Splunk 10.6.1: `TERM(x-admin)` does not find `x-admin.y`, `TERM(x-admin.y)` does, `admin` finds both; `\"\"` and `TERM()` find an event without text, `NOT \"\"` none; https://docs.splunk.com/Documentation/Splunk/latest/Admin/Segmentersconf"

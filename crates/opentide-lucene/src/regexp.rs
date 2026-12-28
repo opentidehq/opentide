@@ -494,6 +494,8 @@ fn too_complex_with(re: &Re, stack: Stack, work: &mut u64) -> Option<Verdict> {
 
 /// Runs of `+`, `*`, and `?` outside classes and quoted strings become one
 /// quantifier: the same one when they repeat, otherwise `*`.
+/// Elasticsearch does this to each pattern of a `regexp` query.
+#[must_use]
 pub fn collapse_quantifiers(pattern: &str) -> String {
     let mut out = String::with_capacity(pattern.len());
     let mut chars = pattern.chars().peekable();

@@ -17,10 +17,12 @@ use super::{
 };
 #[cfg(verus_keep_ghost)]
 use super::{Holds, ends_as};
-use crate::esql::value::{Ty, address, stored};
+use crate::esql::value::{Ty, stored};
 use crate::form::{Predicate, Term};
 use crate::index::Order;
-use crate::kuery::{has_char, odd_network, same};
+use crate::kuery::{has_char, same};
+use crate::texts::address::{is_one_address, odd_network};
+use crate::texts::number::is_whole;
 #[cfg(verus_keep_ghost)]
 use crate::told::{second, true_when, worth};
 use crate::words::Case;
@@ -64,30 +66,6 @@ fn typed(name: &str) -> Typed {
     }
 }
 
-/// Whether a text is digits, with a `-` before them or not, and one of 64 bits.
-// unproved(library): a number as std reads it
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    ensures
-        r == meaning::whole_number(text@),
-)]
-fn whole_number(text: &str) -> bool {
-    let digits = text.strip_prefix('-').unwrap_or(text);
-    let plain = !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit());
-    plain && text.parse::<i64>().is_ok()
-}
-
-/// Whether a text is one address.
-// unproved(library): an address as std reads it
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    ensures
-        r == meaning::one_address(text@),
-)]
-fn one_address(text: &str) -> bool {
-    address(text).is_some()
-}
-
 /// Whether a text has a character that separates the parts of a path: `\` and `/`
 /// are one character to the search, whichever the value has.
 #[verus_spec(r =>
@@ -105,7 +83,7 @@ fn parted(text: &str) -> bool {
 )]
 fn whole_end(bound: &Bound) -> bool {
     match &bound.text {
-        Some(text) => whole_number(text),
+        Some(text) => is_whole(text),
         None => true,
     }
 }
@@ -151,7 +129,7 @@ impl Lower<'_, '_> {
                     text, near: None, ..
                 },
             ) => {
-                if whole_number(text) {
+                if is_whole(text) {
                     return self.exactly(field, Ty::Long, text);
                 }
             }
@@ -178,7 +156,7 @@ impl Lower<'_, '_> {
                     text, near: None, ..
                 },
             ) => {
-                if one_address(text) || has_char(text, '/') && !odd_network(text) {
+                if is_one_address(text) || has_char(text, '/') && !odd_network(text) {
                     return self.exactly(field, Ty::Ip, text);
                 }
             }
@@ -265,7 +243,7 @@ impl Lower<'_, '_> {
 // The proof takes what these read as it is.
 #[cfg(test)]
 mod tests {
-    use super::{Typed, one_address, typed, whole_number};
+    use super::{Typed, typed};
 
     #[test]
     fn the_vendor_types_a_field() {
@@ -276,21 +254,5 @@ mod tests {
         for other in ["process_name", "process_start_time", "no_such_field"] {
             assert!(matches!(typed(other), Typed::Other), "{other}");
         }
-    }
-
-    #[test]
-    fn a_whole_number_is_digits_that_fit() {
-        for of in ["0", "-12", "007", "9223372036854775807"] {
-            assert!(whole_number(of), "{of}");
-        }
-        for not in ["", "-", "+1", "1.0", "9223372036854775808"] {
-            assert!(!whole_number(not), "{not}");
-        }
-    }
-
-    #[test]
-    fn an_address_is_one_alone() {
-        assert!(one_address("10.0.0.1") && one_address("::1"));
-        assert!(!one_address("10.0.0.0/8") && !one_address("10.0.0") && !one_address(""));
     }
 }

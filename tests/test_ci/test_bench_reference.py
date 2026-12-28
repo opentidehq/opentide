@@ -72,7 +72,8 @@ class FakeGh:
             run_id, target = args[2], Path(args[args.index("--dir") + 1])
             self.downloads.append(run_id)
             cpu = self.runs[run_id].get("cpu")
-            if cpu is None:
+            artifacts = self.runs[run_id].get("artifacts", ["bench-rust"])
+            if cpu is None or args[args.index("--name") + 1] not in artifacts:
                 raise subprocess.CalledProcessError(1, args)
             target.mkdir(parents=True)
             (target / "bench.json").write_text(
@@ -169,10 +170,13 @@ def test_a_failed_job_another_cpu_a_lost_artifact_this_run_or_a_pr_is_never_the_
         "2": ci_nightly("2026-11-11T00:00:00Z", conclusion="failure"),
         "3": ci_nightly("2026-11-12T00:00:00Z", cpu="Intel Xeon Platinum 8573C"),
         "4": bench_alone("2026-11-13T00:00:00Z", cpu=None),
+        # Its job passed and left a time to a second machine.
+        "6": bench_alone("2026-11-14T00:00:00Z"),
     }
+    runs["6"]["artifacts"] = ["bench-rust-no-reference", "bench-rust-again"]
     found, fake = find(tmp_path, runs)
     assert found == ["1"]
-    assert fake.downloads == ["4", "3", "1"]
+    assert fake.downloads == ["6", "4", "3", "1"]
     # This run (900) and a pull request's never are either.
     runs = {"900": ci_nightly("2026-11-15T00:00:00Z"), "5": bench_alone("2026-11-14T00:00:00Z")}
     runs["5"]["event"] = "pull_request"
@@ -265,3 +269,73 @@ def test_the_workflows_agree_with_the_names_it_looks_for() -> None:
     # The nightly runs on its own schedule; the events the reference reads include it.
     on = yaml.safe_load((workflows / "nightly.yml").read_text(encoding="utf-8"))[True]
     assert "schedule" in on and "schedule" in bench_reference.EVENTS
+
+
+def test_no_undecided_slow_time_passes_and_becomes_a_reference() -> None:
+    """Each of these, broken, leaves the workflow green: a slow time would pass with no
+    second machine, or a result nothing decided would become a reference."""
+    import yaml
+
+    path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "bench.yml"
+    jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+    first, second = jobs["bench"], jobs["bench-again"]
+    assert bench_reference.is_bench_job(first["name"], "rust")
+    assert not bench_reference.is_bench_job(second["name"], "rust")
+    assert first["outputs"] == {
+        "over": "${{ steps.check.outputs.over }}",
+        "base": "${{ steps.check.outputs.base }}",
+    }
+    assert second["needs"] == "bench"
+    assert second["if"] == "needs.bench.outputs.over != ''"
+    for job in (first, second):
+        assert not any("continue-on-error" in part for part in [job, *job["steps"]])
+
+    # xtask writes both outputs, or neither when nothing is left to the second machine.
+    check = next(step for step in first["steps"] if step.get("id") == "check")
+    # The check is the step's last command, so its failure is the job's.
+    assert check["run"].endswith(
+        """bench.json "${previous[@]}" \\
+  --require-reference \\
+  --over "$GITHUB_OUTPUT" \\
+  --summary "$GITHUB_STEP_SUMMARY"
+"""
+    )
+    steps = {step.get("name"): step for step in second["steps"]}
+    measure = steps["Measure both commits"]
+    assert measure["env"] == {
+        "BASE": "${{ needs.bench.outputs.base }}",
+        "OVER": "${{ needs.bench.outputs.over }}",
+    }
+    lines = [line.strip() for line in measure["run"].splitlines()]
+    assert 'git worktree add --detach ../base "$BASE"' in lines
+    assert 'measure=(cargo xtask bench --engine "$ENGINE" --scale 1 --only "$OVER")' in lines
+    assert not any(line.startswith("set ") for line in lines)
+    assert lines[-4:-2] == [
+        '(cd ../base && "${measure[@]}" --out "$GITHUB_WORKSPACE/base.json" > /dev/null)',
+        '"${measure[@]}" --out head.json > /dev/null',
+    ]
+    # Last, and nothing after a failure: each result is of the commit it is taken for.
+    assert lines[-2:] == [
+        """jq -e --arg sha "$BASE" '.git_sha == $sha' base.json""",
+        """jq -e --arg sha "$GITHUB_SHA" '.git_sha == $sha' head.json""",
+    ]
+    compare = steps["Compare the two commits"]
+    assert compare["shell"] == "bash"  # pipefail: tee does not hide the comparison's failure
+    assert compare["run"] == (
+        "cargo xtask bench --beside tests/bench/budgets.toml base.json head.json"
+        ' | tee -a "$GITHUB_STEP_SUMMARY"'
+    )
+    for step in (measure, compare):
+        assert "if" not in step
+
+    names = [
+        step["with"]["name"]
+        for job in (first, second)
+        for step in job["steps"]
+        if "upload-artifact@" in str(step.get("uses"))
+    ]
+    assert names == [
+        "${{ job.status == 'success' && steps.check.outputs.over == ''"
+        " && 'bench-rust' || 'bench-rust-no-reference' }}",
+        "bench-rust-again",
+    ]

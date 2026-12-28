@@ -1,6 +1,8 @@
 //! The rows of a source: the events of some names whose time is in a window
 //! (specs/mir.md, "Plans").
 
+use std::sync::Arc;
+
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -16,14 +18,18 @@ use opentide_semantics::value::{Record, Text, Value as Means, one as means_one, 
 use opentide_semantics::words::{Clock, Edges};
 
 use crate::behind::Behind;
+use crate::budget::Budget;
 use crate::constant::set;
-use crate::given::Row;
+#[cfg(verus_keep_ghost)]
+use crate::given::Lacks;
+use crate::given::{Ended, Row};
 use crate::keyed::{again, one};
 use crate::matching::{Piece, matches};
 #[cfg(verus_keep_ghost)]
 use crate::matching::{piece_of, pieces_of};
 use crate::read::characters;
 use crate::schedule::Trace;
+use crate::size::row_bytes;
 use crate::table::Line;
 #[cfg(verus_keep_ghost)]
 use crate::table::{ids_of, line_of, lines_of};
@@ -49,13 +55,28 @@ pub struct Event {
     pub fields: Row,
 }
 
-/// An event that a run sees. Its identity is computed once for all runs.
+/// The bytes of the rows that all runs may share. They come on top of what an
+/// evaluation may hold: each run counts those that it reads, and a trace that
+/// one run can read is not refused because there are two.
+#[verus_verify]
+const MOST_SHARED: u64 = 1 << 26;
+
+/// What every run that sees an event has of it, made once.
+#[verus_verify]
+pub(crate) struct Shared {
+    /// Its identity.
+    pub(crate) behind: Behind,
+    /// Its row, where the runs share it.
+    pub(crate) row: Option<Arc<Row>>,
+}
+
+/// An event that a run sees.
 #[verus_verify]
 pub(crate) struct Seen<'a> {
     /// The event.
     of: &'a Event,
-    /// Its identity.
-    behind: &'a Behind,
+    /// What all runs have of it.
+    shared: &'a Shared,
 }
 
 verus! {
@@ -76,11 +97,16 @@ pub open spec fn events_of(of: Seq<Event>) -> Seq<formal::Event> {
     of.map_values(|v: Event| event_of(v))
 }
 
-/// Whether these are the identities of those events.
-pub open(crate) spec fn are_behind(of: Seq<Behind>, events: Seq<Event>) -> bool {
+/// Whether this is the identity of an event, and its row.
+pub open(crate) spec fn is_shared(of: Shared, event: Event) -> bool {
+    &&& of.behind.ids() == Set::<Text>::empty().insert(event.id@)
+    &&& of.row matches Some(row) ==> record_of(*row) == event_row(event_of(event))
+}
+
+/// Whether these are the identities and the rows of those events.
+pub open(crate) spec fn are_shared(of: Seq<Shared>, events: Seq<Event>) -> bool {
     &&& of.len() == events.len()
-    &&& forall|i: int|
-        0 <= i < of.len() ==> (#[trigger] of[i]).ids() == Set::<Text>::empty().insert(events[i].id@)
+    &&& forall|i: int| 0 <= i < of.len() ==> is_shared(#[trigger] of[i], events[i])
 }
 
 /// The same of those a run sees, which the trace has.
@@ -93,10 +119,10 @@ pub open(crate) spec fn seen_of(of: Seq<Seen<'_>>) -> Seq<formal::Event> {
     reason = "Verus wants the name for the type invariant"
 )]
 impl<'a> Seen<'a> {
-    /// Its identity stands behind it.
+    /// The identity and the row are the event's.
     #[verifier::type_invariant]
     closed spec fn wf(self) -> bool {
-        self.behind.ids() == Set::<Text>::empty().insert(self.of.id@)
+        is_shared(*self.shared, *self.of)
     }
 
     /// The event, to the definition.
@@ -308,7 +334,8 @@ pub(crate) fn is_one(names: &Vec<Named>, source: &str) -> bool {
         record_of(r) == stored(record_of(*fields)),
 )]
 pub(crate) fn kept_fields(fields: &Row) -> Row {
-    let mut out: Row = Vec::with_capacity(fields.len());
+    // Room for the four columns that `line` adds: a row has no spare block then.
+    let mut out: Row = Vec::with_capacity(fields.len().saturating_add(4));
     let mut i: usize = 0;
     proof_decl! { let ghost all = record_of(*fields); }
     proof! {
@@ -344,13 +371,9 @@ pub(crate) fn kept_fields(fields: &Row) -> Row {
 /// The row of an event: its fields, "and four columns of the module's own".
 #[verus_spec(r =>
     ensures
-        line_of(r) == (formal::Tuple {
-            row: event_row(v.means()),
-            behind: Set::empty().insert(v.means().id),
-        }),
+        record_of(r) == event_row(event_of(*v)),
 )]
-pub(crate) fn line(v: &Seen<'_>) -> Line {
-    let (v, behind) = (v.event(), v.behind());
+fn made_row(v: &Event) -> Row {
     proof! {
         reveal_strlit("$time");
         reveal_strlit("$arrived");
@@ -362,42 +385,81 @@ pub(crate) fn line(v: &Seen<'_>) -> Line {
     set(&mut row, "$arrived".to_owned(), Value::Time(v.arrived));
     set(&mut row, "$id".to_owned(), Value::Str(v.id.clone()));
     set(&mut row, "$source".to_owned(), Value::Str(v.source.clone()));
-    Line { row, behind }
+    row
+}
+
+/// The row of an event that a run sees, and the event behind it.
+#[verus_spec(r =>
+    ensures
+        line_of(r) == (formal::Tuple {
+            row: event_row(v.means()),
+            behind: Set::empty().insert(v.means().id),
+        }),
+)]
+pub(crate) fn line(v: &Seen<'_>) -> Line {
+    let behind = v.behind();
+    match v.row() {
+        Some(row) => Line { row, behind },
+        None => Line::new(made_row(v.event()), behind),
+    }
 }
 
 /// The identity of each event of a trace, to stand behind the rows of all runs.
+/// Where there are several, they share the events' rows too, as long as those
+/// take no more than [`MOST_SHARED`]: a row is then made once and not by each
+/// run that reads it.
 #[verus_spec(r =>
     ensures
-        are_behind(r@, t.events@),
+        match r {
+            Ok(r) => are_shared(r@, t.events@),
+            Err(why) => why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+        },
 )]
-pub(crate) fn identities(t: &Trace) -> Vec<Behind> {
-    let mut out: Vec<Behind> = Vec::with_capacity(t.events.len());
+pub(crate) fn shared(t: &Trace, runs: usize, budget: &Budget) -> Result<Vec<Shared>, Ended> {
+    let mut out: Vec<Shared> = Vec::with_capacity(t.events.len());
+    let mut room = if runs > 1 { MOST_SHARED } else { 0 };
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= t.events@.len(),
-            are_behind(out@, t.events@.take(i as int)),
+            are_shared(out@, t.events@.take(i as int)),
         decreases t.events@.len() - i,
     ))]
     while i < t.events.len() {
-        out.push(Behind::one(&t.events[i].id));
+        let event = &t.events[i];
+        let mut row = None;
+        if room > 0 {
+            let one = made_row(event);
+            let bytes = row_bytes(&one)?;
+            if bytes <= room {
+                budget.spend(bytes / 1024)?;
+                room -= bytes;
+                row = Some(Arc::new(one));
+            } else {
+                room = 0;
+            }
+        }
+        out.push(Shared {
+            behind: Behind::one(&event.id),
+            row,
+        });
         i += 1;
     }
     proof! { assert(t.events@.take(i as int) =~= t.events@); }
-    out
+    Ok(out)
 }
 
 #[verus_verify]
 impl<'a> Seen<'a> {
-    /// An event with its identity.
+    /// An event with what is shared of it.
     #[verus_spec(r =>
         requires
-            behind.ids() == Set::<Text>::empty().insert(of.id@),
+            is_shared(*shared, *of),
         ensures
             r.means() == event_of(*of),
     )]
-    pub(crate) fn new(of: &'a Event, behind: &'a Behind) -> Self {
-        Self { of, behind }
+    pub(crate) fn new(of: &'a Event, shared: &'a Shared) -> Self {
+        Self { of, shared }
     }
 
     /// The same.
@@ -409,7 +471,7 @@ impl<'a> Seen<'a> {
         proof! { use_type_invariant(self); }
         Self {
             of: self.of,
-            behind: self.behind,
+            shared: self.shared,
         }
     }
 
@@ -429,7 +491,20 @@ impl<'a> Seen<'a> {
     )]
     pub(crate) fn behind(&self) -> Behind {
         proof! { use_type_invariant(self); }
-        self.behind.again()
+        self.shared.behind.again()
+    }
+
+    /// Its row, where the runs share it.
+    #[verus_spec(r =>
+        ensures
+            r matches Some(row) ==> record_of(*row) == event_row(self.means()),
+    )]
+    fn row(&self) -> Option<Arc<Row>> {
+        proof! { use_type_invariant(self); }
+        match &self.shared.row {
+            Some(row) => Some(Arc::clone(row)),
+            None => None,
+        }
     }
 }
 
@@ -497,11 +572,15 @@ pub(crate) fn read_source(
         reveal(Seq::filter);
         assert(lines_of(out@) =~= of(all.take(0)));
     }
+    // Events mostly come from one source, and matching a name reads it into
+    // characters.
+    let mut last: Option<(&str, bool)> = None;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= events@.len(),
             all == seen_of(events@),
             all_named(wanted@, names_of(*names)),
+            last matches Some(last) ==> last.1 == named(names_of(*names), last.0@),
             of == |some: Seq<formal::Event>|
                 source(some, names_of(*names), clock, value_of(*from), value_of(*to), edges),
             lines_of(out@) == of(all.take(i as int)),
@@ -522,8 +601,26 @@ pub(crate) fn read_source(
         };
         // The time first: it takes less than the names.
         let ours = if begun(from, at, edges) && not_over(to, at, edges) {
-            proof_with! { Ghost(names_of(*names)) }
-            is_one(&wanted, v.source.as_str())
+            let source = v.source.as_str();
+            let known = match last {
+                Some((name, ours)) => {
+                    if name == source {
+                        Some(ours)
+                    } else {
+                        None
+                    }
+                }
+                None => None,
+            };
+            match known {
+                Some(ours) => ours,
+                None => {
+                    proof_with! { Ghost(names_of(*names)) }
+                    let ours = is_one(&wanted, source);
+                    last = Some((source, ours));
+                    ours
+                }
+            }
         } else {
             false
         };

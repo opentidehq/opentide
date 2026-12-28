@@ -65,6 +65,10 @@ pub(crate) struct Entered {
     /// The row.
     pub(crate) line: Line,
     /// Its number in its step's table.
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(dead_code, reason = "only the contracts read it")
+    )]
     pub(crate) nth: usize,
     /// Its key; none where it stands alone.
     pub(crate) key: Option<Vec<Value>>,

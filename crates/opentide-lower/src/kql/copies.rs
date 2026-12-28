@@ -11,7 +11,7 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use super::scalar::is_exact;
+use super::convert::is_exact;
 use super::tabular::field_of;
 use super::tree::{Argument, Does, Expr, Gives, Item, Says, Stage};
 use crate::form::Term;

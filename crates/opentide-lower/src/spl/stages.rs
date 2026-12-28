@@ -1,7 +1,6 @@
 //! The commands.
 
-use std::collections::BTreeMap;
-
+use super::columns::Columns;
 use super::expression::{groups, is, macro_box, matches, swapped};
 use super::plain::{At, Cut, Does, Opt, Pipeline, Search, SortKey, Stage, Tested, Word, WordKind};
 use super::read::{flag, quoted, unescaped};
@@ -130,7 +129,7 @@ impl Lowering<'_> {
             }
         } else {
             after.closed = false;
-            after.columns = BTreeMap::new();
+            after.columns = Columns::new();
             if after.clock == Clock::Own {
                 // The event's own time stays, whatever the stage adds.
             } else {
@@ -199,10 +198,16 @@ impl Lowering<'_> {
         let Some(search) = search else {
             return table.with(|plan| plan.filter(Predicate::literal(Truth::True)));
         };
+        self.loose = !first;
         let test = search.terms.as_ref().map(|t| self.search_test(t, &table));
         let test = test.unwrap_or_else(|| Predicate::literal(Truth::True));
-        let plan = self.window(table.plan, &search.times).filter(test);
-        Table { plan, ..table }
+        let table = if first {
+            self.window(table, &search.times, false)
+        } else {
+            table
+        };
+        self.timed.clear();
+        table.with(|plan| plan.filter(test))
     }
 
     // unproved(pending #5244)
@@ -292,6 +297,9 @@ impl Lowering<'_> {
                 self.mvexpand(field, &of.at, table)
             }
             "append" | "join" => self.with_subsearch(of, table)?,
+            // Splunk refuses it after some stages, such as `head`, and adds its
+            // rows to those before it after others, such as `eval` (measured).
+            "multisearch" if !first => return Err(table),
             "multisearch" => {
                 let Does::Multisearch(Some(parts)) = &of.does else {
                     return Err(table);
@@ -315,7 +323,7 @@ impl Lowering<'_> {
                 }
                 let rows = (0..count).map(|_| vec![Term::now()]).collect();
                 let plan = Plan::values(vec!["_time".to_owned()], rows);
-                let columns = BTreeMap::from([("_time".to_owned(), Column::one(Kind::Time))]);
+                let columns = Columns::one("_time", Column::one(Kind::Time));
                 Table::of(plan, columns, Running::Unknown)
             }
             "strcat" => {
@@ -421,12 +429,19 @@ impl Lowering<'_> {
                 if !table.closed {
                     // What `_*` hides is Splunk's own, and no result has it.
                     if drops && name == "_*" {
-                        chosen.extend(["_raw".to_owned(), "_time".to_owned()]);
+                        chosen.extend(["_raw", "_time", "_indextime"].map(str::to_owned));
                         continue;
                     }
                     return Err(table);
                 }
-                chosen.extend(table.columns.keys().filter(|c| glob(c, name)).cloned());
+                chosen.extend(
+                    table
+                        .columns
+                        .names()
+                        .iter()
+                        .filter(|c| glob(c, name))
+                        .cloned(),
+                );
             } else {
                 chosen.push(name.clone());
             }
@@ -458,14 +473,14 @@ impl Lowering<'_> {
         let table = pinned(table, |read| {
             !read.starts_with('$') && !chosen.iter().any(|n| own(n) == read)
         });
-        let mut columns = BTreeMap::new();
+        let mut columns = Columns::new();
         let mut set = Vec::new();
         let mut keep = Vec::new();
         for name in chosen {
             if !table.may_have(&name) || columns.contains_key(&name) {
                 continue;
             }
-            columns.insert(name.clone(), table.column(&name));
+            columns.insert(&name, table.column(&name));
             let own_time = name == "_time" && table.clock == Clock::Own;
             if own_time && !closes {
                 columns.remove(&name);
@@ -517,7 +532,7 @@ impl Lowering<'_> {
                 all.push((old, new));
             } else if table.closed && stars(&old) == 1 && stars(&new) == 1 && all.is_empty() {
                 let (before, after) = old.split_once('*').unwrap_or_default();
-                all.extend(table.columns.keys().filter_map(|name| {
+                all.extend(table.columns.names().iter().filter_map(|name| {
                     let inner = name.strip_prefix(before)?.strip_suffix(after)?;
                     Some((name.clone(), new.replacen('*', inner, 1)))
                 }));
@@ -650,7 +665,7 @@ impl Lowering<'_> {
         };
         let mut names = names.clone();
         if names.is_empty() && table.closed {
-            names = table.columns.keys().cloned().collect();
+            names = table.columns.names().to_vec();
         }
         if names.is_empty() || names.iter().any(|n| n.is_empty() || n.contains('*')) {
             return Err(table);
@@ -959,7 +974,7 @@ impl Lowering<'_> {
         let mut left_out: Vec<String> = ["$time", "$arrived", "_time", "_indextime", "_raw"]
             .map(str::to_owned)
             .into();
-        let internal = inner.columns.keys().filter(|n| n.starts_with('_'));
+        let internal = inner.columns.names().iter().filter(|n| n.starts_with('_'));
         left_out.extend(internal.cloned());
         left_out.sort();
         left_out.dedup();
@@ -969,12 +984,13 @@ impl Lowering<'_> {
         } else {
             Clash::Left
         };
-        let mut columns = table.columns.clone();
-        for (name, column) in inner.columns.iter().filter(|(n, _)| !n.starts_with('_')) {
-            let both = columns.get(name).copied();
+        let mut columns = table.columns.again();
+        for name in inner.columns.names().iter().filter(|n| !n.starts_with('_')) {
+            let column = inner.column(name);
+            let both = columns.get(name);
             let same = both.is_none_or(|b| b.kind == column.kind) && table.closed;
             columns.insert(
-                name.clone(),
+                name,
                 if same {
                     Column {
                         kind: column.kind,
@@ -992,6 +1008,7 @@ impl Lowering<'_> {
             columns,
             closed: table.closed && inner.closed,
             clock: table.clock,
+            arrival: table.arrival,
             order: Running::Unknown,
         })
     }
@@ -1167,12 +1184,16 @@ pub(super) fn says(of: &Word, word: &str) -> bool {
 /// The rows of several tables.
 // unproved(pending #5244)
 fn union(tables: Vec<Table>) -> Table {
-    let mut columns: BTreeMap<String, Column> = BTreeMap::new();
+    let mut columns = Columns::new();
     let closed = tables.iter().all(|t| t.closed);
     let clocks: Vec<Clock> = tables.iter().map(|t| t.clock).collect();
     // Rows with the event's own time beside rows with a column of that name have
     // the column alone.
     let own_time = clocks.iter().all(|c| *c == Clock::Own);
+    // So with the time of indexing, beside rows that lost it or have a column of that name.
+    let arrival = tables
+        .iter()
+        .all(|t| t.is_arrival("_indextime") || t.closed && !t.columns.contains_key("_indextime"));
     let mut plans = Vec::new();
     let mut times = Vec::new();
     for mut table in tables {
@@ -1180,11 +1201,18 @@ fn union(tables: Vec<Table>) -> Table {
             let time = table.read("_time");
             table = put(table, "_time", time, Column::one(Kind::Time));
         }
+        if !arrival && table.is_arrival("_indextime") {
+            let time = table.read("_indextime");
+            table = put(table, "_indextime", time, Column::one(Kind::Time));
+        }
         if table.clock == Clock::Column {
             times.push(table.column("_time").kind);
         }
-        for (name, column) in table.columns {
-            let both = columns.get(&name).copied();
+        for name in table.columns.names() {
+            let Some(column) = table.columns.get(name) else {
+                continue;
+            };
+            let both = columns.get(name);
             let made = match both {
                 Some(both) if both.kind != column.kind => Column::TEXT,
                 Some(both) => Column {
@@ -1209,13 +1237,14 @@ fn union(tables: Vec<Table>) -> Table {
     if clock == Clock::Column {
         let time = times.first().copied();
         let same = time.filter(|t| times.iter().all(|other| other == t));
-        columns.insert("_time".to_owned(), Column::one(same.unwrap_or(Kind::Text)));
+        columns.insert("_time", Column::one(same.unwrap_or(Kind::Text)));
     }
     Table {
         plan: Plan::union(plans),
         columns,
         closed,
         clock,
+        arrival,
         order: Running::Unknown,
     }
 }

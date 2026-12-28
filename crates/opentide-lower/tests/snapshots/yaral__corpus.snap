@@ -20,6 +20,7 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      1  box yaral (unresolved)
      1  box yaral.count (unsupported)
      1  box yaral.outer_join (unsupported)
+     1  open yaral:interval_events
      1  open yaral:median_pick
      1  open yaral:round_digits
      1  open yaral:round_half

@@ -183,8 +183,10 @@ impl Checked {
     #[verus_spec(r =>
         ensures
             json(*r) == self.form(),
+            is_form(self.form(), self@),
     )]
     pub fn json(&self) -> &Json {
+        proof! { use_type_invariant(self); }
         &self.form
     }
 

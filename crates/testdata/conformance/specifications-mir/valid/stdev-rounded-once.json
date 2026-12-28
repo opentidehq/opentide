@@ -1,0 +1,32 @@
+{
+  "about": "stdev is the root of the exact variance: 25/3 rounded before its root gives another double, and a variance past the greatest double has a root",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "group",
+        "input": {"node": "source", "name": "events"},
+        "keys": [],
+        "on_empty": "none",
+        "aggs": [
+          {"name": "sd", "agg": "stdev", "of": {"field": "n"}, "over": "sample"},
+          {"name": "var", "agg": "variance", "of": {"field": "n"}, "over": "sample"},
+          {"name": "wide", "agg": "stdev", "of": {"field": "w"}, "over": "sample"},
+          {"name": "wide_var", "agg": "variance", "of": {"field": "w"}, "over": "sample"}
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"n": 0, "w": -1e200}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"n": 0, "w": 1e200}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"n": 5}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["a", "b", "c"], "columns": {"sd": 2.8867513459481287, "var": 8.333333333333334, "wide": 1.4142135623730951e+200}}]}]
+}
