@@ -33,7 +33,7 @@ use opentide_semantics::number::{Operation, arithmetic, divide, modulo, number, 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::spelled::{lemma_choose, lemma_pred, nth_term};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::test::{compare, compared_with, test};
+use opentide_semantics::test::{compare, compared_with, lemma_compared_alone, test};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{joined as texts_joined, read_number};
 #[cfg(verus_keep_ghost)]
@@ -1512,23 +1512,7 @@ proof fn lemma_met_nought(w: World, p: means::Test, x: Value)
 {
     let zero = Value::Int(0);
     let values = seq![zero];
-    let wrapped = values.map_values(
-        |v: Value|
-            match one(v) {
-                Value::List(items) => if items.len() == 0 {
-                    seq![Value::Missing]
-                } else {
-                    items
-                },
-                v => seq![v],
-            },
-    );
-    assert(one(zero) == zero);
-    assert(wrapped =~= seq![seq![zero]]);
-    assert(wrapped.flatten() =~= seq![zero]) by {
-        reveal_with_fuel(Seq::flatten, 3);
-        assert(wrapped.drop_first() =~= Seq::<Seq<Value>>::empty());
-    }
+    lemma_compared_alone(zero);
     let against = compared_with(values, Elements::Any);
     let said = against.map_values(|v: Value| compare(w.env, w.module.tokenizers, p, x, v));
     assert(said =~= seq![compare(w.env, w.module.tokenizers, p, x, zero)]);

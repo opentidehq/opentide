@@ -17,7 +17,7 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::test::{compare, test};
+use opentide_semantics::test::{compare, lemma_compared_alone, test};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::any as some_true;
 #[cfg(verus_keep_ghost)]
@@ -1471,28 +1471,14 @@ proof fn lemma_one_value(w: World, p: means::Test, a: Value, b: Value)
     let t = one(a);
     let values = seq![b];
     let against = opentide_semantics::test::compared_with(values, Elements::Any);
-    let split = |v: Value|
-        match one(v) {
-            Value::List(items) => if items.len() == 0 {
-                seq![Value::Missing]
-            } else {
-                items
-            },
-            v => seq![v],
-        };
-    let split_all = values.map_values(split);
-    assert(split_all =~= seq![split(b)]);
-    assert(split_all.flatten() =~= split(b)) by {
-        split_all.lemma_flatten_singleton();
-    }
-    assert(against =~= split(b));
+    lemma_compared_alone(b);
     let of = listed(one(b));
     let said = |x: Value| beside(e, own, p, x, against);
     let holds = |x: Value| exists|j: int| 0 <= j < of.len() && #[trigger] meets(w, p, x, of[j]);
     assert forall|x: Value| (#[trigger] said(x)) is True == holds(x) by {
         lemma_beside(w, p, x, against);
         if one(b) is List && of.len() == 0 {
-            assert(against =~= seq![Value::Missing]);
+            assert(against =~= seq![one(b)]);
             assert(!meets(w, p, x, against[0])) by {
                 reveal(compare);
             }

@@ -18,7 +18,7 @@ use opentide_semantics::function::{present, sorted};
 use opentide_semantics::keys::{
     By, Group, Groups, KeyedBy, Placed, RowKey, as_keys, as_ordered, choices, different_keys,
     grouped_by, in_picked_order, joined_by, lacks, ordered, place_of, places, product, read_all,
-    row_keys, those, times_in, with_row,
+    row_keys, those, times_in, with_ints, with_row,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::{keyed, ordering};
@@ -146,7 +146,8 @@ pub open spec fn read_by(
         ))
 }
 
-/// Whether this is the row of a group: its key under these names, and what the
+/// Whether this is the row of a group: its key under these names, as a group
+/// shows it, and what the
 /// aggregates say of its rows under theirs.
 pub open spec fn is_row_of(
     e: Env,
@@ -169,7 +170,7 @@ pub open spec fn is_row_of(
                 values[k],
                 #[trigger] said[k],
             )) && t.row == over(
-            over(Seq::empty(), Seq::new(names.len(), |c: int| (names[c], of.values[c]))),
+            over(Seq::empty(), Seq::new(names.len(), |c: int| (names[c], with_ints(of.values[c])))),
             Seq::new(aggs.len(), |k: int| (aggs[k].name, said[k])),
         )
 }
@@ -1141,7 +1142,7 @@ proof fn lemma_items(
                     Err(stop) => Err(stop),
                     Ok(v) => {
                         let values = if made.agg.each {
-                            opentide_semantics::value::listed(v)
+                            opentide_semantics::value::listed(v).map_values(|v: Value| one(v))
                         } else {
                             seq![one(v)]
                         };
@@ -1482,7 +1483,7 @@ spec fn group_step(
 
 /// The values of a key under their names.
 spec fn key_columns(names: Seq<Text>, values: Seq<Value>) -> Record {
-    Seq::new(names.len(), |c: int| (names[c], values[c]))
+    Seq::new(names.len(), |c: int| (names[c], with_ints(values[c])))
 }
 
 /// The node takes its groups one by one.

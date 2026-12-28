@@ -9,7 +9,8 @@ use vstd::prelude::*;
 use super::column::as_one;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
-    Asked, Says, Several, What, answer, one_says, over_values, some, tested, undecided,
+    Asked, Says, Several, What, answer, counts_absent, one_says, over_values, some, tested,
+    undecided,
 };
 use super::unknown;
 #[cfg(verus_keep_ghost)]
@@ -40,7 +41,7 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::test::{compare, compared_with, test};
+use opentide_semantics::test::{compare, compared_with, lemma_compared_plain, test};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::{all, any};
 #[cfg(verus_keep_ghost)]
@@ -236,18 +237,27 @@ pub(super) open spec fn beside_each(
     |a: Value| any(against(q, values).map_values(|b: Value| compare(q.env, own, t, a, b)))
 }
 
-/// Nothing is decided beside a value that is not there.
+/// Nothing is decided beside a value that is not there, nor beside an empty list.
 pub(super) proof fn lemma_none(q: Asked, own: Map<Text, Text>, t: means::Test, values: Seq<Value>)
     requires
         against(q, values).len() > 0,
     ensures
         beside_each(q, own, t, values)(Value::Missing) is Unknown,
+        beside_each(q, own, t, values)(Value::List(Seq::empty())) is Unknown,
 {
     hide(compared_with);
     let with = against(q, values);
-    let none = with.map_values(|b: Value| compare(q.env, own, t, Value::Missing, b));
-    assert forall|i: int| 0 <= i < none.len() implies #[trigger] none[i] == Truth::Unknown by {}
-    assert(none.contains(none[0]));
+    assert forall|a: Value|
+        a is Missing || a == Value::List(Seq::empty()) implies #[trigger] beside_each(
+        q,
+        own,
+        t,
+        values,
+    )(a) is Unknown by {
+        let none = with.map_values(|b: Value| compare(q.env, own, t, a, b));
+        assert forall|i: int| 0 <= i < none.len() implies #[trigger] none[i] == Truth::Unknown by {}
+        assert(none.contains(none[0]));
+    }
 }
 
 /// What is open in a test, as it is answered.
@@ -285,7 +295,7 @@ pub(super) proof fn lemma_says(
         put_so(t, to, both),
         against(q, values).len() > 0,
     ensures
-        test(q.env, own, t, v, values) == if both && one(v) is Missing && exists|i: int|
+        test(q.env, own, t, v, values) == if both && counts_absent(q, v) && exists|i: int|
             0 <= i < against(q, values).len() && (#[trigger] against(q, values)[i]) is Missing {
             Truth::True
         } else {
@@ -304,6 +314,9 @@ pub(super) proof fn lemma_says(
     lemma_none(q, own, t, values);
     super::column::lemma_one_is_one(v);
     if let Value::List(items) = one(v) {
+        if items.len() == 0 {
+            assert(items =~= Seq::empty());
+        }
         let with = compared_with(values, how);
         let matching = |a: Value|
             {
@@ -326,24 +339,7 @@ pub(super) proof fn lemma_plain_against(q: Asked, values: Seq<Value>)
         against(q, values) == values,
 {
     let how = ways()[answer(q, "lists"@, 4)];
-    super::column::lemma_flat(values);
-    let each = values.map_values(
-        |v: Value|
-            match one(v) {
-                Value::List(items) => if items.len() == 0 {
-                    seq![Value::Missing]
-                } else {
-                    items
-                },
-                v => seq![v],
-            },
-    );
-    assert forall|i: int| 0 <= i < values.len() implies one(#[trigger] values[i]) == values[i] by {}
-    assert(each =~= values.map_values(|v: Value| opentide_semantics::value::listed(v)));
-    match how {
-        Elements::Single => assert(compared_with(values, how) =~= values),
-        _ => {},
-    }
+    lemma_compared_plain(values, how);
 }
 
 /// One of some truth values, by what each is of.

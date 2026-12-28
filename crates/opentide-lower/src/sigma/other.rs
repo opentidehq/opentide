@@ -8,8 +8,9 @@ use vstd::prelude::*;
 use super::column::{as_one, lemma_one_is_one};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
-    Asked, Several, Sort, What, answer, any_case, as_other, beside, compared, field_of, is_nothing,
-    is_theirs, of_sort, one_of_theirs, over_values, some, sort_of, theirs, undecided, values_of,
+    Asked, Several, Sort, What, answer, any_case, as_other, beside, compared, counts_absent,
+    field_of, is_nothing, is_theirs, of_sort, one_of_theirs, over_values, some, sort_of, theirs,
+    undecided, values_of,
 };
 use super::sort::{Kind, is_a, letter_case};
 #[cfg(verus_keep_ghost)]
@@ -47,7 +48,9 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::test::{compare, compared_with, on_texts};
+use opentide_semantics::test::{
+    compare, compared_with, lemma_compared_alone, lemma_compared_push, on_texts,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::fold;
 #[cfg(verus_keep_ghost)]
@@ -148,20 +151,7 @@ proof fn lemma_against_none(q: Asked)
         against(q, Seq::empty()).len() == 0,
 {
     let how = ways()[answer(q, "lists"@, 4)];
-    let none = Seq::<Value>::empty();
-    let each = none.map_values(
-        |v: Value|
-            match one(v) {
-                Value::List(items) => if items.len() == 0 {
-                    seq![Value::Missing]
-                } else {
-                    items
-                },
-                v => seq![v],
-            },
-    );
-    assert(each =~= Seq::empty());
-    assert(each.flatten() =~= Seq::empty());
+    lemma_compared_push(Seq::empty(), Value::Missing, how);
 }
 
 /// One more field is what it has, after the others.
@@ -177,18 +167,9 @@ proof fn lemma_against_push(q: Asked, before: Seq<Value>, last: What)
     let v = field_of(q, name_of(last));
     lemma_one_is_one(opentide_semantics::value::column(Value::Map(q.row), name_of(last)));
     assert(one(v) == v);
-    let each = |v: Value|
-        match one(v) {
-            Value::List(items) => if items.len() == 0 {
-                seq![Value::Missing]
-            } else {
-                items
-            },
-            v => seq![v],
-        };
-    assert(before.push(v).map_values(each) =~= before.map_values(each).push(each(v)));
-    before.map_values(each).lemma_flatten_push(each(v));
-    assert(against(q, before.push(v)) =~= against(q, before) + values_of(q, name_of(last)));
+    lemma_compared_push(before, v, how);
+    lemma_compared_alone(v);
+    assert(compared_with(seq![v], how) =~= values_of(q, name_of(last)));
 }
 
 /// Two values compared as texts say what the meaning does.
@@ -349,7 +330,7 @@ spec fn says_other(
     after: bool,
     both: bool,
 ) -> Truth {
-    if both && one(v) is Missing && theirs(q, set)(Value::Missing) {
+    if both && counts_absent(q, v) && theirs(q, set)(Value::Missing) {
         Truth::True
     } else {
         undecided(q, over_values(q, v, one_of_theirs(q, set, case, before, after)))

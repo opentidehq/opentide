@@ -21,7 +21,7 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::test::{compare, compared_with, test as tests_as};
+use opentide_semantics::test::{compare, compared_with, lemma_compared_alone, test as tests_as};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, listed, one};
 #[cfg(verus_keep_ghost)]
@@ -2249,23 +2249,7 @@ proof fn lemma_one_list(e: Env, own: Map<Text, Text>, t: means::Test, items: Seq
 {
     hide(compare);
     let against = compared_with(seq![of], Elements::Any);
-    let each = |v: Value|
-        match one(v) {
-            Value::List(items) => if items.len() == 0 {
-                seq![Value::Missing]
-            } else {
-                items
-            },
-            v => seq![v],
-        };
-    let whole = seq![of].map_values(each);
-    assert(whole =~= seq![each(of)]);
-    assert(whole.drop_first() =~= Seq::empty());
-    assert(against =~= each(of)) by {
-        reveal_with_fuel(Seq::flatten, 2);
-        assert(whole.first() == each(of));
-        assert(each(of) + Seq::<Value>::empty() =~= each(of));
-    }
+    lemma_compared_alone(of);
     let right = listed(one(of));
     if one(of) is List && one(of)->List_0.len() == 0 {
         assert(right.len() == 0);

@@ -408,8 +408,10 @@ proof fn lemma_alone_holds(e: Env, own: Map<Text, Text>, t: means::Test, v: Valu
     hide(compare);
     reveal(test);
     let values = seq![b];
-    assert(compared_with(values, Elements::Whole) == values);
-    let each = values.map_values(|x: Value| compare(e, own, t, one(v), x));
+    let against = compared_with(values, Elements::Whole);
+    assert(against =~= seq![one(b)]);
+    opentide_semantics::value::lemma_one_is_settled(b);
+    let each = against.map_values(|x: Value| compare(e, own, t, one(v), x));
     assert(each =~= seq![compare(e, own, t, one(v), b)]);
     assert(each.contains(each[0]));
     assert(opentide_semantics::truth::any(each) is True == each[0] is True);

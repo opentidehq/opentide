@@ -1053,13 +1053,21 @@ pub open spec fn within() -> Says {
 pub open spec fn values_of(q: Asked, name: Text) -> Seq<Value> {
     let how = answer(q, "lists"@, 4);
     match field_of(q, name) {
-        Value::List(items) if how < 2 => if items.len() == 0 {
-            seq![Value::Missing]
-        } else {
-            items
-        },
+        // There is nothing in it to compare with, and it is not absent.
+        Value::List(items) if items.len() == 0 => seq![Value::List(items)],
+        Value::List(items) if how < 2 => items.map_values(|v: Value| one(v)),
         Value::List(_) if how == 2 => seq![Value::Missing],
         v => seq![v],
+    }
+}
+
+/// Whether a field counts as absent beside another one: it has no value, or several where the
+/// product can compare none of them (`lists`), as in [`values_of`].
+pub open spec fn counts_absent(q: Asked, v: Value) -> bool {
+    match one(v) {
+        Value::Missing => true,
+        Value::List(items) => items.len() > 0 && answer(q, "lists"@, 4) == 2,
+        _ => false,
     }
 }
 
@@ -1115,7 +1123,7 @@ pub open spec fn as_other(
     } else {
         any_case(q)
     };
-    if one(v) is Missing && theirs(q, of)(Value::Missing) && answer(q, "fieldref"@, 2) == 1 {
+    if counts_absent(q, v) && theirs(q, of)(Value::Missing) && answer(q, "fieldref"@, 2) == 1 {
         Truth::True
     } else {
         undecided(q, over_values(q, v, one_of_theirs(q, of, case, before, after)))

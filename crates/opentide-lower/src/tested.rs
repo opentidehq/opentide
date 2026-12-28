@@ -25,7 +25,7 @@ use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::spelled::{lemma_pred, nth_term};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::test::{compare, compared_with, test};
+use opentide_semantics::test::{compare, compared_with, lemma_compared_some, test};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::{Truth as Said, all, any};
 #[cfg(verus_keep_ghost)]
@@ -395,8 +395,12 @@ pub open spec fn passes(
     v: Value,
     values: Seq<Value>,
 ) -> bool {
+    let none = values.len() == 0;
     let values = against(values);
-    if one(v) is Missing && exists|j: int|
+    if none {
+        // Nothing to compare: `all` of it is true, and `any` false.
+        how.all != how.negated
+    } else if one(v) is Missing && exists|j: int|
         0 <= j < values.len() && (#[trigger] values[j]) is Missing {
         how.missing is True
     } else if how.missing is True {
@@ -653,9 +657,14 @@ pub proof fn lemma_passes(
         };
     assert(inner =~= each_one);
     assert(compared_with(values, taken(e, p.elements)) == given);
+    lemma_compared_some(values, Elements::Any);
     let t = one(v);
     let of = listed(t);
-    if of.len() > 0 {
+    if values.len() == 0 {
+        let none = given.map_values(|b: Value| compare(e, own, p, t, b));
+        assert(none =~= Seq::empty());
+        assert(each_one(t) == if how.all { Said::True } else { Said::False });
+    } else if of.len() > 0 {
         lemma_comes(e, own, p, how, v, given, true);
         lemma_comes(e, own, p, how, v, given, false);
         if !(t is List) {

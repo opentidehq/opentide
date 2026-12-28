@@ -170,6 +170,9 @@ proof fn lemma_sure(q: Asked, own: Map<Text, Text>, t: means::Test, v: Value, va
     lemma_none(q, own, t, values);
     super::column::lemma_one_is_one(v);
     if let Value::List(items) = one(v) {
+        if items.len() == 0 {
+            assert(items =~= Seq::empty());
+        }
         let with = compared_with(values, how);
         let matching = |a: Value|
             {

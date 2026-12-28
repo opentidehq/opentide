@@ -8,7 +8,7 @@ use opentide_sigma::rule::{Value, Word};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::column::{lemma_flat, lemma_one_is_one};
+use super::column::lemma_one_is_one;
 #[cfg(verus_keep_ghost)]
 use super::comes::{
     About, Each, Says, all_say, are_about, comes, keywords_say, lemma_comes_all, lemma_comes_put,
@@ -77,7 +77,9 @@ use opentide_semantics::meaning::{World, visible};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::test::{compare, compared_with, said as as_said, test};
+use opentide_semantics::test::{
+    compare, compared_with, lemma_compared_plain, said as as_said, test,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{fold, has_word};
 #[cfg(verus_keep_ghost)]
@@ -567,20 +569,7 @@ proof fn lemma_plain_values(values: Seq<Data>)
     ensures
         compared_with(values, crate::words::Elements::Any) == values,
 {
-    lemma_flat(values);
-    let each = values.map_values(
-        |v: Data|
-            match one(v) {
-                Data::List(items) => if items.len() == 0 {
-                    seq![Data::Missing]
-                } else {
-                    items
-                },
-                v => seq![v],
-            },
-    );
-    assert forall|i: int| 0 <= i < values.len() implies one(#[trigger] values[i]) == values[i] by {}
-    assert(each =~= values.map_values(|v: Data| opentide_semantics::value::listed(v)));
+    lemma_compared_plain(values, crate::words::Elements::Any);
 }
 
 /// A test of the whole event against constants comes to whether some value of it is hit.

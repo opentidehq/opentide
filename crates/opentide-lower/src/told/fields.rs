@@ -17,7 +17,7 @@ use opentide_semantics::module::CaptureGroup;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::spelled::{lemma_open_term, lemma_param};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::test::compared_with;
+use opentide_semantics::test::{compared_with, lemma_compared_ones};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{Asks, Match, joined, regex_matches};
 #[cfg(verus_keep_ghost)]
@@ -194,34 +194,6 @@ pub open spec fn usual_but_lists(p: means::Test) -> bool {
     &&& p.both_missing == means::Choice::Set(Truth::False)
 }
 
-/// Values that are each no list of several stand for themselves.
-proof fn lemma_ones(values: Seq<Value>)
-    requires
-        forall|i: int| 0 <= i < values.len() ==> !(one(#[trigger] values[i]) is List),
-    ensures
-        compared_with(values, Elements::Any) =~= values.map_values(|v: Value| one(v)),
-    decreases values.len(),
-{
-    let each = |v: Value|
-        match one(v) {
-            Value::List(items) => if items.len() == 0 {
-                seq![Value::Missing]
-            } else {
-                items
-            },
-            v => seq![v],
-        };
-    let ones = values.map_values(|v: Value| one(v));
-    if values.len() > 0 {
-        let rest = values.drop_first();
-        lemma_ones(rest);
-        assert(!(one(values[0]) is List));
-        assert(values.map_values(each).drop_first() =~= rest.map_values(each));
-        assert(values.map_values(each).first() == seq![one(values[0])]);
-        assert(ones =~= seq![one(values[0])] + rest.map_values(|v: Value| one(v)));
-    }
-}
-
 /// What a test says of values.
 proof fn lemma_held(w: World, p: means::Test, v: Value, values: Seq<Value>)
     requires
@@ -253,17 +225,17 @@ proof fn lemma_held(w: World, p: means::Test, v: Value, values: Seq<Value>)
             values[j],
         )) by {
         if how is Any {
-            lemma_ones(values);
-            assert forall|a: Value, j: int| 0 <= j < values.len() implies #[trigger] compare(
-                e,
-                own,
-                p,
-                a,
-                against[j],
-            ) == compare(e, own, p, a, values[j]) by {
-                reveal(compare);
-                lemma_one_is_settled(values[j]);
-            }
+            lemma_compared_ones(values, how);
+        }
+        assert forall|a: Value, j: int| 0 <= j < values.len() implies #[trigger] compare(
+            e,
+            own,
+            p,
+            a,
+            against[j],
+        ) == compare(e, own, p, a, values[j]) by {
+            reveal(compare);
+            lemma_one_is_settled(values[j]);
         }
     }
     let said = |a: Value| any(against.map_values(|x: Value| compare(e, own, p, a, x)));
