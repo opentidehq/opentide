@@ -877,7 +877,8 @@ pub fn expression(pattern: &str) -> String {
 }
 
 /// A text as a regular expression of itself.
-// unproved(pending #5241)
+// unproved(library): that the engine finds in it the text and nothing else is
+// taken as given where it is used (`captured` of the texts of a script).
 pub fn literally(text: &str) -> String {
     let mut out = String::new();
     text.chars().for_each(|c| quoted(&mut out, c));

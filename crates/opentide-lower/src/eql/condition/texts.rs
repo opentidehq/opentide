@@ -6,12 +6,13 @@
 #[cfg(verus_keep_ghost)]
 use super::script::{
     lemma_length_out, lemma_operator_made, lemma_operator_out, lemma_plain_with,
-    lemma_two_to_positive, length_value, operated, sides_sought, sought, text_written, utf16_length,
+    lemma_two_to_positive, length_value, operated, sides_sought, sought, text_written,
+    utf16_length,
 };
+use super::script::{place, utf16, whole};
+use super::scripted::in_lower_case;
 #[cfg(verus_keep_ghost)]
 use super::scripted::lemma_lowered_worth;
-use super::scripted::in_lower_case;
-use super::script::{place, utf16, whole};
 #[cfg(verus_keep_ghost)]
 use crate::called::{
     comes_out, lemma_call_worth, lemma_called, lemma_calls, lemma_option, made_call,
@@ -45,8 +46,6 @@ use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::as_text;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::unicode::unicode_lower;
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
@@ -54,6 +53,8 @@ use opentide_semantics::module as means;
 use opentide_semantics::number::int_value;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{find, fits, starts};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::unicode::unicode_lower;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Value, lemma_one_is_settled, one};
 #[cfg(verus_keep_ghost)]
@@ -1379,16 +1380,8 @@ pub(super) fn found_at(of: &Term, literals: &[Option<Literal>], case: Case) -> O
     let folded = matches!(case, Case::Simple);
     let copy = of.again();
     proof_decl! { let ghost before = copy; }
-    let source = if folded {
-        in_lower_case(copy)
-    } else {
-        copy
-    };
-    let part = if folded {
-        lower_of(what)
-    } else {
-        what.clone()
-    };
+    let source = if folded { in_lower_case(copy) } else { copy };
+    let part = if folded { lower_of(what) } else { what.clone() };
     proof_decl! { let ghost said = source; }
     proof! {
         assert forall|w: World, at: Scope, v: Value|
@@ -1981,3 +1974,124 @@ proof fn lemma_coalesce_made(args: Seq<Term>, r: Term)
 }
 
 } // verus!
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::form::{Constant, Op, Predicate};
+    use crate::words::Truth;
+    use opentide_mir::{Environment, Event, Json, Kind as Is, Trace, evaluate, read};
+
+    /// A draft as the text of a module.
+    fn json(of: &Json) -> String {
+        match &of.kind {
+            Is::Object(all) => {
+                let one = |(k, v): &(String, Json)| format!("{k:?}:{}", json(v));
+                format!("{{{}}}", all.iter().map(one).collect::<Vec<_>>().join(","))
+            }
+            Is::List(all) => format!("[{}]", all.iter().map(json).collect::<Vec<_>>().join(",")),
+            Is::Str(of) => format!("\"{}\"", escaped(of)),
+            Is::Int(n) => n.to_string(),
+            Is::Bool(is) => is.to_string(),
+            _ => "null".to_owned(),
+        }
+    }
+
+    /// A text as JSON writes it.
+    fn escaped(of: &str) -> String {
+        of.chars()
+            .map(|c| match c {
+                '"' => "\\\"".to_owned(),
+                '\\' => "\\\\".to_owned(),
+                c if u32::from(c) < 0x20 => format!("\\u{:04x}", u32::from(c)),
+                c => c.to_string(),
+            })
+            .collect()
+    }
+
+    /// Whether the evaluator keeps an event with a predicate.
+    fn holds(test: &Predicate) -> bool {
+        let module = format!(
+            r#"{{"mir":"1.0","language":"test","profile":"test/1","alert":null,"plans":{{"main":
+            {{"node":"filter","input":{{"node":"source","name":"events"}},"where":{}}}}}}}"#,
+            json(test.draft())
+        );
+        let module = read(&module).unwrap();
+        let event = Event {
+            id: "e".to_owned(),
+            source: "events".to_owned(),
+            time: 0,
+            arrived: 0,
+            fields: Vec::new(),
+        };
+        let trace = Trace {
+            times: vec![1],
+            events: vec![event],
+        };
+        let given = Environment {
+            references: Vec::new(),
+            boxes: Vec::new(),
+            open: Vec::new(),
+            pick: None,
+            exact: true,
+            budget: None,
+        };
+        let alerts = evaluate(&module, &trace, &given).map_err(|_| "no answer");
+        alerts.unwrap().iter().any(|alert| !alert.rows.is_empty())
+    }
+
+    /// Whether a term has this text, or with `None` no value.
+    fn gives(term: Term, want: Option<&str>) -> bool {
+        match want {
+            Some(want) => {
+                let want = Term::constant(Constant::Text(want.to_owned()));
+                holds(&Predicate::test(
+                    term,
+                    Op::Eq(None),
+                    vec![want],
+                    Truth::False,
+                ))
+            }
+            None => !holds(&Predicate::present(term)),
+        }
+    }
+
+    #[test]
+    fn a_group_holds_the_text_before_through_and_between() {
+        let check = |of: &str, held: Held<'_>, want: Option<&str>| {
+            let term = captured(Term::text(of), &held, false);
+            assert!(gives(term, want), "{of:?} {want:?}");
+        };
+        // Every character a pattern reads stands for itself.
+        let odd = r"\.+*?()|[]{}^$<>/#&-~";
+        let text = format!("x{odd}y{odd}z");
+        check(&text, Held::Before(odd), Some("x"));
+        check(&text, Held::Through(odd), Some(&format!("x{odd}")));
+        check(&text, Held::Between(odd, odd, false), Some("y"));
+        check("xa.bya.b", Held::Before("a.b"), Some("x"));
+        check("xaXb", Held::Before("a.b"), None);
+        check("a\nb|c", Held::Before("b|"), Some("a\n"));
+        check("𝔸ß𝔸", Held::Before("ß"), Some("𝔸"));
+        check("ABC", Held::Before("b"), None);
+        check("a[b]c]", Held::Between("[", "]", false), Some("b"));
+        check("a[b]c]", Held::Between("[", "]", true), Some("b]c"));
+        check("a[\nb[\n]", Held::Between("[", "]", false), Some("\nb[\n"));
+        check("a]b[c", Held::Between("[", "]", false), None);
+        check("aaaa", Held::Between("aa", "a", false), Some(""));
+    }
+
+    #[test]
+    fn a_group_that_finds_nothing_is_empty_where_it_is_asked_to_be() {
+        let held = Held::Between("[", "]", false);
+        assert!(gives(captured(Term::text("abc"), &held, true), Some("")));
+    }
+
+    #[test]
+    fn the_lower_case_of_a_text_is_the_evaluators() {
+        for of in ["ABC", "İX", "ΣΟΦΟΣ Σ", "ẞǅ𝔸Ⅷ", "K\u{212a}"] {
+            let lowered = in_lower_case(Term::text(of));
+            assert!(gives(lowered, Some(&lower_of(of))), "{of:?}");
+            assert!(!lower_of(of).is_empty());
+        }
+    }
+}
