@@ -210,6 +210,7 @@ impl Lowerer<'_> {
         }
         self.grouped(flow, at, keys, None, folds);
         flow.cols.made.remove(&run);
+        flow.cols.numbers.remove(&run);
         self.node(flow, at, |plan| plan.without(vec![run]));
         Some(())
     }
@@ -295,8 +296,8 @@ impl Lowerer<'_> {
         for (name, number) in &folds.columns {
             flow.cols.set(name, *number);
         }
-        flow.cols.lists.extend(folds.lists);
-        flow.cols.present.extend(folds.always);
+        flow.cols.lists.extend(&folds.lists);
+        flow.cols.present.extend(&folds.always);
         // The groups come one after another, in an order no page says.
         if !keys.is_empty() {
             flow.cols.sorted.clear();
