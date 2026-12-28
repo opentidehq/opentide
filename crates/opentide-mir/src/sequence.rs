@@ -11,7 +11,7 @@ use vstd::prelude::*;
 use opentide_semantics::env::Crumb;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{
-    Env, Fate, Run, Scope as Sees, Site, Table, each, each_row, shuffled,
+    Env, Fate, Run, Scope as Sees, Site, Table, both as formal_both, each, each_row, shuffled,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::equation::{ending, sequence_is};
@@ -43,7 +43,8 @@ use crate::every::every;
 use crate::every::{all_whole, founds_of, to_founds};
 #[cfg(verus_keep_ghost)]
 use crate::family::{
-    Family, agrees, all_give, gives, is_here, lemma_next, lemma_none, lemma_stops,
+    Family, agrees, all_give, gives, is_here, joined, lemma_joined, lemma_next, lemma_none,
+    lemma_stops,
 };
 #[cfg(verus_keep_ghost)]
 use crate::fits::{is_hunt, is_ready, search, sequence_over, step_over, steps_over, until_over};
@@ -1462,12 +1463,11 @@ proof fn lemma_no_sequence(f: World, p: Plan, s: Sees)
     requires
         p is Sequence,
     ensures
-        p matches Plan::Sequence { steps, .. } ==> match (
+        p matches Plan::Sequence { steps, .. } ==> match formal_both(
             each(steps@.len(), of_inputs(steps@)(f, s.part(0))),
             ending(f, until_if(p), s.part(1)),
         ) {
-            (Err(stop), _) => formal_table(f, plan_of(p), s) == Err::<Table, _>(stop),
-            (_, Err(stop)) => formal_table(f, plan_of(p), s) == Err::<Table, _>(stop),
+            Err(stop) => formal_table(f, plan_of(p), s) == Err::<Table, _>(stop),
             _ => true,
         },
 {
@@ -1552,10 +1552,7 @@ proof fn lemma_ended(
                 to_ending(p, two, f),
                 #[trigger] ending(f, until_if(p), s),
             ),
-        match one {
-            Err(first) => first == why,
-            Ok(_) => two == Err::<Vec<Line>, _>(why),
-        },
+        joined(one, two) == Err::<(Seq<Table>, Vec<Line>), Ended>(why),
     ensures
         is_table(w, at, plan_of(p), Err(why)),
 {
@@ -1568,6 +1565,11 @@ proof fn lemma_ended(
         assert(is_here(w, at, f, s.part(1)));
         assert(agrees(w, to_ending(p, two, f), ending(f, until_if(p), s.part(1))));
         lemma_no_sequence(f, p, s);
+        if let Plan::Sequence { steps, .. } = p {
+            let x = each(steps@.len(), of_inputs(steps@)(f, s.part(0)));
+            assert(agrees(w, one, x));
+            lemma_joined(w, one, to_ending(p, two, f), x, ending(f, until_if(p), s.part(1)));
+        }
     }
 }
 
@@ -1596,8 +1598,8 @@ pub(crate) fn sequence(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line
     let one = step_tables(w, p, steps, at);
     let two = until_rows(w, p, at);
     proof_decl! { let ghost (a, b) = (to_tables(one), two); }
-    match (one, two) {
-        (Ok(lines), Ok(last)) => {
+    match crate::family::both(one, two) {
+        Ok((lines, last)) => {
             if options.limits.len() != lines.len() || options.times.len() != lines.len() {
                 proof! {
                     let f = lemma_some_world(*w);
@@ -1613,7 +1615,7 @@ pub(crate) fn sequence(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line
             proof! { lemma_is_table(*w, at, *p, lines@, last, r); }
             r
         }
-        (Err(why), _) | (_, Err(why)) => {
+        Err(why) => {
             proof! { lemma_ended(*w, at, *p, a, b, why); }
             Err(why)
         }
