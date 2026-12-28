@@ -25,10 +25,6 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::{globbed_in_lines, has_wildcard, like_shape, not_folded};
-#[cfg(verus_keep_ghost)]
-use crate::words::{Case, Dialect};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{Asks, fold, regex_matches};
 use crate::esql::value::Ty;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -50,7 +46,11 @@ use crate::texts::time::{Date, Moves, date, dated, moves};
 use crate::told::{
     gives, lemma_constant_worth, lemma_known, lemma_moved_gives, moves as moves_to, value_in, worth,
 };
+#[cfg(verus_keep_ghost)]
+use crate::words::{Case, Dialect};
 use opentide_mir::spelled::characters;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::{Asks, fold, regex_matches};
 
 /// A literal the query writes.
 #[verus_verify]
