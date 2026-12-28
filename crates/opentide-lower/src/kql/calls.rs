@@ -44,7 +44,7 @@ use super::convert::{
 };
 use super::literal;
 #[cfg(verus_keep_ghost)]
-use super::meaning::calls::{any_type, conversion_target, is_parse_json};
+use super::meaning::calls::{any_type, conversion_target, is_parse_json, of_weeks};
 #[cfg(verus_keep_ghost)]
 use super::meaning::times::{
     date_of, day, moved, of_time, part_of, period_months, period_of, period_size,
@@ -1405,9 +1405,13 @@ pub(super) fn reparsed(profile: &Profile, term: Term, ty: Type) -> Option<Term> 
 }
 
 /// `isempty(x)`, negated for `isnotempty(x)`.
+// unproved(pending #5243): the test is the row's term made a test by
+// `convert::negated_test`, which has no contract yet; proved with it, against
+// `meaning::calls::empty_row`, which this picks the row by.
 pub(super) fn is_empty(profile: &Profile, term: Term, ty: Type, negated: bool) -> Predicate {
+    // A `guid` has no text that is empty: it is null or it is not.
     let row = match ty {
-        Type::Str | Type::Guid => "isempty::string",
+        Type::Str => "isempty::string",
         Type::Dyn | Type::Unknown => "isempty::dynamic",
         _ => "isempty::other",
     };
@@ -1416,6 +1420,10 @@ pub(super) fn is_empty(profile: &Profile, term: Term, ty: Type, negated: bool) -
 }
 
 /// `isnull(x)`, negated for `isnotnull(x)`.
+// unproved(pending #5243): the test is made by `convert::negated_test` and, of a
+// string that is no plain value, `compared::settled`, neither with a contract
+// yet. Besides, this reads a `dynamic` by `isnull::dynamic`, as the measured
+// case of `isnull(d)` says, where `meaning::calls::null_row` has `isnull::other`.
 pub(super) fn is_null(profile: &Profile, term: Term, ty: Type, negated: bool) -> Predicate {
     let row = match ty {
         // A string never is null, whatever it is.
@@ -1433,6 +1441,12 @@ pub(super) fn is_null(profile: &Profile, term: Term, ty: Type, negated: bool) ->
 }
 
 /// The first value whose test is true, all of one type.
+// unproved(pending #5243): its type is the left fold of `Type::or` over the
+// values (`any_type`), where the meaning's `case_type` folds from the right: a
+// `case` of a text, a number and a `dynamic` is `dynamic` here and unknown there.
+// Beside a text and a `dynamic` it is a text whatever else it holds. What it
+// writes (`Term::choose` of tests that the walk gives) is told against
+// `case_from` once the walk states what a test is of a value.
 pub(super) fn chosen(
     profile: &Profile,
     cases: Vec<(Predicate, Term)>,
@@ -1481,7 +1495,9 @@ fn text_of_dynamic(profile: &Profile, of: Term, types: &[Type], number: usize) -
 
 /// `coalesce(a, b)`: an empty text is skipped too, of a string and of a dynamic
 /// value alike, and is what is left if all are.
-// unproved(pending #5243)
+// unproved(pending #5243): the type is `any_type` of the types, as the meaning's;
+// what it writes is told against `first_present`, with the lemma for a `coalesce`
+// that skips "" (`told::filled::once`), which is not stated for a list of terms.
 pub(super) fn coalesced(terms: Vec<Term>, types: &[Type]) -> Option<(Term, Type)> {
     let ty = Type::one_of(types)?;
     let mixed = ty.is_loose() || has_type(types, Type::Dyn) || has_type(types, Type::Unknown);
@@ -1527,6 +1543,9 @@ fn not_lowered(name: &str, args: Vec<Term>) -> Term {
 }
 
 /// `round(x, n)`.
+// unproved(pending #5243): the meaning converts the value to a `real` whatever
+// its type and has no box for digits that are not a written whole number, where
+// this passes a number as it is and boxes the call.
 pub(super) fn rounded(
     profile: &Profile,
     name: &str,
@@ -1548,7 +1567,12 @@ pub(super) fn rounded(
 }
 
 /// `bin(x, w)` and `floor(x, w)`.
-// unproved(pending #5243)
+// unproved(pending #5243): the meaning counts from the year 1 as a time that no
+// module holds (`bin::datetime`'s origin), where this writes the start of the
+// bin before the epoch, which is the same bin only by a lemma on `bin` of an
+// origin moved by a multiple of the width; a `dynamic` value is converted to the
+// width's type here and read by `bin::unknown` there; a real width below zero is
+// a box here and, by `not_positive`, a row there.
 pub(super) fn binned(
     profile: &Profile,
     name: &str,
@@ -1596,7 +1620,8 @@ pub(super) fn binned(
 }
 
 /// Whether a term is a constant number below zero.
-// unproved(pending #5243)
+// unproved(pending #5243): `binned`'s, which the meaning has no such box for
+// where the width is a `real`.
 fn is_below_zero(of: &Term) -> bool {
     match of.as_constant() {
         Some((value, _)) => match value.kind {
@@ -1763,13 +1788,17 @@ fn length(seconds: i64) -> Term {
         plainly(number.formal()),
     ensures
         r matches Some(x) ==> plainly(x.formal()) && (constant_text(*unit) matches Some(p) && {
-            &&& constant_int(number) matches Some(n) ==> forall|w: World, at: Scope, time: Comes|
-                fits_length(p, n) && #[trigger] worth_any(w, of, at, time) ==> worth_any(
+            &&& constant_int(number) matches Some(n) ==> (fits_length(p, n) && forall|
+                w: World,
+                at: Scope,
+                time: Comes,
+            | #[trigger]
+                worth_any(w, of, at, time) ==> worth_any(
                     w,
                     x,
                     at,
                     of_time(time, |t: int| moved(p, n, t)),
-                )
+                ))
             &&& constant_int(number) is None ==> forall|w: World, at: Scope, time: Comes, by: Comes|
                 #![trigger worth_any(w, of, at, time), worth_any(w, number, at, by)]
                 worth_any(w, of, at, time) && worth_any(w, number, at, by) && (forall|
@@ -1784,19 +1813,30 @@ pub(super) fn date_added(unit: &Term, number: Term, of: Term) -> Option<Term> {
     let unit = lowercased(text_of(unit)?);
     let one = seconds(&unit)?;
     proof_decl! {
+        let ghost lower = unit@;
         let ghost (from, k) = (of, number);
         let ghost mut factors_size = number;
+        let ghost mut settled = false;
     }
     let by = match whole_of(&number) {
         Some(n) => {
             let many = one.checked_mul(n)?;
             // A length is held in nanoseconds: about 292 years of them.
-            many.checked_mul(1_000_000_000)?;
+            let _nanos = many.checked_mul(1_000_000_000)?;
+            proof! {
+                assert(n as int * (one as int * second()) == _nanos as int) by (nonlinear_arith)
+                    requires
+                        many as int == one as int * n as int,
+                        _nanos as int == many as int * 1_000_000_000,
+                        second() == 1_000_000_000,
+                ;
+                settled = constant_int(k) == Some(n as int) && fits(n as int * (one as int * second()));
+            }
             length(many)
         }
         None => {
             let size = length(one);
-            proof! { factors_size = size; }
+            proof! { factors_size = size; settled = constant_int(k) is None; }
             let factors = vec![size, number];
             proof_decl! { let ghost given = factors@; }
             let by = Term::call("multiply", factors);
@@ -1827,10 +1867,15 @@ pub(super) fn date_added(unit: &Term, number: Term, of: Term) -> Option<Term> {
             reveal_strlit("quarter");
             reveal_strlit("year");
         }
+        assert(settled);
         if constant_int(k) is Some {
             let n = constant_int(k)->0;
+            assert(fits_length(p, n)) by {
+                assert(lowered(p) == lower);
+                assert(period_size(lower) == Some(size));
+            }
             assert forall|w: World, at: Scope, time: Comes|
-                fits_length(p, n) && #[trigger] worth_any(w, from, at, time)
+                #[trigger] worth_any(w, from, at, time)
                     implies worth_any(w, x, at, of_time(time, |t: int| moved(p, n, t))) by {
                 assert(n * size == one * n * second()) by (nonlinear_arith)
                     requires
@@ -1950,11 +1995,27 @@ pub(super) fn date_difference(unit: &Term, to: Term, from: Term) -> Option<Term>
 
 /// What `datetime_diff` gives in a unit: Kusto counts weeks as a real, and
 /// every other unit as a long.
-// unproved(pending #5243)
+#[verus_spec(r =>
+    ensures
+        r == (if of_weeks(
+            match constant_text(*unit) {
+                Some(p) => Some(Value::Str(p)),
+                None => None,
+            },
+        ) {
+            Type::Real
+        } else {
+            Type::Long
+        }),
+)]
 pub(super) fn difference_type(unit: &Term) -> Type {
+    proof! { reveal_strlit("week"); }
     match text_of(unit) {
-        Some(unit) if lowercased(unit).as_str() == "week" => Type::Real,
-        _ => Type::Long,
+        Some(unit) => {
+            let lower = lowercased(unit);
+            if lower.as_str() == "week" { Type::Real } else { Type::Long }
+        }
+        None => Type::Long,
     }
 }
 
@@ -2184,4 +2245,37 @@ pub(super) fn given_back(term: Term, is_test: bool, gives: Type) -> Expressed {
         term
     };
     Expressed::Value(term, gives)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_empty;
+    use crate::form::Term;
+    use crate::kql::profile;
+    use crate::kql::types::Type;
+
+    /// The module that `isempty` of a column of a type is.
+    fn emptiness(ty: Type, negated: bool) -> String {
+        let profile = profile().unwrap();
+        let test = is_empty(profile, Term::field("g", None), ty, negated);
+        format!("{:?}", test.draft())
+    }
+
+    #[test]
+    fn a_guid_is_empty_as_any_value_that_is_no_text_is() {
+        for negated in [false, true] {
+            assert_eq!(emptiness(Type::Guid, negated), emptiness(Type::Long, negated));
+            assert_ne!(emptiness(Type::Guid, negated), emptiness(Type::Str, negated));
+        }
+    }
+
+    #[test]
+    fn a_text_a_dynamic_value_and_another_type_are_empty_by_their_own_row() {
+        let [text, dynamic, other, unknown] = [Type::Str, Type::Dyn, Type::Long, Type::Unknown]
+            .map(|ty| emptiness(ty, false));
+        assert_ne!(text, dynamic);
+        assert_ne!(text, other);
+        assert_ne!(dynamic, other);
+        assert_eq!(dynamic, unknown);
+    }
 }
