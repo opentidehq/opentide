@@ -1319,6 +1319,7 @@ pub(super) open spec fn agrees_date_value(of: Expr, v: Value) -> bool {
 }
 
 /// Whether the values of a call of a function of dates are read alike.
+#[verifier::opaque]
 pub(super) open spec fn agrees_date_functions(q: Asked, c: Call) -> bool {
     &&& c.name@ == "date_extract"@ && c.args@.len() == 2 ==> agrees_date_value(
         c.args@[1],

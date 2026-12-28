@@ -225,6 +225,7 @@ pub(super) proof fn lemma_dated_call(q: Asked, choosing: bool, e: Expr, c: Call)
     hide(super::fits::agrees_list_functions);
     hide(super::fits::agrees_text_functions);
     assert(super::fits::agrees_functions(q, e));
+    reveal(agrees_date_functions);
 }
 
 /// The argument of a date, converted, at every place that reads the argument.
@@ -402,7 +403,9 @@ proof fn lemma_extract_at(
     lemma_dated_call(q, stands.choosing, e, c);
     let v = meaning::value(q, c.args@[1]);
     assert(c.args@[1] == args[1] && c.args@[0] == args[0]);
-    assert(agrees_date_value(c.args@[1], v));
+    assert(agrees_date_value(c.args@[1], v)) by {
+        reveal(agrees_date_functions);
+    }
     lemma_dated_argument(l, of, read, e, c, 1, stands, q, w, at);
     let cv = meaning::converted(Ty::Time, v);
     lemma_extract_meant(q, e, c);
@@ -573,7 +576,9 @@ proof fn lemma_named_at(
     lemma_dated_call(q, stands.choosing, e, c);
     let v = meaning::value(q, c.args@[0]);
     assert(c.args@[0] == args[0]);
-    assert(agrees_date_value(c.args@[0], v));
+    assert(agrees_date_value(c.args@[0], v)) by {
+        reveal(agrees_date_functions);
+    }
     lemma_dated_argument(l, of, read, e, c, 0, stands, q, w, at);
     let cv = meaning::converted(Ty::Time, v);
     lemma_named_meant(q, e, c, format);
