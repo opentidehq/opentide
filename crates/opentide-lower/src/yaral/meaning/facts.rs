@@ -887,6 +887,16 @@ proof fn arrays_length_counts(q: Asked, call: Call, x: Value, y: Value, unknown:
     reveal_strlit("group");
 }
 
+/// `#e` alone holds where the count is over 0 ("such as #e", getting started).
+proof fn a_count_alone_is_existence(q: Asked, part: Part, many: int)
+    requires
+        part.is matches Kind::Count(name) && q.counts.dom().contains(name@) && q.counts[name@]
+            == Value::Int(many),
+    ensures
+        holds(q, part, 0) == (many > 0),
+{
+}
+
 // ----- Search, grouped fields, functions, limits -----
 /// "Search ignores case by default, and a setting of the screen changes it"
 /// (profile): a search's comparison folds where the setting says so, and a

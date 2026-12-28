@@ -526,6 +526,9 @@ pub open spec fn holds(q: Asked, part: Part, depth: nat) -> bool
             Kind::In(_, _, _, _) => tested(q, part, depth),
             Kind::Call(_) => tested(q, part, depth),
             Kind::Variable(name) => exists_named(q, name@),
+            // "State the existence of the event variable, such as #e"
+            // (getting started): it holds where the count is over 0.
+            Kind::Count(name) => exists_named(q, name@),
             _ => one(leaf(q, part, depth, None)) == Value::Bool(true),
         }
     }
