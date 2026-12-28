@@ -405,9 +405,12 @@ pub(crate) fn collect<'n>(
         let covered = until.is_some_and(|end| range.end() <= end);
         let kind = node.kind();
         operands.see(node, kind, range);
-        let checked = matches!(kind, K::WHERE_COMMAND | K::EVAL_COMMAND | K::HEAD_COMMAND)
-            || is_aggregate_eval(node)
-            || kind == K::COMMAND_OPTION && is_reset(node);
+        let checked = match kind {
+            K::WHERE_COMMAND | K::EVAL_COMMAND | K::HEAD_COMMAND => true,
+            K::FUNCTION_CALL => is_aggregate_eval(node),
+            K::COMMAND_OPTION => is_reset(node),
+            _ => false,
+        };
         if !covered && checked {
             until = Some(range.end());
         } else if !covered {
