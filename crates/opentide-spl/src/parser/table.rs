@@ -32,9 +32,9 @@ use vstd::prelude::*;
 verus! {
 
 broadcast use group_follows;
-// How far a token may be glued into a word (see [`glue`]): each takes what the ones before it take.
 
-/// What no word goes on with.
+/// What no word goes on with. This and the next four say how far a token may be glued into a word
+/// (see [`glue`]): each takes what the ones before it take.
 pub const NO: u8 = 0;
 
 /// In a name.
