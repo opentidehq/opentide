@@ -496,24 +496,30 @@ pub(super) open spec fn agrees_any(of: Expr) -> bool {
         }
 }
 
+/// What `contradict` finds in the parts of an `AND`.
+pub(super) uninterp spec fn seen_contradiction(parts: Seq<Expr>) -> bool;
+
+/// What `shares` says of a part of an `OR` with these parts.
+pub(super) uninterp spec fn seen_shares(part: Expr, parts: Seq<Expr>) -> bool;
+
 /// Whether the lowering sees of a condition that it is worked out to `to`
 /// before a row is read (`settled`): of `true`, `false` and the connectives.
-pub(super) open spec fn seen_settled(q: Asked, of: Expr, to: bool) -> bool
-    decreases of, 0nat,
+pub(super) open spec fn seen_settled(of: Expr, to: bool) -> bool
+    decreases of,
 {
     match of.says {
         Says::Bool(b) => b == to,
-        Says::Not(x) => seen_settled(q, *x, !to),
+        Says::Not(x) => seen_settled(*x, !to),
         Says::All(parts) => if to {
-            forall|i: int| 0 <= i < parts@.len() ==> seen_settled(q, #[trigger] parts@[i], true)
+            forall|i: int| 0 <= i < parts@.len() ==> seen_settled(#[trigger] parts@[i], true)
         } else {
-            meaning::contradicted(q, meaning::facts(q, of)) || exists|i: int|
-                0 <= i < parts@.len() && seen_settled(q, #[trigger] parts@[i], false)
+            seen_contradiction(parts@) || exists|i: int|
+                0 <= i < parts@.len() && seen_settled(#[trigger] parts@[i], false)
         },
         Says::Any(parts) => if to {
-            exists|i: int| 0 <= i < parts@.len() && seen_settled(q, #[trigger] parts@[i], true)
+            exists|i: int| 0 <= i < parts@.len() && seen_settled(#[trigger] parts@[i], true)
         } else {
-            forall|i: int| 0 <= i < parts@.len() ==> seen_settled(q, #[trigger] parts@[i], false)
+            forall|i: int| 0 <= i < parts@.len() ==> seen_settled(#[trigger] parts@[i], false)
         },
         _ => false,
     }
@@ -521,26 +527,26 @@ pub(super) open spec fn seen_settled(q: Asked, of: Expr, to: bool) -> bool
 
 /// Whether the lowering sees of a condition that it is null before a row is
 /// read (`always_null`).
-pub(super) open spec fn seen_null(q: Asked, of: Expr) -> bool
-    decreases of, 1nat,
+pub(super) open spec fn seen_null(cols: meaning::Columns, of: Expr) -> bool
+    decreases of,
 {
     match of.says {
         Says::Null => true,
-        Says::Name(Some(_)) => meaning::type_of(q.cols, of) is Null,
-        Says::Minus(x) => seen_null(q, *x),
-        Says::Cast(x, _) => seen_null(q, *x),
-        Says::Not(x) => seen_null(q, *x),
-        Says::In(x, _, _) => seen_null(q, *x),
-        Says::Like(like) => seen_null(q, *like.of),
-        Says::Compare(_, left, right) => seen_null(q, *left) || seen_null(q, *right),
-        Says::Chain(first, rest) => seen_null(q, *first) || exists|i: int|
-            0 <= i < rest@.len() && seen_null(q, (#[trigger] rest@[i]).1),
-        Says::All(parts) => !seen_settled(q, of, false) && exists|i: int|
-            0 <= i < parts@.len() && seen_null(q, #[trigger] parts@[i]),
+        Says::Name(Some(_)) => meaning::type_of(cols, of) is Null,
+        Says::Minus(x) => seen_null(cols, *x),
+        Says::Cast(x, _) => seen_null(cols, *x),
+        Says::Not(x) => seen_null(cols, *x),
+        Says::In(x, _, _) => seen_null(cols, *x),
+        Says::Like(like) => seen_null(cols, *like.of),
+        Says::Compare(_, left, right) => seen_null(cols, *left) || seen_null(cols, *right),
+        Says::Chain(first, rest) => seen_null(cols, *first) || exists|i: int|
+            0 <= i < rest@.len() && seen_null(cols, (#[trigger] rest@[i]).1),
+        Says::All(parts) => !(seen_contradiction(parts@) || exists|i: int|
+            0 <= i < parts@.len() && seen_settled(#[trigger] parts@[i], false)) && exists|i: int|
+            0 <= i < parts@.len() && seen_null(cols, #[trigger] parts@[i]),
         Says::Any(parts) => (exists|i: int|
-            0 <= i < parts@.len() && seen_null(q, #[trigger] parts@[i])) && forall|i: int|
-            0 <= i < parts@.len() ==> seen_null(q, #[trigger] parts@[i]) || seen_settled(
-                q,
+            0 <= i < parts@.len() && seen_null(cols, #[trigger] parts@[i])) && forall|i: int|
+            0 <= i < parts@.len() ==> seen_null(cols, #[trigger] parts@[i]) || seen_settled(
                 parts@[i],
                 false,
             ),
@@ -557,21 +563,52 @@ pub(super) open spec fn parts_of(of: Expr) -> Seq<Expr> {
     }
 }
 
+/// What `contradict` and `shares` find is what `meaning` does. `contradict`
+/// compares numbers and texts itself, and nothing of `!=`:
+/// `WHERE NOT (c == 1 AND c != 1)`. Where `shares` has a part computed, the
+/// comparisons in its operands read as they do elsewhere.
+pub(super) open spec fn agrees_joined(q: Asked, of: Expr) -> bool {
+    &&& of.says matches Says::All(parts) ==> seen_contradiction(parts@) == meaning::contradicted(
+        q,
+        meaning::facts(q, of),
+    )
+    &&& of.says matches Says::Any(parts) ==> forall|i: int|
+        0 <= i < parts@.len() ==> {
+            &&& seen_shares(#[trigger] parts@[i], parts@) == meaning::one_of_several(parts@, i)
+            &&& meaning::one_of_several(parts@, i) ==> forall|choosing: bool|
+                #[trigger] steady_under(
+                    q,
+                    Stands { choosing, several: false, under_not: false },
+                    parts@[i],
+                ) ==> steady_under(
+                    q,
+                    Stands { choosing, several: true, under_not: false },
+                    parts@[i],
+                )
+        }
+}
+
 /// Where rows are chosen: the lowering sees less than `meaning` of what is null
 /// or settled before a row is read, nothing of a call or a cast that reads no
 /// row. `WHERE NOT (TO_BOOLEAN(null) AND c == 1)` and
-/// `WHERE NOT (TO_BOOLEAN("false") OR null)` differ.
+/// `WHERE NOT (TO_BOOLEAN("false") OR null)` differ. That a part is not both
+/// null and settled holds of every query.
 pub(super) open spec fn agrees_choosing(q: Asked, of: Expr) -> bool {
     let parts = parts_of(of);
     &&& forall|i: int|
         0 <= i < parts.len() ==> meaning::null_for_all(q, #[trigger] parts[i]) == seen_null(
-            q,
+            q.cols,
             parts[i],
         )
+    &&& forall|i: int|
+        0 <= i < parts.len() && meaning::null_for_all(q, #[trigger] parts[i]) ==> !meaning::decided(
+            q,
+            parts[i],
+            true,
+        ) && !meaning::decided(q, parts[i], false)
     &&& (exists|j: int| 0 <= j < parts.len() && meaning::null_for_all(q, #[trigger] parts[j]))
         ==> forall|i: int|
         0 <= i < parts.len() ==> meaning::decided(q, #[trigger] parts[i], false) == seen_settled(
-            q,
             parts[i],
             false,
         )
@@ -593,6 +630,7 @@ pub(super) open spec fn covered(q: Asked, choosing: bool, of: Expr) -> bool {
                 &&& agrees_number(e)
                 &&& agrees_call(q, e)
                 &&& agrees_any(e)
+                &&& agrees_joined(q, e)
                 &&& agrees_functions(q, e)
                 &&& agrees_left(q, e)
                 &&& choosing ==> agrees_choosing(q, e)

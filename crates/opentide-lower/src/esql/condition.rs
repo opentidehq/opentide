@@ -6,19 +6,23 @@
 use std::cmp::Ordering;
 use std::net::{IpAddr, Ipv6Addr};
 
-use opentide_esql::reading::{Compare, Expr, Says};
+use opentide_esql::reading::{Compare, Expr, Says, Sign};
 use opentide_mir::Kind as Is;
 
 use super::compared::equal;
 #[cfg(verus_keep_ghost)]
 use super::condition_proof::{
-    lemma_stays_literal, lemma_stays_not, lemma_stays_present, lemma_stays_truth_of,
-    lemma_truth_as_value, lemma_truth_dressed, lemma_truth_is_null, lemma_truth_matched,
-    lemma_truth_negated, lemma_truth_same, lemma_truth_twice, lemma_unknown,
+    joins, lemma_core, lemma_core_dressed, lemma_false_beside, lemma_joined_core, lemma_part_gone,
+    lemma_part_read, lemma_stays_literal, lemma_stays_not, lemma_stays_present,
+    lemma_stays_truth_of, lemma_truth_as_value, lemma_truth_dressed, lemma_truth_is_null,
+    lemma_truth_kept, lemma_truth_matched, lemma_truth_negated, lemma_truth_same,
+    lemma_truth_twice, lemma_unknown, part_read,
 };
 use super::expr::{Lower, Stands};
 #[cfg(verus_keep_ghost)]
-use super::fits::{keeps, truth_of};
+use super::fits::{
+    cols_of, keeps, seen_contradiction, seen_null, seen_settled, seen_shares, truth_of,
+};
 #[cfg(verus_keep_ghost)]
 use super::meaning;
 use super::same::same;
@@ -126,8 +130,8 @@ impl Lower<'_> {
     /// `AND` and `OR` of a chain. In a `WHERE`, the engine takes an `AND` with a
     /// part that is null before a row is read for null, and drops such a part of
     /// an `OR`.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
@@ -138,42 +142,131 @@ impl Lower<'_> {
                 }) && !stands.under_not ==> truth_of(*old(self), r, *expr, stands),
     )]
     fn joined(&mut self, expr: &Expr, parts: &[Expr], and: bool, stands: Stands) -> Predicate {
-        let mut read = Vec::new();
+        proof_decl! {
+            let ghost before = *self;
+            let ghost shaped = joins(*expr, parts@, and) && !stands.under_not;
+        }
+        let mut read: Vec<Predicate> = Vec::new();
         let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= parts@.len(),
+                read@.len() == i,
+                keeps(before, *self),
+                shaped == (joins(*expr, parts@, and) && !stands.under_not),
+                shaped ==> forall|j: int|
+                    0 <= j < i ==> part_read(before, #[trigger] read@[j], *expr, j, and, stands),
+            decreases parts@.len() - i,
+        ))]
         while i < parts.len() {
             let among = Stands {
                 choosing: stands.choosing,
                 several: !and && self.shares(&parts[i], parts),
                 under_not: false,
             };
+            proof_decl! { let ghost held = *self; }
             let of = self.condition(&parts[i], among);
+            proof_decl! {
+                let ghost asked = of;
+                let ghost n = i as int;
+                lemma_truth_kept(before, held, asked, parts@[n], among);
+            }
             // False is to an `OR` what a part that is gone is.
             let gone = !and && stands.choosing && self.always_null(&parts[i]);
-            read.push(if gone {
-                let none = Predicate::all(vec![of, Predicate::literal(Truth::False)]);
-                none.at(self.s.place(parts[i].at), self.s.via())
+            let kept = if gone {
+                let no = Predicate::literal(Truth::False);
+                proof_decl! { let ghost nothing = no; }
+                let both = vec![of, no];
+                proof_decl! { let ghost list = both@; }
+                let none = Predicate::all(both);
+                proof_decl! { let ghost whole = none; }
+                let none = none.at(self.s.place(parts[i].at), self.s.via());
+                proof! {
+                    if shaped {
+                        lemma_part_gone(before, none, whole, asked, nothing, list, *expr, parts@, n, stands, among);
+                    }
+                }
+                none
             } else {
+                proof! {
+                    if shaped {
+                        lemma_part_read(before, asked, *expr, parts@, and, n, stands, among);
+                    }
+                }
                 of
-            });
+            };
+            read.push(kept);
             i += 1;
         }
         let null = stands.choosing && self.some_null(parts);
+        proof_decl! { let ghost made = read@; }
         if !and {
             let any = Predicate::some_of(read);
+            proof_decl! { let ghost core = any; }
+            proof! {
+                if shaped {
+                    lemma_core(before, core, made, *expr, parts@, and, stands);
+                }
+            }
             // Null where nothing is left but parts that are false.
             return if null && self.all_gone(parts) {
-                unknown(any.at(self.s.place(expr.at), self.s.via()))
+                let any = any.at(self.s.place(expr.at), self.s.via());
+                proof_decl! { let ghost placed = any; }
+                let r = unknown(any);
+                proof! {
+                    if shaped {
+                        lemma_core_dressed(before, placed, core, *expr, and, stands);
+                        lemma_joined_core(before, r, placed, *expr, parts@, and, stands, Some(Truth::Unknown));
+                    }
+                }
+                r
             } else {
+                proof! {
+                    if shaped {
+                        lemma_joined_core(before, any, core, *expr, parts@, and, stands, None);
+                    }
+                }
                 any
             };
         }
-        let all = Predicate::all(read).at(self.s.place(expr.at), self.s.via());
+        let all = Predicate::all(read);
+        proof_decl! { let ghost core = all; }
+        let all = all.at(self.s.place(expr.at), self.s.via());
+        proof_decl! { let ghost placed = all; }
+        proof! {
+            if shaped {
+                lemma_core(before, core, made, *expr, parts@, and, stands);
+                lemma_core_dressed(before, placed, core, *expr, and, stands);
+            }
+        }
         // False also where an operand is missing, and before it is null.
         if self.contradict(parts) || (null && self.some_settled(parts, false)) {
-            Predicate::all(vec![all, Predicate::literal(Truth::False)])
+            let no = Predicate::literal(Truth::False);
+            proof_decl! { let ghost nothing = no; }
+            let both = vec![all, no];
+            proof_decl! { let ghost list = both@; }
+            let r = Predicate::all(both);
+            proof! {
+                if shaped {
+                    lemma_false_beside(r, placed, nothing, list);
+                    lemma_joined_core(before, r, placed, *expr, parts@, and, stands, Some(Truth::False));
+                }
+            }
+            r
         } else if null {
-            unknown(all)
+            let r = unknown(all);
+            proof! {
+                if shaped {
+                    lemma_joined_core(before, r, placed, *expr, parts@, and, stands, Some(Truth::Unknown));
+                }
+            }
+            r
         } else {
+            proof! {
+                if shaped {
+                    lemma_joined_core(before, all, placed, *expr, parts@, and, stands, None);
+                }
+            }
             all
         }
     }
@@ -182,8 +275,11 @@ impl Lower<'_> {
     /// of what it is made of: `null`, a column that is nothing but null, what is
     /// computed of one, an `AND` with such a part that nothing decides, and an
     /// `OR` of such parts and false ones.
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        ensures
+            r == seen_null(cols_of(self.env), *of),
+    )]
     fn always_null(&self, of: &Expr) -> bool {
         match &of.says {
             Says::Null => true,
@@ -193,20 +289,54 @@ impl Lower<'_> {
             }
             Says::Like(like) => self.always_null(&like.of),
             Says::Compare(_, left, right) => self.always_null(left) || self.always_null(right),
-            Says::Chain(first, rest) => {
-                self.always_null(first) || rest.iter().any(|(_, next)| self.always_null(next))
-            }
+            Says::Chain(first, rest) => self.always_null(first) || self.null_step(rest),
             Says::All(parts) => self.some_null(parts) && !self.settled(of, false),
             Says::Any(parts) => self.some_null(parts) && self.all_gone(parts),
             _ => false,
         }
     }
 
+    /// Whether the operand of a step of a chain is null before a row is read.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        ensures
+            r == exists|i: int|
+                0 <= i < rest@.len() && seen_null(cols_of(self.env), (#[trigger] rest@[i]).1),
+    )]
+    fn null_step(&self, rest: &[(Sign, Expr)]) -> bool {
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= rest@.len(),
+                forall|j: int|
+                    0 <= j < i ==> !seen_null(cols_of(self.env), (#[trigger] rest@[j]).1),
+            decreases rest@.len() - i,
+        ))]
+        while i < rest.len() {
+            if self.always_null(&rest[i].1) {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
     /// Whether one of some parts is null before a row is read.
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        ensures
+            r == exists|i: int|
+                0 <= i < parts@.len() && seen_null(cols_of(self.env), #[trigger] parts@[i]),
+    )]
     fn some_null(&self, parts: &[Expr]) -> bool {
         let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= parts@.len(),
+                forall|j: int|
+                    0 <= j < i ==> !seen_null(cols_of(self.env), #[trigger] parts@[j]),
+            decreases parts@.len() - i,
+        ))]
         while i < parts.len() {
             if self.always_null(&parts[i]) {
                 return true;
@@ -217,10 +347,23 @@ impl Lower<'_> {
     }
 
     /// Whether each of some parts is null before a row is read, or false.
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        ensures
+            r == forall|i: int|
+                0 <= i < parts@.len() ==> seen_null(cols_of(self.env), #[trigger] parts@[i])
+                    || seen_settled(parts@[i], false),
+    )]
     fn all_gone(&self, parts: &[Expr]) -> bool {
         let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= parts@.len(),
+                forall|j: int|
+                    0 <= j < i ==> seen_null(cols_of(self.env), #[trigger] parts@[j])
+                        || seen_settled(parts@[j], false),
+            decreases parts@.len() - i,
+        ))]
         while i < parts.len() {
             if !self.always_null(&parts[i]) && !self.settled(&parts[i], false) {
                 return false;
@@ -232,25 +375,60 @@ impl Lower<'_> {
 
     /// Whether a condition is worked out to `to` before a row is read, as far as
     /// that is seen of `true`, `false` and the connectives.
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        ensures
+            r == seen_settled(*of, to),
+    )]
     fn settled(&self, of: &Expr, to: bool) -> bool {
         match &of.says {
             Says::Bool(of) => *of == to,
             Says::Not(of) => self.settled(of, !to),
-            Says::All(parts) if to => parts.iter().all(|part| self.settled(part, true)),
+            Says::All(parts) if to => self.all_settled(parts, true),
             Says::All(parts) => self.contradict(parts) || self.some_settled(parts, false),
             Says::Any(parts) if to => self.some_settled(parts, true),
-            Says::Any(parts) => parts.iter().all(|part| self.settled(part, false)),
+            Says::Any(parts) => self.all_settled(parts, false),
             _ => false,
         }
     }
 
+    /// Whether each of some parts is worked out to `to` before a row is read.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        ensures
+            r == forall|i: int| 0 <= i < parts@.len() ==> seen_settled(#[trigger] parts@[i], to),
+    )]
+    fn all_settled(&self, parts: &[Expr], to: bool) -> bool {
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= parts@.len(),
+                forall|j: int| 0 <= j < i ==> seen_settled(#[trigger] parts@[j], to),
+            decreases parts@.len() - i,
+        ))]
+        while i < parts.len() {
+            if !self.settled(&parts[i], to) {
+                return false;
+            }
+            i += 1;
+        }
+        true
+    }
+
     /// Whether one of some parts is worked out to `to` before a row is read.
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        ensures
+            r == exists|i: int| 0 <= i < parts@.len() && seen_settled(#[trigger] parts@[i], to),
+    )]
     fn some_settled(&self, parts: &[Expr], to: bool) -> bool {
         let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= parts@.len(),
+                forall|j: int| 0 <= j < i ==> !seen_settled(#[trigger] parts@[j], to),
+            decreases parts@.len() - i,
+        ))]
         while i < parts.len() {
             if self.settled(&parts[i], to) {
                 return true;
@@ -304,7 +482,11 @@ impl Lower<'_> {
     /// tests it for another: the engine makes one `IN` of the two
     /// (`CombineDisjunctions.java`), and computes the casing.
     // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r == seen_shares(*part, parts@),
+    )]
     fn shares(&self, part: &Expr, parts: &[Expr]) -> bool {
         let Some((own, text)) = self.tested(part) else {
             return false;
@@ -365,7 +547,11 @@ impl Lower<'_> {
     /// that another part rules out. The engine sees that without reading a row,
     /// so a missing operand gives false too.
     // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r == seen_contradiction(parts@),
+    )]
     fn contradict(&self, parts: &[Expr]) -> bool {
         let mut asked: Vec<(&Expr, Compare, Written)> = Vec::new();
         self.gather(parts, &mut asked);

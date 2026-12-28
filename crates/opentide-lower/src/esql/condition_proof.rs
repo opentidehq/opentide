@@ -16,7 +16,7 @@ use vstd::prelude::*;
 
 use super::expr::{Lower, Stands};
 use super::fits::{
-    covered, fits, gives_expr, keeps, said_of, steady, steady_under, truth_match, truth_of,
+    cols_of, covered, fits, gives_expr, keeps, said_of, steady, steady_under, truth_match, truth_of,
 };
 use super::meaning::{self, Asked};
 use super::value::{Ty, Val};
@@ -1967,6 +1967,1340 @@ proof fn lemma_said_value(q: Asked, expr: Expr, stands: Stands)
 {
     assert(meaning::cased_test(expr) is None);
     meaning::lemma_truth_of_value(meaning::holds(q, expr));
+}
+
+// `AND` and `OR` --------------------------------------------------------------------
+/// Whether `of` is the `AND` or the `OR` of these parts.
+pub(super) open spec fn joins(of: Expr, parts: Seq<Expr>, and: bool) -> bool {
+    if and {
+        of.says matches Says::All(list) && list@ == parts
+    } else {
+        of.says matches Says::Any(list) && list@ == parts
+    }
+}
+
+/// What the part at `i` of an `AND` or `OR` is to it.
+pub(super) open spec fn part_truth(q: Asked, of: Expr, i: int, and: bool, choosing: bool) -> Truth {
+    if and {
+        if choosing {
+            meaning::filtered(q, super::fits::parts_of(of)[i])
+        } else {
+            meaning::holds(q, super::fits::parts_of(of)[i])
+        }
+    } else {
+        if choosing {
+            meaning::filtered_any_part(q, of, i)
+        } else {
+            meaning::any_part(q, of, i)
+        }
+    }
+}
+
+/// Whether a predicate is what the part at `i` is to its `AND` or `OR`.
+pub(super) open spec fn part_read(
+    l: Lower<'_>,
+    p: Predicate,
+    of: Expr,
+    i: int,
+    and: bool,
+    stands: Stands,
+) -> bool {
+    forall|q: Asked, w: World, at: Scope|
+        #![trigger stays_truth(w, p, at, part_truth(q, of, i, and, stands.choosing))]
+        fits(l, q, w, at) && covered(q, stands.choosing, of) && steady_under(q, stands, of)
+            ==> stays_truth(w, p, at, part_truth(q, of, i, and, stands.choosing))
+}
+
+/// What is covered of an `AND` or `OR` is covered of each part, and no part is
+/// `*` or a map.
+#[verifier::spinoff_prover]
+proof fn lemma_covered_part(
+    q: Asked,
+    choosing: bool,
+    of: Expr,
+    parts: Seq<Expr>,
+    and: bool,
+    i: int,
+)
+    requires
+        joins(of, parts, and),
+        0 <= i < parts.len(),
+        covered(q, choosing, of),
+    ensures
+        covered(q, choosing, parts[i]),
+        !super::fits::written_only(parts[i]),
+{
+    reveal_with_fuel(super::fits::everywhere, 2);
+    assert(super::fits::agrees_read(of));
+}
+
+/// A test of a casing is a comparison, an `IN` or a pattern.
+proof fn lemma_cased_kind(part: Expr)
+    requires
+        meaning::cased_test(part) is Some,
+    ensures
+        part.says is Compare || part.says is In || part.says is Like,
+{
+}
+
+/// The predicate of a part says what the part is to its `AND` or `OR`.
+#[verifier::spinoff_prover]
+proof fn lemma_part_said(
+    q: Asked,
+    of: Expr,
+    parts: Seq<Expr>,
+    and: bool,
+    i: int,
+    stands: Stands,
+    among: Stands,
+)
+    requires
+        joins(of, parts, and),
+        0 <= i < parts.len(),
+        covered(q, stands.choosing, of),
+        steady_under(q, stands, of),
+        !stands.under_not,
+        among == (Stands {
+            choosing: stands.choosing,
+            several: !and && super::fits::seen_shares(parts[i], parts),
+            under_not: false,
+        }),
+        !and && stands.choosing ==> !super::fits::seen_null(q.cols, parts[i]),
+    ensures
+        covered(q, among.choosing, parts[i]),
+        steady_under(q, among, parts[i]),
+        !super::fits::written_only(parts[i]),
+        said_of(q, parts[i], among) == part_truth(q, of, i, and, stands.choosing),
+{
+    lemma_part_stands(q, of, parts, and, i, stands, among);
+    lemma_part_equal(q, of, parts, and, i, stands, among);
+}
+
+/// What a part is asked about, where it is lowered.
+#[verifier::spinoff_prover]
+proof fn lemma_part_stands(
+    q: Asked,
+    of: Expr,
+    parts: Seq<Expr>,
+    and: bool,
+    i: int,
+    stands: Stands,
+    among: Stands,
+)
+    requires
+        joins(of, parts, and),
+        0 <= i < parts.len(),
+        covered(q, stands.choosing, of),
+        steady_under(q, stands, of),
+        among == (Stands {
+            choosing: stands.choosing,
+            several: !and && super::fits::seen_shares(parts[i], parts),
+            under_not: false,
+        }),
+        !and && stands.choosing ==> !super::fits::seen_null(q.cols, parts[i]),
+    ensures
+        covered(q, among.choosing, parts[i]),
+        steady_under(q, among, parts[i]),
+        !super::fits::written_only(parts[i]),
+        !and ==> {
+            &&& among.several == meaning::one_of_several(parts, i)
+            &&& !meaning::repeated(parts, i)
+            &&& stands.choosing ==> !meaning::null_for_all(q, parts[i])
+        },
+{
+    hide(covered);
+    hide(super::fits::steady);
+    hide(meaning::value);
+    hide(meaning::decided);
+    hide(meaning::null_for_all);
+    let part = parts[i];
+    lemma_covered_part(q, stands.choosing, of, parts, and, i);
+    lemma_covered_whole(q, stands.choosing, of);
+    let plain = Stands { choosing: stands.choosing, several: false, under_not: false };
+    assert(steady_under(q, stands, part)) by {
+        reveal_with_fuel(super::fits::steady_under, 2);
+    }
+    lemma_steady_under(q, stands, plain, part);
+    if !and {
+        assert(super::fits::seen_shares(parts[i], parts) == meaning::one_of_several(parts, i));
+        assert(!meaning::repeated(parts, i));
+        if stands.choosing {
+            assert(super::fits::parts_of(of) == parts);
+            assert(!meaning::null_for_all(q, part));
+        }
+    }
+}
+
+/// What a part of an `OR` that is not repeated is to it, where it is not gone.
+#[verifier::spinoff_prover]
+proof fn lemma_any_part_is(q: Asked, of: Expr, parts: Seq<Expr>, i: int)
+    requires
+        of.says matches Says::Any(list) && list@ == parts,
+        0 <= i < parts.len(),
+        !meaning::repeated(parts, i),
+    ensures
+        meaning::any_part(q, of, i) == if meaning::one_of_several(parts, i) {
+            meaning::computed_equals(q, parts[i])
+        } else {
+            meaning::holds(q, parts[i])
+        },
+        !meaning::null_for_all(q, parts[i]) ==> meaning::filtered_any_part(q, of, i)
+            == if meaning::one_of_several(parts, i) {
+            meaning::computed_equals(q, parts[i])
+        } else {
+            meaning::filtered(q, parts[i])
+        },
+{
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_part_equal(
+    q: Asked,
+    of: Expr,
+    parts: Seq<Expr>,
+    and: bool,
+    i: int,
+    stands: Stands,
+    among: Stands,
+)
+    requires
+        joins(of, parts, and),
+        0 <= i < parts.len(),
+        !stands.under_not,
+        among.choosing == stands.choosing,
+        !among.under_not,
+        and ==> !among.several,
+        !and ==> {
+            &&& among.several == meaning::one_of_several(parts, i)
+            &&& !meaning::repeated(parts, i)
+            &&& stands.choosing ==> !meaning::null_for_all(q, parts[i])
+        },
+    ensures
+        said_of(q, parts[i], among) == part_truth(q, of, i, and, stands.choosing),
+{
+    if !and {
+        lemma_any_part_is(q, of, parts, i);
+        if among.several {
+            lemma_several_kind(parts, i);
+        }
+    }
+    lemma_said_plain(q, parts[i], among);
+    assert(super::fits::parts_of(of) == parts);
+}
+
+/// A part that is computed is a test of a casing.
+proof fn lemma_several_kind(parts: Seq<Expr>, i: int)
+    requires
+        meaning::one_of_several(parts, i),
+    ensures
+        meaning::cased_test(parts[i]) is Some,
+        parts[i].says is Compare || parts[i].says is In || parts[i].says is Like,
+{
+    reveal(meaning::one_of_several);
+    lemma_cased_kind(parts[i]);
+}
+
+/// What a condition says that stands under no `NOT`.
+#[verifier::spinoff_prover]
+proof fn lemma_said_plain(q: Asked, of: Expr, stands: Stands)
+    requires
+        !stands.under_not,
+    ensures
+        said_of(q, of, stands) == if stands.several && (of.says is Compare || of.says is In
+            || of.says is Like) && meaning::cased_test(of) is Some {
+            meaning::computed_equals(q, of)
+        } else if stands.choosing {
+            meaning::filtered(q, of)
+        } else {
+            meaning::holds(q, of)
+        },
+{
+}
+
+/// What is covered of an expression holds of the expression itself.
+proof fn lemma_covered_whole(q: Asked, choosing: bool, of: Expr)
+    requires
+        covered(q, choosing, of),
+    ensures
+        super::fits::agrees_read(of),
+        super::fits::agrees_any(of),
+        super::fits::agrees_joined(q, of),
+        super::fits::agrees_left(q, of),
+        choosing ==> super::fits::agrees_choosing(q, of),
+{
+}
+
+/// The read of a part, or what it is where the part is gone.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_part_read(
+    l: Lower<'_>,
+    asked: Predicate,
+    of: Expr,
+    parts: Seq<Expr>,
+    and: bool,
+    i: int,
+    stands: Stands,
+    among: Stands,
+)
+    requires
+        joins(of, parts, and),
+        0 <= i < parts.len(),
+        !stands.under_not,
+        among == (Stands {
+            choosing: stands.choosing,
+            several: !and && super::fits::seen_shares(parts[i], parts),
+            under_not: false,
+        }),
+        truth_of(l, asked, parts[i], among),
+        !and && stands.choosing ==> !super::fits::seen_null(cols_of(l.env), parts[i]),
+    ensures
+        part_read(l, asked, of, i, and, stands),
+{
+    hide(said_of);
+    hide(part_truth);
+    hide(stays_truth);
+    hide(super::fits::covered);
+    hide(super::fits::fits);
+    hide(super::fits::steady_under);
+    assert forall|q: Asked, w: World, at: Scope|
+        fits(l, q, w, at) && covered(q, stands.choosing, of) && steady_under(
+            q,
+            stands,
+            of,
+        ) implies #[trigger] stays_truth(
+        w,
+        asked,
+        at,
+        part_truth(q, of, i, and, stands.choosing),
+    ) by {
+        if fits(l, q, w, at) && covered(q, stands.choosing, of) && steady_under(q, stands, of) {
+            assert(q.cols == cols_of(l.env)) by {
+                reveal(super::fits::fits);
+            }
+            lemma_part_said(q, of, parts, and, i, stands, among);
+            assert(stays_truth(w, asked, at, said_of(q, parts[i], among)));
+        }
+    }
+}
+
+/// A part of an `OR` that is null before a row is read is gone: `false` beside
+/// it gives `false`.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_part_gone(
+    l: Lower<'_>,
+    kept: Predicate,
+    none: Predicate,
+    asked: Predicate,
+    no: Predicate,
+    list: Seq<Predicate>,
+    of: Expr,
+    parts: Seq<Expr>,
+    i: int,
+    stands: Stands,
+    among: Stands,
+)
+    requires
+        joins(of, parts, false),
+        0 <= i < parts.len(),
+        stands.choosing,
+        !stands.under_not,
+        among.choosing,
+        !among.under_not,
+        among.several == super::fits::seen_shares(parts[i], parts),
+        truth_of(l, asked, parts[i], among),
+        super::fits::seen_null(cols_of(l.env), parts[i]),
+        list == seq![asked, no],
+        forall|p: means::Predicate| #[trigger]
+            says(no.formal(), p) ==> p == means::Predicate::Lit(Truth::False),
+        forall|p: means::Predicate| #[trigger]
+            says(none.formal(), p) ==> (p matches means::Predicate::All(ps) && crate::made::each_says(
+                list,
+                ps,
+            )),
+        dressed(kept.formal(), none.formal()),
+    ensures
+        part_read(l, kept, of, i, false, stands),
+{
+    hide(said_of);
+    hide(part_truth);
+    hide(stays_truth);
+    hide(super::fits::covered);
+    hide(super::fits::fits);
+    hide(super::fits::steady_under);
+    hide(super::fits::seen_null);
+    assert forall|q: Asked, w: World, at: Scope|
+        fits(l, q, w, at) && covered(q, stands.choosing, of) && steady_under(
+            q,
+            stands,
+            of,
+        ) implies #[trigger] stays_truth(
+        w,
+        kept,
+        at,
+        part_truth(q, of, i, false, stands.choosing),
+    ) by {
+        if fits(l, q, w, at) && covered(q, stands.choosing, of) && steady_under(q, stands, of) {
+            assert(q.cols == cols_of(l.env)) by {
+                reveal(super::fits::fits);
+            }
+            lemma_gone_said(q, of, parts, i, stands, among);
+            let said = said_of(q, parts[i], among);
+            assert(stays_truth(w, asked, at, said));
+            lemma_stays_literal(w, no, at, Truth::False);
+            let ts = seq![said, Truth::False];
+            assert forall|j: int| 0 <= j < list.len() implies stays_truth(
+                w,
+                #[trigger] list[j],
+                at,
+                ts[j],
+            ) by {}
+            lemma_stays_all(w, none, list, at, ts);
+            assert(all(ts) == Truth::False) by {
+                assert(ts[1] is False);
+            }
+            lemma_stays_dressed(w, kept, none, at, Truth::False);
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_gone_said(
+    q: Asked,
+    of: Expr,
+    parts: Seq<Expr>,
+    i: int,
+    stands: Stands,
+    among: Stands,
+)
+    requires
+        joins(of, parts, false),
+        0 <= i < parts.len(),
+        stands.choosing,
+        among.choosing,
+        !among.under_not,
+        among.several == super::fits::seen_shares(parts[i], parts),
+        covered(q, stands.choosing, of),
+        steady_under(q, stands, of),
+        super::fits::seen_null(q.cols, parts[i]),
+    ensures
+        covered(q, among.choosing, parts[i]),
+        steady_under(q, among, parts[i]),
+        !super::fits::written_only(parts[i]),
+        part_truth(q, of, i, false, true) == Truth::False,
+{
+    hide(meaning::value);
+    hide(meaning::decided);
+    hide(meaning::null_for_all);
+    let part = parts[i];
+    lemma_covered_part(q, stands.choosing, of, parts, false, i);
+    lemma_covered_whole(q, stands.choosing, of);
+    assert(super::fits::parts_of(of) == parts);
+    assert(meaning::null_for_all(q, part));
+    let plain = Stands { choosing: stands.choosing, several: false, under_not: false };
+    assert(steady_under(q, stands, part)) by {
+        reveal_with_fuel(super::fits::steady_under, 2);
+    }
+    lemma_steady_under(q, stands, plain, part);
+    assert(super::fits::seen_shares(parts[i], parts) == meaning::one_of_several(parts, i));
+}
+
+// What `AND` and `OR` say -----------------------------------------------------------
+/// What the parts are to their `AND` or `OR`.
+pub(super) open spec fn part_truths(
+    q: Asked,
+    of: Expr,
+    and: bool,
+    choosing: bool,
+) -> Seq<Truth> {
+    Seq::new(
+        super::fits::parts_of(of).len(),
+        |i: int| part_truth(q, of, i, and, choosing),
+    )
+}
+
+/// What the lowering makes of its parts.
+pub(super) open spec fn joined_truth(q: Asked, of: Expr, and: bool, choosing: bool) -> Truth {
+    let parts = super::fits::parts_of(of);
+    let null = choosing && exists|i: int|
+        0 <= i < parts.len() && super::fits::seen_null(q.cols, #[trigger] parts[i]);
+    let ts = part_truths(q, of, and, choosing);
+    if and {
+        if super::fits::seen_contradiction(parts) || (null && exists|i: int|
+            0 <= i < parts.len() && super::fits::seen_settled(#[trigger] parts[i], false)) {
+            Truth::False
+        } else if null {
+            Truth::Unknown
+        } else {
+            all(ts)
+        }
+    } else {
+        if null && (forall|i: int|
+            0 <= i < parts.len() ==> super::fits::seen_null(q.cols, #[trigger] parts[i])
+                || super::fits::seen_settled(parts[i], false)) {
+            Truth::Unknown
+        } else {
+            any(ts)
+        }
+    }
+}
+
+/// A condition that is no `AND` or `OR` and is worked out to `to` holds so.
+#[verifier::spinoff_prover]
+proof fn lemma_holds_decided(q: Asked, of: Expr, to: bool)
+    requires
+        !meaning::is_logic(of),
+        meaning::decided(q, of, to),
+    ensures
+        meaning::holds(q, of) == meaning::said(to),
+    decreases of,
+{
+    reveal_with_fuel(meaning::is_logic, 2);
+    reveal_with_fuel(meaning::decided, 3);
+    if !(meaning::row_free(of) && meaning::holds(q, of) == meaning::said(to)) {
+        match of.says {
+            Says::Not(y) => {
+                lemma_value_not(q, of, *y);
+                match y.says {
+                    Says::Not(z) => {
+                        assert(meaning::decided(q, *z, to));
+                        lemma_holds_decided(q, *z, to);
+                    },
+                    _ => {
+                        assert(!(y.says is All) && !(y.says is Any));
+                        assert(meaning::row_free(*y) && meaning::holds(q, *y) == meaning::said(
+                            !to,
+                        ));
+                        assert(meaning::negation_truth(q, *y) == not(meaning::holds(q, *y)));
+                    },
+                }
+            },
+            _ => {},
+        }
+    }
+}
+
+/// What is worked out to `true` says nothing of a column.
+#[verifier::spinoff_prover]
+proof fn lemma_no_facts(q: Asked, of: Expr)
+    requires
+        meaning::decided(q, of, true),
+    ensures
+        meaning::facts(q, of) == Seq::<meaning::Fact>::empty(),
+    decreases of, 1nat, 0nat,
+{
+    match of.says {
+        Says::All(parts) => {
+            assert(!meaning::row_free(of));
+            lemma_no_facts_to(q, of, parts@.len());
+        },
+        _ => {},
+    }
+}
+
+proof fn lemma_no_facts_to(q: Asked, of: Expr, n: nat)
+    requires
+        of.says matches Says::All(parts) && n <= parts@.len() && forall|i: int|
+            0 <= i < parts@.len() ==> meaning::decided(q, #[trigger] parts@[i], true),
+    ensures
+        meaning::facts_to(q, of, n) == Seq::<meaning::Fact>::empty(),
+    decreases of, 0nat, n,
+{
+    if n > 0 {
+        let parts = super::fits::parts_of(of);
+        lemma_no_facts_to(q, of, (n - 1) as nat);
+        assert(meaning::decided(q, parts[n - 1], true));
+        lemma_no_facts(q, parts[n - 1]);
+        assert(meaning::facts_to(q, of, n) =~= Seq::<meaning::Fact>::empty());
+    }
+}
+
+/// What is worked out before a row is read is what the `WHERE` gives.
+#[verifier::spinoff_prover]
+proof fn lemma_decided_where(q: Asked, of: Expr, to: bool)
+    requires
+        meaning::decided(q, of, to),
+        !meaning::null_for_all(q, of),
+        covered(q, true, of),
+    ensures
+        meaning::filtered(q, of) == meaning::said(to),
+    decreases of, 1nat,
+{
+    if meaning::row_free(of) && meaning::holds(q, of) == meaning::said(to) {
+        assert(!(of.says is All || of.says is Any || of.says is Not));
+        return ;
+    }
+    match of.says {
+        Says::All(list) => {
+            if to {
+                lemma_decided_all(q, of, list@);
+            }
+        },
+        Says::Any(list) => {
+            if !to {
+                lemma_decided_any(q, of, list@);
+            }
+        },
+        Says::Not(x) => {
+            lemma_decided_not(q, of, *x, to);
+        },
+        _ => {},
+    }
+}
+
+/// An `AND` that is worked out to `true`.
+#[verifier::spinoff_prover]
+proof fn lemma_decided_all(q: Asked, of: Expr, parts: Seq<Expr>)
+    requires
+        of.says matches Says::All(list) && list@ == parts,
+        meaning::decided(q, of, true),
+        !meaning::row_free(of),
+        !meaning::null_for_all(q, of),
+        covered(q, true, of),
+    ensures
+        meaning::filtered(q, of) == Truth::True,
+    decreases of, 0nat,
+{
+    hide(meaning::value);
+    hide(covered);
+    assert forall|i: int| 0 <= i < parts.len() implies meaning::filtered(q, #[trigger] parts[i])
+        == Truth::True && !meaning::decided(q, parts[i], false) by {
+        lemma_decided_part(q, of, parts, true, i, true);
+        lemma_decided_where(q, parts[i], true);
+        if meaning::decided(q, parts[i], false) {
+            lemma_decided_where(q, parts[i], false);
+        }
+    }
+    lemma_no_facts(q, of);
+    lemma_all_filtered_true(q, of, parts);
+}
+
+/// What the parts of an `AND` or `OR` that is worked out to `to` are worked
+/// out to.
+#[verifier::spinoff_prover]
+proof fn lemma_decided_part(q: Asked, of: Expr, parts: Seq<Expr>, and: bool, i: int, to: bool)
+    requires
+        joins(of, parts, and),
+        and == to,
+        0 <= i < parts.len(),
+        meaning::decided(q, of, to),
+        !meaning::row_free(of),
+        covered(q, true, of),
+    ensures
+        meaning::decided(q, parts[i], to),
+        !meaning::null_for_all(q, parts[i]),
+        covered(q, true, parts[i]),
+{
+    hide(meaning::value);
+    hide(meaning::null_for_all);
+    lemma_covered_whole(q, true, of);
+    lemma_covered_part(q, true, of, parts, and, i);
+    assert(super::fits::parts_of(of) == parts);
+    assert(meaning::decided(q, parts[i], to));
+    assert(super::fits::agrees_choosing(q, of));
+}
+
+/// An `AND` of parts that are each `true`.
+#[verifier::spinoff_prover]
+proof fn lemma_all_filtered_true(q: Asked, of: Expr, parts: Seq<Expr>)
+    requires
+        of.says matches Says::All(list) && list@ == parts,
+        forall|i: int|
+            0 <= i < parts.len() ==> meaning::filtered(q, #[trigger] parts[i]) == Truth::True
+                && !meaning::decided(q, parts[i], false),
+        meaning::facts(q, of) == Seq::<meaning::Fact>::empty(),
+        !meaning::row_free(of),
+        !meaning::null_for_all(q, of),
+    ensures
+        meaning::filtered(q, of) == Truth::True,
+{
+    hide(meaning::value);
+    hide(meaning::null_for_all);
+    assert(!meaning::contradicted(q, meaning::facts(q, of))) by {
+        reveal(meaning::contradicted);
+    }
+    assert forall|i: int| 0 <= i < parts.len() implies !#[trigger] meaning::decided(
+        q,
+        parts[i],
+        false,
+    ) by {
+        assert(meaning::filtered(q, parts[i]) == Truth::True);
+    }
+    assert(!meaning::decided(q, of, false));
+    let ts = meaning::filtered_all(q, of, parts.len());
+    meaning::lemma_filtered_all(q, of, parts.len());
+    assert forall|i: int| 0 <= i < ts.len() implies #[trigger] ts[i] == Truth::True by {
+        lemma_filtered_conjunct(q, of, parts, i);
+    }
+    lemma_all_true(ts);
+}
+
+/// An `OR` that is worked out to `false`.
+#[verifier::spinoff_prover]
+proof fn lemma_decided_any(q: Asked, of: Expr, parts: Seq<Expr>)
+    requires
+        of.says matches Says::Any(list) && list@ == parts,
+        meaning::decided(q, of, false),
+        !meaning::row_free(of),
+        !meaning::null_for_all(q, of),
+        covered(q, true, of),
+    ensures
+        meaning::filtered(q, of) == Truth::False,
+    decreases of, 0nat,
+{
+    hide(meaning::value);
+    hide(covered);
+    assert forall|i: int| 0 <= i < parts.len() implies meaning::filtered(q, #[trigger] parts[i])
+        == Truth::False && !meaning::decided(q, parts[i], true) && !meaning::null_for_all(
+        q,
+        parts[i],
+    ) && meaning::decided(q, parts[i], false) by {
+        lemma_decided_part(q, of, parts, false, i, false);
+        lemma_decided_where(q, parts[i], false);
+        if meaning::decided(q, parts[i], true) {
+            lemma_decided_where(q, parts[i], true);
+        }
+    }
+    lemma_any_filtered_false(q, of, parts);
+}
+
+/// An `OR` of parts that are each `false`.
+#[verifier::spinoff_prover]
+proof fn lemma_any_filtered_false(q: Asked, of: Expr, parts: Seq<Expr>)
+    requires
+        of.says matches Says::Any(list) && list@ == parts,
+        forall|i: int|
+            0 <= i < parts.len() ==> meaning::filtered(q, #[trigger] parts[i]) == Truth::False
+                && !meaning::decided(q, parts[i], true) && !meaning::null_for_all(q, parts[i])
+                && meaning::decided(q, parts[i], false),
+        !meaning::row_free(of),
+        !meaning::null_for_all(q, of),
+    ensures
+        meaning::filtered(q, of) == Truth::False,
+{
+    hide(meaning::value);
+    assert(!meaning::decided(q, of, true));
+    let ts = meaning::filtered_any(q, of, parts.len());
+    meaning::lemma_filtered_any(q, of, parts.len());
+    assert forall|i: int| 0 <= i < ts.len() implies #[trigger] ts[i] == Truth::False by {
+        assert(ts[i] == meaning::filtered_any_part(q, of, i));
+        assert(meaning::decided(q, parts[i], false));
+        lemma_any_part_settled(q, of, parts, i, false);
+    }
+    lemma_any_false(ts);
+}
+
+/// `NOT` of what is worked out.
+#[verifier::spinoff_prover]
+proof fn lemma_decided_not(q: Asked, of: Expr, x: Expr, to: bool)
+    requires
+        of.says matches Says::Not(y) && *y == x,
+        meaning::decided(q, of, to),
+        !meaning::row_free(of),
+        !meaning::null_for_all(q, of),
+        covered(q, true, of),
+    ensures
+        meaning::filtered(q, of) == meaning::said(to),
+    decreases of, 0nat,
+{
+    hide(meaning::value);
+    lemma_covered_not(q, true, of, x);
+    assert(meaning::decided(q, x, !to));
+    assert(!meaning::null_for_all(q, x));
+    if exists|column: (Seq<Text>, Text), text: Text| #[trigger]
+        meaning::where_left_as(q, x, column, text) {
+        lemma_decided_where(q, x, !to);
+        assert forall|column: (Seq<Text>, Text), text: Text| #[trigger]
+            meaning::where_left_as(q, x, column, text) implies meaning::differs(q, column, text)
+            == meaning::said(to) by {
+            lemma_left_as(q, x, column, text);
+        }
+    } else if meaning::is_logic(x) {
+        lemma_decided_where(q, x, !to);
+    } else {
+        assert(meaning::is_logic(of) == meaning::is_logic(x)) by {
+            reveal_with_fuel(meaning::is_logic, 2);
+        }
+        lemma_holds_decided(q, of, to);
+    }
+}
+
+/// What a part of an `OR` that is worked out to `to` is to it in a `WHERE`.
+#[verifier::spinoff_prover]
+proof fn lemma_any_part_settled(q: Asked, of: Expr, parts: Seq<Expr>, i: int, to: bool)
+    requires
+        of.says matches Says::Any(list) && list@ == parts,
+        0 <= i < parts.len(),
+        meaning::decided(q, parts[i], to),
+        !meaning::null_for_all(q, parts[i]),
+        meaning::filtered(q, parts[i]) == meaning::said(to),
+    ensures
+        meaning::filtered_any_part(q, of, i) == meaning::said(to),
+{
+    hide(meaning::decided);
+    hide(meaning::null_for_all);
+    if meaning::cased_test(parts[i]) is Some {
+        lemma_test_unsettled(q, parts[i]);
+    }
+    assert(!meaning::one_of_several(parts, i)) by {
+        reveal(meaning::one_of_several);
+    }
+    assert(!meaning::repeated(parts, i));
+}
+
+proof fn lemma_all_true(ts: Seq<Truth>)
+    requires
+        forall|i: int| 0 <= i < ts.len() ==> #[trigger] ts[i] == Truth::True,
+    ensures
+        all(ts) == Truth::True,
+{
+}
+
+proof fn lemma_any_false(ts: Seq<Truth>)
+    requires
+        forall|i: int| 0 <= i < ts.len() ==> #[trigger] ts[i] == Truth::False,
+    ensures
+        any(ts) == Truth::False,
+{
+}
+
+proof fn lemma_all_has_false(ts: Seq<Truth>, i: int)
+    requires
+        0 <= i < ts.len(),
+        ts[i] == Truth::False,
+    ensures
+        all(ts) == Truth::False,
+{
+}
+
+proof fn lemma_any_has_true(ts: Seq<Truth>, i: int)
+    requires
+        0 <= i < ts.len(),
+        ts[i] == Truth::True,
+    ensures
+        any(ts) == Truth::True,
+{
+}
+
+/// An `AND` says what the lowering makes of its parts.
+#[verifier::spinoff_prover]
+proof fn lemma_and_said(q: Asked, of: Expr, parts: Seq<Expr>, choosing: bool)
+    requires
+        of.says matches Says::All(list) && list@ == parts,
+        covered(q, choosing, of),
+    ensures
+        (if choosing {
+            meaning::filtered(q, of)
+        } else {
+            meaning::holds(q, of)
+        }) == joined_truth(q, of, true, choosing),
+{
+    hide(meaning::value);
+    lemma_covered_whole(q, choosing, of);
+    assert(super::fits::parts_of(of) == parts);
+    let n = parts.len();
+    let ts = part_truths(q, of, true, choosing);
+    let contra = super::fits::seen_contradiction(parts);
+    assert(contra == meaning::contradicted(q, meaning::facts(q, of)));
+    if !choosing {
+        let each = meaning::values_to(q, of, n);
+        meaning::lemma_values_to(q, of, n);
+        lemma_value_all(q, of, parts);
+        let said = each.map_values(|v: Value| meaning::as_truth(v));
+        assert forall|i: int| 0 <= i < n implies #[trigger] said[i] == ts[i] by {
+            lemma_each_holds(q, of, parts, i);
+            assert(said[i] == meaning::as_truth(each[i]));
+        }
+        assert(said =~= ts);
+        meaning::lemma_truth_of_value(
+            meaning::all_truth(q, meaning::facts(q, of), each),
+        );
+        assert(meaning::holds(q, of) == meaning::all_truth(q, meaning::facts(q, of), each));
+    } else {
+        lemma_and_where(q, of, parts);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_and_where(q: Asked, of: Expr, parts: Seq<Expr>)
+    requires
+        of.says matches Says::All(list) && list@ == parts,
+        covered(q, true, of),
+    ensures
+        meaning::filtered(q, of) == joined_truth(q, of, true, true),
+{
+    hide(meaning::value);
+    hide(meaning::holds);
+    lemma_covered_whole(q, true, of);
+    assert(super::fits::parts_of(of) == parts);
+    let n = parts.len();
+    let ts = part_truths(q, of, true, true);
+    let contra = super::fits::seen_contradiction(parts);
+    assert(contra == meaning::contradicted(q, meaning::facts(q, of)));
+    assert(!meaning::row_free(of));
+    assert(meaning::type_of(q.cols, of) == Ty::Bool);
+    let nulls = exists|i: int|
+        0 <= i < parts.len() && meaning::null_for_all(q, #[trigger] parts[i]);
+    let seen = exists|i: int|
+        0 <= i < parts.len() && super::fits::seen_null(q.cols, #[trigger] parts[i]);
+    assert(nulls == seen) by {
+        if nulls {
+            let i = choose|i: int|
+                0 <= i < parts.len() && meaning::null_for_all(q, #[trigger] parts[i]);
+            assert(super::fits::seen_null(q.cols, parts[i]));
+        }
+        if seen {
+            let i = choose|i: int|
+                0 <= i < parts.len() && super::fits::seen_null(q.cols, #[trigger] parts[i]);
+            assert(meaning::null_for_all(q, parts[i]));
+        }
+    }
+    let settled = exists|i: int|
+        0 <= i < parts.len() && meaning::decided(q, #[trigger] parts[i], false);
+    let found = exists|i: int|
+        0 <= i < parts.len() && super::fits::seen_settled(#[trigger] parts[i], false);
+    assert(nulls ==> settled == found) by {
+        if nulls && settled {
+            let i = choose|i: int|
+                0 <= i < parts.len() && meaning::decided(q, #[trigger] parts[i], false);
+            assert(super::fits::seen_settled(parts[i], false));
+        }
+        if nulls && found {
+            let i = choose|i: int|
+                0 <= i < parts.len() && super::fits::seen_settled(#[trigger] parts[i], false);
+            assert(meaning::decided(q, parts[i], false));
+        }
+    }
+    assert(meaning::decided(q, of, false) == (contra || settled));
+    assert(meaning::null_for_all(q, of) == (!meaning::decided(q, of, false) && nulls));
+    let kept = meaning::filtered_all(q, of, n);
+    meaning::lemma_filtered_all(q, of, n);
+    assert forall|i: int| 0 <= i < n implies #[trigger] kept[i] == ts[i] by {
+        lemma_filtered_conjunct(q, of, parts, i);
+    }
+    assert(kept =~= ts);
+    if !contra && !seen && settled {
+        let i = choose|i: int|
+            0 <= i < parts.len() && meaning::decided(q, #[trigger] parts[i], false);
+        assert(!meaning::null_for_all(q, parts[i]));
+        lemma_covered_part(q, true, of, parts, true, i);
+        lemma_decided_where(q, parts[i], false);
+        assert(ts[i] == meaning::filtered(q, parts[i]));
+        lemma_all_has_false(ts, i);
+    }
+}
+
+/// The same of an `OR`.
+#[verifier::spinoff_prover]
+proof fn lemma_or_said(q: Asked, of: Expr, parts: Seq<Expr>, choosing: bool)
+    requires
+        of.says matches Says::Any(list) && list@ == parts,
+        covered(q, choosing, of),
+    ensures
+        (if choosing {
+            meaning::filtered(q, of)
+        } else {
+            meaning::holds(q, of)
+        }) == joined_truth(q, of, false, choosing),
+{
+    hide(meaning::value);
+    lemma_covered_whole(q, choosing, of);
+    assert(super::fits::parts_of(of) == parts);
+    let n = parts.len();
+    let ts = part_truths(q, of, false, choosing);
+    if !choosing {
+        let said = meaning::any_parts(q, of, n);
+        meaning::lemma_any_parts(q, of, n);
+        assert forall|i: int| 0 <= i < n implies #[trigger] said[i] == ts[i] by {
+            assert(said[i] == meaning::any_part(q, of, i));
+        }
+        assert(said =~= ts);
+        lemma_value_any(q, of, parts);
+        meaning::lemma_truth_of_value(any(said));
+        assert(meaning::holds(q, of) == any(said));
+    } else {
+        lemma_or_where(q, of, parts);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_or_where(q: Asked, of: Expr, parts: Seq<Expr>)
+    requires
+        of.says matches Says::Any(list) && list@ == parts,
+        covered(q, true, of),
+    ensures
+        meaning::filtered(q, of) == joined_truth(q, of, false, true),
+{
+    hide(meaning::value);
+    hide(meaning::holds);
+    lemma_covered_whole(q, true, of);
+    assert(super::fits::parts_of(of) == parts);
+    let n = parts.len();
+    let ts = part_truths(q, of, false, true);
+    assert(!meaning::row_free(of));
+    assert(meaning::type_of(q.cols, of) == Ty::Bool);
+    let nulls = exists|i: int|
+        0 <= i < parts.len() && meaning::null_for_all(q, #[trigger] parts[i]);
+    let seen = exists|i: int|
+        0 <= i < parts.len() && super::fits::seen_null(q.cols, #[trigger] parts[i]);
+    assert(nulls == seen) by {
+        if nulls {
+            let i = choose|i: int|
+                0 <= i < parts.len() && meaning::null_for_all(q, #[trigger] parts[i]);
+            assert(super::fits::seen_null(q.cols, parts[i]));
+        }
+        if seen {
+            let i = choose|i: int|
+                0 <= i < parts.len() && super::fits::seen_null(q.cols, #[trigger] parts[i]);
+            assert(meaning::null_for_all(q, parts[i]));
+        }
+    }
+    let gone = forall|i: int|
+        0 <= i < parts.len() ==> meaning::null_for_all(q, #[trigger] parts[i]) || meaning::decided(
+            q,
+            parts[i],
+            false,
+        );
+    let found = forall|i: int|
+        0 <= i < parts.len() ==> super::fits::seen_null(q.cols, #[trigger] parts[i])
+            || super::fits::seen_settled(parts[i], false);
+    assert(nulls ==> gone == found) by {
+        if nulls && gone {
+            assert forall|i: int| 0 <= i < parts.len() implies super::fits::seen_null(
+                q.cols,
+                #[trigger] parts[i],
+            ) || super::fits::seen_settled(parts[i], false) by {
+                assert(meaning::null_for_all(q, parts[i]) || meaning::decided(q, parts[i], false));
+            }
+        }
+        if nulls && found {
+            assert forall|i: int| 0 <= i < parts.len() implies meaning::null_for_all(
+                q,
+                #[trigger] parts[i],
+            ) || meaning::decided(q, parts[i], false) by {
+                assert(super::fits::seen_null(q.cols, parts[i]) || super::fits::seen_settled(
+                    parts[i],
+                    false,
+                ));
+            }
+        }
+    }
+    assert(meaning::null_for_all(q, of) == (nulls && gone));
+    let settled = exists|i: int|
+        0 <= i < parts.len() && meaning::decided(q, #[trigger] parts[i], true);
+    assert(meaning::decided(q, of, true) == settled);
+    let kept = meaning::filtered_any(q, of, n);
+    meaning::lemma_filtered_any(q, of, n);
+    assert forall|i: int| 0 <= i < n implies #[trigger] kept[i] == ts[i] by {
+        assert(kept[i] == meaning::filtered_any_part(q, of, i));
+    }
+    assert(kept =~= ts);
+    if settled {
+        let i = choose|i: int|
+            0 <= i < parts.len() && meaning::decided(q, #[trigger] parts[i], true);
+        assert(!meaning::null_for_all(q, parts[i]));
+        lemma_covered_part(q, true, of, parts, false, i);
+        lemma_decided_where(q, parts[i], true);
+        lemma_any_part_settled(q, of, parts, i, true);
+        lemma_any_has_true(ts, i);
+        if meaning::decided(q, parts[i], false) {
+            lemma_decided_where(q, parts[i], false);
+        }
+        assert(!gone);
+    }
+}
+
+/// Whether a predicate is the `all` or the `any` of what the parts are.
+pub(super) open spec fn core_read(
+    l: Lower<'_>,
+    p: Predicate,
+    of: Expr,
+    and: bool,
+    stands: Stands,
+) -> bool {
+    forall|q: Asked, w: World, at: Scope|
+        #![trigger stays_truth(w, p, at, core_truth(q, of, and, stands.choosing))]
+        fits(l, q, w, at) && covered(q, stands.choosing, of) && steady_under(q, stands, of)
+            ==> stays_truth(w, p, at, core_truth(q, of, and, stands.choosing))
+}
+
+pub(super) open spec fn core_truth(q: Asked, of: Expr, and: bool, choosing: bool) -> Truth {
+    if and {
+        all(part_truths(q, of, and, choosing))
+    } else {
+        any(part_truths(q, of, and, choosing))
+    }
+}
+
+/// The parts joined.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_core(
+    l: Lower<'_>,
+    r: Predicate,
+    read: Seq<Predicate>,
+    of: Expr,
+    parts: Seq<Expr>,
+    and: bool,
+    stands: Stands,
+)
+    requires
+        joins(of, parts, and),
+        read.len() == parts.len(),
+        forall|i: int|
+            0 <= i < read.len() ==> part_read(l, #[trigger] read[i], of, i, and, stands),
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> if and {
+                p matches means::Predicate::All(ps) && crate::made::each_says(read, ps)
+            } else {
+                p matches means::Predicate::Any(ps) && crate::made::each_says(read, ps)
+            },
+    ensures
+        core_read(l, r, of, and, stands),
+{
+    hide(part_truth);
+    hide(stays_truth);
+    hide(super::fits::covered);
+    hide(super::fits::fits);
+    hide(super::fits::steady_under);
+    assert forall|q: Asked, w: World, at: Scope|
+        fits(l, q, w, at) && covered(q, stands.choosing, of) && steady_under(
+            q,
+            stands,
+            of,
+        ) implies #[trigger] stays_truth(
+        w,
+        r,
+        at,
+        core_truth(q, of, and, stands.choosing),
+    ) by {
+        if fits(l, q, w, at) && covered(q, stands.choosing, of) && steady_under(q, stands, of) {
+            let ts = part_truths(q, of, and, stands.choosing);
+            assert(super::fits::parts_of(of) == parts);
+            assert forall|i: int| 0 <= i < read.len() implies stays_truth(
+                w,
+                #[trigger] read[i],
+                at,
+                ts[i],
+            ) by {
+                assert(part_read(l, read[i], of, i, and, stands));
+                assert(stays_truth(w, read[i], at, part_truth(q, of, i, and, stands.choosing)));
+            }
+            if and {
+                lemma_stays_all(w, r, read, at, ts);
+            } else {
+                lemma_stays_any(w, r, read, at, ts);
+            }
+        }
+    }
+}
+
+/// A predicate at its place says what it said.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_core_dressed(
+    l: Lower<'_>,
+    r: Predicate,
+    of: Predicate,
+    expr: Expr,
+    and: bool,
+    stands: Stands,
+)
+    requires
+        dressed(r.formal(), of.formal()),
+        core_read(l, of, expr, and, stands),
+    ensures
+        core_read(l, r, expr, and, stands),
+{
+    hide(core_truth);
+    hide(stays_truth);
+    hide(super::fits::covered);
+    hide(super::fits::fits);
+    hide(super::fits::steady_under);
+    assert forall|q: Asked, w: World, at: Scope|
+        fits(l, q, w, at) && covered(q, stands.choosing, expr) && steady_under(
+            q,
+            stands,
+            expr,
+        ) implies #[trigger] stays_truth(
+        w,
+        r,
+        at,
+        core_truth(q, expr, and, stands.choosing),
+    ) by {
+        if fits(l, q, w, at) && covered(q, stands.choosing, expr) && steady_under(q, stands, expr) {
+            let t = core_truth(q, expr, and, stands.choosing);
+            assert(stays_truth(w, of, at, t));
+            lemma_stays_dressed(w, r, of, at, t);
+        }
+    }
+}
+
+/// What the lowering gives, said as what it makes of its parts, is what
+/// `meaning` says of the `AND` or `OR`.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_joined(
+    l: Lower<'_>,
+    r: Predicate,
+    of: Expr,
+    parts: Seq<Expr>,
+    and: bool,
+    stands: Stands,
+)
+    requires
+        joins(of, parts, and),
+        !stands.under_not,
+        forall|q: Asked, w: World, at: Scope|
+            #![trigger stays_truth(w, r, at, joined_truth(q, of, and, stands.choosing))]
+            fits(l, q, w, at) && covered(q, stands.choosing, of) && steady_under(q, stands, of)
+                ==> stays_truth(w, r, at, joined_truth(q, of, and, stands.choosing)),
+    ensures
+        truth_of(l, r, of, stands),
+{
+    hide(joined_truth);
+    hide(stays_truth);
+    hide(super::fits::covered);
+    hide(super::fits::fits);
+    hide(super::fits::steady_under);
+    hide(meaning::filtered);
+    hide(meaning::holds);
+    assert forall|q: Asked, w: World, at: Scope|
+        fits(l, q, w, at) && covered(q, stands.choosing, of) && steady_under(q, stands, of)
+            && !super::fits::written_only(of) implies #[trigger] stays_truth(
+        w,
+        r,
+        at,
+        said_of(q, of, stands),
+    ) by {
+        if fits(l, q, w, at) && covered(q, stands.choosing, of) && steady_under(q, stands, of) {
+            if and {
+                lemma_and_said(q, of, parts, stands.choosing);
+            } else {
+                lemma_or_said(q, of, parts, stands.choosing);
+            }
+            assert(said_of(q, of, stands) == joined_truth(q, of, and, stands.choosing));
+            assert(stays_truth(w, r, at, joined_truth(q, of, and, stands.choosing)));
+        }
+    }
+}
+
+/// How the lowering ends an `AND` or `OR`: the parts joined, `false` beside
+/// them, or null.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_joined_core(
+    l: Lower<'_>,
+    r: Predicate,
+    core: Predicate,
+    of: Expr,
+    parts: Seq<Expr>,
+    and: bool,
+    stands: Stands,
+    ends: Option<Truth>,
+)
+    requires
+        joins(of, parts, and),
+        !stands.under_not,
+        core_read(l, core, of, and, stands),
+        match ends {
+            None => r == core,
+            Some(t) => forall|w: World, at: Scope, said: Truth|
+                #[trigger] stays_truth(w, core, at, said) ==> stays_truth(w, r, at, t),
+        },
+        forall|q: Asked|
+            #[trigger] covered(q, stands.choosing, of) && q.cols == cols_of(l.env)
+                ==> joined_truth(q, of, and, stands.choosing) == match ends {
+                None => core_truth(q, of, and, stands.choosing),
+                Some(t) => t,
+            },
+    ensures
+        truth_of(l, r, of, stands),
+{
+    hide(joined_truth);
+    hide(core_truth);
+    hide(stays_truth);
+    hide(super::fits::covered);
+    hide(super::fits::fits);
+    hide(super::fits::steady_under);
+    assert forall|q: Asked, w: World, at: Scope|
+        fits(l, q, w, at) && covered(q, stands.choosing, of) && steady_under(
+            q,
+            stands,
+            of,
+        ) implies #[trigger] stays_truth(
+        w,
+        r,
+        at,
+        joined_truth(q, of, and, stands.choosing),
+    ) by {
+        if fits(l, q, w, at) && covered(q, stands.choosing, of) && steady_under(q, stands, of) {
+            assert(q.cols == cols_of(l.env)) by {
+                reveal(super::fits::fits);
+            }
+            assert(stays_truth(w, core, at, core_truth(q, of, and, stands.choosing)));
+        }
+    }
+    lemma_joined(l, r, of, parts, and, stands);
+}
+
+/// A part may be lowered after others: what was said of the state before them
+/// holds of the state after.
+pub(super) proof fn lemma_truth_kept(
+    before: Lower<'_>,
+    after: Lower<'_>,
+    r: Predicate,
+    of: Expr,
+    stands: Stands,
+)
+    requires
+        keeps(before, after),
+        truth_of(after, r, of, stands),
+    ensures
+        truth_of(before, r, of, stands),
+{
+    assert forall|q: Asked, w: World, at: Scope|
+        fits(before, q, w, at) && covered(q, stands.choosing, of) && steady_under(q, stands, of)
+            && !super::fits::written_only(of) implies #[trigger] stays_truth(
+        w,
+        r,
+        at,
+        said_of(q, of, stands),
+    ) by {
+        lemma_kept(before, after, q, w, at);
+        assert(fits(after, q, w, at));
+    }
+}
+
+/// `false` beside a predicate is `false`.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_false_beside(
+    r: Predicate,
+    core: Predicate,
+    no: Predicate,
+    list: Seq<Predicate>,
+)
+    requires
+        list == seq![core, no],
+        forall|p: means::Predicate| #[trigger]
+            says(no.formal(), p) ==> p == means::Predicate::Lit(Truth::False),
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> (p matches means::Predicate::All(ps) && crate::made::each_says(
+                list,
+                ps,
+            )),
+    ensures
+        forall|w: World, at: Scope, said: Truth|
+            #[trigger] stays_truth(w, core, at, said) ==> stays_truth(w, r, at, Truth::False),
+{
+    assert forall|w: World, at: Scope, said: Truth|
+        #[trigger] stays_truth(w, core, at, said) implies stays_truth(w, r, at, Truth::False) by {
+        lemma_stays_literal(w, no, at, Truth::False);
+        let ts = seq![said, Truth::False];
+        assert forall|j: int| 0 <= j < list.len() implies stays_truth(
+            w,
+            #[trigger] list[j],
+            at,
+            ts[j],
+        ) by {}
+        lemma_stays_all(w, r, list, at, ts);
+        lemma_all_has_false(ts, 1);
+    }
 }
 
 } // verus!
