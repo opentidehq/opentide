@@ -21,6 +21,7 @@ dependency: a crate that is not proved would be a hole in this one.
 | `moment`, `address`, `constant` | durations, times, addresses, and the value of a constant |
 | `shape` | what every part is read with: `find`, `Problem`, and the macros `must!`, `may!`, `or!`, `keys_of!`, `list!`, `choice!`, `by_name!` |
 | `form`, `alert`, `whole` | terms, predicates and plans; the alert; the module, from its JSON |
+| `placed` | the JSON value that each part of a part is read from, so that a problem is placed at its own part |
 | `checked` | `Checked`, a well-formed module with the JSON that writes it: `read` (M1), `Checked::of` for a JSON value made in Rust, `Checked::write` (M2) |
 | `write` | the text of a JSON value |
 | `canonical` | the canonical form of a JSON value; `Checked::canonical_text` writes it (M4) |
@@ -36,6 +37,7 @@ dependency: a crate that is not proved would be a hole in this one.
 | `missing` | whether a filter's row stays, goes or depends on other tests when a tested value is missing: `missing_in_place` (M8; that it does is `opentide_semantics::missing`) |
 | `reads` | what a module reads of its sources, `reads`, what decides its alerts, `decides`, and where a column of `main` comes from, `lineage` (M6; that nothing else matters is `opentide_semantics::traced`) |
 | `asked`, `demand` | columns as a list the code can hold (some, or every one but some), and what a part asks of a row and a node of each of its inputs |
+| `indexed` | a list's names in order, so that one is found by halving, and a list without its repeats |
 | `going`, `steps`, `lineage`, `settled` | the walk that finds it: through each plan once, those that refer to others first, with all that is asked of a plan there when its turn comes |
 | `double`, `stand` | how doubles, whole numbers and any two values stand, exactly: `stand`, `same_key` (that two tied keys are one is `opentide_semantics::stood`) |
 | `keyed` | the keys of a row from the values of its key terms: `keys_of` |

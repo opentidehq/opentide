@@ -12,9 +12,11 @@ use opentide_semantics::form::{self, depth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::{Json as Form, entries, value_of as meant};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::stood::lemma_keys;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::text::digits_value;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Order, Record, over, texts, with};
+use opentide_semantics::value::{Key, Order, Record, Value as Means, in_order, over, texts, with};
 #[cfg(verus_keep_ghost)]
 use vstd::std_specs::iter::IteratorSpec;
 
@@ -23,6 +25,8 @@ use crate::cast::written;
 use crate::json::{Json, Kind};
 #[cfg(verus_keep_ghost)]
 use crate::json::{json, members, signed as of_digits, sized};
+#[cfg(verus_keep_ghost)]
+use crate::key_order::{lemma_texts_chain, lemma_texts_turn};
 use crate::nearest::nearest;
 use crate::ratio::signed;
 use crate::read::characters;
@@ -144,6 +148,189 @@ pub(crate) fn set(all: &mut Vec<(String, Value)>, name: String, v: Value) {
     }
 }
 
+/// The same for a record whose names stand in order, the place found by
+/// halving: a look from the back would take time with the square of the number
+/// of names that come in another order.
+#[verus_spec(
+    requires
+        in_order(record_of(*old(all))),
+    ensures
+        record_of(*final(all)) == with(record_of(*old(all)), name@, value_of(v)),
+        in_order(record_of(*final(all))),
+)]
+fn set_in_order(all: &mut Vec<(String, Value)>, name: String, v: Value) {
+    proof_decl! {
+        let ghost was = record_of(*all);
+        let ghost entry = (name@, value_of(v));
+    }
+    let mut low: usize = 0;
+    let mut high: usize = all.len();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            low <= high <= all@.len(),
+            all@ == old(all)@,
+            was == record_of(*all),
+            was.len() == all@.len(),
+            in_order(was),
+            entry == (name@, value_of(v)),
+            forall|k: int| 0 <= k < low ==> texts((#[trigger] was[k]).0, entry.0) is Before,
+            forall|k: int| high <= k < was.len() ==> !(texts((#[trigger] was[k]).0, entry.0) is Before),
+        decreases high - low,
+    ))]
+    while low < high {
+        let middle = low + (high - low) / 2;
+        let found = compare(all[middle].0.as_str(), name.as_str());
+        proof! { assert(was[middle as int].0 == all@[middle as int].0@); }
+        if matches!(found, Ordering::Less) {
+            proof! {
+                assert forall|k: int| 0 <= k < middle implies texts((#[trigger] was[k]).0, entry.0) is Before by {
+                    lemma_texts_chain(was[k].0, was[middle as int].0, entry.0);
+                }
+            }
+            low = middle + 1;
+        } else {
+            proof! {
+                assert forall|k: int| middle < k < was.len() implies !(texts((#[trigger] was[k]).0, entry.0) is Before) by {
+                    lemma_texts_chain(was[middle as int].0, was[k].0, entry.0);
+                    lemma_texts_turn(was[middle as int].0, was[k].0);
+                }
+            }
+            high = middle;
+        }
+    }
+    let here =
+        low < all.len() && matches!(compare(all[low].0.as_str(), name.as_str()), Ordering::Equal);
+    proof! {
+        lemma_place_in(was, entry, low as int, here);
+        if low < all@.len() {
+            assert(was[low as int].0 == all@[low as int].0@);
+        }
+    }
+    if here {
+        all.set(low, (name, v));
+        proof! { assert(record_of(*all) =~= was.update(low as int, entry)); }
+    } else {
+        // One place more and no spare ones: rows are counted by their columns.
+        let _ = all.try_reserve_exact(1);
+        all.insert(low, (name, v));
+        proof! { assert(record_of(*all) =~= was.insert(low as int, entry)); }
+    }
+}
+
+verus! {
+
+/// What stands behind the place of a name, all after it, stays behind.
+proof fn lemma_behind(was: Record, name: Seq<char>, v: Means, p: int)
+    requires
+        0 <= p <= was.len(),
+        forall|k: int| p <= k < was.len() ==> texts((#[trigger] was[k]).0, name) is After,
+    ensures
+        with(was, name, v) == with(was.take(p), name, v) + was.skip(p),
+    decreases was.len(),
+{
+    if p == was.len() {
+        assert(was.take(p) =~= was);
+        assert(with(was, name, v) + was.skip(p) =~= with(was, name, v));
+    } else {
+        let less = was.drop_last();
+        assert(was.last() == was[was.len() - 1]);
+        lemma_behind(less, name, v, p);
+        assert(less.take(p) =~= was.take(p));
+        assert((with(less.take(p), name, v) + less.skip(p)).push(was.last()) =~= with(
+            was.take(p),
+            name,
+            v,
+        ) + was.skip(p));
+    }
+}
+
+/// What a record in order is with a name's value, at the place of the name:
+/// the first not before it.
+proof fn lemma_place_in(was: Record, entry: (Seq<char>, Means), p: int, here: bool)
+    requires
+        in_order(was),
+        0 <= p <= was.len(),
+        forall|k: int| 0 <= k < p ==> texts((#[trigger] was[k]).0, entry.0) is Before,
+        forall|k: int| p <= k < was.len() ==> !(texts((#[trigger] was[k]).0, entry.0) is Before),
+        here == (p < was.len() && texts(was[p].0, entry.0) is Tied),
+    ensures
+        with(was, entry.0, entry.1) == if here {
+            was.update(p, entry)
+        } else {
+            was.insert(p, entry)
+        },
+        in_order(with(was, entry.0, entry.1)),
+{
+    let (name, v) = entry;
+    let from = if here {
+        p + 1
+    } else {
+        p
+    };
+    if here {
+        lemma_keys(Key::Str(was[p].0), Key::Str(name));
+    }
+    assert forall|k: int| from <= k < was.len() implies texts((#[trigger] was[k]).0, name) is After
+        && texts(name, was[k].0) is Before by {
+        lemma_texts_turn(was[k].0, name);
+        if k > p {
+            assert(texts(was[p].0, was[k].0) is Before);
+            lemma_texts_turn(was[p].0, name);
+            lemma_keys(Key::Str(was[p].0), Key::Str(name));
+            lemma_texts_chain(name, was[p].0, was[k].0);
+            lemma_texts_turn(name, was[k].0);
+        } else {
+            lemma_keys(Key::Str(was[k].0), Key::Str(name));
+        }
+    }
+    lemma_behind(was, name, v, from);
+    let low = was.take(from);
+    if here {
+        assert(low.last() == was[p]);
+        assert(low.drop_last() =~= was.take(p));
+        assert(was.take(p).push(entry) + was.skip(from) =~= was.update(p, entry));
+    } else {
+        if p > 0 {
+            assert(low.last() == was[p - 1]);
+            assert(with(low, name, v) == low.push(entry));
+        } else {
+            assert(with(low, name, v) =~= low.push(entry));
+        }
+        assert(low.push(entry) + was.skip(from) =~= was.insert(p, entry));
+    }
+    let now = with(was, name, v);
+    assert forall|i: int, j: int| 0 <= i < j < now.len() implies texts(
+        (#[trigger] now[i]).0,
+        (#[trigger] now[j]).0,
+    ) is Before by {
+        if here {
+            assert(now[i].0 == was[i].0);
+            assert(now[j].0 == was[j].0) by {
+                if j == p {
+                    lemma_keys(Key::Str(was[p].0), Key::Str(name));
+                }
+            }
+        } else if i == p {
+            assert(now[j] == was[j - 1]);
+        } else if j == p {
+            assert(now[i] == was[i]);
+        } else {
+            assert(now[i] == was[if i < p {
+                i
+            } else {
+                i - 1
+            }]);
+            assert(now[j] == was[if j < p {
+                j
+            } else {
+                j - 1
+            }]);
+        }
+    }
+}
+
+} // verus!
+
 verus! {
 
 /// The first members of an object as values with names.
@@ -223,11 +410,12 @@ pub(crate) fn plain(j: &Json) -> Value {
                     i <= of@.len(),
                     forall|k: int| 0 <= k < of@.len() ==> within((#[trigger] of@[k]).1, *j),
                     record_of(all) == over(Seq::empty(), pairs_of(of@.take(i as int))),
+                    in_order(record_of(all)),
                 decreases of@.len() - i,
             ))]
             while i < of.len() {
                 let v = plain(&of[i].1);
-                set(&mut all, of[i].0.clone(), v);
+                set_in_order(&mut all, of[i].0.clone(), v);
                 proof! {
                     let next = pairs_of(of@.take(i as int + 1));
                     assert(next.drop_last() =~= pairs_of(of@.take(i as int)));
