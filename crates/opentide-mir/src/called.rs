@@ -1485,6 +1485,10 @@ fn args_of(f: &Function, args: &Vec<Value>) -> Vec<Value> {
 }
 
 /// What a function gives for each element of its first argument.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one loop, and what each way out of it proves"
+)]
 #[verus_spec(r =>
     requires
         are_open(*g, function_opens(function_of(*f))),

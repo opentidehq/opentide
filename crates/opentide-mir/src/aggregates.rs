@@ -741,6 +741,10 @@ pub(crate) fn columns_of_aggs(of: &Vec<Aggregate>) -> Vec<String> {
 }
 
 /// The values of some aggregates over some rows.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one loop, and what each way out of it proves"
+)]
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
