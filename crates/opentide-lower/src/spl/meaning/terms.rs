@@ -154,8 +154,8 @@ pub open spec fn number_of(x: Value) -> Option<Value> {
     }
 }
 
-/// The number that a value of the search writes. "A written number past a double is a
-/// text": `v=10e399` finds `10e399` alone (#5244).
+/// The number that a value of the search writes. Numbers past a double are texts:
+/// `v=10e399` finds `10e399` alone (#5244, measured).
 pub open spec fn written_number(t: Text) -> Option<Value> {
     match read_number(t) {
         Some(Value::Real(bits)) => if is_finite(bits) {
@@ -259,12 +259,11 @@ pub open spec fn said(b: bool) -> Truth {
 /// The names that are no field: the page of `search` calls them search modifiers,
 /// which ask what only the tenant knows. So does a name with a `*`, of which no page
 /// says which fields it reads. `eventtype`, which that page has too, is a field of the
-/// events that Splunk found it for.
+/// events that Splunk found it for, and `hosttag` and `eventtypetag`, which it lists,
+/// are plain fields (#5244, measured).
 pub open spec fn no_field(name: Text) -> bool {
     ||| name == "savedsearch"@
     ||| name == "savedsplunk"@
-    ||| name == "eventtypetag"@
-    ||| name == "hosttag"@
     ||| name.len() >= 5 && name.take(5) == "tag::"@
     ||| name.contains('*')
 }
@@ -557,9 +556,11 @@ pub open spec fn worded(on: On, w: Text, case: Case) -> bool {
     }
 }
 
-/// A text without the quotes around the whole of it, `"` or `'`.
+/// A text without the double quotes around the whole of it. Single quotes are
+/// characters like any other, a major breaker: `'foo'` and `CASE('Foo')` find
+/// `x 'Foo' y` and not `x Foo y` (#5244, measured).
 pub open spec fn unquoted(s: Text) -> Text {
-    if s.len() >= 2 && (s[0] == '"' || s[0] == '\'') && s.last() == s[0] {
+    if s.len() >= 2 && s[0] == '"' && s.last() == '"' {
         s.subrange(1, s.len() - 1)
     } else {
         s
@@ -580,10 +581,16 @@ pub open spec fn unescaped(s: Text) -> Text
     }
 }
 
-/// A word or a phrase, in any case.
+/// A word or a phrase, in any case. The words `TERM()` and `CASE()`, in capitals, ask
+/// nothing: "every event has them" (profile, "words"; #5244, measured). `term()` and
+/// `case()` are words like any other.
 pub open spec fn word(on: On, written: Text) -> bool {
     // `\*` is a `*` (#5244): `unescaped` drops the backslash before the `*`s are read.
-    worded(on, unescaped(unquoted(written)), Case::Ascii)
+    written == "TERM()"@ || written == "CASE()"@ || worded(
+        on,
+        unescaped(unquoted(written)),
+        Case::Ascii,
+    )
 }
 
 // ---- `TERM` and `CASE`
@@ -634,9 +641,9 @@ pub open spec fn term_has(s: Text, w: Text) -> bool {
     }
 }
 
-/// Whether what `TERM` or `CASE` holds still has a quote or a backtick.
+/// Whether what `TERM` or `CASE` holds still has a double quote or a backtick.
 pub open spec fn has_quote(t: Text) -> bool {
-    t.contains('"') || t.contains('\'') || t.contains('`')
+    t.contains('"') || t.contains('`')
 }
 
 /// `TERM(x)` and `CASE(x)`: "`TERM()` and `CASE()` ask nothing" (profile, "words");
@@ -658,6 +665,8 @@ pub(in crate::spl) open spec fn directive(on: On, of: plain::Directive, first: b
                 // Measured and not said: `CASE(cmd.exe)` finds `%7Ccmd.exe` (#5632).
                 worded(on, w, Case::Exact)
             } else if has_major(w) {
+                // So is `TERM('a.b')`: it finds nothing in the first search and `x 'a.b' y`
+                // in a later one (#5244, measured).
                 boxed
             } else if !has_minor(w) {
                 worded(on, w, Case::Ascii)

@@ -351,7 +351,7 @@ proof fn lemma_maps_turn(a: Key, b: Key, i: nat)
 }
 
 /// Keys chain: what is before what is before a key is before it.
-proof fn lemma_key_chain(a: Key, b: Key, c: Key)
+pub(crate) proof fn lemma_key_chain(a: Key, b: Key, c: Key)
     ensures
         chained(keys(a, b), keys(b, c), keys(a, c)),
     decreases a, 1nat, 0nat,
@@ -445,7 +445,7 @@ proof fn lemma_places_stand(order: Seq<By>, by: Seq<(Dir, Place)>, a: Seq<Key>, 
 }
 
 /// Where `placed` puts one more item: behind the last that does not come after it.
-spec fn slot<T>(items: Seq<T>, x: T, by: spec_fn(T, T) -> Order) -> int
+pub(crate) open spec fn slot<T>(items: Seq<T>, x: T, by: spec_fn(T, T) -> Order) -> int
     decreases items.len(),
 {
     if items.len() > 0 && by(items.last(), x) is After {
@@ -456,7 +456,7 @@ spec fn slot<T>(items: Seq<T>, x: T, by: spec_fn(T, T) -> Order) -> int
 }
 
 /// `placed` puts the item in at one place, and moves none of the others.
-proof fn lemma_placed_slot<T>(items: Seq<T>, x: T, by: spec_fn(T, T) -> Order)
+pub(crate) proof fn lemma_placed_slot<T>(items: Seq<T>, x: T, by: spec_fn(T, T) -> Order)
     ensures
         0 <= slot(items, x, by) <= items.len(),
         placed(items, x, by) == items.insert(slot(items, x, by), x),
