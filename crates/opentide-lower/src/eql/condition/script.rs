@@ -5094,17 +5094,7 @@ proof fn lemma_run_picks_more(q: Asked, first: Expr, rest: Seq<(Calc, Expr)>, n:
             &&& may_each(q, so_far).len() == n
         }),
 {
-    hide(worked);
-    hide(minus);
-    hide(may);
-    hide(stops);
-    hide(type_in);
-    hide(reads);
     hide(run_reads);
-    hide(worked_each);
-    hide(minus_each);
-    hide(may_each);
-    hide(run_types);
     let k = reads(first).len() as int;
     let kn = run_reads(rest.take(n as int)).len() as int;
     let fields = run_fields(first, rest, n).len() as int;
@@ -5138,15 +5128,6 @@ proof fn lemma_run_made_more(q: Asked, first: Expr, rest: Seq<(Calc, Expr)>, n: 
             )
         }),
 {
-    hide(worked);
-    hide(type_in);
-    hide(combined);
-    hide(reads);
-    hide(run_reads);
-    hide(worked_each);
-    hide(minus_each);
-    hide(may_each);
-    hide(run_types);
     reveal(run_at);
     let k = reads(first).len() as int;
     let fields = run_fields(first, rest, n).len() as int;
@@ -5192,20 +5173,6 @@ proof fn lemma_run_sign_more(q: Asked, first: Expr, rest: Seq<(Calc, Expr)>, n: 
             )
         }),
 {
-    hide(worked);
-    hide(minus);
-    hide(may);
-    hide(type_in);
-    hide(literal_in);
-    hide(run_made);
-    hide(minus_after);
-    hide(may_write);
-    hide(reads);
-    hide(run_reads);
-    hide(worked_each);
-    hide(minus_each);
-    hide(may_each);
-    hide(run_types);
     reveal(run_at);
     reveal(sign_at);
     reveal(run_carries);
@@ -5457,13 +5424,6 @@ proof fn lemma_goes_so_is(
                 ) is Missing))
         }),
 {
-    hide(worked);
-    hide(stops);
-    hide(type_in);
-    hide(reads);
-    hide(worked_each);
-    hide(some_operand_stops);
-    hide(run_made);
     reveal(run_named);
 }
 
@@ -5569,6 +5529,109 @@ proof fn lemma_goes_zero(q: Asked, first: Expr, rest: Seq<(Calc, Expr)>, p: Seq<
     }
 }
 
+/// The picks of a run one operator later are those so far and then those of
+/// the next operand.
+proof fn lemma_picks_split(first: Expr, rest: Seq<(Calc, Expr)>, before: nat, p: Seq<Value>)
+    requires
+        before < rest.len(),
+        p.len() == run_fields(first, rest, before + 1).len(),
+    ensures
+        ({
+            let k = reads(first).len() as int;
+            let kn = run_reads(rest.take(before as int)).len() as int;
+            let fields = run_fields(first, rest, before).len() as int;
+            let one = p.take(fields);
+            &&& fields == k + kn
+            &&& 0 <= k <= fields <= p.len()
+            &&& one.take(k) == p.take(k)
+            &&& one.skip(k) == p.skip(k).take(kn)
+            &&& p.skip(fields) == p.skip(k).skip(kn)
+        }),
+{
+    let k = reads(first).len() as int;
+    let kn = run_reads(rest.take(before as int)).len() as int;
+    assert(rest.take(before + 1 as int).drop_last() =~= rest.take(before as int));
+    assert(rest.take(before + 1 as int).last() == rest[before as int]);
+    let one = p.take(k + kn);
+    assert(one.take(k) =~= p.take(k));
+    assert(one.skip(k) =~= p.skip(k).take(kn));
+    assert(p.skip(k + kn) =~= p.skip(k).skip(kn));
+}
+
+/// The operands of a run one operator later stop it where those so far do, or
+/// the next one does.
+proof fn lemma_goes_stops(
+    q: Asked,
+    first: Expr,
+    rest: Seq<(Calc, Expr)>,
+    before: nat,
+    p: Seq<Value>,
+    place: bool,
+)
+    requires
+        before < rest.len(),
+        p.len() == run_fields(first, rest, before + 1).len(),
+    ensures
+        ({
+            let k = reads(first).len() as int;
+            let fields = run_fields(first, rest, before).len() as int;
+            let one = p.take(fields);
+            &&& one.take(k) == p.take(k)
+            &&& some_operand_stops(q, rest.take(before + 1 as int), p.skip(k), place) == (
+            some_operand_stops(q, rest.take(before as int), one.skip(k), place) || stops(
+                q,
+                rest[before as int].1,
+                p.skip(fields),
+                place,
+            ))
+        }),
+{
+    lemma_picks_split(first, rest, before, p);
+    lemma_each_more(q, rest, before as int, p.skip(reads(first).len() as int));
+}
+
+/// And they name what those so far do, and what the next operator gives.
+proof fn lemma_goes_names(q: Asked, first: Expr, rest: Seq<(Calc, Expr)>, before: nat, p: Seq<Value>)
+    requires
+        before < rest.len(),
+        p.len() == run_fields(first, rest, before + 1).len(),
+    ensures
+        ({
+            let k = reads(first).len() as int;
+            let one = p.take(run_fields(first, rest, before).len() as int);
+            run_named(
+                q,
+                worked(q, first, p.take(k)),
+                type_in(q, first),
+                rest,
+                worked_each(q, rest.take(before + 1 as int), p.skip(k)),
+                before + 1,
+            ) == (run_named(
+                q,
+                worked(q, first, p.take(k)),
+                type_in(q, first),
+                rest,
+                worked_each(q, rest.take(before as int), one.skip(k)),
+                before,
+            ) && (named_after(rest.len(), before + 1) ==> !(run_at(q, first, rest, before + 1, p)
+                is Missing)))
+        }),
+{
+    let n = before + 1;
+    let k = reads(first).len() as int;
+    let kn = run_reads(rest.take(before as int)).len() as int;
+    let inner = p.skip(k);
+    lemma_picks_split(first, rest, before, p);
+    lemma_each_more(q, rest, before as int, inner);
+    lemma_run_lens(q, rest.take(before as int), inner.take(kn));
+    let start = worked(q, first, p.take(k));
+    let ty = type_in(q, first);
+    let values = worked_each(q, rest.take(before as int), inner.take(kn));
+    let last = worked(q, rest[before as int].1, inner.skip(kn));
+    lemma_named_more(q, start, ty, rest, values, last, n);
+    lemma_run_at_made(q, first, rest, n, p);
+}
+
 /// And one operator later.
 proof fn lemma_goes_step(
     q: Asked,
@@ -5602,30 +5665,8 @@ proof fn lemma_goes_step(
             place,
         ),
 {
-    hide(worked);
-    hide(stops);
-    hide(type_in);
-    hide(reads);
-    hide(run_reads);
-    hide(worked_each);
-    hide(some_operand_stops);
-    let n = before + 1;
-    let k = reads(first).len() as int;
-    let kn = run_reads(rest.take(before as int)).len() as int;
-    let inner = p.skip(k);
-    lemma_each_more(q, rest, before as int, inner);
-    let one = p.take(k + kn);
-    assert(run_fields(first, rest, before).len() == k + kn);
-    assert(one.take(k) =~= p.take(k));
-    assert(one.skip(k) =~= inner.take(kn));
-    assert(p.skip(k + kn) =~= inner.skip(kn));
-    lemma_run_lens(q, rest.take(before as int), inner.take(kn));
-    let start = worked(q, first, p.take(k));
-    let ty = type_in(q, first);
-    let values = worked_each(q, rest.take(before as int), inner.take(kn));
-    let last = worked(q, rest[before as int].1, inner.skip(kn));
-    lemma_named_more(q, start, ty, rest, values, last, n);
-    lemma_run_at_made(q, first, rest, n, p);
+    lemma_goes_stops(q, first, rest, before, p, place);
+    lemma_goes_names(q, first, rest, before, p);
 }
 
 /// The same after any number of operators.
@@ -5802,7 +5843,8 @@ proof fn lemma_run_unsigned_later(
     assert(run_fields(first, rest, n) =~= run_fields(first, rest, before) + reads(
         rest[before as int].1,
     ));
-    lemma_run_one_more(q, first, rest, before, p);
+    lemma_run_typed_more(q, first, rest, before);
+    lemma_run_sign_more(q, first, rest, before, p);
     let fields = run_fields(first, rest, before).len() as int;
     lemma_after_unsigned(
         q,
