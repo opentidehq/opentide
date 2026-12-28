@@ -50,39 +50,72 @@ pub enum Ty {
 
 impl Ty {
     /// The type a profile's row names.
+    // unproved(pending #5242)
     pub fn read(word: &str) -> Self {
-        match word {
-            "boolean" => Self::Bool,
-            "integer" => Self::Int,
-            "long" | "unsigned_long" => Self::Long,
-            "double" => Self::Double,
-            "keyword" => Self::Text,
-            "date" => Self::Time,
-            "duration" => Self::Span,
-            "ip" => Self::Ip,
-            "version" => Self::Version,
-            "dense_vector" => Self::Vector,
-            "summary" => Self::Summary,
-            _ => Self::Unknown,
+        if word == "boolean" {
+            Self::Bool
+        } else if word == "integer" {
+            Self::Int
+        } else if word == "long" || word == "unsigned_long" {
+            Self::Long
+        } else if word == "double" {
+            Self::Double
+        } else if word == "keyword" {
+            Self::Text
+        } else if word == "date" {
+            Self::Time
+        } else if word == "duration" {
+            Self::Span
+        } else if word == "ip" {
+            Self::Ip
+        } else if word == "version" {
+            Self::Version
+        } else if word == "dense_vector" {
+            Self::Vector
+        } else if word == "summary" {
+            Self::Summary
+        } else {
+            Self::Unknown
         }
     }
 
     /// The type a mapping gives a field.
+    // unproved(pending #5242)
     pub fn mapped(type_name: &str) -> Self {
-        match type_name {
-            "boolean" => Self::Bool,
-            "integer" | "short" | "byte" => Self::Int,
-            "long" | "unsigned_long" => Self::Long,
-            "double" | "float" | "half_float" | "scaled_float" => Self::Double,
-            "keyword" | "constant_keyword" | "wildcard" | "text" | "match_only_text" => Self::Text,
-            "date" => Self::Time,
+        let is = type_name;
+        if is == "boolean" {
+            Self::Bool
+        } else if is == "integer" || is == "short" || is == "byte" {
+            Self::Int
+        } else if is == "long" || is == "unsigned_long" {
+            Self::Long
+        } else if is == "double" || is == "float" || is == "half_float" || is == "scaled_float" {
+            Self::Double
+        } else if is == "keyword"
+            || is == "constant_keyword"
+            || is == "wildcard"
+            || is == "text"
+            || is == "match_only_text"
+        {
+            Self::Text
+        } else if is == "date" {
+            Self::Time
+        } else if is == "date_nanos" {
             // It reads as another number than a date does.
-            "date_nanos" => Self::Unknown,
-            "ip" => Self::Ip,
-            "version" => Self::Version,
-            "dense_vector" => Self::Vector,
-            "aggregate_metric_double" | "exponential_histogram" | "tdigest" => Self::Summary,
-            _ => Self::Other,
+            Self::Unknown
+        } else if is == "ip" {
+            Self::Ip
+        } else if is == "version" {
+            Self::Version
+        } else if is == "dense_vector" {
+            Self::Vector
+        } else if is == "aggregate_metric_double"
+            || is == "exponential_histogram"
+            || is == "tdigest"
+        {
+            Self::Summary
+        } else {
+            Self::Other
         }
     }
 
