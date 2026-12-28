@@ -727,6 +727,14 @@ fn filled(template: &Json, given: &[Given], room: &mut usize) -> Option<Json> {
                 }
                 let next = filled(&members[i].1, given, room)?;
                 all.push((members[i].0.clone(), next));
+                proof! {
+                    assert forall|hole: Hole| #[trigger] has_to(t, (i + 1) as nat, hole)
+                        implies is_there(hole, given@) by {
+                        if !has_to(t, i as nat, hole) {
+                            assert(has(part(t, i as int), hole));
+                        }
+                    }
+                }
                 i += 1;
             }
             Is::Object(all)
