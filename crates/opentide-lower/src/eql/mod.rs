@@ -5,6 +5,8 @@
 //! Verus: pending #5241
 mod condition;
 #[cfg(verus_keep_ghost)]
+mod machine;
+#[cfg(verus_keep_ghost)]
 pub mod meaning;
 #[cfg(verus_keep_ghost)]
 mod mirrors;
