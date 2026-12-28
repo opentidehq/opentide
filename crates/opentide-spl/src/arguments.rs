@@ -1831,7 +1831,10 @@ fn dedup(node: &SyntaxNode) -> Option<Finding> {
 /// `sort limit=x a`, and `sort num( a)`, where the blank ends the key.
 // unproved(pending #5394)
 fn sort(node: &SyntaxNode) -> Option<Finding> {
-    if let Some(found) = wrong_option(node, &[]) {
+    // `limit` is its one option: Splunk reads any other `a=b` as a key of that name.
+    let mut options = own_options(node);
+    options.retain(|option| option.name == "limit");
+    if let Some(found) = wrong_among(node, &options, &[]) {
         return Some(found);
     }
     node.children()

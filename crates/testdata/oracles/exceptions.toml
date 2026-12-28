@@ -958,12 +958,6 @@ ours = "rejects"
 short = ['^index=i \| dedup (.* )?limit=3']
 
 [[spl]]
-id = "spl-table-mvexpand-blank"
-reason = "A gap. Splunk refuses a blank inside the parentheses of `mvexpand (a)`; ours takes it."
-ours = "accepts"
-short = ['^index=i \| mvexpand \( ']
-
-[[spl]]
 id = "spl-table-rex-regex"
 reason = "Ours does not compile the pattern of `rex`: a regular expression that Splunk cannot compile is taken."
 ours = "accepts"

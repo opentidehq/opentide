@@ -536,6 +536,27 @@ fn a_backslash_before_a_space_joins_the_next_comparison() {
     }
 }
 
+/// `limit` is the one option of `sort`. Any other name with a value is a key, as often as it is there.
+#[test]
+fn sort_has_one_option() {
+    for query in [
+        "a | sort keepevents=t keepevents=t a",
+        "a | sort foo=1 a foo=2",
+        "a | sort limit=3 foo=1 foo=1 a",
+        "a | sort foo = 1 a",
+    ] {
+        assert!(!refused(query), "{query}");
+    }
+    for query in [
+        "a | sort limit=3 limit=3 a",
+        "a | sort LIMIT=3 a limit=4",
+        "a | sort foo=1 limit=x a",
+        "a | dedup a keepevents=t keepevents=t",
+    ] {
+        assert!(refused(query), "{query}");
+    }
+}
+
 /// `prestats=t` hands the next command results under names of its own, so two may ask for one.
 #[test]
 fn tstats_takes_a_name_twice_for_the_next_command() {
