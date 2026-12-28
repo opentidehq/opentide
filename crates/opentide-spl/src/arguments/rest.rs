@@ -84,6 +84,36 @@ const OUTPUTLOOKUP: Options = &[
     ("output_format", Value::Any),
 ];
 
+const FOREACH: Options = &[
+    (
+        "mode",
+        Value::OneOf(&["multifield", "multivalue", "json_array", "auto_collections"]),
+    ),
+    ("fieldstr", Value::Any),
+    ("matchstr", Value::Any),
+    ("matchseg1", Value::Any),
+    ("matchseg2", Value::Any),
+    ("matchseg3", Value::Any),
+    ("itemstr", Value::Any),
+    ("iterstr", Value::Any),
+];
+
+const SPATH: Options = &[
+    ("input", Value::Any),
+    ("output", Value::Any),
+    ("path", Value::Any),
+];
+
+const TOJSON: Options = &[
+    ("default_type", Value::Any),
+    ("fill_null", Value::Boolean),
+    ("include_internal", Value::Boolean),
+    ("output_field", Value::Any),
+];
+
+/// The types `tojson` writes a field as: `auto(a)`.
+const CASTS: &[&str] = &["auto", "bool", "json", "none", "num", "str"];
+
 /// One word of a command.
 struct Word<'a> {
     /// As written.
@@ -532,6 +562,163 @@ fn follows_a_command(node: &SyntaxNode) -> bool {
         .any(|before| !unknown(&before))
 }
 
+/// `foreach`: its own options, one field for the modes that read a list, and `itemstr=` and
+/// `iterstr=` with such a mode only. Any other word is a field, `a=b` too.
+// unproved(pending #5394)
+fn foreach(node: &SyntaxNode) -> Option<Finding> {
+    let words = words(node);
+    let open = words.iter().any(|w| w.open);
+    let mut seen = Seen::default();
+    let mut fields = Vec::new();
+    // Whether the mode reads one field; none where a macro or a `$token$` gives it.
+    let (mut mode, mut item) = (None, None);
+    for word in words.iter().filter(|w| !w.subsearch) {
+        let option = word
+            .option()
+            .and_then(|(name, value)| Some((known(FOREACH, &name)?, name, value)));
+        let Some((at, name, value)) = option else {
+            if !word.open {
+                fields.push(word);
+            }
+            continue;
+        };
+        if let Some(found) = seen.check("foreach", FOREACH, at, &value, word) {
+            return Some(found);
+        }
+        if name.eq_ignore_ascii_case("mode") {
+            mode = Some((!word.open).then(|| !value.eq_ignore_ascii_case("multifield")));
+        } else if name.eq_ignore_ascii_case("itemstr") || name.eq_ignore_ascii_case("iterstr") {
+            item = item.or(Some((word, at)));
+        }
+    }
+    if mode == Some(Some(true))
+        && let Some(second) = fields.get(1)
+    {
+        let message = format!(
+            "this `mode` of `foreach` reads one field, and `{}` is one more",
+            quoted(&second.text)
+        );
+        return Some(Finding::new(message, second.range));
+    }
+    let without_a_mode = match mode {
+        None => !open,
+        Some(one) => one == Some(false),
+    };
+    item.filter(|_| without_a_mode).and_then(|(word, at)| {
+        let (name, _) = FOREACH.get(at)?;
+        let message = format!(
+            "`foreach` takes `{name}=` with `mode=multivalue`, `json_array` or `auto_collections` only"
+        );
+        Some(Finding::new(message, word.range))
+    })
+}
+
+/// `spath`: one path, a word or `path=`, which `output=` needs. An option it does not have is a
+/// path too.
+// unproved(pending #5394)
+fn spath(node: &SyntaxNode) -> Option<Finding> {
+    let words = words(node);
+    let open = words.iter().any(|w| w.open || w.subsearch);
+    let mut seen = Seen::default();
+    // The path and whether it is empty, the `output=` with a name, and whether the last word
+    // ended in a `=`.
+    let (mut path, mut output, mut after_equals) = (None, None, false);
+    for word in words.iter().filter(|w| !w.subsearch) {
+        let blank = after_equals || word.text.starts_with('=');
+        after_equals = word.text.ends_with('=');
+        let empty = if let Some((name, value)) = word.option()
+            && let Some(at) = known(SPATH, &name)
+        {
+            if let Some(found) = seen.check("spath", SPATH, at, &value, word) {
+                return Some(found);
+            }
+            if name.eq_ignore_ascii_case("output") && !value.is_empty() {
+                output = Some(word);
+            }
+            if !name.eq_ignore_ascii_case("path") {
+                continue;
+            }
+            value.is_empty()
+        } else if word.open {
+            continue;
+        } else {
+            word.unquoted().is_empty()
+        };
+        if path.is_some() {
+            if blank {
+                return Some(blank_at_equals(word));
+            }
+            let message = format!(
+                "`spath` reads one path, and `{}` is one more",
+                quoted(&word.text)
+            );
+            return Some(Finding::new(message, word.range));
+        }
+        path = Some(empty);
+    }
+    output
+        .filter(|_| !open && path.is_none_or(|empty| empty))
+        .map(|word| {
+            let message = "`spath` with `output=` needs the path to read: add `path=...`";
+            Finding::new(message.to_owned(), word.range)
+        })
+}
+
+/// `tojson`: its own options, and each field once. `auto(a)` is one word, which a blank or a
+/// comma cuts. Any other `name=value` is refused where fields are listed.
+// unproved(pending #5394)
+fn tojson(node: &SyntaxNode) -> Option<Finding> {
+    let words = words(node);
+    let mut seen = Seen::default();
+    let mut fields: Vec<Cow<'_, str>> = Vec::new();
+    let mut unknown = None;
+    for word in words.iter().filter(|w| !w.subsearch) {
+        if let Some((name, value)) = word.option()
+            && !name.contains('(')
+        {
+            if let Some(at) = known(TOJSON, &name) {
+                if let Some(found) = seen.check("tojson", TOJSON, at, &value, word) {
+                    return Some(found);
+                }
+            } else if !word.open {
+                unknown = unknown.or(Some(word));
+            }
+            continue;
+        }
+        if word.open {
+            continue;
+        }
+        let text = word.unquoted();
+        if text.contains('(') && !text.ends_with(')') {
+            let message = format!(
+                "write `type(field)` with no space or comma inside the parentheses and nothing after them, not `{}`",
+                quoted(&word.text)
+            );
+            return Some(Finding::new(message, word.range));
+        }
+        // In quotes, and under any other name, the whole word is the field's name.
+        let typed = text.split_once('(').filter(|(kind, _)| {
+            !word.text.starts_with('"') && CASTS.iter().any(|c| kind.eq_ignore_ascii_case(c))
+        });
+        let field = match typed {
+            Some((_, of)) => Cow::Owned(of.strip_suffix(')').unwrap_or(of).to_owned()),
+            None => text,
+        };
+        if fields.contains(&field) {
+            let message = format!("`tojson` has the field `{}` twice", quoted(&field));
+            return Some(Finding::new(message, word.range));
+        }
+        fields.push(field);
+    }
+    let word = unknown.filter(|_| !fields.is_empty())?;
+    let (name, value) = word.option()?;
+    Some(if name.is_empty() || value.is_empty() {
+        blank_at_equals(word)
+    } else {
+        no_option("tojson", &name, word)
+    })
+}
+
 /// What Splunk refuses of one of this module's commands.
 pub(super) fn check(node: &SyntaxNode) -> Option<Finding> {
     match node.kind() {
@@ -539,6 +726,9 @@ pub(super) fn check(node: &SyntaxNode) -> Option<Finding> {
         K::LOOKUP_COMMAND => lookup(node),
         K::INPUTLOOKUP_COMMAND => table(node, "inputlookup", INPUTLOOKUP),
         K::OUTPUTLOOKUP_COMMAND => table(node, "outputlookup", OUTPUTLOOKUP),
+        K::FOREACH_COMMAND => foreach(node),
+        K::SPATH_COMMAND => spath(node),
+        K::TOJSON_COMMAND => tojson(node),
         K::CATALOG_COMMAND => match &*command_word(node) {
             "inputcsv" => table(node, "inputcsv", INPUTCSV),
             _ => None,

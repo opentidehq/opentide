@@ -75,7 +75,10 @@ pub(crate) fn collect(
             K::JOIN_COMMAND
             | K::LOOKUP_COMMAND
             | K::INPUTLOOKUP_COMMAND
-            | K::OUTPUTLOOKUP_COMMAND => rest::check(node),
+            | K::OUTPUTLOOKUP_COMMAND
+            | K::FOREACH_COMMAND
+            | K::SPATH_COMMAND
+            | K::TOJSON_COMMAND => rest::check(node),
             K::FIELD_VALUE | K::IN_CLAUSE => {
                 let before = term.replace(node);
                 before.and_then(|before| joined_by_a_blank(before, node))
