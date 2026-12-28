@@ -241,7 +241,7 @@ pub fn under<'j>(of: &'j Json, key: &str) -> Option<&'j Json> {
     ensures
         put_in(json(*old(of)), key@, json(value), json(*final(of))),
 )]
-fn put(of: &mut Json, key: &str, value: Json) {
+pub(crate) fn put(of: &mut Json, key: &str, value: Json) {
     proof! { lemma_json(*of); }
     if let Is::Object(members) = &mut of.kind {
         proof_decl! { let ghost before = members@; }

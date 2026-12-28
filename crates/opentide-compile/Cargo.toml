@@ -114,6 +114,8 @@ toml.workspace = true
 toml_edit.workspace = true
 # The ghost specs the proofs share (splices, sorted disjoint spans).
 opentide-spec.workspace = true
+# What a module means, which the backtest's view of a rule is proved against (#5252).
+opentide-semantics.workspace = true
 
 # A deploy plan's modifiers (#3401): `cargo xtask throughput` counts it.
 [[bench]]
