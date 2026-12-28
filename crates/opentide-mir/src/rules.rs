@@ -739,7 +739,7 @@ proof fn lemma_doubles(bits: u64)
     ensures
         r == formed::leads_on(value_of(*of)),
 )]
-fn leads_on(of: &Value) -> bool {
+pub(crate) fn leads_on(of: &Value) -> bool {
     match of {
         Value::Int(n) | Value::Duration(n) => *n > 0,
         Value::Real(bits) => {

@@ -63,6 +63,7 @@ dependency: a crate that is not proved would be a hole in this one.
 | `compared`, `tested` | one value with one other: `compare`; a whole test, its options taken: `test` |
 | `check` | all of it together: `check`, `Fault` (M3) |
 | `evaluate` | what a module means over a trace, in an environment: `evaluate`, `RaisedAlert` (M9) |
+| `unread` | the patterns a module writes, each read before the run: one that is not read is refused, also where no row reaches it |
 | `given`, `option`, `picks` | the environment as it is given: `Environment`, `Given` (with the module it is given for), and `Lacks`, what a module asks of it that it does not say (`asked`); options taken; the order the engine picks |
 | `scope`, `family`, `rows` | what a term can read; and the statement every part below is proved by: what is computed here agrees with the definition in every world and scope that these are |
 | `held` | that what a function reads is a part of the module, which is well formed: `all_held`, and lemmas for each kind of part that open it, and give the open values it has (`lemma_opens`). This is why `Lacks::Module` is never the answer |

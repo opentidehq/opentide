@@ -1219,11 +1219,7 @@ fn tested(w: &Here<'_>, p: &Test, at: Scope<'_>) -> Result<Truth, Ended> {
 fn open_pred(w: &Here<'_>, open: &Open<Predicate>, at: Scope<'_>) -> Result<Truth, Ended> {
     proof! { broadcast use {lemma_open_pred, lemma_each_predicate}; }
     match &open.candidates {
-        None => Ok(match w.env.valued(&open.id)? {
-            Value::Bool(true) => Truth::True,
-            Value::Bool(false) => Truth::False,
-            _ => Truth::Unknown,
-        }),
+        None => Err(w.env.no_predicate(&open.id)),
         Some(of) => {
             let nth = w.env.nth(&open.id, of.len())?;
             pred(w, &of[nth], at)
