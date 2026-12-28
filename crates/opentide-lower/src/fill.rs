@@ -77,8 +77,10 @@ pub closed spec fn formal(self) -> formal::Json {
     #[verus_spec(r =>
         ensures
             json(*r) == self.formal(),
+            sized(*r),
     )]
     pub const fn as_json(&self) -> &Json {
+        proof! { use_type_invariant(self); }
         &self.0
     }
 }
@@ -162,7 +164,7 @@ pub open spec fn parts_to(t: formal::Json, n: nat) -> nat
 }
 
 /// More of them are made of no fewer.
-proof fn lemma_more(t: formal::Json, m: nat, n: nat)
+pub(crate) proof fn lemma_more(t: formal::Json, m: nat, n: nat)
     requires
         m <= n <= breadth(t),
     ensures
@@ -445,7 +447,7 @@ pub open spec fn row_gives(
     ensures
         r == hole_of(json(*of)),
 )]
-fn hole(of: &Json) -> Option<Hole> {
+pub(crate) fn hole(of: &Json) -> Option<Hole> {
     proof! { lemma_json(*of); }
     let Is::Object(members) = &of.kind else {
         return None;
@@ -557,7 +559,7 @@ fn fits(of: &Json, room: &mut usize) -> bool {
     ensures
         r == (parts(json(*of)) <= most),
 )]
-fn is_small(of: &Json, most: usize) -> bool {
+pub(crate) fn is_small(of: &Json, most: usize) -> bool {
     let mut room = most;
     fits(of, &mut room)
 }
@@ -845,7 +847,7 @@ fn ask(template: &Json, of: &mut Asks) {
         r == (if count(json(*template)) < usize::MAX { count(json(*template)) } else { usize::MAX as nat }),
     decreases json(*template),
 )]
-fn holes(template: &Json) -> usize {
+pub(crate) fn holes(template: &Json) -> usize {
     proof_decl! { let ghost t = json(*template); }
     if hole(template).is_some() {
         return 1;
@@ -868,6 +870,19 @@ fn holes(template: &Json) -> usize {
         i += 1;
     }
     all
+}
+
+/// Whether a row writes its arguments more often than it has them: several
+/// holes for one, or, where an argument may be a list, one inside the mapping of
+/// a list, which is then written again to say whether it is empty.
+// unproved(pending #5242)
+pub(crate) fn writes_again(template: &Template, args: usize, one: bool) -> bool {
+    holes(&template.0) > args
+        || !one
+            && matches!(
+                crate::form::under(&template.0, "call").map(|call| &call.kind),
+                Some(Is::Str(call)) if call == "list_map"
+            )
 }
 
 /// A row's expression with its holes filled. `None` where an argument it needs

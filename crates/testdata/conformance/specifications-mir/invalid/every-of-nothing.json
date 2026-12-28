@@ -1,0 +1,13 @@
+{
+  "about": "`every` is above 0",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {"node": "source", "name": "events"}
+    },
+    "alert": {"schedule": {"every": "0s", "lookback": "1h"}, "unit": "row"}
+  },
+  "says": "'every': '0s', 'lookback': '1h'}, 'unit': 'row'} is not valid"
+}

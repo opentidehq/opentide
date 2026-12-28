@@ -166,6 +166,10 @@ name = "nested_time"
 reason = "Sigma does not say when a correlation that another one names has happened: at its first event or at its last."
 
 [[open]]
+name = "nested_fields"
+reason = "Sigma does not say what a correlation that counts has for one that names it besides the fields it groups by: those of the event at which the count holds, or nothing."
+
+[[open]]
 name = "percentile"
 reason = "Sigma does not say how a percentile that falls between two values is found."
 
@@ -617,14 +621,14 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "correlation"
 names = ["correlation.group-by"]
-code = "The keys, as texts. A list stands for each of its different elements, with a row for each, or for no key: `key_lists` is open. Splunk's `by` and `dc` and ES|QL's `BY` and `COUNT_DISTINCT` (https://www.elastic.co/docs/reference/query-languages/esql/commands/stats-by) take each element, and Loki's `json` leaves lists out. An element that a list repeats counts its event once, as the specification \"counts events\"; Splunk's `stats count by` counts it again. That a list is one value as a whole, as an array is in the queries that pySigma writes for Databricks and ClickHouse, is not among the answers. Without it all events are together. A key whose field has no name makes the correlation a box."
+code = "The keys, as texts. A list stands for each of its different elements, with a row for each, or for no key: `key_lists` is open. Splunk's `by` and `dc` and ES|QL's `BY` and `COUNT_DISTINCT` (https://www.elastic.co/docs/reference/query-languages/esql/commands/stats-by) take each element, and Loki's `json` leaves lists out. An element that a list repeats counts its event once, as the specification \"counts events\"; Splunk's `stats count by` counts it again. That a list is one value as a whole, as an array is in the queries that pySigma writes for Databricks and ClickHouse, is not among the answers. Without it all events are together. A key whose field has no name makes the correlation a box. A rule that is a correlation which counts has the fields it groups by; whether it has the others too, those of the event at which it counts, is open: `nested_fields`. Of the queries that pySigma writes for Splunk, `stats` leaves the keys alone and `streamstats` the event's fields. A field that the counted rule lists in `fields` is neither: pySigma has every value of it in the time frame there (`values(user) as user`), which is not among the answers."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#grouping"
 
 [[row]]
 of = "correlation"
 names = ["correlation.timespan"]
-code = "The time frame. pySigma also takes `w`, `M` and `y`: a week, and a mean month and year of 2,629,746 and 31,556,952 seconds."
+code = "The time frame. pySigma also takes `w`, `M` and `y`: a week, and a mean month and year of 2,629,746 and 31,556,952 seconds. On a grid, `M` and `y` are the calendar's, as in the queries that pySigma writes for Splunk (`bin _time span=1mon`) and ES|QL (`date_trunc`). They are cut in UTC, as in ES|QL. Splunk cuts days, months and years at the midnight of the user who searches, which is not among the answers. Several are grouped from January of the year 1, as Elasticsearch does (https://github.com/elastic/elasticsearch/blob/main/server/src/main/java/org/elasticsearch/common/time/DateUtils.java); where Splunk starts them is not documented."
 status = "documented"
 source = "https://github.com/SigmaHQ/pySigma/blob/v2.5.0/sigma/correlations.py"
 
@@ -701,14 +705,14 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "correlation type"
 names = ["value_count"]
-code = "The same with `distinct` of the field. A list is read as in `correlation.group-by`, each element counted; the event is found once, at the row of the first."
+code = "The number of different values (`distinct`) of the field in the time frame around each event, and a filter on it, also over a rule that is a correlation itself: how many rows that has makes no difference. A list is read as in `correlation.group-by`, each element counted; the event is found once, at the row of the first."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-count-value_count"
 
 [[row]]
 of = "correlation type"
 names = ["value_sum"]
-code = "The same with `sum` of the field as a number. An event that two of the rules match, or a rule with two conditions matches twice, has a row for each. Sigma does not say whether it counts once, so `repeated_event` is open: `keep` leaves all rows, or one of each `$id` with its group and its value. A list is no number and adds nothing: of pySigma's backends for Splunk, Elasticsearch and Loki only Loki's converts a sum, and Loki never sees a list. None of the three converts such a sum over several rules or conditions. For an `event_count` they differ: Splunk's `multisearch` has the event twice, and Elasticsearch's `OR` once."
+code = "The same with `sum` of the field as a number. An event that two of the rules match, or a rule with two conditions matches twice, has a row for each. Sigma does not say whether it counts once, so `repeated_event` is open: `keep` leaves all rows, or one of each `$id` with its group and its value. A list is no number and adds nothing: of pySigma's backends for Splunk, Elasticsearch and Loki only Loki's converts a sum, and Loki never sees a list. None of the three converts such a sum over several rules or conditions. For an `event_count` they differ: Splunk's `multisearch` has the event twice, and Elasticsearch's `OR` once. Over a rule that is a correlation itself it is a box, as an `event_count` is: nobody says how many rows one is."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-sum-value_sum"
 
