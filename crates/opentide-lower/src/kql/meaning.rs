@@ -265,7 +265,13 @@ pub(super) open spec fn type_of(q: Asked, e: Expr) -> Type
         | Says::Among(..)
         | Says::Between(..) => Type::Bool,
         Says::Chain(first, rest) => chain_type(q, e, rest@.len()),
-        Says::Minus(a) => type_of(q, *a),
+        // As measured, `-x` of an `int` that the query does not settle is a
+        // `long`.
+        Says::Minus(a) => if type_of(q, *a) == Type::Int && constant(q, *a) is None {
+            Type::Long
+        } else {
+            type_of(q, *a)
+        },
         Says::Plus(a) => type_of(q, *a),
         Says::Member(..) | Says::Index(..) => Type::Dyn,
         Says::Call(c) => call_type(q, e),
@@ -584,6 +590,26 @@ pub(super) open spec fn kept(may: May) -> spec_fn(Fate<bool>) -> bool {
             }
 }
 
+/// Whether a member of a list is one that Kusto refuses beside a left side of
+/// this type: a whole number or a `guid` beside a `dynamic`, and a `dynamic`
+/// that is no list literal beside a whole number.
+pub(super) open spec fn refused_member(q: Asked, left: Type, m: Expr) -> bool {
+    let ty = type_of(q, m);
+    ||| left == Type::Dyn && (whole_type(ty) || ty == Type::Guid)
+    ||| whole_type(left) && ty == Type::Dyn && !(m.says matches Says::Dynamic(c) && values::written(
+        c,
+    ) matches Some(Value::List(_)))
+}
+
+/// Whether `in` over a spelt-out list is one Kusto refuses.
+pub(super) open spec fn refused_among(q: Asked, op: Text, left: Type, set: Set) -> bool {
+    (op == "in"@ || op == "!in"@ || op == "in~"@ || op == "!in~"@) && match set {
+        Set::Listed(of) => exists|i: int|
+            0 <= i < of@.len() && refused_member(q, left, #[trigger] of@[i]),
+        _ => false,
+    }
+}
+
 /// The tests: "the connectives are three-valued".
 pub(super) open spec fn shaped(q: Asked, e: Expr) -> May
     decreases e, 1nat, 0nat,
@@ -636,6 +662,10 @@ pub(super) open spec fn shaped(q: Asked, e: Expr) -> May
                 type_of(q, *right),
                 constant(q, *right),
             )
+        } else if values::equality(op@) && type_of(q, *left) == Type::Dyn && type_of(q, *right)
+            == Type::Dyn {
+            // Kusto refuses it.
+            anything_said()
         } else {
             let typed = values::compared_to(
                 q,
@@ -662,6 +692,8 @@ pub(super) open spec fn shaped(q: Asked, e: Expr) -> May
         },
         Says::Among(op, left, set) => if left.says is Star {
             texts::star_among(q, op@, members(q, e))
+        } else if refused_among(q, op@, type_of(q, *left), set) {
+            anything_said()
         } else {
             let typed = texts::among(
                 q,
@@ -708,7 +740,10 @@ pub(super) open spec fn shaped(q: Asked, e: Expr) -> May
                     values::compared(q, "<="@, a, ta, hi, thi),
                 ],
             );
-            if op@ == "between"@ {
+            // Kusto refuses a `dynamic` bound.
+            if type_of(q, *low) == Type::Dyn || type_of(q, *high) == Type::Dyn {
+                anything_said()
+            } else if op@ == "between"@ {
                 within
             } else if op@ == "!between"@ {
                 not_of(within)

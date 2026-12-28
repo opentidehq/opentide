@@ -15,18 +15,19 @@ use super::super::types::Type;
 #[cfg(verus_keep_ghost)]
 use super::calls::{
     bag, binned_back, binned_type, builtin, cut_text, dollars, first_present, json_at, member_of,
-    of_weeks, parsed, steps_of, typed_by,
+    of_weeks, parsed, steps_of, substring, typed_by,
 };
 #[cfg(verus_keep_ghost)]
 use super::texts::{
-    Looked, Member, ascii_text, equals_member, folded_member, held, needle_of, number_searched,
-    of_members, on_text, set_box, spread_all, star_column, tabled_null, text_operator,
+    Looked, Member, any_folding, ascii_text, equals_member, folded_member, held, needle_of,
+    number_searched, of_members, of_needle, on_text, read_loose, set_box, spread_all, star_column,
+    tabled_null, text_of, text_operator,
 };
 #[cfg(verus_keep_ghost)]
 use super::values::{
-    both_of, by_box, by_row, compared, compared_to, converted, dated, either_revived, element,
-    guid_like, held_as, indexed, pair, property, readings, related, revived, sum, test_of,
-    text_read, timed_value, unlike, written,
+    both_of, brought, by_box, by_row, compared, compared_to, converted, dated, either_revived,
+    element, guid_like, held_as, indexed, pair, property, read_constant, readings, real_ticks,
+    related, revived, sum, test_of, text_box, text_read, timed_value, unlike, whole_text, written,
 };
 #[cfg(verus_keep_ghost)]
 use super::{
@@ -45,6 +46,8 @@ use opentide_semantics::env::{Fate, Stop, each};
 use opentide_semantics::json::Json;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::cast;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::test::said;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{contains, digits_at, find, fold, read_number, split, starts};
 #[cfg(verus_keep_ghost)]
@@ -372,6 +375,7 @@ proof fn lemma_compare_test(q: Asked, e: Expr, op: Text, x: Expr, y: Expr)
         !guessed(q, x),
         text_operator(op) is None,
         op != "matches regex"@,
+        !(super::values::equality(op) && type_of(q, x) == Type::Dyn && type_of(q, y) == Type::Dyn),
     ensures
         test(q, e) == compared_to(
             q,
@@ -411,7 +415,8 @@ proof fn lemma_text_test(q: Asked, e: Expr, op: Text, x: Expr, y: Expr)
 /// An operator on two strings, of a text to look for in ASCII or as written.
 proof fn lemma_on_strings(q: Asked, op: Text, s: Text, v: Text, needle: Option<Value>)
     requires
-        text_operator(op) matches Some((looked, cs, negated)) && (cs || ascii_text(v)),
+        text_operator(op) matches Some((looked, cs, negated)) && (cs || (ascii_text(v)
+            && needle is Some)),
     ensures
         ({
             let (looked, cs, negated) = text_operator(op)->0;
@@ -575,6 +580,13 @@ proof fn lemma_null_is_in_nothing(q: Asked, e: Expr, x: Expr, five: Expr, null: 
     lemma_operators();
     lemma_compared(q, "=="@, Value::Missing, Type::Long, Value::Int(5), Type::Long);
     lemma_compared(q, "=="@, Value::Missing, Type::Long, Value::Missing, Type::Int);
+    // The null `int` is also read as a `long` while translating.
+    lemma_compared(q, "=="@, Value::Missing, Type::Long, Value::Missing, Type::Long);
+    let null_left = just(Value::Missing);
+    assert(equals_member(q, null_left, Type::Long, constant(q, x), list[0]) =~= only(Truth::False));
+    assert(equals_member(q, null_left, Type::Long, constant(q, x), list[1]) =~= only(
+        Truth::Unknown,
+    ));
     lemma_two(Truth::False, Truth::Unknown);
     assert(seq![Truth::False, Truth::Unknown].contains(Truth::Unknown)) by {
         assert(seq![Truth::False, Truth::Unknown][1] == Truth::Unknown);
@@ -1622,6 +1634,12 @@ proof fn lemma_names()
         "tolong"@ != "todecimal"@,
         !super::calls::is_parse_json("tostring"@),
         !super::calls::is_parse_json("tolong"@),
+        "isnull"@ != "abs"@,
+        "isnotnull"@ != "abs"@,
+        "isempty"@ != "abs"@,
+        "iff"@ != "abs"@,
+        "case"@ != "abs"@,
+        "coalesce"@ != "abs"@,
         super::calls::conversion_target("isnull"@) is None,
         !super::calls::is_parse_json("isnull"@),
         super::calls::conversion_target("isnotnull"@) is None,
@@ -1665,6 +1683,7 @@ proof fn lemma_names()
         "coalesce"@ != "iif"@,
         "coalesce"@ != "case"@,
 {
+    reveal_strlit("abs");
     reveal_strlit("tostring");
     reveal_strlit("toint");
     reveal_strlit("tolong");
@@ -2586,6 +2605,119 @@ proof fn lemma_null_in_a_table(q: Asked)
     reveal_with_fuel(spread_all, 2);
     let null = seq![Ok::<Value, Stop>(Value::Missing)];
     assert(null.drop_last() =~= Seq::<Fate<Value>>::empty());
+}
+
+// ------------------------------------------------------------------ Kusto's later answers
+/// A null constant is null as a `bool`, a `bool` of a `dynamic` is "true" and
+/// one of a `bool` "True", a whole number has its digits, and a text too short
+/// for a `guid` is null as one.
+proof fn lemma_constants_read(q: Asked)
+    ensures
+        read_constant(Type::Long, Type::Bool, Value::Missing) == Some(Value::Missing),
+        read_constant(Type::Dyn, Type::Str, Value::Bool(true)) == Some(Value::Str("true"@)),
+        read_constant(Type::Bool, Type::Str, Value::Bool(true)) == Some(Value::Str("True"@)),
+        read_constant(Type::Long, Type::Str, Value::Int(5)) == Some(Value::Str(whole_text(5))),
+        read_constant(Type::Dyn, Type::Guid, Value::Str(seq!['a'])) == Some(Value::Missing),
+{
+}
+
+/// Beside an `int` a `dynamic`, a `real` and a text are read as a `long`.
+proof fn lemma_beside_an_int(q: Asked, a: Comes, b: Comes)
+    ensures
+        brought(q, true, a, Type::Dyn, b, Type::Int) == Some(
+            (converted(q, a, Type::Dyn, Type::Long), b),
+        ),
+        brought(q, true, a, Type::Int, b, Type::Real) == Some(
+            (a, converted(q, b, Type::Real, Type::Long)),
+        ),
+        brought(q, true, a, Type::Int, b, Type::Str) == Some(
+            (a, converted(q, b, Type::Str, Type::Long)),
+        ),
+{
+}
+
+/// Beside a time a whole number counts its ticks from either side, and a
+/// `real` at the right of one with its fraction cut.
+proof fn lemma_ticks_beside_times(q: Asked, a: Comes, b: Comes)
+    ensures
+        brought(q, true, a, Type::Long, b, Type::Span) == Some(
+            (converted(q, a, Type::Long, Type::Span), b),
+        ),
+        brought(q, true, a, Type::Span, b, Type::Real) matches Some((x, y)) && x == a,
+        real_ticks(Value::Missing, Type::Span) == Value::Missing,
+{
+}
+
+/// `==` of two `dynamic`s is refused, so anything is said of it.
+proof fn lemma_two_dynamics_refused(q: Asked, e: Expr, x: Expr, y: Expr, t: Fate<Truth>)
+    requires
+        compares(e, "=="@, x, y),
+        !(x.says is Star) && !(y.says is Star),
+        type_of(q, x) == Type::Dyn,
+        type_of(q, y) == Type::Dyn,
+    ensures
+        test(q, e)(t),
+{
+    lemma_operators();
+    reveal_with_fuel(test, 2);
+    reveal_with_fuel(shaped, 2);
+}
+
+/// Of a needle that is not written, simple folding may be taken as well as
+/// ASCII folding.
+proof fn lemma_any_folding(q: Asked, s: Text, v: Text)
+    ensures
+        of_needle(q, Looked::Contains, false, false, just(Value::Str(s)), just(Value::Str(v)))(
+            Ok(said(held(q, Looked::Contains, Case::Simple, s, v))),
+        ),
+{
+    lemma_both(
+        Value::Str(s),
+        Value::Str(v),
+        |x: Value, y: Value| any_folding(q, Looked::Contains, text_of(x), text_of(y)),
+    );
+}
+
+/// `startswith` reads of a `dynamic` what `tostring` gives.
+proof fn lemma_start_of_a_dynamic(q: Asked, x: Comes, needle: Option<Value>)
+    ensures
+        read_loose(q, x, Looked::Starts, needle) == converted(q, x, Type::Dyn, Type::Str),
+{
+}
+
+/// `substring` from a null start is "".
+proof fn lemma_substring_of_null(s: Text)
+    ensures
+        substring(just(Value::Str(s)), seq![just(Value::Str(s)), just(Value::Missing)])(
+            Ok(Value::Str(Seq::empty())),
+        ),
+{
+    let cut = substring(just(Value::Str(s)), seq![just(Value::Str(s)), just(Value::Missing)]);
+    assert(just(Value::Str(s))(Ok::<Value, Stop>(Value::Str(s))));
+    assert(just(Value::Missing)(Ok::<Value, Stop>(Value::Missing)));
+    assert(cut(Ok(Value::Str(Seq::empty()))));
+}
+
+/// `-x` of an `int` that the query does not settle is a `long`.
+proof fn lemma_minus_an_int(q: Asked, e: Expr, x: Expr)
+    requires
+        e.says matches Says::Minus(a) && *a == x,
+        type_of(q, x) == Type::Int,
+        constant(q, x) is None,
+    ensures
+        type_of(q, e) == Type::Long,
+{
+    reveal_with_fuel(type_of, 2);
+}
+
+/// The box of a function that gives a text may be "" where it is null.
+proof fn lemma_null_box_of_a_text(q: Asked, name: Text, args: Seq<Comes>)
+    requires
+        by_box(q, name, args)(Ok(Value::Missing)),
+    ensures
+        text_box(q, name, args)(Ok(Value::Str(Seq::empty()))),
+{
+    assert(by_box(q, name, args)(Ok::<Value, Stop>(Value::Missing)));
 }
 
 } // verus!

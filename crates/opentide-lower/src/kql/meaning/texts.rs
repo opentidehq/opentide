@@ -3,8 +3,8 @@
 use super::super::types::Type;
 #[cfg(verus_keep_ghost)]
 use super::values::{
-    anything_said, bool_text, both_of, by_box, by_row, compared_to, converted, nonzero, test_of,
-    unlike,
+    anything_said, bool_text, both_of, by_box, by_row, compared_to, converted, either, nonzero,
+    test_of, unlike,
 };
 #[cfg(verus_keep_ghost)]
 use super::{Asked, Tabled, kept_as, loose, number_type, read, whole_type};
@@ -138,19 +138,31 @@ pub(in crate::kql) open spec fn ascii_text(s: Text) -> bool {
     forall|i: int| 0 <= i < s.len() ==> (#[trigger] s[i] as u32) < 128
 }
 
+/// What any of the foldings of letter case says: A to Z, each letter to its
+/// small one, or both texts made small.
+pub(in crate::kql) open spec fn any_folding(q: Asked, looked: Looked, s: Text, v: Text) -> May {
+    |t: Fate<Truth>|
+        {
+            ||| t == Ok::<Truth, Stop>(said(held(q, looked, Case::Ascii, s, v)))
+            ||| t == Ok::<Truth, Stop>(said(held(q, looked, Case::Simple, s, v)))
+            ||| t == Ok::<Truth, Stop>(
+                said(
+                    held(q, looked, Case::Exact, unicode_lower(s, false), unicode_lower(v, false)),
+                ),
+            )
+        }
+}
+
 /// "Fold A to Z when the text looked for is ASCII, else each letter to its
-/// small one; where the two differ, the case is open."
+/// small one; where the two differ, the case is open." That is so of a needle
+/// that the query writes.
 pub(in crate::kql) open spec fn cased(q: Asked, looked: Looked, cs: bool, s: Text, v: Text) -> May {
     if cs {
         only(said(held(q, looked, Case::Exact, s, v)))
     } else if ascii_text(v) {
         only(said(held(q, looked, Case::Ascii, s, v)))
     } else {
-        |t: Fate<Truth>|
-            t == Ok::<Truth, Stop>(said(held(q, looked, Case::Simple, s, v))) || t == Ok::<
-                Truth,
-                Stop,
-            >(said(held(q, looked, Case::Exact, unicode_lower(s, false), unicode_lower(v, false))))
+        any_folding(q, looked, s, v)
     }
 }
 
@@ -173,6 +185,24 @@ pub(in crate::kql) open spec fn of_texts(
     both_of(a, b, |x: Value, y: Value| cased(q, looked, cs, text_of(x), text_of(y)))
 }
 
+/// [`of_texts`], where the needle may be none that the query writes. As
+/// measured, Kusto is not of one mind outside ASCII about one of a column, so
+/// then any of the foldings is meant, also for an ASCII needle.
+pub(in crate::kql) open spec fn of_needle(
+    q: Asked,
+    looked: Looked,
+    cs: bool,
+    written: bool,
+    a: Comes,
+    b: Comes,
+) -> May {
+    if written || cs {
+        of_texts(q, looked, cs, a, b)
+    } else {
+        both_of(a, b, |x: Value, y: Value| any_folding(q, looked, text_of(x), text_of(y)))
+    }
+}
+
 /// What an absent `dynamic` answers without being read as a text, as measured:
 /// it has no word and no part, while its start and its end are those of "".
 pub(in crate::kql) open spec fn absent_dynamic(looked: Looked) -> Option<bool> {
@@ -192,25 +222,24 @@ pub(in crate::kql) open spec fn letters_only(c: Option<Value>) -> bool {
     }
 }
 
-/// The text that an operator reads of a `dynamic`: what it is converted to for
-/// an equality; else what a search reads, "the JSON of a list or a bag" for a
-/// part that is a word of letters. As measured, `has "k"` and `contains "k"`
-/// of `{"k":"v"}` are true and `startswith "{"` too, while
-/// `contains "\"k\":\"v\""` is false: what the JSON looks like inside is the
-/// row's box.
+/// The text that an operator reads of a `dynamic`. As measured, `==`, `=~`,
+/// `startswith` and `endswith` read what `tostring` gives. `has…` and
+/// `contains` read a text of the leaves: of `{"k":"abc def"}` `contains "c d"`
+/// and `has "k"` are true and `contains "\"k\""` false. For `contains` of a
+/// word of letters either row of a search may be taken.
 pub(in crate::kql) open spec fn read_loose(
     q: Asked,
     x: Comes,
     looked: Looked,
     needle: Option<Value>,
 ) -> Comes {
-    let part = !(looked is Equal) && !(looked is Word);
-    if looked is Equal {
+    let other = by_row(q, "conversion"@, "dynamic::search::other"@, seq![x]);
+    if looked is Equal || looked is Starts || looked is Ends {
         converted(q, x, Type::Dyn, Type::Str)
-    } else if part && letters_only(needle) {
-        by_row(q, "conversion"@, "dynamic::search"@, seq![x])
+    } else if looked is Contains && letters_only(needle) {
+        either(by_row(q, "conversion"@, "dynamic::search"@, seq![x]), other)
     } else {
-        by_row(q, "conversion"@, "dynamic::search::other"@, seq![x])
+        other
     }
 }
 
@@ -232,10 +261,11 @@ pub(in crate::kql) open spec fn text_test(
             |x: Value|
                 |t: Fate<Truth>|
                     {
-                        let read = of_texts(
+                        let read = of_needle(
                             q,
                             looked,
                             cs,
+                            needle is Some,
                             read_loose(q, just(x), looked, needle),
                             wanted,
                         );
@@ -244,10 +274,11 @@ pub(in crate::kql) open spec fn text_test(
                                 said(absent_dynamic(looked)->0),
                             )
                             // A column of no known type may be an absent string.
-                            ||| tl == Type::Unknown && of_texts(
+                            ||| tl == Type::Unknown && of_needle(
                                 q,
                                 looked,
                                 cs,
+                                needle is Some,
                                 just(Value::Str(Seq::empty())),
                                 wanted,
                             )(t)
@@ -257,7 +288,7 @@ pub(in crate::kql) open spec fn text_test(
                     },
         )
     } else {
-        of_texts(q, looked, cs, converted(q, left, tl, Type::Str), wanted)
+        of_needle(q, looked, cs, needle is Some, converted(q, left, tl, Type::Str), wanted)
     }
 }
 
