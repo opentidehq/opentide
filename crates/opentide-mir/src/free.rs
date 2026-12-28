@@ -205,7 +205,7 @@ fn add_not_given<'a>(
         forall|n: formal::Name| #[trigger] holds(final(names)@, n)
             <==> holds(old(names)@, n) || lacks(formal_m, by_name(*plans, free@), part_of(root), *found, n),
 )]
-fn add_lacked<'a>(
+pub(crate) fn add_lacked<'a>(
     names: &mut Vec<Name<'a>>,
     plans: &Vec<(String, Plan)>,
     once: &Vec<String>,

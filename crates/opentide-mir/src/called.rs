@@ -45,7 +45,7 @@ use crate::module::{CaptureGroup, Choice, Function};
 use crate::option::{amount, limit, limit_if, name, word};
 use crate::parsed::parse;
 use crate::printed::{Layout, format_number};
-use crate::read::read_within;
+use crate::read::{Why, read_text};
 use crate::remains::{bin, modulo};
 use crate::sized::{Bits, absolute, bits, ceil, floor, power, round, whole};
 use crate::sums::list_sum;
@@ -596,8 +596,8 @@ fn index_of(v: &Value, what: &Value) -> Value {
 )]
 fn as_json(v: &Value) -> Result<Option<Value>, Ended> {
     let read = match as_text(v) {
-        Some(text) => read_within(text.as_str()),
-        None => read_within(""),
+        Some(text) => read_text(text.as_str()),
+        None => read_text(""),
     };
     proof! {
         reveal_strlit("");
@@ -605,7 +605,7 @@ fn as_json(v: &Value) -> Result<Option<Value>, Ended> {
     }
     match read {
         Ok(j) => Ok(parse(&j)),
-        Err(wrong) if wrong.deep => Err(Ended::Lacks(Lacks::Depth)),
+        Err(wrong) if matches!(wrong.why, Why::TooDeep) => Err(Ended::Lacks(Lacks::Depth)),
         Err(_) => Ok(None),
     }
 }
