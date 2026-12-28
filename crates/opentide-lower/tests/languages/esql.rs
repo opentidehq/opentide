@@ -408,20 +408,33 @@ fn a_key_with_parameters_is_repeated_beside_the_aggregates() {
     assert!(module.contains(&key), "{module}");
 }
 
-/// The engine makes one `IN` of the comparisons of one operand in an `OR`, so a
-/// comparison in such an operand is not read in another letter case, however it
-/// is written there.
+/// The engine makes one `IN` of the tests of one casing for two texts in an
+/// `OR`, and computes the casing. It rewrites a comparison wherever it stands,
+/// so one within another operand of several is read as it is read alone.
 #[test]
-fn a_comparison_within_one_of_several_of_an_operand_is_not_recased() {
-    for asked in [
-        "TO_LOWER(y) == \"A\"",
-        "NOT TO_LOWER(y) == \"A\"",
-        "TO_LOWER(y) IN (\"A\")",
+fn an_or_computes_a_casing_that_it_tests_for_two_texts() {
+    for (query, computed) in [
+        (r#"TO_LOWER(y) == "a" OR TO_LOWER(y) == "b""#, true),
+        (r#"TO_LOWER(y) IN ("a") OR "b" == TO_LOWER(y)"#, true),
+        (
+            r#"TO_LOWER(y) LIKE "a" OR TO_LOWER(y) RLIKE ("b", "b")"#,
+            true,
+        ),
+        (r#"TO_LOWER(y) IN ("a", "b") OR TO_LOWER(y) == "a""#, true),
+        (r#"TO_LOWER(y) == "a" OR TO_LOWER(y) == "a""#, false),
+        (r#"TO_LOWER(y) == "a" OR TO_UPPER(y) == "B""#, false),
+        (
+            r#"CASE(TO_LOWER(y) == "A", 1, 0) == 1 OR CASE(TO_LOWER(y) == "A", 1, 0) == 2"#,
+            false,
+        ),
     ] {
-        let of = format!("CASE({asked}, 1, 0)");
-        let query = format!("FROM t | WHERE {of} == 1 OR {of} == 2");
+        let query = format!("FROM t | WHERE {query}");
         let module = lower(&query, Context::default()).unwrap().module.write();
-        assert!(module.contains(r#""call":"lower""#), "{query}: {module}");
+        assert_eq!(
+            module.contains(r#""call":"lower""#),
+            computed,
+            "{query}: {module}"
+        );
     }
 }
 

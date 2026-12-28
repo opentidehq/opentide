@@ -183,23 +183,25 @@ impl Lower<'_> {
         r
     }
 
-    /// Whether another part of an `OR` compares the same operand with a literal.
+    /// Whether a part of an `OR` tests a casing for one text and another part
+    /// tests it for another: the engine makes one `IN` of the two
+    /// (`CombineDisjunctions.java`), and computes the casing.
     // unproved(pending #5242)
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn shares(&self, part: &Expr, parts: &[Expr]) -> bool {
-        let Some(own) = equated(part) else {
+        let Some((own, text)) = self.tested(part) else {
             return false;
         };
-        let mut found = false;
+        if text.len() != 1 {
+            return false;
+        }
         let mut i = 0;
         while i < parts.len() {
-            if let Some(other) = equated(&parts[i])
+            if let Some((other, texts)) = self.tested(&parts[i])
                 && same(self.text, own, other)
+                && has_other(&texts, &text[0])
             {
-                if found {
-                    return true;
-                }
-                found = true;
+                return true;
             }
             i += 1;
         }
@@ -385,13 +387,17 @@ pub(super) fn turned(operator: Compare) -> Compare {
     }
 }
 
-/// The operand that a part compares with a literal by `==`.
+/// Whether one of some texts is not this one.
 // unproved(pending #5242)
-fn equated(part: &Expr) -> Option<&Expr> {
-    match against(part) {
-        Some((of, Compare::Eq, _)) => Some(of),
-        _ => None,
+fn has_other(texts: &[String], text: &str) -> bool {
+    let mut i = 0;
+    while i < texts.len() {
+        if texts[i] != text {
+            return true;
+        }
+        i += 1;
     }
+    false
 }
 
 /// `true` or `false`, as a literal that others follow.

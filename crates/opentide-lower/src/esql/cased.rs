@@ -43,6 +43,39 @@ impl Lower<'_> {
         }
     }
 
+    /// The call of `TO_LOWER` or `TO_UPPER` that a part of an `OR` tests for
+    /// equality, and the texts: `==`, `IN`, and patterns that are each one same
+    /// text, which the engine writes as `==` before any other rule
+    /// (`ReplaceRegexMatch.java`).
+    // unproved(pending #5242)
+    pub(super) fn tested<'e>(&self, part: &'e Expr) -> Option<(&'e Expr, Vec<String>)> {
+        match &part.says {
+            Says::Compare(Compare::Eq, left, right) => {
+                if self.cased(left).is_some()
+                    && let Some(text) = self.string(right)
+                {
+                    return Some((left, vec![text]));
+                }
+                if self.cased(right).is_some()
+                    && let Some(text) = self.string(left)
+                {
+                    return Some((right, vec![text]));
+                }
+                None
+            }
+            Says::In(of, false, values) => {
+                self.cased(of)?;
+                Some((of, self.strings(values)?))
+            }
+            Says::Like(like) if !like.is_not => {
+                self.cased(&like.of)?;
+                let text = one_plain(&self.strings(&like.patterns)?, like.is_regex)?;
+                Some((&like.of, vec![text]))
+            }
+            _ => None,
+        }
+    }
+
     /// `TO_LOWER(x) == "a"`, which the engine does not compute: it compares
     /// `x` and ignores the letter case of ASCII, and where the text is in the
     /// other case it answers without a comparison: `==` is false, and `!=`, which
@@ -213,6 +246,10 @@ impl Lower<'_> {
         stands: Stands,
     ) -> Option<Predicate> {
         let patterns = patterns?;
+        // An `IN` of several texts computes the call.
+        if stands.several && one_plain(patterns, like.is_regex).is_some() {
+            return None;
+        }
         let (read, lower) = self.cased(&like.of)?;
         self.like_in_case(read, lower, patterns, like, under_not, stands)
     }
@@ -268,6 +305,23 @@ impl Lower<'_> {
         };
         Some(if negated { of.negated() } else { of })
     }
+}
+
+/// The one text that each of some patterns is, where each is that same text of
+/// itself.
+// unproved(pending #5242)
+fn one_plain(patterns: &[String], regex: bool) -> Option<String> {
+    if patterns.is_empty() || !is_plain(&patterns[0], regex) {
+        return None;
+    }
+    let mut i = 1;
+    while i < patterns.len() {
+        if patterns[i] != patterns[0] {
+            return None;
+        }
+        i += 1;
+    }
+    Some(patterns[0].clone())
 }
 
 /// The patterns that are in the case that the call puts a text in.
