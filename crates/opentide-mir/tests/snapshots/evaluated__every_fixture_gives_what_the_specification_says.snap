@@ -5,9 +5,6 @@ expression: "said.join(\"\\n\")"
 aggregates rows: lacks RealFunction
 angles rows: lacks RealFunction
 arguments-converted rows: lacks RealFunction
-box-answer-lacks-a-column rows: gives ["[\"e1\"] {\"a\":1,\"n\":2,\"risk\":9}"], not ["[\"e1\"] {\"a\":1,\"risk\":9}"]
-box-each-row-answers-null rows: gives ["[\"e1\"] {\"a\":1,\"n\":2}"], not ["[\"e1\"] {\"a\":1}"]
-box-table-answer-columns rows: gives ["[\"e1\"] {\"a\":2,\"other\":3,\"risk\":9}"], not ["[\"e1\"] {\"a\":2,\"risk\":9}"]
 fill-step-of-the-other-kind rows: gives ["[\"a\"] {\"from\":0,\"v\":1}", "[\"a\"] {\"from\":1,\"v\":1}", "[] {\"from\":0,\"v\":0}", "[] {\"from\":1,\"v\":\"2026-01-01T12:00:00Z\"}"], not ["[\"a\"] {\"from\":0,\"v\":1}", "[\"a\"] {\"from\":1,\"v\":1}"]
 functions-bits-and-lists rows: lacks RealFunction
 open-any-duration rows: lacks fit window

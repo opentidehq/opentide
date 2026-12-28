@@ -310,6 +310,62 @@ fn a_group_and_a_payload_show_whole_numbers_as_ints() {
     assert_eq!(shows("row", group), want);
 }
 
+/// What a box over the events gives, where no fixture of the specification says
+/// it: what is wrong with `want` as its rows.
+fn boxed(node: Json, events: Json, answers: Json, want: &Json) -> Option<String> {
+    let module = json!({"mir": "1.0", "language": "test", "profile": "test/1",
+        "plans": {"main": node}, "alert": null});
+    let fixture = json!({"trace": {"now": "2026-01-01T12:00:00Z", "events": events}});
+    let env = environment(
+        &json!({"boxes": {"score": answers}}),
+        &json!({}),
+        Picks::First,
+    );
+    wrong(&module, &fixture, want, true, &env)
+}
+
+/// An event with these columns.
+fn event(id: &str, fields: Json) -> Json {
+    json!({"id": id, "source": "events", "time": "2026-01-01T11:00:00Z", "fields": fields})
+}
+
+/// "A row keeps its columns and its events and gains `sets`, of which one that
+/// the answer lacks is `missing`, and `some` may leave rows out."
+#[test]
+fn a_box_over_some_rows_leaves_missing_what_the_answer_lacks() {
+    let node = json!({"node": "box", "box": "score", "why": "closed", "rows": "some",
+        "args": [{"field": "a"}], "sets": ["n", "risk"],
+        "inputs": [{"node": "source", "name": "events"}]});
+    let events = json!([
+        event("e1", json!({"a": 1, "n": 2})),
+        event("e2", json!({"a": 2, "n": 3})),
+    ]);
+    // `a` is not in `sets`, so the answer's is not in the table.
+    let answers = json!({"cases": [{"args": [1], "gives": {"risk": 9, "a": 7}}], "else": null});
+    let want = json!([{"events": ["e1"], "columns": {"a": 1, "risk": 9}}]);
+    assert_eq!(boxed(node, events, answers, &want), None);
+}
+
+/// "An answer's other columns are not in the table, except with `rows: any`
+/// those that a row of its inputs has."
+#[test]
+fn a_box_over_a_table_keeps_the_columns_that_a_row_of_its_input_has() {
+    // `gone` is `null` in the events and `hollow` is set to what no row has, so
+    // no row has either of them.
+    let node = json!({"node": "box", "box": "score", "why": "closed", "rows": "any",
+        "sets": ["risk"],
+        "inputs": [{"node": "map", "input": {"node": "source", "name": "events"},
+            "set": [["hollow", {"field": "nothing"}]]}]});
+    let events = json!([
+        event("e1", json!({"a": 1, "gone": null})),
+        event("e2", json!({"b": 2, "gone": null})),
+    ]);
+    let answers =
+        json!({"else": [{"risk": 9, "a": 5, "b": 6, "gone": 7, "hollow": 8, "other": 3}]});
+    let want = json!([{"events": ["e1", "e2"], "columns": {"a": 5, "b": 6, "risk": 9}}]);
+    assert_eq!(boxed(node, events, answers, &want), None);
+}
+
 /// What a `sequence` finds, where no fixture of the specification says it. Each
 /// of these fails when its sentence of the definition is changed.
 mod sequences {
