@@ -3442,6 +3442,481 @@ pub(in crate::spl) proof fn lemma_compared_holds(
     lemma_compared_means(on, name, sign, of, written, negated);
 }
 
+// ---- A test with several values, one of which is enough
+/// Whether one of the values of a field and one of those given compare as true.
+pub open spec fn some_meet(
+    e: Env,
+    own: Map<Text, Text>,
+    p: means::Test,
+    u: Held,
+    bs: Seq<Held>,
+) -> bool {
+    exists|i: int, k: int|
+        0 <= i < listed(one(u)).len() && 0 <= k < bs.len() && #[trigger] compare(
+            e,
+            own,
+            p,
+            listed(one(u))[i],
+            bs[k],
+        ) is True
+}
+
+/// [`lemma_one_test`] with a list of values.
+proof fn lemma_some_test(
+    w: World,
+    at: Scope,
+    j: formal::Json,
+    first: formal::Json,
+    of: Term,
+    given: Seq<Term>,
+    op: Op,
+    means_op: means::Op,
+    case: Case,
+    to: As,
+    u: Held,
+    bs: Seq<Held>,
+)
+    requires
+        crate::made::compares(
+            first,
+            of.formal(),
+            op,
+            crate::made::each(given),
+            Truth::False.formal(),
+        ),
+        put_in(first, "as"@, to.formal(), j),
+        forall|o: means::Op| #[trigger] crate::made::op_says(op, o) ==> o == means_op,
+        forall|c: means::Choice<Case>| #[trigger]
+            crate::made::case_says(op, c) ==> c == means::Choice::Set(case),
+        worth(w, of, at, u),
+        given.len() == bs.len(),
+        bs.len() > 0,
+        forall|k: int|
+            0 <= k < bs.len() ==> worth(w, #[trigger] given[k], at, bs[k]) && !(bs[k] is List)
+                && !(bs[k] is Missing),
+    ensures
+        says_when(
+            w,
+            j,
+            at,
+            some_meet(w.env, w.module.tokenizers, asking(means_op, case, Some(to)), u, bs),
+        ),
+{
+    letters!["match" "as" "elements" "negated" "both_missing"];
+    lemma_plain_options(first, of.formal(), op, crate::made::each(given), Truth::False.formal());
+    lemma_converts(first, first, None, to, j);
+    let how = plainly(Some(to), false);
+    let (e, own) = (w.env, w.module.tokenizers);
+    let asked = asking(means_op, case, Some(to));
+    let holds = some_meet(e, own, asked, u, bs);
+    assert forall|k: int| 0 <= k < bs.len() implies !(#[trigger] bs[k] is List) && !(bs[k] is Missing) by {
+        assert(worth(w, given[k], at, bs[k]));
+    }
+    assert forall|p: means::Predicate| #[trigger] says(j, p) implies tells(w, p, at, holds) by {
+        lemma_test(first, j, of.formal(), op, crate::made::each(given), Truth::False.formal(), p);
+        Truth::False.lemma_reads();
+        to.lemma_reads();
+        let t = p->Test_0;
+        let all = crate::made::each(given)->List_0;
+        assert(all.len() == given.len() && t.values.len() == given.len());
+        assert forall|k: int| 0 <= k < given.len() implies says_term(
+            (#[trigger] given[k]).formal(),
+            t.values[k],
+        ) by {
+            assert(all[k] == given[k].formal());
+        }
+        assert(made_so(p, of, op, given, how));
+        lemma_made_so_tells(w, p, of, op, given, how, at, u, bs);
+        lemma_some_passes(e, own, means_op, case, to, u, bs);
+    }
+}
+
+proof fn lemma_some_passes(
+    e: Env,
+    own: Map<Text, Text>,
+    op: means::Op,
+    case: Case,
+    to: As,
+    u: Held,
+    bs: Seq<Held>,
+)
+    requires
+        bs.len() > 0,
+        forall|k: int| 0 <= k < bs.len() ==> !(#[trigger] bs[k] is List) && !(bs[k] is Missing),
+    ensures
+        passes(e, own, op, case, plainly(Some(to), false), u, bs) == some_meet(
+            e,
+            own,
+            asking(op, case, Some(to)),
+            u,
+            bs,
+        ),
+{
+    let how = plainly(Some(to), false);
+    let all = listed(one(u));
+    lemma_compared(bs);
+    assert(crate::tested::against(bs) =~= bs);
+    assert(!exists|k: int| 0 <= k < bs.len() && (#[trigger] bs[k]) is Missing);
+    assert(passes(e, own, op, case, how, u, bs) == comes_to(e, own, op, case, how, u, bs, true));
+    let asked = asking(op, case, Some(to));
+    assert forall|i: int| 0 <= i < all.len() implies #[trigger] beside(
+        e,
+        own,
+        op,
+        case,
+        Some(to),
+        all[i],
+        bs,
+        true,
+        false,
+    ) == exists|k: int| 0 <= k < bs.len() && compare(e, own, asked, all[i], #[trigger] bs[k]) is True by {
+        if beside(e, own, op, case, Some(to), all[i], bs, true, false) {
+            let k = choose|k: int|
+                0 <= k < bs.len() && decided(e, own, op, case, Some(to), all[i], #[trigger] bs[k], true);
+            assert(compare(e, own, asked, all[i], bs[k]) is True);
+        }
+        if exists|k: int| 0 <= k < bs.len() && compare(e, own, asked, all[i], #[trigger] bs[k]) is True {
+            let k = choose|k: int|
+                0 <= k < bs.len() && compare(e, own, asked, all[i], #[trigger] bs[k]) is True;
+            assert(decided(e, own, op, case, Some(to), all[i], bs[k], true));
+        }
+    }
+    if some_meet(e, own, asked, u, bs) {
+        let (i, k) = choose|i: int, k: int|
+            0 <= i < all.len() && 0 <= k < bs.len() && #[trigger] compare(e, own, asked, all[i], bs[k]) is True;
+        assert(beside(e, own, op, case, Some(to), all[i], bs, true, false));
+    }
+}
+
+/// Whether a value of a field is one of these texts.
+pub open spec fn any_text(u: Held, ts: Seq<Text>) -> bool {
+    exists|i: int, k: int|
+        0 <= i < listed(one(u)).len() && 0 <= k < ts.len() && #[trigger] text_same(
+            listed(one(u))[i],
+            ts[k],
+        )
+}
+
+/// Whether a value of a field is one of these numbers.
+pub open spec fn any_number(u: Held, ns: Seq<Held>) -> bool {
+    exists|i: int, k: int|
+        0 <= i < listed(one(u)).len() && 0 <= k < ns.len() && #[trigger] number_same(
+            listed(one(u))[i],
+            ns[k],
+        )
+}
+
+/// Whether a value of a field is like one of these patterns of `*`.
+pub open spec fn any_glob(u: Held, gs: Seq<Text>) -> bool {
+    exists|i: int, k: int|
+        0 <= i < listed(one(u)).len() && 0 <= k < gs.len() && #[trigger] glob_same(
+            listed(one(u))[i],
+            gs[k],
+        )
+}
+
+/// The test of the texts of an `IN`.
+pub(super) proof fn lemma_texts(
+    w: World,
+    at: Scope,
+    j: formal::Json,
+    first: formal::Json,
+    of: Term,
+    given: Seq<Term>,
+    op: Op,
+    u: Held,
+    ts: Seq<Text>,
+)
+    requires
+        crate::made::compares(first, of.formal(), op, crate::made::each(given), Truth::False.formal()),
+        put_in(first, "as"@, As::Str.formal(), j),
+        op matches Op::Eq(Some(c)) && c.formal() == Case::Ascii.formal(),
+        worth(w, of, at, u),
+        given.len() == ts.len(),
+        ts.len() > 0,
+        forall|k: int| 0 <= k < ts.len() ==> worth(w, #[trigger] given[k], at, Held::Str(ts[k])),
+    ensures
+        says_when(w, j, at, any_text(u, ts)),
+{
+    hide(compare);
+    hide(compared_with);
+    let bs = Seq::new(ts.len(), |k: int| Held::Str(ts[k]));
+    let p = asking(means::Op::Eq, Case::Ascii, Some(As::Str));
+    let (e, own) = (w.env, w.module.tokenizers);
+    let all = listed(one(u));
+    lemma_same_op(op);
+    assert forall|k: int| 0 <= k < bs.len() implies worth(w, #[trigger] given[k], at, bs[k]) && !(
+    bs[k] is List) && !(bs[k] is Missing) by {
+        assert(worth(w, given[k], at, Held::Str(ts[k])));
+    }
+    lemma_some_test(w, at, j, first, of, given, op, means::Op::Eq, Case::Ascii, As::Str, u, bs);
+    assert(some_meet(e, own, p, u, bs) == any_text(u, ts)) by {
+        if some_meet(e, own, p, u, bs) {
+            let (i, k) = choose|i: int, k: int|
+                0 <= i < all.len() && 0 <= k < bs.len() && #[trigger] compare(e, own, p, all[i], bs[k]) is True;
+            lemma_compare_text(e, own, all[i], ts[k]);
+            assert(text_same(all[i], ts[k]));
+        }
+        if any_text(u, ts) {
+            let (i, k) = choose|i: int, k: int|
+                0 <= i < all.len() && 0 <= k < ts.len() && #[trigger] text_same(all[i], ts[k]);
+            lemma_compare_text(e, own, all[i], ts[k]);
+            assert(compare(e, own, p, all[i], bs[k]) is True);
+        }
+    }
+}
+
+/// The test of the numbers of an `IN`.
+pub(super) proof fn lemma_numbers(
+    w: World,
+    at: Scope,
+    j: formal::Json,
+    first: formal::Json,
+    of: Term,
+    given: Seq<Term>,
+    op: Op,
+    u: Held,
+    ns: Seq<Held>,
+)
+    requires
+        crate::made::compares(first, of.formal(), op, crate::made::each(given), Truth::False.formal()),
+        put_in(first, "as"@, As::Auto.formal(), j),
+        op matches Op::Eq(Some(c)) && c.formal() == Case::Ascii.formal(),
+        worth(w, of, at, u),
+        given.len() == ns.len(),
+        ns.len() > 0,
+        forall|k: int|
+            0 <= k < ns.len() ==> worth(w, #[trigger] given[k], at, ns[k]) && (ns[k] is Int || ns[k] is Real),
+    ensures
+        says_when(w, j, at, any_number(u, ns)),
+{
+    hide(compare);
+    hide(compared_with);
+    let p = asking(means::Op::Eq, Case::Ascii, Some(As::Auto));
+    let (e, own) = (w.env, w.module.tokenizers);
+    let all = listed(one(u));
+    lemma_same_op(op);
+    lemma_some_test(w, at, j, first, of, given, op, means::Op::Eq, Case::Ascii, As::Auto, u, ns);
+    assert(some_meet(e, own, p, u, ns) == any_number(u, ns)) by {
+        if some_meet(e, own, p, u, ns) {
+            let (i, k) = choose|i: int, k: int|
+                0 <= i < all.len() && 0 <= k < ns.len() && #[trigger] compare(e, own, p, all[i], ns[k]) is True;
+            assert(worth(w, given[k], at, ns[k]));
+            lemma_compare_number(e, own, all[i], ns[k]);
+            assert(number_same(all[i], ns[k]));
+        }
+        if any_number(u, ns) {
+            let (i, k) = choose|i: int, k: int|
+                0 <= i < all.len() && 0 <= k < ns.len() && #[trigger] number_same(all[i], ns[k]);
+            assert(worth(w, given[k], at, ns[k]));
+            lemma_compare_number(e, own, all[i], ns[k]);
+            assert(compare(e, own, p, all[i], ns[k]) is True);
+        }
+    }
+}
+
+/// The test of the patterns of an `IN`.
+pub(super) proof fn lemma_globs(
+    w: World,
+    at: Scope,
+    j: formal::Json,
+    first: formal::Json,
+    of: Term,
+    given: Seq<Term>,
+    op: Op,
+    u: Held,
+    gs: Seq<Text>,
+)
+    requires
+        crate::made::compares(first, of.formal(), op, crate::made::each(given), Truth::False.formal()),
+        put_in(first, "as"@, As::Str.formal(), j),
+        op matches Op::Glob(c, wild) && c.formal() == Case::Ascii.formal() && wild
+            == Wildcards::Star,
+        worth(w, of, at, u),
+        given.len() == gs.len(),
+        gs.len() > 0,
+        forall|k: int|
+            0 <= k < gs.len() ==> worth(w, #[trigger] given[k], at, Held::Str(backslashed(gs[k]))),
+    ensures
+        says_when(w, j, at, any_glob(u, gs)),
+{
+    hide(compare);
+    hide(compared_with);
+    let bs = Seq::new(gs.len(), |k: int| Held::Str(backslashed(gs[k])));
+    let like = means::Op::Glob(means::Choice::Set(Wildcards::Star));
+    let p = asking(like, Case::Ascii, Some(As::Str));
+    let (e, own) = (w.env, w.module.tokenizers);
+    let all = listed(one(u));
+    lemma_like_op(op);
+    assert forall|k: int| 0 <= k < bs.len() implies worth(w, #[trigger] given[k], at, bs[k]) && !(
+    bs[k] is List) && !(bs[k] is Missing) by {
+        assert(worth(w, given[k], at, Held::Str(backslashed(gs[k]))));
+    }
+    lemma_some_test(w, at, j, first, of, given, op, like, Case::Ascii, As::Str, u, bs);
+    assert(some_meet(e, own, p, u, bs) == any_glob(u, gs)) by {
+        if some_meet(e, own, p, u, bs) {
+            let (i, k) = choose|i: int, k: int|
+                0 <= i < all.len() && 0 <= k < bs.len() && #[trigger] compare(e, own, p, all[i], bs[k]) is True;
+            lemma_compare_glob(e, own, all[i], gs[k]);
+            assert(glob_same(all[i], gs[k]));
+        }
+        if any_glob(u, gs) {
+            let (i, k) = choose|i: int, k: int|
+                0 <= i < all.len() && 0 <= k < gs.len() && #[trigger] glob_same(all[i], gs[k]);
+            lemma_compare_glob(e, own, all[i], gs[k]);
+            assert(compare(e, own, p, all[i], bs[k]) is True);
+        }
+    }
+}
+
+/// What a value of an `IN` that is compared as a number, a text or a pattern is in the
+/// meaning.
+pub(super) proof fn lemma_listed_value(on: On, w: World, at: Scope, name: Text, of: Value, written: Text)
+    requires
+        held::fits(on, w, at),
+        heard_value(on, name, written),
+        reads_as(of, code_said(written), terms::quoted(written)),
+    ensures
+        terms::equals(on, name, terms::spoken(written), terms::quoted(written)) == code_equals(
+            seen(on, name),
+            of,
+            code_said(written),
+        ),
+{
+    let t = code_said(written);
+    let all = listed(one(field_of(on, name)));
+    lemma_settled(on, w, at, name);
+    lemma_said(written);
+    assert(written_back(of, t));
+    assert forall|i: int| 0 <= i < all.len() implies alike_to_both(as_splunk_has(#[trigger] all[i]), of) by {
+        if of is Number {
+            assert(alike_number(as_splunk_has(all[i])));
+        }
+    }
+    lemma_equals(on, name, of, t, terms::quoted(written));
+}
+
+/// Which group a value of an `IN` is compared in.
+pub(super) proof fn lemma_grouped(u: Held, of: Value, t: Text)
+    requires
+        reads_as(of, t, false) || reads_as(of, t, true),
+    ensures
+        of matches Value::Number(_, _) ==> code_equals(u, of, t) == any_number(u, seq![number_of(t)->0]) && (
+        number_of(t)->0 is Int || number_of(t)->0 is Real),
+        of matches Value::Text(x) ==> x@ == t && code_equals(u, of, t) == any_text(u, seq![t]),
+        of matches Value::Glob(g, _) ==> (g@ != "*"@ ==> g@ == backslashed(t) && code_equals(u, of, t)
+            == any_glob(u, seq![t])),
+{
+    let all = listed(one(u));
+    letters!["*"];
+    lemma_one_star(t);
+    assert("*"@ =~= seq!['*']);
+    if of is Number {
+        lemma_number_value(t);
+        let n = number_of(t)->0;
+        if code_equals(u, of, t) {
+            let i = choose|i: int| 0 <= i < all.len() && code_one(#[trigger] all[i], of, t);
+            assert(number_same(all[i], seq![n][0]));
+        }
+        if any_number(u, seq![n]) {
+            let (i, k) = choose|i: int, k: int|
+                0 <= i < all.len() && 0 <= k < seq![n].len() && #[trigger] number_same(all[i], seq![n][k]);
+            assert(code_one(all[i], of, t));
+        }
+    }
+    if of is Text {
+        if code_equals(u, of, t) {
+            let i = choose|i: int| 0 <= i < all.len() && code_one(#[trigger] all[i], of, t);
+            assert(text_same(all[i], seq![t][0]));
+        }
+        if any_text(u, seq![t]) {
+            let (i, k) = choose|i: int, k: int|
+                0 <= i < all.len() && 0 <= k < seq![t].len() && #[trigger] text_same(all[i], seq![t][k]);
+            assert(code_one(all[i], of, t));
+        }
+    }
+    if of matches Value::Glob(g, _) && g@ != "*"@ {
+        assert(t != seq!['*']);
+        if code_equals(u, of, t) {
+            let i = choose|i: int| 0 <= i < all.len() && code_one(#[trigger] all[i], of, t);
+            assert(glob_same(all[i], seq![t][0]));
+        }
+        if any_glob(u, seq![t]) {
+            let (i, k) = choose|i: int, k: int|
+                0 <= i < all.len() && 0 <= k < seq![t].len() && #[trigger] glob_same(all[i], seq![t][k]);
+            assert(code_one(all[i], of, t));
+        }
+    }
+}
+
+/// One more value in a group is that value or one of the others.
+pub(super) proof fn lemma_one_more(u: Held, ts: Seq<Text>, ns: Seq<Held>, t: Text, n: Held)
+    ensures
+        any_text(u, ts.push(t)) == (any_text(u, ts) || any_text(u, seq![t])),
+        any_number(u, ns.push(n)) == (any_number(u, ns) || any_number(u, seq![n])),
+        any_glob(u, ts.push(t)) == (any_glob(u, ts) || any_glob(u, seq![t])),
+{
+    let all = listed(one(u));
+    let (tt, nn) = (ts.push(t), ns.push(n));
+    if any_text(u, tt) {
+        let (i, k) = choose|i: int, k: int|
+            0 <= i < all.len() && 0 <= k < tt.len() && #[trigger] text_same(all[i], tt[k]);
+        if k < ts.len() {
+            assert(text_same(all[i], ts[k]));
+        } else {
+            assert(text_same(all[i], seq![t][0]));
+        }
+    }
+    if any_text(u, ts) {
+        let (i, k) = choose|i: int, k: int|
+            0 <= i < all.len() && 0 <= k < ts.len() && #[trigger] text_same(all[i], ts[k]);
+        assert(text_same(all[i], tt[k]));
+    }
+    if any_text(u, seq![t]) {
+        let (i, k) = choose|i: int, k: int|
+            0 <= i < all.len() && 0 <= k < seq![t].len() && #[trigger] text_same(all[i], seq![t][k]);
+        assert(text_same(all[i], tt[ts.len() as int]));
+    }
+    if any_number(u, nn) {
+        let (i, k) = choose|i: int, k: int|
+            0 <= i < all.len() && 0 <= k < nn.len() && #[trigger] number_same(all[i], nn[k]);
+        if k < ns.len() {
+            assert(number_same(all[i], ns[k]));
+        } else {
+            assert(number_same(all[i], seq![n][0]));
+        }
+    }
+    if any_number(u, ns) {
+        let (i, k) = choose|i: int, k: int|
+            0 <= i < all.len() && 0 <= k < ns.len() && #[trigger] number_same(all[i], ns[k]);
+        assert(number_same(all[i], nn[k]));
+    }
+    if any_number(u, seq![n]) {
+        let (i, k) = choose|i: int, k: int|
+            0 <= i < all.len() && 0 <= k < seq![n].len() && #[trigger] number_same(all[i], seq![n][k]);
+        assert(number_same(all[i], nn[ns.len() as int]));
+    }
+    if any_glob(u, tt) {
+        let (i, k) = choose|i: int, k: int|
+            0 <= i < all.len() && 0 <= k < tt.len() && #[trigger] glob_same(all[i], tt[k]);
+        if k < ts.len() {
+            assert(glob_same(all[i], ts[k]));
+        } else {
+            assert(glob_same(all[i], seq![t][0]));
+        }
+    }
+    if any_glob(u, ts) {
+        let (i, k) = choose|i: int, k: int|
+            0 <= i < all.len() && 0 <= k < ts.len() && #[trigger] glob_same(all[i], ts[k]);
+        assert(glob_same(all[i], tt[k]));
+    }
+    if any_glob(u, seq![t]) {
+        let (i, k) = choose|i: int, k: int|
+            0 <= i < all.len() && 0 <= k < seq![t].len() && #[trigger] glob_same(all[i], seq![t][k]);
+        assert(glob_same(all[i], tt[ts.len() as int]));
+    }
+}
+
 // ---- What `Lowering::compared` takes for granted and holds for
 /// The names that Splunk reads as something else than a field, `savedsearch` and `tag::x`
 /// among them, which the lowering compares as fields all the same. Nothing is said of them.
