@@ -6,9 +6,42 @@
 //! [`keeps`] of the lowering's state. Each holds for every question, world and
 //! scope that [`fits`] the state, and for an expression that is [`covered`].
 //!
+//! The theorem holds of an expression that is `proved` (no part [`waits`]) and
+//! [`covered`]. Waiting are calls, comparisons, `LIKE` and `RLIKE`, `:`, the
+//! three `IN`s, lists, casts, chains of operators, and `-x` but before a number
+//! that the lowering reads. An expression beside the aggregates of a `STATS` is
+//! not covered, nor is `*` or a map of options.
+//!
 //! [`covered`] leaves out each part where the meaning and the lowering are known
 //! to differ. Each `agrees_…` here is one of those, and a proof that finds
-//! another adds it there.
+//! another adds it there. Of what does not wait, it leaves out:
+//!
+//! - every parameter (`opaque`);
+//! - a query that does not parse or has a text that does not read (`read`);
+//! - a number written with a sign, or too large for a `long` and a `double`
+//!   (`written_types`, `number`);
+//! - `-x` of `-2147483648`, of a span in a text, or of a number too large once
+//!   negated (`minus_types`, `minus`);
+//! - a span of months, years, no unit or a number that is not digits, or in a
+//!   text that ends in a blank (`interval`, `span_text`);
+//! - an `integer` column that holds a fraction (`range`);
+//! - an `AND`, `OR` or `NOT` where what `shares`, `contradict` and `lone` find is
+//!   not what the meaning does, or where the two see different parts that are
+//!   null or settled before a row is read (`joined`, `left`, `any`, `lone`,
+//!   `choosing`).
+//!
+//! The other `agrees_…` of [`covered`] are about what waits: chains (`chain`,
+//! `chain_types`), casts and conversions to a period (`cast`, `period`), calls
+//! and their functions (`call`, `case_types`, `substring`, `list_types`,
+//! `truncation`, `functions`) and casings in comparisons (`casing`).
+//!
+//! Some functions are proved by themselves, each for arguments none of which
+//! waits, a premise that no proof holds their callers to: `GREATEST` and
+//! `LEAST`, `SUBSTRING`, `LOCATE`, `REPLACE`, `HASH`, `MV_UNION`, `MV_SORT`,
+//! `MV_SLICE`, `DATE_DIFF`, `DATE_EXTRACT`, `DAY_NAME`, `MONTH_NAME`,
+//! `DATE_TRUNC`, `BUCKET`, `TBUCKET`, `TO_TIMEDURATION`, the comparisons of a
+//! text with `TO_LOWER` or `TO_UPPER` (`recased`, `equal_in_case`) and of two
+//! values (`equal`).
 //!
 //! Only ghost code: a normal build has none of it.
 //!
