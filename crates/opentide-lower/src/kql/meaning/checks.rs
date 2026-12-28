@@ -2698,4 +2698,26 @@ proof fn lemma_substring_of_null(s: Text)
     assert(cut(Ok(Value::Str(Seq::empty()))));
 }
 
+/// `-x` of an `int` that the query does not settle is a `long`.
+proof fn lemma_minus_an_int(q: Asked, e: Expr, x: Expr)
+    requires
+        e.says matches Says::Minus(a) && *a == x,
+        type_of(q, x) == Type::Int,
+        constant(q, x) is None,
+    ensures
+        type_of(q, e) == Type::Long,
+{
+    reveal_with_fuel(type_of, 2);
+}
+
+/// The box of a function that gives a text may be "" where it is null.
+proof fn lemma_null_box_of_a_text(q: Asked, name: Text, args: Seq<Comes>)
+    requires
+        by_box(q, name, args)(Ok(Value::Missing)),
+    ensures
+        text_box(q, name, args)(Ok(Value::Str(Seq::empty()))),
+{
+    assert(by_box(q, name, args)(Ok::<Value, Stop>(Value::Missing)));
+}
+
 } // verus!
