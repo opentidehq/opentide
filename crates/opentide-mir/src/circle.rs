@@ -658,7 +658,7 @@ proof fn lemma_moved(a: real, b: real, o: real, unit: real)
 } // verus!
 
 /// How many binary digits a number has, for one of a usual size.
-// unproved(no-promise): only guesses are made of it, which are checked
+// Only guesses are made of it, which are checked.
 #[verus_spec(r =>
     ensures
         r matches Some(r) ==> r <= 0x20_0000,
@@ -693,7 +693,7 @@ pub(crate) fn binary_digits(of: &Big) -> Option<u32> {
 /// The point is off by `x^2/2^k`, which is to be small beside the sine, so
 /// beside `x` for a small `x`. Each squaring doubles the error, or takes it up
 /// to three times once the angle is no longer small.
-// unproved(no-promise): how close the result comes, which its error says
+// How close the result comes is not proved: its error says it.
 #[verus_spec(r =>
     requires
         bits <= 2 * MOST_BITS,

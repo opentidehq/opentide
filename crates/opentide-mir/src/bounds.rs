@@ -47,6 +47,7 @@ pub(crate) struct Unsettled;
 /// Pays for computing a value again to so many bits. The first time is paid for
 /// before the call (`price`). Most values are settled then; one that lies next
 /// to the middle of two doubles can take thousands of bits, and seconds.
+// unproved(no-promise): what a try costs, which no answer depends on
 #[verus_spec]
 pub(crate) fn closer(budget: &Budget, bits: u32) -> Result<(), Unsettled> {
     match budget.spend(u64::from(bits).saturating_mul(u64::from(bits))) {

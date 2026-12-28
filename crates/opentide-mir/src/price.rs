@@ -17,6 +17,7 @@ const ONE: u64 = 1023;
 
 /// The place of a number's first binary digit, as a double writes it, or of 1
 /// for 0, which needs no digits; `None` for what is no number.
+// unproved(no-promise): a size, which only `price` reads
 #[verus_spec]
 fn place(of: &Value) -> Option<u64> {
     match &number(of) {
@@ -35,6 +36,7 @@ fn place(of: &Value) -> Option<u64> {
 
 /// The least and the greatest place of a number, or of those in a list; `None`
 /// where there is none.
+// unproved(no-promise): sizes, which only `price` reads
 #[verus_spec]
 fn places(of: &Value) -> Option<(u64, u64)> {
     let Value::List(all) = of else {
@@ -62,6 +64,7 @@ fn places(of: &Value) -> Option<(u64, u64)> {
 
 /// Whether a power is one of whole numbers alone, for one number or for each of
 /// a list.
+// unproved(no-promise): it only chooses between two prices
 #[verus_spec]
 fn is_whole(args: &Vec<Value>) -> bool {
     let mut i: usize = 0;

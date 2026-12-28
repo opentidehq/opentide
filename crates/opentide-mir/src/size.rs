@@ -667,6 +667,7 @@ pub(crate) fn hold_lines(budget: &Budget, of: &Vec<Line>) -> Result<(), Ended> {
 }
 
 /// Whether a function computes with numbers.
+// unproved(no-promise): it only chooses between two prices
 #[verus_spec]
 fn is_arithmetic(of: &Function) -> bool {
     matches!(
