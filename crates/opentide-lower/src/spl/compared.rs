@@ -3422,12 +3422,7 @@ pub(in crate::spl) proof fn lemma_compared_holds(
                 as_splunk_has(#[trigger] listed(one(field_of(on, name)))[i]),
                 of,
             ),
-        true_when(
-            w,
-            r,
-            at,
-            code_compares(sign, seen(on, name), of, code_said(written), negated),
-        ),
+        true_when(w, r, at, code_compares(sign, seen(on, name), of, code_said(written), negated)),
     ensures
         true_when(
             w,
