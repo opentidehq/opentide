@@ -63,9 +63,7 @@ proof fn lemma_no_time(w: World, own: Value)
         reveal_with_fuel(Seq::flatten, 3);
     }
     let matching = |t: Value|
-        any(
-            against.map_values(|v: Value| compare(w.env, w.module.tokenizers, p, t, v)),
-        );
+        any(against.map_values(|v: Value| compare(w.env, w.module.tokenizers, p, t, v)));
     assert forall|t: Value| #[trigger] matching(t) is Unknown by {
         let said = against.map_values(|v: Value| compare(w.env, w.module.tokenizers, p, t, v));
         assert(said[0] is Unknown);
@@ -173,8 +171,9 @@ proof fn lemma_filter_same(of: Seq<int>, one: spec_fn(int) -> bool, other: spec_
     reveal(Seq::filter);
     if of.len() > 0 {
         assert(one(of[of.len() - 1]) == other(of[of.len() - 1]));
-        assert forall|i: int| 0 <= i < of.drop_last().len() implies one(#[trigger] of.drop_last()[i])
-            == other(of.drop_last()[i]) by {
+        assert forall|i: int| 0 <= i < of.drop_last().len() implies one(
+            #[trigger] of.drop_last()[i],
+        ) == other(of.drop_last()[i]) by {
             assert(of.drop_last()[i] == of[i]);
         }
         lemma_filter_same(of.drop_last(), one, other);
@@ -241,11 +240,11 @@ proof fn lemma_filled(s: SequenceOf, q: Matched, n: int)
                 &&& !stages(q)[slots(s, n as nat)[at].step].missing
             },
         forall|m: int, k: int|
-            0 <= m < n && !stages(q)[m].missing && 0 <= k < filled(s, n as nat).len() ==> (
-            slots(s, n as nat)[#[trigger] filled(s, n as nat)[k]].step == m <==> #[trigger] rows_before(
-                q,
-                m,
-            ) <= k < rows_before(q, m + 1)),
+            0 <= m < n && !stages(q)[m].missing && 0 <= k < filled(s, n as nat).len() ==> (slots(
+                s,
+                n as nat,
+            )[#[trigger] filled(s, n as nat)[k]].step == m <==> #[trigger] rows_before(q, m) <= k
+                < rows_before(q, m + 1)),
     decreases n,
 {
     if n == 0 {
@@ -452,14 +451,7 @@ proof fn lemma_beside_row(x: Search, at: Scope, found: Found)
 }
 
 /// The last row of a step is the one that its name has.
-proof fn lemma_last_row(
-    s: SequenceOf,
-    q: Matched,
-    row: Entry,
-    found: Found,
-    m: int,
-    i: int,
-)
+proof fn lemma_last_row(s: SequenceOf, q: Matched, row: Entry, found: Found, m: int, i: int)
     requires
         stand_alike(s, q),
         0 <= m < stages(q).len(),
@@ -500,13 +492,7 @@ proof fn lemma_last_row(
 
 /// The row beside a missing event is the last of the step before it, and the first of the
 /// step after.
-proof fn lemma_beside_missing(
-    s: SequenceOf,
-    q: Matched,
-    n: int,
-    row: Entry,
-    found: Found,
-)
+proof fn lemma_beside_missing(s: SequenceOf, q: Matched, n: int, row: Entry, found: Found)
     requires
         stand_alike(s, q),
         0 <= n < stages(q).len(),
@@ -632,13 +618,11 @@ pub proof fn lemma_passes(
             log,
             row.tuple.row,
         ) is Some && (forall|i: int|
-            0 <= i < found.len() ==> time_of(log, (#[trigger] found[i]).tuple.row) is Some) implies (
-        #[trigger] (r.passes)(n, row, found) <==> (log.tiebreaker is Some ==> is_beside(
-            log,
-            rows_before(q, n),
-            row,
-            found,
-        ))) by {
+            0 <= i < found.len() ==> time_of(
+                log,
+                (#[trigger] found[i]).tuple.row,
+            ) is Some) implies (#[trigger] (r.passes)(n, row, found) <==> (log.tiebreaker is Some
+        ==> is_beside(log, rows_before(q, n), row, found))) by {
         if log.tiebreaker is Some {
             let scope = asked_scope(s, row, found);
             let at = rows_before(q, n);

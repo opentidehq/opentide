@@ -851,12 +851,7 @@ proof fn lemma_meets_alike(
         let own = choose|own: int| #[trigger] asks_same(by, a[n], own, a[k], i);
         assert(asks_same(by, b[m], own, b[j], i));
     } else {
-        let (g, at) = choose|g: int, at: int|
-            0 <= g < a.len() && !a[g].missing && #[trigger] asks_same(by, a[g], at, a[k], i)
-                && meets_carried(log, by, a[g], at, a[n], row);
-        let h = choose|h: int| 0 <= h < b.len() && is_alike(a[g], #[trigger] b[h]);
-        assert(asks_same(by, b[h], at, b[j], i));
-        assert(meets_carried(log, by, b[h], at, b[m], row));
+        assert(meets_carried(log, by, b[j], i, b[m], row));
     }
 }
 

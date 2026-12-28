@@ -521,6 +521,7 @@ pub proof fn lemma_waits(
 
 /// One stage of what waits keeps step after one place more.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 proof fn lemma_stage(
     log: Log,
     q: Sequence,

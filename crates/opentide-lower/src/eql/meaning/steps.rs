@@ -8,6 +8,8 @@
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::{Asked, is_of, matches, selects, value_of};
 #[cfg(verus_keep_ghost)]
+use crate::eql::written::is_written_as;
+#[cfg(verus_keep_ghost)]
 use crate::told::there;
 #[cfg(verus_keep_ghost)]
 use opentide_eql::reading::{Expr, How, Key, Says, Sign, Term};
@@ -626,13 +628,13 @@ pub open spec fn place_of(by: Seq<Key>, term: Term, i: int) -> int {
     place(names_of(keys_at(by, term)), fields_of(parts_of(term)[i].0)[0])
 }
 
-/// Whether two parts that are carried ask the same of the same key, wherever each is
-/// written.
+/// Whether two parts that are carried ask the same of the same key: they are written alike,
+/// wherever each stands.
 pub open spec fn asks_same(by: Seq<Key>, one: Term, i: int, other: Term, j: int) -> bool {
     &&& is_carried(by, one, i)
     &&& is_carried(by, other, j)
     &&& place_of(by, one, i) == place_of(by, other, j)
-    &&& says_same(parts_of(one)[i].2, parts_of(other)[j].2)
+    &&& is_written_as(parts_of(one)[i].2, parts_of(other)[j].2)
 }
 
 /// Whether an event of the step `to` meets part `i` of the step `from`.
@@ -654,9 +656,8 @@ pub open spec fn meets_carried(
     )
 }
 
-/// Whether an event of step `n` meets part `i` that step `j` asks of its keys: as step `n`
-/// asks the same itself, or as it meets one part of some other step that asks the same.
-/// Parts that say the same are one condition, whichever of them is asked.
+/// Whether an event of step `n` meets part `i` that step `j` asks of its keys. What the step
+/// asks itself, written alike, is met: `is_event_of` asks for it.
 pub open spec fn meets_asked(
     log: Log,
     by: Seq<Key>,
@@ -667,14 +668,7 @@ pub open spec fn meets_asked(
     row: Record,
 ) -> bool {
     ||| exists|own: int| #[trigger] asks_same(by, terms[n], own, terms[j], i)
-    ||| exists|k: int, m: int|
-        0 <= k < terms.len() && !terms[k].missing && #[trigger] asks_same(
-            by,
-            terms[k],
-            m,
-            terms[j],
-            i,
-        ) && meets_carried(log, by, terms[k], m, terms[n], row)
+    ||| meets_carried(log, by, terms[j], i, terms[n], row)
 }
 
 /// Whether the key in this place must have a value: one of the steps with an event

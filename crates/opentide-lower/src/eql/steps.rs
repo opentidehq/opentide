@@ -369,14 +369,13 @@ impl Work<'_, '_> {
         by: &By,
         asked: &[KeyAsked<'_>],
     ) -> Plan {
-        let mut done: Vec<(&Expr, usize)> = Vec::new();
         for of in asked {
             if let Some(Some(own)) = by.names.get(of.place) {
-                let says = |part: &Expr, place| place == of.place && part.same(of.part);
-                let known = done.iter().any(|&(part, place)| says(part, place));
-                done.push((of.part, of.place));
-                let mine = |one: &KeyAsked<'_>| one.step == step && says(one.part, one.place);
-                if of.step == step || known || asked.iter().any(mine) {
+                // What the step asks itself is not asked again.
+                let mine = |one: &KeyAsked<'_>| {
+                    one.step == step && one.place == of.place && one.part.same(of.part)
+                };
+                if asked.iter().any(mine) {
                     continue;
                 }
                 self.lower.renamed = Some((of.name.clone(), own.clone()));

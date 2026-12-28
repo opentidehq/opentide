@@ -15,9 +15,9 @@ use super::slots::{lemma_of_step, lemma_positive, stage_of};
 use super::state::{is_begun, lemma_rows_to_all, lemma_run};
 use super::step::{lemma_row_event, lemma_same_place};
 use super::{at_of, events_of, is_set};
-use crate::eql::meaning::sequences::{is_completed, 
-    Machine, Occurrence, completed, finds_in, holds, is_rank, is_ruled_out, positive, promoted,
-    row_of, run, started, stepped,
+use crate::eql::meaning::sequences::{
+    Machine, Occurrence, completed, finds_in, holds, is_completed, is_rank, is_ruled_out, positive,
+    promoted, row_of, run, started, stepped,
 };
 use crate::eql::meaning::steps::{Log, has_values, keys_at};
 use crate::eql::mirrors::{are_occurrences, has_place, is_read_by, is_told, mirrors, stages};

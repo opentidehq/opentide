@@ -194,8 +194,7 @@ proof fn lemma_plan_read(
 ) -> (res: (SequenceOf, Seq<means::Step>))
     requires
         is_sequence_said(p, node, until_of),
-        node.within matches Some(within) ==> span_of(within) matches Some(span) && span
-            <= i64::MAX,
+        node.within matches Some(within) ==> span_of(within) matches Some(span) && span <= i64::MAX,
         node.missing matches Some(c) ==> exists|k: MissingKey|
             (k is Same || k is Drop) && c.formal() == #[trigger] k.formal(),
         tables.len() == node.steps.len(),
@@ -250,8 +249,8 @@ proof fn lemma_plan_read(
             }
             &&& until_of is None ==> s.until is None
             &&& until_of matches Some((_, by)) ==> (s.until matches Some((rows, terms, edges)) && (
-            p->Sequence_until matches Some(u) && rows == until_table && edges is RightOpen
-                && terms == reads_of(w, u.by) && terms_say(each_of(by), u.by)))
+            p->Sequence_until matches Some(u) && rows == until_table && edges is RightOpen && terms
+                == reads_of(w, u.by) && terms_say(each_of(by), u.by)))
         }),
 {
     let of = p->Sequence_steps;
@@ -269,8 +268,9 @@ proof fn lemma_plan_read(
     let lacking = lacking_of(w, p->Sequence_missing);
     let s = opentide_semantics::meaning::sequence_of(w.env, p, found, order, ending, lacking);
     sequence_is(w, p, at);
-    assert(ending_of(w, until, at.part(1)) == Ok::<Option<(Table, Seq<Reads>, Edges)>, Stop>(ending))
-        by {
+    assert(ending_of(w, until, at.part(1)) == Ok::<Option<(Table, Seq<Reads>, Edges)>, Stop>(
+        ending,
+    )) by {
         if let Some(u) = until {
             let (input, _) = until_of->0;
             assert(table(w, *u.input, at.part(1)) == Ok::<Table, Stop>(until_table));
@@ -282,7 +282,8 @@ proof fn lemma_plan_read(
         lemma_span(within);
     }
     if let Some(c) = node.missing {
-        let word = choose|k: MissingKey| (k is Same || k is Drop) && c.formal() == #[trigger] k.formal();
+        let word = choose|k: MissingKey|
+            (k is Same || k is Drop) && c.formal() == #[trigger] k.formal();
         word.lemma_reads();
         assert forall|k: MissingKey| c.formal() == #[trigger] k.formal() implies s.missing == k by {
             k.lemma_reads();
@@ -572,8 +573,8 @@ proof fn lemma_waiting(s: SequenceOf, q: Matched)
         s.steps.len() == stages(q).len(),
         s.times.len() == stages(q).len(),
         forall|n: int|
-            0 <= n < stages(q).len() ==> (#[trigger] s.steps[n]).within is None
-                && s.steps[n].forbid == stages(q)[n].missing,
+            0 <= n < stages(q).len() ==> (#[trigger] s.steps[n]).within is None && s.steps[n].forbid
+                == stages(q)[n].missing,
         forall|n: int| 0 <= n < s.times.len() ==> #[trigger] s.times[n] == times(stages(q)[n]),
         exists|n: int| 0 <= n < stages(q).len() && !(#[trigger] stages(q)[n]).missing,
         s.in_order,
@@ -622,7 +623,8 @@ proof fn lemma_ordered(log: Log, s: SequenceOf, r: Readings, context: Context<'_
     ensures
         is_ordered_as(log, s, r),
 {
-    assert forall|row: Record| #[trigger] (r.order[0])(row) == field_of(log, log.timestamp, row) by {
+    assert forall|row: Record| #[trigger]
+        (r.order[0])(row) == field_of(log, log.timestamp, row) by {
         lemma_field_of(log, log.timestamp, row);
     }
     if let Some(field) = log.tiebreaker {
@@ -879,10 +881,8 @@ pub proof fn lemma_sequence_mirrors(
     assert forall|n: int| 0 <= n < s.times.len() implies #[trigger] s.times[n] == times(st[n]) by {
         assert(s.steps[n].forbid == st[n].missing);
     }
-    assert forall|n: int| 0 <= n < st.len() implies terms_say(
-        each_of(#[trigger] bys[n]),
-        of[n].by,
-    ) && are_worth(w, bys[n], keys[n]) by {
+    assert forall|n: int| 0 <= n < st.len() implies terms_say(each_of(#[trigger] bys[n]), of[n].by)
+        && are_worth(w, bys[n], keys[n]) by {
         assert(is_step_said(steps[n], n, inputs[n], bys[n], st[n].runs, st[n].missing, asked(n)));
     }
     assert forall|n: int| 0 <= n < st.len() implies is_asking(#[trigger] of[n], asked(n)) by {
