@@ -27,7 +27,7 @@ use super::{Cond, Lower, Nulls, fields_in, literal_of, reads_a_field};
 use crate::eql::meaning::Asked;
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::conditions::{
-    Nulled, absent, anywhere, bare, boxed_run, computed_beside, constant, double_typed,
+    Nulled, absent, anywhere, bare, boxed_run, computed_beside, constant, double_typed, unordered,
     has_null as nulls_within, has_run, is_condition as is_truth, is_joined, is_order,
     is_remainder as remainder, is_run, is_zero_written, mapped_in, minus_zero_unknown,
     moves_dividend, moves_factor, named_beside_null, names_on_the_way, nulled, nulled_run,
@@ -237,6 +237,7 @@ impl Lower<'_> {
             is_truth(*of) ==> is_order(sign) && null.says is Null,
             is_truth(*of) ==> !(names_a_field(*of) && anywhere(*of, is_joined())),
             followable(*old(self), *of, sign, *null),
+            !unordered(*of, sign),
         ensures
             followed(*old(self), *final(self)),
             !is_truth(*of) ==> compares(*old(self), r, *of, sign, *null),
