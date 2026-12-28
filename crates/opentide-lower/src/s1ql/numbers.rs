@@ -1059,9 +1059,7 @@ spec fn among(v: Value, values: Seq<Value>) -> bool {
 /// The types of the numbers are those of an `int` and a `real`.
 proof fn lemma_typed_number(v: Value)
     ensures
-        among(type_said(v), seq![Value::Str("int"@), Value::Str("real"@)]) == (one(v) is Int || one(
-            v,
-        ) is Real),
+        among(type_said(v), seq![Value::Str("int"@), Value::Str("real"@)]) == (v is Int || v is Real),
 {
     letters!["missing" "bool" "int" "real" "string" "time" "duration" "ip" "list" "map"];
     assert("int"@[0] == 'i' && "map"@[0] == 'm' && "int"@.len() == 3 && "real"@.len() == 4);
@@ -1074,7 +1072,7 @@ proof fn lemma_typed_number(v: Value)
 /// And the type of a text is that of a text.
 proof fn lemma_typed_text(v: Value)
     ensures
-        among(type_said(v), seq![Value::Str("string"@)]) == (one(v) is Str),
+        among(type_said(v), seq![Value::Str("string"@)]) == (v is Str),
 {
     letters!["missing" "bool" "int" "real" "string" "time" "duration" "ip" "list" "map"];
     assert("string"@[0] == 's' && "string"@.len() == 6 && "int"@.len() == 3 && "real"@.len() == 4);
@@ -2111,7 +2109,7 @@ impl Lower<'_, '_> {
                 lemma_type_of(w, read, asked, inside, v);
                 let words_are = seq![Value::Str("int"@), Value::Str("real"@)];
                 lemma_is_one_of(w, tested, read, words, inside, type_said(v), words_are);
-                let so = one(v) is Int || one(v) is Real;
+                let so = v is Int || v is Real;
                 lemma_typed_number(v);
                 assert(true_when(w, holds, inside, so)) by {
                     assert forall|p: means::Predicate| #[trigger] says(holds.formal(), p) implies tells(w, p, inside, so) by {
@@ -2254,13 +2252,13 @@ impl Lower<'_, '_> {
         proof_decl! { let ghost tested = test; }
         let is = put(self.s, test, at);
         proof! {
-            assert forall|w: World, here: Scope, v: Value| #[trigger] worth(w, *of, here, v) implies true_when(w, is, here, one(v) is Str) by {
+            assert forall|w: World, here: Scope, v: Value| #[trigger] worth(w, *of, here, v) implies true_when(w, is, here, v is Str) by {
                 lemma_type_of(w, read, asked, here, v);
                 let words_are = seq![Value::Str("string"@)];
                 lemma_is_one_of(w, tested, read, words, here, type_said(v), words_are);
                 lemma_typed_text(v);
                 assert(words_are[0] == Value::Str("string"@));
-                assert forall|p: means::Predicate| #[trigger] says(is.formal(), p) implies tells(w, p, here, one(v) is Str) by {
+                assert forall|p: means::Predicate| #[trigger] says(is.formal(), p) implies tells(w, p, here, v is Str) by {
                     assert(says(tested.formal(), p));
                 }
             }
@@ -2281,12 +2279,12 @@ impl Lower<'_, '_> {
                 assert(worth(w, tested_again, here, v));
                 assert(all_worth(w, others, here, values));
                 assert(forall|i: int| 0 <= i < values.len() ==> scalar(#[trigger] values[i]));
-                assert(true_when(w, is, here, one(v) is Str));
+                assert(true_when(w, is, here, v is Str));
                 assert(true_when(w, word, here, unmet(v, values)));
                 lemma_key_one(v);
                 assert(values[0] == Value::Str("NaN"@));
                 assert(values[1] == Value::Str("Infinity"@));
-                assert((one(v) is Str && unmet(v, values)) == meaning::is_text(side, v));
+                assert((v is Str && unmet(v, values)) == meaning::is_text(side, v));
             }
         }
         Some(r)

@@ -391,9 +391,10 @@ pub open spec fn or_nan(v: Value) -> Value {
 }
 
 /// An operand of arithmetic: what is not known to be a number is one where it is an
-/// `int` or a `real`, so that a text of digits is none.
+/// `int` or a `real`, so that a text of digits is none, nor an array that a function
+/// made, also one of a single number.
 pub open spec fn operand(kind: Option<Kind>, v: Value) -> Value {
-    if plain(kind) == Some(Kind::Number) || one(v) is Int || one(v) is Real {
+    if plain(kind) == Some(Kind::Number) || v is Int || v is Real {
         v
     } else {
         Value::Missing
@@ -413,8 +414,9 @@ pub open spec fn side(of: Part) -> Side {
 /// Whether an operand of `+` is a text. `NaN` and `Infinity` are none where they stand
 /// for what arithmetic gives.
 pub open spec fn is_text(of: Side, v: Value) -> bool {
-    of.kind == Some(Kind::Text) || (of.kind is None && one(v) is Str && !(of.nan && (one(v)
-        == Value::Str("NaN"@) || one(v) == Value::Str("Infinity"@))))
+    of.kind == Some(Kind::Text) || (of.kind is None && v is Str && !(of.nan && (v == Value::Str(
+        "NaN"@,
+    ) || v == Value::Str("Infinity"@))))
 }
 
 /// "The two texts put together", a number as it is printed. What a null prints is
