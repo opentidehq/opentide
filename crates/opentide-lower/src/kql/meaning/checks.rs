@@ -2663,4 +2663,19 @@ proof fn lemma_two_dynamics_refused(q: Asked, e: Expr, x: Expr, y: Expr, t: Fate
     reveal_with_fuel(shaped, 2);
 }
 
+/// Of a needle that is not written, simple folding may be taken as well as
+/// ASCII folding.
+proof fn lemma_any_folding(q: Asked, s: Text, v: Text)
+    ensures
+        of_needle(q, Looked::Contains, false, false, just(Value::Str(s)), just(Value::Str(v)))(
+            Ok(said(held(q, Looked::Contains, Case::Simple, s, v))),
+        ),
+{
+    lemma_both(
+        Value::Str(s),
+        Value::Str(v),
+        |x: Value, y: Value| any_folding(q, Looked::Contains, text_of(x), text_of(y)),
+    );
+}
+
 } // verus!
