@@ -479,9 +479,13 @@ pub(super) open spec fn agrees_call(q: Asked, of: Expr) -> bool {
 }
 
 /// An `OR`: the lowering reads two comparisons of one operand as one `IN` where
-/// they are written `==`, whatever their texts, and no `IN` and no pattern.
+/// they are written `==`, whatever their texts, and no `IN` and no pattern. It
+/// computes an `IN` that says one text twice, where the engine makes `==` of it
+/// that ignores case: `WHERE TO_LOWER(s) IN ("k", "k") OR c == 1`.
 pub(super) open spec fn agrees_any(of: Expr) -> bool {
-    of.says matches Says::Any(parts) ==> forall|i: int, j: int|
+    &&& of.says matches Says::Any(parts) ==> forall|i: int|
+        0 <= i < parts@.len() ==> !#[trigger] meaning::repeated(parts@, i)
+    &&& of.says matches Says::Any(parts) ==> forall|i: int, j: int|
         0 <= i < parts@.len() && 0 <= j < parts@.len() && i != j && (#[trigger] meaning::cased_test(
             parts@[i],
         )) is Some && (#[trigger] meaning::cased_test(parts@[j])) is Some && (meaning::cased_test(
@@ -492,15 +496,85 @@ pub(super) open spec fn agrees_any(of: Expr) -> bool {
         }
 }
 
-/// Where rows are chosen: the lowering takes an `AND` for null where a part is
-/// written `null`, and drops no part of an `OR`, where `meaning` asks whether a
-/// part is null for every row.
+/// Whether the lowering sees of a condition that it is worked out to `to`
+/// before a row is read (`settled`): of `true`, `false` and the connectives.
+pub(super) open spec fn seen_settled(q: Asked, of: Expr, to: bool) -> bool
+    decreases of, 0nat,
+{
+    match of.says {
+        Says::Bool(b) => b == to,
+        Says::Not(x) => seen_settled(q, *x, !to),
+        Says::All(parts) => if to {
+            forall|i: int| 0 <= i < parts@.len() ==> seen_settled(q, #[trigger] parts@[i], true)
+        } else {
+            meaning::contradicted(q, meaning::facts(q, of)) || exists|i: int|
+                0 <= i < parts@.len() && seen_settled(q, #[trigger] parts@[i], false)
+        },
+        Says::Any(parts) => if to {
+            exists|i: int| 0 <= i < parts@.len() && seen_settled(q, #[trigger] parts@[i], true)
+        } else {
+            forall|i: int| 0 <= i < parts@.len() ==> seen_settled(q, #[trigger] parts@[i], false)
+        },
+        _ => false,
+    }
+}
+
+/// Whether the lowering sees of a condition that it is null before a row is
+/// read (`always_null`).
+pub(super) open spec fn seen_null(q: Asked, of: Expr) -> bool
+    decreases of, 1nat,
+{
+    match of.says {
+        Says::Null => true,
+        Says::Name(Some(_)) => meaning::type_of(q.cols, of) is Null,
+        Says::Minus(x) => seen_null(q, *x),
+        Says::Cast(x, _) => seen_null(q, *x),
+        Says::Not(x) => seen_null(q, *x),
+        Says::In(x, _, _) => seen_null(q, *x),
+        Says::Like(like) => seen_null(q, *like.of),
+        Says::Compare(_, left, right) => seen_null(q, *left) || seen_null(q, *right),
+        Says::Chain(first, rest) => seen_null(q, *first) || exists|i: int|
+            0 <= i < rest@.len() && seen_null(q, (#[trigger] rest@[i]).1),
+        Says::All(parts) => !seen_settled(q, of, false) && exists|i: int|
+            0 <= i < parts@.len() && seen_null(q, #[trigger] parts@[i]),
+        Says::Any(parts) => (exists|i: int|
+            0 <= i < parts@.len() && seen_null(q, #[trigger] parts@[i])) && forall|i: int|
+            0 <= i < parts@.len() ==> seen_null(q, #[trigger] parts@[i]) || seen_settled(
+                q,
+                parts@[i],
+                false,
+            ),
+        _ => false,
+    }
+}
+
+/// The parts of an `AND` or `OR`.
+pub(super) open spec fn parts_of(of: Expr) -> Seq<Expr> {
+    match of.says {
+        Says::All(parts) => parts@,
+        Says::Any(parts) => parts@,
+        _ => Seq::empty(),
+    }
+}
+
+/// Where rows are chosen: the lowering sees less than `meaning` of what is null
+/// or settled before a row is read, nothing of a call or a cast that reads no
+/// row. `WHERE NOT (TO_BOOLEAN(null) AND c == 1)` and
+/// `WHERE NOT (TO_BOOLEAN("false") OR null)` differ.
 pub(super) open spec fn agrees_choosing(q: Asked, of: Expr) -> bool {
-    &&& of.says matches Says::All(parts) ==> (exists|i: int|
-        0 <= i < parts@.len() && meaning::null_for_all(q, #[trigger] parts@[i])) == (exists|i: int|
-        0 <= i < parts@.len() && (#[trigger] parts@[i]).says is Null)
-    &&& of.says matches Says::Any(parts) ==> forall|i: int|
-        0 <= i < parts@.len() ==> !meaning::null_for_all(q, #[trigger] parts@[i])
+    let parts = parts_of(of);
+    &&& forall|i: int|
+        0 <= i < parts.len() ==> meaning::null_for_all(q, #[trigger] parts[i]) == seen_null(
+            q,
+            parts[i],
+        )
+    &&& (exists|j: int| 0 <= j < parts.len() && meaning::null_for_all(q, #[trigger] parts[j]))
+        ==> forall|i: int|
+        0 <= i < parts.len() ==> meaning::decided(q, #[trigger] parts[i], false) == seen_settled(
+            q,
+            parts[i],
+            false,
+        )
 }
 
 /// Whether the lowering gives this expression what `meaning` does, where it
