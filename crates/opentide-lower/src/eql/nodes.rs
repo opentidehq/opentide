@@ -3,7 +3,9 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use opentide_eql::reading::Term as Written;
+use opentide_core::duration::{dec, is_digits, parse_u64_spec};
+#[cfg(verus_keep_ghost)]
+use opentide_eql::reading::{Length, Term as Written};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::{get, has_key, member};
 #[cfg(verus_keep_ghost)]
@@ -40,6 +42,8 @@ macro_rules! letters {
 use super::Context;
 #[cfg(verus_keep_ghost)]
 use super::meaning::column_of;
+#[cfg(verus_keep_ghost)]
+use super::meaning::sequences::{number_of, span_of, unit_of};
 #[cfg(verus_keep_ghost)]
 use crate::esql::value::doubled;
 #[cfg(verus_keep_ghost)]
@@ -151,6 +155,77 @@ pub open spec fn may_follow(time: Text, tie: Text, before: int, open: Text) -> H
             ||| there(held(at.row, tie)) && there(held(row_at(at, before), tie))
             ||| !second(w.env, open)
         }
+}
+
+// `maxspan`.
+/// The whole number a text writes as Rust's `str::parse::<i64>` reads it: a sign or none,
+/// then digits, within 64 bits.
+pub open spec fn count_said(text: Text) -> Option<int> {
+    if text.len() > 0 && text[0] == '-' {
+        let digits = text.drop_first();
+        if is_digits(digits) && dec(digits) <= -(i64::MIN as int) {
+            Some(-(dec(digits) as int))
+        } else {
+            None
+        }
+    } else {
+        match parse_u64_spec(text) {
+            Some(n) if n <= i64::MAX => Some(n as int),
+            _ => None,
+        }
+    }
+}
+
+/// The nanoseconds of a `maxspan` as the module writes them: a count of one of the units
+/// that fits in 64 bits.
+pub open spec fn nanos_said(length: Length) -> Option<int> {
+    match length.unit {
+        Some(unit) => match (unit_of(unit@), count_said(length.count@)) {
+            (Some(unit), Some(count)) => if i64::MIN <= count * unit <= i64::MAX {
+                Some(count * unit)
+            } else {
+                None
+            },
+            _ => None,
+        },
+        None => None,
+    }
+}
+
+/// The module writes the span the query means, wherever that fits in 64 bits.
+pub proof fn lemma_span(length: Length)
+    requires
+        span_of(length) matches Some(span) && span <= i64::MAX,
+    ensures
+        nanos_said(length) == Some(span_of(length)->0),
+        0 <= span_of(length)->0,
+{
+    let text = length.count@;
+    let unit = unit_of(length.unit->0@)->0;
+    lemma_number(text);
+    let count = number_of(text);
+    assert(count <= count * unit) by (nonlinear_arith)
+        requires
+            count > 0,
+            unit >= 1,
+    ;
+    assert(text[0] != '-' && text[0] != '+') by {
+        assert('0' <= text[0] <= '9');
+    }
+}
+
+/// Digits write one number, however it is counted.
+proof fn lemma_number(text: Text)
+    requires
+        forall|i: int| 0 <= i < text.len() ==> '0' <= #[trigger] text[i] <= '9',
+    ensures
+        number_of(text) == dec(text),
+    decreases text.len(),
+{
+    if text.len() > 0 {
+        lemma_number(text.drop_last());
+        assert('0' <= text.last() <= '9');
+    }
 }
 
 // A step.

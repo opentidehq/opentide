@@ -2,6 +2,7 @@
 //!
 //! Verus: pending #5241
 use opentide_core::ByteSpan;
+use opentide_core::duration::decimal_u64;
 use opentide_eql::reading::{Key, Length, Sequence as Matched, Term as Written};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
@@ -14,17 +15,17 @@ use vstd::prelude::*;
 use super::Work;
 #[cfg(verus_keep_ghost)]
 use super::nodes::{
-    apart_from, around, held, is_apart_from, is_asked, is_numbered, is_same_time,
+    apart_from, around, count_said, held, is_apart_from, is_asked, is_numbered, is_same_time,
     lemma_asked_forbidden, lemma_asked_only, lemma_asked_only_after, lemma_both_there,
-    lemma_numbered, may_follow, name_of_step, open_named, place_of, present_before, present_from,
-    row_at, tells_always, tie_column, time_column, where_of,
+    lemma_numbered, may_follow, name_of_step, nanos_said, open_named, place_of, present_before,
+    present_from, row_at, tells_always, tie_column, time_column, where_of,
 };
 use super::parts::{conjuncts, is_shared, open_or, too_deep};
 use super::steps::{
     By, KeyAsked, KeyedCategory, any_optional, may_be_missing, missing_key, name_of, need_alike,
     of_keys, optional_key, step_name,
 };
-use crate::esql::value::{DAY, stored};
+use crate::esql::value::stored;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{
@@ -496,10 +497,24 @@ fn pair_up(steps: &[By], until: Option<&By>) -> bool {
 }
 
 /// The nanoseconds of a `maxspan`.
-// unproved(pending #5241)
+#[verus_spec(r =>
+    ensures
+        r matches Some(n) ==> nanos_said(*length) == Some(n as int),
+        r is None ==> nanos_said(*length) is None,
+)]
 fn nanoseconds(length: &Length) -> Option<i64> {
-    let count: i64 = length.count.parse().ok()?;
-    let unit = length.unit.as_deref()?;
+    proof! {
+        reveal_strlit("ms");
+        reveal_strlit("s");
+        reveal_strlit("m");
+        reveal_strlit("h");
+        reveal_strlit("d");
+    }
+    let count: i64 = count_of(length.count.as_str())?;
+    let Some(unit) = &length.unit else {
+        return None;
+    };
+    let unit = unit.as_str();
     let unit = if unit == "ms" {
         1_000_000
     } else if unit == "s" {
@@ -507,13 +522,36 @@ fn nanoseconds(length: &Length) -> Option<i64> {
     } else if unit == "m" {
         60_000_000_000
     } else if unit == "h" {
-        DAY / 24
+        3_600_000_000_000
     } else if unit == "d" {
-        DAY
+        86_400_000_000_000
     } else {
         return None;
     };
     count.checked_mul(unit)
+}
+
+/// The count of a `maxspan`, as `str::parse::<i64>` reads it.
+#[verus_spec(r =>
+    ensures
+        r matches Some(n) ==> count_said(text@) == Some(n as int),
+        r is None ==> count_said(text@) is None,
+)]
+fn count_of(text: &str) -> Option<i64> {
+    let mut all = text.chars();
+    if let Some('-') = all.next() {
+        let digits = all.as_str();
+        proof! { assert(digits@ =~= text@.drop_first()); }
+        // A second sign is none that `str::parse` takes.
+        let mut after = digits.chars();
+        if let Some('+') = after.next() {
+            return None;
+        }
+        let n = decimal_u64(digits)?;
+        0_i64.checked_sub_unsigned(n)
+    } else {
+        i64::try_from(decimal_u64(text)?).ok()
+    }
 }
 
 /// Some events but for one.
@@ -553,4 +591,40 @@ fn with_until(plan: Plan, events: Plan, by: Vec<Term>) -> Plan {
         ("edges", Edges::RightOpen.json()),
     ]);
     plan.with("until", until)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::count_of;
+
+    /// `count_of` reads what `str::parse::<i64>` reads.
+    #[test]
+    fn a_count_is_read_as_str_parse_reads_it() {
+        for text in [
+            "",
+            "0",
+            "007",
+            "5",
+            "+5",
+            "-5",
+            "-0",
+            "+",
+            "-",
+            "++5",
+            "-+5",
+            "+-5",
+            "--5",
+            "1.5",
+            "1e3",
+            " 5",
+            "5 ",
+            "9223372036854775807",
+            "9223372036854775808",
+            "-9223372036854775808",
+            "-9223372036854775809",
+            "18446744073709551616",
+        ] {
+            assert_eq!(count_of(text), text.parse::<i64>().ok(), "{text:?}");
+        }
+    }
 }
