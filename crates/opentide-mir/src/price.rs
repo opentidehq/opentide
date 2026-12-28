@@ -1,0 +1,97 @@
+//! What a root, a logarithm or an angle costs (specs/mir.md, "In full": "what
+//! it makes counts as steps too").
+//!
+//! The numbers are measured, in a release build, at arguments from the least
+//! double to the greatest. Like the budget itself, nothing is proved about
+//! them: no answer depends on them.
+
+use vstd::prelude::*;
+
+use crate::module::Function;
+use crate::numeral::number;
+use crate::value::Value;
+
+/// The place of 1, as a double writes it.
+const ONE: u64 = 1023;
+
+/// The place of a number's first binary digit, as a double writes it; `None`
+/// for what is no number.
+#[verus_spec]
+fn place(of: &Value) -> Option<u64> {
+    match number(of) {
+        Some(Value::Int(n)) => {
+            let digits = 64 - u64::from(n.unsigned_abs().leading_zeros()).min(64);
+            Some(ONE + digits.saturating_sub(1))
+        }
+        Some(Value::Real(bits)) => Some((bits >> 52) & 0x7ff),
+        _ => None,
+    }
+}
+
+/// The least and the greatest place of a number, or of those in a list; `None`
+/// where there is none.
+#[verus_spec]
+fn places(of: &Value) -> Option<(u64, u64)> {
+    let Value::List(all) = of else {
+        let at = place(of)?;
+        return Some((at, at));
+    };
+    let mut found: Option<(u64, u64)> = None;
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= all@.len(),
+        decreases all@.len() - i,
+    ))]
+    while i < all.len() {
+        if let Some(at) = place(&all[i]) {
+            found = match found {
+                Some((least, most)) => Some((least.min(at), most.max(at))),
+                None => Some((at, at)),
+            };
+        }
+        i += 1;
+    }
+    found
+}
+
+/// The steps that one call takes, at the dearest of its arguments; `None` for
+/// every other function.
+#[verus_spec]
+pub(crate) fn price(of: &Function, args: &Vec<Value>) -> Option<u64> {
+    if !matches!(
+        of,
+        Function::Sqrt
+            | Function::Sin
+            | Function::Cos
+            | Function::Tan
+            | Function::Asin
+            | Function::Acos
+            | Function::Atan
+            | Function::Atan2
+    ) || args.is_empty()
+    {
+        return None;
+    }
+    let Some((least, most)) = places(&args[0]) else {
+        // It is `missing`.
+        return Some(1);
+    };
+    // How many digits stand before the point, or zeros behind it.
+    let (above, below) = (most.saturating_sub(ONE), ONE.saturating_sub(least));
+    Some(match of {
+        Function::Sqrt => above.saturating_mul(2).saturating_add(300),
+        // As many squarings as digits, of numbers as long.
+        Function::Sin | Function::Cos | Function::Tan => {
+            (above.saturating_mul(above) / 3 * 2).saturating_add(900)
+        }
+        Function::Atan2 if args.len() > 1 => {
+            let Some((low, high)) = places(&args[1]) else {
+                return Some(1);
+            };
+            let apart = most.saturating_sub(low).max(high.saturating_sub(least));
+            apart.saturating_mul(30).saturating_add(4500)
+        }
+        _ => above.max(below).saturating_mul(30).saturating_add(4000),
+    })
+}

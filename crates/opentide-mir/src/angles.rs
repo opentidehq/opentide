@@ -366,7 +366,7 @@ fn turned(part: Part, x: &Ratio) -> Result<Option<u64>, Unsettled> {
 )]
 fn opposite(of: Option<u64>) -> Option<u64> {
     match of {
-        Some(bits) if bits == 0 => of,
+        Some(0) => of,
         Some(bits) if bits >= 0x8000_0000_0000_0000 => Some(bits - 0x8000_0000_0000_0000),
         Some(bits) => Some(bits + 0x8000_0000_0000_0000),
         None => None,
@@ -452,12 +452,12 @@ pub(crate) fn arccosine(x: &Ratio) -> Result<Option<u64>, Unsettled> {
         reveal(real_function);
         lemma_unit_sides(signed_of(x.top), x.under.is() as int);
     }
-    let (n, d) = (&x.top.size, &x.under);
-    if matches!(n.cmp(d), Ordering::Greater) {
+    let (size, under) = (&x.top.size, &x.under);
+    if matches!(size.cmp(under), Ordering::Greater) {
         return Ok(None);
     }
-    let (less, more) = (d.minus(n), d.plus(n));
-    proof! { lemma_cosine_square(signed_of(x.top), d.is() as int); }
+    let (less, more) = (under.minus(size), under.plus(size));
+    proof! { lemma_cosine_square(signed_of(x.top), under.is() as int); }
     let (u, v) = if x.top.minus {
         (more, less)
     } else {

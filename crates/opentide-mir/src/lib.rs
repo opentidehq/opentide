@@ -178,6 +178,7 @@ mod place;
 mod placed;
 mod plans;
 mod position;
+mod price;
 mod printed;
 mod provenance;
 mod quick;

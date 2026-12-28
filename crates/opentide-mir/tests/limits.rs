@@ -272,6 +272,18 @@ fn call(name: &str, args: &Json) -> Json {
     json!({"call": name, "args": args})
 }
 
+/// The sine of a huge number takes a third of a second, that of 1 none to speak of.
+#[test]
+fn sines_of_huge_numbers_lack_budget() {
+    let sine = |of: f64| {
+        let plans = json!({"main": with(&source(), "s", &call("sin", &json!([{"field": "n"}])))});
+        let trace = events(100, |_| vec![("n".to_owned(), Value::Real(of.to_bits()))]);
+        given(&plans, &trace, None).map_or(0, |alerts| alerts[0].rows.len())
+    };
+    assert_eq!(sine(1.0), 100);
+    assert_eq!(sine(1e308), 0);
+}
+
 /// One more column.
 fn with(input: &Json, name: &str, of: &Json) -> Json {
     json!({"node": "map", "input": input, "set": [[name, of]]})

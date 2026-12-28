@@ -16,6 +16,7 @@ use crate::given::{Answer, Answers, Ended, Environment, Lacks, Row};
 use crate::hunt::Met;
 use crate::module::{Agg, Choice, Function};
 use crate::past::{Known, Opened, Past};
+use crate::price::price;
 use crate::quick::{is_far, is_quick};
 use crate::read::{characters, finite};
 use crate::schedule::Trace;
@@ -787,7 +788,18 @@ pub(crate) fn add_up(budget: &Budget, by: &Agg, of: &Vec<Value>) -> Result<(), E
         }
         _ => 0,
     };
-    budget.spend((of.len() as u64).saturating_mul(each))
+    let root = match by {
+        Agg::Stdev(..) if !has_real(of) => 400,
+        Agg::Stdev(..) => {
+            if is_far(of) {
+                6000
+            } else {
+                1000
+            }
+        }
+        _ => 0,
+    };
+    budget.spend((of.len() as u64).saturating_mul(each).saturating_add(root))
 }
 
 /// Takes the steps of putting a row in order by these values: a value is compared
@@ -1091,7 +1103,7 @@ pub(crate) fn hold_call(
                 (format.as_str().len() as u64 / 8).saturating_add(2)
             }
             Function::DateDiff { .. } | Function::DatePart { .. } => 2,
-            _ => 0,
+            _ => price(of, args).unwrap_or(0),
         },
     };
     let times = if each_element { first } else { 1 };
