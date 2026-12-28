@@ -1,0 +1,611 @@
+//! The stats family (`stats`, `chart`, `geostats` and their like) and `tstats`, which `mstats` is
+//! read as. What these commands share with others is in [`super::words`].
+//!
+//! Which option a command takes, which function an aggregate calls and what a condition is of,
+//! the grammar does not say: `crate::arguments` and `crate::types` do.
+
+use super::words::{
+    bare_boolean, call, comma_run, command_option, field, identifier, keyword, name_end, option,
+    option_name_end, option_value, prefix_clause, stage_end,
+};
+use super::{
+    ahead, exactly, expr, left, name_or_call, on, search, starts_search, subsearch, then, word,
+};
+use crate::parser::expr::OR;
+use crate::syntax::SyntaxKind as K;
+use opentide_parse::{Tok, touching};
+use vstd::prelude::*;
+
+verus! {
+
+// ---- Options
+/// Whether an option of a stats command starts at token `i`. `by`, `over`, `from` and `where` are
+/// keywords there: `by=1` is no option.
+pub open spec fn stats_option_at(t: Seq<Tok>, i: int) -> bool {
+    option(t, i) && !(keyword(t, i, "by"@) || keyword(t, i, "over"@) || keyword(t, i, "from"@)
+        || keyword(t, i, "where"@))
+}
+
+/// Whether the option at `i` is `reset_before` or `reset_after`, in any case.
+pub open spec fn reset_at(t: Seq<Tok>, i: int) -> bool {
+    word(t, i, "reset_before"@) || word(t, i, "reset_after"@)
+}
+
+/// `name "=" value`, and for a reset `name "=" or`: a condition in the language of `eval`.
+pub open spec fn stats_option(t: Seq<Tok>, i: int) -> Option<int> {
+    if reset_at(t, i) {
+        expr(t, option_name_end(t, i) + 1, OR as int)
+    } else {
+        command_option(t, i)
+    }
+}
+
+/// `(option | ",")*`: where they end, and whether there was an option, `any` of them before.
+pub open spec fn options(t: Seq<Tok>, i: int, any: bool) -> Option<(int, bool)>
+    decreases left(t, i),
+{
+    if stats_option_at(t, i) {
+        match stats_option(t, i) {
+            Some(e) => if ahead(t, i, e) {
+                options(t, e, true)
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else if on(t, i, K::COMMA) {
+        if ahead(t, i, comma_run(t, i)) {
+            options(t, comma_run(t, i), any)
+        } else {
+            None
+        }
+    } else {
+        Some((i, any))
+    }
+}
+
+// ---- Aggregates
+/// Whether `PREFIX` starts at token `i`: in upper case anywhere, in another with its `(` and the
+/// raw text that only `tstats` has the lexer read.
+pub open spec fn prefix_at(t: Seq<Tok>, i: int) -> bool {
+    exactly(t, i, "PREFIX"@) || call(t, i) && word(t, i, "PREFIX"@) && on(
+        t,
+        i + 2,
+        K::TERM_TEXT_TOKEN,
+    )
+}
+
+/// `PREFIX`, in any case, is none of `AND`, `OR` and `NOT`: a field.
+pub proof fn lemma_prefix_is_a_field(t: Seq<Tok>, i: int)
+    requires
+        prefix_at(t, i),
+    ensures
+        field(t, i),
+{
+    reveal(super::spells);
+    reveal_strlit("PREFIX");
+    reveal_strlit("AND");
+    reveal_strlit("OR");
+    reveal_strlit("NOT");
+    let low = |c: char| super::lower(c);
+    assert(t[i].text.map_values(low).len() == t[i].text.len());
+    assert("PREFIX"@.map_values(low).len() == 6);
+    assert(t[i].text.len() == 6);
+}
+
+/// Whether an argument of an aggregate starts at token `i`.
+pub open spec fn argument_at(t: Seq<Tok>, i: int) -> bool {
+    call(t, i) || field(t, i) || on(t, i, K::GLOB_TOKEN) || on(t, i, K::STRING_TOKEN)
+}
+
+/// `argument: prefix | name "(" list? ")" | FIELD | GLOB | STRING`, a call's arguments being
+/// `eval`'s.
+pub open spec fn argument(t: Seq<Tok>, i: int) -> Option<int> {
+    if prefix_at(t, i) {
+        prefix_clause(t, i)
+    } else if call(t, i) {
+        name_or_call(t, i)
+    } else if field(t, i) {
+        Some(name_end(t, i))
+    } else if on(t, i, K::GLOB_TOKEN) || on(t, i, K::STRING_TOKEN) {
+        Some(i + 1)
+    } else {
+        None
+    }
+}
+
+/// `argument ("," argument)*`.
+pub open spec fn arguments(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i),
+{
+    match argument(t, i) {
+        Some(e) => if ahead(t, i, e) && on(t, e, K::COMMA) {
+            arguments(t, e + 1)
+        } else {
+            Some(e)
+        },
+        None => None,
+    }
+}
+
+/// `arguments? ")"`, after the parenthesis of an aggregate.
+pub open spec fn call_rest(t: Seq<Tok>, i: int) -> Option<int> {
+    if on(t, i, K::R_PAREN) {
+        Some(i + 1)
+    } else {
+        then(t, arguments(t, i), K::R_PAREN)
+    }
+}
+
+/// `(argument ("," argument)* ","?)? ")"`, after a parenthesis glued to an alias.
+pub open spec fn glued_rest(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i),
+{
+    if on(t, i, K::R_PAREN) {
+        Some(i + 1)
+    } else {
+        match argument(t, i) {
+            Some(e) => if ahead(t, i, e) && on(t, e, K::COMMA) {
+                glued_rest(t, e + 1)
+            } else {
+                then(t, Some(e), K::R_PAREN)
+            },
+            None => None,
+        }
+    }
+}
+
+/// `("as" (FIELD glued? | GLOB | STRING))?`, after an aggregate. A parenthesis that touches the
+/// alias is part of it.
+pub open spec fn alias(t: Seq<Tok>, i: int) -> Option<int> {
+    if !keyword(t, i, "as"@) {
+        Some(i)
+    } else if field(t, i + 1) {
+        if on(t, i + 2, K::L_PAREN) && touching(t, i + 1) {
+            glued_rest(t, i + 3)
+        } else {
+            Some(i + 2)
+        }
+    } else if on(t, i + 1, K::GLOB_TOKEN) || on(t, i + 1, K::STRING_TOKEN) {
+        Some(i + 2)
+    } else {
+        None
+    }
+}
+
+/// Whether an aggregate starts at token `i`: a call or a plain name.
+pub open spec fn item_at(t: Seq<Tok>, i: int) -> bool {
+    call(t, i) || identifier(t, i)
+}
+
+/// `item: ("eval" "(" list? ")" | name "(" arguments? ")" | IDENT) alias`, at an [`item_at`].
+pub open spec fn item(t: Seq<Tok>, i: int) -> Option<int> {
+    let read = if call(t, i) && word(t, i, "eval"@) {
+        name_or_call(t, i)
+    } else if call(t, i) {
+        call_rest(t, i + 2)
+    } else if identifier(t, i) {
+        Some(name_end(t, i))
+    } else {
+        None
+    };
+    match read {
+        Some(e) => alias(t, e),
+        None => None,
+    }
+}
+
+// ---- Clauses
+/// Whether a field of `by` or `over` starts at token `i`.
+pub open spec fn by_field_at(t: Seq<Tok>, i: int) -> bool {
+    field(t, i) || on(t, i, K::STRING_TOKEN) || on(t, i, K::MACRO_TOKEN) || on(t, i, K::L_BRACKET)
+}
+
+/// `FIELD ("(" glued_rest)?`: a parenthesis that touches a field's name is part of it, as of an
+/// alias: `by sum(b)` groups by the field of that name. Not of `prefix(`: in lower case outside
+/// `tstats` it is no `PREFIX`, and a field of that name is not what its author meant.
+pub open spec fn named_field(t: Seq<Tok>, i: int) -> Option<int> {
+    let e = name_end(t, i);
+    if !word(t, i, "prefix"@) && on(t, e, K::L_PAREN) && touching(t, e - 1) {
+        glued_rest(t, e + 1)
+    } else {
+        Some(e)
+    }
+}
+
+/// `by_field: prefix | named_field | STRING | MACRO | subsearch`.
+pub open spec fn by_field(t: Seq<Tok>, i: int) -> Option<int> {
+    if prefix_at(t, i) {
+        prefix_clause(t, i)
+    } else if field(t, i) {
+        named_field(t, i)
+    } else if on(t, i, K::STRING_TOKEN) || on(t, i, K::MACRO_TOKEN) {
+        Some(i + 1)
+    } else if on(t, i, K::L_BRACKET) {
+        subsearch(t, i)
+    } else {
+        None
+    }
+}
+
+/// Whether `by` goes on with a field at token `i`: in a chart, not with its `where`.
+pub open spec fn more_field_at(t: Seq<Tok>, i: int, chart: bool) -> bool {
+    by_field_at(t, i) && !(chart && keyword(t, i, "where"@))
+}
+
+/// `(option | "," | by_field)*`, after the first field of `by`.
+pub open spec fn by_rest(t: Seq<Tok>, i: int, chart: bool) -> Option<int>
+    decreases left(t, i),
+{
+    let next = if stats_option_at(t, i) {
+        stats_option(t, i)
+    } else if on(t, i, K::COMMA) {
+        let c = comma_run(t, i);
+        if more_field_at(t, c, chart) {
+            by_field(t, c)
+        } else {
+            Some(c)
+        }
+    } else {
+        by_field(t, i)
+    };
+    if !stats_option_at(t, i) && !on(t, i, K::COMMA) && !more_field_at(t, i, chart) {
+        Some(i)
+    } else {
+        match next {
+            Some(e) => if ahead(t, i, e) {
+                by_rest(t, e, chart)
+            } else {
+                None
+            },
+            None => None,
+        }
+    }
+}
+
+/// `(option ","?)*`, what `tstats` takes before the first field of `by`.
+pub open spec fn leading(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i),
+{
+    if stats_option_at(t, i) {
+        match command_option(t, i) {
+            Some(e) => if ahead(t, i, e) {
+                leading(
+                    t,
+                    if on(t, e, K::COMMA) {
+                        e + 1
+                    } else {
+                        e
+                    },
+                )
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else {
+        Some(i)
+    }
+}
+
+/// `"by" leading? ","* by_field by_rest`, at the `by`; `tstats` has the options that lead.
+pub open spec fn by_clause(t: Seq<Tok>, i: int, chart: bool, options_lead: bool) -> Option<int> {
+    let start = if options_lead {
+        leading(t, i + 1)
+    } else {
+        Some(i + 1)
+    };
+    match start {
+        Some(j) => match by_field(t, comma_run(t, j)) {
+            Some(e) => by_rest(t, e, chart),
+            None => None,
+        },
+        None => None,
+    }
+}
+
+/// `("by" ...)?`.
+pub open spec fn grouped(t: Seq<Tok>, i: int, chart: bool) -> Option<int> {
+    if keyword(t, i, "by"@) {
+        by_clause(t, i, chart, false)
+    } else {
+        Some(i)
+    }
+}
+
+/// `("over" ","* by_field options)? ("by" ...)?`: the field of `over` is no `by`.
+pub open spec fn clauses(t: Seq<Tok>, i: int, chart: bool) -> Option<int> {
+    if !keyword(t, i, "over"@) {
+        grouped(t, i, chart)
+    } else {
+        let j = comma_run(t, i + 1);
+        if keyword(t, j, "by"@) {
+            None
+        } else {
+            match by_field(t, j) {
+                Some(e) => match options(t, e, false) {
+                    Some((o, _)) => grouped(t, o, chart),
+                    None => None,
+                },
+                None => None,
+            }
+        }
+    }
+}
+
+// ---- A chart's `where`
+/// `aggregate: name "(" list? ")" | STRING | FIELD`, what a chart's `where` picks by.
+pub open spec fn subject(t: Seq<Tok>, i: int) -> Option<int> {
+    if call(t, i) {
+        name_or_call(t, i)
+    } else if on(t, i, K::STRING_TOKEN) {
+        Some(i + 1)
+    } else if field(t, i) {
+        Some(name_end(t, i))
+    } else {
+        None
+    }
+}
+
+/// `("in" | "notin") FIELD | ("<" | ">") (NUMBER | STRING | WORD)`.
+pub open spec fn limit(t: Seq<Tok>, i: int) -> Option<int> {
+    if keyword(t, i, "in"@) || keyword(t, i, "notin"@) {
+        if field(t, i + 1) {
+            Some(name_end(t, i + 1))
+        } else {
+            None
+        }
+    } else if (on(t, i, K::LT) || on(t, i, K::GT)) && (on(t, i + 1, K::NUMBER_TOKEN) || on(
+        t,
+        i + 1,
+        K::STRING_TOKEN,
+    ) || on(t, i + 1, K::FIELD_WORD) || on(t, i + 1, K::SEARCH_WORD_TOKEN)) {
+        Some(i + 2)
+    } else {
+        None
+    }
+}
+
+/// `"where" options (aggregate limit options)?`, at the `where`: options alone will do.
+pub open spec fn chart_where(t: Seq<Tok>, i: int) -> Option<int> {
+    match options(t, i + 1, false) {
+        Some((j, any)) => if any && stage_end(t, j) {
+            Some(j)
+        } else {
+            match subject(t, j) {
+                Some(s) => match limit(t, s) {
+                    Some(l) => match options(t, l, false) {
+                        Some((e, _)) => Some(e),
+                        None => None,
+                    },
+                    None => None,
+                },
+                None => None,
+            }
+        },
+        None => None,
+    }
+}
+
+// ---- The commands
+/// `(","* (option | MACRO | item))* ","*`, up to the clauses: where it ends, and whether it read an
+/// aggregate and an option, `any` and `some` of which were before. A `chart` needs an aggregate
+/// before its `by`; to `stats` (`groups`) a `by` is the clause from the first.
+pub open spec fn aggregates(
+    t: Seq<Tok>,
+    i: int,
+    chart: bool,
+    groups: bool,
+    any: bool,
+    some: bool,
+) -> Option<(int, bool, bool)>
+    decreases left(t, i),
+{
+    let j = comma_run(t, i);
+    if stage_end(t, j) || any && keyword(t, j, "over"@) || (any || groups) && keyword(t, j, "by"@)
+        || any && chart && keyword(t, j, "where"@) {
+        Some((j, any, some))
+    } else if stats_option_at(t, j) {
+        match stats_option(t, j) {
+            Some(e) => if ahead(t, i, e) {
+                aggregates(t, e, chart, groups, any, true)
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else if on(t, j, K::MACRO_TOKEN) {
+        if ahead(t, i, j + 1) {
+            aggregates(t, j + 1, chart, groups, true, some)
+        } else {
+            None
+        }
+    } else if item_at(t, j) {
+        match item(t, j) {
+            Some(e) => if ahead(t, i, e) {
+                aggregates(t, e, chart, groups, true, some)
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else {
+        Some((j, any, some))
+    }
+}
+
+/// `"stats" (aggregates clauses where?)?`, at the command: of the chart family (`chart`,
+/// `timechart`), `geostats`, or neither (`stats`, which alone takes no arguments at all).
+pub open spec fn stats_command(t: Seq<Tok>, i: int, chart: bool, geo: bool) -> Option<int> {
+    let groups = !chart && !geo;
+    if groups && stage_end(t, i + 1) {
+        Some(i + 1)
+    } else {
+        match aggregates(t, i + 1, chart, groups, false, false) {
+            Some((a, any, some)) => if !(any || groups && keyword(t, a, "by"@) || geo && some) {
+                None
+            } else {
+                match clauses(t, a, chart) {
+                    Some(e) => if chart && keyword(t, e, "where"@) {
+                        chart_where(t, e)
+                    } else {
+                        Some(e)
+                    },
+                    None => None,
+                }
+            },
+            None => None,
+        }
+    }
+}
+
+// ---- tstats
+/// Whether token `i` is one of the options that are keywords of `tstats`: in lower case, or in any
+/// with its `=`.
+pub open spec fn tstats_keyword_at(t: Seq<Tok>, i: int) -> bool {
+    on(t, i, K::IDENT) && (t[i].text == "summariesonly"@ || t[i].text == "prestats"@ || t[i].text
+        == "allow_old_summaries"@ || t[i].text == "fillnull_value"@ || on(t, i + 1, K::EQ) && (word(
+        t,
+        i,
+        "summariesonly"@,
+    ) || word(t, i, "prestats"@) || word(t, i, "allow_old_summaries"@) || word(
+        t,
+        i,
+        "fillnull_value"@,
+    )))
+}
+
+/// `(MACRO | KEYWORD "=" value | option)*`, before and after the aggregates of `tstats`.
+pub open spec fn preamble(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i),
+{
+    let next = if on(t, i, K::MACRO_TOKEN) {
+        Some(i + 1)
+    } else if tstats_keyword_at(t, i) {
+        if on(t, i + 1, K::EQ) {
+            option_value(t, i + 2)
+        } else {
+            None
+        }
+    } else {
+        command_option(t, i)
+    };
+    if !on(t, i, K::MACRO_TOKEN) && !tstats_keyword_at(t, i) && !stats_option_at(t, i) {
+        Some(i)
+    } else {
+        match next {
+            Some(e) => if ahead(t, i, e) {
+                preamble(t, e)
+            } else {
+                None
+            },
+            None => None,
+        }
+    }
+}
+
+/// `item (","? item)*`, the aggregates of `tstats`, `any` of which were before: one comma at most
+/// between two, none that ends them.
+pub open spec fn measures(t: Seq<Tok>, i: int, any: bool) -> Option<int>
+    decreases left(t, i),
+{
+    let comma = any && on(t, i, K::COMMA);
+    let j = if comma {
+        i + 1
+    } else {
+        i
+    };
+    if keyword(t, j, "by"@) {
+        if any {
+            Some(j)
+        } else {
+            None
+        }
+    } else if stage_end(t, j) || stats_option_at(t, j) || tstats_keyword_at(t, j) || !comma && (
+    keyword(t, j, "from"@) || keyword(t, j, "where"@)) || on(t, j, K::MACRO_TOKEN) || !item_at(
+        t,
+        j,
+    ) {
+        if any && !comma {
+            Some(j)
+        } else {
+            None
+        }
+    } else {
+        match item(t, j) {
+            Some(e) => if ahead(t, i, e) {
+                measures(t, e, true)
+            } else {
+                None
+            },
+            None => None,
+        }
+    }
+}
+
+/// `("from" ("datamodel" "=")? (FIELD | STRING))?`.
+pub open spec fn model(t: Seq<Tok>, i: int) -> Option<int> {
+    if !keyword(t, i, "from"@) {
+        Some(i)
+    } else {
+        let named = if !word(t, i + 1, "datamodel"@) {
+            Some(i + 1)
+        } else if on(t, i + 2, K::EQ) {
+            Some(i + 3)
+        } else {
+            None
+        };
+        match named {
+            Some(n) => if field(t, n) {
+                Some(name_end(t, n))
+            } else if on(t, n, K::STRING_TOKEN) {
+                Some(n + 1)
+            } else {
+                None
+            },
+            None => None,
+        }
+    }
+}
+
+/// `("where" search)?`, the search not empty, and ended by a `by`.
+pub open spec fn filtered(t: Seq<Tok>, i: int) -> Option<int> {
+    if !keyword(t, i, "where"@) {
+        Some(i)
+    } else if starts_search(t, i + 1) {
+        search(t, i + 1, true, true)
+    } else {
+        None
+    }
+}
+
+/// `("by" ...)?`, with the options that may lead in `tstats`.
+pub open spec fn tstats_by(t: Seq<Tok>, i: int) -> Option<int> {
+    if keyword(t, i, "by"@) {
+        by_clause(t, i, false, true)
+    } else {
+        Some(i)
+    }
+}
+
+/// `"tstats" preamble measures preamble model filtered by?`, at the command.
+pub open spec fn tstats_command(t: Seq<Tok>, i: int) -> Option<int> {
+    match preamble(t, i + 1) {
+        Some(a) => match measures(t, a, false) {
+            Some(b) => match preamble(t, b) {
+                Some(c) => match model(t, c) {
+                    Some(d) => match filtered(t, d) {
+                        Some(e) => tstats_by(t, e),
+                        None => None,
+                    },
+                    None => None,
+                },
+                None => None,
+            },
+            None => None,
+        },
+        None => None,
+    }
+}
+
+} // verus!

@@ -819,3 +819,64 @@ id = "spl-short-last-backslash"
 reason = "Kept on purpose. A backslash before the blanks that end a query escapes the first of them. Deploy sends the query without those blanks, and Splunk then refuses it."
 ours = "rejects"
 short = ['(?<!\\)\\(\\\\)* +$']
+
+[[spl]]
+id = "spl-short-chart-where"
+reason = "Kept on purpose. Splunk takes a chart's `where` with no comparison, with a comparison of nothing or of no aggregate, and with words after it, and cuts no series as its author meant."
+ours = "rejects"
+short = [
+  '\| chart count by a where (?!(useother=f|(count|sum\(a\)|in|notin|top5|5) ((in|notin) (count|in|notin|top5|5)|[<>] 5))$)',
+]
+
+[[spl]]
+id = "spl-short-stats-nothing"
+reason = "Kept on purpose. Splunk runs `stats` with nothing but commas and options as a bare `stats`, every aggregate of every field, and takes `limit=5` after `by`. Neither does what it says."
+ours = "rejects"
+short = [
+  '\| (stats|streamstats)( ,| limit=5)+$',
+  '\| (stats|streamstats) by limit=5 (count|sum\(a\)|by|over|a|where|as)$',
+]
+
+[[spl]]
+id = "spl-short-tstats-commas"
+reason = "Kept on purpose. Splunk's `tstats` skips a comma that separates no two aggregates, and reads aggregates on after an option that follows them. Nobody means either."
+ours = "rejects"
+short = [
+  '^\| tstats (prestats=t )*,',
+  '^\| tstats .*,$',
+  '^\| tstats .*, (,|prestats=t)',
+  '^\| tstats (count|sum\(a\)) prestats=t (count|sum\(a\))',
+]
+
+[[spl]]
+id = "spl-short-reset-words"
+reason = "Kept on purpose, as `eval`'s: Splunk takes `AND` for a field where an operand is missing in a reset's condition."
+ours = "rejects"
+short = ['reset_after=(AND=|(a|1)=AND)']
+
+[[spl]]
+id = "spl-short-reset-quoted"
+reason = "A gap. A reset's condition that starts with a quote is read as one string, as Splunk's own searches write it (`\"(\"action==\\\"x\\\"\")\"`): what Splunk then refuses in it, or glued to it, is taken."
+ours = "accepts"
+short = ['reset_after="x"(?!=(a|1|"x"|AND)$)']
+
+[[spl]]
+id = "spl-short-reset-unknown-function"
+reason = "Kept on purpose, as `eval`'s: a function it does not have is a warning (spl_unknown_function), since a later Splunk may have it."
+ours = "accepts"
+short = ['reset_after=-?[a1AND]*(a|AND)[a1AND]*(true)?\(\)']
+
+[[spl]]
+id = "spl-short-tstats-where"
+reason = "A gap. Splunk refuses a `where` of a `tstats` that holds no search term (`count as where`, `where prestats=t`) or a bare `_time`; ours takes them."
+ours = "accepts"
+short = [
+  '^\| tstats (count|sum\(a\)) as where$',
+  '^\| tstats (count|sum\(a\)) where (_time|prestats=t)$',
+]
+
+[[spl]]
+id = "spl-short-chart-as-over"
+reason = "A gap. After `as`, Splunk's `chart` still reads `over` as the keyword and wants its field; ours takes it for the result's name."
+ours = "accepts"
+short = ['\| chart (count|sum\(a\)) as over$']
