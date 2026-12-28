@@ -530,66 +530,6 @@ pub proof fn lemma_box_gives(w: World, call: means::Opaque, at: Scope, args: Seq
     }
 }
 
-/// Whether an environment has one answer for a box of a name and arguments, however the
-/// call says what it reads and what a failure does, and never fails. Taken for granted
-/// of the boxes that say nothing of themselves.
-pub open spec fn one_answer(e: Env) -> bool {
-    &&& forall|a: Ask| #[trigger] (e.boxes)(a) is Gives
-    &&& forall|a: Ask, b: Ask|
-        #![trigger (e.boxes)(a), (e.boxes)(b)]
-        a.call.name == b.call.name && a.call.holds == b.call.holds && a.args == b.args && a.inputs
-            == b.inputs ==> (e.boxes)(a) == (e.boxes)(b)
-}
-
-/// In such an environment, a box of these arguments has the vendor's answer for them.
-pub proof fn lemma_one_answer(w: World, call: means::Opaque, at: Scope, args: Seq<Value>)
-    requires
-        one_answer(w.env),
-        call.holds is None,
-        call.args.len() == args.len(),
-        forall|i: int|
-            0 <= i < args.len() ==> argument_gives(w, #[trigger] call.args[i], at, args[i]),
-    ensures
-        gives(w, means::Term::Opaque(call), at, answer(w.env, call.name, args)),
-{
-    reveal(gives);
-    let x = means::Term::Opaque(call);
-    assert forall|here: Scope| #[trigger] alike(here, at) implies (term(w, x, here) matches Ok(u)
-        && u == answer(w.env, call.name, args)) by {
-        let f = nth_argument(w, call.args, here);
-        lemma_box(w, call, here);
-        lemma_each(args.len(), f);
-        reveal(term);
-        reveal(reply);
-        lemma_arguments(w, call.args, here);
-        assert forall|i: int| 0 <= i < args.len() implies #[trigger] f(i) == Ok::<Value, Stop>(
-            args[i],
-        ) by {
-            assert(argument_gives(w, call.args[i], at, args[i]));
-            assert(alike(here.part(i as nat), at));
-        }
-        if let Ok(of) = each(args.len(), f) {
-            assert forall|i: int| 0 <= i < of.len() implies of[i] == args[i] by {
-                assert(f(i) == Ok::<Value, Stop>(of[i]));
-            }
-            assert(of =~= args);
-            let plain = means::Opaque {
-                name: call.name,
-                args: Seq::empty(),
-                reads: Depends::Args,
-                repeats: Repeats::Always,
-                on_failure: Some(OnFailure::Missing),
-                holds: None,
-            };
-            let site = Site { run: RunId::Nth(0), way: Seq::empty() };
-            let a = Ask { call, args, inputs: Seq::empty(), site: here.site };
-            let b = Ask { call: plain, args, inputs: Seq::empty(), site };
-            assert((w.env.boxes)(a) == (w.env.boxes)(b));
-            assert((w.env.boxes)(a) is Gives);
-        }
-    }
-}
-
 /// Whether an environment takes the second of two candidates.
 pub open spec fn second(e: Env, id: Text) -> bool {
     (e.opened)(id).nth == 1

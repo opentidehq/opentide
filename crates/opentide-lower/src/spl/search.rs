@@ -7,6 +7,7 @@ use super::expression::{is, macro_box};
 use super::meaning::{On, terms};
 use super::plain::{Among, Asked, Asks, At, Compare, Given, Pipeline, Search, When};
 use super::read::quoted;
+use super::settled;
 use super::stages::MOST_OF_A_SUBSEARCH;
 use super::table::{Kind, Table, own, whole};
 #[cfg(verus_keep_ghost)]
@@ -33,7 +34,7 @@ use vstd::prelude::*;
 // unproved(pending #5244)
 fn unread_list(of: &Among) -> Boxed {
     let args = vec![Argument::Of(Term::text(&of.text)), Argument::Row];
-    Boxed::new("IN", Why::Unresolved, args)
+    settled(Boxed::new("IN", Why::Unresolved, args))
 }
 
 /// Whether a term of the window says from when events were indexed, or until when. `None` for
@@ -309,7 +310,7 @@ impl Lowering<'_> {
                 }
                 self.among(among, &of.at, table)
             }
-            Asks::Macro(called) => self.unsure(macro_box(called, vec![Argument::Row])),
+            Asks::Macro(called) => self.unsure(settled(macro_box(called, vec![Argument::Row]))),
             Asks::Rows(pipeline, written) => {
                 self.subsearch(pipeline.as_ref(), written, &of.at, table)
             }
@@ -381,7 +382,7 @@ impl Lowering<'_> {
                 Given::Macro(called) => {
                     // Two fields may ask the same macro, and each has its own answer.
                     let args = vec![Argument::Row, Argument::Of(Term::text(name))];
-                    rest.push(self.unsure(macro_box(called, args)));
+                    rest.push(self.unsure(settled(macro_box(called, args))));
                     continue;
                 }
                 // A value that only Splunk can say of is one too.
@@ -391,7 +392,7 @@ impl Lowering<'_> {
                         Argument::Row,
                         Argument::Of(Term::text(name)),
                     ];
-                    let boxed = Term::boxed(Boxed::new("search", Why::Unsupported, args));
+                    let boxed = Term::boxed(settled(Boxed::new("search", Why::Unsupported, args)));
                     rest.push(Predicate::truth(boxed.at(at.span, &at.via)));
                     continue;
                 }

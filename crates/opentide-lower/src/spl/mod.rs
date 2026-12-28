@@ -42,6 +42,7 @@ use crate::made::says;
 use crate::made::{box_says, open_json, put_in};
 use crate::profile::{Lowers, Profile};
 use crate::session::{Lowered, Refused, Session};
+use crate::words::{Depends, OnFailure, Repeats};
 use opentide_core::splunk_macros::{Catalogue, Expanded, MacroWorkspace, Tenant, expand};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
@@ -372,6 +373,24 @@ impl Lowering<'_> {
         self.plans += 1;
         format!("{what}::{}", self.plans)
     }
+}
+
+/// A box of a condition: only its arguments decide it, it says the same every time and a
+/// failure leaves no value. So it has one answer for one row, whoever asks.
+#[verus_spec(r =>
+    ensures
+        r == (Boxed {
+            reads: Some(Depends::Args),
+            same_answer: Some(Repeats::Always),
+            on_failure: Some(OnFailure::Missing),
+            ..of
+        }),
+)]
+fn settled(mut of: Boxed) -> Boxed {
+    of.reads = Some(Depends::Args);
+    of.same_answer = Some(Repeats::Always);
+    of.on_failure = Some(OnFailure::Missing);
+    of
 }
 
 #[verus_verify]

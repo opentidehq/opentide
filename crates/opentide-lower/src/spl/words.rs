@@ -10,6 +10,7 @@ use super::expression::{asks, on_text};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{On, field, known_of, plain as as_splunk_has, terms};
 use super::plain::{At, Directive};
+use super::settled;
 #[cfg(verus_keep_ghost)]
 use super::table::Kind;
 use super::table::Table;
@@ -22,18 +23,19 @@ use crate::made::{Reads, box_says, lemma_dressed_term, plainly, says, says_term}
 use crate::tested::asking;
 #[cfg(verus_keep_ghost)]
 use crate::told::{
-    answer, argument_gives, lemma_all_tells, lemma_any_tells, lemma_literal_tells,
-    lemma_one_answer, lemma_settle_tells, lemma_text_worth, lemma_truth_tells, one_answer, says_so,
-    tells, true_when, worth,
+    answer, argument_gives, lemma_all_tells, lemma_any_tells, lemma_box_gives, lemma_literal_tells,
+    lemma_settle_tells, lemma_text_worth, lemma_truth_tells, says_so, tells, true_when, worth,
 };
 #[cfg(verus_keep_ghost)]
 use crate::words::As;
-use crate::words::{Case, Depends, Repeats, Truth, WordPart};
+use crate::words::{Case, Depends, OnFailure, Repeats, Truth, WordPart};
 use opentide_mir::spelled::characters;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Env;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::{self as formal, as_text};
 #[cfg(verus_keep_ghost)]
@@ -932,7 +934,7 @@ pub open spec fn clear_of_codes(on: On, case: Case, v: Text, front: bool, behind
 
 /// What a test of words takes for granted of the event and the module.
 pub open spec fn heard_words(on: On, w: World, of: Text, case: Case) -> bool {
-    &&& one_answer(w.env)
+    &&& admits(w.module, w.env)
     &&& declared(on.own)
     &&& !(known_of(on.cols, "_raw"@).kind is Time)
     &&& plain_blanks(of)
@@ -1126,7 +1128,7 @@ proof fn lemma_word_one(
     lemma_one_text(x);
 }
 
-/// A box of the lowering that says nothing of itself, as a predicate.
+/// A box of a condition, as a predicate.
 pub(super) proof fn lemma_boxed_tells(
     w: World,
     at: Scope,
@@ -1135,8 +1137,11 @@ pub(super) proof fn lemma_boxed_tells(
     args: Seq<Value>,
 )
     requires
-        one_answer(w.env),
+        admits(w.module, w.env),
         p matches means::Predicate::Truth(x) && x == means::Term::Opaque(call),
+        call.reads is Args,
+        call.repeats is Always,
+        call.on_failure == Some(OnFailure::Missing),
         call.holds is None,
         call.args.len() == args.len(),
         forall|i: int|
@@ -1144,7 +1149,7 @@ pub(super) proof fn lemma_boxed_tells(
     ensures
         tells(w, p, at, says_so(w.env, call.name, args)),
 {
-    lemma_one_answer(w, call, at, args);
+    lemma_box_gives(w, call, at, args);
     lemma_truth_tells(w, means::Term::Opaque(call), at, answer(w.env, call.name, args));
 }
 
@@ -1472,7 +1477,7 @@ verus! {
 /// takes a `'` off and looks for one, where the lowering does neither; and a `TERM` with a
 /// minor breaker and a `*` inside is a box of other arguments.
 pub(super) open spec fn heard_directive(on: On, w: World, of: Directive) -> bool {
-    &&& one_answer(w.env)
+    &&& admits(w.module, w.env)
     &&& declared(on.own)
     &&& !(known_of(on.cols, "_raw"@).kind is Time)
     &&& of.inside matches Some(inside) ==> {
@@ -1786,11 +1791,14 @@ proof fn lemma_box_of_terms(
     values: Seq<Value>,
 )
     requires
-        one_answer(w.env),
+        admits(w.module, w.env),
         forall|p: means::Predicate| #[trigger]
             says(j, p) ==> (p matches means::Predicate::Truth(x) && (x matches means::Term::Opaque(
                 call,
             ) && box_says(made, call))),
+        made.reads == Some(Depends::Args),
+        made.same_answer == Some(Repeats::Always),
+        made.on_failure == Some(OnFailure::Missing),
         made.args@.len() == values.len(),
         terms.len() == values.len(),
         forall|k: int|
@@ -1882,7 +1890,7 @@ proof fn lemma_words_box(
     case: Case,
 )
     requires
-        one_answer(w.env),
+        admits(w.module, w.env),
         on.env == w.env,
         !large,
         terms::between_stars(of).len() > 0,
@@ -1921,7 +1929,7 @@ proof fn lemma_box_branch(
 )
     requires
         forall|w: World, at: Scope, u: Value|
-            one_answer(w.env) && #[trigger] worth(w, raw, at, u) ==> says_of(
+            admits(w.module, w.env) && #[trigger] worth(w, raw, at, u) ==> says_of(
                 w,
                 r,
                 at,
@@ -2631,7 +2639,7 @@ pub(super) open spec fn words_said(
 /// What [`Lowering::unread`] ensures of its predicate.
 spec fn boxed_said(r: Predicate, written: Text) -> bool {
     forall|on: On, w: World, at: Scope|
-        one_answer(w.env) && crate::spl::held::fits(on, w, at) ==> #[trigger] true_when(
+        admits(w.module, w.env) && crate::spl::held::fits(on, w, at) ==> #[trigger] true_when(
             w,
             r,
             at,
@@ -2929,7 +2937,7 @@ impl Lowering<'_> {
         ensures
             *final(self) == *old(self),
             forall|on: On, w: World, at: Scope|
-                one_answer(w.env) && crate::spl::held::fits(on, w, at) ==> #[trigger] true_when(
+                admits(w.module, w.env) && crate::spl::held::fits(on, w, at) ==> #[trigger] true_when(
                     w,
                     r,
                     at,
@@ -2940,7 +2948,7 @@ impl Lowering<'_> {
         let text = Term::text(written);
         proof_decl! { let ghost given = text; }
         let args = vec![Argument::Of(text), Argument::Row];
-        let of = Boxed::new("search", Why::Unsupported, args);
+        let of = settled(Boxed::new("search", Why::Unsupported, args));
         proof_decl! { let ghost made = of; }
         let boxed = Term::boxed(of);
         proof_decl! { let ghost bare = boxed; }
@@ -2949,7 +2957,7 @@ impl Lowering<'_> {
         let r = Predicate::truth(dressed);
         proof! {
             assert forall|on: On, w: World, sc: Scope|
-                one_answer(w.env) && crate::spl::held::fits(on, w, sc) implies #[trigger] true_when(
+                admits(w.module, w.env) && crate::spl::held::fits(on, w, sc) implies #[trigger] true_when(
                     w,
                     r,
                     sc,
@@ -3007,7 +3015,7 @@ impl Lowering<'_> {
         ensures
             *final(self) == *old(self),
             forall|w: World, at: Scope, u: Value|
-                one_answer(w.env) && #[trigger] worth(w, raw, at, u) ==> says_of(
+                admits(w.module, w.env) && #[trigger] worth(w, raw, at, u) ==> says_of(
                     w,
                     r,
                     at,
@@ -3025,14 +3033,12 @@ impl Lowering<'_> {
             proof! { exact = word; }
             args.push(Argument::Of(word));
         }
-        let mut name = Boxed::new("search", Why::Unsupported, args);
-        name.reads = Some(Depends::Args);
-        name.same_answer = Some(Repeats::Always);
+        let name = settled(Boxed::new("search", Why::Unsupported, args));
         proof_decl! { let ghost made = name; }
         let r = self.unsure(name);
         proof! {
             assert forall|w: World, at: Scope, u: Value|
-                one_answer(w.env) && #[trigger] worth(w, read, at, u) implies says_of(
+                admits(w.module, w.env) && #[trigger] worth(w, read, at, u) implies says_of(
                     w,
                     r,
                     at,
