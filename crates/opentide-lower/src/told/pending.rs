@@ -16,7 +16,7 @@ use opentide_semantics::keys::{
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::sequence::{
-    Entry, Found, Search, SequenceOf, Shared, Slot, at_slot, by_event, cut_off, extends, fits, in_the_way, in_turn, once_each, before, end_of, stands,
+    Entry, Found, Search, SequenceOf, Shared, Slot, at_slot, by_event, cut_off, extends, fits, in_the_way, in_turn, once_each, before, end_of, stands, Waiting, allowed, fed, has_settled, none_forbidden,
     entries, first_of, lemma_first_of, once_by_key, slots, turn, wanted_before, who,
 };
 #[cfg(verus_keep_ghost)]
@@ -1712,6 +1712,440 @@ proof fn lemma_same_time(r: Readings, a: Entry, b: Entry)
     lemma_one_is_the_same_key(va);
     lemma_one_is_the_same_key(vb);
     lemma_one_is_settled(va);
+}
+
+// ---- what may rule out an occurrence ----
+/// Nothing is gathered exactly when no number has anything.
+proof fn lemma_gathered_none<T>(n: nat, of: spec_fn(int) -> Seq<T>)
+    ensures
+        gathered(n, of).len() == 0 <==> forall|g: int| 0 <= g < n ==> (#[trigger] of(g)).len() == 0,
+    decreases n,
+{
+    if n > 0 {
+        let m = (n - 1) as nat;
+        lemma_gathered_none(m, of);
+        assert(gathered(n, of) == gathered(m, of) + of(n - 1));
+        if forall|g: int| 0 <= g < n ==> (#[trigger] of(g)).len() == 0 {
+            assert forall|g: int| 0 <= g < m implies (#[trigger] of(g)).len() == 0 by {}
+            assert(of(n - 1).len() == 0);
+        }
+        if gathered(n, of).len() == 0 {
+            assert forall|g: int| 0 <= g < n implies (#[trigger] of(g)).len() == 0 by {
+                if g < m {
+                    assert(of(g).len() == 0);
+                }
+            }
+        }
+    }
+}
+
+/// Whether nothing forbidden is there never stops, and is what `none_there`
+/// says.
+proof fn lemma_none_forbidden(
+    x: Search,
+    s: SequenceOf,
+    r: Readings,
+    found: Found,
+    n: nat,
+)
+    requires
+        is_waiting(s),
+        reads(s, r),
+        is_search(x, s, r),
+        n <= x.slots.len(),
+    ensures
+        none_forbidden(x, found, n) == Ok::<bool, Stop>(none_there(x, r, found, n)),
+    decreases n,
+{
+    if n > 0 {
+        let m = (n - 1) as nat;
+        lemma_none_forbidden(x, s, r, found, m);
+        let slot = n - 1;
+        lemma_slot_steps(s, s.steps.len());
+        let step = x.slots[slot].step;
+        assert(0 <= step < s.steps.len());
+        let left = wanted_before(x, slot, x.wanted.len());
+        let at_an_end = left < 0 || left + 1 >= x.wanted.len();
+        let looked = x.slots[slot].forbid && if at_an_end {
+            found.len() == x.wanted.len()
+        } else {
+            left + 1 < found.len()
+        };
+        let rows = x.tables[step];
+        let f = |i: int|
+            if !in_the_way(x, slot, found, rows[i]) {
+                Ok(Seq::empty())
+            } else {
+                match fits(x, step, rows[i], found) {
+                    Err(stop) => Err(stop),
+                    Ok(true) => Ok(seq![i]),
+                    Ok(false) => Ok(Seq::empty()),
+                }
+            };
+        let of = |i: int|
+            if in_the_way(x, slot, found, rows[i]) && (r.passes)(step, rows[i], found) {
+                seq![i]
+            } else {
+                Seq::<int>::empty()
+            };
+        assert forall|i: int| 0 <= i < rows.len() implies (#[trigger] f(i) matches Ok(y) && y =~= of(
+            i,
+        )) by {
+            assert(fits(x, step, rows[i], found) == Ok::<bool, Stop>(
+                (r.passes)(step, rows[i], found),
+            ));
+        }
+        lemma_each_row_is(rows.len(), f, of);
+        lemma_gathered_none(rows.len(), of);
+        let clear = forall|i: int|
+            #![trigger in_the_way(x, slot, found, x.tables[x.slots[slot].step][i])]
+            0 <= i < x.tables[x.slots[slot].step].len() ==> !(in_the_way(
+                x,
+                slot,
+                found,
+                x.tables[x.slots[slot].step][i],
+            ) && (r.passes)(x.slots[slot].step, x.tables[x.slots[slot].step][i], found));
+        assert(clear <==> gathered(rows.len(), of).len() == 0) by {
+            if clear {
+                assert forall|i: int| 0 <= i < rows.len() implies (#[trigger] of(i)).len() == 0 by {
+                    assert(!(in_the_way(x, slot, found, x.tables[x.slots[slot].step][i]) && (
+                    r.passes)(x.slots[slot].step, x.tables[x.slots[slot].step][i], found)));
+                }
+            }
+            if gathered(rows.len(), of).len() == 0 {
+                assert forall|i: int| 0 <= i < rows.len() implies !(#[trigger] in_the_way(
+                    x,
+                    slot,
+                    found,
+                    rows[i],
+                ) && (r.passes)(step, rows[i], found)) by {
+                    assert(of(i).len() == 0);
+                }
+            }
+        }
+        if looked {
+            assert(none_forbidden(x, found, n) == if none_there(x, r, found, m) {
+                Ok::<bool, Stop>(gathered(rows.len(), of).len() == 0)
+            } else {
+                Ok::<bool, Stop>(false)
+            });
+        } else {
+            assert(none_forbidden(x, found, n) == Ok::<bool, Stop>(none_there(x, r, found, m)));
+        }
+        lemma_none_there_step(x, r, found, n);
+    }
+}
+
+/// What one more slot adds to `none_there`.
+proof fn lemma_none_there_step(x: Search, r: Readings, found: Found, n: nat)
+    requires
+        n > 0,
+    ensures
+        ({
+            let slot = n - 1;
+            let left = wanted_before(x, slot, x.wanted.len());
+            let at_an_end = left < 0 || left + 1 >= x.wanted.len();
+            let looked = x.slots[slot].forbid && if at_an_end {
+                found.len() == x.wanted.len()
+            } else {
+                left + 1 < found.len()
+            };
+            none_there(x, r, found, n) <==> none_there(x, r, found, (n - 1) as nat) && (looked
+                ==> forall|i: int|
+                #![trigger in_the_way(x, slot, found, x.tables[x.slots[slot].step][i])]
+                0 <= i < x.tables[x.slots[slot].step].len() ==> !(in_the_way(
+                    x,
+                    slot,
+                    found,
+                    x.tables[x.slots[slot].step][i],
+                ) && (r.passes)(x.slots[slot].step, x.tables[x.slots[slot].step][i], found)))
+        }),
+{
+}
+
+/// The last slot is forbidden as the last step is.
+proof fn lemma_last_slot(s: SequenceOf)
+    requires
+        is_waiting(s),
+    ensures
+        slots(s, s.steps.len()).len() > 0,
+        slots(s, s.steps.len()).last().forbid == s.steps.last().forbid,
+{
+    let n = s.steps.len();
+    let count = if s.steps[n - 1].forbid {
+        1
+    } else {
+        s.times[n - 1]
+    };
+    let last = Seq::new(count, |k: int| Slot { step: n - 1, forbid: s.steps[n - 1].forbid });
+    assert(slots(s, n) == slots(s, (n - 1) as nat) + last);
+    assert(s.times[n - 1] >= 1);
+    assert(slots(s, n).last() == last[count - 1]);
+}
+
+/// Whether an occurrence is allowed never stops.
+proof fn lemma_allowed(x: Search, s: SequenceOf, r: Readings, found: Found)
+    requires
+        is_waiting(s),
+        reads(s, r),
+        is_search(x, s, r),
+    ensures
+        allowed(x, found) == Ok::<bool, Stop>(stands_whole(x, r, found)),
+{
+    lemma_last_slot(s);
+    assert(has_settled(x, found));
+    lemma_none_forbidden(x, s, r, found, x.slots.len());
+}
+
+// ---- the machine, key by key ----
+/// What waits for a key is what a map of all keys has for it.
+pub open spec fn agrees(waiting: Waiting, k: Shared, held: Held) -> bool {
+    &&& forall|i: int| #[trigger] held.contains_key(i) ==> waiting.contains_key((k, i))
+    &&& forall|i: int| #[trigger]
+        waiting.contains_key((k, i)) ==> held.contains_key(i) && held[i] == waiting[(k, i)]
+}
+
+/// Whether the rows found are all of one key.
+pub open spec fn one_key(found: Found, k: Shared) -> bool {
+    forall|j: int| 0 <= j < found.len() ==> (#[trigger] found[j]).key == k
+}
+
+/// Each occurrence that waits has a row for each stage up to its own, all of its
+/// key.
+pub open spec fn waits_well(waiting: Waiting) -> bool {
+    forall|k: Shared, i: int| #[trigger]
+        waiting.contains_key((k, i)) ==> i >= 0 && waiting[(k, i)].len() == i + 1 && one_key(
+            waiting[(k, i)],
+            k,
+        )
+}
+
+/// Whether what waits for the other keys is as it was.
+pub open spec fn others_kept(before: Waiting, after: Waiting, k: Shared) -> bool {
+    forall|other: Shared, i: int|
+        #![trigger after.contains_key((other, i))]
+        #![trigger before.contains_key((other, i))]
+        other != k ==> after.contains_key((other, i)) == before.contains_key((other, i)) && (
+        before.contains_key((other, i)) ==> after[(other, i)] == before[(other, i)])
+}
+
+/// An occurrence that a row completes.
+pub open spec fn completed(x: Search, found: Found, row: Entry) -> bool {
+    &&& found.len() == x.wanted.len()
+    &&& one_key(found, row.key)
+    &&& found.last().who == row.who
+}
+
+/// The machine reads of a row only which row it is and its key.
+proof fn lemma_fed_alike(x: Search, waiting: Waiting, a: Entry, b: Entry, n: nat)
+    requires
+        a.who == b.who,
+        a.key == b.key,
+    ensures
+        fed(x, waiting, a, n) == fed(x, waiting, b, n),
+    decreases n,
+{
+    if n > 0 {
+        let i = n - 1;
+        let table = x.tables[x.slots[x.wanted[i]].step];
+        lemma_first_alike(table, a, b);
+        lemma_fed_alike(x, waiting, a, b, i as nat);
+        assert(at_slot(x, a, i) == at_slot(x, b, i));
+    }
+}
+
+/// So does the choice of a step's row.
+proof fn lemma_first_alike(rows: Seq<Entry>, a: Entry, b: Entry)
+    requires
+        a.who == b.who,
+        a.key == b.key,
+    ensures
+        first_of(rows, a) == first_of(rows, b),
+    decreases rows.len(),
+{
+    if rows.len() > 0 {
+        lemma_first_alike(rows.skip(1), a, b);
+    }
+}
+
+/// A row changes only what waits for its key, and changes that as `moved` does.
+proof fn lemma_fed(
+    x: Search,
+    s: SequenceOf,
+    r: Readings,
+    waiting: Waiting,
+    row: Entry,
+    held: Held,
+    n: nat,
+)
+    requires
+        is_waiting(s),
+        reads(s, r),
+        is_search(x, s, r),
+        n <= x.wanted.len(),
+        waits_well(waiting),
+        agrees(waiting, row.key, held),
+    ensures
+        fed(x, waiting, row, n) matches Ok((after, more)) && {
+            &&& more == moved(x, r, held, row, n).1
+            &&& agrees(after, row.key, moved(x, r, held, row, n).0)
+            &&& waits_well(after)
+            &&& others_kept(waiting, after, row.key)
+            &&& forall|j: int| 0 <= j < more.len() ==> completed(x, #[trigger] more[j], row)
+        },
+    decreases n,
+{
+    if n > 0 {
+        let i = n - 1;
+        let from = (row.key, i - 1);
+        let found = if i == 0 {
+            Some(Seq::<Entry>::empty())
+        } else if waiting.contains_key(from) {
+            Some(waiting[from])
+        } else {
+            None
+        };
+        let kept = if i == 0 {
+            Some(Seq::<Entry>::empty())
+        } else if held.contains_key(i - 1) {
+            Some(held[i - 1])
+        } else {
+            None
+        };
+        assert(found == kept);
+        lemma_wanted(s);
+        let step = x.slots[x.wanted[i]].step;
+        assert(0 <= step < s.steps.len());
+        lemma_at_slot(x, s, r, row, i);
+        match (at_slot(x, row, i), found) {
+            (Some(own), Some(found)) if extends(x, found, own) => {
+                assert(fits(x, step, own, found) == Ok::<bool, Stop>((r.passes)(step, own, found)));
+                if (r.passes)(step, own, found) {
+                    let grown = found.push(own);
+                    assert(found.len() == i && one_key(found, row.key)) by {
+                        if i > 0 {
+                            assert(waiting.contains_key((row.key, i - 1)));
+                        }
+                    }
+                    assert(one_key(grown, row.key)) by {
+                        assert forall|j: int| 0 <= j < grown.len() implies (#[trigger] grown[j]).key
+                            == row.key by {
+                            if j < i {
+                                assert(grown[j] == found[j]);
+                            }
+                        }
+                    }
+                    let less = waiting.remove(from);
+                    let less_held = held.remove(i - 1);
+                    lemma_removed(waiting, row.key, held, i - 1);
+                    if n == x.wanted.len() {
+                        lemma_allowed(x, s, r, grown);
+                        lemma_fed(x, s, r, less, row, less_held, i as nat);
+                        lemma_fed_alike(x, less, own, row, i as nat);
+                        let (after, more) = fed(x, less, row, i as nat)->Ok_0;
+                        lemma_kept_on(waiting, less, after, row.key, i - 1);
+                        let out = if stands_whole(x, r, grown) {
+                            seq![grown] + more
+                        } else {
+                            more
+                        };
+                        assert(fed(x, waiting, row, n) == Ok::<(Waiting, Seq<Found>), Stop>(
+                            (after, out),
+                        ));
+                        assert(moved(x, r, held, row, n).1 =~= out);
+                        assert(moved(x, r, held, row, n).0 == moved(
+                            x,
+                            r,
+                            less_held,
+                            row,
+                            i as nat,
+                        ).0);
+                        if stands_whole(x, r, grown) {
+                            assert(completed(x, grown, row));
+                            let all = seq![grown] + more;
+                            assert forall|j: int| 0 <= j < all.len() implies completed(
+                                x,
+                                #[trigger] all[j],
+                                row,
+                            ) by {
+                                if j > 0 {
+                                    assert(all[j] == more[j - 1]);
+                                }
+                            }
+                        }
+                    } else {
+                        let next = less.insert((row.key, i), grown);
+                        lemma_inserted(less, row.key, less_held, i, grown);
+                        lemma_fed(x, s, r, next, row, less_held.insert(i, grown), i as nat);
+                        lemma_fed_alike(x, next, own, row, i as nat);
+                        let (after, more) = fed(x, next, row, i as nat)->Ok_0;
+                        lemma_kept_on(waiting, next, after, row.key, i - 1);
+                        assert(fed(x, waiting, row, n) == Ok::<(Waiting, Seq<Found>), Stop>(
+                            (after, more),
+                        )) by {
+                            assert(Seq::<Found>::empty() + more =~= more);
+                        }
+                        assert(moved(x, r, held, row, n) == moved(
+                            x,
+                            r,
+                            less_held.insert(i, grown),
+                            row,
+                            i as nat,
+                        ));
+                    }
+                } else {
+                    lemma_fed(x, s, r, waiting, row, held, i as nat);
+                    lemma_fed_alike(x, waiting, own, row, i as nat);
+                    assert(fed(x, waiting, row, n) == fed(x, waiting, row, i as nat));
+                    assert(moved(x, r, held, row, n) == moved(x, r, held, row, i as nat));
+                }
+            },
+            _ => {
+                lemma_fed(x, s, r, waiting, row, held, i as nat);
+                assert(fed(x, waiting, row, n) == fed(x, waiting, row, i as nat));
+                assert(moved(x, r, held, row, n) == moved(x, r, held, row, i as nat));
+            },
+        }
+    }
+}
+
+/// Taking one occurrence out of those that wait.
+proof fn lemma_removed(waiting: Waiting, k: Shared, held: Held, i: int)
+    requires
+        waits_well(waiting),
+        agrees(waiting, k, held),
+    ensures
+        waits_well(waiting.remove((k, i))),
+        agrees(waiting.remove((k, i)), k, held.remove(i)),
+        others_kept(waiting, waiting.remove((k, i)), k),
+{
+}
+
+/// Putting one there.
+proof fn lemma_inserted(waiting: Waiting, k: Shared, held: Held, i: int, grown: Found)
+    requires
+        waits_well(waiting),
+        agrees(waiting, k, held),
+        i >= 0,
+        grown.len() == i + 1,
+        one_key(grown, k),
+    ensures
+        waits_well(waiting.insert((k, i), grown)),
+        agrees(waiting.insert((k, i), grown), k, held.insert(i, grown)),
+        others_kept(waiting, waiting.insert((k, i), grown), k),
+{
+}
+
+/// What is kept of the other keys, twice over.
+proof fn lemma_kept_on(a: Waiting, b: Waiting, c: Waiting, k: Shared, i: int)
+    requires
+        others_kept(a, b, k) || b == a.remove((k, i)) || exists|j: int, of: Found|
+            b == #[trigger] a.remove((k, i)).insert((k, j), of),
+        others_kept(b, c, k),
+    ensures
+        others_kept(a, c, k),
+{
+    assert(others_kept(a, b, k));
 }
 
 } // verus!
