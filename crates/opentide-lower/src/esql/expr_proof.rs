@@ -360,9 +360,41 @@ pub(super) proof fn lemma_condition_value(
         assert(whole_literal(of) is None);
         assert(shaped(cols, r, of));
     }
+    lemma_condition_worth(l, p, r, of, stands);
+}
+
+/// The same of the value, at every question.
+#[verifier::spinoff_prover]
+proof fn lemma_condition_worth(
+    l: Lower<'_>,
+    p: Predicate,
+    r: Val,
+    of: Expr,
+    stands: Stands,
+)
+    requires
+        is_condition(of),
+        truth_of(
+            l,
+            p,
+            of,
+            Stands { choosing: stands.choosing, several: stands.several, under_not: false },
+        ),
+        r.one,
+        forall|x: means::Term| #[trigger]
+            says_term(r.term.formal(), x) ==> (x matches means::Term::Bool(q) && crate::made::says(
+                p.formal(),
+                *q,
+            )),
+    ensures
+        worth_of(l, r, of, stands),
+{
+    hide(truth_of);
+    hide(fits);
+    hide(covered);
+    hide(steady);
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger stays_worth(w, r.term, at, meaning::value(q, of))]
-        #![trigger fits(l, q, w, at), meaning::value(q, of)]
         fits(l, q, w, at) && covered(q, stands.choosing, of) && steady(q, stands, of) implies {
         &&& stays_worth(w, r.term, at, meaning::value(q, of))
         &&& r.one ==> !(meaning::value(q, of) is List)

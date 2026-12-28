@@ -765,6 +765,7 @@ pub(super) proof fn lemma_recased_asked(
 }
 
 /// A comparison that says what it should says so at any place.
+#[verifier::spinoff_prover]
 pub(super) proof fn lemma_recased_dressed(
     before: Lower<'_>,
     r: Predicate,
@@ -800,6 +801,21 @@ pub(super) proof fn lemma_recased_dressed(
             Stands { under_not, ..stands },
         ),
 {
+    hide(fits);
+    hide(covered);
+    hide(said_of);
+    hide(steady_under);
+    hide(written_only);
+    let whole = Stands { under_not, ..stands };
+    assert forall|q: Asked, w: World, at: Scope|
+        #![trigger stays_truth(w, r, at, said_of(q, expr, whole))]
+        compare_of(expr, op, left, right) && fits(before, q, w, at) && covered(
+            q,
+            stands.choosing,
+            expr,
+        ) && steady_under(q, whole, expr) implies stays_truth(w, r, at, said_of(q, expr, whole)) by {
+        assert(stays_truth(w, made, at, said_of(q, expr, whole)));
+    }
 }
 
 } // verus!
