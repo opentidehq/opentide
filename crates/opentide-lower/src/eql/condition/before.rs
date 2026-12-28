@@ -1465,6 +1465,7 @@ proof fn lemma_string_concluded(q: Asked, of: Expr, a: Expr)
 }
 
 /// Every other call.
+#[verifier::spinoff_prover]
 proof fn lemma_call_concluded(q: Asked, of: Expr)
     requires
         sure_side(q, of),

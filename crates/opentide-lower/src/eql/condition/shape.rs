@@ -697,6 +697,20 @@ pub(super) fn has_run(node: &Expr) -> bool {
     false
 }
 
+/// Whether the query writes a divisor, and not as a zero.
+#[verus_spec(r => ensures r == meaning::values::divides_by_a_literal(*node))]
+pub(super) fn divides_by_a_literal(node: &Expr) -> bool {
+    match literal_of(node) {
+        Some(Literal::Int(n)) => n != 0,
+        Some(Literal::Real(x, _)) => {
+            let bits = x.to_bits();
+            bits != 0 && bits != MINUS
+        }
+        Some(_) => true,
+        None => false,
+    }
+}
+
 /// Whether it writes `null`.
 #[verus_spec(r =>
     ensures

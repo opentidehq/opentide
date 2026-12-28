@@ -259,6 +259,7 @@ impl Lower<'_> {
             followed(*old(self), *final(self)),
             compares(*old(self), r, *left, sign, *right),
     )]
+    #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
     fn two_values(&mut self, left: &Expr, sign: Sign, right: &Expr, null: bool) -> Cond {
         proof! {
             lemma_planned_null(*left);
@@ -327,6 +328,12 @@ impl Lower<'_> {
                 return r;
             }
             proof! { assert(!unordered(*left, sign)); }
+            // A division that may fail, whatever it is compared with: a box.
+            if self.has_risky_division(left) {
+                let r = self.not_followed(left, right, sign);
+                proof! { lemma_risky_box(*old(self), r, *left, sign, *right); }
+                return r;
+            }
             proof! { lemma_followable_null(*old(self), *left, sign, *right); }
             return self.with_null(left, sign, right);
         }
@@ -362,7 +369,11 @@ impl Lower<'_> {
             proof! { lemma_twice_answer(*old(self), r, *left, sign, *right); }
             return r;
         }
-        proof! { lemma_followable(*old(self), *left, sign, *right); }
+        proof! {
+            assert(!null);
+            assert(!planned_null(*right));
+            lemma_followable(*old(self), *left, sign, *right);
+        }
         self.compared(left, right, sign, literal)
     }
 
@@ -1304,6 +1315,34 @@ pub(super) proof fn lemma_values_box(old: Lower, r: Cond, left: Expr, sign: Sign
     }
 }
 
+/// A box, of a division that may fail beside `null`.
+proof fn lemma_risky_box(old: Lower, r: Cond, left: Expr, sign: Sign, right: Expr)
+    requires
+        !unordered(left, sign),
+        planned_null(right),
+        forall|q: Asked, w: World, at: Scope|
+            #![trigger old.fits(q, w, at)]
+            old.fits(q, w, at) ==> anywhere(left, meaning::conditions::risky_division(q))
+                && answers(w, r, at, Some(asked(q, text_of_sign(sign), old.asking))),
+    ensures
+        compares(old, r, left, sign, right),
+{
+    assert forall|q: Asked, w: World, at: Scope, whole: Expr|
+        #![trigger answers(w, r, at, of_values(q, whole, old.asking, left, sign, right))]
+        old.fits(q, w, at) && old.merged.is_of(whole) implies answers(
+        w,
+        r,
+        at,
+        of_values(q, whole, old.asking, left, sign, right),
+    ) by {
+        assert(boxed_run(q, left, sign, right));
+        assert(of_values(q, whole, old.asking, left, sign, right) == Some(
+            asked(q, text_of_sign(sign), old.asking),
+        ));
+        assert(old.fits(q, w, at));
+    }
+}
+
 /// Whether `with_null` may be asked.
 proof fn lemma_followable_null(old: Lower, left: Expr, sign: Sign, right: Expr)
     requires
@@ -1311,6 +1350,9 @@ proof fn lemma_followable_null(old: Lower, left: Expr, sign: Sign, right: Expr)
         !names_a_field(right),
         is_order(sign) ==> unordered(left, sign) || !meaning::conditions::run_with_null(left)
             && !meaning::conditions::optional_among(left),
+        forall|q: Asked, w: World, at: Scope|
+            #![trigger old.fits(q, w, at)]
+            old.fits(q, w, at) ==> !anywhere(left, meaning::conditions::risky_division(q)),
     ensures
         followable(old, left, sign, right),
 {
@@ -1335,6 +1377,7 @@ proof fn lemma_followable(old: Lower, left: Expr, sign: Sign, right: Expr)
         !names_a_field(right),
         !meaning::conditions::run_with_null(left),
         !meaning::conditions::optional_among(left),
+        !planned_null(right),
         forall|q: Asked, w: World, at: Scope, whole: Expr|
             #![trigger old.fits(q, w, at), old.merged.is_of(whole)]
             old.fits(q, w, at) && old.merged.is_of(whole) ==> !twice_box(

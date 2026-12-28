@@ -1107,6 +1107,24 @@ proof fn lemma_literal_no_run(q: Asked, of: Expr)
     }
 }
 
+/// A literal divides nothing.
+proof fn lemma_literal_no_risky(q: Asked, of: Expr)
+    requires
+        literal_in(of) is Some,
+    ensures
+        !anywhere(of, meaning::conditions::risky_division(q)),
+{
+    lemma_literal_runs_none(of);
+    if anywhere(of, meaning::conditions::risky_division(q)) {
+        assert forall|x: Expr| #[trigger] meaning::conditions::risky_division(q)(x) implies runs()(
+            x,
+        ) by {
+            assert(meaning::conditions::is_risky_division(q, x));
+        }
+        lemma_more(of, meaning::conditions::risky_division(q), runs());
+    }
+}
+
 proof fn lemma_literal_runs_none(of: Expr)
     requires
         literal_in(of) is Some,
@@ -1367,6 +1385,7 @@ proof fn lemma_literal_no_field(of: Expr)
 }
 
 /// Nothing boxes a comparison of two literals.
+#[verifier::spinoff_prover]
 proof fn lemma_literals_unboxed(q: Asked, whole: Expr, left: Expr, sign: Sign, right: Expr)
     requires
         literal_in(left) is Some,
@@ -1381,6 +1400,7 @@ proof fn lemma_literals_unboxed(q: Asked, whole: Expr, left: Expr, sign: Sign, r
     hide(literal_in);
     lemma_literal_no_run(q, left);
     lemma_literal_no_run(q, right);
+    lemma_literal_no_risky(q, left);
     lemma_literal_no_field(left);
     lemma_literal_shape(q, left);
     lemma_literal_shape(q, right);
