@@ -612,9 +612,11 @@ impl Lowering<'_> {
             };
             let term = if column.list {
                 let one = swapped(Term::element("it"), &regex, &new, first);
-                Term::call("list_map", vec![read])
-                    .with("as", "it")
-                    .with("do", one)
+                full(
+                    Term::call("list_map", vec![read])
+                        .with("as", "it")
+                        .with("do", one),
+                )
             } else {
                 swapped(read, &regex, &new, first)
             };
@@ -633,23 +635,49 @@ impl Lowering<'_> {
             return Err(table);
         }
         let (pattern, case) = super::expression::pattern(&regex);
-        let mut set = Vec::new();
-        for name in &names {
-            let mut found = Term::call("capture", vec![read.again()])
+        let capture = |name: &str| {
+            Term::call("capture", vec![read.again()])
                 .with("pattern", pattern)
                 .with("dialect", Dialect::Pcre)
                 .with("case", case)
-                .with("group", name.as_str())
-                .with("lists", "each");
-            if all {
-                found = found.with("all", true);
+                .with("group", name)
+                .with("lists", "each")
+        };
+        let table = pinned(table, |read| names.iter().any(|name| own(name) == read));
+        // An event has one `_raw`, until a stage sets it.
+        let one_raw = field == "_raw" && !table.columns.contains_key(&field);
+        let lists = table.column(&field).list && !one_raw;
+        let mut set = Vec::new();
+        for name in &names {
+            let first = capture(name);
+            let found = if all {
+                capture(name).with("all", true)
+            } else {
+                first.again()
+            };
+            if !table.may_have(name) {
+                set.push((own(name), if lists { full(found) } else { found }));
+                continue;
             }
-            if table.may_have(name) {
-                // What a field has already stays, with the new values after it.
-                let old = self.field(name, &table).plain();
-                found = full(Term::call("list_concat", vec![old, found]));
+            let old = self.field(name, &table).plain();
+            if !all && !lists {
+                set.push((own(name), Term::call("coalesce", vec![found, old])));
+                continue;
             }
-            set.push((own(name), found));
+            // The first match writes over what a field has already, and the matches after it add
+            // to it. Those in a field of several values all add to it (measured).
+            let mut over = vec![Predicate::present(first)];
+            if lists {
+                let several = Term::call("size", vec![read.again()]);
+                over.push(is(several, Op::Gt, whole(1)).negated());
+            }
+            let joined = Term::call("list_concat", vec![old.again(), found.again()]);
+            let some = Predicate::present(found.again());
+            let made = Term::choose(
+                vec![(Predicate::all(over), found), (some, joined)],
+                Some(old),
+            );
+            set.push((own(name), made));
         }
         let mut table = table.with(|plan| plan.map(set));
         for name in &names {
