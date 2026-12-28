@@ -36,6 +36,9 @@
 //!   bits"): past a type's range.
 //! - A null part of an `AND` or `OR` that a comparison or a function of a `WHERE`
 //!   holds, which the engine drops there too (`PruneFilters.java`): for a null.
+//! - A constant that is not a literal in an `OR` of tests of one casing
+//!   (`CombineDisjunctions.java` takes any constant): for a letter that is not
+//!   ASCII, and for a text in the other case under a `NOT`.
 //! - A column that an `EVAL` gave a constant other than null stands for the
 //!   constant (`PropagateEvalFoldables.java`): for a null, under a `NOT`.
 #[cfg(verus_keep_ghost)]
@@ -1033,8 +1036,25 @@ pub open spec fn cased_column(of: Expr) -> Option<(Seq<Text>, Text)>
     }
 }
 
+/// The one text all the patterns of a list match, where each matches that one
+/// alone: the automaton of the list is that of the text, so such a `LIKE` or
+/// `RLIKE` is `==` too (`exactMatch` of `AbstractStringPattern.java`,
+/// `ReplaceRegexMatch.java`).
+pub open spec fn one_text(patterns: Seq<Text>, regex: bool) -> Option<Text> {
+    if patterns.len() > 0 && only_text(patterns[0], regex) is Some && forall|i: int|
+        0 <= i < patterns.len() ==> only_text(#[trigger] patterns[i], regex) == only_text(
+            patterns[0],
+            regex,
+        ) {
+        only_text(patterns[0], regex)
+    } else {
+        None
+    }
+}
+
 /// The casing of a column that a part of an `OR` tests for equality, and the
-/// texts: `==`, `IN`, and a pattern that is one text.
+/// texts: `==`, `IN`, and patterns that are one text, which the engine writes as
+/// `==` before any other rule (`ReplaceRegexMatch.java` is a substitution).
 pub open spec fn cased_test(of: Expr) -> Option<((Seq<Text>, Text), Seq<Text>)> {
     match of.says {
         Says::Compare(Compare::Eq, left, right) => if cased_column(*left) is Some && text_literal(
@@ -1052,15 +1072,9 @@ pub open spec fn cased_test(of: Expr) -> Option<((Seq<Text>, Text), Seq<Text>)> 
         } else {
             None
         },
-        Says::Like(like) => if !like.is_not && like.patterns@.len() == 1 && cased_column(
-            *like.of,
-        ) is Some && only_text(pattern_texts(like)[0], like.is_regex) is Some {
-            Some(
-                (
-                    cased_column(*like.of)->0,
-                    seq![only_text(pattern_texts(like)[0], like.is_regex)->0],
-                ),
-            )
+        Says::Like(like) => if !like.is_not && patterns_read(like) && cased_column(*like.of) is Some
+            && one_text(pattern_texts(like), like.is_regex) is Some {
+            Some((cased_column(*like.of)->0, seq![one_text(pattern_texts(like), like.is_regex)->0]))
         } else {
             None
         },
@@ -1069,9 +1083,11 @@ pub open spec fn cased_test(of: Expr) -> Option<((Seq<Text>, Text), Seq<Text>)> 
 }
 
 /// Whether the part `i` of an `OR` tests for one text what another part tests
-/// for another. The engine makes one `IN` of the two before it looks at the
-/// letter case, so `TO_LOWER` is then computed: in the case `TO_LOWER(s) == "k"
-/// OR TO_LOWER(s) == "foo"` the Kelvin sign is `k`.
+/// for another. The engine makes one `IN` of the two, and leaves it as it is when
+/// it then rewrites `==` of a casing (`CombineDisjunctions.java` stands before
+/// `ReplaceStringCasingWithInsensitiveEquals.java` in `operators()`), so
+/// `TO_LOWER` is computed: in the case `TO_LOWER(s) == "k" OR TO_LOWER(s) ==
+/// "foo"` the Kelvin sign is `k`.
 #[verifier::opaque]
 pub open spec fn one_of_several(parts: Seq<Expr>, i: int) -> bool {
     &&& cased_test(parts[i]) matches Some((of, texts))
@@ -1085,11 +1101,88 @@ pub open spec fn tests_another(part: Expr, of: (Seq<Text>, Text), text: Text) ->
         0 <= k < said.len() && #[trigger] said[k] != text
 }
 
+/// Whether a part tests the casing `of` for `text` and for no other.
+pub open spec fn tests_only(part: Expr, of: (Seq<Text>, Text), text: Text) -> bool {
+    cased_test(part) matches Some((other, said)) && other == of && said.len() > 0 && forall|k: int|
+        0 <= k < said.len() ==> #[trigger] said[k] == text
+}
+
+/// Whether the part `i` of an `OR` is an `IN` that says one text twice or more
+/// and no part tests the casing for another: the engine makes `==` of it
+/// (`createEquals` of `CombineDisjunctions.java`), and then rewrites that.
+pub open spec fn repeated(parts: Seq<Expr>, i: int) -> bool {
+    &&& cased_test(parts[i]) matches Some((of, texts))
+    &&& texts.len() > 1
+    &&& tests_only(parts[i], of, texts[0])
+    &&& !exists|j: int| 0 <= j < parts.len() && tests_another(#[trigger] parts[j], of, texts[0])
+}
+
+/// Whether an `AND` or `OR` is left as one test of the casing `column` for
+/// `text`: the same test said again (`BooleanSimplification.java`,
+/// `CombineDisjunctions.java`) beside `false` in an `OR` and `true` in an `AND`.
+/// A `NOT` then stands on that `==`.
+pub open spec fn left_as(of: Expr, column: (Seq<Text>, Text), text: Text) -> bool {
+    match of.says {
+        Says::Any(parts) => (exists|i: int|
+            0 <= i < parts@.len() && tests_only(#[trigger] parts@[i], column, text)) && forall|
+            i: int,
+        |
+            0 <= i < parts@.len() ==> tests_only(#[trigger] parts@[i], column, text)
+                || parts@[i].says == Says::Bool(false),
+        Says::All(parts) => (exists|i: int|
+            0 <= i < parts@.len() && tests_only(#[trigger] parts@[i], column, text)) && forall|
+            i: int,
+        |
+            0 <= i < parts@.len() ==> tests_only(#[trigger] parts@[i], column, text)
+                || parts@[i].says == Says::Bool(true),
+        _ => false,
+    }
+}
+
+/// The same in a `WHERE`, where an `OR` also loses a part that is null before a
+/// row is read, and one that is worked out to `false`.
+pub open spec fn where_left_as(q: Asked, of: Expr, column: (Seq<Text>, Text), text: Text) -> bool {
+    left_as(of, column, text) || match of.says {
+        Says::Any(parts) => (exists|i: int|
+            0 <= i < parts@.len() && tests_only(#[trigger] parts@[i], column, text)) && forall|
+            i: int,
+        |
+            0 <= i < parts@.len() ==> tests_only(#[trigger] parts@[i], column, text) || decided(
+                q,
+                parts@[i],
+                false,
+            ) || null_for_all(q, parts@[i]),
+        _ => false,
+    }
+}
+
+/// Whether the casing function `function` leaves a text as it is.
+pub open spec fn keeps_case(q: Asked, function: Text, s: Text) -> bool {
+    of_row(q, "function"@, function, seq![Value::Str(s)]) == Value::Str(s)
+}
+
+/// `NOT` of the test of the casing `column` for `text`, as `!=`.
+pub open spec fn differs(q: Asked, column: (Seq<Text>, Text), text: Text) -> Truth {
+    let x = read(q, column.1);
+    if keeps_case(q, column.0[0], text) {
+        not(alike(q, x, text))
+    } else {
+        said(there(x))
+    }
+}
+
+/// The `==` that an `IN` of one text said again is.
+pub open spec fn equal_once(q: Asked, part: Expr) -> Truth {
+    match cased_test(part) {
+        Some((column, texts)) => not(differs(q, column, texts[0])),
+        None => Truth::Unknown,
+    }
+}
+
 /// Whether the casing function leaves a text as it is, so that some value can
 /// be that text.
 pub open spec fn unchanged(q: Asked, casing: Expr, s: Text) -> bool {
-    casing.says matches Says::Call(c) && of_row(q, "function"@, c.name@, seq![Value::Str(s)])
-        == Value::Str(s)
+    casing.says matches Says::Call(c) && keeps_case(q, c.name@, s)
 }
 
 /// Whether a text has a letter that is not ASCII. The index and the compute
@@ -1270,8 +1363,8 @@ pub open spec fn like_cased(
     let kept = patterns.filter(|p: Text| unchanged(q, casing, p));
     if exists|i: int| 0 <= i < patterns.len() && matches_all(#[trigger] patterns[i], regex) {
         negate_if(negated, said(there(v)))
-    } else if patterns.len() == 1 && only_text(patterns[0], regex) is Some {
-        cased_equals(q, casing, x, only_text(patterns[0], regex)->0, negated)
+    } else if one_text(patterns, regex) is Some {
+        cased_equals(q, casing, x, one_text(patterns, regex)->0, negated)
     } else if kept.len() == 0 {
         negate_if(negated, Truth::False)
     } else {
@@ -2750,6 +2843,8 @@ pub open spec fn any_part(q: Asked, of: Expr, i: int) -> Truth
         Says::Any(parts) => if 0 <= i < parts@.len() {
             if one_of_several(parts@, i) {
                 computed_equals(q, parts@[i])
+            } else if repeated(parts@, i) {
+                equal_once(q, parts@[i])
             } else {
                 as_truth(value(q, parts@[i]))
             }
@@ -2818,6 +2913,14 @@ pub open spec fn negation_truth(q: Asked, x: Expr) -> Truth
         },
         Says::Like(like) => if patterns_read(like) {
             like_truth(q, like, value(q, *like.of), uncased(q, *like.of), !like.is_not)
+        } else {
+            not(as_truth(value(q, x)))
+        },
+        Says::All(_) | Says::Any(_) => if exists|column: (Seq<Text>, Text), text: Text| #[trigger]
+            left_as(x, column, text) {
+            let (column, text) = choose|column: (Seq<Text>, Text), text: Text| #[trigger]
+                left_as(x, column, text);
+            differs(q, column, text)
         } else {
             not(as_truth(value(q, x)))
         },
@@ -3129,7 +3232,12 @@ pub open spec fn filtered(q: Asked, of: Expr) -> Truth
         } else {
             any(filtered_any(q, of, parts@.len()))
         },
-        Says::Not(x) => if is_logic(*x) {
+        Says::Not(x) => if exists|column: (Seq<Text>, Text), text: Text| #[trigger]
+            where_left_as(q, *x, column, text) {
+            let (column, text) = choose|column: (Seq<Text>, Text), text: Text| #[trigger]
+                where_left_as(q, *x, column, text);
+            differs(q, column, text)
+        } else if is_logic(*x) {
             not(filtered(q, *x))
         } else {
             holds(q, of)
@@ -3161,6 +3269,8 @@ pub open spec fn filtered_any_part(q: Asked, of: Expr, i: int) -> Truth
         Says::Any(parts) => if 0 <= i < parts@.len() && !null_for_all(q, parts@[i]) {
             if one_of_several(parts@, i) {
                 computed_equals(q, parts@[i])
+            } else if repeated(parts@, i) {
+                equal_once(q, parts@[i])
             } else {
                 filtered(q, parts@[i])
             }
