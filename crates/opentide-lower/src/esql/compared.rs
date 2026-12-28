@@ -8,14 +8,35 @@ use std::net::Ipv4Addr;
 use opentide_esql::reading::{Compare, Expr};
 use opentide_mir::Kind as Is;
 
+#[cfg(verus_keep_ghost)]
+use super::compared_proof::{lemma_ip_worth, lemma_read_constant, lemma_same_worth};
 use super::condition::turned;
 use super::expr::{Lower, Stands, constant, pure, terms};
 #[cfg(verus_keep_ghost)]
-use super::fits::{compare_of, gives_converted, keeps, truth_of};
+use super::fits::{compare_of, gives_converted, keeps, read_as_meant, text_of, truth_of};
+#[cfg(verus_keep_ghost)]
+use super::meaning;
+use super::same::lowered;
+#[cfg(verus_keep_ghost)]
+use super::value::address_of;
 use super::value::{Ty, Val, address, versioned};
 use crate::form::{Constant, Op, Predicate, Term};
 use crate::texts::time::instant;
+#[cfg(verus_keep_ghost)]
+use crate::texts::time::instant_in;
+#[cfg(verus_keep_ghost)]
+use crate::told::filled::stays_worth;
 use crate::words::{Elements, Truth};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::fold;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Value;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::Case;
 use vstd::prelude::*;
 
 #[verus_verify]
@@ -283,8 +304,7 @@ pub(super) fn equal(of: Val, values: Vec<Val>) -> Predicate {
 }
 
 /// A text the query writes, as the type of what it stands beside.
-// unproved(pending #5242)
-#[verus_verify(external_body)]
+#[verus_verify]
 #[verus_spec(r =>
     ensures
         gives_converted(*of, to, r),
@@ -299,14 +319,56 @@ pub(super) fn converted(of: &Val, to: Ty) -> Val {
         Some(says) => typed(says, to),
         None => None,
     };
+    proof_decl! { let ghost given = read; }
     match read {
-        Some(read) => constant(read, to),
-        None => of.again(),
+        Some(read) => {
+            let r = Val::one(Term::constant(read), to);
+            proof! {
+                let read = given->0;
+                let text = text_of(*of)->0;
+                assert forall|w: World, at: Scope, v: Value|
+                    #![trigger stays_worth(w, of.term, at, v), meaning::converted(to, v)]
+                    stays_worth(w, of.term, at, v) && v == Value::Str(text) && (to is Time
+                        ==> meaning::dated(text) is Some && read_as_meant(text)) && (to is Ip
+                        ==> meaning::addressed(text) is Some && read_as_meant(text)) implies stays_worth(
+                    w,
+                    r.term,
+                    at,
+                    meaning::converted(to, v),
+                ) by {
+                    match read {
+                        Constant::Ip(own) => lemma_ip_worth(w, own, r.term, at),
+                        _ => lemma_read_constant(w, read, r.term, at),
+                    }
+                }
+            }
+            r
+        }
+        None => {
+            let r = of.again();
+            proof! {
+                assert forall|w: World, at: Scope, v: Value|
+                    #![trigger stays_worth(w, of.term, at, v), meaning::converted(to, v)]
+                    stays_worth(w, of.term, at, v) && (match text_of(*of) {
+                        Some(text) => v == Value::Str(text) && (to is Time ==> meaning::dated(text)
+                            is Some && read_as_meant(text)) && (to is Ip
+                            ==> meaning::addressed(text) is Some && read_as_meant(text)),
+                        None => !(v is Str),
+                    }) implies stays_worth(w, r.term, at, meaning::converted(to, v)) by {
+                    lemma_same_worth(w, of.term, r.term, at, v);
+                }
+            }
+            r
+        }
     }
 }
 
 /// Whether a value is a text that is no date [`instant`] reads.
-// unproved(pending #5242)
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == (text_of(*of) matches Some(says) && instant_in(says) is None),
+)]
 fn is_unread_date(of: &Val) -> bool {
     match of.text() {
         Some(says) => instant(says).is_none(),
@@ -315,7 +377,23 @@ fn is_unread_date(of: &Val) -> bool {
 }
 
 /// The constant of a type that a text stands for.
-// unproved(pending #5242)
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        match to {
+            Ty::Time => match instant_in(says@) {
+                Some(at) => r matches Some(Constant::Time(n)) && (i64::MIN <= meaning::millis(at)
+                    ==> n == meaning::millis(at)),
+                None => r is None,
+            },
+            Ty::Bool => r == Some(Constant::Bool(fold(Case::Ascii, says@) == "true"@)),
+            Ty::Ip => match address_of(says@) {
+                Some(own) => r matches Some(Constant::Ip(a)) && a@ == own,
+                None => r is None,
+            },
+            _ => r is None,
+        },
+)]
 fn typed(says: &str, to: Ty) -> Option<Constant> {
     match to {
         Ty::Time => Some(Constant::Time(to_milliseconds(instant(says)?))),
@@ -327,18 +405,52 @@ fn typed(says: &str, to: Ty) -> Option<Constant> {
 
 /// An instant as a `date` holds it: it has milliseconds, and the engine drops
 /// what is past them.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        i64::MIN <= meaning::millis(at as int) ==> r == meaning::millis(at as int),
+)]
 fn to_milliseconds(at: i64) -> i64 {
-    at.div_euclid(1_000_000).saturating_mul(1_000_000)
+    match at.checked_rem_euclid(1_000_000) {
+        Some(rest) => match at.checked_sub(rest) {
+            Some(whole) => whole,
+            None => i64::MIN,
+        },
+        None => at,
+    }
 }
 
 /// Whether a text is `true`, in any letter case.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == (fold(Case::Ascii, says@) == "true"@),
+)]
 fn says_true(says: &str) -> bool {
-    says.eq_ignore_ascii_case("true")
+    lowered(says).as_str() == "true"
 }
 
 /// The boolean a text writes, in any letter case.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == if fold(Case::Ascii, says@) == "true"@ {
+            Some(true)
+        } else if fold(Case::Ascii, says@) == "false"@ {
+            Some(false)
+        } else {
+            None::<bool>
+        },
+)]
 fn boolean_written(says: &str) -> Option<bool> {
-    says.to_ascii_lowercase().parse::<bool>().ok()
+    let small = lowered(says);
+    if small.as_str() == "true" {
+        Some(true)
+    } else if small.as_str() == "false" {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 /// Every value a text may stand for beside a field whose type nobody gave.

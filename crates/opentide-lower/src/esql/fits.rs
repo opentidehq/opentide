@@ -22,19 +22,23 @@ use opentide_semantics::function::{different, present, trimmed_end};
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::World;
 use opentide_semantics::number::{Operation, arithmetic, divide, is_finite};
-use opentide_semantics::text::{Asks, digits_value, leading, read_number, regex_matches, starts};
+use opentide_semantics::text::{
+    Asks, digits_value, fold, leading, read_number, regex_matches, starts,
+};
 use opentide_semantics::truth::{Truth, not};
 use opentide_semantics::unicode::unicode_space;
 use opentide_semantics::value::{Text, Value, column, key, listed, one};
 use opentide_semantics::words::{Case, Dialect};
 use vstd::prelude::*;
 
+use super::compared_proof::plain_address;
 use super::expr;
 use super::expr::{Lower, Stands};
 use super::meaning::{self, Asked};
-use super::value::{Length, Ty, Val};
+use super::value::{Length, Ty, Val, address_of};
 use crate::form::{Constant, Predicate, Term, Value as _};
 use crate::made::plainly;
+use crate::texts::time::instant_in;
 use crate::told::filled::{stays_truth, stays_worth, tidy, tidy_test};
 use crate::told::{second, there, value_in};
 
@@ -975,13 +979,38 @@ pub(super) open spec fn gives_some(of: Term, r: Val) -> bool {
 pub(super) open spec fn gives_converted(of: Val, to: Ty, r: Val) -> bool {
     &&& r.one == of.one || r.one
     &&& plainly(of.term.formal()) ==> plainly(r.term.formal())
+    // Only a text that stands beside a date, an address or a boolean is read.
+    &&& text_of(of) is None || !(to is Time || to is Ip || to is Bool) ==> r.term.formal()
+        == of.term.formal() && r.ty == of.ty && r.one == of.one
     &&& forall|w: World, at: Scope, v: Value|
         #![trigger stays_worth(w, of.term, at, v), meaning::converted(to, v)]
         stays_worth(w, of.term, at, v) && (match text_of(of) {
-            Some(text) => (to is Time ==> meaning::dated(text) is Some) && (to is Ip
-                ==> meaning::addressed(text) is Some),
+            Some(text) => v == Value::Str(text) && (to is Time ==> meaning::dated(text) is Some
+                && read_as_meant(text))
+                && (to is Ip ==> meaning::addressed(text) is Some && read_as_meant(text)),
             None => !(v is Str),
         }) ==> stays_worth(w, r.term, at, meaning::converted(to, v))
+}
+
+/// Whether the lowering reads a text as `meaning` does, as a date and as an
+/// address. It does not for these, each in `WHERE x == "…"`:
+///
+/// - a date in a form that is not read here, or before 1677, where 64 bits do
+///   not hold its milliseconds;
+/// - an IPv4 address written as IPv6, `"::ffff:1.2.3.4"`: the lowering writes
+///   the address that Elasticsearch holds, `1.2.3.4`;
+/// - `"FALSE"` in another letter case than `false`, which Elasticsearch reads
+///   as the boolean (`Booleans.parseBooleanLenient`).
+pub(super) open spec fn read_as_meant(text: Text) -> bool {
+    &&& instant_in(text) == meaning::dated(text)
+    &&& meaning::dated(text) matches Some(at) ==> i64::MIN <= meaning::millis(at)
+    &&& match address_of(text) {
+        Some(own) => meaning::addressed(text) is Some && meaning::addressed(own)
+            == meaning::addressed(text),
+        None => meaning::addressed(text) is None,
+    }
+    &&& meaning::addressed(text) matches Some(v) ==> plain_address(v)
+    &&& fold(Case::Ascii, text) == "false"@ ==> text == "false"@
 }
 
 /// The value of a call that is asked of the engine by the function's name.
@@ -1351,7 +1380,7 @@ pub(super) open spec fn agrees_union(a: Value, b: Value) -> bool {
 /// event.created)` over an event that holds the time as a text.
 pub(super) open spec fn agrees_date_value(of: Expr, v: Value) -> bool {
     match meaning::text_literal(of) {
-        Some(text) => meaning::dated(text) is Some,
+        Some(text) => meaning::dated(text) is Some && read_as_meant(text),
         None => !(v is Str),
     }
 }
