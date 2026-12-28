@@ -416,6 +416,21 @@ pub(in crate::kql) open spec fn cut_text(s: Text, start: int, count: Option<int>
     }
 }
 
+/// A place or a count in a text: a whole number, and as measured a `bool` is 1
+/// or 0.
+pub(in crate::kql) open spec fn placed(v: Value) -> Option<int> {
+    match one(v) {
+        Value::Bool(b) => Some(
+            if b {
+                1int
+            } else {
+                0int
+            },
+        ),
+        _ => whole(v),
+    }
+}
+
 /// `substring(s, start)` and `substring(s, start, count)`.
 pub(in crate::kql) open spec fn substring(s: Comes, args: Seq<Comes>) -> Comes {
     bind(
@@ -424,7 +439,7 @@ pub(in crate::kql) open spec fn substring(s: Comes, args: Seq<Comes>) -> Comes {
             bind(
                 args[1],
                 |start: Value|
-                    match whole(start) {
+                    match placed(start) {
                         // As measured, of a null start or count "".
                         None => if one(start) is Missing {
                             just(Value::Str(Seq::empty()))
@@ -437,7 +452,7 @@ pub(in crate::kql) open spec fn substring(s: Comes, args: Seq<Comes>) -> Comes {
                             bind(
                                 args[2],
                                 |count: Value|
-                                    match whole(count) {
+                                    match placed(count) {
                                         None => if one(count) is Missing {
                                             just(Value::Str(Seq::empty()))
                                         } else {

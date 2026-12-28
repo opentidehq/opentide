@@ -2092,6 +2092,32 @@ proof fn lemma_greater_names()
     }
 }
 
+/// `coalesce` of two `long`s is the first value that is there.
+#[verifier::spinoff_prover]
+proof fn lemma_coalesce_of_longs(q: Asked, e: Expr, x: Expr, y: Expr, a: Value, b: Value)
+    requires
+        calls_of(e, "coalesce"@, seq![x, y]),
+        value(q, x) == just(a),
+        type_of(q, x) == Type::Long,
+        value(q, y) == just(b),
+        type_of(q, y) == Type::Long,
+    ensures
+        value(q, e) == super::values::of_all(
+            seq![just(a), just(b)],
+            |v: Seq<Value>| super::calls::first_present(v),
+        ),
+{
+    lemma_names();
+    let values = seq![just(a), just(b)];
+    let types = seq![Type::Long, Type::Long];
+    lemma_builtin(q, e, "coalesce"@, seq![x, y], values, types);
+    assert(types.drop_last() =~= seq![Type::Long]);
+    reveal_with_fuel(super::calls::any_type, 3);
+    assert(super::calls::any_type(types) == Type::Long);
+    let taken = Seq::new(2, |i: int| super::calls::taken(q, values[i], types[i], Type::Long));
+    assert(taken =~= values);
+}
+
 /// `D | project i, x=coalesce(n,1)`: 1 where `n` is null, else `n`.
 #[verifier::spinoff_prover]
 proof fn lemma_coalesce(q: Asked, e: Expr, x: Expr, y: Expr, n: Value)
@@ -2106,15 +2132,7 @@ proof fn lemma_coalesce(q: Asked, e: Expr, x: Expr, y: Expr, n: Value)
         n is Missing ==> value(q, e)(Ok(Value::Int(1))) && !value(q, e)(Ok(Value::Missing)),
         !(n is Missing) ==> value(q, e)(Ok(Value::Int(-7))) && !value(q, e)(Ok(Value::Int(1))),
 {
-    lemma_names();
-    let values = seq![just(n), just(Value::Int(1))];
-    let types = seq![Type::Long, Type::Long];
-    lemma_builtin(q, e, "coalesce"@, seq![x, y], values, types);
-    assert(types.drop_last() =~= seq![Type::Long]);
-    reveal_with_fuel(super::calls::any_type, 3);
-    assert(super::calls::any_type(types) == Type::Long);
-    let taken = Seq::new(2, |i: int| super::calls::taken(q, values[i], types[i], Type::Long));
-    assert(taken =~= values);
+    lemma_coalesce_of_longs(q, e, x, y, n, Value::Int(1));
     let got = if n is Missing {
         Value::Int(1)
     } else {
@@ -2899,6 +2917,22 @@ proof fn lemma_real_beside_ticks(q: Asked, a: Comes, b: Comes)
         brought(q, true, a, Type::Real, b, Type::Span) matches Some((x, y)) && x == a,
         ticks_of(Value::Duration(1_000_000_000)) == Value::Int(10_000_000),
 {
+}
+
+/// `substring(s, true)` is from the second character.
+proof fn lemma_substring_from_true(s: Text)
+    requires
+        s.len() >= 1,
+    ensures
+        substring(just(Value::Str(s)), seq![just(Value::Str(s)), just(Value::Bool(true))])(
+            Ok(Value::Str(s.subrange(1, s.len() as int))),
+        ),
+{
+    let cut = substring(just(Value::Str(s)), seq![just(Value::Str(s)), just(Value::Bool(true))]);
+    assert(just(Value::Str(s))(Ok::<Value, Stop>(Value::Str(s))));
+    assert(just(Value::Bool(true))(Ok::<Value, Stop>(Value::Bool(true))));
+    assert(cut_text(s, 1, None) =~= s.subrange(1, s.len() as int));
+    assert(cut(Ok(Value::Str(s.subrange(1, s.len() as int)))));
 }
 
 } // verus!
