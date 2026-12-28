@@ -7,6 +7,8 @@
 use opentide_semantics::text::int_text;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
+#[cfg(verus_keep_ghost)]
+use opentide_yaral::reading::Path;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -234,6 +236,11 @@ pub(super) open spec fn without_graph(graph: bool, raw: Seq<Raw>) -> Seq<Raw> {
     } else {
         raw
     }
+}
+
+/// A path of the query as `match` knows it: typed, with no `graph.` left out.
+pub(super) open spec fn written_of_path(path: Path) -> Text {
+    written_as(walked(named_root(path.steps@), below_root(path.steps@)).steps)
 }
 
 } // verus!

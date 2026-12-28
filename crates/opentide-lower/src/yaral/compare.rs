@@ -3,6 +3,8 @@
 //! Verus: pending #5246
 
 use std::slice;
+use vstd::prelude::*;
+use vstd::slice::slice_subrange;
 
 use opentide_yaral::reading::{Call, Kind, Part, Sign};
 
@@ -143,13 +145,16 @@ impl Lowering<'_, '_> {
 }
 
 /// The column of a reference a path reads.
+#[verus_verify]
 pub(super) fn one_of_reference(path: &fields::Path) -> String {
-    fields::written(
-        path.steps
-            .iter()
-            .take_while(|s| matches!(s, fields::Step::Field { .. }))
-            .cloned()
-            .collect::<Vec<_>>()
-            .as_slice(),
-    )
+    let mut plain = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            plain <= path.steps@.len(),
+        decreases path.steps@.len() - plain,
+    ))]
+    while plain < path.steps.len() && matches!(path.steps[plain], fields::Step::Field { .. }) {
+        plain += 1;
+    }
+    fields::written(slice_subrange(path.steps.as_slice(), 0, plain))
 }

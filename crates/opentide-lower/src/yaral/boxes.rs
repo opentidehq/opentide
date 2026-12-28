@@ -8,6 +8,8 @@
 //!
 //! Verus: pending #5246
 
+use vstd::prelude::*;
+
 use std::collections::BTreeSet;
 
 use opentide_yaral::reading::{Call, Kind, Part};
@@ -23,13 +25,18 @@ use crate::words::{Depends, OnFailure, Repeats};
 /// The functions whose value is the time of the run, which no argument holds.
 const OF_THE_RUN: &[&str] = &["timestamp.current_seconds", "timestamp.now"];
 
+#[verus_verify]
 impl Lowering<'_, '_> {
     /// A part nobody here lowers. A part that is itself a field or a variable
     /// is one that names no value: it is asked of its text alone.
+    // unproved(pending #5246)
+    #[verus_verify(external_body)]
     pub(super) fn boxed_term(&mut self, expr: &Part, name: &str, why: Why, ctx: Ctx) -> Term {
         self.part_box(expr, name, why, ctx, false)
     }
+}
 
+impl Lowering<'_, '_> {
     /// A part past [`NEST`] levels. One that is a field or a variable is asked
     /// of it too.
     pub(super) fn boxed_deep(&mut self, expr: &Part, ctx: Ctx) -> Term {

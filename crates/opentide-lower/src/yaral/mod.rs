@@ -20,6 +20,8 @@ mod compare;
 mod exists;
 mod expr;
 mod fields;
+#[cfg(verus_keep_ghost)]
+mod fits;
 mod funcs;
 mod kinds;
 mod lists;
@@ -50,6 +52,9 @@ use vstd::prelude::*;
 use kinds::Typed;
 use named::{Named, Names};
 use query::Stage;
+
+#[cfg(verus_keep_ghost)]
+use fits::{input_from, input_of};
 
 use crate::form::{Aggregate, Argument, Boxed, Plan, Term, Why};
 use crate::profile::{Profile, Wrong};
@@ -167,6 +172,7 @@ pub(super) struct Lowering<'a, 'q> {
 }
 
 impl<'a, 'q> Lowering<'a, 'q> {
+    // unproved(no-decision): it sets the members
     fn new(session: &'a mut Session<'q>, search: bool, stages: &'a Named<Stage>) -> Self {
         let profile = session.profile;
         Self {
@@ -190,11 +196,34 @@ impl<'a, 'q> Lowering<'a, 'q> {
             quantified: None,
         }
     }
+}
 
+#[verus_verify]
+impl Lowering<'_, '_> {
     /// The input of an event variable, a table (`%name`) or `""`, the bare
     /// fields.
-    pub(super) fn input_named(&self, name: &str) -> Option<usize> {
-        self.inputs.iter().position(|i| i.var == name)
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Some(i) => input_of(*self, name@) == Some(i as int) && i < self.inputs@.len(),
+                None => input_of(*self, name@) is None,
+            },
+    )]
+    fn input_named(&self, name: &str) -> Option<usize> {
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.inputs@.len(),
+                input_of(*self, name@) == input_from(self.inputs@, name@, i as int),
+            decreases self.inputs@.len() - i,
+        ))]
+        while i < self.inputs.len() {
+            if self.inputs[i].var.as_str() == name {
+                return Some(i);
+            }
+            i += 1;
+        }
+        None
     }
 }
 

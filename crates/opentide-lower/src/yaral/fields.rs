@@ -75,9 +75,11 @@ impl Zero {
             Self::Int => Term::constant(Constant::Int(0)),
             Self::Real => Term::constant(Constant::Real(0.0)),
             Self::Bool => Term::constant(Constant::Bool(false)),
-            Self::Enum(names) => {
-                Term::text(if names.is_empty() { "" } else { names[0].as_str() })
-            }
+            Self::Enum(names) => Term::text(if names.is_empty() {
+                ""
+            } else {
+                names[0].as_str()
+            }),
             Self::Open => Term::any(&profile.unknown("uncatalogued_type")),
             Self::Message | Self::EnumOpen(_) => return None,
         })
@@ -577,10 +579,10 @@ impl Input {
     verus! {
 
 /// Whether a column is set at one of the depths.
-pub(super) closed spec fn sets(self, name: Seq<char>) -> bool {
+pub(super) open spec fn sets(self, name: Seq<char>) -> bool {
     exists|d: int, k: int|
-        0 <= d < self.depths@.len() && 0 <= k < self.depths@[d].0@.len()
-            && (#[trigger] self.depths@[d].0@[k]).0@ == name
+        0 <= d < self.depths@.len() && 0 <= k < self.depths@[d].0@.len() && (
+        #[trigger] self.depths@[d].0@[k]).0@ == name
 }
 
 /// Whether it is the input it was, with every column it had.
@@ -693,7 +695,9 @@ pub(super) open spec fn keeps(self, was: Self) -> bool {
             k += 1;
         }
         proof_decl! { let ghost before = *self; }
-        self.depths[depth].1.push((list.to_owned(), element.to_owned()));
+        self.depths[depth]
+            .1
+            .push((list.to_owned(), element.to_owned()));
         proof! {
             assert forall|other: Seq<char>| #[trigger] before.sets(other) implies self.sets(other) by {
                 let (e, j) = choose|e: int, j: int|
@@ -825,7 +829,6 @@ pub(super) open spec fn keeps(self, was: Self) -> bool {
         self.set(depth, name.as_str(), value);
         name
     }
-
 }
 
 impl Input {
