@@ -1344,6 +1344,26 @@ fn expanded(p: &mut Parser<'_>) {
     }
 }
 
+/// `(field)` of `mvexpand`, with no blank inside: Splunk takes `( a )` for three words.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        old(p)@.cut() || g::on(old(p)@.toks, old(p)@.pos, K::L_PAREN),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, gt::enclosed(old(p)@.toks, old(p)@.pos)),
+)]
+fn enclosed(p: &mut Parser<'_>) {
+    let glued = p.touches(0);
+    p.bump();
+    expanded(p);
+    if !glued || on(p, 0, K::R_PAREN) && !p.touches_previous() {
+        p.error("write no blank between the parentheses and the field");
+    }
+    close(p, K::R_PAREN, "missing `)`");
+}
+
 /// `mvexpand [options] field [options]`, `mvexpand(field)`.
 #[verus_spec(
     requires
@@ -1357,9 +1377,8 @@ fn expanded(p: &mut Parser<'_>) {
 )]
 fn mvexpand(p: &mut Parser<'_>) {
     options(p);
-    if eat(p, K::L_PAREN) {
-        expanded(p);
-        close(p, K::R_PAREN, "missing `)`");
+    if on(p, 0, K::L_PAREN) {
+        enclosed(p);
     } else {
         expanded(p);
     }

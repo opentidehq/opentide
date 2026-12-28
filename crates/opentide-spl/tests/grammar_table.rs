@@ -106,6 +106,24 @@ fn what_is_no_name() {
         ("| sort x*", PARSE, "unexpected 'x*'", "x*"),
         ("| mvexpand x*", PARSE, "unexpected 'x*'", "x*"),
         ("| mvexpand a b", PARSE, "unexpected 'b'", "b"),
+        (
+            "| mvexpand ( a )",
+            PARSE,
+            "write no blank between the parentheses",
+            ")",
+        ),
+        (
+            "| mvexpand ( a)",
+            PARSE,
+            "write no blank between the parentheses",
+            ")",
+        ),
+        (
+            "| mvexpand (a )",
+            PARSE,
+            "write no blank between the parentheses",
+            ")",
+        ),
         ("| makemv", PARSE, "expected a field", ""),
     ]);
 }
@@ -215,6 +233,7 @@ fn the_small_commands() {
         "| fillnull a value=0",
         "| mvexpand a",
         "| mvexpand(a)",
+        "| mvexpand (\"a b\")",
         "| mvexpand limit=2 a",
         "| mvexpand a limit=0",
         "| mvexpand a,",

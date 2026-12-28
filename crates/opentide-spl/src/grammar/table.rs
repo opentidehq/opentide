@@ -676,13 +676,25 @@ pub open spec fn expanded(t: Seq<Tok>, i: int) -> Option<int> {
     }
 }
 
-/// `"mvexpand" options (expanded | "(" expanded ")") options`.
+/// `"(" expanded ")"` at token `i`, with no blank inside: Splunk takes `( a )` for three words.
+pub open spec fn enclosed(t: Seq<Tok>, i: int) -> Option<int> {
+    match expanded(t, i + 1) {
+        Some(e) => if touching(t, i) && on(t, e, K::R_PAREN) && touching(t, e - 1) {
+            Some(e + 1)
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+/// `"mvexpand" options (expanded | enclosed) options`.
 pub open spec fn mvexpand(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 9nat,
 {
     match options(t, i + 1) {
         Some(j) => match if on(t, j, K::L_PAREN) {
-            super::then(t, expanded(t, j + 1), K::R_PAREN)
+            enclosed(t, j)
         } else {
             expanded(t, j)
         } {
