@@ -7,34 +7,42 @@ use super::asked::{compares, followable, followed};
 #[cfg(verus_keep_ghost)]
 use super::chain;
 #[cfg(verus_keep_ghost)]
-use super::connected::{answers, every, lemma_every_of, lemma_negated, lemma_settled, lemma_three};
-use super::kinds::{factor, has_comparison, has_connective, is_zero};
+use super::connected::{
+    answers, every, lemma_every_of, lemma_is, lemma_negated, lemma_settled, lemma_three,
+};
 #[cfg(verus_keep_ghost)]
 use super::renamed;
 #[cfg(verus_keep_ghost)]
-use super::script::{columns_of, comes_to, grew, runs_of};
+use super::script::{
+    all_optional, columns_of, comes_to, grew, runs_of, some_sure, views, went_on, with_field,
+};
+#[cfg(verus_keep_ghost)]
+use super::shape::{any_mapped, lemma_sure_mapped, lemma_unmapped};
 #[cfg(verus_keep_ghost)]
 use super::shape::{lemma_names, listed as listed_field, named, null_before};
-use super::{
-    Cond, Left, Lower, Nulls, constant as reads_none, fields_in, has_null, is_field, is_one_text,
-    literal_of, nulls_in, reads_a_field,
-};
+#[cfg(verus_keep_ghost)]
+use super::truth_of;
+use super::{Cond, Lower, Nulls, fields_in, literal_of, reads_a_field};
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::Asked;
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::conditions::{
-    absent, anywhere, bare, boxed_run, computed_beside, constant, has_null as nulls_within,
-    is_condition as is_truth, is_order, mapped_in, minus_zero_unknown, named_beside_null,
-    names_on_the_way, of_condition, of_values, planned, planned_null, twice_box,
+    Nulled, absent, anywhere, bare, boxed_run, computed_beside, constant, double_typed,
+    has_null as nulls_within, has_run, is_condition as is_truth, is_joined, is_order,
+    is_remainder as remainder, is_run, is_zero_written, mapped_in, minus_zero_unknown,
+    moves_dividend, moves_factor, named_beside_null, names_on_the_way, nulled, nulled_run,
+    of_condition, of_values, plain_numbers, planned, planned_null, settled, text_of_sign,
+    twice_box, unknown_under_string, unsure_order, unsure_sum, whole,
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::{
-    all_reads, are_picks, computed, is_value, literal_in, named_after, names_a_field, picked,
-    places_from, reads, run_made, run_names, run_reads, some_argument_stops, some_names,
-    some_operand_stops, stops, too_long, type_in, worked, worked_each,
+    all_reads, are_picks, calc_of, computed, is_value, is_whole, literal_in, named_after,
+    names_a_field, numeric, picked, places_from, reads, run_made, run_names, run_reads, run_type,
+    run_types, some_argument_stops, some_names, some_operand_stops, stops, too_long, type_in,
+    worked, worked_each,
 };
 #[cfg(verus_keep_ghost)]
-use crate::eql::meaning::{self, kind, read_as};
+use crate::eql::meaning::{self, asked, kind, read_as};
 use crate::eql::value::Literal;
 use crate::esql::value::Ty;
 use crate::form::Predicate;
@@ -50,10 +58,11 @@ use crate::told::{
     lemma_not_present_tells, lemma_one_of_tells, lemma_present_tells, one_of, tells, there,
     true_when, worth,
 };
-use crate::words::Truth;
 #[cfg(verus_keep_ghost)]
 use opentide_core::ByteSpan;
-use opentide_eql::reading::{Calc, Expr, Says, Sign};
+#[cfg(verus_keep_ghost)]
+use opentide_eql::reading::Calc;
+use opentide_eql::reading::{Expr, Says, Sign};
 #[cfg(verus_keep_ghost)]
 use opentide_eql::reading::{lemma_parts_smaller, parts_of};
 #[cfg(verus_keep_ghost)]
@@ -226,6 +235,7 @@ impl Lower<'_> {
             null_before(*null),
             !names_a_field(*null),
             is_truth(*of) ==> is_order(sign) && null.says is Null,
+            is_truth(*of) ==> !(names_a_field(*of) && anywhere(*of, is_joined())),
             followable(*old(self), *of, sign, *null),
         ensures
             followed(*old(self), *final(self)),
@@ -272,7 +282,7 @@ impl Lower<'_> {
                 old(self).fits(q, w, at)
                     ==> true_when(w, r.holds, at, absent(q, *of) == !negate),
     )]
-    fn lacks(&mut self, of: &Expr, negate: bool) -> Cond {
+    pub(super) fn lacks(&mut self, of: &Expr, negate: bool) -> Cond {
         let field = match self.asked_field(of, Ty::Text) {
             Some(field) if matches!(field.says, Says::Field { .. }) => Some(field),
             _ => None,
@@ -464,59 +474,6 @@ impl Lower<'_> {
         none
     }
 
-    /// `x < null` and its like ask of a field whether it has a value, for the
-    /// index is asked for a range without an end. Elasticsearch takes the whole
-    /// numbers of a sum to the other side first, and fails the query where it
-    /// would take a factor there. What else is computed is not before or after
-    /// `null`.
-    // unproved(pending #5241)
-    #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        requires
-            null_before(*null),
-            !names_a_field(*null),
-            is_truth(*of) ==> null.says is Null,
-            is_order(sign),
-            followable(*old(self), *of, sign, *null),
-        ensures
-            followed(*old(self), *final(self)),
-            !is_truth(*of) ==> compares(*old(self), r, *of, sign, *null),
-            is_truth(*of) ==> forall|q: Asked, w: World, at: Scope, whole: Expr|
-                #![trigger answers(w, r, at, of_condition(q, whole, old(self).asking, *of, sign, *null))]
-                old(self).fits(q, w, at) && old(self).merged.is_of(whole)
-                    ==> answers(w, r, at, of_condition(q, whole, old(self).asking, *of, sign, *null)),
-    )]
-    fn before_null(&mut self, of: &Expr, sign: Sign, null: &Expr) -> Cond {
-        if !reads_a_field(of) {
-            self.unasked(of);
-            return Cond::none();
-        }
-        // A sum with an optional field beside another goes by the mapping.
-        if matches!(nulls_in(of), Nulls::Field(_)) {
-            return self.not_followed(of, null, sign);
-        }
-        let left = self.moved(Left::One(of));
-        if let Left::One(one) = left
-            && let Some(field) = self.asked_field(one, Ty::Text)
-        {
-            if !is_field(of) {
-                self.unasked(of);
-            }
-            self.start(false);
-            let has = Predicate::present(self.value(field).term);
-            return self.answered(has, true);
-        }
-        // Of `string(f)` it goes by the type of `f`.
-        let open = matches!(left, Left::One(one) if self.asked_field(one, Ty::Unknown).is_some());
-        if open || self.fails_with_null(left) {
-            return self.not_followed(of, null, sign);
-        }
-        self.unasked(of);
-        self.start(true);
-        self.value(of);
-        self.answered(Predicate::literal(Truth::False), true)
-    }
-
     /// The field that the index is asked about, where an expression is one: also
     /// `+f`, and `string(f)` of a field of one type.
     #[verus_spec(r =>
@@ -529,7 +486,7 @@ impl Lower<'_> {
                 },
         decreases node,
     )]
-    fn asked_field<'e>(&self, node: &'e Expr, texts: Ty) -> Option<&'e Expr> {
+    pub(super) fn asked_field<'e>(&self, node: &'e Expr, texts: Ty) -> Option<&'e Expr> {
         match &node.says {
             Says::Field { .. } | Says::Unnamed(_) => Some(node),
             Says::Signed { minus: false, of } => self.asked_field(of, texts),
@@ -547,181 +504,6 @@ impl Lower<'_> {
             _ => None,
         }
     }
-
-    /// What is left of a side compared with `null` once Elasticsearch has taken
-    /// the whole numbers it adds or takes away to the other side.
-    // unproved(pending #5241)
-    fn moved<'e>(&self, left: Left<'e>) -> Left<'e> {
-        match left {
-            Left::One(node) => match &node.says {
-                Says::Signed { of, .. } if self.asked_field(node, Ty::Text).is_none() => {
-                    self.moved(Left::One(of))
-                }
-                Says::Math(first, rest) => self.moved(Left::Run(first, rest)),
-                Says::Call { name, args, .. }
-                    if (name == "add" || name == "subtract") && !self.double_typed(node) =>
-                {
-                    match args.as_slice() {
-                        [a, b] if !reads_a_field(b) => self.moved(Left::One(a)),
-                        [a, b] if !reads_a_field(a) => self.moved(Left::One(b)),
-                        _ => left,
-                    }
-                }
-                _ => left,
-            },
-            Left::Run(first, rest) => match rest.split_last() {
-                None => self.moved(Left::One(first)),
-                Some(((Calc::Add | Calc::Subtract, last), before))
-                    if !self.double_run(first, rest) =>
-                {
-                    if !reads_a_field(last) {
-                        self.moved(Left::Run(first, before))
-                    } else if reads_none(Left::Run(first, before)) {
-                        self.moved(Left::One(last))
-                    } else {
-                        left
-                    }
-                }
-                Some(_) => left,
-            },
-        }
-    }
-
-    /// Whether Elasticsearch would take a factor of it to the other side.
-    // unproved(pending #5241)
-    fn fails_with_null(&self, left: Left<'_>) -> bool {
-        match left {
-            Left::Run(first, rest) => rest.split_last().is_some_and(|((calc, last), before)| {
-                self.moves_factor(*calc, Left::Run(first, before), last)
-            }),
-            Left::One(node) => match &node.says {
-                Says::Call { name, args, .. } => match (factor(name), args.as_slice()) {
-                    (Some(calc), [a, b]) => self.moves_factor(calc, Left::One(a), b),
-                    _ => false,
-                },
-                _ => false,
-            },
-        }
-    }
-
-    /// Whether one operator has a factor that Elasticsearch takes over: a whole
-    /// number that is not 0, and of `/` only where the quotient is no whole one.
-    // unproved(pending #5241)
-    fn moves_factor(&self, calc: Calc, first: Left<'_>, next: &Expr) -> bool {
-        let rational = match first {
-            Left::One(node) => self.double_typed(node),
-            Left::Run(first, rest) => self.double_run(first, rest),
-        };
-        let double = rational || self.double_typed(next);
-        if !reads_a_field(next) {
-            let whole = !self.double_typed(next) && !is_zero(next);
-            match calc {
-                Calc::Multiply => whole,
-                Calc::Divide => whole && double,
-                _ => false,
-            }
-        } else if reads_none(first) {
-            let zero = matches!(first, Left::One(node) | Left::Run(node, []) if is_zero(node));
-            match calc {
-                Calc::Multiply => !rational && !zero,
-                Calc::Divide => !rational && double,
-                _ => false,
-            }
-        } else {
-            false
-        }
-    }
-
-    /// A condition compared with a literal.
-    // unproved(pending #5241)
-    #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        requires
-            is_truth(*node),
-            !is_order(sign_of(negate)),
-        ensures
-            followed(*old(self), *final(self)),
-            forall|q: Asked, w: World, at: Scope, whole: Expr, other: Expr|
-                #![trigger answers(w, r, at, of_condition(q, whole, old(self).asking, *node, sign_of(negate), other))]
-                old(self).fits(q, w, at) && old(self).merged.is_of(whole) && literal_in(other) == Some(literal.means())
-                    ==> answers(w, r, at, of_condition(q, whole, old(self).asking, *node, sign_of(negate), other)),
-    )]
-    pub(super) fn against_truth(&mut self, node: &Expr, literal: &Literal, negate: bool) -> Cond {
-        let at = node.at;
-        // Whether it computes a truth that is not another's turned around, from
-        // parts without `null`, comparisons and connectives.
-        let plain = match &node.says {
-            Says::Call { .. } => true,
-            Says::Compare(_, sign, _) => *sign != Sign::Ne,
-            Says::Among { negated, .. } => !negated,
-            _ => false,
-        } && !node
-            .parts()
-            .into_iter()
-            .any(|part| has_null(part) || has_comparison(part) || has_connective(part));
-        let whether = match literal {
-            Literal::Bool(whether) => *whether,
-            Literal::Null if plain => {
-                // It is null where a field it reads has no value; but `==` is
-                // false, not null, where no index has the field.
-                let definite = match &node.says {
-                    Says::Compare(_, sign, _) => *sign == Sign::Eq,
-                    Says::Among { how, values, .. } => is_one_text(*how, values),
-                    _ => false,
-                };
-                let mut each = Vec::new();
-                for (name, optional) in fields_in(node) {
-                    let lacks = Predicate::not(Predicate::present(self.column(&name)));
-                    each.push(if definite && optional {
-                        Predicate::all(vec![lacks, self.mapped(&[name])])
-                    } else {
-                        lacks
-                    });
-                }
-                let is = any_of(each);
-                return Cond::sure(if negate { negated(is) } else { is });
-            }
-            _ => {
-                let asking = self.asking;
-                self.condition(node);
-                self.asking = asking;
-                let operator = if negate { "!=" } else { "==" };
-                return Cond::sure(self.boxed_part(operator));
-            }
-        };
-        let of = self.condition(node);
-        // A node of its own, since the comparison has another place.
-        let holds = Predicate::settle(self.placed(of.holds, at));
-        if matches!(node.says, Says::And(_)) {
-            // Without an answer to one of its parts there is none to the whole.
-            return Cond {
-                holds: if whether == negate {
-                    negated(holds)
-                } else {
-                    holds
-                },
-                has: of.has,
-                safe: false,
-            };
-        }
-        // Without an answer it is neither, so `== false` does not hold.
-        let is = if whether {
-            Cond {
-                holds,
-                has: of.has,
-                safe: of.safe,
-            }
-            .selects()
-        } else {
-            Cond {
-                holds: negated(holds),
-                safe: of.has.is_none(),
-                has: of.has,
-            }
-            .selects()
-        };
-        Cond::sure(if negate { negated(is) } else { is })
-    }
 }
 
 /// Whether it has a run of arithmetic that a script names on its way.
@@ -730,7 +512,7 @@ impl Lower<'_> {
         r == names_on_the_way(*node),
     decreases node,
 )]
-fn has_named_run(node: &Expr) -> bool {
+pub(super) fn has_named_run(node: &Expr) -> bool {
     if matches!(&node.says, Says::Math(_, ops) if ops.len() > 8 && ops.len() < 32) {
         return true;
     }
@@ -1563,7 +1345,7 @@ pub(super) open spec fn runs_null(q: Asked, of: Expr, picks: Seq<Value>) -> bool
 }
 
 /// Every field has a pick.
-proof fn lemma_some_picks(q: Asked, fields: Seq<(Text, bool)>)
+pub(super) proof fn lemma_some_picks(q: Asked, fields: Seq<(Text, bool)>)
     ensures
         exists|picks: Seq<Value>| #[trigger] are_picks(q, fields, picks),
     decreases fields.len(),
@@ -1667,7 +1449,7 @@ pub(super) open spec fn sought(q: Asked, of: Expr, texts: Ty) -> Option<Expr>
 }
 
 /// Beside texts it is `bare` where that is a field.
-proof fn lemma_sought_bare(q: Asked, of: Expr)
+pub(super) proof fn lemma_sought_bare(q: Asked, of: Expr)
     ensures
         bare(q, of).says is Field ==> sought(q, of, Ty::Text) == Some(bare(q, of)),
         sought(q, of, Ty::Text) matches Some(f) ==> (f.says is Field ==> bare(q, of) == f),
@@ -1803,7 +1585,7 @@ proof fn lemma_null_unboxed(q: Asked, whole: Expr, of: Expr, sign: Sign, null: E
 }
 
 /// What is planned as `null` is written as no other literal.
-proof fn lemma_planned_literal(of: Expr)
+pub(super) proof fn lemma_planned_literal(of: Expr)
     requires
         planned_null(of),
     ensures
@@ -1819,7 +1601,7 @@ proof fn lemma_planned_literal(of: Expr)
 }
 
 /// What names no field reads no mapped one.
-proof fn lemma_nameless_unmapped(q: Asked, of: Expr)
+pub(super) proof fn lemma_nameless_unmapped(q: Asked, of: Expr)
     requires
         !names_a_field(of),
     ensures
@@ -1837,7 +1619,7 @@ proof fn lemma_nameless_unmapped(q: Asked, of: Expr)
 }
 
 /// The code and the meaning say alike what is `null` before any event is read.
-proof fn lemma_planned_as_null(of: Expr)
+pub(super) proof fn lemma_planned_as_null(of: Expr)
     ensures
         null_before(of) == planned_null(of),
     decreases of,
@@ -2591,7 +2373,7 @@ proof fn lemma_computed_there(q: Asked, of: Expr, picks: Seq<Value>)
 }
 
 /// `present` of what a term gives tells whether that is a value.
-proof fn lemma_present_there(w: World, r: Predicate, of: Term, at: Scope, v: Value)
+pub(super) proof fn lemma_present_there(w: World, r: Predicate, of: Term, at: Scope, v: Value)
     requires
         forall|p: means::Predicate| #[trigger]
             says(r.formal(), p) ==> (p matches means::Predicate::Present(x, empty) && says_term(
