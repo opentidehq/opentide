@@ -131,6 +131,7 @@ proof fn lemma_place_of(f: World, order: Seq<means::OrderKey>, s: Sees)
 )]
 fn order_values(w: &Here<'_>, order: &Vec<OrderKey>, at: Scope<'_>) -> Result<Vec<Value>, Ended> {
     let mut out: Vec<Value> = Vec::with_capacity(order.len());
+    let mut gone = false;
     let mut i: usize = 0;
     proof_decl! { let ghost each_one = of_terms(order_terms(order_of(*order))); }
     proof! {
@@ -141,9 +142,9 @@ fn order_values(w: &Here<'_>, order: &Vec<OrderKey>, at: Scope<'_>) -> Result<Ve
         invariant
             all_held(*w, key_terms(order_of(*order))),
             i <= order@.len(),
-            out@.len() == i,
+            !gone ==> out@.len() == i,
             each_one == of_terms(order_terms(order_of(*order))),
-            all_give(*w, at, each_one, i as nat, Ok(values_of(out))),
+            all_give(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(values_of(out)) }),
         decreases order@.len() - i,
     ))]
     while i < order.len() {
@@ -162,19 +163,28 @@ fn order_values(w: &Here<'_>, order: &Vec<OrderKey>, at: Scope<'_>) -> Result<Ve
         }
         match made {
             Ok(v) => {
-                proof! { lemma_next(*w, at, each_one, i as nat, values_of(out), value_of(v)); }
+                proof! { lemma_next(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(values_of(out)) }, Ok(value_of(v))); }
                 proof_decl! { let ghost before = values_of(out); }
                 out.push(v);
                 proof! { assert(values_of(out) =~= before.push(value_of(v))); }
             }
+            Err(Ended::Row) => {
+                proof! {
+                    lemma_next(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(values_of(out)) }, Err(Ended::Row));
+                }
+                gone = true;
+            }
             Err(why) => {
                 proof! {
-                    lemma_stops(*w, at, each_one, i as nat, order@.len(), values_of(out), why);
+                    lemma_stops(*w, at, each_one, i as nat, order@.len(), if gone { Err(Ended::Row) } else { Ok(values_of(out)) }, why);
                 }
                 return Err(why);
             }
         }
         i += 1;
+    }
+    if gone {
+        return Err(Ended::Row);
     }
     Ok(out)
 }

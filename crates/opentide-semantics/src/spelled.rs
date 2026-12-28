@@ -114,6 +114,17 @@ pub proof fn lemma_call(w: World, f: Function, args: Seq<Term>, each_element: bo
             nth_term(w, args, at),
         ) {
             Ok(values) => call(w.env, f, values, each_element, inner_of(w, f, at.part(args.len()))),
+            Err(Stop::Row) => match f {
+                Function::Bin { origin: Some(origin), .. } => match term(
+                    w,
+                    *origin,
+                    at.part(args.len()),
+                ) {
+                    Err(stop) => Err(stop),
+                    Ok(_) => Err(Stop::Row),
+                },
+                _ => Err(Stop::Row),
+            },
             Err(stop) => Err(stop),
         },
 {
@@ -389,13 +400,12 @@ pub open spec fn spelled_pred(w: World, p: Predicate, at: Scope) -> Fate<Truth> 
                 Ok(Some(said)) => Ok(all(said)),
             },
         },
-        Predicate::Test(p) => match (
+        Predicate::Test(p) => match both(
             term(w, p.test, at.part(0)),
             each(p.values.len(), nth_term(w, p.values, at.part(1))),
         ) {
-            (Err(stop), _) => Err(stop),
-            (_, Err(stop)) => Err(stop),
-            (Ok(v), Ok(values)) => Ok(test(w.env, w.module.tokenizers, p, v, values)),
+            Err(stop) => Err(stop),
+            Ok((v, values)) => Ok(test(w.env, w.module.tokenizers, p, v, values)),
         },
         Predicate::Open(_) => pred(w, p, at),
     }
@@ -432,13 +442,12 @@ pub proof fn lemma_pred(w: World, p: Predicate, at: Scope)
 #[verifier::spinoff_prover]
 proof fn lemma_test(w: World, p: Test, at: Scope)
     ensures
-        pred(w, Predicate::Test(p), at) == match (
+        pred(w, Predicate::Test(p), at) == match both(
             term(w, p.test, at.part(0)),
             each(p.values.len(), nth_term(w, p.values, at.part(1))),
         ) {
-            (Err(stop), _) => Err(stop),
-            (_, Err(stop)) => Err(stop),
-            (Ok(v), Ok(values)) => Ok(test(w.env, w.module.tokenizers, p, v, values)),
+            Err(stop) => Err(stop),
+            Ok((v, values)) => Ok(test(w.env, w.module.tokenizers, p, v, values)),
         },
 {
     reveal(pred);
