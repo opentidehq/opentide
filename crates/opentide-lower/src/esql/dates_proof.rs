@@ -19,19 +19,19 @@ use opentide_semantics::json::value_of;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::term;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::towards_zero;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::spelled::inner_of;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::test::compare;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::fold;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, column, listed, one, two_to};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::spelled::inner_of;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::meaning::term;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Case, DateCount, DatePart, DateUnit, Quotient, Word as _};
 use vstd::prelude::*;
@@ -45,9 +45,10 @@ use super::expr::{Lower, Stands};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     agrees_date_functions, agrees_date_value, agrees_difference, agrees_instant, agrees_period,
-    agrees_span_text, agrees_truncation, fixed_span, calls, cols_of, spans, column_in, const_of, counts_fit, covered, everywhere, fits, gives_call,
-    gives_constant, gives_converted, gives_expr, has_code, instant, keeps, of_32_bits, shaped,
-    steady, typed, whole_literal, written_only,
+    agrees_span_text, agrees_truncation, calls, cols_of, column_in, const_of, counts_fit, covered,
+    everywhere, fits, fixed_span, gives_call, gives_constant, gives_converted, gives_expr,
+    has_code, instant, keeps, of_32_bits, shaped, spans, steady, typed, whole_literal,
+    written_only,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
@@ -65,13 +66,13 @@ use crate::called::{
     lemma_call_gives, lemma_call_worth, lemma_called, lemma_calls, lemma_option, made_call,
 };
 #[cfg(verus_keep_ghost)]
-use crate::made::nodes::lemma_amount;
-#[cfg(verus_keep_ghost)]
 use crate::form::{Constant, Duration, Term, Value as _};
 #[cfg(verus_keep_ghost)]
 use crate::form::{Op, Predicate};
 #[cfg(verus_keep_ghost)]
 use crate::made::constant_says;
+#[cfg(verus_keep_ghost)]
+use crate::made::nodes::lemma_amount;
 #[cfg(verus_keep_ghost)]
 use crate::made::{
     Reads as _, call_json, cases_say, compares, each, each_says, lemma_usual, plainly, put_in,
@@ -2888,6 +2889,3 @@ pub(super) proof fn lemma_from_monday(
 }
 
 } // verus!
-
-
-

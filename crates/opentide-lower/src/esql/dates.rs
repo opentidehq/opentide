@@ -11,10 +11,11 @@ use super::compared::converted;
 use super::dates_proof::{
     apart, countable_way, counted_right, counting, counts, cut_to, date_unit, elapsed,
     lemma_apart_value, lemma_counted_right, lemma_counts, lemma_cut, lemma_cut_is_bin,
-    lemma_from_1970, lemma_from_monday, lemma_tbucket, lemma_truncation, truncating, lemma_date_diff,
-    lemma_date_extract, lemma_diff_call, lemma_diff_value, lemma_divide_call, lemma_format_call,
-    lemma_named, lemma_part_call, lemma_quarters, lemma_quotient_value, lemma_span_constant,
-    lemma_span_made, lemma_subtract_call, lemma_units, may_overflow, quotient,
+    lemma_date_diff, lemma_date_extract, lemma_diff_call, lemma_diff_value, lemma_divide_call,
+    lemma_format_call, lemma_from_1970, lemma_from_monday, lemma_named, lemma_part_call,
+    lemma_quarters, lemma_quotient_value, lemma_span_constant, lemma_span_made,
+    lemma_subtract_call, lemma_tbucket, lemma_truncation, lemma_units, may_overflow, quotient,
+    truncating,
 };
 use super::expr::{Lower, Stands, constant, whole};
 #[cfg(verus_keep_ghost)]
@@ -32,8 +33,6 @@ use crate::form::{Choice, Constant, Duration, Op, Predicate, Term, copy};
 use crate::made::{constant_says, each, plainly, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::told::{gives, lemma_plain_gives, worth};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::module as means;
 use crate::words::{Case, DatePart, Dialect, Span, Truth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
@@ -41,6 +40,8 @@ use opentide_semantics::canonical::get;
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{ascii_lower, fold};
 #[cfg(verus_keep_ghost)]

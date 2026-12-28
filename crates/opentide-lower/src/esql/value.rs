@@ -15,8 +15,8 @@ use vstd::prelude::*;
 use super::expr_proof::{lemma_read_digits, lemma_span_text};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    calendar, column_in, const_of, digits_only, fits_64, int_of, number_says, refused, representable,
-    signed_digits, text_of, with_type,
+    calendar, column_in, const_of, digits_only, fits_64, int_of, number_says, refused,
+    representable, signed_digits, text_of, with_type,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning;
