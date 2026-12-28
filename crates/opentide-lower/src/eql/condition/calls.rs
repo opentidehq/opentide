@@ -5,17 +5,17 @@ use super::connected::{answers, lemma_is};
 #[cfg(verus_keep_ghost)]
 use super::script::{all_optional, lemma_fields_add, lemma_no_reads, some_sure, views, went_on};
 #[cfg(verus_keep_ghost)]
-use super::shape::{any_mapped, lemma_names};
+use super::shape::{any_mapped, lemma_names, lemma_some_names};
 use super::{Cond, Lower, is_field, reads_a_field};
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::conditions::{
-    anywhere, bare, call, is_predicate, later_named, mapped_in, odd_network as odd_in,
-    script_call as in_script, text_of_call, texts_after, texts_follow,
+    anywhere, bare, call, is_predicate, later_named, mapped_in, none_mapped, odd_network as odd_in,
+    runs_with_values, script_call as in_script, text_of_call, texts_after, texts_follow,
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::{
     all_reads, boxed_name, index_holds as index_says, is_field as field_in, literal_in,
-    names_a_field, reads, type_in, wildcard_shape,
+    names_a_field, reads, run_reads, some_names, type_in, wildcard_shape,
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::{self, Asked, asked, is_mapped, read_as, value_of};
@@ -38,6 +38,8 @@ use crate::told::{
     self, lemma_tests_tell, lemma_text_worth, one_meets, plain, tells, there, true_when, worth,
 };
 use crate::words::Case;
+#[cfg(verus_keep_ghost)]
+use opentide_eql::reading::Calc;
 use opentide_eql::reading::{Expr, Says};
 #[cfg(verus_keep_ghost)]
 use opentide_eql::reading::{lemma_parts_smaller, parts_of};
@@ -346,6 +348,293 @@ proof fn lemma_other_call(q: Asked, node: Expr, name: Text, folded: bool, args: 
 }
 
 /// What the meaning says of a predicate whose first argument is a field.
+spec fn says_field_call(
+    q: Asked,
+    node: Expr,
+    name: Text,
+    folded: bool,
+    args: Seq<Expr>,
+    first: Expr,
+) -> bool {
+    let odd = name == "cidrMatch"@ && odd_in(args);
+    let is = asked(q, boxed_name(name, folded), node.at);
+    &&& odd && texts_follow(args) || !texts_follow(args) && !later_named(args) ==> call(q, node)
+        == boxed_answer(q, all_reads(args), true, is)
+    &&& !odd && texts_follow(args) ==> call(q, node) == of_field(
+        q,
+        first,
+        index_says(q, name, folded, value_of(q, field_name(first)), texts_after(args)),
+    )
+    &&& !odd && !texts_follow(args) && later_named(args) ==> call(q, node) == in_script(q, node)
+}
+
+/// The same, where no argument after the first names a field.
+proof fn lemma_field_call_alone(
+    q: Asked,
+    node: Expr,
+    name: Text,
+    folded: bool,
+    args: Seq<Expr>,
+    first: Expr,
+)
+    requires
+        node.says matches Says::Call { name: n, folded: f, args: x } && n@ == name && f == folded
+            && x@ == args,
+        is_predicate(name),
+        meaning::conditions::allowed(q, name, args),
+        first.says is Field,
+        bare(q, args[0]) == first,
+        reads(args[0]) == reads(first),
+        mapped_in(q, args[0]) == mapped_in(q, first),
+        !later_named(args),
+    ensures
+        says_field_call(q, node, name, folded, args, first),
+{
+    let (field, optional) = match first.says {
+        Says::Field { name, optional } => (name@, optional),
+        _ => arbitrary(),
+    };
+    assert(reads(first) =~= seq![(field, optional)]);
+    assert(text_of_call(name, folded) =~= boxed_name(name, folded));
+    lemma_parts_smaller(node);
+    assert(parts_of(node) =~= args);
+    lemma_mapped_args(q, node, args);
+    assert(mapped_in(q, first) == (!optional || is_mapped(q, field))) by {
+        lemma_field_mapped(q, first);
+    }
+    if texts_follow(args) {
+        lemma_texts_name_nothing(args);
+    }
+    lemma_first_reads(args);
+    assert(all_reads(args) =~= seq![(field, optional)]);
+    lemma_one_field(field, optional);
+    let kept = all_optional(Seq::empty(), seq![(field, optional)]);
+    if optional {
+        assert(kept =~= seq![field]);
+        assert(kept[0] == field);
+    }
+    if optional && !is_mapped(q, field) {
+        assert forall|i: int| 0 <= i < args.len() implies !mapped_in(q, #[trigger] args[i]) by {
+            if i > 0 {
+                lemma_unnamed_unmapped(q, args[i]);
+            }
+        }
+    }
+}
+
+/// The same, where a later argument names a field.
+proof fn lemma_field_call_named(
+    q: Asked,
+    node: Expr,
+    name: Text,
+    folded: bool,
+    args: Seq<Expr>,
+    first: Expr,
+)
+    requires
+        node.says matches Says::Call { name: n, folded: f, args: x } && n@ == name && f == folded
+            && x@ == args,
+        is_predicate(name),
+        meaning::conditions::allowed(q, name, args),
+        first.says is Field,
+        bare(q, args[0]) == first,
+        reads(args[0]) == reads(first),
+        mapped_in(q, args[0]) == mapped_in(q, first),
+        later_named(args),
+    ensures
+        says_field_call(q, node, name, folded, args, first),
+{
+    let (field, optional) = match first.says {
+        Says::Field { name, optional } => (name@, optional),
+        _ => arbitrary(),
+    };
+    assert(reads(first) =~= seq![(field, optional)]);
+    assert(text_of_call(name, folded) =~= boxed_name(name, folded));
+    lemma_parts_smaller(node);
+    assert(parts_of(node) =~= args);
+    lemma_mapped_args(q, node, args);
+    assert(mapped_in(q, first) == (!optional || is_mapped(q, field))) by {
+        lemma_field_mapped(q, first);
+    }
+    if texts_follow(args) {
+        lemma_texts_name_nothing(args);
+    }
+    if texts_follow(args) {
+        lemma_texts_name_nothing(args);
+    }
+    if optional && !is_mapped(q, field) && !mapped_in(q, node) {
+        lemma_script_unanswered(q, node, args);
+    }
+}
+
+/// Whether a field read is optional and no index has it.
+spec fn lacks(q: Asked, field: (Text, bool)) -> bool {
+    field.1 && !is_mapped(q, field.0)
+}
+
+/// What names no mapped field reads only fields that no index has.
+proof fn lemma_reads_lack(q: Asked, of: Expr)
+    requires
+        !mapped_in(q, of),
+    ensures
+        forall|i: int| 0 <= i < reads(of).len() ==> lacks(q, #[trigger] reads(of)[i]),
+    decreases of, 1nat, 0nat,
+{
+    lemma_parts_smaller(of);
+    match of.says {
+        Says::Field { name, optional } => {
+            assert(optional && !is_mapped(q, name@));
+            assert(reads(of) =~= seq![(name@, optional)]);
+            assert(forall|i: int| 0 <= i < reads(of).len() ==> lacks(q, #[trigger] reads(of)[i]));
+        },
+        Says::Signed { of: x, .. } => {
+            assert(parts_of(of)[0] == *x);
+            lemma_reads_lack(q, *x);
+            assert(reads(of) == reads(*x));
+            assert(forall|i: int| 0 <= i < reads(of).len() ==> lacks(q, #[trigger] reads(of)[i]));
+        },
+        Says::Math(first, rest) => {
+            assert(parts_of(of)[0] == *first);
+            lemma_reads_lack(q, *first);
+            assert forall|i: int| 0 <= i < rest@.len() implies is_smaller_than(
+                #[trigger] rest@[i].1,
+                of,
+            ) && !mapped_in(q, rest@[i].1) by {
+                assert(parts_of(of)[i + 1] == rest@[i].1);
+            }
+            lemma_run_lacks(q, of, rest@);
+            let after = run_reads(rest@);
+            assert forall|i: int| 0 <= i < reads(of).len() implies lacks(
+                q,
+                #[trigger] reads(of)[i],
+            ) by {
+                let n = reads(*first).len() as int;
+                assert(reads(of) == reads(*first) + after);
+                if i < n {
+                    assert(reads(of)[i] == reads(*first)[i]);
+                } else {
+                    assert(reads(of)[i] == after[i - n]);
+                }
+            }
+            assert(forall|i: int| 0 <= i < reads(of).len() ==> lacks(q, #[trigger] reads(of)[i]));
+        },
+        Says::Call { args, .. } => {
+            assert forall|i: int| 0 <= i < args@.len() implies is_smaller_than(
+                #[trigger] args@[i],
+                of,
+            ) && !mapped_in(q, args@[i]) by {
+                assert(parts_of(of)[i] == args@[i]);
+            }
+            lemma_args_lack(q, of, args@);
+            assert(reads(of) == all_reads(args@));
+            assert(forall|i: int| 0 <= i < reads(of).len() ==> lacks(q, #[trigger] reads(of)[i]));
+        },
+        _ => {
+            assert(forall|i: int| 0 <= i < reads(of).len() ==> lacks(q, #[trigger] reads(of)[i]));
+        },
+    }
+}
+
+/// The same of the operands of a run.
+proof fn lemma_run_lacks(q: Asked, of: Expr, rest: Seq<(Calc, Expr)>)
+    requires
+        forall|i: int| 0 <= i < rest.len() ==> is_smaller_than(#[trigger] rest[i].1, of),
+        forall|i: int| 0 <= i < rest.len() ==> !mapped_in(q, #[trigger] rest[i].1),
+    ensures
+        forall|i: int| 0 <= i < run_reads(rest).len() ==> lacks(q, #[trigger] run_reads(rest)[i]),
+    decreases of, 0nat, rest.len(),
+{
+    if rest.len() > 0 {
+        let less = rest.drop_last();
+        assert forall|i: int| 0 <= i < less.len() implies is_smaller_than(#[trigger] less[i].1, of)
+            && !mapped_in(q, less[i].1) by {
+            assert(less[i] == rest[i]);
+        }
+        lemma_run_lacks(q, of, less);
+        assert(rest.last() == rest[rest.len() - 1]);
+        lemma_reads_lack(q, rest.last().1);
+        assert(run_reads(rest) == run_reads(less) + reads(rest.last().1));
+    }
+}
+
+/// The same of some arguments.
+proof fn lemma_args_lack(q: Asked, of: Expr, args: Seq<Expr>)
+    requires
+        forall|i: int| 0 <= i < args.len() ==> is_smaller_than(#[trigger] args[i], of),
+        forall|i: int| 0 <= i < args.len() ==> !mapped_in(q, #[trigger] args[i]),
+    ensures
+        forall|i: int| 0 <= i < all_reads(args).len() ==> lacks(q, #[trigger] all_reads(args)[i]),
+    decreases of, 0nat, args.len(),
+{
+    if args.len() > 0 {
+        let less = args.drop_last();
+        assert forall|i: int| 0 <= i < less.len() implies is_smaller_than(#[trigger] less[i], of)
+            && !mapped_in(q, less[i]) by {
+            assert(less[i] == args[i]);
+        }
+        lemma_args_lack(q, of, less);
+        assert(args.last() == args[args.len() - 1]);
+        lemma_reads_lack(q, args.last());
+        assert(all_reads(args) == all_reads(less) + reads(args.last()));
+    }
+}
+
+/// The arguments stop where the first one does, and read what it reads.
+proof fn lemma_first_stops(q: Asked, args: Seq<Expr>, picks: Seq<Value>, from: nat)
+    requires
+        1 <= args.len() <= from,
+        forall|p: Seq<Value>| #[trigger] meaning::values::stops(q, args[0], p, false),
+    ensures
+        meaning::values::some_argument_stops(q, args, picks, false, from),
+        all_reads(args).len() >= reads(args[0]).len(),
+    decreases args.len(),
+{
+    let less = args.drop_last();
+    let n = all_reads(less).len() as int;
+    assert(all_reads(args) == all_reads(less) + reads(args.last()));
+    if args.len() > 1 {
+        assert(less[0] == args[0]);
+        lemma_first_stops(q, less, picks.take(n), from);
+    } else {
+        assert(args.last() == args[0]);
+        assert(meaning::values::stops(q, args[0], picks.skip(n), false));
+    }
+}
+
+/// A script gives no answer where it reads no field that an index has and its
+/// first argument is a field.
+proof fn lemma_script_unanswered(q: Asked, node: Expr, args: Seq<Expr>)
+    requires
+        node.says matches Says::Call { args: x, .. } && x@ == args,
+        args.len() >= 1,
+        !mapped_in(q, node),
+        reads(args[0]).len() > 0,
+        bare(q, args[0]).says matches Says::Field { name, .. } && !there(value_of(q, name@)),
+    ensures
+        meaning::conditions::script_call(q, node) is None,
+{
+    assert forall|p: Seq<Value>| #[trigger] meaning::values::stops(q, args[0], p, false) by {
+        lemma_wrapped(q, args[0], p);
+    }
+    lemma_first_stops(q, args, Seq::empty(), args.len());
+    lemma_reads_lack(q, node);
+    assert(reads(node) == all_reads(args));
+    assert(none_mapped(q, all_reads(args))) by {
+        assert forall|i: int| 0 <= i < all_reads(args).len() implies (#[trigger] all_reads(
+            args,
+        )[i]).1 && !is_mapped(q, all_reads(args)[i].0) by {
+            assert(lacks(q, reads(node)[i]));
+        }
+    }
+    lemma_names_read(args[0]);
+    lemma_some_names(args);
+    assert(some_names(args));
+    assert forall|picks: Seq<Value>| !#[trigger] runs_with_values(q, args, picks) by {
+        lemma_first_stops(q, args, picks, args.len());
+    }
+}
+
+/// The meaning says so of every predicate of a field.
 proof fn lemma_field_call(
     q: Asked,
     node: Expr,
@@ -364,64 +653,12 @@ proof fn lemma_field_call(
         reads(args[0]) == reads(first),
         mapped_in(q, args[0]) == mapped_in(q, first),
     ensures
-        ({
-            let odd = name == "cidrMatch"@ && odd_in(args);
-            let is = asked(q, boxed_name(name, folded), node.at);
-            &&& odd && texts_follow(args) || !texts_follow(args) && !later_named(args) ==> call(
-                q,
-                node,
-            ) == boxed_answer(q, all_reads(args), true, is)
-            &&& !odd && texts_follow(args) ==> call(q, node) == of_field(
-                q,
-                first,
-                index_says(q, name, folded, value_of(q, field_name(first)), texts_after(args)),
-            )
-            &&& !odd && !texts_follow(args) && later_named(args) ==> call(q, node) == in_script(
-                q,
-                node,
-            )
-        }),
+        says_field_call(q, node, name, folded, args, first),
 {
-    let (field, optional) = match first.says {
-        Says::Field { name, optional } => (name@, optional),
-        _ => arbitrary(),
-    };
-    assert(reads(first) =~= seq![(field, optional)]);
-    assert(text_of_call(name, folded) =~= boxed_name(name, folded));
-    lemma_parts_smaller(node);
-    assert(parts_of(node) =~= args);
-    lemma_mapped_args(q, node, args);
-    assert(mapped_in(q, first) == (!optional || is_mapped(q, field))) by {
-        lemma_field_mapped(q, first);
-    }
-    if texts_follow(args) {
-        lemma_texts_name_nothing(args);
-    }
-    if !later_named(args) {
-        lemma_first_reads(args);
-        assert(all_reads(args) =~= seq![(field, optional)]);
-        lemma_one_field(field, optional);
-        let kept = all_optional(Seq::empty(), seq![(field, optional)]);
-        if optional {
-            assert(kept =~= seq![field]);
-            assert(kept[0] == field);
-        }
-        if optional && !is_mapped(q, field) {
-            assert forall|i: int| 0 <= i < args.len() implies !mapped_in(q, #[trigger] args[i]) by {
-                if i > 0 {
-                    lemma_unnamed_unmapped(q, args[i]);
-                }
-            }
-        }
-    } else if optional && !is_mapped(q, field) && !mapped_in(q, node) {
-        assert(names_a_field(args[0])) by {
-            lemma_names_read(args[0]);
-        }
-        lemma_wrapped(q, args[0], Seq::new(reads(args[0]).len(), |i: int| Value::Missing));
-        let given = meaning::conditions::constant_args(q, args);
-        assert(given[0] == meaning::conditions::constant(q, args[0]));
-        assert(given[0] is Missing);
-        assert(in_script(q, node) is None);
+    if later_named(args) {
+        lemma_field_call_named(q, node, name, folded, args, first);
+    } else {
+        lemma_field_call_alone(q, node, name, folded, args, first);
     }
 }
 
