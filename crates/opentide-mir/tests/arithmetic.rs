@@ -3,10 +3,9 @@
 //! Verus: out of scope (rule 1): tests
 
 use opentide_mir::{
-    Bits, Operation, Value, absolute, arithmetic, bin, bits, ceil, divide, floor, list_sum, modulo,
-    power, round, same_key,
+    Bits, Half, Operation, Quotient, Value, Whole, absolute, arithmetic, bin, bits, ceil, divide,
+    floor, list_sum, modulo, power, round, same_key,
 };
-use opentide_semantics::words::{Half, Quotient, Whole};
 
 const SECOND: i64 = 1_000_000_000;
 

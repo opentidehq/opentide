@@ -219,3 +219,86 @@ def test_main_exits_0_1_2_and_appends_the_summary(tmp_path: Path) -> None:
     assert cold.main([str(budgets), str(tmp_path / "nowhere")]) == 2
     (tmp_path / "bad.toml").write_text("schema_version = 2\nruns = 10\n", encoding="utf-8")
     assert cold.main([str(tmp_path / "bad.toml"), str(reports)]) == 2
+
+
+def _over(tmp_path: Path, body: str = TARGET_ONLY) -> tuple[list[str], Path]:
+    """The arguments of a run with `--over`, and the file it may write."""
+    out = tmp_path / "output"
+    budgets = _budgets(tmp_path, body)
+    return [str(budgets), str(tmp_path / "reports"), "--over", str(out)], out
+
+
+TWO = TARGET_ONLY + '[[scenario]]\nid = "b"\nlabel = "b"\ntarget_ms = 100\n'
+
+
+def test_over_leaves_slow_p50s_to_a_second_machine(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv, out = _over(tmp_path, TWO)
+    out.write_text("earlier=1\n", encoding="utf-8")
+    summary = tmp_path / "summary.md"
+    _report(tmp_path / "reports", "a", 200.0)
+    _report(tmp_path / "reports", "b", 200.0)
+    assert cold.main([*argv, "--summary", str(summary)]) == 0
+    assert out.read_text(encoding="utf-8") == "earlier=1\nover=a,b\n"
+    printed = capsys.readouterr()
+    assert printed.err == ""
+    assert "a second machine decides: a, b" in printed.out
+    assert summary.read_text(encoding="utf-8") == printed.out
+
+
+@pytest.mark.parametrize(
+    ("p50", "runs", "failed", "body"),
+    [
+        (50.0, 10, 2, TARGET_ONLY),
+        (50.0, 5, 0, TARGET_ONLY),
+        (None, 10, 0, TARGET_ONLY),
+        (50.0, 10, 0, '[[scenario]]\nid = "a"\nlabel = "a"\n'),
+    ],
+    ids=["failed-runs", "run-count", "no-p50", "no-limit"],
+)
+@pytest.mark.parametrize("also_slow", [False, True])
+def test_over_does_not_leave_another_failure_to_a_second_machine(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    p50: float | None,
+    runs: int,
+    failed: int,
+    body: str,
+    also_slow: bool,
+) -> None:
+    if also_slow:
+        body += '[[scenario]]\nid = "b"\nlabel = "b"\ntarget_ms = 100\n'
+        _report(tmp_path / "reports", "b", 200.0)
+    argv, out = _over(tmp_path, body)
+    _report(tmp_path / "reports", "a", p50, runs=runs, failed=failed)
+    assert cold.main(argv) == 1
+    assert not out.exists()
+    printed = capsys.readouterr()
+    assert "error: a: " in printed.err
+    assert "second machine" not in printed.out
+
+
+@pytest.mark.parametrize("stray", [False, True], ids=["no-report", "unbudgeted-report"])
+@pytest.mark.parametrize("also_slow", [False, True])
+def test_over_does_not_leave_a_missing_or_unbudgeted_report_to_a_second_machine(
+    tmp_path: Path, stray: bool, also_slow: bool
+) -> None:
+    argv, out = _over(tmp_path, TWO)
+    reports = tmp_path / "reports"
+    _report(reports, "b", 200.0 if also_slow else 50.0)
+    if stray:
+        _report(reports, "a", 50.0)
+        _report(reports, "stray", 50.0)
+    assert cold.main(argv) == 1
+    assert not out.exists()
+
+
+def test_over_writes_nothing_when_every_scenario_passes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv, out = _over(tmp_path)
+    _report(tmp_path / "reports", "a", 50.0)
+    assert cold.main(argv) == 0
+    assert not out.exists()
+    assert "second machine" not in capsys.readouterr().out
