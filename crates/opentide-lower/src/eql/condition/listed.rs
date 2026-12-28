@@ -42,7 +42,7 @@ use opentide_semantics::module as means;
 use opentide_semantics::value::Value;
 use vstd::prelude::*;
 
-#[verus_spec(r => ensures r@ == text_of_how(how, false))]
+#[verus_spec(r => ensures r@ == text_of_how(how))]
 const fn how_text(how: How) -> &'static str {
     proof! {
         reveal_strlit("in");
@@ -471,7 +471,7 @@ impl Lower<'_> {
                     w,
                     r,
                     at,
-                    asked(q, text_of_how(how, false), old(self).asking),
+                    asked(q, text_of_how(how), old(self).asking),
                 ),
     )]
     pub(super) fn boxed_lookup(&mut self, how: How, values: &[Expr]) -> Predicate {

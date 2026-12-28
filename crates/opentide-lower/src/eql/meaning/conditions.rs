@@ -1460,9 +1460,10 @@ pub open spec fn ored_box(q: Asked, whole: Expr, how: How, of: Expr, values: Seq
 }
 
 // Lists.
-/// The operator as the query writes it.
-pub open spec fn text_of_how(how: How, negated: bool) -> Text {
-    let word = match how {
+/// The operator as the query writes it, for a box. A box is asked without `not`,
+/// and its answer turned.
+pub open spec fn text_of_how(how: How) -> Text {
+    match how {
         How::In => "in"@,
         How::InFold => "in~"@,
         How::Is => ":"@,
@@ -1470,11 +1471,6 @@ pub open spec fn text_of_how(how: How, negated: bool) -> Text {
         How::LikeFold => "like~"@,
         How::Regex => "regex"@,
         How::RegexFold => "regex~"@,
-    };
-    if negated {
-        "not "@ + word
-    } else {
-        word
     }
 }
 
@@ -1642,7 +1638,7 @@ pub open spec fn listing(q: Asked, whole: Expr, c: Expr) -> Option<bool>
     match c.says {
         Says::Among { of, negated, how, values } => {
             if boxed_list(q, whole, how, *of, values@) {
-                Some(asked(q, text_of_how(how, negated), c.at))
+                Some(asked(q, text_of_how(how), c.at) != negated)
             } else if how is In && forall|i: int|
                 0 <= i < values@.len() ==> (#[trigger] values@[i]).says is Null {
                 // "With nothing else in it `not in` does not either."
@@ -1657,12 +1653,12 @@ pub open spec fn listing(q: Asked, whole: Expr, c: Expr) -> Option<bool>
                     constant(q, *of)
                 };
                 if ored_box(q, whole, how, *of, values@) && !(v is Missing) {
-                    Some(asked(q, text_of_how(how, false), c.at) != negated)
+                    Some(asked(q, text_of_how(how), c.at) != negated)
                 } else {
                     listed_constant(q, how, negated, *of, v, values@)
                 }
             } else if ored_box(q, whole, how, *of, values@) {
-                Some(asked(q, text_of_how(how, false), c.at) != negated)
+                Some(asked(q, text_of_how(how), c.at) != negated)
             } else {
                 Some(finds(q, how, *of, listed_literals(values@)) != negated)
             }
