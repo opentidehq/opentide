@@ -969,6 +969,15 @@ fn not_boolean(option: &SyntaxNode) -> Option<Finding> {
     })
 }
 
+/// Whether an option is on. One that a macro or a `$token$` gives may be.
+fn is_on(option: &SyntaxNode) -> bool {
+    value_of(option).is_none_or(|value| {
+        ["t", "true", "1", "yes"]
+            .iter()
+            .any(|b| value.eq_ignore_ascii_case(b))
+    })
+}
+
 /// `limit=x`: an option whose value must be a whole number from `least` and is none.
 fn not_whole(option: &SyntaxNode, least: u8) -> Option<Finding> {
     let value = value_of(option)?;
@@ -1092,6 +1101,10 @@ fn stats(node: &SyntaxNode) -> Option<Finding> {
             Err(finding) => Some(finding),
         },
     );
+    // What `tstats prestats=t` hands to the next command has other names, and it may group twice.
+    if family == Family::Tstats && given.iter().any(|o| o.name == "prestats" && is_on(o.node)) {
+        return wrong;
+    }
     wrong
         .or_else(|| groups(&word, family, &fields, one_split(&word, &given)))
         .or_else(|| grouped_output(&items, &word, family, &fields))
@@ -1818,7 +1831,10 @@ fn dedup(node: &SyntaxNode) -> Option<Finding> {
 /// `sort limit=x a`, and `sort num( a)`, where the blank ends the key.
 // unproved(pending #5394)
 fn sort(node: &SyntaxNode) -> Option<Finding> {
-    if let Some(found) = wrong_option(node, &[]) {
+    // `limit` is its one option: Splunk reads any other `a=b` as a key of that name.
+    let mut options = own_options(node);
+    options.retain(|option| option.name == "limit");
+    if let Some(found) = wrong_among(node, &options, &[]) {
         return Some(found);
     }
     node.children()
