@@ -15,12 +15,16 @@ mod condition;
 #[cfg(verus_keep_ghost)]
 mod condition_proof;
 mod dates;
+#[cfg(verus_keep_ghost)]
+mod dates_proof;
 mod expr;
 #[cfg(verus_keep_ghost)]
 mod expr_proof;
 #[cfg(verus_keep_ghost)]
 mod fits;
 mod lists;
+#[cfg(verus_keep_ghost)]
+mod lists_proof;
 mod matched;
 #[cfg(verus_keep_ghost)]
 mod meaning;

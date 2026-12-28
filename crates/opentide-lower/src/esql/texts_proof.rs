@@ -1995,7 +1995,6 @@ pub(super) proof fn lemma_index_in(
 
 /// `add` of a place, or of nothing, and 1.
 #[verifier::spinoff_prover]
-#[verifier::rlimit(60)]
 pub(super) proof fn lemma_next_place(e: Env, x: Value, inner: spec_fn(int, Value) -> Fate<Value>)
     requires
         x is Int || x is Missing,
@@ -2009,12 +2008,50 @@ pub(super) proof fn lemma_next_place(e: Env, x: Value, inner: spec_fn(int, Value
         ),
 {
     reveal(call);
-    reveal(function);
     let values = seq![x, Value::Int(1)];
     let ones = values.map_values(|y: Value| one(y));
     assert(ones =~= values);
     assert(values[0] == x);
     assert(values[1] == Value::Int(1));
+    if x is Int {
+        assert(!opentide_semantics::function::some_missing(values));
+        assert(!opentide_semantics::function::some_list(values, 0));
+        lemma_next_own(e, x->Int_0, inner);
+    } else {
+        assert(opentide_semantics::function::some_missing(values));
+    }
+}
+
+/// The sum itself, of a place and 1.
+#[verifier::spinoff_prover]
+proof fn lemma_next_own(e: Env, n: int, inner: spec_fn(int, Value) -> Fate<Value>)
+    requires
+        0 <= n,
+        fits_64(n + 1),
+    ensures
+        function(e, means::Function::Add, seq![Value::Int(n), Value::Int(1)], inner) == Ok::<
+            Value,
+            Stop,
+        >(Value::Int(n + 1)),
+{
+    let args = seq![Value::Int(n), Value::Int(1)];
+    assert(args[0] == Value::Int(n) && args[1] == Value::Int(1));
+    reveal(function);
+    lemma_next_sum(n);
+}
+
+/// What the arithmetic of numbers gives for it.
+proof fn lemma_next_sum(n: int)
+    requires
+        0 <= n,
+        fits_64(n + 1),
+    ensures
+        opentide_semantics::number::arithmetic(
+            opentide_semantics::number::Operation::Add,
+            Value::Int(n),
+            Value::Int(1),
+        ) == Value::Int(n + 1),
+{
 }
 
 /// `coalesce` of a place, or of nothing, and 0.

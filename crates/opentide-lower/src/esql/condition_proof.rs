@@ -435,7 +435,6 @@ pub(super) proof fn lemma_truth_negated(
                 Stands { under_not: false, ..stands },
             ),
 {
-    let under = Stands { under_not: true, ..stands };
     let out = Stands { under_not: false, ..stands };
     assert forall|whole: Expr|
         (whole.says matches Says::Not(y) && *y == x) implies #[trigger] truth_of(
@@ -452,19 +451,52 @@ pub(super) proof fn lemma_truth_negated(
             at,
             said_of(q, whole, out),
         ) by {
-            reveal_with_fuel(super::fits::everywhere, 2);
-            assert(covered(q, out.choosing, x));
-            assert(super::fits::agrees_condition(q, x));
-            assert(steady_under(q, out, x));
-            lemma_steady_under(q, out, under, x);
-            let t = said_of(q, x, under);
-            assert(stays_truth(w, of, at, t));
-            lemma_stays_not(w, r, of, at, t);
-            meaning::lemma_truth_of_value(meaning::negation_truth(q, x));
-            meaning::lemma_truth_of_value(meaning::holds(q, x));
-            assert(not(t) == said_of(q, whole, out));
+            if fits(l, q, w, at) && covered(q, out.choosing, whole) && steady_under(q, out, whole)
+                && super::fits::agrees_condition(q, whole) {
+                lemma_truth_negated_at(l, r, of, x, stands, whole, q, w, at);
+            }
         }
     }
+}
+
+/// The same at one place.
+#[verifier::spinoff_prover]
+proof fn lemma_truth_negated_at(
+    l: Lower<'_>,
+    r: Predicate,
+    of: Predicate,
+    x: Expr,
+    stands: Stands,
+    whole: Expr,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        truth_of(l, of, x, Stands { under_not: true, ..stands }),
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> (p matches means::Predicate::Not(q) && says(of.formal(), *q)),
+        whole.says matches Says::Not(y) && *y == x,
+        fits(l, q, w, at),
+        covered(q, stands.choosing, whole),
+        steady_under(q, Stands { under_not: false, ..stands }, whole),
+        super::fits::agrees_condition(q, whole),
+    ensures
+        stays_truth(w, r, at, said_of(q, whole, Stands { under_not: false, ..stands })),
+{
+    let under = Stands { under_not: true, ..stands };
+    let out = Stands { under_not: false, ..stands };
+    reveal_with_fuel(super::fits::everywhere, 2);
+    assert(covered(q, out.choosing, x));
+    assert(super::fits::agrees_condition(q, x));
+    assert(steady_under(q, out, x));
+    lemma_steady_under(q, out, under, x);
+    let t = said_of(q, x, under);
+    assert(stays_truth(w, of, at, t));
+    lemma_stays_not(w, r, of, at, t);
+    meaning::lemma_truth_of_value(meaning::negation_truth(q, x));
+    meaning::lemma_truth_of_value(meaning::holds(q, x));
+    assert(not(t) == said_of(q, whole, out));
 }
 
 /// `IS NULL` and `IS NOT NULL` ask whether the operand has a value.

@@ -18,14 +18,14 @@ use opentide_esql::reading::{Call, Compare, Expr, Kind, Says, Sign};
 use opentide_semantics::canonical::get;
 use opentide_semantics::env::{Env, Scope};
 use opentide_semantics::formed::admits;
-use opentide_semantics::function::trimmed_end;
+use opentide_semantics::function::{different, present, trimmed_end};
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::World;
 use opentide_semantics::number::{Operation, arithmetic, divide, is_finite};
 use opentide_semantics::text::{Asks, digits_value, leading, read_number, regex_matches, starts};
 use opentide_semantics::truth::{Truth, not};
 use opentide_semantics::unicode::unicode_space;
-use opentide_semantics::value::{Text, Value, column, one};
+use opentide_semantics::value::{Text, Value, column, key, listed, one};
 use opentide_semantics::words::{Case, Dialect};
 use vstd::prelude::*;
 
@@ -36,7 +36,7 @@ use super::value::{Length, Ty, Val};
 use crate::form::{Constant, Predicate, Term, Value as _};
 use crate::made::plainly;
 use crate::told::filled::{stays_truth, stays_worth, tidy, tidy_test};
-use crate::told::{second, value_in};
+use crate::told::{second, there, value_in};
 
 verus! {
 
@@ -316,6 +316,7 @@ pub(super) open spec fn typed(cols: meaning::Columns, of: Expr) -> bool {
                 &&& agrees_number(e)
                 &&& agrees_cast(e)
                 &&& agrees_substring(e)
+                &&& agrees_list_types(cols, e)
             },
     )
 }
@@ -1070,6 +1071,8 @@ pub(super) open spec fn agrees_functions(q: Asked, of: Expr) -> bool {
         &&& has_code(c.name@) ==> forall|i: int|
             0 <= i < c.args@.len() ==> !written_only(#[trigger] c.args@[i])
         &&& agrees_text_functions(q, c)
+        &&& agrees_list_functions(q, c)
+        &&& agrees_date_functions(q, c)
     }
 }
 
@@ -1077,7 +1080,9 @@ pub(super) open spec fn agrees_functions(q: Asked, of: Expr) -> bool {
 /// takes the kind of a function from the catalogue by its name, so no query has
 /// one of them as an aggregate, of which `meaning` says nothing.
 pub(super) open spec fn has_code(name: Text) -> bool {
-    name == "substring"@ || name == "locate"@ || name == "replace"@ || name == "hash"@
+    name == "substring"@ || name == "locate"@ || name == "replace"@ || name == "hash"@ || name
+        == "mv_union"@ || name == "mv_slice"@ || name == "mv_sort"@ || name == "greatest"@ || name
+        == "least"@ || name == "date_extract"@ || name == "day_name"@ || name == "month_name"@
 }
 
 /// The lowering's functions of texts read a number, a truth value or a time as
@@ -1159,6 +1164,207 @@ pub(super) open spec fn agrees_twice(q: Asked, choosing: bool, of: Expr) -> bool
         &&& not(meaning::holds(q, *x)) == meaning::holds(q, *y)
         &&& choosing ==> meaning::filtered(q, *x) == meaning::holds(q, *x)
     })
+}
+
+// Where the two differ: the functions of lists ---------------------------------------
+/// The arguments a function of lists takes, and the type the lowering gives it.
+///
+/// - `MV_UNION` takes two lists, which Elasticsearch refuses to do without, and
+///   neither is `*` or a map.
+/// - It has the type of the first list, and `meaning` that of the first which is
+///   not `null`: `EVAL a = MV_UNION(null, s)`.
+/// - `MV_SLICE` has the type of its list likewise:
+///   `EVAL a = MV_SLICE(null, 0, 1)`.
+/// - `MV_SORT` has the type of its list likewise, `EVAL a = MV_SORT(null, "ASC")`.
+///   Of a list of one value the lowering says that it is one value and gives a
+///   list: `EVAL a = MV_SORT(@timestamp)`.
+/// - `GREATEST` and `LEAST` take arguments of one type, which Elasticsearch
+///   refuses to do without: `EVAL a = GREATEST(1, x)`. The lowering types two
+///   texts or two booleans as whole numbers, so those are left out with the
+///   mixed ones: `EVAL a = GREATEST("a", "b")`.
+pub(super) open spec fn agrees_list_types(cols: meaning::Columns, of: Expr) -> bool {
+    of.says matches Says::Call(c) ==> {
+        &&& c.name@ == "mv_union"@ ==> {
+            &&& c.args@.len() == 2
+            &&& !written_only(c.args@[0]) && !written_only(c.args@[1])
+            &&& meaning::type_of(cols, c.args@[0]) is Null ==> meaning::type_of(
+                cols,
+                c.args@[1],
+            ) is Null
+        }
+        &&& c.name@ == "mv_slice"@ && c.args@.len() == 3 ==> {
+            &&& !written_only(c.args@[0])
+            &&& !(meaning::type_of(cols, c.args@[0]) is Null)
+        }
+        &&& c.name@ == "greatest"@ || c.name@ == "least"@ ==> {
+            &&& forall|i: int| 0 <= i < c.args@.len() ==> !written_only(#[trigger] c.args@[i])
+            &&& forall|i: int, j: int|
+                0 <= i < c.args@.len() && 0 <= j < c.args@.len() && !(meaning::type_of(
+                    cols,
+                    #[trigger] c.args@[i],
+                ) is Null) && !(meaning::type_of(cols, #[trigger] c.args@[j]) is Null)
+                    ==> meaning::type_of(cols, c.args@[i]) == meaning::type_of(cols, c.args@[j])
+            &&& forall|i: int|
+                0 <= i < c.args@.len() ==> of_one_type(
+                    meaning::type_of(cols, #[trigger] c.args@[i]),
+                )
+        }
+        &&& c.name@ == "mv_sort"@ && 1 <= c.args@.len() <= 2 ==> {
+            &&& !written_only(c.args@[0])
+            &&& !meaning::single(cols, c.args@[0])
+            &&& !(meaning::type_of(cols, c.args@[0]) is Null)
+        }
+    }
+}
+
+/// Whether the values of a call of a function of lists are read alike.
+pub(super) open spec fn agrees_list_functions(q: Asked, c: Call) -> bool {
+    &&& c.name@ == "mv_union"@ && c.args@.len() == 2 ==> agrees_union(
+        meaning::value(q, c.args@[0]),
+        meaning::value(q, c.args@[1]),
+    )
+    &&& c.name@ == "mv_slice"@ && c.args@.len() == 3 ==> agrees_slice(
+        meaning::value(q, c.args@[0]),
+        meaning::written_whole(c, 1),
+        meaning::written_whole(c, 2),
+    )
+    &&& c.name@ == "mv_sort"@ && 1 <= c.args@.len() <= 2 ==> agrees_sort(q, c)
+    &&& c.name@ == "greatest"@ || c.name@ == "least"@ ==> agrees_furthest(q, c)
+}
+
+/// A type that the lowering keeps where two of it stand together.
+pub(super) open spec fn of_one_type(t: Ty) -> bool {
+    !(t is Bool) && !(t is Text) && !(t is Ip) && !(t is Version) && !(t is Other) && !(t is Vector)
+        && !(t is Summary)
+}
+
+/// An argument of addresses or versions.
+pub(super) open spec fn fixed_order(q: Asked, c: Call, i: int) -> bool {
+    &&& 0 <= i < c.args@.len()
+    &&& meaning::type_of(q.cols, c.args@[i]) is Ip || meaning::type_of(
+        q.cols,
+        c.args@[i],
+    ) is Version
+}
+
+/// The first argument of unknown type, where the mapping takes the second answer.
+pub(super) open spec fn opened_order(q: Asked, c: Call, i: int) -> bool {
+    &&& 0 <= i < c.args@.len()
+    &&& meaning::type_of(q.cols, c.args@[i]) is Unknown
+    &&& forall|j: int| 0 <= j < i ==> !(meaning::type_of(q.cols, #[trigger] c.args@[j]) is Unknown)
+    &&& second(q.env, meaning::mapping_id(q, c.args@[i]))
+}
+
+/// Whether `meaning` asks the engine for a `GREATEST` or a `LEAST`.
+pub(super) open spec fn meaning_boxes(q: Asked, c: Call) -> bool {
+    (exists|i: int| #[trigger] fixed_order(q, c, i)) || (exists|i: int| #[trigger]
+        opened_order(q, c, i))
+}
+
+/// The lowering and `meaning` differ for a `GREATEST` or a `LEAST`:
+///
+/// - The lowering goes by the first argument whose order is not its own, and
+///   `meaning` asks the engine where any is an address or a version:
+///   `EVAL a = GREATEST(x, source.ip)`, where the mapping says nothing of `x`.
+/// - Where it asks the engine, it asks also where an argument is `null`, and a
+///   box may give a list: `EVAL a = GREATEST(source.ip, destination.ip)` over an
+///   event without one.
+/// - Of values that are tied and not one, the sort gives the last as the
+///   greatest and `meaning` the first: `EVAL a = GREATEST(x, y)` over
+///   `"x": 1, "y": 1.0`.
+/// - A `null` or a list within a list, which no column has.
+pub(super) open spec fn agrees_furthest(q: Asked, c: Call) -> bool {
+    let values = Seq::new(c.args@.len(), |i: int| meaning::value(q, c.args@[i]));
+    let items = meaning::all_values(values);
+    let present_all = forall|i: int| 0 <= i < values.len() ==> there(#[trigger] values[i]);
+    &&& forall|i: int, j: int|
+        0 <= i < j < c.args@.len() && meaning::type_of(q.cols, #[trigger] c.args@[i]) is Unknown
+            && #[trigger] fixed_order(q, c, j) ==> second(q.env, meaning::mapping_id(q, c.args@[i]))
+    &&& meaning_boxes(q, c) ==> present_all && !(meaning::call_box(q, c, values) is List)
+    &&& !meaning_boxes(q, c) && present_all ==> {
+        &&& forall|k: int|
+            0 <= k < items.len() ==> !((#[trigger] items[k]) is Missing) && !(items[k] is List)
+        &&& c.name@ == "greatest"@ ==> forall|a: int, b: int|
+            0 <= a < items.len() && 0 <= b < items.len() && key(#[trigger] items[a]) == key(
+                #[trigger] items[b],
+            ) ==> items[a] == items[b]
+    }
+}
+
+/// The lowering sorts a list, and gives a list of one for a value alone, which
+/// `meaning` gives as it stands: `EVAL a = MV_SORT(x)` over `"x": "one"`. Where
+/// it asks the engine, for addresses, versions and a mapping that says so, it
+/// asks with the list alone and also where there is none, and `meaning` asks
+/// with the order too and only of a list that is there:
+/// `EVAL a = MV_SORT(source.ip, "ASC")`, and `EVAL a = MV_SORT(source.ip)` over
+/// an event without one.
+pub(super) open spec fn agrees_sort(q: Asked, c: Call) -> bool {
+    let v = meaning::value(q, c.args@[0]);
+    let t = meaning::type_of(q.cols, c.args@[0]);
+    &&& v is Missing || (v is List && there(v))
+    &&& t is Ip || t is Version || (t is Unknown && second(
+        q.env,
+        meaning::mapping_id(q, c.args@[0]),
+    )) ==> c.args@.len() == 1 && there(v)
+}
+
+/// An `MV_SLICE` of one value is a list of one in the module, and the value
+/// itself in `meaning`: `EVAL a = MV_SLICE(x, 0, 0)` over `"x": ["one", "two"]`
+/// is `["one"]` and `"one"`. Further, a list of more values than can be counted
+/// is left out.
+pub(super) open spec fn agrees_slice(v: Value, start: Option<int>, end: Option<int>) -> bool {
+    (start matches Some(s) && end matches Some(e) && there(v)) ==> {
+        let n = listed(v).len() as int;
+        &&& fits_64(n)
+        &&& meaning::between_ends(end->0 + 1, n) - meaning::between_ends(start->0, n) != 1
+    }
+}
+
+/// A list with no value twice and no `null`.
+pub(super) open spec fn deduplicated(v: Value) -> bool {
+    v matches Value::List(items) && present(items) == items && different(items) == items
+}
+
+/// The lowering gives the different values of both, as a list, where one of
+/// them has values. `meaning` gives the other list as it stands where one is
+/// `null`: `EVAL a = MV_UNION(x, y)`, over an event with `"x": [1, 1]` or
+/// `"x": "one"` and no `y`, is `[1]` or `["one"]` in the module and `[1, 1]` or
+/// `"one"` in `meaning`. Elasticsearch drops the second `1`.
+///
+/// Further, the two differ for a list that has a `null` in it, which no column
+/// has, for two that are both nothing, the second an empty list, and for more
+/// values than a list can be counted to.
+pub(super) open spec fn agrees_union(a: Value, b: Value) -> bool {
+    &&& fits_64((listed(a).len() + listed(b).len()) as int)
+    &&& there(a) && there(b) ==> present(listed(a)) == listed(a) && present(listed(b)) == listed(b)
+    &&& !there(a) && !there(b) ==> b is Missing
+    &&& there(a) && !there(b) ==> deduplicated(a)
+    &&& !there(a) && there(b) ==> deduplicated(b)
+}
+
+// Where the two differ: the functions of dates ---------------------------------------
+/// Whether the date a function is given is read alike. A text that the query
+/// writes is one that writes a date: the lowering asks the engine of any other,
+/// where `meaning` has no value (`EVAL a = DAY_NAME("2024-03")`). And what the
+/// query does not write is no text: `meaning` reads a date in it, and the
+/// lowering converts a written text only, as in `DATE_EXTRACT("hour_of_day",
+/// event.created)` over an event that holds the time as a text.
+pub(super) open spec fn agrees_date_value(of: Expr, v: Value) -> bool {
+    match meaning::text_literal(of) {
+        Some(text) => meaning::dated(text) is Some,
+        None => !(v is Str),
+    }
+}
+
+/// Whether the values of a call of a function of dates are read alike.
+#[verifier::opaque]
+pub(super) open spec fn agrees_date_functions(q: Asked, c: Call) -> bool {
+    &&& c.name@ == "date_extract"@ && c.args@.len() == 2 ==> agrees_date_value(
+        c.args@[1],
+        meaning::value(q, c.args@[1]),
+    )
+    &&& (c.name@ == "day_name"@ || c.name@ == "month_name"@) && c.args@.len() == 1
+        ==> agrees_date_value(c.args@[0], meaning::value(q, c.args@[0]))
 }
 
 } // verus!
