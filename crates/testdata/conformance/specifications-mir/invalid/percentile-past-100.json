@@ -1,0 +1,19 @@
+{
+  "about": "a percentile is from 0 to 100",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "group",
+        "input": {"node": "source", "name": "events"},
+        "keys": [],
+        "aggs": [{"name": "n", "agg": "percentile", "of": {"field": "x"}, "p": 101, "method": "nearest"}],
+        "on_empty": "row"
+      }
+    },
+    "alert": null
+  },
+  "says": "p"
+}

@@ -1,0 +1,26 @@
+{
+  "about": "the order of a list is evaluated for a row that has no value, and fails the run there",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "group",
+        "input": {"node": "source", "name": "events"},
+        "keys": [],
+        "aggs": [
+          {"name": "l", "agg": "list", "of": {"field": "v"}, "order": [{"by": {"call": "cast", "args": [{"field": "o"}], "to": "int", "on_fail": "error"}, "dir": "asc", "missing": "first"}]}
+        ],
+        "on_empty": "none"
+      }
+    },
+    "alert": {"schedule": {"every": "1h", "lookback": "2h"}, "unit": "row"}
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [
+    {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"v": "x", "o": "2"}},
+    {"id": "b", "source": "events", "time": "2026-01-01T11:01:00Z", "fields": {"v": "y", "o": "1"}},
+    {"id": "c", "source": "events", "time": "2026-01-01T11:02:00Z", "fields": {"o": "no number"}}
+  ]},
+  "expect": [{"rows": [], "alerts": []}]
+}

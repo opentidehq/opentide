@@ -1,0 +1,6 @@
+---
+source: crates/opentide-mir/tests/fixtures.rs
+expression: "taken.join(\"\\n\")"
+---
+log-base-of-one
+log-base-of-zero

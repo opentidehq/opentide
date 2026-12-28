@@ -3,18 +3,17 @@
 //! It adds a field for each value of an object, by its path. Like the columns
 //! of a file they are not in the query, so `wide` collects those it reads.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees
-
-use std::collections::BTreeSet;
+//! Verus: pending #5245
 
 use opentide_core::ByteSpan;
 
 use crate::form::{Constant, Op, Predicate, Term};
 use crate::words::{Case, Truth};
 
-use super::args::Call;
 use super::filter::RAW;
-use super::{Flow, Lowerer};
+use super::names::Names;
+use super::{Flow, Lowerer, wide};
+use opentide_cql::reading::Call;
 
 /// The column of the object.
 const OBJECT: &str = "$json";
@@ -50,14 +49,14 @@ impl Lowerer<'_> {
 
     fn json_parsed(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
         let field = match call.get("field") {
-            Some(field) => field.literal(self.query),
+            Some(field) => field.literal(),
             None => Some(RAW.to_owned()),
         };
         let prefix = match call.get("prefix") {
-            Some(prefix) => prefix.literal(self.query),
+            Some(prefix) => prefix.literal(),
             None => Some(String::new()),
         };
-        let null = match call.literal(self.query, "handleNull").as_deref() {
+        let null = match call.literal("handleNull").as_deref() {
             None if call.get("handleNull").is_none() => Some(Null::Keep),
             Some("keep") => Some(Null::Keep),
             Some("empty") => Some(Null::Empty),
@@ -68,7 +67,7 @@ impl Lowerer<'_> {
             field,
             prefix,
             null,
-            call.flag(self.query, "excludeEmpty", false),
+            call.flag("excludeEmpty", false),
             call.only(&["field", "prefix", "handleNull", "excludeEmpty"]),
         ) else {
             return false;
@@ -129,7 +128,7 @@ impl Lowerer<'_> {
         for (name, _) in &names {
             flow.cols.set(name, name == "@timestamp");
         }
-        flow.cols.open.insert(self.stage_key(at), BTreeSet::new());
+        wide::open(&mut flow.cols.open, self.stage_key(at), Names::new());
         true
     }
 

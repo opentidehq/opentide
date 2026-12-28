@@ -1,0 +1,41 @@
+{
+  "about": "`first` and `last` of `elements: each` read the elements of a list in its order",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "group",
+        "input": {"node": "source", "name": "events"},
+        "keys": [],
+        "aggs": [
+          {
+            "name": "first",
+            "agg": "first",
+            "of": {"field": "l"},
+            "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+            "elements": "each"
+          },
+          {
+            "name": "last",
+            "agg": "last",
+            "of": {"field": "l"},
+            "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+            "elements": "each"
+          }
+        ],
+        "on_empty": "row"
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "e1", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"l": ["b", "a"]}},
+      {"id": "e2", "source": "events", "time": "2026-01-01T11:01:00Z", "fields": {"l": ["d", "c"]}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["e1", "e2"], "columns": {"first": "b", "last": "c"}}]}]
+}

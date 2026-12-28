@@ -114,20 +114,7 @@ pub fn each_answers(text: &str) -> Result<bool> {
                 })
         })
     };
-    on_a_wide_stack(read)
-}
-
-/// Runs what reads syntax on a thread of its own: a main thread has 1 MB of stack on Windows.
-fn on_a_wide_stack<T: Send>(read: impl FnOnce() -> T + Send) -> Result<T> {
-    std::thread::scope(|scope| {
-        let thread = std::thread::Builder::new()
-            .stack_size(STACK)
-            .spawn_scoped(scope, read)
-            .context("start a thread")?;
-        Ok(thread
-            .join()
-            .unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
-    })
+    deep(read)
 }
 
 /// The functions of the shipped crates that are asked, and what is wrong with the reasons there.
@@ -565,9 +552,22 @@ pub struct Outcome {
 }
 
 /// Reads the functions of the workspace, or with `--base` of the files that changed, and says
-/// where they are. More than one step here reads syntax.
+/// where they are.
 pub fn run(root: &Path, packages: &[Package], pin: &Pin, options: Options<'_>) -> Result<Outcome> {
-    on_a_wide_stack(|| ask(root, packages, pin, options))?
+    deep(|| ask(root, packages, pin, options))?
+}
+
+/// `work` on a thread with room for the syntax crate: a main thread has 1 MB of stack on Windows.
+pub fn deep<T: Send>(work: impl FnOnce() -> T + Send) -> Result<T> {
+    std::thread::scope(|scope| {
+        let running = std::thread::Builder::new()
+            .stack_size(STACK)
+            .spawn_scoped(scope, work)
+            .context("start a thread")?;
+        Ok(running
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
+    })
 }
 
 /// [`run`], on the thread it starts.

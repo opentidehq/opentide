@@ -722,8 +722,7 @@ proof fn lemma_answer_renames(row: Record, v: Value)
         same_but_names(row, over(row, added(v, Some(seq!["$names"@])))),
         in_order(over(row, added(v, Some(seq!["$names"@])))),
 {
-    let names = seq!["$names"@];
-    let set = added(v, Some(names));
+    let set = added(v, Some(seq!["$names"@]));
     lemma_over_map(row, set);
     lemma_over_in_order(row, set);
     assert forall|name: Text| name != "$names"@ implies #[trigger] results::same_at(
@@ -734,12 +733,7 @@ proof fn lemma_answer_renames(row: Record, v: Value)
         if as_map(set).contains_key(name) {
             lemma_has_column(set, name);
             let i = choose|i: int| 0 <= i < set.len() && (#[trigger] set[i]).0 == name;
-            if let Value::Map(r) = one(v) {
-                let listed = |c: (Text, Value)| names.contains(c.0);
-                assert(set == r.filter(listed));
-                r.lemma_filter_pred(listed, i);
-                assert(names.contains(set[i].0));
-            }
+            assert(set[i].0 == "$names"@);
         }
     }
 }
@@ -820,7 +814,7 @@ proof fn lemma_names_answered(
                 lemma_answer_renames(t.row, v);
             },
             Reply::Fails(_) => {
-                assert(same_but_names(t.row, t.row));
+                lemma_answer_renames(t.row, Value::Missing);
             },
         }
     }

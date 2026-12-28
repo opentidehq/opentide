@@ -23,6 +23,8 @@ mod each_run_told;
 mod each_told;
 #[cfg(verus_keep_ghost)]
 mod each_whole_told;
+#[cfg(verus_keep_ghost)]
+mod excluded;
 pub mod extracted;
 #[cfg(verus_keep_ghost)]
 pub mod extracted_told;

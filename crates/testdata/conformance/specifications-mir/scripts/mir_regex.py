@@ -773,22 +773,30 @@ def read(
     given = {"case": case, "U": False, **{letter: letter in flags for letter in "smx"}}
 
     def reading(captures: str) -> Reader | None:
-        """`None` where a reference to a group stops it that reads without them."""
+        """`None` where a reference to a group stops it, and not every group captures."""
         reader = Reader(dialect, pattern, captures)
         try:
             reader.tree = reader.alternatives(given)
         except NotRead:
-            if captures == "none" and reader.refers:
+            if captures != "all" and reader.refers:
                 return None
             raise
         if not reader.end():
             raise NotRead("a parenthesis that closes nothing")
         return reader
 
-    reader = (None if seen else reading("none")) or reading("all")
-    if dialect == "oniguruma" and reader.names and reader.groups > len(reader.names):
-        # There a group without a name does not capture beside one with a name.
+    reader = None if seen else reading("none")
+    if reader is None and dialect == "oniguruma":
+        # There a group without a name captures only where none has a name. The reading with the named
+        # ones alone comes first, so that no rule about groups refuses for one that does not capture.
         reader = reading("name")
+        if reader is not None and not reader.names:
+            reader = None
+    if reader is None:
+        reader = reading("all")
+        if dialect == "oniguruma" and reader.names:
+            # Only a reference by number stops the reading above and not this one.
+            raise NotRead("a reference by number where a group has a name")
     return reader.tree, reader.groups, reader.names
 
 

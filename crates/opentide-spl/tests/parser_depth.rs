@@ -55,14 +55,44 @@ fn constructs(n: usize) -> Vec<(&'static str, String)> {
             format!("| foo a={}", nested("f(", ")", "1")),
         ),
         ("unknown calls", format!("| foo {}", nested("f(", ")", "1"))),
-        ("sort calls", format!("| sort {}", nested("f(", ")", "x"))),
+        ("sort types", format!("| sort {}", nested("num(", ")", "x"))),
+        // `table` and its like read `f(f(x))` as one name, which nests nothing.
         (
-            "rename calls",
+            "flat sort name",
+            format!("| sort {}", nested("f(", ")", "x")),
+        ),
+        (
+            "flat rename name",
             format!("| rename {} as x", nested("f(", ")", "y")),
         ),
         ("head calls", format!("| head {}", nested("f(", ")", "x"))),
         ("foreach bodies", nested("| foreach * [ ", " ]", "eval x=1")),
         ("join bodies", nested("| join a [ ", " ]", "search b")),
+        (
+            "lookup table subsearches",
+            nested("| lookup [ ", " ]", "search b"),
+        ),
+        ("spath subsearches", nested("| spath [ ", " ]", "search b")),
+        (
+            "fieldformat calls",
+            format!("| fieldformat x={}", nested("f(", ")", "1")),
+        ),
+        (
+            "fieldformat name parens",
+            format!("| fieldformat a b={}", nested("(", ")", "1")),
+        ),
+        (
+            "metasearch groups",
+            format!("| metasearch {}", nested("(", ")", "a")),
+        ),
+        (
+            "inputcsv where groups",
+            format!("| inputcsv t where {}", nested("(", ")", "a")),
+        ),
+        (
+            "filter groups",
+            format!("| transaction a startswith={}", nested("(", ")", "b")),
+        ),
         ("not chain", format!("{}a", "NOT ".repeat(n))),
         ("where not chain", format!("| where {}a", "NOT ".repeat(n))),
         (
@@ -85,7 +115,7 @@ fn constructs(n: usize) -> Vec<(&'static str, String)> {
 }
 
 /// The constructs that nest through a subsearch cost four levels each.
-const SUBSEARCH_FAMILY: [&str; 7] = [
+const SUBSEARCH_FAMILY: [&str; 9] = [
     "subsearches",
     "bare subsearches",
     "search subsearches",
@@ -93,6 +123,8 @@ const SUBSEARCH_FAMILY: [&str; 7] = [
     "subsearch in a where",
     "foreach bodies",
     "join bodies",
+    "lookup table subsearches",
+    "spath subsearches",
 ];
 
 /// The constructs that nest through a negation cost two levels each: 1,000 of them, inside the
@@ -140,10 +172,11 @@ fn nesting_past_the_limit_is_one_diagnostic_on_a_small_stack() {
             eprintln!("{name} x {n}");
             let (errors, too_deep) = on_small_stack(source);
             // Flat chains have no limit; only nesting reports it.
-            let flat = matches!(
-                name,
-                "not chain" | "unary chain" | "or chain" | "pipes" | "macros"
-            );
+            let flat = name.starts_with("flat ")
+                || matches!(
+                    name,
+                    "not chain" | "unary chain" | "or chain" | "pipes" | "macros"
+                );
             if !flat {
                 assert!(too_deep, "{name} x {n}: no TooDeep ({errors} errors)");
             }

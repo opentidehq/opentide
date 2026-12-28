@@ -1,0 +1,71 @@
+---
+source: crates/opentide-spl/tests/trees.rs
+expression: render(&body(path))
+input_file: crates/testdata/corpus/spl/join_command__valid.dataset.spl
+---
+SOURCE_FILE@0..128
+  PIPELINE@0..128
+    BARE_SEARCH@0..10
+      FIELD_VALUE@0..10
+        FIELD_REF@0..5
+          IDENTIFIER@0..5
+            IDENT@0..5 "index"
+        EQ@5..6 "="
+        FIELD_VALUE_RHS@6..10
+          IDENTIFIER@6..10
+            IDENT@6..10 "main"
+    WHITESPACE@10..11 " "
+    PIPE@11..12 "|"
+    WHITESPACE@12..13 " "
+    JOIN_COMMAND@13..56
+      JOIN_KW@13..17 "join"
+      WHITESPACE@17..18 " "
+      COMMAND_OPTION@18..27
+        IDENTIFIER@18..22
+          IDENT@18..22 "type"
+        EQ@22..23 "="
+        IDENTIFIER@23..27
+          IDENT@23..27 "left"
+      WHITESPACE@27..28 " "
+      IDENTIFIER@28..32
+        IDENT@28..32 "host"
+      WHITESPACE@32..33 " "
+      JOIN_DATASET@33..56
+        IDENTIFIER@33..43
+          IDENT@33..43 "datamodel:"
+        STR@43..56
+          STRING_TOKEN@43..56 "\"Network.All\""
+    WHITESPACE@56..57 " "
+    PIPE@57..58 "|"
+    WHITESPACE@58..59 " "
+    JOIN_COMMAND@59..88
+      JOIN_KW@59..63 "join"
+      WHITESPACE@63..64 " "
+      IDENTIFIER@64..68
+        IDENT@64..68 "user"
+      WHITESPACE@68..69 " "
+      JOIN_DATASET@69..88
+        STR@69..88
+          STRING_TOKEN@69..88 "\"savedsearch:users\""
+    WHITESPACE@88..89 " "
+    PIPE@89..90 "|"
+    WHITESPACE@90..91 " "
+    JOIN_COMMAND@91..128
+      JOIN_KW@91..95 "join"
+      WHITESPACE@95..96 " "
+      MACRO_CALL@96..102
+        MACRO_TOKEN@96..102 "`keys`"
+      COMMA@102..103 ","
+      WHITESPACE@103..104 " "
+      FUNCTION_CALL@104..114
+        IDENTIFIER@104..107
+          IDENT@104..107 "sum"
+        L_PAREN@107..108 "("
+        IDENTIFIER@108..113
+          IDENT@108..113 "bytes"
+        R_PAREN@113..114 ")"
+      WHITESPACE@114..115 " "
+      JOIN_DATASET@115..128
+        IDENTIFIER@115..128
+          IDENT@115..128 "lookup:assets"
+--

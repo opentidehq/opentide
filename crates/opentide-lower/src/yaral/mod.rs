@@ -10,28 +10,40 @@
 //!
 //! Verus: pending #5246
 
+mod absent;
 mod aggs;
 mod boxes;
 mod clauses;
+mod columns;
 mod compare;
 mod exists;
 mod expr;
 mod fields;
 mod funcs;
 mod kinds;
+mod lists;
+mod named;
+mod numbers;
+mod patterns;
 mod plans;
+mod quantify;
 mod query;
 mod setup;
 mod shape;
 mod tail;
+mod times;
+mod variables;
+mod words;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 use opentide_core::ByteSpan;
 use opentide_yaral::reading::{self, Change, File, Kind, Part};
+use vstd::prelude::*;
 
 use kinds::Typed;
+use named::{Named, Names};
 use query::Stage;
 
 use crate::form::{Aggregate, Argument, Boxed, Plan, Term, Why};
@@ -59,6 +71,8 @@ pub fn profile() -> Result<&'static Profile, &'static Wrong> {
 }
 
 /// Where the parts of an expression are read from.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Ctx {
     /// Below the joins, on one input.
@@ -72,19 +86,44 @@ pub(super) enum Ctx {
 }
 
 /// A placeholder variable of `events`.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Default)]
 pub(super) struct Placeholder {
-    /// The inputs that bind it, in the order the query does.
+    /// The inputs that have it, in the order the query gives it to them, but
+    /// those that may have no event last.
     inputs: Vec<usize>,
-    /// Whether a function made it, so that its zero value is not dropped.
+    /// The condition that gave it to each of them.
+    by: BTreeMap<usize, usize>,
+    /// Whether a function makes it, so that its zero value is not dropped.
     made: bool,
-    /// The zero value of what binds it, where a test can name it.
+    /// The zero value of the field that it or an equal variable is, where a test
+    /// can name it.
     zero: Option<fields::Zero>,
-    /// Its type, once something binds it.
+    /// Its type. Of several, the first of [`Typed`]: the order of the lines has
+    /// no meaning.
     typed: Option<Typed>,
+    /// Whether only events that may be absent have it, and a definition of it can
+    /// have a value without them, which something reads.
+    apart: bool,
+}
+
+/// A field that `match` groups by.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Matched {
+    /// Its event variable, or `""`.
+    of: String,
+    /// Its path.
+    path: String,
+    /// The column of the groups that has its value.
+    column: String,
 }
 
 /// One query at work: a rule, a search, or a stage of one.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub(super) struct Lowering<'a, 'q> {
     session: &'a mut Session<'q>,
     profile: &'static Profile,
@@ -92,12 +131,12 @@ pub(super) struct Lowering<'a, 'q> {
     /// there is no zero filter.
     search: bool,
     inputs: Vec<fields::Input>,
-    placeholders: BTreeMap<String, Placeholder>,
+    placeholders: Named<Placeholder>,
     /// The stages before this one.
-    stages: &'a BTreeMap<String, Stage>,
+    stages: &'a Named<Stage>,
     /// The outcome names, and the types of those lowered so far.
-    outcomes: BTreeSet<String>,
-    defined: BTreeMap<String, Typed>,
+    outcomes: Names,
+    defined: Named<Typed>,
     /// The inputs a detection may have no event of.
     optional: BTreeSet<usize>,
     /// What `setup` does to the graph that an input reads.
@@ -106,7 +145,11 @@ pub(super) struct Lowering<'a, 'q> {
     /// groups.
     rows: bool,
     /// The names `match` groups by.
-    keys: BTreeSet<String>,
+    keys: Names,
+    /// Whether it is a named stage, whose rows a later one reads.
+    staged: bool,
+    /// The fields `match` groups by.
+    matched: Vec<Matched>,
     /// The aggregates of the outcome being lowered, when it has any.
     aggregating: Option<Vec<Aggregate>>,
     /// How many columns this has named for itself.
@@ -119,25 +162,23 @@ pub(super) struct Lowering<'a, 'q> {
 }
 
 impl<'a, 'q> Lowering<'a, 'q> {
-    fn new(
-        session: &'a mut Session<'q>,
-        search: bool,
-        stages: &'a BTreeMap<String, Stage>,
-    ) -> Self {
+    fn new(session: &'a mut Session<'q>, search: bool, stages: &'a Named<Stage>) -> Self {
         let profile = session.profile;
         Self {
             session,
             profile,
             search,
             inputs: Vec::new(),
-            placeholders: BTreeMap::new(),
-            outcomes: BTreeSet::new(),
-            defined: BTreeMap::new(),
+            placeholders: Named::default(),
+            outcomes: Names::default(),
+            defined: Named::default(),
             stages,
             optional: BTreeSet::new(),
             setup: Vec::new(),
             rows: false,
-            keys: BTreeSet::new(),
+            keys: Names::default(),
+            staged: false,
+            matched: Vec::new(),
             aggregating: None,
             made: 0,
             counts: Vec::new(),
@@ -235,7 +276,7 @@ pub fn lower(query: &str) -> Result<Lowered, Refused> {
     }
     let File { rules, search } = reading::read(root);
     let mut session = Session::new(profile, query);
-    let mut stages: BTreeMap<String, Stage> = BTreeMap::new();
+    let mut stages: Named<Stage> = Named::default();
     let main = match (rules.as_slice(), &search) {
         ([], None) => return Err(Refused::Empty),
         // `$name` of a later stage, or of the query, would name either.
@@ -251,6 +292,7 @@ pub fn lower(query: &str) -> Result<Lowered, Refused> {
         ([], Some(search)) => {
             for (name, parts) in &search.stages {
                 let mut lowering = Lowering::new(&mut session, true, &stages);
+                lowering.staged = true;
                 let (plan, made) = query::assemble(&mut lowering, parts);
                 let at = parts.at;
                 session.stage(at);

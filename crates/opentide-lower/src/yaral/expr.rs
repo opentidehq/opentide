@@ -1,20 +1,16 @@
 //! Values and tests of an expression, over one variable's input, over a join,
-//! or over the groups.
+//! or over the groups: the connectives, the literals and the variables.
 //!
 //! Verus: pending #5246
 
 use std::slice;
 
 use opentide_core::ByteSpan;
-use opentide_yaral::reading::{Call, Kind, Operator, Part, Path, Sign, Write};
+use opentide_yaral::reading::{Call, Kind, Operator, Part, Write};
 
-use super::aggs::AGGREGATES;
-use super::compare::one_of_reference;
-use super::fields::{self, Raw, Source, Zero};
 use super::shape::{HIGH, height};
-use super::{Ctx, Lowering, NEST, walk};
-use crate::form::{Constant, Duration, Op, Predicate, Term, Why};
-use crate::profile::Lowers;
+use super::{Ctx, Lowering, NEST};
+use crate::form::{Constant, Duration, Predicate, Term, Why};
 use crate::seal::Connective;
 use crate::words::Truth;
 
@@ -290,153 +286,17 @@ impl Lowering<'_, '_> {
         }
     }
 
-    /// A field read, or a data table's column.
-    // unproved(pending #5246)
-    pub(super) fn field(&mut self, expr: &Part, ctx: Ctx, whole: bool) -> Term {
-        let at = expr.at;
-        match self.locate(expr) {
-            Some((input, path)) => self.column(input, &path, whole, at, ctx),
-            None => self.boxed_term(expr, "yaral", Why::Unsupported, ctx),
-        }
-    }
-
-    /// The input and the typed path a field expression reads.
-    // unproved(pending #5246)
-    pub(super) fn locate(&mut self, expr: &Part) -> Option<(usize, fields::Path)> {
-        match &expr.is {
-            Kind::Field(Path { of, steps, known }) => {
-                // A key with an escape that no page has names no field.
-                if !known {
-                    return None;
-                }
-                if of.is_empty() {
-                    let (root, raw) = fields::root_of(steps);
-                    let input = self.input_named("")?;
-                    let path = fields::walk(root, raw);
-                    Some((input, path))
-                } else {
-                    let input = self.input_named(of)?;
-                    let (root, raw) = fields::root_of(steps);
-                    let raw = self.strip_graph(input, raw);
-                    let path = fields::walk(root, &raw);
-                    Some((input, path))
-                }
-            }
-            Kind::Column(table, column) => {
-                let input = self.input_named(&format!("%{table}"))?;
-                Some((
-                    input,
-                    fields::Path {
-                        steps: vec![fields::Step::Field {
-                            name: column.clone(),
-                            repeated: false,
-                        }],
-                        zero: Zero::Open,
-                        list: false,
-                    },
-                ))
-            }
-            _ => None,
-        }
-    }
-
-    /// `graph.` is the source, not a field of the entity.
-    pub(super) fn strip_graph(&self, input: usize, raw: &[Raw]) -> Vec<Raw> {
-        let graph = self
-            .inputs
-            .get(input)
-            .is_some_and(|i| i.source == Source::Graph);
-        match raw.first() {
-            Some(Raw::Name(n)) if graph && n == "graph" && raw.len() > 1 => {
-                raw.get(1..).unwrap_or_default().to_vec()
-            }
-            _ => raw.to_vec(),
-        }
-    }
-
-    /// The column of a path of an input.
-    pub(super) fn column(
-        &mut self,
-        input: usize,
-        path: &fields::Path,
-        whole: bool,
-        at: ByteSpan,
-        ctx: Ctx,
-    ) -> Term {
+    /// A text, which is one of two where the literal has an unknown escape.
+    pub(super) fn text_of(&self, readings: &[String], at: ByteSpan) -> Term {
         let place = self.session.place(at);
-        let Some(one) = self.inputs.get(input) else {
-            return Term::constant(Constant::Missing).at(place, self.session.via());
-        };
-        // The event's own id and time are module columns.
-        let own = one.source == Source::Events || one.source == Source::Detections;
-        let written = fields::written(&path.steps);
-        if own {
-            let special = match written.as_str() {
-                "metadata.id" => Some(("$id", false)),
-                "metadata.event_timestamp" => Some(("$time", false)),
-                "metadata.event_timestamp.seconds" => Some(("$time", true)),
-                _ => None,
-            };
-            if let Some((name, seconds)) = special {
-                let mut column = self.named(input, name, ctx).at(place, self.session.via());
-                if seconds {
-                    column = epoch_seconds(column).at(place, self.session.via());
-                }
-                // A field of an event that is not there reads as its zero.
-                let zero = match (seconds, name) {
-                    _ if !self.optional.contains(&input) || !matches!(ctx, Ctx::Above) => None,
-                    (true, _) => Some(Term::constant(Constant::Int(0))),
-                    (false, "$id") => Some(Term::text("")),
-                    _ => None,
-                };
-                return match zero {
-                    Some(zero) => Term::call("coalesce", vec![column, zero.at(place, &[])])
-                        .at(place, self.session.via()),
-                    None => column,
-                };
+        let term = |text: &str| Term::text(text).at(place, self.session.via());
+        match readings {
+            [short, long] => {
+                let why = self.profile.unknown("string_escape");
+                Term::open(&why, term(short), term(long)).at(place, self.session.via())
             }
+            _ => term(readings.first().map_or("", String::as_str)),
         }
-        if let Source::Stage(_) = one.source {
-            let bound = matches!(written.as_str(), "window_start" | "window_end");
-            let windowed = self.stage_window(one).is_some();
-            self.inputs[input].table.insert(written.clone());
-            let column = self
-                .named(input, &written, ctx)
-                .at(place, self.session.via());
-            return if bound && windowed {
-                // The page: whole seconds since the epoch.
-                epoch_seconds(column).at(place, self.session.via())
-            } else {
-                column
-            };
-        }
-        let name = match one.source {
-            // A reference has the columns the query reads.
-            Source::Graph | Source::Table(_) => {
-                let column = one_of_reference(path);
-                let one = &mut self.inputs[input];
-                one.table.insert(column);
-                one.read(self.profile, path, whole, place)
-            }
-            _ => self.inputs[input].read(self.profile, path, whole, place),
-        };
-        self.named(input, &name, ctx).at(place, self.session.via())
-    }
-
-    /// The column `name` of an input, where `ctx` reads it from.
-    pub(super) fn named(&self, input: usize, name: &str, ctx: Ctx) -> Term {
-        let multi = self.inputs.len() > 1;
-        let prefixed = match self.inputs.get(input) {
-            Some(one) if multi && !matches!(ctx, Ctx::Below(_)) && !name.starts_with("$ph.") => {
-                format!("{}.{name}", one.shown)
-            }
-            _ => name.to_owned(),
-        };
-        let side = match ctx {
-            Ctx::Where { right } => Some(if input == right { "right" } else { "left" }),
-            _ => None,
-        };
-        Term::field(&prefixed, side)
     }
 
     // unproved(pending #5246)
@@ -456,13 +316,11 @@ impl Lowering<'_, '_> {
             } else {
                 let input = match ctx {
                     Ctx::Below(one) => one,
-                    Ctx::Where { right } => found
-                        .inputs
-                        .iter()
-                        .copied()
-                        .find(|i| *i != right)
-                        .unwrap_or(right),
-                    Ctx::Above | Ctx::Grouped => found.inputs.first().copied().unwrap_or(0),
+                    // Another one that has it may be joined later than this.
+                    Ctx::Where { right } if found.inputs.contains(&right) => right,
+                    Ctx::Where { .. } | Ctx::Above | Ctx::Grouped => {
+                        found.inputs.first().copied().unwrap_or(0)
+                    }
                 };
                 let column = format!("$ph.{name}");
                 return self
@@ -537,186 +395,4 @@ impl Lowering<'_, '_> {
         }
         all
     }
-
-    /// `any` or `all` of a path around the test that reads it, over every
-    /// repeated level.
-    // unproved(pending #5246)
-    pub(super) fn quantify(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Option<Predicate> {
-        if self.quantified_inside(expr) {
-            return None;
-        }
-        let (at, all, path) = walk(expr).find_map(|p| match &p.is {
-            Kind::Each(all, path) => Some((p.at, *all, path)),
-            _ => None,
-        })?;
-        let path = itself(path);
-        if !matches!(path.is, Kind::Field(_)) {
-            return None;
-        }
-        let (input, path) = self.locate(path)?;
-        let place = self.session.place(at);
-        let made = self.levels(input, &path, place, ctx)?;
-        let levels = made.levels;
-        let saved = self.quantified.replace((at, made.leaf));
-        let body = self.test_of(expr, ctx, depth);
-        self.quantified = saved;
-        // The outermost level is the test as the query writes it.
-        let whole = self.session.place(expr.at);
-        let over = |levels: &[(Term, String)], body: Predicate, padded: bool| {
-            let mut body = body;
-            for (level, (list_term, element)) in levels.iter().enumerate().rev() {
-                let list_term = if padded {
-                    let zero = made
-                        .zero
-                        .term(self.profile)
-                        .unwrap_or_else(|| Term::constant(Constant::Missing));
-                    let empty = Predicate::test(
-                        Term::call("size", vec![list_term.again()]).at(place, &[]),
-                        Op::Eq(None),
-                        vec![Term::constant(Constant::Int(0)).at(place, &[])],
-                        Truth::False,
-                    )
-                    .at(place, &[]);
-                    Term::choose(
-                        vec![(
-                            empty,
-                            Term::call("list", vec![zero.at(place, &[])]).at(place, &[]),
-                        )],
-                        Some(list_term.again()),
-                    )
-                    .at(place, &[])
-                } else {
-                    list_term.again()
-                };
-                body = if all {
-                    Predicate::every(list_term, element, body)
-                } else {
-                    Predicate::some(list_term, element, body)
-                }
-                .at(if level == 0 { whole } else { place }, &[]);
-            }
-            body
-        };
-        // Where the path itself is beside a text, an empty one that is not that
-        // text changes neither: `any` finds nothing in it, and `all` nothing
-        // against it.
-        if matches!(made.zero, Zero::Text) && asks_for_a_text(expr, all) {
-            return Some(over(&levels, body, false));
-        }
-        let again = body.again();
-        let plain = over(&levels, body, false);
-        let padded = over(&levels, again, true);
-        Some(Predicate::open(
-            &self.profile.unknown("empty_list"),
-            plain,
-            padded,
-        ))
-    }
-
-    /// The repeated levels of a path, or nothing where it has none.
-    pub(super) fn levels(
-        &mut self,
-        input: usize,
-        path: &fields::Path,
-        place: ByteSpan,
-        ctx: Ctx,
-    ) -> Option<fields::Quantified> {
-        let one = self.inputs.get_mut(input)?;
-        let mut made = one.quantified(self.profile, path, place);
-        // The column of the outermost list is where the join reads it.
-        let (list_term, _) = made.levels.first_mut()?;
-        let outer = crate::form::under(list_term.draft(), "field").and_then(|f| match &f.kind {
-            opentide_mir::Kind::Str(name) => Some(name.clone()),
-            _ => None,
-        });
-        if let Some(outer) = outer {
-            *list_term = self.named(input, &outer, ctx).at(place, self.session.via());
-        }
-        Some(made)
-    }
-
-    /// The test a comparison, a list test or a call makes, with the quantified
-    /// path standing for one element.
-    // unproved(pending #5246)
-    pub(super) fn test_of(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
-        match &expr.is {
-            Kind::Compare(..) => self.comparison_of(expr, ctx, depth),
-            Kind::In(..) => self.within_of(expr, ctx, depth),
-            Kind::Call(call) => self.call_truth_of(expr, call, ctx, depth),
-            _ => self.boxed_truth(expr, ctx),
-        }
-    }
-
-    // unproved(pending #5246)
-    pub(super) fn has_quantifier(expr: &Part) -> bool {
-        walk(expr).any(|p| matches!(p.is, Kind::Each(..)))
-    }
-
-    /// Whether an `any` or `all` in a test is not one the test itself reads: it
-    /// is of a test inside it, which what is around can turn round, or of what
-    /// an aggregate reads, over the rows of a group where no element stands.
-    /// A quantifier around this test would then say something else.
-    // unproved(pending #5246)
-    fn quantified_inside(&self, expr: &Part) -> bool {
-        walk(expr).enumerate().any(|(n, part)| match &part.is {
-            Kind::Call(call) if AGGREGATES.contains(&call.name.as_str()) => {
-                Self::has_quantifier(part)
-            }
-            // The first part is the test itself.
-            Kind::Call(call) => {
-                let row = self.profile.row("function", &call.name);
-                n > 0
-                    && row.is_some_and(|row| matches!(row.lowers, Lowers::Test(_)))
-                    && Self::has_quantifier(part)
-                    && !only_asks_whether(expr, part)
-            }
-            Kind::Compare(..) | Kind::In(..) => {
-                n > 0 && Self::has_quantifier(part) && !only_asks_whether(expr, part)
-            }
-            Kind::And(_) | Kind::Or(_) | Kind::Not(_) | Kind::Of(..) => {
-                n > 0 && Self::has_quantifier(part)
-            }
-            Kind::If(of) => of.first().is_some_and(Self::has_quantifier),
-            _ => false,
-        })
-    }
-}
-
-/// Whether a test is `inside = true` or `inside != false`, which says what
-/// `inside` alone does.
-// unproved(pending #5246)
-fn only_asks_whether(test: &Part, inside: &Part) -> bool {
-    let Kind::Compare(left, sign, right, _) = &test.is else {
-        return false;
-    };
-    let same = match sign {
-        Sign::Eq => true,
-        Sign::Ne => false,
-        _ => return false,
-    };
-    let is_inside = |side: &Part| itself(side).at == inside.at;
-    let says = |side: &Part| matches!(side.is, Kind::Bool(truth) if truth == same);
-    is_inside(left) && says(right) || is_inside(right) && says(left)
-}
-
-/// A time as whole seconds since the epoch.
-fn epoch_seconds(time: Term) -> Term {
-    Term::call("cast", vec![time])
-        .with("to", "int")
-        .with("unit", "1s")
-}
-
-/// Whether a quantified test is `any … = "text"` or `all … != "text"`, of a
-/// text that is not empty, with the `any` or `all` itself as the other side.
-/// Around the path, a call can make a text of its own from an empty one, such
-/// as `strings.coalesce(any $e.a, "x")`, so the empty list is open there.
-// unproved(pending #5246)
-fn asks_for_a_text(expr: &Part, all: bool) -> bool {
-    let Kind::Compare(left, sign, right, _) = &expr.is else {
-        return false;
-    };
-    let wanted = if all { Sign::Ne } else { Sign::Eq };
-    let each = |side: &Part| matches!(side.is, Kind::Each(..));
-    let text = |side: &Part| super::funcs::string_of(side).is_some_and(|t| !t.is_empty());
-    *sign == wanted && (each(left) && text(right) || each(right) && text(left))
 }

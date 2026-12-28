@@ -1,0 +1,17 @@
+{
+  "about": "a base that is not above 0",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "set": [["x", {"call": "log", "args": [{"field": "n"}], "base": 0}]]
+      }
+    },
+    "alert": null
+  },
+  "says": "less than or equal to the minimum"
+}

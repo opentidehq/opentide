@@ -1,0 +1,29 @@
+{
+  "about": "with `elements: each`, an element that is a list of one is its value, and one of `null` is missing",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "group",
+        "input": {"node": "source", "name": "events"},
+        "keys": [],
+        "aggs": [
+          {"name": "sum", "agg": "sum", "of": {"field": "n"}, "elements": "each"},
+          {"name": "count", "agg": "count", "of": {"field": "n"}, "elements": "each"},
+          {"name": "first", "agg": "first", "of": {"field": "n"}, "elements": "each", "order": []}
+        ],
+        "on_empty": "row"
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "e", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"n": [[null], [5], [6]]}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["e"], "columns": {"sum": 11, "count": 2, "first": 5}}]}]
+}

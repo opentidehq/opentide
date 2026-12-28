@@ -1,0 +1,74 @@
+---
+source: crates/opentide-spl/tests/trees.rs
+expression: render(&body(path))
+input_file: crates/testdata/corpus/spl/catalog_command__valid.field_calls.spl
+---
+SOURCE_FILE@0..93
+  PIPELINE@0..93
+    BARE_SEARCH@0..10
+      FIELD_VALUE@0..10
+        FIELD_REF@0..5
+          IDENTIFIER@0..5
+            IDENT@0..5 "index"
+        EQ@5..6 "="
+        FIELD_VALUE_RHS@6..10
+          IDENTIFIER@6..10
+            IDENT@6..10 "main"
+    WHITESPACE@10..11 " "
+    PIPE@11..12 "|"
+    WHITESPACE@12..13 " "
+    CATALOG_COMMAND@13..34
+      CATALOG_COMMAND_NAME@13..22
+        CATALOG_COMMAND_WORD@13..22 "addtotals"
+      WHITESPACE@22..23 " "
+      ARGUMENT_LIST@23..34
+        FUNCTION_CALL@23..29
+          IDENTIFIER@23..26
+            IDENT@23..26 "sum"
+          L_PAREN@26..27 "("
+          GLOB@27..28
+            GLOB_TOKEN@27..28 "*"
+          R_PAREN@28..29 ")"
+        WHITESPACE@29..30 " "
+        IDENTIFIER@30..34
+          IDENT@30..34 "true"
+    WHITESPACE@34..35 " "
+    PIPE@35..36 "|"
+    WHITESPACE@36..37 " "
+    CATALOG_COMMAND@37..76
+      CATALOG_COMMAND_NAME@37..44
+        CATALOG_COMMAND_WORD@37..44 "convert"
+      WHITESPACE@44..45 " "
+      ARGUMENT_LIST@45..76
+        FUNCTION_CALL@45..55
+          IDENTIFIER@45..50
+            IDENT@45..50 "ctime"
+          L_PAREN@50..51 "("
+          IDENTIFIER@51..54
+            IDENT@51..54 "a.b"
+          R_PAREN@54..55 ")"
+        WHITESPACE@55..56 " "
+        IDENTIFIER@56..58
+          IDENT@56..58 "as"
+        WHITESPACE@58..59 " "
+        IDENTIFIER@59..63
+          IDENT@59..63 "time"
+        WHITESPACE@63..64 " "
+        FUNCTION_CALL@64..76
+          IDENTIFIER@64..67
+            IDENT@64..67 "num"
+          L_PAREN@67..68 "("
+          MACRO_CALL@68..75
+            MACRO_TOKEN@68..75 "`field`"
+          R_PAREN@75..76 ")"
+    WHITESPACE@76..77 " "
+    PIPE@77..78 "|"
+    WHITESPACE@78..79 " "
+    CATALOG_COMMAND@79..93
+      CATALOG_COMMAND_NAME@79..87
+        CATALOG_COMMAND_WORD@79..87 "filldown"
+      WHITESPACE@87..88 " "
+      ARGUMENT_LIST@88..93
+        STR@88..93
+          STRING_TOKEN@88..93 "\"a b\""
+--

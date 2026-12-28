@@ -33,14 +33,14 @@ use opentide_semantics::number::{Operation, arithmetic, divide, modulo, number, 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::spelled::{lemma_choose, lemma_pred, nth_term};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::test::{compare, compared_with, test};
+use opentide_semantics::test::{compare, compared_with, lemma_compared_alone, test};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{joined as texts_joined, read_number};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::{Truth as Said, all as all_said, any as any_of};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{
-    Text, Value, key, lemma_one_is_settled, listed, one, scaled, two_to,
+    Key, Text, Value, key, lemma_one_is_settled, listed, one, scaled, two_to,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Quotient, Whole};
@@ -467,53 +467,30 @@ proof fn lemma_modulo_of(
     reveal(function);
 }
 
-/// It gives that, of two values that are there and no list.
-proof fn lemma_two_of(
+/// A call of it is its function of the two values, each a value of its own, or nothing
+/// where one is not there or is a list.
+proof fn lemma_two_asked(
     e: Env,
     f: means::Function,
-    of: Seq<Value>,
-    inner: spec_fn(int, Value) -> Fate<Value>,
-)
-    requires
-        of_two(f),
-        of.len() == 2,
-    ensures
-        function(e, f, of, inner) == Ok::<Value, Stop>(two_of(e, f, of[0], of[1])),
-{
-    if f is Add {
-        lemma_add_of(e, f, of, inner);
-    } else if f is Subtract {
-        lemma_subtract_of(e, f, of, inner);
-    } else if f is Multiply {
-        lemma_multiply_of(e, f, of, inner);
-    } else if f is Divide {
-        lemma_divide_of(e, f, of, inner);
-    } else {
-        lemma_modulo_of(e, f, of, inner);
-    }
-}
-
-/// A call of it gives nothing where a value is not there or is a list, and else what the
-/// function does.
-proof fn lemma_two_strict(
-    e: Env,
-    f: means::Function,
-    values: Seq<Value>,
+    a: Value,
+    b: Value,
     inner: spec_fn(int, Value) -> Fate<Value>,
 )
     requires
         of_two(f),
     ensures
-        call(e, f, values, false, inner) == {
-            let own = values.map_values(|v: Value| one(v));
-            if some_missing(own) || some_list(own, 0) {
-                Ok::<Value, Stop>(Value::Missing)
-            } else {
-                function(e, f, own, inner)
-            }
-        },
+        call(e, f, seq![a, b], false, inner) == (if some_missing(seq![one(a), one(b)]) || some_list(
+            seq![one(a), one(b)],
+            0,
+        ) {
+            Ok::<Value, Stop>(Value::Missing)
+        } else {
+            function(e, f, seq![one(a), one(b)], inner)
+        }),
 {
     reveal(call);
+    assert(!reads_lists(f));
+    assert(seq![a, b].map_values(|v: Value| one(v)) =~= seq![one(a), one(b)]);
 }
 
 /// A call of it gives that, of any two values.
@@ -529,21 +506,30 @@ proof fn lemma_two_called(
     ensures
         call(e, f, seq![a, b], false, inner) == Ok::<Value, Stop>(two_of(e, f, a, b)),
 {
-    let values = seq![a, b];
     let own = seq![one(a), one(b)];
+    lemma_two_asked(e, f, a, b, inner);
     lemma_one_is_settled(a);
     lemma_one_is_settled(b);
     lemma_two_alike(e, f, a, b, one(a), one(b));
-    assert(values.map_values(|v: Value| one(v)) =~= own);
     assert(own[0] == one(a) && own[1] == one(b));
-    lemma_two_strict(e, f, values, inner);
-    lemma_two_of(e, f, own, inner);
     if some_missing(own) {
         assert(one(a) is Missing || one(b) is Missing);
         assert(operand(one(a)) is None || operand(one(b)) is None);
     } else if some_list(own, 0) {
         assert(one(a) is List || one(b) is List);
         assert(operand(one(a)) is None || operand(one(b)) is None);
+    } else {
+        if f is Add {
+            lemma_add_of(e, f, own, inner);
+        } else if f is Subtract {
+            lemma_subtract_of(e, f, own, inner);
+        } else if f is Multiply {
+            lemma_multiply_of(e, f, own, inner);
+        } else if f is Divide {
+            lemma_divide_of(e, f, own, inner);
+        } else {
+            lemma_modulo_of(e, f, own, inner);
+        }
     }
 }
 
@@ -1106,9 +1092,8 @@ spec fn among(v: Value, values: Seq<Value>) -> bool {
 /// The types of the numbers are those of an `int` and a `real`.
 proof fn lemma_typed_number(v: Value)
     ensures
-        among(type_said(v), seq![Value::Str("int"@), Value::Str("real"@)]) == (one(v) is Int || one(
-            v,
-        ) is Real),
+        among(type_said(v), seq![Value::Str("int"@), Value::Str("real"@)]) == (v is Int
+            || v is Real),
 {
     letters!["missing" "bool" "int" "real" "string" "time" "duration" "ip" "list" "map"];
     assert("int"@[0] == 'i' && "map"@[0] == 'm' && "int"@.len() == 3 && "real"@.len() == 4);
@@ -1121,7 +1106,7 @@ proof fn lemma_typed_number(v: Value)
 /// And the type of a text is that of a text.
 proof fn lemma_typed_text(v: Value)
     ensures
-        among(type_said(v), seq![Value::Str("string"@)]) == (one(v) is Str),
+        among(type_said(v), seq![Value::Str("string"@)]) == (v is Str),
 {
     letters!["missing" "bool" "int" "real" "string" "time" "duration" "ip" "list" "map"];
     assert("string"@[0] == 's' && "string"@.len() == 6 && "int"@.len() == 3 && "real"@.len() == 4);
@@ -1211,24 +1196,8 @@ proof fn lemma_nought_real(d: int)
     vstd::arithmetic::div_mod::lemma_small_mod(0, two_to(52));
 }
 
-/// 0 times a number that is no whole one is 0.
-proof fn lemma_times_zero_real(bits: u64)
-    ensures
-        key(arithmetic(Operation::Multiply, Value::Real(bits), Value::Int(0))) == key(
-            Value::Int(0),
-        ),
-{
-    let (a, zero) = (Value::Real(bits), Value::Int(0));
-    assert(one(a) == a && one(zero) == zero);
-    lemma_two_to_positive(1074);
-    let t = two_to(1074) as int;
-    let (n, d) = opentide_semantics::number::fraction(a);
-    assert(n * 0 == 0);
-    assert(d == t && d * 1 == d);
-    lemma_nought_real(d);
-}
-
 /// 0 times a value has the key of 0 just where the value is a number.
+#[verifier::spinoff_prover]
 proof fn lemma_times_zero(v: Value)
     ensures
         !(arithmetic(Operation::Multiply, v, Value::Int(0)) is List),
@@ -1237,30 +1206,58 @@ proof fn lemma_times_zero(v: Value)
         ) is Some),
 {
     let zero = Value::Int(0);
-    let made = arithmetic(Operation::Multiply, v, zero);
+    let product = arithmetic(Operation::Multiply, v, zero);
     assert(one(zero) == zero);
     assert(operand(zero) == Some(zero));
     lemma_one_is_settled(v);
+    lemma_two_to_positive(1074);
+    let t = two_to(1074) as int;
+    assert(0 * t == 0);
+    assert(key(zero) == Key::Number(0));
     if let Value::Str(s) = one(v) {
         assert(number(v) == opentide_semantics::text::read_number(s));
     }
     match operand(v) {
-        Some(Value::Int(x)) => {
-            assert(x * 0 == 0);
-            assert(made == zero);
+        Some(a) => {
+            let (n, d) = opentide_semantics::number::fraction(a);
+            assert(n * 0 == 0 && d * 1 == d);
+            match a {
+                Value::Int(x) => {
+                    assert(x * 0 == 0);
+                    assert(product == zero);
+                },
+                Value::Real(bits) => {
+                    assert(d == t);
+                    lemma_nought_real(d);
+                    assert(product == Value::Real(0));
+                    assert(key(product) == Key::Number(0));
+                    assert(number(v) is Some);
+                },
+                Value::Duration(x) => {
+                    assert(opentide_semantics::number::rounded(
+                        x * 0,
+                        1,
+                        opentide_semantics::words::Half::Even,
+                    ) == 0) by {
+                        assert(x * 0 == 0);
+                    }
+                    assert(product == Value::Duration(0));
+                    assert(key(product) == Key::Duration(0));
+                    assert(number(v) is None);
+                },
+                Value::Time(_) => {
+                    assert(product is Missing);
+                    assert(number(v) is None);
+                },
+                _ => {
+                    assert(false);
+                },
+            }
         },
-        Some(Value::Real(bits)) => {
-            let a = Value::Real(bits);
-            assert(one(a) == a && operand(a) == Some(a));
-            assert(made == arithmetic(Operation::Multiply, a, zero));
-            lemma_times_zero_real(bits);
+        None => {
+            assert(product is Missing);
+            assert(number(v) is None);
         },
-        Some(Value::Duration(x)) => {
-            assert(x * 0 == 0);
-            assert(opentide_semantics::number::rounded(0, 1, opentide_semantics::words::Half::Even)
-                == 0);
-        },
-        _ => {},
     }
 }
 
@@ -1558,23 +1555,7 @@ proof fn lemma_met_nought(w: World, p: means::Test, x: Value)
 {
     let zero = Value::Int(0);
     let values = seq![zero];
-    let wrapped = values.map_values(
-        |v: Value|
-            match one(v) {
-                Value::List(items) => if items.len() == 0 {
-                    seq![Value::Missing]
-                } else {
-                    items
-                },
-                v => seq![v],
-            },
-    );
-    assert(one(zero) == zero);
-    assert(wrapped =~= seq![seq![zero]]);
-    assert(wrapped.flatten() =~= seq![zero]) by {
-        reveal_with_fuel(Seq::flatten, 3);
-        assert(wrapped.drop_first() =~= Seq::<Seq<Value>>::empty());
-    }
+    lemma_compared_alone(zero);
     let against = compared_with(values, Elements::Any);
     let said = against.map_values(|v: Value| compare(w.env, w.module.tokenizers, p, x, v));
     assert(said =~= seq![compare(w.env, w.module.tokenizers, p, x, zero)]);
@@ -2177,7 +2158,7 @@ impl Lower<'_, '_> {
                 lemma_type_of(w, read, asked, inside, v);
                 let words_are = seq![Value::Str("int"@), Value::Str("real"@)];
                 lemma_is_one_of(w, tested, read, words, inside, type_said(v), words_are);
-                let so = one(v) is Int || one(v) is Real;
+                let so = v is Int || v is Real;
                 lemma_typed_number(v);
                 assert(true_when(w, holds, inside, so)) by {
                     assert forall|p: means::Predicate| #[trigger] says(holds.formal(), p) implies tells(w, p, inside, so) by {
@@ -2247,8 +2228,17 @@ impl Lower<'_, '_> {
                 ==> worth(w, r, here, if v is Missing { Value::Str(word@) } else { v }),
     )]
     pub fn or_word(&self, of: Term, word: &str, at: ByteSpan) -> Term {
+        proof_decl! { let ghost given = of; }
         let text = self.plain_text(word, at);
-        self.or_value(of, text, at)
+        proof_decl! { let ghost other = text; }
+        let r = self.or_value(of, text, at);
+        proof! {
+            assert forall|w: World, here: Scope, v: Value| #[trigger] worth(w, given, here, v)
+                implies worth(w, r, here, if v is Missing { Value::Str(word@) } else { v }) by {
+                assert(worth(w, other, here, Value::Str(word@)));
+            }
+        }
+        r
     }
 
     /// Another value where there is nothing.
@@ -2370,13 +2360,13 @@ impl Lower<'_, '_> {
         proof_decl! { let ghost tested = test; }
         let is = put(self.s, test, at);
         proof! {
-            assert forall|w: World, here: Scope, v: Value| #[trigger] worth(w, *of, here, v) implies true_when(w, is, here, one(v) is Str) by {
+            assert forall|w: World, here: Scope, v: Value| #[trigger] worth(w, *of, here, v) implies true_when(w, is, here, v is Str) by {
                 lemma_type_of(w, read, asked, here, v);
                 let words_are = seq![Value::Str("string"@)];
                 lemma_is_one_of(w, tested, read, words, here, type_said(v), words_are);
                 lemma_typed_text(v);
                 assert(words_are[0] == Value::Str("string"@));
-                assert forall|p: means::Predicate| #[trigger] says(is.formal(), p) implies tells(w, p, here, one(v) is Str) by {
+                assert forall|p: means::Predicate| #[trigger] says(is.formal(), p) implies tells(w, p, here, v is Str) by {
                     assert(says(tested.formal(), p));
                 }
             }
@@ -2397,12 +2387,12 @@ impl Lower<'_, '_> {
                 assert(worth(w, tested_again, here, v));
                 assert(all_worth(w, others, here, values));
                 assert(forall|i: int| 0 <= i < values.len() ==> scalar(#[trigger] values[i]));
-                assert(true_when(w, is, here, one(v) is Str));
+                assert(true_when(w, is, here, v is Str));
                 assert(true_when(w, word, here, unmet(v, values)));
                 lemma_key_one(v);
                 assert(values[0] == Value::Str("NaN"@));
                 assert(values[1] == Value::Str("Infinity"@));
-                assert((one(v) is Str && unmet(v, values)) == meaning::is_text(side, v));
+                assert((v is Str && unmet(v, values)) == meaning::is_text(side, v));
             }
         }
         Some(r)

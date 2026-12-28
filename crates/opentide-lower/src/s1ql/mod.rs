@@ -14,6 +14,8 @@
 
 mod calls;
 mod compared;
+#[cfg(verus_keep_ghost)]
+mod excluded;
 mod filter;
 mod kind;
 mod lists;

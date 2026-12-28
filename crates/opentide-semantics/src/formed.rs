@@ -1,6 +1,7 @@
 //! Which modules are well formed, and which environments a module admits
 //! (specs/mir.md, "The formal definition").
 
+use vstd::multiset::Multiset;
 use vstd::prelude::*;
 
 use crate::env::*;
@@ -179,9 +180,21 @@ pub open spec fn keys_agree(steps: Seq<Step>) -> bool {
         #[trigger] steps[j]).by.len()
 }
 
+/// "`until`: […] its `by` with as many terms as a step's."
+pub open spec fn until_agrees(steps: Seq<Step>, until: Option<Until>) -> bool {
+    until matches Some(of) ==> steps.len() > 0 && of.by.len() == steps[0].by.len()
+}
+
+/// "An `any` MUST NOT stand for a `list_key`, whose values depend on the node:
+/// its candidates are listed."
+pub open spec fn is_listed(list: Choice<ListKey>) -> bool {
+    list matches Choice::Open(open) ==> open.candidates is Some
+}
+
 /// "`missing_key` is required where there is a key."
 pub open spec fn keyed_well(k: Keyed) -> bool {
-    k.terms.len() > 0 ==> k.missing is Some
+    &&& k.terms.len() > 0 ==> k.missing is Some
+    &&& is_listed(k.list)
 }
 
 /// "`each`, on `group`, `join` and `sequence` only."
@@ -196,18 +209,30 @@ pub open spec fn never_every(list: Choice<ListKey>) -> bool {
     always(list, |l: ListKey| !(l is Every))
 }
 
+/// "`settled`: REQUIRED with a forbidden last step", and `true` "requires
+/// `within`".
+pub open spec fn settled_well(
+    steps: Seq<Step>,
+    settled: Option<Choice<bool>>,
+    within: Option<Choice<int>>,
+) -> bool {
+    &&& steps.len() > 0 && steps.last().forbid ==> settled is Some
+    &&& settled matches Some(of) ==> (within is Some || always_is(of, false))
+}
+
 /// The names of some aggregates.
 pub open spec fn aggregate_names(of: Seq<Aggregate>) -> Seq<Text> {
     of.map_values(|a: Aggregate| a.name)
 }
 
 /// Whether an aggregate has what it needs. "In a `window` only":
-/// `row_number`, `rank`, `lag` and `lead`.
+/// `row_number`, `rank`, `lag` and `lead`. "They read every row of it, whatever
+/// its values", so `where` is refused on them.
 pub open spec fn aggregate_well(a: Aggregate, in_window: bool) -> bool {
     match a.agg {
         Agg::Count => true,
-        Agg::RowNumber | Agg::Rank => in_window,
-        Agg::Lag(n) | Agg::Lead(n) => in_window && n > 0 && a.of is Some,
+        Agg::RowNumber | Agg::Rank => in_window && a.condition is None,
+        Agg::Lag(n) | Agg::Lead(n) => in_window && n > 0 && a.of is Some && a.condition is None,
         Agg::First | Agg::Last => a.of is Some && a.order is Some,
         Agg::Percentile(p, _) => a.of is Some && is_percent(p),
         _ => a.of is Some,
@@ -279,16 +304,36 @@ pub open spec fn plan_well(m: Module, p: Plan) -> bool {
         },
         Plan::Keep { per, .. } => keyed_well(per) && never_each(per),
         Plan::Join { on, missing, list, names, .. } => apart(names) && (on.len() > 0
-            ==> missing is Some) && never_every(list),
+            ==> missing is Some) && never_every(list) && is_listed(list),
         // "An order whose first term is a time."
-        Plan::Sequence { steps, order, in_order, reuse, within, edge, pick, missing, list, .. } => {
+        Plan::Sequence {
+            steps,
+            order,
+            in_order,
+            reuse,
+            within,
+            edge,
+            settled,
+            pick,
+            missing,
+            list,
+            until,
+            ..
+        } => {
             &&& some_wanted(steps)
             &&& each_once(sequence_names(steps))
             &&& is_ordered(order)
             &&& within is Some ==> edge is Some
             &&& some_keyed(steps) ==> missing is Some
             &&& never_every(list)
+            &&& is_listed(list)
             &&& keys_agree(steps)
+            &&& until_agrees(steps, until)
+            &&& settled_well(
+                steps,
+                settled,
+                within,
+            )
             // "It needs `in_order` and no `reuse`."
             &&& !never_pending(pick) ==> always_is(in_order, true) && always_is(reuse, false)
         },
@@ -324,6 +369,19 @@ pub open spec fn is_base(base: nat) -> bool {
     base == 2 || base == 8 || base == 10 || base == 16
 }
 
+/// "Refused: `width` beside `separator`, and a complement in base 10", which is
+/// the base where none is written.
+pub open spec fn number_well(
+    base: nat,
+    width: Option<nat>,
+    separator: Option<Text>,
+    negative: Negative,
+) -> bool {
+    &&& is_base(base)
+    &&& width is None || separator is None
+    &&& negative is Sign || base != 10
+}
+
 /// Of a term.
 pub open spec fn term_well(x: Term) -> bool {
     match x {
@@ -334,7 +392,8 @@ pub open spec fn term_well(x: Term) -> bool {
             &&& f matches Function::Cast { unit: Some(unit), .. } ==> unit
                 > 0
             // "`base`: 2, 8, 10, 16."
-            &&& f matches Function::FormatNumber { base, .. } ==> is_base(base)
+            &&& f matches Function::FormatNumber { base, width, separator, negative, .. }
+                ==> number_well(base, width, separator, negative)
         },
         Term::Scalar(_, _, params) => each_once(set_names(params)),
         _ => true,
@@ -546,10 +605,22 @@ pub open spec fn hours_well(of: Seq<Hours>) -> bool {
         0 <= i < of.len() ==> is_time_of_day((#[trigger] of[i]).from) && is_time_of_day(of[i].to)
 }
 
-/// The rules of the alert level.
+/// "`every`, `snap` […], the `per` of a `cap` or a `guardrail` […] are above
+/// 0."
+pub open spec fn lengths_well(rule: Alert) -> bool {
+    &&& positive(rule.schedule.snap)
+    &&& rule.schedule.timing matches Timing::Every(every) ==> positive(every)
+    &&& rule.cap matches Some(cap) ==> (cap.per matches Some(per) ==> positive(per))
+    &&& forall|i: int|
+        0 <= i < rule.guardrails.len() ==> positive((#[trigger] rule.guardrails[i]).1)
+}
+
+/// The rules of the alert level. Of a `suppression`, "`missing_key` is required
+/// where `by` has a term."
 pub open spec fn alert_well(m: Module, rule: Alert) -> bool {
     &&& rule.unit is Group <==> rule.group_by.len() > 0
-    &&& positive(rule.schedule.snap)
+    &&& lengths_well(rule)
+    &&& rule.suppression matches Some(of) ==> keyed_well(of.1)
     &&& !(rule.schedule.timing is Stream) ==> rule.schedule.lookback is Some
     &&& rule.active matches Some(hours) ==> hours_well(hours)
     &&& forall|i: int|
@@ -584,17 +655,106 @@ pub open spec fn vouched(w: World, holds: Predicate, v: Value) -> bool {
     pred(w, holds, empty.given(seq![("answer"@, v)])) == Ok::<Truth, Stop>(Truth::True)
 }
 
-/// Whether two askings must be answered alike: "whether equal inputs give
-/// equal answers", for a box that `reads` nothing but its arguments. Two calls
-/// of one name for which a profile vouches different things are two boxes.
+/// The columns of a row that are there: "a column that is missing" is none.
+pub open spec fn columns_there(r: Record) -> Record {
+    r.filter(|c: (Text, Value)| !(c.1 is Missing))
+}
+
+/// The rows that a box reads of a table, each as often as it is there: a table
+/// has no order.
+pub open spec fn rows_read(of: Table) -> Multiset<Record> {
+    of.map_values(|t: Tuple| columns_there(t.row)).to_multiset()
+}
+
+/// Whether two boxes are given the same rows to read, input by input.
+pub open spec fn same_rows(a: Seq<Table>, b: Seq<Table>) -> bool {
+    &&& a.len() == b.len()
+    &&& forall|i: int| 0 <= i < a.len() ==> rows_read(#[trigger] a[i]) == rows_read(b[i])
+}
+
+/// Whether two askings must be answered alike: "whether equal inputs give equal
+/// answers", where "the inputs are the arguments, wherever the call stands and
+/// whatever else the row holds; and with `reads` `group` or `table`, the rows it
+/// reads too". Two calls of one name for which a profile vouches different
+/// things are two boxes. A term or a predicate that reads a group or a table has
+/// no inputs, so an asking does not hold those rows and nothing is said of two
+/// of them.
 pub open spec fn must_agree(a: Ask, b: Ask) -> bool {
-    let alike = |x: Opaque, y: Opaque|
-        x.name == y.name && x.holds == y.holds && x.reads is Args && y.reads is Args;
+    let alike = |x: Opaque, y: Opaque| x.name == y.name && x.holds == y.holds && x.reads == y.reads;
     &&& alike(a.call, b.call)
     &&& a.args == b.args
-    &&& a.inputs == b.inputs
+    &&& (a.call.reads is Group || a.call.reads is Table) ==> a.inputs.len() > 0 && same_rows(
+        a.inputs,
+        b.inputs,
+    )
     &&& (a.call.repeats is Always && b.call.repeats is Always) || (!(a.call.repeats is Never) && !(
     b.call.repeats is Never) && a.site.run == b.site.run)
+}
+
+/// Of a plan that reads a `table`, "whether equal inputs give equal answers",
+/// and "a table has no order": the same rows in another order are equal inputs.
+proof fn lemma_a_table_has_no_order(a: Ask, b: Ask)
+    requires
+        a.call == b.call && a.args == b.args && a.call.reads is Table && a.call.repeats is Always,
+        0 < a.inputs.len() == b.inputs.len(),
+        forall|i: int|
+            0 <= i < a.inputs.len() ==> (#[trigger] a.inputs[i]).to_multiset()
+                == b.inputs[i].to_multiset(),
+    ensures
+        must_agree(a, b),
+{
+    assert forall|i: int| 0 <= i < a.inputs.len() implies rows_read(#[trigger] a.inputs[i])
+        == rows_read(b.inputs[i]) by {
+        lemma_mapped_alike(a.inputs[i], b.inputs[i], |t: Tuple| columns_there(t.row));
+    }
+}
+
+/// With other numbers of rows nothing is said.
+proof fn lemma_other_rows_say_nothing(a: Ask, b: Ask, i: int)
+    requires
+        a.call.reads is Table,
+        0 <= i < a.inputs.len() == b.inputs.len(),
+        a.inputs[i].len() != b.inputs[i].len(),
+    ensures
+        !must_agree(a, b),
+{
+    broadcast use vstd::seq_lib::group_to_multiset_ensures;
+
+    assert(rows_read(a.inputs[i]).len() == a.inputs[i].len());
+    assert(rows_read(b.inputs[i]).len() == b.inputs[i].len());
+}
+
+/// The same items in another order stay the same when each is made another.
+proof fn lemma_mapped_alike<A, B>(x: Seq<A>, y: Seq<A>, f: spec_fn(A) -> B)
+    requires
+        x.to_multiset() == y.to_multiset(),
+    ensures
+        x.map_values(f).to_multiset() == y.map_values(f).to_multiset(),
+    decreases x.len(),
+{
+    broadcast use vstd::multiset::group_multiset_axioms;
+
+    x.to_multiset_ensures();
+    y.to_multiset_ensures();
+    if x.len() == 0 {
+        assert(x.map_values(f) =~= y.map_values(f));
+    } else {
+        let (n, last) = (x.len() - 1, x.last());
+        assert(x[n] == last);
+        assert(x.to_multiset().count(last) > 0);
+        assert(y.contains(last));
+        let j = y.index_of(last);
+        lemma_mapped_alike(x.remove(n), y.remove(j), f);
+        assert(x.map_values(f).remove(n) =~= x.remove(n).map_values(f));
+        assert(y.map_values(f).remove(j) =~= y.remove(j).map_values(f));
+        x.map_values(f).to_multiset_ensures();
+        y.map_values(f).to_multiset_ensures();
+        let (a, b) = (x.map_values(f), y.map_values(f));
+        assert(a[n] == f(last) && b[j] == f(last));
+        assert(a.to_multiset().count(f(last)) > 0 && b.to_multiset().count(f(last)) > 0);
+        assert(a.to_multiset() =~= a.remove(n).to_multiset().insert(f(last)));
+        assert(b.to_multiset() =~= b.remove(j).to_multiset().insert(f(last)));
+    }
 }
 
 /// An environment that knows nothing.
@@ -605,6 +765,7 @@ pub open spec fn blank() -> Env {
         orders: |id: Text, row: Record| Value::Missing,
         boxes: |a: Ask| Reply::Gives(Value::Missing),
         order: |at: Site, many: nat| Seq::new(many, |i: int| i),
+        came: Seq::empty(),
         estimates: |at: Site, exact: Value| exact,
     }
 }
@@ -692,8 +853,16 @@ pub ghost struct PartialEnv {
     pub boxes: spec_fn(Text, Seq<Value>) -> Option<Value>,
     /// The orders it picks, where it says.
     pub order: Option<spec_fn(Site, nat) -> Seq<int>>,
+    /// The events in the order those start from.
+    pub came: Seq<Text>,
     /// Whether estimates are taken for the exact values.
     pub estimates_are_exact: bool,
+}
+
+/// An environment file for a trace: whom the engine picks goes "by the order of
+/// the trace".
+pub open spec fn over(given: PartialEnv, t: Trace) -> PartialEnv {
+    PartialEnv { came: t.events.map_values(|v: Event| v.id), ..given }
 }
 
 /// "`e` gives every answer that `given`, an environment file, gives."
@@ -705,7 +874,7 @@ pub open spec fn extends(e: Env, given: PartialEnv) -> bool {
     &&& forall|a: Ask|
         (given.boxes)(a.call.name, a.args) matches Some(v) ==> #[trigger] (e.boxes)(a)
             == Reply::Gives(v)
-    &&& given.order matches Some(order) ==> e.order == order
+    &&& given.order matches Some(order) ==> e.order == order && e.came == given.came
     &&& given.estimates_are_exact ==> forall|site: Site, v: Value| #[trigger]
         (e.estimates)(site, v) == v
 }

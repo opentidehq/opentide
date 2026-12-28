@@ -15,11 +15,11 @@ use vstd::prelude::*;
 verus! {
 
 /// Whether every character is a digit.
-spec fn digits(s: Text) -> bool {
+pub(crate) open spec fn digits(s: Text) -> bool {
     forall|i: int| 0 <= i < s.len() ==> '0' <= #[trigger] s[i] && s[i] <= '9'
 }
 
-spec fn ten_to(many: nat) -> int
+pub(crate) open spec fn ten_to(many: nat) -> int
     decreases many,
 {
     if many == 0 {
@@ -30,7 +30,7 @@ spec fn ten_to(many: nat) -> int
 }
 
 /// The last digits of a number that has no more are the number.
-proof fn lemma_last_digits(n: int, many: nat)
+pub(crate) proof fn lemma_last_digits(n: int, many: nat)
     requires
         0 <= n < ten_to(many),
     ensures
@@ -227,7 +227,7 @@ proof fn lemma_month(doy: int)
 }
 
 /// The date of a day is a date, and that day's.
-proof fn lemma_date(days: int)
+pub(crate) proof fn lemma_date(days: int)
     requires
         -719468 <= days <= 2_000_000,
     ensures
@@ -323,6 +323,26 @@ proof fn lemma_civil(at: int)
     lemma_split(at);
     lemma_date(wall / 86400);
     lemma_of_day(wall % 86400);
+}
+
+/// What the calendar in UTC says of a time that 64 bits of nanoseconds hold.
+pub(crate) proof fn lemma_calendar(at: int)
+    requires
+        fits(at),
+    ensures
+        ({
+            let c = civil("UTC"@, at);
+            &&& 0 <= c.year < 10000
+            &&& 1 <= c.month <= 12
+            &&& 1 <= c.day <= 31
+            &&& 0 <= c.second < 86400
+            &&& 0 <= c.nano < 1_000_000_000
+            &&& (day_number(c.year, c.month, c.day) * 86400 + c.second) * second() + c.nano == at
+        }),
+{
+    lemma_civil(at);
+    let c = civil("UTC"@, at);
+    lemma_of_day(c.second);
 }
 
 /// The digits before the fraction, and what stands between them.

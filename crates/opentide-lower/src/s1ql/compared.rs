@@ -17,7 +17,7 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::test::{compare, test};
+use opentide_semantics::test::{compare, compared_with, lemma_compared_alone, test};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::any as some_true;
 #[cfg(verus_keep_ghost)]
@@ -1495,6 +1495,73 @@ proof fn lemma_beside(w: World, p: means::Test, a: Value, of: Seq<Value>)
     }
 }
 
+/// A list of one compares as its value, and an empty list meets nothing.
+proof fn lemma_compared_as_one(e: Env, own: Map<Text, Text>, p: means::Test, a: Value, b: Value)
+    ensures
+        compare(e, own, p, a, one(b)) == compare(e, own, p, a, b),
+        one(b) matches Value::List(items) && items.len() == 0 ==> !(compare(
+            e,
+            own,
+            p,
+            a,
+            one(b),
+        ) is True),
+{
+    opentide_semantics::value::lemma_one_is_settled(b);
+    reveal(compare);
+    if let Value::List(items) = one(b) {
+        if items.len() == 0 {
+            assert(items =~= Seq::empty());
+        }
+    }
+}
+
+/// What a value stands for in a test is met just where one of its elements is.
+pub(super) proof fn lemma_meets_elements(
+    e: Env,
+    own: Map<Text, Text>,
+    p: means::Test,
+    a: Value,
+    b: Value,
+)
+    ensures
+        (exists|j: int|
+            0 <= j < compared_with(seq![b], Elements::Any).len() && #[trigger] compare(
+                e,
+                own,
+                p,
+                a,
+                compared_with(seq![b], Elements::Any)[j],
+            ) is True) == (exists|j: int|
+            0 <= j < listed(one(b)).len() && #[trigger] compare(
+                e,
+                own,
+                p,
+                a,
+                listed(one(b))[j],
+            ) is True),
+{
+    hide(compare);
+    let against = compared_with(seq![b], Elements::Any);
+    let of = listed(one(b));
+    lemma_compared_alone(b);
+    if of.len() == 0 {
+        assert(against =~= seq![one(b)]);
+        lemma_compared_as_one(e, own, p, a, b);
+    } else {
+        assert(against.len() == of.len());
+        assert forall|j: int| 0 <= j < of.len() implies compare(e, own, p, a, #[trigger] against[j])
+            == compare(e, own, p, a, of[j]) by {
+            lemma_compared_as_one(e, own, p, a, of[j]);
+        }
+        if exists|j: int| 0 <= j < of.len() && #[trigger] compare(e, own, p, a, of[j]) is True {
+            let j = choose|j: int|
+                0 <= j < of.len() && #[trigger] compare(e, own, p, a, of[j]) is True;
+            assert(compare(e, own, p, a, against[j]) is True);
+        }
+    }
+}
+
 /// The usual test against one value, which may be a list, is true when one value of the
 /// one side meets one of the other.
 proof fn lemma_one_value(w: World, p: means::Test, a: Value, b: Value)
@@ -1515,34 +1582,26 @@ proof fn lemma_one_value(w: World, p: means::Test, a: Value, b: Value)
     let (e, own) = (w.env, w.module.tokenizers);
     let t = one(a);
     let values = seq![b];
-    let against = opentide_semantics::test::compared_with(values, Elements::Any);
-    let split = |v: Value|
-        match one(v) {
-            Value::List(items) => if items.len() == 0 {
-                seq![Value::Missing]
-            } else {
-                items
-            },
-            v => seq![v],
-        };
-    let split_all = values.map_values(split);
-    assert(split_all =~= seq![split(b)]);
-    assert(split_all.flatten() =~= split(b)) by {
-        split_all.lemma_flatten_singleton();
-    }
-    assert(against =~= split(b));
+    let against = compared_with(values, Elements::Any);
     let of = listed(one(b));
     let said = |x: Value| beside(e, own, p, x, against);
     let holds = |x: Value| exists|j: int| 0 <= j < of.len() && #[trigger] meets(w, p, x, of[j]);
     assert forall|x: Value| (#[trigger] said(x)) is True == holds(x) by {
         lemma_beside(w, p, x, against);
-        if one(b) is List && of.len() == 0 {
-            assert(against =~= seq![Value::Missing]);
-            assert(!meets(w, p, x, against[0])) by {
-                reveal(compare);
-            }
-        } else {
-            assert(against =~= of);
+        lemma_meets_elements(e, own, p, x, b);
+        if said(x) is True {
+            let j = choose|j: int| 0 <= j < against.len() && #[trigger] meets(w, p, x, against[j]);
+            assert(compare(e, own, p, x, against[j]) is True);
+            let k = choose|k: int|
+                0 <= k < of.len() && #[trigger] compare(e, own, p, x, of[k]) is True;
+            assert(meets(w, p, x, of[k]));
+        }
+        if holds(x) {
+            let j = choose|j: int| 0 <= j < of.len() && #[trigger] meets(w, p, x, of[j]);
+            assert(compare(e, own, p, x, of[j]) is True);
+            let k = choose|k: int|
+                0 <= k < against.len() && #[trigger] compare(e, own, p, x, against[k]) is True;
+            assert(meets(w, p, x, against[k]));
         }
     }
     assert(!holds(Value::Missing)) by {

@@ -1,0 +1,56 @@
+---
+source: crates/opentide-spl/tests/trees.rs
+expression: render(&body(path))
+input_file: crates/testdata/corpus/spl/catalog_command__invalid.fieldformat.spl
+---
+SOURCE_FILE@0..62
+  PIPELINE@0..62
+    BARE_SEARCH@0..10
+      FIELD_VALUE@0..10
+        FIELD_REF@0..5
+          IDENTIFIER@0..5
+            IDENT@0..5 "index"
+        EQ@5..6 "="
+        FIELD_VALUE_RHS@6..10
+          IDENTIFIER@6..10
+            IDENT@6..10 "main"
+    WHITESPACE@10..11 " "
+    PIPE@11..12 "|"
+    WHITESPACE@12..13 " "
+    CATALOG_COMMAND@13..26
+      CATALOG_COMMAND_NAME@13..24
+        CATALOG_COMMAND_WORD@13..24 "fieldformat"
+      WHITESPACE@24..25 " "
+      ARGUMENT_LIST@25..26
+        FORMAT_ASSIGNMENT@25..26
+          FORMAT_NAME@25..26
+            IDENT@25..26 "a"
+    WHITESPACE@26..27 " "
+    PIPE@27..28 "|"
+    WHITESPACE@28..29 " "
+    CATALOG_COMMAND@29..43
+      CATALOG_COMMAND_NAME@29..40
+        CATALOG_COMMAND_WORD@29..40 "fieldformat"
+      WHITESPACE@40..41 " "
+      ARGUMENT_LIST@41..43
+        FORMAT_ASSIGNMENT@41..43
+          EQ@41..42 "="
+          NUMBER@42..43
+            NUMBER_TOKEN@42..43 "1"
+    WHITESPACE@43..44 " "
+    PIPE@44..45 "|"
+    WHITESPACE@45..46 " "
+    CATALOG_COMMAND@46..62
+      CATALOG_COMMAND_NAME@46..57
+        CATALOG_COMMAND_WORD@46..57 "fieldformat"
+      WHITESPACE@57..58 " "
+      ARGUMENT_LIST@58..62
+        FORMAT_ASSIGNMENT@58..62
+          FORMAT_NAME@58..62
+            IDENT@58..59 "a"
+            IDENT@59..61 "!="
+            IDENT@61..62 "1"
+--
+26..27: expected `=` (expected EQ)
+40..41: expected a field name
+62..62: expected `=` (expected EQ)

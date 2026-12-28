@@ -84,6 +84,8 @@ pub(super) struct Function {
     pub(super) lets: Vec<Rc<Let>>,
     /// What it gives.
     pub(super) body: Body,
+    /// Whether it is a `view`.
+    pub(super) is_view: bool,
 }
 
 /// The body of a function.

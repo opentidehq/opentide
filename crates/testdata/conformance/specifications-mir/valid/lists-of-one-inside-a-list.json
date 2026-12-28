@@ -1,0 +1,30 @@
+{
+  "about": "a list of one inside a list is its value in a test, on either side, and to a text key of `get`",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          ["eq", {"bool": {"test": {"field": "l"}, "op": "eq", "as": "string", "values": [{"const": "abc"}], "missing": false}}],
+          ["contains", {"bool": {"test": {"field": "l"}, "op": "contains", "case": "exact", "values": [{"const": "b"}], "missing": false}}],
+          ["prefix", {"bool": {"test": {"const": "abc"}, "op": "prefix", "case": "exact", "values": [{"field": "l"}], "missing": false}}],
+          ["cidr", {"bool": {"test": {"field": "a"}, "op": "cidr", "values": [{"const": "10.0.0.0/8"}], "missing": false}}],
+          ["get", {"call": "get", "args": [{"field": "g"}, {"const": "k"}]}]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "e", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"l": [["abc"], "x"], "a": [["10.0.0.1"], "x"], "g": [[{"k": 1}], {"k": 2}]}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["e"], "columns": {"eq": true, "contains": true, "prefix": true, "cidr": true, "get": [1, 2]}}]}]
+}

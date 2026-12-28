@@ -61,6 +61,8 @@ def reference():
     module = importlib.util.module_from_spec(spec)
     sys.modules["mir_reference"] = module
     spec.loader.exec_module(module)
+    # What an answer to an `any` may be it asks the schema, with a package that is not Python's.
+    module.refuse_answers = lambda *_: None
     return module
 
 

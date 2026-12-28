@@ -1,0 +1,2 @@
+``` prod:tojson_command valid
+index=main | tojson auto(user*) num(count) auto(sum(x)) bool(`m`) auto() true fill_null=t

@@ -21,7 +21,7 @@ source = "https://library.humio.com/crowdstrike-query-language/syntax-operators.
 to = "lists"
 says = "A field holds one string. An array is several fields named `a[0]`, `a[1]` and so on, so no field test reads a list."
 status = "documented"
-source = "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html"
+source = "https://library.humio.com/crowdstrike-query-language/syntax-array.html"
 
 [[answer]]
 to = "conversion"
@@ -67,7 +67,7 @@ source = "https://library.humio.com/crowdstrike-query-language/syntax-filters.ht
 
 [[open]]
 name = "number_equality"
-reason = "The operators page says `=` compares numbers as numbers; the grammar says it matches a text pattern."
+reason = "The grammar says `=` matches a text pattern; the operators page says it compares numbers as numbers."
 
 [[open]]
 name = "expression_equality"

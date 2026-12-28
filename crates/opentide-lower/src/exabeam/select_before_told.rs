@@ -721,6 +721,7 @@ proof fn lemma_row_before(cols: Seq<Text>, set: Seq<(String, Term)>, full: Seq<(
 }
 
 /// One such row of the `map` with what a later stage reads is made of the row that was read.
+#[verifier::spinoff_prover]
 proof fn lemma_row_carried_made(
     of: Lower<'_, '_>,
     k: Known,

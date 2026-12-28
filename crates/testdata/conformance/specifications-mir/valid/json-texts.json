@@ -1,0 +1,40 @@
+{
+  "about": "parse_json reads only JSON, and to_json writes the canonical form with names in the order of their code points",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          ["not_a_number", {"call": "parse_json", "args": [{"const": "NaN"}]}],
+          ["twice", {"call": "parse_json", "args": [{"const": "{\"a\":1,\"a\":2}"}]}],
+          ["great", {"call": "parse_json", "args": [{"const": "1e999"}]}],
+          ["long", {"call": "type_of", "args": [{"call": "parse_json", "args": [{"const": "9223372036854775808"}]}]}],
+          ["map", {"call": "get", "args": [{"call": "parse_json", "args": [{"const": "{\"type\":\"time\",\"value\":\"x\"}"}]}, {"const": "type"}]}],
+          ["names", {"call": "to_json", "args": [{"const": {"😀": 1, "דּ": 2}}]}],
+          ["numbers", {"call": "to_json", "args": [{"const": [1, 1.0, -0.0, 1e+21, null]}]}],
+          [
+            "time",
+            {"call": "to_json", "args": [{"call": "list", "args": [{"const": "2026-01-01T00:00:00Z", "type": "time"}, {"const": "90m", "type": "duration"}]}]}
+          ]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}}]},
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": ["a"],
+          "columns": {"long": "real", "map": "time", "names": "{\"דּ\":2,\"😀\":1}", "numbers": "[1,1.0,-0.0,1e+21,null]", "time": "[\"2026-01-01T00:00:00Z\",\"1h30m\"]"}
+        }
+      ]
+    }
+  ]
+}
