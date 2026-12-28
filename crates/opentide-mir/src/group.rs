@@ -19,7 +19,7 @@ use opentide_semantics::formed::extends;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::{
     Group, Groups, KeyedBy, RowKey, choices, different_keys, grouped_by, joined_by, keys_of,
-    product, read_all, those, with_row,
+    product, read_all, those, with_ints, with_row,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::{World, aggs, keyed};
@@ -41,6 +41,7 @@ use crate::aggregates::{all_over_rows, columns_of_aggs};
 use crate::by_key::{grouped, how_keyed};
 #[cfg(verus_keep_ghost)]
 use crate::by_key::{is_how, lemma_key_values, to_groups};
+use crate::family;
 #[cfg(verus_keep_ghost)]
 use crate::family::{Family, agrees, gives, is_here};
 use crate::given::{Ended, Given, Lacks, Row};
@@ -49,7 +50,7 @@ use crate::given::{given_by, lacking, lemma_some_env};
 use crate::grouping::Gathered;
 #[cfg(verus_keep_ghost)]
 use crate::grouping::{all_within, are_rows, group_of, grouping_of, ints_of, within};
-use crate::keyed::all_again;
+use crate::keyed::{all_again, all_with_ints};
 use crate::module::Plan;
 #[cfg(verus_keep_ghost)]
 use crate::option::{chosen_if, limit_of_if};
@@ -104,6 +105,12 @@ pub ghost struct Limits {
     pub on_empty: Option<means::Choice<OnEmpty>>,
 }
 
+/// The columns of a group's key: "a `group` shows a whole number that fits an
+/// `int` as that `int`".
+pub open(crate) spec fn shown_keys(names: Seq<Text>, values: Seq<Means>) -> Record {
+    Seq::new(names.len(), |c: int| (names[c], with_ints(values[c])))
+}
+
 /// The row of one group.
 pub open(crate) spec fn group_row(
     f: World,
@@ -133,7 +140,7 @@ pub open(crate) spec fn group_row(
         Ok((values, more)) => Ok(
             seq![
                 Tuple {
-                    row: over(over(Seq::empty(), paired(of.names, values)), more),
+                    row: over(over(Seq::empty(), shown_keys(of.names, values)), more),
                     behind: behind(those(table, rows)),
                 },
             ],
@@ -284,14 +291,10 @@ proof fn lemma_group(f: World, of: GroupBy, limits: Limits, table: Table, s: See
     broadcast use each_row_same;
 
     assert forall|values: Seq<Means>|
-        Seq::new(of.names.len(), |c: int| (of.names[c], values[c])) == #[trigger] paired(
-            of.names,
-            values,
-        ) by {
-        assert(Seq::new(of.names.len(), |c: int| (of.names[c], values[c])) =~= paired(
-            of.names,
-            values,
-        ));
+        Seq::new(of.names.len(), |c: int| (of.names[c], with_ints(values[c])))
+            == #[trigger] shown_keys(of.names, values) by {
+        assert(Seq::new(of.names.len(), |c: int| (of.names[c], with_ints(values[c])))
+            =~= shown_keys(of.names, values));
     }
 }
 
@@ -728,18 +731,19 @@ fn one_group(
             assert(is_here(*w, at, f, s.part(9).part(3).part(k)));
         }
     }
-    let (values, more) = match (values, more) {
-        // A failure of the run wins over a row that goes.
-        (Err(Ended::Row), Err(why)) | (Err(why), _) => return Err(why),
-        (_, Err(why)) => return Err(why),
-        (Ok(values), Ok(more)) => (values, more),
-    };
+    let (values, more) = family::both(values, more)?;
     let mut row: Row = Vec::new();
     proof! {
         assert(record_of(row) =~= Seq::empty());
         assert(names_of(*names).len() == names@.len());
     }
-    lay(&mut row, names, &values);
+    let shown = all_with_ints(&values);
+    proof! {
+        assert(values_of(values).len() == values@.len());
+        assert(paired(names_of(*names), values_of(shown)) =~= shown_keys(
+            names_of(*names), values_of(values)));
+    }
+    lay(&mut row, names, &shown);
     lay(&mut row, &columns_of_aggs(aggs), &more);
     let mut out: Vec<Line> = Vec::new();
     out.push(Line::new(row, events_behind(table, &some, w.budget)?));

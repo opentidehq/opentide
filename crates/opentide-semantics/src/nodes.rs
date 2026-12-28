@@ -409,7 +409,7 @@ pub open spec fn group(
                                                 Seq::empty(),
                                                 Seq::new(
                                                     names.len(),
-                                                    |c: int| (names[c], values[c]),
+                                                    |c: int| (names[c], with_ints(values[c])),
                                                 ),
                                             ),
                                             more,
@@ -950,19 +950,21 @@ pub open spec fn scanned(
                 match stepped {
                     Err(Stop::Row) => Ok((state, from, out)),
                     Err(stop) => Err(stop),
-                    Ok((state, from)) => {
-                        let row = over(t.row, state);
+                    Ok((new, since)) => {
+                        let row = over(t.row, new);
                         // "Each row for which `emit` is true of the row and the
                         // new state is output with both."
                         match emit(at.part(2).on(i as nat, row)) {
                             Ok(Truth::True) => Ok(
                                 (
-                                    state,
-                                    from,
-                                    out.push(Tuple { row, behind: t.behind.union(from) }),
+                                    new,
+                                    since,
+                                    out.push(Tuple { row, behind: t.behind.union(since) }),
                                 ),
                             ),
-                            Ok(_) | Err(Stop::Row) => Ok((state, from, out)),
+                            Ok(_) => Ok((new, since, out)),
+                            // "As if that row were not there."
+                            Err(Stop::Row) => Ok((state, from, out)),
                             Err(stop) => Err(stop),
                         }
                     },

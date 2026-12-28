@@ -221,6 +221,18 @@ proof fn lemma_listed_worth(w: World, r: Term, of: Term, at: Scope, v: Value)
     }
 }
 
+/// What `get` is as a function of its two values.
+#[verifier::spinoff_prover]
+proof fn lemma_get_is(e: Env, args: Seq<Value>, inner: spec_fn(int, Value) -> Fate<Value>)
+    requires
+        args.len() == 2,
+    ensures
+        function(e, means::Function::Get, args, inner) == Fate::<Value>::Ok(get(args[0], args[1])),
+{
+    hide(get);
+    reveal(function);
+}
+
 /// A call of `get` gives what is under the key.
 #[verifier::spinoff_prover]
 proof fn lemma_get(e: Env, of: Seq<Value>, n: int, inner: spec_fn(int, Value) -> Fate<Value>)
@@ -229,10 +241,11 @@ proof fn lemma_get(e: Env, of: Seq<Value>, n: int, inner: spec_fn(int, Value) ->
             Value,
         >::Ok(get(Value::List(of), Value::Int(n))),
 {
+    hide(get);
     let args = seq![Value::List(of), Value::Int(n)];
     assert(args.len() == 2 && args[0] == Value::List(of) && args[1] == Value::Int(n));
+    lemma_get_is(e, args, inner);
     reveal(call);
-    reveal(function);
 }
 
 /// What `get` gives for the first of such a list.
