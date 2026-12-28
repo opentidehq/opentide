@@ -831,6 +831,7 @@ fn dedup_keyword(p: &Parser<'_>) -> Option<K> {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify(spinoff_prover))]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -883,7 +884,7 @@ fn dedup_value(p: &mut Parser<'_>) {
     ensures
         ready(*final(p)),
         final(p)@.reads(old(p)@, gt::dedup(old(p)@.toks, old(p)@.pos - 1)),
-    decreases old(p)@.left(), 4nat,
+    decreases old(p)@.left(), 6nat,
 )]
 fn dedup(p: &mut Parser<'_>) {
     dedup_fields(p);
@@ -897,7 +898,7 @@ fn dedup(p: &mut Parser<'_>) {
     ensures
         ready(*final(p)),
         final(p)@.reads(old(p)@, gt::sorted_by(old(p)@.toks, old(p)@.pos)),
-    decreases old(p)@.left(), 3nat,
+    decreases old(p)@.left(), 5nat,
 )]
 fn sorted_by(p: &mut Parser<'_>) {
     if at_word(p, "sortby") {
@@ -969,15 +970,36 @@ fn dedup_fields(p: &mut Parser<'_>) {
     }
 }
 
+/// One term of `sortby`, when one is here.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        tried(final(p)@, old(p)@, r, gt::sort_term(old(p)@.toks, old(p)@.pos, any)),
+        r ==> final(p)@.left() < old(p)@.left(),
+        final(p)@.cut() || r == (any && gt::dedup_option_at(old(p)@.toks, old(p)@.pos)
+            || gt::key_at(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 3nat,
+)]
+fn sort_term(p: &mut Parser<'_>, any: bool) -> bool {
+    let keyword = if any { dedup_keyword(p) } else { None };
+    if let Some(keyword) = keyword {
+        dedup_option(p, keyword);
+        true
+    } else {
+        sort_item(p)
+    }
+}
+
 /// The keys of `sortby`, and the options after the first.
-#[cfg_attr(verus_keep_ghost, verus_verify(spinoff_prover))]
 #[verus_spec(
     requires
         ready(*old(p)),
     ensures
         ready(*final(p)),
         final(p)@.reads(old(p)@, gt::sortby(old(p)@.toks, old(p)@.pos, false)),
-    decreases old(p)@.left(), 3nat,
+    decreases old(p)@.left(), 4nat,
 )]
 fn sortby(p: &mut Parser<'_>) {
     proof_decl! {
@@ -1015,15 +1037,10 @@ fn sortby(p: &mut Parser<'_>) {
     loop {
         if on(p, 0, K::COMMA) {
             p.bump();
+        } else if sort_term(p, any) {
+            any = true;
         } else {
-            let keyword = if any { dedup_keyword(p) } else { None };
-            if let Some(keyword) = keyword {
-                dedup_option(p, keyword);
-            } else if sort_item(p) {
-                any = true;
-            } else {
-                break;
-            }
+            break;
         }
     }
     if !any {

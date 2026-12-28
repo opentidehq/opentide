@@ -10,7 +10,7 @@ use super::words::{
     call, command_option, field, keyword, name, name_end, option, option_name_end, option_value,
     quoted_name, stage_end,
 };
-use super::{
+use super::{onward, 
     ahead, assignable, expr, filter, filters, item, left, name_or_call, on, search, spells,
     starts_search, subsearch, then, word,
 };
@@ -377,26 +377,33 @@ pub open spec fn lookup(t: Seq<Tok>, i: int) -> Option<int>
     } else {
         match options(t, i + 1) {
             Some(o) => if ahead(t, i, o) {
-                match table(t, o) {
-                    Some(n) => if ahead(t, i, n) {
-                        match columns(t, n, false, stands(t, o)) {
-                            Some(e) => if ahead(t, i, e) {
-                                outputs(t, e)
-                            } else {
-                                None
-                            },
-                            None => None,
-                        }
-                    } else {
-                        None
-                    },
-                    None => None,
-                }
+                looked_up(t, o)
             } else {
                 None
             },
             None => None,
         }
+    }
+}
+
+/// A lookup's table, its fields and what it gives back, at the table.
+pub open spec fn looked_up(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 39nat,
+{
+    match table(t, i) {
+        Some(n) => if ahead(t, i, n) {
+            match columns(t, n, false, stands(t, i)) {
+                Some(e) => if ahead(t, i, e) {
+                    outputs(t, e)
+                } else {
+                    None
+                },
+                None => None,
+            }
+        } else {
+            None
+        },
+        None => None,
     }
 }
 
@@ -452,6 +459,16 @@ pub open spec fn lookup_terms(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
+/// The options and subsearches after the table of an `inputlookup`, and its `where`.
+pub open spec fn limited(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 31nat,
+{
+    match onward(i, limits(t, i)) {
+        Some(e) => filtered(t, e),
+        None => None,
+    }
+}
+
 /// `"inputlookup" options table limits filtered`, at the command; alone it is taken only as the
 /// `first` command of a search.
 pub open spec fn inputlookup(t: Seq<Tok>, i: int, first: bool) -> Option<int>
@@ -466,14 +483,7 @@ pub open spec fn inputlookup(t: Seq<Tok>, i: int, first: bool) -> Option<int>
     } else {
         match led_table(t, i + 1) {
             Some(n) => if ahead(t, i, n) {
-                match limits(t, n) {
-                    Some(e) => if ahead(t, i, e) {
-                        filtered(t, e)
-                    } else {
-                        None
-                    },
-                    None => None,
-                }
+                limited(t, n)
             } else {
                 None
             },

@@ -392,23 +392,27 @@ pub open spec fn signed_key(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
+/// One term of `sortby`: an option of `dedup` once a key was there, or a key.
+pub open spec fn sort_term(t: Seq<Tok>, i: int, any: bool) -> Option<int>
+    decreases left(t, i), 3nat,
+{
+    if any && dedup_option_at(t, i) {
+        dedup_option(t, i)
+    } else if key_at(t, i) {
+        signed_key(t, i)
+    } else {
+        None
+    }
+}
+
 /// `("," | option | signed_key)*`, after `sortby`: a key first, `any` of which were before.
 pub open spec fn sortby(t: Seq<Tok>, i: int, any: bool) -> Option<int>
-    decreases left(t, i), 3nat,
+    decreases left(t, i), 4nat,
 {
     if on(t, i, K::COMMA) {
         sortby(t, i + 1, any)
-    } else if any && dedup_option_at(t, i) {
-        match dedup_option(t, i) {
-            Some(e) => if ahead(t, i, e) {
-                sortby(t, e, any)
-            } else {
-                None
-            },
-            None => None,
-        }
-    } else if key_at(t, i) {
-        match signed_key(t, i) {
+    } else if any && dedup_option_at(t, i) || key_at(t, i) {
+        match sort_term(t, i, any) {
             Some(e) => if ahead(t, i, e) {
                 sortby(t, e, true)
             } else {
@@ -425,7 +429,7 @@ pub open spec fn sortby(t: Seq<Tok>, i: int, any: bool) -> Option<int>
 
 /// `("sortby" sortby)?`.
 pub open spec fn sorted_by(t: Seq<Tok>, i: int) -> Option<int>
-    decreases left(t, i), 3nat,
+    decreases left(t, i), 5nat,
 {
     if word(t, i, "sortby"@) {
         sortby(t, i + 1, false)
@@ -436,7 +440,7 @@ pub open spec fn sorted_by(t: Seq<Tok>, i: int) -> Option<int>
 
 /// `"dedup" dedup_fields ("sortby" sortby)?`.
 pub open spec fn dedup(t: Seq<Tok>, i: int) -> Option<int>
-    decreases left(t, i), 4nat,
+    decreases left(t, i), 6nat,
 {
     match dedup_fields(t, i + 1, false, false) {
         Some(e) => if ahead(t, i, e) {
