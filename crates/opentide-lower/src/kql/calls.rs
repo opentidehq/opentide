@@ -1784,7 +1784,12 @@ pub(super) fn date_added(unit: &Term, number: Term, of: Term) -> Option<Term> {
         let ghost mut factors_size = number;
     }
     let by = match whole_of(&number) {
-        Some(n) => length(one.checked_mul(n)?),
+        Some(n) => {
+            let many = one.checked_mul(n)?;
+            // A length is held in nanoseconds: about 292 years of them.
+            many.checked_mul(1_000_000_000)?;
+            length(many)
+        }
         None => {
             let size = length(one);
             proof! { factors_size = size; }
