@@ -12,6 +12,7 @@
 
 mod absent;
 mod aggs;
+mod boxed;
 mod boxes;
 mod catalogue;
 mod clauses;
