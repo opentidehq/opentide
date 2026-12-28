@@ -1013,6 +1013,30 @@ index=main CASE(alpha beta)
 index=main CASE("alpha beta")
 {"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,29],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,29],"case":"exact","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::word","values":[{"const":"alpha beta"}]}],"at":[0,29]}}},"profile":"spl/1","tokenizers":{"spl::word":"[0-9A-Za-z^`~]+"}}
 
+## search: savedsearch names a saved search, no field
+index=main savedsearch=x
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"at":[11,24],"truth":{"args":[{"const":"savedsearch=x"},{"row":true}],"at":[11,24],"box":"search","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}],"at":[0,24]}}},"profile":"spl/1"}
+
+## search: savedsplunk names a saved search, no field
+index=main savedsplunk!=x
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"at":[11,25],"truth":{"args":[{"const":"savedsplunk!=x"},{"row":true}],"at":[11,25],"box":"search","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}],"at":[0,25]}}},"profile":"spl/1"}
+
+## search: savedsearch in a list is no field either
+index=main savedsearch IN (x)
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,29],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"at":[11,29],"truth":{"args":[{"const":"savedsearch IN (x)"},{"row":true}],"at":[11,29],"box":"IN","on_failure":"missing","reads":"args","same_answer":"always","why":"unresolved"}}],"at":[0,29]}}},"profile":"spl/1"}
+
+## search: tag::a names a tag, no field
+index=main tag::a=x
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,19],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"at":[11,19],"truth":{"args":[{"const":"tag::a=x"},{"row":true}],"at":[11,19],"box":"search","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}],"at":[0,19]}}},"profile":"spl/1"}
+
+## search: hosttag is a field
+index=main hosttag=x
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,20],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,20],"case":"ascii","missing":false,"op":"eq","test":{"field":"hosttag"},"values":[{"const":"x"}],"written":"="}],"at":[0,20]}}},"profile":"spl/1"}
+
+## search: eventtypetag is a field
+index=main eventtypetag=x
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,25],"case":"ascii","missing":false,"op":"eq","test":{"field":"eventtypetag"},"values":[{"const":"x"}],"written":"="}],"at":[0,25]}}},"profile":"spl/1"}
+
 ## words: a phrase in single quotes
 index=main 'foo bar'
 {"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,20],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,20],"case":"ascii","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::word","values":[{"const":"'foo bar'"}]}],"at":[0,20]}}},"profile":"spl/1","tokenizers":{"spl::word":"[0-9A-Za-z^`~]+"}}

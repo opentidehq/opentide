@@ -5320,6 +5320,78 @@
     "ids": ["a"]
   },
   {
+    "name": "search: savedsearch names a saved search, no field",
+    "query": "index=main savedsearch=x",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1: the name is a saved search's, and there is none of that name, so the search is an error",
+    "environment": {"boxes": {"search": {"else": false, "cases": []}}},
+    "events": [
+      {"fields": {"index": "main", "id": "1", "savedsearch": "x", "_raw": "one"}}
+    ],
+    "ids": []
+  },
+  {
+    "name": "search: savedsplunk names a saved search, no field",
+    "query": "index=main savedsplunk!=x",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1: the name is a saved search's, and there is none of that name, so the search is an error",
+    "environment": {"boxes": {"search": {"else": false, "cases": []}}},
+    "events": [
+      {"fields": {"index": "main", "id": "1", "savedsplunk": "y", "_raw": "one"}}
+    ],
+    "ids": []
+  },
+  {
+    "name": "search: savedsearch in a list is no field either",
+    "query": "index=main savedsearch IN (x)",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1: the name is a saved search's, and there is none of that name, so the search is an error",
+    "environment": {"boxes": {"IN": {"else": false, "cases": []}}},
+    "events": [
+      {"fields": {"index": "main", "id": "1", "savedsearch": "x", "_raw": "one"}}
+    ],
+    "ids": []
+  },
+  {
+    "name": "search: tag::a names a tag, no field",
+    "query": "index=main tag::a=x",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1: the name is a tag of the field's value, and there is none of that name",
+    "environment": {"boxes": {"search": {"else": false, "cases": []}}},
+    "events": [
+      {"fields": {"index": "main", "id": "1", "a": "v", "tag::a": "x", "_raw": "one"}}
+    ],
+    "ids": []
+  },
+  {
+    "name": "search: hosttag is a field",
+    "query": "index=main hosttag=x",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "hosttag": "x", "_raw": "one"}},
+      {"fields": {"index": "main", "id": "2", "_raw": "two"}}
+    ],
+    "ids": ["a"]
+  },
+  {
+    "name": "search: eventtypetag is a field",
+    "query": "index=main eventtypetag=x",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "eventtypetag": "y", "_raw": "one"}},
+      {"fields": {"index": "main", "id": "2", "eventtypetag": "x", "_raw": "two"}}
+    ],
+    "ids": ["b"]
+  },
+  {
     "name": "words: a phrase in single quotes",
     "query": "index=main 'foo bar'",
     "covers": ["command::search"],

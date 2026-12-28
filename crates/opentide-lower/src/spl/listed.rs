@@ -8,8 +8,7 @@ use super::compared::{Value, any_case, equal, loose_backslash, value};
 #[cfg(verus_keep_ghost)]
 use super::compared::{
     any_glob, any_number, any_text, backslashed, code_equals, code_said, heard_value, lemma_globs,
-    lemma_grouped, lemma_listed_value, lemma_numbers, lemma_one_more, lemma_texts, modifier_name,
-    reads_as, seen,
+    lemma_grouped, lemma_listed_value, lemma_numbers, lemma_one_more, lemma_texts, reads_as, seen,
 };
 use super::expression::macro_box;
 #[cfg(verus_keep_ghost)]
@@ -62,9 +61,6 @@ pub(in crate::spl) open spec fn value_says(on: On, written: Text, name: Text) ->
 /// granted of a value beside its field.
 pub(in crate::spl) open spec fn heard_among(on: On, of: Among) -> bool {
     of.field matches Some(name) ==> {
-        &&& !modifier_name(
-            name@,
-        )
         &&& of.values matches Some(values) ==> forall|i: int|
             0 <= i < values@.len() ==> ((#[trigger] values@[i]).0 matches Given::Written(w) ==> (
             terms::loose_backslash(w@) || heard_value(on, name@, w@)))
@@ -317,7 +313,7 @@ pub(in crate::spl) proof fn lemma_heads(
 /// An `IN` that is Splunk's to say as a whole.
 pub(in crate::spl) proof fn lemma_list_unsaid(me: Lowering, table: Table, r: Predicate, of: Among)
     requires
-        of.field matches Some(name) ==> of.values is None || name@.contains('*') || terms::window_word(
+        of.field matches Some(name) ==> of.values is None || terms::no_field(name@) || terms::window_word(
             name@,
         ),
         forall|on: On, w: World, at: Scope|
@@ -711,7 +707,7 @@ pub(in crate::spl) proof fn lemma_together(
     values: int,
 )
     requires
-        of.field matches Some(name) && !name@.contains('*') && !terms::window_word(name@),
+        of.field matches Some(name) && !terms::no_field(name@) && !terms::window_word(name@),
         of.values matches Some(list) && list@.len() == values,
         parts == head + rest,
         rest.len() == idx.len(),
@@ -878,7 +874,7 @@ impl Lowering<'_> {
     #[expect(clippy::ptr_arg, reason = "the contract names the vector")]
     #[verus_spec(r =>
         requires
-            of.field matches Some(name) && !name@.contains('*') && !terms::window_word(name@),
+            of.field matches Some(name) && !terms::no_field(name@) && !terms::window_word(name@),
             of.values == Some(*list),
             forall|on: On, w: World, s: Scope|
                 self.fits(*table, on, w, s) ==> #[trigger] worth(

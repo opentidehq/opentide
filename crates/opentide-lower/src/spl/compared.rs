@@ -116,17 +116,16 @@ pub enum Value {
 
 #[verus_verify]
 impl Lowering<'_> {
-    /// The field of a comparison, as a term that a search compares. `None` for a name with a
-    /// wildcard, which is any field it matches.
+    /// The field of a comparison, as a term that a search compares. `None` for a name that
+    /// is no field.
     #[verus_spec(r =>
         ensures
-            r is None <==> name@.contains('*'),
+            r is None <==> terms::no_field(name@),
             r matches Some(t) ==> forall|on: On, w: World, at: Scope|
                 self.fits(*table, on, w, at) ==> #[trigger] worth(w, t, at, seen(on, name@)),
     )]
     pub(super) fn compared_field(&self, name: &str, table: &Table) -> Option<Term> {
-        let s = characters(name);
-        if place_of(s.as_slice(), '*') < s.len() {
+        if no_field(name) {
             return None;
         }
         let of = self.field(name, table);
@@ -140,6 +139,29 @@ impl Lowering<'_> {
         }
         Some(r)
     }
+}
+
+/// Whether a name of a search is no field: `savedsearch`, `savedsplunk` and `tag::x` name
+/// a saved search or a tag (measured), and a name with a `*` is any field it matches.
+#[verus_spec(r =>
+    ensures
+        r == terms::no_field(name@),
+)]
+fn no_field(name: &str) -> bool {
+    let s = characters(name);
+    let tag =
+        s.len() >= 5 && s[0] == 't' && s[1] == 'a' && s[2] == 'g' && s[3] == ':' && s[4] == ':';
+    proof! {
+        reveal_strlit("tag::");
+        if tag {
+            assert(name@.take(5) =~= "tag::"@);
+        } else if name@.len() >= 5 && name@.take(5) == "tag::"@ {
+            assert(name@.take(5)[0] == 't' && name@.take(5)[1] == 'a' && name@.take(5)[2] == 'g');
+            assert(name@.take(5)[3] == ':' && name@.take(5)[4] == ':');
+            assert(false);
+        }
+    }
+    name == "savedsearch" || name == "savedsplunk" || tag || place_of(s.as_slice(), '*') < s.len()
 }
 
 /// A word of a search: a backslash takes itself, a quote and nothing else, and
@@ -4040,13 +4062,6 @@ pub(super) proof fn lemma_one_more(u: Held, ts: Seq<Text>, ns: Seq<Held>, t: Tex
 }
 
 // ---- What `Lowering::compared` takes for granted and holds for
-/// The names that Splunk reads as something else than a field, `savedsearch` and `tag::x`
-/// among them, which the lowering compares as fields all the same. Nothing is said of them.
-// unproved(pending #5244)
-pub open spec fn modifier_name(name: Text) -> bool {
-    terms::no_field(name) && !name.contains('*')
-}
-
 /// A value of a field that the lowering and the meaning read as the same number or none.
 pub open spec fn alike_number(y: Held) -> bool {
     &&& y is Str || y is Int || y is Real || y is Missing
@@ -4076,9 +4091,6 @@ pub open spec fn heard_value(on: On, name: Text, written: Text) -> bool {
 /// What is taken for granted of a comparison.
 pub(in crate::spl) open spec fn heard_compare(on: On, of: plain::Compare) -> bool {
     of.field matches Some(name) ==> {
-        &&& !modifier_name(
-            name@,
-        )
         // The reader marks every word of the window.
         &&& terms::window_word(name@) ==> of.is_time
         &&& of.value matches Some(plain::Given::Written(w)) ==> heard_value(on, name@, w@)
@@ -4116,7 +4128,7 @@ pub(in crate::spl) open spec fn by_shape(of: plain::Compare) -> bool {
     ||| of.sign is None
     ||| of.value is None
     ||| of.is_time
-    ||| of.field matches Some(name) && name@.contains('*')
+    ||| of.field matches Some(name) && terms::no_field(name@)
     ||| of.value matches Some(v) && match v {
         plain::Given::Written(w) => terms::loose_backslash(w@),
         _ => true,
@@ -4184,7 +4196,7 @@ pub(in crate::spl) proof fn lemma_signed_said(
 )
     requires
         of.field matches Some(n) && n@ == name,
-        !name.contains('*'),
+        !terms::no_field(name),
         of.sign == Some(sign),
         of.value matches Some(plain::Given::Written(w)) && w@ == written,
         !of.is_time,
