@@ -247,8 +247,8 @@ fn a_term_that_may_be_a_phrase_is_a_box_where_it_is_none() {
     assert!(after.contains("\"unsupported\""), "{after}");
 }
 
-/// The older words, a sign that is not `=` and `IN` set the window: nothing of it is stated, not even by
-/// an `earliest` beside them, and none of them is a field. The terms stay.
+/// The older words, a sign that is not `=`, `IN`, a group and a subsearch set the window: nothing of it
+/// is stated, not even by an `earliest` beside them, and none of them is a field. The terms stay.
 #[test]
 fn a_window_that_only_splunk_can_say_is_a_box_as_a_whole() {
     for query in [
@@ -258,6 +258,14 @@ fn a_window_that_only_splunk_can_say_is_a_box_as_a_whole() {
         "index=a earliest IN (-1h, -2h) x=1",
         "index=a starttime=01/01/2020:00:00:00 x=1",
         "| tstats count where index=a daysago=2 x=1",
+        "index=a earliest=-1h (earliest=-3h) x=1",
+        "index=a (hoursago=3) x=1",
+        "index=a earliest=-1h (earliest IN (-3h)) x=1",
+        "index=a earliest=-1h [ search index=b | table earliest ] x=1",
+        "index=a earliest!=[ search a OR b | return y ] x=1",
+        "index=a earliest IN ([ search a OR b | return y ], -1h) x=1",
+        "index=a earliest=-1h hoursago=[ search a OR b | return y ] x=1",
+        "| tstats count where index=a earliest IN ([ search a OR b | return y ]) x=1",
     ] {
         let lowered = lower(query, &Context::default()).unwrap();
         assert!(lowered.gave_up.is_none(), "{query}");
@@ -278,6 +286,23 @@ fn a_window_that_only_splunk_can_say_is_a_box_as_a_whole() {
             );
         }
     }
+}
+
+/// What sets the window of one search is not said of another.
+#[test]
+fn a_window_within_a_condition_is_of_that_search_alone() {
+    let query =
+        "index=a (earliest=-3h) | append [ search index=b earliest=-1h ] | search (earliest=-1h)";
+    let lowered = lower(query, &Context::default()).unwrap();
+    let text = lowered.module.write();
+    assert_eq!(text.matches("\"box\":\"latest\"").count(), 1, "{text}");
+    let inner = lower(
+        "index=a [ search (earliest=-3h) | table b ]",
+        &Context::default(),
+    )
+    .unwrap();
+    let text = inner.module.write();
+    assert_eq!(text.matches("\"box\":\"latest\"").count(), 1, "{text}");
 }
 
 /// What only Splunk can say of a word of the window, elsewhere than among the terms that set it.

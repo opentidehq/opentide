@@ -1299,7 +1299,8 @@ fn when(of: &Node) -> Option<(String, String)> {
     }
     let field = child(of, K::FIELD_REF)?;
     let word = name(&field);
-    if !is_when(&word) {
+    // `tstats` takes a word in quotes for a field (measured).
+    if !is_when(&word) || text(&field).starts_with('"') && of_tstats(of) {
         return None;
     }
     let written = text(of);
@@ -1312,6 +1313,14 @@ fn when(of: &Node) -> Option<(String, String)> {
             (format!("{word}{sign}"), timed(value))
         }
     })
+}
+
+/// Whether a term is one of `tstats`, and not of a search in it.
+// unproved(library): it walks the parser's tree
+fn of_tstats(term: &Node) -> bool {
+    let search = [K::TSTATS_COMMAND, K::SEARCH_COMMAND, K::BARE_SEARCH];
+    let of = term.ancestors().find(|n| search.contains(&n.kind()));
+    of.is_some_and(|n| n.kind() == K::TSTATS_COMMAND)
 }
 
 /// The value of a term that sets the window, without its quotes.

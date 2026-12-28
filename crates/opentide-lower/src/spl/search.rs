@@ -219,23 +219,30 @@ fn arrival(of: &When) -> Option<bool> {
 }
 
 impl Lowering<'_> {
-    /// The events in the window that `earliest=` and `latest=` set.
+    /// The events in the window that `earliest=` and `latest=` set, for `search` or `tstats`, once
+    /// the other terms are read.
     // unproved(pending #5244)
-    pub(super) fn window(&mut self, table: Table, times: &[When]) -> Table {
+    pub(super) fn window(&mut self, table: Table, times: &[When], tstats: bool) -> Table {
+        let inside = std::mem::take(&mut self.timed);
         let (indexed, times): (Vec<&When>, Vec<&When>) =
             times.iter().partition(|t| t.word.starts_with("_index_"));
-        // Of several with one word, the value that is greatest as a text counts (measured).
+        // Of several with one word, the value that is greatest as a text counts, and for `tstats`
+        // the last one (measured).
         let counts = |word: &str| {
+            if tstats {
+                return times.iter().rfind(|t| t.word == word).copied();
+            }
             let same = times.iter().filter(|t| t.word == word);
             same.max_by(|a, b| a.value.cmp(&b.value)).copied()
         };
         let known = |t: &&When| matches!(t.word.as_str(), "earliest" | "latest");
-        let (from, to) = if times.iter().all(known) {
+        let (from, to) = if inside.is_empty() && times.iter().all(known) {
             let mut end = |word| counts(word).map(|t| self.end(t));
             (end("earliest"), end("latest"))
         } else {
-            // What the others set, and what they leave of these two, only Splunk can say.
-            let end = |name| Some(Self::unsaid(name, &times));
+            // What the others set, and those within the condition, and what they leave of these two,
+            // only Splunk can say.
+            let end = |name| Some(Self::unsaid(name, &times, &inside));
             (end("earliest"), end("latest"))
         };
         let between = |from: Option<Term>, to: Option<Term>| {
@@ -244,6 +251,7 @@ impl Lowering<'_> {
         };
         if let [one] = indexed.as_slice()
             && times.is_empty()
+            && inside.is_empty()
             && let Some(starts) = arrival(one)
         {
             let at = Some(self.end(one));
@@ -282,20 +290,29 @@ impl Lowering<'_> {
     // unproved(pending #5244)
     fn end(&mut self, of: &When) -> Term {
         let at = self.moment(&of.value);
-        let at = at.unwrap_or_else(|| Self::unsaid(&of.word, &[of]));
+        let at = at.unwrap_or_else(|| Self::unsaid(&of.word, &[of], &[]));
         at.at(of.at.span, &of.at.via)
     }
 
-    /// An end of the window that is Splunk's to say, by the terms that set it.
+    /// An end of the window that is Splunk's to say, by the terms that set it and what sets it from
+    /// within the condition. It is where those terms are, so that a search nested in one is kept.
     // unproved(pending #5244)
-    fn unsaid(name: &str, by: &[&When]) -> Term {
+    fn unsaid(name: &str, by: &[&When], inside: &[String]) -> Term {
         let written = |t: &&When| match t.word.as_str() {
             word if word == name => Argument::Of(Term::text(&t.value)),
             word => Argument::Named(word.to_owned(), Term::text(&t.value)),
         };
-        let mut of = Boxed::new(name, Why::Unsupported, by.iter().map(written).collect());
+        let mut args: Vec<Argument> = by.iter().map(written).collect();
+        args.extend(inside.iter().map(|text| Argument::Of(Term::text(text))));
+        let mut of = Boxed::new(name, Why::Unsupported, args);
         of.same_answer = Some(crate::words::Repeats::Run);
-        Term::boxed(of)
+        let of = Term::boxed(of);
+        let (Some(first), Some(last)) = (by.first(), by.last()) else {
+            return of;
+        };
+        let mut span = first.at.span;
+        span.end = span.end.max(last.at.span.end);
+        of.at(span, &first.at.via)
     }
 
     /// A condition of `search`, at its place. What a search keeps is one.
@@ -320,7 +337,13 @@ impl Lowering<'_> {
                 Predicate::not(Predicate::settle(one))
             }
             Asks::Compare(compare) => self.compared(compare, &of.at, table),
-            Asks::Among(among) => self.among(among, table),
+            Asks::Among(among) => {
+                let field = among.field.as_deref();
+                if field.is_some_and(super::read::is_when) {
+                    self.timed.push(self.session.written(of.at.span).to_owned());
+                }
+                self.among(among, table)
+            }
             Asks::Macro(called) => self.unsure(macro_box(called, vec![Argument::Row])),
             Asks::Rows(pipeline, written) => {
                 self.subsearch(pipeline.as_ref(), written, &of.at, table)
@@ -469,6 +492,7 @@ impl Lowering<'_> {
             return refused(self);
         };
         if of.is_time {
+            self.timed.push(of.text.clone());
             return refused(self);
         }
         let written = match written {
@@ -599,8 +623,16 @@ impl Lowering<'_> {
             .columns
             .names()
             .iter()
-            .any(|n| matches!(n.as_str(), "search" | "query") || super::read::is_when(n));
-        if !inner.closed || text || names.is_empty() {
+            .any(|n| matches!(n.as_str(), "search" | "query"));
+        let when = inner
+            .columns
+            .names()
+            .iter()
+            .any(|n| super::read::is_when(n));
+        if when {
+            self.timed.push(written.to_owned());
+        }
+        if !inner.closed || text || when || names.is_empty() {
             // Its fields are the condition's, and the search does not say them.
             let mut unknown = Boxed::new(
                 "subsearch",
