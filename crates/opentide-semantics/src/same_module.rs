@@ -543,7 +543,7 @@ verus! {
 
 /// The readers of one depth read what those of another do in the canonical
 /// form, as deep as the second go.
-proof fn lemma_agree(n: nat, m: nat, deep: nat)
+pub proof fn lemma_agree(n: nat, m: nat, deep: nat)
     requires
         deep <= m,
     ensures
