@@ -858,7 +858,7 @@ proof fn lemma_leaf_planned(q: Asked, whole: Expr, c: Expr)
     // `in` with nothing but `null` is planned, and has no answer.
     if let Says::Among { of, how, values, .. } = c.says {
         if how is In && !meaning::conditions::is_condition(*of) && forall|i: int|
-            0 <= i < values@.len() ==> (#[trigger] values@[i]).says is Null {
+            0 <= i < values@.len() ==> meaning::conditions::listed_null(#[trigger] values@[i]) {
             assert(meaning::conditions::takes(how, values@));
             assert(!meaning::conditions::boxed_list(q, whole, how, *of, values@));
             assert(meaning::conditions::listing(q, whole, c) is None);

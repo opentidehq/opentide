@@ -1596,17 +1596,25 @@ pub open spec fn listed_literals(values: Seq<Expr>) -> Seq<Written> {
     )
 }
 
+/// Whether a value of a list is `null`: the word, or an optional field.
+/// Elasticsearch refuses a list with a field that an index has, so `?name` there
+/// is one that none has: `not 5 in (?gone)` finds nothing, as `not 5 in (null)`
+/// does, and `1 in (?gone, 1)` every event.
+pub open spec fn listed_null(x: Expr) -> bool {
+    x.says is Null || x.says matches Says::Field { optional: true, .. }
+}
+
 /// Whether all values are "literals of the kind the operator takes": `in` takes
 /// any, the others texts. `null` is a box of its own.
 pub open spec fn takes(how: How, values: Seq<Expr>) -> bool {
     forall|i: int|
         0 <= i < values.len() ==> (literal_in(#[trigger] values[i]) matches Some(w) && (how is In
-            || w is Text || w is Null)) || values[i].says is Null
+            || w is Text || w is Null)) || listed_null(values[i])
 }
 
-/// Whether the query writes `null` among the values.
+/// Whether there is a `null` among the values.
 pub open spec fn lists_null(values: Seq<Expr>) -> bool {
-    exists|i: int| 0 <= i < values.len() && (#[trigger] values[i]).says is Null
+    exists|i: int| 0 <= i < values.len() && listed_null(#[trigger] values[i])
 }
 
 /// A `like` pattern that is one text: not empty, with no wildcard.
@@ -1751,7 +1759,7 @@ pub open spec fn listing(q: Asked, whole: Expr, c: Expr) -> Option<bool>
             if boxed_list(q, whole, how, *of, values@) {
                 Some(asked(q, text_of_how(how), c.at) != negated)
             } else if how is In && forall|i: int|
-                0 <= i < values@.len() ==> (#[trigger] values@[i]).says is Null {
+                0 <= i < values@.len() ==> listed_null(#[trigger] values@[i]) {
                 // "With nothing else in it `not in` does not either."
                 None
             } else if !mapped_in(q, *of) {
@@ -1932,7 +1940,7 @@ pub open spec fn settled(q: Asked, whole: Expr, c: Expr) -> bool
         Says::Among { of, how, values, .. } => {
             ||| !mapped_in(q, c)
             ||| how is In && !is_condition(*of) && forall|i: int|
-                0 <= i < values@.len() ==> (#[trigger] values@[i]).says is Null
+                0 <= i < values@.len() ==> listed_null(#[trigger] values@[i])
         },
         _ => !mapped_in(q, c),
     }

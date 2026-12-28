@@ -12,12 +12,12 @@ use super::script::sign_value;
 use super::script::{Number, signed, whole};
 use super::{
     Cond, Lower, any_text, is_condition, is_field, is_minus_zero, is_one_text, literal_of,
-    literals_of, reads_a_field, reads_a_sure_field, texts_but_null,
+    reads_a_field, reads_a_sure_field, texts_but_null,
 };
 #[cfg(verus_keep_ghost)]
-use crate::eql::meaning::conditions::{bare, text_of_how};
+use crate::eql::meaning::conditions::{bare, listed_literals, listed_null, text_of_how};
 #[cfg(verus_keep_ghost)]
-use crate::eql::meaning::values::type_in;
+use crate::eql::meaning::values::{literal_in, type_in};
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::{has_wildcard, java_differs, matches_all, one_text_in, squashed};
 #[cfg(verus_keep_ghost)]
@@ -262,6 +262,51 @@ proof fn lemma_same(p: Seq<char>)
 }
 
 } // verus!
+
+/// Whether a value of a list is `null`: the word, or an optional field, for
+/// Elasticsearch refuses a list with a field that an index has.
+#[verus_spec(r => ensures r == listed_null(*node))]
+const fn is_null_listed(node: &Expr) -> bool {
+    matches!(node.says, Says::Null | Says::Field { optional: true, .. })
+}
+
+/// The literals of a list, where each value is one or is `null`.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(all) => all@.len() == nodes@.len() && forall|i: int|
+                0 <= i < all@.len() ==> listed_literals(nodes@)[i] == (#[trigger] all@[i]).means()
+                    && (literal_in(nodes@[i]) is Some || listed_null(nodes@[i])),
+            None => exists|i: int|
+                0 <= i < nodes@.len() && literal_in(#[trigger] nodes@[i]) is None && !listed_null(
+                    nodes@[i],
+                ),
+        },
+)]
+fn listed_of(nodes: &[Expr]) -> Option<Vec<Literal>> {
+    let mut all: Vec<Literal> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= nodes@.len(),
+            all@.len() == i,
+            forall|j: int|
+                0 <= j < i ==> listed_literals(nodes@)[j] == (#[trigger] all@[j]).means() && (
+                literal_in(nodes@[j]) is Some || listed_null(nodes@[j])),
+        decreases nodes@.len() - i,
+    ))]
+    while i < nodes.len() {
+        let node = &nodes[i];
+        let literal = if is_null_listed(node) {
+            Literal::Null
+        } else {
+            literal_of(node)?
+        };
+        all.push(literal);
+        i += 1;
+    }
+    Some(all)
+}
 
 /// Each text as a module writes it.
 #[verus_spec(r =>
@@ -753,15 +798,15 @@ impl Lower<'_> {
         // `string(f)` of text.
         let left = self.listed_field(left).unwrap_or(left);
         let script = !is_field(left);
-        let literals = literals_of(values);
+        let literals = listed_of(values);
         let texts = literals.as_deref().and_then(texts_but_null);
-        if values.iter().any(|n| matches!(n.says, Says::Null)) {
-            let only = values.iter().all(|n| matches!(n.says, Says::Null));
+        if values.iter().any(is_null_listed) {
+            let only = values.iter().all(is_null_listed);
             // Elasticsearch takes `null` among the values of `in`, and among
             // those of `:` and `in~` beside a computed text. Else the query fails.
             let text = matches!(how, How::Is | How::InFold) && script && !is_condition(left);
             if how != How::In && !text {
-                self.start(script);
+                self.start(false);
                 self.value(left);
                 let holds = self.boxed_lookup(how, values);
                 let of = self.answered(holds, false);
@@ -808,7 +853,7 @@ impl Lower<'_> {
         let holds = self.looked_up(left, how, values, literals, texts);
         let mut of = self.answered(holds, !equals);
         if !equals {
-            let null = values.iter().any(|n| matches!(n.says, Says::Null));
+            let null = values.iter().any(is_null_listed);
             of = self.of_constants(of, &[left], null);
         }
         Self::turned(of, negate)
@@ -953,7 +998,10 @@ impl Lower<'_> {
             decreases values@.len() - i,
         ))]
         while i < values.len() {
-            self.value(&values[i]);
+            // An optional field in a list is `null`, and no column of it is read.
+            if !is_null_listed(&values[i]) {
+                self.value(&values[i]);
+            }
             i += 1;
         }
         let r = self.boxed_part(how_text(how));
