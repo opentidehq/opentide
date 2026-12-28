@@ -1232,21 +1232,235 @@ pub open spec fn left_as(of: Expr, column: (Seq<Text>, Text), text: Text) -> boo
     }
 }
 
-/// The same in a `WHERE`, where an `OR` also loses a part that is null before a
-/// row is read, and one that is worked out to `false`.
-pub open spec fn where_left_as(q: Asked, of: Expr, column: (Seq<Text>, Text), text: Text) -> bool {
+/// Whether a condition is worked out to `to` before the rule that rewrites a
+/// casing looks: it reads nothing and gives it (`ConstantFolding.java`).
+pub open spec fn folds(q: Asked, of: Expr, to: bool) -> bool
+    decreases of, 5nat, 0nat,
+{
+    row_free(of) && as_truth(value(q, of)) == said(to)
+}
+
+/// [`left_as`], with every part that only gives its `AND` or `OR` back counted
+/// out: a constant that is `true` in an `AND` and `false` in an `OR`
+/// (`BooleanSimplification.java`). A null is not one: `PruneFilters.java`, which
+/// drops it, stands after the rule of the casing in `operators()`.
+pub open spec fn where_left_as(q: Asked, of: Expr, column: (Seq<Text>, Text), text: Text) -> bool
+    decreases of, 0nat, 0nat,
+{
     left_as(of, column, text) || match of.says {
         Says::Any(parts) => (exists|i: int|
             0 <= i < parts@.len() && tests_only(#[trigger] parts@[i], column, text)) && forall|
             i: int,
         |
-            0 <= i < parts@.len() ==> tests_only(#[trigger] parts@[i], column, text) || decided(
+            0 <= i < parts@.len() ==> tests_only(#[trigger] parts@[i], column, text) || folds(
                 q,
                 parts@[i],
                 false,
-            ) || null_for_all(q, parts@[i]),
+            ),
+        Says::All(parts) => (exists|i: int|
+            0 <= i < parts@.len() && tests_only(#[trigger] parts@[i], column, text)) && forall|
+            i: int,
+        |
+            0 <= i < parts@.len() ==> tests_only(#[trigger] parts@[i], column, text) || folds(
+                q,
+                parts@[i],
+                true,
+            ),
         _ => false,
     }
+}
+
+/// The one test of a casing for equality that a condition comes down to.
+pub ghost struct OneTest {
+    /// What the casing is of.
+    pub x: Value,
+    /// The text it is compared with.
+    pub text: Text,
+    /// Whether the casing leaves that text as it is.
+    pub kept: bool,
+    /// The `NOT`s that an `== false` or a `!= true` left, which stay.
+    pub made: nat,
+    /// Whether one `NOT` of the query stands on it: 1 or 0, two being none.
+    pub nots: nat,
+}
+
+/// The test that `casing == constant` is, `nots` saying whether it is `!=`.
+pub open spec fn test_of(q: Asked, casing: Expr, x: Value, constant: Value, nots: nat) -> OneTest {
+    OneTest {
+        x,
+        text: constant->Str_0,
+        kept: unchanged(q, casing, constant->Str_0),
+        made: 0,
+        nots,
+    }
+}
+
+/// The test under `== to`, `!= to` where `ne`: `BooleanFunctionEqualsElimination.java`
+/// takes the comparison away and puts a `NOT` for `false`, after the rule that
+/// takes two `NOT`s away has run, so that `NOT` stays.
+pub open spec fn compared_with_bool(t: OneTest, to: bool, ne: bool) -> OneTest {
+    OneTest {
+        made: t.made + t.nots + if to {
+            0nat
+        } else {
+            1nat
+        },
+        nots: if ne {
+            1
+        } else {
+            0
+        },
+        ..t
+    }
+}
+
+/// The test with the query's `NOT` before it.
+pub open spec fn under_not(t: OneTest) -> OneTest {
+    OneTest { nots: if t.nots == 0 {
+        1
+    } else {
+        0
+    }, ..t }
+}
+
+/// What a condition comes down to where it is one test of a casing once the rules
+/// that run before `ReplaceStringCasingWithInsensitiveEquals.java` have been at
+/// it (`operators()` of `LogicalPlanOptimizer.java`): `NOT NOT y` is `y`, a
+/// constant that gives an `AND` or `OR` back is gone, a test said again is said
+/// once, and a condition beside `== true` or `== false` stands for itself.
+#[verifier::opaque]
+pub open spec fn one_test(q: Asked, of: Expr) -> Option<OneTest>
+    decreases of, 4nat, 0nat,
+{
+    match of.says {
+        Says::Compare(op, left, right) => if !(op is Eq || op is Ne) {
+            None
+        } else {
+            let ne = if op is Ne {
+                1nat
+            } else {
+                0nat
+            };
+            if is_casing(*left) && row_free(*right) && value(q, *right) is Str {
+                Some(test_of(q, *left, uncased(q, *left), value(q, *right), ne))
+            } else if is_casing(*right) && row_free(*left) && value(q, *left) is Str {
+                Some(test_of(q, *right, uncased(q, *right), value(q, *left), ne))
+            } else if (folds(q, *right, true) || folds(q, *right, false)) && one_test(
+                q,
+                *left,
+            ) is Some {
+                Some(compared_with_bool(one_test(q, *left)->0, folds(q, *right, true), op is Ne))
+            } else if (folds(q, *left, true) || folds(q, *left, false)) && one_test(
+                q,
+                *right,
+            ) is Some {
+                Some(compared_with_bool(one_test(q, *right)->0, folds(q, *left, true), op is Ne))
+            } else {
+                None
+            }
+        },
+        Says::In(x, is_not, values) => if values@.len() == 1 && is_casing(*x) && row_free(
+            values@[0],
+        ) && value(q, values@[0]) is Str {
+            Some(
+                test_of(
+                    q,
+                    *x,
+                    uncased(q, *x),
+                    value(q, values@[0]),
+                    if is_not {
+                        1
+                    } else {
+                        0
+                    },
+                ),
+            )
+        } else {
+            None
+        },
+        Says::Like(like) => if is_casing(*like.of) && patterns_read(like) && one_text(
+            pattern_texts(like),
+            like.is_regex,
+        ) is Some {
+            Some(
+                test_of(
+                    q,
+                    *like.of,
+                    uncased(q, *like.of),
+                    Value::Str(one_text(pattern_texts(like), like.is_regex)->0),
+                    if like.is_not {
+                        1
+                    } else {
+                        0
+                    },
+                ),
+            )
+        } else {
+            None
+        },
+        Says::Not(x) => match one_test(q, *x) {
+            Some(t) => Some(under_not(t)),
+            None => None,
+        },
+        Says::All(parts) => if exists|i: int|
+            0 <= i < parts@.len() && one_test(q, #[trigger] parts@[i]) is Some && forall|j: int|
+                0 <= j < parts@.len() && j != i ==> folds(q, #[trigger] parts@[j], true) {
+            let i = choose|i: int|
+                0 <= i < parts@.len() && one_test(q, #[trigger] parts@[i]) is Some && forall|j: int|
+                    0 <= j < parts@.len() && j != i ==> folds(q, #[trigger] parts@[j], true);
+            one_test(q, parts@[i])
+        } else {
+            said_again(q, of)
+        },
+        Says::Any(parts) => if exists|i: int|
+            0 <= i < parts@.len() && one_test(q, #[trigger] parts@[i]) is Some && forall|j: int|
+                0 <= j < parts@.len() && j != i ==> folds(q, #[trigger] parts@[j], false) {
+            let i = choose|i: int|
+                0 <= i < parts@.len() && one_test(q, #[trigger] parts@[i]) is Some && forall|j: int|
+                    0 <= j < parts@.len() && j != i ==> folds(q, #[trigger] parts@[j], false);
+            one_test(q, parts@[i])
+        } else {
+            said_again(q, of)
+        },
+        _ => None,
+    }
+}
+
+/// The test of an `AND` or `OR` that says one test of a column twice or more.
+#[verifier::opaque]
+pub open spec fn said_again(q: Asked, of: Expr) -> Option<OneTest>
+    decreases of, 1nat, 0nat,
+{
+    if exists|column: (Seq<Text>, Text), text: Text| #[trigger]
+        where_left_as(q, of, column, text) {
+        let (column, text) = choose|column: (Seq<Text>, Text), text: Text| #[trigger]
+            where_left_as(q, of, column, text);
+        Some(
+            OneTest {
+                x: read(q, column.1),
+                text,
+                kept: keeps_case(q, column.0[0], text),
+                made: 0,
+                nots: 0,
+            },
+        )
+    } else {
+        None
+    }
+}
+
+/// What the test is once the rule of the casing has written it: with a `NOT` on
+/// it the innermost one is part of what is written, and the others stay.
+pub open spec fn casing_truth(q: Asked, t: OneTest) -> Truth {
+    let n = t.made + t.nots;
+    let written = if t.kept {
+        negate_if(n > 0, alike(q, t.x, t.text))
+    } else if n > 0 {
+        said(there(t.x))
+    } else {
+        Truth::False
+    };
+    negate_if(n > 0 && n % 2 == 0, written)
 }
 
 /// Whether the casing function `function` leaves a text as it is.
@@ -1267,7 +1481,11 @@ pub open spec fn differs(q: Asked, column: (Seq<Text>, Text), text: Text) -> Tru
 /// The `==` that an `IN` of one text said again is.
 pub open spec fn equal_once(q: Asked, part: Expr) -> Truth {
     match cased_test(part) {
-        Some((column, texts)) => not(differs(q, column, texts[0])),
+        Some((column, texts)) => if keeps_case(q, column.0[0], texts[0]) {
+            alike(q, read(q, column.1), texts[0])
+        } else {
+            Truth::False
+        },
         None => Truth::Unknown,
     }
 }
@@ -2709,18 +2927,36 @@ pub open spec fn value(q: Asked, of: Expr) -> Value
         Says::All(parts) => as_value(all_truth(q, facts(q, of), values_to(q, of, parts@.len()))),
         Says::Any(parts) => as_value(any(any_parts(q, of, parts@.len()))),
         Says::Not(x) => as_value(negation_truth(q, *x)),
-        Says::Compare(op, left, right) => as_value(
-            comparison(
-                q,
-                op,
-                *left,
-                *right,
-                value(q, *left),
-                value(q, *right),
-                uncased(q, *left),
-                uncased(q, *right),
-            ),
-        ),
+        Says::Compare(op, left, right) => if (op is Eq || op is Ne) && (folds(q, *right, true)
+            || folds(q, *right, false)) && one_test(q, *left) is Some {
+            as_value(
+                casing_truth(
+                    q,
+                    compared_with_bool(one_test(q, *left)->0, folds(q, *right, true), op is Ne),
+                ),
+            )
+        } else if (op is Eq || op is Ne) && (folds(q, *left, true) || folds(q, *left, false))
+            && one_test(q, *right) is Some {
+            as_value(
+                casing_truth(
+                    q,
+                    compared_with_bool(one_test(q, *right)->0, folds(q, *left, true), op is Ne),
+                ),
+            )
+        } else {
+            as_value(
+                comparison(
+                    q,
+                    op,
+                    *left,
+                    *right,
+                    value(q, *left),
+                    value(q, *right),
+                    uncased(q, *left),
+                    uncased(q, *right),
+                ),
+            )
+        },
         Says::In(x, is_not, values) => if values@.len() == 1 {
             // One value is `==`, and `NOT IN` of it `!=`.
             as_value(
@@ -3028,69 +3264,63 @@ pub open spec fn any_parts(q: Asked, of: Expr, n: nat) -> Seq<Truth>
     }
 }
 
-/// `NOT x`. `NOT` of `==` is `!=` and the other way round, which is more than the
-/// `not` of its truth beside `TO_LOWER` and `TO_UPPER`.
+/// `NOT x`. Where `x` comes down to one test of a casing, the rules before that
+/// of the casing run first ([`one_test`]), so `NOT NOT TO_LOWER(s) == "A"` keeps
+/// no row, with `s` or without, and `NOT (TO_LOWER(s) == "A" AND 1 == 1)` those
+/// with `s`. `NOT` of `==` is `!=` and the other way round.
 pub open spec fn negation_truth(q: Asked, x: Expr) -> Truth
-    decreases x, 4nat, 0nat,
+    decreases x, 6nat, 0nat,
 {
-    match x.says {
-        // `NOT NOT y` is `y` before any rule looks at the letter case in it
-        // (`simplifyNot` of `BooleanSimplification.java`, which stands before
-        // `ReplaceStringCasingWithInsensitiveEquals.java` in `operators()`), so
-        // `NOT NOT TO_LOWER(s) == "A"` keeps no row, with `s` or without.
-        Says::Not(y) => as_truth(value(q, *y)),
-        Says::Compare(Compare::Eq, left, right) => comparison(
-            q,
-            Compare::Ne,
-            *left,
-            *right,
-            value(q, *left),
-            value(q, *right),
-            uncased(q, *left),
-            uncased(q, *right),
-        ),
-        Says::Compare(Compare::Ne, left, right) => comparison(
-            q,
-            Compare::Eq,
-            *left,
-            *right,
-            value(q, *left),
-            value(q, *right),
-            uncased(q, *left),
-            uncased(q, *right),
-        ),
-        Says::In(y, is_not, values) => if values@.len() == 1 {
-            comparison(
+    if one_test(q, x) is Some {
+        casing_truth(q, under_not(one_test(q, x)->0))
+    } else {
+        match x.says {
+            Says::Not(y) => as_truth(value(q, *y)),
+            Says::Compare(Compare::Eq, left, right) => comparison(
                 q,
-                if is_not {
-                    Compare::Eq
-                } else {
-                    Compare::Ne
-                },
-                *y,
-                values@[0],
-                value(q, *y),
-                value(q, values@[0]),
-                uncased(q, *y),
-                uncased(q, values@[0]),
-            )
-        } else {
-            not(as_truth(value(q, x)))
-        },
-        Says::Like(like) => if patterns_read(like) {
-            like_truth(q, like, value(q, *like.of), uncased(q, *like.of), !like.is_not)
-        } else {
-            not(as_truth(value(q, x)))
-        },
-        Says::All(_) | Says::Any(_) => if exists|column: (Seq<Text>, Text), text: Text| #[trigger]
-            left_as(x, column, text) {
-            let (column, text) = choose|column: (Seq<Text>, Text), text: Text| #[trigger]
-                left_as(x, column, text);
-            differs(q, column, text)
-        } else {
-            not(as_truth(value(q, x)))
-        },
-        _ => not(as_truth(value(q, x))),
+                Compare::Ne,
+                *left,
+                *right,
+                value(q, *left),
+                value(q, *right),
+                uncased(q, *left),
+                uncased(q, *right),
+            ),
+            Says::Compare(Compare::Ne, left, right) => comparison(
+                q,
+                Compare::Eq,
+                *left,
+                *right,
+                value(q, *left),
+                value(q, *right),
+                uncased(q, *left),
+                uncased(q, *right),
+            ),
+            Says::In(y, is_not, values) => if values@.len() == 1 {
+                comparison(
+                    q,
+                    if is_not {
+                        Compare::Eq
+                    } else {
+                        Compare::Ne
+                    },
+                    *y,
+                    values@[0],
+                    value(q, *y),
+                    value(q, values@[0]),
+                    uncased(q, *y),
+                    uncased(q, values@[0]),
+                )
+            } else {
+                not(as_truth(value(q, x)))
+            },
+            Says::Like(like) => if patterns_read(like) {
+                like_truth(q, like, value(q, *like.of), uncased(q, *like.of), !like.is_not)
+            } else {
+                not(as_truth(value(q, x)))
+            },
+            _ => not(as_truth(value(q, x))),
+        }
     }
 }
 
@@ -3158,6 +3388,24 @@ pub open spec fn facts(q: Asked, of: Expr) -> Seq<Fact>
             fact(q, *left, op, value(q, *right))
         } else if subject(*right) is Some && row_free(*left) {
             fact(q, *right, turned(op), value(q, *left))
+        } else if op is Eq && folds(q, *right, true) {
+            // The condition stands for itself (`BooleanFunctionEqualsElimination.java`).
+            facts(q, *left)
+        } else if op is Eq && folds(q, *left, true) {
+            facts(q, *right)
+        } else {
+            Seq::empty()
+        },
+        // `NOT NOT y` is `y`, and `y OR false` is `y`, before the engine looks
+        // for contradictions.
+        Says::Not(x) => match x.says {
+            Says::Not(y) => facts(q, *y),
+            _ => Seq::empty(),
+        },
+        Says::Any(parts) => if parts@.len() == 2 && folds(q, parts@[1], false) {
+            facts(q, parts@[0])
+        } else if parts@.len() == 2 && folds(q, parts@[0], false) {
+            facts(q, parts@[1])
         } else {
             Seq::empty()
         },
@@ -3469,12 +3717,9 @@ pub open spec fn filtered(q: Asked, of: Expr) -> Truth
         } else {
             any(filtered_any(q, of, parts@.len()))
         },
-        Says::Not(x) => if exists|column: (Seq<Text>, Text), text: Text| #[trigger]
-            where_left_as(q, *x, column, text) {
-            let (column, text) = choose|column: (Seq<Text>, Text), text: Text| #[trigger]
-                where_left_as(q, *x, column, text);
-            differs(q, column, text)
-        } else if is_logic(*x) {
+        // Of one test of a casing the engine writes the `NOT` with it
+        // ([`negation_truth`]); of any other `AND` or `OR` it is the `not`.
+        Says::Not(x) => if one_test(q, *x) is None && is_logic(*x) {
             not(filtered(q, *x))
         } else {
             holds(q, of)
@@ -3612,6 +3857,7 @@ pub proof fn lemma_singles_to(cols: Columns, of: Expr, n: nat)
 }
 
 /// What the parts of an `OR` are to it, part by part.
+#[verifier::spinoff_prover]
 pub proof fn lemma_any_parts(q: Asked, of: Expr, n: nat)
     ensures
         any_parts(q, of, n).len() == n,
@@ -3619,7 +3865,11 @@ pub proof fn lemma_any_parts(q: Asked, of: Expr, n: nat)
     decreases n,
 {
     if n > 0 {
-        lemma_any_parts(q, of, (n - 1) as nat);
+        let before = (n - 1) as nat;
+        lemma_any_parts(q, of, before);
+        let so_far = any_parts(q, of, before);
+        let last = any_part(q, of, n - 1);
+        assert(any_parts(q, of, n) == so_far.push(last));
     }
 }
 
