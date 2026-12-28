@@ -85,6 +85,10 @@ impl Lowering<'_, '_> {
                     column_value(q, table@, name@),
                 ),
     )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::collapsible_if, reason = "Verus takes no `let` in a condition")
+    )]
     pub(super) fn field(&mut self, expr: &Part, ctx: Ctx, whole: bool) -> Term {
         let at = expr.at;
         if matches!(ctx, Ctx::Grouped) {
@@ -182,7 +186,7 @@ impl Lowering<'_, '_> {
                     return None;
                 }
                 let steps = path.steps.as_slice();
-                if path.of.as_str().is_empty() {
+                if path.of.is_empty() {
                     let (root, raw) = fields::root_of(steps);
                     proof! { reveal_strlit(""); assert(path.of@ =~= ""@); }
                     let input = self.input_named("")?;
@@ -228,6 +232,10 @@ impl Lowering<'_, '_> {
                 raw@,
             ),
     )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::collapsible_if, reason = "Verus takes no `let` in a condition")
+    )]
     pub(super) fn strip_graph<'r>(&self, input: usize, raw: &'r [Raw]) -> &'r [Raw] {
         let graph = input < self.inputs.len() && matches!(self.inputs[input].source, Source::Graph);
         if graph && raw.len() > 1 {
@@ -271,6 +279,10 @@ impl Lowering<'_, '_> {
                     reads(r, read_term(*old(self), input as int, name, ctx)) && has(now, name)
                 }
             },
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "each kind of source, with its proof")
     )]
     pub(super) fn column(
         &mut self,
@@ -439,8 +451,12 @@ impl Lowering<'_, '_> {
     pub(super) fn carried(&self, input: usize, name: &str) -> String {
         if input < self.inputs.len() && self.inputs.len() > 1 && !begins_ph(name) {
             let mut out = self.inputs[input].shown.as_str().to_owned();
-            out.push_str(".");
+            out.push('.');
             out.push_str(name);
+            proof! {
+                reveal_strlit(".");
+                assert(out@ =~= self.inputs@[input as int].shown@ + "."@ + name@);
+            }
             out
         } else {
             name.to_owned()

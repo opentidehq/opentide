@@ -417,7 +417,7 @@ impl Lowering<'_, '_> {
                 }
             }
             r
-        } else if readings.len() > 0 {
+        } else if !readings.is_empty() {
             let r = self.placed_text(readings[0].as_str(), place);
             proof! {
                 assert forall|w: World, s: Scope| #[trigger] worth(w, r, s, Value::Str(readings@[0]@)) by {

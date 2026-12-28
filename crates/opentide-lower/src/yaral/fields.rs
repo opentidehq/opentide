@@ -121,6 +121,10 @@ pub(super) enum Root {
         meant(r.0) == named_root(raw@),
         r.1@ == below_root(raw@),
 )]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(clippy::collapsible_if, reason = "Verus takes no `let` in a condition")
+)]
 pub(super) fn root_of(raw: &[Raw]) -> (Root, &[Raw]) {
     proof_decl! {
         let ghost steps = raw@.map_values(|step: Raw| step_of(step));
@@ -371,7 +375,7 @@ pub(super) fn written(steps: &[Step]) -> String {
         }
         match &steps[i] {
             Step::Field { name, .. } => {
-                if !out.as_str().is_empty() {
+                if !out.is_empty() {
                     out.push('.');
                 }
                 out.push_str(name.as_str());
@@ -495,7 +499,7 @@ fn value_of(element: Option<&str>, steps: &[Step], at: ByteSpan) -> Term {
     }
     let name = written(slice_subrange(steps, 0, plain));
     let column = match element {
-        Some(element) if name.as_str().is_empty() => element.to_owned(),
+        Some(element) if name.is_empty() => element.to_owned(),
         Some(element) => glued(element, ".", name.as_str()),
         None => name,
     };
@@ -519,7 +523,7 @@ fn value_of(element: Option<&str>, steps: &[Step], at: ByteSpan) -> Term {
         r is Some == of is Some,
         r matches Some(text) ==> text@ == of->0@,
 )]
-fn as_text(of: &Option<String>) -> Option<&str> {
+fn as_text(of: Option<&String>) -> Option<&str> {
     match of {
         Some(text) => Some(text.as_str()),
         None => None,
@@ -717,6 +721,10 @@ pub(super) open spec fn keeps(self, was: Self) -> bool {
             final(self).keeps(*old(self)),
         // The zero value of the value read is the stages' to prove.
     )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "one loop with its invariants")
+    )]
     pub(super) fn read(
         &mut self,
         profile: &Profile,
@@ -761,7 +769,7 @@ pub(super) open spec fn keeps(self, was: Self) -> bool {
                     glued("$list.", shown.as_str(), "")
                 };
                 let value = value_of(
-                    as_text(&element),
+                    as_text(element.as_ref()),
                     slice_subrange(path.steps.as_slice(), from, i + 1),
                     at,
                 );
@@ -798,7 +806,7 @@ pub(super) open spec fn keeps(self, was: Self) -> bool {
         let value = if last {
             Term::field(name.as_str(), None).at(at, &[])
         } else {
-            value_of(as_text(&element), rest, at)
+            value_of(as_text(element.as_ref()), rest, at)
         };
         proof! { assert(name@ == read_name(all, whole)); }
         // A data table is not the UDM schema: its rows have their columns, so
