@@ -74,6 +74,18 @@ macro_rules! letters {
     ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
 }
 
+/// The names that reading a call of a function tells apart.
+#[cfg(verus_keep_ghost)]
+macro_rules! call_names {
+    () => {
+        letters!["call" "args" "lists" "field" "const" "width" "origin" "open" "from"
+            "bin" "lower" "upper" "length" "substring" "concat" "trim" "replace" "capture"
+            "split" "join" "truncate" "cast" "add" "subtract" "multiply" "divide" "modulo"
+            "abs" "floor" "ceil" "sqrt" "log" "pow" "round" "least" "greatest"
+            "coalesce" "format" "zone" "format_time" "date_diff" "date_part" "on_fail" "parse_time"]
+    };
+}
+
 verus! {
 
 // ---- Units and amounts
@@ -130,7 +142,10 @@ proof fn lemma_unit_letters(s: Text)
         forall|i: int| 0 <= i < s.len() ==> letter(#[trigger] s[i]),
 {
     let f = fold(Case::Ascii, s);
-    letters!["s" "sec" "secs" "second" "seconds" "m" "min" "mins" "minute" "minutes" "h" "hr" "hrs" "hour" "hours" "d" "day" "days" "w" "week" "weeks" "mon" "month" "months" "y" "yr" "yrs" "year" "years"];
+    letters![
+        "s" "sec" "secs" "second" "seconds" "m" "min" "mins" "minute" "minutes" "h" "hr" "hrs"
+        "hour" "hours" "d" "day" "days" "w" "week" "weeks" "mon" "month" "months" "y" "yr"
+        "yrs" "year" "years"];
     assert(small_letters("s"@));
     assert(small_letters("sec"@));
     assert(small_letters("secs"@));
@@ -736,6 +751,11 @@ pub(super) open spec fn on_way(
     exists|cur: int| #[trigger] stands(on, w, sc, term, rest, cur, goal)
 }
 
+/// Whether the text begins with a part that the code read.
+pub(super) open spec fn begins(rest: Text, part: Step) -> bool {
+    rest.len() > 0 && says_step(part, rest[0], first_part(rest))
+}
+
 /// Whether, for whoever asks what a modifier is from a term, this term is on the way
 /// there with the rest of the text.
 #[verifier::opaque]
@@ -762,11 +782,14 @@ pub(super) open spec fn along(
 pub(super) open spec fn carries(of: Lowering, from: Term, part: Step, to: Term) -> bool {
     forall|on: On, w: World, sc: Scope, rest: Text, goal: int|
         #![trigger of.timely(on, w), on_way(on, w, sc, from, rest, goal)]
-        of.timely(on, w) && on_way(on, w, sc, from, rest, goal) && rest.len() > 0 && says_step(
-            part,
-            rest[0],
-            first_part(rest),
-        ) ==> on_way(on, w, sc, to, after_part(rest), goal)
+        of.timely(on, w) && on_way(on, w, sc, from, rest, goal) && begins(rest, part) ==> on_way(
+            on,
+            w,
+            sc,
+            to,
+            after_part(rest),
+            goal,
+        )
 }
 
 /// Where it makes none, nobody who the theorem speaks of has asked for that part.
@@ -774,11 +797,7 @@ pub(super) open spec fn carries(of: Lowering, from: Term, part: Step, to: Term) 
 pub(super) open spec fn gives_up(of: Lowering, from: Term, part: Step) -> bool {
     forall|on: On, w: World, sc: Scope, rest: Text, goal: int|
         #![trigger of.timely(on, w), on_way(on, w, sc, from, rest, goal)]
-        !(of.timely(on, w) && on_way(on, w, sc, from, rest, goal) && rest.len() > 0 && says_step(
-            part,
-            rest[0],
-            first_part(rest),
-        ))
+        !(of.timely(on, w) && on_way(on, w, sc, from, rest, goal) && begins(rest, part))
 }
 
 /// At the start the term is the instant the modifier moves from, and the text is whole.
@@ -1080,10 +1099,7 @@ proof fn lemma_bin_worth(
     }
     let args = each(seq![of]);
     lemma_calls("bin"@, args);
-    letters!["call" "args" "lists" "field" "const" "width" "origin" "open" "from" "bin" "lower"
-        "upper" "length" "substring" "concat" "trim" "replace" "capture" "split" "join" "truncate"
-        "cast" "add" "subtract" "multiply" "divide" "modulo" "abs" "floor" "ceil" "sqrt" "log" "pow"
-        "round" "least" "greatest" "coalesce"];
+    call_names!();
     lemma_option(call_of, "bin"@, args, "width"@, width.formal(), r.formal());
     assert(get(r.formal(), "origin"@) is None);
     let v = Held::Time(next);
@@ -1400,16 +1416,8 @@ pub(super) proof fn lemma_gives_up(of: Lowering, from: Term, part: Step)
     reveal(gives_up);
     assert forall|on: On, w: World, sc: Scope, rest: Text, goal: int|
         #![trigger of.timely(on, w), on_way(on, w, sc, from, rest, goal)]
-        !(of.timely(on, w) && on_way(on, w, sc, from, rest, goal) && rest.len() > 0 && says_step(
-            part,
-            rest[0],
-            first_part(rest),
-        )) by {
-        if on_way(on, w, sc, from, rest, goal) && rest.len() > 0 && says_step(
-            part,
-            rest[0],
-            first_part(rest),
-        ) {
+        !(of.timely(on, w) && on_way(on, w, sc, from, rest, goal) && begins(rest, part)) by {
+        if on_way(on, w, sc, from, rest, goal) && begins(rest, part) {
             lemma_step_read(on, w, sc, from, rest, goal);
             assert(step_of(unit_of(part)) == step_of(unit_of(part)));
         }
@@ -1436,10 +1444,9 @@ pub(super) proof fn lemma_bin_carries(
     let part = Step::Snap(Unit::Seconds(each_of));
     assert forall|on: On, w: World, sc: Scope, rest: Text, goal: int|
         #![trigger of.timely(on, w), on_way(on, w, sc, from, rest, goal)]
-        of.timely(on, w) && on_way(on, w, sc, from, rest, goal) && rest.len() > 0 && says_step(
+        of.timely(on, w) && on_way(on, w, sc, from, rest, goal) && begins(
+            rest,
             part,
-            rest[0],
-            first_part(rest),
         ) implies on_way(on, w, sc, r, after_part(rest), goal) by {
         lemma_bin_step(on, w, sc, from, call, r, rest, width, goal);
     }
@@ -1467,10 +1474,9 @@ pub(super) proof fn lemma_day_carries(of: Lowering, from: Term, r: Term, by: Uni
     let part = Step::Snap(by);
     assert forall|on: On, w: World, sc: Scope, rest: Text, goal: int|
         #![trigger of.timely(on, w), on_way(on, w, sc, from, rest, goal)]
-        of.timely(on, w) && on_way(on, w, sc, from, rest, goal) && rest.len() > 0 && says_step(
+        of.timely(on, w) && on_way(on, w, sc, from, rest, goal) && begins(
+            rest,
             part,
-            rest[0],
-            first_part(rest),
         ) implies on_way(on, w, sc, r, after_part(rest), goal) by {
         lemma_day_step(of, on, w, sc, from, r, rest, format, step_of(by), goal);
     }
@@ -1526,10 +1532,9 @@ pub(super) proof fn lemma_move_carries(
     let part = Step::Move { minus, many, by };
     assert forall|on: On, w: World, sc: Scope, rest: Text, goal: int|
         #![trigger of.timely(on, w), on_way(on, w, sc, from, rest, goal)]
-        of.timely(on, w) && on_way(on, w, sc, from, rest, goal) && rest.len() > 0 && says_step(
+        of.timely(on, w) && on_way(on, w, sc, from, rest, goal) && begins(
+            rest,
             part,
-            rest[0],
-            first_part(rest),
         ) implies on_way(on, w, sc, r, after_part(rest), goal) by {
         lemma_step_read(on, w, sc, from, rest, goal);
         lemma_move_step(on, w, sc, from, span, r, rest, written, minus, many, by, length, goal);
@@ -1537,6 +1542,21 @@ pub(super) proof fn lemma_move_carries(
 }
 
 // ---- Days of the calendar
+/// The three formats are different texts.
+proof fn lemma_formats()
+    ensures
+        "%Y-%m-%d"@ != "%Y-%m-01"@,
+        "%Y-%m-%d"@ != "%Y-01-01"@,
+        "%Y-%m-01"@ != "%Y-01-01"@,
+{
+    reveal_strlit("%Y-%m-%d");
+    reveal_strlit("%Y-%m-01");
+    reveal_strlit("%Y-01-01");
+    assert("%Y-%m-01"@[6] != "%Y-%m-%d"@[6]);
+    assert("%Y-01-01"@[4] != "%Y-%m-%d"@[4]);
+    assert("%Y-01-01"@[4] != "%Y-%m-01"@[4]);
+}
+
 /// The day that a snap by a format gives, of the date and time the clocks show.
 pub(super) open spec fn snap_day(format: Text, c: Civil) -> int {
     if format == "%Y-%m-%d"@ {
@@ -1564,13 +1584,7 @@ proof fn lemma_start_is_snap(zone: Text, format: Text, unit: terms::Unit, at: in
     ensures
         terms::snapped(zone, at, name) == Some(start_in(zone, format, at)),
 {
-    reveal_strlit("%Y-%m-%d");
-    reveal_strlit("%Y-%m-01");
-    reveal_strlit("%Y-01-01");
-    assert("%Y-%m-01"@[7] != "%Y-%m-%d"@[6]);
-    assert("%Y-%m-01"@[6] != "%Y-%m-%d"@[6]);
-    assert("%Y-01-01"@[4] != "%Y-%m-%d"@[4]);
-    assert("%Y-01-01"@[4] != "%Y-%m-01"@[4]);
+    lemma_formats();
     lemma_clocks(zone, at);
 }
 
@@ -1615,12 +1629,7 @@ pub(super) proof fn lemma_dates(zone: Text, format: Text, at: int)
     } else {
         1
     };
-    reveal_strlit("%Y-%m-%d");
-    reveal_strlit("%Y-%m-01");
-    reveal_strlit("%Y-01-01");
-    assert("%Y-%m-01"@[6] != "%Y-%m-%d"@[6]);
-    assert("%Y-01-01"@[4] != "%Y-%m-%d"@[4]);
-    assert("%Y-01-01"@[4] != "%Y-%m-01"@[4]);
+    lemma_formats();
     lemma_date_text(zone, format, at);
     lemma_date_read(zone, c.year, month, day);
     assert(snap_day(format, c) == day_number(c.year, month, day));
@@ -1772,11 +1781,8 @@ proof fn lemma_year_pieces()
     ensures
         pieces("%Y-01-01"@) == Some(parts_of("%Y-01-01"@)),
 {
-    reveal_strlit("%Y-%m-%d");
-    reveal_strlit("%Y-%m-01");
     reveal_strlit("%Y-01-01");
-    assert("%Y-01-01"@[4] != "%Y-%m-%d"@[4]);
-    assert("%Y-01-01"@[4] != "%Y-%m-01"@[4]);
+    lemma_formats();
     let tail = seq!['-', '0', '1'];
     let end = seq![Piece::Plain('-'), Piece::Plain('0'), Piece::Plain('1')];
     lemma_day_end();
@@ -1952,12 +1958,7 @@ proof fn lemma_date_text(zone: Text, format: Text, at: int)
             )
         }),
 {
-    reveal_strlit("%Y-%m-%d");
-    reveal_strlit("%Y-%m-01");
-    reveal_strlit("%Y-01-01");
-    assert("%Y-%m-01"@[6] != "%Y-%m-%d"@[6]);
-    assert("%Y-01-01"@[4] != "%Y-%m-%d"@[4]);
-    assert("%Y-01-01"@[4] != "%Y-%m-01"@[4]);
+    lemma_formats();
     let c = civil(zone, at);
     let much = ahead(zone, at / second());
     if format == "%Y-%m-%d"@ {
@@ -2122,10 +2123,7 @@ pub(super) proof fn lemma_format_worth(
     let v = Held::Str(format_time(format, zone_of(on), at));
     let args = each(seq![of]);
     lemma_calls("format_time"@, args);
-    letters!["call" "args" "lists" "field" "const" "format" "zone" "format_time" "bin" "lower"
-        "upper" "length" "substring" "concat" "trim" "replace" "capture" "split" "join" "truncate"
-        "cast" "add" "subtract" "multiply" "divide" "modulo" "abs" "floor" "ceil" "sqrt" "log" "pow"
-        "round" "least" "greatest" "coalesce" "date_diff" "date_part"];
+    call_names!();
     lemma_option(call_of, "format_time"@, args, "format"@, formal::Json::Str(format), dressed);
     lemma_option(dressed, "format_time"@, args, "zone"@, zj, r.formal());
     assert(get(r.formal(), "format"@) == Some(formal::Json::Str(format)));
@@ -2191,10 +2189,7 @@ pub(super) proof fn lemma_parse_worth(
     let format = "%Y-%m-%d"@;
     let args = each(seq![of]);
     lemma_calls("parse_time"@, args);
-    letters!["call" "args" "lists" "field" "const" "format" "zone" "on_fail" "parse_time"
-        "format_time" "bin" "lower" "upper" "length" "substring" "concat" "trim" "replace" "capture"
-        "split" "join" "truncate" "cast" "add" "subtract" "multiply" "divide" "modulo" "abs" "floor"
-        "ceil" "sqrt" "log" "pow" "round" "least" "greatest" "coalesce" "date_diff" "date_part"];
+    call_names!();
     lemma_option(call_of, "parse_time"@, args, "format"@, formal::Json::Str(format), dressed);
     lemma_option(dressed, "parse_time"@, args, "zone"@, zj, r.formal());
     assert(get(r.formal(), "format"@) == Some(formal::Json::Str(format)));

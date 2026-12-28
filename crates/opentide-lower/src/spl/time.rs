@@ -105,9 +105,9 @@ fn characters(of: &str) -> Vec<char> {
     out
 }
 
-/// Some characters as a text, with `A` to `Z` small. A unit is of small ASCII letters, and no
-/// other letter has one of those as its small letter but the Kelvin sign, `k`, which no unit
-/// has: so this names the unit that all of Unicode's small letters would.
+/// Some characters as a text, with `A` to `Z` small. That finds the same units as Unicode's
+/// small letters: beyond ASCII only the Kelvin sign and `İ` become ASCII letters, and no unit
+/// has either.
 #[verus_spec(r =>
     requires
         from <= to <= of@.len(),
@@ -460,7 +460,9 @@ impl Lowering<'_> {
                 proof! { lemma_along_unread(me, origin, modifier@, before, rest); }
                 return None;
             };
-            proof! { assert(of@.subrange(after as int, of@.len() as int) =~= of@.skip(after as int)); }
+            proof! {
+                assert(of@.subrange(after as int, of@.len() as int) =~= of@.skip(after as int));
+            }
             next = after;
             let Some(made) = self.one_step(at, part) else {
                 proof! {
