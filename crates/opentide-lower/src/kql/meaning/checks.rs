@@ -20,7 +20,7 @@ use super::calls::{
 #[cfg(verus_keep_ghost)]
 use super::texts::{
     Looked, Member, ascii_text, equals_member, folded_member, held, needle_of, number_searched,
-    of_members, on_text, set_box, spread_all, star_column, text_operator,
+    of_members, on_text, set_box, spread_all, star_column, tabled_null, text_operator,
 };
 #[cfg(verus_keep_ghost)]
 use super::values::{
@@ -568,8 +568,8 @@ proof fn lemma_null_is_in_nothing(q: Asked, e: Expr, x: Expr, five: Expr, null: 
     lemma_literal(q, five, Constant::Int(5), Type::Long, Value::Int(5));
     lemma_literal(q, null, Constant::Missing, Type::Int, Value::Missing);
     let list = seq![
-        Member { value: Value::Int(5), ty: Type::Long, written: true },
-        Member { value: Value::Missing, ty: Type::Int, written: true },
+        Member { value: Value::Int(5), ty: Type::Long, written: true, tabled: false },
+        Member { value: Value::Missing, ty: Type::Int, written: true, tabled: false },
     ];
     lemma_among_two(q, e, x, five, null, list);
     lemma_operators();
@@ -594,6 +594,7 @@ proof fn lemma_among_two(q: Asked, e: Expr, x: Expr, a: Expr, b: Expr, list: Seq
         !(x.says is Star),
         !guessed(q, x),
         list.len() == 2,
+        !list[0].tabled && !list[1].tabled,
         value(q, a) == just(list[0].value),
         value(q, b) == just(list[1].value),
         type_of(q, a) == list[0].ty,
@@ -626,7 +627,7 @@ proof fn lemma_among_two(q: Asked, e: Expr, x: Expr, a: Expr, b: Expr, list: Seq
     let fates = seq![Ok::<Value, Stop>(list[0].value), Ok::<Value, Stop>(list[1].value)];
     assert(kinds =~= seq![(list[0].ty, true), (list[1].ty, true)]);
     assert(values =~= seq![just(list[0].value), just(list[1].value)]);
-    assert(spread_all(fates, kinds) matches Ok(all) && all =~= list) by {
+    assert(spread_all(fates, kinds, false) matches Ok(all) && all =~= list) by {
         assert(fates.drop_last() =~= seq![fates[0]]);
         assert(kinds.drop_last() =~= seq![kinds[0]]);
         assert(fates.drop_last().drop_last() =~= Seq::<Fate<Value>>::empty());
@@ -663,18 +664,19 @@ proof fn lemma_listed_members(values: Seq<Comes>, kinds: Seq<(Type, bool)>, fate
             0 <= i < values.len() ==> (#[trigger] values[i](f) <==> f == fates[i]),
     ensures
         super::texts::listed_members(values, kinds) == (|m: Fate<Seq<Member>>|
-            m == spread_all(fates, kinds)),
+            m == spread_all(fates, kinds, false)),
 {
     let said = super::texts::listed_members(values, kinds);
-    let exactly = |m: Fate<Seq<Member>>| m == spread_all(fates, kinds);
+    let exactly = |m: Fate<Seq<Member>>| m == spread_all(fates, kinds, false);
     assert(said =~= exactly) by {
         assert forall|m: Fate<Seq<Member>>| #[trigger] said(m) implies exactly(m) by {
             let others = choose|others: Seq<Fate<Value>>|
-                #![trigger spread_all(others, kinds)]
+                #![trigger spread_all(others, kinds, false)]
                 others.len() == values.len() && (forall|i: int|
                     0 <= i < values.len() ==> (#[trigger] values[i])(others[i])) && m == spread_all(
                     others,
                     kinds,
+                    false,
                 );
             assert forall|i: int| 0 <= i < fates.len() implies others[i] == fates[i] by {
                 assert(values[i](others[i]));
@@ -685,7 +687,7 @@ proof fn lemma_listed_members(values: Seq<Comes>, kinds: Seq<(Type, bool)>, fate
             assert forall|i: int| 0 <= i < values.len() implies (#[trigger] values[i])(
                 fates[i],
             ) by {}
-            assert(m == spread_all(fates, kinds));
+            assert(m == spread_all(fates, kinds, false));
         }
     }
 }
@@ -722,8 +724,8 @@ proof fn lemma_in_numbers(q: Asked, e: Expr, x: Expr, five: Expr, nine: Expr)
     lemma_literal(q, five, Constant::Int(5), Type::Long, Value::Int(5));
     lemma_literal(q, nine, Constant::Int(9), Type::Long, Value::Int(9));
     let list = seq![
-        Member { value: Value::Int(5), ty: Type::Long, written: true },
-        Member { value: Value::Int(9), ty: Type::Long, written: true },
+        Member { value: Value::Int(5), ty: Type::Long, written: true, tabled: false },
+        Member { value: Value::Int(9), ty: Type::Long, written: true, tabled: false },
     ];
     lemma_among_two(q, e, x, five, nine, list);
     lemma_compared(q, "=="@, Value::Int(9), Type::Long, Value::Int(5), Type::Long);
@@ -768,8 +770,8 @@ proof fn lemma_in_texts(
     lemma_literal(q, empty, b, Type::Str, Value::Str(Seq::empty()));
     let none = Seq::<char>::empty();
     let list = seq![
-        Member { value: Value::Str(word), ty: Type::Str, written: true },
-        Member { value: Value::Str(none), ty: Type::Str, written: true },
+        Member { value: Value::Str(word), ty: Type::Str, written: true, tabled: false },
+        Member { value: Value::Str(none), ty: Type::Str, written: true, tabled: false },
     ];
     lemma_among_two(q, e, x, admin, empty, list);
     lemma_compared(q, "=="@, Value::Str(none), Type::Str, Value::Str(word), Type::Str);
@@ -2033,7 +2035,7 @@ proof fn lemma_real_beside_long_is_cut(q: Asked, bits: u64)
 proof fn lemma_in_any_case_of_a_number(q: Asked)
     ensures
         ({
-            let m = Member { value: Value::Int(5), ty: Type::Long, written: true };
+            let m = Member { value: Value::Int(5), ty: Type::Long, written: true, tabled: false };
             let may = folded_member(q, just(Value::Int(5)), Type::Long, None, m);
             may(Ok(Truth::True)) && !may(Ok(Truth::False))
         }),
@@ -2048,7 +2050,7 @@ proof fn lemma_in_any_case_of_a_number(q: Asked)
 proof fn lemma_null_of_a_dynamic_is_no_text(q: Asked)
     ensures
         ({
-            let m = Member { value: Value::Missing, ty: Type::Dyn, written: true };
+            let m = Member { value: Value::Missing, ty: Type::Dyn, written: true, tabled: false };
             let empty = Value::Str(Seq::empty());
             let column = equals_member(q, just(empty), Type::Str, None, m);
             let written = equals_member(q, just(empty), Type::Str, Some(empty), m);
@@ -2064,7 +2066,12 @@ proof fn lemma_null_of_a_dynamic_is_no_text(q: Asked)
 proof fn lemma_bool_member_is_capitalised(q: Asked)
     ensures
         ({
-            let m = Member { value: Value::Bool(true), ty: Type::Dyn, written: true };
+            let m = Member {
+                value: Value::Bool(true),
+                ty: Type::Dyn,
+                written: true,
+                tabled: false,
+            };
             let may = equals_member(q, just(Value::Str("true"@)), Type::Str, None, m);
             may(Ok(Truth::False)) && !may(Ok(Truth::True))
         }),
@@ -2485,7 +2492,12 @@ proof fn lemma_no_guid_is_dropped(q: Asked)
         ),
     ensures
         ({
-            let m = Member { value: Value::Str(Seq::empty()), ty: Type::Str, written: true };
+            let m = Member {
+                value: Value::Str(Seq::empty()),
+                ty: Type::Str,
+                written: true,
+                tabled: false,
+            };
             let may = equals_member(q, just(Value::Missing), Type::Guid, None, m);
             may(Ok(Truth::False)) && !may(Ok(Truth::Unknown))
         }),
@@ -2514,7 +2526,7 @@ proof fn lemma_null_guid_beside_a_string(q: Asked)
     ensures
         ({
             let empty = Value::Str(Seq::empty());
-            let m = Member { value: Value::Missing, ty: Type::Guid, written: true };
+            let m = Member { value: Value::Missing, ty: Type::Guid, written: true, tabled: false };
             &&& !equals_member(q, just(empty), Type::Str, None, m)(Ok(Truth::True))
             &&& !compared(q, "=="@, just(empty), Type::Str, just(Value::Missing), Type::Guid)(
                 Ok(Truth::False),
@@ -2530,6 +2542,26 @@ proof fn lemma_null_guid_beside_a_string(q: Asked)
     let empty = Value::Str(Seq::empty());
     assert(converted(q, just(Value::Missing), Type::Guid, Type::Str) =~= just(empty));
     lemma_compared(q, "=="@, empty, Type::Str, empty, Type::Str);
+}
+
+/// A null is not in a table's null of a typed column, and of a table's
+/// `dynamic(null)` nobody can say.
+proof fn lemma_null_in_a_table(q: Asked)
+    ensures
+        ({
+            let null = seq![Ok::<Value, Stop>(Value::Missing)];
+            let typed = spread_all(null, seq![(Type::Long, false)], true);
+            let loose = spread_all(null, seq![(Type::Dyn, false)], true);
+            &&& typed matches Ok(t) && t.len() == 1 && tabled_null(t[0])
+            &&& loose matches Ok(l) && l.len() == 1 && !tabled_null(l[0])
+            &&& !equals_member(q, just(Value::Missing), Type::Long, None, typed->Ok_0[0])(
+                Ok(Truth::Unknown),
+            )
+        }),
+{
+    reveal_with_fuel(spread_all, 2);
+    let null = seq![Ok::<Value, Stop>(Value::Missing)];
+    assert(null.drop_last() =~= Seq::<Fate<Value>>::empty());
 }
 
 } // verus!

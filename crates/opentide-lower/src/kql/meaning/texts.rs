@@ -321,6 +321,15 @@ pub(in crate::kql) ghost struct Member {
     pub(in crate::kql) ty: Type,
     /// Whether the query itself settles it, as no row of a table does.
     pub(in crate::kql) written: bool,
+    /// Whether a table gave it, as a value of its column or as an element of a
+    /// list there. A `dynamic(null)` that a row holds as it is does not count.
+    pub(in crate::kql) tabled: bool,
+}
+
+/// Whether a member is a null of a table that equals nothing, not even a null:
+/// `in` it is false. An absent `string` is "", no null.
+pub(in crate::kql) open spec fn tabled_null(m: Member) -> bool {
+    m.tabled && m.value is Missing && m.ty != Type::Str
 }
 
 /// The outcomes of what a set holds.
@@ -358,16 +367,18 @@ pub(in crate::kql) open spec fn flat_of(items: Seq<Value>, n: nat) -> Seq<Value>
 
 /// The members of some outcomes: "`in` its elements" of a `dynamic` list, any
 /// other value itself. As measured, the elements of a list in that list too. The first stop stops them all. `of` has the type of each
-/// and whether the query writes it.
-pub(in crate::kql) open spec fn spread_all(fates: Seq<Fate<Value>>, of: Seq<(Type, bool)>) -> Fate<
-    Seq<Member>,
->
+/// and whether the query writes it; `tabled` where a table holds them.
+pub(in crate::kql) open spec fn spread_all(
+    fates: Seq<Fate<Value>>,
+    of: Seq<(Type, bool)>,
+    tabled: bool,
+) -> Fate<Seq<Member>>
     decreases fates.len(),
 {
     if fates.len() == 0 || fates.len() != of.len() {
         Ok(Seq::empty())
     } else {
-        match spread_all(fates.drop_last(), of.drop_last()) {
+        match spread_all(fates.drop_last(), of.drop_last(), tabled) {
             Err(stop) => Err(stop),
             Ok(before) => match fates.last() {
                 Err(stop) => Err(stop),
@@ -376,10 +387,17 @@ pub(in crate::kql) open spec fn spread_all(fates: Seq<Fate<Value>>, of: Seq<(Typ
                     Ok(
                         if loose(ty) && v is List {
                             before + flat(v).map_values(
-                                |x: Value| Member { value: x, ty: Type::Dyn, written },
+                                |x: Value| Member { value: x, ty: Type::Dyn, written, tabled },
                             )
                         } else {
-                            before.push(Member { value: v, ty, written })
+                            before.push(
+                                Member {
+                                    value: v,
+                                    ty,
+                                    written,
+                                    tabled: tabled && !(ty == Type::Dyn && v is Missing),
+                                },
+                            )
                         },
                     )
                 },
@@ -402,6 +420,7 @@ pub(in crate::kql) open spec fn column_members(t: Tabled) -> Members {
                             ),
                     ),
                     Seq::new(rows.len(), |i: int| (t.columns[0].1, false)),
+                    true,
                 ),
             }
 }
@@ -414,11 +433,12 @@ pub(in crate::kql) open spec fn listed_members(
 ) -> Members {
     |m: Fate<Seq<Member>>|
         exists|fates: Seq<Fate<Value>>|
-            #![trigger spread_all(fates, kinds)]
+            #![trigger spread_all(fates, kinds, false)]
             fates.len() == values.len() && (forall|i: int|
                 0 <= i < values.len() ==> (#[trigger] values[i])(fates[i])) && m == spread_all(
                 fates,
                 kinds,
+                false,
             )
 }
 
@@ -471,7 +491,12 @@ pub(in crate::kql) open spec fn equals_member(
     lc: Option<Value>,
     m: Member,
 ) -> May {
-    if null_member(tl, m) {
+    if tabled_null(m) {
+        // Of a column of no known type it may also be a `dynamic(null)`.
+        |t: Fate<Truth>|
+            t == Ok::<Truth, Stop>(Truth::False) || m.ty == Type::Unknown && !null_member(tl, m)
+                && compared_to(q, "=="@, left, tl, just(m.value), m.ty, None)(t)
+    } else if null_member(tl, m) {
         null_said(lc)
     } else if text_beside_guid(tl, m) {
         test_of(
@@ -511,7 +536,9 @@ pub(in crate::kql) open spec fn folded_member(
     m: Member,
 ) -> May {
     let folded = on_text(q, "=~"@, left, tl, just(m.value), m.ty, needle_of(m));
-    if null_member(tl, m) {
+    if tabled_null(m) {
+        equals_member(q, left, tl, lc, m)
+    } else if null_member(tl, m) {
         null_said(lc)
     } else if tl == Type::Str || tl == Type::Dyn {
         folded
