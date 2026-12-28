@@ -359,6 +359,37 @@ fn a_word_of_the_window_is_never_a_field() {
     }
 }
 
+/// `_indextime` is the time an event was indexed until a stage sets it or takes it away, and never in
+/// rows that are no events.
+#[test]
+fn an_indextime_that_is_no_longer_the_events_own_is_a_column() {
+    let arrived = |query: &str| {
+        let lowered = lower(query, &Context::default()).unwrap();
+        assert!(lowered.gave_up.is_none(), "{query}");
+        lowered.module.write().contains("\"field\":\"$arrived\"")
+    };
+    for query in [
+        "index=a | eval _indextime=5 | spath | where _indextime=5",
+        "index=a | fields - _indextime | spath | where _indextime=5",
+        "index=a | fields - _indextime | transaction h | where _indextime=5",
+        "index=a | fields - _indextime | join type=left h [ search index=b | fields h, x ] | where _indextime=5",
+        "| inputlookup t where _indextime=5",
+        "| inputlookup t | where _indextime=5",
+    ] {
+        assert!(!arrived(query), "{query}");
+    }
+    for query in [
+        "index=a | where _indextime=5",
+        "index=a | spath | where _indextime=5",
+        "index=a | join type=left h [ search index=b | fields h, x ] | where _indextime=5",
+        "index=a | append [ search index=b ] | where _indextime=5",
+        "index=a | append [ makeresults ] | where _indextime=5",
+        "index=a | append [ makeresults | eval _indextime=4 ] | where _indextime=5",
+    ] {
+        assert!(arrived(query), "{query}");
+    }
+}
+
 /// The last node of a search's module.
 fn last_node(search: &str) -> serde_json::Value {
     let lowered = lower(search, &Context::default()).unwrap_or_else(|e| panic!("{search}: {e}"));
