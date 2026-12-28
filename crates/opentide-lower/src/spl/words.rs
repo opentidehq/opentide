@@ -893,11 +893,18 @@ pub open spec fn clear_of_codes(on: On, case: Case, v: Text, front: bool, behind
         ) ==> terms::indexed_too(fold(case, s), v, front, behind)))
 }
 
+/// `_raw` is a text of the event: no element of a list has its name and it holds no time. A
+/// search command reads the events as they are indexed, so this is taken for granted.
+pub open spec fn raw_is_text(on: On) -> bool {
+    &&& !on.cols.elements.contains_key("_raw"@)
+    &&& !(known_of(on.cols, "_raw"@).kind is Time)
+}
+
 /// What a test of words takes for granted of the event and the module.
 pub open spec fn heard_words(on: On, w: World, of: Text, case: Case) -> bool {
     &&& admits(w.module, w.env)
     &&& declared(on.own)
-    &&& !(known_of(on.cols, "_raw"@).kind is Time)
+    &&& raw_is_text(on)
     &&& clear_of_codes(
         on,
         case,
@@ -920,8 +927,7 @@ pub open spec fn words_hold(on: On, of: Text, large: bool, case: Case) -> bool {
 proof fn lemma_in_raw(on: On, w: World, at: Scope, case: Case, so: spec_fn(Text) -> bool)
     requires
         crate::spl::held::fits(on, w, at),
-        !on.cols.elements.contains_key("_raw"@),
-        !(known_of(on.cols, "_raw"@).kind is Time),
+        raw_is_text(on),
     ensures
         ({
             let all = listed(one(field(on, "_raw"@)));
@@ -1439,7 +1445,7 @@ verus! {
 pub(super) open spec fn heard_directive(on: On, w: World, of: Directive) -> bool {
     &&& admits(w.module, w.env)
     &&& declared(on.own)
-    &&& !(known_of(on.cols, "_raw"@).kind is Time)
+    &&& raw_is_text(on)
     &&& of.inside matches Some(inside) ==> {
         let held = terms::unescaped(terms::unquoted(inside@));
         &&& heard_words(
@@ -1894,7 +1900,7 @@ proof fn lemma_box_branch(
                 boxed_words(u, of, case),
             ),
         forall|on: On, w: World, at: Scope|
-            me.fits(table, on, w, at) ==> #[trigger] worth(w, raw, at, field(on, "_raw"@)),
+            me.fits(table, on, w, at) && raw_is_text(on) ==> #[trigger] worth(w, raw, at, field(on, "_raw"@)),
         large ==> !terms::has_blank(terms::between_stars(of)),
         terms::between_stars(of).len() > 0,
         wild(terms::between_stars(of)) || terms::star_before(of) && terms::star_behind(of) && (
@@ -1942,8 +1948,7 @@ proof fn lemma_contains_branch(
     requires
         text_asked(r.formal(), raw.formal(), of.subrange(lo, hi), case),
         forall|on: On, w: World, at: Scope|
-            me.fits(table, on, w, at) ==> #[trigger] worth(w, raw, at, field(on, "_raw"@)),
-        !me.elements().contains_key("_raw"@),
+            me.fits(table, on, w, at) && raw_is_text(on) ==> #[trigger] worth(w, raw, at, field(on, "_raw"@)),
         case is Exact || case is Ascii,
         large ==> case is Ascii,
         stars_end(of, lo, hi),
@@ -2045,8 +2050,7 @@ proof fn lemma_words_branch(
     requires
         cut_asked(r.formal(), raw.formal(), of.subrange(lo, hi), case, cut, part),
         forall|on: On, w: World, at: Scope|
-            me.fits(table, on, w, at) ==> #[trigger] worth(w, raw, at, field(on, "_raw"@)),
-        !me.elements().contains_key("_raw"@),
+            me.fits(table, on, w, at) && raw_is_text(on) ==> #[trigger] worth(w, raw, at, field(on, "_raw"@)),
         case is Exact || case is Ascii,
         large ==> case is Ascii,
         stars_end(of, lo, hi),
@@ -2129,8 +2133,7 @@ proof fn lemma_contains_test(
         worth(w, raw, at, field(on, "_raw"@)),
         worth(w, given, at, Value::Str(of.subrange(lo, hi))),
         crate::spl::held::fits(on, w, at),
-        !on.cols.elements.contains_key("_raw"@),
-        !(known_of(on.cols, "_raw"@).kind is Time),
+        raw_is_text(on),
         case is Exact || case is Ascii,
         large ==> case is Ascii,
         stars_end(of, lo, hi),
@@ -2199,8 +2202,7 @@ proof fn lemma_word_test(
         worth(w, raw, at, field(on, "_raw"@)),
         worth(w, given, at, Value::Str(of.subrange(lo, hi))),
         crate::spl::held::fits(on, w, at),
-        !on.cols.elements.contains_key("_raw"@),
-        !(known_of(on.cols, "_raw"@).kind is Time),
+        raw_is_text(on),
         case is Exact || case is Ascii,
         large ==> case is Ascii,
         stars_end(of, lo, hi),
@@ -2865,17 +2867,15 @@ impl Lowering<'_> {
 
     /// What the search looks for words in.
     #[verus_spec(r =>
-        requires
-            !self.elements().contains_key("_raw"@),
         ensures
             plainly(r.formal()),
             forall|on: On, w: World, at: Scope|
-                self.fits(*table, on, w, at) ==> #[trigger] worth(w, r, at, field(on, "_raw"@)),
+                self.fits(*table, on, w, at) && raw_is_text(on) ==> #[trigger] worth(w, r, at, field(on, "_raw"@)),
     )]
     fn raw_of(&self, table: &Table) -> Term {
         let read = table.read("_raw");
         proof! {
-            assert forall|on: On, w: World, at: Scope| self.fits(*table, on, w, at) implies
+            assert forall|on: On, w: World, at: Scope| self.fits(*table, on, w, at) && raw_is_text(on) implies
                 #[trigger] worth(w, read, at, field(on, "_raw"@)) by {
                 assert(!on.cols.elements.contains_key("_raw"@));
                 let place = crate::spl::meaning::place_of(table.layout(Map::empty()), "_raw"@);
@@ -2963,7 +2963,6 @@ impl Lowering<'_> {
     /// Words of the event's text.
     #[verus_spec(r =>
         requires
-            !old(self).elements().contains_key("_raw"@),
             large ==> case is Ascii && terms::has_minor(of@) && !terms::has_major(of@),
             case is Exact || case is Ascii,
         ensures
@@ -3003,7 +3002,7 @@ impl Lowering<'_> {
     #[verus_spec(r =>
         requires
             forall|on: On, w: World, at: Scope|
-                old(self).fits(*table, on, w, at) ==> #[trigger] worth(
+                old(self).fits(*table, on, w, at) && raw_is_text(on) ==> #[trigger] worth(
                     w,
                     read,
                     at,
@@ -3042,9 +3041,8 @@ impl Lowering<'_> {
     /// What is no box of [`Lowering::words`]: the text as it is, or words cut one way.
     #[verus_spec(r =>
         requires
-            !old(self).elements().contains_key("_raw"@),
             forall|on: On, w: World, at: Scope|
-                old(self).fits(*table, on, w, at) ==> #[trigger] worth(
+                old(self).fits(*table, on, w, at) && raw_is_text(on) ==> #[trigger] worth(
                     w,
                     read,
                     at,
@@ -3135,7 +3133,6 @@ impl Lowering<'_> {
     /// `TERM(x)` and `CASE(x)`.
     #[verus_spec(r =>
         requires
-            !old(self).elements().contains_key("_raw"@),
         ensures
             final(self).same_but_cuts(*old(self)),
             forall|on: On, w: World, at: Scope|
