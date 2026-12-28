@@ -16,7 +16,7 @@ use crate::told::sequences::lemma_each_row_is;
 #[cfg(verus_keep_ghost)]
 use crate::told::windowed::{gathered, values_of};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Scope, Stop, Table, each, each_row};
+use opentide_semantics::env::{Scope, Stop, Table, both, each, each_row};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::sorted;
 #[cfg(verus_keep_ghost)]
@@ -86,19 +86,16 @@ pub proof fn lemma_keyed_entries(
         {
             let t = table[i];
             let here = |n: nat| at.part(n).on(i as nat, t.row);
-            match (
-                row_keys(keyed, here(0)),
-                place_of(s.order, here(1)),
+            match both(
+                both(row_keys(keyed, here(0)), place_of(s.order, here(1))),
                 if s.order.len() > 0 {
                     (s.order[0].term)(here(2))
                 } else {
                     Ok(Value::Missing)
                 },
             ) {
-                (Err(stop), _, _) => Err(stop),
-                (_, Err(stop), _) => Err(stop),
-                (_, _, Err(stop)) => Err(stop),
-                (Ok(keys), Ok(place), Ok(time)) => Ok(
+                Err(stop) => Err(stop),
+                Ok(((keys, place), time)) => Ok(
                     keys.map_values(
                         |k: RowKey|
                             Entry {
