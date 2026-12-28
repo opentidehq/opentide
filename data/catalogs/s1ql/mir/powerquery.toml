@@ -74,6 +74,10 @@ reason = "A table of a CSV file holds texts, and no page says whether a number o
 name = "wildcard-key-case"
 reason = "No page says whether a =:wildcard key of a lookup ignores letter case."
 
+[[open]]
+name = "no-array"
+reason = "No page says whether array_match_any and array_match_all of a field that is not there are null or false."
+
 [[row]]
 of = "shortcut"
 names = ["cmdline", "dns", "filepath", "hash", "ip", "md5", "name", "sha1", "sha256", "storylineid", "uid", "username"]
@@ -364,7 +368,7 @@ source = "https://app.scalyr.com/help/power-queries#arrayfx"
 [[row]]
 of = "array"
 names = ["array_to_json"]
-code = "to_json"
+code = "to_json of the list; what has one element is a list too"
 status = "documented"
 source = "https://app.scalyr.com/help/power-queries#arrayfx"
 
@@ -406,14 +410,14 @@ source = "https://app.scalyr.com/help/power-queries#arrayfx"
 [[row]]
 of = "array"
 names = ["sum", "mean", "min", "max", "array_sum", "array_mean", "array_min", "array_max"]
-code = "over the numbers of the list, NaN where one is no number"
+code = "over the numbers of the list, NaN where one is no number, a text of digits too; of a sum nulls are left out, and the sum of none is 0"
 status = "documented"
 source = "https://app.scalyr.com/help/power-queries#arrayfx"
 
 [[row]]
 of = "array"
 names = ["get", "array_get"]
-code = "the element at a place, from the end where negative"
+code = "the element at a place, from the end where negative; a computed place is a whole number, its fraction cut, which no page says"
 status = "documented"
 source = "https://app.scalyr.com/help/power-queries#arrayfx"
 
@@ -427,7 +431,7 @@ source = "https://app.scalyr.com/help/power-queries#arrayfx"
 [[row]]
 of = "array"
 names = ["concat", "intersect", "array_concat", "array_intersect"]
-code = "the lists put together, or the elements in both"
+code = "the lists put together, or the elements in both; a list of a module holds no null, so nulls are left out"
 status = "documented"
 source = "https://app.scalyr.com/help/power-queries#arrayfx"
 
@@ -448,7 +452,7 @@ source = "https://app.scalyr.com/help/power-queries#arrayfx"
 [[row]]
 of = "array"
 names = ["map", "filter", "match_any", "match_all", "array_map", "array_filter", "array_match_any", "array_match_all"]
-code = "the function of one element applied to each; one inside another is a box"
+code = "the function of one element applied to each; one inside another is a box, and so is a map whose function gives null for an element"
 status = "documented"
 source = "https://app.scalyr.com/help/power-queries#arrayfx"
 
