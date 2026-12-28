@@ -268,7 +268,7 @@ impl Work<'_, '_> {
                 let keys: Vec<&str> = by.iter().chain(&term.by).map(name_of).collect();
                 let events = term.events.as_ref();
                 events.is_some_and(|e| e.category.is_some() && keys.contains(&self.category()))
-                    || conjuncts(events)
+                    || conjuncts(term)
                         .into_iter()
                         .any(|part| is_shared(part, &keys))
             })

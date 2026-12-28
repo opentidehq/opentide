@@ -14,7 +14,6 @@ use opentide_semantics::module as means;
 use opentide_semantics::text::decimal;
 use vstd::prelude::*;
 
-use super::condition::fields_in;
 #[cfg(verus_keep_ghost)]
 use super::meaning::column_of;
 #[cfg(verus_keep_ghost)]
@@ -22,7 +21,7 @@ use super::nodes::{
     apart_from, apart_from_one, held, is_apart_from, is_same_time, lemma_apart, lemma_order_said,
     lemma_side_gives, name_of_step, order_said, row_at, tells_always, tie_column, time_column,
 };
-use super::parts::{alternative, conjuncts};
+use super::parts::{asked_place, conjuncts, is_same};
 use super::{Work, in_category};
 use crate::esql::value::stored;
 #[cfg(verus_keep_ghost)]
@@ -373,7 +372,7 @@ impl Work<'_, '_> {
             if let Some(Some(own)) = by.names.get(of.place) {
                 // What the step asks itself is not asked again.
                 let mine = |one: &KeyAsked<'_>| {
-                    one.step == step && one.place == of.place && one.part.same(of.part)
+                    one.step == step && one.place == of.place && is_same(one.part, of.part)
                 };
                 if asked.iter().any(mine) {
                     continue;
@@ -427,26 +426,17 @@ pub(super) fn of_keys<'e>(terms: &'e [Written], keys: &[By]) -> Vec<KeyAsked<'e>
         if term.missing {
             continue;
         }
-        for part in conjuncts(term.events.as_ref()) {
-            // What has an `or` is asked of its own step only.
-            if alternative(part) {
-                continue;
+        for part in conjuncts(term) {
+            if let Some(place) = asked_place(part, &by.names)
+                && let Some(Some(name)) = by.names.get(place)
+            {
+                all.push(KeyAsked {
+                    step,
+                    place,
+                    name: name.clone(),
+                    part,
+                });
             }
-            let fields = fields_in(part);
-            let place_of = |name: &String| by.names.iter().position(|n| n.as_ref() == Some(name));
-            if fields.iter().any(|(name, _)| place_of(name).is_none()) {
-                continue;
-            }
-            let Some((name, _)) = fields.first() else {
-                continue;
-            };
-            let place = place_of(name);
-            all.extend(place.map(|place| KeyAsked {
-                step,
-                place,
-                name: name.clone(),
-                part,
-            }));
         }
     }
     all

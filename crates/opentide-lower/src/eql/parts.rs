@@ -5,18 +5,76 @@
 use std::collections::BTreeSet;
 
 use opentide_eql::reading::{Events, Expr, How, Says, Sign, Term as Written};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Text;
+use vstd::prelude::*;
 
 use super::condition::{Settled, fields_in, literal_of, settled};
+#[cfg(verus_keep_ghost)]
+use super::meaning::steps::{bare, fields_of, is_asked, is_rewritten_part, parts_of, place};
 use super::value::{Literal, wild};
 
-/// The parts of a step's condition that `and` joins.
+verus! {
+
+/// The fields some keys are; no text for a key that is none.
+pub(super) open(super) spec fn named(names: Seq<Option<String>>) -> Seq<Text> {
+    names.map_values(
+        |name: Option<String>|
+            match name {
+                Some(name) => name@,
+                None => Seq::empty(),
+            },
+    )
+}
+
+} // verus!
+/// The parts of a step's condition that `and` joins, each as written.
 // unproved(pending #5241)
-pub(super) fn conjuncts(events: Option<&Events>) -> Vec<&Expr> {
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r@.len() == parts_of(*term).len(),
+        forall|i: int| 0 <= i < r@.len() ==> *#[trigger] r@[i] == parts_of(*term)[i].2,
+)]
+pub(super) fn conjuncts(term: &Written) -> Vec<&Expr> {
     let mut all = Vec::new();
-    if let Some(condition) = events.and_then(|e| e.condition.as_ref()) {
+    if let Some(condition) = term.events.as_ref().and_then(|e| e.condition.as_ref()) {
         gather_conjuncts(condition, &mut all);
     }
     all
+}
+
+/// The place of the key that a part of a step's condition names first, where the other steps
+/// are asked the part too: it names keys alone and has no `or`.
+// unproved(pending #5241)
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        ({
+            let (core, keys) = (bare(*part).0, named(names@));
+            (forall|i: int| 0 <= i < names@.len() ==> #[trigger] names@[i] is Some)
+                && !is_rewritten_part(core, keys) ==> {
+                &&& r is Some <==> is_asked(core, keys)
+                &&& r matches Some(p) ==> p < names@.len() && p == place(keys, fields_of(core)[0])
+            }
+        }),
+)]
+pub(super) fn asked_place(part: &Expr, names: &[Option<String>]) -> Option<usize> {
+    let place_of = |name: &String| names.iter().position(|n| n.as_ref() == Some(name));
+    let fields = fields_in(part);
+    // What has an `or` is asked of its own step only.
+    if alternative(part) || fields.iter().any(|(name, _)| place_of(name).is_none()) {
+        return None;
+    }
+    place_of(&fields.first()?.0)
+}
+
+/// Whether two expressions are written alike, wherever each stands.
+// unproved(pending #5241)
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r == super::written::is_written_as(*one, *other))]
+pub(super) fn is_same(one: &Expr, other: &Expr) -> bool {
+    one.same(other)
 }
 
 /// Adds the parts of a condition that `and` joins, also those of a part, each as written.
