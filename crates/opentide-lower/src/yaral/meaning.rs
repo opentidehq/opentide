@@ -46,7 +46,9 @@ verus! {
 
 /// How deep a part may be in a condition or a value: a limit of ours, not the
 /// vendor's. What is deeper is a box.
-pub spec const DEPTH: nat = 10;
+pub open spec fn depth_limit() -> nat {
+    10
+}
 
 /// The text of the query at a place, which a box is told.
 pub uninterp spec fn source_at(query: Text, at: ByteSpan) -> Text;
@@ -100,69 +102,11 @@ pub open spec fn told(q: Asked, part: Part) -> Seq<Value>
             Kind::Field(path) => seq![Value::List(whole(q, path))],
             _ => Seq::empty(),
         },
-        Kind::And(parts) => Seq::new(
-            parts@.len(),
-            |i: int|
-                if 0 <= i < parts@.len() {
-                    told(q, parts@[i])
-                } else {
-                    Seq::empty()
-                },
-        ).flatten(),
-        Kind::Or(parts) => Seq::new(
-            parts@.len(),
-            |i: int|
-                if 0 <= i < parts@.len() {
-                    told(q, parts@[i])
-                } else {
-                    Seq::empty()
-                },
-        ).flatten(),
-        Kind::Of(_, parts) => Seq::new(
-            parts@.len(),
-            |i: int|
-                if 0 <= i < parts@.len() {
-                    told(q, parts@[i])
-                } else {
-                    Seq::empty()
-                },
-        ).flatten(),
-        Kind::If(parts) => Seq::new(
-            parts@.len(),
-            |i: int|
-                if 0 <= i < parts@.len() {
-                    told(q, parts@[i])
-                } else {
-                    Seq::empty()
-                },
-        ).flatten(),
-        Kind::Array(parts) => Seq::new(
-            parts@.len(),
-            |i: int|
-                if 0 <= i < parts@.len() {
-                    told(q, parts@[i])
-                } else {
-                    Seq::empty()
-                },
-        ).flatten(),
-        Kind::Broken(parts) => Seq::new(
-            parts@.len(),
-            |i: int|
-                if 0 <= i < parts@.len() {
-                    told(q, parts@[i])
-                } else {
-                    Seq::empty()
-                },
-        ).flatten(),
-        Kind::Deep(parts, _) => Seq::new(
-            parts@.len(),
-            |i: int|
-                if 0 <= i < parts@.len() {
-                    told(q, parts@[i])
-                } else {
-                    Seq::empty()
-                },
-        ).flatten(),
+        Kind::And(parts) | Kind::Or(parts) | Kind::Of(_, parts) | Kind::If(parts) => told_list(
+            q,
+            parts@,
+        ),
+        Kind::Array(parts) | Kind::Broken(parts) | Kind::Deep(parts, _) => told_list(q, parts@),
         Kind::Not(of) => told(q, *of),
         Kind::Minus(of) => told(q, *of),
         Kind::Compare(a, _, b, _) => told(q, *a) + told(q, *b),
@@ -202,6 +146,21 @@ pub open spec fn told(q: Asked, part: Part) -> Seq<Value>
         ).flatten(),
         _ => Seq::empty(),
     }
+}
+
+/// What each of several parts reads, in their order.
+pub open spec fn told_list(q: Asked, parts: Seq<Part>) -> Seq<Value>
+    decreases parts,
+{
+    Seq::new(
+        parts.len(),
+        |i: int|
+            if 0 <= i < parts.len() {
+                told(q, parts[i])
+            } else {
+                Seq::empty()
+            },
+    ).flatten()
 }
 
 /// The module's box for a part: the vendor's own answer, told what the part
@@ -248,17 +207,24 @@ pub open spec fn eaches(part: Part) -> Seq<Part>
                 },
         ).flatten(),
         Kind::Minus(of) => eaches(*of),
-        Kind::Array(parts) => Seq::new(
-            parts@.len(),
-            |i: int|
-                if 0 <= i < parts@.len() {
-                    eaches(parts@[i])
-                } else {
-                    Seq::empty()
-                },
-        ).flatten(),
+        Kind::Array(parts) => eaches_list(parts@),
         _ => Seq::empty(),
     }
+}
+
+/// The `any` and `all` of several parts, in their order.
+pub open spec fn eaches_list(parts: Seq<Part>) -> Seq<Part>
+    decreases parts,
+{
+    Seq::new(
+        parts.len(),
+        |i: int|
+            if 0 <= i < parts.len() {
+                eaches(parts[i])
+            } else {
+                Seq::empty()
+            },
+    ).flatten()
 }
 
 /// The `any` and `all` of one test.
@@ -533,7 +499,7 @@ pub open spec fn enough(least: Least, found: nat, of: nat) -> bool {
 pub open spec fn holds(q: Asked, part: Part, depth: nat) -> bool
     decreases part, 5nat,
 {
-    if depth >= DEPTH {
+    if depth >= depth_limit() {
         box_holds(q, part)
     } else {
         match part.is {
@@ -713,7 +679,7 @@ pub open spec fn value_in(q: Asked, part: Part, depth: nat, bound: Option<Value>
         q.totals[part.at]
     } else if is_boolean(part.is) {
         Value::Bool(holds(q, part, depth))
-    } else if depth >= DEPTH {
+    } else if depth >= depth_limit() {
         boxed(q, part)
     } else {
         leaf(q, part, depth, bound)

@@ -719,7 +719,7 @@ proof fn a_backslash_digit_is_a_group()
 /// Ten parts deep is past a limit of ours: the box answers.
 proof fn too_deep_is_a_box(q: Asked, part: Part)
     ensures
-        holds(q, part, DEPTH) == box_holds(q, part),
+        holds(q, part, depth_limit()) == box_holds(q, part),
 {
 }
 
