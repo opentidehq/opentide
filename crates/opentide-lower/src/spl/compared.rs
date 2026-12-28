@@ -267,16 +267,37 @@ fn unlike(written: String) -> Option<String> {
     }
 }
 
-/// Whether a value without quotes ends in a backslash that no backslash is before,
-/// which only Splunk can say: `v=x\` finds neither `x` nor `x\`.
+/// Whether a value without quotes ends in a backslash that pairs with none, an odd
+/// number of them, which only Splunk can say: `v=x\` finds neither `x` nor `x\`.
 #[verus_spec(r =>
     ensures
         r == terms::loose_backslash(written@),
 )]
 pub(super) fn loose_backslash(written: &str) -> bool {
     let s = characters(written);
-    let n = s.len();
-    n > 0 && s[0] != '"' && s[n - 1] == '\\' && !(n > 1 && s[n - 2] == '\\')
+    if s.is_empty() || s[0] == '"' {
+        return false;
+    }
+    let mut at = s.len();
+    let mut odd = false;
+    proof! {
+        assert(s@.take(at as int) =~= s@);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= s@.len(),
+            (terms::backslashes_behind(written@) % 2 == 1)
+                == (odd != (terms::backslashes_behind(s@.take(at as int)) % 2 == 1)),
+        decreases at,
+    ))]
+    while at > 0 && s[at - 1] == '\\' {
+        proof! {
+            assert(s@.take(at as int).drop_last() =~= s@.take(at - 1));
+        }
+        at -= 1;
+        odd = !odd;
+    }
+    odd
 }
 
 /// `10.0.0.0/8`, `fe80::/10`.
@@ -3384,9 +3405,11 @@ mod tests {
     use super::{is_network, loose_backslash, unlike};
 
     #[test]
-    fn a_backslash_is_loose_where_none_is_before_it() {
+    fn a_backslash_is_loose_where_it_pairs_with_none() {
         assert!(loose_backslash("x\\"));
         assert!(!loose_backslash("x\\\\"));
+        assert!(loose_backslash("x\\\\\\"));
+        assert!(!loose_backslash(""));
         assert!(!loose_backslash("\"x\\"));
         assert!(!loose_backslash("x"));
     }
