@@ -14,10 +14,10 @@ use vstd::prelude::*;
 use super::Work;
 #[cfg(verus_keep_ghost)]
 use super::nodes::{
-    apart_from, around, held, is_apart_from, is_asked, is_same_time, lemma_asked_forbidden,
-    lemma_asked_only, lemma_asked_only_after, lemma_both_there, may_follow, name_of_step,
-    open_named, place_of, present_before, present_from, row_at, tells_always, tie_column,
-    time_column, where_of,
+    apart_from, around, held, is_apart_from, is_asked, is_numbered, is_same_time,
+    lemma_asked_forbidden, lemma_asked_only, lemma_asked_only_after, lemma_both_there,
+    lemma_numbered, may_follow, name_of_step, open_named, place_of, present_before, present_from,
+    row_at, tells_always, tie_column, time_column, where_of,
 };
 use super::parts::{conjuncts, is_shared, open_or, too_deep};
 use super::steps::{
@@ -525,13 +525,22 @@ fn but_for(events: Plan, one: Plan) -> Plan {
 }
 
 /// A step by its number, from 1, and how many times it stands.
-// unproved(pending #5241)
+#[verus_spec(r =>
+    requires
+        n < usize::MAX,
+    ensures
+        is_numbered(r.formal(), n as int, events.formal(), by@, runs),
+)]
 fn numbered(n: usize, events: Plan, by: Vec<Term>, runs: Option<i64>) -> Step {
-    let step = Step::new(&(n + 1).to_string(), events, by);
-    match runs {
+    proof_decl! { let ghost (input, keys) = (events.formal(), by@); }
+    let step = Step::new(&step_name(n + 1), events, by);
+    proof_decl! { let ghost first = step.formal(); }
+    let step = match runs {
         Some(runs) if runs > 1 => step.with("times", int(runs)),
         _ => step,
-    }
+    };
+    proof! { lemma_numbered(first, step.formal(), n as int, input, keys, runs); }
+    step
 }
 
 /// A sequence that ends before some events of its key.

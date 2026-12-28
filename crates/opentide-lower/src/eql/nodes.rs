@@ -5,9 +5,11 @@
 #[cfg(verus_keep_ghost)]
 use opentide_eql::reading::Term as Written;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::canonical::get;
+use opentide_semantics::canonical::{get, has_key, member};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Scope, Stop, each, taken};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::form;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
@@ -28,6 +30,12 @@ use opentide_semantics::value::{Record, Text, Value, column, one};
 use opentide_semantics::words::{Case, Dir, Elements, Place, StepTies};
 use vstd::prelude::*;
 
+/// The names of the members of a node, letter by letter.
+#[cfg(verus_keep_ghost)]
+macro_rules! letters {
+    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
+}
+
 #[cfg(verus_keep_ghost)]
 use super::Context;
 #[cfg(verus_keep_ghost)]
@@ -37,9 +45,12 @@ use crate::esql::value::doubled;
 #[cfg(verus_keep_ghost)]
 use crate::form::{Choice, Order, Predicate, Term, Value as _};
 #[cfg(verus_keep_ghost)]
-use crate::made::nodes::{lemma_order, lemma_order_key, says_order};
+use crate::made::nodes::{lemma_order, lemma_order_key, lemma_step_says, says_order, says_step};
 #[cfg(verus_keep_ghost)]
-use crate::made::{Reads as _, put_in, says, says_term};
+use crate::made::{
+    Reads as _, each as each_of, lemma_absent, lemma_under, put_in, says, says_plan, says_term,
+    terms_say,
+};
 #[cfg(verus_keep_ghost)]
 use crate::told::{
     alike, gives, lemma_all_tells, lemma_each, lemma_plain_gives, lemma_present_tells, plain,
@@ -140,6 +151,70 @@ pub open spec fn may_follow(time: Text, tie: Text, before: int, open: Text) -> H
             ||| there(held(at.row, tie)) && there(held(row_at(at, before), tie))
             ||| !second(w.env, open)
         }
+}
+
+// A step.
+/// How often a step stands for itself: what its `runs` says where that is more than once.
+pub open spec fn runs_of(runs: Option<i64>) -> nat {
+    match runs {
+        Some(n) => if n > 1 {
+            n as nat
+        } else {
+            1
+        },
+        None => 1,
+    }
+}
+
+/// Whether a draft is step `n` as it is numbered: its name, its events, its key, how often it
+/// stands where that is more than once, and nothing else.
+pub open spec fn is_numbered(
+    j: formal::Json,
+    n: int,
+    input: formal::Json,
+    by: Seq<Term>,
+    runs: Option<i64>,
+) -> bool {
+    &&& j is Object
+    &&& get(j, "name"@) == Some(formal::Json::Str(name_of_step(n)))
+    &&& get(j, "input"@) == Some(input)
+    &&& get(j, "by"@) == Some(each_of(by))
+    &&& get(j, "times"@) == match runs {
+        Some(runs) if runs > 1 => Some(formal::Json::Int(runs as int)),
+        _ => None,
+    }
+    &&& forall|k: Text|
+        k != "name"@ && k != "input"@ && k != "by"@ && k != "times"@ ==> #[trigger] get(j, k)
+            is None
+}
+
+/// Whether a step of the definition is step `n` of a sequence, `missing` or not.
+pub open spec fn is_step_said(
+    s: means::Step,
+    n: int,
+    input: formal::Json,
+    by: Seq<Term>,
+    runs: Option<i64>,
+    missing: bool,
+    holds: Option<Holds>,
+) -> bool {
+    &&& s.name == name_of_step(n)
+    &&& says_plan(input, *s.input)
+    &&& terms_say(each_of(by), s.by)
+    &&& match holds {
+        Some(holds) => s.condition matches Some(p) && forall|w: World, at: Scope| #[trigger]
+            holds(w, at) == holds(w, at) && tells(w, p, at, holds(w, at)),
+        None => s.condition is None,
+    }
+    &&& s.times == means::Choice::Set(runs_of(runs))
+    &&& s.within is None
+    &&& s.edge is None
+    &&& s.forbid == missing
+    &&& s.ties == if missing {
+        Some(means::Choice::Set(StepTies::Apart))
+    } else {
+        None
+    }
 }
 
 // The steps beside one.
@@ -521,6 +596,102 @@ pub proof fn lemma_asked_only_after(from: formal::Json, two: formal::Json, meets
     reveal_strlit("forbid");
     reveal_strlit("ties");
     assert("where"@[0] == 'w' && "forbid"@[0] == 'f' && "ties"@[0] == 't');
+}
+
+/// The members a new step has, with `times` put in where it stands more than once.
+pub proof fn lemma_numbered(
+    first: formal::Json,
+    r: formal::Json,
+    n: int,
+    input: formal::Json,
+    by: Seq<Term>,
+    runs: Option<i64>,
+)
+    requires
+        first == formal::Json::Object(
+            seq![
+                ("name"@, formal::Json::Str(name_of_step(n))),
+                ("input"@, input),
+                ("by"@, each_of(by)),
+            ],
+        ),
+        match runs {
+            Some(runs) if runs > 1 => put_in(first, "times"@, formal::Json::Int(runs as int), r),
+            _ => r == first,
+        },
+    ensures
+        is_numbered(r, n, input, by, runs),
+{
+    letters!["name" "input" "by" "times"];
+    assert("name"@[0] == 'n' && "input"@[0] == 'i' && "by"@[0] == 'b' && "times"@[0] == 't');
+    let of = first->Object_0;
+    lemma_absent(of);
+    lemma_under(of, "name"@, 0);
+    lemma_under(of, "input"@, 1);
+    lemma_under(of, "by"@, 2);
+    lemma_under(of, "times"@, -1);
+    assert forall|k: Text| #[trigger] get(first, k) == member(of, k) by {}
+    assert(get(first, "name"@) == member(of, "name"@));
+    assert(get(first, "input"@) == member(of, "input"@));
+    assert(get(first, "by"@) == member(of, "by"@));
+    assert(get(first, "times"@) == member(of, "times"@));
+}
+
+/// What is read of a step that was numbered and then asked what it asks beside the others.
+pub proof fn lemma_step_said(
+    step: formal::Json,
+    r: formal::Json,
+    n: int,
+    input: formal::Json,
+    by: Seq<Term>,
+    runs: Option<i64>,
+    missing: bool,
+    holds: Option<Holds>,
+    s: means::Step,
+)
+    requires
+        is_numbered(step, n, input, by, runs),
+        is_asked(step, r, missing, holds),
+        says_step(r, s),
+    ensures
+        is_step_said(s, n, input, by, runs, missing, holds),
+{
+    letters!["name" "input" "by" "times" "where" "within" "edge" "forbid" "ties" "from" "open"];
+    assert("name"@[0] == 'n' && "input"@[0] == 'i' && "by"@[0] == 'b' && "where"@[0] == 'w');
+    assert("times"@[0] == 't' && "ties"@[0] == 't' && "times"@[2] == 'm' && "ties"@[2] == 'e');
+    assert("edge"@[0] == 'e' && "forbid"@[0] == 'f' && "within"@[1] == 'i' && "where"@[1] == 'h');
+    lemma_step_says(r, s);
+    assert(get(r, "name"@) == get(step, "name"@));
+    assert(get(r, "input"@) == get(step, "input"@));
+    assert(get(r, "by"@) == get(step, "by"@));
+    assert(get(r, "times"@) == get(step, "times"@));
+    assert(get(r, "within"@) == get(step, "within"@));
+    assert(get(r, "edge"@) == get(step, "edge"@));
+    assert(get(step, "where"@) is None);
+    assert(get(step, "forbid"@) is None);
+    assert(get(step, "ties"@) is None);
+    assert(get(step, "within"@) is None);
+    assert(get(step, "edge"@) is None);
+    if let Some(runs) = runs {
+        if runs > 1 {
+            reveal(form::count);
+            let v = formal::Json::Int(runs as int);
+            assert(!has_key(v, "from"@) && !has_key(v, "open"@));
+        }
+    }
+    if missing {
+        StepTies::Apart.lemma_reads();
+        assert(get(r, "ties"@) == Some(StepTies::Apart.formal()));
+    }
+    if let Some(holds) = holds {
+        let v = get(r, "where"@)->0;
+        let p = s.condition->0;
+        assert(says(v, p));
+        assert forall|w: World, at: Scope| #[trigger]
+            holds(w, at) == holds(w, at) && tells(w, p, at, holds(w, at)) by {}
+    } else {
+        assert(get(r, "where"@) is None);
+    }
 }
 
 } // verus!
