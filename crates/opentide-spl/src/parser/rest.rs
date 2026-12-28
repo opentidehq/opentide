@@ -530,6 +530,7 @@ fn limits(p: &mut Parser<'_>) {
     decreases old(p)@.left(), 30nat,
 )]
 fn filtered(p: &mut Parser<'_>) {
+    proof! { reveal(super::lexed); }
     if kw(p, "where") {
         p.bump_as(K::WHERE_KW.raw());
         if !search::starts_expression(p) {
@@ -1170,6 +1171,7 @@ fn formatted(p: &mut Parser<'_>) {
         p@.cut() || r == gr::ends_format_name(p@.toks, p@.pos),
 )]
 fn ends_format_name(p: &Parser<'_>) -> bool {
+    proof! { reveal(super::lexed); }
     p.at_eof()
         || on(p, 0, K::EQ)
         || on(p, 0, K::PIPE)

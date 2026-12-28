@@ -12,7 +12,7 @@ use super::stats::{
     at_call, at_field, at_name as at_a_name, at_option, at_quoted_name, at_stage_end,
     command_option, kw, list_commas, name_kind, name_leaf, option_name, option_value,
 };
-use super::{at_name, at_word, close, eat, is, kind, leaf, on};
+use super::{at_name, at_word, begin, close, eat, end, is, kind, leaf, on};
 #[cfg(verus_keep_ghost)]
 use super::{eats, lemma_kinds, ready, tried};
 #[cfg(verus_keep_ghost)]
@@ -162,6 +162,7 @@ pub(super) fn command(p: &mut Parser<'_>, name: &str) {
 )]
 fn glue(p: &Parser<'_>) -> u8 {
     proof! {
+        reveal(super::lexed);
         reveal_strlit("'");
         p.lemma_length();
     }
@@ -669,8 +670,7 @@ fn dedup_keyword(p: &Parser<'_>) -> Option<K> {
     decreases old(p)@.left(), 1nat,
 )]
 fn dedup_option(p: &mut Parser<'_>, keyword: K) {
-    let m = p.start();
-    p.bump_as(keyword.raw());
+    let m = begin(p, keyword);
     if eat(p, K::EQ) {
         // A boolean, which Splunk also takes as `1`, `0` and in quotes. Which name is one is the
         // analysis's business.
@@ -686,7 +686,7 @@ fn dedup_option(p: &mut Parser<'_>, keyword: K) {
     } else {
         p.error("expected `=`");
     }
-    m.complete(p, K::DEDUP_OPTION.raw());
+    end(p, m, K::DEDUP_OPTION);
 }
 
 /// `dedup [n] fields [sortby keys]`, with options anywhere.
