@@ -16284,5 +16284,161 @@
   "ids": [
    "a"
   ]
+ },
+ {
+  "name": "a filter takes the stated default of a parameter",
+  "query": "x=?{p=abc}",
+  "covers": [
+   "statement::parameter"
+  ],
+  "says": "hand",
+  "source": "the default that the parameter states is taken first: https://library.humio.com/crowdstrike-query-language/syntax-fields-user-input.html",
+  "events": [
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {
+     "x": "zzz"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "cql:parameter_default": 0
+   }
+  }
+ },
+ {
+  "name": "free text takes the stated default of a parameter",
+  "query": "?{p=abc}",
+  "covers": [
+   "statement::parameter"
+  ],
+  "says": "hand",
+  "source": "the default that the parameter states is taken first: https://library.humio.com/crowdstrike-query-language/syntax-fields-user-input.html",
+  "events": [
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {
+     "x": "zzz"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "cql:parameter_default": 0
+   }
+  }
+ },
+ {
+  "name": "a value takes the stated default of a parameter",
+  "query": "y := ?{p=abc} | test(x == y)",
+  "covers": [
+   "statement::parameter"
+  ],
+  "says": "hand",
+  "source": "the default that the parameter states is taken first: https://library.humio.com/crowdstrike-query-language/syntax-fields-user-input.html",
+  "events": [
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {
+     "x": "zzz"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "cql:parameter_default": 0
+   }
+  }
+ },
+ {
+  "name": "an array that every branch writes over is a field again",
+  "query": "p := splitString(field=x, by=\",\") | case { x=abc | p := 1 ; * | p := 2 } | p=1",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "hand",
+  "source": "a field that is written has what was written: https://library.humio.com/crowdstrike-query-language/syntax-conditional-case.html",
+  "events": [
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {
+     "x": "zzz"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "join compares the text of a key with the text of the other rows",
+  "query": "n := 5.0 | join({v=*}, field=n, key=k, include=v)",
+  "covers": [
+   "function::join"
+  ],
+  "says": "hand",
+  "source": "a field holds a string: https://library.humio.com/crowdstrike-query-language/functions-join.html",
+  "events": [
+   {
+    "fields": {
+     "k": "5",
+     "v": "q"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "@ingesttimestamp cannot be removed",
+  "query": "drop(@ingesttimestamp) | @ingesttimestamp=*",
+  "covers": [
+   "function::drop"
+  ],
+  "says": "hand",
+  "source": "@id and @ingesttimestamp fields cannot be removed: https://library.humio.com/logscale-gdo/automated-actions-message-template.html",
+  "events": [
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {
+     "x": "zzz"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
  }
 ]

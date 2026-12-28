@@ -369,6 +369,38 @@ fn the_box(query: &str, name: &str) -> Value {
     boxed(&made, name).cloned().unwrap_or_default()
 }
 
+/// A column that a later stage writes is not one of a file's.
+#[test]
+fn a_column_written_after_a_file_is_not_read_from_it() {
+    let made = module(r#"match("m.csv", field=k, column=c) | x := 1 | groupBy([x, owner])"#);
+    assert!(made.contains(r#""columns":["c","owner"]"#), "{made}");
+}
+
+/// A number column that is dropped, renamed or left out of the rows is read as a field
+/// of an event again, which holds a text: as a key, 5 and "5" are one. So is a name
+/// that only some branches make a number.
+#[test]
+fn a_name_that_holds_no_number_any_more_is_a_key_as_text() {
+    for (query, name) in [
+        ("n := 1 | drop(n) | groupBy(n)", "n"),
+        ("n := 1 | rename(n, as=m) | groupBy(n)", "n"),
+        ("n := 1 | select([a]) | groupBy(n)", "n"),
+        (
+            r#""$run0" := 1 | session(count()) | groupBy("$run0")"#,
+            "$run0",
+        ),
+        // One branch of two makes a number of it, the other a text.
+        (
+            r#"case { x=a | n := 1 ; * | n := "1.0" } | groupBy(n)"#,
+            "n",
+        ),
+    ] {
+        let made = module(query);
+        let text = format!(r#""keys":[["{name}",{{"call":"cast""#);
+        assert!(made.contains(&text), "{query}: {made}");
+    }
+}
+
 /// A dropped `@timestamp` has no value. It is not read as a column of that name.
 #[test]
 fn a_dropped_timestamp_is_not_read_as_a_column() {
@@ -617,6 +649,8 @@ fn a_file_without_include_needs_all_its_columns_known() {
             (&format!("{file} | owner=x"), true),
             // A stage that is not read may read every column of a row.
             (&format!("{file} | head(bogus=1) | groupBy(k)"), true),
+            // So may a form that no page gives a meaning, which reads the whole row.
+            (&format!("{file} | b := [1] | groupBy(k)"), true),
         ],
     );
 }
