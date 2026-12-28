@@ -320,6 +320,7 @@ pub(super) open spec fn is_condition(of: Expr) -> bool {
 }
 
 /// The predicate of a condition, as a value, is the value of the condition.
+#[verifier::spinoff_prover]
 pub(super) proof fn lemma_condition_value(
     l: Lower<'_>,
     p: Predicate,

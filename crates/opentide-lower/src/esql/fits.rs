@@ -1382,9 +1382,11 @@ pub(super) open spec fn text_in_list(v: Value) -> bool {
     items[0] is List))
 }
 
-/// Only what may be a text has a number or a truth value that is read as one.
+/// Only what may be a text has a number or a truth value that is read as one,
+/// or a list that `index_of` would look in for a place. Elasticsearch refuses
+/// `LOCATE` of any other type (`LOCATE(TO_IP(s), ".")`).
 pub(super) open spec fn text_where_typed(ty: Ty, v: Value) -> bool {
-    !(ty is Text || ty is Unknown) ==> !(one(v) is Int) && !(one(v) is Bool)
+    !(ty is Text || ty is Unknown) ==> !(v is List) && !(one(v) is Int) && !(one(v) is Bool)
 }
 
 /// Whether the pattern of a `REPLACE` is read, over this text.

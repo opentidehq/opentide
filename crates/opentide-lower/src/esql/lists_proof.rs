@@ -46,6 +46,8 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::expr::{Lower, Stands};
 #[cfg(verus_keep_ghost)]
+use super::texts_proof::{lemma_call_as_read, lemma_function_get};
+#[cfg(verus_keep_ghost)]
 use super::fits::{
     agrees_furthest, agrees_list_functions, agrees_list_types, agrees_slice, agrees_sort,
     agrees_union, calls, cols_of, column_in, const_of, covered, deduplicated, fits, fits_64,
@@ -2629,11 +2631,12 @@ proof fn lemma_end_call(
             },
         ),
 {
-    reveal(call);
     let args = seq![Value::List(items), Value::Int(end)];
     assert(args[0] == Value::List(items) && args[1] == Value::Int(end));
     assert(!opentide_semantics::function::some_missing(args));
-    reveal(function);
+    lemma_call_as_read(e, means::Function::Get, args, inner);
+    lemma_function_get(e, args, inner);
+    lemma_whole_int(end);
 }
 
 } // verus!

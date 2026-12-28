@@ -16,13 +16,18 @@ use opentide_semantics::form;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::rewritten;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::function::{between, call, extreme, function, length, present, unit_len};
+use opentide_semantics::function::{
+    between, call, extreme, function, get, group_text, length, present, some_list, some_missing,
+    unit_len,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::number::whole;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{Asks, regex_matches};
 #[cfg(verus_keep_ghost)]
@@ -600,6 +605,149 @@ pub(super) proof fn lemma_substring_rest(
     }
 }
 
+// A call, apart from the function it is of -----------------------------------------
+/// What `get` of a module is as a function, and nothing else in sight.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_function_get(
+    e: Env,
+    args: Seq<Value>,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
+    ensures
+        function(e, means::Function::Get, args, inner) == Ok::<Value, Stop>(get(args[0], args[1])),
+{
+    reveal(function);
+}
+
+/// What `substring` of a module is as a function, from a start and for so many.
+#[verifier::spinoff_prover]
+proof fn lemma_function_substring(
+    e: Env,
+    args: Seq<Value>,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
+    requires
+        args.len() == 3,
+    ensures
+        function(
+            e,
+            means::Function::Substring { unit: means::Choice::Set(Unit::Char) },
+            args,
+            inner,
+        ) == Ok::<Value, Stop>(
+            match whole(args[1]) {
+                None => Value::Missing,
+                Some(start) => match whole(args[2]) {
+                    None => Value::Missing,
+                    Some(count) => Value::Str(
+                        between(group_text(as_text(args[0])), Unit::Char, start, start + count),
+                    ),
+                },
+            },
+        ),
+{
+    reveal(function);
+}
+
+/// What `replace` of a module is as a function, by a pattern in Java's dialect.
+#[verifier::spinoff_prover]
+proof fn lemma_function_replace(
+    e: Env,
+    case: Case,
+    args: Seq<Value>,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
+    ensures
+        function(e, swapping(case), args, inner) == Ok::<Value, Stop>(
+            match regex_matches(
+                Dialect::Java,
+                group_text(as_text(args[1])),
+                Seq::empty(),
+                case,
+                Asks::Groups,
+                group_text(as_text(args[0])),
+            ) {
+                None => Value::Missing,
+                Some(found) => Value::Str(
+                    rewritten(
+                        group_text(as_text(args[0])),
+                        found,
+                        group_text(as_text(args[2])),
+                        0,
+                        false,
+                    ),
+                ),
+            },
+        ),
+{
+    reveal(function);
+}
+
+/// What `index_of` of a module is as a function, in a text for a text.
+#[verifier::spinoff_prover]
+proof fn lemma_function_index(
+    e: Env,
+    args: Seq<Value>,
+    what: Text,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
+    requires
+        args[0] is Str,
+        as_text(args[1]) == Some(what),
+    ensures
+        function(e, means::Function::IndexOf, args, inner) == Ok::<Value, Stop>(
+            match find(args[0]->Str_0, what, 0) {
+                Some(at) => int_value(at as int),
+                None => Value::Missing,
+            },
+        ),
+{
+    reveal(function);
+}
+
+/// A call of a function that reads lists as they are is the function of its
+/// arguments, where none is missing. The function stays hidden.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_call_as_read(
+    e: Env,
+    f: means::Function,
+    args: Seq<Value>,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
+    requires
+        f is IndexOf || f is Get,
+        !some_missing(args),
+    ensures
+        call(e, f, args, false, inner) == function(e, f, args, inner),
+{
+    reveal(call);
+}
+
+/// A call of a function of one value each is the function of its arguments, a
+/// list of one being its value, where none is missing or a list.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_call_of_ones(
+    e: Env,
+    f: means::Function,
+    args: Seq<Value>,
+    ones: Seq<Value>,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
+    requires
+        f is Substring || f is Replace,
+        ones == args.map_values(|x: Value| one(x)),
+    ensures
+        call(e, f, args, false, inner) == if some_missing(ones) {
+            Ok::<Value, Stop>(Value::Missing)
+        } else if some_list(ones, 0) {
+            Ok::<Value, Stop>(Value::Missing)
+        } else {
+            function(e, f, ones, inner)
+        },
+{
+    reveal(call);
+}
+
 /// `substring` of a module, from a start and for so many.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_substring_counted(
@@ -623,15 +771,15 @@ pub(super) proof fn lemma_substring_counted(
             inner,
         ) == Ok::<Value, Stop>(cut(v, from, Some(n))),
 {
-    reveal(call);
-    reveal(function);
     let values = seq![v, Value::Int(from), n];
     let ones = values.map_values(|x: Value| one(x));
+    lemma_call_of_ones(e, means::Function::Substring { unit: means::Choice::Set(Unit::Char) }, values, ones, inner);
     assert(ones =~= seq![one(v), Value::Int(from), one(n)]);
     assert(ones[0] == one(v));
     assert(ones[1] == Value::Int(from));
     assert(ones[2] == one(n));
     lemma_read(v);
+    lemma_function_substring(e, ones, inner);
     if as_text(v) is Some {
         lemma_chars(as_text(v)->0);
     }
@@ -2008,24 +2156,23 @@ pub(super) proof fn lemma_index_in(
     inner: spec_fn(int, Value) -> Fate<Value>,
 )
     requires
-        one(v) is Str,
-        one(what) is Str,
-        !(v is Missing),
-        !(what is Missing),
+        v is Str,
+        what is Str,
     ensures
         call(e, means::Function::IndexOf, seq![v, what], false, inner) == Ok::<Value, Stop>(
-            match find(one(v)->Str_0, one(what)->Str_0, 0) {
+            match find(v->Str_0, what->Str_0, 0) {
                 Some(at) => int_value(at as int),
                 None => Value::Missing,
             },
         ),
 {
-    reveal(call);
-    reveal(function);
     let values = seq![v, what];
     assert(values[0] == v);
     assert(values[1] == what);
-    assert(as_text(what) == Some(one(what)->Str_0));
+    assert(as_text(what) == Some(what->Str_0));
+    assert(!some_missing(values));
+    lemma_call_as_read(e, means::Function::IndexOf, values, inner);
+    lemma_function_index(e, values, what->Str_0, inner);
 }
 
 /// `add` of a place, or of nothing, and 1.
@@ -2383,10 +2530,8 @@ pub(super) proof fn lemma_found(
         forall|w: World, at: Scope| #[trigger] worth(w, t.zero_term, at, Value::Int(0)),
         worth(w, a, at, x),
         worth(w, b, at, y),
-        one(x) == Value::Str(s),
-        one(y) == Value::Str(n),
-        !(x is Missing),
-        !(y is Missing),
+        x == Value::Str(s),
+        y == Value::Str(n),
         fits_64(s.len() as int),
     ensures
         worth(
@@ -2466,8 +2611,8 @@ pub(super) proof fn lemma_located_worth(
 )
     requires
         located(t, of, what, a, b, of_converted, what_converted),
-        !of_converted ==> !(one(v) is Int) && !(one(v) is Bool),
-        !what_converted ==> !(one(u) is Int) && !(one(u) is Bool),
+        !of_converted ==> !(v is List) && !(one(v) is Int) && !(one(v) is Bool),
+        !what_converted ==> !(u is List) && !(one(u) is Int) && !(one(u) is Bool),
         worth(w, of.term, at, v),
         worth(w, what.term, at, u),
         of.one ==> !(v is List),
@@ -2711,9 +2856,9 @@ pub(super) proof fn lemma_taken(convert: bool, v: Value)
         textual(v),
         text_in_list(v),
         as_text(v) is Some,
-        !convert ==> !(one(v) is Int) && !(one(v) is Bool),
+        !convert ==> !(v is List) && !(one(v) is Int) && !(one(v) is Bool),
     ensures
-        one(taken_as(convert, v)) == Value::Str(as_text(v)->0),
+        taken_as(convert, v) == Value::Str(as_text(v)->0),
 {
     lemma_one_again(v);
     if let Value::List(items) = v {
@@ -2730,9 +2875,8 @@ pub(super) proof fn lemma_unconverted(q: Asked, of: Val, e: Expr)
         shaped(q.cols, of, e),
         text_where_typed(meaning::type_of(q.cols, e), meaning::value(q, e)),
     ensures
-        !converts(of) ==> !(one(meaning::value(q, e)) is Int) && !(one(
-            meaning::value(q, e),
-        ) is Bool),
+        !converts(of) ==> !(meaning::value(q, e) is List) && !(one(meaning::value(q, e)) is Int)
+            && !(one(meaning::value(q, e)) is Bool),
 {
     if text_of(of) is Some {
         reveal_with_fuel(meaning::value, 2);
@@ -2871,15 +3015,15 @@ pub(super) proof fn lemma_replace_call(
             Stop,
         >(swapped_in(v, what, case, new)),
 {
-    reveal(call);
-    reveal(function);
     let values = seq![v, Value::Str(what), Value::Str(new)];
     let ones = values.map_values(|x: Value| one(x));
+    lemma_call_of_ones(e, swapping(case), values, ones, inner);
     assert(ones =~= seq![one(v), Value::Str(what), Value::Str(new)]);
     assert(ones[0] == one(v));
     assert(ones[1] == Value::Str(what));
     assert(ones[2] == Value::Str(new));
     lemma_read(v);
+    lemma_function_replace(e, case, ones, inner);
     if one(v) is List {
         assert(as_text(v) is None);
     } else {
