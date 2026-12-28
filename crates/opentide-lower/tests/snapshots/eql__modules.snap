@@ -3732,3 +3732,15 @@ any where length(substring("abc", ?gone)) == 3
 ## a missing value that is no place leaves a function of it none
 any where length(concat(?gone)) == null
 {"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,39],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"any":[{"not":{"present":{"field":"gone"}}},{"settle":{"as":"v1","some":{"field":"gone"},"where":{"not":{"present":{"args":[{"args":[{"choose":[[{"missing":false,"op":"eq","test":{"args":[{"at":[24,29],"element":"v1"}],"call":"type_of"},"values":[{"const":"real"},{"const":"time"}]},{"args":[{"at":[24,29],"element":"v1"}],"box":"string","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}],[{"case":"exact","missing":false,"op":"prefix","test":{"args":[{"at":[24,29],"element":"v1"}],"call":"cast","to":"string"},"values":[{"const":"::ffff:"}]},{"args":[{"at":[24,29],"element":"v1"}],"box":"string","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}]],"else":{"args":[{"at":[24,29],"element":"v1"}],"call":"cast","to":"string"}}],"at":[17,30],"call":"concat"}],"at":[10,31],"call":"length","unit":"utf16"}}}}}],"at":[10,39]}}},"profile":"eql/1"}
+
+## a missing place leaves a text inside another function
+any where concat(substring("abc", ?gone)) != null
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,49],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,49],"not":{"settle":{"settle":{"as":"v1","some":{"choose":[[{"present":{"field":"gone"}},{"field":"gone"}]],"else":{"const":true}},"where":{"not":{"present":{"args":[{"args":[{"at":[27,32],"const":"abc"},{"at":[34,39],"choose":[[{"present":{"field":"gone"}},{"element":"v1"}]]}],"at":[17,40],"box":"substring","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}],"at":[10,41],"call":"concat"}}}}}}}}},"profile":"eql/1"}
+
+## a field that is only a place leaves no null
+any where substring("abc", n) == null
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,37],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,37],"settle":{"as":"v1","some":{"choose":[[{"present":{"field":"n"}},{"field":"n"}]],"else":{"const":true}},"where":{"not":{"present":{"args":[{"at":[20,25],"const":"abc"},{"at":[27,28],"choose":[[{"present":{"field":"n"}},{"element":"v1"}]]}],"at":[10,29],"box":"substring","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}}}},"profile":"eql/1"}
+
+## a long run of arithmetic that comes to null on the way is null
+any where null+1+1+1+1+1+1+1+1+1 == null
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,40],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,40],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"null+1+1+1+1+1+1+1+1+1 == null"}],"at":[10,40],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}

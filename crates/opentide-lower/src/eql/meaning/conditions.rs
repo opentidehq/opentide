@@ -201,10 +201,17 @@ pub open spec fn constant(q: Asked, of: Expr) -> Value {
         let none = Seq::new(reads(of).len(), |i: int| Value::Missing);
         match literal_in(of) {
             Some(w) => itself(w),
-            None => if !names_a_field(of) && stops(q, of, none, false) {
-                worked(q, of, none)
-            } else {
-                computed(q, of, none)
+            None => {
+                let v = if !names_a_field(of) && stops(q, of, none, false) {
+                    worked(q, of, none)
+                } else {
+                    computed(q, of, none)
+                };
+                if there(v) {
+                    v
+                } else {
+                    Value::Missing
+                }
             },
         }
     }
@@ -531,7 +538,7 @@ pub open spec fn absent(q: Asked, side: Expr) -> bool {
     match of.says {
         Says::Field { name, .. } => !there(value_of(q, name@)),
         _ => exists|picks: Seq<Value>| #[trigger]
-            are_picks(q, reads(side), picks) && computed(q, side, picks) is Missing,
+            are_picks(q, reads(side), picks) && !there(computed(q, side, picks)),
     }
 }
 
@@ -871,6 +878,22 @@ pub open spec fn boxed_run(q: Asked, left: Expr, sign: Sign, right: Expr) -> boo
     }
 }
 
+/// Whether it has a run of arithmetic that a script names on its way: one of more
+/// than 8 operators and fewer than 32.
+pub open spec fn names_on_the_way(of: Expr) -> bool {
+    anywhere(of, |x: Expr| x.says matches Says::Math(_, ops) && 8 < ops@.len() < 32)
+}
+
+/// `== null` or `!= null` of such a run is a box. A script stops where the run
+/// comes to `null` on the way, and Elasticsearch finds every event of
+/// `null+1+1+1+1+1+1+1+1+1 == null` (measured).
+pub open spec fn named_beside_null(left: Expr, sign: Sign, right: Expr) -> bool {
+    !is_order(sign) && {
+        ||| right.says is Null && names_on_the_way(left)
+        ||| left.says is Null && names_a_field(right) && names_on_the_way(right)
+    }
+}
+
 /// `a == b`, `a < b` and the like.
 pub open spec fn comparison(q: Asked, whole: Expr, c: Expr) -> Option<bool>
     decreases c, 1nat,
@@ -907,7 +930,7 @@ pub open spec fn of_values(
         right,
         sign,
         left,
-    ) {
+    ) || named_beside_null(left, sign, right) {
         Some(asked(q, text_of_sign(sign), at))
     } else if mapped_in(q, left) {
         Some(beside_constant(q, at, left, sign, right))

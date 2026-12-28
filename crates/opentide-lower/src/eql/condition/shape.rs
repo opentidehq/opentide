@@ -782,7 +782,7 @@ proof fn lemma_run_names(of: Seq<(Calc, Expr)>)
 }
 
 /// An expression names a field where it is one, or a part of it does.
-proof fn lemma_names(of: Expr)
+pub(super) proof fn lemma_names(of: Expr)
     ensures
         names_a_field(of) <==> meaning::values::is_field(of) || exists|i: int|
             0 <= i < parts_of(of).len() && names_a_field(#[trigger] parts_of(of)[i]),
