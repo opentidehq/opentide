@@ -133,9 +133,7 @@ pub(in crate::kql) open spec fn tests_at(q: Asked, e: Expr, k: int, fates: Seq<F
 }
 
 /// The type of an aggregate's first argument, at no row in particular.
-pub(in crate::kql) open spec fn first_type(q: Asked, e: Expr) -> Type
-    decreases e, 0nat, 0nat,
-{
+pub(in crate::kql) open spec fn first_type(q: Asked, e: Expr) -> Type {
     match e.says {
         Says::Call(c) => if c.args@.len() > 0 {
             match c.args@[0] {
@@ -1056,6 +1054,52 @@ pub(in crate::kql) open spec fn aggregate_types(t: Tabled, aggs: Seq<Item>, n: n
     }
 }
 
+/// The names of the columns of a `summarize`: its keys', then its
+/// aggregates', numbered apart.
+pub(in crate::kql) open spec fn summary_names(before: Tabled, s: Stage) -> Seq<Text> {
+    let keys = keys_of(s);
+    let aggs = aggregates_of(s);
+    let knames = key_names(before, keys, keys.len());
+    let anames = aggregate_names(
+        before,
+        aggs,
+        knames.map_values(|x: Text| (x, Type::Unknown)),
+        aggs.len(),
+    );
+    apart(knames + anames.flatten(), (knames + anames.flatten()).len())
+}
+
+/// Whether no key of a `summarize` is `(a, b) = …`.
+pub(in crate::kql) open spec fn keyed_plainly(s: Stage) -> bool {
+    forall|j: int| 0 <= j < keys_of(s).len() ==> !((#[trigger] keys_of(s)[j]).gives is Several)
+}
+
+/// The columns of a `summarize`, with their types.
+pub(in crate::kql) open spec fn summary_columns(q: Asked, before: Tabled, s: Stage) -> Seq<
+    (Text, Type),
+>
+    decreases s, 1nat, 1nat,
+{
+    let names = summary_names(before, s);
+    let types = key_types(q, before, s, keys_of(s).len()) + aggregate_types(
+        before,
+        aggregates_of(s),
+        aggregates_of(s).len(),
+    );
+    Seq::new(
+        names.len(),
+        |i: int|
+            (
+                names[i],
+                if i < types.len() {
+                    types[i]
+                } else {
+                    Type::Unknown
+                },
+            ),
+    )
+}
+
 /// "`summarize`": a row of each group of rows of one key, in every order;
 /// without keys one row, also of no rows.
 pub(in crate::kql) open spec fn summarized(q: Asked, before: Tabled, s: Stage) -> Tabled
@@ -1063,38 +1107,13 @@ pub(in crate::kql) open spec fn summarized(q: Asked, before: Tabled, s: Stage) -
 {
     match s.is {
         Does::Summarize(aggs, keys) => {
-            let knames = key_names(before, keys@, keys@.len());
-            let anames = aggregate_names(
-                before,
-                aggs@,
-                knames.map_values(|x: Text| (x, Type::Unknown)),
-                aggs@.len(),
-            );
-            let names = apart(knames + anames.flatten(), (knames + anames.flatten()).len());
-            let wellformed = forall|j: int|
-                0 <= j < keys@.len() ==> !((#[trigger] keys@[j]).gives is Several);
-            if !wellformed {
+            let names = summary_names(before, s);
+            if !keyed_plainly(s) {
                 // Kusto refuses `(a, b) = …` among the keys.
                 refused_table(before)
             } else {
-                let types = key_types(q, before, s, keys@.len()) + aggregate_types(
-                    before,
-                    aggs@,
-                    aggs@.len(),
-                );
                 Tabled {
-                    columns: Seq::new(
-                        names.len(),
-                        |i: int|
-                            (
-                                names[i],
-                                if i < types.len() {
-                                    types[i]
-                                } else {
-                                    Type::Unknown
-                                },
-                            ),
-                    ),
+                    columns: summary_columns(q, before, s),
                     open: false,
                     stored: Map::empty(),
                     may: in_any_order(

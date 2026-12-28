@@ -73,7 +73,6 @@ proof fn lemma_each_row_all(n: nat, rows: Seq<Record>, pick: spec_fn(int) -> Fat
 /// `D | where i>100 | count` is 0: a test false of every row leaves none,
 /// and nothing else.
 #[verifier::spinoff_prover]
-#[verifier::rlimit(40)]
 proof fn lemma_where_keeps_none(q: Asked, before: Tabled, e: Expr, rows: Seq<Record>)
     requires
         before.may == exactly(Ok(rows)),
@@ -89,7 +88,6 @@ proof fn lemma_where_keeps_none(q: Asked, before: Tabled, e: Expr, rows: Seq<Rec
                 Stop,
             >(Seq::empty()),
 {
-    hide(test);
     let one = where_at(q, before, e, rows);
     let none = |i: int| Ok::<Seq<Record>, Stop>(Seq::empty());
     assert forall|i: int| 0 <= i < rows.len() implies one(i, #[trigger] none(i)) by {
@@ -126,7 +124,6 @@ proof fn lemma_where_keeps_none(q: Asked, before: Tabled, e: Expr, rows: Seq<Rec
 /// `D | where i < 3` keeps the rows the test is true of: a test true of every
 /// row keeps them all, in their order.
 #[verifier::spinoff_prover]
-#[verifier::rlimit(40)]
 proof fn lemma_where_keeps_all(q: Asked, before: Tabled, e: Expr, rows: Seq<Record>)
     requires
         before.may == exactly(Ok(rows)),
@@ -138,7 +135,6 @@ proof fn lemma_where_keeps_all(q: Asked, before: Tabled, e: Expr, rows: Seq<Reco
         then(before.may, where_rows(q, before, e))(Ok(rows)),
         !then(before.may, where_rows(q, before, e))(Ok(Seq::empty())) || rows.len() == 0,
 {
-    hide(test);
     let one = where_at(q, before, e, rows);
     let all = |i: int| Ok::<Seq<Record>, Stop>(seq![rows[i]]);
     assert forall|i: int| 0 <= i < rows.len() implies one(i, #[trigger] all(i)) by {

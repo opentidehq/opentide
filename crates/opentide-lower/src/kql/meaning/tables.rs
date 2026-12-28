@@ -69,6 +69,8 @@ pub(super) mod joined;
 pub(super) mod parsed;
 #[cfg(verus_keep_ghost)]
 pub(super) mod rows;
+#[cfg(verus_keep_ghost)]
+pub(super) mod shapes;
 
 #[cfg(verus_keep_ghost)]
 use rows::{
@@ -158,11 +160,15 @@ pub(in crate::kql) open spec fn tabled(q: Asked, t: Tabular) -> Tabled
 pub(in crate::kql) open spec fn staged(q: Asked, t: Tabular, n: nat) -> Tabled
     decreases t, 0nat, n,
 {
+    // The columns are those of `shapes`, which asks nothing of rows.
     if 0 < n <= t.stages@.len() {
-        let before = staged(q, t, (n - 1) as nat);
-        step(q, before, t.stages@[n - 1])
+        let made = step(q, staged(q, t, (n - 1) as nat), t.stages@[n - 1]);
+        let shape = shapes::shape_staged(q, t, n);
+        Tabled { columns: shape.columns, open: shape.open, stored: shape.stored, ..made }
     } else {
-        source(q, *t.source)
+        let made = source(q, *t.source);
+        let shape = shapes::shape_source(q, *t.source);
+        Tabled { columns: shape.columns, open: shape.open, stored: shape.stored, ..made }
     }
 }
 

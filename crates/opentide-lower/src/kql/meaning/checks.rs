@@ -646,15 +646,6 @@ proof fn lemma_two_members(q: Asked, e: Expr, x: Expr, a: Expr, b: Expr, list: S
     ensures
         members(q, e) == (|m: Fate<Seq<Member>>| m == Ok::<Seq<Member>, Stop>(list)),
 {
-    hide(super::tables::tabled);
-    hide(super::tables::table_argument);
-    hide(super::tables::grouped::aggregate);
-    hide(super::window);
-    hide(super::long_sum);
-    hide(type_of);
-    hide(value);
-    hide(constant);
-    hide(super::table_named);
     reveal_with_fuel(members, 2);
     reveal_with_fuel(super::member_values, 2);
     reveal(super::member_kinds);
@@ -697,42 +688,8 @@ proof fn lemma_among_test(q: Asked, e: Expr, x: Expr, a: Expr, b: Expr)
             members(q, e),
         ),
 {
-    hide(super::tables::tabled);
-    hide(super::tables::table_argument);
-    hide(super::tables::grouped::aggregate);
-    hide(super::window);
-    hide(super::long_sum);
-    hide(value);
-    hide(members);
-    hide(constant);
-    hide(guessed);
-    hide(super::member_kinds);
     reveal_with_fuel(test, 2);
     reveal_with_fuel(shaped, 2);
-    if let Says::Among(_, _, set) = e.says {
-        let left = type_of(q, x);
-        let kinds = super::member_kinds(q, e);
-        assert(kinds[0].0 == type_of(q, a) && kinds[1].0 == type_of(q, b) && kinds.len() == 2) by {
-            reveal(super::member_kinds);
-        }
-        assert(!super::refused_among(q, "in"@, left, set, kinds)) by {
-            if let Set::Listed(of) = set {
-                assert forall|i: int| 0 <= i < of@.len() && i < kinds.len() implies !refused_member(
-                    q,
-                    left,
-                    #[trigger] of@[i],
-                    i == 0,
-                    kinds[i].0,
-                ) by {
-                    if i == 0 {
-                        assert(of@[i] == a);
-                    } else {
-                        assert(of@[i] == b);
-                    }
-                }
-            }
-        }
-    }
 }
 
 /// `in` over members of types like the left's asks only whether it equals one.
@@ -1577,7 +1534,7 @@ proof fn lemma_bag_has_no_element(q: Asked, e: Expr, c: Constant, bag: Value)
 proof fn lemma_chain(q: Asked, e: Expr, x: Expr, sign: Sign, y: Expr)
     requires
         chains(e, x, sign, y),
-        !super::adds_whole(q, e),
+        !super::adds_whole(e),
     ensures
         value(q, e) == super::values::sum(
             q,
@@ -1590,11 +1547,6 @@ proof fn lemma_chain(q: Asked, e: Expr, x: Expr, sign: Sign, y: Expr)
         ),
         type_of(q, e) == super::result_type(sign, type_of(q, x), type_of(q, y)),
 {
-    hide(super::tables::tabled);
-    hide(super::tables::table_argument);
-    hide(super::tables::grouped::aggregate);
-    hide(super::window);
-    hide(super::long_sum);
     assert(!super::is_test(e));
     assert(value(q, e) == plain(q, e));
     if let Says::Chain(first, rest) = e.says {
@@ -1602,6 +1554,77 @@ proof fn lemma_chain(q: Asked, e: Expr, x: Expr, sign: Sign, y: Expr)
         assert(chain(q, e, 0) == value(q, *first));
         assert(chain_type(q, e, 0) == type_of(q, *first));
         assert(type_of(q, e) == chain_type(q, e, 1));
+    }
+}
+
+/// Whether a value has no room problem in a sum of two: no whole number, or
+/// one far from 64 bits.
+spec fn small(v: Value) -> bool {
+    v is Int ==> -0x4000_0000_0000_0000 < v->Int_0 < 0x4000_0000_0000_0000
+}
+
+/// `x + y`: the sum, or what [`long_sum`](super::long_sum) allows.
+proof fn lemma_sum_of_two(q: Asked, e: Expr, x: Expr, y: Expr)
+    requires
+        chains(e, x, Sign::Plus, y),
+    ensures
+        value(q, e) == super::values::either(
+            super::values::sum(
+                q,
+                Sign::Plus,
+                value(q, x),
+                type_of(q, x),
+                value(q, y),
+                type_of(q, y),
+                constant(q, y),
+            ),
+            super::long_sum(q, e),
+        ),
+        type_of(q, e) == super::result_type(Sign::Plus, type_of(q, x), type_of(q, y)),
+{
+    assert(!super::is_test(e));
+    assert(value(q, e) == plain(q, e));
+    if let Says::Chain(first, rest) = e.says {
+        assert(super::adds_whole(e));
+        assert(plain(q, e) == super::values::either(chain(q, e, 1), super::long_sum(q, e)));
+        assert(chain(q, e, 0) == value(q, *first));
+        assert(chain_type(q, e, 0) == type_of(q, *first));
+        assert(type_of(q, e) == chain_type(q, e, 1));
+    }
+}
+
+/// Of two values that are no whole numbers, or far from 64 bits, no run of
+/// terms leaves 64 bits: the sum has no other outcome.
+proof fn lemma_no_long_sum(q: Asked, e: Expr, x: Expr, y: Expr, a: Value, b: Value, f: Fate<Value>)
+    requires
+        chains(e, x, Sign::Plus, y),
+        value(q, x) == just(a),
+        value(q, y) == just(b),
+        small(a),
+        small(b),
+    ensures
+        !super::long_sum(q, e)(f),
+{
+    reveal_with_fuel(super::run_sum, 3);
+    if super::long_sum(q, e)(f) {
+        let vs = choose|vs: Seq<int>| #[trigger] super::overflows(q, e, vs) && (f == Ok::<
+            Value,
+            Stop,
+        >(Value::Missing) || f == Ok::<Value, Stop>(
+            Value::Int(super::wrapped_long(super::run_sum(super::signed(e, vs), 0, vs.len() as int))),
+        ));
+        if let Says::Chain(first, rest) = e.says {
+            assert(value(q, *first)(Ok(Value::Int(vs[0]))));
+            assert(a == Value::Int(vs[0]));
+            assert(value(q, rest@[0].1)(Ok(Value::Int(vs[1]))));
+            assert(b == Value::Int(vs[1]));
+            let terms = super::signed(e, vs);
+            assert(terms =~= seq![vs[0], vs[1]]);
+            let (i, j) = choose|i: int, j: int|
+                0 <= i < j <= vs.len() && #[trigger] super::past_64_bits(
+                    super::run_sum(super::signed(e, vs), i, j),
+                );
+        }
     }
 }
 
@@ -1628,119 +1651,18 @@ proof fn lemma_adds(
         (ta == Type::Long && tb == Type::Long) || (ta == Type::Span && tb == Type::Span) || (ta
             == Type::Time && tb == Type::Span),
         by_row(q, "arithmetic"@, "add"@, seq![just(a), just(b)]) == just(v),
-        ta == Type::Long ==> (a matches Value::Int(n) && -0x4000_0000_0000_0000 < n
-            < 0x4000_0000_0000_0000),
-        ta == Type::Long ==> (b matches Value::Int(n) && -0x4000_0000_0000_0000 < n
-            < 0x4000_0000_0000_0000),
+        small(a),
+        small(b),
     ensures
         value(q, e)(Ok(v)),
         forall|other: Value| other != v ==> !#[trigger] value(q, e)(Ok(other)),
         type_of(q, e) == ta,
 {
-    hide(super::tables::tabled);
-    hide(super::tables::table_argument);
-    hide(super::tables::grouped::aggregate);
-    hide(super::window);
-    hide(super::long_sum);
-    if ta == Type::Long {
-        lemma_sum_of_two_longs(q, e, x, y, a->Int_0, b->Int_0);
-        assert(value(q, e) == super::values::either(
-            super::values::sum(q, Sign::Plus, value(q, x), ta, value(q, y), tb, constant(q, y)),
-            super::long_sum(q, e),
-        ));
-        assert forall|f: Fate<Value>| !#[trigger] super::long_sum(q, e)(f) by {
-            lemma_no_long_sum(q, e, x, y, a->Int_0, b->Int_0, f);
-        }
-    } else {
-        assert(!super::adds_whole(q, e)) by {
-            }
-        lemma_chain(q, e, x, Sign::Plus, y);
+    lemma_sum_of_two(q, e, x, y);
+    assert forall|f: Fate<Value>| !#[trigger] super::long_sum(q, e)(f) by {
+        lemma_no_long_sum(q, e, x, y, a, b, f);
     }
     assert(just(v)(Ok::<Value, Stop>(v)));
-}
-
-/// `a + b` of two `long`s: the sum, or what [`long_sum`](super::long_sum)
-/// allows.
-proof fn lemma_sum_of_two_longs(q: Asked, e: Expr, x: Expr, y: Expr, a: int, b: int)
-    requires
-        chains(e, x, Sign::Plus, y),
-        type_of(q, x) == Type::Long,
-        type_of(q, y) == Type::Long,
-    ensures
-        value(q, e) == super::values::either(
-            super::values::sum(
-                q,
-                Sign::Plus,
-                value(q, x),
-                type_of(q, x),
-                value(q, y),
-                type_of(q, y),
-                constant(q, y),
-            ),
-            super::long_sum(q, e),
-        ),
-{
-    hide(super::tables::tabled);
-    hide(super::tables::table_argument);
-    hide(super::tables::grouped::aggregate);
-    hide(super::window);
-    hide(super::long_sum);
-    assert(super::adds_whole(q, e));
-    assert(!super::is_test(e));
-    assert(value(q, e) == plain(q, e));
-    if let Says::Chain(first, rest) = e.says {
-        assert(chain(q, e, 1) == super::values::sum(
-            q,
-            Sign::Plus,
-            value(q, x),
-            type_of(q, x),
-            value(q, y),
-            type_of(q, y),
-            constant(q, y),
-        )) by {
-            assert(chain(q, e, 0) == value(q, *first));
-            assert(chain_type(q, e, 0) == type_of(q, *first));
-        }
-    }
-}
-
-/// Of two `long`s far from 64 bits no run of terms leaves them: the sum has no
-/// other outcome.
-proof fn lemma_no_long_sum(q: Asked, e: Expr, x: Expr, y: Expr, a: int, b: int, f: Fate<Value>)
-    requires
-        chains(e, x, Sign::Plus, y),
-        value(q, x) == just(Value::Int(a)),
-        value(q, y) == just(Value::Int(b)),
-        -0x4000_0000_0000_0000 < a < 0x4000_0000_0000_0000,
-        -0x4000_0000_0000_0000 < b < 0x4000_0000_0000_0000,
-    ensures
-        !super::long_sum(q, e)(f),
-{
-    hide(super::tables::tabled);
-    hide(super::tables::table_argument);
-    hide(super::tables::grouped::aggregate);
-    hide(super::window);
-    reveal_with_fuel(super::run_sum, 3);
-    if super::long_sum(q, e)(f) {
-        let vs = choose|vs: Seq<int>| #[trigger] super::overflows(q, e, vs) && (f == Ok::<
-            Value,
-            Stop,
-        >(Value::Missing) || f == Ok::<Value, Stop>(
-            Value::Int(super::wrapped_long(super::run_sum(super::signed(e, vs), 0, vs.len() as int))),
-        ));
-        if let Says::Chain(first, rest) = e.says {
-            assert(value(q, *first)(Ok(Value::Int(vs[0]))));
-            assert(vs[0] == a);
-            assert(value(q, rest@[0].1)(Ok(Value::Int(vs[1]))));
-            assert(vs[1] == b);
-            let terms = super::signed(e, vs);
-            assert(terms =~= seq![a, b]);
-            let (i, j) = choose|i: int, j: int|
-                0 <= i < j <= vs.len() && #[trigger] super::past_64_bits(
-                    super::run_sum(terms, i, j),
-                );
-        }
-    }
 }
 
 /// `D | project i, x=d.n+1`: beside a `long` a `dynamic` is read as a `long`
@@ -1762,13 +1684,16 @@ proof fn lemma_loose_side_is_converted(
         type_of(q, y) == Type::Long,
         by_row(q, "conversion"@, "dynamic::long"@, seq![just(held)]) == just(n),
         by_row(q, "arithmetic"@, "add"@, seq![just(n), just(Value::Int(1))]) == just(v),
+        small(held),
     ensures
         value(q, e)(Ok(v)),
         forall|other: Value| other != v ==> !#[trigger] value(q, e)(Ok(other)),
         type_of(q, e) == Type::Long,
 {
-    assert(!super::adds_whole(q, e));
-    lemma_chain(q, e, x, Sign::Plus, y);
+    lemma_sum_of_two(q, e, x, y);
+    assert forall|f: Fate<Value>| !#[trigger] super::long_sum(q, e)(f) by {
+        lemma_no_long_sum(q, e, x, y, held, Value::Int(1), f);
+    }
     reveal_strlit("dynamic");
     reveal_strlit("long");
     reveal_strlit("::");
@@ -1776,7 +1701,6 @@ proof fn lemma_loose_side_is_converted(
     assert(super::values::type_name(Type::Dyn) + "::"@ + super::values::type_name(Type::Long)
         =~= "dynamic::long"@);
     assert(super::values::converted(q, just(held), Type::Dyn, Type::Long) == just(n));
-    assert(value(q, e) == just(v));
     assert(just(v)(Ok::<Value, Stop>(v)));
 }
 
@@ -1814,7 +1738,7 @@ proof fn lemma_divides(
         forall|other: Value| other != v ==> !#[trigger] value(q, e)(Ok(other)),
         type_of(q, e) == ta,
 {
-    assert(!super::adds_whole(q, e));
+    assert(!super::adds_whole(e));
     lemma_chain(q, e, x, Sign::Over, y);
     lemma_literal(q, y, c, Type::Long, Value::Int(2));
     assert(value(q, e) == just(v));
@@ -1941,14 +1865,6 @@ proof fn lemma_builtin(
             typed_by(args_of(e)),
         ),
 {
-    hide(super::tables::tabled);
-    hide(super::tables::table_argument);
-    hide(super::tables::grouped::aggregate);
-    hide(super::window);
-    hide(super::long_sum);
-    hide(type_of);
-    hide(super::bound);
-    hide(super::reread);
     reveal(super::constant_argument);
     reveal(super::written_argument);
     assert(!super::is_test(e));
@@ -3331,14 +3247,14 @@ proof fn lemma_null_has_the_empty_text(q: Asked)
 }
 
 /// `d in ("a", 1)` is one Kusto answers, as `d in (1, "a")` is not.
-#[verifier::spinoff_prover]
 proof fn lemma_first_member_decides(q: Asked, one_: Expr)
     requires
         writes(one_, Constant::Int(1), Type::Long),
     ensures
-        !refused_member(q, Type::Dyn, one_, false, Type::Long),
-        refused_member(q, Type::Dyn, one_, true, Type::Long),
+        !refused_member(q, Type::Dyn, one_, false),
+        refused_member(q, Type::Dyn, one_, true),
 {
+    reveal_with_fuel(type_of, 2);
 }
 
 /// `l in (dynamic(null))` is one Kusto answers.
@@ -3347,8 +3263,9 @@ proof fn lemma_in_a_dynamic_null(q: Asked, m: Expr, c: Constant)
         m.says == Says::Dynamic(c),
         written(c) == Some(Value::Missing),
     ensures
-        !refused_member(q, Type::Long, m, true, Type::Dyn),
+        !refused_member(q, Type::Long, m, true),
 {
+    reveal_with_fuel(type_of, 2);
 }
 
 /// A constant past an `int`'s range is not read as one.

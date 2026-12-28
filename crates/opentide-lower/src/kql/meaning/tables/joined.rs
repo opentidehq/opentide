@@ -705,6 +705,38 @@ pub(in crate::kql) open spec fn join_gives(
     }
 }
 
+/// The columns of a `join` of these kind and sides.
+pub(in crate::kql) open spec fn join_columns(
+    before: Tabled,
+    right: Tabled,
+    pairs: Seq<(Text, Text)>,
+    looks_up: bool,
+    kind: Kind,
+) -> Seq<(Text, Type)> {
+    match kind {
+        Kind::LeftSemi | Kind::LeftAnti => before.columns,
+        Kind::RightSemi | Kind::RightAnti => right.columns,
+        _ => before.columns + right_columns(before, right, pairs, looks_up),
+    }
+}
+
+/// Whether a `join` may have other columns.
+pub(in crate::kql) open spec fn join_open(before: Tabled, right: Tabled, kind: Kind) -> bool {
+    match kind {
+        Kind::LeftSemi | Kind::LeftAnti => before.open,
+        Kind::RightSemi | Kind::RightAnti => right.open,
+        _ => before.open || right.open,
+    }
+}
+
+/// The names a `join`'s columns have in its rows.
+pub(in crate::kql) open spec fn join_stored(before: Tabled, right: Tabled, kind: Kind) -> Map<Text, Text> {
+    match kind {
+        Kind::RightSemi | Kind::RightAnti => right.stored,
+        _ => before.stored,
+    }
+}
+
 /// "`join`" and "`lookup`": the left rows with the right ones whose keys they
 /// share, as its kind says, in every order. The right side is asked of what
 /// the left named, and what it names is named after it, as measured
@@ -717,23 +749,10 @@ pub(in crate::kql) open spec fn joined(q: Asked, before: Tabled, s: Stage) -> Ta
             (Some(r), Some(on), Some(kind)) => match pairs_of(on@) {
                 Some(pairs) => {
                     let right = source(after(q, before), r);
-                    let columns = match kind {
-                        Kind::LeftSemi | Kind::LeftAnti => before.columns,
-                        Kind::RightSemi | Kind::RightAnti => right.columns,
-                        _ => before.columns + right_columns(before, right, pairs, j.looks_up),
-                    };
-                    let stored = match kind {
-                        Kind::RightSemi | Kind::RightAnti => right.stored,
-                        _ => before.stored,
-                    };
                     Tabled {
-                        columns,
-                        open: match kind {
-                            Kind::LeftSemi | Kind::LeftAnti => before.open,
-                            Kind::RightSemi | Kind::RightAnti => right.open,
-                            _ => before.open || right.open,
-                        },
-                        stored,
+                        columns: join_columns(before, right, pairs, j.looks_up, kind),
+                        open: join_open(before, right, kind),
+                        stored: join_stored(before, right, kind),
                         may: in_any_order(
                             |f: Fate<Seq<Record>>|
                                 exists|a: Fate<Seq<Record>>, b: Fate<Seq<Record>>| #[trigger]

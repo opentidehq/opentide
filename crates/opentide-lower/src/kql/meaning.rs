@@ -327,7 +327,7 @@ pub(super) open spec fn type_of(q: Asked, e: Expr) -> Type
         Says::Member(..) | Says::Index(..) => Type::Dyn,
         Says::Call(c) => call_type(q, e),
         Says::Scalar(t) => {
-            let columns = tables::tabled(outside(q), *t).columns;
+            let columns = tables::shapes::shape(outside(q), *t).columns;
             if columns.len() > 0 {
                 columns[0].1
             } else {
@@ -659,9 +659,9 @@ pub(super) open spec fn names_column(q: Asked, m: Expr) -> bool {
 /// `dynamic`: a column of whole numbers or `guid`s, and such a literal as the
 /// first member, which decides for the constants after it. Beside a whole
 /// number: a `dynamic` column, and a `dynamic` literal that is neither a list
-/// nor null. What a call gives may be a list, so it is not said. `ty` is the
-/// member's type.
-pub(super) open spec fn refused_member(q: Asked, left: Type, m: Expr, first: bool, ty: Type) -> bool {
+/// nor null. What a call gives may be a list, so it is not said.
+pub(super) open spec fn refused_member(q: Asked, left: Type, m: Expr, first: bool) -> bool {
+    let ty = type_of(q, m);
     ||| left == Type::Dyn && (whole_type(ty) || ty == Type::Guid) && (names_column(q, m) || (first
         && m.says is Literal))
     ||| whole_type(left) && ty == Type::Dyn && (names_column(q, m) || (m.says matches Says::Dynamic(
@@ -669,24 +669,11 @@ pub(super) open spec fn refused_member(q: Asked, left: Type, m: Expr, first: boo
     ) && values::written(c) matches Some(v) && !(v is List) && !(v is Missing)))
 }
 
-/// Whether `in` over a spelt-out list is one Kusto refuses; `kinds` are the
-/// members' types ([`member_kinds`]).
-pub(super) open spec fn refused_among(
-    q: Asked,
-    op: Text,
-    left: Type,
-    set: Set,
-    kinds: Seq<(Type, bool)>,
-) -> bool {
+/// Whether `in` over a spelt-out list is one Kusto refuses.
+pub(super) open spec fn refused_among(q: Asked, op: Text, left: Type, set: Set) -> bool {
     (op == "in"@ || op == "!in"@ || op == "in~"@ || op == "!in~"@) && match set {
         Set::Listed(of) => exists|i: int|
-            0 <= i < of@.len() && i < kinds.len() && refused_member(
-                q,
-                left,
-                #[trigger] of@[i],
-                i == 0,
-                kinds[i].0,
-            ),
+            0 <= i < of@.len() && refused_member(q, left, #[trigger] of@[i], i == 0),
         _ => false,
     }
 }
@@ -773,7 +760,7 @@ pub(super) open spec fn shaped(q: Asked, e: Expr) -> May
         },
         Says::Among(op, left, set) => if left.says is Star {
             texts::star_among(q, op@, members(q, e))
-        } else if refused_among(q, op@, type_of(q, *left), set, member_kinds(q, e)) {
+        } else if refused_among(q, op@, type_of(q, *left), set) {
             anything_said()
         } else {
             let typed = texts::among(
@@ -847,7 +834,7 @@ pub(super) open spec fn plain(q: Asked, e: Expr) -> Comes
         | Says::Compare(..)
         | Says::Among(..)
         | Says::Between(..) => anything(),
-        Says::Chain(first, rest) => if adds_whole(q, e) {
+        Says::Chain(first, rest) => if adds_whole(e) {
             values::either(chain(q, e, rest@.len()), long_sum(q, e))
         } else {
             chain(q, e, rest@.len())
@@ -974,14 +961,12 @@ pub(super) open spec fn chain(q: Asked, e: Expr, n: nat) -> Comes
 }
 
 // ------------------------------------------------------------------ long sums
-/// Whether a chain only adds and subtracts whole numbers.
-pub(super) open spec fn adds_whole(q: Asked, e: Expr) -> bool
-    decreases e, 0nat, 6nat,
-{
+/// Whether a chain only adds and subtracts.
+pub(super) open spec fn adds_whole(e: Expr) -> bool {
     match e.says {
-        Says::Chain(first, rest) => whole_type(type_of(q, *first)) && forall|k: int|
-            0 <= k < rest@.len() ==> ((#[trigger] rest@[k]).0 == Sign::Plus || rest@[k].0
-                == Sign::Minus) && whole_type(type_of(q, rest@[k].1)),
+        Says::Chain(_, rest) => forall|k: int|
+            0 <= k < rest@.len() ==> (#[trigger] rest@[k]).0 == Sign::Plus || rest@[k].0
+                == Sign::Minus,
         _ => false,
     }
 }
@@ -1026,7 +1011,8 @@ pub(super) open spec fn wrapped_long(n: int) -> int {
     r - 0x8000_0000_0000_0000int
 }
 
-/// Whether `vs` are whole numbers that a chain's values may come to, some run
+/// Whether `vs` are whole numbers that a chain's values may come to (so this
+/// is only of sums of whole numbers), some run
 /// of consecutive terms of which has a sum past 64 bits.
 pub(super) open spec fn overflows(q: Asked, e: Expr, vs: Seq<int>) -> bool
     decreases e, 0nat, 4nat,
@@ -1218,9 +1204,7 @@ pub(super) open spec fn arguments(q: Asked, e: Expr) -> Seq<Comes>
 }
 
 /// The type of each.
-pub(super) open spec fn argument_types(q: Asked, e: Expr) -> Seq<Type>
-    decreases e, 0nat, 1nat,
-{
+pub(super) open spec fn argument_types(q: Asked, e: Expr) -> Seq<Type> {
     match e.says {
         Says::Call(c) => Seq::new(c.args@.len(), |i: int| argument_type(q, e, i)),
         _ => Seq::empty(),
@@ -1399,9 +1383,7 @@ pub(super) open spec fn summed_before(
 }
 
 /// Whether the one argument of a call is `tostring(x)` of a loose `x`.
-pub(super) open spec fn reread(q: Asked, c: Call) -> bool
-    decreases c, 0nat, 0nat,
-{
+pub(super) open spec fn reread(q: Asked, c: Call) -> bool {
     c.args@.len() == 1 && match c.args@[0] {
         Argument::Of(a) => match a.says {
             Says::Call(inner) => inner.name@ == "tostring"@ && own_function(inner) is None
