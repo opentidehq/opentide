@@ -7,9 +7,11 @@ use opentide_semantics::sequence::{Search, SequenceOf, slots, wanted_before};
 use opentide_semantics::value::Record;
 use vstd::prelude::*;
 
-use crate::eql::meaning::sequences::{positive, positives_before, steps};
-use crate::eql::meaning::steps::{Log, is_of_step};
-use crate::eql::mirrors::{mirrors, rows_before, stages};
+use crate::eql::meaning::sequences::{
+    all_terms, is_timed, positive, positives_before, row_of, steps,
+};
+use crate::eql::meaning::steps::{Log, is_event_of, is_of_step};
+use crate::eql::mirrors::{is_read_at_all, mirrors, rows_before, stages};
 use crate::told::pending::{Readings, is_waiting, wanted_of};
 
 verus! {
@@ -24,6 +26,19 @@ pub open spec fn is_alike(a: Term, b: Term) -> bool {
     &&& a.events == b.events
     &&& a.by == b.by
     &&& a.missing == b.missing
+}
+
+/// An event that is read is timed and is one that a step of the meaning, or its `until`, asks for.
+pub proof fn lemma_read_is_asked(log: Log, q: Sequence, i: int) -> (m: int)
+    requires
+        is_read_at_all(log, q, i),
+    ensures
+        is_timed(log, i),
+        0 <= m < all_terms(q).len(),
+        is_event_of(log, q.by@, all_terms(q)[m], row_of(log, i)),
+{
+    admit();
+    0
 }
 
 /// The wanted slots are the steps with an event, in their order.

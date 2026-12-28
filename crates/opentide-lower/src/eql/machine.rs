@@ -105,6 +105,7 @@ pub proof fn lemma_mirrored(
 {
     let (x, found) = lemma_waiting_sequence(e, s, r, run, at);
     rows::lemma_rows_agree(log, q, s, r, x);
+    assert(is_ranked(x));
     let rank = rank::lemma_rank(log, q, s, r, x);
     let occurrences = found::lemma_finds(log, q, s, r, x, rank, found);
     assert(finds(log, q, occurrences));

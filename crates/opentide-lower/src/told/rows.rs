@@ -275,7 +275,7 @@ pub open spec fn directions(e: Env, of: Seq<means::OrderKey>) -> Seq<(Dir, Place
 
 /// Whether `ac` is how a stands to c, when `ab` and `bc` are how a stands to b and
 /// b to c.
-pub(super) open spec fn chained(ab: Order, bc: Order, ac: Order) -> bool {
+pub(crate) open spec fn chained(ab: Order, bc: Order, ac: Order) -> bool {
     &&& ab is Tied ==> ac == bc
     &&& bc is Tied ==> ac == ab
     &&& ab == bc ==> ac == ab
@@ -403,7 +403,7 @@ proof fn lemma_maps_chain(a: Key, b: Key, c: Key, i: nat)
 }
 
 /// How the places of rows stand is an order, which a sort can go by.
-pub(super) proof fn lemma_places_order(
+pub(crate) proof fn lemma_places_order(
     order: Seq<By>,
     a: Seq<Key>,
     b: Seq<Key>,
@@ -482,7 +482,7 @@ proof fn lemma_placed_slot<T>(items: Seq<T>, x: T, by: spec_fn(T, T) -> Order)
 
 /// Sorting by an order gives the same items, each once by what `of` tells them
 /// apart by, and none after a later one.
-pub(super) proof fn lemma_sorted_order<T>(
+pub(crate) proof fn lemma_sorted_order<T>(
     items: Seq<T>,
     by: spec_fn(T, T) -> Order,
     of: spec_fn(T) -> int,
