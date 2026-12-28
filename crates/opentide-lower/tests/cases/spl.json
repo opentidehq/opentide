@@ -5320,6 +5320,38 @@
     "ids": ["a"]
   },
   {
+    "name": "search: an order beside a NOT drops a row without the field",
+    "query": "index=main NOT a=1 n<3",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "_raw": "k=1 a=1 n=2", "k": "1", "a": "1", "n": "2"}},
+      {"fields": {"index": "main", "id": "2", "_raw": "k=1 a=2 n=2", "k": "1", "a": "2", "n": "2"}},
+      {"fields": {"index": "main", "id": "3", "_raw": "k=1 a=2", "k": "1", "a": "2"}},
+      {"fields": {"index": "main", "id": "4", "_raw": "k=1 a=2 n=x", "k": "1", "a": "2", "n": "x"}},
+      {"fields": {"index": "main", "id": "5", "_raw": "k=1 a=2 n=5", "k": "1", "a": "2", "n": "5"}},
+      {"fields": {"index": "main", "id": "6", "_raw": "k=1 n=1", "k": "1", "n": "1"}}
+    ],
+    "ids": ["b", "f"]
+  },
+  {
+    "name": "words: a NOT over an OR beside a TERM",
+    "query": "index=main NOT ((a OR b) TERM(cmd.exe))",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "environment": {"boxes": {"search": {"else": false, "cases": []}}},
+    "events": [
+      {"fields": {"index": "main", "id": "1", "_raw": "k=1 a cmd.exe", "k": "1"}},
+      {"fields": {"index": "main", "id": "2", "_raw": "k=1 b cmd.exe", "k": "1"}},
+      {"fields": {"index": "main", "id": "3", "_raw": "k=1 b other", "k": "1"}},
+      {"fields": {"index": "main", "id": "4", "_raw": "k=1 c cmd.exe", "k": "1"}},
+      {"fields": {"index": "main", "id": "5", "_raw": "k=1 a %20cmd.exe", "k": "1"}}
+    ],
+    "ids": ["c", "d", "e"]
+  },
+  {
     "name": "search: savedsearch names a saved search, no field",
     "query": "index=main savedsearch=x",
     "covers": ["command::search"],
