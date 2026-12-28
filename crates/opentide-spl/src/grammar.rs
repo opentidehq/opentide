@@ -453,8 +453,9 @@ pub open spec fn compared(t: Seq<Tok>, i: int) -> bool {
 }
 
 /// Whether token `i` is the `by` that ends the `where` of a `tstats`, in any case: no field.
+/// `groupby` is the same word there.
 pub open spec fn by(t: Seq<Tok>, i: int) -> bool {
-    word(t, i, "by"@) && !compared(t, i + 1)
+    (word(t, i, "by"@) || word(t, i, "groupby"@)) && !compared(t, i + 1)
 }
 
 /// Whether token `i` is that `by` where a term or a value should be. Splunk looks for it between
