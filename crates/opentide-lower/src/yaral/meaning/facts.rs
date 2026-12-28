@@ -13,6 +13,8 @@ use opentide_semantics::number::{Operation, arithmetic, divide};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::test::in_network;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::text::{Asks, Match};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Value, column, key, one, value_at};
@@ -895,6 +897,25 @@ proof fn a_count_alone_is_existence(q: Asked, part: Part, many: int)
     ensures
         holds(q, part, 0) == (many > 0),
 {
+}
+
+/// `re.capture_all` gives the group of each match: of `a=1` with `a=(.)`, the
+/// page's `1`, not the whole match. It asks for the matches with their groups.
+proof fn capture_all_gives_the_group(
+    value: Value,
+    pattern: Seq<char>,
+    found: Match,
+    unknown: Value,
+)
+    requires
+        matches_of(pattern, value, Asks::Groups) == Some(seq![found]),
+        found.groups == seq![Some(seq!['a', '=', '1']), Some(seq!['1'])],
+    ensures
+        capture(value, pattern, true, unknown) == Value::List(seq![Value::Str(seq!['1'])]),
+{
+    let all = seq![found];
+    let texts = Seq::new(all.len(), |i: int| Value::Str(captured_text(all[i])));
+    assert(texts =~= seq![Value::Str(seq!['1'])]);
 }
 
 // ----- Search, grouped fields, functions, limits -----

@@ -151,7 +151,7 @@ pub open spec fn capture(value: Value, pattern: Text, every: bool, unknown: Valu
         pattern,
         value,
         if every {
-            Asks::Every
+            Asks::Groups
         } else {
             Asks::First
         },
@@ -193,7 +193,7 @@ pub open spec fn template(new: Text) -> Text
 /// function replaces non-overlapping matches" from the first one.
 pub open spec fn replace(value: Value, pattern: Text, new: Text, unknown: Value) -> Value {
     match one(value) {
-        Value::Str(text) => match matches_of(pattern, value, Asks::Every) {
+        Value::Str(text) => match matches_of(pattern, value, Asks::Groups) {
             Some(found) => Value::Str(rewritten(text, found, template(new), 0, false)),
             None => unknown,
         },
