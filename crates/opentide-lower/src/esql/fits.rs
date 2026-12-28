@@ -1031,6 +1031,7 @@ pub(super) open spec fn agrees_functions(q: Asked, of: Expr) -> bool {
             0 <= i < c.args@.len() ==> !written_only(#[trigger] c.args@[i])
         &&& agrees_text_functions(q, c)
         &&& agrees_list_functions(q, c)
+        &&& agrees_date_functions(q, c)
     }
 }
 
@@ -1040,7 +1041,7 @@ pub(super) open spec fn agrees_functions(q: Asked, of: Expr) -> bool {
 pub(super) open spec fn has_code(name: Text) -> bool {
     name == "substring"@ || name == "locate"@ || name == "replace"@ || name == "hash"@ || name
         == "mv_union"@ || name == "mv_slice"@ || name == "mv_sort"@ || name == "greatest"@ || name
-        == "least"@
+        == "least"@ || name == "date_extract"@ || name == "day_name"@ || name == "month_name"@
 }
 
 /// The lowering's functions of texts read a number, a truth value or a time as
@@ -1301,6 +1302,30 @@ pub(super) open spec fn agrees_union(a: Value, b: Value) -> bool {
     &&& !there(a) && !there(b) ==> b is Missing
     &&& there(a) && !there(b) ==> deduplicated(a)
     &&& !there(a) && there(b) ==> deduplicated(b)
+}
+
+// Where the two differ: the functions of dates ---------------------------------------
+/// Whether the date a function is given is read alike. A text that the query
+/// writes is one that writes a date: the lowering asks the engine of any other,
+/// where `meaning` has no value (`EVAL a = DAY_NAME("2024-03")`). And what the
+/// query does not write is no text: `meaning` reads a date in it, and the
+/// lowering converts a written text only, as in `DATE_EXTRACT("hour_of_day",
+/// event.created)` over an event that holds the time as a text.
+pub(super) open spec fn agrees_date_value(of: Expr, v: Value) -> bool {
+    match meaning::text_literal(of) {
+        Some(text) => meaning::dated(text) is Some,
+        None => !(v is Str),
+    }
+}
+
+/// Whether the values of a call of a function of dates are read alike.
+pub(super) open spec fn agrees_date_functions(q: Asked, c: Call) -> bool {
+    &&& c.name@ == "date_extract"@ && c.args@.len() == 2 ==> agrees_date_value(
+        c.args@[1],
+        meaning::value(q, c.args@[1]),
+    )
+    &&& (c.name@ == "day_name"@ || c.name@ == "month_name"@) && c.args@.len() == 1
+        ==> agrees_date_value(c.args@[0], meaning::value(q, c.args@[0]))
 }
 
 } // verus!

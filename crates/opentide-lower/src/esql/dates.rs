@@ -7,13 +7,19 @@
 use opentide_esql::reading::Expr;
 
 use super::compared::converted;
+#[cfg(verus_keep_ghost)]
+use super::dates_proof::{lemma_date_extract, lemma_format_call, lemma_named, lemma_part_call};
 use super::expr::{Lower, Stands, constant, in_32_bits, lowercase, whole};
 #[cfg(verus_keep_ghost)]
 use super::fits::{gives_call, keeps};
+#[cfg(verus_keep_ghost)]
+use super::meaning;
 use super::once::{bound, held, held_one};
 use super::value::{DAY, Length, Ty, Val, digits_of, java_format};
 use crate::form::{Choice, Constant, Duration, Op, Predicate, Term, copy};
-use crate::words::{Case, Dialect, Span, Truth};
+use crate::words::{Case, DatePart, Dialect, Span, Truth};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::{ascii_lower, fold};
 use vstd::prelude::*;
 
 /// How `DATE_DIFF` counts a unit.
@@ -80,8 +86,6 @@ impl Lower<'_> {
     }
 
     /// `DATE_EXTRACT` of a part the query writes.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
@@ -91,10 +95,24 @@ impl Lower<'_> {
         if args.len() != 2 {
             return None;
         }
-        let part = date_part(&lowercase(&self.string(&args[0])?))?;
-        let of = converted(&self.value(&args[1], stands), Ty::Time).term;
-        let term = Term::call("date_part", vec![of]).with("part", part);
-        Some(Val::one(term, Ty::Long))
+        proof_decl! { let ghost before = *self; }
+        let written = self.string(&args[0])?;
+        let part = date_part(&lowered(&written))?;
+        let value = self.value(&args[1], stands);
+        let read = converted(&value, Ty::Time);
+        proof_decl! { let ghost date = read; }
+        let parts = vec![read.term];
+        proof_decl! { let ghost taken = parts@; }
+        let first = Term::call("date_part", parts);
+        proof_decl! { let ghost bare = first; }
+        let term = first.with("part", part);
+        proof! {
+            lemma_part_call(bare, term, part, taken);
+            assert(taken =~= seq![date.term]);
+        }
+        let r = Val::one(term, Ty::Long);
+        proof! { lemma_date_extract(before, args@, stands, value, date, part, r); }
+        Some(r)
     }
 
     /// `DATE_FORMAT`, with a format the query writes, or none.
@@ -117,8 +135,6 @@ impl Lower<'_> {
     }
 
     /// `DAY_NAME` and `MONTH_NAME`.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
@@ -134,19 +150,45 @@ impl Lower<'_> {
         if args.len() != 1 {
             return None;
         }
+        proof! { assert(args@ =~= seq![args@[0]]); }
         self.formatted(format, &args[0], stands)
     }
 
     /// A format of no letters has no word in a module.
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            r matches Some(v) ==> (format@ == "%A"@ ==> gives_call(*old(self), v, "day_name"@, seq![*of], stands)),
+            r matches Some(v) ==> (format@ == "%B"@ ==> gives_call(*old(self), v, "month_name"@, seq![*of], stands)),
+    )]
     fn formatted(&mut self, format: &str, of: &Expr, stands: Stands) -> Option<Val> {
-        if format.is_empty() {
+        if format.unicode_len() == 0 {
             return None;
         }
-        let of = converted(&self.value(of, stands), Ty::Time).term;
-        let term = Term::call("format_time", vec![of]).with("format", format);
-        Some(Val::one(term, Ty::Text))
+        proof_decl! { let ghost before = *self; }
+        let value = self.value(of, stands);
+        let read = converted(&value, Ty::Time);
+        proof_decl! { let ghost date = read; }
+        let parts = vec![read.term];
+        proof_decl! { let ghost taken = parts@; }
+        let first = Term::call("format_time", parts);
+        proof_decl! { let ghost bare = first; }
+        let term = first.with("format", format);
+        proof! {
+            lemma_format_call(bare, term, format@, taken);
+            assert(taken =~= seq![date.term]);
+        }
+        let r = Val::one(term, Ty::Text);
+        proof! {
+            let args = seq![*of];
+            if format@ == "%A"@ {
+                lemma_named(before, "day_name"@, format@, args, stands, value, date, r);
+            }
+            if format@ == "%B"@ {
+                lemma_named(before, "month_name"@, format@, args, stands, value, date, r);
+            }
+        }
+        Some(r)
     }
 
     /// `DATE_PARSE` by a format the query writes, with the year.
@@ -346,27 +388,86 @@ fn counted(unit: &str) -> Option<Counted> {
 }
 
 /// The part of a date that `DATE_EXTRACT` names, as a module does.
-// unproved(pending #5242)
-fn date_part(written: &str) -> Option<&'static str> {
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r matches Some(part) ==> forall|s: Seq<char>|
+            fold(opentide_semantics::words::Case::Ascii, s) == written@ ==> #[trigger]
+                meaning::known_part(s) == Some(part),
+)]
+fn date_part(written: &str) -> Option<DatePart> {
+    proof! {
+        reveal_strlit("year");
+        reveal_strlit("month_of_year");
+        reveal_strlit("day_of_month");
+        reveal_strlit("hour_of_day");
+        reveal_strlit("minute_of_hour");
+        reveal_strlit("second_of_minute");
+        reveal_strlit("day_of_week");
+        reveal_strlit("day_of_year");
+    }
     Some(if written == "year" {
-        "year"
+        DatePart::Year
     } else if written == "month_of_year" {
-        "month"
+        DatePart::Month
     } else if written == "day_of_month" {
-        "day"
+        DatePart::Day
     } else if written == "hour_of_day" {
-        "hour"
+        DatePart::Hour
     } else if written == "minute_of_hour" {
-        "minute"
+        DatePart::Minute
     } else if written == "second_of_minute" {
-        "second"
+        DatePart::Second
     } else if written == "day_of_week" {
-        "weekday"
+        DatePart::Weekday
     } else if written == "day_of_year" {
-        "yearday"
+        DatePart::Yearday
     } else {
         return None;
     })
+}
+
+/// A text with its ASCII letters in lower case.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r@ == fold(opentide_semantics::words::Case::Ascii, written@),
+)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a small letter is one byte, which is proved"
+)]
+#[expect(
+    clippy::manual_is_ascii_check,
+    reason = "`is_ascii_uppercase` has no specification"
+)]
+fn lowered(written: &str) -> String {
+    let mut low = String::new();
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == written@,
+            low@ == written@.take(iter.index() as int).map_values(|c: char| ascii_lower(c)),
+    ))]
+    for c in written.chars() {
+        proof! {
+            let at = iter.index() as int;
+            let lower = |c: char| ascii_lower(c);
+            assert(written@.take(at + 1).map_values(lower)
+                =~= written@.take(at).map_values(lower).push(ascii_lower(c)));
+        }
+        low.push(if matches!(c, 'A'..='Z') {
+            (c as u32 + 32) as u8 as char
+        } else {
+            c
+        });
+    }
+    proof! {
+        assert(written@.take(written@.len() as int) =~= written@);
+        assert(fold(opentide_semantics::words::Case::Ascii, written@) =~= written@.map_values(
+            |c: char| ascii_lower(c),
+        ));
+    }
+    low
 }
 
 /// Whole units passed between two times.
