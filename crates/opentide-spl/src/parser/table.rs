@@ -82,71 +82,243 @@ pub(super) fn is_table_command(word: &str) -> bool {
     decreases old(p)@.left(), 22nat,
 )]
 pub(super) fn command(p: &mut Parser<'_>, name: &str) {
-    // Each rule is proved by its own function: what it says is not looked into here.
-    verus_exec_expr! { {
-        hide(gt::fields);
-        hide(gt::renamings);
-        hide(gt::dedup);
-        hide(gt::sort);
-        hide(gt::head);
-        hide(gt::tail);
-        hide(gt::rex);
-        hide(gt::fillnull);
-        hide(gt::mvexpand);
-        hide(gt::makemv);
-    } };
-    let m = p.start();
-    let node = if is(name, "table") {
-        p.bump_as(K::TABLE_KW.raw());
-        if !field_list(p) {
-            p.error("expected a field");
-        }
-        K::TABLE_COMMAND
+    if is(name, "table") {
+        table_command(p);
     } else if is(name, "fields") {
-        p.bump_as(K::FIELDS_KW.raw());
-        if on(p, 0, K::MINUS) || on(p, 0, K::PLUS) {
-            p.bump();
-        }
-        field_list(p);
-        K::FIELDS_COMMAND
+        fields_command(p);
     } else if is(name, "rename") {
-        p.bump_as(K::RENAME_KW.raw());
-        rename(p);
-        K::RENAME_COMMAND
+        rename_command(p);
     } else if is(name, "dedup") {
-        p.bump_as(K::DEDUP_KW.raw());
-        dedup(p);
-        K::DEDUP_COMMAND
+        dedup_command(p);
     } else if is(name, "sort") {
-        p.bump_as(K::SORT_KW.raw());
-        sort(p);
-        K::SORT_COMMAND
+        sort_command(p);
     } else if is(name, "head") {
-        p.bump_as(K::HEAD_KW.raw());
-        head(p);
-        K::HEAD_COMMAND
+        head_command(p);
     } else if is(name, "tail") {
-        p.bump_as(K::TAIL_KW.raw());
-        tail(p);
-        K::TAIL_COMMAND
+        tail_command(p);
     } else if is(name, "rex") {
-        p.bump_as(K::REX_KW.raw());
-        rex(p);
-        K::REX_COMMAND
+        rex_command(p);
     } else if is(name, "fillnull") {
-        p.bump_as(K::FILLNULL_KW.raw());
-        fillnull(p);
-        K::FILLNULL_COMMAND
+        fillnull_command(p);
     } else if is(name, "mvexpand") {
-        p.bump_as(K::MVEXPAND_KW.raw());
-        mvexpand(p);
-        K::MVEXPAND_COMMAND
+        mvexpand_command(p);
     } else {
-        p.bump_as(K::MAKEMV_KW.raw());
-        makemv(p);
-        K::MAKEMV_COMMAND
-    };
-    m.complete(p, node.raw());
+        makemv_command(p);
+    }
+}
+
+/// `table`, at its word.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        g::on(old(p)@.toks, old(p)@.pos, K::IDENT),
+        g::word(old(p)@.toks, old(p)@.pos, "table"@),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gt::table(old(p)@.toks, old(p)@.pos)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 21nat,
+)]
+fn table_command(p: &mut Parser<'_>) {
+    let m = begin(p, K::TABLE_KW);
+    if !field_list(p) {
+        p.error("expected a field");
+    }
+    end(p, m, K::TABLE_COMMAND);
+}
+
+/// `fields`, at its word.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        g::on(old(p)@.toks, old(p)@.pos, K::IDENT),
+        g::word(old(p)@.toks, old(p)@.pos, "fields"@),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gt::fields_command(old(p)@.toks, old(p)@.pos)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 21nat,
+)]
+fn fields_command(p: &mut Parser<'_>) {
+    let m = begin(p, K::FIELDS_KW);
+    if on(p, 0, K::MINUS) || on(p, 0, K::PLUS) {
+        p.bump();
+    }
+    field_list(p);
+    end(p, m, K::FIELDS_COMMAND);
+}
+
+/// `rename`, at its word.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        g::on(old(p)@.toks, old(p)@.pos, K::IDENT),
+        g::word(old(p)@.toks, old(p)@.pos, "rename"@),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gt::renamings(old(p)@.toks, old(p)@.pos + 1, false)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 21nat,
+)]
+fn rename_command(p: &mut Parser<'_>) {
+    let m = begin(p, K::RENAME_KW);
+    rename(p);
+    end(p, m, K::RENAME_COMMAND);
+}
+
+/// `dedup`, at its word.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        g::on(old(p)@.toks, old(p)@.pos, K::IDENT),
+        g::word(old(p)@.toks, old(p)@.pos, "dedup"@),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gt::dedup(old(p)@.toks, old(p)@.pos)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 21nat,
+)]
+fn dedup_command(p: &mut Parser<'_>) {
+    let m = begin(p, K::DEDUP_KW);
+    dedup(p);
+    end(p, m, K::DEDUP_COMMAND);
+}
+
+/// `sort`, at its word.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        g::on(old(p)@.toks, old(p)@.pos, K::IDENT),
+        g::word(old(p)@.toks, old(p)@.pos, "sort"@),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gt::sort(old(p)@.toks, old(p)@.pos + 1, false, false)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 21nat,
+)]
+fn sort_command(p: &mut Parser<'_>) {
+    let m = begin(p, K::SORT_KW);
+    sort(p);
+    end(p, m, K::SORT_COMMAND);
+}
+
+/// `head`, at its word.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        g::on(old(p)@.toks, old(p)@.pos, K::IDENT),
+        g::word(old(p)@.toks, old(p)@.pos, "head"@),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gt::head(old(p)@.toks, old(p)@.pos + 1, false)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 21nat,
+)]
+fn head_command(p: &mut Parser<'_>) {
+    let m = begin(p, K::HEAD_KW);
+    head(p);
+    end(p, m, K::HEAD_COMMAND);
+}
+
+/// `tail`, at its word.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        g::on(old(p)@.toks, old(p)@.pos, K::IDENT),
+        g::word(old(p)@.toks, old(p)@.pos, "tail"@),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gt::tail(old(p)@.toks, old(p)@.pos)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 21nat,
+)]
+fn tail_command(p: &mut Parser<'_>) {
+    let m = begin(p, K::TAIL_KW);
+    tail(p);
+    end(p, m, K::TAIL_COMMAND);
+}
+
+/// `rex`, at its word.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        g::on(old(p)@.toks, old(p)@.pos, K::IDENT),
+        g::word(old(p)@.toks, old(p)@.pos, "rex"@),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gt::rex(old(p)@.toks, old(p)@.pos + 1, false)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 21nat,
+)]
+fn rex_command(p: &mut Parser<'_>) {
+    let m = begin(p, K::REX_KW);
+    rex(p);
+    end(p, m, K::REX_COMMAND);
+}
+
+/// `fillnull`, at its word.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        g::on(old(p)@.toks, old(p)@.pos, K::IDENT),
+        g::word(old(p)@.toks, old(p)@.pos, "fillnull"@),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gt::fillnull(old(p)@.toks, old(p)@.pos + 1)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 21nat,
+)]
+fn fillnull_command(p: &mut Parser<'_>) {
+    let m = begin(p, K::FILLNULL_KW);
+    fillnull(p);
+    end(p, m, K::FILLNULL_COMMAND);
+}
+
+/// `mvexpand`, at its word.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        g::on(old(p)@.toks, old(p)@.pos, K::IDENT),
+        g::word(old(p)@.toks, old(p)@.pos, "mvexpand"@),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gt::mvexpand(old(p)@.toks, old(p)@.pos)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 21nat,
+)]
+fn mvexpand_command(p: &mut Parser<'_>) {
+    let m = begin(p, K::MVEXPAND_KW);
+    mvexpand(p);
+    end(p, m, K::MVEXPAND_COMMAND);
+}
+
+/// `makemv`, at its word.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        g::on(old(p)@.toks, old(p)@.pos, K::IDENT),
+        g::word(old(p)@.toks, old(p)@.pos, "makemv"@),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gt::makemv(old(p)@.toks, old(p)@.pos)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 21nat,
+)]
+fn makemv_command(p: &mut Parser<'_>) {
+    let m = begin(p, K::MAKEMV_KW);
+    makemv(p);
+    end(p, m, K::MAKEMV_COMMAND);
 }
 
 // ---- Words that run on
