@@ -42,8 +42,17 @@
 //! - The first `STATS` of a `TS`, `TOP` with an output column, and every command
 //!   and aggregate that only the engine computes: any answer is allowed.
 //! - A query the engine refuses, as a `FORK` of more than eight branches, an
-//!   `IN (FROM …)` outside `WHERE` or a `LIMIT` before the first `STATS` of a
-//!   `TS`: what is said of it here is never asked.
+//!   `IN (FROM …)` outside `WHERE`, a `LIMIT` before the first `STATS` of a
+//!   `TS`, an aggregate of a constant that [`empties`] its `STATS` beside a
+//!   `BY`, or `DEDUP`, which 9.5.6 does not read ("mismatched input 'DEDUP'"):
+//!   what is said of it here is never asked.
+//! - A fault of Elasticsearch 9.5.6: a `WHERE` whose condition the engine folds
+//!   to false or null, before a `STATS` without `BY`, gives every aggregate but
+//!   `COUNT` null, also with an `EVAL` between them (`PropagateEmptyRelation`,
+//!   `aggOutput`). Measured: `FROM t | WHERE false | STATS cd =
+//!   COUNT_DISTINCT(v), p = PRESENT(v), a = ABSENT(v), c = COUNT(*), c2 =
+//!   COUNT(v), s = SUM(v)` gives only `c` 0 and `c2` 0, where `WHERE id > 100`
+//!   and `LIMIT 0` give `cd` 0, `p` false and `a` true, as here.
 //! - Where an `IN (FROM …)` stands below a function or a comparison, whether its
 //!   query has a `SORT` is not looked for (`asks_ordered`): the order of a `TS`.
 //! - A `TS` among the subqueries of a `FROM` that has a `STATS`: its limits are
@@ -85,8 +94,8 @@ use opentide_semantics::text::{fold, int_text};
 use opentide_semantics::truth::{Truth, all, any, not};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{
-    Order, Record, Text, Value, column, key, keys, listed, one, then, turned, two_to, value_at,
-    with,
+    Order, Record, Text, Value, column, key, keys, listed, one, scaled, then, turned, two_to,
+    value_at, with,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Case, ListKey, Method, MissingKey, OfOne, Over, Quotient};
@@ -282,7 +291,8 @@ pub open spec fn metadata_columns(names: Seq<Text>) -> Map<Text, Column> {
                 } else {
                     Ty::Unknown
                 },
-                single: true,
+                // `_ignored` holds a list (measured: `["a","b"]`).
+                single: n == "_id"@ || n == "_index"@,
             },
     )
 }
@@ -1055,14 +1065,60 @@ pub open spec fn written_to(target: Option<String>, is_assigned: bool, else_to: 
 }
 
 // CHANGE_POINT, SAMPLE and DEDUP ----------------------------------------------------
-/// `CHANGE_POINT`: at most 1,000 rows of a group (`ChangePoint.java`), each with
-/// the columns that the engine answers, asked by the command's text, the rows
-/// and which of them it is.
-pub open spec fn change_point_command(t: Told, at: ByteSpan, before: Flow, after: Flow) -> bool {
-    exists|kept_rows: Table, places: Seq<int>|
+/// The order of the rows by `@timestamp`, ascending with nulls last.
+pub open spec fn by_key(cols: Columns) -> spec_fn(Record, Record) -> Order {
+    |a: Record, b: Record|
+        order_of(
+            value_at(a, stored(cols, "@timestamp"@)),
+            value_at(b, stored(cols, "@timestamp"@)),
+            false,
+            Some(false),
+        )
+}
+
+/// The rows that `CHANGE_POINT` reads. "The output is sorted by the key,
+/// ascending … Any values beyond the first 1,000 are ignored"
+/// (`change-point.md`): the rows sorted by the key, ascending with nulls last,
+/// and the first 1,000 of them; with `BY`, by the columns of `BY` and then the
+/// key, and the first 1,000 of each group (`ChangePoint.java`, `surrogate`:
+/// `OrderBy`, then `Limit` or `LimitBy` of 1,001, the command and 1,000). Where
+/// the command is its value alone, the key is `@timestamp`; where it says more,
+/// the plain tree does not tell `ON` from `BY`, so the rows are some of them in
+/// any order, all of them up to 1,000 and never fewer than 1,000. Not measured:
+/// 9.5.6 runs it only with a platinum licence.
+pub open spec fn change_point_reads(parts: Seq<Given>, before: Flow, kept_rows: Table) -> bool {
+    if parts.len() == 1 {
+        exists|sorted: Table|
+            {
+                &&& #[trigger] in_order(before.rows, sorted, by_key(before.cols))
+                &&& kept_rows == taken_first(sorted, 1000)
+            }
+    } else {
+        exists|places: Seq<int>|
+            {
+                &&& #[trigger] picks(before.rows, kept_rows, places)
+                &&& kept_rows.len() >= if before.rows.len() < 1000 {
+                    before.rows.len() as int
+                } else {
+                    1000
+                }
+            }
+    }
+}
+
+/// `CHANGE_POINT`: the rows it reads ([`change_point_reads`]), each with the
+/// columns that the engine answers, asked by the command's text, the rows and
+/// which of them it is.
+pub open spec fn change_point_command(
+    t: Told,
+    at: ByteSpan,
+    parts: Seq<Given>,
+    before: Flow,
+    after: Flow,
+) -> bool {
+    exists|kept_rows: Table|
         {
-            &&& #[trigger] picks(before.rows, kept_rows, places)
-            &&& before.rows.len() <= 1000 ==> kept_rows.len() == before.rows.len()
+            &&& #[trigger] change_point_reads(parts, before, kept_rows)
             &&& after.cols == Columns { open: true, ..before.cols }
             &&& after.series == before.series
             &&& after.rows == Seq::new(
@@ -1248,9 +1304,17 @@ pub open spec fn precision_of(written: Value) -> int {
     }
 }
 
-/// Whether a `p` of `PERCENTILE` is out of range.
+/// Whether a `p` of `PERCENTILE` is out of range, a whole number or a fraction:
+/// "`percentile < 0 || percentile > 100`" is an error, which gives null with a
+/// warning (`MvPercentile.java`, `Percentile.java`). Measured: `PERCENTILE(1,
+/// 100.5)`, `PERCENTILE([1,2,3], -0.5)` and `PERCENTILE(v, 100.5)` are null,
+/// `PERCENTILE(1, 100)` is 1.0.
 pub open spec fn past_percent(p: Value) -> bool {
-    p matches Value::Int(n) && (n < 0 || n > 100)
+    match p {
+        Value::Int(n) => n < 0 || n > 100,
+        Value::Real(r) => scaled(r) < 0 || scaled(r) > 100 * two_to(1074),
+        _ => false,
+    }
 }
 
 /// `PERCENTILE` and `MEDIAN`: "usually" an estimate (a t-digest), so the engine
@@ -1366,18 +1430,42 @@ pub open spec fn constant(t: Told, of: Expr) -> Value {
 }
 
 /// Whether an aggregate of a constant is that function of the constant's own
-/// values, whatever rows there are (`SubstituteSurrogateAggregations.java`).
-pub open spec fn folds(name: Text) -> bool {
+/// values, whatever rows there are (`SubstituteSurrogateAggregations.java`):
+/// `COUNT_DISTINCT` is the number of its different values
+/// (`CountDistinct.java`, `MvCount(MvDedupe(field))`, 0 of a null), and `TOP`
+/// of one value is `MIN` or `MAX`, whose surrogate is `MV_MIN` or `MV_MAX`
+/// (`Top.java`). Measured over no rows: `COUNT_DISTINCT(5)` is 1,
+/// `COUNT_DISTINCT([1,1,2])` 2, `TOP(5, 1)` 5 and `TOP([3,1,2], 1, "DESC")` 3.
+pub open spec fn folds(name: Text, second: Value) -> bool {
     ||| name == "avg"@ || name == "min"@ || name == "max"@ || name == "median"@
     ||| name == "percentile"@ || name == "weighted_avg"@ || name == "median_absolute_deviation"@
+    ||| name == "count_distinct"@
+    ||| name == "top"@ && second == Value::Int(1)
 }
 
-/// Such an aggregate of the constant's values, `p` its percentage.
-pub open spec fn folded(t: Told, name: Text, values: Seq<Value>, p: Value, v: Value) -> bool {
+/// Whether the order a `TOP` writes is descending: "desc" in any case.
+pub open spec fn top_descending(order: Value) -> bool {
+    order matches Value::Str(s) && fold(Case::Ascii, s) == "desc"@
+}
+
+/// Such an aggregate of the constant's values, `p` its second argument and
+/// `third` its third.
+pub open spec fn folded(
+    t: Told,
+    name: Text,
+    values: Seq<Value>,
+    p: Value,
+    third: Value,
+    v: Value,
+) -> bool {
     if name == "min"@ {
         is_extreme(values, false, v)
     } else if name == "max"@ {
         is_extreme(values, true, v)
+    } else if name == "top"@ {
+        is_extreme(values, top_descending(third), v)
+    } else if name == "count_distinct"@ {
+        v == Value::Int(different(values).len() as int)
     } else if values.len() == 0 {
         v is Missing
     } else if name == "median"@ {
@@ -1469,8 +1557,13 @@ pub open spec fn aggregate_is(
         } else {
             Value::Missing
         };
-        if row_free(x) && folds(name) {
-            folded(t, name, read_values(seq![constant(t, x)]), second_arg, v)
+        let third_arg = if n > 2 {
+            constant(t, c.args@[2])
+        } else {
+            Value::Missing
+        };
+        if row_free(x) && folds(name, second_arg) {
+            folded(t, name, read_values(seq![constant(t, x)]), second_arg, third_arg, v)
         } else if row_free(x) && name == "sum"@ {
             // "The sum of the constant, times the number of rows."
             let own = read_values(seq![constant(t, x)]);
@@ -1516,13 +1609,7 @@ pub open spec fn aggregate_is(
         } else if name == "sample"@ && n == 2 && second_arg is Int {
             is_sample(values, second_arg->Int_0, v)
         } else if name == "top"@ && (n == 2 || n == 3) && second_arg is Int {
-            let order = if n == 3 {
-                constant(t, c.args@[2])
-            } else {
-                Value::Missing
-            };
-            let descending = order matches Value::Str(s) && fold(Case::Ascii, s) == "desc"@;
-            is_top(values, second_arg->Int_0, descending, v)
+            is_top(values, second_arg->Int_0, top_descending(third_arg), v)
         } else if (name == "first"@ || name == "last"@) && n == 2 {
             let by = |r: Record| on(t, cols, r, c.args@[1]);
             is_first(ordered_pairs(t, cols, x, by, name == "last"@, rows), name == "last"@, v)
@@ -1950,17 +2037,62 @@ pub open spec fn row_keys_of(
     )
 }
 
+/// Whether an aggregate is of a constant and has nothing to stand for it: a
+/// fault of Elasticsearch 9.5.6 then computes every aggregate of its `STATS`
+/// without `BY` over no rows (measured over 4 rows: `STATS c = COUNT(*), x =
+/// VALUES(5)` gives `c` 0, and so do `PRESENT(5)`, `ABSENT(5)`, `TOP(5, 2)`,
+/// `SAMPLE(5, 2)`, `FIRST(5, id)`, `LAST(5, id)`, `EARLIEST(5)`, `LATEST(5)`,
+/// `STD_DEV(5)`, `VARIANCE(5)` and `VALUES(null + 1)`, also inside
+/// `MV_COUNT(…)`, beside a `WHERE` of its own and in `INLINE STATS`; not
+/// `VALUES(null)`, `FIRST(v, 5)`, `TOP(5, 1)` or the aggregates that [`folds`]
+/// has, nor `SUM`, `COUNT`). With `BY`, and after `ROW`, the engine refuses it.
+pub open spec fn empties(t: Told, of: Expr) -> bool {
+    match of.says {
+        Says::Call(c) => {
+            let name = c.name@;
+            &&& c.kind is Aggregate
+            &&& c.args@.len() > 0 && row_free(c.args@[0]) && !(c.args@[0].says is Null)
+            &&& {
+                ||| name == "present"@ || name == "absent"@ || name == "values"@
+                ||| name == "sample"@ || name == "first"@ || name == "last"@
+                ||| name == "earliest"@ || name == "latest"@ || name == "std_dev"@
+                ||| name == "variance"@
+                ||| name == "top"@ && !(c.args@.len() > 1 && constant(t, c.args@[1]) == Value::Int(
+                    1,
+                ))
+            }
+        },
+        _ => false,
+    }
+}
+
+/// Whether one of the fields of a `STATS` has an aggregate that [`empties`] it.
+pub open spec fn over_constant(t: Told, gives: Seq<Field>) -> bool {
+    exists|i: int, a: Expr|
+        0 <= i < gives.len() && within(a, (#[trigger] gives[i]).value) && #[trigger] empties(t, a)
+}
+
 /// The groups of a `STATS`: by key, and without `BY` one of all rows, also of
-/// none.
+/// none, or of none where [`over_constant`].
 pub open spec fn stats_groups(
     t: Told,
     cols: Columns,
     rows: Table,
     by: Seq<Field>,
+    gives: Seq<Field>,
     groups: Seq<Group>,
 ) -> bool {
     if by.len() == 0 {
-        groups == seq![Group { values: Seq::empty(), rows: Seq::new(rows.len(), |i: int| i) }]
+        groups == seq![
+            Group {
+                values: Seq::empty(),
+                rows: if over_constant(t, gives) {
+                    Seq::empty()
+                } else {
+                    Seq::new(rows.len(), |i: int| i)
+                },
+            },
+        ]
     } else {
         is_grouped(rows, |r: Record| row_keys_of(t, cols, rows, by, r), groups)
     }
@@ -1992,18 +2124,30 @@ pub open spec fn titles(t: Told, fields: Seq<Field>) -> Seq<Text> {
     )
 }
 
-/// The columns of the keys, those of a `STATS` alone.
-pub open spec fn key_columns(t: Told, cols: Columns, by: Seq<Field>, to: Columns) -> Columns
+/// The columns of the keys, those of a `STATS` alone. Where `grouped`, as in
+/// what a `STATS` gives, a key is one value of each group; else, as on each row
+/// of an `INLINE STATS` and inside the aggregates, it is the row's own value,
+/// which may be a list (measured: `INLINE STATS … BY k` keeps `k` `["a","b"]`).
+pub open spec fn key_columns(
+    t: Told,
+    cols: Columns,
+    by: Seq<Field>,
+    grouped: bool,
+    to: Columns,
+) -> Columns
     decreases by.len(),
 {
     if by.len() == 0 {
         to
     } else {
-        let before = key_columns(t, cols, by.drop_last(), to);
+        let before = key_columns(t, cols, by.drop_last(), grouped, to);
         let f = by.last();
         match title(t, f) {
             Some(name) => Columns {
-                known: before.known.insert(name, column_of(name, type_of(cols, f.value), true)),
+                known: before.known.insert(
+                    name,
+                    column_of(name, type_of(cols, f.value), grouped || single(cols, f.value)),
+                ),
                 ..before
             },
             None => before,
@@ -2011,19 +2155,42 @@ pub open spec fn key_columns(t: Told, cols: Columns, by: Seq<Field>, to: Columns
     }
 }
 
-/// The columns once the aggregates are added.
-pub open spec fn given_columns(t: Told, cols: Columns, gives: Seq<Field>, to: Columns) -> Columns
+/// Whether every key never holds a list, so that a row is in one group.
+pub open spec fn single_keys(cols: Columns, by: Seq<Field>) -> bool {
+    forall|k: int| 0 <= k < by.len() ==> single(cols, (#[trigger] by[k]).value)
+}
+
+/// Whether what a field of a `STATS` gives is never a list: an aggregate that
+/// never is, or arithmetic of what one gives, which of a list is null. A call of
+/// a function over aggregates may give one (measured: `MV_APPEND(MIN(v),
+/// MAX(v))` is `[10, 40]`).
+pub open spec fn over_single(cols: Columns, of: Expr) -> bool {
+    match of.says {
+        Says::Call(c) => c.kind is Aggregate && aggregate_single(cols, c),
+        Says::Chain(_, _) => true,
+        Says::Minus(_) => true,
+        _ => false,
+    }
+}
+
+/// The columns once the aggregates are added. Where a row is not `alone` in its
+/// group, as a row of an `INLINE STATS` whose key is a list, it has the value of
+/// each of its groups: a list (measured: `c` `[3, 1]`).
+pub open spec fn given_columns(
+    t: Told,
+    cols: Columns,
+    gives: Seq<Field>,
+    alone: bool,
+    to: Columns,
+) -> Columns
     decreases gives.len(),
 {
     if gives.len() == 0 {
         to
     } else {
-        let before = given_columns(t, cols, gives.drop_last(), to);
+        let before = given_columns(t, cols, gives.drop_last(), alone, to);
         let f = gives.last();
-        let one_value = match f.value.says {
-            Says::Call(c) => c.kind is Aggregate ==> aggregate_single(cols, c),
-            _ => true,
-        };
+        let one_value = alone && over_single(cols, f.value);
         match title(t, f) {
             Some(name) => Columns {
                 known: before.known.insert(
@@ -2085,7 +2252,7 @@ pub open spec fn group_values(
     // The keys are set on each row before the aggregates read it, so a name of a
     // key is the key inside them too.
     let members = of.rows.map_values(|i: int| keyed_row(t, cols, rows, by, rows[i].row));
-    let keyed_cols = key_columns(t, cols, by, cols);
+    let keyed_cols = key_columns(t, cols, by, false, cols);
     let key_row = put_all(Seq::empty(), titles(t, by), of.values);
     &&& values.len() == gives.len()
     &&& forall|i: int|
@@ -2112,14 +2279,15 @@ pub open spec fn stats_command(
 ) -> bool {
     &&& after.cols == given_columns(
         t,
-        key_columns(t, before.cols, by, before.cols),
+        key_columns(t, before.cols, by, false, before.cols),
         gives,
-        key_columns(t, before.cols, by, closed(Map::empty())),
+        true,
+        key_columns(t, before.cols, by, true, closed(Map::empty())),
     )
     &&& !after.series
     &&& exists|groups: Seq<Group>|
         {
-            &&& #[trigger] stats_groups(t, before.cols, before.rows, by, groups)
+            &&& #[trigger] stats_groups(t, before.cols, before.rows, by, gives, groups)
             &&& after.rows.len() == groups.len()
             &&& forall|g: int|
                 0 <= g < groups.len() ==> {
@@ -2183,15 +2351,16 @@ pub open spec fn inline_command(
 ) -> bool {
     &&& after.cols == given_columns(
         t,
-        key_columns(t, before.cols, by, before.cols),
+        key_columns(t, before.cols, by, false, before.cols),
         gives,
-        key_columns(t, before.cols, by, before.cols),
+        single_keys(before.cols, by),
+        key_columns(t, before.cols, by, false, before.cols),
     )
     &&& after.series == before.series
     &&& after.rows.len() == before.rows.len()
     &&& exists|groups: Seq<Group>, said: Seq<Seq<Value>>|
         {
-            &&& #[trigger] stats_groups(t, before.cols, before.rows, by, groups)
+            &&& #[trigger] stats_groups(t, before.cols, before.rows, by, gives, groups)
             &&& #[trigger] said.len() == groups.len()
             &&& forall|g: int|
                 0 <= g < groups.len() ==> group_values(
@@ -2570,7 +2739,13 @@ pub open spec fn step(t: Told, of: Pipeline, i: int, before: Flow, after: Flow) 
                         before,
                         after,
                     ),
-                    Command::ChangePoint => change_point_command(t, at, before, after),
+                    Command::ChangePoint => change_point_command(
+                        t,
+                        at,
+                        other.parts@,
+                        before,
+                        after,
+                    ),
                     Command::Sample => sample_command(before, after),
                     Command::Else => if other.name@ == "rerank"@ {
                         value_command(
@@ -3181,14 +3356,74 @@ proof fn case_expand_nothing(name: Text)
 }
 
 /// `STATS` without `BY` over no rows has one group, of no rows.
-proof fn case_stats_of_nothing(t: Told, cols: Columns, rows: Table, by: Seq<Field>)
+proof fn case_stats_of_nothing(
+    t: Told,
+    cols: Columns,
+    rows: Table,
+    by: Seq<Field>,
+    gives: Seq<Field>,
+)
     requires
         rows.len() == 0,
         by.len() == 0,
     ensures
-        stats_groups(t, cols, rows, by, seq![Group { values: Seq::empty(), rows: Seq::empty() }]),
+        stats_groups(
+            t,
+            cols,
+            rows,
+            by,
+            gives,
+            seq![Group { values: Seq::empty(), rows: Seq::empty() }],
+        ),
 {
     assert(Seq::new(rows.len(), |i: int| i) =~= Seq::<int>::empty());
+}
+
+/// `STATS` without `BY` beside `VALUES` of a constant has one group of no rows,
+/// whatever rows there are; one of a field has them all.
+proof fn case_stats_over_constant(
+    t: Told,
+    cols: Columns,
+    rows: Table,
+    gives: Seq<Field>,
+    groups: Seq<Group>,
+)
+    requires
+        gives.len() == 1,
+        empties(t, gives[0].value),
+        stats_groups(t, cols, rows, Seq::empty(), gives, groups),
+    ensures
+        groups.len() == 1,
+        groups[0].rows.len() == 0,
+{
+    assert(within(gives[0].value, gives[0].value));
+    assert(over_constant(t, gives));
+}
+
+/// `VALUES(5)` and `TOP(5, 2)` empty their `STATS`; `TOP(5, 1)` does not.
+proof fn case_constants_empty(t: Told, of: Expr, c: Call, limit: Value)
+    requires
+        of.says == Says::Call(c),
+        c.kind is Aggregate,
+        c.args@.len() > 1,
+        c.args@[0].says is Number,
+        constant(t, c.args@[1]) == limit,
+    ensures
+        c.name@ == "values"@ ==> empties(t, of),
+        c.name@ == "top"@ && limit == Value::Int(2) ==> empties(t, of),
+        c.name@ == "top"@ && limit == Value::Int(1) ==> !empties(t, of),
+{
+}
+
+/// An aggregate of a field, or of a null as it is written, empties nothing.
+proof fn case_nothing_empties(t: Told, of: Expr, c: Call)
+    requires
+        of.says == Says::Call(c),
+        c.args@.len() > 0,
+        c.args@[0].says is Null || !row_free(c.args@[0]),
+    ensures
+        !empties(t, of),
+{
 }
 
 /// A null is a key of its own.
@@ -3273,6 +3508,87 @@ proof fn case_sum_past_long(values: Seq<Value>)
         sum_of(values, true) is Missing,
         sum_of(values, false) == Value::Int(0x8000_0000_0000_0000),
 {
+}
+
+/// The greatest `long` is a sum; one more is null.
+proof fn case_sum_at_long()
+    ensures
+        sum_of(seq![Value::Int(0x7fff_ffff_ffff_ffff)], true) == Value::Int(0x7fff_ffff_ffff_ffff),
+        sum_of(seq![Value::Int(0x7fff_ffff_ffff_ffff), Value::Int(1)], true) is Missing,
+{
+    reveal_with_fuel(opentide_semantics::aggregate::sum, 3);
+    let one = seq![Value::Int(0x7fff_ffff_ffff_ffff)];
+    let two = seq![Value::Int(0x7fff_ffff_ffff_ffff), Value::Int(1)];
+    assert(one.drop_last() =~= Seq::<Value>::empty());
+    assert(two.drop_last() =~= one);
+    assert(opentide_semantics::aggregate::sort_of(one) is Ints);
+    assert(opentide_semantics::aggregate::sort_of(two) is Ints);
+}
+
+/// `VARIANCE` is that of the population: of one value a fraction, where that of
+/// a sample would be the whole 0 of nothing to divide by.
+proof fn case_variance_of_population()
+    ensures
+        variance_of(seq![Value::Int(5)]) != Value::Int(0),
+{
+    let one = seq![Value::Int(5)];
+    assert(opentide_semantics::aggregate::degrees(one, Over::Population) == 1);
+}
+
+/// `PERCENTILE` reads 0 and 100, and nothing below or past them.
+proof fn case_percent_bounds()
+    ensures
+        !past_percent(Value::Int(0)),
+        !past_percent(Value::Int(100)),
+        past_percent(Value::Int(-1)),
+        past_percent(Value::Int(101)),
+        !past_percent(Value::Missing),
+{
+}
+
+/// The rows of a `TS` come newest first: the older of two is not first.
+proof fn case_newest_first(a: Tuple, b: Tuple)
+    requires
+        a.row == seq![("$time"@, Value::Time(1))],
+        b.row == seq![("$time"@, Value::Time(2))],
+    ensures
+        !newest_first(seq![a, b], seq![a, b]),
+{
+    reveal_with_fuel(opentide_semantics::value::place, 2);
+    assert(value_at(a.row, "$time"@) == Value::Time(1));
+    assert(value_at(b.row, "$time"@) == Value::Time(2));
+    assert(compared_values(Value::Time(1), Value::Time(2)) is Before);
+    let order = |x: Record, y: Record|
+        order_of(value_at(x, "$time"@), value_at(y, "$time"@), true, Some(false));
+    assert(order(seq![a, b][0].row, seq![a, b][1].row) is After);
+}
+
+/// `COUNT_DISTINCT` and `TOP` of one value of a constant are computed from it
+/// alone; `TOP` of two is not.
+proof fn case_folds(t: Told)
+    ensures
+        folds("count_distinct"@, Value::Missing),
+        folds("top"@, Value::Int(1)),
+        !folds("top"@, Value::Int(2)),
+        !folds("values"@, Value::Missing),
+        folded(
+            t,
+            "count_distinct"@,
+            seq![Value::Int(5)],
+            Value::Missing,
+            Value::Missing,
+            Value::Int(1),
+        ),
+        folded(t, "count_distinct"@, Seq::empty(), Value::Missing, Value::Missing, Value::Int(0)),
+        folded(t, "top"@, seq![Value::Int(5)], Value::Int(1), Value::Missing, Value::Int(5)),
+{
+    reveal_with_fuel(different, 2);
+    let one = seq![Value::Int(5)];
+    assert(one.drop_last() =~= Seq::<Value>::empty());
+    assert(different(one) =~= one);
+    assert(is_extreme(one, false, Value::Int(5))) by {
+        assert(one[0] == Value::Int(5));
+    }
 }
 
 /// `MEDIAN` of no value is null, and `PERCENTILE` past 100.
@@ -3528,13 +3844,61 @@ proof fn case_assigned_column(name: String)
 }
 
 /// `CHANGE_POINT` of no rows gives none.
-proof fn case_change_point_nothing(t: Told, at: ByteSpan, before: Flow, after: Flow)
+proof fn case_change_point_nothing(
+    t: Told,
+    at: ByteSpan,
+    parts: Seq<Given>,
+    before: Flow,
+    after: Flow,
+)
     requires
         before.rows.len() == 0,
-        change_point_command(t, at, before, after),
+        change_point_command(t, at, parts, before, after),
     ensures
         after.rows.len() == 0,
 {
+    assert forall|kept_rows: Table| #[trigger]
+        change_point_reads(parts, before, kept_rows) implies kept_rows.len() == 0 by {
+        lemma_reads_of_nothing(parts, before, kept_rows);
+    }
+}
+
+/// `CHANGE_POINT` reads no row of no rows.
+proof fn lemma_reads_of_nothing(parts: Seq<Given>, before: Flow, kept_rows: Table)
+    requires
+        before.rows.len() == 0,
+        change_point_reads(parts, before, kept_rows),
+    ensures
+        kept_rows.len() == 0,
+{
+    assert forall|places: Seq<int>| #[trigger]
+        picks(before.rows, kept_rows, places) implies places.len() == 0 by {
+        if places.len() > 0 {
+            let first = places[0];
+            assert(0 <= first && first < before.rows.len());
+            assert(false);
+        }
+    }
+}
+
+/// `CHANGE_POINT` of its value alone reads the first 1,000 rows of 1,001; one
+/// that says more reads at least 1,000 of them.
+proof fn case_change_point_cut(parts: Seq<Given>, before: Flow, kept_rows: Table)
+    requires
+        before.rows.len() == 1001,
+        change_point_reads(parts, before, kept_rows),
+    ensures
+        parts.len() == 1 ==> kept_rows.len() == 1000,
+        kept_rows.len() >= 1000,
+{
+    if parts.len() == 1 {
+        let sorted = choose|sorted: Table| #[trigger]
+            in_order(before.rows, sorted, by_key(before.cols)) && kept_rows == taken_first(
+                sorted,
+                1000,
+            );
+        assert(sorted.len() == 1001);
+    }
 }
 
 /// `SAMPLE` may give no row.
