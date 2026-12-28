@@ -9,6 +9,8 @@ use opentide_eql::reading::{Calc, Events, Expr, How, Says, Sign, Term as Written
 use opentide_semantics::value::Text;
 use vstd::prelude::*;
 
+mod alike;
+
 use super::condition::{Settled, fields_in, literal_of, settled};
 #[cfg(verus_keep_ghost)]
 use super::meaning::steps::{
