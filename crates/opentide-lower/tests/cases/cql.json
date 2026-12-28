@@ -16559,5 +16559,66 @@
    "a",
    "b"
   ]
+ },
+ {
+  "name": "what a regular expression quotes opens no group",
+  "query": "x=/\\Q(?<a>)\\E/",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/regex/Pattern.html",
+  "events": [
+   {
+    "fields": {
+     "x": "(?<a>)"
+    }
+   },
+   {
+    "fields": {
+     "x": "()"
+    }
+   },
+   {
+    "fields": {
+     "x": "a"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a quoted bracket is no group before a named one",
+  "query": "x=/\\Q(\\E(?<g>\\d)/ | g=1",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/regex/Pattern.html",
+  "events": [
+   {
+    "fields": {
+     "x": "(1"
+    }
+   },
+   {
+    "fields": {
+     "x": "(2"
+    }
+   },
+   {
+    "fields": {
+     "x": "1"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
  }
 ]

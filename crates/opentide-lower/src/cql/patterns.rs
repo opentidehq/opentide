@@ -51,7 +51,7 @@ use super::compared::lemma_one_passes;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
     self, Asked, all_flags, behind, closing, found, known_flags, module_flags, name_length,
-    open_name, plain_groups, read_pattern, starts_insensitive,
+    open_name, plain_groups, quote_ends, read_pattern, starts_insensitive,
 };
 #[cfg(verus_keep_ghost)]
 use super::seen::one_string;
@@ -233,6 +233,32 @@ fn text_of(s: &[char], from: usize, to: usize) -> String {
     out
 }
 
+/// Where the quotation ends that a `\Q` at this place begins.
+#[verus_spec(r =>
+    requires
+        start + 1 < s@.len(),
+    ensures
+        start + 2 <= r <= s@.len(),
+        r - start == quote_ends(s@.skip(start as int), 2),
+)]
+fn quoted_to(s: &[char], start: usize) -> usize {
+    let mut at = start + 2;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            start + 2 <= at <= s@.len(),
+            quote_ends(s@.skip(start as int), 2)
+                == quote_ends(s@.skip(start as int), (at - start) as nat),
+        decreases s@.len() - at
+    ))]
+    while at < s.len() && s.len() - at > 1 {
+        if s[at] == '\\' && s[at + 1] == 'E' {
+            return at + 2;
+        }
+        at += 1;
+    }
+    s.len()
+}
+
 /// The pattern from a place on with `(?<name>` written `(`, and the number of each
 /// name.
 #[verus_spec(r =>
@@ -270,7 +296,19 @@ fn named_groups(s: &[char], from: usize) -> Option<(String, Vec<(String, u32)>)>
             assert(now[0] == c);
             assert(now.skip(1) =~= s@.skip(i + 1));
         }
-        if c == '\\' {
+        if c == '\\' && i + 1 < s.len() && s[i + 1] == 'Q' {
+            let end = quoted_to(s, i);
+            let quoted = text_of(s, i, end);
+            out.push_str(quoted.as_str());
+            proof! {
+                let n = end - i;
+                assert(quoted@ =~= now.take(n));
+                assert(now.skip(n) =~= s@.skip(end as int));
+                assert(out@ =~= was + now.take(n));
+                lemma_behind(was, now.take(n), plain_groups(now.skip(n), deep));
+            }
+            i = end;
+        } else if c == '\\' {
             out.push(c);
             if i + 1 == s.len() {
                 proof! {

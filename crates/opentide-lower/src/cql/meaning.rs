@@ -447,10 +447,26 @@ pub open spec fn behind(head: Text, rest: Option<Text>) -> Option<Text> {
     }
 }
 
+/// Where a quotation ends: behind the first `\E` from a place on, and at the end
+/// of the text where there is none. Java: "`\Q` Nothing, but quotes all characters
+/// until `\E`" (java.util.regex.Pattern, "Quotation").
+pub open spec fn quote_ends(s: Text, from: nat) -> nat
+    decreases s.len() - from,
+{
+    if from + 1 >= s.len() {
+        s.len()
+    } else if s[from as int] == '\\' && s[(from + 1) as int] == 'E' {
+        from + 2
+    } else {
+        quote_ends(s, from + 1)
+    }
+}
+
 /// A regular expression with its named groups as plain ones, read in so many
 /// classes. None for one that refers back to a group by its name (`\k`), which
 /// plain groups cannot say. A character after a `\` is itself, and a `(` in a
-/// class is no group.
+/// class is no group. What a `\Q` quotes is taken as it is, also in a class: it
+/// opens no group, begins and ends no class and refers to nothing.
 pub open spec fn plain_groups(s: Text, classes: nat) -> Option<Text>
     decreases s.len(),
 {
@@ -461,6 +477,13 @@ pub open spec fn plain_groups(s: Text, classes: nat) -> Option<Text>
             Some(s)
         } else if s[1] == 'k' && classes == 0 {
             None
+        } else if s[1] == 'Q' {
+            let end = quote_ends(s, 2);
+            if 2 <= end <= s.len() {
+                behind(s.take(end as int), plain_groups(s.skip(end as int), classes))
+            } else {
+                None
+            }
         } else {
             behind(s.take(2), plain_groups(s.skip(2), classes))
         }
