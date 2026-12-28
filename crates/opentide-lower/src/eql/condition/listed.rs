@@ -5,6 +5,8 @@ use super::asked::followed;
 #[cfg(verus_keep_ghost)]
 use super::connected::{answers, turned_answer};
 #[cfg(verus_keep_ghost)]
+use super::shape::any_mapped;
+#[cfg(verus_keep_ghost)]
 use super::calls::{field_name, field_optional};
 #[cfg(verus_keep_ghost)]
 use super::nulls::one_names;
@@ -70,6 +72,8 @@ use opentide_lucene::regexp::collapse_quantifiers;
 use opentide_mir::spelled::characters;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Env;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
@@ -2750,49 +2754,145 @@ proof fn lemma_one_field_read(before: Seq<String>, after: Seq<String>, left: Exp
     }
 }
 
-/// What a list of a field holds answers it.
-proof fn lemma_field_listed(
-    q: Asked,
-    w: World,
-    at: Scope,
+/// A field no index has holds nothing, and a list that is no box finds nothing
+/// there.
+proof fn lemma_nothing_found(q: Asked, how: How, left: Expr, values: Seq<Expr>)
+    requires
+        left.says is Field,
+        !is_mapped(q, field_name(left)),
+        !listed_box(q, how, left, values),
+    ensures
+        !finds_in_field(q, how, left, listed_literals(values)),
+{
+    let among = listed_literals(values);
+    let v = value_of(q, field_name(left));
+    assert(!there(v));
+    assert(v is Missing || v == Value::List(Seq::empty()));
+    assert(bare(q, left) == left);
+    if how is Regex || how is RegexFold {
+        let keep = |x: Written| !written_minus(x);
+        let text = |x: Written| x is Text;
+        let kept = among.filter(keep);
+        lemma_filter_swap(among, keep, text);
+        assert forall|i: int| 0 <= i < among.filter(text).len() implies keep(
+            #[trigger] among.filter(text)[i],
+        ) by {
+            among.lemma_filter_pred(text, i);
+        }
+        lemma_keeps_all(among.filter(text), keep);
+        assert(patterns_in(kept) =~= patterns_in(among)) by {
+            assert((|of: Written| of is Text) =~= text);
+        }
+        lemma_no_expression(q, how is RegexFold, v, patterns_in(among));
+    } else {
+        let own = if how is In {
+            among.map_values(
+                |x: Written| indexed_as(field_kind(q, field_name(left), type_in(q, left)), x),
+            )
+        } else {
+            among
+        };
+        let left_of = own.filter(|x: Written| !written_minus(x));
+        assert forall|i: int| 0 <= i < left_of.len() implies !index_one(
+            q,
+            how,
+            v,
+            #[trigger] left_of[i],
+        ) by {
+            lemma_none_of(q, how, v, left_of[i]);
+        }
+    }
+}
+
+/// Nothing is found where there is no value.
+proof fn lemma_none_of(q: Asked, how: How, v: Value, of: Written)
+    requires
+        v is Missing || v == Value::List(Seq::empty()),
+    ensures
+        !index_one(q, how, v, of),
+{
+    assert forall|case: Case, values: Seq<Value>| #[trigger]
+        one_meets(q.env, q.own, means::Op::Eq, case, v, values) implies false by {
+        lemma_no_value_meets(q.env, q.own, case, v, values);
+    }
+}
+
+proof fn lemma_no_value_meets(
+    e: Env,
+    own: Map<Seq<char>, Seq<char>>,
+    case: Case,
+    v: Value,
+    values: Seq<Value>,
+)
+    requires
+        v is Missing || v == Value::List(Seq::empty()),
+    ensures
+        !one_meets(e, own, means::Op::Eq, case, v, values),
+{
+}
+
+/// No expression finds anything where there is no value.
+proof fn lemma_no_expression(q: Asked, folded: bool, v: Value, patterns: Seq<Seq<char>>)
+    requires
+        v is Missing || v == Value::List(Seq::empty()),
+        matches_all(union_of(patterns)) || !empty_beside(patterns),
+    ensures
+        !index_regex(q, folded, v, patterns),
+{
+    assert forall|case: Case, values: Seq<Value>| #[trigger]
+        one_meets(q.env, q.own, means::Op::Eq, case, v, values) implies false by {
+        lemma_no_value_meets(q.env, q.own, case, v, values);
+    }
+}
+
+/// What a list of a field holds, and where it has an answer, answers it.
+proof fn lemma_listed_end(
+    lower: Lower,
+    held: Predicate,
+    kept: Cond,
     r: Cond,
-    left: Expr,
     how: How,
+    left: Expr,
     values: Seq<Expr>,
-    every: bool,
+    negate: bool,
     falsy: bool,
 )
     requires
         left.says is Field,
         falsy == false_of_null(how, listed_literals(values)),
-        true_when(w, r.holds, at, finds_in_field(q, how, left, listed_literals(values))),
-        r.safe,
-        r.has is Some <==> !falsy && field_optional(left),
-        r.has matches Some(has) ==> true_when(w, has, at, is_mapped(q, field_name(left))),
-        !is_mapped(q, field_name(left)) ==> !finds_in_field(q, how, left, listed_literals(values))
-            || falsy,
-        !is_mapped(q, field_name(left)) && falsy ==> !finds_in_field(
-            q,
-            how,
-            left,
-            listed_literals(values),
-        ),
+        says_listed(lower, how, left, values, Looked::Holds(held)),
+        kept.holds == held,
+        kept.safe,
+        kept.has is Some <==> !falsy && field_optional(left),
+        kept.has matches Some(has) ==> forall|q: Asked, w: World, at: Scope|
+            #![trigger lower.fits(q, w, at)]
+            lower.fits(q, w, at) ==> true_when(w, has, at, is_mapped(q, field_name(left))),
+        forall|w: World, at: Scope, a: Option<bool>|
+            #[trigger] answers(w, kept, at, a) ==> answers(w, r, at, turned_answer(a, negate)),
     ensures
-        answers(w, r, at, unturned(q, how, left, values)),
+        forall|q: Asked, w: World, at: Scope, whole: Expr|
+            #![trigger lower.fits(q, w, at), lower.merged.is_of(whole)]
+            lower.fits(q, w, at) && lower.merged.is_of(whole) ==> answers(
+                w,
+                r,
+                at,
+                field_answer(q, whole, lower.asking, how, left, values, negate),
+            ),
 {
-}
-
-/// A field no index has holds nothing, and a list finds nothing there.
-proof fn lemma_nothing_found(q: Asked, how: How, left: Expr, among: Seq<Written>)
-    requires
-        left.says is Field,
-        !is_mapped(q, field_name(left)),
-        (how is Regex || how is RegexFold) ==> patterns_in(among).len() == 0 || !matches_all(
-            union_of(patterns_in(among)),
-        ),
-    ensures
-        !finds_in_field(q, how, left, among) || how is Regex || how is RegexFold,
-{
+    assert forall|q: Asked, w: World, at: Scope, whole: Expr|
+        #![trigger lower.fits(q, w, at), lower.merged.is_of(whole)]
+        lower.fits(q, w, at) && lower.merged.is_of(whole) implies answers(
+            w,
+            r,
+            at,
+            field_answer(q, whole, lower.asking, how, left, values, negate),
+        ) by {
+        assert(!boxed_list(q, whole, how, left, values) && !listed_box(q, how, left, values));
+        if !is_mapped(q, field_name(left)) {
+            lemma_nothing_found(q, how, left, values);
+        }
+        assert(answers(w, kept, at, unturned(q, how, left, values)));
+    }
 }
 
 /// `present` of what a term gives tells whether that is a value.
@@ -2976,8 +3076,6 @@ impl Lower<'_> {
 
     /// A list asked of a value. `every`: it is of every value. `falsy`: it is
     /// false of a missing one, and else has no answer.
-    // unproved(pending #5241): a premise of `lemma_field_listed`
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         requires
             read_from(values@, literals, texts),
@@ -3014,20 +3112,48 @@ impl Lower<'_> {
             let there_is = Predicate::present(value);
             proof! {
                 if left.says is Field {
-                    assert forall|q: Asked, w: World, at: Scope|
-                        #![trigger old(self).fits(q, w, at)]
-                        old(self).fits(q, w, at) implies true_when(w, there_is, at, there(value_of(q, field_name(*left)))) by {
+                    assert forall|q: Asked, w: World, at: Scope, whole: Expr|
+                        #![trigger old(self).fits(q, w, at), old(self).merged.is_of(whole)]
+                        old(self).fits(q, w, at) && old(self).merged.is_of(whole) implies
+                            !boxed_list(q, whole, how, *left, values@)
+                            && !listed_box(q, how, *left, values@) && true_when(
+                            w,
+                            there_is,
+                            at,
+                            finds_in_field(q, how, *left, listed_literals(values@)),
+                        ) by {
                         assert(start.fits(q, w, at));
                         let v = value_of(q, field_name(*left));
                         assert(worth(w, term, at, v));
                         lemma_there_present(w, there_is, term, at, v);
                     }
+                    assert(says_listed(*old(self), how, *left, values@, Looked::Holds(there_is)));
                 }
             }
             there_is
         } else {
             match self.looked_up(left, how, values, literals, texts) {
-                Looked::Holds(holds) => holds,
+                Looked::Holds(holds) => {
+                    proof! {
+                        if left.says is Field {
+                            assert forall|q: Asked, w: World, at: Scope, whole: Expr|
+                                #![trigger old(self).fits(q, w, at), old(self).merged.is_of(whole)]
+                                old(self).fits(q, w, at) && old(self).merged.is_of(whole) implies
+                                    !boxed_list(q, whole, how, *left, values@)
+                                    && !listed_box(q, how, *left, values@) && true_when(
+                                    w,
+                                    holds,
+                                    at,
+                                    finds_in_field(q, how, *left, listed_literals(values@)),
+                                ) by {
+                                assert(start.fits(q, w, at));
+                                assert(start.merged.is_of(whole));
+                            }
+                            assert(says_listed(*old(self), how, *left, values@, Looked::Holds(holds)));
+                        }
+                    }
+                    holds
+                }
                 Looked::Boxed { constant } => {
                     proof_decl! { let ghost before = *self; }
                     let r = self.boxed_list(left, negate, how, values, constant);
@@ -3059,6 +3185,25 @@ impl Lower<'_> {
         }
         let mut of = self.answered(holds, !falsy);
         proof_decl! { let ghost answered = of; }
+        proof! {
+            if left.says is Field {
+                if answered.has is Some {
+                    assert(read.reads.optional@.len() == 1);
+                    assert(read.reads.optional@[0]@ == field_name(*left));
+                    assert forall|q: Asked, w: World, at: Scope|
+                        #![trigger old(self).fits(q, w, at)]
+                        old(self).fits(q, w, at) implies true_when(
+                        w,
+                        answered.has->0,
+                        at,
+                        is_mapped(q, field_name(*left)),
+                    ) by {
+                        assert(read.fits(q, w, at));
+                        assert(any_mapped(q, read.reads.optional@) == is_mapped(q, field_name(*left)));
+                    }
+                }
+            }
+        }
         if !falsy {
             let null = any_null(values);
             let one = [left];
@@ -3076,19 +3221,7 @@ impl Lower<'_> {
         proof! {
             if left.says is Field {
                 assert(kept == answered);
-                assert forall|q: Asked, w: World, at: Scope, whole: Expr|
-                    #![trigger old(self).fits(q, w, at), old(self).merged.is_of(whole)]
-                    old(self).fits(q, w, at) && old(self).merged.is_of(whole) implies answers(
-                        w,
-                        r,
-                        at,
-                        field_answer(q, whole, old(self).asking, how, *left, values@, negate),
-                    ) by {
-                    assert(start.fits(q, w, at));
-                    assert(start.merged.is_of(whole));
-                    lemma_field_listed(q, w, at, kept, *left, how, values@, every, falsy);
-                    assert(answers(w, r, at, turned_answer(unturned(q, how, *left, values@), negate)));
-                }
+                lemma_listed_end(*old(self), held, kept, r, how, *left, values@, negate, falsy);
             }
         }
         r
