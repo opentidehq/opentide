@@ -80,14 +80,16 @@ spec fn event_count(cols: Layout) -> int {
 proof fn lemma_form_args(q: Asked, at: ByteSpan)
     ensures
         form_args(q, at).len() == 2 + event_count(q.cols) + q.cols.around.len(),
+        form_args(q, at)[0] == Value::Map(visible(q.row)),
         form_args(q, at)[1] == Value::Str(source_at(q.query, at)),
         forall|i: int|
             2 <= i < 2 + event_count(q.cols) ==> #[trigger] form_args(q, at)[i] == event_args(q)[i
                 - 2],
-        forall|j: int|
-            0 <= j < q.cols.around.len() ==> #[trigger] form_args(q, at)[2 + event_count(q.cols)
-                + j] == field(q, q.cols.around[j]),
+        forall|i: int|
+            2 + event_count(q.cols) <= i < form_args(q, at).len() ==> #[trigger] form_args(q, at)[i]
+                == field(q, q.cols.around[i - 2 - event_count(q.cols)]),
 {
+    reveal(form_args);
     assert(event_args(q).len() == event_count(q.cols));
 }
 
@@ -278,6 +280,7 @@ impl Lowerer<'_> {
         proof! {
             assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
                 implies worth(w, r, s, unsaid_value(q, name@, at)) by {
+                lemma_form_args(q, at);
                 let args = form_args(q, at);
                 lemma_seen(self.place(*cols), q, w, s);
                 assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, s, unsaid_value(q, name@, at)) by {

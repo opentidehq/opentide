@@ -184,6 +184,7 @@ pub open spec fn event_args(q: Asked) -> Seq<Value> {
 
 /// What a box of a form is told: the row, the text of the form, the rest of the
 /// event, and the elements that are looked at.
+#[verifier::opaque]
 pub open spec fn form_args(q: Asked, at: ByteSpan) -> Seq<Value> {
     seq![Value::Map(visible(q.row)), Value::Str(source_at(q.query, at))] + event_args(q)
         + q.cols.around.map_values(|name: Text| field(q, name))
