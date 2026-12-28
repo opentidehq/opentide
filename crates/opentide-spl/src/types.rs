@@ -398,8 +398,10 @@ pub(crate) fn collect<'n>(
     operands: &mut Operands<'_, 'n>,
     out: &mut Vec<Diagnostic>,
 ) {
-    let mut inside: Vec<&SyntaxNode> = Vec::new();
+    // Each with whether it is in a reset's condition.
+    let mut inside: Vec<(&SyntaxNode, bool)> = Vec::new();
     let mut until = None;
+    let mut in_reset = false;
     for node in nodes {
         let range = node.text_range();
         let covered = until.is_some_and(|end| range.end() <= end);
@@ -418,23 +420,26 @@ pub(crate) fn collect<'n>(
         };
         if !covered && checked {
             until = Some(range.end());
+            in_reset = kind == K::COMMAND_OPTION;
         } else if !covered {
             continue;
         }
         if !range.is_empty() {
-            inside.push(node);
+            inside.push((node, in_reset));
         }
     }
     let first = out.len();
     let mut walk = Walk {
         lines,
         malformed: operands.malformed,
+        in_reset: false,
         done: Vec::new(),
         found: Vec::new(),
     };
     // One buffer for the parts of every node.
     let mut parts = Vec::new();
-    for node in inside.into_iter().rev() {
+    for (node, in_reset) in inside.into_iter().rev() {
+        walk.in_reset = in_reset;
         let start = node.text_range().start();
         let end = node.text_range().end();
         parts.clear();
@@ -460,6 +465,8 @@ struct Walk<'a, 'n> {
     lines: &'a LineIndex<'a>,
     /// Whether a number of the tree may be none (`crate::operands`).
     malformed: bool,
+    /// Whether the node is in a reset's condition.
+    in_reset: bool,
     /// What is done and has no parent yet, the first of the text on top.
     done: Vec<Made<'n>>,
     found: Vec<Diagnostic>,
@@ -510,6 +517,8 @@ impl Walk<'_, '_> {
             K::NUMBER if self.malformed && !is_number(node) => Kind::Unknown,
             K::NUMBER => Kind::Number,
             K::BOOLEAN => Kind::Value,
+            // A reset takes a text it is given as a field's value: `1="x"`, `abs("x")`.
+            K::STR if self.in_reset => Kind::Value,
             K::STR => {
                 if node.text().char_at(0.into()) == Some('"') {
                     Kind::Text
@@ -643,6 +652,8 @@ impl Walk<'_, '_> {
                 return Kind::Unknown;
             }
             return match of.kind {
+                // Splunk takes a `+` before anything, and it changes nothing.
+                kind if sign.kind() == K::PLUS => kind,
                 Kind::Unknown => Kind::Unknown,
                 Kind::Text if of.lead.is_some() => Kind::Text,
                 Kind::Number | Kind::Value | Kind::Open => Kind::Number,
@@ -895,6 +906,9 @@ fn lead(node: &SyntaxNode, kind: Kind, parts: &[Made<'_>]) -> Option<Kind> {
         K::IDENTIFIER => Some(Kind::Value),
         K::FUNCTION_CALL if parts.first().is_some_and(|name| name.lead.is_some()) => {
             Some(Kind::Value)
+        }
+        K::UNARY_EXPR if node.first_token().is_some_and(|t| t.kind() == K::PLUS) => {
+            parts.first().and_then(|of| of.lead)
         }
         K::UNARY_EXPR => Some(Kind::Number),
         K::BIN_EXPR if parts.iter().any(|p| p.lead.is_some()) && multiplies(node) => parts

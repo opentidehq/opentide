@@ -41,12 +41,14 @@ use naming::Of;
 #[cfg(verus_keep_ghost)]
 use related::{rest_stays, same_rows, stays, theorem_related};
 
+#[cfg(verus_keep_ghost)]
+pub(crate) mod apart;
 mod filters;
 mod naming;
 #[cfg(verus_keep_ghost)]
 mod noted;
 #[cfg(verus_keep_ghost)]
-mod related;
+pub(crate) mod related;
 #[cfg(verus_keep_ghost)]
 mod rows;
 
