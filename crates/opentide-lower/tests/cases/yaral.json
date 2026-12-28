@@ -14391,5 +14391,56 @@
    }
   ],
   "quiet": true
+ },
+ {
+  "name": "two absent events where no absent entity is",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $x = $a.principal.hostname\n    $x = $b.principal.hostname\n    $x = $c.principal.hostname\n    $x = $g.graph.entity.hostname\n  match:\n    $x by 5m\n  outcome:\n    $n = count($c.metadata.event_type)\n    $nb = sum(if($b.metadata.event_type = \"B\", 1, 0))\n  condition:\n    $c and #g >= 0 and #a >= 0 and #b >= 0\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: there is no entity, so nothing holds the `$a` or the `$b` to a time, and both are of the one row.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h",
+     "metadata.id": "C"
+    },
+    "time": "2026-01-01T00:00:00Z"
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "h",
+     "metadata.id": "A"
+    },
+    "time": "2026-01-01T00:00:00Z"
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "h",
+     "metadata.id": "B"
+    },
+    "time": "2026-01-01T00:02:00Z"
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": []
+   }
+  },
+  "rows": [
+   {
+    "x": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z",
+    "n": 1,
+    "nb": 1
+   }
+  ],
+  "quiet": true
  }
 ]
