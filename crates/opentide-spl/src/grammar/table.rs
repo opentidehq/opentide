@@ -414,13 +414,24 @@ pub open spec fn sortby(t: Seq<Tok>, i: int, any: bool) -> Option<int>
     }
 }
 
+/// `("sortby" sortby)?`.
+pub open spec fn sorted_by(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 3nat,
+{
+    if word(t, i, "sortby"@) {
+        sortby(t, i + 1, false)
+    } else {
+        Some(i)
+    }
+}
+
 /// `"dedup" dedup_fields ("sortby" sortby)?`.
 pub open spec fn dedup(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 4nat,
 {
     match dedup_fields(t, i + 1, false, false) {
-        Some(e) => if word(t, e, "sortby"@) && ahead(t, i, e) {
-            sortby(t, e + 1, false)
+        Some(e) => if ahead(t, i, e) {
+            sorted_by(t, e)
         } else {
             Some(e)
         },

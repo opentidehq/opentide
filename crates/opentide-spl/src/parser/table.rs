@@ -702,6 +702,19 @@ fn dedup_option(p: &mut Parser<'_>, keyword: K) {
 )]
 fn dedup(p: &mut Parser<'_>) {
     dedup_fields(p);
+    sorted_by(p);
+}
+
+/// The `sortby` of `dedup`, when it is here.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, gt::sorted_by(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 3nat,
+)]
+fn sorted_by(p: &mut Parser<'_>) {
     if at_word(p, "sortby") {
         p.bump_as(K::SORTBY_KW.raw());
         sortby(p);
