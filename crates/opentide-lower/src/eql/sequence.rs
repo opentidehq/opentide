@@ -14,8 +14,10 @@ use vstd::prelude::*;
 use super::Work;
 #[cfg(verus_keep_ghost)]
 use super::nodes::{
-    apart_from, held, is_apart_from, is_same_time, lemma_both_there, may_follow, name_of_step,
-    open_named, row_at, tells_always, tie_column, time_column,
+    apart_from, around, held, is_apart_from, is_asked, is_same_time, lemma_asked_forbidden,
+    lemma_asked_only, lemma_asked_only_after, lemma_both_there, may_follow, name_of_step,
+    open_named, place_of, present_before, present_from, row_at, tells_always, tie_column,
+    time_column, where_of,
 };
 use super::parts::{conjuncts, is_shared, open_or, too_deep};
 use super::steps::{
@@ -114,19 +116,6 @@ impl Work<'_, '_> {
             self.with_keys(events, n, by, of_keys)
         };
         self.placed(events, term.at)
-    }
-
-    /// A step with what is asked of it beside the others.
-    // unproved(pending #5241)
-    fn beside(&self, step: Step, terms: &[Written], n: usize) -> Step {
-        if terms[n].missing {
-            return self.forbidden(step, terms, n);
-        }
-        let before = terms[..n].iter().rposition(|t| !t.missing);
-        match self.follows(before) {
-            Some(follows) => step.only(follows),
-            None => step,
-        }
     }
 
     /// The steps one after the other, as far apart as `maxspan` lets them.
@@ -311,26 +300,96 @@ impl Work<'_, '_> {
         }
         Some(r)
     }
-}
 
-impl Work<'_, '_> {
-    /// The step of a missing event. It is looked for by time alone, so one at
-    /// the time of an event beside it is not between them.
-    // unproved(pending #5241)
-    fn forbidden(&self, step: Step, terms: &[Written], n: usize) -> Step {
-        let step = step.forbidden().with("ties", StepTies::Apart);
-        // The field that breaks ties does not put it between them either. A step
-        // that finds nothing has no time, so these are the nearest that find an
-        // event. Of a step of several, a forbidden step reads the last row,
-        // which is the one beside it on this side.
-        let before = terms[..n].iter().rposition(|t| !t.missing);
-        let after = terms[n..].iter().position(|t| !t.missing).map(|k| n + k);
-        match self.context.tiebreaker {
-            Some(_) => step.only(self.at_other_times(&[before, after])),
+    /// A step with what is asked of it beside the others.
+    #[verus_spec(r =>
+        requires
+            n < terms@.len(),
+        ensures
+            is_asked(
+                step.formal(),
+                r.formal(),
+                terms@[n as int].missing,
+                where_of(
+                    time_column(self.context),
+                    tie_column(self.context),
+                    open_named(self.lower.s.follows().says().language, "tiebreaker"@),
+                    terms@,
+                    n as int,
+                ),
+            ),
+    )]
+    fn beside(&self, step: Step, terms: &[Written], n: usize) -> Step {
+        if terms[n].missing {
+            return self.forbidden(step, terms, n);
+        }
+        let before = last_present(terms, n);
+        proof_decl! { let ghost given = step.formal(); }
+        match self.follows(before) {
+            Some(follows) => {
+                proof_decl! { let ghost meets = follows.formal(); }
+                let r = step.only(follows);
+                proof! { lemma_asked_only(given, meets, r.formal()); }
+                r
+            }
             None => step,
         }
     }
 
+    /// The step of a missing event. It is looked for by time alone, so one at
+    /// the time of an event beside it is not between them.
+    #[verus_spec(r =>
+        requires
+            n < terms@.len(),
+        ensures
+            is_asked(
+                step.formal(),
+                r.formal(),
+                true,
+                match tie_column(self.context) {
+                    Some(_) => Some(apart_from(time_column(self.context), around(terms@, n as int))),
+                    None => None,
+                },
+            ),
+    )]
+    fn forbidden(&self, step: Step, terms: &[Written], n: usize) -> Step {
+        proof_decl! { let ghost given = step.formal(); }
+        let step = step.forbidden();
+        proof_decl! { let ghost one = step.formal(); }
+        let step = step.with("ties", StepTies::Apart);
+        proof_decl! { let ghost two = step.formal(); }
+        // The field that breaks ties does not put it between them either. A step
+        // that finds nothing has no time, so these are the nearest that find an
+        // event. Of a step of several, a forbidden step reads the last row,
+        // which is the one beside it on this side.
+        let before = last_present(terms, n);
+        let after = next_present(terms, n);
+        match self.context.tiebreaker {
+            Some(_) => {
+                let steps = [before, after];
+                proof! {
+                    broadcast use vstd::slice::group_slice_axioms;
+                    assert(steps@ =~= seq![before, after] && terms@.len() == terms.len());
+                }
+                let apart = self.at_other_times(&steps);
+                proof_decl! { let ghost meets = apart.formal(); }
+                let r = step.only(apart);
+                proof! {
+                    assert(steps@ =~= around(terms@, n as int));
+                    lemma_asked_forbidden(given, one, two, r.formal());
+                    lemma_asked_only_after(given, two, meets, r.formal(), apart_from(time_column(self.context), steps@));
+                }
+                r
+            }
+            None => {
+                proof! { lemma_asked_forbidden(given, one, two, two); }
+                step
+            }
+        }
+    }
+}
+
+impl Work<'_, '_> {
     /// The events of the first step, by a name, and the first of all that have its
     /// keys: Elasticsearch looks for `until` after that one.
     // unproved(pending #5241)
@@ -343,6 +402,56 @@ impl Work<'_, '_> {
         let first = keyed.keep(Limit::stated(1), Keys::None, self.ordered(Place::Last));
         (events, Some(first))
     }
+}
+
+/// The last step before step `n` that has an event.
+#[verus_spec(r =>
+    requires
+        n <= terms@.len(),
+    ensures
+        place_of(r) == present_before(terms@, n as int),
+        r matches Some(m) ==> m < n,
+)]
+fn last_present(terms: &[Written], n: usize) -> Option<usize> {
+    let mut i = n;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= n <= terms@.len(),
+            present_before(terms@, i as int) == present_before(terms@, n as int),
+        decreases i,
+    ))]
+    while i > 0 {
+        if !terms[i - 1].missing {
+            return Some(i - 1);
+        }
+        i -= 1;
+    }
+    None
+}
+
+/// The first step from step `n` on that has an event.
+#[verus_spec(r =>
+    requires
+        n <= terms@.len(),
+    ensures
+        place_of(r) == present_from(terms@, n as int),
+        r matches Some(m) ==> m < terms@.len(),
+)]
+fn next_present(terms: &[Written], n: usize) -> Option<usize> {
+    let mut i = n;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= i <= terms@.len(),
+            present_from(terms@, i as int) == present_from(terms@, n as int),
+        decreases terms@.len() - i,
+    ))]
+    while i < terms.len() {
+        if !terms[i].missing {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
 }
 
 /// The steps that are matched: `until [..] with runs=n` is that many steps less

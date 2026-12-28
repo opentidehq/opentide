@@ -3,6 +3,10 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+use opentide_eql::reading::Term as Written;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::get;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Scope, Stop, each, taken};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
@@ -21,7 +25,7 @@ use opentide_semantics::truth::{all, any};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value, column, one};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::words::{Case, Dir, Elements, Place};
+use opentide_semantics::words::{Case, Dir, Elements, Place, StepTies};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -35,7 +39,7 @@ use crate::form::{Choice, Order, Predicate, Term, Value as _};
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::{lemma_order, lemma_order_key, says_order};
 #[cfg(verus_keep_ghost)]
-use crate::made::{Reads as _, says, says_term};
+use crate::made::{Reads as _, put_in, says, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::told::{
     alike, gives, lemma_all_tells, lemma_each, lemma_plain_gives, lemma_present_tells, plain,
@@ -136,6 +140,111 @@ pub open spec fn may_follow(time: Text, tie: Text, before: int, open: Text) -> H
             ||| there(held(at.row, tie)) && there(held(row_at(at, before), tie))
             ||| !second(w.env, open)
         }
+}
+
+// The steps beside one.
+/// The last step before step `n` that has an event.
+pub open spec fn present_before(terms: Seq<Written>, n: int) -> Option<int>
+    decreases n,
+{
+    if n <= 0 {
+        None
+    } else if !terms[n - 1].missing {
+        Some(n - 1)
+    } else {
+        present_before(terms, n - 1)
+    }
+}
+
+/// The first step from step `n` on that has one.
+pub open spec fn present_from(terms: Seq<Written>, n: int) -> Option<int>
+    decreases terms.len() - n,
+{
+    if n < 0 || n >= terms.len() {
+        None
+    } else if !terms[n].missing {
+        Some(n)
+    } else {
+        present_from(terms, n + 1)
+    }
+}
+
+/// A place of a step, as a whole number.
+pub open spec fn place_of(at: Option<usize>) -> Option<int> {
+    match at {
+        Some(n) => Some(n as int),
+        None => None,
+    }
+}
+
+/// The steps beside a missing event: the nearest before and after it that have an event.
+pub open spec fn around(terms: Seq<Written>, n: int) -> Seq<Option<usize>> {
+    seq![
+        match present_before(terms, n) {
+            Some(m) => Some(m as usize),
+            None => None,
+        },
+        match present_from(terms, n) {
+            Some(m) => Some(m as usize),
+            None => None,
+        },
+    ]
+}
+
+/// What step `n` asks of its row beside the rows of the other steps: nothing where no column
+/// breaks ties. A missing event is at another time than the events around it; any other step
+/// can follow the last step before it that has an event.
+pub open spec fn where_of(
+    time: Text,
+    tie: Option<Text>,
+    open: Text,
+    terms: Seq<Written>,
+    n: int,
+) -> Option<Holds> {
+    match tie {
+        None => None,
+        Some(tie) => if terms[n].missing {
+            Some(apart_from(time, around(terms, n)))
+        } else {
+            match present_before(terms, n) {
+                Some(before) => Some(may_follow(time, tie, before, open)),
+                None => None,
+            }
+        },
+    }
+}
+
+/// Whether a draft step is another with what is asked of it beside the other steps: a
+/// forbidden one also says so, and that no event of the time of a row beside it is between
+/// them. Nothing else changes.
+pub open spec fn is_asked(
+    from: formal::Json,
+    to: formal::Json,
+    missing: bool,
+    holds: Option<Holds>,
+) -> bool {
+    from is Object ==> {
+        &&& to is Object
+        &&& get(to, "forbid"@) == if missing {
+            Some(formal::Json::Bool(true))
+        } else {
+            get(from, "forbid"@)
+        }
+        &&& get(to, "ties"@) == if missing {
+            Some(StepTies::Apart.formal())
+        } else {
+            get(from, "ties"@)
+        }
+        &&& match holds {
+            Some(holds) => get(to, "where"@) matches Some(v) && tells_always(v, holds),
+            None => get(to, "where"@) == get(from, "where"@),
+        }
+        &&& forall|k: Text|
+            k != "forbid"@ && k != "ties"@ && k != "where"@ ==> #[trigger] get(to, k) == get(
+                from,
+                k,
+            )
+    }
 }
 
 // The order.
@@ -368,6 +477,50 @@ pub proof fn lemma_both_there(
             assert(hold[0] && hold[1]);
         }
     }
+}
+
+/// A step with a condition asks it, and nothing else changes.
+pub proof fn lemma_asked_only(from: formal::Json, meets: formal::Json, to: formal::Json)
+    requires
+        put_in(from, "where"@, meets, to),
+    ensures
+        forall|holds: Holds|
+            tells_always(meets, holds) ==> #[trigger] is_asked(from, to, false, Some(holds)),
+{
+    reveal_strlit("where");
+    reveal_strlit("forbid");
+    reveal_strlit("ties");
+    assert("where"@[0] == 'w' && "forbid"@[0] == 'f' && "ties"@[0] == 't');
+}
+
+/// A forbidden step with its own `ties` asks nothing yet.
+pub proof fn lemma_asked_forbidden(from: formal::Json, one: formal::Json, two: formal::Json, to: formal::Json)
+    requires
+        put_in(from, "forbid"@, formal::Json::Bool(true), one),
+        put_in(one, "ties"@, StepTies::Apart.formal(), two),
+    ensures
+        to == two ==> is_asked(from, to, true, None),
+        from is Object ==> two is Object,
+{
+    reveal_strlit("where");
+    reveal_strlit("forbid");
+    reveal_strlit("ties");
+    assert("where"@[0] == 'w' && "forbid"@[0] == 'f' && "ties"@[0] == 't');
+}
+
+/// And with a condition after, it asks that.
+pub proof fn lemma_asked_only_after(from: formal::Json, two: formal::Json, meets: formal::Json, to: formal::Json, holds: Holds)
+    requires
+        is_asked(from, two, true, None),
+        put_in(two, "where"@, meets, to),
+        tells_always(meets, holds),
+    ensures
+        is_asked(from, to, true, Some(holds)),
+{
+    reveal_strlit("where");
+    reveal_strlit("forbid");
+    reveal_strlit("ties");
+    assert("where"@[0] == 'w' && "forbid"@[0] == 'f' && "ties"@[0] == 't');
 }
 
 } // verus!
