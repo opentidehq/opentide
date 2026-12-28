@@ -3,9 +3,9 @@
 //! Verus: out of scope (rule 1): tests.
 
 use opentide_mir::{
-    CaptureGroup, Choice, Ended, Environment, Function, Kernel, Lacks, Term, Value, call, to_json,
+    CaptureGroup, Case, Choice, Dialect, Ended, Environment, Function, Kernel, Lacks, NoMatch,
+    OnFail, Term, Value, call, to_json,
 };
-use opentide_semantics::words::{Case, Dialect, NoMatch, OnFail};
 
 fn nothing() -> Environment {
     Environment {

@@ -48,7 +48,7 @@ proof fn lemma_placed_has<T>(items: Seq<T>, x: T, by: spec_fn(T, T) -> Order, on
 }
 
 /// Items in order are all there.
-proof fn lemma_sorted_has<T>(items: Seq<T>, by: spec_fn(T, T) -> Order, one: T)
+pub(crate) proof fn lemma_sorted_has<T>(items: Seq<T>, by: spec_fn(T, T) -> Order, one: T)
     requires
         items.contains(one),
     ensures

@@ -15,7 +15,7 @@
 
 use std::collections::HashSet;
 
-use opentide_mir::{Checked, Kind as Is, Problem};
+use opentide_mir::{Checked, Kind as Is, Problem, TOO_DEEP};
 
 use crate::form::{Argument, Boxed, Json, Plan, Term, Value as _, Why, copy, under};
 use crate::words::BoxRows;
@@ -23,9 +23,6 @@ use crate::words::BoxRows;
 /// How many stages of one query are made a box. One with more is a box as a
 /// whole.
 const MOST: usize = 32;
-
-/// What the checker says of a value that nests deeper than a module may.
-const TOO_DEEP: &str = "this nests too deep, or holds a number that no text writes";
 
 /// What it says of a plan that reads a name and does not give it. A node can
 /// break this rule alone and keep it below the node that gives the name.
@@ -159,8 +156,8 @@ fn plan_of<'j>(draft: &'j Json, way: &[usize]) -> Option<&'j str> {
 /// that does while no node below it does, where a node comes after those below
 /// it, in the order of the draft.
 ///
-/// The checker says where a value has the wrong form, but of a rule about what a
-/// plan means only which plan.
+/// The checker says at which character of a text the part is that breaks a rule.
+/// A draft was never a text: all its values have the same place.
 fn innermost(draft: &Json, problem: &Problem, well: &mut HashSet<String>) -> Option<Vec<usize>> {
     // A node can break this rule in a plan that is well formed, and boxing it
     // changes that plan. Every other rule is broken in no such plan.

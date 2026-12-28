@@ -387,6 +387,24 @@ fn a_copy_of_a_retired_rule_is_lost_with_the_state() {
     }
 }
 
+/// Production's rule turned from Sigma to YARA, and its Sigma rule there is a
+/// person's to remove. It stays so while a pull request turns the rule back:
+/// that job writes to staging alone.
+#[test]
+fn a_change_of_kind_that_a_pull_request_takes_back_leaves_production_alone() {
+    let history = "push 1: new a
+                   merge 1
+                   push 1: toggle field a
+                   merge 1
+                   push 1: toggle field a";
+    for layout in HARFANGLAB.layouts() {
+        for history in [history, &format!("{history}\nmerge 1")] {
+            let broken = broken(&HARFANGLAB, layout, &ops::history(history));
+            assert!(broken.is_none(), "{layout:?}: {}", broken.unwrap());
+        }
+    }
+}
+
 /// A pull request makes a rule again that a person deleted, and closes. While
 /// production's shard is lost, the cleanup leaves that copy to production, and
 /// the record forgets it (docs/cli/deploy-cleanup.md, "deploy retire-staging", 3). The
