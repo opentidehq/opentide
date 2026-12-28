@@ -304,7 +304,7 @@ impl Lower<'_> {
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
-            r == seen_null(cols_of(self.env), *of),
+            r == seen_null(self.text@, cols_of(self.env), *of),
     )]
     fn always_null(&self, of: &Expr) -> bool {
         match &of.says {
@@ -327,7 +327,7 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             r == exists|i: int|
-                0 <= i < rest@.len() && seen_null(cols_of(self.env), (#[trigger] rest@[i]).1),
+                0 <= i < rest@.len() && seen_null(self.text@, cols_of(self.env), (#[trigger] rest@[i]).1),
     )]
     fn null_step(&self, rest: &[(Sign, Expr)]) -> bool {
         let mut i = 0;
@@ -335,7 +335,7 @@ impl Lower<'_> {
             invariant
                 i <= rest@.len(),
                 forall|j: int|
-                    0 <= j < i ==> !seen_null(cols_of(self.env), (#[trigger] rest@[j]).1),
+                    0 <= j < i ==> !seen_null(self.text@, cols_of(self.env), (#[trigger] rest@[j]).1),
             decreases rest@.len() - i,
         ))]
         while i < rest.len() {
@@ -352,7 +352,7 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             r == exists|i: int|
-                0 <= i < parts@.len() && seen_null(cols_of(self.env), #[trigger] parts@[i]),
+                0 <= i < parts@.len() && seen_null(self.text@, cols_of(self.env), #[trigger] parts@[i]),
     )]
     fn some_null(&self, parts: &[Expr]) -> bool {
         let mut i = 0;
@@ -360,7 +360,7 @@ impl Lower<'_> {
             invariant
                 i <= parts@.len(),
                 forall|j: int|
-                    0 <= j < i ==> !seen_null(cols_of(self.env), #[trigger] parts@[j]),
+                    0 <= j < i ==> !seen_null(self.text@, cols_of(self.env), #[trigger] parts@[j]),
             decreases parts@.len() - i,
         ))]
         while i < parts.len() {
@@ -377,8 +377,8 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             r == forall|i: int|
-                0 <= i < parts@.len() ==> seen_null(cols_of(self.env), #[trigger] parts@[i])
-                    || seen_settled(parts@[i], false),
+                0 <= i < parts@.len() ==> seen_null(self.text@, cols_of(self.env), #[trigger] parts@[i])
+                    || seen_settled(self.text@, cols_of(self.env), parts@[i], false),
     )]
     fn all_gone(&self, parts: &[Expr]) -> bool {
         let mut i = 0;
@@ -386,8 +386,8 @@ impl Lower<'_> {
             invariant
                 i <= parts@.len(),
                 forall|j: int|
-                    0 <= j < i ==> seen_null(cols_of(self.env), #[trigger] parts@[j])
-                        || seen_settled(parts@[j], false),
+                    0 <= j < i ==> seen_null(self.text@, cols_of(self.env), #[trigger] parts@[j])
+                        || seen_settled(self.text@, cols_of(self.env), parts@[j], false),
             decreases parts@.len() - i,
         ))]
         while i < parts.len() {
@@ -405,7 +405,7 @@ impl Lower<'_> {
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
-            r == seen_settled(*of, to),
+            r == seen_settled(self.text@, cols_of(self.env), *of, to),
     )]
     fn settled(&self, of: &Expr, to: bool) -> bool {
         match &of.says {
@@ -424,7 +424,7 @@ impl Lower<'_> {
     #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
-            r == seen_constant(*of, to),
+            r == seen_constant(self.text@, cols_of(self.env), *of, to),
     )]
     fn constant_is(&self, of: &Expr, to: bool) -> bool {
         self.constant(of) == Some(to)
@@ -507,14 +507,14 @@ impl Lower<'_> {
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
-            r == forall|i: int| 0 <= i < parts@.len() ==> seen_settled(#[trigger] parts@[i], to),
+            r == forall|i: int| 0 <= i < parts@.len() ==> seen_settled(self.text@, cols_of(self.env), #[trigger] parts@[i], to),
     )]
     fn all_settled(&self, parts: &[Expr], to: bool) -> bool {
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 i <= parts@.len(),
-                forall|j: int| 0 <= j < i ==> seen_settled(#[trigger] parts@[j], to),
+                forall|j: int| 0 <= j < i ==> seen_settled(self.text@, cols_of(self.env), #[trigger] parts@[j], to),
             decreases parts@.len() - i,
         ))]
         while i < parts.len() {
@@ -530,14 +530,14 @@ impl Lower<'_> {
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
-            r == exists|i: int| 0 <= i < parts@.len() && seen_settled(#[trigger] parts@[i], to),
+            r == exists|i: int| 0 <= i < parts@.len() && seen_settled(self.text@, cols_of(self.env), #[trigger] parts@[i], to),
     )]
     fn some_settled(&self, parts: &[Expr], to: bool) -> bool {
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 i <= parts@.len(),
-                forall|j: int| 0 <= j < i ==> !seen_settled(#[trigger] parts@[j], to),
+                forall|j: int| 0 <= j < i ==> !seen_settled(self.text@, cols_of(self.env), #[trigger] parts@[j], to),
             decreases parts@.len() - i,
         ))]
         while i < parts.len() {
@@ -643,7 +643,7 @@ impl Lower<'_> {
     #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
-            r == seen_lone(*of),
+            r == seen_lone(self.text@, cols_of(self.env), stands.choosing, *of),
     )]
     fn lone(&self, of: &Expr, stands: Stands) -> bool {
         // `NOT` of `NOT NOT` is read where the two `NOT`s are.
@@ -745,7 +745,7 @@ impl Lower<'_> {
     #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
-            r == seen_shares(*part, parts@),
+            r == seen_shares(self.text@, *part, parts@),
     )]
     fn shares(&self, part: &Expr, parts: &[Expr]) -> bool {
         let Some((own, text)) = self.tested(part) else {
@@ -821,7 +821,7 @@ impl Lower<'_> {
     #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
-            r == seen_contradiction(parts@),
+            r == seen_contradiction(self.text@, cols_of(self.env), parts@),
     )]
     fn contradict(&self, parts: &[Expr]) -> bool {
         let mut asked: Vec<(&Expr, Compare, Written)> = Vec::new();

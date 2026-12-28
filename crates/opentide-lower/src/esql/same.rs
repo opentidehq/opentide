@@ -129,14 +129,12 @@ proof fn lemma_same_unsigned(a: Expr, b: Expr)
             ) == meaning::written_unsigned(s@[i].1) by {
                 lemma_same_unsigned(r@[i].1, s@[i].1);
             }
-            if exists|i: int|
-                0 <= i < r@.len() && meaning::written_unsigned((#[trigger] r@[i]).1) {
+            if exists|i: int| 0 <= i < r@.len() && meaning::written_unsigned((#[trigger] r@[i]).1) {
                 let i = choose|i: int|
                     0 <= i < r@.len() && meaning::written_unsigned((#[trigger] r@[i]).1);
                 assert(meaning::written_unsigned(s@[i].1));
             }
-            if exists|i: int|
-                0 <= i < s@.len() && meaning::written_unsigned((#[trigger] s@[i]).1) {
+            if exists|i: int| 0 <= i < s@.len() && meaning::written_unsigned((#[trigger] s@[i]).1) {
                 let i = choose|i: int|
                     0 <= i < s@.len() && meaning::written_unsigned((#[trigger] s@[i]).1);
                 assert(meaning::written_unsigned(r@[i].1));
@@ -147,7 +145,13 @@ proof fn lemma_same_unsigned(a: Expr, b: Expr)
 }
 
 /// The same of the steps of two chains.
-proof fn lemma_same_unsigned_after(a: Expr, r: Seq<(Sign, Expr)>, b: Expr, s: Seq<(Sign, Expr)>, n: nat)
+proof fn lemma_same_unsigned_after(
+    a: Expr,
+    r: Seq<(Sign, Expr)>,
+    b: Expr,
+    s: Seq<(Sign, Expr)>,
+    n: nat,
+)
     requires
         alike_parts(a, b),
         repeatable(a),

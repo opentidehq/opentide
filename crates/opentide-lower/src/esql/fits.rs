@@ -560,61 +560,82 @@ pub(super) open spec fn agrees_any(of: Expr) -> bool {
         }
 }
 
-/// What `contradict` finds in the parts of an `AND`.
-pub(super) uninterp spec fn seen_contradiction(parts: Seq<Expr>) -> bool;
+/// What `contradict` finds in the parts of an `AND`: a function of the query's
+/// text, the columns and the parts.
+pub(super) uninterp spec fn seen_contradiction(
+    text: Text,
+    cols: meaning::Columns,
+    parts: Seq<Expr>,
+) -> bool;
 
-/// What `shares` says of a part of an `OR` with these parts.
-pub(super) uninterp spec fn seen_shares(part: Expr, parts: Seq<Expr>) -> bool;
+/// What `shares` says of a part of an `OR` with these parts: a function of the
+/// query's text, the part and the parts.
+pub(super) uninterp spec fn seen_shares(text: Text, part: Expr, parts: Seq<Expr>) -> bool;
 
-/// What `constant` reads of a condition of literals.
-pub(super) uninterp spec fn seen_constant(of: Expr, to: bool) -> bool;
+/// What `constant` reads of a condition of literals: a function of the query's
+/// text, the columns and the condition.
+pub(super) uninterp spec fn seen_constant(
+    text: Text,
+    cols: meaning::Columns,
+    of: Expr,
+    to: bool,
+) -> bool;
 
 /// Whether the lowering sees of a condition that it is worked out to `to`
 /// before a row is read (`settled`): of `true`, `false`, the connectives and
 /// what `constant` reads.
-pub(super) open spec fn seen_settled(of: Expr, to: bool) -> bool
+pub(super) open spec fn seen_settled(text: Text, cols: meaning::Columns, of: Expr, to: bool) -> bool
     decreases of,
 {
     match of.says {
         Says::Bool(b) => b == to,
-        Says::Not(x) => seen_settled(*x, !to),
+        Says::Not(x) => seen_settled(text, cols, *x, !to),
         Says::All(parts) => if to {
-            forall|i: int| 0 <= i < parts@.len() ==> seen_settled(#[trigger] parts@[i], true)
+            forall|i: int|
+                0 <= i < parts@.len() ==> seen_settled(text, cols, #[trigger] parts@[i], true)
         } else {
-            seen_contradiction(parts@) || exists|i: int|
-                0 <= i < parts@.len() && seen_settled(#[trigger] parts@[i], false)
+            seen_contradiction(text, cols, parts@) || exists|i: int|
+                0 <= i < parts@.len() && seen_settled(text, cols, #[trigger] parts@[i], false)
         },
         Says::Any(parts) => if to {
-            exists|i: int| 0 <= i < parts@.len() && seen_settled(#[trigger] parts@[i], true)
+            exists|i: int|
+                0 <= i < parts@.len() && seen_settled(text, cols, #[trigger] parts@[i], true)
         } else {
-            forall|i: int| 0 <= i < parts@.len() ==> seen_settled(#[trigger] parts@[i], false)
+            forall|i: int|
+                0 <= i < parts@.len() ==> seen_settled(text, cols, #[trigger] parts@[i], false)
         },
-        _ => seen_constant(of, to),
+        _ => seen_constant(text, cols, of, to),
     }
 }
 
 /// Whether the lowering sees of a condition that it is null before a row is
 /// read (`always_null`).
-pub(super) open spec fn seen_null(cols: meaning::Columns, of: Expr) -> bool
+pub(super) open spec fn seen_null(text: Text, cols: meaning::Columns, of: Expr) -> bool
     decreases of,
 {
     match of.says {
         Says::Null => true,
         Says::Name(Some(_)) => meaning::type_of(cols, of) is Null,
-        Says::Minus(x) => seen_null(cols, *x),
-        Says::Cast(x, _) => seen_null(cols, *x),
-        Says::Not(x) => seen_null(cols, *x),
-        Says::In(x, _, _) => seen_null(cols, *x),
-        Says::Like(like) => seen_null(cols, *like.of),
-        Says::Compare(_, left, right) => seen_null(cols, *left) || seen_null(cols, *right),
-        Says::Chain(first, rest) => seen_null(cols, *first) || exists|i: int|
-            0 <= i < rest@.len() && seen_null(cols, (#[trigger] rest@[i]).1),
-        Says::All(parts) => !(seen_contradiction(parts@) || exists|i: int|
-            0 <= i < parts@.len() && seen_settled(#[trigger] parts@[i], false)) && exists|i: int|
-            0 <= i < parts@.len() && seen_null(cols, #[trigger] parts@[i]),
+        Says::Minus(x) => seen_null(text, cols, *x),
+        Says::Cast(x, _) => seen_null(text, cols, *x),
+        Says::Not(x) => seen_null(text, cols, *x),
+        Says::In(x, _, _) => seen_null(text, cols, *x),
+        Says::Like(like) => seen_null(text, cols, *like.of),
+        Says::Compare(_, left, right) => seen_null(text, cols, *left) || seen_null(
+            text,
+            cols,
+            *right,
+        ),
+        Says::Chain(first, rest) => seen_null(text, cols, *first) || exists|i: int|
+            0 <= i < rest@.len() && seen_null(text, cols, (#[trigger] rest@[i]).1),
+        Says::All(parts) => !(seen_contradiction(text, cols, parts@) || exists|i: int|
+            0 <= i < parts@.len() && seen_settled(text, cols, #[trigger] parts@[i], false))
+            && exists|i: int| 0 <= i < parts@.len() && seen_null(text, cols, #[trigger] parts@[i]),
         Says::Any(parts) => (exists|i: int|
-            0 <= i < parts@.len() && seen_null(cols, #[trigger] parts@[i])) && forall|i: int|
-            0 <= i < parts@.len() ==> seen_null(cols, #[trigger] parts@[i]) || seen_settled(
+            0 <= i < parts@.len() && seen_null(text, cols, #[trigger] parts@[i])) && forall|i: int|
+            0 <= i < parts@.len() ==> seen_null(text, cols, #[trigger] parts@[i]) || seen_settled(
+                text,
+                cols,
                 parts@[i],
                 false,
             ),
@@ -636,13 +657,14 @@ pub(super) open spec fn parts_of(of: Expr) -> Seq<Expr> {
 /// `WHERE NOT (c == 1 AND c != 1)`. Where `shares` has a part computed, the
 /// comparisons in its operands read as they do elsewhere.
 pub(super) open spec fn agrees_joined(q: Asked, of: Expr) -> bool {
-    &&& of.says matches Says::All(parts) ==> seen_contradiction(parts@) == meaning::contradicted(
-        q,
-        meaning::facts(q, of),
-    )
+    &&& of.says matches Says::All(parts) ==> seen_contradiction(q.text, q.cols, parts@)
+        == meaning::contradicted(q, meaning::facts(q, of))
     &&& of.says matches Says::Any(parts) ==> forall|i: int|
         0 <= i < parts@.len() ==> {
-            &&& seen_shares(#[trigger] parts@[i], parts@) == meaning::one_of_several(parts@, i)
+            &&& seen_shares(q.text, #[trigger] parts@[i], parts@) == meaning::one_of_several(
+                parts@,
+                i,
+            )
             &&& meaning::one_of_several(parts@, i) ==> forall|choosing: bool| #[trigger]
                 steady_under(q, Stands { choosing, several: false, under_not: false }, parts@[i])
                     ==> steady_under(
@@ -656,12 +678,13 @@ pub(super) open spec fn agrees_joined(q: Asked, of: Expr) -> bool {
 /// Where rows are chosen: the lowering sees less than `meaning` of what is null
 /// or settled before a row is read, nothing of a call or a cast that reads no
 /// row. `WHERE NOT (TO_BOOLEAN(null) AND c == 1)` and
-/// `WHERE NOT (TO_BOOLEAN("false") OR null)` differ. That a part is not both
-/// null and settled holds of every query.
+/// `WHERE NOT (TO_BOOLEAN("false") OR null)` differ. Neither is a part both
+/// null and settled.
 pub(super) open spec fn agrees_choosing(q: Asked, of: Expr) -> bool {
     let parts = parts_of(of);
     &&& forall|i: int|
         0 <= i < parts.len() ==> meaning::null_for_all(q, #[trigger] parts[i]) == seen_null(
+            q.text,
             q.cols,
             parts[i],
         )
@@ -674,6 +697,8 @@ pub(super) open spec fn agrees_choosing(q: Asked, of: Expr) -> bool {
     &&& (exists|j: int| 0 <= j < parts.len() && meaning::null_for_all(q, #[trigger] parts[j]))
         ==> forall|i: int|
         0 <= i < parts.len() ==> meaning::decided(q, #[trigger] parts[i], false) == seen_settled(
+            q.text,
+            q.cols,
             parts[i],
             false,
         )
@@ -697,7 +722,7 @@ pub(super) open spec fn covered(q: Asked, choosing: bool, of: Expr) -> bool {
                 &&& agrees_any(e)
                 &&& agrees_joined(q, e)
                 &&& agrees_functions(q, e)
-                &&& agrees_left(q, e)
+                &&& agrees_left(q, choosing, e)
                 &&& agrees_casing(q, e)
                 &&& choosing ==> agrees_choosing(q, e)
             },
@@ -1179,7 +1204,8 @@ pub(super) open spec fn takes_row(of: Expr) -> bool {
 }
 
 /// A parameter reads no column, so its box takes no row, where `meaning` asks
-/// with the row (`FROM logs | WHERE x == ?`).
+/// with the row (`FROM logs | WHERE ?on`). So an expression with a parameter is
+/// left out.
 pub(super) open spec fn agrees_opaque(of: Expr) -> bool {
     of.says is Parameter ==> takes_row(of)
 }
@@ -1529,13 +1555,19 @@ pub(super) open spec fn agrees_lone(q: Asked, of: Expr) -> bool {
         }
 }
 
-/// What `lone` finds in what a `NOT` stands over.
-pub(super) uninterp spec fn seen_lone(of: Expr) -> bool;
+/// What `lone` finds in what a `NOT` stands over: a function of the query's
+/// text, the columns, whether the condition chooses rows, and what stands there.
+pub(super) uninterp spec fn seen_lone(
+    text: Text,
+    cols: meaning::Columns,
+    choosing: bool,
+    of: Expr,
+) -> bool;
 
 /// The same of what a `NOT` stands over. A condition that `lone` finds is read
 /// by `beneath`, of which nothing is said.
-pub(super) open spec fn agrees_left(q: Asked, of: Expr) -> bool {
-    of.says matches Says::Not(x) ==> !seen_lone(*x) && agrees_lone(q, *x)
+pub(super) open spec fn agrees_left(q: Asked, choosing: bool, of: Expr) -> bool {
+    of.says matches Says::Not(x) ==> !seen_lone(q.text, q.cols, choosing, *x) && agrees_lone(q, *x)
 }
 
 // Where the two differ: the functions of lists ---------------------------------------
