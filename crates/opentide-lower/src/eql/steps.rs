@@ -1203,6 +1203,102 @@ fn need(all: &[&Written], keys: &mut [By], place: usize) {
     }
 }
 
+/// Adds the parts of one step that are asked of the keys.
+#[verus_spec(
+    with
+        Ghost(shared): Ghost<Seq<Key>>,
+        Ghost(terms): Ghost<Seq<Written>>,
+    requires
+        step < terms.len(),
+        !terms[step as int].missing,
+        parts@.len() == parts_of(terms[step as int]).len(),
+        forall|m: int|
+            0 <= m < parts@.len() ==> *#[trigger] parts@[m] == parts_of(terms[step as int])[m].2,
+        is_named(names@, keys_at(shared, terms[step as int])),
+        are_fields(shared, terms),
+        are_parts(old(found)@, shared, terms),
+    ensures
+        old(found)@.len() <= final(found)@.len(),
+        forall|k: int| 0 <= k < old(found)@.len() ==> final(found)@[k] == #[trigger] old(found)@[k],
+        are_parts(final(found)@, shared, terms),
+        none_rewritten(shared, terms) ==> forall|k: int|
+            old(found)@.len() <= k < final(found)@.len() ==> is_carried_as(
+                #[trigger] final(found)@[k],
+                shared,
+                terms,
+            ),
+        none_rewritten(shared, terms) ==> forall|m: int| #[trigger]
+            is_carried(shared, terms[step as int], m) ==> is_found(
+                final(found)@,
+                shared,
+                terms,
+                step as int,
+                m,
+            ),
+)]
+fn of_step<'e>(
+    step: usize,
+    parts: &[&'e Expr],
+    names: &[Option<String>],
+    found: &mut Vec<KeyAsked<'e>>,
+) {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            step < terms.len(),
+            !terms[step as int].missing,
+            i <= parts@.len(),
+            parts@.len() == parts_of(terms[step as int]).len(),
+            forall|m: int| 0 <= m < parts@.len() ==> *#[trigger] parts@[m] == parts_of(terms[step as int])[m].2,
+            is_named(names@, keys_at(shared, terms[step as int])),
+            are_fields(shared, terms),
+            are_parts(found@, shared, terms),
+            old(found)@.len() <= found@.len(),
+            forall|k: int| 0 <= k < old(found)@.len() ==> found@[k] == #[trigger] old(found)@[k],
+            none_rewritten(shared, terms) ==> forall|k: int|
+                old(found)@.len() <= k < found@.len() ==> is_carried_as(#[trigger] found@[k], shared, terms),
+            none_rewritten(shared, terms) ==> forall|m: int|
+                0 <= m < i && #[trigger] is_carried(shared, terms[step as int], m)
+                    ==> is_found(found@, shared, terms, step as int, m),
+        decreases parts@.len() - i,
+    ))]
+    while i < parts.len() {
+        let part = parts[i];
+        proof_decl! { let ghost before = found@; }
+        proof! { lemma_part(shared, terms, step as int, i as int, names@); }
+        if let Some(place) = asked_place(part, names) {
+            proof! { lemma_first_key(shared, terms, step as int, i as int, names@); }
+            if let Some(Some(name)) = names.get(place) {
+                found.push(KeyAsked {
+                    step,
+                    place,
+                    name: name.clone(),
+                    part,
+                });
+                proof! {
+                    let one = found@[found@.len() - 1];
+                    assert(stands_for(one, shared, terms, step as int, i as int));
+                    assert(is_part_as(one, shared, terms));
+                    if none_rewritten(shared, terms) {
+                        assert(is_carried_as(one, shared, terms));
+                    }
+                }
+            }
+        }
+        proof! {
+            assert forall|m: int| #[trigger]
+                is_found(before, shared, terms, step as int, m) implies is_found(
+                found@, shared, terms, step as int, m) by {
+                lemma_still_found(before, found@, shared, terms, step as int, m);
+            }
+            if none_rewritten(shared, terms) && is_carried(shared, terms[step as int], i as int) {
+                assert(stands_for(found@[found@.len() - 1], shared, terms, step as int, i as int));
+            }
+        }
+        i += 1;
+    }
+}
+
 /// What the steps ask of nothing but their keys. Elasticsearch asks each of every
 /// step, which matters where an event has several values of a key. Where it reads
 /// several keys, the first it names is the other step's own there, and the others
@@ -1250,63 +1346,26 @@ pub(super) fn of_keys<'e>(all: &[&'e Written], keys: &[By]) -> Vec<KeyAsked<'e>>
         proof_decl! { let ghost first = found@; }
         if !all[step].missing {
             let parts = conjuncts(all[step]);
-            let names = &keys[step].names;
-            let mut i = 0;
-            #[cfg_attr(verus_keep_ghost, verus_spec(
-                invariant
-                    step < terms.len(),
-                    reads(all@, terms),
-                    !terms[step as int].missing,
-                    i <= parts@.len(),
-                    parts@.len() == parts_of(terms[step as int]).len(),
-                    forall|m: int| 0 <= m < parts@.len() ==> *#[trigger] parts@[m] == parts_of(terms[step as int])[m].2,
-                    is_named(names@, keys_at(shared, terms[step as int])),
-                    are_fields(shared, terms),
-                    are_parts(found@, shared, terms),
-                    none_rewritten(shared, terms) ==> forall|k: int|
-                        0 <= k < found@.len() ==> is_carried_as(#[trigger] found@[k], shared, terms),
-                    none_rewritten(shared, terms) ==> forall|j: int, m: int|
-                        0 <= j < step && !terms[j].missing && #[trigger] is_carried(shared, terms[j], m)
-                            ==> is_found(found@, shared, terms, j, m),
-                    none_rewritten(shared, terms) ==> forall|m: int|
-                        0 <= m < i && #[trigger] is_carried(shared, terms[step as int], m)
-                            ==> is_found(found@, shared, terms, step as int, m),
-                decreases parts@.len() - i,
-            ))]
-            while i < parts.len() {
-                let part = parts[i];
-                proof_decl! { let ghost before = found@; }
-                proof! { lemma_part(shared, terms, step as int, i as int, names@); }
-                if let Some(place) = asked_place(part, names) {
-                    proof! { lemma_first_key(shared, terms, step as int, i as int, names@); }
-                    if let Some(Some(name)) = names.get(place) {
-                        found.push(KeyAsked {
-                            step,
-                            place,
-                            name: name.clone(),
-                            part,
-                        });
-                        proof! {
-                            let one = found@[found@.len() - 1];
-                            assert(stands_for(one, shared, terms, step as int, i as int));
-                            assert(is_part_as(one, shared, terms));
-                            if none_rewritten(shared, terms) {
-                                assert(is_carried_as(one, shared, terms));
-                            }
+            proof! { assert(parts@.len() == parts_of(terms[step as int]).len()); }
+            proof_with! { Ghost(shared), Ghost(terms) }
+            of_step(step, &parts, &keys[step].names, &mut found);
+            proof! {
+                assert forall|j: int, m: int|
+                    0 <= j < terms.len() && #[trigger] is_found(first, shared, terms, j, m) implies is_found(
+                    found@, shared, terms, j, m) by {
+                    lemma_still_found(first, found@, shared, terms, j, m);
+                }
+                if none_rewritten(shared, terms) {
+                    assert forall|k: int| 0 <= k < found@.len() implies is_carried_as(
+                        #[trigger] found@[k],
+                        shared,
+                        terms,
+                    ) by {
+                        if k < first.len() {
+                            assert(found@[k] == first[k]);
                         }
                     }
                 }
-                proof! {
-                    assert forall|j: int, m: int|
-                        0 <= j < terms.len() && #[trigger] is_found(before, shared, terms, j, m) implies is_found(
-                        found@, shared, terms, j, m) by {
-                        lemma_still_found(before, found@, shared, terms, j, m);
-                    }
-                    if none_rewritten(shared, terms) && is_carried(shared, terms[step as int], i as int) {
-                        assert(stands_for(found@[found@.len() - 1], shared, terms, step as int, i as int));
-                    }
-                }
-                i += 1;
             }
         }
         step += 1;
@@ -1329,22 +1388,82 @@ pub(super) fn name_of(key: &Key) -> &str {
 }
 
 /// `?field`: a key that an event may be without.
-// unproved(pending #5241)
+#[verus_spec(r => ensures r == is_optional(*key))]
 pub(super) fn optional_key(key: &Key) -> bool {
-    key.field.as_ref().is_some_and(|field| field.optional)
+    match &key.field {
+        Some(field) => field.optional,
+        None => false,
+    }
 }
 
 /// Whether one of some keys may be missing (`?user.id`).
-// unproved(pending #5241)
+#[verus_spec(r =>
+    ensures
+        r == exists|i: int| 0 <= i < keys@.len() && is_optional(#[trigger] keys@[i]),
+)]
 pub(super) fn any_optional(keys: &[Key]) -> bool {
-    keys.iter()
-        .any(|key| key.field.as_ref().is_some_and(|field| field.optional))
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= keys@.len(),
+            forall|k: int| 0 <= k < i ==> !is_optional(#[trigger] keys@[k]),
+        decreases keys@.len() - i,
+    ))]
+    while i < keys.len() {
+        if optional_key(&keys[i]) {
+            proof! { assert(is_optional(keys@[i as int])); }
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 /// Whether a key of the query or of one of some steps may be missing.
-// unproved(pending #5241)
-pub(super) fn may_be_missing(shared: &[Key], terms: &[&Written]) -> bool {
-    any_optional(shared) || terms.iter().any(|term| any_optional(&term.by))
+#[verus_spec(r =>
+    with
+        Ghost(terms): Ghost<Seq<Written>>,
+    requires
+        reads(all@, terms),
+    ensures
+        !r ==> none_optional(shared@, terms),
+)]
+pub(super) fn may_be_missing(shared: &[Key], all: &[&Written]) -> bool {
+    if any_optional(shared) {
+        return true;
+    }
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= terms.len(),
+            reads(all@, terms),
+            forall|i: int| 0 <= i < shared@.len() ==> !is_optional(#[trigger] shared@[i]),
+            forall|j: int, i: int|
+                0 <= j < n && 0 <= i < keys_at(shared@, terms[j]).len() ==> !is_optional(
+                    #[trigger] keys_at(shared@, terms[j])[i],
+                ),
+        decreases terms.len() - n,
+    ))]
+    while n < all.len() {
+        if any_optional(&all[n].by) {
+            return true;
+        }
+        proof! {
+            assert forall|i: int| 0 <= i < keys_at(shared@, terms[n as int]).len() implies !is_optional(
+                #[trigger] keys_at(shared@, terms[n as int])[i],
+            ) by {
+                let own = terms[n as int].by@;
+                assert(all@[n as int].by@ == own);
+                if i < shared@.len() {
+                    assert(keys_at(shared@, terms[n as int])[i] == shared@[i]);
+                } else {
+                    assert(keys_at(shared@, terms[n as int])[i] == own[i - shared@.len()]);
+                }
+            }
+        }
+        n += 1;
+    }
+    false
 }
 
 /// What an event without a key does: it has the key "none" where a key may be missing.
@@ -2656,6 +2775,11 @@ pub(super) open(super) spec fn reads(all: Seq<&Written>, terms: Seq<Written>) ->
 }
 
 // What the events of a step are.
+/// Whether a key is a field with `?`.
+pub(super) open(super) spec fn is_optional(key: Key) -> bool {
+    key.field matches Some(field) && field.optional
+}
+
 /// Whether no key of any step may be missing: none has a `?`.
 pub(super) open(super) spec fn none_optional(shared: Seq<Key>, terms: Seq<Written>) -> bool {
     forall|j: int, i: int|

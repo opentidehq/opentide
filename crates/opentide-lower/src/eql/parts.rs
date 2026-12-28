@@ -20,6 +20,8 @@ use super::meaning::steps::{
 };
 use super::value::{Literal, wild};
 #[cfg(verus_keep_ghost)]
+use super::whole::is_deep;
+#[cfg(verus_keep_ghost)]
 use super::written::lemma_part_is_smaller;
 #[cfg(verus_keep_ghost)]
 use opentide_eql::reading::parts_of as parts_in;
@@ -559,16 +561,24 @@ fn is_exact(how: How, pattern: &Expr) -> bool {
 }
 
 /// Whether the brackets name no category and ask alternatives alone.
-// unproved(pending #5241)
+#[verus_spec(r =>
+    ensures
+        r ==> (events matches Some(events) && events.category is None && events.condition is Some),
+)]
 pub(super) fn open_or(events: Option<&Events>) -> bool {
-    events.is_some_and(|events| {
-        events.category.is_none() && events.condition.as_ref().is_some_and(|c| bare_or(c, true))
-    })
+    let Some(events) = events else {
+        return false;
+    };
+    let Some(condition) = &events.condition else {
+        return false;
+    };
+    events.category.is_none() && bare_or(condition, true)
 }
 
 /// Whether Elasticsearch asks a condition, or where it is not to `hold` its negation, as
 /// alternatives and nothing else.
-// unproved(pending #5241)
+// unproved(pending #5241): it claims nothing
+#[verus_verify(external_body)]
 pub(super) fn bare_or(node: &Expr, hold: bool) -> bool {
     match &node.says {
         Says::Not(of) => bare_or(of, !hold),
@@ -757,10 +767,15 @@ fn arms_of(node: &Expr, hold: bool) -> Vec<Arm> {
 }
 
 /// Whether the condition of a step is only its text.
-// unproved(pending #5241)
+#[verus_spec(r => ensures r == is_deep(*term))]
 pub(super) fn too_deep(term: &Written) -> bool {
-    let condition = term.events.as_ref().and_then(|e| e.condition.as_ref());
-    condition.is_some_and(|c| matches!(c.says, Says::Other(_)))
+    let Some(events) = &term.events else {
+        return false;
+    };
+    let Some(condition) = &events.condition else {
+        return false;
+    };
+    matches!(condition.says, Says::Other(_))
 }
 
 #[cfg(test)]

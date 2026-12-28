@@ -84,6 +84,11 @@ pub(super) open(super) spec fn taken_stages(q: Matched) -> Seq<Written> {
     }
 }
 
+/// Whether step `n` has several runs and a missing event stands before it.
+pub(super) open(super) spec fn is_runs_after_missing(terms: Seq<Written>, n: int) -> bool {
+    0 < n < terms.len() && terms[n - 1].missing && !terms[n].missing && times(terms[n]) > 1
+}
+
 /// Where `until` has no more runs than that, they are the stages.
 pub(super) proof fn lemma_taken(q: Matched)
     requires
@@ -741,17 +746,50 @@ fn stages_of(sequence: &Matched) -> Vec<&Written> {
 
 /// Whether a missing event stands before a step of several runs. Only the first `written`
 /// steps are written with their runs.
-// unproved(pending #5241)
-fn missing_before_runs(terms: &[&Written], written: usize) -> bool {
+#[verus_spec(r =>
+    with
+        Ghost(terms): Ghost<Seq<Written>>,
+    requires
+        reads(all@, terms),
+        written <= terms.len(),
+        forall|i: int| 0 <= i < written ==> (#[trigger] all@[i]).runs == terms[i].runs,
+        forall|i: int| written <= i < terms.len() ==> (#[trigger] terms[i]).runs is None,
+    ensures
+        r == exists|i: int| is_runs_after_missing(terms, i),
+)]
+fn missing_before_runs(all: &[&Written], written: usize) -> bool {
     let mut missing = false;
-    for (n, term) in terms.iter().enumerate() {
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= terms.len(),
+            reads(all@, terms),
+            written <= terms.len(),
+            forall|i: int| 0 <= i < written ==> (#[trigger] all@[i]).runs == terms[i].runs,
+            forall|i: int| written <= i < terms.len() ==> (#[trigger] terms[i]).runs is None,
+            missing == (n > 0 && terms[n - 1].missing),
+            forall|i: int| 0 <= i < n ==> !#[trigger] is_runs_after_missing(terms, i),
+        decreases terms.len() - n,
+    ))]
+    while n < all.len() {
+        let term = all[n];
+        let several = n < written && matches!(term.runs, Some(runs) if runs > 1);
+        proof! {
+            assert(several == (times(terms[n as int]) > 1)) by {
+                if n >= written {
+                    assert(terms[n as int].runs is None);
+                }
+            }
+        }
         if term.missing {
             missing = true;
-        } else if missing && n < written && term.runs.is_some_and(|runs| runs > 1) {
+        } else if missing && several {
+            proof! { assert(is_runs_after_missing(terms, n as int)); }
             return true;
         } else {
             missing = false;
         }
+        n += 1;
     }
     false
 }
