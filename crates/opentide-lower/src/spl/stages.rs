@@ -611,6 +611,9 @@ impl Lowering<'_> {
             let Some((regex, new, first)) = sed(&unescaped(inside)) else {
                 return Err(table);
             };
+            if !first && !goes_on(&regex, &new) {
+                return Err(table);
+            }
             let column = Column {
                 kind: Kind::Text,
                 ..table.column(&field)
@@ -698,7 +701,8 @@ impl Lowering<'_> {
             return Err(table);
         };
         let mut names = names.clone();
-        if names.is_empty() && table.closed {
+        let every = names.is_empty() && table.closed;
+        if every {
             names = table.columns.names().to_vec();
         }
         if names.is_empty() || names.iter().any(|n| n.is_empty() || n.contains('*')) {
@@ -711,10 +715,14 @@ impl Lowering<'_> {
         let mut set = Vec::new();
         for name in &names {
             let of = self.field(name, &table).plain();
-            set.push((
-                own(name),
-                Term::call("coalesce", vec![of, Term::text(&with)]),
-            ));
+            let mut filled = Term::text(&with);
+            if every {
+                // A column that no row has a value in is none to Splunk, and is not filled.
+                let mut why = self.session.profile.unknown("fillnull");
+                why.id = format!("{}:{name}", why.id);
+                filled = Term::open(&why, Term::constant(Constant::Missing), filled);
+            }
+            set.push((own(name), Term::call("coalesce", vec![of, filled])));
         }
         for name in &names {
             let column = Column {
@@ -1456,6 +1464,86 @@ fn sed(of: &str) -> Option<(String, String, bool)> {
     let new = groups(&new.replace("\\\\", "\u{0}")).replace('\u{0}', "\\");
     // `&` is the whole match in some seds, and was not asked of this one.
     (!new.contains('&')).then(|| (regex.clone(), new, first))
+}
+
+/// Whether `s/…/…/g` changes what every engine changes. Splunk cuts the text after each match and
+/// starts again on the rest, so what looks back finds nothing there, and after a match of nothing it
+/// goes on one character later, where others first ask for a longer match at the same place
+/// (measured: `s/\\b\\d/N/g` of `12` is `NN`, and `s/x*/-/g` of `abc` is `-a-b-c`).
+// unproved(pending #5244)
+fn goes_on(regex: &str, new: &str) -> bool {
+    use regex_syntax::hir::Look;
+    // `\A` holds at the start of each rest, and `^` only at the start of the text.
+    if regex.contains("\\A") || regex.len() > LONG || !simple_classes(regex) {
+        return false;
+    }
+    // What looks ahead is not read there: it is written as what may be nothing. `\<` is the edge of
+    // a word there.
+    let written = regex.replace("(?=", "(?:|").replace("(?!", "(?:|");
+    let written = written.replace("\\<", "<").replace("\\>", ">");
+    let Ok(of) = regex_syntax::parse(&written) else {
+        return false;
+    };
+    let says = of.properties();
+    if says
+        .look_set()
+        .iter()
+        .any(|look| !matches!(look, Look::Start | Look::End))
+    {
+        return false;
+    }
+    let once = says.look_set_prefix().contains(Look::Start);
+    takes_some(&of) || ((once || new.is_empty()) && nothing_last(&of))
+}
+
+/// How long a pattern of `sed` is read.
+const LONG: usize = 2000;
+
+/// Whether every match has a character. A part that never matches is not said to.
+// unproved(pending #5244)
+fn takes_some(of: &regex_syntax::hir::Hir) -> bool {
+    of.properties().minimum_len().is_some_and(|least| least > 0)
+}
+
+/// Whether the classes of a pattern are read as PCRE reads them, which has no class in a class and no
+/// `&&`, `--` or `~~`.
+// unproved(pending #5244)
+fn simple_classes(regex: &str) -> bool {
+    let mut inside = false;
+    let mut rest = regex.chars().peekable();
+    while let Some(c) = rest.next() {
+        match (c, rest.peek().copied()) {
+            ('\\', _) => {
+                rest.next();
+            }
+            ('[', Some(':')) if inside => {
+                // `[:space:]`
+                while rest.next().is_some_and(|c| c != ']') {}
+            }
+            ('[', _) if inside => return false,
+            ('&' | '-' | '~', Some(next)) if inside && next == c => return false,
+            ('[', _) => inside = true,
+            (']', _) => inside = false,
+            _ => {}
+        }
+    }
+    true
+}
+
+/// Whether a pattern matches nothing at a place only where it matches nothing longer there.
+// unproved(pending #5244)
+fn nothing_last(of: &regex_syntax::hir::Hir) -> bool {
+    use regex_syntax::hir::HirKind;
+    match of.kind() {
+        HirKind::Empty | HirKind::Literal(_) | HirKind::Class(_) | HirKind::Look(_) => true,
+        HirKind::Repetition(of) => of.greedy && nothing_last(&of.sub),
+        HirKind::Capture(of) => nothing_last(&of.sub),
+        HirKind::Concat(all) => all.iter().all(nothing_last),
+        HirKind::Alternation(all) => {
+            let before = all.split_last().map_or(&[][..], |(_, before)| before);
+            before.iter().all(takes_some) && all.iter().all(nothing_last)
+        }
+    }
 }
 
 /// The names of a pattern's groups.
