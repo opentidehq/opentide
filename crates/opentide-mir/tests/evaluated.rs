@@ -506,3 +506,97 @@ mod sequences {
         gives(&module, &events, &json!([]), Picks::Last);
     }
 }
+
+/// What the aggregates of a node find, where no fixture of the specification
+/// says it.
+mod aggregates {
+    use super::*;
+
+    /// A module whose rows are the one group of all events.
+    fn group(aggs: &Json) -> Json {
+        json!({
+            "mir": "1.0", "language": "test", "profile": "test/1", "alert": null,
+            "plans": {"main": {"node": "group", "input": {"node": "source", "name": "events"},
+                "keys": [], "aggs": aggs, "on_empty": "row"}},
+        })
+    }
+
+    /// Three events at one time, whose `u` is 1, 2 and 3 and `v` ten times that.
+    fn events() -> Vec<Json> {
+        [1, 2, 3]
+            .iter()
+            .map(|u| {
+                json!({"id": format!("e{u}"), "source": "events",
+                    "time": "2026-01-01T10:00:00Z", "fields": {"u": u, "v": 10 * u}})
+            })
+            .collect()
+    }
+
+    /// What is wrong with the columns of that one row, in an environment.
+    fn told_of(module: &Json, columns: &Json, env: &Environment) -> Option<String> {
+        let fixture = json!({"trace": {"now": "2026-01-01T11:00:00Z", "events": events()}});
+        let want = json!([{"events": ["e1", "e2", "e3"], "columns": columns}]);
+        wrong(module, &fixture, &want, true, env)
+    }
+
+    fn gives(module: &Json, columns: &Json, pick: Picks) {
+        let env = environment(&json!({}), &json!({}), pick);
+        assert_eq!(told_of(module, columns, &env), None, "{module}");
+    }
+
+    /// "What the engine picks for `any`, `list` and `set` is an order of the
+    /// values, for each aggregate on its own: two `any` of one node may give
+    /// values of different rows." `Shuffled(3)` takes three values in the order
+    /// first, third, second and two values the last first: of the rows that `b`
+    /// reads, it gives the second, where `a` gives the first of all. A pick of
+    /// one order of the rows for the node gives both the first.
+    #[test]
+    fn each_any_picks_among_its_own_values() {
+        let below_three = json!({"test": {"field": "u"}, "op": "lt", "values": [{"const": 3}],
+            "missing": false});
+        let module = group(&json!([
+            {"name": "a", "agg": "any", "of": {"field": "u"}},
+            {"name": "b", "agg": "any", "of": {"field": "u"}, "where": below_three},
+        ]));
+        gives(&module, &json!({"a": 1, "b": 2}), Picks::Shuffled(3));
+        gives(&module, &json!({"a": 1, "b": 1}), Picks::First);
+        gives(&module, &json!({"a": 3, "b": 2}), Picks::Last);
+    }
+
+    /// "`first` and `last` with the same `order` and `where` read the same row",
+    /// also among tied rows and when their `of` differs.
+    #[test]
+    fn first_and_last_read_the_same_tied_row() {
+        let order = json!([{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}]);
+        let agg = |name: &str, agg: &str, of: &str| json!({"name": name, "agg": agg, "of": {"field": of}, "order": order});
+        let module = group(&json!([
+            agg("a", "first", "u"),
+            agg("b", "first", "v"),
+            agg("c", "last", "u"),
+            agg("d", "last", "v"),
+        ]));
+        let found =
+            |first: u32, last: u32| json!({"a": first, "b": 10 * first, "c": last, "d": 10 * last});
+        gives(&module, &found(1, 3), Picks::First);
+        gives(&module, &found(3, 1), Picks::Last);
+        gives(&module, &found(1, 2), Picks::Shuffled(3));
+    }
+
+    /// An estimate that says `rank_within` gives the exact value where
+    /// estimates are exact, and no answer where they are not.
+    #[test]
+    fn an_estimate_within_a_rank_is_exact_or_unanswered() {
+        let module = group(
+            &json!([{"name": "p", "agg": "percentile", "of": {"field": "u"},
+            "p": 50, "method": "nearest", "estimate": {"rank_within": 10}}]),
+        );
+        let columns = json!({"p": 2});
+        gives(&module, &columns, Picks::First);
+        let mut env = environment(&json!({}), &json!({}), Picks::First);
+        env.exact = false;
+        assert_eq!(
+            told_of(&module, &columns, &env),
+            Some("lacks estimate".to_owned())
+        );
+    }
+}
