@@ -1200,14 +1200,22 @@ fn found_at(of: &Term, literals: &[Option<Literal>], case: Case) -> Option<Term>
         [from] => place(from)?,
         _ => return None,
     };
+    // With `~` a script looks in the lower case of both texts, as Java writes it,
+    // and counts the place there.
+    let (of, what, case) = if matches!(case, Case::Simple) {
+        let of = Term::call("lower", vec![of.again()]).with("case", Case::Full);
+        (of, what.to_lowercase(), Case::Exact)
+    } else {
+        (of.again(), what.clone(), case)
+    };
     if from <= 0 {
-        return Some(place_of(of.again(), what, case));
+        return Some(place_of(of, &what, case));
     }
-    let rest = cut(of, from, None);
+    let rest = cut(&of, from, None);
     // Where `from` is in the middle of a character, the rest begins after it:
     // what is skipped is what the rest does not have.
-    let skipped = Term::call("subtract", vec![utf16(of.again()), utf16(rest.again())]);
-    let found = place_of(rest, what, case);
+    let skipped = Term::call("subtract", vec![utf16(of), utf16(rest.again())]);
+    let found = place_of(rest, &what, case);
     Some(Term::call("add", vec![found, skipped]))
 }
 
@@ -1247,9 +1255,28 @@ fn taken_between(of: &Term, literals: &[Option<Literal>], case: Case) -> Option<
         _ => return None,
     };
     let run = if greedy { ".*" } else { ".*?" };
+    if matches!(case, Case::Simple) {
+        return Some(taken_in_lower_case(of, left, right, run));
+    }
     let (left, right) = (literally(left), literally(right));
     let of = captured(of.again(), &format!("{left}({run}){right}"), case);
     Some(of.with("no_match", "empty"))
+}
+
+/// The same with `~`: the places are those in the lower case of the three, as
+/// Java writes it, and what stands between them is cut from the text as it is.
+// unproved(pending #5241)
+#[verus_verify(external_body)]
+fn taken_in_lower_case(of: &Term, left: &str, right: &str, run: &str) -> Term {
+    let lowered = Term::call("lower", vec![of.again()]).with("case", Case::Full);
+    let left = literally(&left.to_lowercase());
+    let right = literally(&right.to_lowercase());
+    let before = captured(lowered.again(), &format!("^(.*?{left})"), Case::Exact);
+    let between = captured(lowered, &format!("{left}({run}){right}"), Case::Exact);
+    // Where there is none, nothing is taken.
+    let start = Term::call("coalesce", vec![utf16(before), whole(0)]);
+    let count = Term::call("coalesce", vec![utf16(between), whole(0)]);
+    Term::call("substring", vec![of.again(), start, count]).with("unit", "utf16")
 }
 
 /// The name of the function an operator is.
@@ -3460,7 +3487,7 @@ pub(super) open(super) spec fn alone(old: Lower, of: Expr, val: Term, sign: Opti
 
 // How two parts add up --------------------------------------------------------
 /// Fields read one after the other.
-proof fn lemma_fields_add(
+pub(super) proof fn lemma_fields_add(
     of: Seq<Seq<char>>,
     renamed: Seq<(Seq<char>, Seq<char>)>,
     a: Seq<(Seq<char>, bool)>,
@@ -4866,7 +4893,7 @@ pub(super) open spec fn under_of(
 }
 
 /// An expression that names no field reads none.
-proof fn lemma_no_reads(of: Expr)
+pub(super) proof fn lemma_no_reads(of: Expr)
     requires
         !names_a_field(of),
     ensures
