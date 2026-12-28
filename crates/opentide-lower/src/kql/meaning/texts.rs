@@ -13,7 +13,7 @@ use crate::told::exact::{May, all_of, any_of, not_of, only};
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::{Comes, just, told_truth};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Fate, Stop};
+use opentide_semantics::env::{Fate, Stop, both};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::cast;
 #[cfg(verus_keep_ghost)]
@@ -414,22 +414,19 @@ pub(in crate::kql) open spec fn spread_all(
     if fates.len() == 0 || fates.len() != of.len() {
         Ok(Seq::empty())
     } else {
-        match spread_all(fates.drop_last(), of.drop_last(), tabled) {
+        match both(spread_all(fates.drop_last(), of.drop_last(), tabled), fates.last()) {
             Err(stop) => Err(stop),
-            Ok(before) => match fates.last() {
-                Err(stop) => Err(stop),
-                Ok(v) => {
-                    let (ty, written) = of.last();
-                    Ok(
-                        if loose(ty) && v is List {
-                            before + flat(v).map_values(
-                                |x: Value| Member { value: x, ty: Type::Dyn, written, tabled },
-                            )
-                        } else {
-                            before.push(Member { value: v, ty, written, tabled })
-                        },
-                    )
-                },
+            Ok((before, v)) => {
+                let (ty, written) = of.last();
+                Ok(
+                    if loose(ty) && v is List {
+                        before + flat(v).map_values(
+                            |x: Value| Member { value: x, ty: Type::Dyn, written, tabled },
+                        )
+                    } else {
+                        before.push(Member { value: v, ty, written, tabled })
+                    },
+                )
             },
         }
     }

@@ -29,7 +29,7 @@ use opentide_core::duration::decimal_text;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Fate, Scope, Stop};
+use opentide_semantics::env::{Fate, Scope, Stop, both};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form::constant;
 #[cfg(verus_keep_ghost)]
@@ -109,12 +109,9 @@ pub(in crate::kql) open spec fn both_of(
 ) -> May {
     |t: Fate<Truth>|
         exists|x: Fate<Value>, y: Fate<Value>| #[trigger]
-            pair(a, b, x, y) && match x {
+            pair(a, b, x, y) && match both(x, y) {
                 Err(stop) => t == Err::<Truth, Stop>(stop),
-                Ok(x) => match y {
-                    Err(stop) => t == Err::<Truth, Stop>(stop),
-                    Ok(y) => make(x, y)(t),
-                },
+                Ok((x, y)) => make(x, y)(t),
             }
 }
 

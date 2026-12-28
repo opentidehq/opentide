@@ -2,7 +2,7 @@
 //! that a term writes, and how the calls that are made there are read.
 use opentide_semantics::alike::lemma_word;
 use opentide_semantics::canonical::{get, member};
-use opentide_semantics::env::{Env, Fate, Scope, Stop, each};
+use opentide_semantics::env::{Env, Fate, Scope, Stop, both, each};
 use opentide_semantics::form;
 use opentide_semantics::function::{
     between, call, function, length, reads_lists, some_list, some_missing,
@@ -70,15 +70,14 @@ pub(in crate::kql) proof fn lemma_comes_through(
     lemma_wider_worth_any(w, r, at, of_each(may, called(w.env, f, false)), more);
 }
 
-/// Of two parts: the first stop, or both values.
+/// Of two parts: the stop that wins, or both values.
 pub(in crate::kql) proof fn lemma_two(fates: Seq<Fate<Value>>)
     requires
         fates.len() == 2,
     ensures
-        each(fates.len(), |i: int| fates[i]) == (match (fates[0], fates[1]) {
-            (Err(stop), _) => Err::<Seq<Value>, Stop>(stop),
-            (_, Err(stop)) => Err(stop),
-            (Ok(a), Ok(b)) => Ok(seq![a, b]),
+        each(fates.len(), |i: int| fates[i]) == (match both(fates[0], fates[1]) {
+            Err(stop) => Err::<Seq<Value>, Stop>(stop),
+            Ok((a, b)) => Ok(seq![a, b]),
         }),
 {
     reveal_with_fuel(each, 3);
@@ -94,11 +93,9 @@ pub(in crate::kql) proof fn lemma_three(fates: Seq<Fate<Value>>)
     requires
         fates.len() == 3,
     ensures
-        each(fates.len(), |i: int| fates[i]) == (match (fates[0], fates[1], fates[2]) {
-            (Err(stop), _, _) => Err::<Seq<Value>, Stop>(stop),
-            (_, Err(stop), _) => Err(stop),
-            (_, _, Err(stop)) => Err(stop),
-            (Ok(a), Ok(b), Ok(c)) => Ok(seq![a, b, c]),
+        each(fates.len(), |i: int| fates[i]) == (match both(both(fates[0], fates[1]), fates[2]) {
+            Err(stop) => Err::<Seq<Value>, Stop>(stop),
+            Ok(((a, b), c)) => Ok(seq![a, b, c]),
         }),
 {
     reveal_with_fuel(each, 4);

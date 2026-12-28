@@ -2287,6 +2287,41 @@ proof fn lemma_coalesce_of_longs(q: Asked, e: Expr, x: Expr, y: Expr, a: Value, 
     );
 }
 
+/// The first of `n` and 1 that is no null.
+proof fn lemma_first_of_two(n: Value)
+    requires
+        n == Value::Missing || n == Value::Int(-7),
+    ensures
+        super::calls::first_present(seq![n, Value::Int(1)]) == if n is Missing {
+            Value::Int(1)
+        } else {
+            n
+        },
+{
+    reveal_with_fuel(super::calls::first_present, 3);
+    assert(seq![n, Value::Int(1)].drop_first() =~= seq![Value::Int(1)]);
+}
+
+/// What `coalesce(n,1)` comes to.
+#[verifier::spinoff_prover]
+proof fn lemma_coalesce_value(q: Asked, e: Expr, x: Expr, y: Expr, n: Value, got: Value)
+    requires
+        calls_of(e, "coalesce"@, seq![x, y]),
+        value(q, x) == just(n),
+        type_of(q, x) == Type::Long,
+        value(q, y) == just(Value::Int(1)),
+        type_of(q, y) == Type::Long,
+        super::calls::first_present(seq![n, Value::Int(1)]) == got,
+    ensures
+        value(q, e) == just(got),
+{
+    hide(value);
+    hide(type_of);
+    hide(super::calls::first_present);
+    lemma_coalesce_of_longs(q, e, x, y, n, Value::Int(1));
+    lemma_of_all_two(n, Value::Int(1), |v: Seq<Value>| super::calls::first_present(v));
+}
+
 /// `D | project i, x=coalesce(n,1)`: 1 where `n` is null, else `n`.
 #[verifier::spinoff_prover]
 proof fn lemma_coalesce(q: Asked, e: Expr, x: Expr, y: Expr, n: Value)
@@ -2301,19 +2336,15 @@ proof fn lemma_coalesce(q: Asked, e: Expr, x: Expr, y: Expr, n: Value)
         n is Missing ==> value(q, e)(Ok(Value::Int(1))) && !value(q, e)(Ok(Value::Missing)),
         !(n is Missing) ==> value(q, e)(Ok(Value::Int(-7))) && !value(q, e)(Ok(Value::Int(1))),
 {
-    lemma_coalesce_of_longs(q, e, x, y, n, Value::Int(1));
+    hide(value);
+    hide(type_of);
     let got = if n is Missing {
         Value::Int(1)
     } else {
         n
     };
-    let make = |v: Seq<Value>| super::calls::first_present(v);
-    assert(make(seq![n, Value::Int(1)]) == got) by {
-        reveal_with_fuel(super::calls::first_present, 3);
-        assert(seq![n, Value::Int(1)].drop_first() =~= seq![Value::Int(1)]);
-    }
-    lemma_of_all_two(n, Value::Int(1), make);
-    assert(value(q, e) == just(got));
+    lemma_first_of_two(n);
+    lemma_coalesce_value(q, e, x, y, n, got);
     assert(just(got)(Ok::<Value, Stop>(got)));
 }
 
