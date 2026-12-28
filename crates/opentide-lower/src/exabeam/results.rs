@@ -1265,9 +1265,13 @@ pub open spec fn is_first(s: Setting, k: Known, n: nat, before: Seq<Row>, after:
 /// them is not said.
 pub open spec fn is_boxed(s: Setting, at: ByteSpan, before: Seq<Row>, out: Seq<Row>) -> bool {
     exists|ask: Ask| #[trigger]
-        is_asked_of(s, ask, at, before) && (said_of_all(reply(s.env, ask), ask.inputs) matches Ok(
-            found,
-        ) && found.map_values(|one: Tuple| one.row) == out.map_values(|one: Row| one.row))
+        is_asked_of(s, ask, at, before) && (said_of_all(
+            reply(s.env, ask),
+            None,
+            ask.inputs,
+        ) matches Ok(found) && found.map_values(|one: Tuple| one.row) == out.map_values(
+            |one: Row| one.row,
+        ))
 }
 
 /// Whether a box is asked for this form of these rows. A form that nobody can compute
