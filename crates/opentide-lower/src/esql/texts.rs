@@ -193,16 +193,18 @@ impl Lower<'_> {
             None => term,
         };
         proof_decl! { let ghost body = term; }
+        proof_decl! {
+            let ghost length_written: Option<int> = match written {
+                Some(n) => Some(n as int),
+                None => None,
+            };
+        }
         proof! {
             assert(taken =~= if count is Some {
                 seq![now[0].term, place, now[1].term]
             } else {
                 seq![now[0].term, place]
             });
-            let length_written = match count {
-                Some(n) => int_of(n),
-                None => None,
-            };
             if guarded {
                 lemma_substring_guarded(
                     body, tested->0, inside, now, place, none_of->0, start as int,
@@ -217,8 +219,8 @@ impl Lower<'_> {
         let r = Val::one(term, Ty::Text);
         proof! {
             lemma_substring(
-                before, second, third, args@, first, at, count, now, kept, start as int, body, r,
-                stands,
+                before, second, third, args@, first, at, count, length_written, now, kept,
+                start as int, body, r, stands,
             );
         }
         Some(r)

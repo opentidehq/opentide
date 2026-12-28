@@ -433,21 +433,144 @@ pub(super) proof fn lemma_truth_is_null(
 {
     assert forall|q: Asked, w: World, at: Scope|
         fits(l, q, w, at) && covered(q, whole.choosing, expr) && steady_under(q, whole, expr)
-            && super::fits::agrees_condition(q, expr)
-            implies #[trigger] stays_truth(w, r, at, said_of(q, expr, whole)) by {
-        reveal_with_fuel(super::fits::everywhere, 2);
-        assert(covered(q, whole.choosing, operand));
-        lemma_steady(q, whole, stands, operand);
-        let v = meaning::value(q, operand);
-        assert(stays_worth(w, of.term, at, v));
-        lemma_stays_present(w, present, of.term, at, v);
-        let t = as_known(there(v));
-        if !negated {
-            lemma_stays_not(w, r, present, at, t);
+            && super::fits::agrees_condition(q, expr) implies #[trigger] stays_truth(
+        w,
+        r,
+        at,
+        said_of(q, expr, whole),
+    ) by {
+        if fits(l, q, w, at) && covered(q, whole.choosing, expr) && steady_under(q, whole, expr)
+            && super::fits::agrees_condition(q, expr) {
+            lemma_truth_is_null_at(
+                l,
+                of,
+                present,
+                r,
+                expr,
+                operand,
+                negated,
+                stands,
+                whole,
+                q,
+                w,
+                at,
+            );
         }
-        assert(meaning::value(q, expr) == Value::Bool(there(v) == negated));
-        assert(said_of(q, expr, whole) == if negated { t } else { not(t) });
     }
+}
+
+/// What the lowering gives of an expression is worth, where it is asked.
+#[verifier::spinoff_prover]
+proof fn lemma_given_worth(
+    l: Lower<'_>,
+    r: Val,
+    of: Expr,
+    stands: Stands,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        gives_expr(l, r, of, stands),
+        !super::fits::written_only(of),
+        fits(l, q, w, at),
+        covered(q, stands.choosing, of),
+        steady(q, stands, of),
+    ensures
+        stays_worth(w, r.term, at, meaning::value(q, of)),
+{
+    hide(super::fits::covered);
+    hide(super::fits::fits);
+    hide(super::fits::steady);
+    hide(super::fits::typed);
+    hide(super::fits::shaped);
+    hide(meaning::value);
+    hide(stays_worth);
+}
+
+/// [`lemma_truth_is_null`] where the condition is asked.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_truth_is_null_at(
+    l: Lower<'_>,
+    of: Val,
+    present: Predicate,
+    r: Predicate,
+    expr: Expr,
+    operand: Expr,
+    negated: bool,
+    stands: Stands,
+    whole: Stands,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        expr.says matches Says::IsNull(x, n) && *x == operand && n == negated,
+        stands.choosing == whole.choosing,
+        stands.several == whole.several,
+        !stands.under_not,
+        gives_expr(l, of, operand, stands),
+        forall|p: means::Predicate| #[trigger]
+            says(present.formal(), p) ==> (p matches means::Predicate::Present(x, empty)
+                && says_term(of.term.formal(), x) && empty == means::Choice::Set(false)),
+        negated ==> r == present,
+        !negated ==> forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> (p matches means::Predicate::Not(q) && says(
+                present.formal(),
+                *q,
+            )),
+        fits(l, q, w, at),
+        covered(q, whole.choosing, expr),
+        steady_under(q, whole, expr),
+        super::fits::agrees_condition(q, expr),
+    ensures
+        stays_truth(w, r, at, said_of(q, expr, whole)),
+{
+    hide(meaning::value);
+    hide(said_of);
+    hide(stays_worth);
+    hide(stays_truth);
+    reveal_with_fuel(super::fits::everywhere, 2);
+    assert(covered(q, whole.choosing, operand));
+    assert(!super::fits::written_only(operand)) by {
+        assert(super::fits::agrees_read(expr));
+    }
+    lemma_steady(q, whole, stands, operand);
+    let v = meaning::value(q, operand);
+    lemma_given_worth(l, of, operand, stands, q, w, at);
+    lemma_stays_present(w, present, of.term, at, v);
+    let t = as_known(there(v));
+    if !negated {
+        lemma_stays_not(w, r, present, at, t);
+    }
+    lemma_said_is_null(q, expr, operand, negated, whole);
+}
+
+/// What `IS NULL` and `IS NOT NULL` say, wherever they stand.
+#[verifier::spinoff_prover]
+proof fn lemma_said_is_null(q: Asked, expr: Expr, operand: Expr, negated: bool, stands: Stands)
+    requires
+        expr.says matches Says::IsNull(x, n) && *x == operand && n == negated,
+    ensures
+        said_of(q, expr, stands) == if negated {
+            as_known(there(meaning::value(q, operand)))
+        } else {
+            not(as_known(there(meaning::value(q, operand))))
+        },
+{
+    assert(meaning::value(q, expr) == Value::Bool(there(meaning::value(q, operand)) == negated));
+}
+
+/// What `:` and `MATCH` say, wherever they stand.
+#[verifier::spinoff_prover]
+proof fn lemma_said_match(q: Asked, expr: Expr, field: Expr, asked: Expr, stands: Stands)
+    requires
+        expr.says matches Says::Match(x, y) && *x == field && *y == asked,
+    ensures
+        said_of(q, expr, stands) == meaning::said(
+            meaning::matched(q, field, meaning::value(q, asked), false),
+        ),
+{
 }
 
 /// `:`, `MATCH` and `MATCH_PHRASE` written as a condition.
@@ -469,6 +592,9 @@ pub(super) proof fn lemma_truth_matched(
     ensures
         truth_of(l, r, expr, whole),
 {
+    hide(meaning::value);
+    hide(said_of);
+    hide(stays_truth);
     assert forall|q: Asked, w: World, at: Scope|
         fits(l, q, w, at) && covered(q, whole.choosing, expr) && steady_under(q, whole, expr)
             && super::fits::agrees_condition(q, expr)
@@ -480,7 +606,7 @@ pub(super) proof fn lemma_truth_matched(
         lemma_steady(q, whole, stands, asked);
         let t = meaning::said(meaning::matched(q, field, meaning::value(q, asked), false));
         assert(stays_truth(w, r, at, t));
-        assert(said_of(q, expr, whole) == t);
+        lemma_said_match(q, expr, field, asked, whole);
     }
 }
 

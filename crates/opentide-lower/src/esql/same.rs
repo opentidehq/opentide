@@ -8,7 +8,7 @@
 //! does not hold are written the same is read in the text and is not proved.
 
 use opentide_core::ByteSpan;
-use opentide_esql::reading::{Expr, Says, Sign};
+use opentide_esql::reading::{Compare, Expr, Says, Sign};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{ascii_lower, fold};
 #[cfg(verus_keep_ghost)]
@@ -257,7 +257,7 @@ pub(super) fn same(text: &str, a: &Expr, b: &Expr) -> bool {
         (Says::Call(a), Says::Call(b)) => a.name == b.name && same_each(text, &a.args, &b.args),
         (Says::All(a), Says::All(b)) | (Says::Any(a), Says::Any(b)) => same_each(text, a, b),
         (Says::Compare(operator, a, b), Says::Compare(other, c, d)) => {
-            *operator == *other && same(text, a, c) && same(text, b, d)
+            same_operator(*operator, *other) && same(text, a, c) && same(text, b, d)
         }
         (Says::In(a, not, parts), Says::In(b, other, others)) => {
             *not == *other && same(text, a, b) && same_each(text, parts, others)
@@ -358,12 +358,45 @@ fn same_chain(text: &str, a: &[(Sign, Expr)], b: &[(Sign, Expr)]) -> bool {
         decreases a@.len() - i,
     ))]
     while i < a.len() {
-        if a[i].0 != b[i].0 || !same(text, &a[i].1, &b[i].1) {
+        if !same_sign(a[i].0, b[i].0) || !same(text, &a[i].1, &b[i].1) {
             return false;
         }
         i += 1;
     }
     true
+}
+
+/// Whether two signs are one.
+#[verus_spec(r =>
+    ensures
+        r ==> a == b,
+)]
+fn same_sign(a: Sign, b: Sign) -> bool {
+    matches!(
+        (a, b),
+        (Sign::Plus, Sign::Plus)
+            | (Sign::Minus, Sign::Minus)
+            | (Sign::Times, Sign::Times)
+            | (Sign::Over, Sign::Over)
+            | (Sign::Modulo, Sign::Modulo)
+    )
+}
+
+/// Whether two operators of a comparison are one.
+#[verus_spec(r =>
+    ensures
+        r ==> a == b,
+)]
+fn same_operator(a: Compare, b: Compare) -> bool {
+    matches!(
+        (a, b),
+        (Compare::Eq, Compare::Eq)
+            | (Compare::Ne, Compare::Ne)
+            | (Compare::Lt, Compare::Lt)
+            | (Compare::Le, Compare::Le)
+            | (Compare::Gt, Compare::Gt)
+            | (Compare::Ge, Compare::Ge)
+    )
 }
 
 /// Whether two parts of the query, in the expression `of`, are written the same

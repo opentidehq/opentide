@@ -46,6 +46,7 @@ enum Written {
 #[verus_verify]
 impl Lower<'_> {
     /// An expression as a condition.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
@@ -161,6 +162,7 @@ impl Lower<'_> {
     }
 
     /// `NOT` of a condition. The engine turns `NOT a == b` into `a != b` first.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
@@ -519,7 +521,9 @@ fn as_condition(of: Val) -> Predicate {
     }
     let yes = Term::constant(Constant::Bool(true));
     proof_decl! { let ghost truth = yes; }
-    let test = Predicate::test(of.term, Op::Eq(None), vec![yes], Truth::Unknown);
+    let values = vec![yes];
+    proof! { assert(values@ =~= seq![truth]); }
+    let test = Predicate::test(of.term, Op::Eq(None), values, Truth::Unknown);
     proof_decl! { let ghost first = test; }
     let r = test.elements(Elements::Single);
     proof! { lemma_stays_test(first, r, given.term, truth); }

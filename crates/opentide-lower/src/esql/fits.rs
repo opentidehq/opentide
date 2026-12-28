@@ -273,6 +273,7 @@ pub(super) open spec fn agrees_read(of: Expr) -> bool {
     &&& !(of.says matches Says::Text(None))
     &&& of.says matches Says::Minus(x) ==> !written_only(*x)
     &&& of.says matches Says::Cast(x, _) ==> !written_only(*x)
+    &&& of.says matches Says::IsNull(x, _) ==> !written_only(*x)
     &&& of.says matches Says::Chain(first, rest) ==> rest@.len() > 0 && !written_only(*first)
         && forall|i: int| 0 <= i < rest@.len() ==> !written_only((#[trigger] rest@[i]).1)
 }
@@ -1021,6 +1022,10 @@ pub(super) open spec fn textual(v: Value) -> bool {
 pub(super) open spec fn agrees_functions(q: Asked, of: Expr) -> bool {
     of.says matches Says::Call(c) ==> {
         &&& has_code(c.name@) ==> !(c.kind is Aggregate)
+        // Elasticsearch refuses `*` and a map of options there, which the
+        // lowering asks the engine of (`EVAL a = SUBSTRING(*, 1)`).
+        &&& has_code(c.name@) ==> forall|i: int|
+            0 <= i < c.args@.len() ==> !written_only(#[trigger] c.args@[i])
         &&& agrees_text_functions(q, c)
     }
 }
