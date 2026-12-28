@@ -82,6 +82,10 @@ use super::meaning::sequences::times;
 #[cfg(verus_keep_ghost)]
 pub mod mirrored;
 
+/// What the node asks beside other rows says nothing that the query does not.
+#[cfg(verus_keep_ghost)]
+pub mod passes;
+
 verus! {
 
 // The columns a request names.

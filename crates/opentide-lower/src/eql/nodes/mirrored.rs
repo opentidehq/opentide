@@ -591,7 +591,7 @@ proof fn lemma_waiting(s: SequenceOf, q: Matched)
 }
 
 /// A field of the log is the column of its name.
-proof fn lemma_field_of(log: Log, name: Text, row: Record)
+pub(super) proof fn lemma_field_of(log: Log, name: Text, row: Record)
     ensures
         field_of(log, name, row) == held(row, column_of(name)),
 {
