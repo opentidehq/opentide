@@ -671,8 +671,20 @@ fn unknown(of: Predicate) -> Predicate {
     r
 }
 
+#[cfg(verus_keep_ghost)]
+verus! {
+
 /// Whether an expression is a literal of a comparison.
-// unproved(pending #5242)
+spec fn written_literal(of: Expr) -> bool {
+    (of.says is Text || of.says is Number || of.says is Bool || of.says is Minus) && !of.has_name
+}
+
+} // verus!
+/// Whether an expression is a literal of a comparison.
+#[verus_spec(r =>
+    ensures
+        r == written_literal(*of),
+)]
 fn is_literal(of: &Expr) -> bool {
     matches!(
         of.says,
@@ -681,7 +693,17 @@ fn is_literal(of: &Expr) -> bool {
 }
 
 /// The operand, the operator and the literal of a comparison with one.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        r matches Some((of, operator, literal)) ==> (expr.says matches Says::Compare(written, left, right)
+            && written_literal(*literal) && !written_literal(*of) && if *literal == *right {
+            *of == *left && operator == written
+        } else {
+            *of == *right && *literal == *left && operator == meaning::turned(written)
+        }),
+        r is None ==> !(expr.says matches Says::Compare(_, left, right)
+            && written_literal(*left) != written_literal(*right)),
+)]
 fn against(expr: &Expr) -> Option<(&Expr, Compare, &Expr)> {
     let Says::Compare(operator, left, right) = &expr.says else {
         return None;
@@ -710,11 +732,20 @@ pub(super) fn turned(operator: Compare) -> Compare {
 }
 
 /// Whether one of some texts is not this one.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        r == exists|i: int| 0 <= i < texts@.len() && (#[trigger] texts@[i])@ != text@,
+)]
 fn has_other(texts: &[String], text: &str) -> bool {
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= texts@.len(),
+            forall|j: int| 0 <= j < i ==> (#[trigger] texts@[j])@ == text@,
+        decreases texts@.len() - i,
+    ))]
     while i < texts.len() {
-        if texts[i] != text {
+        if texts[i].as_str() != text {
             return true;
         }
         i += 1;
@@ -737,9 +768,12 @@ fn read_as(text: String, ty: Ty) -> Option<Written> {
 }
 
 /// `true` or `false`, as a literal that others follow.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        r@ == if of { "true"@ } else { "false"@ },
+)]
 fn truth_written(of: bool) -> String {
-    String::from(if of { "true" } else { "false" })
+    if of { "true".to_owned() } else { "false".to_owned() }
 }
 
 /// The number a literal writes, with its signs.
@@ -763,7 +797,17 @@ fn order_of(value: &Written, limit: &Written) -> Option<Ordering> {
 }
 
 /// Whether a value that compares so with a limit fails the comparison.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        r == match operator {
+            Compare::Eq => order != Ordering::Equal,
+            Compare::Lt => order != Ordering::Less,
+            Compare::Le => order == Ordering::Greater,
+            Compare::Gt => order != Ordering::Greater,
+            Compare::Ge => order == Ordering::Less,
+            Compare::Ne => false,
+        },
+)]
 fn fails(operator: Compare, order: Ordering) -> bool {
     match operator {
         Compare::Eq => !matches!(order, Ordering::Equal),
