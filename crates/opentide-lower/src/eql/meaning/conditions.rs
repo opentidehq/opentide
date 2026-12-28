@@ -174,7 +174,9 @@ pub open spec fn is_large(of: Option<Written>) -> bool {
 /// box where the two are of other kinds, and beside a `float`, which rounds a
 /// literal, also where a whole number is computed: `f == 4096 * 4096 + 1` finds
 /// 16777216, and the whole numbers a script computes past an `int` fail the query
-/// (`f == 65536 * 65536`, measured). And where the constant is unsure.
+/// (`f == 65536 * 65536`, measured). And where the constant is unsure. And where a
+/// minus stands before a side and a text beside it: Elasticsearch takes the sign over
+/// to the text and fails the search (`-n == "1"`, measured; `+n == "1"` finds 1).
 pub open spec fn computed_beside(q: Asked, left: Expr, right: Expr) -> bool {
     ||| literal_in(right) is None && !planned_null(right) && anywhere(right, unsure_constant())
     ||| literal_in(right) is None && !planned_null(right) && (of_other_kinds(
@@ -183,6 +185,19 @@ pub open spec fn computed_beside(q: Asked, left: Expr, right: Expr) -> bool {
     ) || signed_field(left) is Some && number_kind(q, left) is Float)
     ||| literal_in(left) is None && !names_a_field(left) && (literal_in(right) matches Some(w) && !(
     w is Null) && of_other_kinds(type_in(q, left), type_of_written(w)))
+    ||| literal_in(left) is None && negated_side(left) && literal_in(right) matches Some(
+        Written::Text(_),
+    )
+}
+
+/// Whether a minus stands before it, with or without a plus between.
+pub open spec fn negated_side(of: Expr) -> bool
+    decreases of,
+{
+    match of.says {
+        Says::Signed { minus, of: a } => minus || negated_side(*a),
+        _ => false,
+    }
 }
 
 /// Whether a field whose type nobody gave is beside minus zero, also after a sign

@@ -20,12 +20,12 @@ use super::script::went_on;
 use super::script::{Number, signed};
 #[cfg(verus_keep_ghost)]
 use super::script::{columns_of, keeps_sound};
-use super::shape::written;
 #[cfg(verus_keep_ghost)]
 use super::shape::{
     any_mapped, is_sure, lemma_anywhere_names, lemma_more, lemma_names, lemma_no_field,
     lemma_null_written, lemma_planned_null, lemma_sure_mapped, lemma_unmapped, null_before,
 };
+use super::shape::{is_negated, written};
 use super::{
     Cond, Lower, Nulls, fields_in, has_null, holds_of, is_condition, is_field, is_minus_zero,
     is_null, is_remainder, literal_of, mirrored, nulls_in, numbers_in_order, reads_a_field,
@@ -609,6 +609,10 @@ impl Lower<'_> {
         sign: Sign,
         literal: Option<Literal>,
     ) -> Cond {
+        // A minus goes over to a text, which Elasticsearch fails the search at: a box.
+        if is_negated(left) && matches!(literal, Some(Literal::Text(_))) {
+            return self.not_followed(left, right, sign);
+        }
         // A sign before what reads a field goes over to the literal.
         if let Says::Signed { minus, of } = &left.says
             && reads_a_field(of)

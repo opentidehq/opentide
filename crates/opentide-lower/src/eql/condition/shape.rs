@@ -697,6 +697,15 @@ pub(super) fn has_run(node: &Expr) -> bool {
     false
 }
 
+/// Whether a minus stands before it, with or without a plus between.
+#[verus_spec(r => ensures r == meaning::conditions::negated_side(*node), decreases node)]
+pub(super) fn is_negated(node: &Expr) -> bool {
+    match &node.says {
+        Says::Signed { minus, of } => *minus || is_negated(of),
+        _ => false,
+    }
+}
+
 /// Whether the query writes a divisor, and not as a zero.
 #[verus_spec(r => ensures r == meaning::values::divides_by_a_literal(*node))]
 pub(super) fn divides_by_a_literal(node: &Expr) -> bool {

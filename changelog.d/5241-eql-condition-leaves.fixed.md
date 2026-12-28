@@ -4,3 +4,4 @@
   - `between(s, left, right, true)` is a box: it fails the search where the last `right` stands before the end of the first `left` (`between(s, "a", "a", true)` of `"ab"`). opentide used to answer the empty text.
   - An optional field beside another in arithmetic is a box beside any number or text, not only beside `null`.
   - A division or remainder by what may be 0 and a whole number (`n / 0 < null`, `n % 0 == null`, `n / m != null`) beside `null` is a box: Elasticsearch fails the search where an event has `n`. Not so where an operand is a `double`.
+  - A minus before a side beside a text (`-n == "1"`, `-event.risk_score < "1"`) is a box: Elasticsearch takes the sign over to the text and fails the search.
