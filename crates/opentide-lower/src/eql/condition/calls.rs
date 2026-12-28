@@ -14,8 +14,8 @@ use crate::eql::meaning::conditions::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::{
-    all_reads, boxed_name, index_holds as index_says, is_field as field_in, literal_in, names_a_field, reads,
-    type_in, wildcard_shape,
+    all_reads, boxed_name, index_holds as index_says, is_field as field_in, literal_in,
+    names_a_field, reads, type_in, wildcard_shape,
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::{self, Asked, asked, is_mapped, read_as, value_of};
@@ -1191,6 +1191,13 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             r matches Way::Index(first, texts) ==> indexable(name@, args@, *first, texts@),
+            r matches Way::Script(texts) ==> {
+                &&& is_predicate(name@)
+                &&& args@.len() >= 2
+                &&& name@ != "cidrMatch"@ ==> args@.len() == 2
+                &&& texts is Some <==> texts_follow(args@)
+                &&& texts matches Some(all) ==> views(all@) == texts_after(args@)
+            },
             forall|node: Expr, q: Asked, w: World, at: Scope|
                 #![trigger self.fits(q, w, at), call(q, node)]
                 (node.says matches Says::Call { name: n, args: x, .. } && n@ == name@ && x@

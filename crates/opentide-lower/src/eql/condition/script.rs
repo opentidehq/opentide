@@ -7835,6 +7835,15 @@ pub(super) closed spec fn values_read(
     given.len() == args.len() && args_done(old, new, args, given, args.len())
 }
 
+/// What has been read of the arguments is written as terms are.
+pub(super) proof fn lemma_read_plainly(old: Lower, new: Lower, args: Seq<Expr>, given: Seq<Val>)
+    requires
+        values_read(old, new, args, given),
+    ensures
+        forall|i: int| 0 <= i < given.len() ==> plainly((#[trigger] given[i]).term.formal()),
+{
+}
+
 /// A predicate that says `hold` of the values of the arguments says, over the
 /// names of the script, what `hold` is true of.
 pub(super) proof fn lemma_values_ran(
@@ -7854,12 +7863,8 @@ pub(super) proof fn lemma_values_ran(
         old.fits(q, w, at),
         forall|here: Scope, picks: Seq<Value>|
             #![trigger each_worth(w, terms_of(given), here, all_worked(q, args, picks))]
-            here.row == at.row && each_worth(
-                w,
-                terms_of(given),
-                here,
-                all_worked(q, args, picks),
-            ) && !some_argument_stops(q, args, picks, false, args.len()) ==> true_when(
+            here.row == at.row && each_worth(w, terms_of(given), here, all_worked(q, args, picks))
+                && !some_argument_stops(q, args, picks, false, args.len()) ==> true_when(
                 w,
                 holds,
                 here,
@@ -7887,7 +7892,12 @@ pub(super) proof fn lemma_values_ran(
         chain::named(w, at, after, picks, here) ==> true_when(w, holds, here, hold(picks))) by {
         if chain::readable(after) {
             assert forall|picks: Seq<Value>, here: Scope| #[trigger]
-                chain::named(w, at, after, picks, here) implies true_when(w, holds, here, hold(picks)) by {
+                chain::named(w, at, after, picks, here) implies true_when(
+                w,
+                holds,
+                here,
+                hold(picks),
+            ) by {
                 chain::lemma_named(w, at, after, picks, here);
                 assert(after.take(after.len() as int) =~= after);
                 assert(picks.subrange(0, fields.len() as int) =~= picks);
