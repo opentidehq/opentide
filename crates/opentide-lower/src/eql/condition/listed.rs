@@ -9,26 +9,38 @@ use super::{
     literals_of, reads_a_field, reads_a_sure_field, texts_but_null,
 };
 #[cfg(verus_keep_ghost)]
-use crate::eql::meaning::conditions::bare;
+use crate::eql::meaning::conditions::{bare, text_of_how};
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::type_in;
 #[cfg(verus_keep_ghost)]
+use crate::eql::meaning::values::{java_differs, matches_all, one_text_in, squashed};
+#[cfg(verus_keep_ghost)]
 use crate::eql::meaning::{self, Asked};
-use crate::esql::value::Ty;
 use crate::eql::value::{Folded, Literal, expression, folded, glob, wild};
+use crate::esql::value::Ty;
 use crate::form::{Op, Predicate, Term};
 use crate::index::{any_of, negated, test};
 use crate::words::{Case, Dialect, Span, Truth, Wildcards};
 use opentide_eql::reading::{Expr, How, Says};
 use opentide_lucene::regexp::collapse_quantifiers;
+use opentide_mir::spelled::characters;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 use vstd::prelude::*;
 
-// unproved(pending #5241)
+#[verus_spec(r => ensures r@ == text_of_how(how, false))]
 const fn how_text(how: How) -> &'static str {
+    proof! {
+        reveal_strlit("in");
+        reveal_strlit("in~");
+        reveal_strlit(":");
+        reveal_strlit("like");
+        reveal_strlit("like~");
+        reveal_strlit("regex");
+        reveal_strlit("regex~");
+    }
     match how {
         How::In => "in",
         How::InFold => "in~",
@@ -43,8 +55,90 @@ const fn how_text(how: How) -> &'static str {
 /// Whether a script's regular expression is one of Java's. The operators only
 /// Lucene has mean something else there, and flags in the pattern have no place
 /// in a node.
+#[verus_spec(r => ensures r == !java_differs(pattern@))]
 fn in_java(pattern: &str) -> bool {
-    !pattern.contains(['@', '~', '&', '<', '>', '#', '"']) && !pattern.contains("(?")
+    let all = characters(pattern);
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= all@.len(),
+            all@ == pattern@,
+            forall|j: int| 0 <= j < i ==> !lucenes(#[trigger] all@[j]),
+            forall|j: int| 0 <= j < i && j + 1 < all@.len() ==> !(#[trigger] all@[j] == '(' && all@[j + 1] == '?'),
+        decreases all@.len() - i,
+    ))]
+    while i < all.len() {
+        let c = all[i];
+        if matches!(c, '@' | '~' | '&' | '<' | '>' | '#' | '"') {
+            proof! { lemma_differs(pattern@, i as int); }
+            return false;
+        }
+        if c == '(' && i + 1 < all.len() && all[i + 1] == '?' {
+            proof! { assert(pattern@[i as int] == '(' && pattern@[i + 1] == '?'); }
+            return false;
+        }
+        i += 1;
+    }
+    proof! { lemma_same(pattern@); }
+    true
+}
+
+verus! {
+
+/// Whether a character is an operator of Lucene that Java reads otherwise.
+spec fn lucenes(c: char) -> bool {
+    c == '@' || c == '~' || c == '&' || c == '<' || c == '>' || c == '#' || c == '"'
+}
+
+proof fn lemma_differs(p: Seq<char>, i: int)
+    requires
+        0 <= i < p.len(),
+        lucenes(p[i]),
+    ensures
+        java_differs(p),
+{
+    assert(p.contains(p[i]));
+}
+
+proof fn lemma_same(p: Seq<char>)
+    requires
+        forall|j: int| 0 <= j < p.len() ==> !lucenes(#[trigger] p[j]),
+        forall|j: int| 0 <= j && j + 1 < p.len() ==> !(#[trigger] p[j] == '(' && p[j + 1] == '?'),
+    ensures
+        !java_differs(p),
+{
+}
+
+} // verus!
+
+/// The text a regular expression alone matches, where one does.
+// unproved(library): Lucene's automaton tells it
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(text) => one_text_in(pattern@) == Some(text@),
+            None => one_text_in(pattern@) is None,
+        },
+)]
+pub(super) fn one_text(pattern: &str) -> Option<String> {
+    opentide_lucene::regexp::the_one_text(pattern)
+}
+
+/// Whether a regular expression matches every text.
+// unproved(library): Lucene's automaton tells it
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r == matches_all(pattern@))]
+fn every_text(pattern: &str) -> bool {
+    opentide_lucene::regexp::matches_everything(pattern) == Some(true)
+}
+
+/// A regular expression as the index reads it: a run of `*`, `+` and `?` is one.
+// unproved(library): it is `opentide-lucene`'s reading of Elasticsearch's rule
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r@ == squashed(pattern@, 0, 0))]
+fn collapsed(pattern: &str) -> String {
+    collapse_quantifiers(pattern)
 }
 
 impl Lower<'_> {
@@ -107,7 +201,7 @@ impl Lower<'_> {
         let regex = matches!(how, How::Regex | How::RegexFold);
         let every = texts.as_ref().is_some_and(|texts| {
             if regex {
-                opentide_lucene::regexp::matches_everything(&texts.join("|")) == Some(true)
+                every_text(&texts.join("|"))
             } else {
                 // The index is asked for each pattern of a list, and so is a constant
                 // but by `like`.
@@ -279,14 +373,13 @@ impl Lower<'_> {
         let terms = |texts: &[String]| texts.iter().map(|t| Term::text(t)).collect();
         if self.reads.script.is_none() {
             // One text alone is compared with it, in either case of ASCII.
-            let one =
-                matches!(texts, [only] if opentide_lucene::regexp::the_one_text(only).is_some());
+            let one = matches!(texts, [only] if one_text(only).is_some());
             // It makes one operator of a run of `*`, `+` and `?` before it reads
             // the pattern, so that `**` is the text `*`, but not where it asks for one text.
             let read: Vec<_> = if one {
                 texts.to_vec()
             } else {
-                texts.iter().map(|t| collapse_quantifiers(t)).collect()
+                texts.iter().map(|t| collapsed(t)).collect()
             };
             let (case, texts) = if matches!(case, Case::Exact) || one {
                 (case, read)
@@ -302,7 +395,7 @@ impl Lower<'_> {
         // A script compares with a text where only that one matches, and else has
         // Java read the pattern.
         if let [only] = texts
-            && let Some(text) = opentide_lucene::regexp::the_one_text(only)
+            && let Some(text) = one_text(only)
         {
             let case = (!matches!(case, Case::Exact)).then(|| Case::Simple.into());
             return Some(test(of.again(), Op::Eq(case), vec![Term::text(&text)]));
@@ -351,6 +444,17 @@ impl Lower<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lucenes_library_tells_what_a_pattern_matches() {
+        assert_eq!(one_text("a").as_deref(), Some("a"));
+        assert_eq!(one_text("a*"), None);
+        assert!(every_text(".*"));
+        assert!(!every_text("a.*"));
+        assert_eq!(collapsed("a**+?"), "a*");
+        assert_eq!(collapsed("a++"), "a+");
+        assert_eq!(collapsed(r"a\*\*[**]"), r"a\*\*[**]");
+    }
 
     #[test]
     fn a_pattern_with_an_operator_of_lucene_is_not_javas() {

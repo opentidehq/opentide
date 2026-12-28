@@ -23,6 +23,8 @@ use opentide_semantics::value::two_to;
 use vstd::float::FloatBitsProperties;
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::eql::meaning::values::has_wildcard;
 use crate::esql::value::Ty;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -44,6 +46,7 @@ use crate::texts::time::{Date, Moves, date, dated, moves};
 use crate::told::{
     gives, lemma_constant_worth, lemma_known, lemma_moved_gives, moves as moves_to, value_in, worth,
 };
+use opentide_mir::spelled::characters;
 
 /// A literal the query writes.
 #[verus_verify]
@@ -766,8 +769,26 @@ pub fn glob(pattern: &str) -> String {
 }
 
 /// Whether a pattern has a wildcard.
+#[verus_verify]
+#[verus_spec(r => ensures r == has_wildcard(pattern@))]
 pub fn wild(pattern: &str) -> bool {
-    pattern.contains(['*', '?'])
+    let all = characters(pattern);
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= all@.len(),
+            all@ == pattern@,
+            forall|j: int| 0 <= j < i ==> #[trigger] all@[j] != '*' && all@[j] != '?',
+        decreases all@.len() - i,
+    ))]
+    while i < all.len() {
+        if all[i] == '*' || all[i] == '?' {
+            proof! { assert(pattern@.contains(all@[i as int])); }
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 /// A pattern as the regular expression a script makes of it. Its wildcards take

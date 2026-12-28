@@ -2,10 +2,15 @@
 //! `null`s it has, without lowering it.
 
 use super::Left;
+use super::listed::one_text;
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning;
 #[cfg(verus_keep_ghost)]
+use crate::eql::meaning::conditions::exact;
+#[cfg(verus_keep_ghost)]
 use crate::eql::meaning::conditions::{anywhere, mapped_in, unplussed};
+#[cfg(verus_keep_ghost)]
+use crate::eql::meaning::values::{all_stars, one_text_in, patterns_in};
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::{
     calc_of, literal_in, names_a_field, number_written, run_names, some_names,
@@ -144,39 +149,211 @@ pub(super) fn literals_of(nodes: &[Expr]) -> Option<Vec<Literal>> {
 }
 
 /// The texts of some literals, where each is a text.
-// unproved(pending #5241)
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(texts) => texts@.len() == literals@.len() && forall|i: int|
+                0 <= i < texts@.len() ==> (#[trigger] literals@[i]).means() == Written::Text(
+                    texts@[i]@,
+                ),
+            None => exists|i: int|
+                0 <= i < literals@.len() && !((#[trigger] literals@[i]).means() is Text),
+        },
+)]
 pub(super) fn all_texts(literals: Vec<Literal>) -> Option<Vec<String>> {
-    let texts = literals.into_iter().map(|l| match l {
-        Literal::Text(text) => Some(text),
-        _ => None,
-    });
-    texts.collect()
+    let mut texts: Vec<String> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= literals@.len(),
+            texts@.len() == i,
+            forall|j: int| 0 <= j < i ==> (#[trigger] literals@[j]).means() == Written::Text(texts@[j]@),
+        decreases literals@.len() - i,
+    ))]
+    while i < literals.len() {
+        let Literal::Text(text) = &literals[i] else {
+            return None;
+        };
+        texts.push(text.clone());
+        i += 1;
+    }
+    Some(texts)
 }
 
 /// The texts of the literals that are not `null`, where each is a text.
-// unproved(pending #5241)
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(texts) => text_views(texts@) == patterns_in(meant(literals@)) && forall|i: int|
+                0 <= i < literals@.len() ==> (#[trigger] literals@[i]).means() is Text
+                    || literals@[i].means() is Null,
+            None => exists|i: int|
+                0 <= i < literals@.len() && !((#[trigger] literals@[i]).means() is Text)
+                    && !(literals@[i].means() is Null),
+        },
+)]
 pub(super) fn texts_but_null(literals: &[Literal]) -> Option<Vec<String>> {
-    let texts = literals.iter().filter(|l| **l != Literal::Null);
-    let texts = texts.map(|l| match l {
-        Literal::Text(text) => Some(text.clone()),
-        _ => None,
-    });
-    texts.collect()
+    let mut texts: Vec<String> = Vec::new();
+    let mut i = 0;
+    proof! { lemma_patterns_none(meant(literals@)); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= literals@.len(),
+            text_views(texts@) == patterns_in(meant(literals@).take(i as int)),
+            forall|j: int| 0 <= j < i ==> (#[trigger] literals@[j]).means() is Text || literals@[j].means() is Null,
+        decreases literals@.len() - i,
+    ))]
+    while i < literals.len() {
+        proof_decl! { let ghost before = texts@; }
+        proof! { lemma_patterns_step(meant(literals@), i as int); }
+        match &literals[i] {
+            Literal::Text(text) => {
+                texts.push(text.clone());
+                proof! { assert(text_views(texts@) =~= text_views(before).push(text@)); }
+            }
+            Literal::Null => {}
+            _ => return None,
+        }
+        i += 1;
+    }
+    proof! { assert(meant(literals@).take(literals@.len() as int) =~= meant(literals@)); }
+    Some(texts)
 }
 
 /// Whether an operator with a pattern is `==`: `like "a"`, and a `regex` that
 /// one text alone matches.
-// unproved(pending #5241)
+#[verus_spec(r => ensures r == one_text_alone(how, values@))]
 pub(super) fn is_one_text(how: How, values: &[Expr]) -> bool {
-    let texts = literals_of(values).and_then(all_texts).unwrap_or_default();
-    if how == How::Like {
-        !texts.is_empty() && texts.iter().all(|t| !wild(t) && !t.is_empty())
-    } else if let (How::Regex, [only]) = (how, texts.as_slice()) {
-        opentide_lucene::regexp::the_one_text(only).is_some()
+    proof_decl! { let ghost given = values@; }
+    let Some(literals) = literals_of(values) else {
+        proof! { lemma_not_alone(how, given); }
+        return false;
+    };
+    proof_decl! { let ghost meant = literals@; }
+    let Some(texts) = all_texts(literals) else {
+        proof! {
+            let i = choose|i: int| 0 <= i < meant.len() && !((#[trigger] meant[i]).means() is Text);
+            assert(literal_in(given[i]) == Some(meant[i].means()));
+            lemma_not_alone(how, given);
+        }
+        return false;
+    };
+    proof! {
+        assert forall|i: int| 0 <= i < given.len() implies literal_in(#[trigger] given[i]) == Some(Written::Text(texts@[i]@)) by {
+            assert(meant[i].means() == Written::Text(texts@[i]@));
+        }
+    }
+    if matches!(how, How::Like) {
+        if texts.is_empty() {
+            return false;
+        }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= texts@.len(),
+                texts@.len() == given.len(),
+                given == values@,
+                how == How::Like,
+                forall|j: int| 0 <= j < given.len() ==> literal_in(#[trigger] given[j]) == Some(Written::Text(texts@[j]@)),
+                forall|j: int| 0 <= j < i ==> exact((#[trigger] texts@[j])@),
+            decreases texts@.len() - i,
+        ))]
+        while i < texts.len() {
+            if wild(&texts[i]) || texts[i].as_str().unicode_len() == 0 {
+                proof! { assert(literal_in(given[i as int]) == Some(Written::Text(texts@[i as int]@))); }
+                return false;
+            }
+            i += 1;
+        }
+        proof! {
+            assert forall|j: int| 0 <= j < given.len() implies (literal_in(#[trigger] given[j]) matches Some(Written::Text(p)) && exact(p)) by {
+                assert(exact(texts@[j]@));
+            }
+        }
+        true
+    } else if matches!(how, How::Regex) && texts.len() == 1 {
+        proof! { assert(literal_in(given[0]) == Some(Written::Text(texts@[0]@))); }
+        one_text(&texts[0]).is_some()
     } else {
         false
     }
 }
+
+verus! {
+
+/// What the literals are.
+pub(super) open spec fn meant(of: Seq<Literal>) -> Seq<Written> {
+    of.map_values(|l: Literal| l.means())
+}
+
+/// The characters of each text.
+pub(super) open spec fn text_views(of: Seq<String>) -> Seq<Seq<char>> {
+    of.map_values(|t: String| t@)
+}
+
+/// Whether an operator with a pattern asks what `==` does.
+pub(super) open spec fn one_text_alone(how: How, values: Seq<Expr>) -> bool {
+    match how {
+        How::Like => values.len() > 0 && forall|i: int|
+            0 <= i < values.len() ==> (literal_in(#[trigger] values[i]) matches Some(
+                Written::Text(p),
+            ) && exact(p)),
+        How::Regex => values.len() == 1 && (literal_in(values[0]) matches Some(Written::Text(p))
+            && one_text_in(p) is Some),
+        _ => false,
+    }
+}
+
+proof fn lemma_not_alone(how: How, values: Seq<Expr>)
+    requires
+        exists|i: int|
+            0 <= i < values.len() && !(literal_in(#[trigger] values[i]) matches Some(w) && w is Text),
+    ensures
+        !one_text_alone(how, values),
+{
+    let i = choose|i: int|
+        0 <= i < values.len() && !(literal_in(#[trigger] values[i]) matches Some(w) && w is Text);
+    if how is Like && one_text_alone(how, values) {
+        assert(literal_in(values[i]) matches Some(Written::Text(p)) && exact(p));
+    }
+}
+
+proof fn lemma_patterns_none(among: Seq<Written>)
+    ensures
+        patterns_in(among.take(0)) == Seq::<Seq<char>>::empty(),
+{
+    reveal(Seq::filter);
+    assert(among.take(0) =~= Seq::<Written>::empty());
+    assert(patterns_in(among.take(0)) =~= Seq::<Seq<char>>::empty());
+}
+
+proof fn lemma_patterns_step(among: Seq<Written>, n: int)
+    requires
+        0 <= n < among.len(),
+    ensures
+        patterns_in(among.take(n + 1)) == if among[n] is Text {
+            patterns_in(among.take(n)).push(among[n]->Text_0)
+        } else {
+            patterns_in(among.take(n))
+        },
+{
+    reveal(Seq::filter);
+    let text = |of: Written| of is Text;
+    assert(among.take(n + 1).drop_last() =~= among.take(n));
+    assert(among.take(n + 1).last() == among[n]);
+    if among[n] is Text {
+        assert(among.take(n + 1).filter(text) =~= among.take(n).filter(text).push(among[n]));
+    } else {
+        assert(among.take(n + 1).filter(text) =~= among.take(n).filter(text));
+    }
+    assert(patterns_in(among.take(n + 1)) =~= if among[n] is Text {
+        patterns_in(among.take(n)).push(among[n]->Text_0)
+    } else {
+        patterns_in(among.take(n))
+    });
+}
+
+} // verus!
 
 /// Whether an expression is a condition and not a value.
 #[verus_spec(r => ensures r == meaning::conditions::is_condition(*node))]
@@ -245,8 +422,25 @@ pub(super) fn nulls_in(node: &Expr) -> Nulls {
 }
 
 /// Whether a pattern is nothing but `*`.
+#[verus_spec(r => ensures r == all_stars(pattern@))]
 pub(super) fn any_text(pattern: &str) -> bool {
-    !pattern.is_empty() && pattern.bytes().all(|b| b == b'*')
+    let all = characters(pattern);
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= all@.len(),
+            all@ == pattern@,
+            forall|j: int| 0 <= j < i ==> #[trigger] all@[j] == '*',
+        decreases all@.len() - i,
+    ))]
+    while i < all.len() {
+        if all[i] != '*' {
+            proof! { assert(pattern@[i as int] != '*'); }
+            return false;
+        }
+        i += 1;
+    }
+    !all.is_empty()
 }
 
 /// The literal of a number as written: digits alone are a whole number.
