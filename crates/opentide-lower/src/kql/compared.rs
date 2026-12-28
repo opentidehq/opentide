@@ -220,11 +220,11 @@ fn ticks_read(
 }
 
 /// The ticks from the year 1 to 1970.
+#[verus_verify]
 const TICKS_TO_1970: i64 = 621_355_968_000_000_000;
 
 /// A constant number of ticks as a time or a length. `None` for one that is no
 /// whole number, or past what a module holds.
-// unproved(pending #5243): the meaning is being updated
 #[verus_spec(r =>
     ensures
         r matches Some(x) ==> plainly(x.formal()),
@@ -242,7 +242,6 @@ fn of_ticks(number: &Term, to: Type) -> Option<Term> {
 }
 
 /// A time or a length as its number of ticks.
-// unproved(pending #5243): the meaning is being updated
 #[verus_spec(r =>
     requires
         plainly(of.formal()),
@@ -269,6 +268,7 @@ fn ticks_of(of: &Term, from: Type) -> Term {
 
 /// The whole number that a constant is: an integer, or a real without a fraction.
 // unproved(pending #5243): the meaning is being updated
+#[verus_verify]
 fn whole_ticks(number: &Term) -> Option<i64> {
     if let Some(whole) = whole_of(number) {
         return Some(whole);
@@ -277,14 +277,19 @@ fn whole_ticks(number: &Term) -> Option<i64> {
         return None;
     };
     match value.kind {
-        Is::Real(bits) if f64::from_bits(bits).fract() == 0.0 => {
-            match cast_constant(number, Type::Long) {
-                Some(Constant::Int(whole)) => Some(whole),
-                _ => None,
-            }
-        }
+        Is::Real(bits) if has_no_fraction(bits) => match cast_constant(number, Type::Long) {
+            Some(Constant::Int(whole)) => Some(whole),
+            _ => None,
+        },
         _ => None,
     }
+}
+
+/// Whether the real number of these bits has no fraction.
+// unproved(library): `f64::fract` has no specification. Trusted: claims nothing.
+#[verus_verify(external_body)]
+fn has_no_fraction(bits: u64) -> bool {
+    f64::from_bits(bits).fract() == 0.0
 }
 
 /// Two values compared. A dynamic one is first converted to the other's type,
@@ -2109,6 +2114,7 @@ proof fn lemma_holds_same(q: Asked, written: Text, a: Comes, ta: Type, v: Value,
 #[cfg(test)]
 mod tests {
     use super::folds_simply;
+    use super::has_no_fraction;
 
     #[test]
     fn a_letter_that_shares_its_capital_does_not_fold_simply() {
@@ -2121,5 +2127,14 @@ mod tests {
         ] {
             assert_eq!(folds_simply(letter), simply, "{letter}");
         }
+    }
+
+    #[test]
+    fn a_real_has_no_fraction_only_where_it_is_whole() {
+        assert!(has_no_fraction(638_396_640_000_000_000.0_f64.to_bits()));
+        assert!(has_no_fraction((-5.0_f64).to_bits()));
+        assert!(!has_no_fraction(10_000_000.5_f64.to_bits()));
+        assert!(!has_no_fraction(f64::NAN.to_bits()));
+        assert!(!has_no_fraction(f64::INFINITY.to_bits()));
     }
 }
