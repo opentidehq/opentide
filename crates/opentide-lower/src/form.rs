@@ -1538,17 +1538,19 @@ impl Term {
     }
 }
 
-#[verus_verify]
-impl Term {
-    verus! {
+verus! {
 
-/// What is written under `const`.
-pub closed spec fn const_member(self) -> Option<Json> {
-    last_under(self.0, "const"@)
+impl Term {
+    /// What is written under `const`.
+    pub closed spec fn const_member(self) -> Option<Json> {
+        last_under(self.0, "const"@)
+    }
 }
 
 } // verus!
 
+#[verus_verify]
+impl Term {
     /// The constant it is, where it is one.
     #[must_use]
     #[verus_spec(r =>
