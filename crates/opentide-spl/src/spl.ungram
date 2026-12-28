@@ -203,7 +203,7 @@ LookupAlias = 'as' NameOrString
 
 MakemvCommand = 'makemv' (CommandOption | 'delim' | '=' | OptionValue | ',')*
 
-MvexpandCommand = 'mvexpand' (CommandOption | Identifier | Str | '(' | ')' | ',')*
+MvexpandCommand = 'mvexpand' (CommandOption | Identifier | Glob | Str | '(' | ')' | ',')*
 
 // `tstats`, and `mstats`, which has its shape (`'tstats'` is either word).
 TstatsCommand =
@@ -270,8 +270,12 @@ ParenExpr = '(' Expr ')'
 
 // ---- Leaves --------------------------------------------------------------
 
-// A name may end in a stray `'` (`fields - count'`), which Splunk keeps in the name.
-Identifier = ('ident' | 'number' | 'bool' | 'field_word' | 'dynamic_name' | 'token_name' | 'template_name' | 'prefix_field') 'search_word'?
+// A name is one token, or several: a stray `'` belongs to it (`fields - count'`), and `table`,
+// `fields`, `rename` and their like take every token up to a blank or a comma (`sum(b)`, `a>b`).
+Identifier =
+  ('ident' | 'number' | 'bool' | 'field_word' | 'dynamic_name' | 'token_name' | 'template_name' | 'prefix_field'
+  | 'search_word' | 'call_word' | 'string' | 'macro' | 'term_text' | '(' | ')' | '.'
+  | operator:('<' | '>' | '<>' | '!' | '!~' | '+' | '-' | '/' | '%' | '=' | '==' | '!=' | '<=' | '>=' | '=>' | '=<'))*
 
 // `.25` is the dot and the number, glued, where an expression wants an operand; so is `1.`,
 // where no operand follows the dot.
@@ -281,11 +285,20 @@ Str = 'string'
 
 Boolean = 'bool'
 
-// `*GetCurrent()*`: empty parentheses glued to a wildcard, and the word after them.
-// A `convert` key is one too: `ctime(*ttime)`, its pieces glued.
-Glob = ('glob' | '*' | '.' | 'ident' | 'number' | 'field_word' | 'search_word' | '(' | ')')*
+// A name with a wildcard, one token or several: `*GetCurrent()*`, `sum(*)`. A `convert` key is one
+// too: `ctime(*ttime)`, its pieces glued.
+Glob =
+  ('glob' | '*'
+  | 'ident' | 'number' | 'bool' | 'field_word' | 'dynamic_name' | 'token_name' | 'template_name' | 'prefix_field'
+  | 'search_word' | 'call_word' | 'string' | 'macro' | 'term_text' | '(' | ')' | '.'
+  | operator:('<' | '>' | '<>' | '!' | '!~' | '+' | '-' | '/' | '%' | '=' | '==' | '!=' | '<=' | '>=' | '=>' | '=<'))*
 
-// `f()`, `a.b()`, `"a"()`: a word and the empty parentheses glued to it.
-SearchWord = ('search_word' | 'call_word' | 'field_word' | 'ident' | 'number' | 'string' | 'glob' | '(' | ')')*
+// `f()`, `a.b()`, `"a"()`: a word and the empty parentheses glued to it. A pattern of `rex` without
+// quotes is one: `x(?<n>b)y`.
+SearchWord =
+  ('glob' | '*'
+  | 'ident' | 'number' | 'bool' | 'field_word' | 'dynamic_name' | 'token_name' | 'template_name' | 'prefix_field'
+  | 'search_word' | 'call_word' | 'string' | 'macro' | 'term_text' | '(' | ')' | '.'
+  | operator:('<' | '>' | '<>' | '!' | '!~' | '+' | '-' | '/' | '%' | '=' | '==' | '!=' | '<=' | '>=' | '=>' | '=<'))*
 
 MacroCall = 'macro'

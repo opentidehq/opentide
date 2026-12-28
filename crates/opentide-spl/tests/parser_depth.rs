@@ -55,9 +55,11 @@ fn constructs(n: usize) -> Vec<(&'static str, String)> {
             format!("| foo a={}", nested("f(", ")", "1")),
         ),
         ("unknown calls", format!("| foo {}", nested("f(", ")", "1"))),
-        ("sort calls", format!("| sort {}", nested("f(", ")", "x"))),
+        ("sort types", format!("| sort {}", nested("num(", ")", "x"))),
+        // `table` and its like read `f(f(x))` as one name, which nests nothing.
+        ("flat sort name", format!("| sort {}", nested("f(", ")", "x"))),
         (
-            "rename calls",
+            "flat rename name",
             format!("| rename {} as x", nested("f(", ")", "y")),
         ),
         ("head calls", format!("| head {}", nested("f(", ")", "x"))),
@@ -140,10 +142,11 @@ fn nesting_past_the_limit_is_one_diagnostic_on_a_small_stack() {
             eprintln!("{name} x {n}");
             let (errors, too_deep) = on_small_stack(source);
             // Flat chains have no limit; only nesting reports it.
-            let flat = matches!(
-                name,
-                "not chain" | "unary chain" | "or chain" | "pipes" | "macros"
-            );
+            let flat = name.starts_with("flat ")
+                || matches!(
+                    name,
+                    "not chain" | "unary chain" | "or chain" | "pipes" | "macros"
+                );
             if !flat {
                 assert!(too_deep, "{name} x {n}: no TooDeep ({errors} errors)");
             }

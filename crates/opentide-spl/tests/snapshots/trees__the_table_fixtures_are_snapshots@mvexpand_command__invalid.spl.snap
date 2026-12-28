@@ -20,4 +20,4 @@ SOURCE_FILE@0..21
     MVEXPAND_COMMAND@13..21
       MVEXPAND_KW@13..21 "mvexpand"
 --
-21..21: expected a field
+21..21: expected a field (expected L_PAREN)

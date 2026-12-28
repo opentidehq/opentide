@@ -1418,7 +1418,7 @@ impl MakemvCommand {
     }
 }
 
-/// `MvexpandCommand = 'mvexpand' (CommandOption | Identifier | Str | '(' | ')' | ',')*`
+/// `MvexpandCommand = 'mvexpand' (CommandOption | Identifier | Glob | Str | '(' | ')' | ',')*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct MvexpandCommand {
     syntax: SyntaxNode,
@@ -1454,6 +1454,7 @@ impl MvexpandCommand {
             self.identifiers(),
             &[SyntaxKind::IDENTIFIER as u16],
         );
+        probe.nodes("globs", self.globs(), &[SyntaxKind::GLOB as u16]);
         probe.nodes("strs", self.strs(), &[SyntaxKind::STR as u16]);
         probe.token("l_paren_token", self.l_paren_token(), &[T!['('] as u16]);
         probe.token("r_paren_token", self.r_paren_token(), &[T![')'] as u16]);
@@ -1469,6 +1470,10 @@ impl MvexpandCommand {
     }
     /// The `Identifier` children.
     pub fn identifiers(&self) -> AstChildren<Identifier> {
+        support::children(&self.syntax)
+    }
+    /// The `Glob` children.
+    pub fn globs(&self) -> AstChildren<Glob> {
         support::children(&self.syntax)
     }
     /// The `Str` children.
@@ -2737,7 +2742,7 @@ impl Str {
     }
 }
 
-/// `Glob = ('glob' | '*' | '.' | 'ident' | 'number' | 'field_word' | 'search_word' | '(' | ')')*`
+/// `Glob = ('glob' | '*' | 'ident' | 'number' | 'bool' | 'field_word' | 'dynamic_name' | 'token_name' | 'template_name' | 'prefix_field' | 'search_word' | 'call_word' | 'string' | 'macro' | 'term_text' | '(' | ')' | '.' | operator:('<' | '>' | '<>' | '!' | '!~' | '+' | '-' | '/' | '%' | '=' | '==' | '!=' | '<=' | '>=' | '=>' | '=<'))*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Glob {
     syntax: SyntaxNode,
@@ -2760,21 +2765,76 @@ impl Glob {
     fn probe(&self, probe: &mut Probe<Lang>) {
         probe.token("glob_token", self.glob_token(), &[T![glob] as u16]);
         probe.token("star_token", self.star_token(), &[T![*] as u16]);
-        probe.token("dot_token", self.dot_token(), &[T![.] as u16]);
         probe.token("ident_token", self.ident_token(), &[T![ident] as u16]);
         probe.token("number_token", self.number_token(), &[T![number] as u16]);
+        probe.token("bool_token", self.bool_token(), &[T![bool] as u16]);
         probe.token(
             "field_word_token",
             self.field_word_token(),
             &[T![field_word] as u16],
         );
         probe.token(
+            "dynamic_name_token",
+            self.dynamic_name_token(),
+            &[T![dynamic_name] as u16],
+        );
+        probe.token(
+            "token_name_token",
+            self.token_name_token(),
+            &[T![token_name] as u16],
+        );
+        probe.token(
+            "template_name_token",
+            self.template_name_token(),
+            &[T![template_name] as u16],
+        );
+        probe.token(
+            "prefix_field_token",
+            self.prefix_field_token(),
+            &[T![prefix_field] as u16],
+        );
+        probe.token(
             "search_word_token",
             self.search_word_token(),
             &[T![search_word] as u16],
         );
+        probe.token(
+            "call_word_token",
+            self.call_word_token(),
+            &[T![call_word] as u16],
+        );
+        probe.token("string_token", self.string_token(), &[T![string] as u16]);
+        probe.token("macro_token", self.macro_token(), &[T![macro] as u16]);
+        probe.token(
+            "term_text_token",
+            self.term_text_token(),
+            &[T![term_text] as u16],
+        );
         probe.token("l_paren_token", self.l_paren_token(), &[T!['('] as u16]);
         probe.token("r_paren_token", self.r_paren_token(), &[T![')'] as u16]);
+        probe.token("dot_token", self.dot_token(), &[T![.] as u16]);
+        probe.tokens(
+            "operator",
+            self.operator(),
+            &[
+                T![<] as u16,
+                T![>] as u16,
+                T![<>] as u16,
+                T![!] as u16,
+                T![!~] as u16,
+                T![+] as u16,
+                T![-] as u16,
+                T![/] as u16,
+                T![%] as u16,
+                T![=] as u16,
+                T![==] as u16,
+                T![!=] as u16,
+                T![<=] as u16,
+                T![>=] as u16,
+                T![=>] as u16,
+                T![=<] as u16,
+            ],
+        );
     }
     /// The token child.
     pub fn glob_token(&self) -> Option<SyntaxToken> {
@@ -2785,10 +2845,6 @@ impl Glob {
         support::token(&self.syntax, T![*])
     }
     /// The token child.
-    pub fn dot_token(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, T![.])
-    }
-    /// The token child.
     pub fn ident_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![ident])
     }
@@ -2797,12 +2853,48 @@ impl Glob {
         support::token(&self.syntax, T![number])
     }
     /// The token child.
+    pub fn bool_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![bool])
+    }
+    /// The token child.
     pub fn field_word_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![field_word])
     }
     /// The token child.
+    pub fn dynamic_name_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![dynamic_name])
+    }
+    /// The token child.
+    pub fn token_name_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![token_name])
+    }
+    /// The token child.
+    pub fn template_name_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![template_name])
+    }
+    /// The token child.
+    pub fn prefix_field_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![prefix_field])
+    }
+    /// The token child.
     pub fn search_word_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![search_word])
+    }
+    /// The token child.
+    pub fn call_word_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![call_word])
+    }
+    /// The token child.
+    pub fn string_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![string])
+    }
+    /// The token child.
+    pub fn macro_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![macro])
+    }
+    /// The token child.
+    pub fn term_text_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![term_text])
     }
     /// The token child.
     pub fn l_paren_token(&self) -> Option<SyntaxToken> {
@@ -2812,9 +2904,37 @@ impl Glob {
     pub fn r_paren_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![')'])
     }
+    /// The token child.
+    pub fn dot_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![.])
+    }
+    /// The token children, in order.
+    pub fn operator(&self) -> Vec<SyntaxToken> {
+        support::tokens_in(
+            &self.syntax,
+            &[
+                T![<],
+                T![>],
+                T![<>],
+                T![!],
+                T![!~],
+                T![+],
+                T![-],
+                T![/],
+                T![%],
+                T![=],
+                T![==],
+                T![!=],
+                T![<=],
+                T![>=],
+                T![=>],
+                T![=<],
+            ],
+        )
+    }
 }
 
-/// `Identifier = ('ident' | 'number' | 'bool' | 'field_word' | 'dynamic_name' | 'token_name' | 'template_name' | 'prefix_field') 'search_word'?`
+/// `Identifier = ('ident' | 'number' | 'bool' | 'field_word' | 'dynamic_name' | 'token_name' | 'template_name' | 'prefix_field' | 'search_word' | 'call_word' | 'string' | 'macro' | 'term_text' | '(' | ')' | '.' | operator:('<' | '>' | '<>' | '!' | '!~' | '+' | '-' | '/' | '%' | '=' | '==' | '!=' | '<=' | '>=' | '=>' | '=<'))*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Identifier {
     syntax: SyntaxNode,
@@ -2868,6 +2988,43 @@ impl Identifier {
             self.search_word_token(),
             &[T![search_word] as u16],
         );
+        probe.token(
+            "call_word_token",
+            self.call_word_token(),
+            &[T![call_word] as u16],
+        );
+        probe.token("string_token", self.string_token(), &[T![string] as u16]);
+        probe.token("macro_token", self.macro_token(), &[T![macro] as u16]);
+        probe.token(
+            "term_text_token",
+            self.term_text_token(),
+            &[T![term_text] as u16],
+        );
+        probe.token("l_paren_token", self.l_paren_token(), &[T!['('] as u16]);
+        probe.token("r_paren_token", self.r_paren_token(), &[T![')'] as u16]);
+        probe.token("dot_token", self.dot_token(), &[T![.] as u16]);
+        probe.tokens(
+            "operator",
+            self.operator(),
+            &[
+                T![<] as u16,
+                T![>] as u16,
+                T![<>] as u16,
+                T![!] as u16,
+                T![!~] as u16,
+                T![+] as u16,
+                T![-] as u16,
+                T![/] as u16,
+                T![%] as u16,
+                T![=] as u16,
+                T![==] as u16,
+                T![!=] as u16,
+                T![<=] as u16,
+                T![>=] as u16,
+                T![=>] as u16,
+                T![=<] as u16,
+            ],
+        );
     }
     /// The token child.
     pub fn ident_token(&self) -> Option<SyntaxToken> {
@@ -2905,6 +3062,58 @@ impl Identifier {
     pub fn search_word_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![search_word])
     }
+    /// The token child.
+    pub fn call_word_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![call_word])
+    }
+    /// The token child.
+    pub fn string_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![string])
+    }
+    /// The token child.
+    pub fn macro_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![macro])
+    }
+    /// The token child.
+    pub fn term_text_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![term_text])
+    }
+    /// The token child.
+    pub fn l_paren_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T!['('])
+    }
+    /// The token child.
+    pub fn r_paren_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![')'])
+    }
+    /// The token child.
+    pub fn dot_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![.])
+    }
+    /// The token children, in order.
+    pub fn operator(&self) -> Vec<SyntaxToken> {
+        support::tokens_in(
+            &self.syntax,
+            &[
+                T![<],
+                T![>],
+                T![<>],
+                T![!],
+                T![!~],
+                T![+],
+                T![-],
+                T![/],
+                T![%],
+                T![=],
+                T![==],
+                T![!=],
+                T![<=],
+                T![>=],
+                T![=>],
+                T![=<],
+            ],
+        )
+    }
 }
 
 /// `Number = '.'? 'number' '.'?`
@@ -2941,7 +3150,7 @@ impl Number {
     }
 }
 
-/// `SearchWord = ('search_word' | 'call_word' | 'field_word' | 'ident' | 'number' | 'string' | 'glob' | '(' | ')')*`
+/// `SearchWord = ('glob' | '*' | 'ident' | 'number' | 'bool' | 'field_word' | 'dynamic_name' | 'token_name' | 'template_name' | 'prefix_field' | 'search_word' | 'call_word' | 'string' | 'macro' | 'term_text' | '(' | ')' | '.' | operator:('<' | '>' | '<>' | '!' | '!~' | '+' | '-' | '/' | '%' | '=' | '==' | '!=' | '<=' | '>=' | '=>' | '=<'))*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SearchWord {
     syntax: SyntaxNode,
@@ -2962,6 +3171,36 @@ impl AstNode for SearchWord {
 
 impl SearchWord {
     fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("glob_token", self.glob_token(), &[T![glob] as u16]);
+        probe.token("star_token", self.star_token(), &[T![*] as u16]);
+        probe.token("ident_token", self.ident_token(), &[T![ident] as u16]);
+        probe.token("number_token", self.number_token(), &[T![number] as u16]);
+        probe.token("bool_token", self.bool_token(), &[T![bool] as u16]);
+        probe.token(
+            "field_word_token",
+            self.field_word_token(),
+            &[T![field_word] as u16],
+        );
+        probe.token(
+            "dynamic_name_token",
+            self.dynamic_name_token(),
+            &[T![dynamic_name] as u16],
+        );
+        probe.token(
+            "token_name_token",
+            self.token_name_token(),
+            &[T![token_name] as u16],
+        );
+        probe.token(
+            "template_name_token",
+            self.template_name_token(),
+            &[T![template_name] as u16],
+        );
+        probe.token(
+            "prefix_field_token",
+            self.prefix_field_token(),
+            &[T![prefix_field] as u16],
+        );
         probe.token(
             "search_word_token",
             self.search_word_token(),
@@ -2972,29 +3211,46 @@ impl SearchWord {
             self.call_word_token(),
             &[T![call_word] as u16],
         );
-        probe.token(
-            "field_word_token",
-            self.field_word_token(),
-            &[T![field_word] as u16],
-        );
-        probe.token("ident_token", self.ident_token(), &[T![ident] as u16]);
-        probe.token("number_token", self.number_token(), &[T![number] as u16]);
         probe.token("string_token", self.string_token(), &[T![string] as u16]);
-        probe.token("glob_token", self.glob_token(), &[T![glob] as u16]);
+        probe.token("macro_token", self.macro_token(), &[T![macro] as u16]);
+        probe.token(
+            "term_text_token",
+            self.term_text_token(),
+            &[T![term_text] as u16],
+        );
         probe.token("l_paren_token", self.l_paren_token(), &[T!['('] as u16]);
         probe.token("r_paren_token", self.r_paren_token(), &[T![')'] as u16]);
+        probe.token("dot_token", self.dot_token(), &[T![.] as u16]);
+        probe.tokens(
+            "operator",
+            self.operator(),
+            &[
+                T![<] as u16,
+                T![>] as u16,
+                T![<>] as u16,
+                T![!] as u16,
+                T![!~] as u16,
+                T![+] as u16,
+                T![-] as u16,
+                T![/] as u16,
+                T![%] as u16,
+                T![=] as u16,
+                T![==] as u16,
+                T![!=] as u16,
+                T![<=] as u16,
+                T![>=] as u16,
+                T![=>] as u16,
+                T![=<] as u16,
+            ],
+        );
     }
     /// The token child.
-    pub fn search_word_token(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, T![search_word])
+    pub fn glob_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![glob])
     }
     /// The token child.
-    pub fn call_word_token(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, T![call_word])
-    }
-    /// The token child.
-    pub fn field_word_token(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, T![field_word])
+    pub fn star_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![*])
     }
     /// The token child.
     pub fn ident_token(&self) -> Option<SyntaxToken> {
@@ -3005,12 +3261,48 @@ impl SearchWord {
         support::token(&self.syntax, T![number])
     }
     /// The token child.
+    pub fn bool_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![bool])
+    }
+    /// The token child.
+    pub fn field_word_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![field_word])
+    }
+    /// The token child.
+    pub fn dynamic_name_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![dynamic_name])
+    }
+    /// The token child.
+    pub fn token_name_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![token_name])
+    }
+    /// The token child.
+    pub fn template_name_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![template_name])
+    }
+    /// The token child.
+    pub fn prefix_field_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![prefix_field])
+    }
+    /// The token child.
+    pub fn search_word_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![search_word])
+    }
+    /// The token child.
+    pub fn call_word_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![call_word])
+    }
+    /// The token child.
     pub fn string_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![string])
     }
     /// The token child.
-    pub fn glob_token(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, T![glob])
+    pub fn macro_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![macro])
+    }
+    /// The token child.
+    pub fn term_text_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![term_text])
     }
     /// The token child.
     pub fn l_paren_token(&self) -> Option<SyntaxToken> {
@@ -3019,6 +3311,34 @@ impl SearchWord {
     /// The token child.
     pub fn r_paren_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![')'])
+    }
+    /// The token child.
+    pub fn dot_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![.])
+    }
+    /// The token children, in order.
+    pub fn operator(&self) -> Vec<SyntaxToken> {
+        support::tokens_in(
+            &self.syntax,
+            &[
+                T![<],
+                T![>],
+                T![<>],
+                T![!],
+                T![!~],
+                T![+],
+                T![-],
+                T![/],
+                T![%],
+                T![=],
+                T![==],
+                T![!=],
+                T![<=],
+                T![>=],
+                T![=>],
+                T![=<],
+            ],
+        )
     }
 }
 
@@ -6872,12 +7192,13 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::MVEXPAND_COMMAND as u16,
         name: "MvexpandCommand",
-        text: "'mvexpand' (CommandOption | Identifier | Str | '(' | ')' | ',')*",
+        text: "'mvexpand' (CommandOption | Identifier | Glob | Str | '(' | ')' | ',')*",
         rule: Rule::Seq(&[
             Rule::Kind(T![mvexpand] as u16),
             Rule::Rep(&Rule::Alt(&[
                 Rule::Kind(SyntaxKind::COMMAND_OPTION as u16),
                 Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+                Rule::Kind(SyntaxKind::GLOB as u16),
                 Rule::Kind(SyntaxKind::STR as u16),
                 Rule::Kind(T!['('] as u16),
                 Rule::Kind(T![')'] as u16),
@@ -7174,36 +7495,86 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::GLOB as u16,
         name: "Glob",
-        text: "('glob' | '*' | '.' | 'ident' | 'number' | 'field_word' | 'search_word' | '(' | ')')*",
+        text: "('glob' | '*' | 'ident' | 'number' | 'bool' | 'field_word' | 'dynamic_name' | 'token_name' | 'template_name' | 'prefix_field' | 'search_word' | 'call_word' | 'string' | 'macro' | 'term_text' | '(' | ')' | '.' | operator:('<' | '>' | '<>' | '!' | '!~' | '+' | '-' | '/' | '%' | '=' | '==' | '!=' | '<=' | '>=' | '=>' | '=<'))*",
         rule: Rule::Rep(&Rule::Alt(&[
             Rule::Kind(T![glob] as u16),
             Rule::Kind(T![*] as u16),
-            Rule::Kind(T![.] as u16),
             Rule::Kind(T![ident] as u16),
             Rule::Kind(T![number] as u16),
+            Rule::Kind(T![bool] as u16),
             Rule::Kind(T![field_word] as u16),
+            Rule::Kind(T![dynamic_name] as u16),
+            Rule::Kind(T![token_name] as u16),
+            Rule::Kind(T![template_name] as u16),
+            Rule::Kind(T![prefix_field] as u16),
             Rule::Kind(T![search_word] as u16),
+            Rule::Kind(T![call_word] as u16),
+            Rule::Kind(T![string] as u16),
+            Rule::Kind(T![macro] as u16),
+            Rule::Kind(T![term_text] as u16),
             Rule::Kind(T!['('] as u16),
             Rule::Kind(T![')'] as u16),
+            Rule::Kind(T![.] as u16),
+            Rule::Alt(&[
+                Rule::Kind(T![<] as u16),
+                Rule::Kind(T![>] as u16),
+                Rule::Kind(T![<>] as u16),
+                Rule::Kind(T![!] as u16),
+                Rule::Kind(T![!~] as u16),
+                Rule::Kind(T![+] as u16),
+                Rule::Kind(T![-] as u16),
+                Rule::Kind(T![/] as u16),
+                Rule::Kind(T![%] as u16),
+                Rule::Kind(T![=] as u16),
+                Rule::Kind(T![==] as u16),
+                Rule::Kind(T![!=] as u16),
+                Rule::Kind(T![<=] as u16),
+                Rule::Kind(T![>=] as u16),
+                Rule::Kind(T![=>] as u16),
+                Rule::Kind(T![=<] as u16),
+            ]),
         ])),
     },
     NodeRule {
         kind: SyntaxKind::IDENTIFIER as u16,
         name: "Identifier",
-        text: "('ident' | 'number' | 'bool' | 'field_word' | 'dynamic_name' | 'token_name' | 'template_name' | 'prefix_field') 'search_word'?",
-        rule: Rule::Seq(&[
+        text: "('ident' | 'number' | 'bool' | 'field_word' | 'dynamic_name' | 'token_name' | 'template_name' | 'prefix_field' | 'search_word' | 'call_word' | 'string' | 'macro' | 'term_text' | '(' | ')' | '.' | operator:('<' | '>' | '<>' | '!' | '!~' | '+' | '-' | '/' | '%' | '=' | '==' | '!=' | '<=' | '>=' | '=>' | '=<'))*",
+        rule: Rule::Rep(&Rule::Alt(&[
+            Rule::Kind(T![ident] as u16),
+            Rule::Kind(T![number] as u16),
+            Rule::Kind(T![bool] as u16),
+            Rule::Kind(T![field_word] as u16),
+            Rule::Kind(T![dynamic_name] as u16),
+            Rule::Kind(T![token_name] as u16),
+            Rule::Kind(T![template_name] as u16),
+            Rule::Kind(T![prefix_field] as u16),
+            Rule::Kind(T![search_word] as u16),
+            Rule::Kind(T![call_word] as u16),
+            Rule::Kind(T![string] as u16),
+            Rule::Kind(T![macro] as u16),
+            Rule::Kind(T![term_text] as u16),
+            Rule::Kind(T!['('] as u16),
+            Rule::Kind(T![')'] as u16),
+            Rule::Kind(T![.] as u16),
             Rule::Alt(&[
-                Rule::Kind(T![ident] as u16),
-                Rule::Kind(T![number] as u16),
-                Rule::Kind(T![bool] as u16),
-                Rule::Kind(T![field_word] as u16),
-                Rule::Kind(T![dynamic_name] as u16),
-                Rule::Kind(T![token_name] as u16),
-                Rule::Kind(T![template_name] as u16),
-                Rule::Kind(T![prefix_field] as u16),
+                Rule::Kind(T![<] as u16),
+                Rule::Kind(T![>] as u16),
+                Rule::Kind(T![<>] as u16),
+                Rule::Kind(T![!] as u16),
+                Rule::Kind(T![!~] as u16),
+                Rule::Kind(T![+] as u16),
+                Rule::Kind(T![-] as u16),
+                Rule::Kind(T![/] as u16),
+                Rule::Kind(T![%] as u16),
+                Rule::Kind(T![=] as u16),
+                Rule::Kind(T![==] as u16),
+                Rule::Kind(T![!=] as u16),
+                Rule::Kind(T![<=] as u16),
+                Rule::Kind(T![>=] as u16),
+                Rule::Kind(T![=>] as u16),
+                Rule::Kind(T![=<] as u16),
             ]),
-            Rule::Opt(&Rule::Kind(T![search_word] as u16)),
-        ]),
+        ])),
     },
     NodeRule {
         kind: SyntaxKind::NUMBER as u16,
@@ -7218,17 +7589,44 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::SEARCH_WORD as u16,
         name: "SearchWord",
-        text: "('search_word' | 'call_word' | 'field_word' | 'ident' | 'number' | 'string' | 'glob' | '(' | ')')*",
+        text: "('glob' | '*' | 'ident' | 'number' | 'bool' | 'field_word' | 'dynamic_name' | 'token_name' | 'template_name' | 'prefix_field' | 'search_word' | 'call_word' | 'string' | 'macro' | 'term_text' | '(' | ')' | '.' | operator:('<' | '>' | '<>' | '!' | '!~' | '+' | '-' | '/' | '%' | '=' | '==' | '!=' | '<=' | '>=' | '=>' | '=<'))*",
         rule: Rule::Rep(&Rule::Alt(&[
-            Rule::Kind(T![search_word] as u16),
-            Rule::Kind(T![call_word] as u16),
-            Rule::Kind(T![field_word] as u16),
+            Rule::Kind(T![glob] as u16),
+            Rule::Kind(T![*] as u16),
             Rule::Kind(T![ident] as u16),
             Rule::Kind(T![number] as u16),
+            Rule::Kind(T![bool] as u16),
+            Rule::Kind(T![field_word] as u16),
+            Rule::Kind(T![dynamic_name] as u16),
+            Rule::Kind(T![token_name] as u16),
+            Rule::Kind(T![template_name] as u16),
+            Rule::Kind(T![prefix_field] as u16),
+            Rule::Kind(T![search_word] as u16),
+            Rule::Kind(T![call_word] as u16),
             Rule::Kind(T![string] as u16),
-            Rule::Kind(T![glob] as u16),
+            Rule::Kind(T![macro] as u16),
+            Rule::Kind(T![term_text] as u16),
             Rule::Kind(T!['('] as u16),
             Rule::Kind(T![')'] as u16),
+            Rule::Kind(T![.] as u16),
+            Rule::Alt(&[
+                Rule::Kind(T![<] as u16),
+                Rule::Kind(T![>] as u16),
+                Rule::Kind(T![<>] as u16),
+                Rule::Kind(T![!] as u16),
+                Rule::Kind(T![!~] as u16),
+                Rule::Kind(T![+] as u16),
+                Rule::Kind(T![-] as u16),
+                Rule::Kind(T![/] as u16),
+                Rule::Kind(T![%] as u16),
+                Rule::Kind(T![=] as u16),
+                Rule::Kind(T![==] as u16),
+                Rule::Kind(T![!=] as u16),
+                Rule::Kind(T![<=] as u16),
+                Rule::Kind(T![>=] as u16),
+                Rule::Kind(T![=>] as u16),
+                Rule::Kind(T![=<] as u16),
+            ]),
         ])),
     },
     NodeRule {

@@ -7874,10 +7874,13 @@ mod tests {
     /// order, after `template_at` or `compound_at` say, changes it. A deliberate change of
     /// what the lexer returns is the only reason to compute it again: #5018 did, when a comment
     /// came to end at three backticks and a macro to take blanks at its ends, as in Splunk; and
-    /// #5313, when a directive's text came to go on past blanks and macros to its `)`.
+    /// #5313, when a directive's text came to go on past blanks and macros to its `)`; and
+    /// #5186, when the parentheses of a pattern of `rex` came to be read as words. Only the
+    /// texts behind `| rex field=a ` changed then: without that prefix the hash is the same
+    /// before and after (`0x2b41_fb07_57d1_8693`).
     #[test]
     fn backticks_lex_as_they_did_when_logos_read_them() {
-        const EXPECTED: u64 = 0x396a_327b_815e_5615;
+        const EXPECTED: u64 = 0xd838_8a04_d3bd_7016;
         const PREFIXES: [&str; 12] = [
             "",
             "| eval x=",
