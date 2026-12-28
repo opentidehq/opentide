@@ -1,0 +1,30 @@
+name: Measure the language server's cold start
+description: >-
+  The toolchain, the two language servers and the cold-start reports (in cold-start/) that both
+  cold-start jobs of bench.yml need, on the caller's checkout. The check stays in the jobs.
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Rust
+      uses: ./.github/actions/rust-setup
+      with:
+        targets: wasm32-wasip1
+        tools: wasmtime@38.0.0
+
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: "22"
+
+    - name: Build the language server, native and WASI
+      shell: bash
+      run: |
+        cargo build --locked --release -p opentide-lsp
+        # The WASI module as the release ships it (scripts/engine/build-wasm.sh wasi): opt-level s.
+        cargo build --locked --profile wasi-lsp -p opentide-lsp --target wasm32-wasip1
+
+    - name: Measure the cold start
+      shell: bash
+      run: >-
+        scripts/perf/cold-start.sh cold-start target/release/opentide-lsp
+        target/wasm32-wasip1/wasi-lsp/opentide-lsp.wasm

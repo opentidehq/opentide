@@ -1,18 +1,33 @@
 //! The terms of `search`: tests of fields, words of the event, subsearches.
 
 use super::Lowering;
+use super::compared::{Value, any_case, equal, glob, loose_backslash, signed, value};
+use super::cuts;
 use super::expression::{is, macro_box};
-use super::plain::{
-    Among, Asked, Asks, At, Compare, Directive, Given, Pipeline, Search, Sign, When,
-};
+#[cfg(verus_keep_ghost)]
+use super::meaning::{On, terms};
+use super::plain::{Among, Asked, Asks, At, Compare, Directive, Given, Pipeline, Search, When};
 use super::read::quoted;
 use super::stages::MOST_OF_A_SUBSEARCH;
 use super::table::{Kind, Table, own, whole};
+#[cfg(verus_keep_ghost)]
+use super::times::{
+    asked_time, asked_word, is_start, is_text, lemma_asked_word, lemma_dressed_worth,
+};
 use crate::form::{
     Agg, Aggregate, Argument, Boxed, Choice, From as Who, Keys, Limit, Op, Order, Predicate, Reach,
     Term, Why,
 };
-use crate::words::{As, Case, Elements, OnEmpty, Truth, Wildcards, WordPart};
+#[cfg(verus_keep_ghost)]
+use crate::told::worth;
+use crate::words::{As, Case, Depends, OnEmpty, OnFailure, Repeats, Truth, Wildcards, WordPart};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+use vstd::prelude::*;
 
 /// The minor breakers of `segmenters.conf`. Every other character is a major one, but for those
 /// of [`in_word`]: `[ ] < > ( ) { } | ! ; , ' " * & ? +`, white space, control characters and
@@ -58,26 +73,13 @@ enum Cut {
 }
 
 impl Cut {
+    /// What the module calls it, and the pattern of one word.
     // unproved(pending #5244)
-    fn name(self) -> &'static str {
+    fn tokenizer(self) -> (&'static str, &'static str) {
         match self {
-            Self::Written => "spl::word",
-            Self::Indexed => "spl::indexed",
-            Self::Term => "spl::term",
-        }
-    }
-
-    /// The pattern of one word.
-    // unproved(pending #5244)
-    fn pattern(self) -> String {
-        let word = "0-9A-Za-z^`~";
-        let codes = format!("(?i:{})", CODES.join("|"));
-        match self {
-            Self::Written => format!("[{word}]+"),
-            Self::Indexed => format!("{codes}|[{word}]+"),
-            Self::Term => format!(
-                r"(?:{codes}(?=[{word}]))?(?:(?!{codes}|--)[{word}/:=@.$#%\\_-])+|{codes}|--"
-            ),
+            Self::Written => (cuts::WRITTEN_NAME, cuts::WRITTEN),
+            Self::Indexed => (cuts::INDEXED_NAME, cuts::INDEXED),
+            Self::Term => (cuts::TERM_NAME, cuts::TERM),
         }
     }
 }
@@ -97,114 +99,11 @@ fn spoken(written: &str) -> String {
     out
 }
 
-/// A value of a search, as Splunk reads it.
-enum Value {
-    /// A number without quotes: compared as one with what reads as one.
-    Number(Term),
-    /// A text.
-    Text(String),
-    /// A text with `*`, as the module writes one: `\` before what is no
-    /// wildcard. And as it is, for an order, where a `*` is a character.
-    Glob(String, String),
-    /// A network.
-    Network(String),
-}
-
-/// A word of a search: a backslash takes itself, a quote and nothing else, and
-/// no `*` can be escaped.
+/// An `IN` whose list, or whose field, is not known here.
 // unproved(pending #5244)
-fn value(written: &str) -> Value {
-    let (inside, bare) = match quoted(written) {
-        Some((inside, '"')) => (inside, false),
-        _ => (written, true),
-    };
-    let mut plain = String::new();
-    let mut glob = String::new();
-    let mut wild = false;
-    let mut rest = inside.chars().peekable();
-    while let Some(c) = rest.next() {
-        if c == '*' {
-            wild = true;
-            plain.push('*');
-            glob.push('*');
-            continue;
-        }
-        let c = match (c, rest.peek().copied()) {
-            ('\\', Some(next @ ('\\' | '"'))) => {
-                rest.next();
-                next
-            }
-            ('\\', _) => continue,
-            _ => c,
-        };
-        plain.push(c);
-        if c == '\\' {
-            glob.push('\\');
-        }
-        glob.push(c);
-    }
-    if wild {
-        return Value::Glob(glob, plain);
-    }
-    if bare {
-        let of = super::expression::constant(&plain);
-        if of.kind == Kind::Num {
-            return Value::Number(of.term);
-        }
-    }
-    if is_network(&plain) {
-        return Value::Network(plain);
-    }
-    Value::Text(plain)
-}
-
-/// `10.0.0.0/8`, `fe80::/10`.
-// unproved(pending #5244)
-fn is_network(of: &str) -> bool {
-    of.split_once('/').is_some_and(|(address, length)| {
-        address.parse::<std::net::IpAddr>().is_ok_and(|a| {
-            length
-                .parse::<u8>()
-                .is_ok_and(|n| n <= if a.is_ipv4() { 32 } else { 128 })
-        })
-    })
-}
-
-fn any_case() -> Choice<Case> {
-    Choice::of(Case::Ascii)
-}
-
-/// A field that matches a value with wildcards.
-fn glob(of: Term, value: Term) -> Predicate {
-    is(of, Op::Glob(any_case(), Wildcards::Star), value)
-}
-
-/// A field that equals a value of a search.
-// unproved(pending #5244)
-fn equal(of: Term, value: &Value) -> Predicate {
-    match value {
-        Value::Number(n) => is(of, Op::Eq(Some(any_case())), n.again()).converted(As::Auto),
-        Value::Text(t) => is(of, Op::Eq(Some(any_case())), Term::text(t)).converted(As::Str),
-        Value::Glob(g, _) if g == "*" => Predicate::present(of),
-        Value::Glob(g, _) => glob(of, Term::text(g)),
-        Value::Network(net) => Predicate::some_of(vec![
-            is(of.again(), Op::Cidr, Term::text(net)),
-            is(of, Op::Eq(Some(any_case())), Term::text(net)).converted(As::Str),
-        ]),
-    }
-}
-
-/// A field no value of which equals one of a search, and which has one.
-// unproved(pending #5244)
-fn unequal(of: Term, value: &Value) -> Predicate {
-    match value {
-        Value::Glob(g, _) if g == "*" => glob(of, Term::text(g)).negated(),
-        Value::Network(_) => Predicate::all(vec![
-            Predicate::present(of.again()),
-            Predicate::not(Predicate::settle(equal(of, value))),
-        ]),
-        _ => equal(of, value).negated(),
-    }
+fn unread_list(of: &Among) -> Boxed {
+    let args = vec![Argument::Of(Term::text(&of.text)), Argument::Row];
+    Boxed::new("IN", Why::Unresolved, args)
 }
 
 /// Whether a term of the window says from when events were indexed, or until when. `None` for
@@ -306,36 +205,150 @@ impl Lowering<'_> {
         }
         table.with(|plan| plan.filter(Predicate::all(all)))
     }
+}
 
-    /// The time that a term of the window gives.
-    // unproved(pending #5244)
+#[verus_verify]
+impl Lowering<'_> {
+    /// The time that a term of the window gives, or the box that asks Splunk for it.
+    #[verus_spec(r =>
+        ensures
+            final(self).stays(*old(self)),
+            forall|on: On, w: World, sc: Scope|
+                #[trigger] asked_time(*old(self), on, w, sc, of.value@) ==> worth(
+                    w,
+                    r,
+                    sc,
+                    terms::end_of(on, of.word@, of.value@),
+                ),
+    )]
     fn end(&mut self, of: &When) -> Term {
-        let at = self.moment(&of.value);
-        let at = at.unwrap_or_else(|| Self::unsaid(&of.word, &[of], &[]));
-        at.at(of.at.span, &of.at.via)
+        proof_decl! { let ghost me = *self; }
+        let read = self.moment(&of.value);
+        proof_decl! { let ghost moved = read; }
+        let time = match read {
+            Some(time) => time,
+            None => {
+                let by = [of];
+                proof! { assert(by@ =~= seq![of]); }
+                let inside: [String; 0] = [];
+                Self::unsaid(&of.word, &by, &inside)
+            }
+        };
+        proof_decl! { let ghost bare = time; }
+        let r = time.at(of.at.span, &of.at.via);
+        proof! {
+            assert forall|on: On, w: World, sc: Scope|
+                #[trigger] asked_time(me, on, w, sc, of.value@) implies worth(
+                w,
+                r,
+                sc,
+                terms::end_of(on, of.word@, of.value@),
+            ) by {
+                if moved is None {
+                    assert(worth(w, bare, sc, asked_word(w, of.word@, of.value@)));
+                }
+                lemma_dressed_worth(w, r, bare, sc, terms::end_of(on, of.word@, of.value@));
+            }
+        }
+        r
     }
 
-    /// An end of the window that is Splunk's to say, by the terms that set it and what sets it from
-    /// within the condition. It is where those terms are, so that a search nested in one is kept.
-    // unproved(pending #5244)
+    /// An end of the window that is Splunk's to say, by the terms that set it and what sets it
+    /// from within the condition. It is where those terms are, so that a nested search is kept.
+    #[verus_spec(r =>
+        ensures
+            by@.len() == 1 && by@[0].word@ == name@ && inside@.len() == 0 ==> forall|
+                w: World,
+                sc: Scope,
+            |
+                admits(w.module, w.env) ==> #[trigger] worth(
+                    w,
+                    r,
+                    sc,
+                    asked_word(w, name@, by@[0].value@),
+                ),
+    )]
     fn unsaid(name: &str, by: &[&When], inside: &[String]) -> Term {
-        let written = |t: &&When| match t.word.as_str() {
-            word if word == name => Argument::Of(Term::text(&t.value)),
-            word => Argument::Named(word.to_owned(), Term::text(&t.value)),
-        };
-        let mut args: Vec<Argument> = by.iter().map(written).collect();
-        args.extend(inside.iter().map(|text| Argument::Of(Term::text(text))));
+        let mut args: Vec<Argument> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= by@.len(),
+                args@.len() == i,
+                i > 0 && by@[0].word@ == name@ ==> is_text(args@[0], by@[0].value@),
+            decreases by@.len() - i,
+        ))]
+        while i < by.len() {
+            let t = by[i];
+            let text = Term::text(&t.value);
+            args.push(if t.word.as_str() == name {
+                Argument::Of(text)
+            } else {
+                Argument::Named(t.word.clone(), text)
+            });
+            i += 1;
+        }
+        let mut j = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                j <= inside@.len(),
+                args@.len() == by@.len() + j,
+                by@.len() > 0 && by@[0].word@ == name@ ==> is_text(args@[0], by@[0].value@),
+            decreases inside@.len() - j,
+        ))]
+        while j < inside.len() {
+            args.push(Argument::Of(Term::text(&inside[j])));
+            j += 1;
+        }
+        // `@w` is another time in another run, so the start of the run is asked with it.
+        args.push(Argument::Of(Term::now()));
         let mut of = Boxed::new(name, Why::Unsupported, args);
-        of.same_answer = Some(crate::words::Repeats::Run);
+        of.reads = Some(Depends::Args);
+        of.same_answer = Some(Repeats::Always);
+        of.on_failure = Some(OnFailure::Missing);
+        proof_decl! { let ghost made = of; }
         let of = Term::boxed(of);
-        let (Some(first), Some(last)) = (by.first(), by.last()) else {
+        proof! {
+            if by@.len() == 1 && by@[0].word@ == name@ && inside@.len() == 0 {
+                assert forall|w: World, sc: Scope| admits(w.module, w.env) implies #[trigger] worth(
+                    w,
+                    of,
+                    sc,
+                    asked_word(w, name@, by@[0].value@),
+                ) by {
+                    lemma_asked_word(w, of, made, sc, name@, by@[0].value@);
+                }
+            }
+        }
+        if by.is_empty() {
             return of;
-        };
+        }
+        let (first, last) = (by[0], by[by.len() - 1]);
         let mut span = first.at.span;
-        span.end = span.end.max(last.at.span.end);
-        of.at(span, &first.at.via)
+        if last.at.span.end > span.end {
+            span.end = last.at.span.end;
+        }
+        proof_decl! { let ghost bare = of; }
+        let r = of.at(span, &first.at.via);
+        proof! {
+            if by@.len() == 1 && by@[0].word@ == name@ && inside@.len() == 0 {
+                assert forall|w: World, sc: Scope| admits(w.module, w.env) implies #[trigger] worth(
+                    w,
+                    r,
+                    sc,
+                    asked_word(w, name@, by@[0].value@),
+                ) by {
+                    let v = asked_word(w, name@, by@[0].value@);
+                    assert(worth(w, bare, sc, v));
+                    lemma_dressed_worth(w, r, bare, sc, v);
+                }
+            }
+        }
+        r
     }
+}
 
+impl Lowering<'_> {
     /// A condition of `search`, at its place. What a search keeps is one.
     // unproved(pending #5237)
     pub(super) fn search_test(&mut self, of: &Asked, table: &Table) -> Predicate {
@@ -446,16 +459,16 @@ impl Lowering<'_> {
         // Splunk writes these two as others in its index, and a `*` between two
         // letters crosses words nobody lists.
         if inner.contains('*') || (start && end) && inner.chars().any(char::is_whitespace) {
-            let mut name = Boxed::new(
-                "search",
-                Why::Unsupported,
-                vec![
-                    Argument::Of(table.read("_raw")),
-                    Argument::Of(Term::text(of)),
-                ],
-            );
-            name.reads = Some(crate::words::Depends::Args);
-            name.same_answer = Some(crate::words::Repeats::Always);
+            let mut args = vec![
+                Argument::Of(table.read("_raw")),
+                Argument::Of(Term::text(of)),
+            ];
+            if matches!(case, Case::Exact) {
+                args.push(Argument::Of(Term::text("CASE")));
+            }
+            let mut name = Boxed::new("search", Why::Unsupported, args);
+            name.reads = Some(Depends::Args);
+            name.same_answer = Some(Repeats::Always);
             return self.unsure(name);
         }
         // White space alone is no word, and is looked for as it is (measured).
@@ -479,22 +492,13 @@ impl Lowering<'_> {
         } else {
             Cut::Written
         };
-        self.session.tokenizer(cut.name(), &cut.pattern());
+        let (name, pattern) = cut.tokenizer();
+        self.session.tokenizer(name, pattern);
         is(
             table.read("_raw"),
-            Op::Word(Choice::of(case), Choice::of(cut.name()), part),
+            Op::Word(Choice::of(case), Choice::of(name), part),
             Term::text(inner),
         )
-    }
-
-    /// The field of a comparison, as a term that a search compares. `None` for a name with a
-    /// wildcard, which is any field it matches.
-    // unproved(pending #5244)
-    fn compared_field(&self, name: &str, table: &Table) -> Option<Term> {
-        if name.contains('*') {
-            return None;
-        }
-        Some(self.field(name, table).plain())
     }
 
     // unproved(pending #5237)
@@ -517,34 +521,11 @@ impl Lowering<'_> {
             Given::Unread(_) => return self.unread(&of.text, at),
             Given::Macro(_) | Given::List => return refused(self),
         };
-        let value = value(written);
-        let negated = self.negated;
-        let order = |op: Op| {
-            let (of, to) = match &value {
-                Value::Number(n) => (As::Auto, n.again()),
-                Value::Text(t) | Value::Glob(_, t) | Value::Network(t) => (As::Str, Term::text(t)),
-            };
-            let test = is(field.again(), op, to)
-                .converted(of)
-                .with("case", Case::Ascii)
-                .elements(Elements::Single);
-            if negated {
-                // Splunk turns `NOT n<3` into `n>=3`, which a row without `n`
-                // fails too. One with several values fails `n<3` and passes
-                // this.
-                let missing = Predicate::not(Predicate::present(field.again()));
-                Predicate::some_of(vec![test, missing])
-            } else {
-                test
-            }
-        };
+        if loose_backslash(written) {
+            return refused(self);
+        }
         match of.sign {
-            Some(Sign::Eq) => equal(field, &value).written("="),
-            Some(Sign::Ne) => unequal(field, &value).written("!="),
-            Some(Sign::Lt) => order(Op::Lt),
-            Some(Sign::Le) => order(Op::Le),
-            Some(Sign::Gt) => order(Op::Gt),
-            Some(Sign::Ge) => order(Op::Ge),
+            Some(sign) => signed(field, sign, &value(written), self.negated),
             None => refused(self),
         }
     }
@@ -556,12 +537,12 @@ impl Lowering<'_> {
             .field
             .as_deref()
             .filter(|name| !super::read::is_when(name));
-        let (Some(field), Some(list)) = (
-            field.and_then(|name| self.compared_field(name, table)),
+        let (Some((name, field)), Some(list)) = (
+            field.and_then(|name| Some((name, self.compared_field(name, table)?))),
             &of.values,
         ) else {
             // At its place, so that a search in the list is kept.
-            let boxed = Term::boxed(Boxed::new("IN", Why::Unresolved, vec![Argument::Row]));
+            let boxed = Term::boxed(unread_list(of));
             return Predicate::truth(boxed.at(at.span, &at.via));
         };
         let mut texts = Vec::new();
@@ -570,24 +551,32 @@ impl Lowering<'_> {
         let mut rest = Vec::new();
         for (one, at) in list {
             let written = match one {
-                Given::Written(written) => written,
+                Given::Written(written) if !loose_backslash(written) => written,
                 Given::Macro(called) => {
-                    rest.push(self.unsure(macro_box(called, vec![Argument::Row])));
+                    // Two fields may ask the same macro, and each has its own answer.
+                    let args = vec![Argument::Row, Argument::Of(Term::text(name))];
+                    rest.push(self.unsure(macro_box(called, args)));
                     continue;
                 }
-                Given::Unread(written) => {
-                    rest.push(self.unread(written, at));
+                // A value that only Splunk can say of is one too.
+                Given::Written(written) | Given::Unread(written) => {
+                    let args = vec![
+                        Argument::Of(Term::text(written)),
+                        Argument::Row,
+                        Argument::Of(Term::text(name)),
+                    ];
+                    let boxed = Term::boxed(Boxed::new("search", Why::Unsupported, args));
+                    rest.push(Predicate::truth(boxed.at(at.span, &at.via)));
                     continue;
                 }
                 // A list holds no list.
                 Given::List => {
-                    let args = vec![Argument::Row];
-                    rest.push(self.unsure(Boxed::new("IN", Why::Unresolved, args)));
+                    rest.push(self.unsure(unread_list(of)));
                     continue;
                 }
             };
             match value(written) {
-                Value::Number(n) => numbers.push(n),
+                Value::Number(n, _) => numbers.push(n),
                 Value::Text(t) => texts.push(Term::text(&t)),
                 Value::Glob(g, _) if g != "*" => globs.push(Term::text(&g)),
                 other => rest.push(equal(field.again(), &other)),
@@ -658,7 +647,7 @@ impl Lowering<'_> {
                 Why::Dynamic,
                 vec![Argument::Of(Term::text(written)), Argument::Row],
             );
-            unknown.same_answer = Some(crate::words::Repeats::Run);
+            unknown.same_answer = Some(Repeats::Run);
             return Predicate::truth(Term::boxed(unknown).at(at.span, &at.via));
         }
         let limit = Limit::by(Who::Default, MOST_OF_A_SUBSEARCH);

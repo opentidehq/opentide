@@ -6,6 +6,7 @@
 
 #![expect(
     clippy::unwrap_used,
+    clippy::panic,
     reason = "a fixture that does not load fails the test"
 )]
 
@@ -14,13 +15,13 @@ use std::fs;
 use std::path::Path;
 
 use opentide_mir::{
-    Environment, Kernel, Lacks, Picks, RaisedAlert, Row, Value, as_text, evaluate, read, time,
-    to_json,
+    Answer, Answers, Environment, Kernel, Lacks, Picks, RaisedAlert, Row, Trace, Value, as_text,
+    evaluate, read, time, to_json,
 };
 use serde_json::{Value as Json, json};
 
 mod common;
-use common::{environment, trace};
+use common::{answered, environment, trace};
 
 /// "A list of one value is that value": which of the two it is, the fixtures
 /// don't say.
@@ -215,7 +216,14 @@ fn every_fixture_gives_what_the_specification_says() {
         for of in fixture["expect"].as_array().unwrap() {
             for pick in picks(base) {
                 let env = environment(base, &of["open"], pick);
-                let own = &fixture["module"];
+                let own = match answered(&fixture["module"], &of["open"], &base["open"]) {
+                    Ok(own) => own,
+                    Err(id) => {
+                        said.insert(format!("{name}: does not take the answer for {id}"));
+                        continue;
+                    }
+                };
+                let own = &own;
                 for (part, module) in [("rows", row_by_row(own)), ("alerts", Some(own.clone()))] {
                     let (Some(module), Some(want)) = (module, of.get(part)) else {
                         continue;
@@ -273,6 +281,433 @@ fn an_answer_that_names_no_tokenizer_does_not_fit() {
     assert_eq!(rows(&json!({"value": 3})), Err("fit cut".to_owned()));
 }
 
+/// "`evaluate` MUST refuse it by name": a pattern that is not read, wherever the
+/// module writes it, and also where no row reaches it.
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "a table of places and what each says"
+)]
+fn a_pattern_that_is_not_read_is_refused_where_no_row_reaches_it() {
+    let bad = r"\pL\pN";
+    let source = json!({"node": "source", "name": "events"});
+    // A filter that no row gets past.
+    let none = json!({"node": "filter", "input": source, "where": {"lit": false}});
+    let module = |main: Json| {
+        json!({"mir": "1.0", "language": "test", "profile": "test/1", "alert": null,
+            "plans": {"main": main}})
+    };
+    let test = |dialect: Json, values: Json| {
+        module(json!({"node": "filter", "input": none, "where": {
+            "test": {"field": "u"}, "op": "regex", "dialect": dialect, "case": "simple",
+            "span": "part", "missing": false, "values": [values],
+        }}))
+    };
+    let set = |term: Json| module(json!({"node": "map", "input": none, "set": [["v", term]]}));
+    let open = |of: Json| json!({"open": of, "id": "x", "reason": "nobody measured it"});
+    let constant = json!({"const": bad});
+    let replace = |dialect: Json, pattern: Json, first: bool| {
+        json!({"call": "replace", "dialect": dialect, "case": "simple", "first": first,
+            "args": [{"field": "u"}, pattern, {"const": ""}]})
+    };
+    let capture = json!({"call": "capture", "args": [{"field": "u"}], "pattern": bad,
+        "dialect": "rust", "case": "simple"});
+    let raised = |unit: &str, keys: Json| {
+        let mut of = module(none.clone());
+        of["alert"] = keys;
+        of["alert"]["schedule"] = json!({"every": "5m", "lookback": "2h"});
+        of["alert"]["unit"] = json!(unit);
+        of
+    };
+    let tried = [
+        ("a test", test(json!("rust"), constant.clone())),
+        (
+            "a candidate",
+            test(json!("rust"), open(json!([{"const": "a"}, constant]))),
+        ),
+        (
+            "a branch",
+            test(
+                json!("rust"),
+                json!({"choose": [[{"lit": false}, constant]], "else": {"const": "a"}}),
+            ),
+        ),
+        (
+            "a capture",
+            set(
+                json!({"call": "capture", "args": [{"field": "u"}], "pattern": bad,
+                "dialect": "rust", "case": "simple"}),
+            ),
+        ),
+        (
+            "a replacement",
+            set(
+                json!({"call": "replace", "dialect": "rust", "case": "simple", "first": false,
+                "args": [{"field": "u"}, constant, {"const": ""}]}),
+            ),
+        ),
+        (
+            "before a box",
+            module(json!({"node": "filter",
+                "input": {"node": "filter", "input": source, "where": {"test": {
+                    "box": "unknown", "why": "closed", "args": [],
+                    "reads": "args", "on_failure": "missing", "same_answer": "always",
+                }, "op": "eq", "values": [{"const": true}], "missing": false}},
+                "where": {"test": {"field": "u"}, "op": "regex", "dialect": "rust",
+                    "case": "simple", "span": "part", "missing": false,
+                    "values": [constant]}})),
+        ),
+        (
+            "the else of a branch",
+            test(
+                json!("rust"),
+                json!({"choose": [[{"lit": false}, {"const": "a"}]], "else": constant}),
+            ),
+        ),
+        (
+            "a constant list",
+            test(json!("rust"), json!({"const": ["a", bad]})),
+        ),
+        (
+            "a list of one in a list",
+            test(json!("rust"), json!({"const": ["a", [bad]]})),
+        ),
+        (
+            "a replacement by a list of one",
+            set(replace(json!("rust"), json!({"const": [bad]}), false)),
+        ),
+        (
+            "the payload",
+            raised("row", json!({"payload": [["v", capture]]})),
+        ),
+        (
+            "a group_by",
+            raised("group", json!({"group_by": [capture]})),
+        ),
+    ];
+    let trace = trace(&json!({"now": "2026-01-01T12:00:00Z", "events": [{
+        "id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"u": "a"},
+    }]}));
+    let answered = |module: &Json, answer: Option<&str>| {
+        let module = read(&module.to_string()).unwrap_or_else(|why| {
+            let why: Vec<String> = why.iter().map(|p| format!("{p:?}")).collect();
+            panic!("{why:?}: {module}")
+        });
+        let mut env = environment(&json!({}), &json!({}), Picks::First);
+        if let Some(of) = answer {
+            let of = Answer::Is(Value::Str(of.to_owned()));
+            env.open.push(("x".to_owned(), of));
+        }
+        let said = evaluate(&module, &trace, &env).map(drop);
+        said.map_err(|what| lacks(&what))
+    };
+    let said = |module: &Json| answered(module, None);
+    for (place, module) in tried {
+        assert_eq!(said(&module), Err(format!("pattern {bad}")), "{place}");
+    }
+    // A tokenizer is a pattern of `pcre`, read also where no test cuts by it.
+    let mut own = module(none.clone());
+    own["tokenizers"] = json!({"own": "("});
+    assert_eq!(said(&own), Err("pattern (".to_owned()));
+    // With no dialect the pattern means nothing yet, and no row asks for one.
+    assert_eq!(said(&test(open(json!("any")), constant)), Ok(()));
+    // An answer to an open pattern is read as one.
+    let any = open(json!("any"));
+    for module in [
+        test(json!("rust"), any.clone()),
+        set(replace(json!("rust"), any, false)),
+    ] {
+        assert_eq!(answered(&module, Some(bad)), Err(format!("pattern {bad}")));
+        assert_eq!(answered(&module, Some("a")), Ok(()));
+    }
+    // The flags and what is asked of a pattern say whether it is read.
+    let flagged = |dialect: &str, flags: &str, pattern: &str| {
+        let mut of = test(json!(dialect), json!({"const": pattern}));
+        of["plans"]["main"]["where"]["flags"] = json!(flags);
+        of
+    };
+    let found = |all: bool, group: Json| {
+        set(
+            json!({"call": "capture", "args": [{"field": "u"}], "pattern": "(a)",
+            "dialect": "oniguruma", "case": "simple", "all": all, "group": group}),
+        )
+    };
+    let oniguruma = |first: bool| set(replace(json!("oniguruma"), json!({"const": "a"}), first));
+    let several = set(replace(json!("rust"), json!({"const": [bad, "a"]}), false));
+    let read_so = [
+        (
+            "a flag that its engine has not",
+            flagged("re2", "x", "a"),
+            Some("a"),
+        ),
+        ("a comment", flagged("rust", "x", "a # ("), None),
+        ("no comment", flagged("rust", "", "a # ("), Some("a # (")),
+        ("every match", found(true, json!(1)), Some("(a)")),
+        ("the first match", found(false, json!(1)), None),
+        ("every match by name", found(true, json!("named")), None),
+        ("each replaced", oniguruma(false), Some("a")),
+        ("one replaced", oniguruma(true), None),
+        ("a list of several, which is no pattern", several, None),
+    ];
+    for (place, module, unread) in read_so {
+        let want = unread.map_or(Ok(()), |of| Err(format!("pattern {of}")));
+        assert_eq!(said(&module), want, "{place}");
+    }
+}
+
+/// What puts a value into a trace or an environment.
+type Give<'a> = &'a dyn Fn(&mut Trace, &mut Environment);
+
+/// "No value is an infinity", and a NaN is no number: a double that the trace
+/// or the environment gives as one of them is refused, wherever it stands.
+#[test]
+fn a_double_that_is_no_number_is_refused_wherever_it_is_given() {
+    let module = json!({"mir": "1.0", "language": "test", "profile": "test/1", "alert": null,
+        "plans": {"main": {"node": "source", "name": "events"}}});
+    let module = read(&module.to_string()).unwrap();
+    let row = |of: Value| vec![("n".to_owned(), of)];
+    let answers = |cases, otherwise| ("score".to_owned(), Answers { cases, otherwise });
+    let said = |give: Give| {
+        let mut trace = trace(&json!({"now": "2026-01-01T12:00:00Z", "events": [{
+            "id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {},
+        }]}));
+        let mut env = environment(&json!({}), &json!({}), Picks::First);
+        give(&mut trace, &mut env);
+        let said = evaluate(&module, &trace, &env).map(drop);
+        said.map_err(|what| lacks(&what))
+    };
+    assert_eq!(said(&|_, _| ()), Ok(()));
+    for bits in [f64::NAN.to_bits(), f64::INFINITY.to_bits()] {
+        let of = || Value::Real(bits);
+        let tried: [(&str, Give); 7] = [
+            ("an event's field", &|t, _| t.events[0].fields = row(of())),
+            ("inside one", &|t, _| {
+                let listed = Value::List(vec![Value::Map(row(of()))]);
+                t.events[0].fields = row(listed);
+            }),
+            ("a table", &|_, env| {
+                env.references.push(("t".to_owned(), vec![row(of())]));
+            }),
+            ("an answer", &|_, env| {
+                env.open.push(("x".to_owned(), Answer::Is(of())));
+            }),
+            ("a box's answer", &|_, env| {
+                env.boxes.push(answers(vec![], Some(of())));
+            }),
+            ("a box's case", &|_, env| {
+                env.boxes.push(answers(vec![(vec![], of())], None));
+            }),
+            ("a box's arguments", &|_, env| {
+                let case = (vec![of()], Value::Missing);
+                env.boxes.push(answers(vec![case], None));
+            }),
+        ];
+        for (place, give) in tried {
+            assert_eq!(said(give), Err("range".to_owned()), "{place}");
+        }
+    }
+}
+
+/// A module with an open `any` of the id `x` in each place that a typed answer
+/// is tried in.
+#[expect(clippy::too_many_lines, reason = "a table of places")]
+fn places() -> [(&'static str, Json); 19] {
+    let open = json!({"open": "any", "id": "x", "reason": "nobody measured it"});
+    let source = json!({"node": "source", "name": "events"});
+    let order = json!([{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}]);
+    let module = |main: Json, alert: Json| {
+        json!({"mir": "1.0", "language": "test", "profile": "test/1",
+            "plans": {"main": main}, "alert": alert})
+    };
+    let of = |main: Json| module(main, Json::Null);
+    let rule = |schedule: Json, cap: Json| {
+        let mut alert = json!({"schedule": schedule, "unit": "row"});
+        if !cap.is_null() {
+            alert["cap"] = cap;
+        }
+        module(source.clone(), alert)
+    };
+    let timing = |key: &str| {
+        let mut of = json!({"every": "5m", "lookback": "2h"});
+        of[key] = open.clone();
+        rule(of, Json::Null)
+    };
+    let hop = |key: &str| {
+        let mut of = json!({"node": "hop", "input": source, "time": {"field": "$time"},
+            "size": "10m", "step": "5m", "partial": "drop", "as": ["from", "to"]});
+        of[key] = open.clone();
+        module(of, Json::Null)
+    };
+    let step = |name: &str| {
+        json!({"name": name, "by": [], "input": {
+            "node": "filter", "input": source,
+            "where": {"test": {"field": "who"}, "op": "eq", "values": [{"const": name}],
+                "missing": false},
+        }})
+    };
+    let sequence = |within: &Json, settled: Json, times: Json| {
+        let mut first = step("a");
+        first["times"] = times;
+        let mut last = step("b");
+        last["forbid"] = json!(true);
+        of(
+            json!({"node": "sequence", "steps": [first, last], "order": order, "ties": "pick",
+            "within": within, "edge": "stays", "settled": settled, "missing_key": "drop",
+            "pick": "every"}),
+        )
+    };
+    let value = |term: Json| of(json!({"node": "map", "input": source, "set": [["v", term]]}));
+    let cap = json!({"n": 1, "per": open, "order": order, "past": "drop"});
+    let picked = |key: &str, others: Json| {
+        let mut module = sequence(&Json::Null, json!(false), json!(1));
+        for (name, value) in others.as_object().unwrap() {
+            module["plans"]["main"][name] = value.clone();
+        }
+        module["plans"]["main"][key] = open.clone();
+        module
+    };
+    let mut guarded = rule(json!({"every": "5m", "lookback": "2h"}), Json::Null);
+    guarded["alert"]["guardrails"] = json!([{"n": 1, "per": open}]);
+    [
+        (
+            "max_span",
+            of(
+                json!({"node": "session", "input": source, "partition": [], "order": order,
+                "time": {"field": "$time"}, "as": "s", "first": "s", "max_gap": "1h",
+                "max_span": open, "edge": "stays"}),
+            ),
+        ),
+        ("pick", picked("pick", json!({"in_order": false}))),
+        ("in_order", picked("in_order", json!({"pick": "pending"}))),
+        ("reuse", picked("reuse", json!({"pick": "pending"}))),
+        ("guardrail", guarded),
+        ("within", sequence(&open, json!(false), json!(1))),
+        ("settled", sequence(&Json::Null, open.clone(), json!(1))),
+        ("times", sequence(&Json::Null, json!(false), open.clone())),
+        (
+            "max_gap",
+            of(
+                json!({"node": "session", "input": source, "partition": [], "order": order,
+                "time": {"field": "$time"}, "as": "s", "first": "s", "max_gap": open,
+                "edge": "stays"}),
+            ),
+        ),
+        (
+            "fill",
+            of(
+                json!({"node": "fill", "input": source, "keys": [], "axis": "n",
+                "from": {"const": 0}, "to": {"const": 8}, "step": open, "set": [],
+                "on_empty": "row"}),
+            ),
+        ),
+        ("lookback", timing("lookback")),
+        ("every", timing("every")),
+        ("snap", timing("snap")),
+        ("size", hop("size")),
+        ("step", hop("step")),
+        ("per", rule(json!({"every": "5m", "lookback": "2h"}), cap)),
+        (
+            "width",
+            value(json!({"call": "bin", "args": [{"field": "n"}], "width": open})),
+        ),
+        ("term", value(open.clone())),
+        (
+            "predicate",
+            of(json!({"node": "filter", "input": source, "where": open})),
+        ),
+    ]
+}
+
+/// "An evaluator MUST refuse any other": an answer that is given typed is one
+/// that its key takes, or it does not fit.
+#[test]
+fn a_typed_answer_that_its_key_does_not_take_does_not_fit() {
+    const SECOND: i64 = 1_000_000_000;
+    let lasts = |n: i64| Answer::Is(Value::Duration(n * SECOND));
+    let is = Answer::Is;
+    let text = || is(Value::Str("1h".to_owned()));
+    let tried = [
+        ("within", lasts(-1), false),
+        ("within", lasts(0), true),
+        ("within", text(), false),
+        ("settled", is(Value::Bool(true)), false),
+        ("settled", is(Value::Bool(false)), true),
+        ("times", is(Value::Int(0)), false),
+        ("times", is(Value::Int(1)), true),
+        ("max_gap", lasts(-1), false),
+        ("max_gap", lasts(0), true),
+        ("max_gap", is(Value::Int(-1)), false),
+        ("max_gap", is(Value::Int(0)), true),
+        ("max_gap", is(Value::Real((-0.0_f64).to_bits())), true),
+        ("max_gap", text(), false),
+        ("max_gap", is(Value::Missing), false),
+        ("fill", is(Value::Int(0)), false),
+        ("fill", is(Value::Int(2)), true),
+        ("max_span", lasts(-1), false),
+        ("max_span", lasts(0), true),
+        ("max_span", is(Value::Int(-1)), false),
+        ("max_span", is(Value::Int(0)), true),
+        ("max_span", text(), false),
+        ("pick", is(Value::Str("pending".to_owned())), false),
+        ("pick", is(Value::Str("every".to_owned())), true),
+        ("in_order", is(Value::Bool(false)), false),
+        ("in_order", is(Value::Bool(true)), true),
+        ("reuse", is(Value::Bool(true)), false),
+        ("reuse", is(Value::Bool(false)), true),
+        ("guardrail", lasts(-1), false),
+        ("guardrail", lasts(0), false),
+        ("guardrail", lasts(60), true),
+        ("lookback", lasts(-1), false),
+        ("lookback", lasts(0), true),
+        ("every", lasts(-1), false),
+        ("every", lasts(0), false),
+        ("every", lasts(60), true),
+        ("snap", lasts(-1), false),
+        ("snap", lasts(0), false),
+        ("size", lasts(-1), false),
+        ("size", lasts(0), false),
+        ("size", lasts(60), true),
+        ("step", lasts(-1), false),
+        ("step", lasts(0), false),
+        ("per", lasts(-1), false),
+        ("per", lasts(0), false),
+        ("per", lasts(60), true),
+        ("width", is(Value::Int(-2)), true),
+        ("width", is(Value::Int(0)), true),
+        ("width", is(Value::Bool(true)), false),
+        ("term", is(Value::Bool(true)), true),
+        ("term", Answer::Nth(0), false),
+        ("predicate", is(Value::Bool(true)), false),
+        ("predicate", Answer::Nth(0), false),
+    ];
+    let places = places();
+    let trace = trace(&json!({"now": "2026-01-01T12:00:00Z", "events": [{
+        "id": "a", "source": "events", "time": "2026-01-01T11:00:00Z",
+        "fields": {"who": "a", "n": 7},
+    }]}));
+    for (place, answer, fits) in tried {
+        let (_, module) = places.iter().find(|(name, _)| *name == place).unwrap();
+        let module = read(&module.to_string()).unwrap_or_else(|why| {
+            let why: Vec<String> = why.iter().map(|p| format!("{p:?}")).collect();
+            panic!("{place}: {why:?}")
+        });
+        let mut env = environment(&json!({}), &json!({}), Picks::First);
+        let told = match &answer {
+            Answer::Is(v) => as_text(v).unwrap_or_default(),
+            Answer::Nth(n) => format!("candidate {n}"),
+        };
+        env.open.push(("x".to_owned(), answer));
+        let said = evaluate(&module, &trace, &env).map(drop);
+        let said = said.map_err(|what| lacks(&what));
+        let want = if fits {
+            Ok(())
+        } else {
+            Err("fit x".to_owned())
+        };
+        assert_eq!(said, want, "{place}: {told}");
+    }
+}
+
 /// "A `group` shows a whole number that fits an `int` as that `int`, also
 /// inside a list or a map. […] A `payload` shows its values the same way."
 #[test]
@@ -308,6 +743,62 @@ fn a_group_and_a_payload_show_whole_numbers_as_ints() {
     let group = json!({"main": {"node": "group", "input": source, "keys": keys,
         "aggs": [], "missing_key": "same"}});
     assert_eq!(shows("row", group), want);
+}
+
+/// What a box over the events gives, where no fixture of the specification says
+/// it: what is wrong with `want` as its rows.
+fn boxed(node: Json, events: Json, answers: Json, want: &Json) -> Option<String> {
+    let module = json!({"mir": "1.0", "language": "test", "profile": "test/1",
+        "plans": {"main": node}, "alert": null});
+    let fixture = json!({"trace": {"now": "2026-01-01T12:00:00Z", "events": events}});
+    let env = environment(
+        &json!({"boxes": {"score": answers}}),
+        &json!({}),
+        Picks::First,
+    );
+    wrong(&module, &fixture, want, true, &env)
+}
+
+/// An event with these columns.
+fn event(id: &str, fields: Json) -> Json {
+    json!({"id": id, "source": "events", "time": "2026-01-01T11:00:00Z", "fields": fields})
+}
+
+/// "A row keeps its columns and its events and gains `sets`, of which one that
+/// the answer lacks is `missing`, and `some` may leave rows out."
+#[test]
+fn a_box_over_some_rows_leaves_missing_what_the_answer_lacks() {
+    let node = json!({"node": "box", "box": "score", "why": "closed", "rows": "some",
+        "args": [{"field": "a"}], "sets": ["n", "risk"],
+        "inputs": [{"node": "source", "name": "events"}]});
+    let events = json!([
+        event("e1", json!({"a": 1, "n": 2})),
+        event("e2", json!({"a": 2, "n": 3})),
+    ]);
+    // `a` is not in `sets`, so the answer's is not in the table.
+    let answers = json!({"cases": [{"args": [1], "gives": {"risk": 9, "a": 7}}], "else": null});
+    let want = json!([{"events": ["e1"], "columns": {"a": 1, "risk": 9}}]);
+    assert_eq!(boxed(node, events, answers, &want), None);
+}
+
+/// "An answer's other columns are not in the table, except with `rows: any`
+/// those that a row of its inputs has."
+#[test]
+fn a_box_over_a_table_keeps_the_columns_that_a_row_of_its_input_has() {
+    // `gone` is `null` in the events and `hollow` is set to what no row has, so
+    // no row has either of them.
+    let node = json!({"node": "box", "box": "score", "why": "closed", "rows": "any",
+        "sets": ["risk"],
+        "inputs": [{"node": "map", "input": {"node": "source", "name": "events"},
+            "set": [["hollow", {"field": "nothing"}]]}]});
+    let events = json!([
+        event("e1", json!({"a": 1, "gone": null})),
+        event("e2", json!({"b": 2, "gone": null})),
+    ]);
+    let answers =
+        json!({"else": [{"risk": 9, "a": 5, "b": 6, "gone": 7, "hollow": 8, "other": 3}]});
+    let want = json!([{"events": ["e1", "e2"], "columns": {"a": 5, "b": 6, "risk": 9}}]);
+    assert_eq!(boxed(node, events, answers, &want), None);
 }
 
 /// What a `sequence` finds, where no fixture of the specification says it. Each

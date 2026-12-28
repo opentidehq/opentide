@@ -977,6 +977,20 @@ pub open spec fn is_made_of_group(
         }
 }
 
+/// Whether some row has a key that the result shows as this one.
+pub open spec fn has_row(
+    s: Setting,
+    k: Known,
+    once: bool,
+    before: Seq<Row>,
+    keys: Seq<Named>,
+    of: Seq<Value>,
+) -> bool {
+    exists|i: int, v: Seq<Value>|
+        0 <= i < before.len() && #[trigger] is_in_group(s, k, once, before[i].row, keys, v) && of
+            == as_numbers(v)
+}
+
 /// Whether a result has one row for each group: every row that has a key is in one of
 /// them, no two are of one key, and none is empty. With no fields to group by, all rows
 /// are one group, and of no rows there may be one: "no page says whether an aggregation
@@ -1024,15 +1038,14 @@ pub open spec fn is_grouped_by(
                 }
             } else {
                 forall|g: int|
-                    0 <= g < found.len() ==> exists|i: int, v: Seq<Value>|
-                        0 <= i < before.len() && #[trigger] is_in_group(
-                            s,
-                            k,
-                            of.group is None,
-                            before[i].row,
-                            keys,
-                            v,
-                        ) && #[trigger] found[g] == as_numbers(v)
+                    0 <= g < found.len() ==> #[trigger] has_row(
+                        s,
+                        k,
+                        of.group is None,
+                        before,
+                        keys,
+                        found[g],
+                    )
             }
         }
 }
@@ -1265,9 +1278,13 @@ pub open spec fn is_first(s: Setting, k: Known, n: nat, before: Seq<Row>, after:
 /// them is not said.
 pub open spec fn is_boxed(s: Setting, at: ByteSpan, before: Seq<Row>, out: Seq<Row>) -> bool {
     exists|ask: Ask| #[trigger]
-        is_asked_of(s, ask, at, before) && (said_of_all(reply(s.env, ask), ask.inputs) matches Ok(
-            found,
-        ) && found.map_values(|one: Tuple| one.row) == out.map_values(|one: Row| one.row))
+        is_asked_of(s, ask, at, before) && (said_of_all(
+            reply(s.env, ask),
+            None,
+            ask.inputs,
+        ) matches Ok(found) && found.map_values(|one: Tuple| one.row) == out.map_values(
+            |one: Row| one.row,
+        ))
 }
 
 /// Whether a box is asked for this form of these rows. A form that nobody can compute

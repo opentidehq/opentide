@@ -874,6 +874,7 @@ pub proof fn lemma_own_hidden(n: nat)
 }
 
 /// A row with the columns that the terms set is one with the extractions.
+#[verifier::spinoff_prover]
 pub proof fn lemma_row_widened(
     q: Asked,
     k: Known,
