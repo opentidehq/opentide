@@ -7,7 +7,9 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::exact::{RealFunction, real_function};
+pub use crate::exact::RealFunction;
+#[cfg(verus_keep_ghost)]
+use crate::exact::real_function;
 #[cfg(verus_keep_ghost)]
 use crate::json::{as_text, shortest_digits, shortest_point};
 #[cfg(verus_keep_ghost)]

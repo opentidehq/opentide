@@ -768,7 +768,7 @@ pub(crate) fn spot(x: &Ratio, bits: u32) -> Option<Spot> {
     let Spot {
         across, up, off, ..
     } = s;
-    let r = Spot {
+    let wider = Spot {
         across,
         up,
         off: off.plus(&far),
@@ -781,9 +781,9 @@ pub(crate) fn spot(x: &Ratio, bits: u32) -> Option<Spot> {
             k as nat, scale as nat, whole.is() as int, some,
         );
         assert(repeated(from, two_to(k as nat)) == turned(at, k as nat));
-        lemma_wider(at, k as nat, s, r, far.is() as int);
+        lemma_wider(at, k as nat, s, wider, far.is() as int);
     }
-    Some(r)
+    Some(wider)
 }
 
 verus! {
