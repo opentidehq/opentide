@@ -729,10 +729,13 @@ pub open spec fn is_lost_or(term: Term) -> bool {
 }
 
 /// A branch of an `or` that Elasticsearch may simplify away, or out of the `or`: an
-/// `and` (a part every branch has is taken out of it), a branch that reads no field,
-/// or one that reads an optional field that is no key (which may be no field at all).
+/// `and` (a part every branch has is taken out of it) or `not` of an `or`, which is one
+/// (`k == "x" or not (k == "y" or true)` is asked as `k == "x"`, measured), a branch that
+/// reads no field, or one that reads an optional field that is no key (which may be no
+/// field at all).
 pub open spec fn is_folded(branch: Expr, keys: Seq<Text>) -> bool {
     ||| bare(branch).0.says is And && !bare(branch).1
+    ||| bare(branch).0.says is Or && bare(branch).1
     ||| fields_of(branch).len() == 0
     ||| reads_unmapped(bare(branch).0, keys)
 }

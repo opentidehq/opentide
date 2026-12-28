@@ -5,6 +5,7 @@ use opentide_eql::reading::{Expr, How, Says, Sign};
 use opentide_semantics::value::Text;
 use vstd::prelude::*;
 
+use super::super::condition::{Settled, settled};
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::steps::{
     alike, all_alike, all_same, bare, equate_in, equates, fields_after, fields_in, fields_of,
@@ -22,7 +23,7 @@ use opentide_eql::reading::parts_of as parts_in;
 
 /// Whether an `or` stays in a part that names a key. That is `holds_or`, but where
 /// Elasticsearch may first fold a branch away, which the meaning leaves open: there a branch
-/// that is written never to be true is left out, as measured on `k == "x" or false`.
+/// that is written never to be true is left out, as measured on `k == "x" or 1 == 2`.
 #[verus_spec(r =>
     requires
         fields_of(bare(*part).0).len() > 0,
@@ -55,7 +56,8 @@ pub(super) fn stays_in(part: &Expr) -> bool {
     stays_or(part)
 }
 
-/// Whether a branch is an `and` or reads no field, which Elasticsearch may fold away.
+/// Whether a branch is an `and`, `not` of an `or`, or reads no field, which Elasticsearch may
+/// fold away.
 #[verus_spec(r =>
     ensures
         r ==> exists|i: int|
@@ -70,7 +72,12 @@ fn some_folded(branches: &[Expr]) -> bool {
     ))]
     while n < branches.len() {
         let (core, negated) = bare_of(&branches[n]);
-        if (matches!(core.says, Says::And(_)) && !negated) || names_no_field(&branches[n]) {
+        let is_and = match &core.says {
+            Says::And(_) => !negated,
+            Says::Or(_) => negated,
+            _ => false,
+        };
+        if is_and || names_no_field(&branches[n]) {
             proof! { assert(is_folded_anywhere(branches@[n as int])); }
             return true;
         }
@@ -123,7 +130,7 @@ fn all_never_or_equate(branches: &Vec<Expr>, of: &Expr, sort: u8) -> bool {
 }
 
 /// Whether a condition, or where it is `negated` its negation, is written never to be true:
-/// `false`, and what `not`, `and` and `or` make of it.
+/// `false` or `1 == 2`, and what `not`, `and` and `or` make of it.
 // unproved(vendor): what Elasticsearch folds away before it asks is its own rule, which
 // tests/cases/eql.json holds where it is measured
 #[verus_spec(
@@ -131,7 +138,6 @@ fn all_never_or_equate(branches: &Vec<Expr>, of: &Expr, sort: u8) -> bool {
 )]
 fn never(e: &Expr, negated: bool) -> bool {
     match &e.says {
-        Says::Bool(value) => *value == negated,
         Says::Not(x) => never(x, !negated),
         Says::And(of) | Says::Or(of) => {
             let needs_all = matches!(e.says, Says::Or(_)) != negated;
@@ -154,7 +160,7 @@ fn never(e: &Expr, negated: bool) -> bool {
             }
             needs_all
         }
-        _ => false,
+        _ => matches!(settled(e), Settled::Is(value) if value == negated),
     }
 }
 
@@ -601,7 +607,9 @@ verus! {
 
 /// A branch that Elasticsearch may fold away whatever the keys are.
 spec fn is_folded_anywhere(branch: Expr) -> bool {
-    bare(branch).0.says is And && !bare(branch).1 || fields_of(branch).len() == 0
+    ||| bare(branch).0.says is And && !bare(branch).1
+    ||| bare(branch).0.says is Or && bare(branch).1
+    ||| fields_of(branch).len() == 0
 }
 
 /// What `first_asked` finds.

@@ -811,8 +811,6 @@ mod tests {
             assert!(asked(part), "{part}");
         }
         for part in [
-            "k == \"x\" or not (k == \"y\" or true)",
-            "not (k == \"x\" or not (k == \"y\" or true))",
             "k in~ (\"x*\") or k like~ \"x*\"",
             "not (k == 1 and (concat(\"a\") == \"x\" or concat(\"a\") == \"y\"))",
             "k : 1",
@@ -820,7 +818,6 @@ mod tests {
             "k like~ (1, 1)",
             "k : (null, null) or k == \"x\"",
             "k in~ (1, 1) or k like~ (1, 1)",
-            "k == \"x\" or 1 == 2",
         ] {
             assert!(!asked(part), "{part}");
         }
@@ -829,6 +826,12 @@ mod tests {
     #[test]
     fn a_branch_written_never_to_be_true_is_left_out() {
         assert!(asked("k == \"x\" or false"));
+        assert!(asked("k == \"x\" or 1 == 2"));
+        assert!(asked("k == \"x\" or (k == \"y\" and 1 == 2)"));
+        assert!(asked("k == \"x\" or not (\"a\" == \"a\")"));
+        assert!(asked("k == \"x\" or not (k == \"y\" or true)"));
+        assert!(asked("not (k == \"x\" or not (k == \"y\" or true))"));
+        assert!(!asked("k == \"x\" or 1 == 1"));
         assert!(asked("k == \"x\" or (k == \"y\" and false)"));
         assert!(asked("k == \"x\" or (not true and k == \"y\")"));
         assert!(!asked("k == \"x\" or true"));
