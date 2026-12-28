@@ -100,6 +100,8 @@ pub(super) struct Compare {
 /// `field IN (…)`.
 #[verus_verify]
 pub(super) struct Among {
+    /// The whole term, as it is written.
+    pub(super) text: String,
     /// The field, where there is one.
     pub(super) field: Option<String>,
     /// The values; none where a macro stands for the list.

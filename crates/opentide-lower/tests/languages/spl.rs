@@ -247,6 +247,39 @@ fn a_term_that_may_be_a_phrase_is_a_box_where_it_is_none() {
     assert!(after.contains("\"unsupported\""), "{after}");
 }
 
+/// What only Splunk can say is asked by what is written, so two different parts never share an answer:
+/// `tag::a IN (x) NOT tag::b IN (x)` would find nothing.
+#[test]
+fn two_boxes_of_different_parts_are_asked_apart() {
+    let module = |query: &str| {
+        let lowered = lower(query, &Context::default()).unwrap();
+        lowered.module.write()
+    };
+    let lists = module("index=a a* IN (x) NOT b* IN (x)");
+    for part in ["a* IN (x)", "b* IN (x)"] {
+        assert!(
+            lists.contains(&format!("{{\"const\":\"{part}\"}}")),
+            "{lists}"
+        );
+    }
+    let macros = module("index=a a IN (`m`) NOT b IN (`m`)");
+    for field in ["a", "b"] {
+        assert!(
+            macros.contains(&format!("{{\"const\":\"{field}\"}}")),
+            "{macros}"
+        );
+    }
+    let searches = module("index=a a IN ([ search index=b ]) NOT b IN ([ search index=b ])");
+    for field in ["a", "b"] {
+        assert!(
+            searches.contains(&format!("{{\"const\":\"{field}\"}}")),
+            "{searches}"
+        );
+    }
+    let words = module("index=a CASE(x*y) NOT x*y");
+    assert!(words.contains("{\"const\":\"CASE\"}"), "{words}");
+}
+
 /// The older words, a sign that is not `=`, `IN`, a group and a subsearch set the window: nothing of it
 /// is stated, not even by an `earliest` beside them, and none of them is a field. The terms stay.
 #[test]

@@ -267,6 +267,7 @@ fn among(of: &Node, places: &Places<'_>) -> Among {
         values.collect()
     });
     Among {
+        text: text(of),
         field: child(of, K::FIELD_REF).map(|f| name(&f)),
         values,
     }

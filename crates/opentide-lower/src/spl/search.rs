@@ -1,6 +1,7 @@
 //! The terms of `search`: tests of fields, words of the event, subsearches.
 
 use super::Lowering;
+use super::cuts;
 use super::expression::{is, macro_box};
 use super::plain::{
     Among, Asked, Asks, At, Compare, Directive, Given, Pipeline, Search, Sign, When,
@@ -58,26 +59,13 @@ enum Cut {
 }
 
 impl Cut {
+    /// What the module calls it, and the pattern of one word.
     // unproved(pending #5244)
-    fn name(self) -> &'static str {
+    fn tokenizer(self) -> (&'static str, &'static str) {
         match self {
-            Self::Written => "spl::word",
-            Self::Indexed => "spl::indexed",
-            Self::Term => "spl::term",
-        }
-    }
-
-    /// The pattern of one word.
-    // unproved(pending #5244)
-    fn pattern(self) -> String {
-        let word = "0-9A-Za-z^`~";
-        let codes = format!("(?i:{})", CODES.join("|"));
-        match self {
-            Self::Written => format!("[{word}]+"),
-            Self::Indexed => format!("{codes}|[{word}]+"),
-            Self::Term => format!(
-                r"(?:{codes}(?=[{word}]))?(?:(?!{codes}|--)[{word}/:=@.$#%\\_-])+|{codes}|--"
-            ),
+            Self::Written => (cuts::WRITTEN_NAME, cuts::WRITTEN),
+            Self::Indexed => (cuts::INDEXED_NAME, cuts::INDEXED),
+            Self::Term => (cuts::TERM_NAME, cuts::TERM),
         }
     }
 }
@@ -168,6 +156,13 @@ fn is_network(of: &str) -> bool {
                 .is_ok_and(|n| n <= if a.is_ipv4() { 32 } else { 128 })
         })
     })
+}
+
+/// An `IN` whose list, or whose field, is not known here.
+// unproved(pending #5244)
+fn unread_list(of: &Among) -> Boxed {
+    let args = vec![Argument::Of(Term::text(&of.text)), Argument::Row];
+    Boxed::new("IN", Why::Unresolved, args)
 }
 
 fn any_case() -> Choice<Case> {
@@ -446,14 +441,14 @@ impl Lowering<'_> {
         // Splunk writes these two as others in its index, and a `*` between two
         // letters crosses words nobody lists.
         if inner.contains('*') || (start && end) && inner.chars().any(char::is_whitespace) {
-            let mut name = Boxed::new(
-                "search",
-                Why::Unsupported,
-                vec![
-                    Argument::Of(table.read("_raw")),
-                    Argument::Of(Term::text(of)),
-                ],
-            );
+            let mut args = vec![
+                Argument::Of(table.read("_raw")),
+                Argument::Of(Term::text(of)),
+            ];
+            if matches!(case, Case::Exact) {
+                args.push(Argument::Of(Term::text("CASE")));
+            }
+            let mut name = Boxed::new("search", Why::Unsupported, args);
             name.reads = Some(crate::words::Depends::Args);
             name.same_answer = Some(crate::words::Repeats::Always);
             return self.unsure(name);
@@ -479,10 +474,11 @@ impl Lowering<'_> {
         } else {
             Cut::Written
         };
-        self.session.tokenizer(cut.name(), &cut.pattern());
+        let (name, pattern) = cut.tokenizer();
+        self.session.tokenizer(name, pattern);
         is(
             table.read("_raw"),
-            Op::Word(Choice::of(case), Choice::of(cut.name()), part),
+            Op::Word(Choice::of(case), Choice::of(name), part),
             Term::text(inner),
         )
     }
@@ -556,12 +552,12 @@ impl Lowering<'_> {
             .field
             .as_deref()
             .filter(|name| !super::read::is_when(name));
-        let (Some(field), Some(list)) = (
-            field.and_then(|name| self.compared_field(name, table)),
+        let (Some((name, field)), Some(list)) = (
+            field.and_then(|name| Some((name, self.compared_field(name, table)?))),
             &of.values,
         ) else {
             // At its place, so that a search in the list is kept.
-            let boxed = Term::boxed(Boxed::new("IN", Why::Unresolved, vec![Argument::Row]));
+            let boxed = Term::boxed(unread_list(of));
             return Predicate::truth(boxed.at(at.span, &at.via));
         };
         let mut texts = Vec::new();
@@ -572,17 +568,24 @@ impl Lowering<'_> {
             let written = match one {
                 Given::Written(written) => written,
                 Given::Macro(called) => {
-                    rest.push(self.unsure(macro_box(called, vec![Argument::Row])));
+                    // Two fields may ask the same macro, and each has its own answer.
+                    let args = vec![Argument::Row, Argument::Of(Term::text(name))];
+                    rest.push(self.unsure(macro_box(called, args)));
                     continue;
                 }
                 Given::Unread(written) => {
-                    rest.push(self.unread(written, at));
+                    let args = vec![
+                        Argument::Of(Term::text(written)),
+                        Argument::Row,
+                        Argument::Of(Term::text(name)),
+                    ];
+                    let boxed = Term::boxed(Boxed::new("search", Why::Unsupported, args));
+                    rest.push(Predicate::truth(boxed.at(at.span, &at.via)));
                     continue;
                 }
                 // A list holds no list.
                 Given::List => {
-                    let args = vec![Argument::Row];
-                    rest.push(self.unsure(Boxed::new("IN", Why::Unresolved, args)));
+                    rest.push(self.unsure(unread_list(of)));
                     continue;
                 }
             };
