@@ -412,7 +412,9 @@ pub open spec fn joined_type(a: Ty, b: Ty) -> Ty {
 }
 
 /// The type of a literal number: `integer` where it has 32 bits, `long` and
-/// `unsigned_long` where it has 64, else `double`.
+/// `unsigned_long` where it has 64, else `double` (`visitIntegerValue` of
+/// `ExpressionBuilder.java`). A `-` before it is an operator, so `-2147483648`
+/// is a `long`.
 pub open spec fn number_literal_type(s: Text) -> Ty {
     if s.len() > 0 && leading(s) == s.len() && digits_value(s) <= 0x7fff_ffff {
         Ty::Int
@@ -1470,7 +1472,8 @@ pub open spec fn in_column(q: Asked, v: Value, values: Seq<Value>) -> Truth {
 
 // Arithmetic -------------------------------------------------------------------------
 /// "`integer` has 32 bits, and a result past its type is null." 64 bits are all
-/// a value has.
+/// a value has. So a sum, difference, product or `-x` past its type is null
+/// (`addExact`, `negateExact` and the like in `Add.java`, `Mul.java`, `Neg.java`).
 pub open spec fn narrow(t: Ty, v: Value) -> Value {
     match v {
         Value::Int(n) => if t is Int && !(-0x8000_0000 <= n <= 0x7fff_ffff) {
@@ -1480,6 +1483,15 @@ pub open spec fn narrow(t: Ty, v: Value) -> Value {
         },
         _ => v,
     }
+}
+
+/// Whether a whole division is of the smallest number of its type by -1. It
+/// gives that number again: the engine divides as Java does and looks for a zero
+/// alone (`processInts` and `processLongs` of `Div.java`).
+pub open spec fn wraps(t: Ty, a: Value, b: Value) -> bool {
+    b == Value::Int(-1) && ((t is Int && a == Value::Int(-0x8000_0000)) || a == Value::Int(
+        -0x8000_0000_0000_0000,
+    ))
 }
 
 /// The sign of an operator, which names the question where the engine is asked.
@@ -1540,7 +1552,14 @@ pub open spec fn operate(
             Sign::Minus => narrow(t, arithmetic(Operation::Subtract, a, b)),
             Sign::Times => narrow(t, arithmetic(Operation::Multiply, a, b)),
             // "By zero it is null."
-            Sign::Over => narrow(t, divide(a, b, quotient(q.env, ta, tb, name_a, name_b))),
+            Sign::Over => {
+                let how = quotient(q.env, ta, tb, name_a, name_b);
+                if how is Truncate && wraps(t, a, b) {
+                    a
+                } else {
+                    narrow(t, divide(a, b, how))
+                }
+            },
             // The row's term: "-7 % 2 is -1, n % 0 is null".
             Sign::Modulo => narrow(t, of_row(q, "operator"@, "mod"@, seq![a, b])),
         }
@@ -2318,6 +2337,10 @@ pub open spec fn called(
     if c.kind is Aggregate {
         // Aggregates are not said here.
         Value::Missing
+    } else if name == "abs"@ || name == "mv_sum"@ {
+        // Past the type of the argument there is none (`absExact` in `Abs.java`,
+        // `addExact` in `MvSum.java`).
+        narrow(t, of_row(q, "function"@, name, args))
     } else if has_row(name) {
         of_row(q, "function"@, name, args)
     } else if name == "log"@ {
