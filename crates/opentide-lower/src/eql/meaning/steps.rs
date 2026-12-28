@@ -177,8 +177,8 @@ pub open spec fn bare(e: Expr) -> (Expr, bool)
 }
 
 /// The parts a condition is an `and` of, each as `bare` reads it, with whether it is
-/// the opposite that is said, and as the query writes it, wrappers included. An `and` under one `not` is one part: Elasticsearch does not turn it into an
-/// `or` (measured).
+/// the opposite that is said, and as the query writes it, wrappers included. An `and`
+/// under one `not` is one part: Elasticsearch does not turn it into an `or` (measured).
 pub open spec fn conjuncts(e: Expr) -> Seq<(Expr, bool, Expr)>
     decreases e, 0nat,
     via conjuncts_ends
@@ -590,29 +590,91 @@ pub open spec fn meets_part(
     selects(asked_at(log, seq![(first, to[place(from, first)])], row), written)
 }
 
-/// Whether an event of the step `to` meets all that the step `from` asks of its keys.
-pub open spec fn asks_of(log: Log, by: Seq<Key>, from: Term, to: Term, row: Record) -> bool {
+/// Whether an event of the step `to` is of the category that the step `from` asks of a
+/// key.
+pub open spec fn is_of_asked(log: Log, by: Seq<Key>, from: Term, to: Term, row: Record) -> bool {
     let theirs = names_of(keys_at(by, from));
     let mine = names_of(keys_at(by, to));
-    from.events matches Some(events) && {
-        &&& events.category matches Some(category) ==> theirs.contains(log.category) ==> is_of(
-            asked_at(log, Seq::empty(), row),
-            mine[place(theirs, log.category)],
-            category.name@,
-        )
-        &&& events.condition matches Some(condition) ==> forall|i: int|
-            0 <= i < conjuncts(condition).len() && is_asked(
-                (#[trigger] conjuncts(condition)[i]).0,
-                theirs,
-            ) ==> meets_part(
-                log,
-                conjuncts(condition)[i].0,
-                conjuncts(condition)[i].2,
-                theirs,
-                mine,
-                row,
-            )
+    from.events matches Some(events) && (events.category matches Some(category) ==> theirs.contains(
+        log.category,
+    ) ==> is_of(
+        asked_at(log, Seq::empty(), row),
+        mine[place(theirs, log.category)],
+        category.name@,
+    ))
+}
+
+/// The parts of a step's condition.
+pub open spec fn parts_of(term: Term) -> Seq<(Expr, bool, Expr)> {
+    match term.events {
+        Some(events) => match events.condition {
+            Some(condition) => conjuncts(condition),
+            None => Seq::empty(),
+        },
+        None => Seq::empty(),
     }
+}
+
+/// Whether part `i` of a step is asked of the other steps.
+pub open spec fn is_carried(by: Seq<Key>, term: Term, i: int) -> bool {
+    0 <= i < parts_of(term).len() && is_asked(parts_of(term)[i].0, names_of(keys_at(by, term)))
+}
+
+/// The place of the key that part `i` of a step names first: it is read in that place of
+/// another step.
+pub open spec fn place_of(by: Seq<Key>, term: Term, i: int) -> int {
+    place(names_of(keys_at(by, term)), fields_of(parts_of(term)[i].0)[0])
+}
+
+/// Whether two parts that are carried ask the same of the same key, wherever each is
+/// written.
+pub open spec fn asks_same(by: Seq<Key>, one: Term, i: int, other: Term, j: int) -> bool {
+    &&& is_carried(by, one, i)
+    &&& is_carried(by, other, j)
+    &&& place_of(by, one, i) == place_of(by, other, j)
+    &&& says_same(parts_of(one)[i].2, parts_of(other)[j].2)
+}
+
+/// Whether an event of the step `to` meets part `i` of the step `from`.
+pub open spec fn meets_carried(
+    log: Log,
+    by: Seq<Key>,
+    from: Term,
+    i: int,
+    to: Term,
+    row: Record,
+) -> bool {
+    meets_part(
+        log,
+        parts_of(from)[i].0,
+        parts_of(from)[i].2,
+        names_of(keys_at(by, from)),
+        names_of(keys_at(by, to)),
+        row,
+    )
+}
+
+/// Whether an event of step `n` meets part `i` that step `j` asks of its keys: as step `n`
+/// asks the same itself, or as it meets one part of some other step that asks the same.
+/// Parts that say the same are one condition, whichever of them is asked.
+pub open spec fn meets_asked(
+    log: Log,
+    by: Seq<Key>,
+    terms: Seq<Term>,
+    n: int,
+    j: int,
+    i: int,
+    row: Record,
+) -> bool {
+    ||| exists|own: int| #[trigger] asks_same(by, terms[n], own, terms[j], i)
+    ||| exists|k: int, m: int|
+        0 <= k < terms.len() && !terms[k].missing && #[trigger] asks_same(
+            by,
+            terms[k],
+            m,
+            terms[j],
+            i,
+        ) && meets_carried(log, by, terms[k], m, terms[n], row)
 }
 
 /// Whether the key in this place must have a value: one of the steps with an event
@@ -648,13 +710,16 @@ pub open spec fn is_of_step(log: Log, by: Seq<Key>, terms: Seq<Term>, n: int, ro
     &&& !terms[n].missing ==> {
         &&& has_required(log, by, terms, terms[n], row)
         &&& forall|j: int|
-            0 <= j < terms.len() && j != n && !terms[j].missing ==> asks_of(
+            0 <= j < terms.len() && !terms[j].missing ==> is_of_asked(
                 log,
                 by,
                 #[trigger] terms[j],
                 terms[n],
                 row,
             )
+        &&& forall|j: int, i: int|
+            0 <= j < terms.len() && !terms[j].missing && is_carried(by, terms[j], i)
+                ==> #[trigger] meets_asked(log, by, terms, n, j, i, row)
     }
 }
 

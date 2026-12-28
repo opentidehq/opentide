@@ -19,11 +19,10 @@ pub(super) fn conjuncts(events: Option<&Events>) -> Vec<&Expr> {
     all
 }
 
-/// Adds the parts of a condition that `and` joins, also those of a part.
+/// Adds the parts of a condition that `and` joins, also those of a part, each as written.
 // unproved(pending #5241)
 pub(super) fn gather_conjuncts<'e>(node: &'e Expr, all: &mut Vec<&'e Expr>) {
-    let node = unwrapped(node);
-    if let Says::And(parts) = &node.says {
+    if let Says::And(parts) = &unwrapped(node).says {
         for part in parts {
             gather_conjuncts(part, all);
         }
