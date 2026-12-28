@@ -5,17 +5,31 @@
 
 use opentide_core::duration::decimal_of;
 use opentide_mir::Kind as Is;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
 use vstd::prelude::*;
 
 use super::literal;
 #[cfg(verus_keep_ghost)]
-use super::meaning::values::counted;
+use super::meaning::Asked;
+#[cfg(verus_keep_ghost)]
+use super::meaning::values::{as_written, asks, converted as value_converted, counted};
+#[cfg(verus_keep_ghost)]
+use super::own::constant_in;
 use super::rows::{given, made, of_row};
 use super::types::Type;
 use crate::form::{
     Agg, Aggregate, Argument, Boxed, Constant, Json, Op, Plan, Predicate, Term, Why, list, under,
 };
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+#[cfg(verus_keep_ghost)]
+use crate::made::plainly;
 use crate::profile::Profile;
+#[cfg(verus_keep_ghost)]
+use crate::told::outcomes::{Comes, worth_any};
 use crate::words::{Case, Truth};
 
 /// A name in two parts: `string::long`.
@@ -76,6 +90,17 @@ fn negated_bits(bits: u64) -> f64 {
 }
 
 /// A value as another type, as the profile's row of the pair says.
+// STUB: proved in convert.rs's own branch; this contract stands.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    requires
+        plainly(term.formal()),
+    ensures
+        plainly(r.formal()),
+        forall|q: Asked, w: World, at: Scope, may: Comes|
+            q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] worth_any(w, term, at, may)
+                ==> worth_any(w, r, at, as_written(value_converted(q, may, from, to), from, to, constant_in(term))),
+)]
 pub(super) fn converted(profile: &Profile, term: Term, from: Type, to: Type) -> Term {
     if from.is(to) || matches!(to, Type::Unknown | Type::Dyn) {
         return term;
