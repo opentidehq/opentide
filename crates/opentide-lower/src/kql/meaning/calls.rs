@@ -12,7 +12,7 @@ use super::times::{moved, of_time, part_of, period_of, stamp};
 #[cfg(verus_keep_ghost)]
 use super::values::{
     Rowed, anything, as_written, bind, by_box, by_row, converted, either, either_revived, indexed,
-    mapped, of_all, readings, real_of, row_for,
+    mapped, of_all, readings, real_of, row_for, text_box,
 };
 #[cfg(verus_keep_ghost)]
 use super::{Asked, either_type, found, loose, number_type, read, type_named, whole_type};
@@ -173,6 +173,9 @@ pub(in crate::kql) open spec fn builtin_type(
     };
     if conversion_target(name) is Some {
         conversion_target(name)->0
+    } else if name == "abs"@ && types.len() == 1 && first == Type::Int {
+        // As measured, `abs` of an `int` is a `long`.
+        Type::Long
     } else if is_parse_json(name) || name == "split"@ || name == "extract_all"@ || name
         == "extractall"@ || name == "bag_pack"@ || name == "pack"@ || name == "pack_dictionary"@
         || name == "pack_array"@ || name == "range"@ || name == "array_slice"@ {
@@ -422,7 +425,12 @@ pub(in crate::kql) open spec fn substring(s: Comes, args: Seq<Comes>) -> Comes {
                 args[1],
                 |start: Value|
                     match whole(start) {
-                        None => anything(),
+                        // As measured, of a null start or count "".
+                        None => if one(start) is Missing {
+                            just(Value::Str(Seq::empty()))
+                        } else {
+                            anything()
+                        },
                         Some(start) => if args.len() < 3 {
                             just(Value::Str(cut_text(text_of(s), start, None)))
                         } else {
@@ -430,7 +438,11 @@ pub(in crate::kql) open spec fn substring(s: Comes, args: Seq<Comes>) -> Comes {
                                 args[2],
                                 |count: Value|
                                     match whole(count) {
-                                        None => anything(),
+                                        None => if one(count) is Missing {
+                                            just(Value::Str(Seq::empty()))
+                                        } else {
+                                            anything()
+                                        },
                                         Some(n) => just(
                                             Value::Str(cut_text(text_of(s), start, Some(n))),
                                         ),
@@ -1094,7 +1106,14 @@ pub(in crate::kql) open spec fn builtin(
     } else if (name == "toscalar"@ || name == "materialize"@) && n == 1 {
         args[0]
     } else if name == "substring"@ && (n == 2 || n == 3) {
-        substring(text(0), args)
+        // A start below 0 or one that is no constant may be left to KQL,
+        // by the box of the call.
+        let cut = substring(text(0), args);
+        if consts[1] matches Some(Value::Int(k)) && k >= 0 {
+            cut
+        } else {
+            either(cut, text_box(q, name, args))
+        }
     } else if name == "split"@ && (n == 2 || n == 3) {
         split_text(text(0), text(1), args)
     } else if name == "replace_string"@ && n == 3 {
@@ -1114,7 +1133,7 @@ pub(in crate::kql) open spec fn builtin(
             (Some(Value::Str(pattern)), Some(Value::Str(rewrite))) => {
                 let replaced = replaced_pattern(text(0), pattern, rewrite);
                 if odd_rewrite(rewrite) {
-                    either(replaced, by_box(q, name, args))
+                    either(replaced, text_box(q, name, args))
                 } else {
                     replaced
                 }
@@ -1151,7 +1170,14 @@ pub(in crate::kql) open spec fn builtin(
                 } else {
                     found
                 };
-                either(typed_found, by_box(q, name, args))
+                either(
+                    typed_found,
+                    if to == Type::Str {
+                        text_box(q, name, args)
+                    } else {
+                        by_box(q, name, args)
+                    },
+                )
             } else {
                 anything()
             },
@@ -1164,10 +1190,18 @@ pub(in crate::kql) open spec fn builtin(
         }
     } else if name == "array_slice"@ && n == 3 {
         match (consts[1], consts[2]) {
-            (Some(Value::Int(start)), Some(Value::Int(end))) => mapped(
-                readings(args[0], types[0], written[0], true),
-                |v: Value| sliced(v, start, end),
-            ),
+            (Some(Value::Int(start)), Some(Value::Int(end))) => {
+                let cut = mapped(
+                    readings(args[0], types[0], written[0], true),
+                    |v: Value| sliced(v, start, end),
+                );
+                // Bounds counted from different ends may be left to KQL.
+                if (start < 0) != (end < 0) {
+                    either(cut, by_box(q, name, args))
+                } else {
+                    cut
+                }
+            },
             _ => anything(),
         }
     } else if name == "format_datetime"@ && n == 2 {

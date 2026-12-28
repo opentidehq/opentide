@@ -372,6 +372,7 @@ proof fn lemma_compare_test(q: Asked, e: Expr, op: Text, x: Expr, y: Expr)
         !guessed(q, x),
         text_operator(op) is None,
         op != "matches regex"@,
+        !(super::values::equality(op) && type_of(q, x) == Type::Dyn && type_of(q, y) == Type::Dyn),
     ensures
         test(q, e) == compared_to(
             q,
@@ -411,7 +412,8 @@ proof fn lemma_text_test(q: Asked, e: Expr, op: Text, x: Expr, y: Expr)
 /// An operator on two strings, of a text to look for in ASCII or as written.
 proof fn lemma_on_strings(q: Asked, op: Text, s: Text, v: Text, needle: Option<Value>)
     requires
-        text_operator(op) matches Some((looked, cs, negated)) && (cs || ascii_text(v)),
+        text_operator(op) matches Some((looked, cs, negated)) && (cs || (ascii_text(v)
+            && needle is Some)),
     ensures
         ({
             let (looked, cs, negated) = text_operator(op)->0;
@@ -575,6 +577,13 @@ proof fn lemma_null_is_in_nothing(q: Asked, e: Expr, x: Expr, five: Expr, null: 
     lemma_operators();
     lemma_compared(q, "=="@, Value::Missing, Type::Long, Value::Int(5), Type::Long);
     lemma_compared(q, "=="@, Value::Missing, Type::Long, Value::Missing, Type::Int);
+    // The null `int` is also read as a `long` while translating.
+    lemma_compared(q, "=="@, Value::Missing, Type::Long, Value::Missing, Type::Long);
+    let null_left = just(Value::Missing);
+    assert(equals_member(q, null_left, Type::Long, constant(q, x), list[0]) =~= only(Truth::False));
+    assert(equals_member(q, null_left, Type::Long, constant(q, x), list[1]) =~= only(
+        Truth::Unknown,
+    ));
     lemma_two(Truth::False, Truth::Unknown);
     assert(seq![Truth::False, Truth::Unknown].contains(Truth::Unknown)) by {
         assert(seq![Truth::False, Truth::Unknown][1] == Truth::Unknown);
@@ -1622,6 +1631,12 @@ proof fn lemma_names()
         "tolong"@ != "todecimal"@,
         !super::calls::is_parse_json("tostring"@),
         !super::calls::is_parse_json("tolong"@),
+        "isnull"@ != "abs"@,
+        "isnotnull"@ != "abs"@,
+        "isempty"@ != "abs"@,
+        "iff"@ != "abs"@,
+        "case"@ != "abs"@,
+        "coalesce"@ != "abs"@,
         super::calls::conversion_target("isnull"@) is None,
         !super::calls::is_parse_json("isnull"@),
         super::calls::conversion_target("isnotnull"@) is None,
@@ -1665,6 +1680,7 @@ proof fn lemma_names()
         "coalesce"@ != "iif"@,
         "coalesce"@ != "case"@,
 {
+    reveal_strlit("abs");
     reveal_strlit("tostring");
     reveal_strlit("toint");
     reveal_strlit("tolong");
