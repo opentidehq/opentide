@@ -1,0 +1,18 @@
+{
+  "about": "the `unit` of a `cast` is part of what the query asks, and never open",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [["n", {"call": "cast", "args": [{"field": "x"}], "to": "time", "unit": {"open": ["1s", "1ms"], "id": "test:x", "reason": "the page does not say"}}]]
+      }
+    },
+    "alert": null
+  },
+  "says": "unit"
+}

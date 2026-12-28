@@ -56,10 +56,12 @@ impl Lowering<'_, '_> {
     /// The variables that two inputs have by conditions of their own.
     // unproved(pending #5246)
     fn shared(&self, one: usize, other: usize) -> impl Iterator<Item = (&String, &Placeholder)> {
-        self.placeholders.iter().filter(move |(_, found)| {
-            let by = (found.by.get(&one), found.by.get(&other));
-            matches!(by, (Some(one), Some(other)) if one != other)
-        })
+        (self.placeholders.iter())
+            .filter(move |(_, found)| {
+                let by = (found.by.get(&one), found.by.get(&other));
+                matches!(by, (Some(one), Some(other)) if one != other)
+            })
+            .map(|(name, found)| (name, found))
     }
 
     /// Whether a condition says something of both inputs: a variable that both
@@ -150,7 +152,7 @@ impl Lowering<'_, '_> {
     /// What of the events that may be absent has no translation.
     // unproved(pending #5246)
     pub(super) fn unjoined(&self, events: &Events, order: &[usize]) -> Option<&'static str> {
-        if self.placeholders.values().any(|found| found.apart) {
+        if self.placeholders.iter().any(|(_, found)| found.apart) {
             return Some("a variable of absent events that others can make without them");
         }
         if self.all_optional() {
@@ -253,7 +255,7 @@ impl Lowering<'_, '_> {
         let at = self.inputs.get(input).map_or(ByteSpan::new(0, 0), |i| i.at);
         let at = self.session.place(at);
         let mut wheres = Vec::new();
-        for (name, found) in &self.placeholders {
+        for (name, found) in self.placeholders.iter() {
             let by = found.by.get(&input);
             let have: BTreeSet<usize> = near
                 .iter()
