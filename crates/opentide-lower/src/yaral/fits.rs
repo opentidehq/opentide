@@ -22,16 +22,18 @@ use opentide_yaral::reading::Path;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::fields::{Input, Source};
+use super::fields::{Input, Raw, Source};
 #[cfg(verus_keep_ghost)]
-use super::meaning::asked::{Asked, From};
+use super::meaning::asked::{Asked, From, Root};
 #[cfg(verus_keep_ghost)]
-use super::meaning::fields::{column_value, field_value, looked, record, seen, whole};
+use super::meaning::fields::{
+    column_value, field_value, looked, prefix, record, seen, step_of, whole,
+};
 #[cfg(verus_keep_ghost)]
 use super::meaning::held;
 #[cfg(verus_keep_ghost)]
 use super::spelled::{
-    Said, below_root, ends_repeated, named_root, own_name, read_name, walked, without_graph,
+    Said, below_root, ends_repeated, own_name, read_name, walked, without_graph,
     written_as,
 };
 #[cfg(verus_keep_ghost)]
@@ -73,10 +75,25 @@ pub(super) open spec fn located(l: Lowering, path: Path) -> Option<(int, Seq<Sai
                 } else {
                     without_graph(l.inputs@[i].source is Graph, below)
                 };
-                Some((i, walked(named_root(path.steps@), raw).steps))
+                Some((i, walked(source_root(l.inputs@[i].source, path.steps@), raw).steps))
             },
             None => None,
         }
+    }
+}
+
+/// The root that a path of a variable is read from: the one it names, else
+/// that of the variable's source.
+pub(super) open spec fn source_root(source: Source, raw: Seq<Raw>) -> Root {
+    match prefix(raw.map_values(|step: Raw| step_of(step))) {
+        Some(root) => root,
+        None => if source is Graph {
+            Root::Graph
+        } else if source is Detections {
+            Root::Detection
+        } else {
+            Root::Udm
+        },
     }
 }
 

@@ -14,6 +14,8 @@ use super::catalogue::{field_of, has_field, nowhere, start_at, zero_at};
 #[cfg(verus_keep_ghost)]
 use super::catalogue::{meant, message_of};
 #[cfg(verus_keep_ghost)]
+use super::fits::source_root;
+#[cfg(verus_keep_ghost)]
 use super::meaning::fields::step_of;
 use super::named::Names;
 #[cfg(verus_keep_ghost)]
@@ -149,6 +151,26 @@ pub(super) fn root_of(raw: &[Raw]) -> (Root, &[Raw]) {
         }
     }
     (Root::Event, raw)
+}
+
+/// [`root_of`] for a path of a variable: where it names no root, it is read
+/// from that of the variable's source.
+#[verus_spec(r =>
+    ensures
+        meant(r.0) == source_root(*source, raw@),
+        r.1@ == below_root(raw@),
+)]
+pub(super) fn root_in<'r>(source: &Source, raw: &'r [Raw]) -> (Root, &'r [Raw]) {
+    let (named, below) = root_of(raw);
+    if below.len() < raw.len() {
+        return (named, below);
+    }
+    let root = match source {
+        Source::Graph => Root::Entity,
+        Source::Detections => Root::Detection,
+        _ => Root::Event,
+    };
+    (root, below)
 }
 
 /// The catalogue's types along a path.

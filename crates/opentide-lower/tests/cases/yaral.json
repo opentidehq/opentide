@@ -15149,5 +15149,97 @@
   "ids": [
    "a"
   ]
+ },
+ {
+  "name": "an entity's absent text is empty without `graph.`",
+  "query": "rule r {\n  events:\n    $e.principal.hostname = $h\n    $g.graph.metadata.entity_type = \"ASSET\"\n    $g.graph.entity.asset.hostname = $h\n    $g.entity.hostname = \"\"\n  condition:\n    $e and $g\n}",
+  "covers": [
+   "operator::event exists"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/detection/context-aware-analytics",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "a"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "b"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "metadata.entity_type": "ASSET",
+      "metadata.interval.start_time": "2025-12-31T00:00:00Z",
+      "metadata.interval.end_time": "2026-01-02T00:00:00Z",
+      "entity.asset.hostname": "a"
+     },
+     {
+      "metadata.entity_type": "ASSET",
+      "metadata.interval.start_time": "2025-12-31T00:00:00Z",
+      "metadata.interval.end_time": "2026-01-02T00:00:00Z",
+      "entity.asset.hostname": "b",
+      "entity.hostname": "x"
+     }
+    ]
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "an entity's repeated field is one of its values without `graph.`",
+  "query": "rule r {\n  events:\n    $e.principal.hostname = $h\n    $g.graph.metadata.entity_type = \"ASSET\"\n    $g.graph.entity.asset.hostname = $h\n    $g.entity.ip = \"192.0.2.2\"\n  condition:\n    $e and $g\n}",
+  "covers": [
+   "operator::event exists"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/detection/context-aware-analytics",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "a"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "b"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "metadata.entity_type": "ASSET",
+      "metadata.interval.start_time": "2025-12-31T00:00:00Z",
+      "metadata.interval.end_time": "2026-01-02T00:00:00Z",
+      "entity.asset.hostname": "a",
+      "entity.ip": [
+       "192.0.2.1",
+       "192.0.2.2"
+      ]
+     },
+     {
+      "metadata.entity_type": "ASSET",
+      "metadata.interval.start_time": "2025-12-31T00:00:00Z",
+      "metadata.interval.end_time": "2026-01-02T00:00:00Z",
+      "entity.asset.hostname": "b",
+      "entity.ip": [
+       "192.0.2.1"
+      ]
+     }
+    ]
+   }
+  },
+  "ids": [
+   "a"
+  ]
  }
 ]

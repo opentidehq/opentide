@@ -187,14 +187,14 @@ impl Lowering<'_, '_> {
                 }
                 let steps = path.steps.as_slice();
                 if path.of.is_empty() {
-                    let (root, raw) = fields::root_of(steps);
                     proof! { reveal_strlit(""); assert(path.of@ =~= ""@); }
                     let input = self.input_named("")?;
+                    let (root, raw) = fields::root_in(&self.inputs[input].source, steps);
                     let path = fields::walk(root, raw);
                     Some((input, path))
                 } else {
                     let input = self.input_named(path.of.as_str())?;
-                    let (root, raw) = fields::root_of(steps);
+                    let (root, raw) = fields::root_in(&self.inputs[input].source, steps);
                     let raw = self.strip_graph(input, raw);
                     let path = fields::walk(root, raw);
                     Some((input, path))
