@@ -15,13 +15,15 @@ use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::decimal;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Record;
+use opentide_semantics::value::{Record, Value};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::meaning::column_of;
 #[cfg(verus_keep_ghost)]
-use super::meaning::steps::{Log, asked_at, field_of, is_required, key_value, keys_at};
+use super::meaning::steps::{
+    Log, asked_at, field_of, is_of_asked, is_required, key_value, keys_at, names_of, place,
+};
 #[cfg(verus_keep_ghost)]
 use super::nodes::{
     apart_from, apart_from_one, held, is_apart_from, is_same_time, lemma_apart, lemma_order_said,
@@ -31,7 +33,7 @@ use super::parts::{asked_place, conjuncts, is_same};
 #[cfg(verus_keep_ghost)]
 use super::condition::{asked_of, renamed};
 #[cfg(verus_keep_ghost)]
-use super::meaning::{Asked, matches, value_of};
+use super::meaning::{Asked, is_of, matches, value_of};
 #[cfg(verus_keep_ghost)]
 use super::read::{
     Asks, both, drafts, events_of, every, lemma_filter, lemma_same, lemma_source, passes,
@@ -45,13 +47,18 @@ use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Choice, Op, Order, Plan, Predicate, Term, Why};
 use crate::index::test;
 #[cfg(verus_keep_ghost)]
+use crate::esql::value::doubled;
+#[cfg(verus_keep_ghost)]
 use crate::made::nodes::says_order;
 #[cfg(verus_keep_ghost)]
 use crate::made::{dressed, each_says, lemma_dressed_term, says, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::told::{
-    gives, lemma_all_tells, lemma_plain_gives, lemma_present_tells, tells, tests, there, worth,
+    gives, lemma_all_tells, lemma_plain_gives, lemma_present_tells, one_meets, tells, tests, there,
+    true_when, worth,
 };
+#[cfg(verus_keep_ghost)]
+use crate::words::Case;
 use crate::words::{Dir, MissingKey, Place};
 
 /// The keys of a sequence or a sample.
@@ -74,60 +81,320 @@ pub(super) struct KeyAsked<'e> {
 }
 
 /// The category of a step that is one of its keys.
+#[verus_verify]
 pub(super) struct KeyedCategory<'e> {
     pub(super) step: usize,
     pub(super) place: usize,
     pub(super) name: &'e str,
 }
 
+#[verus_verify]
 impl Work<'_, '_> {
     /// The steps whose category is one of their keys: its place among them.
-    // unproved(pending #5241)
+    #[verus_spec(r =>
+        with
+            Ghost(shared): Ghost<Seq<Key>>,
+        requires
+            keys@.len() == terms@.len(),
+            forall|j: int|
+                0 <= j < terms@.len() ==> is_named(
+                    (#[trigger] keys@[j]).names@,
+                    keys_at(shared, terms@[j]),
+                ),
+            are_fields(shared, terms@),
+        ensures
+            are_categories(r@, category_field(self.context), shared, terms@),
+    )]
     pub(super) fn category_keys<'e>(
         &self,
         terms: &'e [Written],
         keys: &[By],
     ) -> Vec<KeyedCategory<'e>> {
         let field = self.category();
-        let mut all = Vec::new();
-        for (step, (term, by)) in terms.iter().zip(keys).enumerate() {
-            let category = term.events.as_ref().and_then(|e| e.category.as_ref());
-            let place = by.names.iter().position(|n| n.as_deref() == Some(field));
+        proof_decl! { let ghost wanted = category_field(self.context); }
+        let mut all: Vec<KeyedCategory<'e>> = Vec::new();
+        let mut step = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                step <= terms@.len(),
+                keys@.len() == terms@.len(),
+                field@ == wanted,
+                forall|j: int|
+                    0 <= j < terms@.len() ==> is_named(
+                        (#[trigger] keys@[j]).names@,
+                        keys_at(shared, terms@[j]),
+                    ),
+                are_fields(shared, terms@),
+                forall|k: int|
+                    0 <= k < all@.len() ==> is_category(#[trigger] all@[k], wanted, shared, terms@),
+                forall|j: int|
+                    0 <= j < step && !terms@[j].missing && is_keyed(wanted, shared, #[trigger] terms@[j])
+                        ==> exists|k: int| 0 <= k < all@.len() && (#[trigger] all@[k]).step == j,
+            decreases terms@.len() - step,
+        ))]
+        while step < terms.len() && step < keys.len() {
+            let term = &terms[step];
+            let category = match &term.events {
+                Some(events) => events.category.as_ref(),
+                None => None,
+            };
+            let place = position_of(&keys[step].names, field);
+            proof_decl! { let ghost was = all@; }
+            proof! { lemma_keyed(wanted, shared, terms@, step as int, keys@[step as int].names@, place); }
             if let (false, Some(category), Some(place)) = (term.missing, category, place) {
                 all.push(KeyedCategory {
                     step,
                     place,
-                    name: &category.name,
+                    name: category.name.as_str(),
                 });
+                proof! { assert(all@[all@.len() - 1].step == step); }
             }
+            proof! {
+                assert forall|j: int|
+                    0 <= j < step + 1 && !terms@[j].missing && is_keyed(wanted, shared, #[trigger] terms@[j])
+                    implies exists|k: int| 0 <= k < all@.len() && (#[trigger] all@[k]).step == j by {
+                    if j < step {
+                        let k = choose|k: int| 0 <= k < was.len() && (#[trigger] was[k]).step == j;
+                        assert(all@[k] == was[k]);
+                    } else {
+                        assert(all@[all@.len() - 1].step == j);
+                    }
+                }
+            }
+            step += 1;
         }
         all
     }
 
     /// The events of a step that are of the categories the other steps ask of
     /// this key.
-    // unproved(pending #5241)
+    #[verus_spec(r =>
+        with
+            Ghost(shared): Ghost<Seq<Key>>,
+            Ghost(terms): Ghost<Seq<Written>>,
+            Ghost(so_far): Ghost<Asks>,
+        requires
+            drafts(plan, self.names(), so_far),
+            self.lower.renamed is None,
+            step < terms.len(),
+            !terms[step as int].missing,
+            is_named(by.names@, keys_at(shared, terms[step as int])),
+            are_fields(shared, terms),
+            are_paired(shared, terms),
+            have_brackets(terms),
+            asks_no_time(category_field(self.context), shared, terms, step as int),
+            are_categories(asked@, category_field(self.context), shared, terms),
+            forall|w: World, row: Record|
+                admits(w.module, w.env) && #[trigger] so_far(w, row) ==> is_of_asked(
+                    self.log_of(w),
+                    shared,
+                    terms[step as int],
+                    terms[step as int],
+                    row,
+                ),
+        ensures
+            drafts(r, self.names(), both(so_far, self.of_asked(shared, terms, step as int))),
+    )]
+    #[expect(clippy::too_many_lines, reason = "most of it is the proof of the loops")]
     pub(super) fn with_categories(
         &self,
-        mut plan: Plan,
+        plan: Plan,
         step: usize,
         by: &By,
         asked: &[KeyedCategory<'_>],
     ) -> Plan {
+        proof_decl! {
+            let ghost wanted = category_field(self.context);
+            let ghost names = self.names();
+            let ghost mine = names_of(keys_at(shared, terms[step as int]));
+        }
+        // What the step asks itself is in its own brackets.
         let mut done: Vec<(usize, &str)> = Vec::new();
-        let own = asked.iter().filter(|one| one.step == step);
-        done.extend(own.map(|one| (one.place, one.name)));
-        for of in asked {
-            let key = by.names.get(of.place).and_then(Option::as_deref);
-            if let Some(key) = key
-                && !done.contains(&(of.place, of.name))
-            {
-                done.push((of.place, of.name));
-                plan = plan.filter(in_category(self.lower.column(key), of.name));
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= asked@.len(),
+                forall|d: int|
+                    0 <= d < done@.len() ==> is_own_done(asked@, step as int, #[trigger] done@[d]),
+            decreases asked@.len() - i,
+        ))]
+        while i < asked.len() {
+            if asked[i].step == step {
+                done.push((asked[i].place, asked[i].name));
+                proof! { assert(is_done_by(asked@[i as int], done@[done@.len() - 1])); }
             }
+            i += 1;
+        }
+        let mut plan = plan;
+        proof_decl! { let ghost mut now = so_far; }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= asked@.len(),
+                drafts(plan, names, now),
+                names == self.names(),
+                self.lower.renamed is None,
+                wanted == category_field(self.context),
+                mine == names_of(keys_at(shared, terms[step as int])),
+                step < terms.len(),
+                !terms[step as int].missing,
+                is_named(by.names@, keys_at(shared, terms[step as int])),
+                are_fields(shared, terms),
+                are_paired(shared, terms),
+                have_brackets(terms),
+                asks_no_time(wanted, shared, terms, step as int),
+                are_categories(asked@, wanted, shared, terms),
+                forall|w: World, row: Record|
+                    admits(w.module, w.env) && #[trigger] so_far(w, row) ==> is_of_asked(
+                        self.log_of(w),
+                        shared,
+                        terms[step as int],
+                        terms[step as int],
+                        row,
+                    ),
+                forall|w: World, row: Record|
+                    admits(w.module, w.env) ==> #[trigger] now(w, row) == (so_far(w, row) && self.meets_keys(
+                        mine,
+                        asked@,
+                        i as int,
+                    )(w, row)),
+                forall|d: int|
+                    0 <= d < done@.len() ==> is_own_done(asked@, step as int, #[trigger] done@[d])
+                        || is_done_before(asked@, i as int, done@[d]),
+            decreases asked@.len() - i,
+        ))]
+        while i < asked.len() {
+            let of = &asked[i];
+            proof_decl! {
+                let ghost (was, before) = (now, done@);
+                let ghost one = asked@[i as int];
+            }
+            proof! {
+                assert(is_category(one, wanted, shared, terms));
+                lemma_category_place(one, wanted, shared, terms, step as int);
+            }
+            let seen = is_done(&done, of.place, of.name);
+            if let (Some(Some(key)), false) = (by.names.get(of.place), seen) {
+                done.push((of.place, of.name));
+                let column = self.lower.column(key);
+                proof_decl! { let ghost of_column = column; }
+                let holds = in_category(column, of.name);
+                proof_decl! { let ghost (input, meets) = (plan, holds); }
+                plan = plan.filter(holds);
+                proof! {
+                    let is = self.is_at(key@, one.name@);
+                    assert(key@ == mine[one.place as int]);
+                    lemma_in_category(*self, meets, of_column, key@, one.name@);
+                    lemma_filter(plan, input, meets, names, was, is);
+                    now = both(was, is);
+                    assert(is_done_by(one, done@[done@.len() - 1]));
+                    assert forall|w: World, row: Record| admits(w.module, w.env) implies #[trigger] now(w, row) == (
+                    so_far(w, row) && self.meets_keys(mine, asked@, i + 1)(w, row)) by {
+                        lemma_meets_more(*self, mine, asked@, i as int, w, row);
+                    }
+                }
+            } else {
+                proof! {
+                    assert(by.names@[one.place as int] is Some);
+                    assert(seen);
+                    let d = choose|d: int| 0 <= d < done@.len() && is_done_by(one, #[trigger] done@[d]);
+                    assert forall|w: World, row: Record| admits(w.module, w.env) implies #[trigger] now(w, row) == (
+                    so_far(w, row) && self.meets_keys(mine, asked@, i + 1)(w, row)) by {
+                        lemma_meets_more(*self, mine, asked@, i as int, w, row);
+                        if now(w, row) {
+                            if is_done_before(asked@, i as int, done@[d]) {
+                                let k = choose|k: int| 0 <= k < i && is_done_by(#[trigger] asked@[k], done@[d]);
+                                assert(self.meets_keys(mine, asked@, i as int)(w, row));
+                            } else {
+                                let k = choose|k: int| 0 <= k < asked@.len() && (#[trigger] asked@[k]).step == step
+                                    && is_done_by(asked@[k], done@[d]);
+                                lemma_own_category(*self, w, row, asked@[k], shared, terms, step as int);
+                            }
+                        }
+                    }
+                }
+            }
+            proof! {
+                assert forall|d: int| 0 <= d < done@.len() implies is_own_done(asked@, step as int, #[trigger] done@[d])
+                    || is_done_before(asked@, i + 1, done@[d]) by {
+                    if d < before.len() {
+                        assert(done@[d] == before[d]);
+                        if is_done_before(asked@, i as int, before[d]) {
+                            let k = choose|k: int| 0 <= k < i && is_done_by(#[trigger] asked@[k], before[d]);
+                            assert(is_done_by(asked@[k], done@[d]));
+                        }
+                    } else {
+                        assert(is_done_by(asked@[i as int], done@[d]));
+                    }
+                }
+            }
+            i += 1;
+        }
+        proof! {
+            let all = both(so_far, self.of_asked(shared, terms, step as int));
+            assert forall|w: World, row: Record| admits(w.module, w.env) implies #[trigger] now(w, row) == all(w, row) by {
+                if so_far(w, row) {
+                    lemma_of_asked(*self, w, row, asked@, shared, terms, step as int);
+                }
+            }
+            lemma_same(plan, names, now, all);
         }
         plan
     }
+}
+
+/// The place of the first name that is this one.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(p) => {
+                &&& p < names@.len()
+                &&& is_name(names@[p as int], field@)
+                &&& forall|q: int| 0 <= q < p ==> !is_name(#[trigger] names@[q], field@)
+            },
+            None => forall|q: int| 0 <= q < names@.len() ==> !is_name(#[trigger] names@[q], field@),
+        },
+)]
+fn position_of(names: &[Option<String>], field: &str) -> Option<usize> {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= names@.len(),
+            forall|q: int| 0 <= q < i ==> !is_name(#[trigger] names@[q], field@),
+        decreases names@.len() - i,
+    ))]
+    while i < names.len() {
+        match &names[i] {
+            Some(name) if name.as_str() == field => return Some(i),
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Whether a category is asked of a key already.
+#[verus_spec(r =>
+    ensures
+        r == exists|d: int|
+            0 <= d < done@.len() && (#[trigger] done@[d]).0 == place && done@[d].1@ == name@,
+)]
+fn is_done(done: &[(usize, &str)], place: usize, name: &str) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= done@.len(),
+            forall|d: int|
+                0 <= d < i ==> !((#[trigger] done@[d]).0 == place && done@[d].1@ == name@),
+        decreases done@.len() - i,
+    ))]
+    while i < done.len() {
+        if done[i].0 == place && done[i].1 == name {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 #[verus_verify]
@@ -624,6 +891,7 @@ pub(super) fn step_name(n: usize) -> String {
                 j,
             ),
 )]
+#[expect(clippy::too_many_lines, reason = "most of it is the proof of the loops")]
 pub(super) fn need_alike(terms: &[Written], keys: &mut [By]) {
     // The keys that all steps have.
     let mut count = if keys.is_empty() {
@@ -1223,6 +1491,384 @@ proof fn lemma_all_present(
                 }
             }
         }
+    }
+}
+
+// The categories that are keys.
+/// Whether every step has its brackets.
+pub(super) open(super) spec fn have_brackets(terms: Seq<Written>) -> bool {
+    forall|j: int| 0 <= j < terms.len() ==> (#[trigger] terms[j]).events is Some
+}
+
+/// Whether every key of every step is a field.
+pub(super) open(super) spec fn are_fields(shared: Seq<Key>, terms: Seq<Written>) -> bool {
+    forall|j: int, i: int|
+        0 <= j < terms.len() && 0 <= i < keys_at(shared, terms[j]).len() ==> (#[trigger] keys_at(
+            shared,
+            terms[j],
+        )[i]).field is Some
+}
+
+/// Whether the field of the category is one of the keys of a step that names a category.
+pub(super) open(super) spec fn is_keyed(
+    field: Seq<char>,
+    shared: Seq<Key>,
+    term: Written,
+) -> bool {
+    &&& term.events matches Some(events) && events.category is Some
+    &&& names_of(keys_at(shared, term)).contains(field)
+}
+
+/// Whether no category is asked of a key that is `@timestamp`, which a module reads as the
+/// time.
+pub(super) open(super) spec fn asks_no_time(
+    field: Seq<char>,
+    shared: Seq<Key>,
+    terms: Seq<Written>,
+    n: int,
+) -> bool {
+    forall|j: int|
+        0 <= j < terms.len() && !terms[j].missing && is_keyed(field, shared, #[trigger] terms[j])
+            ==> names_of(keys_at(shared, terms[n]))[place(
+            names_of(keys_at(shared, terms[j])),
+            field,
+        )] != "@timestamp"@
+}
+
+/// Whether this is the category of a step that is one of its keys.
+pub(super) open(super) spec fn is_category(
+    one: KeyedCategory,
+    field: Seq<char>,
+    shared: Seq<Key>,
+    terms: Seq<Written>,
+) -> bool {
+    &&& one.step < terms.len()
+    &&& !terms[one.step as int].missing
+    &&& is_keyed(field, shared, terms[one.step as int])
+    &&& one.name@ == terms[one.step as int].events->0.category->0.name@
+    &&& one.place == place(names_of(keys_at(shared, terms[one.step as int])), field)
+}
+
+/// Whether these are the categories that are keys, each step's with an event.
+pub(super) open(super) spec fn are_categories(
+    all: Seq<KeyedCategory>,
+    field: Seq<char>,
+    shared: Seq<Key>,
+    terms: Seq<Written>,
+) -> bool {
+    &&& forall|k: int| 0 <= k < all.len() ==> is_category(#[trigger] all[k], field, shared, terms)
+    &&& forall|j: int|
+        0 <= j < terms.len() && !terms[j].missing && is_keyed(field, shared, #[trigger] terms[j])
+            ==> exists|k: int| 0 <= k < all.len() && (#[trigger] all[k]).step == j
+}
+
+impl Work<'_, '_> {
+    /// Whether an event is of a category, by a field.
+    pub(super) open(super) spec fn is_at(self, field: Seq<char>, name: Seq<char>) -> Asks {
+        |w: World, row: Record| is_of(asked_at(self.log_of(w), Seq::empty(), row), field, name)
+    }
+
+    /// Whether an event of step `n` is of the categories that the steps with an event ask of
+    /// their keys.
+    pub(super) open(super) spec fn of_asked(
+        self,
+        shared: Seq<Key>,
+        terms: Seq<Written>,
+        n: int,
+    ) -> Asks {
+        |w: World, row: Record|
+            forall|j: int|
+                0 <= j < terms.len() && !(#[trigger] terms[j]).missing ==> is_of_asked(
+                    self.log_of(w),
+                    shared,
+                    terms[j],
+                    terms[n],
+                    row,
+                )
+    }
+
+    /// Whether an event is of the first `n` of some categories, each read by the key of its
+    /// place.
+    spec fn meets_keys(self, mine: Seq<Seq<char>>, asked: Seq<KeyedCategory>, n: int) -> Asks {
+        |w: World, row: Record|
+            forall|k: int|
+                0 <= k < n ==> is_of(
+                    asked_at(self.log_of(w), Seq::empty(), row),
+                    mine[(#[trigger] asked[k]).place as int],
+                    asked[k].name@,
+                )
+    }
+}
+
+/// Whether a name is this one.
+spec fn is_name(name: Option<String>, field: Seq<char>) -> bool {
+    name matches Some(name) && name@ == field
+}
+
+/// Whether a category and its key are those of one.
+spec fn is_done_by(one: KeyedCategory, done: (usize, &str)) -> bool {
+    one.place == done.0 && one.name@ == done.1@
+}
+
+spec fn is_own_done(asked: Seq<KeyedCategory>, step: int, done: (usize, &str)) -> bool {
+    exists|k: int|
+        0 <= k < asked.len() && (#[trigger] asked[k]).step == step && is_done_by(asked[k], done)
+}
+
+spec fn is_done_before(asked: Seq<KeyedCategory>, n: int, done: (usize, &str)) -> bool {
+    exists|k: int| 0 <= k < n && is_done_by(#[trigger] asked[k], done)
+}
+
+/// Where a name is first, among some that have it.
+proof fn lemma_place(names: Seq<Seq<char>>, name: Seq<char>, p: int)
+    requires
+        0 <= p < names.len(),
+        names[p] == name,
+        forall|q: int| 0 <= q < p ==> #[trigger] names[q] != name,
+    ensures
+        place(names, name) == p,
+    decreases names.len(),
+{
+    if p > 0 {
+        assert(names[0] != name);
+        let rest = names.drop_first();
+        assert forall|q: int| 0 <= q < p - 1 implies #[trigger] rest[q] != name by {
+            assert(rest[q] == names[q + 1]);
+        }
+        lemma_place(rest, name, p - 1);
+    }
+}
+
+/// The first place of a name that is among some names holds it.
+proof fn lemma_found(names: Seq<Seq<char>>, name: Seq<char>)
+    requires
+        names.contains(name),
+    ensures
+        0 <= place(names, name) < names.len(),
+        names[place(names, name)] == name,
+    decreases names.len(),
+{
+    if names[0] != name {
+        let rest = names.drop_first();
+        let i = choose|i: int| 0 <= i < names.len() && names[i] == name;
+        assert(rest[i - 1] == name);
+        lemma_found(rest, name);
+    }
+}
+
+/// What the names of a step say of the field of the category.
+proof fn lemma_keyed(
+    field: Seq<char>,
+    shared: Seq<Key>,
+    terms: Seq<Written>,
+    j: int,
+    names: Seq<Option<String>>,
+    at: Option<usize>,
+)
+    requires
+        0 <= j < terms.len(),
+        is_named(names, keys_at(shared, terms[j])),
+        are_fields(shared, terms),
+        match at {
+            Some(p) => {
+                &&& p < names.len()
+                &&& is_name(names[p as int], field)
+                &&& forall|q: int| 0 <= q < p ==> !is_name(#[trigger] names[q], field)
+            },
+            None => forall|q: int| 0 <= q < names.len() ==> !is_name(#[trigger] names[q], field),
+        },
+    ensures
+        at is Some <==> names_of(keys_at(shared, terms[j])).contains(field),
+        at matches Some(p) ==> p == place(names_of(keys_at(shared, terms[j])), field),
+{
+    let keys = keys_at(shared, terms[j]);
+    let of = names_of(keys);
+    assert forall|i: int| 0 <= i < keys.len() implies (#[trigger] of[i] == field) == is_name(
+        names[i],
+        field,
+    ) by {
+        assert(keys_at(shared, terms[j])[i].field is Some);
+        assert(of[i] == keys[i].field->0.name@);
+    }
+    match at {
+        Some(p) => {
+            assert(of[p as int] == field);
+            lemma_place(of, field, p as int);
+        },
+        None => {
+            if of.contains(field) {
+                let i = choose|i: int| 0 <= i < of.len() && of[i] == field;
+                assert(!is_name(names[i], field));
+            }
+        },
+    }
+}
+
+/// The place of a category is one of the keys of every step.
+proof fn lemma_category_place(
+    one: KeyedCategory,
+    field: Seq<char>,
+    shared: Seq<Key>,
+    terms: Seq<Written>,
+    n: int,
+)
+    requires
+        is_category(one, field, shared, terms),
+        are_paired(shared, terms),
+        asks_no_time(field, shared, terms, n),
+        0 <= n < terms.len(),
+    ensures
+        one.place < keys_at(shared, terms[n]).len(),
+        names_of(keys_at(shared, terms[n]))[one.place as int] != "@timestamp"@,
+{
+    let j = one.step as int;
+    lemma_found(names_of(keys_at(shared, terms[j])), field);
+    assert(keys_at(shared, terms[j]).len() == keys_at(shared, terms[n]).len());
+    assert(terms[j] == terms[one.step as int]);
+}
+
+/// What a step asks itself is what it asks in its brackets.
+proof fn lemma_own_category(
+    work: Work,
+    w: World,
+    row: Record,
+    one: KeyedCategory,
+    shared: Seq<Key>,
+    terms: Seq<Written>,
+    n: int,
+)
+    requires
+        is_category(one, category_field(work.context), shared, terms),
+        one.step == n,
+        is_of_asked(work.log_of(w), shared, terms[n], terms[n], row),
+    ensures
+        is_of(
+            asked_at(work.log_of(w), Seq::empty(), row),
+            names_of(keys_at(shared, terms[n]))[one.place as int],
+            one.name@,
+        ),
+{
+}
+
+proof fn lemma_meets_more(
+    work: Work,
+    mine: Seq<Seq<char>>,
+    asked: Seq<KeyedCategory>,
+    n: int,
+    w: World,
+    row: Record,
+)
+    requires
+        0 <= n < asked.len(),
+    ensures
+        work.meets_keys(mine, asked, n + 1)(w, row) == (work.meets_keys(mine, asked, n)(w, row)
+            && is_of(
+            asked_at(work.log_of(w), Seq::empty(), row),
+            mine[asked[n].place as int],
+            asked[n].name@,
+        )),
+{
+}
+
+/// The categories of the keys, all of them, are what `is_of_asked` says of every step.
+proof fn lemma_of_asked(
+    work: Work,
+    w: World,
+    row: Record,
+    asked: Seq<KeyedCategory>,
+    shared: Seq<Key>,
+    terms: Seq<Written>,
+    n: int,
+)
+    requires
+        are_categories(asked, category_field(work.context), shared, terms),
+        have_brackets(terms),
+    ensures
+        work.of_asked(shared, terms, n)(w, row) == work.meets_keys(
+            names_of(keys_at(shared, terms[n])),
+            asked,
+            asked.len() as int,
+        )(w, row),
+{
+    let field = category_field(work.context);
+    let log = work.log_of(w);
+    let mine = names_of(keys_at(shared, terms[n]));
+    let keys = work.meets_keys(mine, asked, asked.len() as int)(w, row);
+    if work.of_asked(shared, terms, n)(w, row) {
+        assert forall|k: int| 0 <= k < asked.len() implies is_of(
+            asked_at(log, Seq::empty(), row),
+            mine[(#[trigger] asked[k]).place as int],
+            asked[k].name@,
+        ) by {
+            assert(is_category(asked[k], field, shared, terms));
+            let j = asked[k].step as int;
+            assert(is_of_asked(log, shared, terms[j], terms[n], row));
+        }
+    }
+    if keys {
+        assert forall|j: int|
+            0 <= j < terms.len() && !(#[trigger] terms[j]).missing implies is_of_asked(
+            log,
+            shared,
+            terms[j],
+            terms[n],
+            row,
+        ) by {
+            assert(terms[j].events is Some);
+            if is_keyed(field, shared, terms[j]) {
+                let k = choose|k: int| 0 <= k < asked.len() && (#[trigger] asked[k]).step == j;
+                assert(is_category(asked[k], field, shared, terms));
+            }
+        }
+    }
+}
+
+/// A test of the category by a key's column is true where the event is of it by that field.
+proof fn lemma_in_category(work: Work, r: Predicate, column: Term, key: Seq<char>, name: Seq<char>)
+    requires
+        work.lower.renamed is None,
+        key != "@timestamp"@,
+        forall|w: World, at: Scope, v: Value|
+            #![trigger worth(w, column, at, v)]
+            worth(w, column, at, v) ==> true_when(
+                w,
+                r,
+                at,
+                one_meets(
+                    w.env,
+                    w.module.tokenizers,
+                    means::Op::Eq,
+                    Case::Exact,
+                    v,
+                    seq![Value::Str(name)],
+                ),
+            ),
+        forall|q: Asked, w: World, at: Scope|
+            #![trigger work.lower.fits(q, w, at), worth(w, column, at, value_of(q, key))]
+            work.lower.fits(q, w, at) ==> worth(w, column, at, value_of(q, key)),
+    ensures
+        passes(r, work.is_at(key, name)),
+{
+    assert forall|p: means::Predicate, w: World, at: Scope|
+        #![trigger says(r.formal(), p), tells(w, p, at, work.is_at(key, name)(w, at.row))]
+        says(r.formal(), p) && admits(w.module, w.env) implies tells(
+        w,
+        p,
+        at,
+        work.is_at(key, name)(w, at.row),
+    ) by {
+        let q = asked_of(
+            w,
+            work.lower.of_ecs(),
+            work.lower.source@,
+            renamed(work.lower.renamed),
+            at.row,
+        );
+        assert(renamed(work.lower.renamed) =~= Seq::empty());
+        assert(work.lower.fits(q, w, at));
+        let v = value_of(q, key);
+        assert(worth(w, column, at, v));
+        assert(column_of(key) == doubled(key));
     }
 }
 
