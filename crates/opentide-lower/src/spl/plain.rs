@@ -42,7 +42,7 @@ pub(super) struct Search {
 pub(super) struct When {
     /// Where it is.
     pub(super) at: At,
-    /// Its word, in small letters.
+    /// Its word, and its sign where that is no `=`: `earliest`, `earliest!=`.
     pub(super) word: String,
     /// Its value, without double quotes.
     pub(super) value: String,
@@ -195,6 +195,8 @@ pub(super) enum Says {
     Compare(Sign, String, Box<Expr>, Box<Expr>),
     /// `a IN (b, c)`.
     Among(Box<Expr>, Vec<Expr>),
+    /// `a IN `m``: a macro nobody gave stands for the list.
+    AmongMacro(Box<Expr>, Called),
     /// `a LIKE b`.
     Like(Box<Expr>, Box<Expr>),
     /// `a + b . c`: the first, and each other with the join before it.
