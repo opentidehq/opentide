@@ -469,26 +469,29 @@ pub open spec fn limited(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
+/// The table of an `inputlookup` and what follows it.
+pub open spec fn led_limited(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 36nat,
+{
+    match led_table(t, i) {
+        Some(n) => if ahead(t, i, n) {
+            limited(t, n)
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
 /// `"inputlookup" options table limits filtered`, at the command; alone it is taken only as the
 /// `first` command of a search.
 pub open spec fn inputlookup(t: Seq<Tok>, i: int, first: bool) -> Option<int>
     decreases left(t, i), 40nat,
 {
-    if stage_end(t, i + 1) {
-        if first {
-            Some(i + 1)
-        } else {
-            None
-        }
+    if first && stage_end(t, i + 1) {
+        Some(i + 1)
     } else {
-        match led_table(t, i + 1) {
-            Some(n) => if ahead(t, i, n) {
-                limited(t, n)
-            } else {
-                None
-            },
-            None => None,
-        }
+        led_limited(t, i + 1)
     }
 }
 
@@ -697,6 +700,17 @@ pub open spec fn word_argument_end(t: Seq<Tok>, i: int) -> int {
     }
 }
 
+/// An argument that is a call.
+pub open spec fn called(t: Seq<Tok>, i: int, fields: bool) -> Option<int>
+    decreases left(t, i), 24nat,
+{
+    if fields {
+        key(t, i + 2)
+    } else {
+        name_or_call(t, i)
+    }
+}
+
 /// `argument: subsearch | MACRO | "," | filter_option | NAME ("=" | "!=" | "<" | ...) value | call |
 /// FIELD | NUMBER | STRING | GLOB | WORD`, at an [`argument_at`]. The name before an operator may be
 /// in double quotes. `filters` are `transaction`'s; to a command of `fields` a call is a field's name.
@@ -712,11 +726,7 @@ pub open spec fn argument(t: Seq<Tok>, i: int, filters: bool, fields: bool) -> O
     } else if (name(t, i) || quoted_name(t, i)) && unequal(t, i + 1) {
         command_option(t, i)
     } else if call(t, i) {
-        if fields {
-            key(t, i + 2)
-        } else {
-            name_or_call(t, i)
-        }
+        called(t, i, fields)
     } else {
         Some(word_argument_end(t, i))
     }

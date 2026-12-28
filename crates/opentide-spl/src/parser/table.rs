@@ -1590,10 +1590,23 @@ fn enclosed(p: &mut Parser<'_>) {
     ensures
         ready(*final(p)),
         final(p)@.reads(old(p)@, gt::mvexpand(old(p)@.toks, old(p)@.pos - 1)),
-    decreases old(p)@.left(), 9nat,
+    decreases old(p)@.left(), 10nat,
 )]
 fn mvexpand(p: &mut Parser<'_>) {
     options(p);
+    expanded_options(p);
+}
+
+/// The field of `mvexpand` and the options after it.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, gt::expanded_options(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 9nat,
+)]
+fn expanded_options(p: &mut Parser<'_>) {
     expansion(p);
     options(p);
 }

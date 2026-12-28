@@ -494,6 +494,20 @@ fn limited(p: &mut Parser<'_>) {
     filtered(p);
 }
 
+/// The table of an `inputlookup` and what follows it.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, gr::led_limited(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 36nat,
+)]
+fn led_limited(p: &mut Parser<'_>) {
+    led_table(p);
+    limited(p);
+}
+
 /// `inputlookup [options] table [options|subsearch]* [where terms]`. With
 /// no table it is accepted only as the first stage of a search, and only
 /// when nothing follows it in the stage.
@@ -512,8 +526,7 @@ fn inputlookup(p: &mut Parser<'_>, first: bool) {
     let m = begin(p, K::INPUTLOOKUP_KW);
     // `inputlookup` alone, as the first stage, is the one form with no table.
     if !(first && at_stage_end(p)) {
-        led_table(p);
-        limited(p);
+        led_limited(p);
     }
     end(p, m, K::INPUTLOOKUP_COMMAND);
 }
@@ -996,6 +1009,38 @@ fn arguments(p: &mut Parser<'_>, filters: bool, fields: bool, clause: bool) {
     }
 }
 
+/// An argument that is a call.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        old(p)@.cut() || w::call(old(p)@.toks, old(p)@.pos),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gr::called(old(p)@.toks, old(p)@.pos, fields)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 24nat,
+)]
+fn called(p: &mut Parser<'_>, fields: bool) {
+    if fields {
+        let call = p.start();
+        leaf(p, K::IDENTIFIER, K::IDENT);
+        p.bump();
+        if on(p, 0, K::MACRO_TOKEN) {
+            search::macro_call(p);
+            close(p, K::R_PAREN, "missing `)`");
+        } else if on(p, 0, K::TEMPLATE_NAME) {
+            leaf(p, K::IDENTIFIER, K::TEMPLATE_NAME);
+            close(p, K::R_PAREN, "missing `)`");
+        } else {
+            glued_rest(p);
+        }
+        call.complete(p, K::FUNCTION_CALL.raw());
+    } else {
+        expr::name_or_call(p);
+    }
+}
+
 /// One argument, in quotes too where a field is compared or set.
 #[cfg_attr(verus_keep_ghost, verus_verify(spinoff_prover))]
 #[verus_spec(
@@ -1020,23 +1065,7 @@ fn argument(p: &mut Parser<'_>, filters: bool, fields: bool) {
     } else if (quoted || at_name(p)) && before_unequal(p) {
         comparison(p);
     } else if at_call(p) {
-        if fields {
-            let call = p.start();
-            leaf(p, K::IDENTIFIER, K::IDENT);
-            p.bump();
-            if on(p, 0, K::MACRO_TOKEN) {
-                search::macro_call(p);
-                close(p, K::R_PAREN, "missing `)`");
-            } else if on(p, 0, K::TEMPLATE_NAME) {
-                leaf(p, K::IDENTIFIER, K::TEMPLATE_NAME);
-                close(p, K::R_PAREN, "missing `)`");
-            } else {
-                glued_rest(p);
-            }
-            call.complete(p, K::FUNCTION_CALL.raw());
-        } else {
-            expr::name_or_call(p);
-        }
+        called(p, fields);
     } else {
         word(p);
     }
