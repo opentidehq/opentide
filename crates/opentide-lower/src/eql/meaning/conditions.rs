@@ -11,9 +11,10 @@
 #[cfg(verus_keep_ghost)]
 use super::values::{
     all_stars, are_picks, as_double, calc_of, computed, index_finds, index_holds, is_below,
-    is_field, is_numeric, literal_in, matches_all, names_a_field, negated, number_written,
-    one_text_in, reads, real_literal, run_from, run_reads, run_values, same_number, script_finds,
-    script_holds, signed, stops, to_float, too_long, type_in, type_of_written, worked, zero_signed,
+    is_field, is_numeric, is_whole, literal_in, matches_all, names_a_field, negated,
+    number_written, one_text_in, reads, real_literal, run_from, run_reads, run_values, same_number,
+    script_finds, script_holds, signed, stops, to_float, too_long, type_in, type_of_written,
+    worked, zero_signed,
 };
 #[cfg(verus_keep_ghost)]
 use super::{Asked, asked, is_float, is_mapped, kind, open_name, read_as, unread, value_of};
@@ -624,6 +625,26 @@ pub open spec fn moves_factor(q: Asked, of: Expr) -> bool {
     constant(q, of) matches Value::Int(k) && k != 0
 }
 
+/// Whether Elasticsearch moves what a number is divided into: also 0, and it
+/// fails the query, `0 / d < null` (measured).
+pub open spec fn moves_dividend(q: Asked, of: Expr, divides: bool) -> bool {
+    moves_factor(q, of) || divides && constant(q, of) == Value::Int(0)
+}
+
+/// Whether `string()` stands over a field whose type nobody gave: whether it is a
+/// text field decides, a box.
+pub open spec fn unknown_under_string(q: Asked, of: Expr) -> bool
+    decreases of,
+{
+    match of.says {
+        Says::Field { name, .. } => kind(read_as(q.renamed, name@), q.ecs) is Unknown,
+        Says::Signed { minus, of: a } => !minus && unknown_under_string(q, *a),
+        Says::Call { name, args, .. } => name@ == "string"@ && args@.len() == 1
+            && unknown_under_string(q, args@[0]),
+        _ => false,
+    }
+}
+
 /// "`x < null` and its like ask of a field whether it has a value, also of one
 /// that whole numbers are added to or taken from or that a sign stands before,
 /// and are false of what else is computed."
@@ -636,10 +657,18 @@ pub open spec fn nulled(q: Asked, of: Expr) -> Nulled
         Says::Signed { of: a, .. } => nulled(q, *a),
         Says::Math(_, ops) => nulled_run(q, of, ops@.len()),
         Says::Call { name, args, .. } => if name@ == "string"@ && args@.len() == 1 {
-            match type_in(q, args@[0]) {
-                Ty::Text => nulled(q, args@[0]),
-                Ty::Unknown => Nulled::Fails,
-                _ => Nulled::Stays,
+            let under = bare(q, args@[0]);
+            if unknown_under_string(q, args@[0]) {
+                Nulled::Fails
+            } else {
+                match under.says {
+                    Says::Field { name, .. } => if type_in(q, under) is Text {
+                        Nulled::Asks(name@)
+                    } else {
+                        Nulled::Stays
+                    },
+                    _ => Nulled::Stays,
+                }
             }
         } else if args@.len() == 2 && (name@ == "add"@ || name@ == "subtract"@) {
             if !(whole(q, args@[0]) && whole(q, args@[1])) {
@@ -655,14 +684,11 @@ pub open spec fn nulled(q: Asked, of: Expr) -> Nulled
             let left = names_a_field(args@[0]);
             let right = names_a_field(args@[1]);
             if left != right && !(name@ == "divide"@ && whole(q, args@[0]) && whole(q, args@[1]))
-                && moves_factor(
-                q,
-                if left {
-                    args@[1]
-                } else {
-                    args@[0]
-                },
-            ) {
+                && if left {
+                moves_factor(q, args@[1])
+            } else {
+                moves_dividend(q, args@[0], name@ == "divide"@)
+            } {
                 Nulled::Fails
             } else {
                 Nulled::Stays
@@ -707,7 +733,7 @@ pub open spec fn nulled_run(q: Asked, of: Expr, n: nat) -> Nulled
                 } else {
                     Nulled::Stays
                 }
-            } else if n > 1 || moves_factor(q, *first) {
+            } else if n > 1 || moves_dividend(q, *first, op is Divide) {
                 Nulled::Fails
             } else {
                 Nulled::Stays
@@ -715,6 +741,58 @@ pub open spec fn nulled_run(q: Asked, of: Expr, n: nat) -> Nulled
         },
         _ => Nulled::Stays,
     }
+}
+
+/// Whether it is numbers alone: those the query writes beside no field, and
+/// fields that are there and of a number type, through signs and one operator of
+/// arithmetic at a time.
+pub open spec fn plain_numbers(q: Asked, of: Expr) -> bool
+    decreases of,
+    via plain_numbers_ends
+{
+    if !names_a_field(of) {
+        literal_in(of) matches Some(w) && (w is Int || w is Real)
+    } else {
+        match of.says {
+            Says::Field { optional, .. } => !optional && (is_whole(type_in(q, of)) || type_in(
+                q,
+                of,
+            ) is Double),
+            Says::Signed { of: a, .. } => plain_numbers(q, *a),
+            Says::Math(_, ops) => ops@.len() == 1 && forall|i: int|
+                0 <= i < parts_of(of).len() ==> plain_numbers(q, #[trigger] parts_of(of)[i]),
+            Says::Call { name, args, .. } => calc_of(name@) is Some && args@.len() == 2 && forall|
+                i: int,
+            |
+                0 <= i < parts_of(of).len() ==> plain_numbers(q, #[trigger] parts_of(of)[i]),
+            _ => false,
+        }
+    }
+}
+
+#[via_fn]
+proof fn plain_numbers_ends(q: Asked, of: Expr) {
+    lemma_parts_smaller(of);
+}
+
+/// Whether there is arithmetic in it.
+pub open spec fn has_run(of: Expr) -> bool {
+    anywhere(of, |x: Expr| is_run(x))
+}
+
+/// Whether arithmetic over a field is in it whose numbers the query and the
+/// types do not give. A remainder is not solved, whatever its numbers are.
+pub open spec fn unsure_sum(q: Asked, of: Expr) -> bool {
+    &&& names_a_field(of) && has_run(of)
+    &&& !(is_remainder(of) && parts_of(of).len() > 1)
+    &&& !plain_numbers(q, of)
+}
+
+/// An order with `null` that is a box: of such arithmetic, where whole numbers go
+/// to the other side and others do not, and of what Elasticsearch fails on.
+pub open spec fn unsure_order(q: Asked, left: Expr, sign: Sign, right: Expr) -> bool {
+    &&& is_order(sign) && planned_null(right) && !names_a_field(right) && names_a_field(left)
+    &&& unsure_sum(q, left) || nulled(q, left) is Fails
 }
 
 // A `double` times or divided by a whole number.
@@ -1020,7 +1098,7 @@ pub open spec fn of_values(
         q,
         left,
         right,
-    ) {
+    ) || unsure_order(q, left, sign, right) {
         Some(asked(q, text_of_sign(sign), at))
     } else if mapped_in(q, left) {
         Some(beside_constant(q, at, left, sign, right))

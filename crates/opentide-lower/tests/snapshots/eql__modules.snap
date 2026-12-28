@@ -2963,11 +2963,11 @@ any where not length(s) in (null)
 
 ## length(s) > null
 any where length(s) > null
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,26],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,26],"settle":{"as":"v1","some":{"field":"s"},"where":{"lit":false}}}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,26],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,26],"lit":false}}},"profile":"eql/1"}
 
 ## not length(s) > null
 any where not length(s) > null
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,30],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,30],"not":{"settle":{"at":[14,30],"settle":{"as":"v1","some":{"field":"s"},"where":{"lit":false}}}}}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,30],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,30],"not":{"settle":{"at":[14,30],"lit":false}}}}},"profile":"eql/1"}
 
 ## ?nope < null
 any where ?nope < null
@@ -3848,3 +3848,7 @@ any where string(host.name) : "é"
 ## not of string() of a text field in a list that folds
 any where not string(host.name) in~ ("é")
 {"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,42],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,42],"not":{"settle":{"at":[14,42],"case":"ascii","missing":false,"op":"eq","test":{"at":[21,30],"field":"host.name"},"values":[{"const":"é"}]}}}}},"profile":"eql/1"}
+
+## a sum of a field of no known type beside null is asked
+any where n + 5 < null
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,22],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,22],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"n + 5 < null"}],"at":[10,22],"box":"<","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
