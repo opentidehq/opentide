@@ -359,84 +359,6 @@ impl Expr {
         }
         all
     }
-
-    /// Whether two expressions say the same, wherever each is written.
-    // unproved(pending #5241)
-    #[must_use]
-    pub fn same(&self, other: &Self) -> bool {
-        let head = match (&self.says, &other.says) {
-            (Says::And(_), Says::And(_))
-            | (Says::Or(_), Says::Or(_))
-            | (Says::Not(_), Says::Not(_))
-            | (Says::Null, Says::Null) => true,
-            (Says::Compare(_, one, _), Says::Compare(_, two, _)) => one == two,
-            (
-                Says::Among {
-                    negated: not_one,
-                    how: one,
-                    ..
-                },
-                Says::Among {
-                    negated: not_two,
-                    how: two,
-                    ..
-                },
-            ) => not_one == not_two && one == two,
-            (Says::Bool(one), Says::Bool(two)) => one == two,
-            (Says::Text(one), Says::Text(two))
-            | (Says::Number(one), Says::Number(two))
-            | (Says::Unnamed(one), Says::Unnamed(two))
-            | (Says::Other(one), Says::Other(two)) => one == two,
-            (
-                Says::Field {
-                    name: one,
-                    optional: first,
-                },
-                Says::Field {
-                    name: two,
-                    optional: second,
-                },
-            ) => one == two && first == second,
-            (Says::Signed { minus: one, .. }, Says::Signed { minus: two, .. }) => one == two,
-            (Says::Math(_, one), Says::Math(_, two)) => {
-                one.len() == two.len() && one.iter().zip(two).all(|(a, b)| a.0 == b.0)
-            }
-            (
-                Says::Call {
-                    name: one,
-                    folded: first,
-                    ..
-                },
-                Says::Call {
-                    name: two,
-                    folded: second,
-                    ..
-                },
-            ) => one == two && first == second,
-            (
-                Says::Lineage {
-                    relation: one,
-                    of: first,
-                },
-                Says::Lineage {
-                    relation: two,
-                    of: second,
-                },
-            ) => one == two && category(first.as_deref()) == category(second.as_deref()),
-            _ => false,
-        };
-        if !head {
-            return false;
-        }
-        let (mine, others) = (self.parts(), other.parts());
-        mine.len() == others.len() && mine.iter().zip(others).all(|(a, b)| a.same(b))
-    }
-}
-
-/// The name of the category some events are of.
-// unproved(pending #5241)
-fn category(events: Option<&Events>) -> Option<&str> {
-    events?.category.as_ref().map(|c| c.name.as_str())
 }
 
 /// Where a query stops to parse, and what the parser says there.
@@ -1242,37 +1164,5 @@ mod tests {
         let unread = read("any where").unwrap_err();
         assert_eq!(unread.at, ByteSpan::new(9, 9));
         assert!(!unread.says.is_empty());
-    }
-
-    #[test]
-    fn two_expressions_say_the_same_wherever_they_stand() {
-        for (one, two) in [
-            ("a == 1", "((a))==1"),
-            ("a in (\"x\")", "a  in  (\"\"\"x\"\"\")"),
-            ("f(a, b + 1) and not c", "f(a,(b+1)) and (not (c))"),
-            ("child of [x where a]", "child of [ x where (a) ]"),
-        ] {
-            assert!(condition(one).same(&condition(two)), "{one} {two}");
-        }
-        for (one, two) in [
-            ("a", "?a"),
-            ("a", "b"),
-            ("a == 1", "a != 1"),
-            ("a == 1", "a == 1.0"),
-            ("a in (1)", "a not in (1)"),
-            ("a in (1)", "a in~ (1)"),
-            ("a in (1)", "a in (1, 2)"),
-            ("a and b", "a or b"),
-            ("a + b", "a - b"),
-            ("-a", "+a"),
-            ("f(a)", "g(a)"),
-            ("f~(a)", "f(a)"),
-            ("true", "false"),
-            ("1", "\"1\""),
-            ("child of [x where a]", "child of [y where a]"),
-            ("child of [x where a]", "event of [x where a]"),
-        ] {
-            assert!(!condition(one).same(&condition(two)), "{one} {two}");
-        }
     }
 }
