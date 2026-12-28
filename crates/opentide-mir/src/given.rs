@@ -19,6 +19,7 @@ use opentide_semantics::value::{Record, Text, Value as Means};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Case, Dialect, Word};
 
+use crate::came::Came;
 use crate::compared::same_text;
 use crate::keyed::{again, same_keys};
 use crate::module::Module;
@@ -94,6 +95,9 @@ pub struct Given<'a> {
         expect(dead_code, reason = "only the proofs read it")
     )]
     pub module: Option<&'a Module>,
+    /// The events of the trace in their order; none where a function is computed
+    /// by itself.
+    pub came: Option<&'a Came<'a>>,
 }
 
 /// A function of this spec that has no proved kernel yet.
@@ -253,6 +257,7 @@ pub open spec fn given_of(of: Environment) -> PartialEnv {
             Some(picks) => Some(|site: Site, n: nat| order_of(picks, n)),
             None => None,
         },
+        came: Seq::empty(),
         estimates_are_exact: of.exact,
     }
 }
@@ -262,7 +267,13 @@ verus! {
 
 /// The same, of what is given for a module.
 pub open spec fn given_by(of: Given) -> PartialEnv {
-    given_of(*of.env)
+    PartialEnv {
+        came: match of.came {
+            Some(came) => came.ids(),
+            None => Seq::empty(),
+        },
+        ..given_of(*of.env)
+    }
 }
 
 /// Whether an open value with this `id` is in the module.
@@ -451,11 +462,11 @@ pub(crate) broadcast proof fn lemma_asks_open<T>(of: Given, open: means::Open<T>
 }
 
 /// An environment that gives what is given, and `missing` or nothing else.
-pub(crate) proof fn lemma_some_env(env: Environment) -> (e: Env)
+pub(crate) proof fn lemma_some_env(of: Given) -> (e: Env)
     ensures
-        extends(e, given_of(env)),
+        extends(e, given_by(of)),
 {
-    let given = given_of(env);
+    let given = given_by(of);
     Env {
         references: |name: Text|
             if given.references.contains_key(name) {
@@ -479,6 +490,7 @@ pub(crate) proof fn lemma_some_env(env: Environment) -> (e: Env)
             Some(order) => order,
             None => |site: Site, n: nat| Seq::new(n, |i: int| i),
         },
+        came: given.came,
         estimates: |site: Site, v: Means| v,
     }
 }
@@ -581,9 +593,14 @@ pub(crate) proof fn lemma_open_one<T>(of: Given, open: means::Open<T>)
     ensures
         *r.env == *env,
         r.module is None,
+        r.came is None,
 )]
 pub(crate) fn alone(env: &Environment) -> Given<'_> {
-    Given { env, module: None }
+    Given {
+        env,
+        module: None,
+        came: None,
+    }
 }
 
 /// Where a name first stands.

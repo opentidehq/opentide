@@ -1623,7 +1623,7 @@ fn nothing(_g: &Given<'_>, f: &Function, args: &Vec<Value>) -> Result<Value, End
         has_base(*f),
         fits_arity(*f, args@.len()),
     ensures
-        is_call(Given { env: g, module: None }, *f, values_of(*args), each_element, option_ref(origin), r),
+        is_call(Given { env: g, module: None, came: None }, *f, values_of(*args), each_element, option_ref(origin), r),
 )]
 pub fn call(
     g: &Environment,

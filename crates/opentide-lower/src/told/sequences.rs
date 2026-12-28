@@ -19,21 +19,21 @@ use opentide_semantics::function::extreme;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::kept_columns::{lemma_listed, lemma_over, lemma_with};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::keys::{KeyedBy, as_keys, keys_of, place_of, read_all, row_keys};
+use opentide_semantics::keys::{KeyedBy, as_keys, keys_of, place_of, places, read_all, row_keys};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::nodes::{prefixed, under};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::records::{lemma_texts, lemma_texts_go_on};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::sequence::{
-    Entry, Found, Search, SequenceOf, Shared, Slot, StepOf, allowed, cut_off, entries, every,
-    extends, fits, has_settled, near, none_forbidden, one_per_key, output, rows_of, sequence,
-    slots, time_of, who,
+    Entry, Found, Search, SequenceOf, Shared, Slot, StepOf, allowed, cut_off, end_of, entries,
+    every, extends, fits, has_settled, near, none_forbidden, one_per_key, output, rows_of,
+    sequence, slots, who,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{
-    Key, Order, Record, Text, Value, below, column, holds, in_order, key, one, over, place, texts,
-    value_at, with,
+    Key, Order, Record, Text, Value, below, column, holds, in_order, key,
+    lemma_one_is_the_same_key, one, over, place, texts, value_at, with,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Dir, ListKey, MissingKey, PickKind, StepTies};
@@ -198,13 +198,53 @@ pub open spec fn times_at(s: SequenceOf, r: Reading, at: Seq<int>) -> Seq<Value>
     Seq::new(at.len(), |n: int| one((r.time)(s.steps[n].table[at[n]].row)))
 }
 
+/// The time of the first of some rows in the order of a sequence, or of the last, where rows at
+/// the same time have one time.
+pub open spec fn end_time(s: SequenceOf, times: Seq<Value>, latest: bool) -> Value
+    decreases times.len(),
+{
+    if times.len() <= 1 {
+        times[0]
+    } else {
+        let best = end_time(s, times.drop_last(), latest);
+        let stands = places(s.order, seq![key(times.last())], seq![key(best)], s.order.len());
+        if (latest && stands is After) || (!latest && stands is Before) {
+            times.last()
+        } else {
+            best
+        }
+    }
+}
+
+/// It is the least time, or the greatest, where no row lacks one.
+pub proof fn lemma_end_time(s: SequenceOf, times: Seq<Value>, latest: bool)
+    requires
+        s.order.len() == 1,
+        s.order[0].dir is Asc,
+        times.len() > 0,
+        forall|i: int| 0 <= i < times.len() ==> #[trigger] times[i] is Time,
+    ensures
+        end_time(s, times, latest) is Time,
+        end_time(s, times, latest) == extreme(times, latest),
+    decreases times.len(),
+{
+    if times.len() > 1 {
+        let less = times.drop_last();
+        assert forall|i: int| 0 <= i < less.len() implies #[trigger] less[i] is Time by {
+            assert(less[i] == times[i]);
+        }
+        lemma_end_time(s, less, latest);
+        reveal_with_fuel(places, 2);
+    }
+}
+
 /// The row that an occurrence gives.
 pub open spec fn occurrence(s: SequenceOf, r: Reading, at: Seq<int>) -> Tuple {
     Tuple {
         row: with(
-            with(joined(s, at, s.steps.len()), "first"@, extreme(times_at(s, r, at), false)),
+            with(joined(s, at, s.steps.len()), "first"@, end_time(s, times_at(s, r, at), false)),
             "last"@,
-            extreme(times_at(s, r, at), true),
+            end_time(s, times_at(s, r, at), true),
         ),
         behind: behind(rows_at(s, at)),
     }
@@ -1131,25 +1171,55 @@ proof fn lemma_output(x: Search, s: SequenceOf, r: Reading, at: Seq<int>, n: nat
     }
 }
 
+/// The time of the first row of an occurrence, or of the last.
+proof fn lemma_end(x: Search, s: SequenceOf, r: Reading, at: Seq<int>, latest: bool)
+    requires
+        is_plain(s),
+        x.seq == s,
+        at.len() > 0,
+    ensures
+        end_of(x, s.ties, entries_of(s, r, at), latest).at == end_time(
+            s,
+            times_at(s, r, at),
+            latest,
+        ),
+        end_of(x, s.ties, entries_of(s, r, at), latest).place == seq![
+            key(end_time(s, times_at(s, r, at), latest)),
+        ],
+    decreases at.len(),
+{
+    let f = entries_of(s, r, at);
+    let times = times_at(s, r, at);
+    let n = at.len() - 1;
+    lemma_one_is_the_same_key((r.time)(s.steps[n].table[at[n]].row));
+    if at.len() > 1 {
+        lemma_end(x, s, r, at.drop_last(), latest);
+        assert(f.drop_last() =~= entries_of(s, r, at.drop_last()));
+        assert(times.drop_last() =~= times_at(s, r, at.drop_last()));
+    }
+}
+
 /// The row of an occurrence.
 proof fn lemma_row_of(x: Search, s: SequenceOf, r: Reading, at: Seq<int>)
     requires
+        is_plain(s),
         is_search(x, s, r),
         at.len() == s.steps.len(),
     ensures
         ({
             let f = entries_of(s, r, at);
             &&& with(
-                with(output(x, f, s.steps.len()), "first"@, time_of(f, false)),
+                with(output(x, f, s.steps.len()), "first"@, end_of(x, s.ties, f, false).at),
                 "last"@,
-                time_of(f, true),
+                end_of(x, s.ties, f, true).at,
             ) == occurrence(s, r, at).row
             &&& behind(f.map_values(|e: Entry| e.tuple)) == occurrence(s, r, at).behind
         }),
 {
     let f = entries_of(s, r, at);
     lemma_output(x, s, r, at, s.steps.len());
-    assert(f.map_values(|e: Entry| e.at) =~= times_at(s, r, at));
+    lemma_end(x, s, r, at, false);
+    lemma_end(x, s, r, at, true);
     assert(f.map_values(|e: Entry| e.tuple) =~= rows_at(s, at));
 }
 
@@ -1445,6 +1515,7 @@ pub proof fn lemma_plain_sequence(e: Env, s: SequenceOf, r: Reading, run: Run, s
 /// The rows that the definition makes of what is found.
 proof fn lemma_rows_made(x: Search, s: SequenceOf, r: Reading, found: Seq<Found>, at: Seq<Seq<int>>)
     requires
+        is_plain(s),
         is_search(x, s, r),
         is_kept(s, r, at),
         entries_at(s, r, found, at),
@@ -1551,7 +1622,10 @@ proof fn lemma_search(
         shuffled(
             e,
             scope.site.at(opentide_semantics::env::Crumb::Part(2)),
-            opentide_semantics::sequence::once_each(tables.flatten() + until),
+            opentide_semantics::function::sorted(
+                opentide_semantics::sequence::once_each(tables.flatten() + until),
+                opentide_semantics::sequence::by_event(e.came),
+            ),
         ),
         by_place,
     );
@@ -1897,16 +1971,21 @@ proof fn lemma_joined_in_order(s: SequenceOf, at: Seq<int>, k: nat)
 pub proof fn lemma_occurrence_ends(s: SequenceOf, r: Reading, at: Seq<int>)
     ensures
         in_order(occurrence(s, r, at).row),
-        column(Value::Map(occurrence(s, r, at).row), "first"@) == extreme(
+        column(Value::Map(occurrence(s, r, at).row), "first"@) == end_time(
+            s,
             times_at(s, r, at),
             false,
         ),
-        column(Value::Map(occurrence(s, r, at).row), "last"@) == extreme(times_at(s, r, at), true),
+        column(Value::Map(occurrence(s, r, at).row), "last"@) == end_time(
+            s,
+            times_at(s, r, at),
+            true,
+        ),
 {
     reveal_strlit("first");
     reveal_strlit("last");
-    let first = extreme(times_at(s, r, at), false);
-    let last = extreme(times_at(s, r, at), true);
+    let first = end_time(s, times_at(s, r, at), false);
+    let last = end_time(s, times_at(s, r, at), true);
     let base = joined(s, at, s.steps.len());
     let one = with(base, "first"@, first);
     let row = with(one, "last"@, last);
@@ -1997,8 +2076,8 @@ proof fn lemma_row_bare(s: SequenceOf, r: Reading, at: Seq<int>, name: Text)
     ensures
         !holds(occurrence(s, r, at).row, name),
 {
-    let first = extreme(times_at(s, r, at), false);
-    let last = extreme(times_at(s, r, at), true);
+    let first = end_time(s, times_at(s, r, at), false);
+    let last = end_time(s, times_at(s, r, at), true);
     let base = joined(s, at, s.steps.len());
     lemma_with(base, "first"@, first, name);
     lemma_with(with(base, "first"@, first), "last"@, last, name);
@@ -2025,8 +2104,8 @@ proof fn lemma_row_reads(s: SequenceOf, r: Reading, at: Seq<int>, m: int, c: Tex
     reveal_strlit("last");
     let name = s.steps[m].name;
     let x = of_step(name, c);
-    let first = extreme(times_at(s, r, at), false);
-    let last = extreme(times_at(s, r, at), true);
+    let first = end_time(s, times_at(s, r, at), false);
+    let last = end_time(s, times_at(s, r, at), true);
     let base = joined(s, at, s.steps.len());
     assert(x[name.len() as int] == '.');
     assert(x != "first"@) by {
