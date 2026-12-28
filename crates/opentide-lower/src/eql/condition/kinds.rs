@@ -242,8 +242,7 @@ fn is_at_least_one(node: &Expr) -> bool {
     match literal_of(node) {
         Some(Literal::Int(n)) => n >= 1,
         Some(Literal::Real(x, _)) => {
-            let bits = x.to_bits();
-            0x3ff0_0000_0000_0000 <= bits && bits <= 0x7ff0_0000_0000_0000
+            matches!(x.to_bits(), 0x3ff0_0000_0000_0000..=0x7ff0_0000_0000_0000)
         }
         _ => false,
     }
@@ -1148,6 +1147,7 @@ fn factor_is_exact(divides: bool, of: &Expr, n: Option<i64>) -> bool {
 #[verus_spec(r => ensures r == meaning::conditions::rounds_nothing(divides, k as int, n as int))]
 fn rounds_nothing(divides: bool, k: i64, n: i64) -> bool {
     // Written so as to hold i64::MIN too.
+    #[expect(clippy::cast_sign_loss, reason = "what is cast is at least 0")]
     let size = if k >= 0 {
         k as u64
     } else {
@@ -1323,7 +1323,7 @@ impl Lower<'_> {
                 kind
             }
             Says::Call { name, args, .. } if calculation(name).is_some() => {
-                if args.len() == 0 {
+                if args.is_empty() {
                     return Kind::Unknown;
                 }
                 proof! { lemma_parts_smaller(*node); }
@@ -1517,10 +1517,10 @@ impl Lower<'_> {
             Says::Math(first, rest) => {
                 if rest.len() == 1 {
                     self.scaled(rest[0].0, first, &rest[0].1, sign, right, literal)
-                } else if rest.len() > 1 {
-                    self.run_scaled(left, first, rest, right, literal)
-                } else {
+                } else if rest.is_empty() {
                     None
+                } else {
+                    self.run_scaled(left, first, rest, right, literal)
                 }
             }
             Says::Call { name, args, .. } => match factor(name) {
