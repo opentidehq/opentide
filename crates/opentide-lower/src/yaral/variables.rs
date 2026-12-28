@@ -180,7 +180,10 @@ impl Lowering<'_, '_> {
         let mut defined: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
         for side in sides {
             let name = side.name.as_str();
-            defined.entry(name).or_default().insert(side.condition);
+            // `$q = $r` also reads `$q`, for `$r`.
+            if bare_variable(side.other).is_none() {
+                defined.entry(name).or_default().insert(side.condition);
+            }
             let needs = self.needs_of(side.other);
             let apart = self.placeholders.get(name).is_some_and(|found| {
                 let own = |set: &BTreeSet<usize>| set.iter().all(|i| found.inputs.contains(i));

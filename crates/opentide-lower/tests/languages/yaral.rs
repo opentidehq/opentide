@@ -648,6 +648,11 @@ fn a_variable_that_only_an_absent_event_can_make_is_a_box() {
     let twice = [&lines[..], &["$q = strings.concat($d.src.hostname, $x)"]].concat();
     let two = rule(&twice, "$c and $d and !$a");
     assert_boxed_whole(&two, "yaral.condition", apart);
+    // A copy of `$q` reads it.
+    let copy = ["$q = $r", "$r = $a.target.hostname", "$r != \"rr\""];
+    let copied = [&lines[..3], &copy].concat();
+    let two = rule(&copied, "$c and $d and !$a");
+    assert_boxed_whole(&two, "yaral.condition", apart);
     // Each section that can read it.
     let events = lines.join(" ");
     for (matched, rest) in [
