@@ -5320,6 +5320,20 @@
     "ids": ["a"]
   },
   {
+    "name": "words: a hard space is no blank",
+    "query": "index=main \"*a\u00a0b*\"",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "_raw": "x a\u00a0b y"}},
+      {"fields": {"index": "main", "id": "2", "_raw": "x pa\u00a0bq y"}},
+      {"fields": {"index": "main", "id": "3", "_raw": "x a b y"}},
+      {"fields": {"index": "main", "id": "4", "_raw": "x ab y"}}
+    ],
+    "ids": ["a", "b"]
+  },
+  {
     "name": "words: a TERM without its quotes",
     "query": "index=main TERM(\"user=bob\")",
     "covers": ["command::search"],

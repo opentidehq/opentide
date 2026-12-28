@@ -51,8 +51,6 @@ use opentide_semantics::text::{ascii_lower, contains, fold, has_word, starts};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, column, listed, one};
 use vstd::prelude::*;
-#[cfg(verus_keep_ghost)]
-use vstd::std_specs::char::is_white_space;
 
 /// Whether a character is no breaker: the others are the minor breakers of
 /// `segmenters.conf`, `/:=@.$#%\_-`, and the major ones, `[ ] < > ( ) { } | ! ; , ' " * & ?
@@ -907,12 +905,6 @@ proof fn lemma_folded(case: Case, w: Text, lo: int, hi: int)
 }
 
 // ---- What is taken for granted
-/// Splunk's white space is the four of [`terms::blank`]; the lowering asks Unicode's. Where
-/// they differ nothing is said here.
-pub open spec fn plain_blanks(t: Text) -> bool {
-    forall|i: int| 0 <= i < t.len() && is_white_space(#[trigger] t[i]) ==> terms::blank(t[i])
-}
-
 /// What is found as written is found in the index: no code of a major breaker hides a word of
 /// the phrase from it (`20b.c` in `a%20b.c`, #5632).
 pub open spec fn clear_of_codes(on: On, case: Case, v: Text, front: bool, behind: bool) -> bool {
@@ -939,7 +931,6 @@ pub open spec fn heard_words(on: On, w: World, of: Text, case: Case) -> bool {
     &&& admits(w.module, w.env)
     &&& declared(on.own)
     &&& !(known_of(on.cols, "_raw"@).kind is Time)
-    &&& plain_blanks(of)
     &&& clear_of_codes(
         on,
         case,
@@ -1942,7 +1933,7 @@ proof fn lemma_box_branch(
         large ==> !terms::has_blank(terms::between_stars(of)),
         terms::between_stars(of).len() > 0,
         wild(terms::between_stars(of)) || terms::star_before(of) && terms::star_behind(of) && (
-        plain_blanks(of) ==> terms::has_blank(terms::between_stars(of))),
+        terms::has_blank(terms::between_stars(of))),
     ensures
         words_said(me, table, r, of, large, case),
 {
@@ -1993,12 +1984,10 @@ proof fn lemma_contains_branch(
         stars_end(of, lo, hi),
         lo < of.len(),
         !wild(of.subrange(lo, hi)),
-        plain_blanks(of) ==> !(terms::star_before(of) && terms::star_behind(of) && terms::has_blank(
+        !(terms::star_before(of) && terms::star_behind(of) && terms::has_blank(
             of.subrange(lo, hi),
         )),
-        terms::star_before(of) && terms::star_behind(of) || terms::all_blank(of.subrange(lo, hi))
-            || forall|k: int|
-            0 <= k < hi - lo ==> is_white_space(#[trigger] of.subrange(lo, hi)[k]),
+        terms::star_before(of) && terms::star_behind(of) || terms::all_blank(of.subrange(lo, hi)),
         large ==> !terms::all_blank(of.subrange(lo, hi)),
     ensures
         words_said(me, table, r, of, large, case),
@@ -2026,26 +2015,7 @@ proof fn lemma_contains_branch(
                         says_term(given.formal(), x) ==> x == means::Term::Const(Value::Str(v))
                 };
             lemma_text_worth(w, given, at, v);
-            lemma_blank_said(of, v, lo);
             lemma_contains_test(on, w, at, r.formal(), raw, given, op, of, large, case, lo, hi);
-        }
-    }
-}
-
-/// Where only Splunk's four are white space, a text of Unicode's is one of them.
-proof fn lemma_blank_said(of: Text, v: Text, lo: int)
-    requires
-        0 <= lo,
-        lo + v.len() <= of.len(),
-        forall|k: int| 0 <= k < v.len() ==> #[trigger] v[k] == of[lo + k],
-    ensures
-        plain_blanks(of) && (forall|k: int| 0 <= k < v.len() ==> is_white_space(#[trigger] v[k]))
-            ==> terms::all_blank(v),
-{
-    if plain_blanks(of) && (forall|k: int| 0 <= k < v.len() ==> is_white_space(#[trigger] v[k])) {
-        assert forall|k: int| 0 <= k < v.len() implies terms::blank(#[trigger] v[k]) by {
-            assert(v[k] == of[lo + k]);
-            assert(is_white_space(v[k]));
         }
     }
 }
@@ -2118,7 +2088,7 @@ proof fn lemma_words_branch(
         lo < of.len(),
         !wild(of.subrange(lo, hi)),
         !(terms::star_before(of) && terms::star_behind(of)),
-        !(forall|k: int| 0 <= k < hi - lo ==> is_white_space(#[trigger] of.subrange(lo, hi)[k])),
+        !terms::all_blank(of.subrange(lo, hi)),
         part == part_of(of),
         cut == cut_of(of, large, of.subrange(lo, hi)),
     ensures
@@ -2153,7 +2123,6 @@ proof fn lemma_words_branch(
                         says_term(given.formal(), x) ==> x == means::Term::Const(Value::Str(v))
                 };
             lemma_text_worth(w, given, at, v);
-            lemma_not_blank(of, v, lo);
             lemma_word_test(
                 on,
                 w,
@@ -2170,20 +2139,6 @@ proof fn lemma_words_branch(
                 cut,
                 part,
             );
-        }
-    }
-}
-
-/// And one that is not all of Unicode's is not all of Splunk's.
-proof fn lemma_not_blank(of: Text, v: Text, lo: int)
-    requires
-        !(forall|k: int| 0 <= k < v.len() ==> is_white_space(#[trigger] v[k])),
-    ensures
-        !terms::all_blank(v),
-{
-    if terms::all_blank(v) {
-        assert forall|k: int| 0 <= k < v.len() implies is_white_space(#[trigger] v[k]) by {
-            assert(terms::blank(v[k]));
         }
     }
 }
@@ -2391,8 +2346,8 @@ struct Marks {
 #[verus_spec(r =>
     ensures
         r.star == wild(of@),
-        r.blank == exists|k: int| 0 <= k < of@.len() && is_white_space(#[trigger] of@[k]),
-        r.all_blank == forall|k: int| 0 <= k < of@.len() ==> is_white_space(#[trigger] of@[k]),
+        r.blank == exists|k: int| 0 <= k < of@.len() && terms::blank(#[trigger] of@[k]),
+        r.all_blank == forall|k: int| 0 <= k < of@.len() ==> terms::blank(#[trigger] of@[k]),
         r.unbroken == terms::one_word(of@),
 )]
 fn marks_of(of: &str) -> Marks {
@@ -2408,8 +2363,8 @@ fn marks_of(of: &str) -> Marks {
             i <= n@.len(),
             n@ == of@,
             star == exists|k: int| 0 <= k < i && #[trigger] of@[k] == '*',
-            blank == exists|k: int| 0 <= k < i && is_white_space(#[trigger] of@[k]),
-            all_blank == forall|k: int| 0 <= k < i ==> is_white_space(#[trigger] of@[k]),
+            blank == exists|k: int| 0 <= k < i && terms::blank(#[trigger] of@[k]),
+            all_blank == forall|k: int| 0 <= k < i ==> terms::blank(#[trigger] of@[k]),
             marks == forall|k: int| 0 <= k < i ==> cuts::word_mark(#[trigger] of@[k]),
         decreases n@.len() - i,
     ))]
@@ -2418,7 +2373,7 @@ fn marks_of(of: &str) -> Marks {
         if c == '*' {
             star = true;
         }
-        if c.is_whitespace() {
+        if matches!(c, ' ' | '\t' | '\n' | '\r') {
             blank = true;
         } else {
             all_blank = false;
@@ -2466,10 +2421,8 @@ spec fn shaped(of: Text, r: Shape) -> bool {
     &&& r.inner@.len() == 0 <==> r.lo == of.len()
     &&& r.made.star == wild(r.inner@)
     &&& r.made.unbroken == terms::one_word(r.inner@)
-    &&& r.made.all_blank == forall|k: int|
-        0 <= k < r.inner@.len() ==> is_white_space(#[trigger] r.inner@[k])
-    &&& plain_blanks(of) ==> r.made.blank == terms::has_blank(r.inner@) && r.made.all_blank
-        == terms::all_blank(r.inner@)
+    &&& r.made.blank == terms::has_blank(r.inner@)
+    &&& r.made.all_blank == terms::all_blank(r.inner@)
 }
 
 } // verus!
@@ -2488,7 +2441,8 @@ proof fn lemma_shape_facts(of: Text, r: Shape)
         r.made.star == wild(r.inner@),
         r.start == terms::star_before(of),
         r.end == terms::star_behind(of),
-        plain_blanks(of) ==> r.made.blank == terms::has_blank(r.inner@),
+        r.made.blank == terms::has_blank(r.inner@),
+        r.made.all_blank == terms::all_blank(r.inner@),
 {
     reveal(shaped);
 }
@@ -2503,12 +2457,6 @@ fn shape(of: &str) -> Shape {
     let end = !s.is_empty() && s[s.len() - 1] == '*';
     let inner = piece(s.as_slice(), lo, hi);
     let made = marks_of(inner.as_str());
-    proof! {
-        reveal(stars_end);
-        if plain_blanks(of@) {
-            lemma_same_blanks(of@, inner@, lo as int, made.blank, made.all_blank);
-        }
-    }
     proof! {
         reveal(stars_end);
         if lo < s@.len() && lo == hi {
@@ -2567,34 +2515,6 @@ proof fn lemma_every_event(
         ) by {
             lemma_literal_tells(w, Truth::True, at);
         }
-    }
-}
-
-/// Where only Splunk's four are white space, Unicode's and Splunk's are one.
-proof fn lemma_same_blanks(of: Text, v: Text, lo: int, blank: bool, all_blank: bool)
-    requires
-        0 <= lo,
-        lo + v.len() <= of.len(),
-        forall|k: int| 0 <= k < v.len() ==> #[trigger] v[k] == of[lo + k],
-        blank == exists|k: int| 0 <= k < v.len() && is_white_space(#[trigger] v[k]),
-        all_blank == forall|k: int| 0 <= k < v.len() ==> is_white_space(#[trigger] v[k]),
-        plain_blanks(of),
-    ensures
-        blank == terms::has_blank(v),
-        all_blank == terms::all_blank(v),
-{
-    assert forall|k: int| 0 <= k < v.len() implies is_white_space(#[trigger] v[k]) == terms::blank(
-        v[k],
-    ) by {
-        assert(v[k] == of[lo + k]);
-    }
-    if terms::has_blank(v) {
-        let k = choose|k: int| 0 <= k < v.len() && terms::blank(#[trigger] v[k]);
-        assert(is_white_space(v[k]));
-    }
-    if blank {
-        let k = choose|k: int| 0 <= k < v.len() && is_white_space(#[trigger] v[k]);
-        assert(terms::blank(v[k]));
     }
 }
 
@@ -2887,7 +2807,6 @@ proof fn lemma_words_both(
     hide(terms::splunk_says);
     hide(words_hold);
     hide(clear_of_codes);
-    hide(plain_blanks);
     reveal(words_said);
     assert(heard_words(on, w, held, Case::Ascii));
     assert(!wild(terms::between_stars(held)));
@@ -3137,7 +3056,7 @@ impl Lowering<'_> {
             large ==> !terms::has_blank(terms::between_stars(of@)),
             terms::between_stars(of@).len() > 0,
             wild(terms::between_stars(of@)) || terms::star_before(of@) && terms::star_behind(of@)
-                && (plain_blanks(of@) ==> terms::has_blank(terms::between_stars(of@))),
+                && terms::has_blank(terms::between_stars(of@)),
         ensures
             final(self).same_but_cuts(*old(self)),
             words_said(*old(self), *table, r, of@, large, case),
@@ -3233,7 +3152,6 @@ impl Lowering<'_> {
             return r;
         }
         proof! {
-            lemma_not_blank(of@, v, lo);
             lemma_parts_of(of@, v, lo, hi, start, end, marks, large);
         }
         let cut = Cut::of(large, start, marks);
