@@ -593,6 +593,8 @@ impl Lowering<'_, '_> {
         out
     }
 
+    /// Whether an input is an entity, which holds for an interval.
+    // unproved(pending #5246)
     pub(super) fn is_entity(&self, input: usize) -> bool {
         self.inputs
             .get(input)
