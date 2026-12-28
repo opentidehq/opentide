@@ -14,7 +14,9 @@ use super::renamed;
 #[cfg(verus_keep_ghost)]
 use super::script::{columns_of, comes_to, grew, runs_of};
 #[cfg(verus_keep_ghost)]
-use super::shape::{lemma_names, listed as listed_field, named};
+use super::shape::{
+    lemma_names, lemma_no_field, lemma_planned_null, listed as listed_field, named, null_before,
+};
 use super::{
     Cond, Left, Lower, Nulls, constant as reads_none, fields_in, has_null, is_field, is_one_text,
     literal_of, nulls_in, reads_a_field,
@@ -223,7 +225,8 @@ impl Lower<'_> {
     /// `x == null` asks whether `x` has no value and `x != null` whether it has one.
     #[verus_spec(r =>
         requires
-            null.says is Null,
+            null_before(*null),
+            !names_a_field(*null),
             is_truth(*of) ==> is_order(sign),
             followable(*old(self), *of, sign, *null),
         ensures
@@ -246,6 +249,7 @@ impl Lower<'_> {
                     #![trigger answers(w, r, at, of_values(q, whole, old(self).asking, *of, sign, *null))]
                     old(self).fits(q, w, at) && old(self).merged.is_of(whole)
                         implies answers(w, r, at, of_values(q, whole, old(self).asking, *of, sign, *null)) by {
+                    lemma_planned_null(*null);
                     assert(named_beside_null(*of, sign, *null));
                 }
             }
@@ -458,7 +462,8 @@ impl Lower<'_> {
     #[verus_verify(external_body)]
     #[verus_spec(r =>
         requires
-            null.says is Null,
+            null_before(*null),
+            !names_a_field(*null),
             is_order(sign),
             followable(*old(self), *of, sign, *null),
         ensures
@@ -1704,7 +1709,8 @@ proof fn lemma_absent_scripted(q: Asked, of: Expr)
 /// What says whether a side is absent answers `== null`, or `!= null`.
 proof fn lemma_null_answers(old: Lower, r: Cond, of: Expr, sign: Sign, null: Expr)
     requires
-        null.says is Null,
+        null_before(null),
+        !names_a_field(null),
         !is_order(sign),
         !names_on_the_way(of),
         followable(old, of, sign, null),
@@ -1733,7 +1739,8 @@ proof fn lemma_null_answers(old: Lower, r: Cond, of: Expr, sign: Sign, null: Exp
 /// box of it: whether it is absent.
 proof fn lemma_beside_null(q: Asked, whole: Expr, at: ByteSpan, of: Expr, sign: Sign, null: Expr)
     requires
-        null.says is Null,
+        null_before(null),
+        !names_a_field(null),
         !is_order(sign),
         !names_on_the_way(of),
         !boxed_run(q, of, sign, null),
@@ -1746,11 +1753,10 @@ proof fn lemma_beside_null(q: Asked, whole: Expr, at: ByteSpan, of: Expr, sign: 
     assert(!twice_box(q, whole, null, sign, of)) by {
         assert(!names_a_field(null));
     }
+    lemma_planned_null(null);
     assert(constant(q, null) == Value::Missing);
     if !mapped_in(q, of) {
-        assert(!mapped_in(q, null)) by {
-            assert(parts_of(null) =~= Seq::<Expr>::empty());
-        }
+        lemma_no_field(q, null);
         lemma_unmapped_absent(q, of);
     }
 }
