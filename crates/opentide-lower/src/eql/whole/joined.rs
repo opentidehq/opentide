@@ -13,14 +13,16 @@ use opentide_semantics::formed::admits;
 use opentide_semantics::json as formal;
 use opentide_semantics::kept_columns::lemma_with;
 use opentide_semantics::keys::Says;
+use opentide_semantics::keys::first_in as window_first;
+use opentide_semantics::keys::last_in as window_last;
 use opentide_semantics::keys::{
     KeyedBy, RowKey, as_keys, choices, different_keys, keys_of, lacks, product, read_all, row_keys,
 };
 use opentide_semantics::keys::{all_rows, those};
-use opentide_semantics::meaning::term;
 use opentide_semantics::meaning::{World, table};
+use opentide_semantics::meaning::{term, time_or_missing};
 use opentide_semantics::module as means;
-use opentide_semantics::nodes::event_row;
+use opentide_semantics::nodes::{event_row, named};
 use opentide_semantics::nodes::{share, side_keys};
 use opentide_semantics::truth::Truth;
 use opentide_semantics::value::{
@@ -28,7 +30,7 @@ use opentide_semantics::value::{
     with,
 };
 use opentide_semantics::value::{Record, Text};
-use opentide_semantics::words::{Dir, KeepTies, ListKey, PastKeep};
+use opentide_semantics::words::{Clock, Dir, KeepTies, ListKey, PastKeep};
 use vstd::prelude::*;
 
 use super::super::Context;
@@ -151,6 +153,56 @@ pub(in crate::eql) proof fn lemma_more_named(
             assert(more[k] == named[i]);
         }
         assert(has_plans(w, named));
+    }
+}
+
+/// What is asked may be said otherwise.
+pub(in crate::eql) proof fn lemma_asked_with(
+    of: Plan,
+    names: Seq<Text>,
+    named: Seq<(Text, formal::Json)>,
+    a: Asks,
+    b: Asks,
+)
+    requires
+        drafts_with(of, names, named, a),
+        forall|w: World, row: Record| admits(w.module, w.env) ==> #[trigger] a(w, row) == b(w, row),
+    ensures
+        drafts_with(of, names, named, b),
+{
+    assert forall|p: means::Plan, w: World, at: Scope|
+        says_plan(of.formal(), p) && admits(w.module, w.env) && has_plans(
+            w,
+            named,
+        ) implies #[trigger] table(w, p, at) == Ok::<Table, Stop>(
+        kept(events_of(w, names), |row: Record| b(w, row)),
+    ) by {
+        lemma_alike(events_of(w, names), |row: Record| a(w, row), |row: Record| b(w, row));
+    }
+}
+
+/// The same plan once more gives the same.
+pub(in crate::eql) proof fn lemma_same_with(
+    of: Plan,
+    again: Plan,
+    names: Seq<Text>,
+    named: Seq<(Text, formal::Json)>,
+    holds: Asks,
+)
+    requires
+        drafts_with(of, names, named, holds),
+        again.formal() == of.formal(),
+    ensures
+        drafts_with(again, names, named, holds),
+{
+    assert forall|p: means::Plan, w: World, at: Scope|
+        says_plan(again.formal(), p) && admits(w.module, w.env) && has_plans(
+            w,
+            named,
+        ) implies #[trigger] table(w, p, at) == Ok::<Table, Stop>(
+        kept(events_of(w, names), |row: Record| holds(w, row)),
+    ) by {
+        assert(says_plan(of.formal(), p));
     }
 }
 
@@ -996,13 +1048,34 @@ proof fn lemma_events_ids(w: World, names: Seq<Text>)
             ),
 {
     let ev = events_of(w, names);
+    let from = time_or_missing(w.run.start);
+    let to = time_or_missing(w.run.end);
+    let edges = w.run.edges;
+    let clock = Clock::Time;
+    let read = |v: Event|
+        {
+            let at = if clock is Time {
+                v.time
+            } else {
+                v.arrived
+            };
+            &&& named(names, v.source)
+            &&& match one(from) {
+                Value::Time(t) => t < at || (t == at && window_first(edges)),
+                _ => true,
+            }
+            &&& match one(to) {
+                Value::Time(t) => at < t || (t == at && window_last(edges)),
+                _ => true,
+            }
+        };
+    let those = w.run.events.filter(read);
+    assert(ev == those.map_values(
+        |v: Event| Tuple { row: event_row(v), behind: Set::empty().insert(v.id) },
+    ));
     assert forall|i: int| 0 <= i < ev.len() implies id_of((#[trigger] ev[i]).row) is Str
         && ev[i].behind == Set::<Text>::empty().insert(id_of(ev[i].row)->Str_0) by {
-        let v = choose|v: Event| #[trigger]
-            ev[i] == (Tuple { row: event_row(v), behind: Set::empty().insert(v.id) });
-        assert(exists|v: Event| #[trigger]
-            ev[i] == (Tuple { row: event_row(v), behind: Set::empty().insert(v.id) }));
-        lemma_event_id(v);
+        lemma_event_id(those[i]);
     }
 }
 
