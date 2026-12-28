@@ -3868,3 +3868,11 @@ any where not n in (?gone, 1)
 ## not in~ of a computed text beside an optional field
 any where not concat(s, "") in~ (?gone, "a")
 {"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,44],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,44],"not":{"settle":{"at":[14,44],"settle":{"as":"v1","some":{"field":"s"},"where":{"case":"simple","missing":false,"op":"eq","test":{"args":[{"choose":[[{"missing":false,"op":"eq","test":{"args":[{"at":[21,22],"element":"v1"}],"call":"type_of"},"values":[{"const":"real"},{"const":"time"}]},{"args":[{"at":[21,22],"element":"v1"}],"box":"string","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}],[{"case":"exact","missing":false,"op":"prefix","test":{"args":[{"at":[21,22],"element":"v1"}],"call":"cast","to":"string"},"values":[{"const":"::ffff:"}]},{"args":[{"at":[21,22],"element":"v1"}],"box":"string","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}]],"else":{"args":[{"at":[21,22],"element":"v1"}],"call":"cast","to":"string"}},{"at":[24,26],"const":""}],"at":[14,27],"call":"concat"},"values":[{"const":"a"}]}}}}}}},"profile":"eql/1"}
+
+## not like a star or a text of an optional field
+any where not ?gone like ("*", "a")
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,35],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,35],"not":{"settle":{"at":[14,35],"present":{"at":[14,19],"field":"gone"}}}}}},"profile":"eql/1"}
+
+## not like a star or a pattern of an optional field
+any where not ?gone like ("*", "a*")
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,36],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[10,36],"not":{"settle":{"at":[14,36],"present":{"at":[14,19],"field":"gone"}}}},{"any":[{"present":{"field":"gone"}},{"id":"eql:unmapped:gone","open":[{"lit":true},{"lit":false}],"reason":"No index has this optional field, or one does and the event has no value: the query does not say, and `not` tells them apart."}]}]}}},"profile":"eql/1"}

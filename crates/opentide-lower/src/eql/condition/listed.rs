@@ -15,30 +15,50 @@ use super::{
     reads_a_field, reads_a_sure_field, texts_but_null,
 };
 #[cfg(verus_keep_ghost)]
-use crate::eql::meaning::conditions::{bare, listed_literals, listed_null, text_of_how};
+use crate::eql::meaning::conditions::{
+    bare, exact, finds_in_field, listed_box, listed_literals, listed_null, lists_null, ored_box,
+    boxed_list, takes, text_of_how, unsaid_number, written_minus,
+};
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::{literal_in, type_in};
 #[cfg(verus_keep_ghost)]
-use crate::eql::meaning::values::{has_wildcard, java_differs, matches_all, one_text_in, squashed};
+use crate::eql::meaning::values::{
+    all_stars, has_wildcard, index_finds, index_like, index_one, index_regex, java_differs,
+    like_shape, matches_all, not_folded, one_text_in, patterns_in, squashed, union_of,
+    unsaid_regex,
+};
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::{self, Asked, asked};
 #[cfg(verus_keep_ghost)]
 use crate::eql::value::is_nought;
 use crate::eql::value::{Folded, Literal, expression, folded, glob, wild};
+#[cfg(verus_keep_ghost)]
+use super::kinds::is_sound;
+#[cfg(verus_keep_ghost)]
+use super::shape::{meant, text_views};
 use crate::esql::value::Ty;
+#[cfg(verus_keep_ghost)]
+use crate::glob;
+#[cfg(verus_keep_ghost)]
+use crate::indexed::Written;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Choice, Op, Predicate, Term};
 use crate::index::{any_of, negated, test};
 #[cfg(verus_keep_ghost)]
-use crate::indexed::{Written, itself};
+use crate::indexed::itself;
 #[cfg(verus_keep_ghost)]
 use crate::made::{Reads as _, each_says, says};
 #[cfg(verus_keep_ghost)]
 use crate::told::{
-    lemma_one_of_tells, lemma_tests_tell, lemma_text_worth, one_meets, tells, true_when, worth,
+    lemma_one_of_tells, lemma_tests_tell, lemma_text_worth, one_meets, plain, tells, true_when,
+    worth,
 };
 use crate::words::{Case, Dialect, Span, Truth, Wildcards};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::test::compare;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::joined;
 use opentide_eql::reading::{Expr, How, Says};
 use opentide_lucene::regexp::collapse_quantifiers;
 use opentide_mir::spelled::characters;
@@ -49,7 +69,7 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Value, scaled as units, two_to};
+use opentide_semantics::value::{Value, listed, one, scaled as units, two_to};
 use vstd::prelude::*;
 
 #[verus_spec(r => ensures r@ == text_of_how(how))]
