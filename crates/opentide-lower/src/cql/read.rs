@@ -47,13 +47,18 @@ use super::{Columns, Lowerer};
 
 verus! {
 
+/// Whether a name is that of a list or of one of its elements.
+pub closed spec fn of_a_list(cols: Layout, name: Text) -> bool {
+    let at = last_open(name);
+    (0 <= at && name.last() == ']' && cols.lists.contains(column_of(name.take(at))))
+        || cols.lists.contains(column_of(name))
+}
+
 /// Whether a field is known to hold a number, from the layout and its name: the
 /// condition of `is_number`.
 pub closed spec fn known_number(cols: Layout, name: Text) -> bool {
-    let at = last_open(name);
     &&& !cols.elements.contains_key(name)
-    &&& !(0 <= at && name.last() == ']' && cols.lists.contains(column_of(name.take(at))))
-    &&& !cols.lists.contains(column_of(name))
+    &&& !of_a_list(cols, name)
     &&& cols.numbers.contains(column_of(name)) || (!cols.made.contains(column_of(name)) && ((name
         == "@timestamp"@ && !cols.no_time) || (name == "@ingesttimestamp"@ && !cols.changed)))
 }
@@ -228,16 +233,8 @@ impl Lowerer<'_> {
             }
             return (r, false);
         }
-        // An array's name is what stands before the last `[`: it may have one in it.
-        if let Some(base) = before_open(name) {
-            proof! { lemma_columns_of(cols.lists.of(), base@); }
-            if cols.lists.contains(&base) {
-                return (self.element_of(name, &base, cols, at), false);
-            }
-        }
-        if cols.lists.contains(name) {
-            // The vendor has no field of the name, only its elements.
-            return (self.no_value(name, cols, at), false);
+        if let Some(of) = self.of_list(name, cols, at) {
+            return (of, false);
         }
         let numbered = cols.numbers.contains(name);
         if cols.made.contains(name) {
@@ -253,47 +250,8 @@ impl Lowerer<'_> {
             }
             return (r, numbered);
         }
-        if name == "@timestamp" {
-            if cols.no_time {
-                return (self.no_value(name, cols, at), numbered);
-            }
-            let from = self.column_of_row("$time", at);
-            let made = count(from, Duration(1_000_000), Fraction::Floor);
-            let r = term(&self.s, made, at);
-            proof! {
-                assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
-                    implies worth(w, r, s, field(q, name@)) by {
-                    lemma_seen(self.place(*cols), q, w, s);
-                    assert(worth(w, from, s, read(q, "$time"@)));
-                    assert(worth(w, made, s, millis(read(q, "$time"@))));
-                }
-            }
-            return (r, true);
-        }
-        if name == "@ingesttimestamp" && !cols.changed {
-            let from = self.column_of_row("$arrived", at);
-            let made = count(from, Duration(1_000_000), Fraction::Floor);
-            let r = term(&self.s, made, at);
-            proof! {
-                assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
-                    implies worth(w, r, s, field(q, name@)) by {
-                    lemma_seen(self.place(*cols), q, w, s);
-                    assert(worth(w, from, s, read(q, "$arrived"@)));
-                    assert(worth(w, made, s, millis(read(q, "$arrived"@))));
-                }
-            }
-            return (r, true);
-        }
-        if name == "@id" && !cols.changed {
-            let r = self.column_of_row("$id", at);
-            proof! {
-                assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
-                    implies worth(w, r, s, field(q, name@)) by {
-                    lemma_seen(self.place(*cols), q, w, s);
-                    assert(worth(w, r, s, read(q, "$id"@)));
-                }
-            }
-            return (r, numbered);
+        if let Some(own) = self.events_own(name, cols, at) {
+            return own;
         }
         let stored = stored(name);
         let r = self.column_of_row(&stored, at);
@@ -305,6 +263,111 @@ impl Lowerer<'_> {
             }
         }
         (r, numbered)
+    }
+
+    /// A list or one of its elements, where the name is that of one.
+    #[verus_spec(r =>
+        requires
+            !cols.layout().elements.contains_key(name@),
+        ensures
+            r is Some <==> of_a_list(cols.layout(), name@),
+            r matches Some(of) ==> forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==> worth(w, of, s, field(q, name@)),
+    )]
+    fn of_list(&self, name: &str, cols: &Columns, at: ByteSpan) -> Option<Term> {
+        proof! {
+            lemma_names_of_the_event();
+            lemma_columns_of(cols.lists.of(), name@);
+        }
+        // An array's name is what stands before the last `[`: it may have one in it.
+        if let Some(base) = before_open(name) {
+            proof! { lemma_columns_of(cols.lists.of(), base@); }
+            if cols.lists.contains(&base) {
+                return Some(self.element_of(name, &base, cols, at));
+            }
+        }
+        if cols.lists.contains(name) {
+            // The vendor has no field of the name, only its elements.
+            return Some(self.no_value(name, cols, at));
+        }
+        None
+    }
+
+    /// A time or the id that the event itself has, where the name asks for one and
+    /// no stage has made a column of it, with whether it holds a number.
+    #[verus_spec(r =>
+        requires
+            !cols.layout().elements.contains_key(name@),
+            !of_a_list(cols.layout(), name@),
+            !cols.layout().made.contains(column_of(name@)),
+        ensures
+            r matches Some(own) ==> forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==> worth(w, own.0, s, field(q, name@)),
+            r matches Some(own) ==> own.1 == known_number(cols.layout(), name@),
+            r is None ==> known_number(cols.layout(), name@) == cols.layout().numbers.contains(column_of(name@)),
+            r is None ==> forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==> field(q, name@) == read(q, column_of(name@)),
+    )]
+    fn events_own(&self, name: &str, cols: &Columns, at: ByteSpan) -> Option<(Term, bool)> {
+        proof! {
+            lemma_names_of_the_event();
+            lemma_columns_of(cols.numbers.of(), name@);
+        }
+        let numbered = cols.numbers.contains(name);
+        if name == "@timestamp" {
+            if cols.no_time {
+                return Some((self.no_value(name, cols, at), numbered));
+            }
+            let r = self.millis_of("$time", at);
+            proof! {
+                assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                    implies worth(w, r, s, field(q, name@)) by {
+                    lemma_seen(self.place(*cols), q, w, s);
+                    assert(worth(w, r, s, millis(read(q, "$time"@))));
+                }
+            }
+            return Some((r, true));
+        }
+        if name == "@ingesttimestamp" && !cols.changed {
+            let r = self.millis_of("$arrived", at);
+            proof! {
+                assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                    implies worth(w, r, s, field(q, name@)) by {
+                    lemma_seen(self.place(*cols), q, w, s);
+                    assert(worth(w, r, s, millis(read(q, "$arrived"@))));
+                }
+            }
+            return Some((r, true));
+        }
+        if name == "@id" && !cols.changed {
+            let r = self.column_of_row("$id", at);
+            proof! {
+                assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                    implies worth(w, r, s, field(q, name@)) by {
+                    lemma_seen(self.place(*cols), q, w, s);
+                    assert(worth(w, r, s, read(q, "$id"@)));
+                }
+            }
+            return Some((r, numbered));
+        }
+        None
+    }
+
+    /// The whole milliseconds of a column that holds a time, rounded down.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope| #![trigger worth(w, r, s, millis(read(q, column@)))]
+                q.row == s.row ==> worth(w, r, s, millis(read(q, column@))),
+    )]
+    fn millis_of(&self, column: &str, at: ByteSpan) -> Term {
+        let from = self.column_of_row(column, at);
+        let made = count(from, Duration(1_000_000), Fraction::Floor);
+        let r = term(&self.s, made, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #![trigger worth(w, r, s, millis(read(q, column@)))]
+                q.row == s.row implies worth(w, r, s, millis(read(q, column@))) by {
+                assert(worth(w, from, s, read(q, column@)));
+                assert(worth(w, made, s, millis(read(q, column@))));
+            }
+        }
+        r
     }
 
     /// No value: what a name holds that LogScale has no field for.
