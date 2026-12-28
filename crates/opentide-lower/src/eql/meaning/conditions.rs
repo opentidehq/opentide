@@ -23,8 +23,8 @@ use crate::esql::value::Ty;
 use crate::index::Order;
 #[cfg(verus_keep_ghost)]
 use crate::indexed::{
-    Stands, Written, beside, compared, is_address, is_literal, is_ranged, itself, own_address,
-    sign_of, some_value, number_in,
+    Stands, Written, beside, compared, is_address, is_literal, is_ranged, itself, number_in,
+    own_address, sign_of, some_value,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::{second, there};
