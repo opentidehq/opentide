@@ -4,6 +4,7 @@
 //! Only ghost code: a normal build has none of it.
 
 use opentide_esql::reading::{Compare, Expr, Says};
+use opentide_semantics::canonical::get;
 use opentide_semantics::env::Scope;
 use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
@@ -16,7 +17,8 @@ use vstd::prelude::*;
 
 use super::expr::{Lower, Stands};
 use super::fits::{
-    cols_of, covered, fits, gives_expr, keeps, said_of, steady, steady_under, truth_match, truth_of,
+    bare, cols_of, const_agrees, covered, fits, gives_expr, keeps, said_of, steady, steady_under,
+    truth_match, truth_of,
 };
 use super::meaning::{self, Asked};
 use super::value::{Ty, Val};
@@ -1891,9 +1893,15 @@ pub(super) proof fn lemma_truth_as_value(
         stands.several == whole.several,
         !stands.under_not,
         gives_expr(l, of, expr, stands),
-        forall|w: World, at: Scope, v: Value|
+        bare(l, of, expr, stands),
+        get(of.term.formal(), "bool"@) is None ==> forall|w: World, at: Scope, v: Value|
             #![trigger stays_truth(w, r, at, meaning::as_truth(v))]
-            stays_worth(w, of.term, at, v) ==> stays_truth(w, r, at, meaning::as_truth(v)),
+            const_agrees(of.term.formal(), v) && stays_worth(w, of.term, at, v) ==> stays_truth(
+                w,
+                r,
+                at,
+                meaning::as_truth(v),
+            ),
     ensures
         truth_of(l, r, expr, whole),
 {
@@ -1903,6 +1911,7 @@ pub(super) proof fn lemma_truth_as_value(
     hide(stays_worth);
     hide(super::fits::covered);
     hide(super::fits::fits);
+    reveal(bare);
     assert forall|q: Asked, w: World, at: Scope|
         fits(l, q, w, at) && covered(q, whole.choosing, expr) && steady_under(q, whole, expr)
             && !super::fits::written_only(expr) implies #[trigger] stays_truth(
@@ -1916,6 +1925,8 @@ pub(super) proof fn lemma_truth_as_value(
             lemma_steady(q, whole, stands, expr);
             let v = meaning::value(q, expr);
             lemma_given_worth(l, of, expr, stands, q, w, at);
+            assert(stays_worth(w, of.term, at, v));
+            assert(const_agrees(of.term.formal(), v));
             assert(stays_truth(w, r, at, meaning::as_truth(v)));
             lemma_said_value(q, expr, whole);
         }

@@ -5,7 +5,7 @@
 //! Only ghost code: a normal build has none of it.
 
 use opentide_esql::reading::{Expr, Says, Sign};
-use opentide_semantics::canonical::member;
+use opentide_semantics::canonical::{get, member};
 use opentide_semantics::env::Scope;
 use opentide_semantics::function::trimmed_start;
 use opentide_semantics::json as formal;
@@ -21,10 +21,10 @@ use vstd::prelude::*;
 use super::expr::{Lower, Stands};
 use super::fits::{
     agrees_chain, agrees_chain_types, agrees_interval, agrees_number, agrees_opaque, agrees_range,
-    agrees_read, calendar, chain_step, cols_of, column_in, const_of, covered, digits_only,
-    everywhere, fits, gives_chain, gives_constant, gives_expr, gives_opaque, keeps, refused,
-    representable, said_of, shaped, steady, steady_under, takes_row, truth_of, typed,
-    whole_literal, worth_of, written_only,
+    agrees_read, bare, calendar, chain_step, cols_of, column_in, const_agrees, const_of,
+    constant_truth, covered, digits_only, everywhere, fits, gives_chain, gives_constant,
+    gives_expr, gives_opaque, keeps, refused, representable, said_of, shaped, steady, steady_under,
+    takes_row, truth_of, typed, whole_literal, worth_of, written_only,
 };
 use super::meaning::{self, Asked};
 use super::value::{Ty, Val};
@@ -32,7 +32,7 @@ use crate::form::{Argument, Boxed, Constant, Duration, Predicate, Term, Value as
 use crate::made::{argument_says, box_says, dressed, lemma_dressed_term, plainly, says_term};
 use crate::told::exact::{comes_to, may_be, only};
 use crate::told::filled::{elsewhere, stays_truth, stays_worth};
-use crate::told::{alike, gives, worth};
+use crate::told::{alike, gives, value_in, worth};
 use crate::told::{argument_gives, lemma_box_gives};
 use crate::words::{Depends, OnFailure, Repeats};
 
@@ -96,21 +96,39 @@ pub(super) proof fn lemma_same_chain(
 pub(super) proof fn lemma_placed(l: Lower<'_>, before: Val, after: Val, of: Expr, stands: Stands)
     requires
         gives_expr(l, before, of, stands),
+        bare(l, before, of, stands),
         dressed(after.term.formal(), before.term.formal()),
         !plainly(before.term.formal()) || plainly(after.term.formal()),
         after.ty == before.ty,
         after.one == before.one,
     ensures
         gives_expr(l, after, of, stands),
+        bare(l, after, of, stands),
 {
     hide(agrees_chain_types);
     hide(agrees_chain);
     hide(agrees_range);
+    reveal(bare);
     reveal_strlit("at");
     reveal_strlit("via");
     reveal_strlit("written");
     reveal_strlit("const");
     reveal_strlit("field");
+    reveal_strlit("bool");
+    assert(get(after.term.formal(), "bool"@) == get(before.term.formal(), "bool"@));
+    assert(get(after.term.formal(), "const"@) == get(before.term.formal(), "const"@));
+    if !super::expr_proof::is_condition(of) {
+        assert forall|q: Asked, w: World, at: Scope|
+            #![trigger stays_worth(w, after.term, at, meaning::value(q, of))]
+            fits(l, q, w, at) && covered(q, stands.choosing, of) && steady(
+                q,
+                stands,
+                of,
+            ) implies const_agrees(after.term.formal(), meaning::value(q, of)) by {
+            let held = stays_worth(w, before.term, at, meaning::value(q, of));
+            assert(const_agrees(before.term.formal(), meaning::value(q, of)));
+        }
+    }
     assert(const_of(after.term) == const_of(before.term));
     assert(column_in(after.term) == column_in(before.term));
     if !written_only(of) {
@@ -196,6 +214,26 @@ pub(super) proof fn lemma_beside_aggregates(l: Lower<'_>, r: Val, of: Expr, stan
         plainly(r.term.formal()),
     ensures
         gives_expr(l, r, of, stands),
+{
+}
+
+/// A term that is no predicate and no constant says nothing as a condition.
+pub(super) proof fn lemma_bare_plain(l: Lower<'_>, r: Val, of: Expr, stands: Stands)
+    requires
+        get(r.term.formal(), "bool"@) is None,
+        get(r.term.formal(), "const"@) is None,
+    ensures
+        bare(l, r, of, stands),
+{
+    reveal(bare);
+}
+
+/// A constant that a value reads says of a condition what that value does.
+pub(super) proof fn lemma_constant_truth(of: Constant)
+    requires
+        value_in(of) is Some,
+    ensures
+        constant_truth(of.says().0) == meaning::as_truth(value_in(of)->0),
 {
 }
 
@@ -347,10 +385,12 @@ pub(super) proof fn lemma_condition_value(
             )),
     ensures
         gives_expr(l, r, of, stands),
+        bare(l, r, of, stands),
 {
     hide(agrees_chain_types);
     hide(agrees_chain);
     hide(agrees_range);
+    reveal(bare);
     let cols = cols_of(l.env);
     let cleared = Stands { choosing: stands.choosing, several: stands.several, under_not: false };
     if l.aggs is None && typed(cols, of) {
@@ -365,13 +405,7 @@ pub(super) proof fn lemma_condition_value(
 
 /// The same of the value, at every question.
 #[verifier::spinoff_prover]
-proof fn lemma_condition_worth(
-    l: Lower<'_>,
-    p: Predicate,
-    r: Val,
-    of: Expr,
-    stands: Stands,
-)
+proof fn lemma_condition_worth(l: Lower<'_>, p: Predicate, r: Val, of: Expr, stands: Stands)
     requires
         is_condition(of),
         truth_of(
@@ -707,6 +741,7 @@ pub(super) proof fn lemma_opaque_box(l: Lower<'_>, of: Expr, b: Boxed, made: Ter
     ensures
         const_of(made) is None,
         column_in(made) is None,
+        get(made.formal(), "bool"@) is None,
         forall|q: Asked, w: World, at: Scope|
             #![trigger stays_worth(w, made, at, meaning::opaque(q, of))]
             fits(l, q, w, at) && takes_row(of) ==> stays_worth(w, made, at, meaning::opaque(q, of)),
@@ -719,6 +754,7 @@ pub(super) proof fn lemma_opaque_box(l: Lower<'_>, of: Expr, b: Boxed, made: Ter
     reveal_strlit("on_failure");
     reveal_strlit("const");
     reveal_strlit("field");
+    reveal_strlit("bool");
     let says = b.says();
     assert(says.len() == 6);
     assert(says[0].0 == "box"@ && says[1].0 == "args"@ && says[2].0 == "why"@);
@@ -726,6 +762,7 @@ pub(super) proof fn lemma_opaque_box(l: Lower<'_>, of: Expr, b: Boxed, made: Ter
     reveal_with_fuel(member, 8);
     assert(member(says, "const"@) is None);
     assert(member(says, "field"@) is None);
+    assert(member(says, "bool"@) is None);
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger stays_worth(w, made, at, meaning::opaque(q, of))]
         fits(l, q, w, at) && takes_row(of) implies stays_worth(
@@ -795,10 +832,12 @@ pub(super) proof fn lemma_span(l: Lower<'_>, r: Val, of: i64, expr: Expr, stands
         gives_constant(r, Constant::Duration(Duration(of)), Ty::Span),
     ensures
         gives_expr(l, r, expr, stands),
+        bare(l, r, expr, stands),
 {
     hide(agrees_chain_types);
     hide(agrees_chain);
     hide(agrees_range);
+    reveal(bare);
     let cols = cols_of(l.env);
     if l.aggs is None && typed(cols, expr) {
         assert(agrees_interval(expr));

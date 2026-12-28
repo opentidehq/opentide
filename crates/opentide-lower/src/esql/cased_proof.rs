@@ -49,8 +49,8 @@ use super::condition_proof::lemma_stays_truth_of;
 use super::expr::{Lower, Stands};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    agrees_casing, agrees_compared_casing, compare_of, covered, everywhere, fits, said_of, steady,
-    steady_under, takes_row, truth_of, typed, written_only,
+    agrees_casing, agrees_compared_casing, compare_of, covered, everywhere, fits, proved, said_of,
+    steady, steady_under, takes_row, truth_of, typed, written_only,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
@@ -74,6 +74,21 @@ pub(super) open spec fn casing_of(of: Expr, lower: bool) -> bool {
     } else {
         "to_upper"@
     }
+}
+
+/// Of the two sides of a comparison, the one whose casing is read.
+pub(super) open spec fn casing_side(left: Expr, right: Expr) -> Expr {
+    if meaning::is_casing(left) && (!meaning::is_casing(right) || !right.has_name) {
+        left
+    } else {
+        right
+    }
+}
+
+/// Whether what stands under the calls of `TO_LOWER` and `TO_UPPER` of an
+/// expression is proved.
+pub(super) open spec fn reads_proved(of: Expr) -> bool {
+    forall|x: Expr| #[trigger] reads_under(of, x) && !meaning::is_casing(x) ==> proved(x)
 }
 
 /// What a comparison of `TO_LOWER(x)` or `TO_UPPER(x)` with a text gives: one
@@ -101,12 +116,17 @@ pub(super) open spec fn cased_said(
 ///   (`WHERE TO_LOWER(s) == "k"` with `s` the Kelvin sign keeps nothing).
 /// - For any other text, the box answers as `==` does: unknown of no value and
 ///   of several.
-pub(super) open spec fn agrees_cased(q: Asked, casing: Expr, x: Value, s: Text, lower: bool) -> bool {
+pub(super) open spec fn agrees_cased(
+    q: Asked,
+    casing: Expr,
+    x: Value,
+    s: Text,
+    lower: bool,
+) -> bool {
     &&& meaning::unchanged(q, casing, s) == in_case_of(s, lower)
     &&& ascii_text(s) ==> (one(x) matches Value::Str(v) ==> (meaning::foreign(v)
-        ==> meaning::as_truth(
-        meaning::boxed(q, "equal in any case"@, seq![one(x), Value::Str(s)]),
-    ) == said(fold(Case::Ascii, v) == fold(Case::Ascii, s))))
+        ==> meaning::as_truth(meaning::boxed(q, "equal in any case"@, seq![one(x), Value::Str(s)]))
+        == said(fold(Case::Ascii, v) == fold(Case::Ascii, s))))
     &&& !ascii_text(s) ==> meaning::as_truth(
         meaning::boxed(q, "equal in any case"@, seq![x, Value::Str(s)]),
     ) == meaning::alike(q, x, s)
@@ -186,16 +206,15 @@ pub(super) proof fn lemma_cased_test(
     requires
         q.env == w.env,
         op matches Op::Eq(Some(case)) && case.formal() == Case::Ascii.formal(),
-        compares(
-            first.formal(),
-            of.formal(),
-            op,
-            each(seq![value]),
-            Word::Unknown.formal(),
-        ),
+        compares(first.formal(), of.formal(), op, each(seq![value]), Word::Unknown.formal()),
         single ==> put_in(first.formal(), "elements"@, Elements::Single.chosen(), mid.formal()),
         !single ==> mid.formal() == first.formal(),
-        negated ==> put_in(mid.formal(), "negated"@, opentide_semantics::json::Json::Bool(true), r.formal()),
+        negated ==> put_in(
+            mid.formal(),
+            "negated"@,
+            opentide_semantics::json::Json::Bool(true),
+            r.formal(),
+        ),
         !negated ==> r.formal() == mid.formal(),
         stays_worth(w, of, at, v),
         stays_worth(w, value, at, Value::Str(s)),
@@ -221,12 +240,8 @@ pub(super) proof fn lemma_cased_test(
         here,
         only(t),
     ) by {
-        assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies crate::told::exact::comes_to(
-            w,
-            p,
-            here,
-            only(t),
-        ) by {
+        assert forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) implies crate::told::exact::comes_to(w, p, here, only(t)) by {
             lemma_plain_options(first.formal(), of.formal(), op, listed, missing);
             lemma_test(first.formal(), r.formal(), of.formal(), op, listed, missing, p);
             Elements::Single.lemma_reads();
@@ -330,14 +345,7 @@ proof fn lemma_folded_says(
 
 /// What the one comparison of that test says.
 #[verifier::spinoff_prover]
-proof fn lemma_folded_one(
-    w: World,
-    q: Asked,
-    p: means::Test,
-    single: bool,
-    v: Value,
-    s: Text,
-)
+proof fn lemma_folded_one(w: World, q: Asked, p: means::Test, single: bool, v: Value, s: Text)
     requires
         q.env == w.env,
         p.op is Eq,
@@ -353,11 +361,14 @@ proof fn lemma_folded_one(
             w.env,
             w.module.tokenizers,
             p,
-            tested_as(v, if single {
-                Elements::Single
-            } else {
-                Elements::Any
-            }),
+            tested_as(
+                v,
+                if single {
+                    Elements::Single
+                } else {
+                    Elements::Any
+                },
+            ),
             Value::Str(s),
         ) == meaning::alike(q, v, s),
 {
@@ -425,12 +436,7 @@ pub(super) proof fn lemma_casing_premise(
 }
 
 /// The comparison that `meaning` makes of `left op right`.
-pub(super) open spec fn comparison_of(
-    q: Asked,
-    op: Compare,
-    left: Expr,
-    right: Expr,
-) -> Truth {
+pub(super) open spec fn comparison_of(q: Asked, op: Compare, left: Expr, right: Expr) -> Truth {
     meaning::comparison(
         q,
         op,
@@ -564,8 +570,7 @@ pub(super) open spec fn argument(of: Expr) -> Expr {
 /// casing of, a value itself, and a part of `of`.
 pub(super) open spec fn reads_under(of: Expr, read: Expr) -> bool {
     &&& forall|q: Asked| #[trigger] meaning::uncased(q, of) == meaning::uncased(q, read)
-    &&& forall|f: spec_fn(Expr) -> bool|
-        #[trigger] everywhere(of, f) ==> everywhere(read, f)
+    &&& forall|f: spec_fn(Expr) -> bool| #[trigger] everywhere(of, f) ==> everywhere(read, f)
     &&& !written_only(read)
 }
 
@@ -576,10 +581,8 @@ pub(super) proof fn lemma_reads_under(of: Expr)
     ensures
         reads_under(of, argument(of)),
 {
-    assert forall|q: Asked| #[trigger] meaning::uncased(q, of) == meaning::uncased(
-        q,
-        argument(of),
-    ) by {}
+    assert forall|q: Asked| #[trigger]
+        meaning::uncased(q, of) == meaning::uncased(q, argument(of)) by {}
     assert forall|f: spec_fn(Expr) -> bool| #[trigger] everywhere(of, f) implies everywhere(
         argument(of),
         f,
@@ -682,7 +685,12 @@ pub(super) proof fn lemma_recased_text(
             q,
             whole.choosing,
             expr,
-        ) && steady_under(q, whole, expr) implies stays_truth(w, of, at, said_of(q, expr, whole)) by {
+        ) && steady_under(q, whole, expr) implies stays_truth(
+        w,
+        of,
+        at,
+        said_of(q, expr, whole),
+    ) by {
         lemma_side_of_compare(q, whole, expr, op, left, right, casing, read);
         lemma_casing_premise(q, whole.choosing, expr, op, left, right, casing, beside);
         lemma_compared_casing(q, expr, op, left, right, casing, beside);
@@ -755,7 +763,12 @@ pub(super) proof fn lemma_recased_asked(
             q,
             whole.choosing,
             expr,
-        ) && steady_under(q, whole, expr) implies stays_truth(w, of, at, said_of(q, expr, whole)) by {
+        ) && steady_under(q, whole, expr) implies stays_truth(
+        w,
+        of,
+        at,
+        said_of(q, expr, whole),
+    ) by {
         lemma_casing_premise(q, whole.choosing, expr, op, left, right, casing, beside);
         let v = meaning::opaque(q, expr);
         assert(stays_worth(w, boxed, at, v));
@@ -813,7 +826,12 @@ pub(super) proof fn lemma_recased_dressed(
             q,
             stands.choosing,
             expr,
-        ) && steady_under(q, whole, expr) implies stays_truth(w, r, at, said_of(q, expr, whole)) by {
+        ) && steady_under(q, whole, expr) implies stays_truth(
+        w,
+        r,
+        at,
+        said_of(q, expr, whole),
+    ) by {
         assert(stays_truth(w, made, at, said_of(q, expr, whole)));
     }
 }

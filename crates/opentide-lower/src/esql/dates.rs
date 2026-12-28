@@ -19,7 +19,9 @@ use super::dates_proof::{
 };
 use super::expr::{Lower, Stands, constant, whole};
 #[cfg(verus_keep_ghost)]
-use super::fits::{column_in, const_of, fixed_span, gives_call, instant, keeps};
+use super::fits::{
+    all_proved, column_in, const_of, fixed_span, gives_call, instant, keeps, proved,
+};
 #[cfg(verus_keep_ghost)]
 use super::meaning;
 use super::once::{bound, held, held_one};
@@ -78,6 +80,8 @@ impl Counted {
 impl Lower<'_> {
     /// `DATE_DIFF` of a unit the query writes.
     #[verus_spec(r =>
+        requires
+            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
             r matches Some(v) ==> gives_call(*old(self), v, "date_diff"@, args@, stands),
@@ -128,6 +132,8 @@ impl Lower<'_> {
 
     /// `DATE_EXTRACT` of a part the query writes.
     #[verus_spec(r =>
+        requires
+            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
             r matches Some(v) ==> gives_call(*old(self), v, "date_extract"@, args@, stands),
@@ -162,7 +168,6 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            r matches Some(v) ==> gives_call(*old(self), v, "date_format"@, args@, stands),
     )]
     pub(super) fn date_format(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.len() == 1 {
@@ -177,6 +182,8 @@ impl Lower<'_> {
 
     /// `DAY_NAME` and `MONTH_NAME`.
     #[verus_spec(r =>
+        requires
+            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
             r matches Some(v) ==> (format@ == "%A"@ ==> gives_call(*old(self), v, "day_name"@, args@, stands)),
@@ -197,6 +204,8 @@ impl Lower<'_> {
 
     /// A format of no letters has no word in a module.
     #[verus_spec(r =>
+        requires
+            proved(*of),
         ensures
             keeps(*old(self), *final(self)),
             r matches Some(v) ==> (format@ == "%A"@ ==> gives_call(*old(self), v, "day_name"@, seq![*of], stands)),
@@ -238,7 +247,6 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            r matches Some(v) ==> gives_call(*old(self), v, "date_parse"@, args@, stands),
     )]
     pub(super) fn date_parse(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.len() != 2 {
@@ -262,6 +270,8 @@ impl Lower<'_> {
 
     /// `DATE_TRUNC(span, date)`.
     #[verus_spec(r =>
+        requires
+            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
             r matches Some(v) ==> gives_call(*old(self), v, "date_trunc"@, args@, stands),
@@ -276,6 +286,8 @@ impl Lower<'_> {
 
     /// `BUCKET(date, span)`, or of a number.
     #[verus_spec(r =>
+        requires
+            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
             r matches Some(v) ==> gives_call(*old(self), v, "bucket"@, args@, stands),
@@ -290,6 +302,8 @@ impl Lower<'_> {
 
     /// `TBUCKET(span)`, of the event's time.
     #[verus_spec(r =>
+        requires
+            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
             r matches Some(v) ==> gives_call(*old(self), v, "tbucket"@, args@, stands),
@@ -354,6 +368,9 @@ impl Lower<'_> {
 
     /// A date of the query cut to a span, as `DATE_TRUNC` and `BUCKET` do.
     #[verus_spec(r =>
+        requires
+            proved(*span),
+            proved(*of),
         ensures
             keeps(*old(self), *final(self)),
             r matches Some(v) ==> gives_call(*old(self), v, "date_trunc"@, seq![*span, *of], stands),

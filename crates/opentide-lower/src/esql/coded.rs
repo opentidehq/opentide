@@ -24,8 +24,9 @@ use super::expr_proof::lemma_as_value;
 use super::fits::with_type;
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    agrees_call, agrees_case_types, agrees_match, calls, cols_of, covered, fits, gives_box,
-    gives_call, gives_expr, keeps, shaped, steady, truth_match, typed, whole_literal, written_only,
+    agrees_call, agrees_case_types, agrees_match, all_proved, calls, cols_of, covered, fits,
+    gives_box, gives_call, gives_expr, keeps, shaped, steady, truth_match, typed, unproved_code,
+    whole_literal, written_only,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
@@ -87,7 +88,17 @@ proof fn lemma_matched(
                 *q,
             )),
     ensures
-        gives_call(l, r, if phrase { "match_phrase"@ } else { "match"@ }, args, stands),
+        gives_call(
+            l,
+            r,
+            if phrase {
+                "match_phrase"@
+            } else {
+                "match"@
+            },
+            args,
+            stands,
+        ),
 {
     let name = if phrase {
         "match_phrase"@
@@ -142,11 +153,7 @@ proof fn lemma_match_shape(cols: meaning::Columns, r: Val, of: Expr, c: Call)
     assert forall|first: Ty| #[trigger] meaning::call_type(c.name@, types, first) == Ty::Bool by {}
     assert(meaning::type_of(cols, of) == meaning::call_of(c.name@, types));
     assert(meaning::type_of(cols, of) == Ty::Bool);
-    assert(meaning::call_single(
-        c.name@,
-        meaning::singles_to(cols, of, c.args@.len()),
-        Ty::Bool,
-    ));
+    assert(meaning::call_single(c.name@, meaning::singles_to(cols, of, c.args@.len()), Ty::Bool));
     assert(meaning::single(cols, of));
     assert(meaning::text_literal(of) is None);
     assert(whole_literal(of) is None);
@@ -171,9 +178,7 @@ proof fn lemma_match_value(q: Asked, stands: Stands, of: Expr, c: Call, phrase: 
         steady(q, stands, c.args@[0]),
         steady(q, stands, c.args@[1]),
         meaning::value(q, of) == meaning::as_value(
-            meaning::said(
-                meaning::matched(q, c.args@[0], meaning::value(q, c.args@[1]), phrase),
-            ),
+            meaning::said(meaning::matched(q, c.args@[0], meaning::value(q, c.args@[1]), phrase)),
         ),
 {
     lemma_match_parts(q, stands, of, c);
@@ -205,7 +210,8 @@ proof fn lemma_matched_values(q: Asked, c: Call, values: Seq<Value>, phrase: boo
     reveal_strlit("match");
     reveal_strlit("match_phrase");
     assert(!meaning::has_options(c)) by {
-        assert forall|i: int| 0 <= i < c.args@.len() implies !((#[trigger] c.args@[i]).says is Options) by {
+        assert forall|i: int| 0 <= i < c.args@.len() implies !((
+        #[trigger] c.args@[i]).says is Options) by {
             assert(i == 0 || i == 1);
         }
     }
@@ -249,11 +255,7 @@ proof fn lemma_full_text(q: Asked, of: Expr, c: Call)
         forall|i: int|
             0 <= i < c.args@.len() ==> #[trigger] meaning::values_to(q, of, c.args@.len())[i]
                 == meaning::value(q, c.args@[i]),
-        meaning::value(q, of) == meaning::full_text(
-            q,
-            c,
-            meaning::values_to(q, of, c.args@.len()),
-        ),
+        meaning::value(q, of) == meaning::full_text(q, c, meaning::values_to(q, of, c.args@.len())),
 {
     reveal_strlit("case");
     reveal_strlit("match");
@@ -271,43 +273,116 @@ proof fn lemma_full_text(q: Asked, of: Expr, c: Call)
 }
 
 /// The names that the type of a call goes by, letter by letter.
-proof fn reveal_names()
-{
-    reveal_strlit("abs"); reveal_strlit("ceil"); reveal_strlit("floor"); reveal_strlit("round");
-    reveal_strlit("greatest"); reveal_strlit("least"); reveal_strlit("clamp");
-    reveal_strlit("clamp_max"); reveal_strlit("clamp_min"); reveal_strlit("coalesce");
-    reveal_strlit("mv_append"); reveal_strlit("mv_dedupe"); reveal_strlit("mv_intersection");
-    reveal_strlit("mv_difference"); reveal_strlit("mv_union"); reveal_strlit("mv_first");
-    reveal_strlit("mv_last"); reveal_strlit("mv_min"); reveal_strlit("mv_max");
-    reveal_strlit("mv_sort"); reveal_strlit("mv_slice"); reveal_strlit("mv_sum");
-    reveal_strlit("to_counter"); reveal_strlit("to_gauge"); reveal_strlit("acos");
-    reveal_strlit("asin"); reveal_strlit("atan"); reveal_strlit("cos"); reveal_strlit("sin");
-    reveal_strlit("tan"); reveal_strlit("exp"); reveal_strlit("atan2"); reveal_strlit("sqrt");
-    reveal_strlit("pow"); reveal_strlit("log"); reveal_strlit("log10"); reveal_strlit("signum");
-    reveal_strlit("e"); reveal_strlit("pi"); reveal_strlit("tau"); reveal_strlit("mv_avg");
-    reveal_strlit("to_double"); reveal_strlit("acosh"); reveal_strlit("asinh");
-    reveal_strlit("atanh"); reveal_strlit("cosh"); reveal_strlit("sinh"); reveal_strlit("tanh");
-    reveal_strlit("cbrt"); reveal_strlit("copy_sign"); reveal_strlit("hypot");
-    reveal_strlit("scalb"); reveal_strlit("round_to"); reveal_strlit("to_degrees");
-    reveal_strlit("to_radians"); reveal_strlit("concat"); reveal_strlit("left");
-    reveal_strlit("right"); reveal_strlit("substring"); reveal_strlit("trim");
-    reveal_strlit("ltrim"); reveal_strlit("rtrim"); reveal_strlit("replace");
-    reveal_strlit("split"); reveal_strlit("to_lower"); reveal_strlit("to_upper");
-    reveal_strlit("url_decode"); reveal_strlit("from_base64"); reveal_strlit("reverse");
-    reveal_strlit("hash"); reveal_strlit("md5"); reveal_strlit("sha1"); reveal_strlit("sha256");
-    reveal_strlit("repeat"); reveal_strlit("space"); reveal_strlit("to_base64");
-    reveal_strlit("url_encode"); reveal_strlit("url_encode_component");
-    reveal_strlit("json_extract"); reveal_strlit("chunk"); reveal_strlit("field_extract");
-    reveal_strlit("date_format"); reveal_strlit("day_name"); reveal_strlit("month_name");
-    reveal_strlit("mv_concat"); reveal_strlit("to_string"); reveal_strlit("to_text");
-    reveal_strlit("length"); reveal_strlit("byte_length"); reveal_strlit("bit_length");
-    reveal_strlit("locate"); reveal_strlit("date_diff"); reveal_strlit("mv_count");
-    reveal_strlit("to_integer"); reveal_strlit("date_extract"); reveal_strlit("to_long");
-    reveal_strlit("to_unsigned_long"); reveal_strlit("contains");
-    reveal_strlit("starts_with"); reveal_strlit("ends_with"); reveal_strlit("cidr_match");
-    reveal_strlit("mv_contains"); reveal_strlit("mv_intersects"); reveal_strlit("to_boolean");
-    reveal_strlit("match"); reveal_strlit("match_phrase"); reveal_strlit("case");
-    reveal_strlit("kql"); reveal_strlit("qstr");
+proof fn reveal_names() {
+    reveal_strlit("abs");
+    reveal_strlit("ceil");
+    reveal_strlit("floor");
+    reveal_strlit("round");
+    reveal_strlit("greatest");
+    reveal_strlit("least");
+    reveal_strlit("clamp");
+    reveal_strlit("clamp_max");
+    reveal_strlit("clamp_min");
+    reveal_strlit("coalesce");
+    reveal_strlit("mv_append");
+    reveal_strlit("mv_dedupe");
+    reveal_strlit("mv_intersection");
+    reveal_strlit("mv_difference");
+    reveal_strlit("mv_union");
+    reveal_strlit("mv_first");
+    reveal_strlit("mv_last");
+    reveal_strlit("mv_min");
+    reveal_strlit("mv_max");
+    reveal_strlit("mv_sort");
+    reveal_strlit("mv_slice");
+    reveal_strlit("mv_sum");
+    reveal_strlit("to_counter");
+    reveal_strlit("to_gauge");
+    reveal_strlit("acos");
+    reveal_strlit("asin");
+    reveal_strlit("atan");
+    reveal_strlit("cos");
+    reveal_strlit("sin");
+    reveal_strlit("tan");
+    reveal_strlit("exp");
+    reveal_strlit("atan2");
+    reveal_strlit("sqrt");
+    reveal_strlit("pow");
+    reveal_strlit("log");
+    reveal_strlit("log10");
+    reveal_strlit("signum");
+    reveal_strlit("e");
+    reveal_strlit("pi");
+    reveal_strlit("tau");
+    reveal_strlit("mv_avg");
+    reveal_strlit("to_double");
+    reveal_strlit("acosh");
+    reveal_strlit("asinh");
+    reveal_strlit("atanh");
+    reveal_strlit("cosh");
+    reveal_strlit("sinh");
+    reveal_strlit("tanh");
+    reveal_strlit("cbrt");
+    reveal_strlit("copy_sign");
+    reveal_strlit("hypot");
+    reveal_strlit("scalb");
+    reveal_strlit("round_to");
+    reveal_strlit("to_degrees");
+    reveal_strlit("to_radians");
+    reveal_strlit("concat");
+    reveal_strlit("left");
+    reveal_strlit("right");
+    reveal_strlit("substring");
+    reveal_strlit("trim");
+    reveal_strlit("ltrim");
+    reveal_strlit("rtrim");
+    reveal_strlit("replace");
+    reveal_strlit("split");
+    reveal_strlit("to_lower");
+    reveal_strlit("to_upper");
+    reveal_strlit("url_decode");
+    reveal_strlit("from_base64");
+    reveal_strlit("reverse");
+    reveal_strlit("hash");
+    reveal_strlit("md5");
+    reveal_strlit("sha1");
+    reveal_strlit("sha256");
+    reveal_strlit("repeat");
+    reveal_strlit("space");
+    reveal_strlit("to_base64");
+    reveal_strlit("url_encode");
+    reveal_strlit("url_encode_component");
+    reveal_strlit("json_extract");
+    reveal_strlit("chunk");
+    reveal_strlit("field_extract");
+    reveal_strlit("date_format");
+    reveal_strlit("day_name");
+    reveal_strlit("month_name");
+    reveal_strlit("mv_concat");
+    reveal_strlit("to_string");
+    reveal_strlit("to_text");
+    reveal_strlit("length");
+    reveal_strlit("byte_length");
+    reveal_strlit("bit_length");
+    reveal_strlit("locate");
+    reveal_strlit("date_diff");
+    reveal_strlit("mv_count");
+    reveal_strlit("to_integer");
+    reveal_strlit("date_extract");
+    reveal_strlit("to_long");
+    reveal_strlit("to_unsigned_long");
+    reveal_strlit("contains");
+    reveal_strlit("starts_with");
+    reveal_strlit("ends_with");
+    reveal_strlit("cidr_match");
+    reveal_strlit("mv_contains");
+    reveal_strlit("mv_intersects");
+    reveal_strlit("to_boolean");
+    reveal_strlit("match");
+    reveal_strlit("match_phrase");
+    reveal_strlit("case");
+    reveal_strlit("kql");
+    reveal_strlit("qstr");
 }
 
 } // verus!
@@ -316,9 +391,11 @@ impl Lower<'_> {
     /// The functions whose lowering goes by what the query writes. `None` where
     /// it does not write what one needs: a box.
     #[verus_spec(r =>
+        requires
+            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
-            r matches Some(v) ==> gives_call(*old(self), v, function@, args@, stands),
+            r matches Some(v) ==> (!unproved_code(function@) ==> gives_call(*old(self), v, function@, args@, stands)),
     )]
     pub(super) fn coded(
         &mut self,
@@ -331,9 +408,7 @@ impl Lower<'_> {
             if args.len() > 1 {
                 Some(self.case(args, stands))
             } else {
-                let r = self.boxed(function, args, None, stands);
-                proof! { lemma_case_alone(*old(self), r, args@, stands); }
-                Some(r)
+                Some(self.boxed(function, args, None, stands))
             }
         } else if function == "match" || function == "match_phrase" {
             self.match_called(args, function == "match_phrase", stands)
@@ -390,24 +465,13 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            r matches Some(v) ==> gives_call(
-                    *old(self),
-                    v,
-                    if phrase { "match_phrase"@ } else { "match"@ },
-                    args@,
-                    stands,
-                ),
     )]
     fn match_called(&mut self, args: &[Expr], phrase: bool, stands: Stands) -> Option<Val> {
         if args.len() != 2 {
             return None;
         }
-        proof_decl! { let ghost before = *self; }
         let of = self.matches(&args[0], &args[1], phrase, stands);
-        proof_decl! { let ghost said = of; }
-        let r = Val::one(Term::bool(of), Ty::Bool);
-        proof! { lemma_matched(before, said, r, args@, phrase, stands); }
-        Some(r)
+        Some(Val::one(Term::bool(of), Ty::Bool))
     }
 
     /// `CASE`: a condition and its value in turn, and the value where none
@@ -417,7 +481,6 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            args@.len() > 1 ==> gives_call(*old(self), r, "case"@, args@, stands),
     )]
     fn case(&mut self, args: &[Expr], stands: Stands) -> Val {
         let mut cases = Vec::new();

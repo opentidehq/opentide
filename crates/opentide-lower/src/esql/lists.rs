@@ -7,7 +7,7 @@ use opentide_esql::reading::Expr;
 
 use super::expr::{Lower, Rank, Stands, whole};
 #[cfg(verus_keep_ghost)]
-use super::fits::{fits_64, gives_call, keeps, mapping_of};
+use super::fits::{all_proved, fits_64, gives_call, keeps, mapping_of};
 #[cfg(verus_keep_ghost)]
 use super::lists_proof::{
     Furthest, Ordered, Sliced, United, all_are, asks_there, kept_if_some, lemma_above_none,
@@ -55,6 +55,7 @@ impl Lower<'_> {
     /// there.
     #[verus_spec(r =>
         requires
+            all_proved(args@),
             function@ == "greatest"@ || function@ == "least"@,
         ensures
             keeps(*old(self), *final(self)),
@@ -182,6 +183,8 @@ impl Lower<'_> {
 
     /// `MV_UNION`.
     #[verus_spec(r =>
+        requires
+            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
             r matches Some(v) ==> gives_call(*old(self), v, "mv_union"@, args@, stands),
@@ -272,6 +275,8 @@ impl Lower<'_> {
 
     /// `MV_SORT`, up or, where the query says nothing else, not at all.
     #[verus_spec(r =>
+        requires
+            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
             r matches Some(v) ==> gives_call(*old(self), v, "mv_sort"@, args@, stands),
@@ -343,6 +348,8 @@ impl Lower<'_> {
 
     /// `MV_SLICE` between two places the query writes, from the start.
     #[verus_spec(r =>
+        requires
+            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
             r matches Some(v) ==> gives_call(*old(self), v, "mv_slice"@, args@, stands),

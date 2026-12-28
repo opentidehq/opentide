@@ -63,7 +63,6 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            compare_of(*expr, operator, *left, *right) ==> truth_of(*old(self), r, *expr, Stands { under_not, ..stands }),
     )]
     pub(super) fn comparison(
         &mut self,

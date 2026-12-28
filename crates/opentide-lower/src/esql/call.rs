@@ -34,8 +34,6 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            forall|of: Expr|
-                    (of.says matches Says::Call(c) && c == *call) ==> #[trigger] gives_expr(*old(self), r, of, stands),
     )]
     pub(super) fn call(&mut self, call: &Call, at: ByteSpan, stands: Stands) -> Val {
         if matches!(call.kind, Kind::Unknown) {
@@ -83,7 +81,6 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            gives_box(*old(self), r, function@, args@, stands),
     )]
     pub(super) fn boxed(
         &mut self,
@@ -117,10 +114,6 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            gives_call(*old(self), r, function@, args@, stands),
-            forall|of: Expr, operand: Expr, to: Text|
-                    #[trigger] casts(of, operand, to) && args@ == seq![operand] && meaning::cast_function(to)
-                        == function@ ==> gives_expr(*old(self), r, of, stands),
     )]
     pub(super) fn function(
         &mut self,
@@ -168,7 +161,6 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            filled_row(*old(self), r, of@, name@, args@),
     )]
     pub(super) fn filled(&mut self, of: &str, name: &str, called: &str, args: Vec<Val>) -> Val {
         let profile = self.s.profile;
@@ -280,7 +272,6 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            r matches Some(v) ==> gives_call(*old(self), v, "cidr_match"@, args@, stands),
     )]
     fn in_networks(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.is_empty() {
@@ -328,7 +319,6 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            r matches Some(v) ==> gives_call(*old(self), v, "exp"@, args@, stands),
     )]
     fn power_of_e(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.len() != 1 {

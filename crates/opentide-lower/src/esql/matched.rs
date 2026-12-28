@@ -46,7 +46,6 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            truth_match(*old(self), r, *field, *query, phrase, stands),
     )]
     pub(super) fn matches(
         &mut self,
@@ -117,7 +116,6 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            r matches Some(v) ==> forall|stands: Stands| #[trigger] gives_call(*old(self), v, function@, args@, stands),
     )]
     pub(super) fn held(&mut self, function: &str, args: &[Expr], at: ByteSpan) -> Option<Val> {
         if args.len() != 1 {

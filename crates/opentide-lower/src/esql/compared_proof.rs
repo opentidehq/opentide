@@ -104,6 +104,7 @@ pub(super) open spec fn compared_to(
 ) -> spec_fn(Value) -> Truth {
     |x: Value| compare(e, own, plain(op, Case::Exact), unlisted(v), unlisted(x))
 }
+
 /// A value of the lowering that is worth `v`, one value where it says so.
 pub(super) open spec fn held(w: World, at: Scope, of: Val, v: Value) -> bool {
     &&& plainly(of.term.formal())
@@ -426,7 +427,9 @@ pub(super) open spec fn tested_as(ty: Ty, of: Val, v: Value) -> Seq<Value> {
 }
 
 /// What the first `n` of the others are tested as.
-pub(super) open spec fn all_tested_as(ty: Ty, values: Seq<Val>, vs: Seq<Value>, n: nat) -> Seq<Value>
+pub(super) open spec fn all_tested_as(ty: Ty, values: Seq<Val>, vs: Seq<Value>, n: nat) -> Seq<
+    Value,
+>
     decreases n,
 {
     if n == 0 {
@@ -501,8 +504,12 @@ pub(super) proof fn lemma_readings(q: Asked, w: World, v: Value, s: Text)
         read_as_meant(s),
         one(v) is Time ==> !meaning::finer(s),
     ensures
-        compared_any(w.env, w.module.tokenizers, means::Op::Eq, v, readings_of(s))
-            == meaning::meet(q, Compare::Eq, v, meaning::beside_unknown(v, s)),
+        compared_any(w.env, w.module.tokenizers, means::Op::Eq, v, readings_of(s)) == meaning::meet(
+            q,
+            Compare::Eq,
+            v,
+            meaning::beside_unknown(v, s),
+        ),
 {
     hide(compare);
     hide(key);
@@ -517,7 +524,8 @@ pub(super) proof fn lemma_readings(q: Asked, w: World, v: Value, s: Text)
     lemma_beside(v, s);
     lemma_meet(q, w, v, y);
     lemma_reading_kinds(s);
-    assert forall|i: int| 0 <= i < said.len() implies #[trigger] said[i] == if x is Missing || x is List {
+    assert forall|i: int| 0 <= i < said.len() implies #[trigger] said[i] == if x is Missing
+        || x is List {
         Truth::Unknown
     } else if key(x) == key(readings[i]) {
         Truth::True
@@ -625,6 +633,7 @@ proof fn lemma_same_key(x: Value, r: Value)
 
 /// A reading that a value equals is the one `meaning` takes.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(20)]
 proof fn lemma_reading_taken(s: Text, v: Value, i: int)
     requires
         read_as_meant(s),
@@ -833,13 +842,8 @@ pub(super) proof fn lemma_all_pairs(
         text_of(first) is None ==> ty == first.ty,
         text_of(first) is Some ==> ty is Text || ty is Unknown || ty is Null,
     ensures
-        compared_any(
-            w.env,
-            w.module.tokenizers,
-            means::Op::Eq,
-            v,
-            all_tested_as(ty, values, vs, n),
-        ) == any(Seq::new(n, each_compared(q, first, values, v, vs))),
+        compared_any(w.env, w.module.tokenizers, means::Op::Eq, v, all_tested_as(ty, values, vs, n))
+            == any(Seq::new(n, each_compared(q, first, values, v, vs))),
     decreases n,
 {
     let cmp = compared_to(w.env, w.module.tokenizers, means::Op::Eq, v);
@@ -939,7 +943,10 @@ pub(super) proof fn lemma_ordered_boxed(
         of.same_answer == Some(Repeats::Always),
         of.on_failure == Some(OnFailure::Missing),
         forall|x: means::Term| #[trigger]
-            says_term(term.formal(), x) ==> (x matches means::Term::Opaque(call) && box_says(of, call)),
+            says_term(term.formal(), x) ==> (x matches means::Term::Opaque(call) && box_says(
+                of,
+                call,
+            )),
         forall|p: means::Predicate| #[trigger]
             says(r.formal(), p) ==> (p matches means::Predicate::Truth(x) && says_term(
                 term.formal(),
@@ -990,8 +997,8 @@ pub(super) proof fn lemma_equal_boxed(
         forall|x: means::Term| #[trigger] says_term(same.formal(), x) ==> asks(x, "=="@, args),
         args.len() == values.len() + 1,
         args[0].formal() == of.term.formal(),
-        forall|i: int| 0 <= i < values.len() ==> #[trigger] args[i + 1].formal()
-            == values[i].term.formal(),
+        forall|i: int|
+            0 <= i < values.len() ==> #[trigger] args[i + 1].formal() == values[i].term.formal(),
         forall|x: means::Term| #[trigger]
             says_term(yes.formal(), x) ==> (x matches means::Term::Const(v) && constant_says(
                 Constant::Bool(true).says(),
@@ -1074,12 +1081,12 @@ pub(super) proof fn lemma_held_read(
             text_of(other) == Some(s) && stays_worth(w, other.term, at, Value::Str(s)) && plainly(
                 other.term.formal(),
             ) && read_as_meant(s) ==> read.len() == readings_of(s).len() && forall|k: int|
-            0 <= k < read.len() ==> plainly((#[trigger] read[k]).formal()) && stays_worth(
-                w,
-                read[k],
-                at,
-                readings_of(s)[k],
-            ),
+                0 <= k < read.len() ==> plainly((#[trigger] read[k]).formal()) && stays_worth(
+                    w,
+                    read[k],
+                    at,
+                    readings_of(s)[k],
+                ),
         after.len() == before.len() + read.len(),
         forall|j: int| 0 <= j < before.len() ==> #[trigger] after[j] == before[j],
         forall|k: int|
@@ -1154,13 +1161,7 @@ pub(super) proof fn lemma_held_one(
 }
 
 /// The texts among the others are read as `equal` reads them.
-pub(super) proof fn lemma_read_beside(
-    of: Val,
-    values: Seq<Val>,
-    v: Value,
-    vs: Seq<Value>,
-    ty: Ty,
-)
+pub(super) proof fn lemma_read_beside(of: Val, values: Seq<Val>, v: Value, vs: Seq<Value>, ty: Ty)
     requires
         forall|i: int|
             0 <= i < values.len() ==> agrees_pair(
@@ -1279,8 +1280,13 @@ proof fn lemma_test_says(w: World, p: means::Test, single: bool, v: Value, vs: S
     assert(against.len() == vs.len());
     let tested = opentide_semantics::test::tested_as(v, how);
     let ours = vs.map_values(compared_to(e, own, p.op, v));
-    assert forall|i: int| 0 <= i < vs.len() implies compare(e, own, p, tested, #[trigger] against[i])
-        == ours[i] by {
+    assert forall|i: int| 0 <= i < vs.len() implies compare(
+        e,
+        own,
+        p,
+        tested,
+        #[trigger] against[i],
+    ) == ours[i] by {
         lemma_one_twice(v);
         lemma_one_twice(vs[i]);
         lemma_empty_list(v);
@@ -1297,9 +1303,9 @@ proof fn lemma_test_says(w: World, p: means::Test, single: bool, v: Value, vs: S
         );
     }
     assert forall|f: spec_fn(Value) -> Truth|
-        (forall|i: int| 0 <= i < against.len() ==> f(#[trigger] against[i]) == ours[i]) implies #[trigger] against.map_values(
-        f,
-    ) == ours by {
+        (forall|i: int|
+            0 <= i < against.len() ==> f(#[trigger] against[i])
+                == ours[i]) implies #[trigger] against.map_values(f) == ours by {
         assert(against.map_values(f) =~= ours);
     }
     if tested is Missing && exists|i: int|
@@ -1388,12 +1394,8 @@ pub(super) proof fn lemma_tests_say(
         here,
         only(t),
     ) by {
-        assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies crate::told::exact::comes_to(
-            w,
-            p,
-            here,
-            only(t),
-        ) by {
+        assert forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) implies crate::told::exact::comes_to(w, p, here, only(t)) by {
             lemma_plain_options(first.formal(), of.formal(), op, listed, missing);
             if single {
                 lemma_test(first.formal(), r.formal(), of.formal(), op, listed, missing, p);
@@ -1475,12 +1477,8 @@ pub(super) proof fn lemma_ip_worth(w: World, text: String, term: Term, at: Scope
     lemma_typed(formal::Json::Str(text@), "ip"@);
     reveal(form::constant);
     assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(w, term, here, v) by {
-        assert forall|x: means::Term| #[trigger] says_term(term.formal(), x) implies crate::told::gives(
-            w,
-            x,
-            here,
-            v,
-        ) by {
+        assert forall|x: means::Term| #[trigger]
+            says_term(term.formal(), x) implies crate::told::gives(w, x, here, v) by {
             assert(constant_says(Constant::Ip(text).says(), x->Const_0));
             lemma_plain_gives(w, x, here, v);
         }

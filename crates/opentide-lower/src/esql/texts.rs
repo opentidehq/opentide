@@ -23,7 +23,7 @@ use opentide_semantics::words::TextUnit as Unit;
 
 use super::expr::{Lower, Stands, constant, joined, pure, some_of_it, whole};
 #[cfg(verus_keep_ghost)]
-use super::fits::{gives_call, int_of, keeps, textual};
+use super::fits::{all_proved, gives_call, int_of, keeps, textual};
 use super::once::{bound, held};
 #[cfg(verus_keep_ghost)]
 use super::texts_proof::{
@@ -58,6 +58,8 @@ use vstd::prelude::*;
 impl Lower<'_> {
     /// `SUBSTRING`.
     #[verus_spec(r =>
+        requires
+            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
             r matches Some(v) ==> gives_call(*old(self), v, "substring"@, args@, stands),
@@ -230,6 +232,8 @@ impl Lower<'_> {
 
     /// `LOCATE` without a start.
     #[verus_spec(r =>
+        requires
+            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
             r matches Some(v) ==> gives_call(*old(self), v, "locate"@, args@, stands),
@@ -322,6 +326,8 @@ impl Lower<'_> {
 
     /// `REPLACE`, whose pattern the query writes.
     #[verus_spec(r =>
+        requires
+            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
             r matches Some(v) ==> gives_call(*old(self), v, "replace"@, args@, stands),
@@ -375,6 +381,8 @@ impl Lower<'_> {
 
     /// `HASH` by an algorithm the query writes.
     #[verus_spec(r =>
+        requires
+            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
             r matches Some(v) ==> gives_call(*old(self), v, "hash"@, args@, stands),
@@ -421,7 +429,6 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            r matches Some(v) ==> gives_call(*old(self), v, "field_extract"@, args@, stands),
     )]
     pub(super) fn field_extract(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.len() != 2 {

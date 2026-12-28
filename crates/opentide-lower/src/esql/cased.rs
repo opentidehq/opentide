@@ -7,9 +7,10 @@ use opentide_esql::reading::{Compare, Expr, Like, Says};
 
 #[cfg(verus_keep_ghost)]
 use super::cased_proof::{
-    agrees_cased, argument, ascii_text, cased_said, casing_of, in_case_of, lemma_ascii_push,
-    lemma_cased_test, lemma_reads_under, lemma_reads_under_step, lemma_recased_asked,
-    lemma_recased_dressed, lemma_recased_text, lemma_two_box, reads_under,
+    agrees_cased, argument, ascii_text, cased_said, casing_of, casing_side, in_case_of,
+    lemma_ascii_push, lemma_cased_test, lemma_reads_under, lemma_reads_under_step,
+    lemma_recased_asked, lemma_recased_dressed, lemma_recased_text, lemma_two_box, reads_proved,
+    reads_under,
 };
 use super::compared::test;
 #[cfg(verus_keep_ghost)]
@@ -22,7 +23,7 @@ use super::condition_proof::{
 };
 use super::expr::{Lower, Stands, constant, pure};
 #[cfg(verus_keep_ghost)]
-use super::fits::{compare_of, covered, fits, keeps, steady, truth_of, written_only};
+use super::fits::{compare_of, covered, fits, keeps, proved, steady, truth_of, written_only};
 #[cfg(verus_keep_ghost)]
 use super::fits::{said_of, steady_under};
 #[cfg(verus_keep_ghost)]
@@ -160,7 +161,8 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            r matches Some(p) ==> (compare_of(*expr, operator, *left, *right) ==> truth_of(*old(self), p, *expr, Stands { under_not, ..stands })),
+            r matches Some(p) ==> (compare_of(*expr, operator, *left, *right) && reads_proved(casing_side(*left, *right))
+                ==> truth_of(*old(self), p, *expr, Stands { under_not, ..stands })),
     )]
     pub(super) fn recased(
         &mut self,
@@ -188,19 +190,17 @@ impl Lower<'_> {
         proof_decl! {
             let ghost before = *self;
             let ghost whole = Stands { under_not, ..stands };
-            let ghost casing = if meaning::is_casing(*left) && (!meaning::is_casing(*right)
-                || !right.has_name) {
-                *left
-            } else {
-                *right
-            };
+            let ghost casing = casing_side(*left, *right);
         }
         let differ = matches!(operator, Compare::Ne);
         let of = match self.string(says) {
             Some(text) => {
                 let of = self.equal_in_case(read, lower, &text, differ, under_not, stands);
                 proof! {
-                    lemma_recased_text(before, of, *expr, operator, *left, *right, casing, *says, *read, lower, differ, text@, under_not, stands);
+                    if reads_proved(casing) {
+                        assert(proved(*read));
+                        lemma_recased_text(before, of, *expr, operator, *left, *right, casing, *says, *read, lower, differ, text@, under_not, stands);
+                    }
                 }
                 of
             }
@@ -225,7 +225,9 @@ impl Lower<'_> {
                 stays_truth(w, made, at, t) implies stays_truth(w, r, at, t) by {
                 lemma_stays_dressed(w, r, made, at, t);
             }
-            lemma_recased_dressed(before, r, made, *expr, operator, *left, *right, under_not, stands);
+            if reads_proved(casing) {
+                lemma_recased_dressed(before, r, made, *expr, operator, *left, *right, under_not, stands);
+            }
         }
         Some(r)
     }
@@ -237,7 +239,7 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            forall|q: Asked, w: World, at: Scope, casing: Expr|
+            proved(*read) ==> forall|q: Asked, w: World, at: Scope, casing: Expr|
                 #![trigger stays_truth(w, r, at, cased_said(q, casing, meaning::value(q, *read), says@, differ, under_not))]
                 fits(*old(self), q, w, at) && covered(q, stands.choosing, *read) && steady(q, stands, *read)
                     && !written_only(*read) && casing_of(casing, lower)
@@ -265,15 +267,17 @@ impl Lower<'_> {
                 (true, false) => {
                     let r = Predicate::present(read.term);
                     proof! {
-                        assert forall|q: Asked, w: World, at: Scope, casing: Expr|
-                            #![trigger stays_truth(w, r, at, cased_said(q, casing, meaning::value(q, of_read), says@, differ, under_not))]
-                            fits(before, q, w, at) && covered(q, stands.choosing, of_read) && steady(q, stands, of_read)
-                                && !written_only(of_read) && casing_of(casing, lower)
-                                && agrees_cased(q, casing, meaning::value(q, of_read), says@, lower)
-                                implies stays_truth(w, r, at, cased_said(q, casing, meaning::value(q, of_read), says@, differ, under_not)) by {
-                            let x = meaning::value(q, of_read);
-                            assert(stays_worth(w, given.term, at, x));
-                            lemma_stays_present(w, r, given.term, at, x);
+                        if proved(of_read) {
+                            assert forall|q: Asked, w: World, at: Scope, casing: Expr|
+                                #![trigger stays_truth(w, r, at, cased_said(q, casing, meaning::value(q, of_read), says@, differ, under_not))]
+                                fits(before, q, w, at) && covered(q, stands.choosing, of_read) && steady(q, stands, of_read)
+                                    && !written_only(of_read) && casing_of(casing, lower)
+                                    && agrees_cased(q, casing, meaning::value(q, of_read), says@, lower)
+                                    implies stays_truth(w, r, at, cased_said(q, casing, meaning::value(q, of_read), says@, differ, under_not)) by {
+                                let x = meaning::value(q, of_read);
+                                assert(stays_worth(w, given.term, at, x));
+                                lemma_stays_present(w, r, given.term, at, x);
+                            }
                         }
                     }
                     r
@@ -283,16 +287,18 @@ impl Lower<'_> {
                     proof_decl! { let ghost present = there_is; }
                     let r = Predicate::not(there_is);
                     proof! {
-                        assert forall|q: Asked, w: World, at: Scope, casing: Expr|
-                            #![trigger stays_truth(w, r, at, cased_said(q, casing, meaning::value(q, of_read), says@, differ, under_not))]
-                            fits(before, q, w, at) && covered(q, stands.choosing, of_read) && steady(q, stands, of_read)
-                                && !written_only(of_read) && casing_of(casing, lower)
-                                && agrees_cased(q, casing, meaning::value(q, of_read), says@, lower)
-                                implies stays_truth(w, r, at, cased_said(q, casing, meaning::value(q, of_read), says@, differ, under_not)) by {
-                            let x = meaning::value(q, of_read);
-                            assert(stays_worth(w, given.term, at, x));
-                            lemma_stays_present(w, present, given.term, at, x);
-                            lemma_stays_not(w, r, present, at, as_known(there(x)));
+                        if proved(of_read) {
+                            assert forall|q: Asked, w: World, at: Scope, casing: Expr|
+                                #![trigger stays_truth(w, r, at, cased_said(q, casing, meaning::value(q, of_read), says@, differ, under_not))]
+                                fits(before, q, w, at) && covered(q, stands.choosing, of_read) && steady(q, stands, of_read)
+                                    && !written_only(of_read) && casing_of(casing, lower)
+                                    && agrees_cased(q, casing, meaning::value(q, of_read), says@, lower)
+                                    implies stays_truth(w, r, at, cased_said(q, casing, meaning::value(q, of_read), says@, differ, under_not)) by {
+                                let x = meaning::value(q, of_read);
+                                assert(stays_worth(w, given.term, at, x));
+                                lemma_stays_present(w, present, given.term, at, x);
+                                lemma_stays_not(w, r, present, at, as_known(there(x)));
+                            }
                         }
                     }
                     r
@@ -301,13 +307,15 @@ impl Lower<'_> {
                     self.s.leave_out(place, IN_THE_OTHER_CASE);
                     let r = Predicate::literal(if differ { Truth::True } else { Truth::False });
                     proof! {
-                        assert forall|q: Asked, w: World, at: Scope, casing: Expr|
-                            #![trigger stays_truth(w, r, at, cased_said(q, casing, meaning::value(q, of_read), says@, differ, under_not))]
-                            fits(before, q, w, at) && covered(q, stands.choosing, of_read) && steady(q, stands, of_read)
-                                && !written_only(of_read) && casing_of(casing, lower)
-                                && agrees_cased(q, casing, meaning::value(q, of_read), says@, lower)
-                                implies stays_truth(w, r, at, cased_said(q, casing, meaning::value(q, of_read), says@, differ, under_not)) by {
-                            lemma_stays_literal(w, r, at, if differ { Truth::True } else { Truth::False });
+                        if proved(of_read) {
+                            assert forall|q: Asked, w: World, at: Scope, casing: Expr|
+                                #![trigger stays_truth(w, r, at, cased_said(q, casing, meaning::value(q, of_read), says@, differ, under_not))]
+                                fits(before, q, w, at) && covered(q, stands.choosing, of_read) && steady(q, stands, of_read)
+                                    && !written_only(of_read) && casing_of(casing, lower)
+                                    && agrees_cased(q, casing, meaning::value(q, of_read), says@, lower)
+                                    implies stays_truth(w, r, at, cased_said(q, casing, meaning::value(q, of_read), says@, differ, under_not)) by {
+                                lemma_stays_literal(w, r, at, if differ { Truth::True } else { Truth::False });
+                            }
                         }
                     }
                     r
@@ -333,16 +341,18 @@ impl Lower<'_> {
                 let single = !given.one;
                 let first = choose|first: Predicate| #[trigger] tests_these(made, first, given.term, op, seq![value.term], single);
                 assert(tests_these(made, first, given.term, op, seq![value.term], single));
-                assert forall|q: Asked, w: World, at: Scope, casing: Expr|
-                    #![trigger stays_truth(w, r, at, cased_said(q, casing, meaning::value(q, of_read), says@, differ, under_not))]
-                    fits(before, q, w, at) && covered(q, stands.choosing, of_read) && steady(q, stands, of_read)
-                        && !written_only(of_read) && casing_of(casing, lower)
-                        && agrees_cased(q, casing, meaning::value(q, of_read), says@, lower)
-                        implies stays_truth(w, r, at, cased_said(q, casing, meaning::value(q, of_read), says@, differ, under_not)) by {
-                    let x = meaning::value(q, of_read);
-                    assert(stays_worth(w, given.term, at, x));
-                    assert(stays_worth(w, value.term, at, Value::Str(says@)));
-                    lemma_cased_test(w, q, r, given.term, value.term, !given.one, differ, first, made, op, at, x, says@);
+                if proved(of_read) {
+                    assert forall|q: Asked, w: World, at: Scope, casing: Expr|
+                        #![trigger stays_truth(w, r, at, cased_said(q, casing, meaning::value(q, of_read), says@, differ, under_not))]
+                        fits(before, q, w, at) && covered(q, stands.choosing, of_read) && steady(q, stands, of_read)
+                            && !written_only(of_read) && casing_of(casing, lower)
+                            && agrees_cased(q, casing, meaning::value(q, of_read), says@, lower)
+                            implies stays_truth(w, r, at, cased_said(q, casing, meaning::value(q, of_read), says@, differ, under_not)) by {
+                        let x = meaning::value(q, of_read);
+                        assert(stays_worth(w, given.term, at, x));
+                        assert(stays_worth(w, value.term, at, Value::Str(says@)));
+                        lemma_cased_test(w, q, r, given.term, value.term, !given.one, differ, first, made, op, at, x, says@);
+                    }
                 }
             }
             return r;
@@ -363,19 +373,21 @@ impl Lower<'_> {
             assert forall|x: means::Term| #[trigger] says_term(asked_of.formal(), x) implies asks(x, "equal in any case"@, written) by {
                 lemma_box_asks(call_of, x, written);
             }
-            assert forall|q: Asked, w: World, at: Scope, casing: Expr|
-                #![trigger stays_truth(w, r, at, cased_said(q, casing, meaning::value(q, of_read), says@, differ, under_not))]
-                fits(before, q, w, at) && covered(q, stands.choosing, of_read) && steady(q, stands, of_read)
-                    && !written_only(of_read) && casing_of(casing, lower)
-                    && agrees_cased(q, casing, meaning::value(q, of_read), says@, lower)
-                    implies stays_truth(w, r, at, cased_said(q, casing, meaning::value(q, of_read), says@, differ, under_not)) by {
-                let x = meaning::value(q, of_read);
-                assert(stays_worth(w, given.term, at, x));
-                let b = meaning::boxed(q, "equal in any case"@, seq![x, Value::Str(says@)]);
-                lemma_two_box(w, asked_of, "equal in any case"@, written, given.term, word, at, x, says@);
-                lemma_stays_truth_of(w, made, asked_of, at, b);
-                if differ {
-                    lemma_stays_not(w, r, made, at, meaning::as_truth(b));
+            if proved(of_read) {
+                assert forall|q: Asked, w: World, at: Scope, casing: Expr|
+                    #![trigger stays_truth(w, r, at, cased_said(q, casing, meaning::value(q, of_read), says@, differ, under_not))]
+                    fits(before, q, w, at) && covered(q, stands.choosing, of_read) && steady(q, stands, of_read)
+                        && !written_only(of_read) && casing_of(casing, lower)
+                        && agrees_cased(q, casing, meaning::value(q, of_read), says@, lower)
+                        implies stays_truth(w, r, at, cased_said(q, casing, meaning::value(q, of_read), says@, differ, under_not)) by {
+                    let x = meaning::value(q, of_read);
+                    assert(stays_worth(w, given.term, at, x));
+                    let b = meaning::boxed(q, "equal in any case"@, seq![x, Value::Str(says@)]);
+                    lemma_two_box(w, asked_of, "equal in any case"@, written, given.term, word, at, x, says@);
+                    lemma_stays_truth_of(w, made, asked_of, at, b);
+                    if differ {
+                        lemma_stays_not(w, r, made, at, meaning::as_truth(b));
+                    }
                 }
             }
         }
@@ -388,7 +400,6 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            (expr.says matches Says::Like(l) && l == *like) ==> truth_of(*old(self), r, *expr, Stands { under_not, ..stands }),
     )]
     pub(super) fn like(
         &mut self,

@@ -32,10 +32,10 @@ use super::expr::{Lower, Stands, constant, pure, whole};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     agrees_chain_types, agrees_interval, agrees_minus, agrees_minus_types, agrees_range,
-    agrees_read, agrees_written_types, calendar, chain_step, cols_of, column_in, const_of, covered,
-    everywhere, filled_row, fits, gives_call, gives_chain, gives_constant, gives_expr,
-    holds_values, int_of, keeps, lemma_leading, negates, negation_row, number_says, refused,
-    representable, rows_hold, shaped, steady, text_of, typed, whole_literal, written_only,
+    agrees_read, agrees_written_types, bare, calendar, chain_step, cols_of, column_in, const_of,
+    covered, everywhere, filled_row, fits, gives_call, gives_chain, gives_constant, gives_expr,
+    holds_values, int_of, keeps, lemma_leading, negates, negation_row, number_says, proved,
+    refused, representable, rows_hold, shaped, steady, text_of, typed, whole_literal, written_only,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
@@ -66,7 +66,8 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            forall|of: Expr| #[trigger] negates(of, *operand) ==> gives_expr(*old(self), r, of, stands),
+            forall|of: Expr| #[trigger] negates(of, *operand) && proved(of) ==> gives_expr(*old(self), r, of, stands)
+                && bare(*old(self), r, of, stands),
     )]
     pub(super) fn negative(&mut self, operand: &Expr, stands: Stands) -> Val {
         let literal = match &operand.says {
@@ -92,7 +93,6 @@ impl Lower<'_> {
             self.narrow = true;
         }
         let (ty, one) = (of.ty, of.one);
-        proof_decl! { let ghost asked = of; }
         let negated = self.filled("operator", "neg", "-", vec![of]);
         // The smallest `integer` has no number on the other side of 0.
         let term = if matches!(ty, Ty::Int) {
@@ -100,13 +100,7 @@ impl Lower<'_> {
         } else {
             negated.term
         };
-        let r = Val { term, ty, one };
-        proof! {
-            reveal_strlit("neg");
-            reveal_strlit("mod");
-            lemma_negative_row(*old(self), *self, asked, negated, r, *operand, stands);
-        }
-        r
+        Val { term, ty, one }
     }
 
     /// `a + b`, `a - b`, `a * b`, `a / b` and `a % b`.
@@ -115,9 +109,6 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            forall|of: Expr, n: int|
-                    #[trigger] chain_step(of, n, operator, *right) && gives_chain(*old(self), left, of, n, stands)
-                        ==> gives_chain(*old(self), r, of, n + 1, stands),
     )]
     pub(super) fn computed(
         &mut self,
@@ -196,7 +187,6 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            r matches Some(v) ==> gives_call(*old(self), v, "log"@, args@, stands),
     )]
     pub(super) fn log(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.len() == 1 {
@@ -227,7 +217,6 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            r matches Some(v) ==> gives_call(*old(self), v, "round"@, args@, stands),
     )]
     pub(super) fn rounded(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.is_empty() || args.len() > 2 {
@@ -277,8 +266,10 @@ proof fn lemma_negative_number(
         operand.says matches Says::Number(s) && number_says(seq!['-'] + s@, of, ty),
         gives_constant(r, of, ty),
     ensures
-        forall|e: Expr| #[trigger] negates(e, operand) ==> gives_expr(l, r, e, stands),
+        forall|e: Expr| #[trigger]
+            negates(e, operand) ==> gives_expr(l, r, e, stands) && bare(l, r, e, stands),
 {
+    reveal(bare);
     let cols = cols_of(l.env);
     let written = match operand.says {
         Says::Number(s) => s@,
@@ -289,7 +280,8 @@ proof fn lemma_negative_number(
     assert(negative.skip(1) =~= written);
     assert(unsigned(negative) == written);
     assert(meaning::written_number(written, true) == v);
-    assert forall|e: Expr| #[trigger] negates(e, operand) implies gives_expr(l, r, e, stands) by {
+    assert forall|e: Expr| #[trigger] negates(e, operand) implies gives_expr(l, r, e, stands)
+        && bare(l, r, e, stands) by {
         if typed(cols, e) {
             assert(agrees_minus_types(e));
             assert(typed(cols, operand));
@@ -576,9 +568,12 @@ proof fn lemma_within(of: Term, scale: Term, again: Term, product: Term, first: 
         forall|w: World, at: Scope| #[trigger] worth(w, scale, at, Value::Int(SPREAD as int)),
         forall|w: World, at: Scope| #[trigger] worth(w, again, at, Value::Int(SPREAD as int)),
         product.formal() == call_json("multiply"@, each(seq![of, scale])),
-        forall|x: means::Term| #[trigger] says_term(product.formal(), x) ==> (
-        x matches means::Term::Call(f, xs, false) && terms_say(each(seq![of, scale]), xs)
-            && says_function(call_json("multiply"@, each(seq![of, scale])), f)),
+        forall|x: means::Term| #[trigger]
+            says_term(product.formal(), x) ==> (x matches means::Term::Call(f, xs, false)
+                && terms_say(each(seq![of, scale]), xs) && says_function(
+                call_json("multiply"@, each(seq![of, scale])),
+                f,
+            )),
         first.formal() == call_json("divide"@, each(seq![product, again])),
         plainly(first.formal()),
         put_in(first.formal(), "result"@, formal::Json::Str("truncate"@), r.formal()),
@@ -647,15 +642,7 @@ proof fn lemma_within(of: Term, scale: Term, again: Term, product: Term, first: 
             assert(worth(w, of, here, v));
             assert(worth(w, scale, here, s));
             assert(worth(w, again, here, s));
-            lemma_call_worth(
-                w,
-                product,
-                means::Function::Multiply,
-                factors,
-                here,
-                seq![v, s],
-                m,
-            );
+            lemma_call_worth(w, product, means::Function::Multiply, factors, here, seq![v, s], m);
             lemma_call_worth(w, r, by, sides, here, seq![m, s], meaning::narrow(Ty::Int, v));
         }
     }

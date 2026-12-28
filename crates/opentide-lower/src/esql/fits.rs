@@ -716,22 +716,98 @@ pub(super) open spec fn agrees_casing(q: Asked, e: Expr) -> bool {
 ///   does, also under a `NOT` (`WHERE TO_LOWER(s) == CONCAT("", "k")`). The box
 ///   takes the row, so the comparison has to name a column: it does not in
 ///   `WHERE TO_LOWER("A") == CONCAT("a", "")`.
-pub(super) open spec fn agrees_compared_casing(q: Asked, e: Expr, casing: Expr, other: Expr) -> bool {
-    meaning::is_casing(casing) && (!meaning::is_casing(other) || !other.has_name) ==> match meaning::text_literal(
-        other,
-    ) {
-        Some(s) => agrees_cased(
-            q,
-            casing,
-            meaning::uncased(q, casing),
-            s,
-            casing_of(casing, true),
-        ),
+pub(super) open spec fn agrees_compared_casing(
+    q: Asked,
+    e: Expr,
+    casing: Expr,
+    other: Expr,
+) -> bool {
+    meaning::is_casing(casing) && (!meaning::is_casing(other) || !other.has_name)
+        ==> match meaning::text_literal(other) {
+        Some(s) => agrees_cased(q, casing, meaning::uncased(q, casing), s, casing_of(casing, true)),
         None => !(other.says is Null) && !other.has_name ==> {
             &&& takes_row(e)
             &&& meaning::as_truth(meaning::opaque(q, e)) == meaning::holds(q, e)
             &&& not(meaning::negation_truth(q, e)) == meaning::holds(q, e)
         },
+    }
+}
+
+// What is not proved yet --------------------------------------------------------------
+/// Whether a part of a query is of a kind whose translation is not proved. The
+/// contracts of [`Lower::value`] and [`Lower::condition`] say nothing of an
+/// expression that has such a part ([`proved`]).
+///
+/// - A call: `call`, `function`, `filled` and `boxed` are not proved.
+/// - A comparison: `comparison` is not proved.
+/// - `LIKE` and `RLIKE`: `like` is not proved.
+/// - `:`: `matches` is not proved.
+/// - `IN`, with values, a query or tuples: `one_of` is not proved.
+/// - A list: `array` is not proved.
+/// - A cast: it is lowered by `function`. One to a name that is no type is left
+///   out already ([`agrees_cast`]).
+/// - A chain of operators: `computed` is not proved.
+/// - `-x`: it is lowered by `filled`, but before a number that the query writes
+///   and the lowering reads.
+pub(super) open spec fn waits(of: Expr) -> bool {
+    match of.says {
+        Says::Call(_) => true,
+        Says::Compare(..) => true,
+        Says::Like(_) => true,
+        Says::Match(..) => true,
+        Says::In(..) | Says::InQuery(..) | Says::InTuples(..) => true,
+        Says::List(_) => true,
+        Says::Cast(..) => true,
+        Says::Chain(..) => true,
+        Says::Minus(x) => !(x.says matches Says::Number(s) && !refused(seq!['-'] + s@)),
+        _ => false,
+    }
+}
+
+/// Whether no part of an expression [`waits`].
+pub(super) open spec fn proved(of: Expr) -> bool {
+    everywhere(of, |e: Expr| !waits(e))
+}
+
+/// The same of each of some expressions.
+pub(super) open spec fn all_proved(of: Seq<Expr>) -> bool {
+    forall|i: int| 0 <= i < of.len() ==> proved(#[trigger] of[i])
+}
+
+/// The functions that [`Lower::coded`] hands to a function that is not proved.
+pub(super) open spec fn unproved_code(name: Text) -> bool {
+    name == "case"@ || name == "match"@ || name == "match_phrase"@ || name == "kql"@ || name
+        == "qstr"@ || name == "log"@ || name == "round"@ || name == "field_extract"@ || name
+        == "date_format"@ || name == "date_parse"@
+}
+
+/// What the term of a constant says as a condition.
+pub(super) open spec fn constant_truth(of: formal::Json) -> Truth {
+    if of == formal::Json::Bool(true) {
+        Truth::True
+    } else if of == formal::Json::Bool(false) {
+        Truth::False
+    } else {
+        Truth::Unknown
+    }
+}
+
+/// Whether a term that is a constant says of a condition what this value does.
+pub(super) open spec fn const_agrees(of: formal::Json, v: Value) -> bool {
+    get(of, "const"@) matches Some(c) ==> constant_truth(c) == meaning::as_truth(v)
+}
+
+/// What [`Lower::condition`] takes of the value of an expression that is no
+/// condition itself, where it reads the term and does not wrap it: the term is no
+/// predicate as a value, and a constant says what the value does.
+#[verifier::opaque]
+pub(super) open spec fn bare(l: Lower<'_>, r: Val, of: Expr, stands: Stands) -> bool {
+    !super::expr_proof::is_condition(of) ==> {
+        &&& get(r.term.formal(), "bool"@) is None
+        &&& forall|q: Asked, w: World, at: Scope|
+            #![trigger stays_worth(w, r.term, at, meaning::value(q, of))]
+            fits(l, q, w, at) && covered(q, stands.choosing, of) && steady(q, stands, of)
+                ==> const_agrees(r.term.formal(), meaning::value(q, of))
     }
 }
 
@@ -956,9 +1032,11 @@ pub(super) open spec fn gives_constant(r: Val, of: Constant, ty: Ty) -> bool {
     &&& plainly(r.term.formal())
     &&& const_of(r.term) == Some(of.says().0)
     &&& column_in(r.term) is None
+    &&& get(r.term.formal(), "bool"@) is None
     &&& value_in(of) matches Some(v) ==> forall|w: World, at: Scope|
         #![trigger stays_worth(w, r.term, at, v)]
         stays_worth(w, r.term, at, v)
+    &&& value_in(of) matches Some(v) ==> constant_truth(of.says().0) == meaning::as_truth(v)
 }
 
 /// What the lowering knows of a value beside its term, as far as `meaning` asks
@@ -1083,6 +1161,7 @@ pub(super) open spec fn gives_opaque(l: Lower<'_>, r: Val, of: Expr) -> bool {
     &&& r.ty is Unknown && !r.one
     &&& plainly(r.term.formal())
     &&& const_of(r.term) is None && column_in(r.term) is None
+    &&& get(r.term.formal(), "bool"@) is None
     &&& forall|q: Asked, w: World, at: Scope|
         #![trigger stays_worth(w, r.term, at, meaning::opaque(q, of))]
         fits(l, q, w, at) && takes_row(of) ==> stays_worth(w, r.term, at, meaning::opaque(q, of))
@@ -1106,6 +1185,7 @@ pub(super) open spec fn gives_column(r: Val, c: expr::Column) -> bool {
     &&& r.ty == c.ty && r.one == c.one
     &&& plainly(r.term.formal())
     &&& const_of(r.term) is None
+    &&& get(r.term.formal(), "bool"@) is None
     &&& column_in(r.term) == Some(c.stored@)
     &&& forall|w: World, at: Scope|
         #![trigger stays_worth(w, r.term, at, one(column(Value::Map(at.row), c.stored@)))]
@@ -1166,8 +1246,8 @@ pub(super) open spec fn spans(of: Expr, r: Option<Length>) -> bool {
     ) ==> meaning::span_of(of) is None
     &&& of.says is Text && agrees_span_text(of) && representable(meaning::span_of(of)) ==> (
     calendar(meaning::span_of(of)) ==> r matches Some(Length::Months(_)))
-    &&& of.says is Text && agrees_span_text(of) && representable(meaning::span_of(of))
-        && r is None ==> meaning::span_of(of) is None
+    &&& of.says is Text && agrees_span_text(of) && representable(meaning::span_of(of)) && r is None
+        ==> meaning::span_of(of) is None
 }
 
 /// A term of a list, as nothing where the list is empty. A list is no longer
@@ -1194,7 +1274,9 @@ pub(super) open spec fn gives_some(of: Term, r: Val) -> bool {
 /// value of the type is left to the engine's refusal.
 pub(super) open spec fn gives_converted(of: Val, to: Ty, r: Val) -> bool {
     &&& r.one == of.one || r.one
-    &&& plainly(of.term.formal()) ==> plainly(r.term.formal())
+    &&& plainly(of.term.formal()) ==> plainly(
+        r.term.formal(),
+    )
     // Only a text that stands beside a date, an address or a boolean is read.
     &&& text_of(of) is None || !(to is Time || to is Ip || to is Bool) ==> r.term.formal()
         == of.term.formal() && r.ty == of.ty && r.one == of.one
@@ -1202,8 +1284,8 @@ pub(super) open spec fn gives_converted(of: Val, to: Ty, r: Val) -> bool {
         #![trigger stays_worth(w, of.term, at, v), meaning::converted(to, v)]
         stays_worth(w, of.term, at, v) && (match text_of(of) {
             Some(text) => v == Value::Str(text) && (to is Time ==> meaning::dated(text) is Some
-                && read_as_meant(text))
-                && (to is Ip ==> meaning::addressed(text) is Some && read_as_meant(text)),
+                && read_as_meant(text)) && (to is Ip ==> meaning::addressed(text) is Some
+                && read_as_meant(text)),
             None => !(v is Str),
         }) ==> stays_worth(w, r.term, at, meaning::converted(to, v))
 }
@@ -1689,7 +1771,10 @@ pub(super) open spec fn agrees_difference(q: Asked, c: Call) -> bool {
 pub(super) open spec fn agrees_date_functions(q: Asked, c: Call) -> bool {
     &&& c.name@ == "date_diff"@ && c.args@.len() == 3 ==> agrees_difference(q, c)
     &&& c.name@ == "date_trunc"@ && c.args@.len() == 2 ==> agrees_instant(q, c.args@[1])
-    &&& c.name@ == "bucket"@ && c.args@.len() == 2 ==> agrees_instant(q, c.args@[0])
+    &&& c.name@ == "bucket"@ && c.args@.len() == 2 ==> agrees_instant(
+        q,
+        c.args@[0],
+    )
     // `@timestamp` is a date in every index that has one.
     &&& c.name@ == "tbucket"@ && c.args@.len() == 1 ==> instant(meaning::read(q, "@timestamp"@))
     &&& c.name@ == "date_extract"@ && c.args@.len() == 2 ==> agrees_date_value(

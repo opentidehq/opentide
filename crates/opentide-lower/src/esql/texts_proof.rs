@@ -773,7 +773,13 @@ pub(super) proof fn lemma_substring_counted(
 {
     let values = seq![v, Value::Int(from), n];
     let ones = values.map_values(|x: Value| one(x));
-    lemma_call_of_ones(e, means::Function::Substring { unit: means::Choice::Set(Unit::Char) }, values, ones, inner);
+    lemma_call_of_ones(
+        e,
+        means::Function::Substring { unit: means::Choice::Set(Unit::Char) },
+        values,
+        ones,
+        inner,
+    );
     assert(ones =~= seq![one(v), Value::Int(from), one(n)]);
     assert(ones[0] == one(v));
     assert(ones[1] == Value::Int(from));

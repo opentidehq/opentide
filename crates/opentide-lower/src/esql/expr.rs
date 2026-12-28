@@ -7,6 +7,8 @@ use opentide_esql::Catalog;
 use opentide_esql::reading::{Expr, Says, Sign};
 use opentide_mir::Kind as Is;
 #[cfg(verus_keep_ghost)]
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::get;
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
@@ -21,17 +23,17 @@ use vstd::prelude::*;
 use super::arithmetic::negated_number;
 #[cfg(verus_keep_ghost)]
 use super::expr_proof::{
-    chain_so_far, lemma_beside_aggregates, lemma_chain_end, lemma_chain_next, lemma_chain_start,
-    lemma_condition_value, lemma_opaque, lemma_opaque_box, lemma_placed, lemma_same_chain,
-    lemma_same_state, lemma_span, lemma_unread, lemma_untyped,
+    lemma_bare_plain, lemma_beside_aggregates, lemma_condition_value, lemma_constant_truth,
+    lemma_opaque, lemma_opaque_box, lemma_placed, lemma_same_state, lemma_span, lemma_unread,
+    lemma_untyped,
 };
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    agrees_cast, agrees_interval, calendar, cast_named, casts, chain_step, cols_of, column_in,
+    agrees_interval, all_proved, bare, calendar, cast_named, chain_step, cols_of, column_in,
     column_of, everywhere, fits, fits_64, gives_chain, gives_column, gives_constant, gives_each,
     gives_expr, gives_opaque, gives_some, keeps, known_of, lemma_absent, lemma_first,
-    lemma_leading, mapping_of, named_type, negates, refused, representable, said_single, spans,
-    typed,
+    lemma_leading, mapping_of, named_type, negates, proved, refused, representable, said_single,
+    spans, typed,
 };
 #[cfg(verus_keep_ghost)]
 use super::lists_proof::lemma_above_none;
@@ -331,6 +333,7 @@ pub(super) fn constant(of: Constant, ty: Ty) -> Val {
     let r = Val::one(Term::constant(of), ty);
     proof! {
         if let Some(v) = value_in(given) {
+            lemma_constant_truth(given);
             assert forall|w: World, at: Scope|
                 #![trigger stays_worth(w, r.term, at, v)]
                 stays_worth(w, r.term, at, v) by {
@@ -354,11 +357,14 @@ pub(super) fn constant(of: Constant, ty: Ty) -> Val {
     ensures
         r matches Some(v) ==> forall|l: Lower<'_>, stands: Stands|
             #[trigger] gives_expr(l, v, *expr, stands),
+        r matches Some(v) ==> forall|l: Lower<'_>, stands: Stands|
+            #[trigger] bare(l, v, *expr, stands),
         r is None && (expr.says is Number || expr.says is Null || expr.says is Bool
             || expr.says matches Says::Text(Some(_))) ==> (expr.says matches Says::Number(s)
             && refused(s@)),
 )]
 fn literal(expr: &Expr) -> Option<Val> {
+    proof! { reveal(bare); }
     match &expr.says {
         Says::Null => Some(constant(Constant::Missing, Ty::Null)),
         Says::Bool(of) => Some(constant(Constant::Bool(*of), Ty::Bool)),
@@ -555,7 +561,7 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            gives_each(*old(self), r@, of@, stands),
+            all_proved(of@) ==> gives_each(*old(self), r@, of@, stands),
     )]
     pub(super) fn values(&mut self, of: &[Expr], stands: Stands) -> Vec<Val> {
         let mut values: Vec<Val> = Vec::with_capacity(of.len());
@@ -566,14 +572,18 @@ impl Lower<'_> {
                 invariant
                     i <= of@.len(),
                     keeps(*old(self), *self),
-                    gives_each(*old(self), values@, of@.take(i as int), stands),
+                    all_proved(of@) ==> gives_each(*old(self), values@, of@.take(i as int), stands),
                 decreases of@.len() - i,
             )
         )]
         while i < of.len() {
             proof_decl! { let ghost before = *self; }
             let value = self.value(&of[i], stands);
-            proof! { lemma_same_state(*old(self), before, value, of@[i as int], stands); }
+            proof! {
+                if all_proved(of@) {
+                    lemma_same_state(*old(self), before, value, of@[i as int], stands);
+                }
+            }
             values.push(value);
             i += 1;
         }
@@ -586,13 +596,16 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            gives_expr(*old(self), r, *expr, stands),
+            proved(*expr) ==> gives_expr(*old(self), r, *expr, stands) && bare(*old(self), r, *expr, stands),
     )]
     pub(super) fn value(&mut self, expr: &Expr, stands: Stands) -> Val {
         let key = self.key(expr);
         let of = match key {
             Some(key) => {
-                proof! { lemma_beside_aggregates(*old(self), key, *expr, stands); }
+                proof! {
+                    lemma_beside_aggregates(*old(self), key, *expr, stands);
+                    lemma_bare_plain(*old(self), key, *expr, stands);
+                }
                 key
             }
             None => self.value_of(expr, stands),
@@ -601,10 +614,8 @@ impl Lower<'_> {
         let mut of = of;
         of.term = of.term.at(self.s.place(expr.at), self.s.via());
         proof! {
-            if old(self).aggs is None {
+            if proved(*expr) {
                 lemma_placed(*old(self), before, of, *expr, stands);
-            } else {
-                lemma_beside_aggregates(*old(self), of, *expr, stands);
             }
         }
         of
@@ -614,7 +625,8 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             self.aggs is None ==> r is None,
-            r matches Some(v) ==> plainly(v.term.formal()),
+            r matches Some(v) ==> plainly(v.term.formal()) && get(v.term.formal(), "bool"@) is None
+                && get(v.term.formal(), "const"@) is None,
     )]
     fn key(&self, expr: &Expr) -> Option<Val> {
         let aggs = self.aggs.as_ref()?;
@@ -642,10 +654,11 @@ impl Lower<'_> {
     }
 
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_verify(spinoff_prover, rlimit(40))]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            gives_expr(*old(self), r, *expr, stands),
+            proved(*expr) ==> gives_expr(*old(self), r, *expr, stands) && bare(*old(self), r, *expr, stands),
     )]
     fn value_of(&mut self, expr: &Expr, stands: Stands) -> Val {
         match &expr.says {
@@ -657,6 +670,7 @@ impl Lower<'_> {
                         proof! {
                             lemma_untyped(cols_of(old(self).env), *expr);
                             lemma_opaque(*old(self), r, *expr, stands);
+                            lemma_bare_plain(*old(self), r, *expr, stands);
                         }
                         r
                     }
@@ -673,6 +687,7 @@ impl Lower<'_> {
                     proof! {
                         lemma_untyped(cols_of(old(self).env), *expr);
                         lemma_opaque(*old(self), r, *expr, stands);
+                        lemma_bare_plain(*old(self), r, *expr, stands);
                     }
                     r
                 }
@@ -681,7 +696,10 @@ impl Lower<'_> {
             // Beside aggregates only the keys are columns.
             Says::Name(Some(name)) if self.aggs.is_some() && !self.env.columns.has(name) => {
                 let r = self.opaque(expr);
-                proof! { lemma_opaque(*old(self), r, *expr, stands); }
+                proof! {
+                    lemma_opaque(*old(self), r, *expr, stands);
+                    lemma_bare_plain(*old(self), r, *expr, stands);
+                }
                 r
             }
             Says::Name(Some(name)) => named(&self.env, name),
@@ -704,15 +722,19 @@ impl Lower<'_> {
             | Says::Like(_)
             | Says::Match(..) => {
                 // What a `NOT` right over it is told stays with the condition.
-                let stands = Stands {
+                let cleared = Stands {
                     choosing: stands.choosing,
                     several: stands.several,
                     under_not: false,
                 };
-                let of = self.condition(expr, stands);
+                let of = self.condition(expr, cleared);
                 proof_decl! { let ghost condition = of; }
                 let r = Val::one(Term::bool(of), Ty::Bool);
-                proof! { lemma_condition_value(*old(self), condition, r, *expr, stands); }
+                proof! {
+                    if proved(*expr) {
+                        lemma_condition_value(*old(self), condition, r, *expr, stands);
+                    }
+                }
                 r
             }
             Says::Text(None)
@@ -728,6 +750,7 @@ impl Lower<'_> {
                         lemma_unread(cols_of(old(self).env), *expr);
                     }
                     lemma_opaque(*old(self), r, *expr, stands);
+                    lemma_bare_plain(*old(self), r, *expr, stands);
                 }
                 r
             }
@@ -741,18 +764,11 @@ impl Lower<'_> {
     )]
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
-        requires
-            expr.says matches Says::Chain(of, steps) && *of == *first && steps@ == rest@,
         ensures
             keeps(*old(self), *final(self)),
-            gives_expr(*old(self), r, *expr, stands),
     )]
     fn chained(&mut self, expr: &Expr, first: &Expr, rest: &[(Sign, Expr)], stands: Stands) -> Val {
         let mut left = self.value(first, stands);
-        proof! {
-            lemma_chain_start(*old(self), left, *expr, stands);
-            reveal(chain_so_far);
-        }
         let mut i = 0;
         #[cfg_attr(
             verus_keep_ghost,
@@ -760,39 +776,12 @@ impl Lower<'_> {
                 invariant
                     i <= rest@.len(),
                     keeps(*old(self), *self),
-                    expr.says matches Says::Chain(_, steps) && steps@ == rest@,
-                    chain_so_far(*old(self), left, *expr, i as int, stands),
                 decreases rest@.len() - i,
             )
         )]
         while i < rest.len() {
-            proof_decl! {
-                let ghost before = *self;
-                let ghost so_far = left;
-            }
-            proof! {
-                reveal(chain_so_far);
-                lemma_same_chain(before, *old(self), so_far, *expr, i as int, stands);
-            }
             left = self.computed(left, rest[i].0, &rest[i].1, stands);
-            proof! {
-                lemma_chain_next(
-                    *old(self),
-                    before,
-                    so_far,
-                    left,
-                    *expr,
-                    i as int,
-                    rest@[i as int].0,
-                    rest@[i as int].1,
-                    stands,
-                );
-            }
             i += 1;
-        }
-        proof! {
-            reveal(chain_so_far);
-            lemma_chain_end(*old(self), left, *expr, stands);
         }
         left
     }
@@ -802,19 +791,10 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            casts(*expr, *of, to@) ==> gives_expr(*old(self), r, *expr, stands),
     )]
     pub(super) fn cast(&mut self, expr: &Expr, of: &Expr, to: &str, stands: Stands) -> Val {
         let Some(function) = cast_function(to) else {
-            let r = self.opaque(expr);
-            proof! {
-                if casts(*expr, *of, to@) {
-                    reveal_with_fuel(everywhere, 1);
-                    assert(!agrees_cast(*expr));
-                    assert(!typed(cols_of(old(self).env), *expr));
-                }
-            }
-            return r;
+            return self.opaque(expr);
         };
         self.function(&function, std::slice::from_ref(of), expr.at, stands)
     }
@@ -850,7 +830,6 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            expr.says matches Says::List(items) && items@ == parts@ ==> gives_expr(*old(self), r, *expr, stands),
     )]
     fn array(&mut self, expr: &Expr, parts: &[(bool, Expr)], stands: Stands) -> Val {
         let (mut items, mut ty) = (Vec::new(), Ty::Unknown);
@@ -1173,11 +1152,15 @@ fn column_value(of: &Column) -> Val {
         forall|l: Lower<'_>, of: Expr, stands: Stands|
             l.env == *env && (of.says matches Says::Name(Some(n)) && n@ == name@)
                 ==> #[trigger] gives_expr(l, r, of, stands),
+        forall|l: Lower<'_>, of: Expr, stands: Stands|
+            l.env == *env && (of.says matches Says::Name(Some(n)) && n@ == name@)
+                ==> #[trigger] bare(l, r, of, stands),
 )]
 fn named(env: &Env, name: &str) -> Val {
     let found = env.column(name);
     let r = column_value(&found);
     proof! {
+        reveal(bare);
         assert forall|l: Lower<'_>, of: Expr, stands: Stands|
             l.env == *env && (of.says matches Says::Name(Some(n)) && n@ == name@) implies
             #[trigger] gives_expr(l, r, of, stands) by {

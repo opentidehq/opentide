@@ -2127,12 +2127,7 @@ pub(super) open spec fn binned_from(v: Value, width: int, origin: int) -> Value 
 
 /// A call of `bin` by a length of time, with no origin, is that `bin`.
 #[verifier::spinoff_prover]
-pub(super) proof fn lemma_bin_plain(
-    first: Term,
-    r: Term,
-    of: Term,
-    width: Duration,
-)
+pub(super) proof fn lemma_bin_plain(first: Term, r: Term, of: Term, width: Duration)
     requires
         first.formal() == call_json("bin"@, each(seq![of])),
         plainly(first.formal()),
@@ -2389,10 +2384,7 @@ proof fn lemma_truncation_meant(q: Asked, of: Expr, c: Call, span: Expr, date: E
         fixed_span(span),
         meaning::truncates(meaning::span_of(span)->0),
     ensures
-        meaning::value(q, of) == (match meaning::converted(
-            Ty::Time,
-            one(meaning::value(q, date)),
-        ) {
+        meaning::value(q, of) == (match meaning::converted(Ty::Time, one(meaning::value(q, date))) {
             Value::Time(at) => meaning::truncated(meaning::span_of(span)->0, at),
             _ => Value::Missing,
         }),
