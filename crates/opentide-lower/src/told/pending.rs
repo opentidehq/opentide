@@ -7,22 +7,28 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Scope, Stop, Table};
+use opentide_semantics::env::{Scope, Stop, Table, each, each_row};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::sorted;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::keys::{KeyedBy, RowKey, as_keys, keys_of, places};
+use opentide_semantics::keys::{
+    KeyedBy, Reads, RowKey, as_keys, keys_of, place_of, places, read_all, row_keys,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::sequence::{
     Entry, Found, Search, SequenceOf, Shared, at_slot, cut_off, extends, fits, in_the_way, in_turn,
-    once_by_key, slots, turn, wanted_before, who,
+    entries, once_by_key, slots, turn, wanted_before, who,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Value, one};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::sequences::lemma_each_row_is;
+#[cfg(verus_keep_ghost)]
 use super::windowed::{gathered, values_of};
+#[cfg(verus_keep_ghost)]
+use super::lemma_each;
 
 verus! {
 
@@ -57,7 +63,7 @@ pub open spec fn is_waiting(s: SequenceOf) -> bool {
 
 /// Whether some terms read this of a row, wherever they stand.
 pub open spec fn read_as(
-    terms: Seq<opentide_semantics::keys::Reads>,
+    terms: Seq<Reads>,
     says: Seq<spec_fn(Record) -> Value>,
 ) -> bool {
     &&& terms.len() == says.len()
@@ -259,6 +265,115 @@ pub open spec fn rows_agree(x: Search) -> bool {
         #![trigger all_of(x)[i], all_of(x)[j]]
         0 <= i < all_of(x).len() && 0 <= j < all_of(x).len() && all_of(x)[i].who == all_of(x)[j].who
             ==> all_of(x)[i].tuple == all_of(x)[j].tuple
+}
+
+// ---- the rows of a table ----
+/// Terms that are read together give what is read of the row.
+proof fn lemma_read_as(terms: Seq<Reads>, says: Seq<spec_fn(Record) -> Value>, at: Scope)
+    requires
+        read_as(terms, says),
+    ensures
+        read_all(terms, at) == Ok::<Seq<Value>, Stop>(values_of(says, at.row)),
+{
+    let f = |i: int| (terms[i])(at.part(i as nat));
+    lemma_each(terms.len(), f);
+    assert forall|i: int| 0 <= i < terms.len() implies #[trigger] f(i) == Ok::<Value, Stop>(
+        (says[i])(at.row),
+    ) by {
+        let here = at.part(i as nat);
+        assert((terms[i])(here) == Ok::<Value, Stop>((says[i])(here.row)));
+    }
+    assert forall|i: int| 0 <= i < terms.len() implies (#[trigger] f(i)) is Ok by {}
+    let read = each(terms.len(), f)->Ok_0;
+    assert(read =~= values_of(says, at.row)) by {
+        assert forall|i: int| 0 <= i < terms.len() implies #[trigger] read[i] == values_of(
+            says,
+            at.row,
+        )[i] by {
+            assert(f(i) == Ok::<Value, Stop>(read[i]));
+        }
+    }
+}
+
+/// The rows of a table under their keys, as the machine reads them.
+pub proof fn lemma_keyed_entries(
+    s: SequenceOf,
+    r: Readings,
+    table: Table,
+    by: Seq<Reads>,
+    says: Seq<spec_fn(Record) -> Value>,
+    at: Scope,
+)
+    requires
+        is_waiting(s),
+        reads(s, r),
+        read_as(by, says),
+    ensures
+        entries(s, table, by, at) == Ok::<Seq<Entry>, Stop>(entries_in(s, r, table, says)),
+{
+    let of = |i: int|
+        keys_at(s, says, table[i].row).map_values(|k: RowKey| entry(r, table, i, k->0));
+    let keyed = KeyedBy { terms: by, missing: s.missing, list: s.list };
+    let order = s.order.map_values(|b: opentide_semantics::keys::By| b.term);
+    let f = |i: int|
+        {
+            let t = table[i];
+            let here = |n: nat| at.part(n).on(i as nat, t.row);
+            match (
+                row_keys(keyed, here(0)),
+                place_of(s.order, here(1)),
+                if s.order.len() > 0 {
+                    (s.order[0].term)(here(2))
+                } else {
+                    Ok(Value::Missing)
+                },
+            ) {
+                (Err(stop), _, _) => Err(stop),
+                (_, Err(stop), _) => Err(stop),
+                (_, _, Err(stop)) => Err(stop),
+                (Ok(keys), Ok(place), Ok(time)) => Ok(
+                    keys.map_values(
+                        |k: RowKey|
+                            Entry {
+                                tuple: t,
+                                nth: i as nat,
+                                who: who(t),
+                                key: match k {
+                                    Some(values) => Shared::Is(as_keys(values)),
+                                    None => Shared::Alone(who(t)),
+                                },
+                                at: one(time),
+                                place,
+                            },
+                    ),
+                ),
+            }
+        };
+    assert forall|i: int| 0 <= i < table.len() implies (#[trigger] f(i) matches Ok(x) && x =~= of(
+        i,
+    )) by {
+        let t = table[i];
+        let here = |n: nat| at.part(n).on(i as nat, t.row);
+        lemma_read_as(by, says, here(0));
+        lemma_read_as(order, r.order, here(1));
+        assert(r.order.len() == s.order.len());
+        assert((order[0])(here(2)) == Ok::<Value, Stop>((r.order[0])(here(2).row)));
+        let keys = keys_at(s, says, t.row);
+        assert(row_keys(keyed, here(0)) == Ok::<Seq<RowKey>, Stop>(keys));
+        lemma_keys_are_values(s, says, t.row);
+    }
+    lemma_each_row_is(table.len(), f, of);
+    assert(entries(s, table, by, at) == each_row(table.len(), f));
+}
+
+/// Where a missing key does not stand alone, every key is one of values.
+proof fn lemma_keys_are_values(s: SequenceOf, says: Seq<spec_fn(Record) -> Value>, row: Record)
+    requires
+        is_waiting(s),
+    ensures
+        forall|j: int|
+            0 <= j < keys_at(s, says, row).len() ==> (#[trigger] keys_at(s, says, row)[j]) is Some,
+{
 }
 
 } // verus!
