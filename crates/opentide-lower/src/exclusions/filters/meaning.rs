@@ -5,7 +5,8 @@
 //!
 //! The event is the document: where the index holds something else (a number it
 //! rounded or cut short, the one value of a `constant_keyword` field that the
-//! document leaves out), what the document has is compared.
+//! document leaves out, the sign of a zero, which a `double` field keeps and a
+//! comparison does not), what the document has is compared.
 //!
 //! Only ghost code: a normal build has none of it.
 
@@ -35,7 +36,7 @@ use opentide_semantics::module::Op;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{glob, int_text};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::unicode::{simple_fold, unicode_lower};
+use opentide_semantics::unicode::{Mapping, one_to_one, simple_fold, unicode_lower};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value, column, listed, one, scaled, two_to};
 #[cfg(verus_keep_ghost)]
@@ -360,7 +361,9 @@ pub open spec fn term(
 }
 
 /// Whether a value of the field is the text, where `case_insensitive` was measured
-/// to take A to Z for a to z and no other letter for another.
+/// to take A to Z for a to z and no other letter for another. Elastic's page of
+/// the `keyword` type says Unicode's simple case folding instead, as planned for
+/// the Stack and so far true of Serverless alone.
 pub open spec fn same_text(q: Asked, v: Value, text: Text, case: Case) -> bool {
     one_meets(q.env, q.own, Op::Eq, case, v, seq![Value::Str(text)])
 }
@@ -445,7 +448,8 @@ pub open spec fn typed_term(q: Asked, v: Value, ty: Ty, value: Json, caseless: b
         asked(q, false, v, text)
     } else if (ty is Int || ty is Long) && !(value is Float) && finds_no_whole(text) {
         // No whole number of 64 bits is it, and nothing was found, also by
-        // `9223372036854775807.5`.
+        // `9223372036854775807.5`. No field of ECS is an `unsigned_long`, which
+        // holds larger ones.
         false
     } else if ty is Double && digits_in(text) > 6 {
         // A `float` has "24" significant bits, "7.22" digits.
@@ -459,12 +463,22 @@ pub open spec fn typed_term(q: Asked, v: Value, ty: Ty, value: Json, caseless: b
 }
 
 /// Whether a text is written as a token of the analyzer could be, which
-/// "Lowercases the tokens": with no capital letter, but for one from A to Z where
-/// case is ignored.
+/// "Lowercases the tokens", as measured letter by letter: each character is its
+/// own lower case, but for one from A to Z where case is ignored. A word of more
+/// than 255 characters was measured to be cut, so no token is longer.
 pub open spec fn in_token_case(text: Text, caseless: bool) -> bool {
-    forall|i: int|
-        0 <= i < text.len() ==> simple_fold(#[trigger] text[i]) == text[i] || caseless
-            && text[i] as u32 <= 0x7f
+    text.len() <= 255 && forall|i: int|
+        0 <= i < text.len() ==> one_to_one(Mapping::Lower, #[trigger] text[i]) == text[i]
+            || caseless && text[i] as u32 <= 0x7f
+}
+
+/// Whether a text has a letter in lower case that case folding takes for another,
+/// as `ſ` for `s` and `ς` for `σ`. A token keeps it, which a module's test of
+/// words does not, so only the index can say.
+pub open spec fn two_formed(text: Text) -> bool {
+    exists|i: int|
+        0 <= i < text.len() && one_to_one(Mapping::Lower, #[trigger] text[i]) == text[i]
+            && simple_fold(text[i]) != text[i]
 }
 
 /// Whether a token of the field is the text, which "The `term` query does not
@@ -479,8 +493,12 @@ pub open spec fn token(
 ) -> bool {
     if words_of(text) is None {
         asked(q, wild, v, sent)
+    } else if !(whole_word(text) && in_token_case(text, caseless)) {
+        false
+    } else if two_formed(text) {
+        asked(q, wild, v, sent)
     } else {
-        whole_word(text) && in_token_case(text, caseless) && worded(q.env, q.own, v, text, false)
+        worded(q.env, q.own, v, text, false)
     }
 }
 
@@ -565,9 +583,12 @@ pub open spec fn token_like(q: Asked, v: Value, pattern: Text, caseless: bool) -
         a_word(q.env, q.own, v)
     } else if never_in_a_word(texts) is None {
         asked(q, true, v, pattern)
+    } else if exists|i: int| 0 <= i < texts.len() && !in_token_case(#[trigger] texts[i], caseless) {
+        false
+    } else if exists|i: int| 0 <= i < texts.len() && two_formed(#[trigger] texts[i]) {
+        asked(q, true, v, pattern)
     } else {
-        (forall|i: int| 0 <= i < texts.len() ==> in_token_case(#[trigger] texts[i], caseless))
-            && like_word(q.env, q.own, v, texts)
+        like_word(q.env, q.own, v, texts)
     }
 }
 
