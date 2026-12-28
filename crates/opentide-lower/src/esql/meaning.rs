@@ -908,7 +908,11 @@ pub open spec fn said(b: bool) -> Truth {
     }
 }
 
-/// What the engine answers, as a condition: null is unknown.
+/// What the engine answers, as a condition: null is unknown. So is a text such as
+/// `"yes"` in a column whose type only the mapping says: as a condition a
+/// `keyword` is refused (`Not.java`, `BinaryLogic.java`), and a `boolean` field
+/// refuses the document or, with `ignore_malformed`, has no value
+/// (`parseCreateField` of `BooleanFieldMapper.java`).
 pub open spec fn as_truth(v: Value) -> Truth {
     match one(v) {
         Value::Bool(b) => said(b),
