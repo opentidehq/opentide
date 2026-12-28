@@ -172,32 +172,21 @@ impl Lower<'_> {
             }
         }
         if matches!(node.says, Says::And(_)) {
-            // Without an answer to one of its parts there is none to the whole.
-            let held = if whether == negate {
-                negated(holds)
-            } else {
-                holds
-            };
-            proof_decl! { let ghost turned = held; }
-            let r = Cond {
-                holds: held,
+            let given = Cond {
+                holds,
                 has: of.has,
-                safe: false,
+                safe: of.safe,
             };
+            proof_decl! { let ghost lowered = given; let ghost here = *self; }
+            let r = self.and_bool(node, given, whether, negate);
             proof! {
                 assert forall|q: Asked, w: World, at: Scope, whole: Expr, other: Expr|
                     #![trigger answers(w, r, at, of_condition(q, whole, old(self).asking, *node, sign_of(negate), other))]
                     old(self).fits(q, w, at) && old(self).merged.is_of(whole) && followed_truth(*node)
                         && other.says == Says::Bool(whether)
                         implies answers(w, r, at, of_condition(q, whole, old(self).asking, *node, sign_of(negate), other)) by {
-                    let a = answer(q, whole, *node);
-                    let s = Cond { holds: settled_as, has: was.has, safe: was.safe };
-                    assert(answers(w, s, at, a));
-                    lemma_and_followed(q, whole, *node);
-                    if whether == negate {
-                        lemma_turned(w, s, turned, at, a);
-                    }
-                    lemma_bool_answer(q, whole, old(self).asking, *node, negate, whether, other);
+                    assert(answers(w, lowered, at, answer(q, whole, *node)));
+                    assert(here.fits(q, w, at));
                 }
             }
             return r;
@@ -267,6 +256,47 @@ impl Lower<'_> {
                 if negate {
                     lemma_negated(w, end, one, at, is_it);
                 }
+                lemma_bool_answer(q, whole, old(self).asking, *node, negate, whether, other);
+            }
+        }
+        r
+    }
+
+    /// The same of an `and`, which has no answer where one of its parts has none.
+    /// `of` is what was lowered of it.
+    #[verus_spec(r =>
+        requires
+            node.says is And,
+        ensures
+            *final(self) == *old(self),
+            forall|q: Asked, w: World, at: Scope, whole: Expr, other: Expr|
+                #![trigger answers(w, r, at, of_condition(q, whole, old(self).asking, *node, sign_of(negate), other))]
+                old(self).fits(q, w, at) && old(self).merged.is_of(whole) && followed_truth(*node)
+                    && other.says == Says::Bool(whether) && answers(w, of, at, answer(q, whole, *node))
+                    ==> answers(w, r, at, of_condition(q, whole, old(self).asking, *node, sign_of(negate), other)),
+    )]
+    fn and_bool(&mut self, node: &Expr, of: Cond, whether: bool, negate: bool) -> Cond {
+        proof_decl! { let ghost s = of; }
+        let held = if whether == negate {
+            negated(of.holds)
+        } else {
+            of.holds
+        };
+        proof_decl! { let ghost turned = held; }
+        let r = Cond {
+            holds: held,
+            has: of.has,
+            safe: false,
+        };
+        proof! {
+            assert forall|q: Asked, w: World, at: Scope, whole: Expr, other: Expr|
+                #![trigger answers(w, r, at, of_condition(q, whole, old(self).asking, *node, sign_of(negate), other))]
+                old(self).fits(q, w, at) && old(self).merged.is_of(whole) && followed_truth(*node)
+                    && other.says == Says::Bool(whether) && answers(w, s, at, answer(q, whole, *node))
+                    implies answers(w, r, at, of_condition(q, whole, old(self).asking, *node, sign_of(negate), other)) by {
+                let a = answer(q, whole, *node);
+                lemma_and_followed(q, whole, *node);
+                lemma_and_answers(w, s, turned, at, a, whether == negate);
                 lemma_bool_answer(q, whole, old(self).asking, *node, negate, whether, other);
             }
         }
@@ -916,10 +946,12 @@ proof fn lemma_own_node(
             } else {
                 let b = choose|b: bool| true_when(w, placed, at, b);
                 lemma_settled(w, holds, placed, at, b);
-                assert(true_when(w, holds, at, b));
+                assert(true_when(w, r.holds, at, b));
+                assert(exists|c: bool| true_when(w, r.holds, at, c));
             }
         },
     }
+    assert(answers(w, r, at, answer));
 }
 
 /// Turned round, it answers the other way.
@@ -936,6 +968,18 @@ proof fn lemma_turned(w: World, of: Cond, not: Predicate, at: Scope, answer: Opt
     match answer {
         Some(b) => {
             lemma_negated(w, not, of.holds, at, b);
+            assert(turned_round(answer) == Some(!b));
+            assert(true_when(w, not, at, !b));
+            assert(of.has matches Some(has) ==> true_when(w, has, at, true));
+            assert(of.has is None ==> answer is Some);
+            let turned = Cond { holds: not, has: of.has, safe: of.has is None };
+            assert(turned.has == of.has);
+            assert(match turned.has {
+                None => turned_round(answer) is Some,
+                Some(has) => true_when(w, has, at, turned_round(answer) is Some),
+            });
+            assert(true_when(w, turned.holds, at, !b));
+            assert(answers(w, turned, at, turned_round(answer)));
         },
         None => {
             assert(of.has is Some);
@@ -947,6 +991,68 @@ proof fn lemma_turned(w: World, of: Cond, not: Predicate, at: Scope, answer: Opt
             assert(true_when(w, of.holds, at, b));
             lemma_negated(w, not, of.holds, at, b);
             assert(true_when(w, not, at, !b));
+            let turned = Cond { holds: not, has: of.has, safe: false };
+            assert(true_when(w, turned.holds, at, !b));
+            assert(exists|c: bool| true_when(w, turned.holds, at, c));
+            assert(match turned.has {
+                None => turned_round(answer) is Some,
+                Some(has) => true_when(w, has, at, turned_round(answer) is Some),
+            });
+            assert(turned_round(answer) is None);
+            assert(answers(w, turned, at, turned_round(answer)));
+        },
+    }
+}
+
+/// What an `and` answers beside a truth: `held` is what it holds, turned round
+/// where `turn` says so.
+proof fn lemma_and_answers(
+    w: World,
+    of: Cond,
+    held: Predicate,
+    at: Scope,
+    answer: Option<bool>,
+    turn: bool,
+)
+    requires
+        answers(w, of, at, answer),
+        turn ==> forall|p: means::Predicate| #[trigger]
+            says(held.formal(), p) ==> (p matches means::Predicate::Not(s)
+                && *s matches means::Predicate::Settle(q) && says(of.holds.formal(), *q)),
+        !turn ==> held == of.holds,
+    ensures
+        answers(
+            w,
+            Cond { holds: held, has: of.has, safe: false },
+            at,
+            match answer {
+                Some(b) => Some(b != turn),
+                None => None,
+            },
+        ),
+{
+    let r = Cond { holds: held, has: of.has, safe: false };
+    match answer {
+        Some(b) => {
+            if turn {
+                lemma_negated(w, held, of.holds, at, b);
+            }
+            assert(true_when(w, r.holds, at, b != turn));
+            assert(answers(w, r, at, Some(b != turn)));
+        },
+        None => {
+            let b = if of.safe {
+                false
+            } else {
+                choose|b: bool| true_when(w, of.holds, at, b)
+            };
+            assert(true_when(w, of.holds, at, b));
+            if turn {
+                lemma_negated(w, held, of.holds, at, b);
+            }
+            assert(true_when(w, r.holds, at, b != turn));
+            assert(exists|c: bool| true_when(w, r.holds, at, c));
+            assert(answers(w, r, at, None));
         },
     }
 }
