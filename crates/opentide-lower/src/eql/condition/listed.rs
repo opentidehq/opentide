@@ -1,0 +1,328 @@
+//! `in`, `:`, `like` and `regex`.
+
+#[cfg(verus_keep_ghost)]
+use super::connected::answers;
+use super::kinds::{Kind, as_indexed, converted, is_fraction};
+use super::script::{Number, signed, whole};
+use super::{
+    Cond, Lower, any_text, is_condition, is_field, is_minus_zero, is_one_text, literal_of,
+    literals_of, reads_a_field, reads_a_sure_field, texts_but_null,
+};
+#[cfg(verus_keep_ghost)]
+use crate::eql::meaning::{self, Asked};
+use crate::eql::value::{Folded, Literal, expression, folded, glob, wild};
+use crate::form::{Op, Predicate, Term};
+use crate::index::{any_of, negated, test};
+use crate::words::{Case, Dialect, Span, Truth, Wildcards};
+use opentide_eql::reading::{Expr, How, Says};
+use opentide_lucene::regexp::collapse_quantifiers;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+use vstd::prelude::*;
+
+// unproved(pending #5241)
+const fn how_text(how: How) -> &'static str {
+    match how {
+        How::In => "in",
+        How::InFold => "in~",
+        How::Is => ":",
+        How::Like => "like",
+        How::LikeFold => "like~",
+        How::Regex => "regex",
+        How::RegexFold => "regex~",
+    }
+}
+
+/// Whether a script's regular expression is one of Java's. The operators only
+/// Lucene has mean something else there, and flags in the pattern have no place
+/// in a node.
+fn in_java(pattern: &str) -> bool {
+    !pattern.contains(['@', '~', '&', '<', '>', '#', '"']) && !pattern.contains("(?")
+}
+
+impl Lower<'_> {
+    // unproved(pending #5241)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            final(self).goes_on(*old(self)),
+            final(self).merged == old(self).merged,
+            forall|node: Expr, q: Asked, w: World, at: Scope, whole: Expr|
+                #![trigger answers(w, r, at, meaning::conditions::answer(q, whole, node))]
+                (node.says matches Says::Among { of, negated, how: h, values: v } && *of == *left
+                    && negated == negate && h == how && v@ == values@)
+                    && node.at == old(self).asking && old(self).fits(q, w, at)
+                    && old(self).merged.is_of(whole)
+                    ==> answers(w, r, at, meaning::conditions::answer(q, whole, node)),
+    )]
+    pub(super) fn predicate(
+        &mut self,
+        left: &Expr,
+        negate: bool,
+        how: How,
+        values: &[Expr],
+    ) -> Cond {
+        // Elasticsearch drops a `+` before a field.
+        if let Says::Signed { minus: false, of } = &left.says
+            && reads_a_field(of)
+        {
+            return self.predicate(of, negate, how, values);
+        }
+        let script = !is_field(left);
+        let literals = literals_of(values);
+        let texts = literals.as_deref().and_then(texts_but_null);
+        if values.iter().any(|n| matches!(n.says, Says::Null)) {
+            let only = values.iter().all(|n| matches!(n.says, Says::Null));
+            // Elasticsearch takes `null` among the values of `in`, and among
+            // those of `:` and `in~` beside a computed text. Else the query fails.
+            let text = matches!(how, How::Is | How::InFold) && script && !is_condition(left);
+            if how != How::In && !text {
+                self.start(script);
+                self.value(left);
+                let holds = self.boxed_lookup(how, values);
+                let of = self.answered(holds, false);
+                return Self::turned(of, negate);
+            }
+            if only {
+                self.s.leave_out(left.at, "nothing is equal to `null`");
+                // `in` is neither true nor false of `null` alone, and `not in` too, and so
+                // is each of what reads no field.
+                return if how == How::In || !reads_a_field(left) {
+                    Cond::none()
+                } else if !reads_a_sure_field(left) {
+                    self.start(true);
+                    self.value(left);
+                    let of = self.answered(Predicate::literal(Truth::False), true);
+                    Self::turned(of, negate)
+                } else {
+                    Self::turned(Cond::sure(Predicate::literal(Truth::False)), negate)
+                };
+            }
+        }
+        let pattern = matches!(how, How::Is | How::Like | How::LikeFold);
+        let regex = matches!(how, How::Regex | How::RegexFold);
+        let every = texts.as_ref().is_some_and(|texts| {
+            if regex {
+                opentide_lucene::regexp::matches_everything(&texts.join("|")) == Some(true)
+            } else {
+                // The index is asked for each pattern of a list, and so is a constant
+                // but by `like`.
+                let joined = script && (reads_a_field(left) || how == How::Like);
+                let any = joined || texts.len() == 1;
+                pattern && any && texts.iter().any(|t| any_text(t))
+            }
+        });
+        if every {
+            // It has a value, whichever.
+            self.start(script);
+            let holds = Predicate::present(self.value(left).term);
+            let has = self.answered(holds, false);
+            return Self::turned(has, negate);
+        }
+        let equals = is_one_text(how, values);
+        self.start(script);
+        let holds = self.looked_up(left, how, values, literals, texts);
+        let mut of = self.answered(holds, !equals);
+        if !equals {
+            let null = values.iter().any(|n| matches!(n.says, Says::Null));
+            of = self.of_constants(of, &[left], null);
+        }
+        Self::turned(of, negate)
+    }
+
+    /// Whether a value is among some, by an operator.
+    // unproved(pending #5241)
+    pub(super) fn looked_up(
+        &mut self,
+        left: &Expr,
+        how: How,
+        values: &[Expr],
+        literals: Option<Vec<Literal>>,
+        texts: Option<Vec<String>>,
+    ) -> Predicate {
+        let script = !is_field(left);
+        let folded = matches!(how, How::InFold | How::Is | How::LikeFold | How::RegexFold);
+        let kind = self.kind(left);
+        self.reads.signs = how == How::In
+            && values
+                .iter()
+                .filter_map(literal_of)
+                .any(|literal| literal.is_zero() || script && converted(kind, literal).is_zero());
+        let Number {
+            val: of,
+            sign: zeros,
+        } = self.number(left);
+        // What reads no field is compared as it is, but with a plain text.
+        let constant = !reads_a_field(left);
+        let case = if folded { self.folds() } else { Case::Exact };
+        match (how, literals, texts) {
+            (How::In, Some(all), _) => {
+                // In an `or` it makes `==` of one value.
+                let mut each = all.iter();
+                let one = each
+                    .next()
+                    .is_some_and(|first| each.all(|other| first == other));
+                let other = |value: &Expr| self.is_another_in_a_list(left, value);
+                if script && one && self.merged.ored && values.iter().any(other) {
+                    return self.boxed_lookup(how, values);
+                }
+                let all = all.into_iter().filter(|l| *l != Literal::Null);
+                let mut all: Vec<_> = if script {
+                    all.map(|l| converted(kind, l)).collect()
+                } else {
+                    all.map(|l| as_indexed(kind, l)).collect()
+                };
+                let minus = all.iter().any(is_minus_zero);
+                // A list is read as the type of the value, which rounds a fraction.
+                let rounded = script && all.iter().any(is_fraction);
+                if kind == Kind::Unknown && (rounded || (minus && !script)) {
+                    return self.boxed_lookup(how, values);
+                }
+                if zeros.is_none() {
+                    all.retain(|l| !is_minus_zero(l));
+                }
+                if all.is_empty() {
+                    return self.never(left);
+                }
+                let plus = all.iter().any(|l| l.is_zero() && !is_minus_zero(l));
+                let all = all.iter().map(Literal::term).collect();
+                let is = test(of.term.again(), Op::Eq(None), all);
+                match zeros {
+                    Some(zeros) if minus != plus => {
+                        let zero = test(of.term, Op::Eq(None), vec![whole(0)]);
+                        let other = Predicate::all(vec![zero, signed(zeros, plus)]);
+                        Predicate::all(vec![is, negated(other)])
+                    }
+                    _ => is,
+                }
+            }
+            (How::InFold, _, Some(texts)) => {
+                let texts = texts.iter().map(|t| Term::text(t)).collect();
+                test(of.term, Op::Eq(Some(case.into())), texts)
+            }
+            (How::Is | How::Like | How::LikeFold, _, Some(texts)) => {
+                // `like` finds no empty text in the index.
+                let empty = script || how == How::Is;
+                let texts: Vec<_> = texts
+                    .into_iter()
+                    .filter(|t| empty || !t.is_empty())
+                    .collect();
+                self.patterns(&of.term, folded, constant, &texts)
+            }
+            // An empty pattern among others is read in its own way.
+            (How::Regex | How::RegexFold, _, Some(texts))
+                if texts.len() == 1 || texts.iter().all(|t| !t.is_empty()) =>
+            {
+                let case = if folded && !constant {
+                    Case::Ascii
+                } else {
+                    Case::Exact
+                };
+                match self.expressions(&of.term, case, &texts) {
+                    Some(made) => made,
+                    None => self.boxed_lookup(how, values),
+                }
+            }
+            _ => self.boxed_lookup(how, values),
+        }
+    }
+
+    /// A lookup that a box says.
+    // unproved(pending #5241)
+    pub(super) fn boxed_lookup(&mut self, how: How, values: &[Expr]) -> Predicate {
+        for value in values {
+            self.value(value);
+        }
+        self.boxed_part(how_text(how))
+    }
+
+    /// Whether a value matches one of some regular expressions. `None` where no
+    /// node says it.
+    // unproved(pending #5241)
+    fn expressions(&self, of: &Term, case: Case, texts: &[String]) -> Option<Predicate> {
+        let terms = |texts: &[String]| texts.iter().map(|t| Term::text(t)).collect();
+        if self.reads.script.is_none() {
+            // One text alone is compared with it, in either case of ASCII.
+            let one =
+                matches!(texts, [only] if opentide_lucene::regexp::the_one_text(only).is_some());
+            // It makes one operator of a run of `*`, `+` and `?` before it reads
+            // the pattern, so that `**` is the text `*`, but not where it asks for one text.
+            let read: Vec<_> = if one {
+                texts.to_vec()
+            } else {
+                texts.iter().map(|t| collapse_quantifiers(t)).collect()
+            };
+            let (case, texts) = if matches!(case, Case::Exact) || one {
+                (case, read)
+            } else {
+                match folded(&read)? {
+                    Folded::Every(texts) => (Case::Simple, texts),
+                    Folded::Written(texts) => (Case::Exact, texts),
+                }
+            };
+            let op = Op::Regex(case.into(), Dialect::Lucene, "s", Span::Whole);
+            return Some(test(of.again(), op, terms(&texts)));
+        }
+        // A script compares with a text where only that one matches, and else has
+        // Java read the pattern.
+        if let [only] = texts
+            && let Some(text) = opentide_lucene::regexp::the_one_text(only)
+        {
+            let case = (!matches!(case, Case::Exact)).then(|| Case::Simple.into());
+            return Some(test(of.again(), Op::Eq(case), vec![Term::text(&text)]));
+        }
+        texts.iter().all(|t| in_java(t)).then(|| {
+            let op = Op::Regex(case.into(), Dialect::Java, "", Span::Whole);
+            test(of.again(), op, terms(texts))
+        })
+    }
+
+    /// Whether a value matches one of some patterns, or is one of the texts among
+    /// them. A wildcard beside a constant minds the letter case, whatever the
+    /// operator.
+    // unproved(pending #5241)
+    fn patterns(&self, of: &Term, folded: bool, constant: bool, texts: &[String]) -> Predicate {
+        let (wild, plain): (Vec<_>, Vec<_>) = texts.iter().partition(|t| wild(t));
+        let mut found = Vec::new();
+        if !plain.is_empty() {
+            let op = Op::Eq(folded.then(|| self.folds().into()));
+            let plain = plain.iter().map(|t| Term::text(t)).collect();
+            found.push(test(of.again(), op, plain));
+        }
+        if !wild.is_empty() {
+            let case = if folded && !constant {
+                Case::Ascii
+            } else {
+                Case::Exact
+            };
+            // A script makes a regular expression of the pattern.
+            let script = self.reads.script.is_some();
+            let op = if script {
+                Op::Regex(case.into(), Dialect::Re2, "", Span::Whole)
+            } else {
+                Op::Glob(case.into(), Wildcards::StarMark)
+            };
+            let wild = wild.iter().map(|t| {
+                let made = if script { expression(t) } else { glob(t) };
+                Term::text(&made)
+            });
+            found.push(test(of.again(), op, wild.collect()));
+        }
+        any_of(found)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pattern_with_an_operator_of_lucene_is_not_javas() {
+        assert!(in_java(r"foo\s.*[0-9]"));
+        for not in ["@", "~x", "a&b", "<1-5>", "a#", "\"a\"", "(?i)a"] {
+            assert!(!in_java(not), "{not}");
+        }
+    }
+}

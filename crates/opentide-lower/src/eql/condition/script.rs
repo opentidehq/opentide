@@ -6825,8 +6825,6 @@ impl Lower<'_> {
 #[verus_verify]
 impl Lower<'_> {
     /// A part that is not read, as the box where it is written.
-    // unproved(pending #5241)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             plainly(r.formal()),
