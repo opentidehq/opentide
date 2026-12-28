@@ -213,6 +213,7 @@ pub(super) open spec fn in_handled(of: Expr, stands: Stands) -> bool {
 /// - Of tuples, `*` and a map are refused as well. Elasticsearch 9.5.6 refuses
 ///   the tuples themselves (`WHERE (a, b) IN ((1, 2))`), so what the lowering asks
 ///   of them is never answered.
+#[verifier::opaque]
 pub(super) open spec fn agrees_among(q: Asked, of: Expr) -> bool {
     &&& of.says matches Says::In(x, _, values) ==> {
         &&& !written_only(*x)
@@ -459,6 +460,7 @@ pub(super) proof fn lemma_truth_tupled(
         assert(agrees_among(q, expr)) by {
             reveal_with_fuel(everywhere, 2);
         }
+        reveal(agrees_among);
         assert forall|i: int| 0 <= i < n implies plainly((#[trigger] written[i]).formal())
             && stays_worth(w, written[i], at, vs[i]) by {
             assert(operand_of(expr, operands[i]));
@@ -814,6 +816,7 @@ proof fn lemma_branch_handled(q: Asked, of: Expr)
     ensures
         in_handled(of, Stands { choosing: false, several: false, under_not: false }),
 {
+    reveal(agrees_among);
     let (x, values) = match of.says {
         Says::In(x, _, values) => (*x, values),
         _ => arbitrary(),
@@ -1196,6 +1199,7 @@ pub(super) proof fn lemma_truth_listed_plain(
         assert(agrees_among(q, expr)) by {
             reveal_with_fuel(everywhere, 2);
         }
+        reveal(agrees_among);
         assert(operand_of(expr, x));
         lemma_covered_operand(q, whole.choosing, expr, x);
         lemma_steady_operand(q, whole, expr, x);
@@ -1304,6 +1308,7 @@ pub(super) proof fn lemma_truth_in_text(
         assert(agrees_among(q, expr)) by {
             reveal_with_fuel(everywhere, 2);
         }
+        reveal(agrees_among);
         lemma_covered_operand(q, whole.choosing, expr, casing);
         lemma_steady_operand(q, whole, expr, casing);
         assert(typed(q.cols, casing));
@@ -1365,6 +1370,7 @@ pub(super) proof fn lemma_truth_in_asked(
         assert(agrees_among(q, expr)) by {
             reveal_with_fuel(everywhere, 2);
         }
+        reveal(agrees_among);
         let v = meaning::opaque(q, expr);
         assert(stays_worth(w, boxed, at, v));
         lemma_stays_truth_of(w, of, boxed, at, v);
