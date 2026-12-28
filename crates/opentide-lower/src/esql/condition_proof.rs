@@ -374,13 +374,11 @@ pub(super) proof fn lemma_truth_same(
         truth_of(l, r, of, whole),
 {
     assert forall|q: Asked, w: World, at: Scope|
-        fits(l, q, w, at) && covered(q, whole.choosing, of) && steady_under(q, whole, of)
-            implies #[trigger] stays_truth(
-        w,
-        r,
-        at,
-        said_of(q, of, whole),
-    ) by {
+        fits(l, q, w, at) && covered(q, whole.choosing, of) && steady_under(
+            q,
+            whole,
+            of,
+        ) implies #[trigger] stays_truth(w, r, at, said_of(q, of, whole)) by {
         lemma_steady_under(q, whole, stands, of);
         assert(stays_truth(w, r, at, said_of(q, of, stands)));
     }
@@ -456,12 +454,8 @@ proof fn lemma_said_not(q: Asked, whole: Expr, x: Expr, stands: Stands)
             }
         }
     } else {
-        assert forall|column: (Seq<Text>, Text), text: Text| !#[trigger] meaning::where_left_as(
-            q,
-            x,
-            column,
-            text,
-        ) by {}
+        assert forall|column: (Seq<Text>, Text), text: Text|
+            !#[trigger] meaning::where_left_as(q, x, column, text) by {}
         assert(!meaning::is_logic(x));
     }
 }
@@ -498,8 +492,11 @@ pub(super) proof fn lemma_truth_negated(
         out,
     ) by {
         assert forall|q: Asked, w: World, at: Scope|
-            fits(l, q, w, at) && covered(q, out.choosing, whole) && steady_under(q, out, whole)
-                implies #[trigger] stays_truth(w, r, at, said_of(q, whole, out)) by {
+            fits(l, q, w, at) && covered(q, out.choosing, whole) && steady_under(
+                q,
+                out,
+                whole,
+            ) implies #[trigger] stays_truth(w, r, at, said_of(q, whole, out)) by {
             if fits(l, q, w, at) && covered(q, out.choosing, whole) && steady_under(q, out, whole) {
                 lemma_truth_negated_at(l, r, of, x, stands, whole, q, w, at);
             }
@@ -594,12 +591,8 @@ proof fn lemma_said_twice(q: Asked, whole: Expr, of: Expr, x: Expr, stands: Stan
     lemma_value_not(q, whole, of);
     lemma_value_not(q, of, x);
     assert(meaning::holds(q, whole) == meaning::holds(q, x));
-    assert forall|column: (Seq<Text>, Text), text: Text| !#[trigger] meaning::where_left_as(
-        q,
-        of,
-        column,
-        text,
-    ) by {}
+    assert forall|column: (Seq<Text>, Text), text: Text|
+        !#[trigger] meaning::where_left_as(q, of, column, text) by {}
     assert(meaning::is_logic(of) == meaning::is_logic(x)) by {
         reveal_with_fuel(meaning::is_logic, 2);
     }
@@ -678,8 +671,11 @@ pub(super) proof fn lemma_truth_twice(
         out,
     ) by {
         assert forall|q: Asked, w: World, at: Scope|
-            fits(l, q, w, at) && covered(q, out.choosing, whole) && steady_under(q, out, whole)
-                implies #[trigger] stays_truth(w, r, at, said_of(q, whole, out)) by {
+            fits(l, q, w, at) && covered(q, out.choosing, whole) && steady_under(
+                q,
+                out,
+                whole,
+            ) implies #[trigger] stays_truth(w, r, at, said_of(q, whole, out)) by {
             if fits(l, q, w, at) && covered(q, out.choosing, whole) && steady_under(q, out, whole) {
                 lemma_truth_twice_at(l, r, placed, first, given, of, x, stands, whole, q, w, at);
             }
@@ -1123,13 +1119,7 @@ proof fn lemma_left_value(
 
 /// A test of the one text, or `false`, is computed by no other part.
 #[verifier::spinoff_prover]
-proof fn lemma_alone(
-    q: Asked,
-    parts: Seq<Expr>,
-    column: (Seq<Text>, Text),
-    text: Text,
-    i: int,
-)
+proof fn lemma_alone(q: Asked, parts: Seq<Expr>, column: (Seq<Text>, Text), text: Text, i: int)
     requires
         0 <= i < parts.len(),
         meaning::tests_only(parts[i], column, text) || parts[i].says == Says::Bool(false),
@@ -1210,13 +1200,7 @@ proof fn lemma_no_other(q: Asked, part: Expr, column: (Seq<Text>, Text), text: T
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_left_any(
-    q: Asked,
-    of: Expr,
-    parts: Seq<Expr>,
-    column: (Seq<Text>, Text),
-    text: Text,
-)
+proof fn lemma_left_any(q: Asked, of: Expr, parts: Seq<Expr>, column: (Seq<Text>, Text), text: Text)
     requires
         of.says matches Says::Any(list) && list@ == parts,
         meaning::where_left_as(q, of, column, text),
@@ -1390,13 +1374,7 @@ proof fn lemma_left_open(q: Asked, of: Expr, parts: Seq<Expr>, fact: meaning::Fa
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_left_all(
-    q: Asked,
-    of: Expr,
-    parts: Seq<Expr>,
-    column: (Seq<Text>, Text),
-    text: Text,
-)
+proof fn lemma_left_all(q: Asked, of: Expr, parts: Seq<Expr>, column: (Seq<Text>, Text), text: Text)
     requires
         of.says matches Says::All(list) && list@ == parts,
         meaning::where_left_as(q, of, column, text),
@@ -1513,11 +1491,7 @@ proof fn lemma_value_all(q: Asked, of: Expr, parts: Seq<Expr>)
         of.says matches Says::All(list) && list@ == parts,
     ensures
         meaning::value(q, of) == meaning::as_value(
-            meaning::all_truth(
-                q,
-                meaning::facts(q, of),
-                meaning::values_to(q, of, parts.len()),
-            ),
+            meaning::all_truth(q, meaning::facts(q, of), meaning::values_to(q, of, parts.len())),
         ),
 {
 }
@@ -1567,10 +1541,8 @@ pub(super) proof fn lemma_unknown(
         first == seq![of, yes],
         second == seq![either, null],
         forall|p: means::Predicate| #[trigger]
-            says(either.formal(), p) ==> (p matches means::Predicate::Any(ps) && crate::made::each_says(
-                first,
-                ps,
-            )),
+            says(either.formal(), p) ==> (p matches means::Predicate::Any(ps)
+                && crate::made::each_says(first, ps)),
         forall|p: means::Predicate| #[trigger]
             says(r.formal(), p) ==> (p matches means::Predicate::All(ps) && crate::made::each_says(
                 second,
@@ -1581,8 +1553,8 @@ pub(super) proof fn lemma_unknown(
         forall|p: means::Predicate| #[trigger]
             says(null.formal(), p) ==> p == means::Predicate::Lit(Truth::Unknown),
     ensures
-        forall|w: World, at: Scope, t: Truth|
-            #[trigger] stays_truth(w, of, at, t) ==> stays_truth(w, r, at, Truth::Unknown),
+        forall|w: World, at: Scope, t: Truth| #[trigger]
+            stays_truth(w, of, at, t) ==> stays_truth(w, r, at, Truth::Unknown),
 {
     assert forall|w: World, at: Scope, t: Truth| #[trigger]
         stays_truth(w, of, at, t) implies stays_truth(w, r, at, Truth::Unknown) by {
@@ -1726,15 +1698,12 @@ pub(super) proof fn lemma_truth_is_null(
         truth_of(l, r, expr, whole),
 {
     assert forall|q: Asked, w: World, at: Scope|
-        fits(l, q, w, at) && covered(q, whole.choosing, expr) && steady_under(q, whole, expr)
-            implies #[trigger] stays_truth(
-        w,
-        r,
-        at,
-        said_of(q, expr, whole),
-    ) by {
-        if fits(l, q, w, at) && covered(q, whole.choosing, expr) && steady_under(q, whole, expr)
-{
+        fits(l, q, w, at) && covered(q, whole.choosing, expr) && steady_under(
+            q,
+            whole,
+            expr,
+        ) implies #[trigger] stays_truth(w, r, at, said_of(q, expr, whole)) by {
+        if fits(l, q, w, at) && covered(q, whole.choosing, expr) && steady_under(q, whole, expr) {
             lemma_truth_is_null_at(
                 l,
                 of,
@@ -1889,13 +1858,11 @@ pub(super) proof fn lemma_truth_matched(
     hide(said_of);
     hide(stays_truth);
     assert forall|q: Asked, w: World, at: Scope|
-        fits(l, q, w, at) && covered(q, whole.choosing, expr) && steady_under(q, whole, expr)
-            implies #[trigger] stays_truth(
-        w,
-        r,
-        at,
-        said_of(q, expr, whole),
-    ) by {
+        fits(l, q, w, at) && covered(q, whole.choosing, expr) && steady_under(
+            q,
+            whole,
+            expr,
+        ) implies #[trigger] stays_truth(w, r, at, said_of(q, expr, whole)) by {
         reveal_with_fuel(super::fits::everywhere, 2);
         assert(covered(q, whole.choosing, field));
         assert(covered(q, whole.choosing, asked));
@@ -2014,14 +1981,7 @@ pub(super) open spec fn part_read(
 /// What is covered of an `AND` or `OR` is covered of each part, and no part is
 /// `*` or a map.
 #[verifier::spinoff_prover]
-proof fn lemma_covered_part(
-    q: Asked,
-    choosing: bool,
-    of: Expr,
-    parts: Seq<Expr>,
-    and: bool,
-    i: int,
-)
+proof fn lemma_covered_part(q: Asked, choosing: bool, of: Expr, parts: Seq<Expr>, and: bool, i: int)
     requires
         joins(of, parts, and),
         0 <= i < parts.len(),
@@ -2313,10 +2273,8 @@ pub(super) proof fn lemma_part_gone(
         forall|p: means::Predicate| #[trigger]
             says(no.formal(), p) ==> p == means::Predicate::Lit(Truth::False),
         forall|p: means::Predicate| #[trigger]
-            says(none.formal(), p) ==> (p matches means::Predicate::All(ps) && crate::made::each_says(
-                list,
-                ps,
-            )),
+            says(none.formal(), p) ==> (p matches means::Predicate::All(ps)
+                && crate::made::each_says(list, ps)),
         dressed(kept.formal(), none.formal()),
     ensures
         part_read(l, kept, of, i, false, stands),
@@ -2406,16 +2364,8 @@ proof fn lemma_gone_said(
 
 // What `AND` and `OR` say -----------------------------------------------------------
 /// What the parts are to their `AND` or `OR`.
-pub(super) open spec fn part_truths(
-    q: Asked,
-    of: Expr,
-    and: bool,
-    choosing: bool,
-) -> Seq<Truth> {
-    Seq::new(
-        super::fits::parts_of(of).len(),
-        |i: int| part_truth(q, of, i, and, choosing),
-    )
+pub(super) open spec fn part_truths(q: Asked, of: Expr, and: bool, choosing: bool) -> Seq<Truth> {
+    Seq::new(super::fits::parts_of(of).len(), |i: int| part_truth(q, of, i, and, choosing))
 }
 
 /// What the lowering makes of its parts.
@@ -2527,7 +2477,7 @@ proof fn lemma_decided_where(q: Asked, of: Expr, to: bool)
 {
     if meaning::row_free(of) && meaning::holds(q, of) == meaning::said(to) {
         assert(!(of.says is All || of.says is Any || of.says is Not));
-        return ;
+        return;
     }
     match of.says {
         Says::All(list) => {
@@ -2811,9 +2761,7 @@ proof fn lemma_and_said(q: Asked, of: Expr, parts: Seq<Expr>, choosing: bool)
             assert(said[i] == meaning::as_truth(each[i]));
         }
         assert(said =~= ts);
-        meaning::lemma_truth_of_value(
-            meaning::all_truth(q, meaning::facts(q, of), each),
-        );
+        meaning::lemma_truth_of_value(meaning::all_truth(q, meaning::facts(q, of), each));
         assert(meaning::holds(q, of) == meaning::all_truth(q, meaning::facts(q, of), each));
     } else {
         lemma_and_where(q, of, parts);
@@ -3045,8 +2993,7 @@ pub(super) proof fn lemma_core(
     requires
         joins(of, parts, and),
         read.len() == parts.len(),
-        forall|i: int|
-            0 <= i < read.len() ==> part_read(l, #[trigger] read[i], of, i, and, stands),
+        forall|i: int| 0 <= i < read.len() ==> part_read(l, #[trigger] read[i], of, i, and, stands),
         forall|p: means::Predicate| #[trigger]
             says(r.formal(), p) ==> if and {
                 p matches means::Predicate::All(ps) && crate::made::each_says(read, ps)
@@ -3066,12 +3013,7 @@ pub(super) proof fn lemma_core(
             q,
             stands,
             of,
-        ) implies #[trigger] stays_truth(
-        w,
-        r,
-        at,
-        core_truth(q, of, and, stands.choosing),
-    ) by {
+        ) implies #[trigger] stays_truth(w, r, at, core_truth(q, of, and, stands.choosing)) by {
         if fits(l, q, w, at) && covered(q, stands.choosing, of) && steady_under(q, stands, of) {
             let ts = part_truths(q, of, and, stands.choosing);
             assert(super::fits::parts_of(of) == parts);
@@ -3119,12 +3061,7 @@ pub(super) proof fn lemma_core_dressed(
             q,
             stands,
             expr,
-        ) implies #[trigger] stays_truth(
-        w,
-        r,
-        at,
-        core_truth(q, expr, and, stands.choosing),
-    ) by {
+        ) implies #[trigger] stays_truth(w, r, at, core_truth(q, expr, and, stands.choosing)) by {
         if fits(l, q, w, at) && covered(q, stands.choosing, expr) && steady_under(q, stands, expr) {
             let t = core_truth(q, expr, and, stands.choosing);
             assert(stays_truth(w, of, at, t));
@@ -3200,12 +3137,16 @@ pub(super) proof fn lemma_joined_core(
         core_read(l, core, of, and, stands),
         match ends {
             None => r == core,
-            Some(t) => forall|w: World, at: Scope, said: Truth|
-                #[trigger] stays_truth(w, core, at, said) ==> stays_truth(w, r, at, t),
+            Some(t) => forall|w: World, at: Scope, said: Truth| #[trigger]
+                stays_truth(w, core, at, said) ==> stays_truth(w, r, at, t),
         },
-        forall|q: Asked|
-            #[trigger] covered(q, stands.choosing, of) && q.cols == cols_of(l.env)
-                ==> joined_truth(q, of, and, stands.choosing) == match ends {
+        forall|q: Asked| #[trigger]
+            covered(q, stands.choosing, of) && q.cols == cols_of(l.env) ==> joined_truth(
+                q,
+                of,
+                and,
+                stands.choosing,
+            ) == match ends {
                 None => core_truth(q, of, and, stands.choosing),
                 Some(t) => t,
             },
@@ -3223,12 +3164,7 @@ pub(super) proof fn lemma_joined_core(
             q,
             stands,
             of,
-        ) implies #[trigger] stays_truth(
-        w,
-        r,
-        at,
-        joined_truth(q, of, and, stands.choosing),
-    ) by {
+        ) implies #[trigger] stays_truth(w, r, at, joined_truth(q, of, and, stands.choosing)) by {
         if fits(l, q, w, at) && covered(q, stands.choosing, of) && steady_under(q, stands, of) {
             assert(q.cols == cols_of(l.env)) by {
                 reveal(super::fits::fits);
@@ -3285,11 +3221,11 @@ pub(super) proof fn lemma_false_beside(
                 ps,
             )),
     ensures
-        forall|w: World, at: Scope, said: Truth|
-            #[trigger] stays_truth(w, core, at, said) ==> stays_truth(w, r, at, Truth::False),
+        forall|w: World, at: Scope, said: Truth| #[trigger]
+            stays_truth(w, core, at, said) ==> stays_truth(w, r, at, Truth::False),
 {
-    assert forall|w: World, at: Scope, said: Truth|
-        #[trigger] stays_truth(w, core, at, said) implies stays_truth(w, r, at, Truth::False) by {
+    assert forall|w: World, at: Scope, said: Truth| #[trigger]
+        stays_truth(w, core, at, said) implies stays_truth(w, r, at, Truth::False) by {
         lemma_stays_literal(w, no, at, Truth::False);
         let ts = seq![said, Truth::False];
         assert forall|j: int| 0 <= j < list.len() implies stays_truth(

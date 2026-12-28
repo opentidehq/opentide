@@ -141,6 +141,7 @@ impl Lower<'_> {
                     expr.says matches Says::Any(list) && list@ == parts@
                 }) && !stands.under_not ==> truth_of(*old(self), r, *expr, stands),
     )]
+    #[expect(clippy::too_many_lines, reason = "the proof stands between the lines")]
     fn joined(&mut self, expr: &Expr, parts: &[Expr], and: bool, stands: Stands) -> Predicate {
         proof_decl! {
             let ghost before = *self;
@@ -773,7 +774,11 @@ fn read_as(text: String, ty: Ty) -> Option<Written> {
         r@ == if of { "true"@ } else { "false"@ },
 )]
 fn truth_written(of: bool) -> String {
-    if of { "true".to_owned() } else { "false".to_owned() }
+    if of {
+        "true".to_owned()
+    } else {
+        "false".to_owned()
+    }
 }
 
 /// The number a literal writes, with its signs.

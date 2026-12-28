@@ -575,12 +575,9 @@ pub(super) open spec fn agrees_joined(q: Asked, of: Expr) -> bool {
     &&& of.says matches Says::Any(parts) ==> forall|i: int|
         0 <= i < parts@.len() ==> {
             &&& seen_shares(#[trigger] parts@[i], parts@) == meaning::one_of_several(parts@, i)
-            &&& meaning::one_of_several(parts@, i) ==> forall|choosing: bool|
-                #[trigger] steady_under(
-                    q,
-                    Stands { choosing, several: false, under_not: false },
-                    parts@[i],
-                ) ==> steady_under(
+            &&& meaning::one_of_several(parts@, i) ==> forall|choosing: bool| #[trigger]
+                steady_under(q, Stands { choosing, several: false, under_not: false }, parts@[i])
+                    ==> steady_under(
                     q,
                     Stands { choosing, several: true, under_not: false },
                     parts@[i],
@@ -1276,10 +1273,12 @@ pub(super) open spec fn agrees_lone(q: Asked, of: Expr) -> bool {
                 ) && values@.len() > 1)
             &&& of.says matches Says::Any(parts) ==> forall|i: int|
                 0 <= i < parts@.len() ==> {
-                    &&& !((#[trigger] parts@[i]).says matches Says::In(_, _, values) && values@.len()
-                        > 1)
-                    &&& meaning::decided(q, parts@[i], false) && !meaning::null_for_all(q, parts@[i])
-                        ==> meaning::filtered(q, parts@[i]) is False
+                    &&& !((#[trigger] parts@[i]).says matches Says::In(_, _, values)
+                        && values@.len() > 1)
+                    &&& meaning::decided(q, parts@[i], false) && !meaning::null_for_all(
+                        q,
+                        parts@[i],
+                    ) ==> meaning::filtered(q, parts@[i]) is False
                 }
         }
 }
