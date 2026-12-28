@@ -35,7 +35,7 @@ use opentide_semantics::number::{
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::pattern::{Chars, Part as Class, Tree, all_matches};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::test::{compare, said, test};
+use opentide_semantics::test::{compare, compared_with, said};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{
     Asks, contains, digits_value, ends, find, fits, fold, int_text, joined, leading, read_number,
@@ -46,7 +46,7 @@ use opentide_semantics::unicode::{Mapping, one_to_one, unicode_lower};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Key, Text, Value, key, keys, listed, one, scaled, two_to};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::words::{Case, Dialect, Half, Quotient, TextUnit, Whole};
+use opentide_semantics::words::{Case, Dialect, Elements, Half, Quotient, TextUnit, Whole};
 use vstd::prelude::*;
 
 verus! {
@@ -2170,9 +2170,10 @@ pub open spec fn index_holds(
     }
 }
 
-/// What the module's test says of one value beside another, letter for letter.
+/// What the module's test says of one value beside another, letter for letter:
+/// a list stands for what it has.
 pub open spec fn test_says(q: Asked, op: Op, a: Value, b: Value) -> bool {
-    test(q.env, q.own, told::plain(op, Case::Exact), a, seq![b]) is True
+    one_meets(q.env, q.own, op, Case::Exact, a, compared_with(seq![b], Elements::Any))
 }
 
 /// A value as a script compares it: with `~`, as the module's `lower` writes it
