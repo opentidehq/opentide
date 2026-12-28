@@ -247,6 +247,149 @@ fn a_term_that_may_be_a_phrase_is_a_box_where_it_is_none() {
     assert!(after.contains("\"unsupported\""), "{after}");
 }
 
+/// The older words, a sign that is not `=`, `IN`, a group and a subsearch set the window: nothing of it
+/// is stated, not even by an `earliest` beside them, and none of them is a field. The terms stay.
+#[test]
+fn a_window_that_only_splunk_can_say_is_a_box_as_a_whole() {
+    for query in [
+        "index=a hoursago=2 x=1",
+        "index=a earliest=-1h hoursago=3 x=1",
+        "index=a latest>-1h x=1",
+        "index=a earliest IN (-1h, -2h) x=1",
+        "index=a starttime=01/01/2020:00:00:00 x=1",
+        "| tstats count where index=a daysago=2 x=1",
+        "index=a earliest=-1h (earliest=-3h) x=1",
+        "index=a (hoursago=3) x=1",
+        "index=a earliest=-1h (earliest IN (-3h)) x=1",
+        "index=a earliest=-1h [ search index=b | table earliest ] x=1",
+        "index=a earliest!=[ search a OR b | return y ] x=1",
+        "index=a earliest IN ([ search a OR b | return y ], -1h) x=1",
+        "index=a earliest=-1h hoursago=[ search a OR b | return y ] x=1",
+        "| tstats count where index=a earliest IN ([ search a OR b | return y ]) x=1",
+    ] {
+        let lowered = lower(query, &Context::default()).unwrap();
+        assert!(lowered.gave_up.is_none(), "{query}");
+        let module: serde_json::Value = serde_json::from_str(&lowered.module.write()).unwrap();
+        let mut node = &module["plans"]["main"];
+        while node["node"] != "source" {
+            node = &node["input"];
+        }
+        for (end, name) in [("from", "earliest"), ("to", "latest")] {
+            assert_eq!(node["window"][end]["box"], name, "{query}: {node}");
+        }
+        let text = module.to_string();
+        assert!(text.contains("\"field\":\"x\""), "{query}: {text}");
+        for word in ["hoursago", "earliest", "daysago", "starttime"] {
+            assert!(
+                !text.contains(&format!("\"field\":\"{word}\"")),
+                "{query}: {text}"
+            );
+        }
+    }
+}
+
+/// What sets the window of one search is not said of another.
+#[test]
+fn a_window_within_a_condition_is_of_that_search_alone() {
+    let query =
+        "index=a (earliest=-3h) | append [ search index=b earliest=-1h ] | search (earliest=-1h)";
+    let lowered = lower(query, &Context::default()).unwrap();
+    let text = lowered.module.write();
+    assert_eq!(text.matches("\"box\":\"latest\"").count(), 1, "{text}");
+    let inner = lower(
+        "index=a [ search (earliest=-3h) | table b ]",
+        &Context::default(),
+    )
+    .unwrap();
+    let text = inner.module.write();
+    assert_eq!(text.matches("\"box\":\"latest\"").count(), 1, "{text}");
+}
+
+/// A subsearch whose columns are not all known may set the window too (measured), so one that is
+/// written beside it is a box. One that returns other fields leaves it.
+#[test]
+fn a_window_that_a_subsearch_may_replace_is_a_box() {
+    let boxed = |query: &str| {
+        let lowered = lower(query, &Context::default()).unwrap();
+        assert!(lowered.gave_up.is_none(), "{query}");
+        lowered.module.write().contains("\"box\":\"earliest\"")
+    };
+    for inner in [
+        "| makeresults | eval earliest=\"-3h\" | return earliest",
+        "| makeresults | eval earliest=\"-3h\" | return 1 earliest",
+        "| makeresults | eval earliest=\"-3h\" | table earliest | format",
+        "| makeresults | eval search=\"earliest=-3h\" | table search",
+        "| makeresults | eval x=\"earliest=-3h\" | return $x",
+        "| makeresults | eval x=\"-3h\" | return earliest=x",
+    ] {
+        let query = format!("index=a earliest=-1h [ {inner} ]");
+        assert!(boxed(&query), "{query}");
+    }
+    for query in [
+        "index=a earliest=-1h [ search index=b | return 5 src ]",
+        "index=a earliest=-1h [ search index=b | return src, dest ]",
+        "index=a earliest=-1h [ search index=b | table src ]",
+        "index=a [ search index=b | return $x ]",
+    ] {
+        assert!(!boxed(query), "{query}");
+    }
+}
+
+/// What only Splunk can say of a word of the window, elsewhere than among the terms that set it.
+#[test]
+fn a_word_of_the_window_is_never_a_field() {
+    for query in [
+        "index=a (x=1 OR hoursago=2)",
+        "index=a NOT earliest IN (-1h)",
+        "index=a _index_earliest!=-1h",
+        "index=a | search hoursago=2",
+        "index=a [ search index=b | table earliest latest ]",
+    ] {
+        let lowered = lower(query, &Context::default()).unwrap();
+        assert!(lowered.gave_up.is_none(), "{query}");
+        let text = lowered.module.write();
+        assert!(text.contains("\"box\""), "{query}: {text}");
+        assert!(!text.contains("\"scalar\""), "{query}: {text}");
+        for word in ["hoursago", "earliest", "_index_earliest"] {
+            assert!(
+                !text.contains(&format!("\"field\":\"{word}\"")),
+                "{query}: {text}"
+            );
+        }
+    }
+}
+
+/// `_indextime` is the time an event was indexed until a stage sets it or takes it away, and never in
+/// rows that are no events.
+#[test]
+fn an_indextime_that_is_no_longer_the_events_own_is_a_column() {
+    let arrived = |query: &str| {
+        let lowered = lower(query, &Context::default()).unwrap();
+        assert!(lowered.gave_up.is_none(), "{query}");
+        lowered.module.write().contains("\"field\":\"$arrived\"")
+    };
+    for query in [
+        "index=a | eval _indextime=5 | spath | where _indextime=5",
+        "index=a | fields - _indextime | spath | where _indextime=5",
+        "index=a | fields - _indextime | transaction h | where _indextime=5",
+        "index=a | fields - _indextime | join type=left h [ search index=b | fields h, x ] | where _indextime=5",
+        "| inputlookup t where _indextime=5",
+        "| inputlookup t | where _indextime=5",
+    ] {
+        assert!(!arrived(query), "{query}");
+    }
+    for query in [
+        "index=a | where _indextime=5",
+        "index=a | spath | where _indextime=5",
+        "index=a | join type=left h [ search index=b | fields h, x ] | where _indextime=5",
+        "index=a | append [ search index=b ] | where _indextime=5",
+        "index=a | append [ makeresults ] | where _indextime=5",
+        "index=a | append [ makeresults | eval _indextime=4 ] | where _indextime=5",
+    ] {
+        assert!(arrived(query), "{query}");
+    }
+}
+
 /// The last node of a search's module.
 fn last_node(search: &str) -> serde_json::Value {
     let lowered = lower(search, &Context::default()).unwrap_or_else(|e| panic!("{search}: {e}"));
@@ -466,5 +609,79 @@ fn a_part_is_where_the_search_writes_it() {
         ),
     ] {
         assert_eq!(found(search), expected, "{search}");
+    }
+}
+
+/// A macro that stands for the list of `IN` may name any values, so the test is
+/// a box, under `NOT` too.
+#[test]
+fn a_macro_for_the_list_of_in_is_a_box() {
+    for search in [
+        "index=main | where x IN `nobody`",
+        "index=main | where NOT x IN `nobody`",
+        "index=main | where x IN `nobody(1)`",
+        "index=main | eval y=if(x IN `nobody`, 1, 2)",
+        "index=main | eval y=mvfilter(x IN `nobody`)",
+    ] {
+        let lowered = lower(search, &Context::default()).unwrap();
+        assert_eq!(lowered.gave_up, None, "{search}");
+        let module = lowered.module.write();
+        assert!(module.contains("`nobody`"), "{search}: {module}");
+        assert!(module.contains("\"unresolved\""), "{search}: {module}");
+        assert!(!module.contains("\"values\":[]"), "{search}: {module}");
+    }
+    let empty = lower("index=main | where x IN ()", &Context::default()).unwrap();
+    assert!(!empty.module.write().contains("\"box\""));
+}
+
+/// Two macros where `stats` wants functions are not one function asked for twice.
+#[test]
+fn two_macros_of_stats_are_not_the_same_function() {
+    let lowered = lower("index=main | stats `a` `b` count", &Context::default()).unwrap();
+    assert_eq!(lowered.gave_up, None);
+    let left_out = format!("{:?}", lowered.left_out);
+    assert!(!left_out.contains("same function"), "{left_out}");
+    let module = lowered.module.write();
+    assert!(module.contains("`b`"), "{module}");
+}
+
+/// A search nested in a comparison whose field has a wildcard stays in the box.
+#[test]
+fn a_search_beside_a_field_with_a_wildcard_is_kept() {
+    for search in [
+        "index=main a*=[ search b | return a ]",
+        "index=main NOT a*=[ search b | return a ]",
+        "index=main a*=[ search NOT b | return a ]",
+        "index=main a* IN ([ search b | return a ], c)",
+        "index=main a*=TERM(b)",
+    ] {
+        let lowered =
+            lower(search, &Context::default()).unwrap_or_else(|e| panic!("{search}: {e}"));
+        assert_eq!(lowered.gave_up, None, "{search}");
+        let module = lowered.module.write();
+        assert!(
+            module.contains("\"unsupported\"") || module.contains("\"unresolved\""),
+            "{search}"
+        );
+    }
+}
+
+/// Splunk takes `multisearch` after some stages and refuses it after others, so a
+/// box stands for it there.
+#[test]
+fn a_multisearch_that_is_not_first_is_a_box() {
+    for search in [
+        "index=main | multisearch [ search a ] [ search b ]",
+        "| makeresults | multisearch [ search a ] [ search b ]",
+        "| inputlookup t | multisearch [ search a ] [ search b ]",
+        "index=main | multisearch [ search NOT a ] [ search b c ] | where x=1",
+        "index=main | multisearch [ search a [ search b | return c ] ] [ search d | eval e=1 ]",
+        "index=main | multisearch [ multisearch [ search a ] [ search b ] ] [ search d ]",
+    ] {
+        let lowered =
+            lower(search, &Context::default()).unwrap_or_else(|e| panic!("{search}: {e}"));
+        assert_eq!(lowered.gave_up, None, "{search}");
+        let module = lowered.module.write();
+        assert!(module.contains("\"multisearch\""), "{search}: {module}");
     }
 }

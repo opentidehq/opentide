@@ -309,3 +309,238 @@ fn a_group_and_a_payload_show_whole_numbers_as_ints() {
         "aggs": [], "missing_key": "same"}});
     assert_eq!(shows("row", group), want);
 }
+
+/// What a `sequence` finds, where no fixture of the specification says it. Each
+/// of these fails when its sentence of the definition is changed.
+mod sequences {
+    use super::*;
+
+    /// A step that takes the events of its own name.
+    fn step(name: &str) -> Json {
+        json!({
+            "name": name, "by": [],
+            "input": {
+                "node": "filter", "input": {"node": "source", "name": "events"},
+                "where": {"test": {"field": "who"}, "op": "eq", "values": [{"const": name}],
+                    "missing": false},
+            },
+        })
+    }
+
+    /// One that nothing may fill.
+    fn forbidden(name: &str) -> Json {
+        let mut of = step(name);
+        of["forbid"] = json!(true);
+        of
+    }
+
+    /// One with a row for each element of the events' `at`.
+    fn expanded(name: &str) -> Json {
+        let mut of = step(name);
+        of["input"] = json!({"node": "expand", "input": of["input"], "columns": [["at", "at"]],
+            "missing": "drop", "empty": "drop"});
+        of
+    }
+
+    /// A module whose rows are those of a `sequence` in the order of a column.
+    fn sequence(steps: &[Json], by: &str, options: &Json) -> Json {
+        let mut of = json!({
+            "node": "sequence", "steps": steps,
+            "order": [{"by": {"field": by}, "dir": "asc", "missing": "first"}],
+            "ties": "pick", "within": null, "missing_key": "drop", "pick": "every",
+        });
+        for (name, value) in options.as_object().unwrap() {
+            of[name] = value.clone();
+        }
+        json!({
+            "mir": "1.0", "language": "test", "profile": "test/1", "alert": null,
+            "plans": {"main": of},
+        })
+    }
+
+    /// An event at a minute after ten o'clock, whose `at` is this.
+    fn event(id: &str, who: &str, minute: u32, at: &Json) -> Json {
+        json!({"id": id, "source": "events", "time": format!("2026-01-01T10:{minute:02}:00Z"),
+            "fields": {"who": who, "at": at}})
+    }
+
+    /// Whether these are the events and the columns of the rows, at eleven o'clock.
+    fn gives(module: &Json, events: &[Json], want: &Json, pick: Picks) {
+        let fixture = json!({"trace": {"now": "2026-01-01T11:00:00Z", "events": events}});
+        let env = environment(&json!({}), &json!({}), pick);
+        assert_eq!(wrong(module, &fixture, want, true, &env), None, "{module}");
+    }
+
+    /// "`pick`: the engine breaks each tie once", and nothing else: a row that
+    /// is not tied stands where `order` puts it, also one of an event that has
+    /// more than one, as after an `expand`.
+    #[test]
+    fn each_row_of_an_event_has_its_own_place() {
+        let events = [
+            event("e1", "a", 0, &json!([1, 5])),
+            event("e2", "b", 0, &json!(3)),
+        ];
+        let found = |steps: [&str; 2], ties: &str, pick: &str| {
+            let mut of = sequence(
+                &steps.map(expanded),
+                "at",
+                &json!({"ties": ties, "pick": pick}),
+            );
+            let inner = of["plans"]["main"].take();
+            of["plans"]["main"] = json!({"node": "map", "input": inner, "set": [],
+                "keep": ["a.at", "b.at", "first", "last"]});
+            of
+        };
+        // Of the rows at 1 and 5, only the one at 1 comes before the one at 3.
+        let before = json!([{"events": ["e1", "e2"],
+            "columns": {"a.at": 1, "b.at": 3, "first": 1, "last": 3}}]);
+        let after = json!([{"events": ["e1", "e2"],
+            "columns": {"a.at": 5, "b.at": 3, "first": 3, "last": 5}}]);
+        for pick in [Picks::First, Picks::Last, Picks::Shuffled(3)] {
+            gives(&found(["a", "b"], "pick", "every"), &events, &before, pick);
+            gives(&found(["b", "a"], "pick", "every"), &events, &after, pick);
+        }
+        // `pending` reads one row of an event, the one the engine picks, at its place.
+        for ties in ["apart", "pick"] {
+            let pending = found(["b", "a"], ties, "pending");
+            gives(&pending, &events, &json!([]), Picks::First);
+            gives(&pending, &events, &after, Picks::Last);
+        }
+    }
+
+    /// "None before the first row", and "which step they fill says nothing": `x`
+    /// is before the row of the step next to it, and after the first.
+    #[test]
+    fn a_forbidden_end_is_beyond_the_first_or_the_last_row_in_order() {
+        let options = json!({"in_order": false, "within": "1h", "edge": "stays", "settled": false});
+        let events = [
+            event("b", "b", 10, &json!(0)),
+            event("x", "x", 15, &json!(0)),
+            event("a", "a", 20, &json!(0)),
+        ];
+        let found = json!([{"events": ["a", "b"]}]);
+        let steps = [forbidden("x"), step("a"), step("b")];
+        gives(
+            &sequence(&steps, "$time", &options),
+            &events,
+            &found,
+            Picks::First,
+        );
+        let steps = [step("a"), step("b"), forbidden("x")];
+        gives(
+            &sequence(&steps, "$time", &options),
+            &events,
+            &found,
+            Picks::First,
+        );
+    }
+
+    /// "As the first step, none before the first row and within `within` of the
+    /// last": five minutes from the first and thirteen from the last is not.
+    #[test]
+    fn a_forbidden_first_step_is_near_the_last_row() {
+        let steps = [forbidden("x"), step("a"), step("b")];
+        let options = json!({"within": "10m", "edge": "stays"});
+        let events = |x: u32| {
+            [
+                event("x", "x", x, &json!(0)),
+                event("a", "a", 5, &json!(0)),
+                event("b", "b", 13, &json!(0)),
+            ]
+        };
+        let module = sequence(&steps, "$time", &options);
+        gives(
+            &module,
+            &events(0),
+            &json!([{"events": ["a", "b"]}]),
+            Picks::First,
+        );
+        gives(&module, &events(4), &json!([]), Picks::First);
+    }
+
+    /// "`true`: and `within` has passed since the first row at the end of the
+    /// run's window": also when it just has, and not where it measures nothing.
+    #[test]
+    fn a_sequence_settles_when_its_time_has_passed() {
+        let steps = [step("a"), forbidden("x")];
+        let options = json!({"within": "1h", "edge": "stays", "settled": true});
+        let found = json!([{"events": ["a"]}]);
+        let timed = sequence(&steps, "$time", &options);
+        gives(
+            &timed,
+            &[event("a", "a", 0, &json!(1))],
+            &found,
+            Picks::First,
+        );
+        gives(
+            &timed,
+            &[event("a", "a", 1, &json!(1))],
+            &json!([]),
+            Picks::First,
+        );
+        let numbered = sequence(&steps, "at", &options);
+        gives(
+            &numbered,
+            &[event("a", "a", 0, &json!(1))],
+            &json!([]),
+            Picks::First,
+        );
+    }
+
+    /// `reuse` lets one row fill several steps, and not two of those that
+    /// `times` stands for.
+    #[test]
+    fn a_row_is_one_of_the_steps_alike() {
+        let mut step = expanded("a");
+        step["times"] = json!(2);
+        let module = sequence(&[step], "at", &json!({"reuse": true}));
+        let one = [event("a", "a", 0, &json!([1, 5]))];
+        gives(&module, &one, &json!([]), Picks::First);
+        let two = [event("a", "a", 0, &json!(1)), event("b", "a", 0, &json!(5))];
+        gives(
+            &module,
+            &two,
+            &json!([{"events": ["a", "b"]}]),
+            Picks::First,
+        );
+    }
+
+    /// "`one`: per key, one that the engine picks."
+    #[test]
+    fn one_is_the_one_the_engine_picks() {
+        let module = sequence(&[step("a"), step("b")], "at", &json!({"pick": "one"}));
+        let events = [
+            event("a1", "a", 0, &json!(1)),
+            event("a2", "a", 0, &json!(2)),
+            event("b", "b", 0, &json!(3)),
+        ];
+        gives(
+            &module,
+            &events,
+            &json!([{"events": ["a1", "b"]}]),
+            Picks::First,
+        );
+        gives(
+            &module,
+            &events,
+            &json!([{"events": ["a2", "b"]}]),
+            Picks::Last,
+        );
+    }
+
+    /// `pending` "reads rows once, in order", and tied ones as the engine
+    /// breaks the tie.
+    #[test]
+    fn pending_reads_tied_rows_as_the_engine_breaks_the_tie() {
+        let options = json!({"pick": "pending", "ties": "together"});
+        let module = sequence(&[step("a"), step("b")], "at", &options);
+        let events = [event("a", "a", 0, &json!(3)), event("b", "b", 0, &json!(3))];
+        gives(
+            &module,
+            &events,
+            &json!([{"events": ["a", "b"]}]),
+            Picks::First,
+        );
+        gives(&module, &events, &json!([]), Picks::Last);
+    }
+}

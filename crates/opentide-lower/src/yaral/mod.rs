@@ -10,6 +10,7 @@
 //!
 //! Verus: pending #5246
 
+mod absent;
 mod aggs;
 mod boxes;
 mod clauses;

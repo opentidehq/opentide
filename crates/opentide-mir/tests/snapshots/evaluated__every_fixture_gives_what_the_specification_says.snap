@@ -21,14 +21,6 @@ parse-json-fails alerts: gives ["[\"a\"] {}"], not []
 parse-json-fails rows: gives ["[\"a\"] {}"], not []
 powers rows: lacks RealFunction
 roots-and-logarithms rows: lacks RealFunction
-sequence-first-and-last-by-order rows: gives ["[\"e1\", \"e2\"] {\"x\":\"2026-01-01T11:00:00Z\",\"y\":\"2026-01-01T11:01:00Z\"}"], not ["[\"e1\", \"e2\"] {\"x\":\"2026-01-01T11:01:00Z\",\"y\":\"2026-01-01T11:00:00Z\"}"]
-sequence-forbidden-ties-pick-first rows: gives [], not ["[\"a2\", \"b2\"] {}"]
-sequence-forbidden-ties-pick-last rows: gives ["[\"a1\", \"b1\"] {}", "[\"a2\", \"b2\"] {}"], not ["[\"a1\", \"b1\"] {}"]
-sequence-pending-row-twice rows: gives ["[\"e1\"] {\"x.tag\":1}"], not ["[\"e1\"] {\"x.tag\":0}"]
-sequence-tie-broken-by-the-trace rows: gives ["[\"e1\", \"e2\"] {}"], not []
-sequence-times-tied-apart rows: gives ["[\"e1\", \"e2\"] {}"], not []
-sequence-within-of-numbers rows: gives [], not ["[\"a\", \"b\"] {\"first\":1,\"last\":2000000000}"]
-session-gap-of-the-other-kind rows: gives ["[\"a\"] {\"from\":0,\"n\":1}", "[\"a\"] {\"from\":1,\"n\":1}", "[\"b\"] {\"from\":0,\"n\":2}", "[\"b\"] {\"from\":1,\"n\":1}"], not ["[\"a\"] {\"from\":0,\"n\":1}", "[\"a\"] {\"from\":1,\"n\":1}", "[\"b\"] {\"from\":0,\"n\":1}", "[\"b\"] {\"from\":1,\"n\":1}"]
 stdev-rounded-once rows: lacks RealFunction
 whole-number-past-an-int-in-an-answer rows: gives [], not ["[\"a\"] {}"]
 window-span-of-the-other-kind rows: gives ["[\"a\"] {\"from\":0,\"n\":1}", "[\"a\"] {\"from\":1,\"n\":1}", "[\"a\"] {\"from\":2,\"n\":1}"], not ["[\"a\"] {\"from\":0,\"n\":0}", "[\"a\"] {\"from\":1,\"n\":0}", "[\"a\"] {\"from\":2,\"n\":0}"]

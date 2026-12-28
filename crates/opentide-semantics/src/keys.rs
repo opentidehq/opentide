@@ -435,6 +435,17 @@ pub open spec fn distance(a: Value, b: Value) -> Option<(int, int)> {
     }
 }
 
+/// The same where a limit measures it: "a limit on a distance is of the same
+/// kind", a duration between two times or two durations, a number between two
+/// numbers, and "one of the other kind measures nothing".
+pub open spec fn measured(a: Value, b: Value, limit: Value) -> Option<(int, int)> {
+    if (one(limit) is Duration) == (one(a) is Time || one(a) is Duration) {
+        distance(a, b)
+    } else {
+        None
+    }
+}
+
 /// A distance without its sign.
 pub open spec fn size(away: (int, int)) -> (int, int) {
     if away.0 < 0 {

@@ -666,6 +666,7 @@ pub open spec fn blank() -> Env {
         orders: |id: Text, row: Record| Value::Missing,
         boxes: |a: Ask| Reply::Gives(Value::Missing),
         order: |at: Site, many: nat| Seq::new(many, |i: int| i),
+        came: Seq::empty(),
         estimates: |at: Site, exact: Value| exact,
     }
 }
@@ -753,8 +754,16 @@ pub ghost struct PartialEnv {
     pub boxes: spec_fn(Text, Seq<Value>) -> Option<Value>,
     /// The orders it picks, where it says.
     pub order: Option<spec_fn(Site, nat) -> Seq<int>>,
+    /// The events in the order those start from.
+    pub came: Seq<Text>,
     /// Whether estimates are taken for the exact values.
     pub estimates_are_exact: bool,
+}
+
+/// An environment file for a trace: whom the engine picks goes "by the order of
+/// the trace".
+pub open spec fn over(given: PartialEnv, t: Trace) -> PartialEnv {
+    PartialEnv { came: t.events.map_values(|v: Event| v.id), ..given }
 }
 
 /// "`e` gives every answer that `given`, an environment file, gives."
@@ -766,7 +775,7 @@ pub open spec fn extends(e: Env, given: PartialEnv) -> bool {
     &&& forall|a: Ask|
         (given.boxes)(a.call.name, a.args) matches Some(v) ==> #[trigger] (e.boxes)(a)
             == Reply::Gives(v)
-    &&& given.order matches Some(order) ==> e.order == order
+    &&& given.order matches Some(order) ==> e.order == order && e.came == given.came
     &&& given.estimates_are_exact ==> forall|site: Site, v: Value| #[trigger]
         (e.estimates)(site, v) == v
 }

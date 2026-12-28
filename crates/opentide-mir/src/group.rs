@@ -937,7 +937,7 @@ fn group_made(w: &Here<'_>, p: &Plan, rows: &Vec<Line>, at: Scope<'_>) -> Result
     let (kept, may_lack) = groups_kept(w.env, all, names.len(), most, past, on_empty)?;
     proof! {
         let n = names@.len();
-        let e = lemma_some_env(*w.env.env);
+        let e = lemma_some_env(*w.env);
         let site: Site = arbitrary();
         let given = with_empty(plain_of(every), n, on_empty);
         assert(all_keyed(given, n)) by {
