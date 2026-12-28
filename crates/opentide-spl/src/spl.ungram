@@ -149,6 +149,7 @@ ChartWhere = 'where' (FunctionCall | Identifier | Number | Str | SearchWord | Co
 
 ChartValue = Identifier | Number
 
+// In `tstats` the word may be `groupby`.
 ByClause = 'by' (Identifier | FunctionCall | Glob | Str | PrefixClause | MacroCall | Subsearch | CommandOption | ',')*
 
 // `count`, `dc(src) as c`, `values(*) as *`: the function or name, then the
