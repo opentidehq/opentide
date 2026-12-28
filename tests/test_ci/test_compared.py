@@ -116,6 +116,12 @@ def test_every_oracle_of_ci_oracle_has_a_minimum_and_states_its_count() -> None:
     assert literal_checks(ORACLES / "elastic" / "regexp.py") == {"oracle.regexp"}
 
 
+def test_spl_counts_the_refusals_that_its_probes_are_held_to() -> None:
+    probes = ROOT / "crates" / "opentide-spl" / "tests" / "oracle_probes.rs"
+    held = re.findall(r"codes::(SPL_\w+),", probes.read_text(encoding="utf-8"))
+    assert {code.lower() for code in held} == oracle.REJECT["spl"]
+
+
 def test_every_oracle_script_a_workflow_runs_states_its_count() -> None:
     found = scripts()
     assert len(found) >= 10, found

@@ -3737,6 +3737,7 @@ dependencies = [
  "opentide-kql",
  "opentide-lower",
  "opentide-lucene",
+ "opentide-parse",
  "opentide-s1ql",
  "opentide-schema",
  "opentide-semantics",

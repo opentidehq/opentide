@@ -86,6 +86,8 @@ use crate::words::{Case, Dialect as Grammar, Span, Truth};
 
 mod carbon_black;
 #[cfg(verus_keep_ghost)]
+mod excluded;
+#[cfg(verus_keep_ghost)]
 pub mod meaning;
 mod tree;
 
