@@ -1278,9 +1278,7 @@ pub(super) proof fn lemma_literals_values(
 /// A literal that is planned as `null` is the word.
 proof fn lemma_literal_null_word(of: Expr)
     ensures
-        (literal_in(of) matches Some(w) && meaning::conditions::planned_null(of)) ==> literal_in(
-            of,
-        )->0 is Null,
+        (literal_in(of) matches Some(w) && meaning::conditions::planned_null(of)) ==> literal_in(of)->0 is Null,
     decreases of,
 {
     lemma_parts_smaller(of);
@@ -1353,6 +1351,7 @@ proof fn lemma_literal_no_field(of: Expr)
         literal_in(of) is Some,
     ensures
         meaning::conditions::signed_field(of) is None,
+        !names_a_field(of),
     decreases of,
 {
     if let Says::Signed { of: x, .. } = of.says {
@@ -1382,16 +1381,11 @@ proof fn lemma_literals_unboxed(q: Asked, whole: Expr, left: Expr, sign: Sign, r
 }
 
 /// Two sides that nothing boxes and no index is asked for.
-proof fn lemma_plain_values(
-    q: Asked,
-    whole: Expr,
-    at: ByteSpan,
-    left: Expr,
-    sign: Sign,
-    right: Expr,
-)
+#[verifier::rlimit(20)]
+proof fn lemma_plain_values(q: Asked, whole: Expr, at: ByteSpan, left: Expr, sign: Sign, right: Expr)
     requires
         !unordered(left, sign),
+        !names_a_field(left),
         !boxed_run(q, left, sign, right),
         !meaning::conditions::twice_box(q, whole, left, sign, right),
         !meaning::conditions::twice_box(q, whole, right, sign, left),
@@ -1415,15 +1409,25 @@ proof fn lemma_plain_values(
     hide(meaning::conditions::minus_zero_unknown);
     hide(meaning::conditions::beside_constant);
     hide(meaning::conditions::constants);
+    hide(meaning::conditions::unsure_order);
+    hide(meaning::values::names_a_field);
+    hide(meaning::conditions::mapped_in);
+    hide(meaning::conditions::names_on_the_way);
+    hide(constant_of);
+    hide(literal_in);
+    lemma_fieldless_sure(q, left, sign, right);
 }
 
-pub(super) proof fn lemma_numbers(
-    q: Asked,
-    a: MeansValue,
-    sign: Sign,
-    b: MeansValue,
-    order: Ordering,
-)
+proof fn lemma_fieldless_sure(q: Asked, left: Expr, sign: Sign, right: Expr)
+    requires
+        !names_a_field(left),
+    ensures
+        !meaning::conditions::unsure_order(q, left, sign, right),
+{
+    hide(meaning::values::names_a_field);
+}
+
+pub(super) proof fn lemma_numbers(q: Asked, a: MeansValue, sign: Sign, b: MeansValue, order: Ordering)
     requires
         order_of_numbers(a, b) == Some(order),
     ensures
