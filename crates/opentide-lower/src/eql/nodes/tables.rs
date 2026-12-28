@@ -775,7 +775,11 @@ proof fn lemma_product_has(columns: Seq<Seq<Value>>, v: Seq<Value>)
 }
 
 /// The rows of a table that are so are those picked at the places that are so.
-proof fn lemma_picked(rows: Table, asks: spec_fn(Record) -> bool, holds: spec_fn(int) -> bool)
+pub(in crate::eql) proof fn lemma_picked(
+    rows: Table,
+    asks: spec_fn(Record) -> bool,
+    holds: spec_fn(int) -> bool,
+)
     requires
         forall|i: int| 0 <= i < rows.len() ==> #[trigger] holds(i) == asks(rows[i].row),
     ensures

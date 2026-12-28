@@ -206,7 +206,7 @@ proof fn lemma_missing_places(a: Seq<Key>, b: Seq<Key>, at: int, other: int)
 
 // ---- the rows that are read ----
 /// A field that has a value is some key.
-proof fn lemma_held_key(log: Log, name: Text, row: Record)
+pub(in crate::eql) proof fn lemma_held_key(log: Log, name: Text, row: Record)
     requires
         there(field_of(log, name, row)),
     ensures

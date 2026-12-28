@@ -30,6 +30,9 @@ mod state;
 mod step;
 mod waits;
 
+pub(super) use rank::lemma_held_key;
+pub(super) use slots::{is_alike, lemma_first_step, lemma_head};
+
 verus! {
 
 /// Which event of the log a row is.
