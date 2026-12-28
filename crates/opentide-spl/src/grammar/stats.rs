@@ -707,7 +707,7 @@ pub open spec fn model(t: Seq<Tok>, i: int) -> Option<int> {
 
 /// The terms after the `where` of a `tstats`.
 pub open spec fn where_terms(t: Seq<Tok>, i: int) -> Option<int>
-    decreases left(t, i), 10nat,
+    decreases left(t, i), 11nat,
 {
     if starts_search(t, i) {
         search(t, i, true, true)
@@ -718,7 +718,7 @@ pub open spec fn where_terms(t: Seq<Tok>, i: int) -> Option<int>
 
 /// `("where" search)?`, the search not empty, and ended by a `by`.
 pub open spec fn filtered(t: Seq<Tok>, i: int) -> Option<int>
-    decreases left(t, i), 11nat,
+    decreases left(t, i), 12nat,
 {
     if !keyword(t, i, "where"@) {
         Some(i)

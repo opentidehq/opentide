@@ -1136,7 +1136,7 @@ fn value(p: &mut Parser<'_>, found: Option<(K, K)>) -> Term {
             g::value_list(old(p)@.toks, old(p)@.pos, false),
         ),
         old(p)@.live() ==> final(p)@.left() < old(p)@.left(),
-    decreases old(p)@.left(), 6nat,
+    decreases old(p)@.left(), 7nat,
 )]
 pub(super) fn value_list(p: &mut Parser<'_>) {
     value_list_with(p, false);
@@ -1159,7 +1159,7 @@ pub(super) fn value_list(p: &mut Parser<'_>) {
             g::value_list(old(p)@.toks, old(p)@.pos, search),
         ),
         old(p)@.live() ==> final(p)@.left() < old(p)@.left(),
-    decreases old(p)@.left(), 5nat,
+    decreases old(p)@.left(), 6nat,
 )]
 fn value_list_with(p: &mut Parser<'_>, search: bool) {
     let m = p.start();
@@ -1172,6 +1172,35 @@ fn value_list_with(p: &mut Parser<'_>, search: bool) {
     m.complete(p, K::VALUE_LIST.raw());
 }
 
+/// One value of a list, when one is here.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        tried(final(p)@, old(p)@, r, g::listed_value(old(p)@.toks, old(p)@.pos, search)),
+        r ==> final(p)@.left() < old(p)@.left(),
+        final(p)@.cut() || r == (g::starts_value(old(p)@.toks, old(p)@.pos) && (search
+            || !g::directive(old(p)@.toks, old(p)@.pos) && !g::on(
+            old(p)@.toks,
+            old(p)@.pos,
+            K::L_BRACKET,
+        ))),
+    decreases old(p)@.left(), 4nat,
+)]
+fn listed_value(p: &mut Parser<'_>, search: bool) -> bool {
+    let found = directive(p);
+    if starts_value(p) && (search || found.is_none() && !on(p, 0, K::L_BRACKET)) {
+        let read = value(p, found);
+        if search && matches!(read, Term::Called) {
+            p.error("a list takes no word that ends in `()`: quote it");
+        }
+        true
+    } else {
+        false
+    }
+}
+
 /// The values of a list, and its `)`.
 #[verus_spec(
     requires
@@ -1179,7 +1208,7 @@ fn value_list_with(p: &mut Parser<'_>, search: bool) {
     ensures
         ready(*final(p)),
         final(p)@.reads(old(p)@, g::listed(old(p)@.toks, old(p)@.pos, search)),
-    decreases old(p)@.left(), 4nat,
+    decreases old(p)@.left(), 5nat,
 )]
 fn listed(p: &mut Parser<'_>, search: bool) {
     proof_decl! {
@@ -1216,12 +1245,7 @@ fn listed(p: &mut Parser<'_>, search: bool) {
     ))]
     loop {
         let comma = any && eat(p, K::COMMA);
-        let found = directive(p);
-        if starts_value(p) && (search || found.is_none() && !on(p, 0, K::L_BRACKET)) {
-            let read = value(p, found);
-            if search && matches!(read, Term::Called) {
-                p.error("a list takes no word that ends in `()`: quote it");
-            }
+        if listed_value(p, search) {
             any = true;
         } else {
             if comma && !(search && on(p, 0, K::R_PAREN)) {

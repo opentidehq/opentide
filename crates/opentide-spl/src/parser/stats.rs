@@ -1715,6 +1715,7 @@ fn tstats_preamble(p: &mut Parser<'_>) {
 
 /// The aggregates of `tstats`: one comma at most between two, none leading or
 /// trailing; `count, by a` groups.
+#[cfg_attr(verus_keep_ghost, verus_verify(spinoff_prover))]
 #[verus_spec(
     requires
         ready(*old(p)),
