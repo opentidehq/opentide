@@ -23,7 +23,8 @@
 //!   (`values::either_revived`);
 //! - a `null` at `extract_json`'s path may read as absent, and a number, list
 //!   or bag there may be written as a module writes it (`calls::at_path`);
-//! - a `decimal` is a `real`, so `tostring(todecimal(1))` may be "1.0";
+//! - a `decimal` is a `real`, so `tostring(todecimal(1))` may be "1.0"
+//!   (`of_a_decimal`);
 //! - a `real` column may be missed by a searched number that is written with a
 //!   point or an exponent (`texts::star_column`);
 //! - of a `""` that the query writes, `in` a list with a null may be false
@@ -405,6 +406,42 @@ pub(super) open spec fn declared(q: Asked, f: Function, n: nat) -> Map<nat, Boun
     }
 }
 
+// ------------------------------------------------------------------ unknown types
+/// Whether a value is, or counts with, a column of no known type. KQL takes the
+/// type of such arithmetic from the table, so what [`result_type`] says of it
+/// may not be what KQL has.
+pub(super) open spec fn unsure(q: Asked, e: Expr) -> bool
+    decreases e, 1nat, 0nat,
+{
+    match e.says {
+        Says::Name(n) => found(q.columns, n.text@) == Some(Type::Unknown) || (found(
+            q.columns,
+            n.text@,
+        ) is None && n.stands is Nothing && q.open),
+        Says::Minus(a) => unsure(q, *a),
+        Says::Plus(a) => unsure(q, *a),
+        Says::Chain(first, rest) => unsure(q, *first) || unsure_after(q, e, rest@.len()),
+        _ => false,
+    }
+}
+
+/// The same of the `n` values after the first of a chain.
+pub(super) open spec fn unsure_after(q: Asked, e: Expr, n: nat) -> bool
+    decreases e, 0nat, n,
+{
+    match e.says {
+        Says::Chain(first, rest) => 0 < n <= rest@.len() && (unsure(q, rest@[n - 1].1)
+            || unsure_after(q, e, (n - 1) as nat)),
+        _ => false,
+    }
+}
+
+/// Whether an expression is arithmetic whose type is only a guess, which a
+/// comparison may then take as of no known type.
+pub(super) open spec fn guessed(q: Asked, e: Expr) -> bool {
+    (e.says is Chain || e.says is Minus || e.says is Plus) && unsure(q, e)
+}
+
 // ------------------------------------------------------------------ constants
 /// The value of an expression that the query itself settles: a literal, a
 /// minus of one, or a name that a `let` gives such a value.
@@ -592,7 +629,7 @@ pub(super) open spec fn shaped(q: Asked, e: Expr) -> May
                 constant(q, *right),
             )
         } else {
-            values::compared_to(
+            let typed = values::compared_to(
                 q,
                 op@,
                 value(q, *left),
@@ -600,19 +637,45 @@ pub(super) open spec fn shaped(q: Asked, e: Expr) -> May
                 value(q, *right),
                 type_of(q, *right),
                 constant(q, *right),
-            )
+            );
+            if guessed(q, *left) {
+                let unknown = values::compared(
+                    q,
+                    op@,
+                    value(q, *left),
+                    Type::Unknown,
+                    value(q, *right),
+                    type_of(q, *right),
+                );
+                |t: Fate<Truth>| typed(t) || unknown(t)
+            } else {
+                typed
+            }
         },
         Says::Among(op, left, set) => if left.says is Star {
             texts::star_among(q, op@, members(q, e))
         } else {
-            texts::among(
+            let typed = texts::among(
                 q,
                 op@,
                 value(q, *left),
                 type_of(q, *left),
                 constant(q, *left),
                 members(q, e),
-            )
+            );
+            if guessed(q, *left) {
+                let unknown = texts::among(
+                    q,
+                    op@,
+                    value(q, *left),
+                    Type::Unknown,
+                    constant(q, *left),
+                    members(q, e),
+                );
+                |t: Fate<Truth>| typed(t) || unknown(t)
+            } else {
+                typed
+            }
         },
         // `a between (b .. c)` is `a >= b and a <= c`, and `a` is read twice. A
         // `datetime` may end a span after its start: `t between (b .. 1d)`.

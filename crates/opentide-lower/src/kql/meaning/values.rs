@@ -430,7 +430,7 @@ pub(in crate::kql) open spec fn read_constant(from: Type, to: Type, c: Value) ->
         } else {
             None
         },
-        Value::Str(s) => if from == Type::Str && to != Type::Str {
+        Value::Str(s) => if from == Type::Str && to != Type::Str && !loose(to) {
             written_text(to, s)
         } else {
             None
@@ -604,7 +604,7 @@ pub(in crate::kql) open spec fn brought(
 }
 
 /// `a == b`, `a < b` and their like. A column of no known type may also be
-/// compared as what it holds. Of an equality of two types that are not alike a
+/// compared as what it holds, where the other side is no text. Of an equality of two types that are not alike a
 /// module may also answer by a box of the operator's name.
 pub(in crate::kql) open spec fn compared(
     q: Asked,
@@ -619,7 +619,8 @@ pub(in crate::kql) open spec fn compared(
         Some((x, y)) => both_of(x, y, holds),
         None => anything_said(),
     };
-    let natural = ta == Type::Unknown || tb == Type::Unknown;
+    let natural = (ta == Type::Unknown && tb != Type::Str && tb != Type::Guid) || (tb
+        == Type::Unknown && ta != Type::Str && ta != Type::Guid);
     let boxed = equality(op) && !loose(ta) && !loose(tb) && unlike(ta, tb);
     if natural || boxed {
         |t: Fate<Truth>|
@@ -645,7 +646,7 @@ pub(in crate::kql) open spec fn compared_to(
     c: Option<Value>,
 ) -> May {
     match c {
-        Some(v) if equality(op) && ta != tb => match read_constant(tb, ta, v) {
+        Some(v) if equality(op) && !loose(ta) && ta != tb => match read_constant(tb, ta, v) {
             Some(w) => |t: Fate<Truth>|
                 compared(q, op, a, ta, b, tb)(t) || compared(q, op, a, ta, just(w), ta)(t),
             None => compared(q, op, a, ta, b, tb),
@@ -1034,8 +1035,19 @@ pub(in crate::kql) open spec fn indexed(a: Comes, ty: Type, written: bool, at: C
                                 readings(just(v), ty, written, true),
                                 |u: Value| element(u, n),
                             ),
-                            // Kusto reads `true` as 1; no module has to.
-                            Value::Bool(_) => anything(),
+                            // `true` is 1 and `false` 0.
+                            Value::Bool(b) => mapped(
+                                readings(just(v), ty, written, true),
+                                |u: Value|
+                                    element(
+                                        u,
+                                        if b {
+                                            1
+                                        } else {
+                                            0
+                                        },
+                                    ),
+                            ),
                             _ => just(Value::Missing),
                         },
                 ),
