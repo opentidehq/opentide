@@ -3,17 +3,75 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{digits_value, leading};
+use opentide_semantics::text::{
+    Civil, civil, day_number, digits_value, fits, last_digits, leading, month_days, second,
+};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Text;
+use opentide_semantics::value::{Text, Value as Held, one};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::zone::{ahead, shown_at, within_a_day};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
-use vstd::std_specs::char::{is_ascii_digit, to_ascii_lowercase};
+use vstd::std_specs::char::{is_ascii_digit, is_white_space, to_ascii_lowercase};
 
+#[cfg(verus_keep_ghost)]
+use super::Lowering;
+#[cfg(verus_keep_ghost)]
+use super::meaning::open_name;
 #[cfg(verus_keep_ghost)]
 use super::meaning::terms::{self, nanos};
 #[cfg(verus_keep_ghost)]
-use super::time::Unit;
+use super::meaning::{On, zone_of};
+#[cfg(verus_keep_ghost)]
+use super::time::{Step, Unit};
+#[cfg(verus_keep_ghost)]
+use crate::called::{
+    lemma_arguments_give, lemma_call_gives, lemma_called, lemma_calls, lemma_option,
+};
+#[cfg(verus_keep_ghost)]
+use crate::clock::{lemma_last_digits, lemma_length, ten_to};
+#[cfg(verus_keep_ghost)]
+use crate::form::{Constant, Duration, Term, Unknown, Value as _};
+#[cfg(verus_keep_ghost)]
+use crate::made::{
+    call_json, constant_says, each, lemma_under, open_json, put_in, says_function, says_term,
+    terms_say,
+};
+#[cfg(verus_keep_ghost)]
+use crate::told::{
+    alike, gives, lemma_constant_worth, lemma_known, lemma_moved_gives, mover, moves, worth,
+};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::{get, has_key};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::dated::{
+    Piece, Said, all_written, digits_end, format_time, is_time, parse_time, pieces, said, unsaid,
+    written,
+};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Fate, Scope, taken};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::form;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::function::call;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module::{self as means, Open};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::number::{Operation, arithmetic, operand};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::spelled::inner_of;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::{OnFail, Word as _};
+
+/// The letters of the names that a proof compares.
+#[cfg(verus_keep_ghost)]
+macro_rules! letters {
+    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
+}
 
 verus! {
 
@@ -129,6 +187,1724 @@ pub(super) proof fn lemma_past(s: Text, at: int)
         assert(is_ascii_digit(s[leading(s) as int]));
     }
     lemma_more_digits(s, at + 1, leading(s) as int);
+}
+
+// ---- Offsets and snaps, one after the other
+/// The signs that begin a part of a modifier.
+pub(super) open spec fn is_mark(c: char) -> bool {
+    c == '+' || c == '-' || c == '@'
+}
+
+/// How many characters stand before the next sign.
+pub(super) open spec fn unmarked(s: Text) -> nat
+    decreases s.len(),
+{
+    if s.len() > 0 && !is_mark(s[0]) {
+        1 + unmarked(s.skip(1))
+    } else {
+        0
+    }
+}
+
+pub(super) proof fn lemma_unmarked_is(s: Text, many: int)
+    requires
+        0 <= many <= s.len(),
+        forall|i: int| 0 <= i < many ==> !is_mark(#[trigger] s[i]),
+        many < s.len() ==> is_mark(s[many]),
+    ensures
+        unmarked(s) == many,
+    decreases s.len(),
+{
+    if many > 0 {
+        assert(!is_mark(s[0]));
+        let rest = s.skip(1);
+        assert forall|i: int| 0 <= i < many - 1 implies !is_mark(#[trigger] rest[i]) by {
+            assert(rest[i] == s[i + 1]);
+        }
+        lemma_unmarked_is(rest, many - 1);
+    }
+}
+
+/// The small letters at the start of a text, and that no other follows them.
+proof fn lemma_run(s: Text)
+    ensures
+        terms::run(s) <= s.len(),
+        forall|i: int| 0 <= i < terms::run(s) ==> 'a' <= #[trigger] s[i] && s[i] <= 'z',
+        terms::run(s) < s.len() ==> !('a' <= s[terms::run(s) as int] && s[terms::run(s) as int]
+            <= 'z'),
+    decreases s.len(),
+{
+    if s.len() > 0 && 'a' <= s[0] && s[0] <= 'z' {
+        let rest = s.skip(1);
+        lemma_run(rest);
+        assert forall|i: int| 0 <= i < terms::run(s) implies 'a' <= #[trigger] s[i] && s[i]
+            <= 'z' by {
+            if i > 0 {
+                assert(rest[i - 1] == s[i]);
+            }
+        }
+        if terms::run(s) < s.len() {
+            assert(rest[terms::run(rest) as int] == s[terms::run(s) as int]);
+        }
+    }
+}
+
+/// Small letters stay as they are.
+proof fn lemma_small_stays(s: Text)
+    requires
+        forall|i: int| 0 <= i < s.len() ==> 'a' <= #[trigger] s[i] && s[i] <= 'z',
+    ensures
+        small(s) == s,
+{
+    assert(small(s) =~= s);
+}
+
+/// An offset's length is one that a module holds, and a day of it is 24 hours: the
+/// user's clocks do not change on the way.
+pub(super) open spec fn offset_held(on: On, at: int, by: terms::Unit, signed: int) -> bool {
+    let many = if signed < 0 {
+        -signed
+    } else {
+        signed
+    };
+    match by {
+        terms::Unit::Fixed(size) => many * size <= i64::MAX,
+        terms::Unit::Days(size) => many * size * 86400 * nanos() <= i64::MAX && terms::steady(
+            on,
+            at,
+            at + signed * size * 86400 * nanos(),
+        ),
+        terms::Unit::Months(_) => true,
+    }
+}
+
+/// A snap to a day, a month or a year reads the calendar, on clocks that are within a
+/// day of UTC.
+pub(super) open spec fn snap_held(on: On, at: int, by: Option<terms::Unit>) -> bool {
+    by matches Some(terms::Unit::Fixed(_))
+    |  | within_a_day(terms::ahead_at(on, at))
+}
+
+/// What the offsets and snaps of a modifier are assumed to stay within, from an
+/// instant: each instant on the way is one that 64 bits of nanoseconds hold, each
+/// offset is [`offset_held`] and each snap [`snap_held`].
+pub(super) open spec fn held(on: On, s: Text, at: int, has_snap: bool) -> bool
+    decreases s.len(),
+{
+    &&& fits(at)
+    &&& if s.len() == 0 {
+        true
+    } else if s[0] == '+' || s[0] == '-' {
+        let body = s.skip(1);
+        let digits = leading(body) as int;
+        let many: int = if digits == 0 {
+            1
+        } else {
+            digits_value(body.take(digits)) as int
+        };
+        let length = terms::run(body.skip(digits)) as int;
+        let name = body.skip(digits).take(length);
+        let rest = body.skip(digits + length);
+        let signed = if s[0] == '-' {
+            -many
+        } else {
+            many
+        };
+        terms::unit(name) matches Some(by) ==> {
+            &&& offset_held(on, at, by, signed)
+            &&& terms::moved(on, at, by, signed) matches Some(next) ==> (rest.len() < s.len()
+                ==> held(on, rest, next, has_snap))
+        }
+    } else if s[0] == '@' && !has_snap {
+        let body = s.skip(1);
+        let length = terms::run(body) as int;
+        let rest = body.skip(length);
+        &&& snap_held(on, at, terms::unit(body.take(length)))
+        &&& terms::snapped(zone_of(on), at, body.take(length)) matches Some(next) ==> (rest.len()
+            < s.len() ==> held(on, rest, next, true))
+    } else {
+        true
+    }
+}
+
+/// The first part of a modifier that the meaning reads, as the code cuts it: up to the
+/// next sign.
+pub(super) open spec fn first_part(s: Text) -> Text {
+    s.subrange(1, 1 + unmarked(s.skip(1)) as int)
+}
+
+/// What follows it.
+pub(super) open spec fn after_part(s: Text) -> Text {
+    s.skip(1 + unmarked(s.skip(1)) as int)
+}
+
+/// Where the meaning reads an offset at the start, the code's part has its number and
+/// its unit, and both go on with the same text.
+pub(super) proof fn lemma_offset_part(on: On, s: Text, at: int, has_snap: bool)
+    requires
+        s.len() > 0,
+        s[0] == '+' || s[0] == '-',
+        terms::relative(on, s, at, has_snap) is Some,
+        held(on, s, at, has_snap),
+    ensures
+        ({
+            let part = first_part(s);
+            let signed = if s[0] == '-' {
+                -counted(part)
+            } else {
+                counted(part)
+            };
+            &&& counted(part) >= 0
+            &&& terms::unit(small(part.skip(leading(part) as int))) matches Some(by) && {
+                &&& offset_held(on, at, by, signed)
+                &&& terms::moved(on, at, by, signed) matches Some(next) && {
+                    &&& terms::relative(on, after_part(s), next, has_snap) == terms::relative(
+                        on,
+                        s,
+                        at,
+                        has_snap,
+                    )
+                    &&& held(on, after_part(s), next, has_snap)
+                }
+            }
+        }),
+{
+    let body = s.skip(1);
+    let digits = leading(body) as int;
+    lemma_leading(body);
+    let tail = body.skip(digits);
+    let length = terms::run(tail) as int;
+    lemma_run(tail);
+    let name = tail.take(length);
+    let rest = body.skip(digits + length);
+    let many: int = if digits == 0 {
+        1
+    } else {
+        digits_value(body.take(digits)) as int
+    };
+    let signed = if s[0] == '-' {
+        -many
+    } else {
+        many
+    };
+    let by = terms::unit(name)->0;
+    assert(terms::unit(name) is Some);
+    let next = terms::moved(on, at, by, signed)->0;
+    assert(terms::moved(on, at, by, signed) is Some);
+    assert(rest.len() < s.len());
+    assert(terms::relative(on, s, at, has_snap) == terms::relative(on, rest, next, has_snap));
+    assert(rest.len() > 0 ==> is_mark(rest[0]));
+    let end = digits + length;
+    assert forall|i: int| 0 <= i < end implies !is_mark(#[trigger] body[i]) by {
+        if i < digits {
+            assert(is_ascii_digit(body[i]));
+        } else {
+            assert(tail[i - digits] == body[i]);
+        }
+    }
+    if end < body.len() {
+        assert(rest[0] == body[end]);
+    }
+    lemma_unmarked_is(body, end);
+    let part = first_part(s);
+    assert(part =~= body.take(end));
+    assert forall|i: int| 0 <= i < digits implies is_ascii_digit(#[trigger] part[i]) by {
+        assert(part[i] == body[i]);
+    }
+    if digits < part.len() {
+        assert(part[digits] == tail[0]);
+    }
+    lemma_leading_is(part, digits);
+    assert(part.take(digits) =~= body.take(digits));
+    assert(part.skip(digits) =~= name);
+    assert forall|i: int| 0 <= i < name.len() implies 'a' <= #[trigger] name[i] && name[i]
+        <= 'z' by {
+        assert(name[i] == tail[i]);
+    }
+    lemma_small_stays(name);
+    assert(after_part(s) =~= rest);
+}
+
+/// The same of a snap.
+pub(super) proof fn lemma_snap_part(on: On, s: Text, at: int, has_snap: bool)
+    requires
+        s.len() > 0,
+        s[0] == '@',
+        terms::relative(on, s, at, has_snap) is Some,
+        held(on, s, at, has_snap),
+    ensures
+        !has_snap,
+        ({
+            let part = first_part(s);
+            &&& snap_held(on, at, terms::unit(small(part)))
+            &&& terms::snapped(zone_of(on), at, small(part)) matches Some(next) && {
+                &&& terms::relative(on, after_part(s), next, true) == terms::relative(
+                    on,
+                    s,
+                    at,
+                    has_snap,
+                )
+                &&& held(on, after_part(s), next, true)
+            }
+        }),
+{
+    let body = s.skip(1);
+    let length = terms::run(body) as int;
+    lemma_run(body);
+    let name = body.take(length);
+    let rest = body.skip(length);
+    let next = terms::snapped(zone_of(on), at, name)->0;
+    assert(terms::snapped(zone_of(on), at, name) is Some);
+    assert(rest.len() < s.len());
+    assert(terms::relative(on, s, at, has_snap) == terms::relative(on, rest, next, true));
+    assert(rest.len() > 0 ==> is_mark(rest[0]));
+    assert forall|i: int| 0 <= i < length implies !is_mark(#[trigger] body[i]) by {}
+    if length < body.len() {
+        assert(rest[0] == body[length]);
+    }
+    lemma_unmarked_is(body, length);
+    assert(first_part(s) =~= name);
+    assert forall|i: int| 0 <= i < name.len() implies 'a' <= #[trigger] name[i] && name[i]
+        <= 'z' by {
+        assert(name[i] == body[i]);
+    }
+    lemma_small_stays(name);
+    assert(after_part(s) =~= rest);
+}
+
+/// A modifier that the meaning reads has no white space.
+pub(super) proof fn lemma_no_space(on: On, s: Text, at: int, has_snap: bool)
+    requires
+        terms::relative(on, s, at, has_snap) is Some,
+    ensures
+        forall|i: int| 0 <= i < s.len() ==> !is_white_space(#[trigger] s[i]),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        let body = s.skip(1);
+        if s[0] == '+' || s[0] == '-' {
+            let digits = leading(body) as int;
+            lemma_leading(body);
+            let tail = body.skip(digits);
+            let length = terms::run(tail) as int;
+            lemma_run(tail);
+            let rest = body.skip(digits + length);
+            let many: int = if digits == 0 {
+                1
+            } else {
+                digits_value(body.take(digits)) as int
+            };
+            let signed = if s[0] == '-' {
+                -many
+            } else {
+                many
+            };
+            let by = terms::unit(tail.take(length))->0;
+            let next = terms::moved(on, at, by, signed)->0;
+            lemma_no_space(on, rest, next, has_snap);
+            assert forall|i: int| 0 <= i < s.len() implies !is_white_space(#[trigger] s[i]) by {
+                if 1 <= i < 1 + digits {
+                    assert(is_ascii_digit(body[i - 1]));
+                } else if 1 + digits <= i < 1 + digits + length {
+                    assert(tail[i - 1 - digits] == s[i]);
+                } else if i > 0 {
+                    assert(rest[i - 1 - digits - length] == s[i]);
+                }
+            }
+        } else {
+            let length = terms::run(body) as int;
+            lemma_run(body);
+            let rest = body.skip(length);
+            let next = terms::snapped(zone_of(on), at, body.take(length))->0;
+            lemma_no_space(on, rest, next, true);
+            assert forall|i: int| 0 <= i < s.len() implies !is_white_space(#[trigger] s[i]) by {
+                if 1 <= i < 1 + length {
+                    assert(body[i - 1] == s[i]);
+                } else if i > 0 {
+                    assert(rest[i - 1 - length] == s[i]);
+                }
+            }
+        }
+    }
+}
+
+// ---- One part of a modifier
+/// What a part of a modifier that the code read says of its sign and the text after it.
+pub(super) open spec fn says_step(step: Step, sign: char, part: Text) -> bool {
+    match step {
+        Step::Snap(by) => sign == '@' && terms::unit(small(part)) == Some(step_of(by)) && a_unit(
+            by,
+        ),
+        Step::Move { minus, many, by } => {
+            &&& minus == (sign == '-')
+            &&& sign == '+' || sign == '-'
+            &&& many == counted(part)
+            &&& terms::unit(small(part.skip(leading(part) as int))) == Some(step_of(by))
+            &&& a_unit(by)
+        },
+    }
+}
+
+/// Where the code reads none.
+pub(super) open spec fn no_step(sign: char, part: Text) -> bool {
+    if sign == '@' {
+        terms::unit(small(part)) is None
+    } else if sign == '+' || sign == '-' {
+        counted(part) > i64::MAX || terms::unit(small(part.skip(leading(part) as int))) is None
+    } else {
+        true
+    }
+}
+
+/// What the theorem of [`Lowering::relative`](super::Lowering) asks: the time of a
+/// search, a term for the instant it starts from, and a modifier that the meaning reads
+/// from there, with what it assumes on the way.
+pub(super) open spec fn asked(
+    of: Lowering,
+    on: On,
+    w: World,
+    sc: Scope,
+    from: Term,
+    modifier: Text,
+    start: int,
+) -> bool {
+    &&& of.timely(on, w)
+    &&& worth(w, from, sc, Held::Time(start))
+    &&& modifier.len() > 0
+    &&& terms::relative(on, modifier, start, false) is Some
+    &&& held(on, modifier, start, false)
+}
+
+/// A term is the instant from which the rest of a modifier gives the wanted one.
+pub(super) open spec fn stands(
+    on: On,
+    w: World,
+    sc: Scope,
+    term: Term,
+    rest: Text,
+    cur: int,
+    snapped: bool,
+    goal: int,
+) -> bool {
+    &&& worth(w, term, sc, Held::Time(cur))
+    &&& held(on, rest, cur, snapped)
+    &&& terms::relative(on, rest, cur, snapped) == Some(goal)
+}
+
+/// It is one, of some instant.
+pub(super) open spec fn on_way(
+    on: On,
+    w: World,
+    sc: Scope,
+    term: Term,
+    rest: Text,
+    goal: int,
+) -> bool {
+    exists|cur: int, snapped: bool| #[trigger] stands(on, w, sc, term, rest, cur, snapped, goal)
+}
+
+/// Whether, for whoever asks what a modifier is from a term, this term is on the way
+/// there with the rest of the text.
+#[verifier::opaque]
+pub(super) open spec fn along(
+    of: Lowering,
+    from: Term,
+    modifier: Text,
+    term: Term,
+    rest: Text,
+) -> bool {
+    forall|on: On, w: World, sc: Scope, start: int| #[trigger]
+        asked(of, on, w, sc, from, modifier, start) ==> on_way(
+            on,
+            w,
+            sc,
+            term,
+            rest,
+            terms::relative(on, modifier, start, false)->0,
+        )
+}
+
+/// What [`one_step`](super::Lowering) makes of a term that is on the way is so too.
+#[verifier::opaque]
+pub(super) open spec fn carries(of: Lowering, from: Term, part: Step, to: Term) -> bool {
+    forall|on: On, w: World, sc: Scope, rest: Text, goal: int|
+        #![trigger of.timely(on, w), on_way(on, w, sc, from, rest, goal)]
+        of.timely(on, w) && on_way(on, w, sc, from, rest, goal) && rest.len() > 0 && says_step(
+            part,
+            rest[0],
+            first_part(rest),
+        ) ==> on_way(on, w, sc, to, after_part(rest), goal)
+}
+
+/// Where it makes none, nobody who the theorem speaks of has asked for that part.
+#[verifier::opaque]
+pub(super) open spec fn gives_up(of: Lowering, from: Term, part: Step) -> bool {
+    forall|on: On, w: World, sc: Scope, rest: Text, goal: int|
+        #![trigger of.timely(on, w), on_way(on, w, sc, from, rest, goal)]
+        !(of.timely(on, w) && on_way(on, w, sc, from, rest, goal) && rest.len() > 0 && says_step(
+            part,
+            rest[0],
+            first_part(rest),
+        ))
+}
+
+/// At the start the term is the instant the modifier moves from, and the text is whole.
+pub(super) proof fn lemma_along_start(of: Lowering, from: Term, modifier: Text)
+    ensures
+        along(of, from, modifier, from, modifier),
+{
+    reveal(along);
+    assert forall|on: On, w: World, sc: Scope, start: int| #[trigger]
+        asked(of, on, w, sc, from, modifier, start) implies on_way(
+        on,
+        w,
+        sc,
+        from,
+        modifier,
+        terms::relative(on, modifier, start, false)->0,
+    ) by {
+        assert(stands(
+            on,
+            w,
+            sc,
+            from,
+            modifier,
+            start,
+            false,
+            terms::relative(on, modifier, start, false)->0,
+        ));
+    }
+}
+
+/// Where the code reads no part, nobody has asked.
+pub(super) proof fn lemma_along_unread(
+    of: Lowering,
+    from: Term,
+    modifier: Text,
+    term: Term,
+    rest: Text,
+)
+    requires
+        along(of, from, modifier, term, rest),
+        rest.len() > 0,
+        no_step(rest[0], first_part(rest)),
+    ensures
+        forall|on: On, w: World, sc: Scope, start: int|
+            !#[trigger] asked(of, on, w, sc, from, modifier, start),
+{
+    reveal(along);
+    assert forall|on: On, w: World, sc: Scope, start: int|
+        !#[trigger] asked(of, on, w, sc, from, modifier, start) by {
+        if asked(of, on, w, sc, from, modifier, start) {
+            lemma_step_read(on, w, sc, term, rest, terms::relative(on, modifier, start, false)->0);
+        }
+    }
+}
+
+/// Where a part gives no term, nobody has asked either.
+pub(super) proof fn lemma_along_given_up(
+    of: Lowering,
+    now: Lowering,
+    from: Term,
+    modifier: Text,
+    term: Term,
+    rest: Text,
+    part: Step,
+)
+    requires
+        along(of, from, modifier, term, rest),
+        rest.len() > 0,
+        says_step(part, rest[0], first_part(rest)),
+        now.stays(of),
+        gives_up(now, term, part),
+    ensures
+        forall|on: On, w: World, sc: Scope, start: int|
+            !#[trigger] asked(of, on, w, sc, from, modifier, start),
+{
+    reveal(along);
+    reveal(gives_up);
+    assert forall|on: On, w: World, sc: Scope, start: int|
+        !#[trigger] asked(of, on, w, sc, from, modifier, start) by {
+        if asked(of, on, w, sc, from, modifier, start) {
+            now.lemma_stays_timely(of, on, w);
+            assert(now.timely(on, w));
+        }
+    }
+}
+
+/// A part that gives a term takes the way one part further.
+pub(super) proof fn lemma_along_step(
+    of: Lowering,
+    now: Lowering,
+    from: Term,
+    modifier: Text,
+    term: Term,
+    rest: Text,
+    part: Step,
+    made: Term,
+)
+    requires
+        along(of, from, modifier, term, rest),
+        rest.len() > 0,
+        says_step(part, rest[0], first_part(rest)),
+        now.stays(of),
+        carries(now, term, part, made),
+    ensures
+        along(of, from, modifier, made, after_part(rest)),
+{
+    reveal(along);
+    reveal(carries);
+    assert forall|on: On, w: World, sc: Scope, start: int| #[trigger]
+        asked(of, on, w, sc, from, modifier, start) implies on_way(
+        on,
+        w,
+        sc,
+        made,
+        after_part(rest),
+        terms::relative(on, modifier, start, false)->0,
+    ) by {
+        now.lemma_stays_timely(of, on, w);
+        assert(now.timely(on, w));
+    }
+}
+
+/// Where the text is used up, the term is the instant asked for.
+pub(super) proof fn lemma_along_end(of: Lowering, from: Term, modifier: Text, term: Term)
+    requires
+        along(of, from, modifier, term, Seq::empty()),
+    ensures
+        forall|on: On, w: World, sc: Scope, start: int| #[trigger]
+            asked(of, on, w, sc, from, modifier, start) ==> worth(
+                w,
+                term,
+                sc,
+                Held::Time(terms::relative(on, modifier, start, false)->0),
+            ),
+{
+    reveal(along);
+}
+
+/// The code reads every part that the meaning reads and the assumptions hold of.
+pub(super) proof fn lemma_step_read(on: On, w: World, sc: Scope, term: Term, s: Text, goal: int)
+    requires
+        on_way(on, w, sc, term, s, goal),
+        s.len() > 0,
+    ensures
+        s[0] == '+' || s[0] == '-' || s[0] == '@',
+        !no_step(s[0], first_part(s)),
+        forall|by: Unit|
+            #![trigger step_of(by)]
+            s[0] == '@' && terms::unit(small(first_part(s))) == Some(step_of(by)) && a_unit(by)
+                ==> by != Unit::Days(7),
+        forall|by: Unit|
+            #![trigger step_of(by)]
+            (s[0] == '+' || s[0] == '-') && terms::unit(
+                small(first_part(s).skip(leading(first_part(s)) as int)),
+            ) == Some(step_of(by)) && a_unit(by) ==> {
+                &&& by != Unit::Month && by != Unit::Year
+                &&& by matches Unit::Seconds(each) ==> counted(first_part(s)) * each <= i64::MAX
+                &&& by matches Unit::Days(each) ==> counted(first_part(s)) * each * 86400
+                    <= i64::MAX
+            },
+{
+    let (cur, snapped) = choose|cur: int, snapped: bool| #[trigger]
+        stands(on, w, sc, term, s, cur, snapped, goal);
+    if s[0] == '+' || s[0] == '-' {
+        lemma_offset_part(on, s, cur, snapped);
+        let part = first_part(s);
+        let many = counted(part);
+        let unit = terms::unit(small(part.skip(leading(part) as int)))->0;
+        match unit {
+            terms::Unit::Fixed(size) => {
+                assert(size >= nanos());
+                assert(many * size >= many) by (nonlinear_arith)
+                    requires
+                        many >= 0,
+                        size >= 1,
+                ;
+                assert forall|by: Unit| a_unit(by) && unit == #[trigger] step_of(by) implies (
+                by matches Unit::Seconds(each) ==> many * each <= i64::MAX) by {
+                    if let Unit::Seconds(each) = by {
+                        assert(many * each <= many * (each * nanos())) by (nonlinear_arith)
+                            requires
+                                many >= 0,
+                                each >= 0,
+                        ;
+                    }
+                }
+            },
+            terms::Unit::Days(size) => {
+                lemma_days(small(part.skip(leading(part) as int)));
+                assert(size == 1 || size == 7);
+                assert(many <= many * size * 86400 * nanos()) by (nonlinear_arith)
+                    requires
+                        many >= 0,
+                        size >= 1,
+                ;
+                assert(many * size * 86400 <= many * size * 86400 * nanos()) by (nonlinear_arith)
+                    requires
+                        many >= 0,
+                        size >= 1,
+                ;
+            },
+            terms::Unit::Months(_) => {},
+        }
+    } else if s[0] == '@' {
+        lemma_snap_part(on, s, cur, snapped);
+    }
+}
+
+/// A unit of days is one day, or seven.
+proof fn lemma_days(s: Text)
+    ensures
+        terms::unit(s) matches Some(terms::Unit::Days(days)) ==> days == 1 || days == 7,
+{
+}
+
+/// A snap to a fixed length.
+pub(super) proof fn lemma_bin_step(
+    on: On,
+    w: World,
+    sc: Scope,
+    of: Term,
+    call: formal::Json,
+    r: Term,
+    s: Text,
+    width: Duration,
+    goal: int,
+)
+    requires
+        on_way(on, w, sc, of, s, goal),
+        s.len() > 0,
+        s[0] == '@',
+        width.0 > 0,
+        terms::unit(small(first_part(s))) == Some(terms::Unit::Fixed(width.0 as int)),
+        call == call_json("bin"@, each(seq![of])),
+        put_in(call, "width"@, width.formal(), r.formal()),
+    ensures
+        on_way(on, w, sc, r, after_part(s), goal),
+{
+    let (cur, snapped) = choose|cur: int, snapped: bool| #[trigger]
+        stands(on, w, sc, of, s, cur, snapped, goal);
+    lemma_snap_part(on, s, cur, snapped);
+    let size = width.0 as int;
+    let next = cur - cur % size;
+    assert(terms::snapped(zone_of(on), cur, small(first_part(s))) == Some(next));
+    assert(held(on, after_part(s), next, true));
+    lemma_bin_worth(w, sc, of, call, r, cur, width, next);
+    assert(stands(on, w, sc, r, after_part(s), next, true, goal));
+}
+
+/// `bin` of a time with a width cuts from the epoch.
+proof fn lemma_bin_worth(
+    w: World,
+    sc: Scope,
+    of: Term,
+    call_of: formal::Json,
+    r: Term,
+    at: int,
+    width: Duration,
+    next: int,
+)
+    requires
+        call_of == call_json("bin"@, each(seq![of])),
+        put_in(call_of, "width"@, width.formal(), r.formal()),
+        width.0 > 0,
+        worth(w, of, sc, Held::Time(at)),
+        next == at - at % (width.0 as int),
+        fits(next),
+    ensures
+        worth(w, r, sc, Held::Time(next)),
+{
+    let size = width.0 as int;
+    assert(next == (at / size) * size) by {
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(at, size);
+        assert(size * (at / size) == (at / size) * size) by (nonlinear_arith);
+    }
+    let args = each(seq![of]);
+    lemma_calls("bin"@, args);
+    letters!["call" "args" "lists" "field" "const" "width" "origin" "open" "from" "bin" "lower"
+        "upper" "length" "substring" "concat" "trim" "replace" "capture" "split" "join" "truncate"
+        "cast" "add" "subtract" "multiply" "divide" "modulo" "abs" "floor" "ceil" "sqrt" "log" "pow"
+        "round" "least" "greatest" "coalesce"];
+    lemma_option(call_of, "bin"@, args, "width"@, width.formal(), r.formal());
+    assert(get(r.formal(), "origin"@) is None);
+    let v = Held::Time(next);
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+        w,
+        x,
+        sc,
+        v,
+    ) by {
+        let deep = lemma_called(r.formal(), "bin"@, args, x);
+        lemma_length(size);
+        reveal(form::function_form);
+        reveal(form::bin_form);
+        reveal(form::amount);
+        reveal(form::number_or_duration);
+        reveal(form::a_duration);
+        let f = means::Function::Bin {
+            width: means::Choice::Set(Held::Duration(size)),
+            origin: None,
+        };
+        assert(x->Call_0 == f);
+        let values = seq![Held::Time(at)];
+        lemma_arguments_give(w, seq![of], x->Call_1, sc, values);
+        assert forall|here: Scope| #[trigger] alike(here, sc) implies call(
+            w.env,
+            f,
+            values,
+            false,
+            inner_of(w, f, here),
+        ) == Fate::<Held>::Ok(v) by {
+            reveal(call);
+            reveal(opentide_semantics::function::function);
+            let own = values.map_values(|v: Held| one(v));
+            assert(own =~= values);
+            assert(own[0] == values[0]);
+        }
+        lemma_call_gives(w, f, x->Call_1, sc, values, v);
+    }
+}
+
+/// A snap to the start of a day, a month or a year.
+pub(super) proof fn lemma_day_step(
+    of: Lowering,
+    on: On,
+    w: World,
+    sc: Scope,
+    from: Term,
+    r: Term,
+    s: Text,
+    format: Text,
+    unit: terms::Unit,
+    goal: int,
+)
+    requires
+        on_way(on, w, sc, from, s, goal),
+        s.len() > 0,
+        s[0] == '@',
+        terms::unit(small(first_part(s))) == Some(unit),
+        unit == terms::Unit::Days(1) && format == "%Y-%m-%d"@ || unit == terms::Unit::Months(1)
+            && format == "%Y-%m-01"@ || unit == terms::Unit::Months(12) && format == "%Y-01-01"@,
+        forall|t: int|
+            #![trigger worth(w, from, sc, Held::Time(t))]
+            worth(w, from, sc, Held::Time(t)) && fits(t) && within_a_day(terms::ahead_at(on, t))
+                && fits(start_in(zone_of(on), format, t)) ==> worth(
+                w,
+                r,
+                sc,
+                Held::Time(start_in(zone_of(on), format, t)),
+            ),
+    ensures
+        on_way(on, w, sc, r, after_part(s), goal),
+{
+    let (cur, snapped) = choose|cur: int, snapped: bool| #[trigger]
+        stands(on, w, sc, from, s, cur, snapped, goal);
+    lemma_snap_part(on, s, cur, snapped);
+    let next = start_in(zone_of(on), format, cur);
+    lemma_start_is_snap(zone_of(on), format, unit, cur, small(first_part(s)));
+    assert(held(on, after_part(s), next, true));
+    assert(worth(w, r, sc, Held::Time(next)));
+    assert(stands(on, w, sc, r, after_part(s), next, true, goal));
+}
+
+/// Offsets: so many of a fixed length, or so many days on clocks that do not change.
+pub(super) proof fn lemma_move_step(
+    on: On,
+    w: World,
+    sc: Scope,
+    from: Term,
+    span: Term,
+    r: Term,
+    s: Text,
+    written: Constant,
+    minus: bool,
+    many: i64,
+    by: Unit,
+    length: Duration,
+    goal: int,
+)
+    requires
+        on_way(on, w, sc, from, s, goal),
+        s.len() > 0,
+        says_step(Step::Move { minus, many, by }, s[0], first_part(s)),
+        written == Constant::Duration(length),
+        forall|x: means::Term| #[trigger]
+            says_term(span.formal(), x) ==> (x matches means::Term::Const(v) && constant_says(
+                written.says(),
+                v,
+            )),
+        by matches Unit::Seconds(each) ==> {
+            &&& i64::MIN <= many * each * 1_000_000_000 <= i64::MAX ==> length.0 == many * each
+                * 1_000_000_000
+        },
+        by matches Unit::Days(each) ==> {
+            &&& i64::MIN <= many * each * 86400 * 1_000_000_000 <= i64::MAX ==> length.0 == many
+                * each * 86400 * 1_000_000_000
+        },
+        by is Seconds || by is Days,
+        forall|x: means::Term| #[trigger]
+            says_term(r.formal(), x) ==> (x matches means::Term::Call(f, xs, false) && terms_say(
+                each(seq![from, span]),
+                xs,
+            ) && says_function(
+                call_json(
+                    if minus {
+                        "subtract"@
+                    } else {
+                        "add"@
+                    },
+                    each(seq![from, span]),
+                ),
+                f,
+            )),
+    ensures
+        on_way(on, w, sc, r, after_part(s), goal),
+{
+    let (cur, snapped) = choose|cur: int, snapped: bool| #[trigger]
+        stands(on, w, sc, from, s, cur, snapped, goal);
+    lemma_offset_part(on, s, cur, snapped);
+    let part = first_part(s);
+    let signed = if s[0] == '-' {
+        -counted(part)
+    } else {
+        counted(part)
+    };
+    let unit = step_of(by);
+    let next = terms::moved(on, cur, unit, signed)->0;
+    let size = match unit {
+        terms::Unit::Fixed(size) => size,
+        terms::Unit::Days(days) => days * 86400 * nanos(),
+        terms::Unit::Months(_) => 0,
+    };
+    let long = many * size;
+    assert(0 <= long <= i64::MAX && length.0 == long && next == cur + signed * size) by {
+        match by {
+            Unit::Seconds(each) => {
+                assert(many * size == many * each * 1_000_000_000) by (nonlinear_arith)
+                    requires
+                        size == each * 1_000_000_000,
+                ;
+                assert(long >= 0) by (nonlinear_arith)
+                    requires
+                        long == many * size,
+                        many >= 0,
+                        size >= 0,
+                ;
+            },
+            Unit::Days(each) => {
+                assert(many * size == many * each * 86400 * 1_000_000_000) by (nonlinear_arith)
+                    requires
+                        size == each * 86400 * 1_000_000_000,
+                ;
+                assert(many * each * 86400 * nanos() == many * size);
+                assert(long >= 0) by (nonlinear_arith)
+                    requires
+                        long == many * size,
+                        many >= 0,
+                        size >= 0,
+                ;
+                assert(signed * each * 86400 * nanos() == signed * size) by (nonlinear_arith)
+                    requires
+                        size == each * 86400 * nanos(),
+                ;
+            },
+            _ => {},
+        }
+    }
+    assert(signed * size == if minus {
+        -long
+    } else {
+        long
+    }) by (nonlinear_arith)
+        requires
+            signed == if minus {
+                -(many as int)
+            } else {
+                many as int
+            },
+            long == many * size,
+    ;
+    assert(held(on, after_part(s), next, snapped));
+    lemma_constant_worth(w, written, span, sc);
+    lemma_sum_worth(w, sc, from, span, r, cur, long, minus, next);
+    assert(stands(on, w, sc, r, after_part(s), next, snapped, goal));
+}
+
+/// `add` and `subtract` of a time and a length.
+proof fn lemma_sum_worth(
+    w: World,
+    sc: Scope,
+    of: Term,
+    span: Term,
+    r: Term,
+    at: int,
+    long: int,
+    minus: bool,
+    next: int,
+)
+    requires
+        worth(w, of, sc, Held::Time(at)),
+        worth(w, span, sc, Held::Duration(long)),
+        forall|x: means::Term| #[trigger]
+            says_term(r.formal(), x) ==> (x matches means::Term::Call(f, xs, false) && terms_say(
+                each(seq![of, span]),
+                xs,
+            ) && says_function(
+                call_json(
+                    if minus {
+                        "subtract"@
+                    } else {
+                        "add"@
+                    },
+                    each(seq![of, span]),
+                ),
+                f,
+            )),
+        next == if minus {
+            at - long
+        } else {
+            at + long
+        },
+        fits(next),
+    ensures
+        worth(w, r, sc, Held::Time(next)),
+{
+    let v = Held::Time(next);
+    let args = seq![of, span];
+    let name = if minus {
+        "subtract"@
+    } else {
+        "add"@
+    };
+    letters!["add" "subtract" "type_of"];
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+        w,
+        x,
+        sc,
+        v,
+    ) by {
+        let f = x->Call_0;
+        lemma_known(name, each(args), f);
+        assert(f == mover(!minus));
+        let xs = x->Call_1;
+        let values = seq![Held::Time(at), Held::Duration(long)];
+        lemma_arguments_give(w, args, xs, sc, values);
+        lemma_moved_gives(w, !minus, xs, sc, values[0], values[1]);
+        assert(operand(values[0]) == Some(values[0]));
+        assert(operand(values[1]) == Some(values[1]));
+        assert(moves(!minus, values[0], values[1]) == v) by {
+            assert(arithmetic(
+                if minus {
+                    Operation::Subtract
+                } else {
+                    Operation::Add
+                },
+                values[0],
+                values[1],
+            ) == v);
+        }
+    }
+}
+
+// ---- Days of the calendar
+/// The day that a snap by a format gives, of the date and time the clocks show.
+pub(super) open spec fn snap_day(format: Text, c: Civil) -> int {
+    if format == "%Y-%m-%d"@ {
+        day_number(c.year, c.month, c.day)
+    } else if format == "%Y-%m-01"@ {
+        day_number(c.year, c.month, 1)
+    } else {
+        day_number(c.year, 1, 1)
+    }
+}
+
+/// The instant at which that day starts where the user is.
+pub(super) open spec fn start_in(zone: Text, format: Text, at: int) -> int {
+    terms::midnight(zone, snap_day(format, civil(zone, at)))
+}
+
+/// It is what the meaning's snap gives.
+proof fn lemma_start_is_snap(zone: Text, format: Text, unit: terms::Unit, at: int, name: Text)
+    requires
+        terms::unit(name) == Some(unit),
+        unit == terms::Unit::Days(1) && format == "%Y-%m-%d"@ || unit == terms::Unit::Months(1)
+            && format == "%Y-%m-01"@ || unit == terms::Unit::Months(12) && format == "%Y-01-01"@,
+        fits(at),
+        within_a_day(ahead(zone, at / nanos())),
+    ensures
+        terms::snapped(zone, at, name) == Some(start_in(zone, format, at)),
+{
+    reveal_strlit("%Y-%m-%d");
+    reveal_strlit("%Y-%m-01");
+    reveal_strlit("%Y-01-01");
+    assert("%Y-%m-01"@[7] != "%Y-%m-%d"@[6]);
+    assert("%Y-%m-01"@[6] != "%Y-%m-%d"@[6]);
+    assert("%Y-01-01"@[4] != "%Y-%m-%d"@[4]);
+    assert("%Y-01-01"@[4] != "%Y-%m-01"@[4]);
+    lemma_clocks(zone, at);
+}
+
+/// What the clocks and the calendar show at a time that 64 bits hold, on clocks within a
+/// day of UTC: a date of four digits of a year.
+proof fn lemma_clocks(zone: Text, at: int)
+    requires
+        fits(at),
+        within_a_day(ahead(zone, at / second())),
+    ensures
+        ({
+            let c = civil(zone, at);
+            &&& 0 <= c.year < 10000
+            &&& 1 <= c.month <= 12
+            &&& 1 <= c.day <= month_days(c.year, c.month)
+        }),
+{
+    let wall = at / second() + ahead(zone, at / second());
+    crate::clock::lemma_date(wall / 86400);
+}
+
+/// The text of a date by one of the three formats is read back as the start of its day.
+pub(super) proof fn lemma_dates(zone: Text, format: Text, at: int)
+    requires
+        format == "%Y-%m-%d"@ || format == "%Y-%m-01"@ || format == "%Y-01-01"@,
+        fits(at),
+        within_a_day(ahead(zone, at / second())),
+    ensures
+        parse_time("%Y-%m-%d"@, zone, format_time(format, zone, at)) == Some(
+            start_in(zone, format, at),
+        ),
+{
+    let c = civil(zone, at);
+    lemma_clocks(zone, at);
+    let month = if format == "%Y-01-01"@ {
+        1
+    } else {
+        c.month
+    };
+    let day = if format == "%Y-%m-%d"@ {
+        c.day
+    } else {
+        1
+    };
+    reveal_strlit("%Y-%m-%d");
+    reveal_strlit("%Y-%m-01");
+    reveal_strlit("%Y-01-01");
+    assert("%Y-%m-01"@[6] != "%Y-%m-%d"@[6]);
+    assert("%Y-01-01"@[4] != "%Y-%m-%d"@[4]);
+    assert("%Y-01-01"@[4] != "%Y-%m-01"@[4]);
+    lemma_date_text(zone, format, at);
+    lemma_date_read(zone, c.year, month, day);
+    assert(snap_day(format, c) == day_number(c.year, month, day));
+    assert(second() == nanos());
+}
+
+/// A date of four digits of a year, two of a month and two of a day.
+spec fn dashed(year: int, month: int, day: int) -> Text {
+    last_digits(year, 4) + seq!['-'] + last_digits(month, 2) + seq!['-'] + last_digits(day, 2)
+}
+
+/// The parts of the three formats.
+spec fn parts_of(format: Text) -> Seq<Piece> {
+    let (month, day) = (Piece::Month { short: false }, Piece::Day { short: false });
+    let dash = Piece::Plain('-');
+    let (zero, one) = (Piece::Plain('0'), Piece::Plain('1'));
+    if format == "%Y-%m-%d"@ {
+        seq![Piece::Year, dash, month, dash, day]
+    } else if format == "%Y-%m-01"@ {
+        seq![Piece::Year, dash, month, dash, zero, one]
+    } else {
+        seq![Piece::Year, dash, zero, one, dash, zero, one]
+    }
+}
+
+/// Another character stands for itself.
+proof fn lemma_plain_piece(c: char, rest: Text, after: Seq<Piece>)
+    requires
+        c != '%',
+        pieces(rest) == Some(after),
+    ensures
+        pieces(seq![c] + rest) == Some(seq![Piece::Plain(c)] + after),
+{
+    reveal_with_fuel(opentide_semantics::dated::pieces, 1);
+    assert((seq![c] + rest).skip(1) =~= rest);
+}
+
+/// A year, a month or a day after a `%`.
+proof fn lemma_letter_piece(c: char, made: Piece, rest: Text, after: Seq<Piece>)
+    requires
+        c == 'Y' && made == Piece::Year || c == 'm' && made == (Piece::Month { short: false }) || c
+            == 'd' && made == (Piece::Day { short: false }),
+        pieces(rest) == Some(after),
+    ensures
+        pieces(seq!['%', c] + rest) == Some(seq![made] + after),
+{
+    reveal_with_fuel(opentide_semantics::dated::pieces, 1);
+    let format = seq!['%', c] + rest;
+    assert(format.skip(1) =~= seq![c] + rest);
+    assert(format.skip(2) =~= rest);
+}
+
+proof fn lemma_no_piece()
+    ensures
+        pieces(Seq::empty()) == Some(Seq::<Piece>::empty()),
+{
+    reveal_with_fuel(opentide_semantics::dated::pieces, 1);
+}
+
+/// `-%d` at the end, and `-01`.
+proof fn lemma_day_end()
+    ensures
+        pieces(seq!['-', '%', 'd']) == Some(seq![Piece::Plain('-'), Piece::Day { short: false }]),
+        pieces(seq!['-', '0', '1']) == Some(
+            seq![Piece::Plain('-'), Piece::Plain('0'), Piece::Plain('1')],
+        ),
+{
+    let none = Seq::<char>::empty();
+    let nothing = Seq::<Piece>::empty();
+    let day = Piece::Day { short: false };
+    lemma_no_piece();
+    lemma_letter_piece('d', day, none, nothing);
+    assert(seq!['%', 'd'] + none =~= seq!['%', 'd']);
+    assert(seq![day] + nothing =~= seq![day]);
+    lemma_plain_piece('-', seq!['%', 'd'], seq![day]);
+    assert(seq!['-'] + seq!['%', 'd'] =~= seq!['-', '%', 'd']);
+    assert(seq![Piece::Plain('-')] + seq![day] =~= seq![Piece::Plain('-'), day]);
+    lemma_plain_piece('1', none, nothing);
+    assert(seq!['1'] + none =~= seq!['1']);
+    assert(seq![Piece::Plain('1')] + nothing =~= seq![Piece::Plain('1')]);
+    lemma_plain_piece('0', seq!['1'], seq![Piece::Plain('1')]);
+    assert(seq!['0'] + seq!['1'] =~= seq!['0', '1']);
+    assert(seq![Piece::Plain('0')] + seq![Piece::Plain('1')] =~= seq![
+        Piece::Plain('0'),
+        Piece::Plain('1'),
+    ]);
+    lemma_plain_piece('-', seq!['0', '1'], seq![Piece::Plain('0'), Piece::Plain('1')]);
+    assert(seq!['-'] + seq!['0', '1'] =~= seq!['-', '0', '1']);
+    assert(seq![Piece::Plain('-')] + seq![Piece::Plain('0'), Piece::Plain('1')] =~= seq![
+        Piece::Plain('-'),
+        Piece::Plain('0'),
+        Piece::Plain('1'),
+    ]);
+}
+
+/// A year before the rest.
+proof fn lemma_from_year(rest: Text, after: Seq<Piece>)
+    requires
+        pieces(rest) == Some(after),
+    ensures
+        pieces(seq!['%', 'Y'] + rest) == Some(seq![Piece::Year] + after),
+{
+    lemma_letter_piece('Y', Piece::Year, rest, after);
+}
+
+proof fn lemma_day_pieces()
+    ensures
+        pieces("%Y-%m-%d"@) == Some(parts_of("%Y-%m-%d"@)),
+{
+    reveal_strlit("%Y-%m-%d");
+    let month = Piece::Month { short: false };
+    let tail = seq!['-', '%', 'd'];
+    let end = seq![Piece::Plain('-'), Piece::Day { short: false }];
+    lemma_day_end();
+    lemma_letter_piece('m', month, tail, end);
+    let from_month = seq!['%', 'm'] + tail;
+    lemma_plain_piece('-', from_month, seq![month] + end);
+    let dashed = seq!['-'] + from_month;
+    lemma_from_year(dashed, seq![Piece::Plain('-')] + (seq![month] + end));
+    assert(seq!['%', 'Y'] + dashed =~= "%Y-%m-%d"@);
+    assert(seq![Piece::Year] + (seq![Piece::Plain('-')] + (seq![month] + end)) =~= parts_of(
+        "%Y-%m-%d"@,
+    ));
+}
+
+proof fn lemma_month_pieces()
+    ensures
+        pieces("%Y-%m-01"@) == Some(parts_of("%Y-%m-01"@)),
+{
+    reveal_strlit("%Y-%m-%d");
+    reveal_strlit("%Y-%m-01");
+    assert("%Y-%m-01"@[6] != "%Y-%m-%d"@[6]);
+    let month = Piece::Month { short: false };
+    let tail = seq!['-', '0', '1'];
+    let end = seq![Piece::Plain('-'), Piece::Plain('0'), Piece::Plain('1')];
+    lemma_day_end();
+    lemma_letter_piece('m', month, tail, end);
+    let from_month = seq!['%', 'm'] + tail;
+    lemma_plain_piece('-', from_month, seq![month] + end);
+    let dashed = seq!['-'] + from_month;
+    lemma_from_year(dashed, seq![Piece::Plain('-')] + (seq![month] + end));
+    assert(seq!['%', 'Y'] + dashed =~= "%Y-%m-01"@);
+    assert(seq![Piece::Year] + (seq![Piece::Plain('-')] + (seq![month] + end)) =~= parts_of(
+        "%Y-%m-01"@,
+    ));
+}
+
+proof fn lemma_year_pieces()
+    ensures
+        pieces("%Y-01-01"@) == Some(parts_of("%Y-01-01"@)),
+{
+    reveal_strlit("%Y-%m-%d");
+    reveal_strlit("%Y-%m-01");
+    reveal_strlit("%Y-01-01");
+    assert("%Y-01-01"@[4] != "%Y-%m-%d"@[4]);
+    assert("%Y-01-01"@[4] != "%Y-%m-01"@[4]);
+    let tail = seq!['-', '0', '1'];
+    let end = seq![Piece::Plain('-'), Piece::Plain('0'), Piece::Plain('1')];
+    lemma_day_end();
+    let (zero, one) = (Piece::Plain('0'), Piece::Plain('1'));
+    lemma_plain_piece('1', tail, end);
+    lemma_plain_piece('0', seq!['1'] + tail, seq![one] + end);
+    lemma_plain_piece('-', seq!['0'] + (seq!['1'] + tail), seq![zero] + (seq![one] + end));
+    let dashed = seq!['-'] + (seq!['0'] + (seq!['1'] + tail));
+    let after = seq![Piece::Plain('-')] + (seq![zero] + (seq![one] + end));
+    lemma_from_year(dashed, after);
+    assert(seq!['%', 'Y'] + dashed =~= "%Y-01-01"@);
+    assert(seq![Piece::Year] + after =~= parts_of("%Y-01-01"@));
+}
+
+/// The year and the month that the formats begin with.
+proof fn lemma_written_front(ps: Seq<Piece>, c: Civil, ahead: int, month: Text)
+    requires
+        ps.len() >= 4,
+        ps[0] == Piece::Year,
+        ps[1] == Piece::Plain('-'),
+        ps[3] == Piece::Plain('-'),
+        written(ps[2], c, ahead) == month,
+    ensures
+        all_written(ps, 4, c, ahead) == last_digits(c.year, 4) + seq!['-'] + month + seq!['-'],
+{
+    let year = last_digits(c.year, 4);
+    let dash = seq!['-'];
+    assert(all_written(ps, 0, c, ahead) =~= Seq::empty());
+    assert(all_written(ps, 1, c, ahead) =~= year) by {
+        assert(written(ps[0], c, ahead) == year);
+    }
+    assert(all_written(ps, 2, c, ahead) =~= year + dash) by {
+        assert(written(ps[1], c, ahead) == dash);
+    }
+    assert(all_written(ps, 3, c, ahead) =~= year + dash + month);
+    assert(all_written(ps, 4, c, ahead) =~= year + dash + month + dash) by {
+        assert(written(ps[3], c, ahead) == dash);
+    }
+}
+
+/// `01` as two digits of one.
+proof fn lemma_one_written(ps: Seq<Piece>, n: nat, c: Civil, ahead: int)
+    requires
+        n + 1 < ps.len(),
+        ps[n as int] == Piece::Plain('0'),
+        ps[n + 1int] == Piece::Plain('1'),
+    ensures
+        all_written(ps, n + 2, c, ahead) == all_written(ps, n, c, ahead) + last_digits(1, 2),
+{
+    assert(last_digits(1, 2) =~= seq!['0', '1']) by {
+        reveal_with_fuel(last_digits, 3);
+    }
+    assert(written(ps[n as int], c, ahead) == seq!['0']);
+    assert(written(ps[n + 1int], c, ahead) == seq!['1']);
+    assert(all_written(ps, n + 1, c, ahead) =~= all_written(ps, n, c, ahead) + seq!['0']);
+    assert(all_written(ps, n + 2, c, ahead) =~= all_written(ps, n + 1, c, ahead) + seq!['1']);
+    assert(all_written(ps, n + 2, c, ahead) =~= all_written(ps, n, c, ahead) + last_digits(1, 2));
+}
+
+/// What the parts of the three formats write.
+proof fn lemma_day_written(c: Civil, ahead: int)
+    ensures
+        ({
+            let ps = seq![
+                Piece::Year,
+                Piece::Plain('-'),
+                Piece::Month { short: false },
+                Piece::Plain('-'),
+                Piece::Day { short: false },
+            ];
+            all_written(ps, 5, c, ahead) == dashed(c.year, c.month, c.day)
+        }),
+{
+    let ps = seq![
+        Piece::Year,
+        Piece::Plain('-'),
+        Piece::Month { short: false },
+        Piece::Plain('-'),
+        Piece::Day { short: false },
+    ];
+    lemma_written_front(ps, c, ahead, last_digits(c.month, 2));
+    assert(written(ps[4], c, ahead) == last_digits(c.day, 2));
+    assert(all_written(ps, 5, c, ahead) =~= dashed(c.year, c.month, c.day));
+}
+
+proof fn lemma_month_written(c: Civil, ahead: int)
+    ensures
+        ({
+            let ps = seq![
+                Piece::Year,
+                Piece::Plain('-'),
+                Piece::Month { short: false },
+                Piece::Plain('-'),
+                Piece::Plain('0'),
+                Piece::Plain('1'),
+            ];
+            all_written(ps, 6, c, ahead) == dashed(c.year, c.month, 1)
+        }),
+{
+    let ps = seq![
+        Piece::Year,
+        Piece::Plain('-'),
+        Piece::Month { short: false },
+        Piece::Plain('-'),
+        Piece::Plain('0'),
+        Piece::Plain('1'),
+    ];
+    lemma_written_front(ps, c, ahead, last_digits(c.month, 2));
+    lemma_one_written(ps, 4, c, ahead);
+    assert(all_written(ps, 6, c, ahead) =~= dashed(c.year, c.month, 1));
+}
+
+proof fn lemma_year_written(c: Civil, ahead: int)
+    ensures
+        ({
+            let ps = seq![
+                Piece::Year,
+                Piece::Plain('-'),
+                Piece::Plain('0'),
+                Piece::Plain('1'),
+                Piece::Plain('-'),
+                Piece::Plain('0'),
+                Piece::Plain('1'),
+            ];
+            all_written(ps, 7, c, ahead) == dashed(c.year, 1, 1)
+        }),
+{
+    let ps = seq![
+        Piece::Year,
+        Piece::Plain('-'),
+        Piece::Plain('0'),
+        Piece::Plain('1'),
+        Piece::Plain('-'),
+        Piece::Plain('0'),
+        Piece::Plain('1'),
+    ];
+    let year = last_digits(c.year, 4);
+    let dash = seq!['-'];
+    assert(all_written(ps, 0, c, ahead) =~= Seq::empty());
+    assert(all_written(ps, 1, c, ahead) =~= year) by {
+        assert(written(ps[0], c, ahead) == year);
+    }
+    assert(all_written(ps, 2, c, ahead) =~= year + dash) by {
+        assert(written(ps[1], c, ahead) == dash);
+    }
+    lemma_one_written(ps, 2, c, ahead);
+    assert(all_written(ps, 5, c, ahead) =~= year + dash + last_digits(1, 2) + dash) by {
+        assert(written(ps[4], c, ahead) == dash);
+    }
+    lemma_one_written(ps, 5, c, ahead);
+    assert(all_written(ps, 7, c, ahead) =~= dashed(c.year, 1, 1));
+}
+
+/// What the three formats write.
+proof fn lemma_date_text(zone: Text, format: Text, at: int)
+    requires
+        format == "%Y-%m-%d"@ || format == "%Y-%m-01"@ || format == "%Y-01-01"@,
+    ensures
+        format_time(format, zone, at) == ({
+            let c = civil(zone, at);
+            dashed(
+                c.year,
+                if format == "%Y-01-01"@ {
+                    1
+                } else {
+                    c.month
+                },
+                if format == "%Y-%m-%d"@ {
+                    c.day
+                } else {
+                    1
+                },
+            )
+        }),
+{
+    reveal_strlit("%Y-%m-%d");
+    reveal_strlit("%Y-%m-01");
+    reveal_strlit("%Y-01-01");
+    assert("%Y-%m-01"@[6] != "%Y-%m-%d"@[6]);
+    assert("%Y-01-01"@[4] != "%Y-%m-%d"@[4]);
+    assert("%Y-01-01"@[4] != "%Y-%m-01"@[4]);
+    let c = civil(zone, at);
+    let much = ahead(zone, at / second());
+    if format == "%Y-%m-%d"@ {
+        lemma_day_pieces();
+        lemma_day_written(c, much);
+    } else if format == "%Y-%m-01"@ {
+        lemma_month_pieces();
+        lemma_month_written(c, much);
+    } else {
+        lemma_year_pieces();
+        lemma_year_written(c, much);
+    }
+    reveal(opentide_semantics::dated::format_time);
+}
+
+/// Such a date is read as the start of that day where the user is.
+proof fn lemma_date_read(zone: Text, year: int, month: int, day: int)
+    requires
+        0 <= year < 10000,
+        1 <= month <= 12,
+        1 <= day <= month_days(year, month),
+    ensures
+        parse_time("%Y-%m-%d"@, zone, dashed(year, month, day)) == Some(
+            shown_at(zone, day_number(year, month, day) * 86400) * second(),
+        ),
+{
+    let s = dashed(year, month, day);
+    assert(ten_to(4) == 10000 && ten_to(2) == 100) by {
+        reveal_with_fuel(ten_to, 5);
+    }
+    lemma_last_digits(year, 4);
+    lemma_last_digits(month, 2);
+    lemma_last_digits(day, 2);
+    let (y, m, d) = (last_digits(year, 4), last_digits(month, 2), last_digits(day, 2));
+    assert(s.len() == 10);
+    assert(s.subrange(0, 4) =~= y);
+    assert(s.subrange(5, 7) =~= m);
+    assert(s.subrange(8, 10) =~= d);
+    assert(s[4] == '-' && s[7] == '-');
+    assert forall|i: int| 0 <= i < 10 && i != 4 && i != 7 implies '0' <= #[trigger] s[i] && s[i]
+        <= '9' by {
+        if i < 4 {
+            assert(s[i] == y[i]);
+        } else if i < 7 {
+            assert(s[i] == m[i - 5]);
+        } else {
+            assert(s[i] == d[i - 8]);
+        }
+    }
+    assert(digits_end(s, 0, 4) == 4) by {
+        reveal_with_fuel(digits_end, 5);
+    }
+    assert(digits_end(s, 5, 2) == 7 && digits_end(s, 8, 2) == 10) by {
+        reveal_with_fuel(digits_end, 3);
+    }
+    lemma_day_pieces();
+    let ps = parts_of("%Y-%m-%d"@);
+    let one = Said { year: Some(year), ..unsaid() };
+    let two = Said { month: Some(month), ..one };
+    let all = Said { day: Some(day), ..two };
+    assert(said(ps, 0, s, 0, unsaid()) == Some(all)) by {
+        reveal_with_fuel(opentide_semantics::dated::said, 6);
+    }
+    reveal(opentide_semantics::dated::parse_time);
+    assert(is_time(all));
+}
+
+// ---- The zone
+/// What the module reads as the user's zone is the meaning's.
+proof fn lemma_zone(of: Lowering, on: On, w: World, j: formal::Json, zone: means::Choice<Text>)
+    requires
+        of.timely(on, w),
+        of.writes_zone(j),
+        form::name_option(j) == Some(zone),
+    ensures
+        taken(w.env, zone) == zone_of(on),
+{
+    match on.zone {
+        Some(known) => {
+            lemma_known_zone(of, j);
+            assert(!has_key(j, "open"@));
+        },
+        None => {
+            let why = lemma_open_zone(of, j);
+            letters!["open" "id" "reason" "spl" "zone" "spl:" "spl:zone" ":"];
+            lemma_open_name(why, zone);
+            assert(why.name() =~= open_name("zone"@));
+            let value = (on.env.opened)(open_name("zone"@)).value;
+            let text = value->Str_0;
+            assert(text.word() == (w.env.opened)(why.name()).value);
+        },
+    }
+}
+
+/// The JSON of a known zone is its text.
+proof fn lemma_known_zone(of: Lowering, j: formal::Json)
+    requires
+        of.writes_zone(j),
+        of.whole().zone is Some,
+    ensures
+        j == formal::Json::Str(of.whole().zone->0),
+{
+    of.lemma_writes(j);
+}
+
+/// And that of an unknown one the open value the profile names.
+proof fn lemma_open_zone(of: Lowering, j: formal::Json) -> (why: Unknown)
+    requires
+        of.writes_zone(j),
+        of.whole().zone is None,
+        of.speaks_spl(),
+    ensures
+        j == open_json(why, formal::Json::Str("any"@)),
+        why.name() == "spl"@ + seq![':'] + "zone"@,
+{
+    of.lemma_writes(j);
+    choose|why: Unknown|
+        why.name() == "spl"@ + seq![':'] + "zone"@ && j == #[trigger] open_json(
+            why,
+            formal::Json::Str("any"@),
+        )
+}
+
+/// What an open value of any text is read as.
+proof fn lemma_open_name(why: Unknown, zone: means::Choice<Text>)
+    requires
+        form::name_option(open_json(why, formal::Json::Str("any"@))) == Some(zone),
+    ensures
+        zone == means::Choice::Open(Open::<Text> { id: why.name(), candidates: None }),
+{
+    let j = open_json(why, formal::Json::Str("any"@));
+    let of = j->Object_0;
+    letters!["open" "id" "reason"];
+    lemma_under(of, "open"@, 0);
+    lemma_under(of, "id"@, 1);
+}
+
+/// `format_time` of a time by a format, on the user's clocks.
+pub(super) proof fn lemma_format_worth(
+    me: Lowering,
+    on: On,
+    w: World,
+    sc: Scope,
+    of: Term,
+    call_of: formal::Json,
+    dressed: formal::Json,
+    zj: formal::Json,
+    r: Term,
+    format: Text,
+    at: int,
+)
+    requires
+        me.timely(on, w),
+        me.writes_zone(zj),
+        call_of == call_json("format_time"@, each(seq![of])),
+        put_in(call_of, "format"@, formal::Json::Str(format), dressed),
+        put_in(dressed, "zone"@, zj, r.formal()),
+        worth(w, of, sc, Held::Time(at)),
+    ensures
+        worth(w, r, sc, Held::Str(format_time(format, zone_of(on), at))),
+{
+    let v = Held::Str(format_time(format, zone_of(on), at));
+    let args = each(seq![of]);
+    lemma_calls("format_time"@, args);
+    letters!["call" "args" "lists" "field" "const" "format" "zone" "format_time" "bin" "lower"
+        "upper" "length" "substring" "concat" "trim" "replace" "capture" "split" "join" "truncate"
+        "cast" "add" "subtract" "multiply" "divide" "modulo" "abs" "floor" "ceil" "sqrt" "log" "pow"
+        "round" "least" "greatest" "coalesce" "date_diff" "date_part"];
+    lemma_option(call_of, "format_time"@, args, "format"@, formal::Json::Str(format), dressed);
+    lemma_option(dressed, "format_time"@, args, "zone"@, zj, r.formal());
+    assert(get(r.formal(), "format"@) == Some(formal::Json::Str(format)));
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+        w,
+        x,
+        sc,
+        v,
+    ) by {
+        let deep = lemma_called(r.formal(), "format_time"@, args, x);
+        reveal(form::function_form);
+        reveal(form::format_time_form);
+        let zone = form::name_option(zj)->0;
+        let f = means::Function::FormatTime { format, zone };
+        assert(x->Call_0 == f);
+        lemma_zone(me, on, w, zj, zone);
+        let values = seq![Held::Time(at)];
+        lemma_arguments_give(w, seq![of], x->Call_1, sc, values);
+        assert forall|here: Scope| #[trigger] alike(here, sc) implies call(
+            w.env,
+            f,
+            values,
+            false,
+            inner_of(w, f, here),
+        ) == Fate::<Held>::Ok(v) by {
+            reveal(call);
+            reveal(opentide_semantics::function::function);
+            let own = values.map_values(|v: Held| one(v));
+            assert(own =~= values);
+            assert(own[0] == values[0]);
+        }
+        lemma_call_gives(w, f, x->Call_1, sc, values, v);
+    }
+}
+
+/// `parse_time` of a text that writes a time.
+pub(super) proof fn lemma_parse_worth(
+    me: Lowering,
+    on: On,
+    w: World,
+    sc: Scope,
+    of: Term,
+    call_of: formal::Json,
+    dressed: formal::Json,
+    zj: formal::Json,
+    r: Term,
+    text: Text,
+    at: int,
+)
+    requires
+        me.timely(on, w),
+        me.writes_zone(zj),
+        call_of == call_json("parse_time"@, each(seq![of])),
+        put_in(call_of, "format"@, formal::Json::Str("%Y-%m-%d"@), dressed),
+        put_in(dressed, "zone"@, zj, r.formal()),
+        worth(w, of, sc, Held::Str(text)),
+        parse_time("%Y-%m-%d"@, zone_of(on), text) == Some(at),
+        fits(at),
+    ensures
+        worth(w, r, sc, Held::Time(at)),
+{
+    let v = Held::Time(at);
+    let format = "%Y-%m-%d"@;
+    let args = each(seq![of]);
+    lemma_calls("parse_time"@, args);
+    letters!["call" "args" "lists" "field" "const" "format" "zone" "on_fail" "parse_time"
+        "format_time" "bin" "lower" "upper" "length" "substring" "concat" "trim" "replace" "capture"
+        "split" "join" "truncate" "cast" "add" "subtract" "multiply" "divide" "modulo" "abs" "floor"
+        "ceil" "sqrt" "log" "pow" "round" "least" "greatest" "coalesce" "date_diff" "date_part"];
+    lemma_option(call_of, "parse_time"@, args, "format"@, formal::Json::Str(format), dressed);
+    lemma_option(dressed, "parse_time"@, args, "zone"@, zj, r.formal());
+    assert(get(r.formal(), "format"@) == Some(formal::Json::Str(format)));
+    assert(get(r.formal(), "on_fail"@) is None);
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+        w,
+        x,
+        sc,
+        v,
+    ) by {
+        let deep = lemma_called(r.formal(), "parse_time"@, args, x);
+        reveal(form::function_form);
+        reveal(form::parse_time_form);
+        let zone = form::name_option(zj)->0;
+        let f = means::Function::ParseTime {
+            format,
+            zone,
+            on_fail: means::Choice::Set(OnFail::Missing),
+        };
+        assert(x->Call_0 == f);
+        lemma_zone(me, on, w, zj, zone);
+        let values = seq![Held::Str(text)];
+        lemma_arguments_give(w, seq![of], x->Call_1, sc, values);
+        assert forall|here: Scope| #[trigger] alike(here, sc) implies call(
+            w.env,
+            f,
+            values,
+            false,
+            inner_of(w, f, here),
+        ) == Fate::<Held>::Ok(v) by {
+            reveal(call);
+            reveal(opentide_semantics::function::function);
+            let own = values.map_values(|v: Held| one(v));
+            assert(own =~= values);
+            assert(own[0] == values[0]);
+        }
+        lemma_call_gives(w, f, x->Call_1, sc, values, v);
+    }
 }
 
 } // verus!
