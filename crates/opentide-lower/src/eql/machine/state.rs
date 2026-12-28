@@ -12,11 +12,13 @@ use opentide_semantics::sequence::{Entry, Found, Search, SequenceOf, Shared};
 use opentide_semantics::value::{Key as Joined, Value};
 use vstd::prelude::*;
 
+use super::advance::lemma_advanced;
 use super::keys::is_key_of;
 use super::rank::lemma_place_of;
 use super::rows::{lemma_in_both, lemma_search_row};
+use super::waits::{lemma_finished, lemma_waits};
 use super::{at_of, event_of, events_of, is_set};
-use crate::eql::meaning::sequences::{is_start, is_until, positive, run};
+use crate::eql::meaning::sequences::{is_start, is_until, positive, run, stepped};
 use crate::eql::meaning::steps::Log;
 use crate::told::pending::{
     Held, Readings, all_of, each_before, gone_through, lemma_read_in_order, none_there, of_key,
@@ -174,9 +176,111 @@ pub proof fn lemma_run(
                 n as int,
             )
         }),
+    decreases n,
 {
-    admit();
-    Seq::empty()
+    let k = Shared::Is(key);
+    let count = positive(q).len();
+    assert(!crate::eql::meaning::sequences::is_refused(log, q));
+    if n == 0 {
+        lemma_no_rows_yet(log, q, s, r, x, rank, k);
+        let ended = Seq::<Found>::empty();
+        assert(run(log, q, rank, values, 0).found =~= ended.map_values(
+            |f: Found| events_of(log, f),
+        ));
+        lemma_filter_none(ended, |f: Found| none_there(x, r, f, x.slots.len()));
+        ended
+    } else {
+        let m = n - 1;
+        let ended = lemma_run(log, q, s, r, x, rank, key, values, m as nat);
+        let (held, done) = gone_through(x, r, rows_to(log, x, rank, k, m as int));
+        let machine = run(log, q, rank, values, m as nat);
+        let gets = lemma_advanced(log, q, s, r, x, rank, key, values, machine.waiting, m as int);
+        let (after, done_after) = gone_through(x, r, rows_to(log, x, rank, k, m + 1));
+        lemma_waits(
+            log,
+            q,
+            s,
+            r,
+            x,
+            rank,
+            values,
+            k,
+            held,
+            done,
+            after,
+            done_after,
+            gets,
+            machine,
+            m as int,
+        );
+        assert(m + 1 == n as int);
+        assert(run(log, q, rank, values, n) == stepped(log, q, rank, values, machine, m as int));
+        lemma_finished(
+            log,
+            q,
+            s,
+            r,
+            x,
+            rank,
+            key,
+            values,
+            held,
+            done,
+            after,
+            done_after,
+            gets,
+            machine,
+            ended,
+            m as int,
+        )
+    }
+}
+
+/// Before the first place no row has been read.
+proof fn lemma_no_rows_yet(
+    log: Log,
+    q: Sequence,
+    s: SequenceOf,
+    r: Readings,
+    x: Search,
+    rank: Seq<int>,
+    k: Shared,
+)
+    requires
+        is_set(log, q, s, r, x, rank),
+    ensures
+        gone_through(x, r, rows_to(log, x, rank, k, 0)) == (
+            Map::<int, Found>::empty(),
+            Seq::<Found>::empty(),
+        ),
+{
+    let rows = of_key(read_in_order(x), k);
+    assert forall|i: int| 0 <= i < rows.len() implies !(at_of(log, rank, #[trigger] rows[i])
+        < 0) by {
+        assert(rows.contains(rows[i]));
+        lemma_read_row(log, q, s, r, x, rank, k, rows[i]);
+    }
+    lemma_filter_none(rows, |row: Entry| at_of(log, rank, row) < 0);
+}
+
+/// A filter that none passes keeps none.
+proof fn lemma_filter_none<T>(of: Seq<T>, keep: spec_fn(T) -> bool)
+    requires
+        forall|i: int| 0 <= i < of.len() ==> !keep(#[trigger] of[i]),
+    ensures
+        of.filter(keep) == Seq::<T>::empty(),
+    decreases of.len(),
+{
+    reveal(Seq::filter);
+    if of.len() > 0 {
+        assert forall|i: int| 0 <= i < of.drop_last().len() implies !keep(
+            #[trigger] of.drop_last()[i],
+        ) by {
+            assert(of.drop_last()[i] == of[i]);
+        }
+        lemma_filter_none(of.drop_last(), keep);
+        assert(!keep(of[of.len() - 1]));
+    }
 }
 
 /// After all places the node has read all rows of the key.

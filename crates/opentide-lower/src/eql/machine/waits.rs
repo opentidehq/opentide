@@ -19,7 +19,7 @@ use crate::eql::meaning::sequences::{
     promoted, started, stepped,
 };
 use crate::eql::meaning::steps::Log;
-use crate::eql::mirrors::has_tied_starts;
+use crate::eql::mirrors::{has_tied_starts, is_told, mirrors};
 use crate::told::pending::{Held, Readings, all_of, each_before, none_there, stands_whole};
 
 verus! {
@@ -150,6 +150,7 @@ proof fn lemma_entry(
 }
 
 /// A higher stage still began before a lower one.
+#[verifier::spinoff_prover]
 proof fn lemma_order(
     log: Log,
     q: Sequence,
@@ -180,6 +181,11 @@ proof fn lemma_order(
     ensures
         at_of(log, rank, after[j][0]) < at_of(log, rank, after[i][0]),
 {
+    hide(mirrors);
+    hide(is_told);
+    hide(holds);
+    hide(is_until);
+    hide(is_start);
     lemma_entry(
         log,
         q,
