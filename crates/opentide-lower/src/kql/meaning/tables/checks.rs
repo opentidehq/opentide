@@ -10,7 +10,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use super::super::super::tree::{Does, Expr, Stage};
+use super::super::super::tree::{Does, Expr, Primary, Query, Stage};
 #[cfg(verus_keep_ghost)]
 use super::super::{Asked, Tabled, kept_as, test};
 #[cfg(verus_keep_ghost)]
@@ -20,13 +20,18 @@ use super::grouped::{in_a_group, is_grouping};
 #[cfg(verus_keep_ghost)]
 use super::joined::{Kind, join_gives, kind_of};
 #[cfg(verus_keep_ghost)]
-use super::rows::{exactly, picks, row_by_row, set_value, then};
+use super::rows::{
+    events_of, exactly, in_any_order, in_order_of, picks, reorders, row_by_row, set_value, then,
+};
 #[cfg(verus_keep_ghost)]
-use super::{at_row, comes_before, counted, kept_row, range_count, step, taken, where_at, where_rows};
+use super::{
+    at_row, comes_before, counted, kept_row, query, range_count, source, staged, step, tabled,
+    taken, where_at, where_rows,
+};
 #[cfg(verus_keep_ghost)]
 use crate::told::exact::only;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Fate, Stop, each_row};
+use opentide_semantics::env::{Fate, Stop, each_row, is_order};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
@@ -34,6 +39,37 @@ use opentide_semantics::value::{Record, Text, Value, with};
 use vstd::prelude::*;
 
 verus! {
+
+// ------------------------------------------------------------------ some fate
+/// Every order of rows has the one they come in.
+proof fn lemma_as_they_come(rows: Seq<Record>)
+    ensures
+        in_any_order(exactly(Ok(rows)))(Ok(rows)),
+{
+    let order = Seq::new(rows.len(), |i: int| i);
+    assert(is_order(order, rows.len()));
+    assert(in_order_of(rows, order) =~= rows);
+    assert(reorders(exactly(Ok(rows)), Ok(rows), order, Ok(rows)));
+}
+
+/// The meaning is not empty: of any environment, a query of a table of the
+/// workspace gives that table's events, so `query` allows a fate.
+proof fn lemma_some_fate(q: Asked, of: Query)
+    requires
+        of.body.stages@.len() == 0,
+        of.body.source.is matches Primary::Named(n) && n.stands is Nothing,
+    ensures
+        exists|f: Fate<Seq<Record>>| #[trigger] query(q, of)(f),
+{
+    if let Primary::Named(n) = of.body.source.is {
+        let rows = events_of(q.events, n.text@);
+        lemma_as_they_come(rows);
+        assert(source(q, *of.body.source).may == in_any_order(exactly(Ok(rows))));
+        assert(staged(q, of.body, 0).may == source(q, *of.body.source).may);
+        assert(tabled(q, of.body).may == staged(q, of.body, 0).may);
+        assert(query(q, of)(Ok(rows)));
+    }
+}
 
 // ------------------------------------------------------------------ rows row by row
 /// Of rows that each give none, none come.
@@ -116,6 +152,13 @@ proof fn lemma_where_keeps_none(q: Asked, before: Tabled, e: Expr, rows: Seq<Rec
             Stop,
         >(Seq::empty()) by {
             assert(one(i, pick(i)));
+            let t = choose|t: Fate<Truth>|
+                #[trigger] test(at_row(q, before, rows, i), e)(t) && pick(i) == match t {
+                    Ok(Truth::True) => Ok::<Seq<Record>, Stop>(seq![rows[i]]),
+                    Ok(_) => Ok::<Seq<Record>, Stop>(Seq::empty()),
+                    Err(stop) => Err::<Seq<Record>, Stop>(stop),
+                };
+            assert(only(Truth::False)(t));
         }
         lemma_each_row_none(rows.len(), pick);
     }
@@ -153,6 +196,13 @@ proof fn lemma_where_keeps_all(q: Asked, before: Tabled, e: Expr, rows: Seq<Reco
             Stop,
         >(seq![rows[i]]) by {
             assert(one(i, pick(i)));
+            let t = choose|t: Fate<Truth>|
+                #[trigger] test(at_row(q, before, rows, i), e)(t) && pick(i) == match t {
+                    Ok(Truth::True) => Ok::<Seq<Record>, Stop>(seq![rows[i]]),
+                    Ok(_) => Ok::<Seq<Record>, Stop>(Seq::empty()),
+                    Err(stop) => Err::<Seq<Record>, Stop>(stop),
+                };
+            assert(only(Truth::True)(t));
         }
         lemma_each_row_all(rows.len(), rows, pick);
         assert(rows.take(rows.len() as int) =~= rows);
