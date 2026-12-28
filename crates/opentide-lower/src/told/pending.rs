@@ -16,13 +16,20 @@ use opentide_semantics::keys::{
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::sequence::{
-    Entry, Found, Search, SequenceOf, Shared, Slot, at_slot, by_event, cut_off, extends, fits, in_the_way, in_turn, once_each,
+    Entry, Found, Search, SequenceOf, Shared, Slot, at_slot, by_event, cut_off, extends, fits, in_the_way, in_turn, once_each, before, end_of, stands,
     entries, first_of, lemma_first_of, once_by_key, slots, turn, wanted_before, who,
 };
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Key, Order, Record, Text, Value, one, turned};
+use opentide_semantics::value::{
+    Key, Order, Record, Text, Value, key, lemma_one_is_settled, lemma_one_is_the_same_key, one,
+    turned,
+};
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::stood::lemma_keys;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::StepTies;
 #[cfg(verus_keep_ghost)]
 use super::rows::{chained, lemma_places_order, lemma_sorted_order};
 #[cfg(verus_keep_ghost)]
@@ -777,9 +784,8 @@ proof fn lemma_in_turn(x: Search)
     }
 }
 
-/// Each row once under each key: what is kept is of the rows, no two alike, and
-/// each row has one alike kept.
-proof fn lemma_once_by_key(rows: Seq<Entry>)
+/// What `once_by_key` keeps is of the rows, no two alike.
+proof fn lemma_once_from(rows: Seq<Entry>)
     ensures
         forall|i: int|
             0 <= i < once_by_key(rows).len() ==> rows.contains(#[trigger] once_by_key(rows)[i]),
@@ -788,15 +794,11 @@ proof fn lemma_once_by_key(rows: Seq<Entry>)
             #[trigger] once_by_key(rows)[j]).who && once_by_key(rows)[i].key == once_by_key(
                 rows,
             )[j].key),
-        forall|g: int|
-            0 <= g < rows.len() ==> exists|i: int|
-                0 <= i < once_by_key(rows).len() && (#[trigger] once_by_key(rows)[i]).who == (
-                #[trigger] rows[g]).who && once_by_key(rows)[i].key == rows[g].key,
     decreases rows.len(),
 {
     if rows.len() > 0 {
         let (front, last) = (rows.drop_last(), rows.last());
-        lemma_once_by_key(front);
+        lemma_once_from(front);
         let before = once_by_key(front);
         let out = once_by_key(rows);
         let known = exists|i: int|
@@ -824,39 +826,7 @@ proof fn lemma_once_by_key(rows: Seq<Entry>)
                 assert(out[i] == before[i] && out[j] == last);
             }
         }
-        assert forall|g: int| 0 <= g < rows.len() implies exists|i: int|
-            0 <= i < out.len() && (#[trigger] out[i]).who == (#[trigger] rows[g]).who && out[i].key
-                == rows[g].key by {
-            if g < front.len() {
-                assert(front[g] == rows[g]);
-                let i = choose|i: int|
-                    0 <= i < before.len() && (#[trigger] before[i]).who == front[g].who
-                        && before[i].key == front[g].key;
-                assert(out[i] == before[i]);
-            } else if known {
-                let i = choose|i: int|
-                    0 <= i < before.len() && (#[trigger] before[i]).who == last.who && before[i].key
-                        == last.key;
-                assert(out[i] == before[i]);
-            } else {
-                assert(out[before.len() as int] == last);
-            }
-        }
     }
-}
-
-/// What `once_by_key` keeps is of the rows, no two alike.
-proof fn lemma_once_from(rows: Seq<Entry>)
-    ensures
-        forall|i: int|
-            0 <= i < once_by_key(rows).len() ==> rows.contains(#[trigger] once_by_key(rows)[i]),
-        forall|i: int, j: int|
-            0 <= i < j < once_by_key(rows).len() ==> !((#[trigger] once_by_key(rows)[i]).who == (
-            #[trigger] once_by_key(rows)[j]).who && once_by_key(rows)[i].key == once_by_key(
-                rows,
-            )[j].key),
-{
-    lemma_once_by_key(rows);
 }
 
 /// Each row has one alike that is kept.
@@ -867,8 +837,34 @@ proof fn lemma_once_has(rows: Seq<Entry>, g: int)
         exists|i: int|
             0 <= i < once_by_key(rows).len() && (#[trigger] once_by_key(rows)[i]).who == rows[g].who
                 && once_by_key(rows)[i].key == rows[g].key,
+    decreases rows.len(),
 {
-    lemma_once_by_key(rows);
+    let (front, last) = (rows.drop_last(), rows.last());
+    let before = once_by_key(front);
+    let out = once_by_key(rows);
+    let known = exists|i: int|
+        0 <= i < before.len() && (#[trigger] before[i]).who == last.who && before[i].key
+            == last.key;
+    assert(out == if known {
+        before
+    } else {
+        before.push(last)
+    });
+    if g < front.len() {
+        assert(front[g] == rows[g]);
+        lemma_once_has(front, g);
+        let i = choose|i: int|
+            0 <= i < before.len() && (#[trigger] before[i]).who == front[g].who && before[i].key
+                == front[g].key;
+        assert(out[i] == before[i]);
+    } else if known {
+        let i = choose|i: int|
+            0 <= i < before.len() && (#[trigger] before[i]).who == last.who && before[i].key
+                == last.key;
+        assert(out[i] == before[i]);
+    } else {
+        assert(out[before.len() as int] == last);
+    }
 }
 
 /// What `once_by_key` keeps stands nowhere twice.
@@ -1570,6 +1566,152 @@ pub proof fn lemma_ranked(
             }
         }
     }
+}
+
+// ---- the first and the last row of an occurrence ----
+/// Places that are tied are the same.
+proof fn lemma_tied_places(order: Seq<By>, a: Seq<Key>, b: Seq<Key>, n: nat)
+    requires
+        places(order, a, b, n) is Tied,
+        n <= order.len(),
+    ensures
+        forall|i: int| 0 <= i < n ==> #[trigger] a[i] == b[i],
+    decreases n,
+{
+    if n > 0 {
+        let i = n - 1;
+        lemma_tied_places(order, a, b, i as nat);
+        lemma_keys(a[i], b[i]);
+    }
+}
+
+/// Each row is before the next one.
+pub open spec fn each_before(x: Search, found: Found) -> bool {
+    forall|i: int|
+        #![trigger found[i]]
+        0 < i < found.len() ==> before(x, x.seq.ties, found[i - 1], found[i])
+}
+
+/// Then each is before every later one.
+proof fn lemma_each_earlier(x: Search, found: Found, i: int, j: int)
+    requires
+        each_before(x, found),
+        !x.seq.reuse,
+        !(x.seq.ties is Together),
+        0 <= i < j < found.len(),
+    ensures
+        stands(x, x.seq.ties, found[i], found[j]) is Before,
+    decreases j - i,
+{
+    assert(before(x, x.seq.ties, found[j - 1], found[j]));
+    if i < j - 1 {
+        lemma_each_earlier(x, found, i, j - 1);
+        lemma_places_turn(x);
+        let order = x.seq.order;
+        assert(chained(
+            places(order, found[i].place, found[j - 1].place, order.len()),
+            places(order, found[j - 1].place, found[j].place, order.len()),
+            places(order, found[i].place, found[j].place, order.len()),
+        ));
+    }
+}
+
+/// Where each row of an occurrence is before the next, its first row is the
+/// first of them under every way to treat ties. Its last is the last of them,
+/// too, where the ties are broken as the rows were taken; and a step that does
+/// not break them has a last row at the same place.
+pub proof fn lemma_ends(x: Search, s: SequenceOf, r: Readings, found: Found, ties: StepTies)
+    requires
+        is_waiting(s),
+        reads(s, r),
+        is_search(x, s, r),
+        found.len() > 0,
+        each_before(x, found),
+        forall|i: int| 0 <= i < found.len() ==> all_of(x).contains(#[trigger] found[i]),
+    ensures
+        end_of(x, ties, found, false) == found[0],
+        ties is Pick || !(x.seq.ties is Pick) ==> end_of(x, ties, found, true) == found.last(),
+        found.contains(end_of(x, ties, found, true)),
+        end_of(x, ties, found, true).place == found.last().place,
+        key(end_of(x, ties, found, true).at) == key(found.last().at),
+        found.last().at is Time ==> end_of(x, ties, found, true).at == found.last().at,
+    decreases found.len(),
+{
+    let n = found.len();
+    let last = found.last();
+    lemma_all_read(x, s, r, last);
+    if n == 1 {
+        assert(found[0] == last);
+    } else {
+        let front = found.drop_last();
+        assert(each_before(x, front)) by {
+            assert forall|i: int| 0 < i < front.len() implies before(
+                x,
+                x.seq.ties,
+                front[i - 1],
+                #[trigger] front[i],
+            ) by {
+                assert(front[i] == found[i] && front[i - 1] == found[i - 1]);
+            }
+        }
+        assert forall|i: int| 0 <= i < front.len() implies all_of(x).contains(
+            #[trigger] front[i],
+        ) by {
+            assert(front[i] == found[i]);
+        }
+        lemma_ends(x, s, r, front, ties);
+        let order = x.seq.order;
+        lemma_places_turn(x);
+        // The first.
+        lemma_each_earlier(x, found, 0, n - 1);
+        assert(front[0] == found[0]);
+        assert(places(order, last.place, found[0].place, order.len()) == turned(
+            places(order, found[0].place, last.place, order.len()),
+        ));
+        assert(!(stands(x, ties, last, found[0]) is Before));
+        // The last.
+        let best = end_of(x, ties, front, true);
+        let g = choose|g: int| 0 <= g < front.len() && front[g] == best;
+        assert(found[g] == best);
+        assert(front.last() == found[n - 2]);
+        lemma_each_earlier(x, found, n - 2, n - 1);
+        let near_last = found[n - 2];
+        assert(places(order, last.place, near_last.place, order.len()) == turned(
+            places(order, near_last.place, last.place, order.len()),
+        ));
+        assert(best.place == near_last.place);
+        if !(stands(x, ties, last, best) is After) {
+            assert(end_of(x, ties, found, true) == best);
+            assert(places(order, near_last.place, last.place, order.len()) is Tied);
+            lemma_tied_places(order, near_last.place, last.place, order.len());
+            lemma_all_read(x, s, r, near_last);
+            assert(r.order.len() == s.order.len());
+            assert(near_last.place =~= last.place);
+            lemma_all_read(x, s, r, best);
+            lemma_same_time(r, best, last);
+        } else {
+            assert(end_of(x, ties, found, true) == last);
+            assert(found[n - 1] == last);
+        }
+    }
+}
+
+/// Rows at the same place have the same time, as keys; a time is that very one.
+proof fn lemma_same_time(r: Readings, a: Entry, b: Entry)
+    requires
+        read_of(r, a),
+        read_of(r, b),
+        a.place == b.place,
+        r.order.len() > 0,
+    ensures
+        key(a.at) == key(b.at),
+        b.at is Time ==> a.at == b.at,
+{
+    let (va, vb) = (values_of(r.order, a.tuple.row)[0], values_of(r.order, b.tuple.row)[0]);
+    assert(a.place[0] == key(va) && b.place[0] == key(vb));
+    lemma_one_is_the_same_key(va);
+    lemma_one_is_the_same_key(vb);
+    lemma_one_is_settled(va);
 }
 
 } // verus!
