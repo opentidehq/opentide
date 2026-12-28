@@ -246,8 +246,9 @@ fn words(node: &SyntaxNode) -> Vec<Word<'_>> {
             }
         }
     }
+    // A macro in quotes or glued to a word is one too.
     for word in &mut words {
-        word.open |= templated(&word.text);
+        word.open |= templated(&word.text) || word.text.contains('`');
     }
     words
 }
@@ -394,7 +395,7 @@ fn is_true(value: &str) -> bool {
 fn join(node: &SyntaxNode) -> Option<Finding> {
     let words = words(node);
     let unknown_words = words.iter().any(|w| w.open);
-    // The last of each: a second one is reported as such.
+    // The first of each: a second one is reported as such.
     let alias = |side: &str| {
         words
             .iter()
@@ -534,9 +535,6 @@ fn table(node: &SyntaxNode, command: &str, options: Options) -> Option<Finding> 
         } else if !named {
             named = true;
         } else if !macros {
-            if word.text.starts_with('=') {
-                return Some(blank_at_equals(word));
-            }
             let message = format!(
                 "`{command}` takes one table or file, and `{}` is one more",
                 quoted(&word.text)
@@ -651,12 +649,11 @@ fn spath(node: &SyntaxNode) -> Option<Finding> {
     let words = words(node);
     let open = words.iter().any(|w| w.open || w.subsearch);
     let mut seen = Seen::default();
-    // The path and whether it is empty, the `output=` with a name, and whether the last word
-    // ended in a `=`.
-    let (mut path, mut output, mut after_equals) = (None, None, false);
+    // The path and whether it is empty, the `output=` with a name, and whether a blank may stand
+    // beside a `=`.
+    let (mut path, mut output, mut apart) = (None, None, false);
     for word in words.iter().filter(|w| !w.subsearch) {
-        let blank = after_equals || word.text.starts_with('=');
-        after_equals = word.text.ends_with('=');
+        apart |= word.text.starts_with('=') || word.text.ends_with('=');
         let empty = if let Some((name, value)) = word.option()
             && let Some(at) = known(SPATH, &name)
         {
@@ -676,7 +673,7 @@ fn spath(node: &SyntaxNode) -> Option<Finding> {
             word.unquoted().is_empty()
         };
         if path.is_some() {
-            if blank {
+            if apart {
                 return Some(blank_at_equals(word));
             }
             let message = format!(
@@ -864,7 +861,7 @@ fn convert(node: &SyntaxNode) -> Option<Finding> {
             let apart = words
                 .get(index + 1)
                 .is_some_and(|next| next.text.starts_with('='));
-            if apart || word.text.starts_with('=') {
+            if apart {
                 return Some(blank_at_equals(word));
             }
             let message = if text.starts_with('(') {
