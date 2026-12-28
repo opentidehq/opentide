@@ -1200,14 +1200,22 @@ fn found_at(of: &Term, literals: &[Option<Literal>], case: Case) -> Option<Term>
         [from] => place(from)?,
         _ => return None,
     };
+    // With `~` a script looks in the lower case of both texts, as Java writes it,
+    // and counts the place there.
+    let (of, what, case) = if matches!(case, Case::Simple) {
+        let of = Term::call("lower", vec![of.again()]).with("case", Case::Full);
+        (of, what.to_lowercase(), Case::Exact)
+    } else {
+        (of.again(), what.clone(), case)
+    };
     if from <= 0 {
-        return Some(place_of(of.again(), what, case));
+        return Some(place_of(of, &what, case));
     }
-    let rest = cut(of, from, None);
+    let rest = cut(&of, from, None);
     // Where `from` is in the middle of a character, the rest begins after it:
     // what is skipped is what the rest does not have.
-    let skipped = Term::call("subtract", vec![utf16(of.again()), utf16(rest.again())]);
-    let found = place_of(rest, what, case);
+    let skipped = Term::call("subtract", vec![utf16(of), utf16(rest.again())]);
+    let found = place_of(rest, &what, case);
     Some(Term::call("add", vec![found, skipped]))
 }
 

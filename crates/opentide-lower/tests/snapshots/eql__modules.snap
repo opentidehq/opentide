@@ -523,7 +523,7 @@ any where indexOf(s, "zz") == null
 
 ## indexOf~(s, "B") == 4
 any where indexOf~(s, "B") == 4
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,31],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,31],"settle":{"as":"v1","some":{"field":"s"},"where":{"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[19,20],"element":"v1"}],"call":"capture","case":"simple","dialect":"re2","flags":"s","group":1,"pattern":"^(.*?)B"}],"at":[10,26],"call":"length","unit":"utf16"},"values":[{"const":4}]}}}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,31],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,31],"settle":{"as":"v1","some":{"field":"s"},"where":{"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[19,20],"element":"v1"}],"call":"lower","case":"full"}],"call":"capture","case":"exact","dialect":"re2","flags":"s","group":1,"pattern":"^(.*?)b"}],"at":[10,26],"call":"length","unit":"utf16"},"values":[{"const":4}]}}}}},"profile":"eql/1"}
 
 ## indexOf(s, "o", 2) == 2
 any where indexOf(s, "o", 2) == 2
@@ -1087,7 +1087,7 @@ any where indexOf(s, "O") == 1
 
 ## indexOf~(s, "O") == 1
 any where indexOf~(s, "O") == 1
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,31],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,31],"settle":{"as":"v1","some":{"field":"s"},"where":{"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[19,20],"element":"v1"}],"call":"capture","case":"simple","dialect":"re2","flags":"s","group":1,"pattern":"^(.*?)O"}],"at":[10,26],"call":"length","unit":"utf16"},"values":[{"const":1}]}}}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,31],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,31],"settle":{"as":"v1","some":{"field":"s"},"where":{"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[19,20],"element":"v1"}],"call":"lower","case":"full"}],"call":"capture","case":"exact","dialect":"re2","flags":"s","group":1,"pattern":"^(.*?)o"}],"at":[10,26],"call":"length","unit":"utf16"},"values":[{"const":1}]}}}}},"profile":"eql/1"}
 
 ## substring(s, 2, -1) == "o Ba"
 any where substring(s, 2, -1) == "o Ba"
@@ -3760,3 +3760,15 @@ any where endsWith~(concat(s), "Σ")
 ## a field alone also finds the text true
 any where b
 {"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,11],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,11],"missing":false,"op":"eq","test":{"at":[10,11],"field":"b"},"values":[{"const":"true"},{"const":true}]}}},"profile":"eql/1"}
+
+## indexOf~ lowers a long s to itself
+any where indexOf~(s, "s") == 0
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,31],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,31],"settle":{"as":"v1","some":{"field":"s"},"where":{"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[19,20],"element":"v1"}],"call":"lower","case":"full"}],"call":"capture","case":"exact","dialect":"re2","flags":"s","group":1,"pattern":"^(.*?)s"}],"at":[10,26],"call":"length","unit":"utf16"},"values":[{"const":0}]}}}}},"profile":"eql/1"}
+
+## indexOf~ lowers a capital sigma
+any where indexOf~(s, "σ") == 0
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,32],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,32],"settle":{"as":"v1","some":{"field":"s"},"where":{"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[19,20],"element":"v1"}],"call":"lower","case":"full"}],"call":"capture","case":"exact","dialect":"re2","flags":"s","group":1,"pattern":"^(.*?)σ"}],"at":[10,27],"call":"length","unit":"utf16"},"values":[{"const":0}]}}}}},"profile":"eql/1"}
+
+## indexOf~ counts in the lower case
+any where indexOf~(s, "x") == 2
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,31],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,31],"settle":{"as":"v1","some":{"field":"s"},"where":{"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[19,20],"element":"v1"}],"call":"lower","case":"full"}],"call":"capture","case":"exact","dialect":"re2","flags":"s","group":1,"pattern":"^(.*?)x"}],"at":[10,26],"call":"length","unit":"utf16"},"values":[{"const":2}]}}}}},"profile":"eql/1"}
