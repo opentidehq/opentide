@@ -147,6 +147,7 @@ impl Work<'_, '_> {
         plan
     }
 
+    /// Whether no sequence of a module says what a sequence finds.
     // unproved(pending #5241)
     fn not_said(&self, sequence: &Matched, terms: &[Written]) -> bool {
         let first_missing = sequence.terms.first().is_some_and(|term| term.missing);

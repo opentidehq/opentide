@@ -137,6 +137,8 @@ fn whole<'q>(
         element: None,
         noted: Vec::new(),
         negated: false,
+        loose: false,
+        timed: Vec::new(),
     };
     let table = lowering.pipeline(&pipeline);
     lowering.session.finish_boxing(table.plan)
@@ -156,6 +158,13 @@ pub struct Lowering<'q> {
     noted: Vec<&'static str>,
     /// Whether an odd number of `NOT` stand around the terms being read.
     negated: bool,
+    /// Whether a `TERM` read here may find what the phrase does: one of a stage after the
+    /// first, or under a `NOT` or an `OR`.
+    loose: bool,
+    /// What sets the window from within the condition being read, as it is written: a term in a
+    /// group or a branch, or a subsearch that gives one. Whether it surely does: a subsearch
+    /// whose columns are not all known only may, which matters beside a window that is written.
+    timed: Vec<(String, bool)>,
 }
 
 verus! {
@@ -197,6 +206,8 @@ impl Lowering<'_> {
     // unproved(pending #5244)
     fn pipeline(&mut self, of: &Pipeline) -> Table {
         let negated = std::mem::take(&mut self.negated);
+        let loose = std::mem::take(&mut self.loose);
+        let timed = std::mem::take(&mut self.timed);
         let mut table = Table::nothing();
         for (i, stage) in of.stages.iter().enumerate() {
             let made = self.stage(stage, table, i == 0);
@@ -209,6 +220,8 @@ impl Lowering<'_> {
             table.plan = self.session.eased(table.plan);
         }
         self.negated = negated;
+        self.loose = loose;
+        self.timed = timed;
         table
     }
 
