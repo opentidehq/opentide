@@ -21,7 +21,7 @@ use crate::told::{self, one_meets, says_so, second, there};
 #[cfg(verus_keep_ghost)]
 use opentide_eql::reading::{Calc, Expr, How, Says};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::function::{all_texts, between, length, some_missing};
+use opentide_semantics::function::{all_texts, between, group_text, length};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::{as_text, shortest_digits, shortest_point, zeros};
 #[cfg(verus_keep_ghost)]
@@ -35,7 +35,7 @@ use opentide_semantics::number::{
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::pattern::{Chars, Part as Class, Tree, all_matches};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::test::{compare, said};
+use opentide_semantics::test::{compare, compared_with, said};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{
     Asks, contains, digits_value, ends, find, fits, fold, int_text, joined, leading, read_number,
@@ -46,7 +46,7 @@ use opentide_semantics::unicode::{Mapping, one_to_one, unicode_lower};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Key, Text, Value, key, keys, listed, one, scaled, two_to};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::words::{Case, Dialect, Half, Quotient, TextUnit, Whole};
+use opentide_semantics::words::{Case, Dialect, Elements, Half, Quotient, TextUnit, Whole};
 use vstd::prelude::*;
 
 verus! {
@@ -1805,6 +1805,30 @@ pub open spec fn empty_beside(patterns: Seq<Text>) -> bool {
         0 <= i < patterns.len() && (#[trigger] patterns[i]).len() == 0
 }
 
+/// Whether no node says `regex~` of some patterns on a field: a range holds a
+/// letter whose other case Lucene's reading does not write out.
+pub uninterp spec fn not_folded(patterns: Seq<Text>) -> bool;
+
+/// Each expression with its runs of operators made one.
+pub open spec fn each_squashed(patterns: Seq<Text>) -> Seq<Text> {
+    patterns.map_values(|p: Text| squashed(p, 0, 0))
+}
+
+/// Whether the module writes a box for some expressions, not all of every text: an
+/// empty one beside others; several that one text alone matches, for Elasticsearch
+/// reads them as one; one that Java reads otherwise; and `regex~` on a field that
+/// no node says. A pattern that the module's dialect does not read is left as it
+/// is: the module is then not as drafted.
+pub open spec fn unsaid_regex(folded: bool, field: bool, patterns: Seq<Text>) -> bool {
+    ||| empty_beside(patterns)
+    ||| patterns.len() > 1 && one_text_in(union_of(patterns)) is Some
+    ||| patterns.len() > 0 && !(patterns.len() == 1 && one_text_in(patterns[0]) is Some) && if field {
+        folded && not_folded(each_squashed(patterns))
+    } else {
+        exists|i: int| 0 <= i < patterns.len() && java_differs(#[trigger] patterns[i])
+    }
+}
+
 /// What Elasticsearch alone can say of a value and some patterns.
 pub open spec fn regex_box(q: Asked, folded: bool, v: Value, patterns: Seq<Text>) -> bool {
     says_so(
@@ -1940,6 +1964,8 @@ pub open spec fn index_regex(q: Asked, folded: bool, v: Value, patterns: Seq<Tex
     let all = union_of(patterns);
     if patterns.len() == 0 {
         false
+    } else if matches_all(all) {
+        there(v)
     } else if empty_beside(patterns) {
         regex_box(q, folded, v, patterns)
     } else if one_text_in(all) is Some {
@@ -1963,12 +1989,13 @@ pub open spec fn index_regex(q: Asked, folded: bool, v: Value, patterns: Seq<Tex
 /// The same of an expression that more than one text matches, in which a run of
 /// operators is one.
 pub open spec fn index_expression(q: Asked, folded: bool, v: Value, patterns: Seq<Text>) -> bool {
-    let run = patterns.map_values(|p: Text| squashed(p, 0, 0));
+    let run = each_squashed(patterns);
     if matches_all(union_of(run)) {
         there(v)
     } else if exists|i: int|
         0 <= i < run.len() && in_lucene(#[trigger] run[i], folded, Seq::empty()) is None {
-        regex_box(q, folded, v, patterns)
+        // Elasticsearch refuses one it cannot read: no value is no match.
+        there(v) && regex_box(q, folded, v, patterns)
     } else {
         exists|i: int| 0 <= i < run.len() && some_value(v, has_in_lucene(#[trigger] run[i], folded))
     }
@@ -2059,6 +2086,8 @@ pub open spec fn script_regex(
     let ascii = folded && !constant;
     if patterns.len() == 0 {
         false
+    } else if matches_all(all) {
+        there(v)
     } else if empty_beside(patterns) {
         regex_box(q, folded, v, patterns)
     } else if one_text_in(all) is Some {
@@ -2067,14 +2096,7 @@ pub open spec fn script_regex(
         } else {
             s == one_text_in(all)->0
         }
-    } else if matches_all(all) {
-        there(v)
-    } else if exists|i: int|
-        0 <= i < patterns.len() && (java_differs(#[trigger] patterns[i]) || in_java(
-            patterns[i],
-            ascii,
-            Seq::empty(),
-        ) is None) {
+    } else if exists|i: int| 0 <= i < patterns.len() && java_differs(#[trigger] patterns[i]) {
         regex_box(q, folded, v, patterns)
     } else {
         v matches Value::Str(s) && exists|i: int|
@@ -2170,29 +2192,52 @@ pub open spec fn index_holds(
     }
 }
 
+/// What the module's test says of one value beside another, letter for letter:
+/// a list stands for what it has.
+pub open spec fn test_says(q: Asked, op: Op, a: Value, b: Value) -> bool {
+    one_meets(q.env, q.own, op, Case::Exact, a, compared_with(seq![b], Elements::Any))
+}
+
+/// A value as a script compares it: with `~`, as the module's `lower` writes it
+/// with every letter lowered, which for a text is its lower case in Java.
+pub open spec fn compared_in_script(folded: bool, v: Value) -> Value {
+    if !folded {
+        v
+    } else {
+        match one(v) {
+            Value::Missing | Value::List(_) => Value::Missing,
+            x => Value::Str(unicode_lower(group_text(as_text(x)), true)),
+        }
+    }
+}
+
 /// The same of the values a script computed: the source, and then what is looked
-/// for. With `~` both are put in lower case, every letter of them. In a script
-/// `stringContains(s, "")` is false, though `startsWith` and `endsWith` find an
-/// empty text.
+/// for. With `~` both are put in lower case. In a script `stringContains(s, t)`
+/// is false where `t` is empty, though `startsWith` and `endsWith` find an empty
+/// text: over `{s:"abc",t:"b"}`, `{s:"a",t:""}`, Elasticsearch 9.5.6 finds only
+/// the first. A missing value is found nowhere, as the test says. Other kinds of
+/// values than texts are refused by Elasticsearch, and stand as the test has
+/// them.
 pub open spec fn script_holds(q: Asked, name: Text, folded: bool, given: Seq<Value>) -> bool {
-    if given.len() < 2 || some_missing(given) {
+    if given.len() < 2 {
         false
     } else if name == "cidrMatch"@ {
         in_one_of(q.env, q.own, given[0], given.skip(1).map_values(|v: Value| as_text(v)->0), true)
     } else if given.len() == 2 && (name == "startsWith"@ || name == "endsWith"@ || name
         == "stringContains"@) {
-        match (given[0], given[1]) {
-            (Value::Str(s), Value::Str(t)) => {
-                let (s, t) = (lowered_where(folded, s), lowered_where(folded, t));
-                if name == "startsWith"@ {
-                    starts(s, t)
-                } else if name == "endsWith"@ {
-                    ends(s, t)
-                } else {
-                    t.len() > 0 && contains(s, t)
-                }
-            },
-            _ => false,
+        let s = compared_in_script(folded, given[0]);
+        let t = compared_in_script(folded, given[1]);
+        if name == "startsWith"@ {
+            test_says(q, Op::Prefix, s, t)
+        } else if name == "endsWith"@ {
+            test_says(q, Op::Suffix, s, t)
+        } else {
+            test_says(q, Op::Contains, s, t) && !test_says(
+                q,
+                Op::Eq,
+                given[1],
+                Value::Str(Seq::empty()),
+            )
         }
     } else {
         says_so(q.env, boxed_name(name, folded), given)

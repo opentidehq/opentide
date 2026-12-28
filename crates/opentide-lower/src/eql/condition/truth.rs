@@ -275,6 +275,10 @@ impl Lower<'_> {
                     && other.says == Says::Bool(whether) && answers(w, of, at, answer(q, whole, *node))
                     ==> answers(w, r, at, of_condition(q, whole, old(self).asking, *node, sign_of(negate), other)),
     )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "only the proof reads it")
+    )]
     fn and_bool(&mut self, node: &Expr, of: Cond, whether: bool, negate: bool) -> Cond {
         proof_decl! { let ghost s = of; }
         let held = if whether == negate {

@@ -381,44 +381,79 @@ pub(super) enum Nulls {
     Field(String),
 }
 
-/// The `null` in a computation of numbers.
+/// The `null` in a computation of numbers, or the optional field of one.
 #[verus_spec(r =>
     ensures
-        r is Literal <==> anywhere(*node, is_math()) && meaning::conditions::has_null(*node),
-        r matches Nulls::Field(name) ==> anywhere(*node, is_math())
+        r is Literal <==> meaning::conditions::run_with_null(*node),
+        r is Field <==> meaning::conditions::optional_among(*node),
+        r matches Nulls::Field(name) ==> anywhere(*node, meaning::conditions::runs())
             && !meaning::conditions::has_null(*node) && anywhere(*node, written_as(name@, true))
             && exists|other: Seq<char>| other != name@ && #[trigger] anywhere(*node, named(other)),
 )]
 pub(super) fn nulls_in(node: &Expr) -> Nulls {
-    if !has_math(node) {
+    if !has_run(node) {
         return Nulls::None;
     }
     if has_null(node) {
         return Nulls::Literal;
     }
     let fields = fields_in(node);
-    if fields.len() < 2 {
+    let two = fields.len() >= 2;
+    proof! { lemma_two_names(*node, fields@); }
+    if !two {
         return Nulls::None;
     }
+    match optional_name(node) {
+        Some(name) => {
+            proof! { lemma_another(*node, name@); }
+            Nulls::Field(name)
+        }
+        None => Nulls::None,
+    }
+}
+
+/// The name of an optional field it reads, where it reads one.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(name) => anywhere(*node, written_as(name@, true)) && anywhere(*node, meaning::conditions::optionals()),
+            None => !anywhere(*node, meaning::conditions::optionals()),
+        },
+    decreases node,
+)]
+fn optional_name(node: &Expr) -> Option<String> {
+    if let Says::Field {
+        name,
+        optional: true,
+    } = &node.says
+    {
+        return Some(name.clone());
+    }
+    let parts = node.parts();
+    proof! { lemma_parts_smaller(*node); }
     let mut n = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            n <= fields@.len(),
-            fields@.len() >= 2,
-            anywhere(*node, is_math()),
-            !meaning::conditions::has_null(*node),
-            read_from(*node, fields@),
-        decreases fields@.len() - n,
+            n <= parts@.len(),
+            parts@.len() == parts_of(*node).len(),
+            !meaning::conditions::optionals()(*node),
+            forall|i: int| 0 <= i < parts@.len() ==> *#[trigger] parts@[i] == parts_of(*node)[i],
+            forall|i: int| 0 <= i < parts_of(*node).len() ==> is_smaller_than(#[trigger] parts_of(*node)[i], *node),
+            forall|i: int| 0 <= i < n ==> !anywhere(#[trigger] parts_of(*node)[i], meaning::conditions::optionals()),
+        decreases parts@.len() - n,
     ))]
-    while n < fields.len() {
-        if fields[n].1 {
-            let name = fields[n].0.clone();
-            proof! { lemma_another(*node, fields@, n as int); }
-            return Nulls::Field(name);
+    while n < parts.len() {
+        proof! { assert(is_smaller_than(parts_of(*node)[n as int], *node)); }
+        if let Some(name) = optional_name(parts[n]) {
+            proof! {
+                assert(anywhere(parts_of(*node)[n as int], written_as(name@, true)));
+                assert(anywhere(parts_of(*node)[n as int], meaning::conditions::optionals()));
+            }
+            return Some(name);
         }
         n += 1;
     }
-    Nulls::None
+    None
 }
 
 /// Whether a pattern is nothing but `*`.
@@ -621,15 +656,17 @@ pub(super) fn is_remainder(node: &Expr) -> bool {
     }
 }
 
-/// Whether it computes with numbers, in a run.
+/// Whether it computes with numbers: in a run, or by a function of arithmetic.
 #[verus_spec(r =>
     ensures
-        r == anywhere(*node, is_math()),
+        r == anywhere(*node, meaning::conditions::runs()),
     decreases node,
 )]
-fn has_math(node: &Expr) -> bool {
-    if matches!(node.says, Says::Math(..)) {
-        return true;
+pub(super) fn has_run(node: &Expr) -> bool {
+    match &node.says {
+        Says::Math(..) => return true,
+        Says::Call { name, .. } if is_arithmetic(name) => return true,
+        _ => {}
     }
     let parts = node.parts();
     proof! { lemma_parts_smaller(*node); }
@@ -638,15 +675,16 @@ fn has_math(node: &Expr) -> bool {
         invariant
             n <= parts@.len(),
             parts@.len() == parts_of(*node).len(),
+            !meaning::conditions::is_run(*node),
             forall|i: int| 0 <= i < parts@.len() ==> *#[trigger] parts@[i] == parts_of(*node)[i],
             forall|i: int| 0 <= i < parts_of(*node).len() ==> is_smaller_than(#[trigger] parts_of(*node)[i], *node),
-            forall|i: int| 0 <= i < n ==> !anywhere(#[trigger] parts_of(*node)[i], is_math()),
+            forall|i: int| 0 <= i < n ==> !anywhere(#[trigger] parts_of(*node)[i], meaning::conditions::runs()),
         decreases parts@.len() - n,
     ))]
     while n < parts.len() {
         proof! { assert(is_smaller_than(parts_of(*node)[n as int], *node)); }
-        if has_math(parts[n]) {
-            proof! { assert(anywhere(parts_of(*node)[n as int], is_math())); }
+        if has_run(parts[n]) {
+            proof! { assert(anywhere(parts_of(*node)[n as int], meaning::conditions::runs())); }
             return true;
         }
         n += 1;
@@ -806,11 +844,6 @@ proof fn lemma_digits_alone(s: Seq<char>)
     }
 }
 
-/// Whether it is a run of arithmetic.
-pub(super) open(super) spec fn is_math() -> spec_fn(Expr) -> bool {
-    |x: Expr| x.says is Math
-}
-
 /// Whether it is a field that is not optional, or one without a name.
 pub(super) open(super) spec fn is_sure() -> spec_fn(Expr) -> bool {
     |x: Expr|
@@ -876,6 +909,93 @@ proof fn null_before_ends(of: Expr) {
     lemma_parts_smaller(of);
 }
 
+/// The planner's `null` is the one before any event is read.
+pub(super) proof fn lemma_planned_null(of: Expr)
+    ensures
+        null_before(of) == meaning::conditions::planned_null(of),
+    decreases of,
+{
+    lemma_parts_smaller(of);
+    assert forall|i: int| 0 <= i < parts_of(of).len() implies null_before(
+        #[trigger] parts_of(of)[i],
+    ) == meaning::conditions::planned_null(parts_of(of)[i]) by {
+        lemma_planned_null(parts_of(of)[i]);
+    }
+}
+
+/// The word `null` is planned as `null`, and no other literal is.
+pub(super) proof fn lemma_null_written(of: Expr)
+    ensures
+        literal_in(of) matches Some(w) ==> (meaning::conditions::planned_null(of) <==> w is Null),
+        literal_in(of) matches Some(w) ==> (w is Null <==> of.says is Null),
+    decreases of,
+{
+    lemma_parts_smaller(of);
+    if let Says::Signed { of: x, .. } = of.says {
+        assert(parts_of(of) =~= seq![*x]);
+        lemma_null_written(*x);
+    }
+}
+
+/// What names no field reads none that is mapped.
+pub(super) proof fn lemma_no_field(q: Asked, of: Expr)
+    requires
+        !names_a_field(of),
+    ensures
+        !mapped_in(q, of),
+        !meaning::conditions::optional_beside(q, of),
+{
+    let mapped = |x: Expr|
+        match x.says {
+            Says::Field { name, optional } => !optional || is_mapped(q, name@),
+            Says::Unnamed(_) => true,
+            _ => false,
+        };
+    assert forall|x: Expr| #[trigger] mapped(x) implies names_a_field(x) by {
+        lemma_names(x);
+    }
+    if mapped_in(q, of) {
+        lemma_anywhere_names(of, mapped);
+    }
+    let beside = |x: Expr|
+        meaning::conditions::is_run(x) && meaning::conditions::unmapped_in(q, x) && mapped_in(q, x);
+    assert forall|x: Expr| #[trigger] beside(x) implies names_a_field(x) by {
+        lemma_anywhere_names(x, mapped);
+    }
+    if anywhere(of, beside) {
+        lemma_anywhere_names(of, beside);
+    }
+}
+
+/// What has a part that names a field names one.
+pub(super) proof fn lemma_anywhere_names(of: Expr, test: spec_fn(Expr) -> bool)
+    requires
+        anywhere(of, test),
+        forall|x: Expr| #[trigger] test(x) ==> names_a_field(x),
+    ensures
+        names_a_field(of),
+    decreases of,
+{
+    lemma_parts_smaller(of);
+    lemma_names(of);
+    if !test(of) {
+        let i = choose|i: int|
+            0 <= i < parts_of(of).len() && anywhere(#[trigger] parts_of(of)[i], test);
+        lemma_anywhere_names(parts_of(of)[i], test);
+    }
+}
+
+/// Where a part is so by one test, it is so by a weaker one.
+pub(super) proof fn lemma_more(of: Expr, test: spec_fn(Expr) -> bool, more: spec_fn(Expr) -> bool)
+    requires
+        anywhere(of, test),
+        forall|x: Expr| #[trigger] test(x) ==> more(x),
+    ensures
+        anywhere(of, more),
+{
+    lemma_anywhere_more(of, test, more);
+}
+
 // Fields ---------------------------------------------------------------------
 proof fn lemma_anywhere_more(of: Expr, test: spec_fn(Expr) -> bool, more: spec_fn(Expr) -> bool)
     requires
@@ -893,7 +1013,7 @@ proof fn lemma_anywhere_more(of: Expr, test: spec_fn(Expr) -> bool, more: spec_f
     }
 }
 
-proof fn lemma_some_names(of: Seq<Expr>)
+pub(super) proof fn lemma_some_names(of: Seq<Expr>)
     ensures
         some_names(of) <==> exists|i: int| 0 <= i < of.len() && names_a_field(#[trigger] of[i]),
     decreases of.len(),
@@ -1097,29 +1217,66 @@ proof fn lemma_mapped_name(q: Asked, of: Expr)
     }
 }
 
-proof fn lemma_another(of: Expr, all: Seq<(String, bool)>, n: int)
+proof fn lemma_another(of: Expr, name: Seq<char>)
+    requires
+        meaning::conditions::two_names(of),
+    ensures
+        exists|other: Seq<char>| other != name && #[trigger] anywhere(of, named(other)),
+{
+    let (a, b) = choose|a: Seq<char>, b: Seq<char>|
+        a != b && #[trigger] anywhere(of, meaning::conditions::named_by(a)) && #[trigger] anywhere(
+            of,
+            meaning::conditions::named_by(b),
+        );
+    lemma_named_by(of, a);
+    lemma_named_by(of, b);
+    if a != name {
+        assert(anywhere(of, named(a)));
+    } else {
+        assert(anywhere(of, named(b)));
+    }
+}
+
+/// The meaning's test of a name is that of the fields listed.
+proof fn lemma_named_by(of: Expr, name: Seq<char>)
+    ensures
+        anywhere(of, meaning::conditions::named_by(name)) == anywhere(of, named(name)),
+{
+    if anywhere(of, meaning::conditions::named_by(name)) {
+        lemma_anywhere_more(of, meaning::conditions::named_by(name), named(name));
+    }
+    if anywhere(of, named(name)) {
+        lemma_anywhere_more(of, named(name), meaning::conditions::named_by(name));
+    }
+}
+
+/// Two names are read exactly when two fields are listed.
+proof fn lemma_two_names(of: Expr, all: Seq<(String, bool)>)
     requires
         read_from(of, all),
-        all.len() >= 2,
-        0 <= n < all.len(),
-        all[n].1,
+        forall|name: Seq<char>| #[trigger] anywhere(of, named(name)) ==> listed(all, name),
     ensures
-        anywhere(of, written_as(all[n].0@, true)),
-        exists|other: Seq<char>| other != all[n].0@ && #[trigger] anywhere(of, named(other)),
+        meaning::conditions::two_names(of) == (all.len() >= 2),
 {
-    assert(anywhere(of, written_as(all[n].0@, all[n].1)));
-    let m: int = if n == 0 {
-        1
-    } else {
-        0
-    };
-    let other = all[m].0@;
-    assert(anywhere(of, written_as(all[m].0@, all[m].1)));
-    lemma_anywhere_more(of, written_as(other, all[m].1), named(other));
-    if m < n {
-        assert(all[m].0@ != all[n].0@);
-    } else {
-        assert(all[n].0@ != all[m].0@);
+    if all.len() >= 2 {
+        let (a, b) = (all[0].0@, all[1].0@);
+        assert(anywhere(of, written_as(all[0].0@, all[0].1)));
+        assert(anywhere(of, written_as(all[1].0@, all[1].1)));
+        lemma_anywhere_more(of, written_as(a, all[0].1), named(a));
+        lemma_anywhere_more(of, written_as(b, all[1].1), named(b));
+        lemma_named_by(of, a);
+        lemma_named_by(of, b);
+        assert(a != b);
+    }
+    if meaning::conditions::two_names(of) {
+        let (a, b) = choose|a: Seq<char>, b: Seq<char>|
+            a != b && #[trigger] anywhere(of, meaning::conditions::named_by(a))
+                && #[trigger] anywhere(of, meaning::conditions::named_by(b));
+        lemma_named_by(of, a);
+        lemma_named_by(of, b);
+        let i = choose|i: int| 0 <= i < all.len() && (#[trigger] all[i]).0@ == a;
+        let j = choose|j: int| 0 <= j < all.len() && (#[trigger] all[j]).0@ == b;
+        assert(i != j);
     }
 }
 

@@ -2700,7 +2700,7 @@ spec fn row_value(e: Env, name: Seq<char>, values: Seq<Value>) -> Value {
 }
 
 /// A call with an option has only the keys of terms.
-proof fn lemma_plain_with(
+pub(super) proof fn lemma_plain_with(
     j: formal::Json,
     name: Seq<char>,
     args: formal::Json,
@@ -7784,6 +7784,144 @@ impl Lower<'_> {
     }
 }
 
+#[verus_verify]
+impl Lower<'_> {
+    /// Every argument of a call as a value, none of them as a place.
+    #[verus_spec(r =>
+        requires
+            !old(self).reads.places,
+        ensures
+            went_on(*old(self), *final(self), all_reads(args@)),
+            r@.len() == args@.len(),
+            values_read(*old(self), *final(self), args@, r@),
+    )]
+    pub(super) fn values(&mut self, args: &[Expr]) -> Vec<Val> {
+        proof_decl! { let ghost start = *self; }
+        let mut given: Vec<Val> = Vec::new();
+        proof! { lemma_args_none(start, args@, args@.len()); }
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= args@.len(),
+                given@.len() == n,
+                start == *old(self),
+                !start.reads.places,
+                args_done(start, *self, args@, given@, args@.len()),
+            decreases args@.len() - n,
+        ))]
+        while n < args.len() {
+            proof_decl! { let ghost before = *self; }
+            let val = self.value(&args[n]);
+            proof! {
+                lemma_args_more(start, before, before, *self, *self, args@, given@, val, args@.len());
+            }
+            given.push(val);
+            n += 1;
+        }
+        proof! { assert(args@.take(args@.len() as int) =~= args@); }
+        given
+    }
+}
+
+verus! {
+
+/// Whether a script has read every argument of a call since `old`.
+pub(super) closed spec fn values_read(
+    old: Lower,
+    new: Lower,
+    args: Seq<Expr>,
+    given: Seq<Val>,
+) -> bool {
+    given.len() == args.len() && args_done(old, new, args, given, args.len())
+}
+
+/// What has been read of the arguments is written as terms are.
+pub(super) proof fn lemma_read_plainly(old: Lower, new: Lower, args: Seq<Expr>, given: Seq<Val>)
+    requires
+        values_read(old, new, args, given),
+    ensures
+        forall|i: int| 0 <= i < given.len() ==> plainly((#[trigger] given[i]).term.formal()),
+{
+}
+
+/// A predicate that says `hold` of the values of the arguments says, over the
+/// names of the script, what `hold` is true of.
+pub(super) proof fn lemma_values_ran(
+    old: Lower,
+    new: Lower,
+    args: Seq<Expr>,
+    given: Seq<Val>,
+    q: Asked,
+    w: World,
+    at: Scope,
+    holds: Predicate,
+    hold: spec_fn(Seq<Value>) -> bool,
+)
+    requires
+        values_read(old, new, args, given),
+        old.reads.script matches Some(before) && before@.len() == 0,
+        old.fits(q, w, at),
+        forall|here: Scope, picks: Seq<Value>|
+            #![trigger each_worth(w, terms_of(given), here, all_worked(q, args, picks))]
+            here.row == at.row && each_worth(w, terms_of(given), here, all_worked(q, args, picks))
+                && !some_argument_stops(q, args, picks, false, args.len()) ==> true_when(
+                w,
+                holds,
+                here,
+                hold(picks),
+            ),
+        forall|picks: Seq<Value>| #[trigger]
+            hold(picks) ==> !some_argument_stops(q, args, picks, false, args.len()),
+    ensures
+        new.reads.script matches Some(after) && chain::of_fields(q, at, after@, all_reads(args))
+            && chain::answers(q, w, at, after@, all_reads(args), holds, hold),
+{
+    let fields = all_reads(args);
+    let n = args.len() as int;
+    assert(args.take(n) =~= args);
+    let after = new.reads.script->0@;
+    let empty = Seq::<Bound>::empty();
+    assert(old.reads.script->0@ =~= empty);
+    assert(after.take(0) =~= empty);
+    assert(chain::columns(empty) =~= Seq::<Seq<char>>::empty());
+    assert(chain::columns(after) =~= columns_of(renamed(old.renamed), fields));
+    assert(chain::of_fields(q, at, after, fields));
+    let runs = args_runs(args, n, false, args.len());
+    let fact = args_come(args, n, terms_of(given), false, args.len());
+    assert(chain::readable(after) ==> forall|picks: Seq<Value>, here: Scope| #[trigger]
+        chain::named(w, at, after, picks, here) ==> true_when(w, holds, here, hold(picks))) by {
+        if chain::readable(after) {
+            assert forall|picks: Seq<Value>, here: Scope| #[trigger]
+                chain::named(w, at, after, picks, here) implies true_when(
+                w,
+                holds,
+                here,
+                hold(picks),
+            ) by {
+                chain::lemma_named(w, at, after, picks, here);
+                assert(after.take(after.len() as int) =~= after);
+                assert(picks.subrange(0, fields.len() as int) =~= picks);
+                assert(fact(q, w, here, picks));
+            }
+        }
+    }
+    assert(chain::readable(after) ==> forall|picks: Seq<Value>| #[trigger]
+        are_picks(q, fields, picks) && hold(picks) ==> exists|here: Scope| #[trigger]
+            chain::named(w, at, after, picks, here)) by {
+        if chain::readable(after) {
+            assert forall|picks: Seq<Value>| #[trigger]
+                are_picks(q, fields, picks) && hold(picks) implies exists|here: Scope| #[trigger]
+                chain::named(w, at, after, picks, here) by {
+                assert(chain::named(w, at, empty, Seq::empty(), at));
+                assert(runs(q, picks));
+                assert(Seq::<Value>::empty() + picks =~= picks);
+            }
+        }
+    }
+    assert(chain::sound(w, at, empty));
+}
+
+} // verus!
 verus! {
 
 // The arguments of a call ----------------------------------------------------
@@ -8411,7 +8549,7 @@ proof fn lemma_two_names(q: Asked, args: Seq<Expr>)
 }
 
 /// The values of the arguments before the last, and then its own.
-proof fn lemma_all_worked_step(q: Asked, of: Seq<Expr>, p: Seq<Value>)
+pub(super) proof fn lemma_all_worked_step(q: Asked, of: Seq<Expr>, p: Seq<Value>)
     requires
         of.len() > 0,
     ensures
@@ -8424,7 +8562,7 @@ proof fn lemma_all_worked_step(q: Asked, of: Seq<Expr>, p: Seq<Value>)
 }
 
 /// The values of two arguments, each from its own picks.
-proof fn lemma_two_values(q: Asked, args: Seq<Expr>, p: Seq<Value>)
+pub(super) proof fn lemma_two_values(q: Asked, args: Seq<Expr>, p: Seq<Value>)
     requires
         args.len() == 2,
     ensures
