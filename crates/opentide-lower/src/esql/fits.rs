@@ -566,8 +566,12 @@ pub(super) uninterp spec fn seen_contradiction(parts: Seq<Expr>) -> bool;
 /// What `shares` says of a part of an `OR` with these parts.
 pub(super) uninterp spec fn seen_shares(part: Expr, parts: Seq<Expr>) -> bool;
 
+/// What `constant` reads of a condition of literals.
+pub(super) uninterp spec fn seen_constant(of: Expr, to: bool) -> bool;
+
 /// Whether the lowering sees of a condition that it is worked out to `to`
-/// before a row is read (`settled`): of `true`, `false` and the connectives.
+/// before a row is read (`settled`): of `true`, `false`, the connectives and
+/// what `constant` reads.
 pub(super) open spec fn seen_settled(of: Expr, to: bool) -> bool
     decreases of,
 {
@@ -585,7 +589,7 @@ pub(super) open spec fn seen_settled(of: Expr, to: bool) -> bool
         } else {
             forall|i: int| 0 <= i < parts@.len() ==> seen_settled(#[trigger] parts@[i], false)
         },
-        _ => false,
+        _ => seen_constant(of, to),
     }
 }
 

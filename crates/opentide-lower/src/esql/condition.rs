@@ -9,6 +9,7 @@ use std::net::{IpAddr, Ipv6Addr};
 use opentide_esql::reading::{Compare, Expr, Says, Sign};
 use opentide_mir::Kind as Is;
 
+use super::cased::is_plain;
 use super::compared::{boolean_written, equal};
 #[cfg(verus_keep_ghost)]
 use super::condition_proof::{
@@ -21,8 +22,8 @@ use super::condition_proof::{
 use super::expr::{Lower, Stands};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    cols_of, const_agrees, keeps, proved, seen_contradiction, seen_null, seen_settled, seen_shares,
-    truth_of,
+    cols_of, const_agrees, keeps, proved, seen_constant, seen_contradiction, seen_null,
+    seen_settled, seen_shares, truth_of,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning;
@@ -399,7 +400,8 @@ impl Lower<'_> {
     }
 
     /// Whether a condition is worked out to `to` before a row is read, as far as
-    /// that is seen of `true`, `false` and the connectives.
+    /// that is seen of `true`, `false`, the connectives, and what [`Self::constant`]
+    /// reads of literals.
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
@@ -413,7 +415,91 @@ impl Lower<'_> {
             Says::All(parts) => self.contradict(parts) || self.some_settled(parts, false),
             Says::Any(parts) if to => self.some_settled(parts, true),
             Says::Any(parts) => self.all_settled(parts, false),
-            _ => false,
+            _ => self.constant_is(of, to),
+        }
+    }
+
+    /// Whether [`Self::constant`] reads `to`.
+    // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r == seen_constant(*of, to),
+    )]
+    fn constant_is(&self, of: &Expr, to: bool) -> bool {
+        self.constant(of) == Some(to)
+    }
+
+    /// What a comparison, an `IN`, an `IS NULL` or a `LIKE` of literals gives.
+    /// `None` for anything else, for null, and for what is not read here.
+    // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn constant(&self, of: &Expr) -> Option<bool> {
+        match &of.says {
+            Says::Compare(operator, left, right) => {
+                let order = self.literal_order(left, right)?;
+                Some(match operator {
+                    Compare::Eq => order.is_eq(),
+                    Compare::Ne => order.is_ne(),
+                    Compare::Lt => order.is_lt(),
+                    Compare::Le => order.is_le(),
+                    Compare::Gt => order.is_gt(),
+                    Compare::Ge => order.is_ge(),
+                })
+            }
+            Says::In(left, negated, values) => {
+                let mut every_read = true;
+                for value in values {
+                    match self.literal_order(left, value) {
+                        Some(Ordering::Equal) => return Some(!negated),
+                        Some(_) => {}
+                        None => every_read = false,
+                    }
+                }
+                every_read.then_some(*negated)
+            }
+            Says::IsNull(operand, not) => {
+                if self.always_null(operand) {
+                    Some(!not)
+                } else {
+                    (self.literal_order(operand, operand) == Some(Ordering::Equal)).then_some(*not)
+                }
+            }
+            Says::Like(like) => {
+                let says = self.string(&like.of)?;
+                let mut matched = false;
+                for pattern in &like.patterns {
+                    // A pattern of plain characters matches itself alone.
+                    let pattern = self.string(pattern)?;
+                    if !is_plain(&pattern, like.is_regex) {
+                        return None;
+                    }
+                    matched = matched || pattern == says;
+                }
+                Some(matched != like.is_not)
+            }
+            _ => None,
+        }
+    }
+
+    /// How one literal stands to another: two texts, two numbers, or two
+    /// booleans, a text beside a boolean being one.
+    // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn literal_order(&self, left: &Expr, right: &Expr) -> Option<Ordering> {
+        let boolean = |of: &Expr| match &of.says {
+            Says::Bool(of) => Some(*of),
+            _ => None,
+        };
+        let true_text = |text: String| text.eq_ignore_ascii_case("true");
+        match (self.string(left), self.string(right)) {
+            (Some(left), Some(right)) => Some(left.cmp(&right)),
+            (Some(left), None) => Some(true_text(left).cmp(&boolean(right)?)),
+            (None, Some(right)) => Some(boolean(left)?.cmp(&true_text(right))),
+            (None, None) => match boolean(left) {
+                Some(left) => Some(left.cmp(&boolean(right)?)),
+                None => number_of(left)?.partial_cmp(&number_of(right)?),
+            },
         }
     }
 
