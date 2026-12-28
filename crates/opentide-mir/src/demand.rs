@@ -23,7 +23,8 @@ use opentide_semantics::words::JoinKind;
 
 use crate::asked::{Asked, append};
 #[cfg(verus_keep_ghost)]
-use crate::asked::{asked_of, lists};
+use crate::asked::{asked_of, lemma_names, lists};
+use crate::going::copied;
 use crate::indexed::once;
 use crate::module::*;
 use crate::part::{Own, Part, parts};
@@ -489,8 +490,20 @@ fn names_made(aggs: &Vec<Aggregate>) -> Vec<String> {
         asked_of(r) == asked_of(*of),
 )]
 pub(crate) fn same(of: &Asked) -> Asked {
-    proof! { assert(asked_of(*of).and(Columns::none()).names =~= asked_of(*of).names); }
-    of.and(&Asked::none())
+    let r = Asked {
+        but: of.but,
+        names: copied(&of.names),
+        whole: of.whole,
+    };
+    proof! {
+        assert forall|c: Seq<char>| #[trigger] lists(r.names@, c) == lists(of.names@, c) by {
+            lemma_names(r.names);
+            lemma_names(of.names);
+            assert(names_of(r.names).contains(c) == names_of(of.names).contains(c));
+        }
+        assert(asked_of(r).names =~= asked_of(*of).names);
+    }
+    r
 }
 
 /// Some columns but those with some names, which a set has too.

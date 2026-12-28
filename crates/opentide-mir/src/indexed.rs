@@ -116,6 +116,59 @@ pub(crate) fn indexed(of: &Vec<String>) -> Vec<usize> {
     at
 }
 
+/// The first place in the order whose text is not before a name, found by
+/// halving.
+#[verus_spec(r =>
+    requires
+        indexes(at@, of@),
+    ensures
+        r <= at@.len(),
+        forall|k: int| 0 <= k < r ==> texts(of@[#[trigger] at@[k] as int]@, name@) is Before,
+        forall|k: int| r <= k < at@.len() ==> !(texts(of@[#[trigger] at@[k] as int]@, name@) is Before),
+)]
+fn lower(of: &Vec<String>, at: &Vec<usize>, name: &str) -> usize {
+    let mut low: usize = 0;
+    let mut high: usize = at.len();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            indexes(at@, of@),
+            low <= high <= at@.len(),
+            forall|k: int| 0 <= k < low ==> texts(of@[#[trigger] at@[k] as int]@, name@) is Before,
+            forall|k: int| high <= k < at@.len() ==> !(texts(of@[#[trigger] at@[k] as int]@, name@) is Before),
+        decreases high - low,
+    ))]
+    while low < high {
+        let middle = low + (high - low) / 2;
+        let here = at[middle];
+        let found = compare(of[here].as_str(), name);
+        proof_decl! { let ghost there = of@[here as int]@; }
+        if matches!(found, Ordering::Less) {
+            proof! {
+                assert forall|k: int| 0 <= k < middle implies texts(
+                    of@[#[trigger] at@[k] as int]@,
+                    name@,
+                ) is Before by {
+                    lemma_texts_chain(of@[at@[k] as int]@, there, name@);
+                }
+            }
+            low = middle + 1;
+        } else {
+            proof! {
+                assert forall|k: int| middle < k < at@.len() implies !(texts(
+                    of@[#[trigger] at@[k] as int]@,
+                    name@,
+                ) is Before) by {
+                    let other = of@[at@[k] as int]@;
+                    lemma_texts_chain(there, other, name@);
+                    lemma_texts_turn(there, other);
+                }
+            }
+            high = middle;
+        }
+    }
+    low
+}
+
 /// Whether a list has a name, by halving its texts in order.
 #[verus_spec(r =>
     requires
@@ -124,66 +177,80 @@ pub(crate) fn indexed(of: &Vec<String>) -> Vec<usize> {
         r == lists(of@, name@),
 )]
 pub(crate) fn has_indexed(of: &Vec<String>, at: &Vec<usize>, name: &str) -> bool {
-    let mut low: usize = 0;
-    let mut high: usize = at.len();
+    first_indexed(of, at, name).is_some()
+}
+
+/// Where a name stands first in a list, found by halving its texts in order:
+/// those that are the name stand together there.
+#[verus_spec(r =>
+    requires
+        indexes(at@, of@),
+    ensures
+        r matches Some(i) ==> i < of@.len() && of@[i as int]@ == name@
+            && forall|j: int| 0 <= j < i ==> (#[trigger] of@[j])@ != name@,
+        r is None ==> !lists(of@, name@),
+)]
+pub(crate) fn first_indexed(of: &Vec<String>, at: &Vec<usize>, name: &str) -> Option<usize> {
+    let from = lower(of, at, name);
+    let mut k: usize = from;
+    let mut first: Option<usize> = None;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             indexes(at@, of@),
-            low <= high <= at@.len(),
-            forall|k: int| 0 <= k < low ==> texts(of@[#[trigger] at@[k] as int]@, name@) is Before,
-            forall|k: int| high <= k < at@.len() ==> texts(of@[#[trigger] at@[k] as int]@, name@) is After,
-        decreases high - low,
+            from <= k <= at@.len(),
+            forall|l: int| 0 <= l < from ==> texts(of@[#[trigger] at@[l] as int]@, name@) is Before,
+            forall|l: int| from <= l < at@.len() ==> !(texts(of@[#[trigger] at@[l] as int]@, name@) is Before),
+            first matches Some(i) ==> i < of@.len() && of@[i as int]@ == name@,
+            first matches Some(i) ==> forall|l: int| from <= l < k ==> i <= #[trigger] at@[l],
+            first is None ==> k == from,
+        invariant_except_break
+            forall|l: int| from <= l < k ==> of@[#[trigger] at@[l] as int]@ == name@,
+        ensures
+            forall|l: int| from <= l < at@.len() && of@[#[trigger] at@[l] as int]@ == name@ ==> l < k,
+        decreases at@.len() - k,
     ))]
-    while low < high {
-        let middle = low + (high - low) / 2;
-        let here = at[middle];
-        let found = compare(of[here].as_str(), name);
-        proof_decl! { let ghost there = of@[here as int]@; }
-        match found {
-            Ordering::Equal => {
-                proof! {
-                    lemma_tied(there, name@);
-                    assert(of@[here as int]@ == name@);
-                }
-                return true;
-            }
-            Ordering::Less => {
-                proof! {
-                    assert forall|k: int| 0 <= k < middle implies texts(
-                        of@[#[trigger] at@[k] as int]@,
-                        name@,
-                    ) is Before by {
-                        lemma_texts_chain(of@[at@[k] as int]@, there, name@);
-                    }
-                }
-                low = middle + 1;
-            }
-            Ordering::Greater => {
-                proof! {
-                    assert forall|k: int| middle < k < at@.len() implies texts(
-                        of@[#[trigger] at@[k] as int]@,
-                        name@,
-                    ) is After by {
-                        let other = of@[at@[k] as int]@;
+    while k < at.len() {
+        let here = at[k];
+        if !matches!(compare(of[here].as_str(), name), Ordering::Equal) {
+            proof! {
+                lemma_tied(of@[here as int]@, name@);
+                assert forall|l: int| from <= l < at@.len() && of@[#[trigger] at@[l] as int]@ == name@
+                    implies l < k by {
+                    if l > k {
+                        let (there, other) = (of@[here as int]@, of@[at@[l] as int]@);
+                        lemma_tied(other, name@);
                         lemma_texts_turn(there, name@);
-                        lemma_texts_turn(other, name@);
-                        lemma_texts_chain(name@, there, other);
+                        lemma_texts_chain(there, other, name@);
+                    } else if l == k {
+                        lemma_tied(name@, name@);
                     }
                 }
-                high = middle;
             }
+            break;
         }
+        proof! { lemma_tied(of@[here as int]@, name@); }
+        first = match first {
+            Some(i) if i < here => Some(i),
+            _ => Some(here),
+        };
+        k += 1;
     }
     proof! {
-        if lists(of@, name@) {
-            let i = choose|i: int| 0 <= i < of@.len() && (#[trigger] of@[i])@ == name@;
+        assert forall|j: int| 0 <= j < of@.len() && (#[trigger] of@[j])@ == name@ implies (first matches Some(i) && i <= j) by {
             assert(of@.len() == of.len());
-            assert(at@.contains(i as usize));
-            let k = choose|k: int| 0 <= k < at@.len() && at@[k] == i as usize;
+            assert(at@.contains(j as usize));
+            let l = choose|l: int| 0 <= l < at@.len() && at@[l] == j as usize;
             lemma_tied(name@, name@);
+            assert(of@[at@[l] as int]@ == name@);
+            assert(from <= l);
+            assert(l < k);
+        }
+        if lists(of@, name@) {
+            let j = choose|j: int| 0 <= j < of@.len() && (#[trigger] of@[j])@ == name@;
+            assert(first is Some);
         }
     }
-    false
+    first
 }
 
 /// The same names, each once, in order.
