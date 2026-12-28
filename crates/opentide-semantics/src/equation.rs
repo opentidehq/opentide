@@ -7,7 +7,7 @@ use vstd::prelude::*;
 
 use crate::env::*;
 #[cfg(verus_keep_ghost)]
-use crate::keys::{By, KeyedBy, Sets};
+use crate::keys::{By, KeyedBy, Sets, set};
 use crate::keys::{Reads, Says};
 use crate::meaning::World;
 #[cfg(verus_keep_ghost)]
