@@ -3400,6 +3400,21 @@ proof fn case_stats_over_constant(
     assert(over_constant(t, gives));
 }
 
+/// `VALUES(5)` and `TOP(5, 2)` empty their `STATS`; `TOP(5, 1)` does not.
+proof fn case_constants_empty(t: Told, of: Expr, c: Call, limit: Value)
+    requires
+        of.says == Says::Call(c),
+        c.kind is Aggregate,
+        c.args@.len() > 1,
+        c.args@[0].says is Number,
+        constant(t, c.args@[1]) == limit,
+    ensures
+        c.name@ == "values"@ ==> empties(t, of),
+        c.name@ == "top"@ && limit == Value::Int(2) ==> empties(t, of),
+        c.name@ == "top"@ && limit == Value::Int(1) ==> !empties(t, of),
+{
+}
+
 /// An aggregate of a field, or of a null as it is written, empties nothing.
 proof fn case_nothing_empties(t: Told, of: Expr, c: Call)
     requires
