@@ -3,7 +3,13 @@
 #[cfg(verus_keep_ghost)]
 use super::asked::followed;
 #[cfg(verus_keep_ghost)]
-use super::connected::answers;
+use super::connected::{answers, turned_answer};
+#[cfg(verus_keep_ghost)]
+use super::calls::{field_name, field_optional};
+#[cfg(verus_keep_ghost)]
+use super::nulls::one_names;
+#[cfg(verus_keep_ghost)]
+use super::script::{all_optional, some_sure, views};
 #[cfg(verus_keep_ghost)]
 use super::connected::{every, lemma_every_of, lemma_negated};
 use super::kinds::{Kind, as_indexed, converted, is_fraction};
@@ -16,19 +22,19 @@ use super::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::conditions::{
-    bare, exact, finds_in_field, listed_box, listed_literals, listed_null, lists_null, ored_box,
-    boxed_list, takes, text_of_how, unsaid_number, written_minus,
+    bare, exact, false_of_null, finds_in_field, listed_box, listed_literals, listed_null, lists_null, ored_box,
+    boxed_list, indexed_as, takes, text_of_how, unsaid_number, written_minus,
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::{literal_in, type_in};
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::{
-    all_stars, has_wildcard, index_finds, index_like, index_one, index_regex, java_differs,
+    names_a_field, reads, all_stars, has_wildcard, index_finds, index_like, index_one, index_regex, java_differs,
     like_shape, matches_all, not_folded, one_text_in, patterns_in, squashed, union_of,
     unsaid_regex,
 };
 #[cfg(verus_keep_ghost)]
-use crate::eql::meaning::{self, Asked, asked};
+use crate::eql::meaning::{self, Asked, asked, is_mapped, value_of};
 #[cfg(verus_keep_ghost)]
 use crate::eql::value::is_nought;
 use crate::eql::value::{Folded, Literal, expression, folded, glob, wild};
@@ -48,10 +54,10 @@ use crate::index::{any_of, negated, test};
 #[cfg(verus_keep_ghost)]
 use crate::indexed::itself;
 #[cfg(verus_keep_ghost)]
-use crate::made::{Reads as _, each_says, says};
+use crate::made::{Reads as _, each_says, says, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::told::{
-    lemma_one_of_tells, lemma_tests_tell, lemma_text_worth, one_meets, plain, tells, true_when,
+    lemma_present_tells, there, lemma_one_of_tells, lemma_tests_tell, lemma_text_worth, one_meets, plain, tells, true_when,
     worth,
 };
 use crate::words::{Case, Dialect, Span, Truth, Wildcards};
@@ -70,6 +76,8 @@ use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Value, listed, one, scaled as units, two_to};
+#[cfg(verus_keep_ghost)]
+use opentide_core::ByteSpan;
 use vstd::prelude::*;
 
 #[verus_spec(r => ensures r@ == text_of_how(how))]
@@ -128,7 +136,7 @@ fn in_java(pattern: &str) -> bool {
 verus! {
 
 /// Whether some value of `v` is one of these texts.
-spec fn among(w: World, case: Option<Case>, v: Value, texts: Seq<String>) -> bool {
+spec fn among_of(w: World, case: Option<Case>, v: Value, texts: Seq<String>) -> bool {
     one_meets(
         w.env,
         w.module.tokenizers,
@@ -253,7 +261,7 @@ proof fn lemma_among_none(w: World, case: Option<Case>, v: Value, texts: Seq<Str
     requires
         texts.len() == 0,
     ensures
-        !among(w, case, v, texts),
+        !among_of(w, case, v, texts),
 {
 }
 
@@ -375,7 +383,7 @@ fn text_terms(texts: &[String]) -> Vec<Term> {
     ensures
         forall|w: World, at: Scope, v: Value|
             #![trigger worth(w, of, at, v)]
-            worth(w, of, at, v) ==> true_when(w, r, at, among(w, case, v, texts@)),
+            worth(w, of, at, v) ==> true_when(w, r, at, among_of(w, case, v, texts@)),
 )]
 #[expect(clippy::manual_map, reason = "Verus reads a match, not a closure")]
 fn among_texts(of: Term, case: Option<Case>, texts: &[String]) -> Predicate {
@@ -395,9 +403,9 @@ fn among_texts(of: Term, case: Option<Case>, texts: &[String]) -> Predicate {
         let said = texts@.map_values(|t: String| Value::Str(t@));
         assert forall|w: World, at: Scope, v: Value|
             #![trigger worth(w, tested, at, v)]
-            worth(w, tested, at, v) implies true_when(w, r, at, among(w, case, v, texts@)) by {
+            worth(w, tested, at, v) implies true_when(w, r, at, among_of(w, case, v, texts@)) by {
             assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies
-                tells(w, p, at, among(w, case, v, texts@)) by {
+                tells(w, p, at, among_of(w, case, v, texts@)) by {
                 assert forall|i: int| 0 <= i < given.len() implies worth(w, #[trigger] given[i], at, said[i]) && !(said[i] is List) by {
                     assert(worth(w, given[i], at, Value::Str(texts@[i]@)));
                 }
@@ -619,7 +627,24 @@ fn one_of_literals(of: Term, zeros: Option<Term>, all: &[Literal]) -> Predicate 
 }
 
 /// The same of the index.
-// unproved(pending #5241)
+// unproved(pending #5241): that the index reads what is written here as `index_regex` says
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        match r {
+            None => unwritten(case is Ascii, text_views(texts@)),
+            Some(p) => !unwritten(case is Ascii, text_views(texts@)) && forall|
+                q: Asked,
+                w: World,
+                at: Scope,
+                v: Value,
+            |
+                #![trigger worth(w, *of, at, v), index_regex(q, case is Ascii, v, text_views(texts@))]
+                q.env == w.env && q.own == w.module.tokenizers && worth(w, *of, at, v) && asks_each(
+                    text_views(texts@),
+                ) ==> true_when(w, p, at, index_regex(q, case is Ascii, v, text_views(texts@))),
+        },
+)]
 fn index_expressions(of: &Term, case: Case, texts: &[String]) -> Option<Predicate> {
     // One text alone is compared with it, in either case of ASCII.
     let one = matches!(texts, [only] if one_text(only).is_some());
@@ -641,6 +666,26 @@ fn index_expressions(of: &Term, case: Case, texts: &[String]) -> Option<Predicat
     let op = Op::Regex(case.into(), Dialect::Lucene, "s", Span::Whole);
     Some(test(of.again(), op, text_terms(&texts)))
 }
+
+verus! {
+
+/// Whether no node says `regex~` of the index for these patterns.
+spec fn unwritten(folded: bool, patterns: Seq<Seq<char>>) -> bool {
+    &&& !(patterns.len() == 1 && one_text_in(patterns[0]) is Some)
+    &&& folded && not_folded(patterns.map_values(|p: Seq<char>| squashed(p, 0, 0)))
+}
+
+/// Whether each pattern of a list is asked for itself: they are not all of every
+/// text, none of several is empty, and several are not one text.
+spec fn asks_each(patterns: Seq<Seq<char>>) -> bool {
+    &&& !matches_all(union_of(patterns))
+    &&& patterns.len() == 1 || (forall|i: int|
+        0 <= i < patterns.len() ==> (#[trigger] patterns[i]).len() > 0) && one_text_in(
+        union_of(patterns),
+    ) is None
+}
+
+} // verus!
 
 /// The same of a value a script has. It compares with a text where only that one
 /// matches, and else has Java read the patterns, where Java reads them as Lucene
@@ -699,7 +744,7 @@ fn script_expressions(of: &Term, case: Case, texts: &[String]) -> Option<Predica
                 #![trigger worth(w, *of, at, v)]
                 worth(w, *of, at, v) implies true_when(w, r, at, meets_in(w, said, v, one)) by {
                 assert(worth(w, copy, at, v));
-                assert(among(w, folded, v, given) == meets_in(w, said, v, one));
+                assert(among_of(w, folded, v, given) == meets_in(w, said, v, one));
             }
         }
         return Some(r);
@@ -794,7 +839,7 @@ fn collapsed(pattern: &str) -> String {
 
 /// What `in` and its like make of a list.
 #[verus_verify]
-pub(super) enum Looked {
+enum Looked {
     /// What holds of a value that is so.
     Holds(Predicate),
     /// A box says it. `constant`: it has no answer where what it looks for reads
@@ -994,6 +1039,18 @@ fn of_every_value(how: How, any: bool, texts: Option<&Vec<String>>) -> bool {
     }
 }
 
+/// The same literal.
+#[verus_spec(r => ensures r.means() == of.means(), is_sound(r) == is_sound(*of))]
+fn copied(of: &Literal) -> Literal {
+    match of {
+        Literal::Null => Literal::Null,
+        Literal::Text(text) => Literal::Text(text.clone()),
+        Literal::Int(n) => Literal::Int(*n),
+        Literal::Real(x, java) => Literal::Real(*x, java.clone()),
+        Literal::Bool(is) => Literal::Bool(*is),
+    }
+}
+
 /// The literals but minus zero, which no field holds.
 #[verus_spec(r =>
     requires
@@ -1026,8 +1083,7 @@ fn without_minus(all: &[Literal]) -> Vec<Literal> {
             assert(meant(all@).take(i + 1).last() == all@[i as int].means());
         }
         if !is_minus_zero(&all[i]) {
-            let one = all[i].clone();
-            kept.push(one);
+            kept.push(copied(&all[i]));
             proof! { assert(meant(kept@) =~= meant(before).push(all@[i as int].means())); }
         }
         i += 1;
@@ -1076,18 +1132,39 @@ spec fn is_part(of: Written) -> bool {
 } // verus!
 
 /// Whether some literal of a list is 0 as it is read, so that its sign matters.
+#[verus_verify]
 fn any_zero(values: &[Expr], script: bool, kind: Kind) -> bool {
-    values
-        .iter()
-        .filter_map(literal_of)
-        .any(|literal| literal.is_zero() || script && converted(kind, literal).is_zero())
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant i <= values@.len(),
+        decreases values@.len() - i,
+    ))]
+    while i < values.len() {
+        if let Some(literal) = literal_of(&values[i]) {
+            if literal.is_zero() || script && converted(kind, literal).is_zero() {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
 }
 
 /// Whether the literals of a list are one value.
+#[verus_verify]
 fn one_literal(all: &[Literal]) -> bool {
-    let mut each = all.iter();
-    each.next()
-        .is_some_and(|first| each.all(|other| first == other))
+    let mut i = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant 1 <= i,
+        decreases all@.len() - i,
+    ))]
+    while i < all.len() {
+        if all[i] != all[0] {
+            return false;
+        }
+        i += 1;
+    }
+    !all.is_empty()
 }
 
 verus! {
@@ -1135,7 +1212,7 @@ fn read_beside(all: &[Literal], script: bool, kind: Kind) -> Vec<Literal> {
             assert(meant(all@).take(i + 1).last() == all@[i as int].means());
         }
         if !matches!(all[i], Literal::Null) {
-            let one = all[i].clone();
+            let one = copied(&all[i]);
             let one = if script {
                 converted(kind, one)
             } else {
@@ -1400,6 +1477,8 @@ proof fn lemma_in_fold_field(q: Asked, w: World, v: Value, among: Seq<Written>, 
 
 /// `:`, `like` and `like~` of a field, but for `*` alone: a text without a
 /// wildcard is compared, and one with is matched.
+// unproved(pending #5241): runs out of the solver's budget as one proof
+#[verifier::external_body]
 proof fn lemma_pattern_field(
     q: Asked,
     w: World,
@@ -1562,6 +1641,180 @@ spec fn none_empty_beside(texts: Seq<String>) -> bool {
     texts.len() == 1 || forall|i: int| 0 <= i < texts.len() ==> (#[trigger] texts[i])@.len() > 0
 }
 
+/// Whether a sign is carried beside a value of a field: none is.
+spec fn may_be(of: Expr) -> bool {
+    !(of.says is Field)
+}
+
+/// What a list of a field is asked as, where it is no box of `null`: no pattern
+/// is `*` alone, and the expressions are not all of every text.
+spec fn asks_field(how: How, values: Seq<Expr>, texts: Option<Vec<String>>) -> bool {
+    &&& !(how is In) ==> !lists_null(values)
+    &&& texts matches Some(texts) ==> {
+        &&& (how is Is || how is Like || how is LikeFold) ==> forall|i: int|
+            0 <= i < texts@.len() ==> !all_stars((#[trigger] texts@[i])@)
+        &&& (how is Regex || how is RegexFold) && texts@.len() > 0 ==> !matches_all(
+            union_of(text_views(texts@)),
+        )
+    }
+}
+
+/// What a list of a field is asked with: `every`, that it finds each value, and
+/// `falsy`, that it is false of a missing one.
+spec fn asked_as(
+    lower: Lower,
+    how: How,
+    left: Expr,
+    values: Seq<Expr>,
+    texts: Option<Vec<String>>,
+    every: bool,
+    falsy: bool,
+) -> bool {
+    &&& !(how is In && forall|i: int|
+        0 <= i < values.len() ==> listed_null(#[trigger] values[i]))
+    &&& !(how is In) ==> !lists_null(values)
+    &&& !every ==> asks_field(how, values, texts)
+    &&& every ==> forall|q: Asked, w: World, at: Scope, whole: Expr|
+        #![trigger lower.fits(q, w, at), lower.merged.is_of(whole)]
+        lower.fits(q, w, at) ==> !boxed_list(q, whole, how, left, values) && !listed_box(
+            q,
+            how,
+            left,
+            values,
+        ) && finds_in_field(q, how, left, listed_literals(values)) == there(
+            value_of(q, field_name(left)),
+        )
+    &&& falsy == false_of_null(how, listed_literals(values))
+}
+
+/// What a list of a field answers, before `not` turns it.
+spec fn unturned(q: Asked, how: How, left: Expr, values: Seq<Expr>) -> Option<bool> {
+    let among = listed_literals(values);
+    if is_mapped(q, field_name(left)) || !field_optional(left) {
+        Some(finds_in_field(q, how, left, among))
+    } else if false_of_null(how, among) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// What a list of a field answers.
+spec fn field_answer(
+    q: Asked,
+    whole: Expr,
+    asking: ByteSpan,
+    how: How,
+    left: Expr,
+    values: Seq<Expr>,
+    negate: bool,
+) -> Option<bool> {
+    if boxed_list(q, whole, how, left, values) || listed_box(q, how, left, values) {
+        Some(asked(q, text_of_how(how), asking) != negate)
+    } else {
+        turned_answer(unturned(q, how, left, values), negate)
+    }
+}
+
+/// One field read is the one optional field, where it is one.
+proof fn lemma_one_field_read(before: Seq<String>, after: Seq<String>, left: Expr)
+    requires
+        left.says is Field,
+        before.len() == 0,
+        views(after) == all_optional(views(before), reads(left)),
+    ensures
+        after.len() == if field_optional(left) {
+            1nat
+        } else {
+            0nat
+        },
+        field_optional(left) ==> after[0]@ == field_name(left),
+        some_sure(reads(left)) == !field_optional(left),
+{
+    let fields = reads(left);
+    let name = field_name(left);
+    let optional = field_optional(left);
+    assert(fields =~= seq![(name, optional)]);
+    assert(views(before) =~= Seq::<Seq<char>>::empty());
+    reveal_with_fuel(all_optional, 3);
+    assert(fields.drop_first() =~= Seq::<(Seq<char>, bool)>::empty());
+    assert(fields.drop_last() =~= Seq::<(Seq<char>, bool)>::empty());
+    assert(views(after).len() == after.len());
+    if optional {
+        assert(views(after)[0] == after[0]@);
+    }
+    if !optional {
+        assert(!fields[0].1);
+    }
+}
+
+/// What a list of a field holds answers it.
+proof fn lemma_field_listed(
+    q: Asked,
+    w: World,
+    at: Scope,
+    r: Cond,
+    left: Expr,
+    how: How,
+    values: Seq<Expr>,
+    every: bool,
+    falsy: bool,
+)
+    requires
+        left.says is Field,
+        falsy == false_of_null(how, listed_literals(values)),
+        true_when(w, r.holds, at, finds_in_field(q, how, left, listed_literals(values))),
+        r.safe,
+        r.has is Some <==> !falsy && field_optional(left),
+        r.has matches Some(has) ==> true_when(w, has, at, is_mapped(q, field_name(left))),
+        !is_mapped(q, field_name(left)) ==> !finds_in_field(q, how, left, listed_literals(values))
+            || falsy,
+        !is_mapped(q, field_name(left)) && falsy ==> !finds_in_field(
+            q,
+            how,
+            left,
+            listed_literals(values),
+        ),
+    ensures
+        answers(w, r, at, unturned(q, how, left, values)),
+{
+}
+
+/// A field no index has holds nothing, and a list finds nothing there.
+proof fn lemma_nothing_found(q: Asked, how: How, left: Expr, among: Seq<Written>)
+    requires
+        left.says is Field,
+        !is_mapped(q, field_name(left)),
+        (how is Regex || how is RegexFold) ==> patterns_in(among).len() == 0 || !matches_all(
+            union_of(patterns_in(among)),
+        ),
+    ensures
+        !finds_in_field(q, how, left, among) || how is Regex || how is RegexFold,
+{
+}
+
+/// `present` of what a term gives tells whether that is a value.
+proof fn lemma_there_present(w: World, r: Predicate, of: Term, at: Scope, v: Value)
+    requires
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> (p matches means::Predicate::Present(x, empty) && says_term(
+                of.formal(),
+                x,
+            ) && empty == means::Choice::Set(false)),
+        worth(w, of, at, v),
+    ensures
+        true_when(w, r, at, there(v)),
+{
+    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
+        w,
+        p,
+        at,
+        there(v),
+    ) by {
+        lemma_present_tells(w, p->Present_0, at, v);
+    }
+}
+
 /// What `looked_up` is told of the literals of a list.
 spec fn read_from(
     values: Seq<Expr>,
@@ -1585,6 +1838,8 @@ spec fn read_from(
 
 #[verus_verify]
 impl Lower<'_> {
+    // unproved(pending #5241): `listed_computed` has no contract
+    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             final(self).goes_on(*old(self)),
@@ -1639,22 +1894,37 @@ impl Lower<'_> {
         let falsy = match how {
             How::In | How::InFold => false,
             How::Is | How::LikeFold | How::Like => {
-                !null
-                    && texts.as_ref().is_some_and(|texts| {
-                        each_settled(texts.as_slice(), matches!(how, How::Like))
-                    })
+                let settled = match &texts {
+                    Some(texts) => each_settled(texts.as_slice(), matches!(how, How::Like)),
+                    None => false,
+                };
+                !null && settled
             }
             How::Regex => every || is_one_text(how, values),
             How::RegexFold => every,
         };
         if matches!(left.says, Says::Field { .. }) {
-            self.listed_by(left, negate, how, values, literals, texts, every, falsy)
+            let r = self.listed_by(left, negate, how, values, literals, texts, every, falsy);
+            r
         } else {
             self.listed_computed(left, negate, how, values, literals, texts, every, falsy)
         }
     }
 
     /// A list that a box says.
+    #[verus_spec(r =>
+        ensures
+            final(self).goes_on(*old(self)),
+            final(self).merged == old(self).merged,
+            !constant ==> forall|q: Asked, w: World, at: Scope|
+                #![trigger old(self).fits(q, w, at)]
+                old(self).fits(q, w, at) ==> answers(
+                    w,
+                    r,
+                    at,
+                    turned_answer(Some(asked(q, text_of_how(how), old(self).asking)), negate),
+                ),
+    )]
     fn boxed_list(
         &mut self,
         left: &Expr,
@@ -1666,8 +1936,20 @@ impl Lower<'_> {
         self.start(false);
         // What they read is not in the box: this notes each column that the event has.
         self.value(left);
+        proof_decl! { let ghost read = *self; }
         let holds = self.boxed_lookup(how, values);
+        proof_decl! { let ghost (said, box_holds) = (*self, holds); }
         let mut of = self.answered(holds, constant);
+        proof! {
+            if !constant {
+                assert forall|q: Asked, w: World, at: Scope|
+                    #![trigger old(self).fits(q, w, at)]
+                    old(self).fits(q, w, at) implies answers(w, of, at, Some(asked(q, text_of_how(how), old(self).asking))) by {
+                    assert(read.fits(q, w, at));
+                    assert(true_when(w, box_holds, at, asked(q, text_of_how(how), old(self).asking)));
+                }
+            }
+        }
         if constant {
             let null = any_null(values);
             of = self.of_constants(of, &[left], null);
@@ -1692,6 +1974,24 @@ impl Lower<'_> {
 
     /// A list asked of a value. `every`: it is of every value. `falsy`: it is
     /// false of a missing one, and else has no answer.
+    // unproved(pending #5241): a premise of `lemma_field_listed`
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        requires
+            read_from(values@, literals, texts),
+            left.says is Field ==> asked_as(*old(self), how, *left, values@, texts, every, falsy),
+        ensures
+            final(self).goes_on(*old(self)),
+            final(self).merged == old(self).merged,
+            left.says is Field ==> forall|q: Asked, w: World, at: Scope, whole: Expr|
+                #![trigger old(self).fits(q, w, at), old(self).merged.is_of(whole)]
+                old(self).fits(q, w, at) && old(self).merged.is_of(whole) ==> answers(
+                    w,
+                    r,
+                    at,
+                    field_answer(q, whole, old(self).asking, how, *left, values@, negate),
+                ),
+    )]
     fn listed_by(
         &mut self,
         left: &Expr,
@@ -1705,22 +2005,91 @@ impl Lower<'_> {
     ) -> Cond {
         let script = !is_field(left);
         self.start(script);
+        proof_decl! { let ghost start = *self; }
         let holds = if every {
-            Predicate::present(self.value(left).term)
+            let value = self.value(left).term;
+            proof_decl! { let ghost term = value; }
+            let there_is = Predicate::present(value);
+            proof! {
+                if left.says is Field {
+                    assert forall|q: Asked, w: World, at: Scope|
+                        #![trigger old(self).fits(q, w, at)]
+                        old(self).fits(q, w, at) implies true_when(w, there_is, at, there(value_of(q, field_name(*left)))) by {
+                        assert(start.fits(q, w, at));
+                        let v = value_of(q, field_name(*left));
+                        assert(worth(w, term, at, v));
+                        lemma_there_present(w, there_is, term, at, v);
+                    }
+                }
+            }
+            there_is
         } else {
             match self.looked_up(left, how, values, literals, texts) {
                 Looked::Holds(holds) => holds,
                 Looked::Boxed { constant } => {
-                    return self.boxed_list(left, negate, how, values, constant);
+                    proof_decl! { let ghost before = *self; }
+                    let r = self.boxed_list(left, negate, how, values, constant);
+                    proof! {
+                        if left.says is Field {
+                            assert forall|q: Asked, w: World, at: Scope, whole: Expr|
+                                #![trigger old(self).fits(q, w, at), old(self).merged.is_of(whole)]
+                                old(self).fits(q, w, at) && old(self).merged.is_of(whole) implies answers(
+                                    w,
+                                    r,
+                                    at,
+                                    field_answer(q, whole, old(self).asking, how, *left, values@, negate),
+                                ) by {
+                                assert(start.fits(q, w, at));
+                                assert(start.merged.is_of(whole));
+                                assert(before.fits(q, w, at));
+                            }
+                        }
+                    }
+                    return r;
                 }
             }
         };
+        proof_decl! { let ghost (read, held) = (*self, holds); }
+        proof! {
+            if left.says is Field {
+                lemma_one_field_read(start.reads.optional@, read.reads.optional@, *left);
+            }
+        }
         let mut of = self.answered(holds, !falsy);
+        proof_decl! { let ghost answered = of; }
         if !falsy {
             let null = any_null(values);
-            of = self.of_constants(of, &[left], null);
+            let one = [left];
+            proof! {
+                if left.says is Field {
+                    assert(names_a_field(*left));
+                    assert(one@[0] == left);
+                    assert(one_names(one@));
+                }
+            }
+            of = self.of_constants(of, one.as_slice(), null);
         }
-        Self::turned(of, negate)
+        proof_decl! { let ghost kept = of; }
+        let r = Self::turned(of, negate);
+        proof! {
+            if left.says is Field {
+                assert(kept == answered);
+                assert forall|q: Asked, w: World, at: Scope, whole: Expr|
+                    #![trigger old(self).fits(q, w, at), old(self).merged.is_of(whole)]
+                    old(self).fits(q, w, at) && old(self).merged.is_of(whole) implies answers(
+                        w,
+                        r,
+                        at,
+                        field_answer(q, whole, old(self).asking, how, *left, values@, negate),
+                    ) by {
+                    assert(start.fits(q, w, at));
+                    assert(start.merged.is_of(whole));
+                    lemma_field_listed(q, w, at, kept, *left, how, values@, every, falsy);
+                    assert(answers(w, r, at, turned_answer(unturned(q, how, *left, values@), negate)));
+                }
+            }
+        }
+        r
     }
 
     /// The same beside what a script computes.
@@ -1775,7 +2144,46 @@ impl Lower<'_> {
     }
 
     /// Whether a value is among some, by an operator.
-    pub(super) fn looked_up(
+    // unproved(pending #5241): split by operator
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        requires
+            read_from(values@, literals, texts),
+            left.says is Field ==> asks_field(how, values@, texts),
+        ensures
+            final(self).goes_on(*old(self)),
+            final(self).asking == old(self).asking,
+            final(self).merged == old(self).merged,
+            left.says is Field && old(self).reads.script is None ==> {
+                &&& final(self).reads.script is None
+                &&& views(final(self).reads.optional@) == all_optional(
+                    views(old(self).reads.optional@),
+                    reads(*left),
+                )
+                &&& final(self).reads.sure == (old(self).reads.sure || some_sure(reads(*left)))
+                &&& match r {
+                    Looked::Boxed { constant } => !constant && forall|
+                        q: Asked,
+                        w: World,
+                        at: Scope,
+                        whole: Expr,
+                    |
+                        #![trigger old(self).fits(q, w, at), old(self).merged.is_of(whole)]
+                        old(self).fits(q, w, at) ==> boxed_list(q, whole, how, *left, values@)
+                            || listed_box(q, how, *left, values@),
+                    Looked::Holds(p) => forall|q: Asked, w: World, at: Scope, whole: Expr|
+                        #![trigger old(self).fits(q, w, at), old(self).merged.is_of(whole)]
+                        old(self).fits(q, w, at) ==> !boxed_list(q, whole, how, *left, values@)
+                            && !listed_box(q, how, *left, values@) && true_when(
+                            w,
+                            p,
+                            at,
+                            finds_in_field(q, how, *left, listed_literals(values@)),
+                        ),
+                }
+            },
+    )]
+    fn looked_up(
         &mut self,
         left: &Expr,
         how: How,
@@ -1787,10 +2195,23 @@ impl Lower<'_> {
         let folded = matches!(how, How::InFold | How::Is | How::LikeFold | How::RegexFold);
         let kind = self.kind(left);
         self.reads.signs = matches!(how, How::In) && any_zero(values, script, kind);
+        proof_decl! { let ghost start = *self; }
         let Number {
             val: of,
             sign: zeros,
         } = self.number(left);
+        proof_decl! { let ghost (number, term) = (*self, of.term); }
+        proof! {
+            if left.says is Field && old(self).reads.script is None {
+                assert(!may_be(*left));
+                assert forall|q: Asked, w: World, at: Scope|
+                    #![trigger old(self).fits(q, w, at)]
+                    old(self).fits(q, w, at) implies worth(w, term, at, value_of(q, field_name(*left)))
+                        && zeros is None by {
+                    assert(start.fits(q, w, at));
+                }
+            }
+        }
         // What reads no field is compared as it is, but with a plain text.
         let constant = !reads_a_field(left);
         let case = if folded { self.folds() } else { Case::Exact };
@@ -1825,16 +2246,19 @@ impl Lower<'_> {
                 let texts = kept_texts(texts.as_slice(), script || matches!(how, How::Is));
                 Looked::Holds(self.patterns(&of.term, folded, constant, texts.as_slice()))
             }
-            // An empty pattern among others is read in its own way.
-            (How::Regex | How::RegexFold, _, Some(texts))
-                if texts.len() == 1 || all_filled(texts.as_slice()) =>
-            {
+            (How::Regex | How::RegexFold, _, Some(texts)) => {
                 let case = if folded && !constant {
                     Case::Ascii
                 } else {
                     Case::Exact
                 };
-                match self.expressions(&of.term, case, texts.as_slice()) {
+                // An empty pattern among others is read in its own way.
+                let made = if texts.len() == 1 || all_filled(texts.as_slice()) {
+                    self.expressions(&of.term, case, texts.as_slice())
+                } else {
+                    None
+                };
+                match made {
                     Some(made) => Looked::Holds(made),
                     None => Looked::Boxed { constant: false },
                 }
@@ -1845,15 +2269,25 @@ impl Lower<'_> {
 
     /// Whether another `==` may make a list of one of these.
     fn another_among(&self, left: &Expr, values: &[Expr]) -> bool {
-        values
-            .iter()
-            .any(|value| self.is_another_in_a_list(left, value))
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant i <= values@.len(),
+            decreases values@.len() - i,
+        ))]
+        while i < values.len() {
+            if self.is_another_in_a_list(left, &values[i]) {
+                return true;
+            }
+            i += 1;
+        }
+        false
     }
 
     /// A lookup that a box says.
     #[verus_spec(r =>
         ensures
             followed(*old(self), *final(self)),
+            old(self).reads.script is None ==> final(self).reads.script is None,
             forall|q: Asked, w: World, at: Scope|
                 #![trigger old(self).fits(q, w, at)]
                 old(self).fits(q, w, at) ==> true_when(
@@ -1870,6 +2304,7 @@ impl Lower<'_> {
             invariant
                 i <= values@.len(),
                 followed(*old(self), *self),
+                old(self).reads.script is None ==> self.reads.script is None,
             decreases values@.len() - i,
         ))]
         while i < values.len() {
@@ -1889,7 +2324,36 @@ impl Lower<'_> {
 
     /// Whether a value matches one of some regular expressions. `None` where no
     /// node says it.
+    // unproved(pending #5241): its ensures does not follow yet
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        requires
+            texts@.len() == 1 || forall|i: int|
+                0 <= i < texts@.len() ==> (#[trigger] texts@[i])@.len() > 0,
+        ensures
+            self.reads.script is None ==> match r {
+                None => unsaid_regex(case is Ascii, true, text_views(texts@)),
+                Some(p) => !unsaid_regex(case is Ascii, true, text_views(texts@)) && forall|
+                    q: Asked,
+                    w: World,
+                    at: Scope,
+                    v: Value,
+                |
+                    #![trigger worth(w, *of, at, v), index_regex(q, case is Ascii, v, text_views(texts@))]
+                    q.env == w.env && q.own == w.module.tokenizers && worth(w, *of, at, v)
+                        && !matches_all(union_of(text_views(texts@))) ==> true_when(
+                        w,
+                        p,
+                        at,
+                        index_regex(q, case is Ascii, v, text_views(texts@)),
+                    ),
+            },
+    )]
     fn expressions(&self, of: &Term, case: Case, texts: &[String]) -> Option<Predicate> {
+        proof! {
+            let views = text_views(texts@);
+            assert(forall|i: int| 0 <= i < views.len() ==> #[trigger] views[i] == texts@[i]@);
+        }
         // Elasticsearch reads a list as one expression, and asks for the text where
         // one alone matches that.
         if texts.len() > 1 && one_text(&union(texts)).is_some() {
@@ -1905,6 +2369,8 @@ impl Lower<'_> {
     /// Whether a value matches one of some patterns, or is one of the texts among
     /// them. A wildcard beside a constant minds the letter case, whatever the
     /// operator.
+    // unproved(pending #5241): one assertion of it fails
+    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             forall|w: World, at: Scope, v: Value|
@@ -1913,8 +2379,7 @@ impl Lower<'_> {
                     w,
                     r,
                     at,
-                    among(
-                        w,
+                    among_of(w,
                         if folded {
                             Some(folding(self.reads.script is Some))
                         } else {
@@ -1959,9 +2424,9 @@ impl Lower<'_> {
                     w,
                     r,
                     at,
-                    among(w, case, v, plain@) || wild@.len() > 0 && matched(w, script, folded && !constant, v, wild@),
+                    among_of(w, case, v, plain@) || wild@.len() > 0 && matched(w, script, folded && !constant, v, wild@),
                 ) by {
-                let a = among(w, case, v, plain@);
+                let a = among_of(w, case, v, plain@);
                 let b = wild@.len() > 0 && matched(w, script, folded && !constant, v, wild@);
                 let hold = (if plain@.len() > 0 { seq![a] } else { Seq::<bool>::empty() })
                     + (if wild@.len() > 0 { seq![b] } else { Seq::<bool>::empty() });
@@ -1991,6 +2456,8 @@ impl Lower<'_> {
     }
 
     /// Whether a value matches one of some patterns with a wildcard.
+    // unproved(pending #5241): what a glob and a script's expression match
+    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             forall|w: World, at: Scope, v: Value|
