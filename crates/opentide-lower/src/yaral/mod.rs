@@ -13,6 +13,7 @@
 mod absent;
 mod aggs;
 mod boxes;
+mod catalogue;
 mod clauses;
 mod columns;
 mod compare;
@@ -32,6 +33,8 @@ mod quantify;
 mod query;
 mod setup;
 mod shape;
+#[cfg(verus_keep_ghost)]
+mod spelled;
 mod tail;
 mod times;
 mod variables;

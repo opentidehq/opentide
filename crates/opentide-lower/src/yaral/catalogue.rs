@@ -1,0 +1,154 @@
+//! What the UDM catalogue answers, as a proof takes it: the message of a
+//! source, a field of a message, and the zero value of what a path reads. Each
+//! is what the schema of the meaning says, or claims nothing.
+use opentide_yaral::catalog::{TypeKind, Udm};
+use vstd::prelude::*;
+
+use super::fields::{Root, Zero};
+#[cfg(verus_keep_ghost)]
+use super::meaning::asked::{self, root_message};
+#[cfg(verus_keep_ghost)]
+use super::spelled::{has_member, member};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Text;
+
+/// The type of what a path has read so far; none where the catalogue does not
+/// have it.
+#[verus_verify(external_body)]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
+#[derive(Clone, Copy)]
+pub(super) struct At(Option<TypeKind<'static>>);
+
+verus! {
+
+/// The message that is looked in, where the type is one.
+pub(super) uninterp spec fn message_of(at: At) -> Option<Text>;
+
+/// The source of the meaning that a source of the lowering is.
+pub(super) open spec fn meant(root: Root) -> asked::Root {
+    match root {
+        Root::Event => asked::Root::Udm,
+        Root::Entity => asked::Root::Graph,
+        Root::Detection => asked::Root::Detection,
+    }
+}
+
+} // verus!
+
+/// The message that the paths of a source start in.
+// unproved(library): `Udm` holds the catalogue's tables
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        message_of(r) == Some(root_message(meant(root))),
+)]
+pub(super) fn start_at(root: Root) -> At {
+    let (message, _) = Udm::cached().root_for(match root {
+        Root::Event => "udm",
+        Root::Entity => "graph",
+        Root::Detection => "detection",
+    });
+    At(Some(TypeKind::Message(message)))
+}
+
+/// A type that the catalogue does not have.
+// unproved(library): it makes the type that no table gives
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        message_of(r) is None,
+)]
+pub(super) fn nowhere() -> At {
+    At(None)
+}
+
+/// A field of the message looked in: whether it is repeated, and its type.
+// unproved(library): `Udm` holds the catalogue's tables
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        (message_of(r.1), r.0) == member(message_of(at), name@),
+)]
+pub(super) fn field_of(at: At, name: &str) -> (bool, At) {
+    let field = match at.0 {
+        Some(TypeKind::Message(m)) => m.fields.iter().find(|f| f.name == name),
+        _ => None,
+    };
+    let repeated = field.is_some_and(|f| f.repeated);
+    (repeated, At(field.map(|f| Udm::cached().kind_of(f))))
+}
+
+/// Whether the message looked in has a field.
+// unproved(library): `Udm` holds the catalogue's tables
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == has_member(message_of(at), name@),
+)]
+pub(super) fn has_field(at: At, name: &str) -> bool {
+    matches!(at.0, Some(TypeKind::Message(m)) if m.fields.iter().any(|f| f.name == name))
+}
+
+/// The zero value of what a path reads; `mapped` where that is under a key,
+/// whose values are free text.
+// unproved(vendor): the catalogue's scalar types and enum values are Google's
+#[verus_verify(external_body)]
+pub(super) fn zero_at(at: At, mapped: bool) -> Zero {
+    match at.0 {
+        _ if mapped => Zero::Text,
+        Some(TypeKind::Scalar("bool")) => Zero::Bool,
+        Some(TypeKind::Scalar("double" | "float")) => Zero::Real,
+        Some(TypeKind::Scalar("string" | "bytes")) => Zero::Text,
+        Some(TypeKind::Scalar(_)) => Zero::Int,
+        Some(TypeKind::Enum(_, values)) => match values.first() {
+            Some(first) if first.contains("UNSPECIFIED") || first.contains("UNKNOWN") => {
+                Zero::Enum(values)
+            }
+            _ => Zero::EnumOpen(values),
+        },
+        Some(TypeKind::Message(_)) => Zero::Message,
+        Some(TypeKind::Free) | None => Zero::Open,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Root, Zero, field_of, has_field, nowhere, start_at, zero_at};
+
+    #[test]
+    fn a_source_starts_in_its_message() {
+        for (root, field) in [
+            (Root::Event, "principal"),
+            (Root::Entity, "entity"),
+            (Root::Detection, "detection"),
+        ] {
+            assert!(has_field(start_at(root), field), "{field}");
+        }
+    }
+
+    #[test]
+    fn a_field_says_whether_it_is_repeated_and_what_it_is() {
+        let event = start_at(Root::Event);
+        let (repeated, about) = field_of(event, "about");
+        assert!(repeated && has_field(about, "hostname"));
+        let (repeated, principal) = field_of(event, "principal");
+        assert!(!repeated && has_field(principal, "ip"));
+        let (repeated, none) = field_of(event, "no_such_field");
+        assert!(!repeated && !has_field(none, "ip"));
+        assert!(!has_field(nowhere(), "ip"));
+    }
+
+    #[test]
+    fn a_zero_is_of_the_type() {
+        let event = start_at(Root::Event);
+        let (_, principal) = field_of(event, "principal");
+        assert_eq!(zero_at(principal, false), Zero::Message);
+        assert_eq!(
+            zero_at(field_of(principal, "hostname").1, false),
+            Zero::Text
+        );
+        assert_eq!(zero_at(field_of(principal, "port").1, false), Zero::Int);
+        assert_eq!(zero_at(nowhere(), false), Zero::Open);
+        assert_eq!(zero_at(nowhere(), true), Zero::Text);
+    }
+}

@@ -7,10 +7,21 @@
 use std::collections::BTreeSet;
 
 use opentide_core::ByteSpan;
-use opentide_yaral::catalog::{TypeKind, Udm};
 use vstd::prelude::*;
+use vstd::slice::slice_subrange;
 
+use super::catalogue::{field_of, has_field, nowhere, start_at, zero_at};
+#[cfg(verus_keep_ghost)]
+use super::catalogue::{meant, message_of};
+#[cfg(verus_keep_ghost)]
+use super::meaning::fields::step_of;
 use super::named::Names;
+#[cfg(verus_keep_ghost)]
+use super::spelled::{
+    Said, all_said, below_root, consumed, ends_repeated, escaped, named_root, not_unnested, said,
+    walked, with_step, written_as,
+};
+use crate::eql::value::written as number;
 /// A step as the query writes it: `.name`, `["k"]` or `[0]`.
 pub(super) use opentide_yaral::reading::Step as Raw;
 
@@ -99,137 +110,283 @@ pub(super) enum Root {
 }
 
 /// Which root a path reads, and the path below it.
+#[verus_spec(r =>
+    ensures
+        meant(r.0) == named_root(raw@),
+        r.1@ == below_root(raw@),
+)]
 pub(super) fn root_of(raw: &[Raw]) -> (Root, &[Raw]) {
-    match raw.first() {
-        Some(Raw::Name(n)) if n == "udm" && raw.len() > 1 => {
-            (Root::Event, raw.get(1..).unwrap_or_default())
-        }
-        Some(Raw::Name(n)) if n == "graph" && raw.len() > 1 => {
-            (Root::Entity, raw.get(1..).unwrap_or_default())
-        }
-        Some(Raw::Name(n)) if n == "detection" && raw.len() > 1 => {
-            (Root::Detection, raw.get(1..).unwrap_or_default())
-        }
-        _ => (Root::Event, raw),
+    proof_decl! {
+        let ghost steps = raw@.map_values(|step: Raw| step_of(step));
     }
+    proof! { assert(raw@.len() > 0 ==> steps[0] == step_of(raw@[0])); }
+    if raw.len() > 1 {
+        if let Raw::Name(n) = &raw[0] {
+            let root = if n.as_str() == "udm" {
+                Some(Root::Event)
+            } else if n.as_str() == "graph" {
+                Some(Root::Entity)
+            } else if n.as_str() == "detection" {
+                Some(Root::Detection)
+            } else {
+                None
+            };
+            if let Some(root) = root {
+                let below = slice_subrange(raw, 1, raw.len());
+                proof! { assert(below@ =~= raw@.skip(1)); }
+                return (root, below);
+            }
+        }
+    }
+    (Root::Event, raw)
 }
 
 /// The catalogue's types along a path.
-// unproved(pending #5246)
+#[verus_spec(r =>
+    ensures
+        all_said(r.steps@) == walked(meant(root), raw@).steps,
+        r.list == ends_repeated(all_said(r.steps@)),
+)]
 pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
-    let udm = Udm::cached();
-    let (message, _) = udm.root_for(match root {
-        Root::Event => "udm",
-        Root::Entity => "graph",
-        Root::Detection => "detection",
-    });
-    let mut current = Some(TypeKind::Message(message));
+    let mut current = start_at(root);
     let mut steps: Vec<Step> = Vec::new();
     // Whether the value read is free text: a key of a map or of a label.
     let mut mapped = false;
-    for step in raw {
-        match step {
+    let mut i = 0;
+    proof! { assert(all_said(steps@) =~= Seq::empty()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= raw@.len(),
+            message_of(current) == walked(meant(root), raw@.take(i as int)).at,
+            all_said(steps@) == walked(meant(root), raw@.take(i as int)).steps,
+        decreases raw@.len() - i,
+    ))]
+    while i < raw.len() {
+        proof_decl! { let ghost before = all_said(steps@); }
+        proof! { assert(raw@.take(i + 1).drop_last() =~= raw@.take(i as int)); }
+        match &raw[i] {
             Raw::Name(name) => {
                 mapped = false;
-                let field = match current {
-                    Some(TypeKind::Message(m)) => m.fields.iter().find(|f| f.name == *name),
-                    _ => None,
-                };
-                let repeated = field.is_some_and(|f| f.repeated);
-                steps.push(Step::Field {
-                    name: name.clone(),
-                    repeated,
-                });
-                current = field.map(|f| udm.kind_of(f));
+                let (repeated, next) = field_of(current, name.as_str());
+                push_step(
+                    &mut steps,
+                    Step::Field {
+                        name: name.clone(),
+                        repeated,
+                    },
+                );
+                current = next;
             }
             Raw::Key(key) => {
-                let label = match current {
-                    Some(TypeKind::Message(m))
-                        if m.fields.iter().any(|f| f.name == "key")
-                            && matches!(steps.last(), Some(Step::Field { repeated: true, .. })) =>
-                    {
-                        m.fields.iter().find(|f| f.name == "value")
-                    }
-                    _ => None,
-                };
-                if let Some(value) = label {
+                let label = has_field(current, "key")
+                    && repeats_last(steps.as_slice())
+                    && has_field(current, "value");
+                if label {
+                    let (_, value) = field_of(current, "value");
                     consume(&mut steps);
-                    steps.push(Step::Label(key.clone()));
-                    current = Some(udm.kind_of(value));
+                    push_step(&mut steps, Step::Label(key.clone()));
+                    current = value;
                 } else {
-                    steps.push(Step::Key(key.clone()));
-                    current = None;
+                    push_step(&mut steps, Step::Key(key.clone()));
+                    current = nowhere();
                 }
                 // A map access gives the first value of its key in all the
                 // entries, so no list above it is unnested.
-                for step in &mut steps {
-                    if let Step::Field { repeated, .. } = step {
-                        *repeated = false;
-                    }
-                }
+                unrepeat(&mut steps);
                 mapped = true;
             }
             Raw::Number(n) => {
                 consume(&mut steps);
-                steps.push(Step::Index(*n));
+                push_step(&mut steps, Step::Index(*n));
             }
         }
+        i += 1;
     }
-    let list = matches!(steps.last(), Some(Step::Field { repeated: true, .. }));
-    let zero = match current {
-        _ if mapped => Zero::Text,
-        Some(TypeKind::Scalar("bool")) => Zero::Bool,
-        Some(TypeKind::Scalar("double" | "float")) => Zero::Real,
-        Some(TypeKind::Scalar("string" | "bytes")) => Zero::Text,
-        Some(TypeKind::Scalar(_)) => Zero::Int,
-        Some(TypeKind::Enum(_, values)) => match values.first() {
-            Some(first) if first.contains("UNSPECIFIED") || first.contains("UNKNOWN") => {
-                Zero::Enum(values)
-            }
-            _ => Zero::EnumOpen(values),
-        },
-        Some(TypeKind::Message(_)) => Zero::Message,
-        Some(TypeKind::Free) | None => Zero::Open,
-    };
+    proof! { assert(raw@.take(i as int) =~= raw@); }
+    let list = repeats_last(steps.as_slice());
+    let zero = zero_at(current, mapped);
     Path { steps, zero, list }
 }
 
-/// The last field's elements are picked one of: it is no longer unnested.
-fn consume(steps: &mut [Step]) {
-    if let Some(Step::Field { repeated, .. }) = steps.last_mut() {
-        *repeated = false;
+/// One more step.
+#[verus_spec(
+    ensures
+        all_said(final(steps)@) == all_said(old(steps)@).push(said(step)),
+)]
+fn push_step(steps: &mut Vec<Step>, step: Step) {
+    steps.push(step);
+    proof! { assert(all_said(steps@) =~= all_said(old(steps)@).push(said(step))); }
+}
+
+/// Whether the last step is a repeated field of which no element is picked.
+#[verus_spec(r =>
+    ensures
+        r == ends_repeated(all_said(steps@)),
+)]
+fn repeats_last(steps: &[Step]) -> bool {
+    let n = steps.len();
+    n > 0 && matches!(steps[n - 1], Step::Field { repeated: true, .. })
+}
+
+/// No element of one step is unnested.
+#[verus_spec(
+    requires
+        at < old(steps)@.len(),
+    ensures
+        all_said(final(steps)@) == all_said(old(steps)@).update(
+            at as int,
+            not_unnested(said(old(steps)@[at as int])),
+        ),
+)]
+fn pick(steps: &mut Vec<Step>, at: usize) {
+    if let Step::Field { name, .. } = &steps[at] {
+        let name = name.clone();
+        steps.set(
+            at,
+            Step::Field {
+                name,
+                repeated: false,
+            },
+        );
     }
+    proof! {
+        assert(all_said(steps@) =~= all_said(old(steps)@).update(
+            at as int,
+            not_unnested(said(old(steps)@[at as int])),
+        ));
+    }
+}
+
+/// The last field's elements are picked one of: it is no longer unnested.
+#[verus_spec(
+    ensures
+        all_said(final(steps)@) == consumed(all_said(old(steps)@)),
+)]
+fn consume(steps: &mut Vec<Step>) {
+    let n = steps.len();
+    if n > 0 {
+        pick(steps, n - 1);
+    }
+}
+
+/// No field is unnested.
+#[verus_spec(
+    ensures
+        all_said(final(steps)@) == all_said(old(steps)@).map_values(|step: Said| not_unnested(step)),
+)]
+fn unrepeat(steps: &mut Vec<Step>) {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= steps@.len(),
+            steps@.len() == old(steps)@.len(),
+            forall|k: int| 0 <= k < i ==> (#[trigger] all_said(steps@)[k]) == not_unnested(all_said(old(steps)@)[k]),
+            forall|k: int| i <= k < steps@.len() ==> (#[trigger] all_said(steps@)[k]) == all_said(old(steps)@)[k],
+        decreases steps@.len() - i,
+    ))]
+    while i < steps.len() {
+        proof_decl! { let ghost before = all_said(steps@); }
+        proof! { assert(before[i as int] == said(steps@[i as int])); }
+        pick(steps, i);
+        proof! {
+            assert(all_said(steps@).len() == before.len());
+            assert forall|k: int| 0 <= k < i + 1 implies (#[trigger] all_said(steps@)[k]) == not_unnested(all_said(old(steps)@)[k]) by {
+                assert(before[i as int] == all_said(old(steps)@)[i as int]);
+                if k < i {
+                    assert(all_said(steps@)[k] == before[k]);
+                }
+            }
+            assert forall|k: int| i + 1 <= k < steps@.len() implies (#[trigger] all_said(steps@)[k]) == all_said(old(steps)@)[k] by {
+                assert(all_said(steps@)[k] == before[k]);
+            }
+        }
+        i += 1;
+    }
+    proof! {
+        assert(all_said(steps@) =~= all_said(old(steps)@).map_values(|step: Said| not_unnested(step)));
+    }
+}
+
+/// A key with its `"` and `\` escaped, behind a text.
+#[verus_spec(
+    ensures
+        final(out)@ == old(out)@ + escaped(key@),
+)]
+fn escape(out: &mut String, key: &str) {
+    let n = key.unicode_len();
+    let mut i = 0;
+    proof! { assert(out@ =~= old(out)@ + escaped(key@.take(0))); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n == key@.len(),
+            i <= n,
+            out@ == old(out)@ + escaped(key@.take(i as int)),
+        decreases n - i,
+    ))]
+    while i < n {
+        let c = key.get_char(i);
+        if c == '"' || c == '\\' {
+            out.push('\\');
+        }
+        out.push(c);
+        proof! {
+            assert(key@.take(i + 1).drop_last() =~= key@.take(i as int));
+            assert(out@ =~= old(out)@ + escaped(key@.take(i + 1)));
+        }
+        i += 1;
+    }
+    proof! { assert(key@.take(n as int) =~= key@); }
 }
 
 /// The path as a column's name, a different one for each path: a key's `"` and
 /// `\` are escaped.
+#[verus_spec(r =>
+    ensures
+        r@ == written_as(all_said(steps@)),
+)]
 pub(super) fn written(steps: &[Step]) -> String {
     let mut out = String::new();
-    for step in steps {
-        match step {
+    let mut i = 0;
+    proof! { assert(all_said(steps@).take(0) =~= Seq::empty()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= steps@.len(),
+            out@ == written_as(all_said(steps@).take(i as int)),
+        decreases steps@.len() - i,
+    ))]
+    while i < steps.len() {
+        proof_decl! {
+            let ghost before = out@;
+            let ghost all = all_said(steps@);
+        }
+        proof! {
+            assert(all.take(i + 1).drop_last() =~= all.take(i as int));
+            assert(all.take(i + 1).last() == said(steps@[i as int]));
+        }
+        match &steps[i] {
             Step::Field { name, .. } => {
-                if !out.is_empty() {
+                if !out.as_str().is_empty() {
                     out.push('.');
                 }
-                out.push_str(name);
+                out.push_str(name.as_str());
             }
             Step::Index(n) => {
                 out.push('[');
-                out.push_str(&n.to_string());
+                out.push_str(number(*n).as_str());
                 out.push(']');
             }
             Step::Label(key) | Step::Key(key) => {
-                out.push_str("[\"");
-                for c in key.chars() {
-                    if matches!(c, '"' | '\\') {
-                        out.push('\\');
-                    }
-                    out.push(c);
-                }
-                out.push_str("\"]");
+                out.push('[');
+                out.push('"');
+                escape(&mut out, key.as_str());
+                out.push('"');
+                out.push(']');
             }
         }
+        proof! { assert(out@ =~= with_step(before, said(steps@[i as int]))); }
+        i += 1;
     }
+    proof! { assert(all_said(steps@).take(i as int) =~= all_said(steps@)); }
     out
 }
 

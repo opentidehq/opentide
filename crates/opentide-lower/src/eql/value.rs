@@ -394,7 +394,7 @@ fn read(of: Constant) -> Reading {
     clippy::cast_sign_loss,
     reason = "neither is below zero there, which is proved"
 )]
-fn written(n: i64) -> String {
+pub(crate) fn written(n: i64) -> String {
     let mut out = String::new();
     if n < 0 {
         out.push('-');
