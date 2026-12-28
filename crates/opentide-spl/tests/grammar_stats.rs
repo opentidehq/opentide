@@ -675,8 +675,6 @@ fn a_quoted_value_ends_before_a_comma_in_the_stats_family() {
         "index=a | stats delim=\",\",values(a)",
         "index=a | stats delim=\"a,b\",values(a)",
         "index=a | timechart count by a usenull=\"f\",useother=\"f\"",
-        "index=a | timechart count by a usenull=f, useother=f",
-        "index=a | chart count by a, limit=5",
         "index=a | timechart limit=\"5\",,count by a",
         // A comma that comes before any quote ends a value too.
         "index=a | streamstats current=f,window=\"5\" sum(a)",
@@ -889,4 +887,46 @@ fn a_chart_where_with_one_aggregate_still_wants_a_number() {
         "takes no option `sum`",
         "sum = x",
     )]);
+}
+
+#[test]
+fn an_option_after_a_comma_among_the_fields_of_by_is_an_option() {
+    let queries = [
+        ("| tstats count by _time, span=1h", 1),
+        ("| tstats count by _time, span=1h, host", 1),
+        ("| tstats count by host, prestats=t", 1),
+        ("| mstats avg(x) where index=m by b, span=1h", 1),
+        ("index=a | stats count by a, limit=5", 1),
+        ("index=a | stats count by a, , limit=5", 1),
+        ("index=a | stats count by a, allnum=f, b", 1),
+        ("index=a | streamstats count by a, window=2, b", 1),
+        ("index=a | geostats count by a, globallimit=5", 1),
+        ("index=a | chart count by a, limit=5", 1),
+        ("index=a | timechart count by a usenull=f, useother=f", 2),
+    ];
+    for (query, options) in queries {
+        assert_clean(&[query]);
+        assert_eq!(count(query, "COMMAND_OPTION"), options, "{query}");
+    }
+    assert_clean(&["index=a | streamstats count by a, reset_after=(a=1)"]);
+    assert_refused(&[
+        (
+            "index=a | stats count by a, foo=5",
+            ARGUMENTS,
+            "takes no option `foo`",
+            "foo=5",
+        ),
+        (
+            "| tstats count by host, span=1h",
+            ARGUMENTS,
+            "`_time`",
+            "span=1h",
+        ),
+        (
+            "index=a | stats count by a, by=5",
+            PARSE,
+            "unexpected '='",
+            "=",
+        ),
+    ]);
 }

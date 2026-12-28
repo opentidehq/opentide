@@ -868,8 +868,8 @@ fn by_rest(p: &mut Parser<'_>, chart: bool) {
             }
             p.bump();
             commas(p);
-            // In a chart a `where` ends the fields, and an option is no field.
-            if !(chart && (kw(p, "where") || at_stats_option(p))) {
+            // An option is no field, and in a chart a `where` ends them.
+            if !(at_stats_option(p) || chart && kw(p, "where")) {
                 by_field(p);
             }
         } else if (chart && kw(p, "where")) || !by_field(p) {

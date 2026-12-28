@@ -1,7 +1,7 @@
 ---
 source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-232 queries: 118 with neither, 108 with a box, 6 with an open value
+233 queries: 119 with neither, 108 with a box, 6 with an open value
     17  box tstats (unsupported)
     14  box `security_content_ctime` (unresolved)
     14  box search (unsupported)

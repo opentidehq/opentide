@@ -5960,6 +5960,22 @@ spl_parse_error error 0:35-0:37 SPL syntax error: expected a search term before 
 35..36 number
 37..39 keyword
 40..44 property
+== oracles/spl/tstats_by_option_comma.spl
+0..1 operator.pipe
+2..8 keyword
+9..14 function.builtin
+15..20 keyword
+21..26 property
+26..27 operator
+27..31 variable
+32..34 keyword
+35..40 property
+40..41 punctuation.delimiter
+42..46 property
+46..47 operator
+47..49 variable
+49..50 punctuation.delimiter
+51..55 property
 == oracles/spl/tstats_by_prefix.broken.spl
 spl_parse_error error 0:43-0:44 SPL syntax error: missing the value of the comparison before ')'
 0..1 operator.pipe
