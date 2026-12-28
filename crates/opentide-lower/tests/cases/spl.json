@@ -5964,5 +5964,99 @@
       {"fields": {"index": "main", "h": "b"}}
     ],
     "rows": [{"h": "a", "at": "gone"}, {"h": "b", "at": "there"}]
+  },
+  {
+    "name": "search: an order takes a number as it is written",
+    "query": "index=main v<1.50",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over made rows",
+    "events": [
+      {"fields": {"index": "main", "v": "1.5.2"}},
+      {"fields": {"index": "main", "v": "1.49x"}},
+      {"fields": {"index": "main", "v": "05x"}},
+      {"fields": {"index": "main", "v": "1.5a"}},
+      {"fields": {"index": "main", "v": "1.50a"}},
+      {"fields": {"index": "main", "v": ""}},
+      {"fields": {"index": "main", "v": "1.4"}},
+      {"fields": {"index": "main", "v": "1.6"}},
+      {"fields": {"index": "main", "v": ["1", "1"]}},
+      {"fields": {"index": "main"}}
+    ],
+    "ids": ["a", "b", "c", "f", "g"]
+  },
+  {
+    "name": "search: NOT of an order with a number as it is written",
+    "query": "index=main NOT v<1.50",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over made rows",
+    "events": [
+      {"fields": {"index": "main", "v": "1.5.2"}},
+      {"fields": {"index": "main", "v": "1.5a"}},
+      {"fields": {"index": "main", "v": "1.4"}},
+      {"fields": {"index": "main", "v": ["1", "2"]}},
+      {"fields": {"index": "main"}}
+    ],
+    "ids": ["b", "d"]
+  },
+  {
+    "name": "search: an order with a number as the module writes it",
+    "query": "index=main v<1.5",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over made rows",
+    "events": [
+      {"fields": {"index": "main", "v": "1.49x"}},
+      {"fields": {"index": "main", "v": "05x"}},
+      {"fields": {"index": "main", "v": "1.5.2"}}
+    ],
+    "ids": ["a", "b"]
+  },
+  {
+    "name": "search: below a number with a leading zero",
+    "query": "index=main v<05",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over made rows",
+    "events": [
+      {"fields": {"index": "main", "v": "1.50"}},
+      {"fields": {"index": "main", "v": "1.5"}},
+      {"fields": {"index": "main", "v": "1.6"}},
+      {"fields": {"index": "main", "v": "5x"}},
+      {"fields": {"index": "main", "v": "1.5.2"}},
+      {"fields": {"index": "main", "v": "05x"}}
+    ],
+    "ids": ["a", "b", "c"]
+  },
+  {
+    "name": "search: above a number with a leading zero",
+    "query": "index=main v>05",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over made rows",
+    "events": [
+      {"fields": {"index": "main", "v": "1.5.2"}},
+      {"fields": {"index": "main", "v": "05x"}},
+      {"fields": {"index": "main", "v": "5x"}},
+      {"fields": {"index": "main", "v": "1.5"}}
+    ],
+    "ids": ["a", "b", "c"]
+  },
+  {
+    "name": "search: below a number with an exponent",
+    "query": "index=main v<1e1",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over made rows",
+    "events": [
+      {"fields": {"index": "main", "v": "1.5.2"}},
+      {"fields": {"index": "main", "v": "1.50"}},
+      {"fields": {"index": "main", "v": "1.5a"}},
+      {"fields": {"index": "main", "v": "05x"}},
+      {"fields": {"index": "main", "v": "1e1x"}},
+      {"fields": {"index": "main", "v": "5x"}}
+    ],
+    "ids": ["a", "b", "c", "d"]
   }
 ]

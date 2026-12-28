@@ -1,7 +1,7 @@
 //! The terms of `search`: tests of fields, words of the event, subsearches.
 
 use super::Lowering;
-use super::compared::{Value, any_case, equal, glob, in_order, unequal, value};
+use super::compared::{Value, any_case, equal, glob, in_order, loose_backslash, unequal, value};
 use super::cuts;
 use super::expression::{is, macro_box};
 use super::plain::{
@@ -394,6 +394,9 @@ impl Lowering<'_> {
             Given::Unread(_) => return self.unread(&of.text, at),
             Given::Macro(_) | Given::List => return refused(self),
         };
+        if loose_backslash(written) {
+            return refused(self);
+        }
         let value = value(written);
         let negated = self.negated;
         let order = |op: Op| in_order(&field, &value, op, negated);
@@ -429,14 +432,15 @@ impl Lowering<'_> {
         let mut rest = Vec::new();
         for (one, at) in list {
             let written = match one {
-                Given::Written(written) => written,
+                Given::Written(written) if !loose_backslash(written) => written,
                 Given::Macro(called) => {
                     // Two fields may ask the same macro, and each has its own answer.
                     let args = vec![Argument::Row, Argument::Of(Term::text(name))];
                     rest.push(self.unsure(macro_box(called, args)));
                     continue;
                 }
-                Given::Unread(written) => {
+                // A value that only Splunk can say of is one too.
+                Given::Written(written) | Given::Unread(written) => {
                     let args = vec![
                         Argument::Of(Term::text(written)),
                         Argument::Row,
@@ -453,7 +457,7 @@ impl Lowering<'_> {
                 }
             };
             match value(written) {
-                Value::Number(n) => numbers.push(n),
+                Value::Number(n, _) => numbers.push(n),
                 Value::Text(t) => texts.push(Term::text(&t)),
                 Value::Glob(g, _) if g != "*" => globs.push(Term::text(&g)),
                 other => rest.push(equal(field.again(), &other)),

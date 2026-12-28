@@ -23,6 +23,9 @@ use super::meaning::{
 #[cfg(verus_keep_ghost)]
 use super::plain;
 use super::table::{Kind, Table};
+use crate::cast;
+#[cfg(verus_keep_ghost)]
+use crate::cast::as_kind;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Choice, Op, Predicate, Term};
@@ -35,6 +38,9 @@ use crate::made::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::tested::{How, asking, beside, comes_to, decided, lemma_made_so_tells, made_so, passes};
+#[cfg(verus_keep_ghost)]
+use crate::texts::address::lemma_no_mark;
+use crate::texts::number as numbers;
 use crate::texts::number::place_of;
 #[cfg(verus_keep_ghost)]
 use crate::told::{
@@ -45,8 +51,9 @@ use crate::told::{
 #[cfg(verus_keep_ghost)]
 use crate::words::Truth;
 use crate::words::{As, Case, Elements, Wildcards};
+use opentide_mir::Value as Read;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::address::read_network;
+use opentide_semantics::address::{place, read_network};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]
@@ -58,17 +65,22 @@ use opentide_semantics::meaning::{World, pred};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::number::number;
+use opentide_semantics::number::{as_real, number};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::spelled::{lemma_pred, nth_term};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::test::{compare, compared_with, in_network, test};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{fold, glob as matched, is_number, pieces, read_number};
+use opentide_semantics::text::{
+    decimal, fold, glob as matched, int_text, is_exponent, is_number, leading, pieces, read_number,
+    unsigned,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::{Truth as Said, any};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Order, Text, Value as Held, key, keys, listed, one, texts};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::written::lemma_decimal;
 #[cfg(verus_keep_ghost)]
 use vstd::float::FloatBitsProperties;
 
@@ -81,8 +93,9 @@ macro_rules! letters {
 /// A value of a search, as Splunk reads it.
 #[verus_verify]
 pub enum Value {
-    /// A number without quotes: compared as one with what reads as one.
-    Number(Term),
+    /// A number without quotes: compared as one with what reads as one. And the text
+    /// that is written, where the module writes the number another way: `1.50`.
+    Number(Term, Option<String>),
     /// A text.
     Text(String),
     /// A text with `*`, as the module writes one: `\` before what is no
@@ -215,16 +228,48 @@ pub(super) fn value(written: &str) -> Value {
     if wild {
         return Value::Glob(glob, plain);
     }
-    if bare {
+    // A number with white space around it is a text.
+    if bare && plain.as_str().trim() == plain.as_str() {
         let of = constant(plain.as_str());
         if matches!(of.kind, Kind::Num) {
-            return Value::Number(of.term);
+            return Value::Number(of.term, unlike(plain));
         }
     }
     if is_network(plain.as_str()) {
         return Value::Network(plain);
     }
     Value::Text(plain)
+}
+
+/// The text of a number where the module writes the number another way: `1.50`, `05`,
+/// `1e1`, `5.`.
+#[verus_spec(r =>
+    ensures
+        r matches Some(t) ==> t@ == written@,
+        r is None ==> (number_of(written@) matches Some(v) && as_text(v) == Some(written@)),
+)]
+fn unlike(written: String) -> Option<String> {
+    let number = match numbers::number(written.as_str()) {
+        Some(numbers::Number::Whole(n)) => Read::Int(n),
+        Some(numbers::Number::Real(bits)) => Read::Real(bits),
+        None => return Some(written),
+    };
+    match opentide_mir::as_text(&number) {
+        Some(back) if back.as_str() == written.as_str() => None,
+        _ => Some(written),
+    }
+}
+
+/// Whether a value without quotes ends in a backslash that no backslash is before,
+/// which only Splunk can say: `v=x\` finds neither `x` nor `x\`.
+#[verus_spec(r =>
+    ensures
+        r == terms::loose_backslash(written@),
+)]
+pub(super) fn loose_backslash(written: &str) -> bool {
+    let s = characters(written);
+    let n = s.len();
+    n > 0 && s[0] != '"' && s[n - 1] == '\\' && !(n > 1 && s[n - 2] == '\\')
 }
 
 /// `10.0.0.0/8`, `fe80::/10`.
@@ -309,7 +354,7 @@ pub(super) fn glob(of: Term, value: Term) -> Predicate {
 pub(super) fn equal(of: Term, value: &Value) -> Predicate {
     proof_decl! { let ghost tested = of; }
     match value {
-        Value::Number(n) => {
+        Value::Number(n, _) => {
             let given = n.again();
             proof_decl! { let ghost second = given; }
             let case = any_case();
@@ -322,7 +367,7 @@ pub(super) fn equal(of: Term, value: &Value) -> Predicate {
                     #![trigger worth(w, tested, at, u), reads_as(*value, t, q)]
                     worth(w, tested, at, u) && reads_as(*value, t, q) implies
                     equals_said(w, r.formal(), at, u, *value, t) by {
-                    assert(worth(w, *n, at, number_of(opentide_spec::std_specs::trimmed(t))->0));
+                    assert(worth(w, *n, at, number_of(t)->0));
                     lemma_number_at(w, at, asked, r.formal(), tested, second, op, *value, u, t, q);
                 }
             }
@@ -520,6 +565,60 @@ pub(super) fn unequal(of: Term, value: &Value) -> Predicate {
     }
 }
 
+/// The same order once more.
+#[verus_spec(r =>
+    requires
+        is_order(*op),
+    ensures
+        r == *op,
+)]
+fn same_order(op: &Op) -> Op {
+    match op {
+        Op::Lt => Op::Lt,
+        Op::Le => Op::Le,
+        Op::Gt => Op::Gt,
+        _ => Op::Ge,
+    }
+}
+
+/// One order of a field and what is written: the field is one value that stands so.
+#[verus_spec(r =>
+    requires
+        is_order(op),
+    ensures
+        forall|w: World, at: Scope, u: Held, b: Held|
+            #![trigger worth(w, *field, at, u), worth(w, given, at, b)]
+            worth(w, *field, at, u) && worth(w, given, at, b) && comparable(to, b) ==> true_when(
+                w,
+                r,
+                at,
+                ordered_by(u, op, to, b),
+            ),
+)]
+fn one_order(field: &Term, given: Term, op: Op, to: As) -> Predicate {
+    proof_decl! { let ghost (asked_op, asked_to, sent) = (op, to, given); }
+    let copy = field.again();
+    proof_decl! { let ghost copied = copy; }
+    let first = is(copy, op, given);
+    proof_decl! { let ghost first_said = first.formal(); }
+    let second = first.converted(to);
+    proof_decl! { let ghost second_said = second.formal(); }
+    let third = second.with("case", Case::Ascii);
+    proof_decl! { let ghost third_said = third.formal(); }
+    let test = third.elements(Elements::Single);
+    proof! {
+        assert forall|w: World, at: Scope, u: Held, b: Held|
+            #![trigger worth(w, *field, at, u), worth(w, sent, at, b)]
+            worth(w, *field, at, u) && worth(w, sent, at, b) && comparable(asked_to, b) implies
+            true_when(w, test, at, ordered_by(u, asked_op, asked_to, b)) by {
+            assert(worth(w, copied, at, u));
+            lemma_order_test(w, at, first_said, second_said, third_said, test.formal(), copied, sent, asked_op, asked_to, u, b);
+            lemma_order_means(w.env, w.module.tokenizers, asked_op, asked_to, u, b);
+        }
+    }
+    test
+}
+
 /// An order of a field and a value of a search, `<` and the three others. Under a
 /// `NOT` a row without the field passes, so that the `NOT` around it drops the row.
 #[verus_spec(r =>
@@ -535,40 +634,103 @@ pub(super) fn unequal(of: Term, value: &Value) -> Predicate {
                 code_orders(u, *value, t, op) || (negated && !there(u)),
             ),
 )]
+#[expect(clippy::too_many_lines, reason = "most of it is the proof")]
 pub(super) fn in_order(field: &Term, value: &Value, op: Op, negated: bool) -> Predicate {
     proof_decl! { let ghost asked_op = op; }
-    let (of, to) = match value {
-        Value::Number(n) => (As::Auto, n.again()),
-        Value::Text(t) | Value::Glob(_, t) | Value::Network(t) => (As::Str, Term::text(t)),
-    };
-    proof_decl! { let ghost given = to; }
-    let copy = field.again();
-    proof_decl! { let ghost copied = copy; }
-    let first = is(copy, op, to);
-    proof_decl! { let ghost first_said = first.formal(); }
-    let second = first.converted(of);
-    proof_decl! { let ghost second_said = second.formal(); }
-    let third = second.with("case", Case::Ascii);
-    proof_decl! { let ghost third_said = third.formal(); }
-    let test = third.elements(Elements::Single);
-    proof_decl! { let ghost tested = test; }
-    proof! {
-        assert forall|w: World, at: Scope, u: Held, t: Text, q: bool|
-            #![trigger worth(w, *field, at, u), reads_as(*value, t, q)]
-            worth(w, *field, at, u) && reads_as(*value, t, q) implies
-            true_when(w, tested, at, code_orders(u, *value, t, asked_op)) by {
-            match *value {
-                Value::Number(n) => {
-                    assert(worth(w, n, at, ordered_to(*value, t)));
-                },
-                _ => {
-                    lemma_text_worth(w, given, at, t);
-                },
+    let test = match value {
+        // A number that the module would write another way: where the field's value
+        // is no number, the two are texts, and the value is as it is written.
+        Value::Number(n, Some(written)) => {
+            let number = n.again();
+            proof_decl! { let ghost sent_number = number; }
+            let numeric = one_order(field, number, same_order(&op), As::Auto);
+            let text = Term::text(written);
+            proof_decl! { let ghost sent_text = text; }
+            let textual = one_order(field, text, op, As::Str);
+            let held = field.again();
+            proof_decl! { let ghost first_held = held; }
+            let read = cast::number(held);
+            proof_decl! { let ghost first_read = read; }
+            let a_number = Predicate::present(read);
+            proof_decl! { let ghost has = a_number; }
+            let held = field.again();
+            proof_decl! { let ghost second_held = held; }
+            let read = cast::number(held);
+            proof_decl! { let ghost second_read = read; }
+            let present = Predicate::present(read);
+            proof_decl! { let ghost has_too = present; }
+            let otherwise = Predicate::not(present);
+            let as_numbers = vec![a_number, numeric];
+            proof_decl! { let ghost numbers = as_numbers@; }
+            let as_numbers = Predicate::all(as_numbers);
+            let as_texts = vec![otherwise, textual];
+            proof_decl! { let ghost texts = as_texts@; }
+            let as_texts = Predicate::all(as_texts);
+            let both = vec![as_numbers, as_texts];
+            proof_decl! { let ghost parts = both@; }
+            let r = Predicate::some_of(both);
+            proof! {
+                assert forall|w: World, at: Scope, u: Held, t: Text, q: bool|
+                    #![trigger worth(w, *field, at, u), reads_as(*value, t, q)]
+                    worth(w, *field, at, u) && reads_as(*value, t, q) implies
+                    true_when(w, r, at, code_orders(u, *value, t, asked_op)) by {
+                    let v = number_of(t)->0;
+                    lemma_number_value(t);
+                    assert(worth(w, *n, at, v));
+                    assert(worth(w, sent_number, at, v));
+                    lemma_text_worth(w, sent_text, at, t);
+                    assert(worth(w, first_held, at, u));
+                    assert(worth(w, second_held, at, u));
+                    let read_as = as_kind(u, crate::words::Kind::Real, None);
+                    assert(worth(w, first_read, at, read_as));
+                    assert(worth(w, second_read, at, read_as));
+                    let by_number = ordered_by(u, asked_op, As::Auto, v);
+                    let by_text = ordered_by(u, asked_op, As::Str, Held::Str(t));
+                    let numeric_holds = there(read_as);
+                    assert(true_when(w, numeric, at, by_number));
+                    assert(true_when(w, textual, at, by_text));
+                    lemma_there_is(w, at, has.formal(), first_read, read_as);
+                    lemma_there_is(w, at, has_too.formal(), second_read, read_as);
+                    lemma_not_there(w, at, otherwise.formal(), has_too.formal(), second_read, read_as);
+                    lemma_both_of(w, at, as_numbers.formal(), numbers[0].formal(), numbers[1].formal(), numeric_holds, by_number);
+                    lemma_both_of(w, at, as_texts.formal(), texts[0].formal(), texts[1].formal(), !numeric_holds, by_text);
+                    lemma_either(w, at, r.formal(), parts[0].formal(), parts[1].formal(), numeric_holds && by_number, !numeric_holds && by_text);
+                }
             }
-            assert(worth(w, copied, at, u));
-            lemma_order_at(w, at, first_said, second_said, third_said, tested.formal(), copied, given, asked_op, of, *value, u, t, q);
+            r
         }
-    }
+        Value::Number(n, None) => {
+            let number = n.again();
+            proof_decl! { let ghost sent = number; }
+            let r = one_order(field, number, op, As::Auto);
+            proof! {
+                assert forall|w: World, at: Scope, u: Held, t: Text, q: bool|
+                    #![trigger worth(w, *field, at, u), reads_as(*value, t, q)]
+                    worth(w, *field, at, u) && reads_as(*value, t, q) implies
+                    true_when(w, r, at, code_orders(u, *value, t, asked_op)) by {
+                    lemma_number_value(t);
+                    assert(worth(w, *n, at, number_of(t)->0));
+                    assert(worth(w, sent, at, number_of(t)->0));
+                }
+            }
+            r
+        }
+        Value::Text(t) | Value::Glob(_, t) | Value::Network(t) => {
+            let text = Term::text(t);
+            proof_decl! { let ghost sent = text; }
+            let r = one_order(field, text, op, As::Str);
+            proof! {
+                assert forall|w: World, at: Scope, u: Held, s: Text, q: bool|
+                    #![trigger worth(w, *field, at, u), reads_as(*value, s, q)]
+                    worth(w, *field, at, u) && reads_as(*value, s, q) implies
+                    true_when(w, r, at, code_orders(u, *value, s, asked_op)) by {
+                    lemma_text_worth(w, sent, at, s);
+                }
+            }
+            r
+        }
+    };
+    proof_decl! { let ghost tested = test; }
     if negated {
         // Splunk turns `NOT n<3` into `n>=3`, which a row without `n`
         // fails too. One with several values fails `n<3` and passes
@@ -669,14 +831,20 @@ pub open spec fn backslashed(t: Text) -> Text
 /// What a written value is taken for, where `t` is what it says and `q` whether it is in
 /// quotes.
 pub open spec fn reads_as(of: Value, t: Text, q: bool) -> bool {
-    let number = number_of(opentide_spec::std_specs::trimmed(t));
+    let number = number_of(t);
     match of {
-        Value::Number(n) => !t.contains('*') && !q && number is Some && forall|w: World, at: Scope|
-            #[trigger] worth(w, n, at, number->0),
-        Value::Text(x) => x@ == t && !t.contains('*') && (q || number is None)
-            && !terms::is_network(t),
+        Value::Number(n, written) => !t.contains('*') && !q && opentide_spec::std_specs::trimmed(t)
+            == t && number is Some && (forall|w: World, at: Scope| #[trigger]
+            worth(w, n, at, number->0)) && match written {
+            Some(s) => s@ == t,
+            None => as_text(number->0) == Some(t),
+        },
+        Value::Text(x) => x@ == t && !t.contains('*') && (q || opentide_spec::std_specs::trimmed(t)
+            != t || number is None) && !terms::is_network(t),
         Value::Glob(g, p) => t.contains('*') && p@ == t && g@ == backslashed(t),
-        Value::Network(x) => x@ == t && !t.contains('*') && (q || number is None) && t.contains('/'),
+        Value::Network(x) => x@ == t && !t.contains('*') && (q || opentide_spec::std_specs::trimmed(
+            t,
+        ) != t || number is None) && t.contains('/'),
     }
 }
 
@@ -725,7 +893,7 @@ pub open spec fn glob_same(x: Held, t: Text) -> bool {
 /// Whether one value of a field is what the module's test of a written value takes.
 pub open spec fn code_one(x: Held, of: Value, t: Text) -> bool {
     match of {
-        Value::Number(_) => number_same(x, number_of(opentide_spec::std_specs::trimmed(t))->0),
+        Value::Number(_, _) => number_same(x, number_of(t)->0),
         Value::Text(_) => text_same(x, t),
         Value::Glob(_, _) => glob_same(x, t),
         Value::Network(_) => in_network(x, Held::Str(t)) is True || text_same(x, t),
@@ -737,7 +905,8 @@ pub open spec fn code_equals(u: Held, of: Value, t: Text) -> bool {
     if of is Glob && t == seq!['*'] {
         there(u)
     } else {
-        exists|i: int| 0 <= i < listed(one(u)).len() && code_one(#[trigger] listed(one(u))[i], of, t)
+        exists|i: int|
+            0 <= i < listed(one(u)).len() && code_one(#[trigger] listed(one(u))[i], of, t)
     }
 }
 
@@ -756,32 +925,45 @@ pub open spec fn stands_as(op: Op, of: Order) -> bool {
     }
 }
 
-/// Whether one value of a field stands so to a written value: a number where both are
-/// one, and else a text.
-pub open spec fn one_orders(x: Held, of: Value, t: Text, op: Op) -> bool {
-    match of {
-        Value::Number(_) => {
-            let v = number_of(opentide_spec::std_specs::trimmed(t))->0;
-            if number(x) is Some {
-                stands_as(op, keys(key(number(x)->0), key(v)))
-            } else {
-                as_text(x) matches Some(s) && as_text(v) matches Some(m) && stands_as(
-                    op,
-                    texts(fold(Case::Ascii, s), fold(Case::Ascii, m)),
-                )
-            }
-        },
-        _ => as_text(x) matches Some(s) && stands_as(
+/// Whether what a test converts to suits what is written.
+pub open spec fn comparable(to: As, b: Held) -> bool {
+    to == As::Str && b is Str || to == As::Auto && (b is Int || b is Real)
+}
+
+/// Whether the value `u` is one value, and it stands so to `b`: as numbers where the
+/// test reads both as numbers, and else as texts. Several never do.
+pub open spec fn ordered_by(u: Held, op: Op, to: As, b: Held) -> bool {
+    let x = listed(one(u))[0];
+    &&& listed(one(u)).len() == 1
+    &&& if to == As::Auto && number(x) is Some {
+        stands_as(op, keys(key(number(x)->0), key(b)))
+    } else {
+        as_text(x) matches Some(s) && as_text(b) matches Some(m) && stands_as(
             op,
-            texts(fold(Case::Ascii, s), fold(Case::Ascii, t)),
-        ),
+            texts(fold(Case::Ascii, s), fold(Case::Ascii, m)),
+        )
     }
 }
 
-/// When [`in_order`] holds of the value `u` that is tested: it is one, and stands so.
-/// Several never do.
+/// When [`in_order`] holds of the value `u` that is tested. A number that the module
+/// writes another way is asked as a number of a value that is one, and as a text of
+/// every other.
 pub open spec fn code_orders(u: Held, of: Value, t: Text, op: Op) -> bool {
-    listed(one(u)).len() == 1 && one_orders(listed(one(u))[0], of, t, op)
+    match of {
+        Value::Number(_, written) => {
+            let by_number = ordered_by(u, op, As::Auto, number_of(t)->0);
+            if written is Some {
+                if there(as_kind(u, crate::words::Kind::Real, None)) {
+                    by_number
+                } else {
+                    ordered_by(u, op, As::Str, Held::Str(t))
+                }
+            } else {
+                by_number
+            }
+        },
+        _ => ordered_by(u, op, As::Str, Held::Str(t)),
+    }
 }
 
 /// Whether [`equal`] writes its test so that a `NOT` can be written in it.
@@ -793,10 +975,12 @@ pub open spec fn negatable(of: Value) -> bool {
     }
 }
 
-/// Whether the module writes a number as a number. A double is taken to.
+/// Whether the module writes the number as a number. Only a double that is written
+/// another way is taken to: the others are proved to ([`lemma_written_back`]).
 pub open spec fn written_back(of: Value, t: Text) -> bool {
-    of is Number ==> (as_text(number_of(opentide_spec::std_specs::trimmed(t))->0) matches Some(m)
-        && is_number(m))
+    of matches Value::Number(_, written) && written is Some && number_of(t)->0 is Real ==> (as_text(
+        number_of(t)->0,
+    ) matches Some(m) && is_number(m))
 }
 
 /// Whether a draft of a predicate is true exactly when `holds`.
@@ -824,7 +1008,12 @@ pub open spec fn beside_text(w: World, j: formal::Json, at: Scope, u: Held, g: T
 
 // ---- A draft of a test with what was put in it
 /// Whether a draft is a test with a conversion and a negation, and nothing else put in.
-pub open spec fn tested_as(j: formal::Json, base: formal::Json, to: Option<As>, negated: bool) -> bool {
+pub open spec fn tested_as(
+    j: formal::Json,
+    base: formal::Json,
+    to: Option<As>,
+    negated: bool,
+) -> bool {
     &&& j is Object
     &&& forall|k: Seq<char>| !put_later(k) ==> #[trigger] get(j, k) == get(base, k)
     &&& get(j, "match"@) is None
@@ -846,11 +1035,16 @@ proof fn lemma_asked(j: formal::Json, of: formal::Json, op: Op, value: formal::J
     requires
         asks(j, of, op, value),
     ensures
-        tested_as(j, base_test(of, op, value), if on_text(op) {
-            Some(As::Str)
-        } else {
-            None
-        }, false),
+        tested_as(
+            j,
+            base_test(of, op, value),
+            if on_text(op) {
+                Some(As::Str)
+            } else {
+                None
+            },
+            false,
+        ),
 {
     letters!["match" "as" "elements" "negated" "both_missing"];
     let base = base_test(of, op, value);
@@ -1128,92 +1322,110 @@ proof fn lemma_both(
     }
 }
 
-/// What an order compares with: the number that the text is, or the text.
-pub open spec fn ordered_to(of: Value, t: Text) -> Held {
-    match of {
-        Value::Number(_) => number_of(opentide_spec::std_specs::trimmed(t))->0,
-        _ => Held::Str(t),
-    }
-}
-
-/// [`in_order`] without its `NOT`, of one value of a field.
-proof fn lemma_order_at(
-    w: World,
-    at: Scope,
-    first: formal::Json,
-    second: formal::Json,
-    third: formal::Json,
-    last: formal::Json,
-    of: Term,
-    given: Term,
-    op: Op,
-    to: As,
-    value: Value,
-    u: Held,
-    t: Text,
-    q: bool,
-)
+/// The test of an order is what [`ordered_by`] says.
+proof fn lemma_order_means(e: Env, own: Map<Text, Text>, op: Op, to: As, u: Held, b: Held)
     requires
         is_order(op),
-        first == base_test(of.formal(), op, given.formal()),
-        put_in(first, "as"@, to.formal(), second),
-        put_in(second, "case"@, Case::Ascii.formal(), third),
-        put_in(third, "elements"@, Elements::Single.formal(), last),
-        to == if value is Number {
-            As::Auto
-        } else {
-            As::Str
-        },
-        reads_as(value, t, q),
-        worth(w, of, at, u),
-        worth(w, given, at, ordered_to(value, t)),
+        comparable(to, b),
     ensures
-        says_when(w, last, at, code_orders(u, value, t, op)),
-{
-    let b = ordered_to(value, t);
-    if value is Number {
-        lemma_number_value(opentide_spec::std_specs::trimmed(t));
-    }
-    lemma_order_test(w, at, first, second, third, last, of, given, op, to, u, b);
-    lemma_order_means(w.env, w.module.tokenizers, op, to, value, u, t);
-}
-
-/// The test of an order is what [`code_orders`] says.
-proof fn lemma_order_means(
-    e: Env,
-    own: Map<Text, Text>,
-    op: Op,
-    to: As,
-    value: Value,
-    u: Held,
-    t: Text,
-)
-    requires
-        is_order(op),
-        to == if value is Number {
-            As::Auto
-        } else {
-            As::Str
-        },
-        value is Number ==> ordered_to(value, t) is Int || ordered_to(value, t) is Real,
-    ensures
-        code_orders(u, value, t, op) == (!(one(u) is List) && compare(
+        ordered_by(u, op, to, b) == (!(one(u) is List) && compare(
             e,
             own,
             asking(order_means(op), Case::Ascii, Some(to)),
             one(u),
-            ordered_to(value, t),
+            b,
         ) is True),
 {
     let all = listed(one(u));
     if !(one(u) is List) {
-        lemma_compare_order(e, own, op, to, one(u), ordered_to(value, t));
+        lemma_compare_order(e, own, op, to, one(u), b);
         assert(all =~= seq![one(u)]);
         assert(all[0] == one(u));
     } else {
         assert(all.len() != 1) by {
             opentide_semantics::value::lemma_one_is_settled(u);
             lemma_list_stays(u);
+        }
+    }
+}
+
+/// `present` of a term.
+proof fn lemma_there_is(w: World, at: Scope, j: formal::Json, of: Term, u: Held)
+    requires
+        forall|p: means::Predicate| #[trigger]
+            says(j, p) ==> (p matches means::Predicate::Present(x, c) && c == means::Choice::Set(
+                false,
+            ) && says_term(of.formal(), x)),
+        worth(w, of, at, u),
+    ensures
+        says_when(w, j, at, there(u)),
+{
+    assert forall|p: means::Predicate| #[trigger] says(j, p) implies tells(w, p, at, there(u)) by {
+        let x = p->Present_0;
+        lemma_present_tells(w, x, at, u);
+    }
+}
+
+/// `not` of `present`.
+proof fn lemma_not_there(w: World, at: Scope, j: formal::Json, has: formal::Json, of: Term, u: Held)
+    requires
+        forall|p: means::Predicate| #[trigger]
+            says(j, p) ==> (p matches means::Predicate::Not(x) && says(has, *x)),
+        forall|p: means::Predicate| #[trigger]
+            says(has, p) ==> (p matches means::Predicate::Present(x, c) && c == means::Choice::Set(
+                false,
+            ) && says_term(of.formal(), x)),
+        worth(w, of, at, u),
+    ensures
+        says_when(w, j, at, !there(u)),
+{
+    assert forall|p: means::Predicate| #[trigger] says(j, p) implies tells(w, p, at, !there(u)) by {
+        let inner = *p->Not_0;
+        assert(says(has, inner));
+        let x = inner->Present_0;
+        lemma_not_present_tells(w, x, at, u);
+    }
+}
+
+/// An `all` of two predicates.
+proof fn lemma_both_of(
+    w: World,
+    at: Scope,
+    j: formal::Json,
+    first: formal::Json,
+    second: formal::Json,
+    one_holds: bool,
+    other_holds: bool,
+)
+    requires
+        forall|p: means::Predicate| #[trigger]
+            says(j, p) ==> (p matches means::Predicate::All(ps) && ps.len() == 2 && says(
+                first,
+                ps[0],
+            ) && says(second, ps[1])),
+        says_when(w, first, at, one_holds),
+        says_when(w, second, at, other_holds),
+    ensures
+        says_when(w, j, at, one_holds && other_holds),
+{
+    assert forall|p: means::Predicate| #[trigger] says(j, p) implies tells(
+        w,
+        p,
+        at,
+        one_holds && other_holds,
+    ) by {
+        let ps = p->All_0;
+        let hold = seq![one_holds, other_holds];
+        assert forall|i: int| 0 <= i < ps.len() implies tells(w, #[trigger] ps[i], at, hold[i]) by {
+            if i == 0 {
+                assert(tells(w, ps[0], at, one_holds));
+            } else {
+                assert(tells(w, ps[1], at, other_holds));
+            }
+        }
+        lemma_all_tells(w, ps, at, hold);
+        assert((forall|i: int| 0 <= i < hold.len() ==> hold[i]) == (one_holds && other_holds)) by {
+            assert(hold[0] == one_holds && hold[1] == other_holds);
         }
     }
 }
@@ -1231,8 +1443,10 @@ proof fn lemma_or_missing(
 )
     requires
         forall|p: means::Predicate| #[trigger]
-            says(j, p) ==> (p matches means::Predicate::Any(ps) && ps.len() == 2 && says(test, ps[0])
-                && (ps[1] matches means::Predicate::Not(x) && says(has, *x))),
+            says(j, p) ==> (p matches means::Predicate::Any(ps) && ps.len() == 2 && says(
+                test,
+                ps[0],
+            ) && (ps[1] matches means::Predicate::Not(x) && says(has, *x))),
         forall|p: means::Predicate| #[trigger]
             says(has, p) ==> (p matches means::Predicate::Present(x, c) && c == means::Choice::Set(
                 false,
@@ -1349,14 +1563,21 @@ proof fn lemma_order_test(
     let holds = !(one(u) is List) && compare(w.env, w.module.tokenizers, asked, one(u), b) is True;
     lemma_plain_options(base, of.formal(), op, values, Truth::False.formal());
     assert forall|p: means::Predicate| #[trigger] says(last, p) implies tells(w, p, at, holds) by {
-        assert forall|k: Seq<char>| !put_later(k) && k != "case"@ implies #[trigger] get(
-            last,
-            k,
-        ) == get(base, k) by {
+        assert forall|k: Seq<char>| !put_later(k) && k != "case"@ implies #[trigger] get(last, k)
+            == get(base, k) by {
             assert(k != "as"@ && k != "elements"@);
         }
         assert(get(last, "case"@) == Some(Case::Ascii.formal()));
-        lemma_test_cased(base, last, of.formal(), op, values, Truth::False.formal(), Case::Ascii.formal(), p);
+        lemma_test_cased(
+            base,
+            last,
+            of.formal(),
+            op,
+            values,
+            Truth::False.formal(),
+            Case::Ascii.formal(),
+            p,
+        );
         Truth::False.lemma_reads();
         Case::Ascii.lemma_reads();
         Elements::Single.lemma_reads();
@@ -1388,7 +1609,14 @@ pub open spec fn order_means(op: Op) -> means::Op {
 }
 
 /// A test of a list of several under `single` is undecided.
-proof fn lemma_single(e: Env, own: Map<Text, Text>, p: means::Test, asked: means::Test, u: Held, b: Held)
+proof fn lemma_single(
+    e: Env,
+    own: Map<Text, Text>,
+    p: means::Test,
+    asked: means::Test,
+    u: Held,
+    b: Held,
+)
     requires
         p.op == asked.op,
         p.case == asked.case,
@@ -1631,13 +1859,19 @@ proof fn lemma_exists_one(
         forall|x: Held| ((#[trigger] compare(e, own, p, x, b)) is True) == taken(x),
     ensures
         (exists|i: int|
-            0 <= i < listed(one(u)).len() && compare(e, own, p, #[trigger] listed(one(u))[i], b) is True)
-            == (exists|i: int|
+            0 <= i < listed(one(u)).len() && compare(
+                e,
+                own,
+                p,
+                #[trigger] listed(one(u))[i],
+                b,
+            ) is True) == (exists|i: int|
             0 <= i < listed(one(u)).len() && taken(#[trigger] listed(one(u))[i])),
 {
     let all = listed(one(u));
     if exists|i: int| 0 <= i < all.len() && compare(e, own, p, #[trigger] all[i], b) is True {
-        let i = choose|i: int| 0 <= i < all.len() && compare(e, own, p, #[trigger] all[i], b) is True;
+        let i = choose|i: int|
+            0 <= i < all.len() && compare(e, own, p, #[trigger] all[i], b) is True;
         assert(taken(all[i]));
     }
     if exists|i: int| 0 <= i < all.len() && taken(#[trigger] all[i]) {
@@ -1659,8 +1893,7 @@ proof fn lemma_all_not(
     requires
         scalars(u),
         forall|x: Held| ((#[trigger] compare(e, own, p, x, b)) is True) == taken(x),
-        forall|x: Held|
-            scalar(x) ==> ((#[trigger] compare(e, own, p, x, b)) is False) == !taken(x),
+        forall|x: Held| scalar(x) ==> ((#[trigger] compare(e, own, p, x, b)) is False) == !taken(x),
         compare(e, own, p, Held::Missing, b) is Unknown,
     ensures
         (listed(one(u)).len() > 0 && forall|i: int|
@@ -1735,7 +1968,8 @@ proof fn lemma_glob_at(
 )
     requires
         asks(j, of.formal(), op, given.formal()),
-        op matches Op::Glob(c, wild) && c.formal() == Case::Ascii.formal() && wild == Wildcards::Star,
+        op matches Op::Glob(c, wild) && c.formal() == Case::Ascii.formal() && wild
+            == Wildcards::Star,
         worth(w, of, at, u),
         worth(w, given, at, Held::Str(backslashed(g))),
     ensures
@@ -1819,15 +2053,15 @@ proof fn lemma_number_at(
         value is Number,
         reads_as(value, t, q),
         worth(w, of, at, u),
-        worth(w, given, at, number_of(opentide_spec::std_specs::trimmed(t))->0),
+        worth(w, given, at, number_of(t)->0),
     ensures
         equals_said(w, j, at, u, value, t),
 {
-    let v = number_of(opentide_spec::std_specs::trimmed(t))->0;
+    let v = number_of(t)->0;
     let p = asking(means::Op::Eq, Case::Ascii, Some(As::Auto));
     let (e, own) = (w.env, w.module.tokenizers);
     let taken = |x: Held| code_one(x, value, t);
-    lemma_number_value(opentide_spec::std_specs::trimmed(t));
+    lemma_number_value(t);
     lemma_asked(asked, of.formal(), op, given.formal());
     lemma_converts(asked, base_test(of.formal(), op, given.formal()), None, As::Auto, j);
     lemma_same_op(op);
@@ -1838,6 +2072,7 @@ proof fn lemma_number_at(
     lemma_exists_one(e, own, p, v, u, taken);
     lemma_ones_taken(u, value, t, taken);
     if scalars(u) && written_back(value, t) {
+        lemma_written_back(value, t);
         assert forall|x: Held| scalar(x) implies ((#[trigger] compare(e, own, p, x, v)) is False)
             == !taken(x) by {
             lemma_compare_number(e, own, x, v);
@@ -1918,8 +2153,10 @@ proof fn lemma_network_at(
         asks(asked, of.formal(), op, text.formal()),
         put_in(asked, "as"@, As::Str.formal(), second),
         forall|p: means::Predicate| #[trigger]
-            says(j, p) ==> (p matches means::Predicate::Any(ps) && ps.len() == 2 && says(first, ps[0])
-                && says(second, ps[1])),
+            says(j, p) ==> (p matches means::Predicate::Any(ps) && ps.len() == 2 && says(
+                first,
+                ps[0],
+            ) && says(second, ps[1])),
         op matches Op::Eq(Some(c)) && c.formal() == Case::Ascii.formal(),
         value is Network,
         reads_as(value, t, q),
@@ -1936,20 +2173,48 @@ proof fn lemma_network_at(
     let eq = asking(means::Op::Eq, Case::Ascii, Some(As::Str));
     let in_network_of = exists|i: int|
         0 <= i < all.len() && compare(e, own, cidr, #[trigger] all[i], v) is True;
-    let same_as = exists|i: int| 0 <= i < all.len() && compare(e, own, eq, #[trigger] all[i], v) is True;
+    let same_as = exists|i: int|
+        0 <= i < all.len() && compare(e, own, eq, #[trigger] all[i], v) is True;
     let v = Held::Str(t);
     let (own, e, all) = (w.module.tokenizers, w.env, listed(one(u)));
     let cidr = asking(means::Op::Cidr, Case::Exact, None);
     let eq = asking(means::Op::Eq, Case::Ascii, Some(As::Str));
     let in_network_of = exists|i: int|
         0 <= i < all.len() && compare(e, own, cidr, #[trigger] all[i], v) is True;
-    let same_as = exists|i: int| 0 <= i < all.len() && compare(e, own, eq, #[trigger] all[i], v) is True;
+    let same_as = exists|i: int|
+        0 <= i < all.len() && compare(e, own, eq, #[trigger] all[i], v) is True;
     lemma_asked(first, copied.formal(), Op::Cidr, address.formal());
-    lemma_one_test(w, at, first, copied, address, Op::Cidr, means::Op::Cidr, Case::Exact, None, false, u, v);
+    lemma_one_test(
+        w,
+        at,
+        first,
+        copied,
+        address,
+        Op::Cidr,
+        means::Op::Cidr,
+        Case::Exact,
+        None,
+        false,
+        u,
+        v,
+    );
     lemma_asked(asked, of.formal(), op, text.formal());
     lemma_converts(asked, base_test(of.formal(), op, text.formal()), None, As::Str, second);
     lemma_same_op(op);
-    lemma_one_test(w, at, second, of, text, op, means::Op::Eq, Case::Ascii, Some(As::Str), false, u, v);
+    lemma_one_test(
+        w,
+        at,
+        second,
+        of,
+        text,
+        op,
+        means::Op::Eq,
+        Case::Ascii,
+        Some(As::Str),
+        false,
+        u,
+        v,
+    );
     lemma_network_equals(e, own, value, u, t);
     lemma_either(w, at, j, first, second, in_network_of, same_as);
 }
@@ -1966,8 +2231,10 @@ proof fn lemma_either(
 )
     requires
         forall|p: means::Predicate| #[trigger]
-            says(j, p) ==> (p matches means::Predicate::Any(ps) && ps.len() == 2 && says(first, ps[0])
-                && says(second, ps[1])),
+            says(j, p) ==> (p matches means::Predicate::Any(ps) && ps.len() == 2 && says(
+                first,
+                ps[0],
+            ) && says(second, ps[1])),
         says_when(w, first, at, one_holds),
         says_when(w, second, at, other_holds),
     ensures
@@ -2030,11 +2297,13 @@ proof fn lemma_network_equals(e: Env, own: Map<Text, Text>, value: Value, u: Hel
         assert(compare(e, own, cidr, all[i], v) is True || compare(e, own, eq, all[i], v) is True);
     }
     if exists|i: int| 0 <= i < all.len() && compare(e, own, cidr, #[trigger] all[i], v) is True {
-        let i = choose|i: int| 0 <= i < all.len() && compare(e, own, cidr, #[trigger] all[i], v) is True;
+        let i = choose|i: int|
+            0 <= i < all.len() && compare(e, own, cidr, #[trigger] all[i], v) is True;
         assert(code_one(all[i], value, t));
     }
     if exists|i: int| 0 <= i < all.len() && compare(e, own, eq, #[trigger] all[i], v) is True {
-        let i = choose|i: int| 0 <= i < all.len() && compare(e, own, eq, #[trigger] all[i], v) is True;
+        let i = choose|i: int|
+            0 <= i < all.len() && compare(e, own, eq, #[trigger] all[i], v) is True;
         assert(code_one(all[i], value, t));
     }
 }
@@ -2178,7 +2447,6 @@ proof fn lemma_one_star(t: Text)
     }
 }
 
-
 // ---- What this is of the meaning
 /// Whether each quote of a word has a backslash, and no backslash ends it.
 pub open spec fn bare_free(s: Text) -> bool
@@ -2300,35 +2568,264 @@ proof fn lemma_seen(on: On, name: Text)
     }
 }
 
-/// Whether a written value is one of the usual: no number among spaces, no text without
-/// quotes that is a number past every double, no pattern or network that reads as one.
-pub open spec fn reads_plainly(of: Value, t: Text, q: bool) -> bool {
-    match of {
-        Value::Number(_) => opentide_spec::std_specs::trimmed(t) == t && is_number(t)
-            && !terms::is_network(t),
-        Value::Text(_) => !q ==> !is_number(t),
-        Value::Glob(_, _) => !terms::is_network(t) && !is_number(t),
-        Value::Network(_) => !is_number(t),
+/// Whether a value of a field is read the same by the lowering and the meaning. Only
+/// beside a number is anything asked: a value is a text or a number, a text that is a
+/// number has no spaces around it, and a whole number has a double.
+pub open spec fn alike_to_both(y: Held, of: Value) -> bool {
+    of is Number ==> {
+        &&& y is Str || y is Int || y is Real || y is Missing
+        &&& terms::number_of(y) == number(y)
+        &&& number(y) is Some ==> as_real(y) is Some
     }
 }
 
-/// Whether a value of a field does not tell the lowering from the meaning. A number's
-/// text reads as a number. An address with a length is not the network it names.
-pub open spec fn alike_to_both(y: Held, of: Value, t: Text) -> bool {
-    match of {
-        Value::Number(_) => number(y) is None ==> !(as_text(y) matches Some(s) && (fold(
+/// The characters that a number is written with.
+pub open spec fn numeric(c: char) -> bool {
+    ('0' <= c && c <= '9') || c == '+' || c == '-' || c == '.' || c == 'e' || c == 'E'
+}
+
+proof fn lemma_digit_prefix(s: Text)
+    ensures
+        leading(s) <= s.len(),
+        forall|i: int| 0 <= i < leading(s) ==> numeric(#[trigger] s[i]),
+    decreases s.len(),
+{
+    if s.len() > 0 && '0' <= s[0] && s[0] <= '9' {
+        lemma_digit_prefix(s.skip(1));
+        assert forall|i: int| 0 <= i < leading(s) implies numeric(#[trigger] s[i]) by {
+            if i > 0 {
+                assert(s.skip(1)[i - 1] == s[i]);
+            }
+        }
+    }
+}
+
+/// A number has no other characters.
+proof fn lemma_number_chars(s: Text)
+    requires
+        is_number(s),
+    ensures
+        s.len() > 0,
+        forall|i: int| 0 <= i < s.len() ==> numeric(#[trigger] s[i]),
+{
+    let body = unsigned(s);
+    let whole = leading(body) as int;
+    let rest = body.skip(whole);
+    lemma_digit_prefix(body);
+    let pointed = rest.len() > 0 && rest[0] == '.';
+    let after = rest.skip(1);
+    let tail = if pointed {
+        after.skip(leading(after) as int)
+    } else {
+        rest
+    };
+    if pointed {
+        lemma_digit_prefix(after);
+    }
+    assert(is_exponent(tail));
+    assert forall|i: int| 0 <= i < tail.len() implies numeric(#[trigger] tail[i]) by {
+        let signed = tail.skip(1);
+        let digits = unsigned(signed);
+        lemma_digit_prefix(digits);
+        if i > 0 {
+            assert(signed[i - 1] == tail[i]);
+            if digits.len() < signed.len() {
+                if i > 1 {
+                    assert(digits[i - 2] == tail[i]);
+                }
+            } else {
+                assert(digits[i - 1] == tail[i]);
+            }
+        }
+    }
+    assert forall|i: int| 0 <= i < body.len() implies numeric(#[trigger] body[i]) by {
+        if i >= whole {
+            assert(rest[i - whole] == body[i]);
+            if pointed && i > whole {
+                assert(after[i - whole - 1] == body[i]);
+                if i - whole - 1 >= leading(after) {
+                    assert(tail[i - whole - 1 - leading(after)] == body[i]);
+                }
+            }
+        }
+    }
+    assert forall|i: int| 0 <= i < s.len() implies numeric(#[trigger] s[i]) by {
+        if body.len() < s.len() && i > 0 {
+            assert(body[i - 1] == s[i]);
+        } else if body.len() == s.len() {
+            assert(body[i] == s[i]);
+        }
+    }
+}
+
+/// Where a character stands that is not there, and one that is.
+proof fn lemma_placed(s: Text, c: char)
+    ensures
+        place(s, c) <= s.len(),
+        s.contains(c) ==> place(s, c) < s.len(),
+        place(s, c) < s.len() ==> s[place(s, c) as int] == c,
+    decreases s.len(),
+{
+    if s.len() > 0 && s[0] != c {
+        let rest = s.skip(1);
+        lemma_placed(rest, c);
+        if s.contains(c) {
+            let i = choose|i: int| 0 <= i < s.len() && s[i] == c;
+            assert(rest[i - 1] == c);
+        }
+    }
+}
+
+/// A number is no network and no pattern, and has no white space around it.
+proof fn lemma_number_text(t: Text)
+    requires
+        is_number(t),
+    ensures
+        !t.contains('*'),
+        !t.contains('/'),
+        !terms::is_network(t),
+        opentide_spec::std_specs::trimmed(t) == t,
+{
+    lemma_number_chars(t);
+    lemma_placed(t, '/');
+    assert(numeric(t[0]) && numeric(t[t.len() - 1]));
+}
+
+/// A pattern is no network.
+proof fn lemma_pattern_no_network(t: Text)
+    requires
+        t.contains('*'),
+    ensures
+        !terms::is_network(t),
+{
+    let at = place(t, '/') as int;
+    lemma_placed(t, '/');
+    if terms::is_network(t) {
+        let address = t.take(at);
+        let length = t.skip(at + 1);
+        lemma_no_mark(address, '*');
+        lemma_digit_prefix(length);
+        let i = choose|i: int| 0 <= i < t.len() && t[i] == '*';
+        if i < at {
+            assert(address[i] == '*');
+        } else if i > at {
+            assert(length[i - at - 1] == '*');
+            assert(numeric(length[i - at - 1]));
+        }
+    }
+}
+
+/// What has a `/` and is no network is no address either, so nothing is in it.
+proof fn lemma_no_address(y: Held, t: Text)
+    requires
+        t.contains('/'),
+        !terms::is_network(t),
+    ensures
+        !(in_network(y, Held::Str(t)) is True),
+{
+    lemma_placed(t, '/');
+    assert(read_network(t) is None);
+    assert(one(Held::Str(t)) == Held::Str(t));
+}
+
+/// The case of A to Z makes no number and unmakes none.
+proof fn lemma_fold_number(s: Text)
+    ensures
+        is_number(fold(Case::Ascii, s)) == is_number(s),
+{
+    let f = fold(Case::Ascii, s);
+    let body = unsigned(s);
+    assert(unsigned(f) =~= fold(Case::Ascii, body));
+    lemma_fold_leading(body);
+    lemma_digit_prefix(body);
+    let rest = body.skip(leading(body) as int);
+    let low = unsigned(f).skip(leading(unsigned(f)) as int);
+    assert(low =~= fold(Case::Ascii, rest));
+    if rest.len() > 0 && rest[0] == '.' {
+        let after = rest.skip(1);
+        assert(low.skip(1) =~= fold(Case::Ascii, after));
+        lemma_fold_leading(after);
+        lemma_digit_prefix(after);
+        assert(low.skip(1).skip(leading(low.skip(1)) as int) =~= fold(
             Case::Ascii,
-            s,
-        ) == fold(Case::Ascii, t) || (as_text(number_of(t)->0) matches Some(m) && fold(
-            Case::Ascii,
-            s,
-        ) == fold(Case::Ascii, m)))),
-        Value::Network(_) => if terms::is_network(t) {
-            text_same(y, t) ==> in_network(y, Held::Str(t)) is True
+            after.skip(leading(after) as int),
+        ));
+        lemma_fold_exponent(after.skip(leading(after) as int));
+    } else {
+        lemma_fold_exponent(rest);
+    }
+}
+
+proof fn lemma_fold_leading(s: Text)
+    ensures
+        leading(fold(Case::Ascii, s)) == leading(s),
+    decreases s.len(),
+{
+    let f = fold(Case::Ascii, s);
+    if s.len() > 0 {
+        assert(f.skip(1) =~= fold(Case::Ascii, s.skip(1)));
+        lemma_fold_leading(s.skip(1));
+    }
+}
+
+proof fn lemma_fold_exponent(s: Text)
+    ensures
+        is_exponent(fold(Case::Ascii, s)) == is_exponent(s),
+{
+    let f = fold(Case::Ascii, s);
+    if s.len() > 0 {
+        let after = s.skip(1);
+        assert(f.skip(1) =~= fold(Case::Ascii, after));
+        let digits = unsigned(after);
+        assert(unsigned(f.skip(1)) =~= fold(Case::Ascii, digits));
+        lemma_fold_leading(digits);
+    }
+}
+
+/// The module writes a whole number as a number, and a double that is written as the
+/// module writes it is one.
+pub proof fn lemma_written_back(of: Value, t: Text)
+    requires
+        of is Number,
+        number_of(t) is Some,
+        of matches Value::Number(_, None) ==> as_text(number_of(t)->0) == Some(t),
+        written_back(of, t),
+    ensures
+        as_text(number_of(t)->0) matches Some(m) && is_number(m),
+{
+    lemma_number_value(t);
+    let v = number_of(t)->0;
+    assert(one(v) == v);
+    if let Held::Int(n) = v {
+        let size = if n < 0 {
+            (-n) as nat
         } else {
-            !(in_network(y, Held::Str(t)) is True)
-        },
-        _ => true,
+            n as nat
+        };
+        let digits = decimal(size);
+        lemma_decimal(size);
+        lemma_all_digits(digits);
+        let text = int_text(n);
+        assert(unsigned(text) =~= digits) by {
+            assert('0' <= digits[0] && digits[0] <= '9');
+        }
+        assert(digits.skip(digits.len() as int) =~= Seq::<char>::empty());
+    }
+}
+
+proof fn lemma_all_digits(s: Text)
+    requires
+        forall|i: int| 0 <= i < s.len() ==> '0' <= #[trigger] s[i] && s[i] <= '9',
+    ensures
+        leading(s) == s.len(),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        assert forall|i: int| 0 <= i < s.skip(1).len() implies '0' <= #[trigger] s.skip(1)[i]
+            && s.skip(1)[i] <= '9' by {
+            assert(s.skip(1)[i] == s[i + 1]);
+        }
+        lemma_all_digits(s.skip(1));
     }
 }
 
@@ -2389,12 +2886,35 @@ proof fn lemma_one_is(y: Held, x: Held, of: Value, t: Text, q: bool)
     requires
         y == as_splunk_has(x),
         reads_as(of, t, q),
-        reads_plainly(of, t, q),
-        alike_to_both(y, of, t),
+        alike_to_both(y, of),
+        written_back(of, t),
     ensures
         code_one(y, of, t) == terms::one_is(x, t, q),
 {
     assert(terms::text_of(x) == as_text(y));
+    assert(terms::written_number(t) == number_of(t));
+    if terms::written_number(t) is Some {
+        lemma_number_value(t);
+        lemma_number_text(t);
+    }
+    if of is Glob {
+        lemma_pattern_no_network(t);
+    }
+    if of is Network && !terms::is_network(t) {
+        lemma_no_address(y, t);
+    }
+    if of is Number {
+        lemma_written_back(of, t);
+        let m = as_text(number_of(t)->0)->0;
+        if number(y) is None && y is Str {
+            let s = y->Str_0;
+            assert(one(y) == y);
+            lemma_fold_number(s);
+            lemma_fold_number(t);
+            lemma_fold_number(m);
+            assert(!is_number(s));
+        }
+    }
     if let Some(s) = as_text(y) {
         let text = Held::Str(s);
         assert(one(text) == text);
@@ -2407,25 +2927,21 @@ proof fn lemma_one_is(y: Held, x: Held, of: Value, t: Text, q: bool)
     }
 }
 
-/// [`equal`] is the meaning's `field=value`, but for a `*` inside a text.
-pub proof fn lemma_equals_ones(on: On, name: Text, of: Value, t: Text, q: bool)
+/// [`equal`] holds exactly when the meaning's `field=value` does, so that
+/// `field!=value` of [`unequal`] is its negation with the field there.
+pub proof fn lemma_equals(on: On, name: Text, of: Value, t: Text, q: bool)
     requires
         settled(on, name),
         reads_as(of, t, q),
-        t == seq!['*'] || reads_plainly(of, t, q) && forall|i: int|
+        t == seq!['*'] || written_back(of, t) && forall|i: int|
             0 <= i < listed(one(field_of(on, name))).len() ==> alike_to_both(
                 as_splunk_has(#[trigger] listed(one(field_of(on, name)))[i]),
                 of,
-                t,
             ),
     ensures
+        code_equals(seen(on, name), of, t) == terms::equals(on, name, t, q),
         there(seen(on, name)) == there(field_of(on, name)),
         scalars(seen(on, name)),
-        code_equals(seen(on, name), of, t) == if t == seq!['*'] {
-            there(field_of(on, name))
-        } else {
-            terms::some_value(field_of(on, name), |x: Held| terms::one_is(x, t, q))
-        },
 {
     lemma_seen(on, name);
     let v = field_of(on, name);
@@ -2453,77 +2969,6 @@ pub proof fn lemma_equals_ones(on: On, name: Text, of: Value, t: Text, q: bool)
     }
 }
 
-/// The last step to [`terms::equals`], where no value is one that only Splunk can say.
-pub proof fn lemma_not_across(on: On, name: Text, t: Text, q: bool)
-    requires
-        forall|i: int|
-            0 <= i < listed(one(field_of(on, name))).len() ==> !terms::across(
-                #[trigger] listed(one(field_of(on, name)))[i],
-                t,
-                q,
-            ),
-    ensures
-        terms::equals(on, name, t, q) == if t == seq!['*'] {
-            there(field_of(on, name))
-        } else {
-            terms::some_value(field_of(on, name), |x: Held| terms::one_is(x, t, q))
-        },
-{
-    let v = field_of(on, name);
-    let all = listed(one(v));
-    if t != seq!['*'] {
-        let so = |x: Held| terms::one_is(x, t, q);
-        let said = |x: Held|
-            if terms::across(x, t, q) {
-                crate::told::says_so(
-                    on.env,
-                    "search"@,
-                    seq![meaning::whole_row(on), Held::Str(name), Held::Str(t), x],
-                )
-            } else {
-                terms::one_is(x, t, q)
-            };
-        assert forall|i: int| 0 <= i < all.len() implies said(#[trigger] all[i]) == so(all[i]) by {}
-        assert(terms::equals(on, name, t, q) == terms::some_value(v, said));
-        if terms::some_value(v, said) {
-            let i = choose|i: int| 0 <= i < all.len() && said(#[trigger] all[i]);
-            assert(so(all[i]));
-        }
-        if terms::some_value(v, so) {
-            let i = choose|i: int| 0 <= i < all.len() && so(#[trigger] all[i]);
-            assert(said(all[i]));
-        }
-    }
-}
-
-/// [`equal`] holds exactly when the meaning's `field=value` does, for a field and a
-/// value that are of the usual, so that `field!=value` of [`unequal`] is its negation
-/// with the field there.
-pub proof fn lemma_equals(on: On, name: Text, of: Value, t: Text, q: bool)
-    requires
-        settled(on, name),
-        reads_as(of, t, q),
-        t == seq!['*'] || reads_plainly(of, t, q) && forall|i: int|
-            0 <= i < listed(one(field_of(on, name))).len() ==> alike_to_both(
-                as_splunk_has(#[trigger] listed(one(field_of(on, name)))[i]),
-                of,
-                t,
-            ),
-        forall|i: int|
-            0 <= i < listed(one(field_of(on, name))).len() ==> !terms::across(
-                #[trigger] listed(one(field_of(on, name)))[i],
-                t,
-                q,
-            ),
-    ensures
-        code_equals(seen(on, name), of, t) == terms::equals(on, name, t, q),
-        there(seen(on, name)) == there(field_of(on, name)),
-        scalars(seen(on, name)),
-{
-    lemma_equals_ones(on, name, of, t, q);
-    lemma_not_across(on, name, t, q);
-}
-
 /// The sign that an operator of order is written with.
 pub(in crate::spl) open spec fn sign_of(op: Op) -> plain::Sign {
     match op {
@@ -2535,29 +2980,25 @@ pub(in crate::spl) open spec fn sign_of(op: Op) -> plain::Sign {
 }
 
 /// [`in_order`] is true exactly when the meaning's order is, and under a `NOT` exactly
-/// when that is not false. A number has to be written as the module writes it where a
-/// value of the field is a text that is none.
-pub(in crate::spl) proof fn lemma_ordered(
-    on: On,
-    name: Text,
-    of: Value,
-    op: Op,
-    t: Text,
-    q: bool,
-)
+/// when that is not false.
+pub(in crate::spl) proof fn lemma_ordered(on: On, name: Text, of: Value, op: Op, t: Text, q: bool)
     requires
         is_order(op),
         settled(on, name),
         reads_as(of, t, q),
-        reads_plainly(of, t, q),
-        of is Number ==> forall|i: int|
-            0 <= i < listed(one(field_of(on, name))).len() ==> {
-                let y = as_splunk_has(#[trigger] listed(one(field_of(on, name)))[i]);
-                number(y) is None && as_text(y) is Some ==> as_text(number_of(t)->0) == Some(t)
-            },
+        forall|i: int|
+            0 <= i < listed(one(field_of(on, name))).len() ==> alike_to_both(
+                as_splunk_has(#[trigger] listed(one(field_of(on, name)))[i]),
+                of,
+            ),
     ensures
-        code_orders(seen(on, name), of, t, op) == (terms::ordered(on, name, sign_of(op), t, q)
-            is True),
+        code_orders(seen(on, name), of, t, op) == (terms::ordered(
+            on,
+            name,
+            sign_of(op),
+            t,
+            q,
+        ) is True),
         (code_orders(seen(on, name), of, t, op) || !there(seen(on, name))) == !(terms::ordered(
             on,
             name,
@@ -2571,6 +3012,11 @@ pub(in crate::spl) proof fn lemma_ordered(
     let u = seen(on, name);
     let all = listed(one(v));
     let has = listed(one(u));
+    assert(terms::written_number(t) == number_of(t));
+    if number_of(t) is Some {
+        lemma_number_value(t);
+        lemma_number_text(t);
+    }
     if !there(v) {
         if v is Missing {
             assert(all =~= seq![v]);
@@ -2582,13 +3028,43 @@ pub(in crate::spl) proof fn lemma_ordered(
     } else if all.len() == 1 {
         let y = has[0];
         assert(y == as_splunk_has(all[0]));
+        assert(one(u) == y) by {
+            opentide_semantics::value::lemma_one_is_settled(u);
+            if one(u) is List {
+                lemma_list_stays(u);
+            } else {
+                assert(has =~= seq![one(u)]);
+            }
+        }
+        assert(one(y) == y) by {
+            opentide_semantics::value::lemma_one_is_settled(u);
+        }
     }
 }
+
 } // verus!
 
 #[cfg(test)]
 mod tests {
-    use super::is_network;
+    use super::{is_network, loose_backslash, unlike};
+
+    #[test]
+    fn a_backslash_is_loose_where_none_is_before_it() {
+        assert!(loose_backslash("x\\"));
+        assert!(!loose_backslash("x\\\\"));
+        assert!(!loose_backslash("\"x\\"));
+        assert!(!loose_backslash("x"));
+    }
+
+    #[test]
+    fn a_number_keeps_its_text_where_the_module_writes_another() {
+        for same in ["5", "-3", "1.5"] {
+            assert_eq!(unlike(same.to_string()), None);
+        }
+        for other in ["1.50", "05", "1e1", "5.", "+5", "5.0"] {
+            assert_eq!(unlike(other.to_string()), Some(other.to_string()));
+        }
+    }
 
     #[test]
     fn a_length_may_have_a_leading_zero() {
