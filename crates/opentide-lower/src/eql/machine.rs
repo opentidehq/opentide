@@ -21,6 +21,7 @@ use crate::told::pending::{
 mod end;
 mod found;
 mod keys;
+mod moved;
 mod rank;
 mod rows;
 mod slots;
