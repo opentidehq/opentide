@@ -194,6 +194,7 @@ fn step_tables(
     at: Scope<'_>,
 ) -> Result<Vec<Vec<Line>>, Ended> {
     let mut out: Vec<Vec<Line>> = Vec::with_capacity(steps.len());
+    let mut gone = false;
     let mut i: usize = 0;
     proof_decl! { let ghost each_one = of_inputs(steps@); }
     proof! {
@@ -205,10 +206,10 @@ fn step_tables(
             all_held(*w, some_steps(steps_of(*steps))),
             all_held(*w, plan(plan_of(*p))),
             i <= steps@.len(),
-            out@.len() == i,
+            !gone ==> out@.len() == i,
             p matches Plan::Sequence { steps: own, .. } && *own == *steps,
             each_one == of_inputs(steps@),
-            all_give(*w, at, each_one, i as nat, Ok(tables_of(out@))),
+            all_give(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(tables_of(out@)) }),
         decreases steps@.len() - i,
     ))]
     while i < steps.len() {
@@ -226,19 +227,28 @@ fn step_tables(
         }
         match made {
             Ok(v) => {
-                proof! { lemma_next(*w, at, each_one, i as nat, tables_of(out@), lines_of(v@)); }
+                proof! { lemma_next(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(tables_of(out@)) }, Ok(lines_of(v@))); }
                 proof_decl! { let ghost before = out@; }
                 out.push(v);
                 proof! { assert(tables_of(out@) =~= tables_of(before).push(lines_of(v@))); }
             }
+            Err(Ended::Row) => {
+                proof! {
+                    lemma_next(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(tables_of(out@)) }, Err(Ended::Row));
+                }
+                gone = true;
+            }
             Err(why) => {
                 proof! {
-                    lemma_stops(*w, at, each_one, i as nat, steps@.len(), tables_of(out@), why);
+                    lemma_stops(*w, at, each_one, i as nat, steps@.len(), if gone { Err(Ended::Row) } else { Ok(tables_of(out@)) }, why);
                 }
                 return Err(why);
             }
         }
         i += 1;
+    }
+    if gone {
+        return Err(Ended::Row);
     }
     Ok(out)
 }
@@ -318,6 +328,7 @@ fn all_entered(
     at: Scope<'_>,
 ) -> Result<Vec<Vec<Entered>>, Ended> {
     let mut out: Vec<Vec<Entered>> = Vec::with_capacity(lines.len());
+    let mut gone = false;
     let mut i: usize = 0;
     proof_decl! { let ghost each_one = of_all_entered(*p, how, lines@); }
     proof! {
@@ -328,14 +339,14 @@ fn all_entered(
         invariant
             all_held(*w, plan(plan_of(*p))),
             i <= lines@.len(),
-            out@.len() == i,
+            !gone ==> out@.len() == i,
             p matches Plan::Sequence { steps, order, .. } && lines@.len() == steps@.len() && all_run(
                 *w,
                 ordering_of(*order),
                 ways@,
             ),
             each_one == of_all_entered(*p, how, lines@),
-            all_give(*w, at, each_one, i as nat, Ok(all_entries(out@))),
+            all_give(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(all_entries(out@)) }),
             tables_placed(out@, ways@.len()),
         decreases lines@.len() - i,
     ))]
@@ -353,19 +364,28 @@ fn all_entered(
         }
         match made {
             Ok(v) => {
-                proof! { lemma_next(*w, at, each_one, i as nat, all_entries(out@), entries_of(v@)); }
+                proof! { lemma_next(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(all_entries(out@)) }, Ok(entries_of(v@))); }
                 proof_decl! { let ghost before = out@; }
                 out.push(v);
                 proof! { assert(all_entries(out@) =~= all_entries(before).push(entries_of(v@))); }
             }
+            Err(Ended::Row) => {
+                proof! {
+                    lemma_next(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(all_entries(out@)) }, Err(Ended::Row));
+                }
+                gone = true;
+            }
             Err(why) => {
                 proof! {
-                    lemma_stops(*w, at, each_one, i as nat, lines@.len(), all_entries(out@), why);
+                    lemma_stops(*w, at, each_one, i as nat, lines@.len(), if gone { Err(Ended::Row) } else { Ok(all_entries(out@)) }, why);
                 }
                 return Err(why);
             }
         }
         i += 1;
+    }
+    if gone {
+        return Err(Ended::Row);
     }
     Ok(out)
 }

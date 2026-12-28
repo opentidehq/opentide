@@ -1399,6 +1399,7 @@ pub(crate) fn set_values(
     at: Scope<'_>,
 ) -> Result<Vec<Value>, Ended> {
     let mut out: Vec<Value> = Vec::with_capacity(set.len());
+    let mut gone = false;
     let mut i: usize = 0;
     proof_decl! { let ghost each_one = of_sets(columns_of(*set)); }
     proof! {
@@ -1409,9 +1410,9 @@ pub(crate) fn set_values(
         invariant
             all_held(*w, set_terms(columns_of(*set))),
             i <= set@.len(),
-            out@.len() == i,
+            !gone ==> out@.len() == i,
             each_one == of_sets(columns_of(*set)),
-            all_give(*w, at, each_one, i as nat, Ok(values_of(out))),
+            all_give(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(values_of(out)) }),
         decreases set@.len() - i,
     ))]
     while i < set.len() {
@@ -1430,17 +1431,26 @@ pub(crate) fn set_values(
         }
         match made {
             Ok(v) => {
-                proof! { lemma_next(*w, at, each_one, i as nat, values_of(out), value_of(v)); }
+                proof! { lemma_next(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(values_of(out)) }, Ok(value_of(v))); }
                 proof_decl! { let ghost before = values_of(out); }
                 out.push(v);
                 proof! { assert(values_of(out) =~= before.push(value_of(v))); }
             }
+            Err(Ended::Row) => {
+                proof! {
+                    lemma_next(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(values_of(out)) }, Err(Ended::Row));
+                }
+                gone = true;
+            }
             Err(why) => {
-                proof! { lemma_stops(*w, at, each_one, i as nat, set@.len(), values_of(out), why); }
+                proof! { lemma_stops(*w, at, each_one, i as nat, set@.len(), if gone { Err(Ended::Row) } else { Ok(values_of(out)) }, why); }
                 return Err(why);
             }
         }
         i += 1;
+    }
+    if gone {
+        return Err(Ended::Row);
     }
     Ok(out)
 }
@@ -1657,6 +1667,7 @@ fn values(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
 )]
 pub(crate) fn tables(w: &Here<'_>, xs: &Vec<Plan>, at: Scope<'_>) -> Result<Vec<Vec<Line>>, Ended> {
     let mut out: Vec<Vec<Line>> = Vec::with_capacity(xs.len());
+    let mut gone = false;
     let mut i: usize = 0;
     proof_decl! { let ghost each_one = of_plans(plans_of(*xs)); }
     proof! {
@@ -1668,7 +1679,7 @@ pub(crate) fn tables(w: &Here<'_>, xs: &Vec<Plan>, at: Scope<'_>) -> Result<Vec<
             all_held(*w, plans_under(plans_of(*xs), Seq::empty())),
             i <= xs@.len(),
             each_one == of_plans(plans_of(*xs)),
-            all_give(*w, at, each_one, i as nat, Ok(tables_of(out@))),
+            all_give(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(tables_of(out@)) }),
         decreases xs@.len() - i,
     ))]
     while i < xs.len() {
@@ -1687,17 +1698,26 @@ pub(crate) fn tables(w: &Here<'_>, xs: &Vec<Plan>, at: Scope<'_>) -> Result<Vec<
         }
         match made {
             Ok(v) => {
-                proof! { lemma_next(*w, at, each_one, i as nat, tables_of(out@), lines_of(v@)); }
+                proof! { lemma_next(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(tables_of(out@)) }, Ok(lines_of(v@))); }
                 proof_decl! { let ghost before = out@; }
                 out.push(v);
                 proof! { assert(tables_of(out@) =~= tables_of(before).push(lines_of(v@))); }
             }
+            Err(Ended::Row) => {
+                proof! {
+                    lemma_next(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(tables_of(out@)) }, Err(Ended::Row));
+                }
+                gone = true;
+            }
             Err(why) => {
-                proof! { lemma_stops(*w, at, each_one, i as nat, xs@.len(), tables_of(out@), why); }
+                proof! { lemma_stops(*w, at, each_one, i as nat, xs@.len(), if gone { Err(Ended::Row) } else { Ok(tables_of(out@)) }, why); }
                 return Err(why);
             }
         }
         i += 1;
+    }
+    if gone {
+        return Err(Ended::Row);
     }
     Ok(out)
 }
