@@ -24,6 +24,7 @@ use crate::module::{Choice, Open};
 use crate::moment;
 #[cfg(verus_keep_ghost)]
 use crate::rules::first_names;
+use crate::rules::from_nothing;
 use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::value_of;
@@ -731,6 +732,52 @@ pub(crate) fn number_or_duration(j: &Json) -> Result<Value, Problem> {
     }
 }
 
+/// A duration that is not negative.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(n) => form::a_length(json(*j)) == Some(n as int),
+            Err(_) => form::a_length(json(*j)) is None,
+        },
+)]
+pub(crate) fn length(j: &Json) -> Result<i64, Problem> {
+    proof! { reveal(form::a_length); }
+    let n = duration(j)?;
+    if let Kind::Str(s) = &j.kind {
+        if moment::is_negative(s.as_str()) {
+            return Err(wrong(j, "a length is not negative"));
+        }
+    }
+    Ok(n)
+}
+
+/// A number or a duration that is not negative.
+#[verus_spec(r =>
+    requires
+        sound(*j),
+    ensures
+        match r {
+            Ok(v) => form::number_or_length(json(*j)) == Some(value_of(v)),
+            Err(_) => form::number_or_length(json(*j)) is None,
+        },
+)]
+pub(crate) fn number_or_length(j: &Json) -> Result<Value, Problem> {
+    proof! { reveal(form::number_or_length); }
+    match length(j) {
+        Ok(n) => Ok(Value::Duration(n)),
+        Err(problem) => {
+            let Ok(v) = number(j) else {
+                return Err(problem);
+            };
+            if from_nothing(&v) {
+                Ok(v)
+            } else {
+                Err(wrong(j, "a length is not negative"))
+            }
+        }
+    }
+}
+
 /// The word of an option.
 #[verus_spec(r =>
     requires
@@ -1176,8 +1223,12 @@ list! {
     naturals[]() -> u64, natural, |v: formal::Json| form::natural(v), j => form::all_of(json(*j), |v: formal::Json| form::natural(v)), v => v as nat, all => counts_of(all)
 }
 list! {
-    /// Durations.
-    durations[]() -> i64, duration, |v: formal::Json| form::a_duration(v), j => form::all_of(json(*j), |v: formal::Json| form::a_duration(v)), v => v as int, all => amounts_of(all)
+    /// Durations that are not negative.
+    lengths[]() -> i64, length, |v: formal::Json| form::a_length(v), j => form::all_of(json(*j), |v: formal::Json| form::a_length(v)), v => v as int, all => amounts_of(all)
+}
+list! {
+    /// Numbers and durations that are not negative.
+    extents[]() -> Value, number_or_length, |v: formal::Json| form::number_or_length(v), j => form::all_of(json(*j), |v: formal::Json| form::number_or_length(v)), v => value_of(v), all => constants_of(all)
 }
 list! {
     /// Numbers and durations.
@@ -1190,8 +1241,13 @@ choice! {
 }
 choice! {
     /// How long, set or open.
-    lasting_choice[]() -> i64, duration, durations,
-    |v: formal::Json| form::a_duration(v), j => form::choice(json(*j), |v: formal::Json| form::a_duration(v)), c => span_of(c)
+    lasting_choice[]() -> i64, length, lengths,
+    |v: formal::Json| form::a_length(v), j => form::choice(json(*j), |v: formal::Json| form::a_length(v)), c => span_of(c)
+}
+choice! {
+    /// How far and not negative, set or open.
+    extent_choice[]() -> Value, number_or_length, extents,
+    |v: formal::Json| form::number_or_length(v), j => form::choice(json(*j), |v: formal::Json| form::number_or_length(v)), c => amount_of(c)
 }
 choice! {
     /// How far, set or open.
@@ -1240,10 +1296,14 @@ limit! {
     count -> u64, natural, count_choice, |v: formal::Json| form::natural(v), j => form::count(json(*j)), c => limit_of(c)
 }
 limit! {
-    /// A limit that is a duration.
-    lasting -> i64, duration, lasting_choice, |v: formal::Json| form::a_duration(v), j => form::lasting(json(*j)), c => span_of(c)
+    /// A limit that is a duration, and not negative.
+    lasting -> i64, length, lasting_choice, |v: formal::Json| form::a_length(v), j => form::lasting(json(*j)), c => span_of(c)
 }
 limit! {
-    /// A limit that is a number or a duration.
+    /// A limit that is a number or a duration, and not negative.
+    extent -> Value, number_or_length, extent_choice, |v: formal::Json| form::number_or_length(v), j => form::extent(json(*j)), c => amount_of(c)
+}
+limit! {
+    /// The same where it may be negative, or has to be above 0.
     amount -> Value, number_or_duration, amount_choice, |v: formal::Json| form::number_or_duration(v), j => form::amount(json(*j)), c => amount_of(c)
 }

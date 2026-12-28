@@ -34,6 +34,7 @@ use crate::module::*;
 use crate::read::characters;
 #[cfg(verus_keep_ghost)]
 use crate::rules::first_names;
+use crate::rules::is_percent;
 use crate::shape::*;
 use crate::value::Value;
 #[cfg(verus_keep_ghost)]
@@ -573,11 +574,64 @@ fn agg(j: &Json) -> Result<Agg, Problem> {
 fn agg_options(j: &Json) -> Result<(), Problem> {
     let _ = may!(j, "over", v => option::<Over>(v)?);
     let _ = may!(j, "one", v => option::<OfOne>(v)?);
-    let _ = may!(j, "p", v => number(v)?);
+    if let Some(v) = find(j, "p") {
+        proof! { lemma_sound(*j); }
+        if !is_percent(&number(v)?) {
+            return Err(wrong(v, "a percentile is from 0 to 100"));
+        }
+    }
     let _ = may!(j, "method", v => option::<Method>(v)?);
     if let Some(v) = find(j, "offset") {
         if natural(v)? == 0 {
             return Err(wrong(v, "an offset is 1 at least"));
+        }
+    }
+    Ok(())
+}
+
+/// Whether an aggregate may have this `empty`.
+#[verus_spec(r =>
+    ensures
+        r == form::empty_fits(json(*v), agg_of(*agg)),
+)]
+fn empty_fits(v: &Json, agg: &Agg) -> bool {
+    match agg {
+        Agg::Sum | Agg::Avg | Agg::Min | Agg::Max => matches!(
+            v.kind,
+            Kind::Str(_) | Kind::Int(_) | Kind::Huge(..) | Kind::Real(_) | Kind::Bool(_)
+        ),
+        Agg::List | Agg::Distincts => says(v, "list") || says(v, "missing"),
+        _ => false,
+    }
+}
+
+/// Refuses an option that this aggregate does not take.
+#[verus_spec(r =>
+    requires
+        sound(*j),
+    ensures
+        r is Ok <==> form::options_fit(json(*j), agg_of(*agg)),
+)]
+fn options_fit(j: &Json, agg: &Agg) -> Result<(), Problem> {
+    if let Some(v) = find(j, "skip_missing") {
+        if !matches!(agg, Agg::First | Agg::Last) {
+            return Err(wrong(v, "`skip_missing` is for a `first` or a `last`"));
+        }
+    }
+    if let Some(v) = find(j, "empty") {
+        if !empty_fits(v, agg) {
+            return Err(wrong(
+                v,
+                "`empty` is a plain value of a `sum`, `avg`, `min` or `max`, or `list` or `missing` of a `list` or `set`",
+            ));
+        }
+    }
+    if let Some(v) = find(j, "estimate") {
+        proof! { lemma_sound(*j); }
+        if let Some(v) = find(v, "rank_within") {
+            if !matches!(agg, Agg::Percentile(..)) {
+                return Err(wrong(v, "`rank_within` is for a `percentile`"));
+            }
         }
     }
     Ok(())
@@ -671,6 +725,7 @@ part! {
         };
         let name = must!(j, "name", v => name(v)?);
         let agg = agg(j)?;
+        options_fit(j, &agg)?;
         let empty = on_nothing(j, &agg);
         Ok(Aggregate {
             name,
@@ -2073,8 +2128,8 @@ part! {
         let first = may!(j, "first", v => name(v)?);
         let starts = may!(j, "starts", v => predicate(v, deep)?);
         let ends = may!(j, "ends", v => predicate(v, deep)?);
-        let max_gap = may!(j, "max_gap", v => amount(v)?);
-        let max_span = may!(j, "max_span", v => amount(v)?);
+        let max_gap = may!(j, "max_gap", v => extent(v)?);
+        let max_span = may!(j, "max_span", v => extent(v)?);
         let max_rows = may!(j, "max_rows", v => count(v)?);
         let edge = may!(j, "edge", v => option::<Edge>(v)?);
         let name = must!(j, "as", v => name(v)?);
