@@ -32,6 +32,7 @@ use opentide_semantics::value::{Value, column, one};
 use opentide_semantics::words::{Fraction, OnFail};
 use vstd::prelude::*;
 
+use super::calls::characters;
 use super::kind::Kind;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked, open_name, other, source_at, steady, unsaid, unsaid_so};
@@ -73,9 +74,60 @@ pub struct Lower<'l, 'q> {
     pub query: &'q str,
     /// The language that the names of what is open begin with.
     pub language: &'static str,
+    /// What gives the values that each subquery of a hunt found.
+    pub found: &'l [Term],
 }
 
 verus! {
+
+/// Whether a name is one the lowering gives a value it reads twice: a query writes no
+/// name that begins with `$`.
+pub open spec fn hidden(name: Seq<char>) -> bool {
+    name.len() > 0 && name[0] == '$'
+}
+
+/// The elements of a scope that a query can name.
+pub open spec fn nameable(here: Map<Seq<char>, Value>) -> Map<Seq<char>, Value> {
+    here.restrict(here.dom().filter(|k: Seq<char>| !hidden(k)))
+}
+
+/// Whether what is asked has the elements of a scope that a query can name, and no others.
+pub open spec fn asked_of(of: Map<Seq<char>, Value>, here: Map<Seq<char>, Value>) -> bool {
+    &&& forall|k: Seq<char>| #[trigger] of.contains_key(k) <==> here.contains_key(k) && !hidden(k)
+    &&& forall|k: Seq<char>| #[trigger] of.contains_key(k) ==> of[k] == here[k]
+}
+
+/// Whether two scopes have the same elements that a query can name.
+pub open spec fn same_named(a: Map<Seq<char>, Value>, b: Map<Seq<char>, Value>) -> bool {
+    forall|k: Seq<char>|
+        #![trigger a.contains_key(k)]
+        #![trigger b.contains_key(k)]
+        !hidden(k) ==> (a.contains_key(k) <==> b.contains_key(k)) && (a.contains_key(k) ==> a[k]
+            == b[k])
+}
+
+/// What is asked of a scope is asked of one with the same elements that a query can name.
+pub proof fn lemma_same_named(
+    of: Map<Seq<char>, Value>,
+    a: Map<Seq<char>, Value>,
+    b: Map<Seq<char>, Value>,
+)
+    requires
+        asked_of(of, a),
+        same_named(a, b),
+    ensures
+        asked_of(of, b),
+{
+    assert forall|k: Seq<char>| #[trigger]
+        of.contains_key(k) <==> b.contains_key(k) && !hidden(k) by {
+        if !hidden(k) {
+            assert(a.contains_key(k) <==> b.contains_key(k));
+        }
+    }
+    assert forall|k: Seq<char>| #[trigger] of.contains_key(k) implies of[k] == b[k] by {
+        assert(a.contains_key(k) && !hidden(k));
+    }
+}
 
 impl Lower<'_, '_> {
     /// Whether a filter is asked of the row that a module reads there.
@@ -87,6 +139,11 @@ impl Lower<'_, '_> {
         &&& q.query == self.query@
         &&& q.language == self.language@
         &&& q.row == here.row
+        &&& q.run == w.run
+        &&& asked_of(q.elements, here.elements)
+        &&& q.found.len() == self.found@.len()
+        &&& forall|i: int, there: Scope|
+            0 <= i < q.found.len() ==> #[trigger] worth(w, self.found@[i], there, q.found[i])
     }
 
     /// Whether a term has this value, of every event.
@@ -119,6 +176,27 @@ proof fn lemma_counting(e: Env, v: Value, inner: spec_fn(int, Value) -> Fate<Val
 {
     reveal(call);
     reveal(opentide_semantics::function::function);
+}
+
+/// An element is its value, and nothing where none is at hand.
+proof fn lemma_element_gives(w: World, name: Seq<char>, at: Scope, v: Value)
+    requires
+        v == (if at.elements.contains_key(name) {
+            at.elements[name]
+        } else {
+            Value::Missing
+        }),
+    ensures
+        gives(w, means::Term::Element(name), at, v),
+{
+    reveal(gives);
+    assert forall|here: Scope| #[trigger] alike(here, at) implies (value_of_term(
+        w,
+        means::Term::Element(name),
+        here,
+    ) matches Ok(u) && u == v) by {
+        reveal(value_of_term);
+    }
 }
 
 /// The call of it, as it is written, is read as it.
@@ -266,8 +344,13 @@ proof fn lemma_outside_gives(w: World, asked: means::Opaque, at: Scope, args: Se
 /// What the profile says of an open value.
 // unproved(no-promise): a sentence of the profile, for a person
 #[verus_verify(external_body)]
-fn because(name: &str) -> String {
-    super::profile().map_or_else(|wrong| wrong.0.clone(), |of| of.unknown(name).reason)
+fn because(language: &str, name: &str) -> String {
+    let profile = if language == "powerquery" {
+        super::search_profile()
+    } else {
+        super::profile()
+    };
+    profile.map_or_else(|wrong| wrong.0.clone(), |of| of.unknown(name).reason)
 }
 
 /// The text of a place of a query.
@@ -294,7 +377,7 @@ impl Lower<'_, '_> {
             assert(":"@ =~= seq![':']);
             assert(id@ =~= self.language@ + ":"@ + name@);
         }
-        Unknown::new(&id, &because(name))
+        Unknown::new(&id, &because(self.language, name))
     }
 
     /// Letter case as written, or ignored by a folding no page names.
@@ -386,7 +469,44 @@ impl Lower<'_, '_> {
         r
     }
 
-    /// A time as the number SentinelOne has for it, where a value is computed with.
+    /// A column that a command of a hunt made.
+    #[verus_spec(r => ensures self.gives(r, |q: Asked| meaning::read_column(q, name@)))]
+    pub fn column(&self, name: &str, at: ByteSpan) -> Term {
+        let written = Term::field(name, None);
+        proof_decl! { let ghost made = written; }
+        let r = term(self.s, written, at);
+        proof! {
+            assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies worth(w, r, here, meaning::read_column(q, name@)) by {
+                assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, here, meaning::read_column(q, name@)) by {
+                    assert(says_term(made.formal(), x));
+                    lemma_plain_gives(w, x, here, meaning::read_column(q, name@));
+                }
+            }
+        }
+        r
+    }
+
+    /// What the function of one element has at hand under a name.
+    #[verus_spec(r => ensures self.gives(r, |q: Asked| meaning::element(q, name@)))]
+    pub fn element(&self, name: &str, at: ByteSpan) -> Term {
+        let letters = characters(name);
+        if !letters.is_empty() && letters[0] == '$' {
+            return self.constant(Constant::Missing, at);
+        }
+        let written = Term::element(name);
+        proof_decl! { let ghost made = written; }
+        let r = term(self.s, written, at);
+        proof! {
+            assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies worth(w, r, here, meaning::element(q, name@)) by {
+                assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, here, meaning::element(q, name@)) by {
+                    assert(says_term(made.formal(), x));
+                    lemma_element_gives(w, name@, here, meaning::element(q, name@));
+                }
+            }
+        }
+        r
+    }
+
     #[verus_spec(r =>
         ensures
             forall|w: World, here: Scope, v: Value| #[trigger] worth(w, of, here, v) ==> worth(w, r, here, meaning::computed(w.env, kind, v)),
@@ -706,10 +826,13 @@ mod tests {
     }
     #[test]
     fn an_open_value_has_the_reason_of_the_profile() {
-        let known = because("number-against-text");
-        assert!(
-            known.len() > 20 && known != because("no-such-value"),
-            "{known}"
-        );
+        for (language, name) in [
+            ("s1ql", "number-against-text"),
+            ("powerquery", "number-against-text"),
+            ("powerquery", "same-command-name"),
+        ] {
+            let known = because(language, name);
+            assert!(known.contains("No page"), "{language} {name}: {known}");
+        }
     }
 }

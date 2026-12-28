@@ -105,15 +105,16 @@ fn proved(function: &Function) -> bool {
 }
 
 /// Whether every function of a file that decides something is proved or says why not.
-#[must_use]
-pub fn each_answers(text: &str) -> bool {
-    functions::read(text, false).is_ok_and(|file| {
-        file.problems.is_empty()
-            && file
-                .functions
-                .iter()
-                .all(|function| !function.decides || proved(function) || function.reason.is_some())
-    })
+pub fn each_answers(text: &str) -> Result<bool> {
+    let read = || {
+        functions::read(text, false).is_ok_and(|file| {
+            file.problems.is_empty()
+                && file.functions.iter().all(|function| {
+                    !function.decides || proved(function) || function.reason.is_some()
+                })
+        })
+    };
+    deep(read)
 }
 
 /// The functions of the shipped crates that are asked, and what is wrong with the reasons there.
@@ -843,15 +844,29 @@ mod tests {
 
     #[test]
     fn a_file_answers_when_each_of_its_functions_does() {
-        assert!(each_answers(
+        let answers = |text: &str| each_answers(text).unwrap();
+        assert!(answers(
             "//! Constants.\nconst A: u8 = 1;\nfn a() -> u8 { A }\n"
         ));
-        assert!(each_answers(&format!("// unproved(pending #1)\n{DECIDES}")));
-        assert!(!each_answers(&format!(
+        assert!(answers(&format!("// unproved(pending #1)\n{DECIDES}")));
+        assert!(!answers(&format!(
             "// unproved(pending #1)\n{DECIDES}{DECIDES}"
         )));
-        assert!(!each_answers(&format!("// unproved(soon)\n{DECIDES}")));
-        assert!(!each_answers("fn f( {"));
+        assert!(!answers(&format!("// unproved(soon)\n{DECIDES}")));
+        assert!(!answers("fn f( {"));
+    }
+
+    #[test]
+    fn a_file_that_nests_deep_is_read_from_a_narrow_stack() {
+        let deep = format!(
+            "// unproved(pending #1)\nfn f(a: bool) -> bool {{ {}a{} }}\n",
+            "if a { ".repeat(60),
+            " } else { a }".repeat(60)
+        );
+        let read = std::thread::Builder::new()
+            .stack_size(256 << 10)
+            .spawn(move || each_answers(&deep).unwrap());
+        assert!(read.unwrap().join().unwrap());
     }
 
     #[test]
