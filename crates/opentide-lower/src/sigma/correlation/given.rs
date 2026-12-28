@@ -47,9 +47,9 @@ use cuts::{key_parts, lemma_given, parts_of, value_parts};
 use rows::{
     alike_read, all_there, any_number_read, called, converted_read, field_read, given_right,
     is_there, lemma_alike, lemma_all_there, lemma_as_number, lemma_cast, lemma_fields,
-    lemma_nested_time, lemma_number, lemma_plain_time, lemma_reads_field, lemma_rule_number,
-    means_str, names_set, number_read, readings, reads_term, right_at, rule_read, sets_right,
-    time_read, under_row,
+    lemma_nested_field, lemma_nested_time, lemma_number, lemma_plain_time, lemma_reads_field,
+    lemma_rule_number, means_str, names_set, number_read, readings, reads_term, right_at,
+    rule_read, sets_right, time_read, under_row,
 };
 
 // The proof: what the columns read, and what the plan with them has.
@@ -110,7 +110,8 @@ impl Whole<'_> {
     }
 
     /// The field in the rows of a rule. Those of a correlation have its keys, and those of one that
-    /// counts the event's own fields too. `of` is the entry that has the name.
+    /// counts may have the event's own fields too, which is open. `of` is the entry that has the
+    /// name.
     #[verus_spec(r =>
         with
             Ghost(n): Ghost<int>,
@@ -120,7 +121,7 @@ impl Whole<'_> {
         ensures
             r is Ok <==> is_there(rules.said(), *self.of, *name, n),
             r matches Ok(x) ==> forall|w: World|
-                #[trigger] reads_term(w, x, under_row(rules.said(), *self.of, *name, n)),
+                #[trigger] reads_term(w, x, under_row(w.env, rules.said(), *self.of, *name, n)),
     )]
     fn column(&self, rules: &Names<'_>, name: &Word, rule: &Word, of: &'static str) -> Read<Term> {
         proof_with!(Ghost(n));
@@ -139,8 +140,35 @@ impl Whole<'_> {
         }
         match &inner.kind {
             Some(kind) if !looks_near(&kind.text) => {
-                let r = Term::field(field, None);
-                proof! { lemma_reads_field(said, *self.of, *name, n, field@, field@, r); }
+                // Besides its keys, what a correlation that counts has is left to the product.
+                let why = unknown("nested_fields");
+                let here = Term::field(field, None);
+                let nothing = Term::constant(Constant::Missing);
+                proof_decl! { let ghost (one, other) = (here.formal(), nothing.formal()); }
+                let r = Term::open(&why, here, nothing);
+                proof! {
+                    assert forall|w: World| #[trigger]
+                        reads_term(w, r, under_row(w.env, said, *self.of, *name, n)) by {
+                        assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies reads_row(
+                            w,
+                            x,
+                            under_row(w.env, said, *self.of, *name, n),
+                        ) by {
+                            lemma_nested_field(
+                                w,
+                                said,
+                                *self.of,
+                                *name,
+                                n,
+                                field@,
+                                why,
+                                one,
+                                other,
+                                x,
+                            );
+                        }
+                    }
+                }
                 Ok(r)
             }
             _ => Err(Not(of, Why::Unsupported)),
@@ -261,11 +289,11 @@ impl Whole<'_> {
             proof! {
                 assert forall|w: World| #[trigger]
                     reads_term(w, read, readings(w.env, said, of, keys@, fields@, n)[i as int]) by {
-                    assert(reads_term(w, of_key, under_row(said, of, *key, n)));
-                    assert(reads_term(w, alone, alike_read(w.env, under_row(said, of, *key, n))));
+                    assert(reads_term(w, of_key, under_row(w.env, said, of, *key, n)));
+                    assert(reads_term(w, alone, alike_read(w.env, under_row(w.env, said, of, *key, n))));
                     assert(readings(w.env, said, of, keys@, fields@, n)[i as int] == several_read(
                         w.env,
-                        under_row(said, of, *key, n),
+                        under_row(w.env, said, of, *key, n),
                     ));
                 }
                 assert(names_set(said, of, keys@, fields@)[i as int] == by_column(key.text@));
@@ -321,7 +349,7 @@ impl Whole<'_> {
             proof! {
                 assert forall|w: World| #[trigger]
                     reads_term(w, read, readings(w.env, said, of, keys@, fields@, n)[at]) by {
-                    let under = under_row(said, of, *field, n);
+                    let under = under_row(w.env, said, of, *field, n);
                     assert(reads_term(w, of_field, under));
                     assert(readings(w.env, said, of, keys@, fields@, n)[at] == field_read(
                         w.env,

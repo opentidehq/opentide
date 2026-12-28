@@ -249,6 +249,18 @@ fn alert_well(m: &Module, of: &Alert) -> Result<(), Fault> {
     if !positive(&of.schedule.snap) {
         return Err(whole("what the ends of a run are cut to must be above 0"));
     }
+    if let Timing::Every(every) = &of.schedule.timing {
+        if !positive(every) {
+            return Err(whole("a schedule's `every` is above 0"));
+        }
+    }
+    if let Some(cap) = &of.cap {
+        if let Some(per) = &cap.per {
+            if !positive(per) {
+                return Err(whole("the `per` of a `cap` is above 0"));
+            }
+        }
+    }
     if !matches!(of.schedule.timing, Timing::Stream) && of.schedule.lookback.is_none() {
         return Err(whole("a schedule that is no `stream` needs a `lookback`"));
     }
@@ -265,10 +277,15 @@ fn alert_well(m: &Module, of: &Alert) -> Result<(), Fault> {
             i <= of.guardrails@.len(),
             forall|j: int| 0 <= j < i ==> ((#[trigger] guardrails_of(of.guardrails)[j]).2 matches Some(plan)
                 ==> module_of(*m).plans.contains_key(plan)),
+            forall|j: int| 0 <= j < i ==> formed::positive((#[trigger] guardrails_of(of.guardrails)[j]).1),
         decreases of.guardrails@.len() - i,
     ))]
     while i < of.guardrails.len() {
         proof! { let one = guardrails_of(of.guardrails)[i as int]; }
+        if !positive(&of.guardrails[i].1) {
+            proof! { assert(!formed::positive(alert_of(*of).guardrails[i as int].1)); }
+            return Err(whole("the `per` of a guardrail is above 0"));
+        }
         if let Some(plan) = &of.guardrails[i].2 {
             if !has_plan(&m.plans, plan) {
                 proof! { assert(alert_of(*of).guardrails[i as int].2 == Some(plan@)); }

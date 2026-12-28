@@ -511,10 +511,17 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-o
 
 [[row]]
 of = "function"
-names = ["trange", "date_unit_count"]
-box = { why = "unsupported" }
+names = ["date_unit_count"]
+box = { why = "unsupported", reads = "args", same_answer = "always", on_failure = "missing" }
 status = "documented"
 source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/date-time-functions"
+
+[[row]]
+of = "function"
+names = ["trange"]
+box = { why = "unsupported", reads = "outside", same_answer = "run", on_failure = "missing" }
+status = "documented"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/date-time-functions: it reads `@timestamp` and the time of the run"
 
 [[row]]
 of = "function"
@@ -610,9 +617,9 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-o
 of = "function"
 names = ["mv_difference"]
 gives = "same[]"
-term = '{"choose": [[{"test": {"call": "size", "args": [{"call": "list_distinct", "args": [{"call": "list_filter", "args": [{"arg": 0}], "as": "v", "where": {"test": {"element": "v"}, "op": "eq", "values": [{"arg": 1}], "missing": true, "negated": true}}]}]}, "op": "gt", "values": [{"const": 0}], "elements": "single", "missing": false}, {"call": "list_distinct", "args": [{"call": "list_filter", "args": [{"arg": 0}], "as": "v", "where": {"test": {"element": "v"}, "op": "eq", "values": [{"arg": 1}], "missing": true, "negated": true}}]}]]}'
+term = '{"choose": [[{"test": {"call": "size", "args": [{"call": "list_filter", "args": [{"arg": 0}], "as": "v", "where": {"test": {"element": "v"}, "op": "eq", "values": [{"arg": 1}], "missing": true, "negated": true}}]}, "op": "gt", "values": [{"const": 0}], "elements": "single", "missing": false}, {"call": "list_filter", "args": [{"arg": 0}], "as": "v", "where": {"test": {"element": "v"}, "op": "eq", "values": [{"arg": 1}], "missing": true, "negated": true}}]]}'
 status = "measured"
-source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/mv-functions/mv_difference and Elasticsearch 9.5.6: without repeats, null when there is none; the first where the second is null"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/mv-functions/mv_difference and Elasticsearch 9.5.6 (MvDifference.java): the first without the values of the second, its repeats kept; null when there is none; the first where the second is null"
 
 [[row]]
 of = "function"
@@ -833,10 +840,26 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-o
 
 [[row]]
 of = "function"
-names = ["knn", "score", "decay", "embedding", "text_embedding", "top_snippets"]
-box = { why = "closed" }
+names = ["decay", "top_snippets"]
+box = { why = "closed", reads = "args", same_answer = "always", on_failure = "missing" }
 status = "documented"
 source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/search-functions"
+
+[[row]]
+of = "function"
+names = ["knn", "score"]
+box = { why = "closed", reads = "outside", same_answer = "run", on_failure = "missing" }
+status = "documented"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/search-functions: they read the index"
+
+# An inference error fails the query, and each call asks the endpoint itself,
+# so nothing says that two calls answer alike.
+[[row]]
+of = "function"
+names = ["embedding", "text_embedding"]
+box = { why = "closed", reads = "outside", same_answer = "never", on_failure = "fail" }
+status = "documented"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/dense-vector-functions and Elasticsearch 9.5.6: they ask an inference endpoint (InferenceFunctionEvaluator)"
 
 # Shapes, vectors and ranges -------------------------------------------------
 
