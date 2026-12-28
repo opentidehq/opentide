@@ -4,7 +4,7 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::given::{are_open, lemma_open_both};
+use crate::given::{are_open, lemma_asks_open, lemma_open_both};
 #[cfg(verus_keep_ghost)]
 use crate::held::{all_held, lemma_plan, lemma_sequence_opens, lemma_step_opens};
 #[cfg(verus_keep_ghost)]
@@ -40,7 +40,7 @@ use crate::module::{Choice, Plan, Step};
 use crate::occurred::lemma_filtered_same;
 #[cfg(verus_keep_ghost)]
 use crate::option::{chosen_if, span_of_if};
-use crate::option::{limit, span, word, word_if};
+use crate::option::{limit_above, span, word, word_if};
 use crate::scope::Here;
 #[cfg(verus_keep_ghost)]
 use crate::scope::suits;
@@ -193,7 +193,7 @@ fn limits_of(w: &Here<'_>, of: &Step) -> Result<Limits, Ended> {
 )]
 fn times_of(w: &Here<'_>, of: &Step) -> Result<u64, Ended> {
     proof! { broadcast use lemma_open_both; }
-    let n = limit(w.env, &of.times)?;
+    let n = limit_above(w.env, &of.times)?;
     Ok(if n == 0 { 1 } else { n })
 }
 
@@ -433,7 +433,20 @@ pub(crate) fn told(w: &Here<'_>, p: &Plan) -> Result<Told, Ended> {
         Some(until) => Some(word(w.env, &until.edges)?),
         None => None,
     };
-    let last = word_if(w.env, settled)?;
+    let last = match settled {
+        Some(c) => {
+            let last = word(w.env, c)?;
+            // `check` refuses `true` without `within` where it is written.
+            if let Choice::Open(open) = c {
+                if last && within.is_none() && open.candidates.is_none() {
+                    proof! { broadcast use lemma_asks_open; }
+                    return Err(Ended::Lacks(Lacks::Fit(open.id.clone())));
+                }
+            }
+            Some(last)
+        }
+        None => None,
+    };
     let r = Told {
         limits,
         times,
