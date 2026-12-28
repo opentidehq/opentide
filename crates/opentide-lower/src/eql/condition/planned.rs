@@ -1119,6 +1119,7 @@ proof fn lemma_literals_compared(
 {
     // Neither side names a field, so what stands beside a constant plays no part.
     hide(meaning::conditions::beside_constant);
+    hide(meaning::conditions::call);
     lemma_literal_shape(q, left);
     lemma_literal_shape(q, right);
     assert(!boxed_run(q, left, sign, right));
