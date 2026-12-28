@@ -974,7 +974,7 @@ pub const FIXED: [Fixed; 76] = [
         layout: Layout::TwoNames,
         history: "push 1: new a
                   push 1: edit live a
-                  next job: request 2 unanswered
+                  next job: request 0 unanswered
                   merge 1
                   daily cleanup",
     },

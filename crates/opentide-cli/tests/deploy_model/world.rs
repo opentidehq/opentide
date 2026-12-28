@@ -866,22 +866,27 @@ impl World {
     }
 
     /// The copies the cleanup *ran* left to a production that has lost its
-    /// shard, or never wrote one since the job after the merge failed. The default branch deploys the rule there, so the record lets go
-    /// of the copy a closed pull request made (docs/cli/deploy-cleanup.md, "deploy
+    /// shard, or never wrote one since the job after the merge failed. The
+    /// default branch deploys the rule there, so the record lets go of the copy
+    /// a pull request made (docs/cli/deploy-cleanup.md, "deploy
     /// retire-staging", 3), and the rule's next production job finds it by its
     /// marker. With the shard there, such a copy is production's own, or the
-    /// cleanup deletes it.
+    /// cleanup deletes it. If the rule's file is deleted before that job, no
+    /// state names the copy any more (opentidehq/specifications#481).
     fn left_to_production(&self, ran: &Ran) -> BTreeSet<(&'static str, String)> {
         let mut found = BTreeSet::new();
         for tenant in self.pipeline.tenants {
             let mut copies = self.pipeline.wire.rules(tenant.host);
             copies.retain(|copy| {
-                let lost = owner(copy).is_some_and(|letter| {
-                    self.shard_lost.contains(&letter)
-                        || self.unfinished.contains(&letter) && !self.has_shard(*tenant, letter)
+                let unbound = owner(copy).is_some_and(|letter| {
+                    let unwritten =
+                        self.unfinished.contains(&letter) && !self.has_shard(*tenant, letter);
+                    self.production_deploys(letter)
+                        && (self.shard_lost.contains(&letter) || unwritten)
                 });
                 let mut rows = ran.rows.iter();
-                lost && tenant.takes_releases()
+                unbound
+                    && tenant.takes_releases()
                     && copy.marker.is_some()
                     && rows.any(|row| row.status == "left" && row.id.as_ref() == Some(&copy.id))
             });
