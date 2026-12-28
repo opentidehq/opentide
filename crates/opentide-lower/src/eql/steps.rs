@@ -21,7 +21,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::meaning::column_of;
 #[cfg(verus_keep_ghost)]
-use super::meaning::steps::{Log, asked_at, is_required, key_value, keys_at};
+use super::meaning::steps::{Log, asked_at, field_of, is_required, key_value, keys_at};
 #[cfg(verus_keep_ghost)]
 use super::nodes::{
     apart_from, apart_from_one, held, is_apart_from, is_same_time, lemma_apart, lemma_order_said,
@@ -31,9 +31,11 @@ use super::parts::{asked_place, conjuncts, is_same};
 #[cfg(verus_keep_ghost)]
 use super::condition::{asked_of, renamed};
 #[cfg(verus_keep_ghost)]
-use super::meaning::value_of;
+use super::meaning::{Asked, matches, value_of};
 #[cfg(verus_keep_ghost)]
-use super::read::events_of;
+use super::read::{
+    Asks, both, drafts, events_of, every, lemma_filter, lemma_same, lemma_source, passes,
+};
 #[cfg(verus_keep_ghost)]
 use super::category_field;
 use super::{Work, in_category};
@@ -45,9 +47,11 @@ use crate::index::test;
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::says_order;
 #[cfg(verus_keep_ghost)]
-use crate::made::{dressed, lemma_dressed_term, says, says_term};
+use crate::made::{dressed, each_says, lemma_dressed_term, says, says_term};
 #[cfg(verus_keep_ghost)]
-use crate::told::{gives, lemma_all_tells, lemma_plain_gives, tells, tests, worth};
+use crate::told::{
+    gives, lemma_all_tells, lemma_plain_gives, lemma_present_tells, tells, tests, there, worth,
+};
 use crate::words::{Dir, MissingKey, Place};
 
 /// The keys of a sequence or a sample.
@@ -425,40 +429,136 @@ impl Work<'_, '_> {
 
 }
 
+#[verus_verify]
 impl Work<'_, '_> {
     /// The events of a step, with the keys the query says each has.
-    // unproved(pending #5241)
+    #[verus_spec(r =>
+        requires
+            old(self).lower.renamed is None,
+            by.names@.len() == by.needed@.len(),
+        ensures
+            final(self).goes_on(*old(self)),
+            drafts(r, old(self).names(), old(self).step_asks(*term, *by, optional, timed)),
+    )]
     pub(super) fn step(&mut self, term: &Written, by: &By, optional: bool, timed: bool) -> Plan {
+        proof_decl! {
+            let ghost was = *self;
+            let ghost names = self.names();
+            let ghost asks = self.step_asks(*term, *by, optional, timed);
+            let ghost mut so = every();
+        }
         let plan = match &term.events {
-            Some(events) => self.events(events),
-            None => self.source(),
+            Some(events) => {
+                let plan = self.events(events);
+                proof! { so = was.met(*events); }
+                plan
+            }
+            None => {
+                let plan = self.source();
+                proof! { lemma_source(plan, names); }
+                plan
+            }
         };
         let plan = match self.context.timestamp {
             // Only a sequence needs the time of its events.
             Some(name) if timed && name != "@timestamp" => {
-                plan.filter(Predicate::present(self.lower.column(name)))
+                let column = self.lower.column(name);
+                proof_decl! { let ghost of = column; }
+                let has = Predicate::present(column);
+                proof_decl! { let ghost (input, meets) = (plan, has); }
+                let plan = plan.filter(has);
+                proof! {
+                    let timing = self.has_value(name@);
+                    lemma_presence(*self, meets, of, name@);
+                    lemma_filter(plan, input, meets, names, so, timing);
+                    so = both(so, timing);
+                }
+                plan
             }
             _ => plan,
         };
         let have = self.has_needed(by);
+        proof_decl! { let ghost wanted = needed_names(*by, by.names@.len() as int); }
+        proof! {
+            assert forall|w: World, row: Record| admits(w.module, w.env) implies #[trigger] asks(w, row) == (
+                so(w, row) && (optional ==> self.has_all(wanted)(w, row))) by {
+                assert(renamed(was.lower.renamed) =~= Seq::empty());
+                assert(self.log_of(w) == was.log_of(w));
+                assert(self.has_every(*by)(w, row) == self.has_all(wanted)(w, row));
+                assert(so(w, row) == was.step_asks(*term, *by, false, timed)(w, row));
+            }
+        }
         if !optional || have.is_empty() {
+            proof! { lemma_same(plan, names, so, asks); }
             return plan;
         }
-        plan.filter(Predicate::all(have))
+        proof_decl! { let ghost parts = have@; }
+        let all = Predicate::all(have);
+        proof_decl! { let ghost (input, meets) = (plan, all); }
+        let plan = plan.filter(all);
+        proof! {
+            let has = self.has_all(wanted);
+            lemma_all_present(*self, meets, parts, wanted);
+            lemma_filter(plan, input, meets, names, so, has);
+            lemma_same(plan, names, both(so, has), asks);
+        }
+        plan
     }
 
     /// Whether an event has each key it needs.
-    // unproved(pending #5241)
+    #[verus_spec(r =>
+        requires
+            self.lower.renamed is None,
+            by.names@.len() == by.needed@.len(),
+        ensures
+            r@.len() == needed_names(*by, by.names@.len() as int).len(),
+            forall|i: int|
+                0 <= i < r@.len() ==> passes(
+                    #[trigger] r@[i],
+                    self.has_value(needed_names(*by, by.names@.len() as int)[i]),
+                ),
+            forall|w: World, row: Record| #[trigger]
+                self.has_every(*by)(w, row) == self.has_all(
+                    needed_names(*by, by.names@.len() as int),
+                )(w, row),
+    )]
     pub(super) fn has_needed(&self, by: &By) -> Vec<Predicate> {
-        let mut have = Vec::new();
-        for (name, needed) in by.names.iter().zip(&by.needed) {
-            if let (Some(name), true) = (name, *needed) {
-                have.push(Predicate::present(self.lower.column(name)));
+        let mut have: Vec<Predicate> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= by.names@.len(),
+                self.lower.renamed is None,
+                by.names@.len() == by.needed@.len(),
+                have@.len() == needed_names(*by, i as int).len(),
+                forall|k: int| 0 <= k < have@.len() ==> passes(
+                    #[trigger] have@[k],
+                    self.has_value(needed_names(*by, i as int)[k]),
+                ),
+            decreases by.names@.len() - i,
+        ))]
+        while i < by.names.len() {
+            if let (Some(name), true) = (&by.names[i], by.needed[i]) {
+                let column = self.lower.column(name);
+                proof_decl! { let ghost of = column; }
+                let has = Predicate::present(column);
+                proof! { lemma_presence(*self, has, of, name@); }
+                have.push(has);
+            }
+            i += 1;
+        }
+        proof! {
+            assert forall|w: World, row: Record| #[trigger]
+                self.has_every(*by)(w, row) == self.has_all(needed_names(*by, by.names@.len() as int))(w, row) by {
+                lemma_needed_names(*self, *by, by.names@.len() as int, w, row);
             }
         }
         have
     }
 
+}
+
+impl Work<'_, '_> {
     /// The events of a step that meet what the others ask of their keys.
     // unproved(pending #5241)
     pub(super) fn with_keys(
@@ -929,6 +1029,201 @@ spec fn alike_upto(
         } else {
             own[p]
         }
+}
+
+// What a step asks of an event by itself.
+impl Work<'_, '_> {
+    /// Whether an event has a value of a field.
+    pub(super) open(super) spec fn has_value(self, name: Seq<char>) -> Asks {
+        |w: World, row: Record| there(field_of(self.log_of(w), name, row))
+    }
+
+    /// Whether an event has a value of each of some fields.
+    pub(super) open(super) spec fn has_all(self, names: Seq<Seq<char>>) -> Asks {
+        |w: World, row: Record|
+            forall|i: int|
+                0 <= i < names.len() ==> there(field_of(self.log_of(w), #[trigger] names[i], row))
+    }
+
+    /// Whether an event has a value of each key that is needed.
+    pub(super) open(super) spec fn has_every(self, by: By) -> Asks {
+        |w: World, row: Record|
+            forall|k: int|
+                0 <= k < by.names@.len() && (#[trigger] by.names@[k]) is Some && by.needed@[k]
+                    ==> there(field_of(self.log_of(w), by.names@[k]->0@, row))
+    }
+
+    /// What a step asks of an event without the other steps: its category and condition, a
+    /// time where a sequence reads another field for it, and the keys it needs where one may
+    /// be missing.
+    pub(super) open(super) spec fn step_asks(
+        self,
+        term: Written,
+        by: By,
+        optional: bool,
+        timed: bool,
+    ) -> Asks {
+        |w: World, row: Record|
+            {
+                &&& term.events matches Some(events) ==> matches(
+                    asked_at(self.log_of(w), Seq::empty(), row),
+                    category_field(self.context),
+                    events,
+                )
+                &&& timed && (self.context.timestamp matches Some(name) && name@ != "@timestamp"@)
+                    ==> there(field_of(self.log_of(w), time_field(self.context), row))
+                &&& optional ==> self.has_every(by)(w, row)
+            }
+    }
+}
+
+/// The fields of the needed keys among the first `n`.
+pub(super) open(super) spec fn needed_names(by: By, n: int) -> Seq<Seq<char>>
+    decreases n,
+{
+    if n <= 0 {
+        Seq::empty()
+    } else if by.names@[n - 1] is Some && by.needed@[n - 1] {
+        needed_names(by, n - 1).push(by.names@[n - 1]->0@)
+    } else {
+        needed_names(by, n - 1)
+    }
+}
+
+proof fn lemma_needed_names(work: Work, by: By, n: int, w: World, row: Record)
+    requires
+        0 <= n <= by.names@.len(),
+    ensures
+        work.has_all(needed_names(by, n))(w, row) == forall|k: int|
+            0 <= k < n && (#[trigger] by.names@[k]) is Some && by.needed@[k] ==> there(
+                field_of(work.log_of(w), by.names@[k]->0@, row),
+            ),
+    decreases n,
+{
+    if n > 0 {
+        lemma_needed_names(work, by, n - 1, w, row);
+        let before = needed_names(by, n - 1);
+        let now = needed_names(by, n);
+        let log = work.log_of(w);
+        if work.has_all(now)(w, row) {
+            assert forall|k: int|
+                0 <= k < n && (#[trigger] by.names@[k]) is Some && by.needed@[k] implies there(
+                field_of(log, by.names@[k]->0@, row),
+            ) by {
+                if k < n - 1 {
+                    assert forall|i: int| 0 <= i < before.len() implies there(
+                        field_of(log, #[trigger] before[i], row),
+                    ) by {
+                        assert(now[i] == before[i]);
+                    }
+                } else {
+                    assert(now[before.len() as int] == by.names@[k]->0@);
+                }
+            }
+        }
+        if forall|k: int|
+            0 <= k < n && (#[trigger] by.names@[k]) is Some && by.needed@[k] ==> there(
+                field_of(log, by.names@[k]->0@, row),
+            ) {
+            assert forall|i: int| 0 <= i < now.len() implies there(
+                field_of(log, #[trigger] now[i], row),
+            ) by {
+                if i < before.len() {
+                    assert(now[i] == before[i]);
+                } else {
+                    assert(by.names@[n - 1] is Some);
+                }
+            }
+        }
+    }
+}
+
+/// `present` of a field's column is true where the event has a value of the field.
+proof fn lemma_presence(work: Work, r: Predicate, column: Term, name: Seq<char>)
+    requires
+        work.lower.renamed is None,
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> (p matches means::Predicate::Present(x, empty) && says_term(
+                column.formal(),
+                x,
+            ) && empty == means::Choice::Set(false)),
+        forall|q: Asked, w: World, at: Scope|
+            #![trigger work.lower.fits(q, w, at), worth(w, column, at, value_of(q, name))]
+            work.lower.fits(q, w, at) ==> worth(w, column, at, value_of(q, name)),
+    ensures
+        passes(r, work.has_value(name)),
+{
+    assert forall|p: means::Predicate, w: World, at: Scope|
+        #![trigger says(r.formal(), p), tells(w, p, at, work.has_value(name)(w, at.row))]
+        says(r.formal(), p) && admits(w.module, w.env) implies tells(
+        w,
+        p,
+        at,
+        work.has_value(name)(w, at.row),
+    ) by {
+        let q = asked_of(
+            w,
+            work.lower.of_ecs(),
+            work.lower.source@,
+            renamed(work.lower.renamed),
+            at.row,
+        );
+        assert(renamed(work.lower.renamed) =~= Seq::empty());
+        assert(work.lower.fits(q, w, at));
+        let v = value_of(q, name);
+        assert(worth(w, column, at, v));
+        assert(field_of(work.log_of(w), name, at.row) == v);
+        let x = p->Present_0;
+        assert(gives(w, x, at, v));
+        lemma_present_tells(w, x, at, v);
+    }
+}
+
+/// `all` of the presences of some fields is true where the event has a value of each.
+proof fn lemma_all_present(
+    work: Work,
+    r: Predicate,
+    of: Seq<Predicate>,
+    names: Seq<Seq<char>>,
+)
+    requires
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> (p matches means::Predicate::All(ps) && each_says(of, ps)),
+        of.len() == names.len(),
+        forall|i: int| 0 <= i < of.len() ==> passes(#[trigger] of[i], work.has_value(names[i])),
+    ensures
+        passes(r, work.has_all(names)),
+{
+    assert forall|p: means::Predicate, w: World, at: Scope|
+        #![trigger says(r.formal(), p), tells(w, p, at, work.has_all(names)(w, at.row))]
+        says(r.formal(), p) && admits(w.module, w.env) implies tells(
+        w,
+        p,
+        at,
+        work.has_all(names)(w, at.row),
+    ) by {
+        let ps = p->All_0;
+        let hold = Seq::new(
+            of.len(),
+            |i: int| there(field_of(work.log_of(w), names[i], at.row)),
+        );
+        assert forall|i: int| 0 <= i < ps.len() implies tells(w, #[trigger] ps[i], at, hold[i]) by {
+            assert(passes(of[i], work.has_value(names[i])));
+            assert(says(of[i].formal(), ps[i]));
+            assert(tells(w, ps[i], at, work.has_value(names[i])(w, at.row)));
+        }
+        lemma_all_tells(w, ps, at, hold);
+        assert((forall|i: int| 0 <= i < hold.len() ==> hold[i]) == work.has_all(names)(w, at.row))
+            by {
+            if forall|i: int| 0 <= i < hold.len() ==> hold[i] {
+                assert forall|i: int| 0 <= i < names.len() implies there(
+                    field_of(work.log_of(w), #[trigger] names[i], at.row),
+                ) by {
+                    assert(hold[i]);
+                }
+            }
+        }
+    }
 }
 
 } // verus!
