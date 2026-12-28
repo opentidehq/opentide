@@ -366,8 +366,18 @@ fn an_inline_flag_and_a_named_group_are_read_away() {
         inline.is_some() && inline == placeless("a=/x/i"),
         "{inline:?}"
     );
-    let module = module("a=/(?<n>x)(?P<m>y)/");
+    let module = module("a=/(?<n>x)(?<m>y)/");
     assert!(module.contains("\"(x)(y)\""), "{module}");
+}
+
+/// LogScale does not read `(?P<name>`: the expression is a box.
+#[test]
+fn a_group_named_as_python_names_one_is_a_box() {
+    for query in ["a=/(?P<m>y)/", r#"regex("(?P<m>y)", field=a)"#, "/(?P<m>y)/"] {
+        let module = module(query);
+        assert!(module.contains("\"box\":"), "{query}: {module}");
+        assert!(!module.contains("\"op\":\"regex\""), "{query}: {module}");
+    }
 }
 
 /// The row leaves out the module's own columns, so a box is told the event's time,

@@ -419,20 +419,20 @@ pub open spec fn closing(s: Text, from: nat) -> Option<nat>
     }
 }
 
-/// How many characters after a `(` give the group a name: `?<name>` or
-/// `?P<name>`, and no look behind (`?<=`, `?<!`).
+/// Whether what follows a `(` names the group as `(?P<name>`, which LogScale
+/// "does not support"
+/// (https://library.humio.com/crowdstrike-query-language/syntax-regex-diffs.html).
+pub open spec fn python_name(r: Text) -> bool {
+    r.len() >= 3 && r[0] == '?' && r[1] == 'P' && r[2] == '<'
+}
+
+/// How many characters after a `(` give the group a name: `?<name>`, and no look
+/// behind (`?<=`, `?<!`).
 pub open spec fn name_length(r: Text) -> Option<nat> {
-    let head: nat = if r.len() >= 3 && r[0] == '?' && r[1] == 'P' && r[2] == '<' {
-        3
-    } else if r.len() >= 2 && r[0] == '?' && r[1] == '<' {
-        2
-    } else {
-        0
-    };
-    if head == 0 || (r.len() > head && (r[head as int] == '=' || r[head as int] == '!')) {
+    if !(r.len() >= 2 && r[0] == '?' && r[1] == '<') || (r.len() > 2 && (r[2] == '=' || r[2] == '!')) {
         None
     } else {
-        match closing(r, head) {
+        match closing(r, 2) {
             Some(at) => Some(at + 1),
             None => None,
         }
@@ -464,7 +464,8 @@ pub open spec fn quote_ends(s: Text, from: nat) -> nat
 
 /// A regular expression with its named groups as plain ones, read in so many
 /// classes. None for one that refers back to a group by its name (`\k`), which
-/// plain groups cannot say. A character after a `\` is itself, and a `(` in a
+/// plain groups cannot say, and for one that names a group as `(?P<name>`, which
+/// LogScale does not read. A character after a `\` is itself, and a `(` in a
 /// class is no group. What a `\Q` quotes is taken as it is, also in a class: it
 /// opens no group, begins and ends no class and refers to nothing.
 pub open spec fn plain_groups(s: Text, classes: nat) -> Option<Text>
@@ -509,7 +510,11 @@ pub open spec fn plain_groups(s: Text, classes: nat) -> Option<Text>
         } else {
             rest
         };
-        behind(seq![s[0]], plain_groups(left, inside))
+        if s[0] == '(' && classes == 0 && python_name(rest) {
+            None
+        } else {
+            behind(seq![s[0]], plain_groups(left, inside))
+        }
     }
 }
 

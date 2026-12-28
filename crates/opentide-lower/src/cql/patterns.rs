@@ -70,7 +70,8 @@ pub(super) struct Regexp {
 }
 
 /// Reads a pattern and its flags; `None` for one with a flag that LogScale has not,
-/// and for one that refers back to a named group, which plain groups cannot say.
+/// for one that refers back to a named group, which plain groups cannot say, and
+/// for one with a `(?P<name>`, which LogScale does not read.
 #[verus_spec(r =>
     ensures
         r is Some <==> known_flags(flags@) && read_pattern(source@) is Some,
@@ -195,18 +196,13 @@ fn closed_at(s: &[char], start: usize, from: usize) -> Option<usize> {
 )]
 fn name_at(s: &[char], start: usize) -> Option<(usize, usize)> {
     let left = s.len() - start;
-    let head = if left >= 3 && s[start] == '?' && s[start + 1] == 'P' && s[start + 2] == '<' {
-        3
-    } else if left >= 2 && s[start] == '?' && s[start + 1] == '<' {
-        2
-    } else {
-        return None;
-    };
-    if left > head && (s[start + head] == '=' || s[start + head] == '!') {
+    if !(left >= 2 && s[start] == '?' && s[start + 1] == '<')
+        || (left > 2 && (s[start + 2] == '=' || s[start + 2] == '!'))
+    {
         return None;
     }
-    let at = closed_at(s, start, start + head)?;
-    Some((start + head, at))
+    let at = closed_at(s, start, start + 2)?;
+    Some((start + 2, at))
 }
 
 /// The characters of a slice from one place to another, as a text.
@@ -341,6 +337,9 @@ fn named_groups(s: &[char], from: usize) -> Option<(String, Vec<(String, u32)>)>
             } else if c == ']' {
                 classes = classes.saturating_sub(1);
             } else if c == '(' && classes == 0 {
+                if s.len() - i > 3 && s[i + 1] == '?' && s[i + 2] == 'P' && s[i + 3] == '<' {
+                    return None;
+                }
                 if let Some((head, at)) = name_at(s, i + 1) {
                     count = count.saturating_add(1);
                     groups.push((text_of(s, head, at), count));
