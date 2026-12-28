@@ -28,9 +28,9 @@ use opentide_semantics::value::Text;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Value;
 use opentide_semantics::words::{Fraction, Kind};
-use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::float::FloatBitsProperties;
+use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::*;
 #[cfg(verus_keep_ghost)]
@@ -44,17 +44,17 @@ use super::meaning::Asked;
 #[cfg(verus_keep_ghost)]
 use super::meaning::values::{
     as_written, asks, bool_text as written_bool, by_box, by_row, converted as value_converted,
-    counted, either, given_as, has_room, mapped, read_constant, real_of, row_for, text_read, type_name,
-    whole_text, written_text,
+    counted, either, given_as, has_room, mapped, read_constant, real_of, row_for, text_read,
+    type_name, whole_text, written_text,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{loose, number_type, whole_type};
+use super::own::is_kept;
 #[cfg(verus_keep_ghost)]
 use super::own::{constant_in, constant_int, constant_text, is_own, lemma_comes_to_its_own};
-use super::own::is_kept;
-use super::rows::{given, made, of_row, row_of};
 #[cfg(verus_keep_ghost)]
 use super::rows::{all_given, as_rowed, makes_row, row_makes};
+use super::rows::{given, made, of_row, row_of};
 use super::types::Type;
 use crate::exabeam::glyphs;
 #[cfg(verus_keep_ghost)]
@@ -136,6 +136,10 @@ pub(super) fn ends(text: &str, with: &str) -> bool {
 }
 
 /// A whole number as a text.
+#[expect(
+    clippy::cast_sign_loss,
+    reason = "the number is checked not to be negative"
+)]
 #[verus_spec(r =>
     ensures
         r@ == whole_text(of as int),
@@ -231,12 +235,7 @@ proof fn lemma_real_constant(term: Term, bits: u64)
 
 /// What a conversion makes of the outcomes is at least what it started from,
 /// and what the constant reads as.
-proof fn lemma_written_wider(
-    outcomes: Comes,
-    from: Type,
-    to: Type,
-    c: Option<Value>,
-)
+proof fn lemma_written_wider(outcomes: Comes, from: Type, to: Type, c: Option<Value>)
     ensures
         forall|f: Fate<Value>| outcomes(f) ==> #[trigger] as_written(outcomes, from, to, c)(f),
 {
@@ -289,10 +288,8 @@ proof fn lemma_folded(
         constant_in(term) matches Some(v) && read_constant(from, to, v) == value_in(made),
         value_in(made) is Some,
         forall|x: means::Term| #[trigger]
-            says_term(r.formal(), x) ==> (x matches means::Term::Const(v) && crate::made::constant_says(
-                made.says(),
-                v,
-            )),
+            says_term(r.formal(), x) ==> (x matches means::Term::Const(v)
+                && crate::made::constant_says(made.says(), v)),
     ensures
         worth_any(
             w,
@@ -332,7 +329,12 @@ proof fn lemma_widened(
             w,
             r,
             at,
-            as_written(value_converted(q, may, from, Type::Real), from, Type::Real, constant_in(term)),
+            as_written(
+                value_converted(q, may, from, Type::Real),
+                from,
+                Type::Real,
+                constant_in(term),
+            ),
         ),
 {
     let converted = value_converted(q, may, from, Type::Real);
@@ -381,6 +383,12 @@ fn one_given(term: Term) -> Vec<Given> {
 }
 
 /// A value as another type, as the profile's row of the pair says.
+#[expect(
+    clippy::collapsible_if,
+    clippy::manual_range_contains,
+    clippy::too_many_lines,
+    reason = "Verus reads neither let chains nor ranges, and the proof stands beside each return"
+)]
 #[verus_spec(r =>
     requires
         plainly(term.formal()),
@@ -503,7 +511,6 @@ pub(super) fn converted(profile: &Profile, term: Term, from: Type, to: Type) -> 
     r
 }
 
-
 verus! {
 
 /// The name of a pair of types in the rows that convert values.
@@ -527,20 +534,26 @@ proof fn lemma_row_wider(q: Asked, may: Comes, from: Type, to: Type, name: Text,
         } else {
             pair_name(from, to)
         },
-        switched ==> from == Type::Int && row_for(q.rows, "conversion"@, pair_name(from, to), 1) is None
-            && row_for(q.rows, "conversion"@, long_name(to), 1) is Some,
-        !switched && from == Type::Int ==> !(row_for(q.rows, "conversion"@, pair_name(from, to), 1) is None
-            && row_for(q.rows, "conversion"@, long_name(to), 1) is Some),
+        switched ==> from == Type::Int && row_for(
+            q.rows,
+            "conversion"@,
+            pair_name(from, to),
+            1,
+        ) is None && row_for(q.rows, "conversion"@, long_name(to), 1) is Some,
+        !switched && from == Type::Int ==> !(row_for(
+            q.rows,
+            "conversion"@,
+            pair_name(from, to),
+            1,
+        ) is None && row_for(q.rows, "conversion"@, long_name(to), 1) is Some),
     ensures
-        forall|f: Fate<Value>|
-            #[trigger] by_row(q, "conversion"@, name, seq![may])(f) ==> value_converted(q, may, from, to)(f),
+        forall|f: Fate<Value>| #[trigger]
+            by_row(q, "conversion"@, name, seq![may])(f) ==> value_converted(q, may, from, to)(f),
 {
-    assert forall|f: Fate<Value>| #[trigger] by_row(q, "conversion"@, name, seq![may])(f) implies value_converted(
-        q,
-        may,
-        from,
-        to,
-    )(f) by {
+    assert forall|f: Fate<Value>| #[trigger]
+        by_row(q, "conversion"@, name, seq![may])(f) implies value_converted(q, may, from, to)(
+        f,
+    ) by {
         if switched {
             assert(name == long_name(to));
         } else {
@@ -556,8 +569,8 @@ proof fn lemma_boxed_wider(q: Asked, may: Comes, from: Type, to: Type, name: Tex
         whole_type(from) && (to == Type::Time || to == Type::Span),
         name == pair_name(from, to),
     ensures
-        forall|f: Fate<Value>|
-            #[trigger] by_box(q, name, seq![may])(f) ==> value_converted(q, may, from, to)(f),
+        forall|f: Fate<Value>| #[trigger]
+            by_box(q, name, seq![may])(f) ==> value_converted(q, may, from, to)(f),
 {
 }
 
@@ -646,10 +659,18 @@ proof fn lemma_by_row(
         } else {
             pair_name(from, to)
         },
-        switched ==> from == Type::Int && row_for(q.rows, "conversion"@, pair_name(from, to), 1) is None
-            && row_for(q.rows, "conversion"@, long_name(to), 1) is Some,
-        !switched && from == Type::Int ==> !(row_for(q.rows, "conversion"@, pair_name(from, to), 1) is None
-            && row_for(q.rows, "conversion"@, long_name(to), 1) is Some),
+        switched ==> from == Type::Int && row_for(
+            q.rows,
+            "conversion"@,
+            pair_name(from, to),
+            1,
+        ) is None && row_for(q.rows, "conversion"@, long_name(to), 1) is Some,
+        !switched && from == Type::Int ==> !(row_for(
+            q.rows,
+            "conversion"@,
+            pair_name(from, to),
+            1,
+        ) is None && row_for(q.rows, "conversion"@, long_name(to), 1) is Some),
     ensures
         worth_any(
             w,
@@ -755,6 +776,11 @@ fn bool_written(of: bool, dynamic: bool) -> String {
             &&& written_text(to, text@) == value_in(c)
             &&& has_room(to, value_in(c)->0)
         },
+)]
+#[expect(
+    clippy::manual_range_contains,
+    clippy::manual_map,
+    reason = "Verus reads neither ranges nor `Option::map` with a closure"
 )]
 fn text_as(text: &str, to: Type) -> Option<Constant> {
     if to.is(Type::Time) {
@@ -904,7 +930,6 @@ fn is_guid(text: &str) -> bool {
     count == 36
 }
 
-
 /// Whether a value of one type has to be converted to stand beside one of
 /// another: one of several types stays, and a whole number is a number of
 /// either kind.
@@ -1002,6 +1027,7 @@ fn element_as(profile: &Profile, of: &Json, to: Type) -> Option<Term> {
                 conv(q, may, from, to, constant_in(term)),
             ),
 )]
+#[expect(clippy::collapsible_if, reason = "Verus reads no let chains")]
 pub(super) fn one_as(profile: &Profile, term: Term, from: Type, to: Type) -> Term {
     proof_decl! { let ghost original = term; }
     // A whole constant typed as a real, `toreal(5)`, is written as one: `5.0`.
@@ -1097,10 +1123,8 @@ proof fn lemma_cast_text(
             Value::Str(Seq::empty()),
         )) || get(term.formal(), "const"@) matches Some(formal::Json::Real(_)),
         forall|x: means::Term| #[trigger]
-            says_term(r.formal(), x) ==> (x matches means::Term::Const(v) && crate::made::constant_says(
-                made.says(),
-                v,
-            )),
+            says_term(r.formal(), x) ==> (x matches means::Term::Const(v)
+                && crate::made::constant_says(made.says(), v)),
     ensures
         worth_any(w, r, at, conv(q, may, from, Type::Str, constant_in(term))),
 {
@@ -1112,7 +1136,9 @@ proof fn lemma_cast_text(
         _ => {
             lemma_null_constant(term);
             assert(constant_in(term) == Some(Value::Missing));
-            assert(read_constant(from, Type::Str, Value::Missing) == Some(Value::Str(Seq::empty())));
+            assert(read_constant(from, Type::Str, Value::Missing) == Some(
+                Value::Str(Seq::empty()),
+            ));
             lemma_folded(q, w, at, term, may, from, Type::Str, made, r);
         },
     }
@@ -1960,7 +1986,9 @@ mod tests {
 
     #[test]
     fn a_text_is_read_as_a_time_a_timespan_or_a_guid_by_the_trusted_readers() {
-        assert!(matches!(read_time("2024-01-01"), Some(Constant::Time(n)) if n == 1_704_067_200_000_000_000));
+        assert!(
+            matches!(read_time("2024-01-01"), Some(Constant::Time(n)) if n == 1_704_067_200_000_000_000)
+        );
         assert!(read_time("not a time").is_none());
         assert!(matches!(read_span("1h"), Some(Constant::Duration(d)) if d.0 == 3_600_000_000_000));
         assert!(read_span("nonsense").is_none());
@@ -1975,9 +2003,18 @@ mod tests {
         assert!(matches!(read("5", Type::Int), Some(Constant::Int(5))));
         assert!(matches!(read("-5", Type::Long), Some(Constant::Int(-5))));
         assert!(read("2147483648", Type::Int).is_none());
-        assert!(matches!(read("2147483648", Type::Long), Some(Constant::Int(2_147_483_648))));
-        assert!(matches!(read("TRUE", Type::Bool), Some(Constant::Bool(true))));
-        assert!(matches!(read("False", Type::Bool), Some(Constant::Bool(false))));
+        assert!(matches!(
+            read("2147483648", Type::Long),
+            Some(Constant::Int(2_147_483_648))
+        ));
+        assert!(matches!(
+            read("TRUE", Type::Bool),
+            Some(Constant::Bool(true))
+        ));
+        assert!(matches!(
+            read("False", Type::Bool),
+            Some(Constant::Bool(false))
+        ));
         assert!(read("yes", Type::Bool).is_none());
         assert!(matches!(read("short", Type::Guid), Some(Constant::Missing)));
         assert!(read("x", Type::Str).is_none());

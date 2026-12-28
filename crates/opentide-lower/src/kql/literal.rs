@@ -316,7 +316,12 @@ mod tests {
 
     #[test]
     fn a_search_reads_a_text_as_the_number_kusto_finds() {
-        for (text, whole) in [("4625", 4625), ("+4625", 4625), ("04625", 4625), ("0x1211", 0x1211)] {
+        for (text, whole) in [
+            ("4625", 4625),
+            ("+4625", 4625),
+            ("04625", 4625),
+            ("0x1211", 0x1211),
+        ] {
             assert!(
                 matches!(searched(text), Some(Constant::Int(n)) if n == whole),
                 "{text}"
