@@ -462,6 +462,12 @@ pub fn terms(of: Vec<Val>) -> Vec<Term> {
 }
 
 /// A text with its ASCII letters in upper case, as a box is called.
+// unproved(library): `str::to_ascii_uppercase`.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r@ == meaning::upper(of@),
+)]
 pub fn uppercase(of: &str) -> String {
     of.to_ascii_uppercase()
 }

@@ -7,12 +7,17 @@ use opentide_esql::reading::{Call, Expr, Kind, Says};
 use opentide_mir::Kind as Is;
 
 use super::arithmetic::within_32_bits;
+#[cfg(verus_keep_ghost)]
+use super::call_proof::{gives_term, gives_terms, lemma_boxed_gives, lemma_same_term, reads_event};
 use super::compared::converted;
 use super::expr::{Lower, Stands, constant, pure, pure_of, some_of_it, terms, uppercase, whole};
 #[cfg(verus_keep_ghost)]
-use super::fits::{casts, filled_row, gives_box, gives_call, gives_expr, keeps};
+use super::fits::{
+    all_proved, casts, covered, filled_row, fits, gives_box, gives_call, gives_expr, keeps, proved,
+    steady, written_only,
+};
 #[cfg(verus_keep_ghost)]
-use super::meaning;
+use super::meaning::{self, Asked};
 use super::once::{bound, held, held_one};
 use super::value::{Ty, Val};
 use crate::fill::writes_again;
@@ -21,9 +26,17 @@ use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Choice, Constant, Op, Predicate, Term, Why, under};
 use crate::profile::{Given, Lowers, Row, Signature, Template, asks};
 use crate::texts::address::{addressed, as_own, every_ipv4};
+#[cfg(verus_keep_ghost)]
+use crate::told::filled::{elsewhere, stays_worth};
+#[cfg(verus_keep_ghost)]
+use crate::told::lemma_text_worth;
 use crate::words::{Case, Dialect, Repeats, Span, Truth};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Text;
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Text, Value};
 use vstd::prelude::*;
 
 #[verus_verify]
@@ -48,8 +61,11 @@ impl Lower<'_> {
     }
 
     /// The arguments of a box, in order, after those it already has.
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+    )]
     fn arguments(
         &mut self,
         of: &[Expr],
@@ -57,32 +73,149 @@ impl Lower<'_> {
         mut arguments: Vec<Argument>,
     ) -> Vec<Argument> {
         let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= of@.len(),
+                keeps(*old(self), *self),
+            decreases of@.len() - i,
+        ))]
         while i < of.len() {
-            arguments.push(self.argument(&of[i], stands));
+            let one = self.argument(&of[i], stands);
+            arguments.push(one);
             i += 1;
         }
         arguments
     }
 
     /// An argument of a box.
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+    )]
     fn argument(&mut self, expr: &Expr, stands: Stands) -> Argument {
-        match expr.says {
-            Says::Star | Says::Options => Argument::Of(Term::text(&self.of(expr.at))),
-            _ => Argument::Of(self.value(expr, stands).term),
+        Argument::Of(self.argument_term(expr, stands))
+    }
+
+    /// The term of an argument of a box: the value of a part of the query, and
+    /// the text of `*` and of a map of options as they are written.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(t =>
+        ensures
+            keeps(*old(self), *final(self)),
+            proved(*expr) ==> gives_term(*old(self), t, *expr, stands),
+    )]
+    fn argument_term(&mut self, expr: &Expr, stands: Stands) -> Term {
+        match &expr.says {
+            Says::Star | Says::Options => {
+                let text = self.of(expr.at);
+                let t = Term::text(text.as_str());
+                proof! {
+                    assert forall|q: Asked, w: World, at: Scope|
+                        #![trigger stays_worth(w, t, at, meaning::value(q, *expr))]
+                        fits(*old(self), q, w, at) implies stays_worth(
+                        w,
+                        t,
+                        at,
+                        meaning::value(q, *expr),
+                    ) by {
+                        reveal_with_fuel(meaning::value, 2);
+                        let said = meaning::source_at(q.text, expr.at);
+                        assert(meaning::value(q, *expr) == Value::Str(said));
+                        assert forall|here: Scope| #[trigger] elsewhere(here, at) implies crate::told::worth(
+                            w,
+                            t,
+                            here,
+                            Value::Str(said),
+                        ) by {
+                            lemma_text_worth(w, t, here, said);
+                        }
+                    }
+                }
+                t
+            }
+            _ => self.value(expr, stands).term,
         }
+    }
+
+    /// The terms of the arguments of a call, one for each.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            all_proved(of@) ==> gives_terms(*old(self), r@, of@, stands),
+    )]
+    fn argument_terms(&mut self, of: &[Expr], stands: Stands) -> Vec<Term> {
+        let mut terms: Vec<Term> = Vec::with_capacity(of.len());
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= of@.len(),
+                keeps(*old(self), *self),
+                terms@.len() == i,
+                all_proved(of@) ==> gives_terms(*old(self), terms@, of@.take(i as int), stands),
+            decreases of@.len() - i,
+        ))]
+        while i < of.len() {
+            proof_decl! { let ghost before = *self; }
+            let t = self.argument_term(&of[i], stands);
+            proof! {
+                if all_proved(of@) {
+                    assert(proved(of@[i as int]));
+                    lemma_same_term(*old(self), before, t, of@[i as int], stands);
+                }
+            }
+            terms.push(t);
+            i += 1;
+        }
+        proof! { assert(of@.take(of@.len() as int) =~= of@); }
+        terms
     }
 
     /// A box of a call: with what its row says of it, or, where the row is not
     /// of a box, as a function of what it reads that gives null where it fails.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            says is None && !reads_event(function@) && all_proved(args@) ==> gives_box(*old(self), r, function@, args@, stands)
+                && r.ty is Unknown && !r.one,
+    )]
+    pub(super) fn boxed(
+        &mut self,
+        function: &str,
+        args: &[Expr],
+        says: Option<&Signature>,
+        stands: Stands,
+    ) -> Val {
+        if says.is_none() && !reads_the_event(function) {
+            let name = uppercase(function);
+            let terms = self.argument_terms(args, stands);
+            proof_decl! { let ghost given = terms@; }
+            let term = crate::index::pure(&name, terms);
+            let r = Val {
+                term,
+                ty: Ty::Unknown,
+                one: false,
+            };
+            proof! {
+                if all_proved(args@) {
+                    lemma_boxed_gives(*old(self), r, function@, args@, given, stands);
+                }
+            }
+            return r;
+        }
+        self.boxed_other(function, args, says, stands)
+    }
+
+    /// A box of a call that reads the event, or that its row says what it is.
     // unproved(pending #5242)
     #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
     )]
-    pub(super) fn boxed(
+    fn boxed_other(
         &mut self,
         function: &str,
         args: &[Expr],
@@ -374,7 +507,7 @@ fn has_options(args: &[Expr]) -> bool {
 /// the run.
 #[verus_spec(r =>
     ensures
-        r == (function@ == "kql"@ || function@ == "qstr"@ || function@ == "tbucket"@),
+        r == reads_event(function@),
 )]
 fn reads_the_event(function: &str) -> bool {
     function == "kql" || function == "qstr" || function == "tbucket"
