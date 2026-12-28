@@ -564,7 +564,7 @@ fn year_one() -> Term {
         plainly(r.1.formal()),
         forall|q: Asked, w: World, at: Scope, a: Comes|
             q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] worth_any(w, left.0, at, a) ==> {
-                &&& loose(left.1) && !loose(right.1) ==> worth_any(w, r.0, at, conv(q, a, left.1, beside_of(right.1), constant_in(left.0)))
+                &&& loose(left.1) && !loose(right.1) ==> worth_any(w, r.0, at, conv(q, a, left.1, read_beside_of(right.1), constant_in(left.0)))
                 &&& !loose(left.1) && loose(right.1) ==> worth_any(w, r.0, at, a)
                 &&& !(left.1 == Type::Str && !equality && !loose(right.1) && right.1 != Type::Str) && !(loose(left.1) && !loose(right.1)) ==> worth_any(w, r.0, at, a)
             },
@@ -590,7 +590,7 @@ fn alike(
 ) -> (Term, Term) {
     let ((left, lt), (right, rt)) = (left, right);
     if lt.is_loose() && !rt.is_loose() {
-        (converted(profile, left, lt, beside(rt)), right)
+        (converted(profile, left, lt, read_beside(rt)), right)
     } else if !lt.is_loose() && rt.is_loose() {
         let right = converted(profile, right, rt, read_beside(lt));
         (left, right)
@@ -614,8 +614,8 @@ fn alike(
     }
 }
 
-/// What a text or a dynamic value at the right is read as, beside a value of a
-/// type at the left: a guid's is a guid, in any letter case.
+/// What a text or a dynamic value is read as beside a value of another type:
+/// a guid's is a guid, in any letter case. A text at the left stays a text.
 #[verus_spec(r =>
     ensures
         r == read_beside_of(ty),
@@ -766,7 +766,9 @@ pub(super) fn among(
     };
     let mut of = Vec::with_capacity(values.len());
     for (value, ty) in values {
-        of.push(if ty.is_loose() || ty.is_number() == lt.is_number() {
+        of.push(if ty.is_loose() && matches!(lt, Type::Guid) {
+            guid_member(profile, value, ty)
+        } else if ty.is_loose() || ty.is_number() == lt.is_number() {
             value
         } else {
             converted(profile, value, ty, beside(lt))
@@ -789,6 +791,32 @@ pub(super) fn among(
         test
     };
     if negated { test.negated() } else { test }
+}
+
+/// A dynamic value of a list beside a guid is read as one, so that it matches in
+/// any letter case. A list stays the list it is.
+// unproved(pending #5243): part of [`among`].
+#[verus_spec(r =>
+    requires
+        plainly(value.formal()),
+)]
+fn guid_member(profile: &Profile, value: Term, ty: Type) -> Term {
+    if let Some((constant, None)) = value.as_constant() {
+        return if matches!(constant.kind, Is::List(_)) {
+            value
+        } else {
+            converted(profile, value, ty, Type::Guid)
+        };
+    }
+    // A list's text begins with a bracket, and a text's with a quote.
+    let is_list = Predicate::test(
+        Term::call("to_json", vec![value.again()]),
+        Op::Prefix(Case::Exact.into()),
+        vec![Term::text("[")],
+        Truth::False,
+    );
+    let one = converted(profile, value.again(), ty, Type::Guid);
+    Term::choose(vec![(is_list, value)], Some(one))
 }
 
 /// The type of the first value that has one type.
@@ -1371,7 +1399,7 @@ pub(super) open spec fn counted_right(lt: Type, rt: Type) -> Type {
 /// What the left side of a comparison comes to in a module.
 spec fn left_out(q: Asked, a: Comes, ta: Type, tb: Type, eq: bool, ca: Option<Value>) -> Comes {
     if loose(ta) && !loose(tb) {
-        conv(q, a, ta, beside_of(tb), ca)
+        conv(q, a, ta, read_beside_of(tb), ca)
     } else if ta == Type::Bool && number_type(tb) && !(eq && tb == Type::Real) {
         conv(q, a, Type::Bool, Type::Long, ca)
     } else {
