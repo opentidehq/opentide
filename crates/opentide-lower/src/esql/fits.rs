@@ -1529,9 +1529,13 @@ pub(super) open spec fn agrees_lone(q: Asked, of: Expr) -> bool {
         }
 }
 
-/// The same of what a `NOT` stands over.
+/// What `lone` finds in what a `NOT` stands over.
+pub(super) uninterp spec fn seen_lone(of: Expr) -> bool;
+
+/// The same of what a `NOT` stands over. A condition that `lone` finds is read
+/// by `beneath`, of which nothing is said.
 pub(super) open spec fn agrees_left(q: Asked, of: Expr) -> bool {
-    of.says matches Says::Not(x) ==> agrees_lone(q, *x)
+    of.says matches Says::Not(x) ==> !seen_lone(*x) && agrees_lone(q, *x)
 }
 
 // Where the two differ: the functions of lists ---------------------------------------

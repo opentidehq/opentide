@@ -13,16 +13,16 @@ use super::cased::is_plain;
 use super::compared::{boolean_written, equal};
 #[cfg(verus_keep_ghost)]
 use super::condition_proof::{
-    joins, lemma_core, lemma_core_dressed, lemma_false_beside, lemma_joined_core, lemma_part_gone,
-    lemma_part_read, lemma_stays_literal, lemma_stays_not, lemma_stays_present,
-    lemma_stays_truth_of, lemma_truth_as_value, lemma_truth_dressed, lemma_truth_is_null,
-    lemma_truth_kept, lemma_truth_negated, lemma_truth_same, lemma_truth_twice, lemma_unknown,
-    part_read,
+    joins, lemma_core, lemma_core_dressed, lemma_false_beside, lemma_joined_core,
+    lemma_lone_left_out, lemma_part_gone, lemma_part_read, lemma_stays_literal, lemma_stays_not,
+    lemma_stays_present, lemma_stays_truth_of, lemma_truth_as_value, lemma_truth_dressed,
+    lemma_truth_is_null, lemma_truth_kept, lemma_truth_negated, lemma_truth_same,
+    lemma_truth_twice, lemma_unknown, part_read,
 };
 use super::expr::{Lower, Stands};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    cols_of, const_agrees, keeps, proved, seen_constant, seen_contradiction, seen_null,
+    cols_of, const_agrees, keeps, proved, seen_constant, seen_contradiction, seen_lone, seen_null,
     seen_settled, seen_shares, truth_of,
 };
 #[cfg(verus_keep_ghost)]
@@ -561,6 +561,14 @@ impl Lower<'_> {
     )]
     fn negated(&mut self, of: &Expr, stands: Stands) -> Predicate {
         proof_decl! { let ghost before = *self; }
+        if self.lone(of, stands) {
+            let asked = self.beneath(of, stands);
+            let r = Predicate::not(asked);
+            proof! {
+                lemma_lone_left_out(before, r, *of, stands);
+            }
+            return r;
+        }
         if let Says::Not(twice) = &of.says {
             let plain = Stands {
                 choosing: stands.choosing,
@@ -595,6 +603,139 @@ impl Lower<'_> {
             }
         }
         r
+    }
+
+    /// The one part of a condition that is read, where the engine drops the rest
+    /// before it looks at a letter case: beside parts that are `true` in an
+    /// `AND`, or `false` or null in an `OR`, under `NOT NOT` or `NOT`, and in
+    /// `== true` (`BooleanSimplification.java`,
+    /// `BooleanFunctionEqualsElimination.java`).
+    // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn within<'e>(&self, of: &'e Expr, stands: Stands) -> Option<&'e Expr> {
+        match &of.says {
+            Says::All(parts) | Says::Any(parts) => {
+                let and = matches!(of.says, Says::All(_));
+                let mut read = parts.iter().filter(|part| !self.neutral(part, and, stands));
+                let only = read.next()?;
+                read.next().is_none().then_some(only)
+            }
+            Says::Not(part) => Some(part),
+            Says::Compare(..) => compared_with_true(of),
+            _ => None,
+        }
+    }
+
+    /// Whether a part changes nothing of the chain it is in.
+    // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn neutral(&self, part: &Expr, and: bool, stands: Stands) -> bool {
+        if and {
+            self.settled(part, true)
+        } else {
+            self.settled(part, false) || (stands.choosing && self.always_null(part))
+        }
+    }
+
+    /// Whether what a `NOT` stands over is one comparison, `IN` or `LIKE` of a
+    /// casing with more around it that the engine drops first.
+    // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r == seen_lone(*of),
+    )]
+    fn lone(&self, of: &Expr, stands: Stands) -> bool {
+        // `NOT` of `NOT NOT` is read where the two `NOT`s are.
+        if matches!(of.says, Says::Not(_)) {
+            return false;
+        }
+        let Some(mut read) = self.within(of, stands) else {
+            return false;
+        };
+        while let Some(part) = self.within(read, stands) {
+            read = part;
+        }
+        match &read.says {
+            Says::Compare(Compare::Eq | Compare::Ne, left, right) => {
+                self.cased(left).is_some() || self.cased(right).is_some()
+            }
+            Says::In(of, _, values) => values.len() == 1 && self.cased(of).is_some(),
+            Says::Like(like) => self.cased(&like.of).is_some(),
+            _ => false,
+        }
+    }
+
+    /// A condition that stands right under a `NOT` once the engine has dropped
+    /// what changes nothing: the one test in it is read as right under that
+    /// `NOT`. What is dropped is in the module as it is.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+    )]
+    fn beneath(&mut self, expr: &Expr, stands: Stands) -> Predicate {
+        let plain = Stands {
+            choosing: stands.choosing,
+            several: false,
+            under_not: false,
+        };
+        let of = match &expr.says {
+            Says::All(parts) | Says::Any(parts) => {
+                let and = matches!(expr.says, Says::All(_));
+                let mut read = Vec::with_capacity(parts.len());
+                let mut i = 0;
+                while i < parts.len() {
+                    let part = &parts[i];
+                    let of = if self.neutral(part, and, stands) {
+                        self.condition(part, plain)
+                    } else {
+                        self.beneath(part, stands)
+                    };
+                    // As in [`Self::joined`], a null part of an `OR` is gone.
+                    let of = if !and && stands.choosing && self.always_null(part) {
+                        let none = Predicate::all(vec![of, Predicate::literal(Truth::False)]);
+                        none.at(self.s.place(part.at), self.s.via())
+                    } else {
+                        of
+                    };
+                    read.push(of);
+                    i += 1;
+                }
+                let of = if and {
+                    Predicate::all(read)
+                } else {
+                    Predicate::some_of(read)
+                };
+                if stands.choosing && self.always_null(expr) {
+                    unknown(of)
+                } else {
+                    of
+                }
+            }
+            Says::Not(part) => match &part.says {
+                Says::Not(twice) => {
+                    let of = Predicate::not(self.beneath(twice, stands));
+                    Predicate::not(of.at(self.s.place(part.at), self.s.via()))
+                }
+                // The two `NOT`s cancel.
+                _ => Predicate::not(self.condition(part, plain)),
+            },
+            _ => match compared_with_true(expr) {
+                // The comparison with `true` is in the module as it is.
+                Some(of) => Predicate::truth(Term::bool(self.beneath(of, stands))),
+                None => {
+                    let under = Stands {
+                        under_not: true,
+                        ..plain
+                    };
+                    return self.condition(expr, under);
+                }
+            },
+        };
+        of.at(self.s.place(expr.at), self.s.via())
     }
 
     /// Whether a part of an `OR` tests a casing for one text and another part
@@ -657,9 +798,16 @@ impl Lower<'_> {
     fn gather<'a>(&self, parts: &'a [Expr], asked: &mut Vec<(&'a Expr, Compare, Written)>) {
         let mut i = 0;
         while i < parts.len() {
-            if let Says::All(within) = &parts[i].says {
+            // The engine drops `NOT NOT` before it reads what the parts ask.
+            let mut part = &parts[i];
+            while let Says::Not(once) = &part.says
+                && let Says::Not(twice) = &once.says
+            {
+                part = twice;
+            }
+            if let Says::All(within) = &part.says {
                 self.gather(within, asked);
-            } else if let Some(of) = self.asks(&parts[i]) {
+            } else if let Some(of) = self.asks(part) {
                 asked.push(of);
             }
             i += 1;
@@ -746,6 +894,37 @@ impl Lower<'_> {
         }
         let (read, lower) = self.cased(of)?;
         Some((read, lower, self.string(&values[0])?))
+    }
+}
+
+/// `x` of `x == true` and `x != false`, where `x` is a condition.
+// unproved(pending #5242)
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn compared_with_true(of: &Expr) -> Option<&Expr> {
+    let Says::Compare(operator, left, right) = &of.says else {
+        return None;
+    };
+    let kept = match operator {
+        Compare::Eq => true,
+        Compare::Ne => false,
+        _ => return None,
+    };
+    let condition = |of: &Expr| {
+        matches!(
+            of.says,
+            Says::Compare(..)
+                | Says::In(..)
+                | Says::Like(_)
+                | Says::All(_)
+                | Says::Any(_)
+                | Says::Not(_)
+                | Says::IsNull(..)
+        )
+    };
+    match (&left.says, &right.says) {
+        (_, Says::Bool(with)) if *with == kept && condition(left) => Some(left),
+        (Says::Bool(with), _) if *with == kept && condition(right) => Some(right),
+        _ => None,
     }
 }
 

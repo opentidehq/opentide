@@ -2600,3 +2600,31 @@ FROM t | WHERE NOT (null AND (1 == 2 OR "a" IN ("b", "c") OR 1 IS NULL OR "a" LI
 ## an OR of a null and a comparison of literals that fails is null
 FROM t | WHERE NOT (null OR 1 == 2) | KEEP id
 {"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[38,45],"input":{"at":[9,35],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,35],"not":{"all":[{"any":[{"any":[{"all":[{"at":[20,24],"lit":"unknown"},{"lit":false}],"at":[20,24]},{"at":[28,34],"missing":"unknown","op":"eq","test":{"at":[28,29],"const":1},"values":[{"at":[33,34],"const":2}]}],"at":[20,34]},{"lit":true}]},{"lit":"unknown"}],"at":[20,34]}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## NOT of a casing beside what is true is !=
+FROM t | WHERE NOT (TO_LOWER(s) == "A" AND 1 == 1) | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[53,60],"input":{"at":[9,50],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,50],"not":{"all":[{"at":[20,38],"not":{"present":{"at":[29,30],"field":"s"}}},{"at":[43,49],"missing":"unknown","op":"eq","test":{"at":[43,44],"const":1},"values":[{"at":[48,49],"const":1}]}],"at":[20,49]}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## NOT of != of a casing beside false is ==
+FROM t | WHERE NOT (TO_LOWER(s) != "A" OR false) | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[51,58],"input":{"at":[9,48],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,48],"not":{"any":[{"at":[20,38],"lit":true},{"at":[42,47],"lit":false}],"at":[20,47]}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## NOT of a casing that is compared with true is !=
+FROM t | WHERE NOT ((TO_LOWER(s) == "A") == true) | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[52,59],"input":{"at":[9,49],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,49],"not":{"at":[20,48],"truth":{"bool":{"at":[21,39],"not":{"present":{"at":[30,31],"field":"s"}}}}}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## NOT of a casing beside false is !=
+FROM t | WHERE NOT (TO_LOWER(s) == "A" OR false) | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[51,58],"input":{"at":[9,48],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,48],"not":{"any":[{"at":[20,38],"not":{"present":{"at":[29,30],"field":"s"}}},{"at":[42,47],"lit":false}],"at":[20,47]}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## NOT of the NOT of a casing beside true is ==
+FROM t | WHERE NOT (NOT TO_LOWER(s) == "A" AND true) | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[55,62],"input":{"at":[9,52],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,52],"not":{"all":[{"at":[20,42],"not":{"at":[24,42],"lit":false}},{"at":[47,51],"lit":true}],"at":[20,51]}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## a contradiction is seen through NOT NOT
+FROM t | WHERE NOT (a == 1 AND NOT NOT a == 2) | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[49,56],"input":{"at":[9,46],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,46],"not":{"all":[{"all":[{"at":[20,26],"elements":"single","missing":"unknown","op":"eq","test":{"at":[20,21],"field":"a"},"values":[{"at":[25,26],"const":1}]},{"at":[31,45],"not":{"at":[35,45],"not":{"at":[39,45],"elements":"single","missing":"unknown","op":"eq","test":{"at":[39,40],"field":"a"},"values":[{"at":[44,45],"const":2}]}}}],"at":[20,45]},{"lit":false}],"at":[20,45]}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## NOT of a casing beside a null in an OR is !=
+FROM t | WHERE NOT (TO_LOWER(s) == "A" OR null) | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[50,57],"input":{"at":[9,47],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,47],"not":{"any":[{"at":[20,38],"not":{"present":{"at":[29,30],"field":"s"}}},{"all":[{"at":[42,46],"lit":"unknown"},{"lit":false}],"at":[42,46]}],"at":[20,46]}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
