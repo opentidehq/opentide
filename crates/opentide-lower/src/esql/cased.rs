@@ -8,7 +8,8 @@ use opentide_esql::reading::{Compare, Expr, Like, Says};
 #[cfg(verus_keep_ghost)]
 use super::cased_proof::{
     agrees_cased, argument, ascii_text, cased_said, casing_of, in_case_of, lemma_ascii_push,
-    lemma_cased_test, lemma_reads_under, lemma_reads_under_step, lemma_two_box, reads_under,
+    lemma_cased_test, lemma_casing_premise, lemma_compared_casing, lemma_reads_under,
+    lemma_reads_under_step, lemma_side_of_compare, lemma_two_box, reads_under,
 };
 use super::compared::test;
 #[cfg(verus_keep_ghost)]
@@ -16,11 +17,14 @@ use super::compared_proof::{lemma_box_asks, single_test, terms_of, tests_these};
 use super::condition::negated_if;
 #[cfg(verus_keep_ghost)]
 use super::condition_proof::{
-    lemma_stays_literal, lemma_stays_not, lemma_stays_present, lemma_stays_truth_of,
+    lemma_stays_dressed, lemma_stays_literal, lemma_stays_not, lemma_stays_present,
+    lemma_stays_truth_of,
 };
 use super::expr::{Lower, Stands, constant, pure};
 #[cfg(verus_keep_ghost)]
 use super::fits::{compare_of, covered, fits, keeps, steady, truth_of, written_only};
+#[cfg(verus_keep_ghost)]
+use super::fits::{said_of, steady_under};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
 use super::value::{Ty, Val};
@@ -59,7 +63,8 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             match r {
-                Some((read, lower)) => meaning::is_casing(*of) && casing_of(*of, lower) && reads_under(*of, *read),
+                Some((read, lower)) => meaning::is_casing(*of) && casing_of(*of, lower) && reads_under(*of, *read)
+                    && !meaning::is_casing(*read),
                 None => !meaning::is_casing(*of),
             },
     )]
@@ -67,11 +72,16 @@ impl Lower<'_> {
         let (mut read, lower) = self.casing(of)?;
         proof! { lemma_reads_under(*of); }
         #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
+            invariant_except_break
                 reads_under(*of, *read),
+            ensures
+                reads_under(*of, *read) && !meaning::is_casing(*read),
             decreases *read,
         ))]
-        while let Some((inner, _)) = self.casing(read) {
+        loop {
+            let Some((inner, _)) = self.casing(read) else {
+                break;
+            };
             proof! { lemma_reads_under_step(*of, *read); }
             read = inner;
         }
@@ -145,8 +155,7 @@ impl Lower<'_> {
     /// `x` and ignores the letter case of ASCII, and where the text is in the
     /// other case it answers without a comparison: `==` is false, and `!=`, which
     /// it makes of a `NOT` before that, asks whether `x` has a value.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    #[verus_verify(spinoff_prover)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
@@ -175,18 +184,79 @@ impl Lower<'_> {
             }
             _ => return None,
         };
+        proof_decl! {
+            let ghost before = *self;
+            let ghost whole = Stands { under_not, ..stands };
+            let ghost casing = if meaning::is_casing(*left) && (!meaning::is_casing(*right)
+                || !right.has_name) {
+                *left
+            } else {
+                *right
+            };
+        }
         let differ = matches!(operator, Compare::Ne);
         let of = match self.string(says) {
-            Some(text) => self.equal_in_case(read, lower, &text, differ, under_not, stands),
-            // One it computes first, from no column.
+            Some(text) => {
+                let of = self.equal_in_case(read, lower, &text, differ, under_not, stands);
+                proof! {
+                    assert forall|q: Asked, w: World, at: Scope|
+                        #![trigger stays_truth(w, of, at, said_of(q, *expr, whole))]
+                        compare_of(*expr, operator, *left, *right) && fits(before, q, w, at)
+                            && covered(q, whole.choosing, *expr) && steady_under(q, whole, *expr)
+                            implies stays_truth(w, of, at, said_of(q, *expr, whole)) by {
+                        lemma_side_of_compare(q, whole, *expr, operator, *left, *right, casing, *read);
+                        lemma_casing_premise(q, whole.choosing, *expr, operator, *left, *right, casing, *says);
+                        lemma_compared_casing(q, *expr, operator, *left, *right, casing, *says);
+                        let x = meaning::value(q, *read);
+                        assert(meaning::uncased(q, casing) == meaning::uncased(q, *read));
+                        assert(meaning::uncased(q, *read) == x);
+                        assert(casing_of(casing, true) == lower) by {
+                            reveal_strlit("to_lower");
+                            reveal_strlit("to_upper");
+                            assert("to_lower"@[3] != "to_upper"@[3]);
+                        }
+                        assert(said_of(q, *expr, whole) == cased_said(q, casing, x, text@, differ, under_not));
+                        assert(stays_truth(w, of, at, cased_said(q, casing, x, text@, differ, under_not)));
+                    }
+                }
+                of
+            }
             // The engine compares with that too, and not with the computed
             // casing, so it is asked the comparison as the query writes it.
             None if !matches!(says.says, Says::Null) && !says.has_name => {
-                Predicate::truth(self.opaque(expr).term)
+                let asked = self.opaque(expr);
+                proof_decl! { let ghost boxed = asked.term; }
+                let of = Predicate::truth(asked.term);
+                proof! {
+                    assert forall|q: Asked, w: World, at: Scope|
+                        #![trigger stays_truth(w, of, at, said_of(q, *expr, whole))]
+                        compare_of(*expr, operator, *left, *right) && fits(before, q, w, at)
+                            && covered(q, whole.choosing, *expr) && steady_under(q, whole, *expr)
+                            implies stays_truth(w, of, at, said_of(q, *expr, whole)) by {
+                        lemma_casing_premise(q, whole.choosing, *expr, operator, *left, *right, casing, *says);
+                        let v = meaning::opaque(q, *expr);
+                        assert(stays_worth(w, boxed, at, v));
+                        lemma_stays_truth_of(w, of, boxed, at, v);
+                        assert(said_of(q, *expr, whole) == meaning::as_truth(v));
+                    }
+                }
+                of
             }
             None => return None,
         };
-        Some(of.at(self.s.place(expr.at), self.s.via()))
+        proof_decl! { let ghost made = of; }
+        let r = of.at(self.s.place(expr.at), self.s.via());
+        proof! {
+            assert forall|q: Asked, w: World, at: Scope|
+                #![trigger stays_truth(w, r, at, said_of(q, *expr, whole))]
+                compare_of(*expr, operator, *left, *right) && fits(before, q, w, at)
+                    && covered(q, whole.choosing, *expr) && steady_under(q, whole, *expr)
+                    implies stays_truth(w, r, at, said_of(q, *expr, whole)) by {
+                assert(stays_truth(w, made, at, said_of(q, *expr, whole)));
+                lemma_stays_dressed(w, r, made, at, said_of(q, *expr, whole));
+            }
+        }
+        Some(r)
     }
 
     /// Whether what `read` gives, in the case the call puts it in, is a text.

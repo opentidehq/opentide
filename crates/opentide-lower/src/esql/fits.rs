@@ -31,6 +31,7 @@ use opentide_semantics::value::{Text, Value, column, key, listed, one};
 use opentide_semantics::words::{Case, Dialect};
 use vstd::prelude::*;
 
+use super::cased_proof::{agrees_cased, casing_of};
 use super::compared_proof::plain_address;
 use super::expr;
 use super::expr::{Lower, Stands};
@@ -520,10 +521,47 @@ pub(super) open spec fn covered(q: Asked, choosing: bool, of: Expr) -> bool {
                 &&& agrees_any(e)
                 &&& agrees_functions(q, e)
                 &&& agrees_conditions(q, e)
+                &&& agrees_casing(q, e)
                 &&& agrees_twice(q, choosing, e)
                 &&& choosing ==> agrees_choosing(q, e)
             },
     )
+}
+
+/// `TO_LOWER(x) == y` and `!=`: what the lowering takes of it, on either side.
+pub(super) open spec fn agrees_casing(q: Asked, e: Expr) -> bool {
+    e.says matches Says::Compare(op, left, right) ==> (op is Eq || op is Ne) ==> {
+        &&& agrees_compared_casing(q, e, *left, *right)
+        &&& agrees_compared_casing(q, e, *right, *left)
+    }
+}
+
+/// The same of one side that is a casing, `other` being no casing or one that
+/// names no column.
+///
+/// - Where `other` is a text, what [`agrees_cased`] says of it.
+/// - Where `other` names no column and is no text, the lowering asks the engine
+///   the comparison as the query writes it, and the engine answers as `meaning`
+///   does, also under a `NOT` (`WHERE TO_LOWER(s) == CONCAT("", "k")`). The box
+///   takes the row, so the comparison has to name a column: it does not in
+///   `WHERE TO_LOWER("A") == CONCAT("a", "")`.
+pub(super) open spec fn agrees_compared_casing(q: Asked, e: Expr, casing: Expr, other: Expr) -> bool {
+    meaning::is_casing(casing) && (!meaning::is_casing(other) || !other.has_name) ==> match meaning::text_literal(
+        other,
+    ) {
+        Some(s) => agrees_cased(
+            q,
+            casing,
+            meaning::uncased(q, casing),
+            s,
+            casing_of(casing, true),
+        ),
+        None => !(other.says is Null) && !other.has_name ==> {
+            &&& takes_row(e)
+            &&& meaning::as_truth(meaning::opaque(q, e)) == meaning::holds(q, e)
+            &&& not(meaning::negation_truth(q, e)) == meaning::holds(q, e)
+        },
+    }
 }
 
 // Where a part stands ---------------------------------------------------------------

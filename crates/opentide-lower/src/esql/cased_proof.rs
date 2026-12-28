@@ -18,7 +18,7 @@ use crate::told::{answer, asks, gives, lemma_asks_worth, worth};
 #[cfg(verus_keep_ghost)]
 use crate::words::{Elements, Truth as Word};
 #[cfg(verus_keep_ghost)]
-use opentide_esql::reading::{Expr, Says};
+use opentide_esql::reading::{Compare, Expr, Says};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
@@ -40,9 +40,16 @@ use opentide_semantics::words::Case;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::compared_proof::lemma_text_value;
+#[cfg(verus_keep_ghost)]
 use super::compared_proof::{compared_to, lemma_any_one, lemma_one_twice, unlisted};
 #[cfg(verus_keep_ghost)]
-use super::fits::{everywhere, written_only};
+use super::expr::Stands;
+#[cfg(verus_keep_ghost)]
+use super::fits::{
+    agrees_casing, agrees_compared_casing, compare_of, covered, everywhere, steady, steady_under,
+    typed, written_only,
+};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
 #[cfg(verus_keep_ghost)]
@@ -315,6 +322,183 @@ proof fn lemma_folded_says(
     }
     lemma_one_twice(v);
     assert(out == meaning::alike(q, v, s));
+}
+
+/// What is under one side of a comparison reads as that side does.
+pub(super) proof fn lemma_side_of_compare(
+    q: Asked,
+    stands: Stands,
+    expr: Expr,
+    op: Compare,
+    left: Expr,
+    right: Expr,
+    casing: Expr,
+    read: Expr,
+)
+    requires
+        compare_of(expr, op, left, right),
+        casing == left || casing == right,
+        reads_under(casing, read),
+        covered(q, stands.choosing, expr),
+        steady_under(q, stands, expr),
+    ensures
+        covered(q, stands.choosing, read),
+        steady(q, stands, read),
+        !written_only(read),
+{
+    assert(typed(q.cols, casing));
+    assert(covered(q, stands.choosing, casing));
+    assert(steady(q, stands, casing));
+}
+
+/// What the lowering takes of the engine for a comparison is taken of each side.
+pub(super) proof fn lemma_casing_premise(
+    q: Asked,
+    choosing: bool,
+    expr: Expr,
+    op: Compare,
+    left: Expr,
+    right: Expr,
+    casing: Expr,
+    other: Expr,
+)
+    requires
+        compare_of(expr, op, left, right),
+        op is Eq || op is Ne,
+        covered(q, choosing, expr),
+        (casing == left && other == right) || (casing == right && other == left),
+    ensures
+        agrees_compared_casing(q, expr, casing, other),
+{
+    assert(agrees_casing(q, expr));
+}
+
+/// The comparison that `meaning` makes of `left op right`.
+pub(super) open spec fn comparison_of(
+    q: Asked,
+    op: Compare,
+    left: Expr,
+    right: Expr,
+) -> Truth {
+    meaning::comparison(
+        q,
+        op,
+        left,
+        right,
+        meaning::value(q, left),
+        meaning::value(q, right),
+        meaning::uncased(q, left),
+        meaning::uncased(q, right),
+    )
+}
+
+/// A comparison as a condition is that comparison.
+proof fn lemma_holds_compare(q: Asked, expr: Expr, op: Compare, left: Expr, right: Expr)
+    requires
+        compare_of(expr, op, left, right),
+    ensures
+        meaning::holds(q, expr) == comparison_of(q, op, left, right),
+{
+}
+
+/// `NOT` of `==` is `!=`, and of `!=` it is `==`.
+proof fn lemma_negation_compare(q: Asked, expr: Expr, op: Compare, left: Expr, right: Expr)
+    requires
+        compare_of(expr, op, left, right),
+        op is Eq || op is Ne,
+    ensures
+        meaning::negation_truth(q, expr) == comparison_of(
+            q,
+            if op is Eq {
+                Compare::Ne
+            } else {
+                Compare::Eq
+            },
+            left,
+            right,
+        ),
+{
+}
+
+/// A casing compared with a text, on either side.
+proof fn lemma_cased_comparison(
+    q: Asked,
+    op: Compare,
+    left: Expr,
+    right: Expr,
+    casing: Expr,
+    other: Expr,
+)
+    requires
+        op is Eq || op is Ne,
+        (casing == left && other == right) || (casing == right && other == left),
+        meaning::is_casing(casing),
+        meaning::text_literal(other) is Some,
+    ensures
+        comparison_of(q, op, left, right) == meaning::cased_equals(
+            q,
+            casing,
+            meaning::uncased(q, casing),
+            meaning::text_literal(other)->0,
+            op is Ne,
+        ),
+{
+    hide(meaning::cased_equals);
+    hide(meaning::uncased);
+    lemma_text_value(q, other);
+    assert(meaning::row_free(other));
+    assert(!meaning::is_casing(other));
+    reveal(meaning::comparison);
+}
+
+/// What `meaning` says of a casing compared with a text, on either side.
+pub(super) proof fn lemma_compared_casing(
+    q: Asked,
+    expr: Expr,
+    op: Compare,
+    left: Expr,
+    right: Expr,
+    casing: Expr,
+    other: Expr,
+)
+    requires
+        compare_of(expr, op, left, right),
+        op is Eq || op is Ne,
+        (casing == left && other == right) || (casing == right && other == left),
+        meaning::is_casing(casing),
+        meaning::text_literal(other) is Some,
+    ensures
+        ({
+            let s = meaning::text_literal(other)->0;
+            let x = meaning::uncased(q, casing);
+            &&& meaning::holds(q, expr) == meaning::cased_equals(q, casing, x, s, op is Ne)
+            &&& meaning::negation_truth(q, expr) == meaning::cased_equals(
+                q,
+                casing,
+                x,
+                s,
+                !(op is Ne),
+            )
+        }),
+{
+    hide(comparison_of);
+    hide(meaning::cased_equals);
+    hide(meaning::uncased);
+    lemma_holds_compare(q, expr, op, left, right);
+    lemma_negation_compare(q, expr, op, left, right);
+    lemma_cased_comparison(q, op, left, right, casing, other);
+    lemma_cased_comparison(
+        q,
+        if op is Eq {
+            Compare::Ne
+        } else {
+            Compare::Eq
+        },
+        left,
+        right,
+        casing,
+        other,
+    );
 }
 
 /// What a call of one argument is given.
