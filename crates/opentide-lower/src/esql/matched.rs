@@ -6,7 +6,7 @@
 use opentide_core::ByteSpan;
 use opentide_esql::reading::{Expr, Says};
 
-use super::compared::{converted, readings};
+use super::compared::{boolean_written, converted, readings};
 #[cfg(verus_keep_ghost)]
 use super::compared_proof::{held, lemma_ordered_boxed};
 use super::expr::{Lower, Stands, ecs_type, is_bare, pure};
@@ -101,12 +101,10 @@ impl Lower<'_> {
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn either(&self, of: &Val, query: &Val, says: &str, phrase: bool) -> Predicate {
         let mut values = readings(query);
-        // A match reads no `yes`, `no`, `on` or `off` as a boolean, which is the
-        // last reading.
-        if ["yes", "no", "on", "off"]
-            .iter()
-            .any(|word| says.eq_ignore_ascii_case(word))
-        {
+        // A boolean field takes `true` and `false` alone, in lower case
+        // (`indexedValueForSearch`), and a match is lenient: any other word for
+        // a boolean, the last reading, finds nothing.
+        if boolean_written(says).is_some() && !matches!(says, "true" | "false") {
             values.pop();
         }
         if let Some((n, _)) = number(says) {

@@ -2628,3 +2628,7 @@ FROM t | WHERE NOT (a == 1 AND NOT NOT a == 2) | KEEP id
 ## NOT of a casing beside a null in an OR is !=
 FROM t | WHERE NOT (TO_LOWER(s) == "A" OR null) | KEEP id
 {"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[50,57],"input":{"at":[9,47],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,47],"not":{"any":[{"at":[20,38],"not":{"present":{"at":[29,30],"field":"s"}}},{"all":[{"at":[42,46],"lit":"unknown"},{"lit":false}],"at":[42,46]}],"at":[20,46]}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## a match reads true and false alone as booleans
+FROM t | WHERE b : "TRUE" | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[28,35],"input":{"at":[9,25],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,25],"id":"esql:mapping:b","open":[{"missing":false,"op":"eq","test":{"at":[15,16],"field":"b"},"values":[{"at":[19,25],"const":"TRUE"}]},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"at":[15,16],"field":"b"},"tokenizer":"uax29","values":[{"const":"TRUE"}]}],"reason":"The answer depends on the field's type in the index mapping, which the query does not say."}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
