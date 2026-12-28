@@ -16,6 +16,7 @@ mod asked;
 pub(super) mod chain;
 mod columns;
 mod connected;
+mod kinds;
 mod merged;
 mod planned;
 mod script;
@@ -23,6 +24,8 @@ mod shape;
 
 #[cfg(test)]
 use self::merged::copy_of;
+#[cfg(test)]
+use self::planned::real;
 pub(super) use self::planned::{Settled, settled};
 pub(super) use self::shape::{fields_in, literal_of};
 #[cfg(test)]
@@ -32,7 +35,7 @@ use self::connected::{Cond, all};
 #[cfg(verus_keep_ghost)]
 use self::connected::{answers, lemma_is, lemma_placed, lemma_settled};
 use self::merged::Merged;
-use self::planned::{Part, Planned, holds_of, numbers_in_order, real};
+use self::planned::{Part, Planned, holds_of, numbers_in_order};
 #[cfg(verus_keep_ghost)]
 use self::planned::{
     answers_of, knows, lemma_and_planned, lemma_lowered_parts, lemma_not_planned, lemma_or_planned,
@@ -41,9 +44,9 @@ use self::planned::{
 #[cfg(verus_keep_ghost)]
 use self::shape::any_mapped;
 use self::shape::{
-    Nulls, all_texts, any_text, calculation, constant, has_null, is_arithmetic, is_condition,
-    is_field, is_minus_zero, is_null, is_one_text, is_remainder, literals_of, nulls_in,
-    reads_a_field, reads_a_sure_field, texts_but_null, without_plus, written,
+    Nulls, all_texts, any_text, calculation, constant, has_null, is_condition, is_field,
+    is_minus_zero, is_null, is_one_text, is_remainder, literals_of, nulls_in, reads_a_field,
+    reads_a_sure_field, texts_but_null, without_plus,
 };
 use crate::called::plain_call;
 #[cfg(verus_keep_ghost)]

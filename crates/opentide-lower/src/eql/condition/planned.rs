@@ -1117,6 +1117,8 @@ proof fn lemma_literals_compared(
     ensures
         planned(q, whole, node, b),
 {
+    // Neither side names a field, so what stands beside a constant plays no part.
+    hide(meaning::conditions::beside_constant);
     lemma_literal_shape(q, left);
     lemma_literal_shape(q, right);
     assert(!boxed_run(q, left, sign, right));
@@ -1137,15 +1139,12 @@ proof fn lemma_plain_values(q: Asked, whole: Expr, node: Expr, left: Expr, sign:
         !mapped_in(q, left),
         !mapped_in(q, right),
     ensures
-        meaning::conditions::of_values(
+        meaning::conditions::of_values(q, whole, node.at, left, sign, right) == constants(
             q,
-            whole,
-            meaning::conditions::text_of_sign(sign),
-            node.at,
-            left,
+            constant_of(q, left),
             sign,
-            right,
-        ) == constants(q, constant_of(q, left), sign, constant_of(q, right)),
+            constant_of(q, right),
+        ),
 {
 }
 

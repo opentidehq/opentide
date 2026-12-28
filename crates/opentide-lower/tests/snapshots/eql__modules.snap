@@ -3712,3 +3712,15 @@ any where string(source.ip) == "10.0.0.1"
 ## the same of a field that ECS maps to an address
 any where concat(source.ip, "x") == "10.0.0.1x"
 {"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,47],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,47],"settle":{"as":"v1","some":{"field":"source.ip"},"where":{"missing":false,"op":"eq","test":{"args":[{"choose":[[{"case":"exact","missing":false,"op":"prefix","test":{"args":[{"at":[17,26],"element":"v1"}],"call":"cast","to":"string"},"values":[{"const":"::ffff:"}]},{"args":[{"at":[17,26],"element":"v1"}],"box":"string","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}]],"else":{"args":[{"at":[17,26],"element":"v1"}],"call":"cast","to":"string"}},{"at":[28,31],"const":"x"}],"at":[10,32],"call":"concat"},"values":[{"const":"10.0.0.1x"}]}}}}},"profile":"eql/1"}
+
+## a factor of a run of operators that rounds is not computed
+any where gen_ai.request.temperature * 49 * 1 == 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,50],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,50],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"gen_ai.request.temperature * 49 * 1 == 1"}],"at":[10,50],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## a product of doubles may be too small to be told from 0
+any where -gen_ai.request.temperature == 1e-300 * 1e-300
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,56],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,56],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"-gen_ai.request.temperature == 1e-300 * 1e-300"}],"at":[10,56],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## a text beside a double field is the nearest double
+any where gen_ai.request.temperature == "9007199254740993"
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,58],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,58],"missing":false,"op":"eq","test":{"at":[10,36],"field":"gen_ai.request.temperature"},"values":[{"const":9007199254740992.0,"type":"real"}]}}},"profile":"eql/1"}

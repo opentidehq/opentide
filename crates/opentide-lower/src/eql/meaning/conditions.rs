@@ -16,15 +16,15 @@ use super::values::{
     script_holds, signed, to_float, too_long, type_in, zero_signed,
 };
 #[cfg(verus_keep_ghost)]
-use super::{Asked, asked, is_float, is_mapped, open_name, read_as, unread, value_of};
+use super::{Asked, asked, is_float, is_mapped, kind, open_name, read_as, unread, value_of};
 #[cfg(verus_keep_ghost)]
 use crate::esql::value::Ty;
 #[cfg(verus_keep_ghost)]
 use crate::index::Order;
 #[cfg(verus_keep_ghost)]
 use crate::indexed::{
-    Stands, Written, beside, compared, is_address, is_literal, is_ranged, itself, own_address,
-    sign_of, some_value,
+    Stands, Written, beside, compared, is_address, is_literal, is_ranged, itself, number_in,
+    own_address, sign_of, some_value,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::{second, there};
@@ -40,6 +40,8 @@ use opentide_semantics::module::Op;
 use opentide_semantics::number::{
     Operation, arithmetic, divide, down, is_finite, nearest, real_value,
 };
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::fits;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, one, scaled, two_to};
 #[cfg(verus_keep_ghost)]
@@ -318,7 +320,7 @@ pub open spec fn ordered(q: Asked, sign: Sign, a: Value, b: Value) -> bool {
 // beside one is rounded too.
 /// Whether the index holds a field as a `float`.
 pub open spec fn holds_float(q: Asked, name: Text) -> bool {
-    is_float(read_as(q.renamed, name), q.ecs)
+    is_float(read_as(q.renamed, name), q.ecs) && kind(read_as(q.renamed, name), q.ecs) is Double
 }
 
 /// The bits of a number as a double.
@@ -333,32 +335,82 @@ pub open spec fn bits_of(v: Value) -> u64 {
     }
 }
 
-/// A number as a field of doubles reads it, `narrow` where the field is a
-/// `float`; anything else as it is.
-pub open spec fn held(v: Value, narrow: bool) -> Value {
-    if !is_numeric(v) {
-        v
-    } else if narrow {
-        Value::Real(to_float(bits_of(v)))
+/// Whether a double is 2^53 or further from 0, where not every whole number is one.
+pub open spec fn past_whole(bits: u64) -> bool {
+    bits % 0x8000_0000_0000_0000u64 >= 0x4340_0000_0000_0000u64
+}
+
+/// The float nearest to the number a text writes, as a double: what Java's
+/// `Float.parseFloat` gives, which rounds once. A format.
+pub uninterp spec fn float_in(text: Text) -> Option<u64>;
+
+/// A number beside a field of doubles, or in a list a script computes floats for:
+/// the nearest `float`, or past 2^53 the nearest double. One that stays what it
+/// is is left as it is written.
+pub open spec fn as_float(w: Written) -> Written {
+    let x = bits_of(itself(w));
+    let near = to_float(x);
+    if (w is Int || w is Real) && is_finite(near) && (near != x || past_whole(x)) {
+        real_literal(near)
     } else {
-        Value::Real(bits_of(v))
+        w
+    }
+}
+
+/// The same beside a `double`.
+pub open spec fn as_double_of(w: Written) -> Written {
+    let x = bits_of(itself(w));
+    if (w is Int || w is Real) && past_whole(x) {
+        real_literal(x)
+    } else {
+        w
+    }
+}
+
+/// A literal as a field of a kind is asked for it. A field of whole numbers has no
+/// minus zero. Beside a `double` or a `float` a text is read as that type:
+/// `d == "9007199254740993"` finds 9007199254740992, and `f == "16777217"` finds
+/// 16777216.
+pub open spec fn indexed_as(kind: Kind, w: Written) -> Written {
+    match kind {
+        Kind::Whole => if w matches Written::Real(bits, _) && (bits == 0 || bits
+            == 0x8000_0000_0000_0000u64) {
+            Written::Int(0)
+        } else {
+            w
+        },
+        Kind::Float => match w {
+            Written::Text(text) => match (number_in(text), float_in(text)) {
+                (Some(_), Some(bits)) if is_finite(bits) => real_literal(bits),
+                _ => w,
+            },
+            _ => as_float(w),
+        },
+        Kind::Double => match w {
+            Written::Text(text) => match number_in(text) {
+                Some(Value::Int(n)) if past_whole(bits_of(Value::Int(n))) => real_literal(
+                    bits_of(Value::Int(n)),
+                ),
+                _ => w,
+            },
+            _ => as_double_of(w),
+        },
+        Kind::Unknown => w,
+    }
+}
+
+/// The kind a field of a type is of.
+pub open spec fn field_kind(q: Asked, name: Text, ty: Ty) -> Kind {
+    if ty is Double && holds_float(q, name) {
+        Kind::Float
+    } else {
+        kind_of_type(ty)
     }
 }
 
 /// What a literal stands for beside a field.
 pub open spec fn readings(q: Asked, name: Text, ty: Ty, literal: Written) -> Seq<Stands> {
-    let of = beside(literal, ty);
-    if ty is Double {
-        of.map_values(
-            |x: Stands|
-                match x {
-                    Stands::Value(v) => Stands::Value(held(v, holds_float(q, name))),
-                    _ => x,
-                },
-        )
-    } else {
-        of
-    }
+    beside(indexed_as(field_kind(q, name, ty), literal), ty)
 }
 
 /// Minus zero as a double.
@@ -604,19 +656,25 @@ pub open spec fn nulled_run(q: Asked, of: Expr, n: nat) -> Nulled
 }
 
 // A `double` times or divided by a whole number.
-/// Whether it is, under its signs, a product or quotient of doubles, which
-/// Elasticsearch may solve for what is multiplied.
-pub open spec fn is_product(q: Asked, of: Expr) -> bool
+/// Whether it is, under its signs, a product or quotient, which Elasticsearch may
+/// solve for what is multiplied.
+pub open spec fn is_product(of: Expr) -> bool
     decreases of,
 {
     match of.says {
-        Says::Signed { of: a, .. } => is_product(q, *a),
-        Says::Math(first, ops) => !too_long(ops@) && ops@.len() > 0 && (ops@.last().0 is Multiply
-            || ops@.last().0 is Divide) && !(whole(q, *first) && forall|i: int|
-            0 <= i < ops@.len() ==> whole(q, (#[trigger] ops@[i]).1)),
-        Says::Call { name, args, .. } => args@.len() == 2 && (name@ == "multiply"@ || name@
-            == "divide"@) && !(whole(q, args@[0]) && whole(q, args@[1])),
-        _ => false,
+        Says::Signed { of: a, .. } => is_product(*a),
+        _ => product(of) is Some || long_run(of),
+    }
+}
+
+/// Whether what is under the signs may be solved beside a number the query does
+/// not write as one.
+pub open spec fn asks_under(q: Asked, side: Expr, other: Expr) -> bool
+    decreases side,
+{
+    match side.says {
+        Says::Signed { of: a, .. } => asks_under(q, *a, other),
+        _ => factor_taken_over(q, side, other),
     }
 }
 
@@ -635,29 +693,6 @@ pub open spec fn solved(divisor: bool, v: Value, k: int) -> Value {
     zero_signed(to, is_below(x) != (k < 0))
 }
 
-/// What a factor or divisor does.
-pub ghost enum Factor {
-    /// A whole number the query writes, other than 0: it moves.
-    Moves(int),
-    /// Any other number the query writes: it stays.
-    Stays,
-    /// "A number the query computes and does not write": a box.
-    Computed,
-}
-
-/// The same of an expression.
-pub open spec fn factor_of(of: Expr) -> Factor {
-    match literal_in(of) {
-        Some(Written::Int(k)) => if k == 0 {
-            Factor::Stays
-        } else {
-            Factor::Moves(k)
-        },
-        Some(_) => Factor::Stays,
-        None => Factor::Computed,
-    }
-}
-
 /// The sign after a factor has moved.
 pub open spec fn turned_by(sign: Sign, k: int) -> Sign {
     if k < 0 {
@@ -667,221 +702,69 @@ pub open spec fn turned_by(sign: Sign, k: int) -> Sign {
     }
 }
 
-/// Whether what the first `n` operators of a run compute is beside a value as a
-/// sign says, from some value of each field they read.
-pub open spec fn some_prefix(
-    q: Asked,
-    first: Expr,
-    ops: Seq<(Calc, Expr)>,
-    n: nat,
-    sign: Sign,
-    v: Value,
-) -> bool {
-    let k = reads(first).len() as int;
-    exists|picks: Seq<Value>| #[trigger]
-        are_picks(q, reads(first) + run_reads(ops.take(n as int)), picks) && meets(
-            q,
-            run_from(
-                q,
-                computed(q, first, picks.take(k)),
-                type_in(q, first),
-                ops,
-                run_values(q, ops.take(n as int), picks.skip(k)),
-                n,
-            ),
-            sign,
-            v,
-        )
-}
-
-/// What is left of a run when the factors after its first `n` operators have
-/// moved: all of it as any side, and a part of it computed by a script.
-pub open spec fn left_of(q: Asked, side: Expr, n: nat, sign: Sign, v: Value) -> bool {
-    match side.says {
-        Says::Math(first, ops) => if n >= ops@.len() {
-            plain(q, side, sign, written_of(v), v)
-        } else {
-            match sign {
-                Sign::Ne => !some_prefix(q, *first, ops@, n, Sign::Eq, v),
-                _ => some_prefix(q, *first, ops@, n, sign, v),
-            }
-        },
-        _ => false,
+/// The whole number a value is, where it is one.
+pub open spec fn whole_of(v: Value) -> Option<int> {
+    match v {
+        Value::Int(n) => Some(n),
+        _ => None,
     }
 }
 
-/// A side beside a whole number the query writes, as Elasticsearch asks it: "`d *
-/// 49 == 1` ... it asks as `d == 1.0 / 49`". A sign and a factor move to the
-/// other side, from the outermost in.
-pub open spec fn moved(q: Asked, name: Text, at: ByteSpan, side: Expr, sign: Sign, v: Value) -> bool
-    decreases side, 3nat, 0nat, 0nat,
+/// A side beside a whole number the query writes, as Elasticsearch asks it: a sign
+/// and a factor move to the other side, from the outermost in. A box has the name
+/// of the sign at its place.
+pub open spec fn moved(q: Asked, at: ByteSpan, side: Expr, sign: Sign, v: Value) -> bool
+    decreases side,
+    via moved_ends
 {
     match side.says {
         Says::Signed { minus, of } => if minus {
-            moved(q, name, at, *of, mirrored(sign), negated(v))
+            moved(q, at, *of, mirrored(sign), negated(v))
         } else {
-            moved(q, name, at, *of, sign, v)
+            moved(q, at, *of, sign, v)
         },
-        Says::Math(_, ops) => moved_run(q, name, at, side, ops@.len(), sign, v),
-        Says::Call { .. } => moved_call(q, name, at, side, sign, v),
-        _ => plain(q, side, sign, written_of(v), v),
+        _ => match step_of(q, side, false, whole_of(v)) {
+            Step::Stays => plain(q, side, sign, written_of(v), v),
+            Step::Asked => asked(q, text_of_sign(sign), at),
+            Step::Moves(of, k, divides) => moved(
+                q,
+                at,
+                of,
+                turned_by(sign, k),
+                solved(divides, v, k),
+            ),
+        },
     }
 }
 
-/// The same of `multiply` and `divide`.
-pub open spec fn moved_call(
-    q: Asked,
-    name: Text,
-    at: ByteSpan,
-    side: Expr,
-    sign: Sign,
-    v: Value,
-) -> bool
-    decreases side, 2nat, 0nat, 0nat,
-{
-    let stays = plain(q, side, sign, written_of(v), v);
-    match side.says {
-        Says::Call { name: function, args, .. } => if args@.len() == 2 && (function@ == "multiply"@
-            || function@ == "divide"@) && !(whole(q, args@[0]) && whole(q, args@[1])) {
-            let divides = function@ == "divide"@;
-            let left = names_a_field(args@[0]);
-            let right = names_a_field(args@[1]);
-            if divides && right {
-                // "A divisor that names the field."
-                asked(q, name, at)
-            } else if left == right {
-                stays
-            } else {
-                match factor_of(
-                    if left {
-                        args@[1]
-                    } else {
-                        args@[0]
-                    },
-                ) {
-                    Factor::Moves(k) => if left {
-                        moved(q, name, at, args@[0], turned_by(sign, k), solved(divides, v, k))
-                    } else {
-                        moved(q, name, at, args@[1], turned_by(sign, k), solved(divides, v, k))
-                    },
-                    Factor::Stays => stays,
-                    Factor::Computed => asked(q, name, at),
-                }
-            }
-        } else {
-            stays
-        },
-        _ => stays,
+#[via_fn]
+proof fn moved_ends(q: Asked, at: ByteSpan, side: Expr, sign: Sign, v: Value) {
+    lemma_parts_smaller(side);
+    if !(side.says is Signed) {
+        if step_of(q, side, false, whole_of(v)) matches Step::Moves(of, _, _) {
+            lemma_step_smaller(q, side, false, whole_of(v));
+        }
     }
 }
 
-/// The same of the first `n` operators of a run: the factor of the last of them
-/// moves, or what is left stays.
-pub open spec fn moved_run(
-    q: Asked,
-    name: Text,
-    at: ByteSpan,
-    side: Expr,
-    n: nat,
-    sign: Sign,
-    v: Value,
-) -> bool
-    decreases side, 1nat, n, 1nat,
+/// What a factor moves to is a part of the side.
+pub proof fn lemma_step_smaller(q: Asked, side: Expr, double: bool, n: Option<int>)
+    ensures
+        step_of(q, side, double, n) matches Step::Moves(of, _, _) ==> is_smaller_than(of, side),
 {
-    match side.says {
-        Says::Math(first, ops) => if n == 0 || n > ops@.len() {
-            moved(q, name, at, *first, sign, v)
-        } else {
-            let op = ops@[n - 1].0;
-            let before = names_a_field(*first) || exists|i: int|
-                0 <= i < n - 1 && names_a_field((#[trigger] ops@[i]).1);
-            let after = names_a_field(ops@[n - 1].1);
-            let all_whole = whole(q, *first) && forall|i: int|
-                0 <= i < n ==> whole(q, (#[trigger] ops@[i]).1);
-            if all_whole || !(op is Multiply || op is Divide) {
-                left_of(q, side, n, sign, v)
-            } else if op is Divide && after {
-                // "A divisor that names the field."
-                asked(q, name, at)
-            } else if before == after {
-                left_of(q, side, n, sign, v)
-            } else if before {
-                moved_factor(q, name, at, side, n, sign, v)
-            } else if n > 1 {
-                // The factor is computed.
-                asked(q, name, at)
-            } else {
-                moved_first(q, name, at, side, sign, v)
-            }
-        },
-        _ => plain(q, side, sign, written_of(v), v),
-    }
-}
-
-/// The operand after the `n`th operator is the factor: it moves, and then the
-/// operators before it are looked at.
-pub open spec fn moved_factor(
-    q: Asked,
-    name: Text,
-    at: ByteSpan,
-    side: Expr,
-    n: nat,
-    sign: Sign,
-    v: Value,
-) -> bool
-    decreases side, 1nat, n, 0nat,
-{
-    match side.says {
-        Says::Math(_, ops) => if !(0 < n <= ops@.len()) {
-            false
-        } else {
-            match factor_of(ops@[n - 1].1) {
-                Factor::Moves(k) => moved_run(
-                    q,
-                    name,
-                    at,
-                    side,
-                    (n - 1) as nat,
-                    turned_by(sign, k),
-                    solved(ops@[n - 1].0 is Divide, v, k),
-                ),
-                Factor::Stays => left_of(q, side, n, sign, v),
-                Factor::Computed => asked(q, name, at),
-            }
-        },
-        _ => false,
-    }
-}
-
-/// The first operand of a run is the factor of the second: `49 * d`.
-pub open spec fn moved_first(
-    q: Asked,
-    name: Text,
-    at: ByteSpan,
-    side: Expr,
-    sign: Sign,
-    v: Value,
-) -> bool
-    decreases side, 1nat, 0nat, 0nat,
-{
-    match side.says {
-        Says::Math(first, ops) => if ops@.len() == 0 {
-            false
-        } else {
-            match factor_of(*first) {
-                Factor::Moves(k) => moved(
-                    q,
-                    name,
-                    at,
-                    ops@[0].1,
-                    turned_by(sign, k),
-                    solved(false, v, k),
-                ),
-                Factor::Stays => left_of(q, side, 1, sign, v),
-                Factor::Computed => asked(q, name, at),
-            }
-        },
-        _ => false,
+    lemma_parts_smaller(side);
+    if step_of(q, side, double, n) matches Step::Moves(of, _, _) {
+        match side.says {
+            Says::Math(first, rest) => {
+                assert(parts_of(side)[0] == *first);
+                assert(parts_of(side)[1] == rest@[0].1);
+            },
+            Says::Call { args, .. } => {
+                assert(parts_of(side)[0] == args@[0]);
+                assert(parts_of(side)[1] == args@[1]);
+            },
+            _ => {},
+        }
     }
 }
 
@@ -889,7 +772,6 @@ pub open spec fn moved_first(
 /// A side that reads a mapped field, beside one that names none.
 pub open spec fn beside_constant(
     q: Asked,
-    name: Text,
     at: ByteSpan,
     side: Expr,
     sign: Sign,
@@ -903,23 +785,31 @@ pub open spec fn beside_constant(
             Sign::Ne => !absent(q, side),
             _ => match nulled(q, side) {
                 Nulled::Asks(field) => there(value_of(q, field)),
-                Nulled::Fails => asked(q, name, at),
+                Nulled::Fails => asked(q, text_of_sign(sign), at),
                 Nulled::Stays => false,
             },
         }
     } else {
         match literal_in(other) {
-            Some(Written::Int(n)) => if is_product(q, side) {
-                moved(q, name, at, side, sign, v)
+            Some(Written::Int(n)) => if is_product(side) {
+                moved(q, at, side, sign, v)
             } else {
                 plain(q, side, sign, Written::Int(n), v)
             },
-            Some(literal) => plain(q, side, sign, literal, v),
-            // "Whose other side is a number the query computes."
-            None => if is_numeric(v) && is_product(q, side) {
-                asked(q, name, at)
+            literal => if is_product(side) && asks_under(q, side, other) {
+                // A text, `true`, or "a number the query computes".
+                asked(q, text_of_sign(sign), at)
             } else {
-                plain(q, side, sign, written_of(v), v)
+                plain(
+                    q,
+                    side,
+                    sign,
+                    match literal {
+                        Some(w) => w,
+                        None => written_of(v),
+                    },
+                    v,
+                )
             },
         }
     }
@@ -991,11 +881,11 @@ pub open spec fn comparison(q: Asked, whole: Expr, c: Expr) -> Option<bool>
             if names_a_field(*left) && names_a_field(*right) {
                 Some(asked(q, name, c.at))
             } else if is_condition(*left) {
-                of_condition(q, whole, name, c.at, *left, sign, *right)
+                of_condition(q, whole, c.at, *left, sign, *right)
             } else if is_condition(*right) {
-                of_condition(q, whole, name, c.at, *right, mirrored(sign), *left)
+                of_condition(q, whole, c.at, *right, mirrored(sign), *left)
             } else {
-                of_values(q, whole, name, c.at, *left, sign, *right)
+                of_values(q, whole, c.at, *left, sign, *right)
             }
         },
         _ => None,
@@ -1006,7 +896,6 @@ pub open spec fn comparison(q: Asked, whole: Expr, c: Expr) -> Option<bool>
 pub open spec fn of_values(
     q: Asked,
     whole: Expr,
-    name: Text,
     at: ByteSpan,
     left: Expr,
     sign: Sign,
@@ -1019,11 +908,11 @@ pub open spec fn of_values(
         sign,
         left,
     ) {
-        Some(asked(q, name, at))
+        Some(asked(q, text_of_sign(sign), at))
     } else if mapped_in(q, left) {
-        Some(beside_constant(q, name, at, left, sign, right))
+        Some(beside_constant(q, at, left, sign, right))
     } else if mapped_in(q, right) {
-        Some(beside_constant(q, name, at, right, mirrored(sign), left))
+        Some(beside_constant(q, at, right, mirrored(sign), left))
     } else {
         constants(q, constant(q, left), sign, constant(q, right))
     }
@@ -1085,7 +974,6 @@ pub open spec fn computes_null(q: Asked, c: Expr) -> bool {
 pub open spec fn of_condition(
     q: Asked,
     whole: Expr,
-    name: Text,
     at: ByteSpan,
     c: Expr,
     sign: Sign,
@@ -1093,6 +981,7 @@ pub open spec fn of_condition(
 ) -> Option<bool>
     decreases c, 3nat,
 {
+    let name = text_of_sign(sign);
     if is_condition(other) {
         Some(asked(q, name, at))
     } else {
@@ -1334,44 +1223,179 @@ proof fn double_typed_ends(q: Asked, of: Expr) {
     lemma_parts_smaller(of);
 }
 
-/// Whether a list takes a factor of what is computed over to the number, as
-/// `==` does: `d * 49 in (1)`.
-pub open spec fn factor_taken_over(q: Asked, side: Expr, value: Expr) -> bool {
-    let factored = match side.says {
+/// What Elasticsearch does with a comparison of a number with what `*` or `/`
+/// computes from a field.
+pub ghost enum Step {
+    /// It compares what is computed.
+    Stays,
+    /// Only Elasticsearch says: a box.
+    Asked,
+    /// It compares this instead, the factor moved to the other side, and whether
+    /// that one divided.
+    Moves(Expr, int, bool),
+}
+
+/// The operands of one `*` or `/`, and whether it divides.
+pub open spec fn product(of: Expr) -> Option<(bool, Expr, Expr)> {
+    match of.says {
         Says::Math(first, rest) => if rest@.len() == 1 && (rest@[0].0 is Multiply
             || rest@[0].0 is Divide) {
-            Some((rest@[0].0, *first, rest@[0].1))
+            Some((rest@[0].0 is Divide, *first, rest@[0].1))
         } else {
             None
         },
-        Says::Call { name, args, .. } => if args@.len() == 2 && (calc_of(name@) matches Some(calc)
-            && (calc is Multiply || calc is Divide)) {
-            Some((calc_of(name@)->0, args@[0], args@[1]))
+        Says::Call { name, args, .. } => if args@.len() == 2 && (name@ == "multiply"@ || name@
+            == "divide"@) {
+            Some((name@ == "divide"@, args@[0], args@[1]))
         } else {
             None
         },
         _ => None,
-    };
-    match factored {
-        Some((calc, first, next)) => {
-            let of = if !names_a_field(next) {
-                first
-            } else {
-                next
-            };
-            let by = if !names_a_field(next) {
-                next
-            } else {
-                first
-            };
-            &&& !double_typed(q, value)
-            &&& !names_a_field(next) || !names_a_field(first)
-            &&& double_typed(q, of) && !double_typed(q, by)
-            &&& (calc is Divide && !names_a_field(first)) || !(literal_in(by) matches Some(w)
-                && is_zero_written(w))
-        },
-        None => false,
     }
+}
+
+/// Whether it is a run of more operators than one that ends in `*` or `/`.
+pub open spec fn long_run(of: Expr) -> bool {
+    of.says matches Says::Math(_, ops) && ops@.len() > 1 && (ops@.last().0 is Multiply
+        || ops@.last().0 is Divide)
+}
+
+/// Whether it is 1, 2, 4 and so on.
+pub open spec fn is_power_of_two(k: int) -> bool
+    decreases k,
+{
+    k == 1 || k > 1 && k % 2 == 0 && is_power_of_two(k / 2)
+}
+
+/// Whether a factor `k` beside the number `n` rounds no number: what is computed
+/// and what is solved for are then the same. 1, 2, 4 and so on round none, and
+/// neither does any factor of what is compared with 0.
+pub open spec fn rounds_nothing(divides: bool, k: int, n: int) -> bool {
+    is_power_of_two(
+        if k < 0 {
+            -k
+        } else {
+            k
+        },
+    ) && (divides ==> n != 0) || !divides && n == 0 && k != 0
+}
+
+/// One `*` or `/` beside a value that is the whole number `n`, where it is one, and
+/// that the query writes or computes as no whole one where `double` says so: "`d *
+/// 49 == 1` ... it asks as `d == 1.0 / 49`". "A number that is not whole is not
+/// taken over", and two sides that both name a field are computed. Of a field
+/// whose type nobody gave it is not known whether Elasticsearch moves the factor,
+/// so it is a box, but where that gives the same.
+pub open spec fn one_step(
+    q: Asked,
+    divides: bool,
+    first: Expr,
+    next: Expr,
+    double: bool,
+    n: Option<int>,
+) -> Step {
+    let of = if !names_a_field(next) {
+        first
+    } else {
+        next
+    };
+    let by = if !names_a_field(next) {
+        next
+    } else {
+        first
+    };
+    if double || names_a_field(next) && names_a_field(first) || double_typed(q, by)
+        || !double_typed(q, of) && !(number_kind(q, of) is Unknown) {
+        Step::Stays
+    } else if divides && !names_a_field(first) {
+        // "A divisor that names the field."
+        Step::Asked
+    } else if literal_in(by) matches Some(w) && is_zero_written(w) {
+        Step::Stays
+    } else {
+        match (literal_in(by), n) {
+            (Some(Written::Int(k)), Some(n)) => if double_typed(q, of) {
+                Step::Moves(of, k, divides)
+            } else if rounds_nothing(divides, k, n) {
+                Step::Stays
+            } else {
+                Step::Asked
+            },
+            // "A number the query computes and does not write": a box.
+            _ => Step::Asked,
+        }
+    }
+}
+
+/// Whether the first `len` operators of a run give what Elasticsearch gives when
+/// they are computed. It takes factors over from the end of a run, and stops at a
+/// sum, a zero, a number that is not whole, or two sides that both name a field:
+/// `d * d * 49 == 1` asks as `d * d == 1.0 / 49`, `d * 49 * d == 1` and `d * 49 *
+/// 1.0 == 1` are computed.
+pub open spec fn run_stays(
+    q: Asked,
+    first: Expr,
+    ops: Seq<(Calc, Expr)>,
+    n: Option<int>,
+    len: nat,
+) -> bool
+    decreases len,
+{
+    if len == 0 || len > ops.len() {
+        true
+    } else {
+        let (op, next) = ops[len - 1];
+        if !(op is Multiply || op is Divide) {
+            true
+        } else if names_a_field(next) {
+            names_a_field(first) || (exists|i: int|
+                0 <= i < len - 1 && names_a_field((#[trigger] ops[i]).1)) || len == 1
+                && op is Multiply && (whole_in(first) matches Some(k) && n matches Some(n)
+                && rounds_nothing(false, k, n))
+        } else if double_typed(q, next) || (literal_in(next) matches Some(w) && is_zero_written(
+            w,
+        )) {
+            true
+        } else {
+            &&& whole_in(next) matches Some(k)
+            &&& n matches Some(value)
+            &&& rounds_nothing(op is Divide, k, value)
+            &&& run_stays(q, first, ops, n, (len - 1) as nat)
+        }
+    }
+}
+
+/// The same of a side. A run of more operators is not followed: it is a box
+/// where computing it may give another answer.
+pub open spec fn step_of(q: Asked, side: Expr, double: bool, n: Option<int>) -> Step {
+    match product(side) {
+        Some((divides, first, next)) => one_step(q, divides, first, next, double, n),
+        None => match side.says {
+            Says::Math(first, ops) => if long_run(side) && !double && !(number_kind(
+                q,
+                side,
+            ) is Whole) && !run_stays(q, *first, ops@, n, ops@.len()) {
+                Step::Asked
+            } else {
+                Step::Stays
+            },
+            _ => Step::Stays,
+        },
+    }
+}
+
+/// The whole number a query writes, where it writes one.
+pub open spec fn whole_in(of: Expr) -> Option<int> {
+    match literal_in(of) {
+        Some(Written::Int(n)) => Some(n),
+        _ => None,
+    }
+}
+
+/// Whether a list takes a factor of what is computed over to the number, as
+/// `==` does: `d * 49 in (1)`.
+pub open spec fn factor_taken_over(q: Asked, side: Expr, value: Expr) -> bool {
+    !(step_of(q, side, double_typed(q, value), whole_in(value)) is Stays)
 }
 
 /// Whether it is the number 0, with either sign.
@@ -1386,18 +1410,12 @@ pub open spec fn is_zero_written(of: Written) -> bool {
 /// Whether a list reads a literal as another number than `==` does: rounded to
 /// the whole number or the `float` that the computed value is.
 pub open spec fn rounds_in_list(kind: Kind, of: Written) -> bool {
-    match kind {
-        Kind::Whole => of matches Written::Real(bits, _) && !same_number(
-            Value::Int(half_up(bits)),
-            Value::Real(bits),
-        ),
-        Kind::Float => (of is Int || of is Real) && {
-            let bits = bits_of(itself(of));
-            is_finite(to_float(bits)) && to_float(bits) != bits
-        },
-        Kind::Unknown => of matches Written::Real(bits, _) && (bits == 0x8000_0000_0000_0000u64
-            || scaled(bits) as int % two_to(1074) as int != 0),
-        Kind::Double => false,
+    if kind is Unknown {
+        of matches Written::Real(bits, _) && (bits == 0x8000_0000_0000_0000u64 || scaled(
+            bits,
+        ) as int % two_to(1074) as int != 0)
+    } else {
+        (of is Int || of is Real) && !same_number(itself(rounded_to(kind, of)), itself(of))
     }
 }
 
@@ -1514,53 +1532,28 @@ pub open spec fn false_of_null(how: How, among: Seq<Written>) -> bool {
 // Rounding in a list: "one beside what a script computes is not [rounded], but
 // in a list: there it is rounded to a `float` or a whole number where the
 // computed value is one".
-/// Whether what a script computes for it is a `float`: from `float` fields and
-/// whole numbers alone.
-pub open spec fn float_typed(q: Asked, of: Expr) -> bool
-    decreases of,
-{
-    match of.says {
-        Says::Field { name, .. } => holds_float(q, name@),
-        Says::Signed { of: a, .. } => float_typed(q, *a),
-        Says::Math(first, ops) => (float_typed(q, *first) || exists|i: int|
-            0 <= i < ops@.len() && float_typed(q, (#[trigger] ops@[i]).1)) && (float_typed(
-            q,
-            *first,
-        ) || whole(q, *first)) && forall|i: int|
-            0 <= i < ops@.len() ==> float_typed(q, (#[trigger] ops@[i]).1) || whole(q, ops@[i].1),
-        Says::Call { name, args, .. } => calc_of(name@) is Some && args@.len() == 2 && (float_typed(
-            q,
-            args@[0],
-        ) || float_typed(q, args@[1])) && (float_typed(q, args@[0]) || whole(q, args@[0])) && (
-        float_typed(q, args@[1]) || whole(q, args@[1])),
-        _ => false,
-    }
-}
-
 /// The whole number nearest to a double, halves up, as Java rounds.
 pub open spec fn half_up(bits: u64) -> int {
     down(2 * scaled(bits) + two_to(1074), 2 * two_to(1074) as int)
 }
 
-/// A literal of a list, as it is compared with what `of` computes.
-pub open spec fn rounded_to(q: Asked, of: Expr, w: Written) -> Written {
-    if !(w is Int || w is Real) {
-        w
-    } else if float_typed(q, of) {
-        written_of(held(itself(w), true))
-    } else if whole(q, of) {
-        match w {
-            Written::Real(bits, _) => Written::Int(half_up(bits)),
+/// A literal of a list, as it is compared with what a script computes of a kind.
+/// One past every whole number of 64 bits stays what it is.
+pub open spec fn rounded_to(kind: Kind, w: Written) -> Written {
+    match kind {
+        Kind::Whole => match w {
+            Written::Real(bits, _) if fits(half_up(bits)) => Written::Int(half_up(bits)),
             _ => w,
-        }
-    } else {
-        w
+        },
+        Kind::Float => as_float(w),
+        Kind::Double => as_double_of(w),
+        Kind::Unknown => w,
     }
 }
 
 /// The same of each.
 pub open spec fn all_rounded(q: Asked, of: Expr, among: Seq<Written>) -> Seq<Written> {
-    among.map_values(|w: Written| rounded_to(q, of, w))
+    among.map_values(|w: Written| rounded_to(number_kind(q, of), w))
 }
 
 /// A list asked of a field: a sign before the field goes over to each literal,
@@ -1576,17 +1569,8 @@ pub open spec fn finds_in_field(
         Says::Field { name, .. } => {
             let v = value_of(q, name@);
             let doubles = type_in(q, field) is Double;
-            let own = among.map_values(
-                |w: Written|
-                    {
-                        let x = gone_over(turned, w);
-                        if doubles && (x is Int || x is Real) {
-                            written_of(held(itself(x), holds_float(q, name@)))
-                        } else {
-                            x
-                        }
-                    },
-            );
+            let kind = field_kind(q, name@, type_in(q, field));
+            let own = among.map_values(|w: Written| indexed_as(kind, gone_over(turned, w)));
             let minus = |w: Written|
                 doubles && (w matches Written::Real(bits, _) && bits == 0x8000_0000_0000_0000u64);
             index_finds(q, how, v, own.filter(|w: Written| !minus(w))) || (exists|i: int|
