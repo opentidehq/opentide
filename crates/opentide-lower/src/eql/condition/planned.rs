@@ -1278,7 +1278,9 @@ pub(super) proof fn lemma_literals_values(
 /// A literal that is planned as `null` is the word.
 proof fn lemma_literal_null_word(of: Expr)
     ensures
-        (literal_in(of) matches Some(w) && meaning::conditions::planned_null(of)) ==> literal_in(of)->0 is Null,
+        (literal_in(of) matches Some(w) && meaning::conditions::planned_null(of)) ==> literal_in(
+            of,
+        )->0 is Null,
     decreases of,
 {
     lemma_parts_smaller(of);
@@ -1380,7 +1382,14 @@ proof fn lemma_literals_unboxed(q: Asked, whole: Expr, left: Expr, sign: Sign, r
 }
 
 /// Two sides that nothing boxes and no index is asked for.
-proof fn lemma_plain_values(q: Asked, whole: Expr, at: ByteSpan, left: Expr, sign: Sign, right: Expr)
+proof fn lemma_plain_values(
+    q: Asked,
+    whole: Expr,
+    at: ByteSpan,
+    left: Expr,
+    sign: Sign,
+    right: Expr,
+)
     requires
         !unordered(left, sign),
         !boxed_run(q, left, sign, right),
@@ -1408,7 +1417,13 @@ proof fn lemma_plain_values(q: Asked, whole: Expr, at: ByteSpan, left: Expr, sig
     hide(meaning::conditions::constants);
 }
 
-pub(super) proof fn lemma_numbers(q: Asked, a: MeansValue, sign: Sign, b: MeansValue, order: Ordering)
+pub(super) proof fn lemma_numbers(
+    q: Asked,
+    a: MeansValue,
+    sign: Sign,
+    b: MeansValue,
+    order: Ordering,
+)
     requires
         order_of_numbers(a, b) == Some(order),
     ensures
