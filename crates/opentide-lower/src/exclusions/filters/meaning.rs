@@ -19,8 +19,8 @@ use crate::indexed::{Stands, Written, boolean_in, is_literal, itself, text_of};
 use crate::kuery::Mapped;
 #[cfg(verus_keep_ghost)]
 use crate::kuery::meaning::{
-    a_word, column_of, constant, event, kind, like_word, literal_of, never_in_a_word, odd_address,
-    past_all, stands_for, whole_word, worded, words_of,
+    a_word, column_of, constant, cut_in, event, finds_no_whole, kind, left_to_index, like_word,
+    literal_of, never_in_a_word, past_all, stands_for, whole_word, worded, words_of,
 };
 #[cfg(verus_keep_ghost)]
 use crate::lucene::meaning::{digits_in, of_wildcards};
@@ -37,7 +37,7 @@ use opentide_semantics::text::{glob, int_text};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::unicode::{simple_fold, unicode_lower};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text, Value, column, listed, one};
+use opentide_semantics::value::{Record, Text, Value, column, listed, one, scaled, two_to};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::Case;
 #[cfg(verus_keep_ghost)]
@@ -373,6 +373,31 @@ pub open spec fn read_as(value: Json, ty: Ty) -> Written {
     }
 }
 
+/// Whether a value is a number past 2 to the 53rd that is not written as a whole
+/// one. A `long` field was measured to read such a number as the whole number that
+/// Java writes it as, by the fewest digits that give the double back:
+/// `9223372036854774784.0` as a number finds nothing, and as a text the document
+/// that has it.
+pub open spec fn past_exact(value: Json) -> bool {
+    match value {
+        Json::Float(x) => {
+            let end = 0x20_0000_0000_0000 * two_to(1074);
+            scaled(x.to_bits_spec()) > end || scaled(x.to_bits_spec()) < -end
+        },
+        _ => false,
+    }
+}
+
+/// Whether only the index can say what a value is to a field whose type nobody
+/// gave. A text is, where it is one that Kibana's `:` leaves to the index, or a
+/// number past the least of 64 bits: the double nearest to
+/// `-9223372036854775809` is that least one, and a `long` field was measured to
+/// find nothing by it.
+pub open spec fn unsure_of(value: Json) -> bool {
+    let text = text_of(written(value));
+    value is Str && (left_to_index(text) || past_all(text) && text[0] == '-') || past_exact(value)
+}
+
 /// `term` of a field that keeps its values whole and whose type nobody gave: with
 /// `case_insensitive` only a text or a boolean can answer, for the search was
 /// measured to fail on a number, a date or an address.
@@ -388,7 +413,7 @@ pub open spec fn any_term(q: Asked, v: Value, value: Json, caseless: bool) -> bo
             v,
             seq![Value::Bool(is)],
         ))
-    } else if odd_address(text) {
+    } else if unsure_of(value) {
         asked(q, false, v, text)
     } else {
         is_literal(q.env, q.own, v, Ty::Unknown, itself(of), stands_for(of, Ty::Unknown))
@@ -412,8 +437,15 @@ pub open spec fn typed_term(q: Asked, v: Value, ty: Ty, value: Json, caseless: b
     } else if ty is Version && !(value is Str) || ty is Time && value is Float {
         // A number fails a `version` field, and some fractions a `date` field.
         asked(q, false, v, text)
-    } else if (ty is Int || ty is Long) && past_all(text) {
-        // No whole number of 64 bits is it, and nothing was found.
+    } else if ty is Long && past_exact(value) || ty is Int && value is Str && cut_in(
+        text,
+    ) is Whole {
+        // An `integer` field was measured to read a text as the nearest double:
+        // `22.999999999999999999` is 23 to it, and 22 to a `long` one.
+        asked(q, false, v, text)
+    } else if (ty is Int || ty is Long) && !(value is Float) && finds_no_whole(text) {
+        // No whole number of 64 bits is it, and nothing was found, also by
+        // `9223372036854775807.5`.
         false
     } else if ty is Double && digits_in(text) > 6 {
         // A `float` has "24" significant bits, "7.22" digits.
