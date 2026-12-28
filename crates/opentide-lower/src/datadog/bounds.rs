@@ -685,6 +685,46 @@ proof fn lemma_faceted(q: Asked, name: Text, bounds: Seq<(Sign, Text)>)
     }
 }
 
+/// The predicates of each way are true when the column is within the bounds that way.
+proof fn lemma_facets(
+    q: Asked,
+    w: World,
+    s: Scope,
+    name: Text,
+    bounds: Seq<(Sign, Text)>,
+    given: Seq<Predicate>,
+)
+    requires
+        given.len() == (if q.surface is Search {
+            5int
+        } else {
+            3
+        }),
+        true_when(w, given[0], s, read_within(q, name, bounds, Reading::Number)),
+        true_when(w, given[1], s, read_within(q, name, bounds, Reading::AsItIs)),
+        true_when(w, given[2], s, read_within(q, name, bounds, Reading::ByKind)),
+        q.surface is Search ==> true_when(
+            w,
+            given[3],
+            s,
+            read_within(q, name, bounds, Reading::AsText),
+        ) && true_when(w, given[4], s, false),
+    ensures
+        each_when(w, given, s, faceted(q, name, bounds)),
+{
+    hide(read_within);
+    hide(true_when);
+    let hold = faceted(q, name, bounds);
+    assert forall|i: int| 0 <= i < given.len() implies true_when(
+        w,
+        #[trigger] given[i],
+        s,
+        hold[i],
+    ) by {
+        assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4);
+    }
+}
+
 /// How many nanoseconds a unit may be.
 proof fn lemma_unit(text: Text, i: int)
     ensures
@@ -1212,6 +1252,7 @@ impl Lower<'_, '_> {
             assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, column_within(q, name@, views(bounds@))) by {
                 let hold = faceted(q, name@, views(bounds@));
                 lemma_faceted(q, name@, views(bounds@));
+                lemma_facets(q, w, s, name@, views(bounds@), given);
                 assert(each_when(w, given, s, hold));
             }
         }

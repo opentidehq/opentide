@@ -304,11 +304,6 @@ fn answered<'a>(of: &'a Json, case: &'a Json) -> &'a Json {
     }
 }
 
-/// Whether a JSON value's text holds these words.
-fn says(of: &Json, words: &str) -> bool {
-    of.to_string().contains(words)
-}
-
 /// Whether a module calls the function.
 fn calls(module: &Json, function: &str) -> bool {
     any_object(module, &|o| o.get("call").is_some_and(|c| c == function))
