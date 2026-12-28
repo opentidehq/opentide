@@ -1598,17 +1598,15 @@ pub open spec fn finds(q: Asked, how: How, of: Expr, among: Seq<Written>) -> boo
 }
 
 /// Whether a list is a box: what only Elasticsearch says of `null` in a list, and of
-/// values that are not of the operator's kind.
+/// values that are not of the operator's kind. A condition in a list is computed as
+/// a value, which is not read.
 pub open spec fn boxed_list(q: Asked, whole: Expr, how: How, of: Expr, values: Seq<Expr>) -> bool
     decreases of, 1nat,
 {
-    let truths = forall|i: int|
-        0 <= i < values.len() ==> (#[trigger] values[i]).says == Says::Bool(true);
     ||| !takes(how, values)
-    ||| is_condition(of) && !settled(q, whole, of) && !(how is In && truths)
     ||| lists_null(values) && !(how is In) && !((how is Is || how is InFold) && !is_field(
         bare(q, of),
-    ))
+    ) && !is_condition(of))
 }
 
 /// A list beside what is known when the query is planned: `v`.
@@ -1649,12 +1647,6 @@ pub open spec fn listing(q: Asked, whole: Expr, c: Expr) -> Option<bool>
                 0 <= i < values@.len() ==> (#[trigger] values@[i]).says is Null {
                 // "With nothing else in it `not in` does not either."
                 None
-            } else if is_condition(*of) && !settled(q, whole, *of) {
-                // `(a == 1) in (true)`.
-                match answer(q, whole, *of) {
-                    Some(holds) => Some(holds != negated),
-                    None => None,
-                }
             } else if !mapped_in(q, *of) {
                 let v = if is_condition(*of) {
                     match answer(q, whole, *of) {
