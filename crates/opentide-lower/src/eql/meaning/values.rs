@@ -1809,6 +1809,11 @@ pub open spec fn empty_beside(patterns: Seq<Text>) -> bool {
 /// letter whose other case Lucene's reading does not write out.
 pub uninterp spec fn not_folded(patterns: Seq<Text>) -> bool;
 
+/// Each expression with its runs of operators made one.
+pub open spec fn each_squashed(patterns: Seq<Text>) -> Seq<Text> {
+    patterns.map_values(|p: Text| squashed(p, 0, 0))
+}
+
 /// Whether the module writes a box for some expressions, not all of every text: an
 /// empty one beside others; several that one text alone matches, for Elasticsearch
 /// reads them as one; one that Java reads otherwise; and `regex~` on a field that
@@ -1817,8 +1822,8 @@ pub uninterp spec fn not_folded(patterns: Seq<Text>) -> bool;
 pub open spec fn unsaid_regex(folded: bool, field: bool, patterns: Seq<Text>) -> bool {
     ||| empty_beside(patterns)
     ||| patterns.len() > 1 && one_text_in(union_of(patterns)) is Some
-    ||| !(patterns.len() == 1 && one_text_in(patterns[0]) is Some) && if field {
-        folded && not_folded(patterns.map_values(|p: Text| squashed(p, 0, 0)))
+    ||| patterns.len() > 0 && !(patterns.len() == 1 && one_text_in(patterns[0]) is Some) && if field {
+        folded && not_folded(each_squashed(patterns))
     } else {
         exists|i: int| 0 <= i < patterns.len() && java_differs(#[trigger] patterns[i])
     }
@@ -1984,7 +1989,7 @@ pub open spec fn index_regex(q: Asked, folded: bool, v: Value, patterns: Seq<Tex
 /// The same of an expression that more than one text matches, in which a run of
 /// operators is one.
 pub open spec fn index_expression(q: Asked, folded: bool, v: Value, patterns: Seq<Text>) -> bool {
-    let run = patterns.map_values(|p: Text| squashed(p, 0, 0));
+    let run = each_squashed(patterns);
     if matches_all(union_of(run)) {
         there(v)
     } else if exists|i: int|
