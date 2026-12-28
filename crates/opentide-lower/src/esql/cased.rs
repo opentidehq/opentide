@@ -7,8 +7,8 @@ use opentide_esql::reading::{Compare, Expr, Like, Says};
 
 #[cfg(verus_keep_ghost)]
 use super::cased_proof::{
-    agrees_cased, ascii_text, cased_said, casing_of, in_case_of, lemma_ascii_push,
-    lemma_cased_test, lemma_two_box,
+    agrees_cased, argument, ascii_text, cased_said, casing_of, in_case_of, lemma_ascii_push,
+    lemma_cased_test, lemma_reads_under, lemma_reads_under_step, lemma_two_box, reads_under,
 };
 use super::compared::test;
 #[cfg(verus_keep_ghost)]
@@ -56,11 +56,23 @@ impl Lower<'_> {
     /// What a call of `TO_LOWER` or `TO_UPPER` reads under every such call, and
     /// whether the outer one is the first: the engine compares that
     /// (`unwrapCase`).
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Some((read, lower)) => meaning::is_casing(*of) && casing_of(*of, lower) && reads_under(*of, *read),
+                None => !meaning::is_casing(*of),
+            },
+    )]
     pub(super) fn cased<'e>(&self, of: &'e Expr) -> Option<(&'e Expr, bool)> {
         let (mut read, lower) = self.casing(of)?;
+        proof! { lemma_reads_under(*of); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                reads_under(*of, *read),
+            decreases *read,
+        ))]
         while let Some((inner, _)) = self.casing(read) {
+            proof! { lemma_reads_under_step(*of, *read); }
             read = inner;
         }
         Some((read, lower))
@@ -68,14 +80,21 @@ impl Lower<'_> {
 
     /// The argument of a call of `TO_LOWER` or `TO_UPPER`, and whether it is the
     /// first.
-    // unproved(pending #5242)
     #[expect(clippy::unused_self, reason = "one of the conditions")]
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Some((x, lower)) => meaning::is_casing(*of) && casing_of(*of, lower)
+                    && *x == argument(*of),
+                None => !meaning::is_casing(*of),
+            },
+    )]
     fn casing<'e>(&self, of: &'e Expr) -> Option<(&'e Expr, bool)> {
+        proof! { reveal_strlit("to_lower"); reveal_strlit("to_upper"); assert("to_lower"@[3] != "to_upper"@[3]); }
         let Says::Call(call) = &of.says else {
             return None;
         };
-        if call.args.len() != 1 || call.is_quoted {
+        if call.args.len() != 1 || matches!(call.args[0].says, Says::Star | Says::Options) {
             return None;
         }
         let name = call.name.as_str();

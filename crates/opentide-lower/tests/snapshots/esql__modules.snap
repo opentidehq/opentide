@@ -1841,6 +1841,10 @@ FROM rv | WHERE TO_LOWER(s) == "k" OR TO_LOWER(s) == "k" | KEEP id
 FROM rv | WHERE TO_UPPER(TO_LOWER(s)) == "K" | KEEP id
 {"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[47,54],"input":{"at":[10,44],"input":{"at":[0,7],"name":"rv","node":"source"},"node":"filter","where":{"at":[16,44],"case":"ascii","elements":"single","missing":"unknown","op":"eq","test":{"at":[34,35],"field":"s"},"values":[{"const":"K"}]}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
 
+## a casing whose name is in backquotes is a casing
+FROM rv | WHERE `to_lower`(s) == "k" | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[39,46],"input":{"at":[10,36],"input":{"at":[0,7],"name":"rv","node":"source"},"node":"filter","where":{"at":[16,36],"case":"ascii","elements":"single","missing":"unknown","op":"eq","test":{"at":[27,28],"field":"s"},"values":[{"const":"k"}]}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
 ## FROM rv | EVAL z = NOT (n==1 AND n IN (2,3)) | KEEP id, z
 FROM rv | EVAL z = NOT (n==1 AND n IN (2,3)) | KEEP id, z
 {"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[47,57],"input":{"at":[10,44],"input":{"at":[0,7],"name":"rv","node":"source"},"node":"map","set":[["z",{"at":[19,44],"bool":{"at":[19,44],"not":{"all":[{"at":[24,28],"elements":"single","missing":"unknown","op":"eq","test":{"at":[24,25],"field":"n"},"values":[{"at":[27,28],"const":1}]},{"at":[33,43],"elements":"single","missing":"unknown","op":"eq","test":{"at":[33,34],"field":"n"},"values":[{"at":[39,40],"const":2},{"at":[41,42],"const":3}]}],"at":[24,43]}}}]]},"keep":["id","z"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}

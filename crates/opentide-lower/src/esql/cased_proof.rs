@@ -42,6 +42,8 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::compared_proof::{compared_to, lemma_any_one, lemma_one_twice, unlisted};
 #[cfg(verus_keep_ghost)]
+use super::fits::{everywhere, written_only};
+#[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
 #[cfg(verus_keep_ghost)]
 use super::texts_proof::lemma_text_worth;
@@ -313,6 +315,63 @@ proof fn lemma_folded_says(
     }
     lemma_one_twice(v);
     assert(out == meaning::alike(q, v, s));
+}
+
+/// What a call of one argument is given.
+pub(super) open spec fn argument(of: Expr) -> Expr {
+    match of.says {
+        Says::Call(c) => c.args@[0],
+        _ => of,
+    }
+}
+
+/// Whether `read` is what is under the casings of `of`: the value they are the
+/// casing of, a value itself, and a part of `of`.
+pub(super) open spec fn reads_under(of: Expr, read: Expr) -> bool {
+    &&& forall|q: Asked| #[trigger] meaning::uncased(q, of) == meaning::uncased(q, read)
+    &&& forall|f: spec_fn(Expr) -> bool|
+        #[trigger] everywhere(of, f) ==> everywhere(read, f)
+    &&& !written_only(read)
+}
+
+/// A call of `TO_LOWER` or `TO_UPPER` reads its argument.
+pub(super) proof fn lemma_reads_under(of: Expr)
+    requires
+        meaning::is_casing(of),
+    ensures
+        reads_under(of, argument(of)),
+{
+    assert forall|q: Asked| #[trigger] meaning::uncased(q, of) == meaning::uncased(
+        q,
+        argument(of),
+    ) by {}
+    assert forall|f: spec_fn(Expr) -> bool| #[trigger] everywhere(of, f) implies everywhere(
+        argument(of),
+        f,
+    ) by {
+        assert(of.says matches Says::Call(c) && c.args@.len() == 1 && c.args@[0] == argument(of));
+    }
+}
+
+/// The same one call further in.
+pub(super) proof fn lemma_reads_under_step(of: Expr, read: Expr)
+    requires
+        reads_under(of, read),
+        meaning::is_casing(read),
+    ensures
+        reads_under(of, argument(read)),
+{
+    lemma_reads_under(read);
+    let next = argument(read);
+    assert forall|q: Asked| #[trigger] meaning::uncased(q, of) == meaning::uncased(q, next) by {
+        assert(meaning::uncased(q, of) == meaning::uncased(q, read));
+    }
+    assert forall|f: spec_fn(Expr) -> bool| #[trigger] everywhere(of, f) implies everywhere(
+        next,
+        f,
+    ) by {
+        assert(everywhere(read, f));
+    }
 }
 
 } // verus!

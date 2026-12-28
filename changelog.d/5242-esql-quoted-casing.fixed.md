@@ -1,0 +1,1 @@
+- **ES|QL reads `` `to_lower`(s) `` as `TO_LOWER(s)`** ([#5242](https://github.com/opentidehq/opentide/issues/5242)). A casing whose name is in backquotes was computed, so a letter past ASCII, such as the Kelvin sign, could match where Elasticsearch does not.
