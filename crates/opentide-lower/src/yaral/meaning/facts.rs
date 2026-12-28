@@ -19,7 +19,7 @@ use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Value, column, key, one, value_at};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::words::Quotient;
+use opentide_semantics::words::{Case, Quotient};
 #[cfg(verus_keep_ghost)]
 use opentide_yaral::reading::{Call, Kind, Least, Operator, Part, Path, Sign, Within};
 use vstd::prelude::*;
@@ -92,8 +92,8 @@ proof fn lemma_field_to_text(
         sign == Sign::Eq || sign == Sign::Ne,
     ensures
         ({
-            let folded = ignores_case(q, nocase, path_type(q, path), Typing::Unknown);
-            let same = equal(q, field_value(q, path), Value::Str(text), folded);
+            let case = case_of_sides(q, nocase, path_type(q, path), Typing::Unknown);
+            let same = equal(field_value(q, path), Value::Str(text), case);
             holds(q, part, 0) == (if sign == Sign::Eq {
                 same
             } else {
@@ -335,12 +335,12 @@ proof fn nocase_does_not_fold_an_enum(q: Asked, names: Seq<Seq<char>>)
     requires
         !q.search,
     ensures
-        !ignores_case(q, true, Typing::Enum(names), Typing::Unknown),
+        case_of_sides(q, true, Typing::Enum(names), Typing::Unknown) == Case::Exact,
         !equal(
             q,
             Value::Str(seq!['A']),
             Value::Str(seq!['a']),
-            ignores_case(q, true, Typing::Enum(names), Typing::Unknown),
+            case_of_sides(q, true, Typing::Enum(names), Typing::Unknown),
         ),
 {
     assert(seq!['A'][0] != seq!['a'][0]);
@@ -367,7 +367,7 @@ proof fn absent_entity_type_is_none_of_them(q: Asked, names: Seq<Seq<char>>, ass
         !unspecified(names[0]),
     ensures
         zero(q, Typing::Enum(names)) == Value::Missing,
-        !equal(q, zero(q, Typing::Enum(names)), Value::Str(asset), false),
+        !equal(zero(q, Typing::Enum(names)), Value::Str(asset), Case::Exact),
 {
 }
 
@@ -504,9 +504,9 @@ proof fn lemma_each(
         }),
         forall|element: Value| #[trigger]
             atom(q, part, 0, Some(element)) == (if sign == Sign::Eq {
-                equal(q, element, Value::Str(text), false)
+                equal(element, Value::Str(text), Case::Exact)
             } else {
-                !equal(q, element, Value::Str(text), false)
+                !equal(element, Value::Str(text), Case::Exact)
             }),
 {
     reveal_with_fuel(holds, 3);
@@ -521,9 +521,9 @@ proof fn lemma_each(
     assert(holds(q, part, 0) == tested(q, part, 0));
     assert forall|element: Value| #[trigger]
         atom(q, part, 0, Some(element)) == (if sign == Sign::Eq {
-            equal(q, element, Value::Str(text), false)
+            equal(element, Value::Str(text), Case::Exact)
         } else {
-            !equal(q, element, Value::Str(text), false)
+            !equal(element, Value::Str(text), Case::Exact)
         }) by {
         assert(value_in(q, each, 1, Some(element)) == leaf(q, each, 1, Some(element)));
         assert(value_in(q, other, 1, Some(element)) == leaf(q, other, 1, Some(element)));
@@ -700,10 +700,9 @@ proof fn a_regex_and_its_negation(
         path_type(q, path) == Typing::Text,
     ensures
         other.is matches Kind::Regex(pattern) && holds(q, part, 0) == found_in(
-            q,
             pattern@,
             field_value(q, path),
-            false,
+            Case::Exact,
         ),
         holds(q, differ, 0) == !holds(q, part, 0),
 {
@@ -732,7 +731,7 @@ proof fn lemma_in(q: Asked, part: Part, field: Part, path: Path, within: Within,
         path_type(q, path) == Typing::Text,
         list.is is List,
     ensures
-        found_among(q, within, one(field_value(q, path)), list.is, false) matches Some(found)
+        found_among(q, within, one(field_value(q, path)), list.is, Case::Exact) matches Some(found)
             && holds(q, part, 0) == found,
 {
     reveal_with_fuel(holds, 3);
@@ -774,7 +773,7 @@ proof fn in_a_list_by_its_kind(
         list.is matches Kind::List(name) && {
             let row = value_at((q.env.references)(name@)[0], "value"@);
             &&& row == Value::Str(text) ==> holds(q, plain, 0)
-            &&& holds(q, pattern, 0) == found_in(q, text_of(row), Value::Str(text), false)
+            &&& holds(q, pattern, 0) == found_in(text_of(row), Value::Str(text), Case::Exact)
             &&& holds(q, network, 0) == (in_network(Value::Str(text), row) == Truth::True)
         },
 {
@@ -934,17 +933,15 @@ proof fn a_group_is_known_by_its_fields(a: Call, b: Call)
 
 // ----- Search, grouped fields, functions, limits -----
 /// "Search ignores case by default, and a setting of the screen changes it"
-/// (profile): a search's comparison folds where the setting says so, and a
-/// rule's never does.
-proof fn only_a_search_ignores_case_by_setting(q: Asked)
+/// (profile). A search that ignores case folds all of Unicode, whatever
+/// `case_folding` picks; a written `nocase` wins and folds as `case_folding`
+/// says; a rule keeps the case.
+proof fn a_search_folds_all_of_unicode(q: Asked)
     ensures
-        !q.search ==> !ignores_case(q, false, Typing::Text, Typing::Text),
-        q.search && !q.grouped && crate::told::second(q.env, "yaral:search_case"@) ==> ignores_case(
-            q,
-            false,
-            Typing::Text,
-            Typing::Text,
-        ),
+        !q.search ==> case_of_sides(q, false, Typing::Text, Typing::Text) == Case::Exact,
+        q.search && !q.grouped && crate::told::second(q.env, "yaral:search_case"@)
+            ==> case_of_sides(q, false, Typing::Text, Typing::Text) == Case::Simple,
+        case_of_sides(q, true, Typing::Text, Typing::Text) == folding(q),
 {
 }
 
@@ -954,9 +951,9 @@ proof fn one_field_of_a_group_is_enough(q: Asked, names: Seq<Seq<char>>, found: 
     requires
         names.len() > 1,
         grouped_list(q, names[1]) == seq![found],
-        equal(q, found, found, false),
+        equal(found, found, Case::Exact),
     ensures
-        grouped_holds(q, names, found, false, false),
+        grouped_holds(q, names, found, false, Case::Exact),
 {
     assert(grouped_list(q, names[1])[0] == found);
 }

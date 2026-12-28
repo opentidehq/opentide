@@ -60,6 +60,21 @@ pub open spec fn search_ignores(q: Asked) -> bool {
     q.search && !q.grouped && crate::told::second(q.env, "yaral:search_case"@)
 }
 
+/// The letter case that a comparison of texts goes by. A written `nocase` wins
+/// over a search's setting and folds as `case_folding` says. Without it, a
+/// search that ignores case does so in all of Unicode, whatever `case_folding`
+/// picks (profile, open `search_case`: exact, or ignoring case in all of
+/// Unicode); else the case is kept.
+pub open spec fn letter_case(q: Asked, nocase: bool) -> Case {
+    if nocase {
+        folding(q)
+    } else if search_ignores(q) {
+        Case::Simple
+    } else {
+        Case::Exact
+    }
+}
+
 /// A value as the text a function of texts takes; none where it has none.
 pub open spec fn text_of(value: Value) -> Text {
     match as_text(value) {
@@ -90,19 +105,16 @@ pub open spec fn text_or(args: Seq<Value>, at: int, default: Text) -> Text {
 /// first line of the UDM field. To enforce full UDM field matching, add a (?s)
 /// to the regular expression": that is what RE2's `.` does, which stops at a
 /// newline unless `(?s)` is on, so `.*` ends with the line. A pattern without a
-/// `.` is found in any line.
-pub open spec fn found_in(q: Asked, pattern: Text, value: Value, ignoring_case: bool) -> bool {
+/// `.` is found in any line. The letter case is [`letter_case`]'s: a written
+/// `nocase` wins over a search's setting.
+pub open spec fn found_in(pattern: Text, value: Value, case: Case) -> bool {
     match one(value) {
         Value::Str(text) => {
             let found = regex_matches(
                 Dialect::Re2,
                 pattern,
                 Seq::empty(),
-                if ignoring_case {
-                    folding(q)
-                } else {
-                    Case::Exact
-                },
+                case,
                 Asks::Part,
                 text,
             );
@@ -728,15 +740,15 @@ pub open spec fn tests_text(name: Text) -> bool {
         || name == "arrays.contains"@
 }
 
-/// A value with its texts folded.
-pub open spec fn folded(q: Asked, value: Value) -> Value {
+/// A value with its texts folded as a search that ignores case folds them.
+pub open spec fn folded(value: Value) -> Value {
     match value {
-        Value::Str(text) => Value::Str(fold(folding(q), text)),
+        Value::Str(text) => Value::Str(fold(Case::Simple, text)),
         Value::List(items) => Value::List(
             items.map_values(
                 |v: Value|
                     match v {
-                        Value::Str(text) => Value::Str(fold(folding(q), text)),
+                        Value::Str(text) => Value::Str(fold(Case::Simple, text)),
                         _ => v,
                     },
             ),
@@ -756,7 +768,7 @@ pub open spec fn call_value(q: Asked, call: Call, args: Seq<Value>, unknown: Val
         let pattern = text_or(args, 1, Seq::empty());
         match defined(name) {
             Some(Defined::Test(row)) => if call.nocase || search_ignores(q) {
-                Value::Bool(found_in(q, pattern, argument(args, 0), true))
+                Value::Bool(found_in(pattern, argument(args, 0), letter_case(q, call.nocase)))
             } else {
                 let subject = match argument(args, 0) {
                     Value::Str(text) => Value::Str(text),
@@ -775,7 +787,7 @@ pub open spec fn call_value(q: Asked, call: Call, args: Seq<Value>, unknown: Val
             Some(Defined::Value(row)) => row_value(q.env, q.own, q.now, row, args),
             Some(Defined::Test(row)) => {
                 let given = if search_ignores(q) && tests_text(name) {
-                    args.map_values(|v: Value| folded(q, v))
+                    args.map_values(|v: Value| folded(v))
                 } else {
                     args
                 };

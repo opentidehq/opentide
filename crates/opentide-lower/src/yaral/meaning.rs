@@ -20,7 +20,7 @@ use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Order, Text, Value, key, keys, one, rank, value_at};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::words::{Quotient, Whole};
+use opentide_semantics::words::{Case, Quotient, Whole};
 #[cfg(verus_keep_ghost)]
 use opentide_yaral::reading::{Call, Kind, Least, Operator, Part, Path, Sign, Within};
 #[cfg(verus_keep_ghost)]
@@ -35,7 +35,7 @@ use fields::{
     zero,
 };
 #[cfg(verus_keep_ghost)]
-use functions::{call_value, folding, found_in, search_ignores, text_of};
+use functions::{call_value, found_in, letter_case, text_of};
 
 pub mod asked;
 pub mod facts;
@@ -265,21 +265,27 @@ pub open spec fn typing(q: Asked, part: Part) -> Typing {
     }
 }
 
-/// Whether a comparison of two sides ignores letter case: "`nocase` ignores case
+/// The letter case that a comparison of two sides goes by: "`nocase` ignores case
 /// in a string or regular expression comparison and not in an enum comparison";
-/// a search ignores it by its own setting (profile, "letter case").
-pub open spec fn ignores_case(q: Asked, nocase: bool, a: Typing, b: Typing) -> bool {
-    !(a is Enum) && !(b is Enum) && (nocase || search_ignores(q))
+/// a search ignores it by its own setting (profile, "letter case"). See
+/// [`letter_case`].
+pub open spec fn case_of_sides(q: Asked, nocase: bool, a: Typing, b: Typing) -> Case {
+    if a is Enum || b is Enum {
+        Case::Exact
+    } else {
+        letter_case(q, nocase)
+    }
 }
 
 /// `=` of two values: the whole value (profile, "words"). What is missing equals
-/// nothing.
-pub open spec fn equal(q: Asked, a: Value, b: Value, ignoring_case: bool) -> bool {
+/// nothing. Texts are folded by the case given: a written `nocase` wins over a
+/// search's setting ([`letter_case`]).
+pub open spec fn equal(a: Value, b: Value, case: Case) -> bool {
     let (a, b) = (one(a), one(b));
     if a is Missing || b is Missing {
         false
-    } else if ignoring_case && a is Str && b is Str {
-        fold(folding(q), a->Str_0) == fold(folding(q), b->Str_0)
+    } else if a is Str && b is Str {
+        fold(case, a->Str_0) == fold(case, b->Str_0)
     } else {
         key(a) == key(b)
     }
@@ -323,15 +329,14 @@ pub open spec fn instant(bound: Value, text: Value) -> Value {
 
 /// Whether a value is in one value of a list, as `in` compares.
 pub open spec fn member(
-    q: Asked,
     within: Within,
     value: Value,
     of: Value,
-    ignoring_case: bool,
+    case: Case,
 ) -> bool {
     match within {
-        Within::Plain => equal(q, value, of, ignoring_case),
-        Within::Regex => found_in(q, text_of(of), value, ignoring_case),
+        Within::Plain => equal(value, of, case),
+        Within::Regex => found_in(text_of(of), value, case),
         Within::Cidr => in_network(value, of) == Truth::True,
     }
 }
@@ -360,27 +365,25 @@ pub open spec fn found_among(
     within: Within,
     value: Value,
     among: Kind,
-    ignoring_case: bool,
+    case: Case,
 ) -> Option<bool> {
     match among {
         Kind::List(name) => Some(
             exists|i: int|
                 0 <= i < (q.env.references)(name@).len() && member(
-                    q,
                     within,
                     value,
                     value_at(#[trigger] (q.env.references)(name@)[i], "value"@),
-                    ignoring_case,
+                    case,
                 ),
         ),
         Kind::Column(table, column) => Some(
             exists|i: int|
                 0 <= i < (q.env.references)(table@).len() && member(
-                    q,
                     column_within(q, within),
                     value,
                     value_at(#[trigger] (q.env.references)(table@)[i], column@),
-                    ignoring_case,
+                    case,
                 ),
         ),
         _ => None,
@@ -411,13 +414,13 @@ pub open spec fn grouped_holds(
     names: Seq<Text>,
     other: Value,
     pattern: bool,
-    ignoring_case: bool,
+    case: Case,
 ) -> bool {
     exists|i: int, j: int|
         0 <= i < names.len() && 0 <= j < grouped_list(q, names[i]).len() && if pattern {
-            found_in(q, text_of(other), #[trigger] grouped_list(q, names[i])[j], ignoring_case)
+            found_in(text_of(other), #[trigger] grouped_list(q, names[i])[j], case)
         } else {
-            equal(q, grouped_list(q, names[i])[j], other, ignoring_case)
+            equal(grouped_list(q, names[i])[j], other, case)
         }
 }
 
@@ -590,7 +593,7 @@ pub open spec fn atom(q: Asked, part: Part, depth: nat, bound: Option<Value>) ->
                     names,
                     other,
                     a.is is Regex || b.is is Regex,
-                    nocase || search_ignores(q),
+                    letter_case(q, nocase),
                 );
                 if sign == Sign::Eq {
                     found
@@ -605,13 +608,13 @@ pub open spec fn atom(q: Asked, part: Part, depth: nat, bound: Option<Value>) ->
                 let x = value_in(q, *a, depth + 1, bound);
                 let y = value_in(q, *b, depth + 1, bound);
                 let types = (typing(q, *a), typing(q, *b));
-                let folded = ignores_case(q, nocase, types.0, types.1);
+                let case = case_of_sides(q, nocase, types.0, types.1);
                 if a.is is Regex || b.is is Regex {
                     // "`!=` is `not =`, so it holds where the value is missing."
                     let found = if b.is is Regex {
-                        found_in(q, text_of(y), x, folded)
+                        found_in(text_of(y), x, case)
                     } else {
-                        found_in(q, text_of(x), y, folded)
+                        found_in(text_of(x), y, case)
                     };
                     if sign == Sign::Eq {
                         found
@@ -632,9 +635,9 @@ pub open spec fn atom(q: Asked, part: Part, depth: nat, bound: Option<Value>) ->
                         y
                     };
                     if sign == Sign::Eq {
-                        equal(q, left, right, folded)
+                        equal(left, right, case)
                     } else if sign == Sign::Ne {
-                        !equal(q, left, right, folded)
+                        !equal(left, right, case)
                     } else if types.0 is Enum || types.1 is Enum {
                         // The profile's box "enum order".
                         box_holds(q, part)
@@ -651,7 +654,7 @@ pub open spec fn atom(q: Asked, part: Part, depth: nat, bound: Option<Value>) ->
                     within,
                     #[trigger] grouped_list(q, names[i])[j],
                     b.is,
-                    nocase || search_ignores(q),
+                    letter_case(q, nocase),
                 ) == Some(true),
             None => if is_boolean(a.is) {
                 box_holds(q, part)
@@ -662,7 +665,7 @@ pub open spec fn atom(q: Asked, part: Part, depth: nat, bound: Option<Value>) ->
                     within,
                     x,
                     b.is,
-                    ignores_case(q, nocase, typing(q, *a), Typing::Unknown),
+                    case_of_sides(q, nocase, typing(q, *a), Typing::Unknown),
                 ) {
                     Some(found) => found,
                     None => box_holds(q, part),
