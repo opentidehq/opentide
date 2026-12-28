@@ -20,7 +20,7 @@ use super::{On, field, plain as as_splunk_has, whole_row, zone_of};
 #[cfg(verus_keep_ghost)]
 use crate::glob::{self, Part};
 #[cfg(verus_keep_ghost)]
-use crate::told::{says_so, there};
+use crate::told::{answer, says_so, there};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::address::read_network;
 #[cfg(verus_keep_ghost)]
@@ -33,8 +33,7 @@ use opentide_semantics::number::{is_finite, number, real_times};
 use opentide_semantics::test::in_network;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{
-    civil, contains, day_number, digits_value, fold, has_word, leading, month_days, read_fraction,
-    read_number, words,
+    civil, contains, day_number, digits_value, fold, has_word, leading, read_number, words,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::{Truth, not};
@@ -43,7 +42,7 @@ use opentide_semantics::value::{Order, Record, Text, Value, key, keys, listed, o
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Case, WordPart};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::zone::shown_at;
+use opentide_semantics::zone::{ahead, shown_at};
 use vstd::prelude::*;
 
 verus! {
@@ -71,123 +70,6 @@ pub(in crate::spl) open spec fn macro_box(on: On, of: plain::Called, more: Seq<V
 /// "A macro that nobody gave" may stand for any terms.
 pub(in crate::spl) open spec fn macro_says(on: On, of: plain::Called) -> bool {
     macro_box(on, of, Seq::empty())
-}
-
-// ---- What tells one box from another
-/// A macro's call as a box is given it.
-pub(in crate::spl) open spec fn call_shown(of: plain::Called) -> Value {
-    Value::List(
-        seq![
-            Value::Str(of.name@),
-            match of.given {
-                Some(given) => Value::Str(given@),
-                None => Value::Missing,
-            },
-        ],
-    )
-}
-
-/// Where a part is written, for one whose text the tree does not have.
-pub(in crate::spl) open spec fn place(at: plain::At) -> Value {
-    Value::List(seq![Value::Int(at.span.start as int), Value::Int(at.span.end as int)])
-}
-
-/// One value of the list of `IN` as a box is given it.
-pub(in crate::spl) open spec fn given_shown(value: plain::Given, at: plain::At) -> Value {
-    match value {
-        plain::Given::Written(w) => Value::Str(w@),
-        plain::Given::Macro(called) => call_shown(called),
-        plain::Given::Unread(written) => Value::Str(written@),
-        plain::Given::List => place(at),
-    }
-}
-
-/// A whole `IN` as a box is given it: its field and its values, or its place where a
-/// macro stands for the list.
-pub(in crate::spl) open spec fn among_shown(of: plain::Among, at: plain::At) -> Value {
-    Value::List(
-        seq![
-            match of.field {
-                Some(name) => Value::Str(name@),
-                None => Value::Missing,
-            },
-            match of.values {
-                Some(values) => Value::List(
-                    Seq::new(values@.len(), |i: int| given_shown(values@[i].0, values@[i].1)),
-                ),
-                None => place(at),
-            },
-        ],
-    )
-}
-
-/// What a condition says, as a box of a whole search is given it.
-pub(in crate::spl) open spec fn condition_shown(of: plain::Asked) -> Value
-    decreases of,
-{
-    match of.asks {
-        plain::Asks::All(parts) => Value::List(
-            seq![
-                Value::Str("AND"@),
-                Value::List(
-                    Seq::new(
-                        parts@.len(),
-                        |i: int|
-                            if 0 <= i < parts@.len() {
-                                condition_shown(parts@[i])
-                            } else {
-                                Value::Missing
-                            },
-                    ),
-                ),
-            ],
-        ),
-        plain::Asks::Any(parts) => Value::List(
-            seq![
-                Value::Str("OR"@),
-                Value::List(
-                    Seq::new(
-                        parts@.len(),
-                        |i: int|
-                            if 0 <= i < parts@.len() {
-                                condition_shown(parts@[i])
-                            } else {
-                                Value::Missing
-                            },
-                    ),
-                ),
-            ],
-        ),
-        plain::Asks::Not(part) => Value::List(seq![Value::Str("NOT"@), condition_shown(*part)]),
-        plain::Asks::Compare(c) => Value::Str(c.text@),
-        plain::Asks::Among(a) => among_shown(a, of.at),
-        plain::Asks::Word(written) => Value::Str(written@),
-        plain::Asks::Directive(d) => Value::Str(d.text@),
-        plain::Asks::Macro(called) => call_shown(called),
-        plain::Asks::Rows(_, written) => Value::Str(written@),
-        plain::Asks::Unread(written) => Value::Str(written@),
-    }
-}
-
-/// A search as a box of it is given it: the words of its window, and its condition.
-pub(in crate::spl) open spec fn search_shown(of: plain::Search) -> Value {
-    Value::List(
-        seq![
-            Value::List(
-                Seq::new(
-                    of.times@.len(),
-                    |i: int|
-                        Value::List(
-                            seq![Value::Str(of.times@[i].word@), Value::Str(of.times@[i].value@)],
-                        ),
-                ),
-            ),
-            match of.terms {
-                Some(terms) => condition_shown(terms),
-                None => Value::Missing,
-            },
-        ],
-    )
 }
 
 // ---- What a text of the search says
@@ -904,9 +786,49 @@ pub(in crate::spl) open spec fn later_holds(on: On, of: plain::Asked) -> bool {
 }
 
 // ---- The window
+// The window of `_time` is two values, `window_from` and `window_to`: each a time,
+// `Missing` where it is not set, or what Splunk answers. An event is in it when its
+// time is at `from` or after and before `to`. Both are `Missing` only where the search
+// sets no window: then the run's own window holds.
 /// A second in nanoseconds.
 pub open spec fn nanos() -> int {
     1_000_000_000
+}
+
+/// An instant cut back to its second. An offset has no fraction of a second in Splunk
+/// (#5244, measured: `-1h` is whole), and neither has `now` when it is written.
+pub open spec fn to_second(at: int) -> int {
+    at - at % nanos()
+}
+
+/// A named premise: the run starts at a whole second. Then `-1h` is an hour before
+/// the start, and `latest=now` is the start.
+pub open spec fn whole_run(on: On) -> bool {
+    on.now % nanos() == 0
+}
+
+/// Such a run's start is its own whole second.
+pub proof fn lemma_whole_run(on: On)
+    requires
+        whole_run(on),
+    ensures
+        to_second(on.now) == on.now,
+{
+}
+
+/// How far the user's clocks are ahead of UTC at an instant.
+pub open spec fn ahead_at(on: On, at: int) -> int {
+    ahead(zone_of(on), at / nanos())
+}
+
+/// A named premise: the user's clocks do not change between two instants. A day is
+/// then 24 hours.
+pub open spec fn steady(on: On, one: int, other: int) -> bool {
+    forall|at: int|
+        one <= at <= other || other <= at <= one ==> #[trigger] ahead_at(on, at) == ahead_at(
+            on,
+            one,
+        )
 }
 
 /// What a unit of a time modifier moves.
@@ -919,8 +841,8 @@ pub ghost enum Unit {
     Months(int),
 }
 
-/// The units and their spellings (page "Time modifiers"). Those below a second are
-/// for metrics alone and are not read here.
+/// The units that are read, and their spellings (page "Time modifiers"). Quarters,
+/// days of the week and what is below a second are Splunk's to say.
 pub open spec fn unit(s: Text) -> Option<Unit> {
     if s == "s"@ || s == "sec"@ || s == "secs"@ || s == "second"@ || s == "seconds"@ {
         Some(Unit::Fixed(nanos()))
@@ -934,8 +856,6 @@ pub open spec fn unit(s: Text) -> Option<Unit> {
         Some(Unit::Days(7))
     } else if s == "mon"@ || s == "month"@ || s == "months"@ {
         Some(Unit::Months(1))
-    } else if s == "q"@ || s == "qtr"@ || s == "qtrs"@ || s == "quarter"@ || s == "quarters"@ {
-        Some(Unit::Months(3))
     } else if s == "y"@ || s == "yr"@ || s == "yrs"@ || s == "year"@ || s == "years"@ {
         Some(Unit::Months(12))
     } else {
@@ -943,81 +863,68 @@ pub open spec fn unit(s: Text) -> Option<Unit> {
     }
 }
 
-/// The instant at which the user's clocks show a second of a day.
-pub open spec fn on_the_clock(zone: Text, day: int, second: int, nano: int) -> int {
-    shown_at(zone, day * 86400 + second) * nanos() + nano
+/// The instant at which the user's clocks show the start of a day.
+pub open spec fn midnight(zone: Text, day: int) -> int {
+    shown_at(zone, day * 86400) * nanos()
 }
 
-/// An instant moved by so many units. "`-1d` is a day of the calendar" (profile,
-/// "time"): the clocks show the same time on another day. No page says what a month
-/// after 31 January is, so a day that the other month lacks is none here.
-pub open spec fn moved(zone: Text, at: int, by: Unit, many: int) -> Option<int> {
-    let c = civil(zone, at);
-    let day = day_number(c.year, c.month, c.day);
+/// An instant moved by so many of a unit. Days are 24 hours where the clocks do not
+/// change on the way. Where they do, "`-1d` is a day of the calendar" (profile,
+/// "time"): the clocks show the same time on the other day. Months are Splunk's to
+/// say.
+pub open spec fn moved(on: On, at: int, by: Unit, many: int) -> Option<int> {
     match by {
         Unit::Fixed(size) => Some(at + many * size),
-        Unit::Days(size) => Some(on_the_clock(zone, day + many * size, c.second, c.nano)),
-        Unit::Months(size) => {
-            let months = c.year * 12 + (c.month - 1) + many * size;
-            let (year, month) = (months / 12, months % 12 + 1);
-            if c.day <= month_days(year, month) {
-                Some(on_the_clock(zone, day_number(year, month, c.day), c.second, c.nano))
+        Unit::Days(size) => {
+            let to = at + many * size * 86400 * nanos();
+            let c = civil(zone_of(on), at);
+            let day = day_number(c.year, c.month, c.day) + many * size;
+            if steady(on, at, to) {
+                Some(to)
             } else {
-                None
+                Some(shown_at(zone_of(on), day * 86400 + c.second) * nanos() + c.nano)
             }
         },
-    }
-}
-
-/// The day of the week that `@w0` to `@w7` name; 0 and 7 are Sunday, as `@w` is.
-pub open spec fn weekday(s: Text) -> Option<int> {
-    if s == "w"@ || s == "week"@ || s == "weeks"@ || s == "w0"@ || s == "w7"@ {
-        Some(0int)
-    } else if s == "w1"@ {
-        Some(1int)
-    } else if s == "w2"@ {
-        Some(2int)
-    } else if s == "w3"@ {
-        Some(3int)
-    } else if s == "w4"@ {
-        Some(4int)
-    } else if s == "w5"@ {
-        Some(5int)
-    } else if s == "w6"@ {
-        Some(6int)
-    } else {
-        None
+        Unit::Months(_) => None,
     }
 }
 
 /// An instant cut back to the start of a unit: "snapping rounds backward" (page "Time
-/// modifiers"). "Spans up to hours are cut from the epoch; days, months and years
-/// where the user is" (profile, "time").
+/// modifiers"). Seconds, minutes and hours are cut from the epoch, also for a user
+/// whose clocks are half an hour off; days, months and years on the user's clocks
+/// (#5244, measured). A snap to a week or a quarter is Splunk's to say.
 pub open spec fn snapped(zone: Text, at: int, to: Text) -> Option<int> {
     let c = civil(zone, at);
-    let day = day_number(c.year, c.month, c.day);
-    if weekday(to) is Some {
-        // Day 0 of the epoch was a Thursday.
-        let back = (day + 4 - weekday(to)->0) % 7;
-        Some(on_the_clock(zone, day - back, 0, 0))
-    } else {
-        match unit(to) {
-            // not measured: `@h` and `@m` where the zone is a half hour off.
-            Some(Unit::Fixed(size)) => Some(at - at % size),
-            Some(Unit::Days(_)) => Some(on_the_clock(zone, day, 0, 0)),
-            Some(Unit::Months(size)) => {
-                let month = c.month - (c.month - 1) % size;
-                Some(on_the_clock(zone, day_number(c.year, month, 1), 0, 0))
-            },
-            None => None,
-        }
+    match unit(to) {
+        Some(Unit::Fixed(size)) => Some(at - at % size),
+        Some(Unit::Days(size)) => if size == 1 {
+            Some(midnight(zone, day_number(c.year, c.month, c.day)))
+        } else {
+            None
+        },
+        Some(Unit::Months(size)) => Some(
+            midnight(zone, day_number(c.year, c.month - (c.month - 1) % size, 1)),
+        ),
+        None => None,
     }
 }
 
-/// A relative time from an instant: offsets (`-5d`, `-h` for one hour) and one snap
-/// (`@d`), read from the left, so that "the offset is applied first, then the snap",
-/// and `@d-2h` moves after it (page "Time modifiers").
-pub open spec fn relative(zone: Text, s: Text, at: int, has_snap: bool) -> Option<int>
+/// How many small letters stand at the start of a text.
+pub open spec fn run(s: Text) -> nat
+    decreases s.len(),
+{
+    if s.len() > 0 && 'a' <= s[0] && s[0] <= 'z' {
+        1 + run(s.skip(1))
+    } else {
+        0
+    }
+}
+
+/// A relative time from an instant: offsets, each a sign, an amount and a unit
+/// (`-5d`, and `-h` for one hour), and one snap (`@d`), read from the left, so that
+/// "the offset is applied first, then the snap", and `@d-2h` moves after it (page
+/// "Time modifiers").
+pub open spec fn relative(on: On, s: Text, at: int, has_snap: bool) -> Option<int>
     decreases s.len(),
 {
     if s.len() == 0 {
@@ -1033,19 +940,15 @@ pub open spec fn relative(zone: Text, s: Text, at: int, has_snap: bool) -> Optio
         let length = run(body.skip(digits)) as int;
         let name = body.skip(digits).take(length);
         let rest = body.skip(digits + length);
+        let signed = if s[0] == '-' {
+            -many
+        } else {
+            many
+        };
         match unit(name) {
-            Some(by) => match moved(
-                zone,
-                at,
-                by,
-                if s[0] == '-' {
-                    -many
-                } else {
-                    many
-                },
-            ) {
+            Some(by) => match moved(on, at, by, signed) {
                 Some(next) => if rest.len() < s.len() {
-                    relative(zone, rest, next, has_snap)
+                    relative(on, rest, next, has_snap)
                 } else {
                     None
                 },
@@ -1055,18 +958,11 @@ pub open spec fn relative(zone: Text, s: Text, at: int, has_snap: bool) -> Optio
         }
     } else if s[0] == '@' && !has_snap {
         let body = s.skip(1);
-        let letters_long = run(body) as int;
-        // `w1` has a digit in its name.
-        let length = if body.take(letters_long) == "w"@ && letters_long < body.len() && '0'
-            <= body[letters_long] && body[letters_long] <= '9' {
-            letters_long + 1
-        } else {
-            letters_long
-        };
+        let length = run(body) as int;
         let rest = body.skip(length);
-        match snapped(zone, at, body.take(length)) {
+        match snapped(zone_of(on), at, body.take(length)) {
             Some(next) => if rest.len() < s.len() {
-                relative(zone, rest, next, true)
+                relative(on, rest, next, true)
             } else {
                 None
             },
@@ -1074,34 +970,6 @@ pub open spec fn relative(zone: Text, s: Text, at: int, has_snap: bool) -> Optio
         }
     } else {
         None
-    }
-}
-
-/// How many small letters stand at the start of a text.
-pub open spec fn run(s: Text) -> nat
-    decreases s.len(),
-{
-    if s.len() > 0 && 'a' <= s[0] && s[0] <= 'z' {
-        1 + run(s.skip(1))
-    } else {
-        0
-    }
-}
-
-/// Seconds since the epoch, with a fraction or without one, as nanoseconds.
-pub open spec fn epoch(s: Text) -> Option<int> {
-    let whole = leading(s) as int;
-    if whole == 0 {
-        None
-    } else if whole == s.len() {
-        Some(digits_value(s) * nanos())
-    } else {
-        let after = s.skip(whole + 1);
-        if s[whole] == '.' && 0 < after.len() <= 9 && leading(after) == after.len() {
-            Some(digits_value(s.take(whole)) * nanos() + read_fraction(after))
-        } else {
-            None
-        }
     }
 }
 
@@ -1122,111 +990,52 @@ pub open spec fn seconds_off(s: Text) -> Option<int> {
     }
 }
 
-/// A number of one to four digits before a mark, or at the end where there is no
-/// mark, and what follows.
-pub open spec fn piece(s: Text, mark: Option<char>) -> Option<(int, Text)> {
-    let length = leading(s) as int;
-    if !(0 < length <= 4 && length <= s.len()) {
-        None
-    } else {
-        let n = digits_value(s.take(length)) as int;
-        match mark {
-            Some(c) => if length < s.len() && s[length] == c {
-                Some((n, s.skip(length + 1)))
-            } else {
-                None
-            },
-            None => if length == s.len() {
-                Some((n, Seq::empty()))
-            } else {
-                None
-            },
-        }
-    }
-}
-
-/// An exact time, `%m/%d/%Y:%H:%M:%S`, on the user's clocks (page "Time modifiers").
-pub open spec fn exact(zone: Text, s: Text) -> Option<int> {
-    // not measured: a year of two digits.
-    match piece(s, Some('/')) {
-        Some((month, s)) => match piece(s, Some('/')) {
-            Some((day, s)) => match piece(s, Some(':')) {
-                Some((year, s)) => match piece(s, Some(':')) {
-                    Some((hour, s)) => match piece(s, Some(':')) {
-                        Some((minute, s)) => match piece(s, None) {
-                            Some((second, _)) => if 1 <= month <= 12 && 1 <= day <= month_days(
-                                year,
-                                month,
-                            ) && hour < 24 && minute < 60 && second < 60 {
-                                Some(
-                                    on_the_clock(
-                                        zone,
-                                        day_number(year, month, day),
-                                        hour * 3600 + minute * 60 + second,
-                                        0,
-                                    ),
-                                )
-                            } else {
-                                None
-                            },
-                            None => None,
-                        },
-                        None => None,
-                    },
-                    None => None,
-                },
-                None => None,
-            },
-            None => None,
-        },
-        None => None,
-    }
-}
-
-/// An instant cut back to its second. "If you do not specify a snap to time unit, the
-/// search uses seconds as the snap to time unit" (page "Specify time modifiers in your
-/// search").
-pub open spec fn to_second(at: int) -> int {
-    at - at % nanos()
-}
-
-/// The instant, in nanoseconds, that the value of a word of the window stands for;
-/// none for one that is not read here, as `1h`, which Splunk refuses (#5530).
-/// "`now()` is the time the search started" (profile, "time").
+/// The instant, in nanoseconds, that a value of a word of the window stands for: `now`,
+/// a whole number of seconds since the epoch, seconds with a sign, or offsets and a
+/// snap. None for every other value, which is Splunk's to say (exact times, fractions,
+/// `@w`, `@q`, months in an offset), also where it was measured.
 pub open spec fn moment(on: On, s: Text) -> Option<int> {
     if s == "now"@ || s == "now()"@ {
-        Some(on.now)
-    } else if epoch(s) is Some {
-        epoch(s)
+        Some(to_second(on.now))
+    } else if s.len() > 0 && leading(s) == s.len() {
+        Some(digits_value(s) * nanos())
     } else if seconds_off(s) is Some {
-        // not measured: an offset without a snap, which the page cuts to its second.
-        Some(to_second(on.now + seconds_off(s)->0 * nanos()))
+        Some(to_second(on.now) + seconds_off(s)->0 * nanos())
     } else if s.len() > 0 && (s[0] == '+' || s[0] == '-' || s[0] == '@') {
-        // A snap is to a whole second or more, so this changes only a time without one.
-        match relative(zone_of(on), s, on.now, false) {
-            Some(at) => Some(to_second(at)),
-            None => None,
-        }
+        relative(on, s, to_second(on.now), false)
     } else {
-        exact(zone_of(on), s)
+        None
     }
 }
 
-/// The value that counts of a word among the first `n` terms of the window: "the
-/// value that is greatest as a text counts, in either order" (#5530).
-pub(in crate::spl) open spec fn counting(times: Seq<plain::When>, word: Text, n: int) -> Option<
-    Text,
->
+/// The value of a word of the window: its time, or what Splunk answers, asked by the
+/// word with the value as it is written.
+pub open spec fn end_of(on: On, word: Text, value: Text) -> Value {
+    match moment(on, value) {
+        Some(at) => Value::Time(at),
+        None => answer(on.env, word, seq![Value::Str(value)]),
+    }
+}
+
+/// The value that counts of a word among the first `n` terms of the window. In
+/// `search` "the value that is greatest as a text counts, in either order", in
+/// `tstats` the last one (#5530): `last` says which.
+pub(in crate::spl) open spec fn counting(
+    times: Seq<plain::When>,
+    word: Text,
+    last: bool,
+    n: int,
+) -> Option<Text>
     decreases n,
 {
     if n <= 0 || n > times.len() {
         None
     } else {
-        let before = counting(times, word, n - 1);
+        let before = counting(times, word, last, n - 1);
         let here = times[n - 1];
         if here.word@ != word {
             before
-        } else if before matches Some(other) && texts(other, here.value@) is After {
+        } else if !last && (before matches Some(other) && texts(other, here.value@) is After) {
             before
         } else {
             Some(here.value@)
@@ -1234,8 +1043,113 @@ pub(in crate::spl) open spec fn counting(times: Seq<plain::When>, word: Text, n:
     }
 }
 
-/// The instant of a field that holds a time: a time, or a number of seconds that a
-/// stage made of it.
+/// Whether a condition, or one inside it, is so.
+pub(in crate::spl) open spec fn somewhere(
+    of: plain::Asked,
+    so: spec_fn(plain::Asked) -> bool,
+) -> bool
+    decreases of,
+{
+    so(of) || match of.asks {
+        plain::Asks::All(parts) => exists|i: int|
+            0 <= i < parts@.len() && somewhere(#[trigger] parts@[i], so),
+        plain::Asks::Any(parts) => exists|i: int|
+            0 <= i < parts@.len() && somewhere(#[trigger] parts@[i], so),
+        plain::Asks::Not(part) => somewhere(*part, so),
+        _ => false,
+    }
+}
+
+/// Whether a term of a condition has a word of the window: with a sign that is not
+/// `=`, in a group, under `NOT` or `OR`, in a list of `IN`, or an older word.
+pub(in crate::spl) open spec fn has_time_word(of: plain::Asked) -> bool {
+    match of.asks {
+        plain::Asks::Compare(c) => c.is_time || (c.field matches Some(name) && window_word(name@)),
+        plain::Asks::Among(a) => a.field matches Some(name) && window_word(name@),
+        _ => false,
+    }
+}
+
+/// Whether a term is a subsearch that surely gives a word of the window: the search
+/// says such a column. One that begins with `_` is left out (#5244, measured).
+pub(in crate::spl) open spec fn surely_sets(of: plain::Asked) -> bool {
+    of.asks matches plain::Asks::Rows(Some(p), _) && columns_said(p) matches Some(names) && exists|
+        i: int,
+    |
+        0 <= i < names.len() && window_word(#[trigger] names[i]) && !(names[i].len() > 0
+            && names[i][0] == '_')
+}
+
+/// Whether a term is a subsearch that only may give one: its columns are not said, or
+/// it gives search text.
+pub(in crate::spl) open spec fn may_set(of: plain::Asked) -> bool {
+    match of.asks {
+        plain::Asks::Rows(Some(p), _) => match columns_said(p) {
+            Some(names) => exists|i: int| 0 <= i < names.len() && gives_text(#[trigger] names[i]),
+            None => true,
+        },
+        plain::Asks::Rows(None, _) => true,
+        _ => false,
+    }
+}
+
+/// Whether `earliest` or `latest` is written outside the condition.
+pub(in crate::spl) open spec fn window_written(of: plain::Search) -> bool {
+    exists|i: int|
+        0 <= i < of.times@.len() && ((#[trigger] of.times@[i]).word@ == "earliest"@
+            || of.times@[i].word@ == "latest"@)
+}
+
+/// Whether the window is replaced, so that both its ends are Splunk's: by an older
+/// word, a sign that is not `=`, a word of the window inside the condition, a
+/// subsearch that surely gives one, or one that may, where a window is written beside
+/// it (#5530, #5244). What such a word asks of an event is its own box, at its place
+/// in the condition.
+pub(in crate::spl) open spec fn window_replaced(of: plain::Search) -> bool {
+    ||| exists|i: int| 0 <= i < of.times@.len() && !known_word((#[trigger] of.times@[i]).word@)
+    ||| of.terms matches Some(terms) && {
+        ||| somewhere(terms, |part: plain::Asked| has_time_word(part))
+        ||| somewhere(terms, |part: plain::Asked| surely_sets(part))
+        ||| window_written(of) && somewhere(terms, |part: plain::Asked| may_set(part))
+    }
+}
+
+/// What sets a replaced window, as its box is given it. Left open: the proof of the
+/// lowering has to say what that is, the same for every event.
+pub(in crate::spl) uninterp spec fn window_setters(of: plain::Search) -> Seq<Value>;
+
+/// Where the window starts. `last` is for `tstats`. Without an `earliest` it starts at
+/// no time: with only `latest` it is from the start of time.
+pub(in crate::spl) open spec fn window_from(on: On, of: plain::Search, last: bool) -> Value {
+    if window_replaced(of) {
+        answer(on.env, "earliest"@, window_setters(of))
+    } else {
+        match counting(of.times@, "earliest"@, last, of.times@.len() as int) {
+            Some(value) => end_of(on, "earliest"@, value),
+            None => Value::Missing,
+        }
+    }
+}
+
+/// Where it ends. With only `earliest` it ends at the start of the run, with its
+/// fraction of a second (#5244, measured; page "Time modifiers": "If you omit latest,
+/// the current time (now) is used").
+pub(in crate::spl) open spec fn window_to(on: On, of: plain::Search, last: bool) -> Value {
+    if window_replaced(of) {
+        answer(on.env, "latest"@, window_setters(of))
+    } else {
+        match counting(of.times@, "latest"@, last, of.times@.len() as int) {
+            Some(value) => end_of(on, "latest"@, value),
+            None => if counting(of.times@, "earliest"@, last, of.times@.len() as int) is Some {
+                Value::Time(on.now)
+            } else {
+                Value::Missing
+            },
+        }
+    }
+}
+
+/// The instant of a value that holds a time: a time, or a number of seconds.
 pub open spec fn instant(v: Value) -> Option<int> {
     match one(v) {
         Value::Time(n) => Some(n),
@@ -1247,106 +1161,62 @@ pub open spec fn instant(v: Value) -> Option<int> {
     }
 }
 
-/// Whether the event's time in a field is at an instant or after it.
-pub open spec fn at_or_after(on: On, name: Text, bound: Option<int>) -> bool {
-    instant(field(on, name)) matches Some(t) && bound matches Some(b) && t >= b
+/// Whether the event's time in a field is at the bound or after it, where one is set.
+pub open spec fn at_or_after(on: On, name: Text, bound: Value) -> bool {
+    !(bound is Missing) ==> (instant(field(on, name)) matches Some(t) && instant(
+        bound,
+    ) matches Some(b) && t >= b)
 }
 
-/// Whether it is before it.
-pub open spec fn before(on: On, name: Text, bound: Option<int>) -> bool {
-    instant(field(on, name)) matches Some(t) && bound matches Some(b) && t < b
+/// Whether it is before the bound, where one is set.
+pub open spec fn before(on: On, name: Text, bound: Value) -> bool {
+    !(bound is Missing) ==> (instant(field(on, name)) matches Some(t) && instant(
+        bound,
+    ) matches Some(b) && t < b)
 }
 
-/// Whether the event is in the window that the search sets. "A run selects by
-/// `_time`, from included to excluded; `_index_earliest` selects by `_indextime`"
-/// (profile, "time"). "If you omit latest, the current time (now) is used" (page
-/// "Time modifiers"). Two `_index_earliest` "both hold" (#5530). A search that sets
-/// nothing leaves every event to the window of the run.
-pub(in crate::spl) open spec fn in_window(on: On, times: Seq<plain::When>) -> bool {
-    let earliest = counting(times, "earliest"@, times.len() as int);
-    let latest = counting(times, "latest"@, times.len() as int);
-    &&& earliest matches Some(from) ==> at_or_after(on, "_time"@, moment(on, from))
-    &&& latest matches Some(to) ==> before(on, "_time"@, moment(on, to))
-    &&& earliest is Some && latest is None ==> before(on, "_time"@, Some(on.now))
+/// `_index_earliest` and `_index_latest` select by `_indextime` (profile, "time"), and
+/// every one of them holds (#5530).
+pub(in crate::spl) open spec fn indexed_within(on: On, times: Seq<plain::When>) -> bool {
     &&& forall|i: int|
         0 <= i < times.len() && (#[trigger] times[i]).word@ == "_index_earliest"@ ==> at_or_after(
             on,
             "_indextime"@,
-            moment(on, times[i].value@),
+            end_of(on, times[i].word@, times[i].value@),
         )
     &&& forall|i: int|
         0 <= i < times.len() && (#[trigger] times[i]).word@ == "_index_latest"@ ==> before(
             on,
             "_indextime"@,
-            moment(on, times[i].value@),
+            end_of(on, times[i].word@, times[i].value@),
         )
 }
 
-/// Whether a condition has a word of the window: one under `OR` or `NOT`, with a sign
-/// that is not `=`, in a list of `IN`, or an older word.
-pub(in crate::spl) open spec fn has_time_word(of: plain::Asked) -> bool
-    decreases of,
-{
-    match of.asks {
-        plain::Asks::All(parts) => exists|i: int|
-            0 <= i < parts@.len() && has_time_word(#[trigger] parts@[i]),
-        plain::Asks::Any(parts) => exists|i: int|
-            0 <= i < parts@.len() && has_time_word(#[trigger] parts@[i]),
-        plain::Asks::Not(part) => has_time_word(*part),
-        plain::Asks::Compare(c) => c.is_time || (c.field matches Some(name) && window_word(name@)),
-        plain::Asks::Among(a) => a.field matches Some(name) && window_word(name@),
-        _ => false,
-    }
-}
-
-/// Whether a condition has a subsearch that may set the window.
-pub(in crate::spl) open spec fn has_time_column(on: On, of: plain::Asked) -> bool
-    decreases of,
-{
-    match of.asks {
-        plain::Asks::All(parts) => exists|i: int|
-            0 <= i < parts@.len() && has_time_column(on, #[trigger] parts@[i]),
-        plain::Asks::Any(parts) => exists|i: int|
-            0 <= i < parts@.len() && has_time_column(on, #[trigger] parts@[i]),
-        plain::Asks::Not(part) => has_time_column(on, *part),
-        plain::Asks::Rows(Some(p), _) => !columns_read(p),
-        _ => false,
-    }
-}
-
-/// Whether the window is not said here: a word that is not read, a value that is not,
-/// such a word among the conditions, or a subsearch that may give one. "A box has to
-/// stand for the whole window" (#5530), and what it takes from the other terms no
-/// page says.
-pub(in crate::spl) open spec fn window_unsaid(on: On, of: plain::Search) -> bool {
-    ||| exists|i: int|
-        0 <= i < of.times@.len() && {
-            let w = #[trigger] of.times@[i];
-            !known_word(w.word@) || moment(on, w.value@) is None
-        }
-    ||| of.terms matches Some(terms) && (has_time_word(terms) || has_time_column(on, terms))
+/// Whether the event is in the window of a search: "A run selects by `_time`, from
+/// included to excluded" (profile, "time").
+pub(in crate::spl) open spec fn in_window(on: On, of: plain::Search) -> bool {
+    &&& at_or_after(on, "_time"@, window_from(on, of, false))
+    &&& before(on, "_time"@, window_to(on, of, false))
+    &&& indexed_within(on, of.times@)
 }
 
 /// What the whole command `search` asks of an event, where it reads the index: its
-/// window and its terms. A search whose window is not said here is Splunk's to say,
-/// whole.
+/// window and its terms.
 pub(in crate::spl) open spec fn search_holds(on: On, of: plain::Search) -> bool {
-    if window_unsaid(on, of) {
-        splunk_says(on, "search"@, on.read)
-    } else {
-        in_window(on, of.times@) && (of.terms matches Some(terms) ==> holds(on, terms))
-    }
+    in_window(on, of) && (of.terms matches Some(terms) ==> holds(on, terms))
 }
 
-/// The same of a `search` further down. Its box is asked by what it says, not by the
-/// whole text, so that two stages do not share an answer.
+/// The same of a `search` further down, which sets no window: "a later
+/// `| search earliest=x` tests a field" (#5244).
 pub(in crate::spl) open spec fn later_search_holds(on: On, of: plain::Search) -> bool {
-    // not measured: a time modifier in a `search` further down.
-    if window_unsaid(on, of) {
-        says_so(on.env, "search"@, seq![whole_row(on), search_shown(of)])
-    } else {
-        in_window(on, of.times@) && (of.terms matches Some(terms) ==> later_holds(on, terms))
-    }
+    &&& forall|i: int|
+        0 <= i < of.times@.len() ==> compared(
+            on,
+            (#[trigger] of.times@[i]).word@,
+            plain::Sign::Eq,
+            of.times@[i].value@,
+        ) is True
+    &&& of.terms matches Some(terms) ==> later_holds(on, terms)
 }
 
 } // verus!
