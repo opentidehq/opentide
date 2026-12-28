@@ -36,7 +36,7 @@ schemas and definitions are given to it, never fetched.
 | `fill` | the holes of a row's expression, filled, proved: each argument stands where the row asks for it (`filling`), or a large one is written once (`once`) |
 | `alert` | the alert level a rule's block says, and its columns: `meaning` (ghost) is what a module's has to be for it, `written` writes the JSON, proved |
 | `session` | one lowering at work: named plans, places, expansions, and what the query's tree says must be kept |
-| `unread` | a part whose regular expression a module does not read becomes a box, and nothing else changes, proved |
+| `unread` | a part whose regular expression a module does not read becomes a box, and nothing else changes: which parts, and what each box says, proved |
 | `seal` | the last step, proved: no module leaves the crate unless it keeps the query |
 
 A language is a module of its own on these (`kql` is the first, #4518; `spl`, #4519), with its data
