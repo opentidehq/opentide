@@ -23,7 +23,7 @@ use opentide_semantics::meaning::term;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::number::towards_zero;
+use opentide_semantics::number::{divide, towards_zero};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::spelled::inner_of;
 #[cfg(verus_keep_ghost)]
@@ -56,8 +56,8 @@ use super::meaning::{self, Asked};
 use super::once::{held_as, holding, lemma_held, premises};
 #[cfg(verus_keep_ghost)]
 use super::texts_proof::{
-    function_names, lemma_argument, lemma_call_value, lemma_choose_one, lemma_one_option,
-    lemma_two_to,
+    function_names, lemma_argument, lemma_call_of_ones, lemma_call_value, lemma_choose_one,
+    lemma_one_option, lemma_two_to,
 };
 #[cfg(verus_keep_ghost)]
 use super::value::{Length, Ty, Val};
@@ -1320,11 +1320,7 @@ pub(super) open spec fn quotient(v: Value, by: int) -> Value {
 
 /// What `divide` of a module is as a function, cut toward zero.
 #[verifier::spinoff_prover]
-proof fn lemma_function_divide(
-    e: Env,
-    args: Seq<Value>,
-    inner: spec_fn(int, Value) -> Fate<Value>,
-)
+proof fn lemma_function_divide(e: Env, args: Seq<Value>, inner: spec_fn(int, Value) -> Fate<Value>)
     ensures
         function(
             e,
@@ -1372,6 +1368,28 @@ proof fn lemma_quotient_called(
     assert(ones =~= pair);
     lemma_call_of_ones(e, f, pair, ones, inner);
     lemma_function_divide(e, ones, inner);
+    assert(pair[0] == v && pair[1] == by);
+    if !(v is Missing) {
+        lemma_divided(v, by);
+    }
+}
+
+/// What the division itself gives, cut toward zero.
+#[verifier::spinoff_prover]
+proof fn lemma_divided(v: Value, by: Value)
+    requires
+        (v is Duration && by is Duration && by->Duration_0 > 0) || (v is Int && by is Int
+            && by->Int_0 > 0),
+    ensures
+        divide(v, by, Quotient::Truncate) == quotient(
+            v,
+            if by is Duration {
+                by->Duration_0
+            } else {
+                by->Int_0
+            },
+        ),
+{
 }
 
 /// `divide` of a span by a span, or of a whole number by a whole number.

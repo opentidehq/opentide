@@ -627,11 +627,7 @@ pub(super) proof fn lemma_function_get(
 
 /// What `substring` of a module is as a function, from a start to the end.
 #[verifier::spinoff_prover]
-proof fn lemma_function_rest(
-    e: Env,
-    args: Seq<Value>,
-    inner: spec_fn(int, Value) -> Fate<Value>,
-)
+proof fn lemma_function_rest(e: Env, args: Seq<Value>, inner: spec_fn(int, Value) -> Fate<Value>)
     requires
         args.len() == 2,
     ensures

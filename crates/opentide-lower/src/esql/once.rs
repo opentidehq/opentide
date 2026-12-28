@@ -581,23 +581,18 @@ proof fn lemma_wrap_at(
     assert(at_x(0) == Ok::<Value, Stop>(listed_one(v)));
     assert(at_x(1) == Ok::<Value, Stop>(Value::Int(0)));
     assert(each(2, at_x)->Ok_0 =~= seq![listed_one(v), Value::Int(0)]);
-    lemma_first_of_one(w, v);
+    lemma_first_of_one(w, each(2, at_x)->Ok_0, v);
 }
 
 /// `get` of a value as a list, at its start, is that value.
 #[verifier::spinoff_prover]
-proof fn lemma_first_of_one(w: World, v: Value)
+proof fn lemma_first_of_one(w: World, pair: Seq<Value>, v: Value)
+    requires
+        pair == seq![listed_one(v), Value::Int(0)],
     ensures
         forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
-            call(
-                w.env,
-                means::Function::Get,
-                seq![listed_one(v), Value::Int(0)],
-                false,
-                inner,
-            ) == Ok::<Value, Stop>(v),
+            call(w.env, means::Function::Get, pair, false, inner) == Ok::<Value, Stop>(v),
 {
-    let pair = seq![listed_one(v), Value::Int(0)];
     lemma_listed(v);
     assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
         call(w.env, means::Function::Get, pair, false, inner) == Ok::<Value, Stop>(v) by {
