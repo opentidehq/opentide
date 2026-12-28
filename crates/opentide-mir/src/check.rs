@@ -723,7 +723,8 @@ fn same_name(a: Name<'_>, b: Name<'_>) -> bool {
 }
 
 /// The way to the first part under a root that lacks a name; an empty one when
-/// none does.
+/// none does. A `ref` lacks what its plan needs: that plan may be given the
+/// name on another way to it.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires

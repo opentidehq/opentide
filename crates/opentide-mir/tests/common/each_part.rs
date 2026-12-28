@@ -102,6 +102,8 @@ const MORE: &str = r#"{"mir": "1.0", "language": "l", "profile": "p",
         ["f", {"call": "list_filter", "args": [{"field": "l"}], "as": "x",
           "where": {"truth": {"element": "x"}}}],
         ["b", {"call": "bin", "args": [{"field": "n"}], "width": 5, "origin": {"const": 1}}],
+        ["s", {"scalar": {"node": "ref", "plan": "main"}, "column": "x",
+          "params": [["p", {"field": "a"}], ["q", {"field": "b"}]]}],
         ["c", {"box": "f", "why": "closed", "args": [{"row": true}, {"field": "a"},
           ["k", {"field": "b"}]], "holds": {"truth": {"param": "answer"}}}]
       ]},

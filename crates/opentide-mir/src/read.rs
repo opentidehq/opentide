@@ -24,7 +24,8 @@ use crate::json::{Json, Kind};
 #[cfg(verus_keep_ghost)]
 use crate::json::{json, jsons, lemma_json, members, signed, sized, within};
 
-/// The most levels of lists and objects a module may nest. Reading, checking
+/// The most levels of values a module may nest, the innermost value counted: a
+/// number in 63 lists is read, and one in 64 is not. Reading, checking
 /// and dropping one recurse once or more per level, and the deepest must fit
 /// a stack of 1 MiB, the smallest a host gives, or of 4 MiB in an unoptimised
 /// build, whose frames are larger (`tests/deep.rs`).

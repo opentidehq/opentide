@@ -102,3 +102,39 @@ fn a_name_that_nothing_gives_the_alert_level() {
         r#"{"param": "who"}"#,
     );
 }
+
+/// A module of two plans, of which the second is run once, by itself.
+fn two_plans(main: &str, other: &str) -> String {
+    format!(
+        r#"{{"mir": "1.0", "language": "test", "profile": "test/1", "plans": {{"main": {main}, "o": {other}}}, "once": ["o"], "alert": null}}"#
+    )
+}
+
+const BOTH: &str =
+    r#"{"node": "union", "inputs": [{"node": "ref", "plan": "o"}, {"node": "ref", "plan": "o"}]}"#;
+
+#[test]
+fn a_part_of_the_second_plan() {
+    let twice = r#"{"node": "values", "columns": ["a", "a"], "rows": []}"#;
+    let other = format!(r#"{{"node": "filter", "input": {twice}, "where": {{"lit": true}}}}"#);
+    is_at(&two_plans(BOTH, &other), "a column is there twice", twice);
+}
+
+#[test]
+fn a_name_that_nothing_gives_the_second_plan() {
+    let says = "a plan reads a name that nothing gives it";
+    let other = filter(r#"{"truth": {"param": "who"}}"#);
+    is_at(&two_plans(BOTH, &other), says, r#"{"param": "who"}"#);
+}
+
+#[test]
+fn the_name_that_is_told_is_the_one_at_the_place() {
+    let two = r#"{"all": [{"truth": {"param": "zz"}}, {"truth": {"param": "aa"}}]}"#;
+    let text = module(&filter(two), "null");
+    let Err(problems) = read(&text) else {
+        panic!("nothing gives the names");
+    };
+    assert_eq!(problems[0].name.as_deref(), Some("zz"));
+    let (_, from) = problem(&text);
+    assert!(from.starts_with(r#"{"param": "zz"}"#), "{from}");
+}

@@ -204,3 +204,61 @@ fn a_renamed_column_of_a_join_is_read_by_its_own_name() {
     assert_eq!(of_source("r"), words(&["q", "q2", "u", "w"]));
     assert_eq!(of_source("l"), words(&["q2", "u", "w"]));
 }
+
+/// A `map` over a node that sets so many columns, each with this letter.
+fn wide_map(input: &str, to: &str, from: &str, width: usize) -> String {
+    let set: Vec<String> = (0..width)
+        .map(|i| format!(r#"["{to}{i}",{{"field":"{from}{i}"}}]"#))
+        .collect();
+    format!(
+        r#"{{"node":"map","input":{input},"set":[{}]}}"#,
+        set.join(",")
+    )
+}
+
+#[test]
+fn two_wide_sides_of_one_plan_and_a_join_with_many_renames() {
+    let width = 90_000;
+    let all = r#"{"node":"ref","plan":"all"}"#;
+    // One side leaves out the columns it sets, and the other all but the first.
+    let (left, right) = (
+        wide_map(all, "c", "f", width),
+        wide_map(all, "c", "g", width - 1),
+    );
+    let two = text_of(&format!(
+        r#"{{"main":{{"node":"union","inputs":[{left},{right}]}},"all":{{"node":"source","name":"s"}}}}"#
+    ));
+    // The rule that no two of them give one name looks at each for each.
+    let many = 10_000;
+    let names: Vec<String> = (0..many).map(|i| format!(r#""q{i}":"r{i}""#)).collect();
+    let join = format!(
+        r#"{{"node":"join","kind":"inner","left":{{"node":"source","name":"l"}},"right":{{"node":"source","name":"r"}},"on":[[{{"field":"u"}},{{"field":"u"}}]],"missing_key":"same","clash":"right","names":{{{}}}}}"#,
+        names.join(",")
+    );
+    let renames = text_of(&format!(
+        r#"{{"main":{}}}"#,
+        wide_map(&join, "c", "r", many)
+    ));
+    let start = Instant::now();
+    let of = loaded(&two);
+    let left_out = sorted((0..width - 1).map(|i| format!("c{i}")));
+    assert_eq!(one(reads(&of)), (true, left_out));
+    let of = loaded(&renames);
+    let read = decides(&of).unwrap();
+    let renamed = read.iter().find(|read| read.names == ["r"]).unwrap();
+    assert!(renamed.columns.names.iter().any(|name| name == "q9999"));
+    in_time(start, "two wide sides and many renames");
+}
+
+#[test]
+fn a_long_name_with_many_dots_is_asked_for_in_time() {
+    let name = format!("{}z", "a.".repeat(10_000));
+    let plans = json!({"main": {"node": "map", "input": source("e"),
+        "set": [["c", {"field": name}]]}});
+    let of = made(&plans);
+    let start = Instant::now();
+    let (but, names) = one(lineage(&of, "c"));
+    in_time(start, "a long name");
+    assert!(!but);
+    assert_eq!(names.len(), 10_001);
+}

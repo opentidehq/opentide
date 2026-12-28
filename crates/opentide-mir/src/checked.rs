@@ -138,6 +138,9 @@ impl Checked {
 impl Checked {
     /// The module that a JSON value is the form of.
     ///
+    /// The value is dropped where it is refused, and dropping goes down all its
+    /// levels: one that nests many thousands can take more stack than there is.
+    ///
     /// # Errors
     ///
     /// What is wrong, and where: at least one problem, each at the place of the

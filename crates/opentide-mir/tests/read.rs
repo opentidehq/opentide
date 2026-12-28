@@ -142,6 +142,7 @@ fn a_problem_says_where_it_is_and_what() {
         ("[1, 2,, 3]", 6, Why::NoJson),
         ("{\"é\": tru}", 6, Why::NoJson),
         ("\"abc", 4, Why::NoJson),
+        ("[\"e\\q\"]", 3, Why::NoJson),
         ("1 2", 2, Why::NoJson),
         ("", 0, Why::NoJson),
         ("[1", 2, Why::NoJson),
