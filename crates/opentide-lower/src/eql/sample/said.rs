@@ -192,4 +192,37 @@ pub(in crate::eql) proof fn lemma_sample_said(
     }
 }
 
+/// What is read of the order of a sample is its time going up, those without one first.
+pub(in crate::eql) proof fn lemma_time_order(
+    of: crate::form::Order,
+    o: means::Choice<Seq<means::OrderKey>>,
+)
+    requires
+        crate::made::nodes::says_order(of.formal(), o),
+        of.0@.len() == 1,
+        crate::eql::nodes::is_key(
+            of.0@[0],
+            crate::eql::nodes::up_by("$time"@, opentide_semantics::words::Place::First),
+        ),
+    ensures
+        o == means::Choice::Set(
+            seq![crate::eql::nodes::up_by("$time"@, opentide_semantics::words::Place::First)],
+        ),
+{
+    crate::made::nodes::lemma_order(of, o);
+    let keys = o->Set_0;
+    let said = seq![crate::eql::nodes::up_by("$time"@, opentide_semantics::words::Place::First)];
+    assert forall|i: int| 0 <= i < keys.len() implies #[trigger] keys[i] == said[i] by {
+        let k = of.0@[i];
+        assert(crate::eql::nodes::is_key(k, said[i]));
+        crate::made::nodes::lemma_order_key(k, keys[i]);
+        let dir = said[i].dir->Set_0;
+        let missing = said[i].missing->Set_0;
+        dir.lemma_reads();
+        missing.lemma_reads();
+        assert(crate::made::says_term(k.0.formal(), keys[i].by));
+    }
+    assert(keys =~= said);
+}
+
 } // verus!

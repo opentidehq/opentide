@@ -1797,6 +1797,7 @@ pub(super) fn any_optional(keys: &[Key]) -> bool {
     requires
         reads(all@, terms),
     ensures
+        r == has_optional_key(shared@, terms),
         !r ==> none_optional(shared@, terms),
 )]
 pub(super) fn may_be_missing(shared: &[Key], all: &[&Written]) -> bool {
@@ -1810,6 +1811,10 @@ pub(super) fn may_be_missing(shared: &[Key], all: &[&Written]) -> bool {
             reads(all@, terms),
             forall|i: int| 0 <= i < shared@.len() ==> !is_optional(#[trigger] shared@[i]),
             forall|j: int, i: int|
+                0 <= j < n && 0 <= i < terms[j].by@.len() ==> !is_optional(
+                    #[trigger] terms[j].by@[i],
+                ),
+            forall|j: int, i: int|
                 0 <= j < n && 0 <= i < keys_at(shared@, terms[j]).len() ==> !is_optional(
                     #[trigger] keys_at(shared@, terms[j])[i],
                 ),
@@ -1817,6 +1822,7 @@ pub(super) fn may_be_missing(shared: &[Key], all: &[&Written]) -> bool {
     ))]
     while n < all.len() {
         if any_optional(&all[n].by) {
+            proof! { assert(all@[n as int].by@ == terms[n as int].by@); }
             return true;
         }
         proof! {
@@ -1831,6 +1837,7 @@ pub(super) fn may_be_missing(shared: &[Key], all: &[&Written]) -> bool {
                     assert(keys_at(shared@, terms[n as int])[i] == own[i - shared@.len()]);
                 }
             }
+            assert(all@[n as int].by@ == terms[n as int].by@);
         }
         n += 1;
     }
@@ -3298,6 +3305,15 @@ pub(super) open(super) spec fn none_optional(shared: Seq<Key>, terms: Seq<Writte
             shared,
             terms[j],
         )[i]).field matches Some(field) ==> !field.optional)
+}
+
+/// Whether a key of the query or of one of some steps may be missing.
+pub(super) open(super) spec fn has_optional_key(shared: Seq<Key>, terms: Seq<Written>) -> bool {
+    ||| exists|i: int| 0 <= i < shared.len() && is_optional(#[trigger] shared[i])
+    ||| exists|j: int, i: int|
+        0 <= j < terms.len() && 0 <= i < terms[j].by@.len() && is_optional(
+            #[trigger] terms[j].by@[i],
+        )
 }
 
 /// Whether a value has no list and no null in it, as the rows of an index are: lists in
