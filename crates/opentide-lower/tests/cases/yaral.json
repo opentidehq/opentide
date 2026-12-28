@@ -14750,5 +14750,164 @@
   },
   "rows": [],
   "quiet": true
+ },
+ {
+  "name": "a count alone says that the event is there",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $a.principal.hostname = $h\n    $b.metadata.event_type = \"B\"\n    $b.principal.hostname = $h\n  match:\n    $h by 1h\n  condition:\n    #a and #b\n}",
+  "covers": [
+   "operator::event count"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/getting-started",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "y"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "y"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "z"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "y",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   }
+  ]
+ },
+ {
+  "name": "a denied count says that the event is not there",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $a.principal.hostname = $h\n    $b.metadata.event_type = \"B\"\n    $b.principal.hostname = $h\n  match:\n    $h by 1h\n  condition:\n    #a and not #b\n}",
+  "covers": [
+   "operator::event count",
+   "operator::event absent"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/getting-started",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "y"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "y"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "z"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "x",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   }
+  ]
+ },
+ {
+  "name": "a count alone as one side of an or",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $a.principal.hostname = $h\n    $b.metadata.event_type = \"B\"\n    $b.principal.hostname = $h\n  match:\n    $h by 1h\n  condition:\n    (#a and not $b) or (#b and not #a)\n}",
+  "covers": [
+   "operator::event count"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/getting-started",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "y"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "y"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "z"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "x",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   },
+   {
+    "h": "z",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   }
+  ]
+ },
+ {
+  "name": "the count of a placeholder alone",
+  "query": "rule r {\n  events:\n    $e.principal.hostname = $h\n    $ip = $e.principal.ip\n  match:\n    $h by 1h\n  condition:\n    #ip\n}",
+  "covers": [
+   "operator::event count",
+   "operator::placeholder"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/getting-started",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "x",
+     "principal.ip": [
+      "1.1.1.1"
+     ]
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "x",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   }
+  ]
  }
 ]
