@@ -558,8 +558,8 @@ def check(module: Any, what: str = "module") -> list[str]:
             for cut in listed(wanted):
                 if cut not in {**TOKENIZERS, **module.get("tokenizers", {})}:
                     found.append(f"plans.{name}: no tokenizer {cut!r}")
-            if part.get("node") == "sequence" and part["pick"] == "pending":
-                found += [f"plans.{name}: pending needs {k}: {str(not v).lower()}" for k, v in (("in_order", False), ("reuse", True)) if part.get(k) is v]
+            if part.get("node") == "sequence" and may_be(part["pick"], "pending"):
+                found += [f"plans.{name}: pending needs {k}: {str(not v).lower()}" for k, v in (("in_order", False), ("reuse", True)) if may_be(part.get(k), v)]
             renames = list(part.get("names", {}).values()) if part.get("node") == "join" else []
             if len(renames) != len(set(renames)):
                 found.append(f"plans.{name}: a name twice in names")
@@ -570,11 +570,12 @@ def check(module: Any, what: str = "module") -> list[str]:
                 if len(names) != len(set(names)):
                     found.append(f"plans.{name}: a name twice in {listing}")
             if part.get("node") == "sequence":
-                settled = part.get("settled")
-                may_hold = settled is True or isinstance(settled, dict) and settled["open"] != "any" and True in settled["open"]
+                settled, until = part.get("settled"), [part["until"]] if "until" in part else []
+                if len({len(p["by"]) for p in [*part["steps"], *until]}) > 1:
+                    found.append(f"plans.{name}: keys of different lengths in by")
                 if part["steps"][-1].get("forbid") and settled is None:
                     found.append(f"plans.{name}: a forbidden last step needs settled")
-                if may_hold and part["within"] is None:
+                if may_be(settled, True) and part["within"] is None:
                     found.append(f"plans.{name}: settled: true needs within")
     for rail in (module["alert"] or {}).get("guardrails", []):
         if rail.get("of", "main") not in plans:
@@ -598,6 +599,12 @@ def check(module: Any, what: str = "module") -> list[str]:
         if name in seen:
             found.append(f"plans.{name}: refers to itself")
     return found or not_given(module)
+
+
+def may_be(option: Any, value: Any) -> bool:
+    """Whether an option is a value, or has it among the candidates of an open value."""
+    listing = isinstance(option, dict) and option["open"] != "any"
+    return any(v is value or isinstance(v, str) and v == value for v in (option["open"] if listing else [option]))
 
 
 def beyond_doubles(part: Any) -> bool:
@@ -951,7 +958,7 @@ class Run:
         if name == "capture":
             group, every = term.get("group", 0), self.option(term.get("all"), False)
             empty = self.option(term.get("no_match")) == "empty"
-            found, names = self.matches(term["pattern"], term, text, True, every, named=group == "named")
+            found, names = self.matches(term["pattern"], term, text, True, every)
             if group == "named":
                 held = [{k: mir_regex.value(m, n, text) for k, n in names.items()} for m in found]
                 values = [{k: v or "" for k, v in groups.items() if v is not None or empty} for groups in held]
@@ -1018,7 +1025,9 @@ class Run:
         if name == "parse_json":
             try:
                 numbers = {"parse_int": json_number, "parse_float": json_number, "parse_constant": json_number}
-                return plain(json.loads(text, object_pairs_hook=each_name_once, **numbers))
+                read = json.loads(text, object_pairs_hook=each_name_once, **numbers)
+                json.dumps(read, ensure_ascii=False).encode()  # refuses half of a surrogate pair, which is no character
+                return plain(read)
             except ValueError:
                 return self.failed(term)
         if name == "to_json":
@@ -1188,12 +1197,11 @@ class Run:
             raise BadModule(f"cast of a number to a {to} needs unit")
         return MISSING
 
-    def matches(self, pattern: str, options: dict, text: str, seen: bool, every: bool, whole: bool = False, named: bool = False) -> tuple[list, dict]:
+    def matches(self, pattern: str, options: dict, text: str, seen: bool, every: bool, whole: bool = False) -> tuple[list, dict]:
         """The matches of a regular expression, and the numbers of its groups with a name."""
         dialect, case = self.option(options["dialect"]), self.option(options.get("case"), "exact")
         try:
-            # `all` of the named groups is no `all` of one group, which Oniguruma's reading refuses.
-            tree, groups, names = mir_regex.read(dialect, pattern, options.get("flags", ""), case, seen, every and not named)
+            tree, groups, names = mir_regex.read(dialect, pattern, options.get("flags", ""), case, seen, every)
         except mir_regex.NotRead as why:
             raise BadModule(f"the pattern {pattern!r} is not read: {why}") from why
         found = mir_regex.matches(dialect, tree, groups, text, alike, whole)
@@ -1206,8 +1214,7 @@ class Run:
                 for pattern in (p for term in part["values"] for p in written(term)):
                     self.matches(pattern, part, "", False, False)
             elif part.get("call") == "capture":
-                every, group = self.option(part.get("all"), False), part.get("group", 0)
-                self.matches(part["pattern"], part, "", True, every, named=group == "named")
+                self.matches(part["pattern"], part, "", True, self.option(part.get("all"), False))
             elif part.get("call") == "replace" and "dialect" in part:
                 for pattern in written(part["args"][1]):
                     self.matches(pattern, part, "", True, not self.option(part.get("first"), False))
@@ -1375,7 +1382,7 @@ class Run:
         tables = [self.plan(i, outer) for i in node.get("inputs", [])]
         if node.get("rows") not in ("each", "some"):
             behind = frozenset().union(*(p for table in tables for _, p in table))
-            theirs = {name for table in tables for row, _ in table for name in row}
+            theirs = {name for table in tables for row, _ in table for name, v in row.items() if v is not MISSING}
             given = self.answer(node, outer or Scope({}))
             answer = [] if given is MISSING else listed(given)  # ``null`` is no rows
             return [({k: v for k, v in row.items() if "sets" not in node or k in node["sets"] or k in theirs}, behind) for row in answer]

@@ -444,7 +444,16 @@ fn a_pattern_that_is_not_read_is_refused_where_no_row_reaches_it() {
         ("no comment", flagged("rust", "", "a # ("), Some("a # (")),
         ("every match", found(true, json!(1)), Some("(a)")),
         ("the first match", found(false, json!(1)), None),
-        ("every match by name", found(true, json!("named")), None),
+        (
+            "every match by name",
+            found(true, json!("named")),
+            Some("(a)"),
+        ),
+        (
+            "the first match by name",
+            found(false, json!("named")),
+            None,
+        ),
         ("each replaced", oniguruma(false), Some("a")),
         ("one replaced", oniguruma(true), None),
         ("a list of several, which is no pattern", several, None),

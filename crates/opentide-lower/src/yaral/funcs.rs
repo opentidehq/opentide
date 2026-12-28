@@ -1,14 +1,17 @@
-//! Calls: the profile's rows for functions, and the ones made here.
+//! Calls: which way a call goes, by the profile's row for its function, and
+//! the functions that are made here.
 //!
 //! Verus: pending #5246
 
-use opentide_core::ByteSpan;
 use opentide_yaral::reading::{Call, Kind, Part};
 
 use super::aggs::AGGREGATES;
-use super::expr::{is_literal, regex_literal};
+use super::expr::is_literal;
 use super::fields::Source;
 use super::kinds::put_case;
+use super::numbers::Half;
+use super::patterns::{groups, patterns_of, replacement};
+use super::times::zone_of;
 use super::{Ctx, Lowering, NEST};
 use crate::form::{Argument, Boxed, Choice, Constant, Duration, Predicate, Term, Value, Why};
 use crate::profile::{Given, Lowers, asks};
@@ -48,79 +51,6 @@ pub(super) fn string_of(part: &Part) -> Option<String> {
         [text] => Some(text.clone()),
         _ => None,
     }
-}
-
-/// The texts a pattern may be, written as a string or between slashes.
-// unproved(pending #5246)
-fn patterns_of(part: &Part) -> Option<Vec<String>> {
-    if let Some(pattern) = regex_literal(part) {
-        return Some(vec![pattern.clone()]);
-    }
-    let Kind::Text(readings) = &part.is else {
-        return None;
-    };
-    Some(readings.clone()).filter(|texts| !texts.is_empty())
-}
-
-/// How many capture groups a RE2 pattern has.
-fn groups(pattern: &str) -> usize {
-    let mut chars = pattern.chars().peekable();
-    let (mut count, mut class) = (0, false);
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' => {
-                chars.next();
-            }
-            '[' => class = true,
-            ']' => class = false,
-            '(' if !class => {
-                // `(?:`, `(?i)` capture nothing; `(?P<name>` and `(?<name>` do.
-                let rest: String = chars.clone().take(3).collect();
-                if !rest.starts_with('?') || rest == "?P<" || rest.starts_with("?<") {
-                    count += 1;
-                }
-            }
-            _ => {}
-        }
-    }
-    count
-}
-
-/// Whether GoogleSQL and `strftime` read each element of a format alike.
-fn plain_format(format: &str) -> bool {
-    let mut chars = format.chars();
-    while let Some(c) = chars.next() {
-        if c == '%'
-            && !chars
-                .next()
-                .is_some_and(|c| "aAbBdeFHIjmMpRSTuUwWyY%".contains(c))
-        {
-            return false;
-        }
-    }
-    true
-}
-
-/// A YARA-L replacement as the core's: `\1` is `${1}`, and `$` is itself.
-fn replacement(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '$' => out.push_str("$$"),
-            '\\' => match chars.next() {
-                Some(d) if d.is_ascii_digit() => {
-                    out.push_str("${");
-                    out.push(d);
-                    out.push('}');
-                }
-                Some(other) => out.push(other),
-                None => out.push('\\'),
-            },
-            c => out.push(c),
-        }
-    }
-    out
 }
 
 impl Lowering<'_, '_> {
@@ -615,130 +545,9 @@ impl Lowering<'_, '_> {
             _ => return None,
         })
     }
-
-    /// The part, or the text, of a time given in seconds.
-    // unproved(pending #5246)
-    fn of_time(
-        &mut self,
-        name: &str,
-        args: &[(Option<&str>, &Part)],
-        ctx: Ctx,
-        depth: u32,
-        place: ByteSpan,
-    ) -> Option<Term> {
-        let call_of = |name: &str, args: Vec<Term>| Term::call(name, args).at(place, &[]);
-        let int = |n: i64| Term::constant(Constant::Int(n)).at(place, &[]);
-        let (of, rest) = args.split_first()?;
-        let mut rest = rest.iter().map(|(_, a)| string_of(a));
-        let format = if name == "timestamp.get_timestamp" {
-            match rest.next() {
-                Some(format) => Some(format?),
-                None => Some("%F %T".to_owned()),
-            }
-        } else {
-            None
-        };
-        let zone = match rest.next() {
-            Some(zone) => zone_of(&zone?)?,
-            None => "UTC".to_owned(),
-        };
-        let of = self.value(of.1, ctx, depth + 1);
-        let time = call_of("cast", vec![of])
-            .with("to", "time")
-            .with("unit", "1s");
-        let part = |part: &str| {
-            call_of("date_part", vec![time.again()])
-                .with("part", part)
-                .with("zone", zone.as_str())
-        };
-        let written = |format: &str| {
-            call_of("format_time", vec![time.again()])
-                .with("format", format)
-                .with("zone", zone.as_str())
-        };
-        Some(match name {
-            "timestamp.get_date" => written("%Y-%m-%d"),
-            "timestamp.get_hour" => part("hour"),
-            "timestamp.get_minute" => part("minute"),
-            // Sunday is 1; the core's Monday is 1.
-            "timestamp.get_day_of_week" => call_of(
-                "add",
-                vec![
-                    call_of("modulo", vec![part("weekday"), int(7)]).with("result", "truncate"),
-                    int(1),
-                ],
-            ),
-            // Weeks begin on Sunday, and days before the first are in week 0.
-            "timestamp.get_week" => call_of("cast", vec![written("%U")]).with("to", "int"),
-            _ => match format?.as_str() {
-                "DATE" => written("%F"),
-                "YEAR" => written("%Y"),
-                "SECOND" => written("%F %T"),
-                "MINUTE" => written("%F %H:%M"),
-                "HOUR" => written("%F %H"),
-                "MONTH" => written("%Y-%m"),
-                // The Sunday its week starts on, by the zone's own calendar.
-                "WEEK" => {
-                    crate::zone::ahead(&zone)?;
-                    let day = Term::constant(Constant::Duration(Duration::seconds(86_400)));
-                    let days =
-                        call_of("modulo", vec![part("weekday"), int(7)]).with("result", "truncate");
-                    let whole_days = call_of("multiply", vec![days, day.at(place, &[])]);
-                    call_of(
-                        "format_time",
-                        vec![call_of("subtract", vec![time, whole_days])],
-                    )
-                    .with("format", "%F")
-                    .with("zone", zone.as_str())
-                }
-                other if plain_format(other) => written(other),
-                _ => return None,
-            },
-        })
-    }
-}
-
-/// How a half is rounded.
-#[derive(Clone, Copy)]
-enum Half {
-    Away,
-    Even,
-}
-
-impl crate::form::Value for Half {
-    fn json(self) -> crate::form::Json {
-        crate::form::text(match self {
-            Self::Away => "away",
-            Self::Even => "even",
-        })
-    }
-}
-
-/// A time zone as the MIR writes it: a name of the IANA database, or an offset
-/// from UTC, `(+|-)H[H][:M[M]]`. Google says that `EST` and `PST` are none
-/// (<https://cloud.google.com/chronicle/docs/yara-l/functions>).
-fn zone_of(written: &str) -> Option<String> {
-    let named = crate::zone::is_name(written) && written != "EST";
-    crate::zone::offset(written).or_else(|| named.then(|| written.to_owned()))
 }
 
 /// A window's duration.
 pub(super) fn duration(seconds: i64) -> Duration {
     Duration::seconds(seconds)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::zone_of;
-
-    #[test]
-    fn a_zone_is_written_as_the_mir_has_it() {
-        assert_eq!(zone_of("-8").as_deref(), Some("-08:00"));
-        assert_eq!(zone_of("+5:30").as_deref(), Some("+05:30"));
-        assert_eq!(zone_of("GMT").as_deref(), Some("GMT"));
-        assert_eq!(zone_of("Europe/London").as_deref(), Some("Europe/London"));
-        for of in ["PST", "EST", "GMT-8", ""] {
-            assert_eq!(zone_of(of), None, "{of}");
-        }
-    }
 }

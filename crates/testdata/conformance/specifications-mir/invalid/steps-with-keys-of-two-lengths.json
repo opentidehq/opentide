@@ -1,0 +1,24 @@
+{
+  "about": "the keys of two steps with another number of terms are never equal",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "sequence",
+        "steps": [
+          {"name": "a", "input": {"node": "source", "name": "events"}, "by": [{"field": "u"}]},
+          {"name": "b", "input": {"node": "source", "name": "events"}, "by": [{"field": "u"}, {"field": "v"}]}
+        ],
+        "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+        "ties": "pick",
+        "within": null,
+        "pick": "every",
+        "missing_key": "drop"
+      }
+    },
+    "alert": null
+  },
+  "says": "keys of different lengths in by"
+}

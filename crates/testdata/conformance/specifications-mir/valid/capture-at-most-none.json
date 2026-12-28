@@ -1,0 +1,44 @@
+{
+  "about": "a `max` of 0 finds no match: missing, or with `no_match: empty` an empty list",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          [
+            "missing",
+            {
+              "call": "coalesce",
+              "args": [{"call": "capture", "args": [{"const": "ab"}], "pattern": "[a-z]", "dialect": "re2", "case": "exact", "all": true, "max": 0}, {"const": "missing"}]
+            }
+          ],
+          [
+            "empty",
+            {
+              "call": "size",
+              "args": [{"call": "capture", "args": [{"const": "ab"}], "pattern": "[a-z]", "dialect": "re2", "case": "exact", "all": true, "max": 0, "no_match": "empty"}]
+            }
+          ],
+          [
+            "named",
+            {
+              "call": "coalesce",
+              "args": [
+                {"call": "capture", "args": [{"const": "ab"}], "pattern": "(?<x>[a-z])", "dialect": "re2", "case": "exact", "group": "named", "all": true, "max": 0},
+                {"const": "missing"}
+              ]
+            }
+          ]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}}]},
+  "expect": [{"rows": [{"events": ["a"], "columns": {"empty": 0, "missing": "missing", "named": "missing"}}]}]
+}
