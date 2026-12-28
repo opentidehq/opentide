@@ -8,7 +8,7 @@ use opentide_semantics::env::{Env, Fate, Scope, Stop};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::function::{call, different, function, present};
+use opentide_semantics::function::{call, different, function, present, slice};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
@@ -25,9 +25,9 @@ use vstd::prelude::*;
 use super::expr::{Lower, Stands};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    agrees_list_functions, agrees_list_types, agrees_union, calls, cols_of, column_in, const_of,
-    covered, deduplicated, fits, fits_64, gives_each, gives_expr, gives_call, has_code, int_of,
-    shaped, steady, text_of, typed, whole_literal, written_only,
+    agrees_list_functions, agrees_list_types, agrees_slice, agrees_union, calls, cols_of,
+    column_in, const_of, covered, deduplicated, fits, fits_64, gives_call, gives_each, gives_expr,
+    has_code, int_of, keeps, shaped, steady, text_of, typed, whole_literal, written_only,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
@@ -141,6 +141,43 @@ pub(super) open spec fn kept_if_some(of: Term, r: Term) -> bool {
             at,
             nothing_if_empty(items),
         )
+    &&& forall|w: World, at: Scope| #[trigger]
+        worth(w, of, at, Value::Missing) ==> worth(w, r, at, Value::Missing)
+}
+
+/// The count of nothing is not above none.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_no_count(
+    w: World,
+    at: Scope,
+    r: Predicate,
+    counted: Term,
+    zero: Term,
+    p: means::Predicate,
+)
+    requires
+        compares(
+            r.formal(),
+            counted.formal(),
+            Op::Gt,
+            each(seq![zero]),
+            Truth::False.formal(),
+        ),
+        says(r.formal(), p),
+        worth(w, counted, at, Value::Missing),
+        forall|w: World, at: Scope| #[trigger] worth(w, zero, at, Value::Int(0)),
+    ensures
+        tells(w, p, at, false),
+{
+    let values = each(seq![zero]);
+    lemma_usual(r.formal(), counted.formal(), Op::Gt, values, Truth::False.formal(), p);
+    Truth::False.lemma_reads();
+    assert(values->List_0.len() == 1);
+    assert(values->List_0[0] == zero.formal());
+    assert(tests(p, counted, Op::Gt, seq![zero]));
+    let none = seq![Value::Int(0)];
+    lemma_tests_tell(w, p, counted, Op::Gt, seq![zero], at, Value::Missing, none);
+    assert(listed(opentide_semantics::value::one(Value::Missing)) =~= seq![Value::Missing]);
 }
 
 /// A count is above none where it is not none.
@@ -630,6 +667,373 @@ proof fn lemma_distinct_call(e: Env, v: Value, inner: spec_fn(int, Value) -> Fat
     reveal(function);
     assert(seq![v][0] == v);
     assert(!opentide_semantics::function::some_missing(seq![v]));
+}
+
+// MV_SLICE --------------------------------------------------------------------------
+/// What `meaning` says of an `MV_SLICE` between two places of one side, and its
+/// type.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_slice_meant(q: Asked, of: Expr, c: Call)
+    requires
+        of.says == Says::Call(c),
+        c.name@ == "mv_slice"@,
+        c.args@.len() == 3,
+        !(c.kind is Aggregate),
+    ensures
+        meaning::value(q, of) == meaning::mv_slice(q, c, meaning::values_to(q, of, 3)),
+        meaning::values_to(q, of, 3).len() == 3,
+        meaning::values_to(q, of, 3)[0] == meaning::value(q, c.args@[0]),
+        !meaning::single(q.cols, of),
+        meaning::text_literal(of) is None,
+        whole_literal(of) is None,
+{
+    function_names!();
+    lemma_call_value(q, of, c);
+    reveal(meaning::called);
+}
+
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_slice_typed(cols: meaning::Columns, of: Expr, c: Call)
+    requires
+        of.says == Says::Call(c),
+        c.name@ == "mv_slice"@,
+        c.args@.len() == 3,
+        !(meaning::type_of(cols, c.args@[0]) is Null),
+    ensures
+        meaning::type_of(cols, of) == meaning::type_of(cols, c.args@[0]),
+{
+    function_names!();
+    let types = meaning::types_to(cols, of, 3);
+    reveal_with_fuel(meaning::types_to, 4);
+    assert(types[0] == meaning::type_of(cols, c.args@[0]));
+    assert(types.len() == 3);
+    lemma_first_kept(types, |t: Ty| !(t is Null));
+}
+
+/// The first of some stays the first of those that are kept.
+proof fn lemma_first_kept<T>(items: Seq<T>, keep: spec_fn(T) -> bool)
+    requires
+        items.len() > 0,
+        keep(items[0]),
+    ensures
+        items.filter(keep).len() > 0,
+        items.filter(keep)[0] == items[0],
+{
+    let head = seq![items[0]];
+    assert(items =~= head + items.skip(1));
+    Seq::filter_distributes_over_add(head, items.skip(1), keep);
+    reveal_with_fuel(Seq::filter, 2);
+    assert(head.drop_last() =~= Seq::empty());
+    assert(head.filter(keep) =~= head);
+}
+
+/// A slice between two places from the start is what `meaning` gives, where it
+/// is not one value alone.
+pub(super) proof fn lemma_slice_value(v: Value, start: int, end: int, count: int)
+    requires
+        0 <= start <= end,
+        agrees_slice(v, Some(start), Some(end)),
+        there(v),
+        count == end - start + 1 || (end - start == i64::MAX && count == i64::MAX),
+    ensures
+        ({
+            let items = listed(v);
+            let n = items.len() as int;
+            let from = meaning::between_ends(start, n);
+            let to = meaning::between_ends(end + 1, n);
+            let made = slice(items, start, Some(count));
+            &&& fits_64(made.len() as int)
+            &&& nothing_if_empty(made) == if from >= to {
+                Value::Missing
+            } else {
+                Value::List(items.subrange(from, to))
+            }
+            &&& to - from != 1
+        }),
+{
+    let items = listed(v);
+    let n = items.len() as int;
+    let from = meaning::between_ends(start, n);
+    let to = meaning::between_ends(end + 1, n);
+    assert(slice(items, start, Some(count)) =~= items.subrange(from, to));
+}
+
+/// What the lowering writes of an `MV_SLICE`.
+pub(super) struct Sliced<'a> {
+    pub second: Lower<'a>,
+    pub third: Lower<'a>,
+    pub from: Val,
+    pub to: Val,
+    pub list: Val,
+    pub now: Val,
+    pub held: Seq<(String, Term)>,
+    pub start: int,
+    pub end: int,
+    pub first: Term,
+    pub length: Term,
+    pub sliced: Term,
+    pub body: Term,
+}
+
+pub(super) open spec fn sliced(
+    l: Lower<'_>,
+    args: Seq<Expr>,
+    stands: Stands,
+    t: Sliced<'_>,
+) -> bool {
+    &&& args.len() == 3
+    &&& keeps(l, t.second) && keeps(l, t.third)
+    &&& gives_expr(l, t.from, args[1], stands)
+    &&& gives_expr(t.second, t.to, args[2], stands)
+    &&& gives_expr(t.third, t.list, args[0], stands)
+    &&& int_of(t.from) == Some(t.start)
+    &&& int_of(t.to) == Some(t.end)
+    &&& 0 <= t.start <= t.end
+    &&& held_as(seq![t.list], seq![t.now], t.held)
+    &&& forall|w: World, at: Scope| #[trigger] worth(w, t.first, at, Value::Int(t.start))
+    &&& forall|w: World, at: Scope| #[trigger]
+        worth(w, t.length, at, Value::Int(count_of_places(t.start, t.end)))
+    &&& made_call(t.sliced, means::Function::Slice, seq![t.now.term, t.first, t.length])
+    &&& kept_if_some(t.sliced, t.body)
+}
+
+/// How many places there are from one to another, as far as they are counted.
+pub(super) open spec fn count_of_places(start: int, end: int) -> int {
+    if end - start >= i64::MAX {
+        i64::MAX as int
+    } else {
+        end - start + 1
+    }
+}
+
+/// `MV_SLICE` gives what `meaning` does.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_mv_slice(
+    l: Lower<'_>,
+    args: Seq<Expr>,
+    stands: Stands,
+    t: Sliced<'_>,
+    r: Val,
+)
+    requires
+        sliced(l, args, stands, t),
+        r.ty == t.now.ty,
+        !r.one,
+        plainly(t.body.formal()) ==> plainly(r.term.formal()),
+        const_of(t.body) is None && column_in(t.body) is None ==> const_of(r.term) is None
+            && column_in(r.term) is None,
+        forall|w: World, at: Scope, kept: Seq<Value>, v: Value| #[trigger]
+            premises(w, t.body, t.held, at, kept, v) ==> stays_worth(w, r.term, at, v),
+    ensures
+        gives_call(l, r, "mv_slice"@, args, stands),
+{
+    hide(meaning::value);
+    hide(meaning::type_of);
+    let cols = cols_of(l.env);
+    assert(seq![t.now][0].ty == seq![t.list][0].ty);
+    assert forall|e: Expr| #[trigger] calls(e, "mv_slice"@, args) implies gives_expr(
+        l,
+        r,
+        e,
+        stands,
+    ) by {
+        let c = match e.says {
+            Says::Call(c) => c,
+            _ => arbitrary(),
+        };
+        if l.aggs is None && !written_only(e) && typed(cols, e) {
+            function_names!();
+            assert(agrees_list_types(cols, e));
+            assert(typed(cols, args[0])) by {
+                assert(c.args@[0] == args[0]);
+            }
+            assert(!written_only(args[0]));
+            assert(gives_expr(t.third, t.list, args[0], stands));
+            lemma_slice_typed(cols, e, c);
+            lemma_slice_plain(cols, e, c);
+            assert(shaped(cols, r, e));
+        }
+        assert forall|q: Asked, w: World, at: Scope|
+            #![trigger stays_worth(w, r.term, at, meaning::value(q, e))]
+            fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) ==> {
+                &&& stays_worth(w, r.term, at, meaning::value(q, e))
+                &&& r.one ==> !(meaning::value(q, e) is List)
+            } by {
+            if fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) {
+                lemma_mv_slice_at(l, args, stands, t, r, e, c, q, w, at);
+            }
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_slice_plain(cols: meaning::Columns, of: Expr, c: Call)
+    requires
+        of.says == Says::Call(c),
+    ensures
+        meaning::text_literal(of) is None,
+        whole_literal(of) is None,
+{
+}
+
+/// [`lemma_mv_slice`] where the call is asked.
+#[verifier::spinoff_prover]
+proof fn lemma_mv_slice_at(
+    l: Lower<'_>,
+    args: Seq<Expr>,
+    stands: Stands,
+    t: Sliced<'_>,
+    r: Val,
+    e: Expr,
+    c: Call,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        sliced(l, args, stands, t),
+        e.says == Says::Call(c),
+        calls(e, "mv_slice"@, args),
+        fits(l, q, w, at),
+        covered(q, stands.choosing, e),
+        steady(q, stands, e),
+        forall|w: World, at: Scope, kept: Seq<Value>, v: Value| #[trigger]
+            premises(w, t.body, t.held, at, kept, v) ==> stays_worth(w, r.term, at, v),
+    ensures
+        stays_worth(w, r.term, at, meaning::value(q, e)),
+{
+    hide(meaning::value);
+    function_names!();
+    assert(has_code(c.name@));
+    lemma_listed_call(q, stands.choosing, e, c);
+    let v = meaning::value(q, c.args@[0]);
+    lemma_argument(l, l, t.from, e, c, 1, stands, q, w, at);
+    lemma_argument(l, t.second, t.to, e, c, 2, stands, q, w, at);
+    lemma_argument(l, t.third, t.list, e, c, 0, stands, q, w, at);
+    lemma_written_at(c, 1);
+    lemma_written_at(c, 2);
+    assert(meaning::written_whole(c, 1) == Some(t.start));
+    assert(meaning::written_whole(c, 2) == Some(t.end));
+    lemma_slice_meant(q, e, c);
+    let got = meaning::value(q, e);
+    assert(agrees_slice(v, Some(t.start), Some(t.end)));
+    let count = count_of_places(t.start, t.end);
+    let parts = seq![t.now.term, t.first, t.length];
+    let values = seq![v, Value::Int(t.start), Value::Int(count)];
+    if there(v) {
+        lemma_slice_value(v, t.start, t.end, count);
+    }
+    assert forall|here: Scope|
+        #![trigger elsewhere(here, at)]
+        elsewhere(here, at) && (forall|i: int|
+            0 <= i < seq![t.list].len() ==> worth(
+                w,
+                (#[trigger] seq![t.now][i]).term,
+                here,
+                seq![v][i],
+            )) implies worth(w, t.body, here, got) by {
+        assert(worth(w, seq![t.now][0].term, here, seq![v][0]));
+        assert forall|i: int| 0 <= i < parts.len() implies worth(
+            w,
+            #[trigger] parts[i],
+            here,
+            values[i],
+        ) by {
+            assert(worth(w, t.first, here, Value::Int(t.start)));
+            assert(worth(w, t.length, here, Value::Int(count)));
+        }
+        let made = if v is Missing {
+            Value::Missing
+        } else {
+            Value::List(slice(listed(v), t.start, Some(count)))
+        };
+        assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
+            call(w.env, means::Function::Slice, values, false, inner) == Ok::<Value, Stop>(made) by {
+            lemma_slice_call(w.env, v, t.start, count, inner);
+        }
+        lemma_call_worth(w, t.sliced, means::Function::Slice, parts, here, values, made);
+        if v is Missing {
+        } else {
+            assert(!there(v) ==> slice(listed(v), t.start, Some(count)) =~= Seq::empty());
+        }
+    }
+    assert forall|i: int| 0 <= i < seq![t.list].len() implies plainly(
+        (#[trigger] seq![t.list][i]).term.formal(),
+    ) && stays_worth(w, seq![t.list][i].term, at, seq![v][i]) by {}
+    lemma_bound_worth(w, at, seq![t.list], seq![t.now], t.held, seq![v], t.body, r.term, got);
+}
+
+/// An argument that is no `*` and no map is written there.
+proof fn lemma_written_at(c: Call, i: int)
+    requires
+        0 <= i < c.args@.len(),
+        !written_only(c.args@[i]),
+    ensures
+        meaning::written(c, i) == Some(c.args@[i]),
+{
+}
+
+/// `slice`.
+#[verifier::spinoff_prover]
+proof fn lemma_slice_call(
+    e: Env,
+    v: Value,
+    start: int,
+    count: int,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
+    requires
+        fits_64(start),
+        fits_64(count),
+    ensures
+        call(e, means::Function::Slice, seq![v, Value::Int(start), Value::Int(count)], false, inner)
+            == Ok::<Value, Stop>(
+            if v is Missing {
+                Value::Missing
+            } else {
+                Value::List(slice(listed(v), start, Some(count)))
+            },
+        ),
+{
+    reveal(call);
+    let args = seq![v, Value::Int(start), Value::Int(count)];
+    assert(args[0] == v && args[1] == Value::Int(start) && args[2] == Value::Int(count));
+    if v is Missing {
+        assert(opentide_semantics::function::some_missing(args));
+    } else {
+        assert(!opentide_semantics::function::some_missing(args));
+        lemma_slice_own(e, v, start, count, inner);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_slice_own(
+    e: Env,
+    v: Value,
+    start: int,
+    count: int,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
+    requires
+        fits_64(start),
+        fits_64(count),
+    ensures
+        function(e, means::Function::Slice, seq![v, Value::Int(start), Value::Int(count)], inner)
+            == Ok::<Value, Stop>(Value::List(slice(listed(v), start, Some(count)))),
+{
+    let args = seq![v, Value::Int(start), Value::Int(count)];
+    assert(args[0] == v && args[1] == Value::Int(start) && args[2] == Value::Int(count));
+    lemma_whole_int(start);
+    lemma_whole_int(count);
+    reveal(function);
+}
+
+proof fn lemma_whole_int(n: int)
+    requires
+        fits_64(n),
+    ensures
+        opentide_semantics::number::whole(Value::Int(n)) == Some(n),
+{
 }
 
 } // verus!

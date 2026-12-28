@@ -1039,7 +1039,7 @@ pub(super) open spec fn agrees_functions(q: Asked, of: Expr) -> bool {
 /// one of them as an aggregate, of which `meaning` says nothing.
 pub(super) open spec fn has_code(name: Text) -> bool {
     name == "substring"@ || name == "locate"@ || name == "replace"@ || name == "hash"@ || name
-        == "mv_union"@
+        == "mv_union"@ || name == "mv_slice"@
 }
 
 /// The lowering's functions of texts read a number, a truth value or a time as
@@ -1130,23 +1130,48 @@ pub(super) open spec fn agrees_twice(q: Asked, choosing: bool, of: Expr) -> bool
 ///   neither is `*` or a map.
 /// - It has the type of the first list, and `meaning` that of the first which is
 ///   not `null`: `EVAL a = MV_UNION(null, s)`.
+/// - `MV_SLICE` has the type of its list likewise:
+///   `EVAL a = MV_SLICE(null, 0, 1)`.
 pub(super) open spec fn agrees_list_types(cols: meaning::Columns, of: Expr) -> bool {
-    of.says matches Says::Call(c) ==> (c.name@ == "mv_union"@ ==> {
-        &&& c.args@.len() == 2
-        &&& !written_only(c.args@[0]) && !written_only(c.args@[1])
-        &&& meaning::type_of(cols, c.args@[0]) is Null ==> meaning::type_of(
-            cols,
-            c.args@[1],
-        ) is Null
-    })
+    of.says matches Says::Call(c) ==> {
+        &&& c.name@ == "mv_union"@ ==> {
+            &&& c.args@.len() == 2
+            &&& !written_only(c.args@[0]) && !written_only(c.args@[1])
+            &&& meaning::type_of(cols, c.args@[0]) is Null ==> meaning::type_of(
+                cols,
+                c.args@[1],
+            ) is Null
+        }
+        &&& c.name@ == "mv_slice"@ && c.args@.len() == 3 ==> {
+            &&& !written_only(c.args@[0])
+            &&& !(meaning::type_of(cols, c.args@[0]) is Null)
+        }
+    }
 }
 
 /// Whether the values of a call of a function of lists are read alike.
 pub(super) open spec fn agrees_list_functions(q: Asked, c: Call) -> bool {
-    c.name@ == "mv_union"@ && c.args@.len() == 2 ==> agrees_union(
+    &&& c.name@ == "mv_union"@ && c.args@.len() == 2 ==> agrees_union(
         meaning::value(q, c.args@[0]),
         meaning::value(q, c.args@[1]),
     )
+    &&& c.name@ == "mv_slice"@ && c.args@.len() == 3 ==> agrees_slice(
+        meaning::value(q, c.args@[0]),
+        meaning::written_whole(c, 1),
+        meaning::written_whole(c, 2),
+    )
+}
+
+/// An `MV_SLICE` of one value is a list of one in the module, and the value
+/// itself in `meaning`: `EVAL a = MV_SLICE(x, 0, 0)` over `"x": ["one", "two"]`
+/// is `["one"]` and `"one"`. Further, a list of more values than can be counted
+/// is left out.
+pub(super) open spec fn agrees_slice(v: Value, start: Option<int>, end: Option<int>) -> bool {
+    (start matches Some(s) && end matches Some(e) && there(v)) ==> {
+        let n = listed(v).len() as int;
+        &&& fits_64(n)
+        &&& meaning::between_ends(end->0 + 1, n) - meaning::between_ends(start->0, n) != 1
+    }
 }
 
 /// A list with no value twice and no `null`.

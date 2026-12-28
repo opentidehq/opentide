@@ -10,7 +10,8 @@ use super::expr::{Lower, Rank, Stands, pure, some_of_it, terms, uppercase, whole
 use super::fits::{fits_64, gives_call, keeps};
 #[cfg(verus_keep_ghost)]
 use super::lists_proof::{
-    United, kept_if_some, lemma_above_none, lemma_listing, lemma_mv_union, nothing_if_empty,
+    Sliced, United, kept_if_some, lemma_above_none, lemma_listing, lemma_mv_slice, lemma_mv_union,
+    lemma_no_count, nothing_if_empty,
 };
 use super::once::{Held, bound, held, held_one};
 #[cfg(verus_keep_ghost)]
@@ -173,8 +174,6 @@ impl Lower<'_> {
     }
 
     /// `MV_SLICE` between two places the query writes, from the start.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
@@ -184,19 +183,68 @@ impl Lower<'_> {
         if args.len() < 2 || args.len() > 3 {
             return None;
         }
-        let start = self.value(&args[1], stands).int()?;
+        proof_decl! { let ghost before = *self; }
+        let from = self.value(&args[1], stands);
+        let start = from.int()?;
         if args.len() < 3 {
             return None;
         }
-        let end = self.value(&args[2], stands).int()?;
+        proof_decl! { let ghost second = *self; }
+        let to = self.value(&args[2], stands);
+        let end = to.int()?;
         if start < 0 || end < start {
             return None;
         }
+        proof_decl! { let ghost third = *self; }
         let of = self.value(&args[0], stands);
-        let count = whole((end - start).saturating_add(1));
+        let more = end - start;
+        let count = whole(if more == i64::MAX { more } else { more + 1 });
+        proof_decl! {
+            let ghost length = count;
+            let ghost list = of;
+        }
         let (of, held) = held_one(&of);
-        let slice = Term::call("slice", vec![of.term, whole(start), count]);
-        Some(rebound(some_of_it(slice, of.ty), held))
+        proof_decl! { let ghost now = of; }
+        let place = whole(start);
+        proof_decl! { let ghost first = place; }
+        let parts = vec![of.term, place, count];
+        proof_decl! { let ghost taken = parts@; }
+        let slice = Term::call("slice", parts);
+        proof! {
+            lemma_listing(slice, "slice"@, taken);
+            assert(taken =~= seq![now.term, first, length]);
+        }
+        proof_decl! { let ghost sliced = slice; }
+        let body = some_here(slice, of.ty).term;
+        proof_decl! {
+            let ghost made = body;
+            let ghost kept = held@;
+        }
+        let term = bound(body, held);
+        let r = Val {
+            term,
+            ty: of.ty,
+            one: false,
+        };
+        proof! {
+            let t = Sliced {
+                second,
+                third,
+                from,
+                to,
+                list,
+                now,
+                held: kept,
+                start: start as int,
+                end: end as int,
+                first,
+                length,
+                sliced,
+                body: made,
+            };
+            lemma_mv_slice(before, args@, stands, t, r);
+        }
+        Some(r)
     }
 }
 
@@ -284,6 +332,20 @@ fn some_here(of: Term, ty: Ty) -> Val {
                 lemma_above_none(w, at, asked, counted, none, items.len(), p);
             }
             lemma_choose_one(w, term, asked, list, at, items.len() > 0, Value::List(items));
+        }
+        assert forall|w: World, at: Scope| #[trigger] worth(w, list, at, Value::Missing)
+            implies worth(w, term, at, Value::Missing) by {
+            assert(worth(w, same, at, Value::Missing));
+            assert(worth(w, counted, at, how_many(Value::Missing)));
+            assert forall|p: means::Predicate| #[trigger] says(asked.formal(), p) implies tells(
+                w,
+                p,
+                at,
+                false,
+            ) by {
+                lemma_no_count(w, at, asked, counted, none, p);
+            }
+            lemma_choose_one(w, term, asked, list, at, false, Value::Missing);
         }
     }
     Val {
