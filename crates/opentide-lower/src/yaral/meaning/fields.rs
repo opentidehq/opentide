@@ -6,7 +6,7 @@
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{joined, read_time, second, split};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text, Value, column, listed, value_at};
+use opentide_semantics::value::{Record, Text, Value, column, listed, place, value_at};
 #[cfg(verus_keep_ghost)]
 use opentide_yaral::reading::{Path, Step as Written};
 use vstd::prelude::*;
@@ -489,7 +489,13 @@ pub open spec fn field_value(q: Asked, path: Path) -> Value {
     let of = seen(q, path.of@);
     let steps = steps_of(path);
     if of.from is Stage {
-        looked(record(of), named(steps))
+        if of.there && place(of.event, named(steps)) < 0 {
+            // A column that the stage does not have: the module's box, told
+            // the column's name.
+            (q.said)("yaral.stage_field"@, seq![Value::Str(named(steps))])
+        } else {
+            looked(record(of), named(steps))
+        }
     } else {
         let root = root_of(of.from, steps);
         let under = rootless(steps);

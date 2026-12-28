@@ -163,10 +163,15 @@ pub open spec fn told_list(q: Asked, parts: Seq<Part>) -> Seq<Value>
     ).flatten()
 }
 
-/// The module's box for a part: the vendor's own answer, told what the part
-/// reads and then its text.
+/// A box of the module's for a part, by its name: the vendor's own answer,
+/// told what the part reads and then its text.
+pub open spec fn boxed_as(q: Asked, name: Text, part: Part) -> Value {
+    (q.said)(name, told(q, part).push(Value::Str(source_at(q.query, part.at))))
+}
+
+/// The module's box for a part that has no meaning here.
 pub open spec fn boxed(q: Asked, part: Part) -> Value {
-    (q.said)("yaral"@, told(q, part).push(Value::Str(source_at(q.query, part.at))))
+    boxed_as(q, "yaral"@, part)
 }
 
 /// Whether a box for a part answers that it holds.
@@ -439,7 +444,7 @@ pub open spec fn field_here(q: Asked, path: Path, part: Part) -> Value {
         if q.fields.dom().contains(field_key(path)) {
             q.fields[field_key(path)]
         } else {
-            boxed(q, part)
+            boxed_as(q, "yaral.grouped_field"@, part)
         }
     } else if bare_beside_events(q, path) || !path.known {
         boxed(q, part)
@@ -640,7 +645,7 @@ pub open spec fn atom(q: Asked, part: Part, depth: nat, bound: Option<Value>) ->
                         !equal(left, right, case)
                     } else if types.0 is Enum || types.1 is Enum {
                         // The profile's box "enum order".
-                        box_holds(q, part)
+                        one(boxed_as(q, "yaral.enum_order"@, part)) == Value::Bool(true)
                     } else {
                         ordered(left, right, sign)
                     }
@@ -750,23 +755,27 @@ pub open spec fn listed_parts(q: Asked, part: Part, depth: nat, bound: Option<Va
     }
 }
 
-/// A chain of arithmetic.
+/// A chain of arithmetic. More than 40 operands is past a limit of ours.
 pub open spec fn chain(q: Asked, part: Part, depth: nat, bound: Option<Value>) -> Value
     decreases part, 1nat,
 {
     match part.is {
-        Kind::Math(first, rest) => calculated(
-            value_in(q, *first, depth + 1, bound),
-            Seq::new(
-                rest@.len(),
-                |i: int|
-                    if 0 <= i < rest@.len() {
-                        (rest@[i].0, value_in(q, rest@[i].1, depth + 1, bound))
-                    } else {
-                        (Operator::Add, Value::Missing)
-                    },
-            ),
-        ),
+        Kind::Math(first, rest) => if rest@.len() >= 40 {
+            boxed(q, part)
+        } else {
+            calculated(
+                value_in(q, *first, depth + 1, bound),
+                Seq::new(
+                    rest@.len(),
+                    |i: int|
+                        if 0 <= i < rest@.len() {
+                            (rest@[i].0, value_in(q, rest@[i].1, depth + 1, bound))
+                        } else {
+                            (Operator::Add, Value::Missing)
+                        },
+                ),
+            )
+        },
         _ => boxed(q, part),
     }
 }

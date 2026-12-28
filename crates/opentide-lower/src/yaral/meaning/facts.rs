@@ -379,7 +379,7 @@ proof fn enum_order_is_a_box(q: Asked, part: Part, a: Part, b: Part, path: Path)
         path_type(q, path) is Enum,
         literal(b, seq!['A']),
     ensures
-        holds(q, part, 0) == box_holds(q, part),
+        holds(q, part, 0) == (one(boxed_as(q, "yaral.enum_order"@, part)) == Value::Bool(true)),
 {
     reveal_with_fuel(holds, 3);
     reveal_with_fuel(tested, 3);
