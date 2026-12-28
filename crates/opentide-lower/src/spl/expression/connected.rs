@@ -67,8 +67,7 @@ pub(in crate::spl) proof fn lemma_all_test(
     requires
         of.says matches Says::All(all) && all@ == parts,
         made.len() == parts.len(),
-        forall|i: int|
-            0 <= i < parts.len() ==> test_said(me, table, parts[i], #[trigger] made[i]),
+        forall|i: int| 0 <= i < parts.len() ==> test_said(me, table, parts[i], #[trigger] made[i]),
         forall|p: means::Predicate| #[trigger]
             says(r.formal(), p) ==> (p matches means::Predicate::All(ps) && each_says(made, ps)),
     ensures
@@ -127,8 +126,7 @@ pub(in crate::spl) proof fn lemma_any_test(
     requires
         of.says matches Says::Any(any) && any@ == parts,
         made.len() == parts.len(),
-        forall|i: int|
-            0 <= i < parts.len() ==> test_said(me, table, parts[i], #[trigger] made[i]),
+        forall|i: int| 0 <= i < parts.len() ==> test_said(me, table, parts[i], #[trigger] made[i]),
         forall|p: means::Predicate| #[trigger]
             says(r.formal(), p) ==> (p matches means::Predicate::Any(ps) && each_says(made, ps)),
     ensures

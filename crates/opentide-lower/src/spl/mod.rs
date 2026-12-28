@@ -322,6 +322,18 @@ impl Lowering<'_> {
     {
     }
 
+    /// A session that keeps what a lowering is read with, and only adds to what it cut,
+    /// stays: nothing else of the lowering has changed.
+    pub(in crate::spl) proof fn lemma_aside_session(self, of: Self)
+        requires
+            self == (Self { session: self.session, ..of }),
+            self.session.keeps_but_aside(of.session),
+            self.session.speaks() == of.session.speaks(),
+        ensures
+            self.stays_but_aside(of),
+    {
+    }
+
     /// What stays but for what is left out only adds to the parts it has cut.
     pub proof fn lemma_aside_cuts(self, of: Self)
         requires

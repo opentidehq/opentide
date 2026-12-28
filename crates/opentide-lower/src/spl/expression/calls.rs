@@ -144,17 +144,16 @@ impl Lowering<'_> {
 
     /// The answer of a function does not depend on this argument. In a macro its
     /// place is that of the whole call, which has other parts: nothing is said.
-    // TEMP(spl): proved by T3
-    #[verus_verify(external_body)]
-    #[verus_spec(r =>
+    #[verus_spec(
         ensures
             final(self).stays_but_aside(*old(self)),
-
     )]
     pub(super) fn needless(&mut self, of: &Expr, because: &'static str) {
+        proof! { old(self).lemma_aside_self(); }
         if of.outer.via.is_empty() {
             self.session.leave_out(of.outer.span, because);
         }
+        proof! { self.lemma_aside_session(*old(self)); }
     }
 
     // TEMP(spl): proved by T4e

@@ -284,12 +284,13 @@ pub(super) struct Types {
 
 verus! {
 
-/// What nothing else is known of a value of this kind: a text that is made is a
-/// text, a number a number, and a field's text, which a function may pick, any.
+/// What nothing else is known of a value of this kind: a text that is made is a text, a
+/// number a number or nothing (the meaning types nothing as a made text, `nothing()`), and a
+/// field's text, which a function may pick, any.
 pub(in crate::spl) open spec fn types_of(kind: Kind) -> Types {
     match kind {
         Kind::Str => Types { field: false, num: false, text: true },
-        Kind::Num | Kind::Time => Types { field: false, num: true, text: false },
+        Kind::Num | Kind::Time => Types { field: false, num: true, text: true },
         Kind::Text => Types { field: true, num: true, text: true },
     }
 }
@@ -326,7 +327,7 @@ impl Types {
             Kind::Num | Kind::Time => Self {
                 field: false,
                 num: true,
-                text: false,
+                text: true,
             },
             Kind::Text => Self {
                 field: true,
@@ -896,7 +897,13 @@ impl Lowering<'_> {
                 self.negate(value).into()
             }
             // Splunk: `+lower(n)` is the text itself, `+l` the list.
-            Says::Plus(inner) => self.value(inner, table).into(),
+            Says::Plus(inner) => match self.made(inner, table) {
+                Made::Value(value) => Made::Value(Val {
+                    term: value.term.at(inner.outer.span, &inner.outer.via),
+                    ..value
+                }),
+                test @ Made::Test(_) => test,
+            },
             _ => Made::Test(self.test(of, table)),
         }
     }
