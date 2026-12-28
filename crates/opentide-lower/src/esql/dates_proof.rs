@@ -1318,6 +1318,62 @@ pub(super) open spec fn quotient(v: Value, by: int) -> Value {
     }
 }
 
+/// What `divide` of a module is as a function, cut toward zero.
+#[verifier::spinoff_prover]
+proof fn lemma_function_divide(
+    e: Env,
+    args: Seq<Value>,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
+    ensures
+        function(
+            e,
+            means::Function::Divide { result: means::Choice::Set(Quotient::Truncate) },
+            args,
+            inner,
+        ) == Ok::<Value, Stop>(divide(args[0], args[1], Quotient::Truncate)),
+{
+    reveal(function);
+}
+
+/// The call of it for two spans or two whole numbers.
+#[verifier::spinoff_prover]
+proof fn lemma_quotient_called(
+    e: Env,
+    v: Value,
+    by: Value,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
+    requires
+        (v is Duration && by is Duration && by->Duration_0 > 0) || (v is Int && by is Int
+            && by->Int_0 > 0) || (v is Missing && (by is Duration || by is Int)),
+    ensures
+        call(
+            e,
+            means::Function::Divide { result: means::Choice::Set(Quotient::Truncate) },
+            seq![v, by],
+            false,
+            inner,
+        ) == Ok::<Value, Stop>(
+            quotient(
+                v,
+                if by is Duration {
+                    by->Duration_0
+                } else {
+                    by->Int_0
+                },
+            ),
+        ),
+{
+    let f = means::Function::Divide { result: means::Choice::Set(Quotient::Truncate) };
+    let pair = seq![v, by];
+    let ones = pair.map_values(|x: Value| one(x));
+    lemma_two(v, by);
+    assert(ones =~= pair);
+    lemma_call_of_ones(e, f, pair, ones, inner);
+    lemma_function_divide(e, ones, inner);
+}
+
 /// `divide` of a span by a span, or of a whole number by a whole number.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_quotient_value(
@@ -1364,11 +1420,7 @@ pub(super) proof fn lemma_quotient_value(
     let pair = seq![v, by];
     assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
         call(w.env, f, pair, false, inner) == Ok::<Value, Stop>(out) by {
-        lemma_two(v, by);
-        assert(one(v) == v);
-        assert(one(by) == by);
-        reveal(call);
-        reveal(function);
+        lemma_quotient_called(w.env, v, by, inner);
     }
     lemma_call_worth(w, r, f, seq![of, under], at, pair, out);
 }

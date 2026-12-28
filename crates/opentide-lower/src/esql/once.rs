@@ -39,6 +39,8 @@ use opentide_mir::{Json, Kind as Is};
 
 #[cfg(verus_keep_ghost)]
 use super::once_proof::lemma_mapped_one;
+#[cfg(verus_keep_ghost)]
+use super::texts_proof::{lemma_call_as_read, lemma_function_get};
 use super::value::Val;
 #[cfg(verus_keep_ghost)]
 use crate::called::lemma_calls;
@@ -579,9 +581,29 @@ proof fn lemma_wrap_at(
     assert(at_x(0) == Ok::<Value, Stop>(listed_one(v)));
     assert(at_x(1) == Ok::<Value, Stop>(Value::Int(0)));
     assert(each(2, at_x)->Ok_0 =~= seq![listed_one(v), Value::Int(0)]);
-    reveal(call);
-    reveal(function);
+    lemma_first_of_one(w, v);
+}
+
+/// `get` of a value as a list, at its start, is that value.
+#[verifier::spinoff_prover]
+proof fn lemma_first_of_one(w: World, v: Value)
+    ensures
+        forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
+            call(
+                w.env,
+                means::Function::Get,
+                seq![listed_one(v), Value::Int(0)],
+                false,
+                inner,
+            ) == Ok::<Value, Stop>(v),
+{
+    let pair = seq![listed_one(v), Value::Int(0)];
     lemma_listed(v);
+    assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
+        call(w.env, means::Function::Get, pair, false, inner) == Ok::<Value, Stop>(v) by {
+        lemma_call_as_read(w.env, means::Function::Get, pair, inner);
+        lemma_function_get(w.env, pair, inner);
+    }
 }
 
 /// `list` of the list of the argument is one value: that list.

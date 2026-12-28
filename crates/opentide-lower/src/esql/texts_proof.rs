@@ -592,14 +592,20 @@ pub(super) proof fn lemma_substring_rest(
             inner,
         ) == Ok::<Value, Stop>(cut(v, from, None)),
 {
-    reveal(call);
-    reveal(function);
     let values = seq![v, Value::Int(from)];
     let ones = values.map_values(|x: Value| one(x));
+    lemma_call_of_ones(
+        e,
+        means::Function::Substring { unit: means::Choice::Set(Unit::Char) },
+        values,
+        ones,
+        inner,
+    );
     assert(ones =~= seq![one(v), Value::Int(from)]);
     assert(ones[0] == one(v));
     assert(ones[1] == Value::Int(from));
     lemma_read(v);
+    lemma_function_rest(e, ones, inner);
     if as_text(v) is Some {
         lemma_chars(as_text(v)->0);
     }
@@ -615,6 +621,34 @@ pub(super) proof fn lemma_function_get(
 )
     ensures
         function(e, means::Function::Get, args, inner) == Ok::<Value, Stop>(get(args[0], args[1])),
+{
+    reveal(function);
+}
+
+/// What `substring` of a module is as a function, from a start to the end.
+#[verifier::spinoff_prover]
+proof fn lemma_function_rest(
+    e: Env,
+    args: Seq<Value>,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
+    requires
+        args.len() == 2,
+    ensures
+        function(
+            e,
+            means::Function::Substring { unit: means::Choice::Set(Unit::Char) },
+            args,
+            inner,
+        ) == Ok::<Value, Stop>(
+            match whole(args[1]) {
+                None => Value::Missing,
+                Some(start) => {
+                    let text = group_text(as_text(args[0]));
+                    Value::Str(between(text, Unit::Char, start, length(text, Unit::Char) as int))
+                },
+            },
+        ),
 {
     reveal(function);
 }
@@ -734,7 +768,7 @@ pub(super) proof fn lemma_call_of_ones(
     inner: spec_fn(int, Value) -> Fate<Value>,
 )
     requires
-        f is Substring || f is Replace,
+        f is Substring || f is Replace || f is Divide,
         ones == args.map_values(|x: Value| one(x)),
     ensures
         call(e, f, args, false, inner) == if some_missing(ones) {
