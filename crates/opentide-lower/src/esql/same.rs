@@ -109,8 +109,74 @@ proof fn lemma_digits(x: Text, y: Text)
     assert(x =~= y);
 }
 
+/// Two parts that say the same write an `unsigned_long` or neither does.
+proof fn lemma_same_unsigned(a: Expr, b: Expr)
+    requires
+        alike_parts(a, b),
+        repeatable(a),
+    ensures
+        meaning::written_unsigned(a) == meaning::written_unsigned(b),
+    decreases a,
+{
+    match (a.says, b.says) {
+        (Says::Number(x), Says::Number(y)) => {
+            lemma_digits(x@, y@);
+        },
+        (Says::Chain(x, r), Says::Chain(y, s)) => {
+            lemma_same_unsigned(*x, *y);
+            assert forall|i: int| 0 <= i < r@.len() implies meaning::written_unsigned(
+                (#[trigger] r@[i]).1,
+            ) == meaning::written_unsigned(s@[i].1) by {
+                lemma_same_unsigned(r@[i].1, s@[i].1);
+            }
+            if exists|i: int|
+                0 <= i < r@.len() && meaning::written_unsigned((#[trigger] r@[i]).1) {
+                let i = choose|i: int|
+                    0 <= i < r@.len() && meaning::written_unsigned((#[trigger] r@[i]).1);
+                assert(meaning::written_unsigned(s@[i].1));
+            }
+            if exists|i: int|
+                0 <= i < s@.len() && meaning::written_unsigned((#[trigger] s@[i]).1) {
+                let i = choose|i: int|
+                    0 <= i < s@.len() && meaning::written_unsigned((#[trigger] s@[i]).1);
+                assert(meaning::written_unsigned(r@[i].1));
+            }
+        },
+        _ => {},
+    }
+}
+
+/// The same of the steps of two chains.
+proof fn lemma_same_unsigned_after(a: Expr, r: Seq<(Sign, Expr)>, b: Expr, s: Seq<(Sign, Expr)>, n: nat)
+    requires
+        alike_parts(a, b),
+        repeatable(a),
+        r.len() == s.len(),
+        forall|i: int|
+            0 <= i < r.len() ==> alike_parts((#[trigger] r[i]).1, s[i].1) && repeatable(r[i].1),
+    ensures
+        meaning::unsigned_after(a, r, n) == meaning::unsigned_after(b, s, n),
+{
+    lemma_same_unsigned(a, b);
+    assert forall|i: int| 0 <= i < r.len() implies meaning::written_unsigned((#[trigger] r[i]).1)
+        == meaning::written_unsigned(s[i].1) by {
+        lemma_same_unsigned(r[i].1, s[i].1);
+    }
+    if exists|i: int| 0 <= i < n && i < r.len() && meaning::written_unsigned((#[trigger] r[i]).1) {
+        let i = choose|i: int|
+            0 <= i < n && i < r.len() && meaning::written_unsigned((#[trigger] r[i]).1);
+        assert(meaning::written_unsigned(s[i].1));
+    }
+    if exists|i: int| 0 <= i < n && i < s.len() && meaning::written_unsigned((#[trigger] s[i]).1) {
+        let i = choose|i: int|
+            0 <= i < n && i < s.len() && meaning::written_unsigned((#[trigger] s[i]).1);
+        assert(meaning::written_unsigned(r[i].1));
+    }
+}
+
 /// Two parts that say the same have one value, one type and one name as an
 /// operand.
+#[verifier::spinoff_prover]
 pub(super) proof fn lemma_same_value(q: Asked, a: Expr, b: Expr)
     requires
         alike_parts(a, b),
@@ -219,6 +285,11 @@ proof fn lemma_same_chain(q: Asked, a: Expr, b: Expr, n: nat)
                 lemma_same_chain(q, a, b, (n - 1) as nat);
                 assert(r@[n - 1].0 == t@[n - 1].0);
                 lemma_same_value(q, r@[n - 1].1, t@[n - 1].1);
+                assert forall|i: int| 0 <= i < r@.len() implies alike_parts(
+                    (#[trigger] r@[i]).1,
+                    t@[i].1,
+                ) && repeatable(r@[i].1) by {}
+                lemma_same_unsigned_after(*first, r@, *other, t@, n);
             }
         },
         _ => {},
