@@ -10,6 +10,8 @@ use opentide_esql::reading::{Compare, Expr, Says, Sign};
 use opentide_mir::Kind as Is;
 
 use super::cased::is_plain;
+#[cfg(verus_keep_ghost)]
+use super::cased_proof::lemma_in_waits;
 use super::compared::{boolean_written, equal};
 #[cfg(verus_keep_ghost)]
 use super::condition_proof::{
@@ -190,7 +192,19 @@ impl Lower<'_> {
                 under_not: false,
             };
             proof_decl! { let ghost held = *self; }
-            let of = self.condition(&parts[i], among);
+            // An `IN` that says one text again is `==` where the `OR` stays.
+            let once = if and {
+                None
+            } else {
+                self.once_beside(parts, &parts[i], among)
+            };
+            let of = if let Some(of) = once {
+                // `IN` is not proved yet: nothing is claimed of it.
+                proof! { if shaped { lemma_in_waits(*expr, parts@, i as int); } }
+                of
+            } else {
+                self.condition(&parts[i], among)
+            };
             proof_decl! {
                 let ghost asked = of;
                 let ghost n = i as int;
@@ -766,6 +780,25 @@ impl Lower<'_> {
             i += 1;
         }
         false
+    }
+
+    /// Whether a condition is worked out to `to` by what runs before
+    /// `CombineDisjunctions.java`: constant folding and `BooleanSimplification.java`
+    /// (`x AND false` is `false`). What an `AND` says of its columns is
+    /// found after, so `c == 1 AND c == 7` is not `false` here, as it is for
+    /// [`Self::settled`].
+    // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub(super) fn folded(&self, of: &Expr, to: bool) -> bool {
+        match &of.says {
+            Says::Bool(of) => *of == to,
+            Says::Not(of) => self.folded(of, !to),
+            Says::All(parts) if to => parts.iter().all(|part| self.folded(part, true)),
+            Says::All(parts) => parts.iter().any(|part| self.folded(part, false)),
+            Says::Any(parts) if to => parts.iter().any(|part| self.folded(part, true)),
+            Says::Any(parts) => parts.iter().all(|part| self.folded(part, false)),
+            _ => self.constant_is(of, to),
+        }
     }
 
     /// What a part asks of an operand: it, the operator and the literal, read

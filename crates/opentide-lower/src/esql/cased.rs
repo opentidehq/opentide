@@ -28,6 +28,7 @@ use super::fits::{compare_of, covered, fits, keeps, proved, steady, truth_of, wr
 use super::fits::{said_of, steady_under};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
+use super::same::same;
 use super::value::{Ty, Val};
 use crate::eql::value::{Folded, folded};
 #[cfg(verus_keep_ghost)]
@@ -151,6 +152,59 @@ impl Lower<'_> {
             }
             _ => None,
         }
+    }
+
+    /// An `IN` of a `TO_LOWER` or `TO_UPPER` that says one text twice or more,
+    /// as a part of the `OR` of `parts`, where the engine makes `==` of it and
+    /// then compares without computing the call: `TO_LOWER(s) IN ("k", "k") OR c
+    /// == 1` leaves out the Kelvin sign (measured on 9.5.6). `CombineDisjunctions.java`
+    /// joins the tests of one operand into one `IN` and makes `==` of an `IN` of
+    /// one text, but only where no other part of the `OR` tests that operand for
+    /// another text (the `IN` is then computed), and `BooleanSimplification.java`,
+    /// which runs before, has first taken away a part that is false, and the part
+    /// that is the same as another: an `OR` that is left with the `IN` alone does
+    /// not rewrite it (`TO_LOWER(s) IN ("k", "k") OR false`).
+    /// `None` where the `IN` is computed.
+    // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            r is Some ==> part.says is In,
+    )]
+    pub(super) fn once_beside(
+        &mut self,
+        parts: &[Expr],
+        part: &Expr,
+        stands: Stands,
+    ) -> Option<Predicate> {
+        let Says::In(of, false, values) = &part.says else {
+            return None;
+        };
+        let texts = self.strings(values)?;
+        if texts.len() < 2 || texts.iter().any(|text| *text != texts[0]) {
+            return None;
+        }
+        let (read, lower) = self.cased(of)?;
+        let mut beside = false;
+        for other in parts {
+            if same(self.text, other, part) {
+                continue;
+            }
+            // A test of the operand for another text makes one `IN` of all.
+            if let Some((operand, said)) = self.tested(other)
+                && same(self.text, operand, of)
+                && said.iter().any(|text| *text != texts[0])
+            {
+                return None;
+            }
+            beside |= !self.folded(other, false);
+        }
+        if !beside {
+            return None;
+        }
+        let made = self.equal_in_case(read, lower, &texts[0], false, false, stands);
+        Some(made.at(self.s.place(part.at), self.s.via()))
     }
 
     /// `TO_LOWER(x) == "a"`, which the engine does not compute: it compares
@@ -511,12 +565,14 @@ impl Lower<'_> {
         stands: Stands,
     ) -> Option<Predicate> {
         let (negated, regex) = (like.is_not, like.is_regex);
+        // A pattern of plain characters is `==`, and so are several that are one
+        // text: the engine writes `==` of them (`ReplaceRegexMatch.java`), which
+        // ignores the case of ASCII, where a pattern with a meaning is an
+        // automaton, which folds as Unicode does.
+        if let Some(only) = one_plain(patterns, regex) {
+            return Some(self.equal_in_case(read, lower, &only, negated, under_not, stands));
+        }
         if all_in_other_case(patterns, lower) {
-            // A pattern of plain characters is `==`.
-            if patterns.len() == 1 && is_plain(&patterns[0], regex) {
-                let only = &patterns[0];
-                return Some(self.equal_in_case(read, lower, only, negated, under_not, stands));
-            }
             // Nothing reads what the letters are changed of.
             self.s.leave_out(read.outer, IN_THE_OTHER_CASE);
             return Some(negated_if(negated, Predicate::literal(Truth::False)));
