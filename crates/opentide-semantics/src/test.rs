@@ -222,10 +222,23 @@ pub open spec fn on_texts(
     }
 }
 
-/// What a test compares with: "a list among `values` stands for its elements,
-/// except that it too is `missing` under `single` and one value under
-/// `whole`". An empty list has no elements to stand for: it stays one, with
-/// which no comparison is decided, and "is not" `missing`.
+/// "A list among `values` stands for its elements." An empty one has none to
+/// stand for: it stays a list, with which no comparison is decided, and "is
+/// not" `missing`.
+pub open spec fn stands_for(v: Value) -> Seq<Value> {
+    match one(v) {
+        Value::List(items) => if items.len() == 0 {
+            seq![Value::List(items)]
+        } else {
+            items.map_values(|v: Value| one(v))
+        },
+        v => seq![v],
+    }
+}
+
+/// What a test compares with: a list stands for its elements ([`stands_for`]),
+/// "except that it too is `missing` under `single` and one value under
+/// `whole`".
 pub open spec fn compared_with(values: Seq<Value>, how: Elements) -> Seq<Value> {
     match how {
         Elements::Whole => values.map_values(|v: Value| one(v)),
@@ -240,18 +253,101 @@ pub open spec fn compared_with(values: Seq<Value>, how: Elements) -> Seq<Value> 
                     v => v,
                 },
         ),
-        _ => values.map_values(
-            |v: Value|
-                match one(v) {
-                    Value::List(items) => if items.len() == 0 {
-                        seq![Value::List(items)]
-                    } else {
-                        items.map_values(|v: Value| one(v))
-                    },
-                    v => seq![v],
-                },
-        ).flatten(),
+        _ => values.map_values(|v: Value| stands_for(v)).flatten(),
     }
+}
+
+/// What a test compares with, one value after the others.
+pub proof fn lemma_compared_push(values: Seq<Value>, last: Value, how: Elements)
+    ensures
+        compared_with(values.push(last), how) == compared_with(values, how) + compared_with(
+            seq![last],
+            how,
+        ),
+        compared_with(Seq::empty(), how) == Seq::<Value>::empty(),
+{
+    let with = compared_with(values, how) + compared_with(seq![last], how);
+    match how {
+        Elements::Whole | Elements::Single => {
+            assert(compared_with(values.push(last), how) =~= with);
+            assert(compared_with(Seq::empty(), how) =~= Seq::<Value>::empty());
+        },
+        _ => {
+            let each = |v: Value| stands_for(v);
+            lemma_compared_alone(last);
+            assert(values.push(last).map_values(each) =~= values.map_values(each).push(each(last)));
+            values.map_values(each).lemma_flatten_push(each(last));
+            assert(Seq::<Value>::empty().map_values(each) =~= Seq::<Seq<Value>>::empty());
+            assert(Seq::<Seq<Value>>::empty().flatten() =~= Seq::<Value>::empty());
+        },
+    }
+}
+
+/// What a test compares with has something for each value.
+pub proof fn lemma_compared_some(values: Seq<Value>, how: Elements)
+    ensures
+        compared_with(values, how).len() == 0 <==> values.len() == 0,
+{
+    if values.len() == 0 {
+        lemma_compared_push(values, Value::Missing, how);
+        assert(values =~= Seq::empty());
+    } else {
+        lemma_compared_push(values.drop_last(), values.last(), how);
+        lemma_compared_alone(values.last());
+        assert(values.drop_last().push(values.last()) =~= values);
+    }
+}
+
+/// One value is compared as what it stands for.
+pub proof fn lemma_compared_alone(v: Value)
+    ensures
+        compared_with(seq![v], Elements::Any) == stands_for(v),
+        compared_with(seq![v], Elements::All) == stands_for(v),
+{
+    let all = seq![v].map_values(|v: Value| stands_for(v));
+    assert(all =~= seq![stands_for(v)]);
+    all.lemma_flatten_singleton();
+}
+
+/// Values that are no lists of several are each compared as the one value they
+/// are.
+pub proof fn lemma_compared_ones(values: Seq<Value>, how: Elements)
+    requires
+        forall|i: int| 0 <= i < values.len() ==> !(one(#[trigger] values[i]) is List),
+    ensures
+        compared_with(values, how) == values.map_values(|v: Value| one(v)),
+    decreases values.len(),
+{
+    let ones = values.map_values(|v: Value| one(v));
+    if values.len() == 0 {
+        lemma_compared_push(values, Value::Missing, how);
+        assert(values =~= Seq::empty());
+        assert(ones =~= Seq::empty());
+    } else {
+        let (less, last) = (values.drop_last(), values.last());
+        assert(!(one(values[values.len() - 1]) is List));
+        assert forall|i: int| 0 <= i < less.len() implies !(one(#[trigger] less[i]) is List) by {
+            assert(less[i] == values[i]);
+        }
+        lemma_compared_ones(less, how);
+        lemma_compared_push(less, last, how);
+        lemma_compared_alone(last);
+        assert(less.push(last) =~= values);
+        assert(compared_with(seq![last], how) =~= seq![one(last)]);
+        assert(less.map_values(|v: Value| one(v)) + seq![one(last)] =~= ones);
+    }
+}
+
+/// So values that are no lists are compared as they stand.
+pub proof fn lemma_compared_plain(values: Seq<Value>, how: Elements)
+    requires
+        forall|i: int| 0 <= i < values.len() ==> !((#[trigger] values[i]) is List),
+    ensures
+        compared_with(values, how) == values,
+{
+    assert forall|i: int| 0 <= i < values.len() implies one(#[trigger] values[i]) == values[i] by {}
+    lemma_compared_ones(values, how);
+    assert(values.map_values(|v: Value| one(v)) =~= values);
 }
 
 /// What is tested: "a list of several that counts as `missing` under `single`

@@ -11,7 +11,7 @@ use crate::module::*;
 use crate::part::parts;
 use crate::part::{At, Part, Way};
 #[cfg(verus_keep_ghost)]
-use crate::test::{compare, compared_with, test};
+use crate::test::{compare, compared_with, lemma_compared_some, test};
 use crate::truth::Truth;
 #[cfg(verus_keep_ghost)]
 use crate::truth::{all, any, not, settle};
@@ -354,32 +354,6 @@ proof fn lemma_unknown(of: Seq<Truth>)
     assert(of.contains(of[0]));
 }
 
-/// What a test compares with has something for each value.
-proof fn lemma_compared(values: Seq<Value>, how: Elements)
-    ensures
-        compared_with(values, how).len() == 0 <==> values.len() == 0,
-{
-    if how is Any || how is All {
-        let each = values.map_values(
-            |v: Value|
-                match one(v) {
-                    Value::List(items) => if items.len() == 0 {
-                        seq![Value::List(items)]
-                    } else {
-                        items.map_values(|v: Value| one(v))
-                    },
-                    v => seq![v],
-                },
-        );
-        if values.len() > 0 {
-            assert(each =~= seq![each[0]] + each.skip(1));
-            assert(each.drop_first() =~= each.skip(1));
-            assert(each[0].len() > 0);
-            assert(each.flatten() == each[0] + each.drop_first().flatten());
-        }
-    }
-}
-
 /// A test whose tested value is missing gives what `when_missing` allows.
 #[verifier::spinoff_prover]
 proof fn lemma_test(e: Env, own: Map<Text, Text>, p: Test, tested: Value, values: Seq<Value>)
@@ -398,7 +372,7 @@ proof fn lemma_test(e: Env, own: Map<Text, Text>, p: Test, tested: Value, values
     lemma_taken(e, p.missing);
     lemma_taken(e, p.matches);
     lemma_taken(e, p.negated);
-    lemma_compared(values, how);
+    lemma_compared_some(values, how);
     if !one_misses(values, how) {
         let each = against.map_values(|v: Value| compare(e, own, p, one(tested), v));
         if against.len() > 0 {

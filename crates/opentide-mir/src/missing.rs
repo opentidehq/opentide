@@ -16,7 +16,7 @@ use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::part::{self as at_part, At, Way};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::test::compared_with;
+use opentide_semantics::test::{compared_with, stands_for};
 use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::{all, any};
@@ -412,18 +412,6 @@ proof fn lemma_misses(of: Seq<values::Value>, how: Elements)
     }
 }
 
-/// The values a value stands for.
-spec fn stands_for(v: values::Value) -> Seq<values::Value> {
-    match one(v) {
-        values::Value::List(items) => if items.len() == 0 {
-            seq![values::Value::List(items)]
-        } else {
-            items.map_values(|v: values::Value| one(v))
-        },
-        v => seq![v],
-    }
-}
-
 /// Where a list stands for its elements.
 proof fn lemma_flat_misses(of: Seq<values::Value>, how: Elements)
     requires
@@ -433,24 +421,7 @@ proof fn lemma_flat_misses(of: Seq<values::Value>, how: Elements)
     decreases of.len(),
 {
     let each = |of: Seq<values::Value>| of.map_values(|v: values::Value| stands_for(v));
-    assert(forall|of: Seq<values::Value>| #[trigger] compared_with(of, how) =~= each(of).flatten())
-        by {
-        assert forall|of: Seq<values::Value>| #[trigger]
-            compared_with(of, how) =~= each(of).flatten() by {
-            let own = of.map_values(
-                |v: values::Value|
-                    match one(v) {
-                        values::Value::List(items) => if items.len() == 0 {
-                            seq![values::Value::List(items)]
-                        } else {
-                            items.map_values(|v: values::Value| one(v))
-                        },
-                        v => seq![v],
-                    },
-            );
-            assert(own =~= each(of));
-        }
-    }
+    assert(forall|of: Seq<values::Value>| #[trigger] compared_with(of, how) =~= each(of).flatten());
     if of.len() == 0 {
         assert(each(of) =~= Seq::empty());
     } else {

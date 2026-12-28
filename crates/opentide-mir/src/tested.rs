@@ -7,7 +7,7 @@ use opentide_semantics::env::{Env, taken};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::test::{self as formal, compared_with, tested_as};
+use opentide_semantics::test::{self as formal, compared_with, lemma_compared_alone, lemma_compared_push, tested_as};
 use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::{all, any, not};
@@ -235,59 +235,6 @@ fn matching(
     Ok(out)
 }
 
-verus! {
-
-/// What one of a test's values stands for.
-pub open spec fn stands_for(v: Means, how: Elements) -> Seq<Means> {
-    match (formal_one(v), how) {
-        (v, Elements::Whole) => seq![v],
-        (Means::List(items), _) => if items.len() == 0 {
-            seq![Means::List(items)]
-        } else if how is Single {
-            seq![Means::Missing]
-        } else {
-            items.map_values(|v: Means| formal_one(v))
-        },
-        (v, _) => seq![v],
-    }
-}
-
-/// With one more of them.
-proof fn lemma_compared_with(of: Seq<Means>, last: Means, how: Elements)
-    ensures
-        compared_with(of.push(last), how) == compared_with(of, how) + stands_for(last, how),
-        compared_with(Seq::empty(), how) == Seq::<Means>::empty(),
-{
-    let single = |v: Means|
-        match formal_one(v) {
-            Means::List(items) => if items.len() == 0 {
-                Means::List(items)
-            } else {
-                Means::Missing
-            },
-            v => v,
-        };
-    let whole = |v: Means| formal_one(v);
-    let spread = |v: Means|
-        match formal_one(v) {
-            Means::List(items) => if items.len() == 0 {
-                seq![Means::List(items)]
-            } else {
-                items.map_values(|v: Means| formal_one(v))
-            },
-            v => seq![v],
-        };
-    assert(of.push(last).map_values(whole) =~= of.map_values(whole).push(whole(last)));
-    assert(of.push(last).map_values(single) =~= of.map_values(single).push(single(last)));
-    assert(of.push(last).map_values(spread) =~= of.map_values(spread).push(spread(last)));
-    of.map_values(spread).lemma_flatten_push(spread(last));
-    assert(Seq::<Means>::empty().map_values(spread) =~= Seq::empty());
-    assert(compared_with(Seq::empty(), how) =~= Seq::<Means>::empty());
-    assert(compared_with(of.push(last), how) =~= compared_with(of, how) + stands_for(last, how));
-}
-
-} // verus!
-
 /// Puts several values behind others.
 #[verus_spec(
     ensures
@@ -337,7 +284,7 @@ fn spread(of: &Vec<Value>, how: Elements) -> Vec<Value> {
     let mut i: usize = 0;
     proof_decl! { let ghost given = values_of(*of); }
     proof! {
-        lemma_compared_with(Seq::empty(), Means::Missing, how);
+        lemma_compared_push(Seq::empty(), Means::Missing, how);
         assert(given.take(0) =~= Seq::empty());
         assert(values_of(all) =~= Seq::empty());
     }
@@ -352,7 +299,8 @@ fn spread(of: &Vec<Value>, how: Elements) -> Vec<Value> {
     while i < of.len() {
         proof! {
             assert(given.take(i + 1) =~= given.take(i as int).push(given[i as int]));
-            lemma_compared_with(given.take(i as int), given[i as int], how);
+            lemma_compared_push(given.take(i as int), given[i as int], how);
+            lemma_compared_alone(given[i as int]);
         }
         proof_decl! { let ghost was = values_of(all); }
         match (one(&of[i]), how) {
@@ -370,7 +318,7 @@ fn spread(of: &Vec<Value>, how: Elements) -> Vec<Value> {
             }
             (v, _) => push(&mut all, again(v)),
         }
-        proof! { assert(values_of(all) =~= was + stands_for(given[i as int], how)); }
+        proof! { assert(values_of(all) =~= was + compared_with(seq![given[i as int]], how)); }
         i += 1;
     }
     proof! { assert(given.take(i as int) =~= given); }
