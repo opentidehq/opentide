@@ -3111,7 +3111,7 @@ any where not ?nope regex (".*", "b.*")
 
 ## not ?nope : ("*", "x")
 any where not ?nope : ("*", "x")
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,32],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[10,32],"not":{"settle":{"any":[{"case":"ascii","missing":false,"op":"eq","test":{"at":[14,19],"field":"nope"},"values":[{"const":"x"}]},{"case":"ascii","missing":false,"op":"glob","test":{"at":[14,19],"field":"nope"},"values":[{"const":"*"}],"wildcards":"*?"}],"at":[14,32]}}},{"any":[{"present":{"field":"nope"}},{"id":"eql:unmapped:nope","open":[{"lit":true},{"lit":false}],"reason":"No index has this optional field, or one does and the event has no value: the query does not say, and `not` tells them apart."}]}]}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,32],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[10,32],"not":{"settle":{"at":[14,32],"present":{"at":[14,19],"field":"nope"}}}},{"any":[{"present":{"field":"nope"}},{"id":"eql:unmapped:nope","open":[{"lit":true},{"lit":false}],"reason":"No index has this optional field, or one does and the event has no value: the query does not say, and `not` tells them apart."}]}]}}},"profile":"eql/1"}
 
 ## not ?nope regex "a\\.b"
 any where not ?nope regex "a\\.b"
@@ -3848,6 +3848,34 @@ any where string(host.name) : "é"
 ## not of string() of a text field in a list that folds
 any where not string(host.name) in~ ("é")
 {"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,42],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,42],"not":{"settle":{"at":[14,42],"case":"ascii","missing":false,"op":"eq","test":{"at":[21,30],"field":"host.name"},"values":[{"const":"é"}]}}}}},"profile":"eql/1"}
+
+## an optional field alone in a list is null
+any where not 5 in (?gone)
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,26],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[10,26],"not":{"settle":{"at":[14,26],"lit":false}}},{"lit":false}]}}},"profile":"eql/1"}
+
+## a number beside an optional field in a list is found
+any where 1 in (?gone, 1)
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,25],"settle":{"missing":false,"op":"eq","test":{"at":[10,11],"const":1},"values":[{"const":1}]}}}},"profile":"eql/1"}
+
+## a number not found beside an optional field in a list
+any where not 5 in (?gone, 1)
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,29],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[10,29],"not":{"settle":{"at":[14,29],"settle":{"missing":false,"op":"eq","test":{"at":[14,15],"const":5},"values":[{"const":1}]}}}},{"all":[{"settle":{"missing":false,"op":"eq","test":{"at":[14,15],"const":5},"values":[{"const":1}]}}]}]}}},"profile":"eql/1"}
+
+## not a field in a list with an optional field
+any where not n in (?gone, 1)
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,29],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,29],"not":{"settle":{"at":[14,29],"missing":false,"op":"eq","test":{"at":[14,15],"field":"n"},"values":[{"const":1}]}}}}},"profile":"eql/1"}
+
+## not in~ of a computed text beside an optional field
+any where not concat(s, "") in~ (?gone, "a")
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,44],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,44],"not":{"settle":{"at":[14,44],"settle":{"as":"v1","some":{"field":"s"},"where":{"case":"simple","missing":false,"op":"eq","test":{"args":[{"choose":[[{"missing":false,"op":"eq","test":{"args":[{"at":[21,22],"element":"v1"}],"call":"type_of"},"values":[{"const":"real"},{"const":"time"}]},{"args":[{"at":[21,22],"element":"v1"}],"box":"string","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}],[{"case":"exact","missing":false,"op":"prefix","test":{"args":[{"at":[21,22],"element":"v1"}],"call":"cast","to":"string"},"values":[{"const":"::ffff:"}]},{"args":[{"at":[21,22],"element":"v1"}],"box":"string","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}]],"else":{"args":[{"at":[21,22],"element":"v1"}],"call":"cast","to":"string"}},{"at":[24,26],"const":""}],"at":[14,27],"call":"concat"},"values":[{"const":"a"}]}}}}}}},"profile":"eql/1"}
+
+## not like a star or a text of an optional field
+any where not ?gone like ("*", "a")
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,35],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,35],"not":{"settle":{"at":[14,35],"present":{"at":[14,19],"field":"gone"}}}}}},"profile":"eql/1"}
+
+## not like a star or a pattern of an optional field
+any where not ?gone like ("*", "a*")
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,36],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[10,36],"not":{"settle":{"at":[14,36],"present":{"at":[14,19],"field":"gone"}}}},{"any":[{"present":{"field":"gone"}},{"id":"eql:unmapped:gone","open":[{"lit":true},{"lit":false}],"reason":"No index has this optional field, or one does and the event has no value: the query does not say, and `not` tells them apart."}]}]}}},"profile":"eql/1"}
 
 ## a script finds an empty text of a field in none
 any where stringContains(s, k)
