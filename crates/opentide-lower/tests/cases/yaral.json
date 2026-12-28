@@ -11662,7 +11662,7 @@
  },
  {
   "name": "an aggregate of a variable and a field reads only the event of the field",
-  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $x = $a.principal.hostname\n    $x = $b.principal.hostname\n    $b.src.hostname = $c.src.hostname\n  match:\n    $x by 5m\n  outcome:\n    $n = count(strings.concat($x, $b.target.hostname))\n  condition:\n    #a >= 0 and #b >= 0 and $c\n}",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $x = $a.principal.hostname\n    $x = $b.principal.hostname\n    $b.src.hostname = $c.src.hostname\n    $a.src.hostname = $c.src.hostname\n  match:\n    $x by 5m\n  outcome:\n    $n = count(strings.concat($x, $b.target.hostname))\n  condition:\n    #a >= 0 and #b >= 0 and $c\n}",
   "covers": [
    "operator::event exists",
    "operator::placeholder"
@@ -12312,6 +12312,1124 @@
     ]
    }
   },
+  "quiet": true
+ },
+ {
+  "name": "an absent event says nothing of another absent one",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $x = $a.principal.hostname\n    $x = $b.principal.hostname\n    $x = $c.principal.hostname\n    $y = $a.target.hostname\n    $y = $b.target.hostname\n  match:\n    $x by 5m\n  condition:\n    $c and !$a and !$b\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: an event that is not there has no value, so what it would share with another says nothing of that one. Here there is a `$b`.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "target.hostname": "r",
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "rows": [],
+  "quiet": true
+ },
+ {
+  "name": "an absent event says nothing of another, in another order",
+  "query": "rule r {\n  events:\n    $c.metadata.event_type = \"C\"\n    $b.metadata.event_type = \"B\"\n    $a.metadata.event_type = \"A\"\n    $x = $a.principal.hostname\n    $x = $b.principal.hostname\n    $x = $c.principal.hostname\n    $y = $a.target.hostname\n    $y = $b.target.hostname\n  match:\n    $x by 5m\n  condition:\n    $c and !$a and !$b\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: an event that is not there has no value, so what it would share with another says nothing of that one. Here there is an `$a`.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "target.hostname": "r",
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "rows": [],
+  "quiet": true
+ },
+ {
+  "name": "two absent events where neither is there",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $x = $a.principal.hostname\n    $x = $b.principal.hostname\n    $x = $c.principal.hostname\n    $y = $a.target.hostname\n    $y = $b.target.hostname\n  match:\n    $x by 5m\n  condition:\n    $c and !$a and !$b\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: the page has `!$b` hold where there is no such event.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "two events that may be absent and do not fit one another",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $x = $a.principal.hostname\n    $x = $b.principal.hostname\n    $x = $c.principal.hostname\n    $y = $a.target.hostname\n    $y = $b.target.hostname\n  match:\n    $x by 5m\n  outcome:\n    $na = count($a.metadata.id)\n    $nb = count($b.metadata.id)\n  condition:\n    $c and #a >= 0 and #b >= 0\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: two events that each fit the event that has to be there, but not one another, are each there. The order of the lines has no meaning.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "target.hostname": "r",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "target.hostname": "s",
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:absent_values": 1
+   }
+  },
+  "rows": [
+   {
+    "x": "h",
+    "na": 1,
+    "nb": 1,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "two events that may be absent and fit one another",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $x = $a.principal.hostname\n    $x = $b.principal.hostname\n    $x = $c.principal.hostname\n    $y = $a.target.hostname\n    $y = $b.target.hostname\n  match:\n    $x by 5m\n  outcome:\n    $n = count($c.metadata.id)\n  condition:\n    $c and #a >= 0 and #b >= 0\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: two events that share the variables are one joined row.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "target.hostname": "r",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "target.hostname": "r",
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "h",
+    "n": 1,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an event that does not fit another absent one is still there",
+  "query": "rule r {\n  events:\n    $b.metadata.event_type = \"B\"\n    $a.metadata.event_type = \"A\"\n    $c.metadata.event_type = \"C\"\n    $x = $a.principal.hostname\n    $x = $b.principal.hostname\n    $x = $c.principal.hostname\n    $y = $a.target.hostname\n    $y = $b.target.hostname\n  match:\n    $x by 5m\n  condition:\n    $c and #b >= 0 and !$a\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: two events that each fit the event that has to be there, but not one another, are each there. The order of the lines has no meaning. So there is an `$a`.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "target.hostname": "r",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "target.hostname": "s",
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "rows": [],
+  "quiet": true
+ },
+ {
+  "name": "a condition on two events that may be absent holds only of both",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $x = $a.principal.hostname\n    $x = $b.principal.hostname\n    $x = $c.principal.hostname\n    $a.target.hostname != $b.target.hostname\n  match:\n    $x by 5m\n  outcome:\n    $nb = count($b.metadata.id)\n  condition:\n    $c and !$a and #b >= 0\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: an event that is not there has no value, so what it would share with another says nothing of that one.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:absent_values": 1
+   }
+  },
+  "rows": [
+   {
+    "x": "h",
+    "nb": 1,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a comparison of fields of two events that may be absent",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $x = $a.principal.hostname\n    $x = $b.principal.hostname\n    $x = $c.principal.hostname\n    $a.target.hostname = $b.target.hostname\n  match:\n    $x by 5m\n  outcome:\n    $nb = count($b.metadata.id)\n  condition:\n    $c and !$a and #b >= 0\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: an event that is not there has no value, so what it would share with another says nothing of that one.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "target.hostname": "r",
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:absent_values": 1
+   }
+  },
+  "rows": [
+   {
+    "x": "h",
+    "nb": 1,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "three events that may be absent, two of which fit each other",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $d.metadata.event_type = \"D\"\n    $x = $a.principal.hostname\n    $x = $b.principal.hostname\n    $x = $c.principal.hostname\n    $x = $d.principal.hostname\n    $y = $a.target.hostname\n    $y = $b.target.hostname\n    $z = $b.src.hostname\n    $z = $d.src.hostname\n    $w = $a.principal.ip\n    $w = $d.principal.ip\n  match:\n    $x by 5m\n  outcome:\n    $n = count($c.metadata.event_type)\n    $na = count($a.metadata.id)\n    $nb = count($b.metadata.id)\n    $nd = count($d.metadata.id)\n  condition:\n    $c and #a >= 0 and #b >= 0 and #d >= 0\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: two events that each fit the event that has to be there, but not one another, are each there. The order of the lines has no meaning.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "target.hostname": "r",
+     "principal.ip": "1.1.1.1",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "target.hostname": "s",
+     "src.hostname": "k",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "D",
+     "target.hostname": "q",
+     "src.hostname": "k",
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:absent_values": 1
+   }
+  },
+  "rows": [
+   {
+    "x": "h",
+    "n": 2,
+    "na": 1,
+    "nb": 1,
+    "nd": 1,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "the first and the last of three events that may be absent fit",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $d.metadata.event_type = \"D\"\n    $x = $a.principal.hostname\n    $x = $b.principal.hostname\n    $x = $c.principal.hostname\n    $x = $d.principal.hostname\n    $y = $a.target.hostname\n    $y = $b.target.hostname\n    $z = $b.src.hostname\n    $z = $d.src.hostname\n    $w = $a.principal.ip\n    $w = $d.principal.ip\n  match:\n    $x by 5m\n  outcome:\n    $n = count($c.metadata.event_type)\n    $na = count($a.metadata.id)\n    $nb = count($b.metadata.id)\n    $nd = count($d.metadata.id)\n  condition:\n    $c and #a >= 0 and #b >= 0 and #d >= 0\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: two events that each fit the event that has to be there, but not one another, are each there. The order of the lines has no meaning.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "target.hostname": "r",
+     "principal.ip": "1.1.1.1",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "target.hostname": "s",
+     "src.hostname": "k",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "D",
+     "src.hostname": "m",
+     "principal.ip": "1.1.1.1",
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:absent_values": 1
+   }
+  },
+  "rows": [
+   {
+    "x": "h",
+    "n": 2,
+    "na": 1,
+    "nb": 1,
+    "nd": 1,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "three events that may be absent and all fit",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $d.metadata.event_type = \"D\"\n    $x = $a.principal.hostname\n    $x = $b.principal.hostname\n    $x = $c.principal.hostname\n    $x = $d.principal.hostname\n    $y = $a.target.hostname\n    $y = $b.target.hostname\n    $z = $b.src.hostname\n    $z = $d.src.hostname\n    $w = $a.principal.ip\n    $w = $d.principal.ip\n  match:\n    $x by 5m\n  outcome:\n    $n = count($c.metadata.event_type)\n    $na = count($a.metadata.id)\n    $nb = count($b.metadata.id)\n    $nd = count($d.metadata.id)\n  condition:\n    $c and #a >= 0 and #b >= 0 and #d >= 0\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: events that share all the variables are one joined row.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "target.hostname": "r",
+     "principal.ip": "1.1.1.1",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "target.hostname": "r",
+     "src.hostname": "k",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "D",
+     "src.hostname": "k",
+     "principal.ip": "1.1.1.1",
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:absent_values": 1
+   }
+  },
+  "rows": [
+   {
+    "x": "h",
+    "n": 1,
+    "na": 1,
+    "nb": 1,
+    "nd": 1,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a variable of two events that may be absent is tested of the one that is there",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $x = $a.principal.hostname\n    $x = $b.principal.hostname\n    $x = $c.principal.hostname\n    $y = $a.target.hostname\n    $y = $b.target.hostname\n    $y != $c.src.hostname\n  match:\n    $x by 5m\n  condition:\n    $c and !$a and !$b\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: the condition holds of no `$b` that is there, so there is none.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "src.hostname": "r",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "target.hostname": "r",
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a variable of two events that may be absent and a field of a third",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $d.metadata.event_type = \"D\"\n    $x = $a.principal.hostname\n    $x = $b.principal.hostname\n    $x = $c.principal.hostname\n    $x = $d.principal.hostname\n    $y = $a.target.hostname\n    $y = $b.target.hostname\n    $y != $d.target.hostname\n  match:\n    $x by 5m\n  outcome:\n    $n = count($c.metadata.event_type)\n    $nb = count($b.metadata.id)\n    $nd = count($d.metadata.id)\n  condition:\n    $c and !$a and #b >= 0 and #d >= 0\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: two events that each fit the event that has to be there, but not one another, are each there. The order of the lines has no meaning.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "target.hostname": "r",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "D",
+     "target.hostname": "r",
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:absent_values": 1
+   }
+  },
+  "rows": [
+   {
+    "x": "h",
+    "n": 2,
+    "nb": 1,
+    "nd": 1,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an absent entity bounds the time of no event",
+  "query": "rule r {\n  events:\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $x = $b.principal.hostname\n    $x = $c.principal.hostname\n    $x = $g.graph.entity.hostname\n    $z = $b.target.hostname\n    $z = $g.graph.entity.user.userid\n  match:\n    $x by 5m\n  outcome:\n    $nb = count($b.metadata.id)\n  condition:\n    $c and !$g and #b >= 0\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: an event that is not there has no value, so what it would share with another says nothing of that one.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "target.hostname": "u",
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": []
+   },
+   "open": {
+    "yaral:absent_values": 1
+   }
+  },
+  "rows": [
+   {
+    "x": "h",
+    "nb": 1,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an event outside the time of an entity that may be absent",
+  "query": "rule r {\n  events:\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $x = $b.principal.hostname\n    $x = $c.principal.hostname\n    $x = $g.graph.entity.hostname\n    $z = $b.target.hostname\n    $z = $g.graph.entity.user.userid\n  match:\n    $x by 5m\n  outcome:\n    $n = count($c.metadata.event_type)\n    $nb = count($b.metadata.id)\n  condition:\n    $c and #g >= 0 and #b >= 0\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: two events that each fit the event that has to be there, but not one another, are each there. The order of the lines has no meaning. The entity holds until just after the `$c`, so not at the `$b`.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h"
+    },
+    "time": "2026-01-01T00:00:00Z"
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "target.hostname": "u",
+     "principal.hostname": "h"
+    },
+    "time": "2026-01-01T00:02:00Z"
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+      "metadata.interval.end_time": "2026-01-01T00:01:00Z",
+      "entity.hostname": "h",
+      "entity.user.userid": "u"
+     }
+    ]
+   },
+   "open": {
+    "yaral:absent_values": 1
+   }
+  },
+  "rows": [
+   {
+    "x": "h",
+    "n": 2,
+    "nb": 1,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a function that two absent events have is tested of each",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $d.metadata.event_type = \"D\"\n    $x = $a.principal.hostname\n    $x = $b.principal.hostname\n    $x = $c.principal.hostname\n    $v = $a.target.hostname\n    $v = $b.target.hostname\n    $v = $d.target.hostname\n    $y = strings.concat($x, $v)\n    $y != $c.src.hostname\n  match:\n    $x by 5m\n  condition:\n    $c and $d and !$a and !$b\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: the condition holds of no `$b` that is there, so there is none.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "src.hostname": "hr",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "D",
+     "target.hostname": "r"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "target.hostname": "r",
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a condition on variables that only an absent event has together",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $x = $a.principal.hostname\n    $x = $b.principal.hostname\n    $x = $c.principal.hostname\n    $y = $a.target.hostname\n    $y = $b.target.hostname\n    $z = $b.src.hostname\n    $z = $c.src.hostname\n    $y != $z\n  match:\n    $x by 5m\n  condition:\n    $c and !$a and #b >= 0\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: `$y` is of `$a` and `$z` of `$c`, so the condition is one on those two where no `$b` has both.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "src.hostname": "r",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "target.hostname": "r",
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a condition on variables that two events have together, where it holds",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $x = $a.principal.hostname\n    $x = $b.principal.hostname\n    $x = $c.principal.hostname\n    $y = $a.target.hostname\n    $y = $b.target.hostname\n    $z = $b.src.hostname\n    $z = $c.src.hostname\n    $y != $z\n  match:\n    $x by 5m\n  condition:\n    $c and !$a and #b >= 0\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: `$y` is of `$a` and `$z` of `$c`, so the condition is one on those two where no `$b` has both. Here the `$a` fits.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "src.hostname": "r",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "target.hostname": "s",
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "rows": [],
+  "quiet": true
+ },
+ {
+  "name": "a definition of variables that only an absent event has together",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $x = $a.principal.hostname\n    $x = $b.principal.hostname\n    $x = $c.principal.hostname\n    $y = $a.target.hostname\n    $y = $b.target.hostname\n    $z = $b.src.hostname\n    $z = $c.src.hostname\n    $q = strings.concat($y, $z)\n    $q = $c.target.hostname\n  match:\n    $x by 5m\n  condition:\n    $c and !$a and #b >= 0\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: `$y` is of `$a` and `$z` of `$c`, so the condition is one on those two where no `$b` has both.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "src.hostname": "r",
+     "target.hostname": "k",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "target.hostname": "r",
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a condition on variables that two absent events have apart",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $d.metadata.event_type = \"D\"\n    $x = $a.principal.hostname\n    $x = $b.principal.hostname\n    $x = $c.principal.hostname\n    $x = $d.principal.hostname\n    $y = $a.target.hostname\n    $y = $b.target.hostname\n    $z = $b.src.hostname\n    $z = $d.src.hostname\n    $y != $z\n  match:\n    $x by 5m\n  outcome:\n    $n = count($c.metadata.event_type)\n    $na = count($a.metadata.id)\n    $nd = count($d.metadata.id)\n  condition:\n    $c and #a >= 0 and #b >= 0 and #d >= 0\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: two events that each fit the event that has to be there, but not one another, are each there. The order of the lines has no meaning.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "target.hostname": "r",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "D",
+     "src.hostname": "r",
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:absent_values": 1
+   }
+  },
+  "rows": [
+   {
+    "x": "h",
+    "n": 2,
+    "na": 1,
+    "nd": 1,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an absent event that a condition on variables ties to one that has to be there",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $x = $b.principal.hostname\n    $x = $a.principal.hostname\n    $y = $a.target.hostname\n    $y = $c.target.hostname\n    $y != $x\n  match:\n    $x by 5m\n  condition:\n    $b and !$a and !$c\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: `$c` is tested against `$x`, which `$b` has too, so it needs no `$a`. The one event of `$c` has that host as its target, so it does not fit.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "target.hostname": "h",
+     "principal.hostname": "z"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "absent events tied to each other by way of a third",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $d.metadata.event_type = \"D\"\n    $x = $c.principal.hostname\n    $x = $a.principal.hostname\n    $x = $b.principal.hostname\n    $x = $d.principal.hostname\n    $y = $a.target.hostname\n    $y = $b.target.hostname\n    $z = $b.src.hostname\n    $z = $d.src.hostname\n  match:\n    $x by 5m\n  outcome:\n    $n = count($c.metadata.event_type)\n    $nb = count($b.metadata.id)\n    $nd = count($d.metadata.id)\n  condition:\n    $c and !$a and #b >= 0 and #d >= 0\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: `$a` and `$d` share nothing but what `$b` has too. Two events that each fit the event that has to be there, but not one another, are each there. The order of the lines has no meaning.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "target.hostname": "r",
+     "src.hostname": "k",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "D",
+     "src.hostname": "m",
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:absent_values": 1
+   }
+  },
+  "rows": [
+   {
+    "x": "h",
+    "n": 2,
+    "nb": 1,
+    "nd": 1,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an absent event that nothing is said of but its type",
+  "query": "rule r {\n  events:\n    $b.metadata.event_type = \"B\"\n    $a.metadata.event_type = \"A\"\n    $x = $b.principal.hostname\n  match:\n    $x by 5m\n  condition:\n    $b and !$a\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: the page has `!$a` hold where there is no such event.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "four absent events of the same variables in one condition",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $d.metadata.event_type = \"D\"\n    $e.metadata.event_type = \"E\"\n    $f.metadata.event_type = \"F\"\n    $x = $a.principal.hostname\n    $x = $b.principal.hostname\n    $x = $c.principal.hostname\n    $x = $e.principal.hostname\n    $x = $f.principal.hostname\n    $v = $a.target.hostname\n    $v = $b.target.hostname\n    $v = $d.target.hostname\n    $v = $e.target.hostname\n    $v = $f.target.hostname\n    $y = strings.concat($x, $v)\n    $y != $c.src.hostname\n  match:\n    $x by 5m\n  condition:\n    $c and $d and !$a and !$b and !$e and !$f\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: each of the four is asked the same as the events that have to be there, and none anything of another.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "src.hostname": "hs",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "D",
+     "target.hostname": "r"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a condition of no event, with events of which one is enough",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $c.metadata.event_type = \"C\"\n    $x = $a.principal.hostname\n    $x = $c.principal.hostname\n    \"h\" = \"k\"\n  match:\n    $x by 5m\n  condition:\n    $a or $c\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: the condition never holds.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "rows": [],
+  "quiet": true
+ },
+ {
+  "name": "an entity whose other event is absent",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.graph.metadata.vendor_name = \"V\"\n    $x = $a.principal.hostname\n    $x = $b.principal.hostname\n    $x = $c.graph.entity.hostname\n    $y = $c.graph.entity.user.userid\n    $y = $b.target.hostname\n  match:\n    $x by 5m\n  outcome:\n    $n = count($a.metadata.event_type)\n    $nc = count($c.graph.entity.user.userid)\n  condition:\n    $a and #b >= 0 and #c >= 0\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: an event that is not there has no value, so what it would share with another says nothing of that one.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "metadata.vendor_name": "V",
+      "metadata.entity_type": "ASSET",
+      "entity.hostname": "h",
+      "entity.user.userid": "u",
+      "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+      "metadata.interval.end_time": "2027-01-01T00:00:00Z"
+     }
+    ]
+   },
+   "open": {
+    "yaral:absent_values": 1
+   }
+  },
+  "rows": [
+   {
+    "x": "h",
+    "n": 1,
+    "nc": 1,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "two absent events, of which the second is there, and an entity",
+  "query": "rule r {\n  events:\n    $c.metadata.event_type = \"C\"\n    $a.metadata.event_type = \"A\"\n    $b.graph.metadata.vendor_name = \"V\"\n    $x = $c.principal.hostname\n    $x = $a.principal.hostname\n    ($a.src.hostname != $b.graph.entity.hostname or $c.src.hostname = \"k\")\n    $x = $b.graph.entity.hostname\n  match:\n    $x by 5m\n  condition:\n    !$a and $b and !$c\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: an event that is not there has no value, so what it would share with another says nothing of that one.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "src.hostname": "h",
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "metadata.vendor_name": "V",
+      "metadata.entity_type": "ASSET",
+      "entity.hostname": "h",
+      "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+      "metadata.interval.end_time": "2027-01-01T00:00:00Z"
+     }
+    ]
+   }
+  },
+  "rows": [],
+  "quiet": true
+ },
+ {
+  "name": "a condition on variables that the event that has to be there has",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $y != $x\n    $y = $a.target.hostname\n    $x = $b.principal.hostname\n    $y = $c.src.hostname\n    $x = $c.src.hostname\n  match:\n    $x by 5m\n  condition:\n    !$a and !$b and $c\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: `$x` and `$y` are the same field of `$c`.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "src.hostname": "h",
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "rows": [],
+  "quiet": true
+ },
+ {
+  "name": "two absent events that each have the variables of an equality",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $x = $c.target.hostname\n    strings.concat($x, $y) = $b.src.hostname\n    $x = $a.src.hostname\n    $x = $b.principal.hostname\n    $y = $a.src.hostname\n    $y = $c.src.hostname\n  match:\n    $x by 5m\n  condition:\n    !$a and $b and #c >= 0\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: the `$a` makes `kk` of its variables, and `$b` has `h`, so it does not fit.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "src.hostname": "h",
+     "principal.hostname": "k"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "src.hostname": "k",
+     "principal.hostname": "k"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "k",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
   "quiet": true
  }
 ]
