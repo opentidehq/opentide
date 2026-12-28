@@ -19,8 +19,7 @@ use opentide_semantics::keys::{
 };
 use opentide_semantics::meaning::{World, table};
 use opentide_semantics::value::{
-    Record, Text, Value, column, in_order, key, lemma_one_is_settled,
-    one, over, with,
+    Record, Text, Value, column, in_order, key, lemma_one_is_settled, one, over, with,
 };
 use opentide_semantics::{json as formal, module as means};
 use vstd::prelude::*;
@@ -1019,9 +1018,7 @@ proof fn lemma_listing_of_groups(
         let raw = read_raw(s.env, of, rows[i].row);
         let choose_from = choices(raw, ListKey::Each);
         let n = choose|n: int|
-            0 <= n < choose_from.len() && with_ints(
-            #[trigger] choose_from[n],
-        ) == v;
+            0 <= n < choose_from.len() && with_ints(#[trigger] choose_from[n]) == v;
         lemma_ints_are_the_same_key(choose_from[n]);
         assert(!(choose_from[n] is Missing));
         let keys_of_row = by_keys(rows[i].row);

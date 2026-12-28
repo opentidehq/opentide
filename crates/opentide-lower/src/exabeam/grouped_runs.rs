@@ -108,22 +108,13 @@ pub open spec fn has_row(
     of: Seq<Value>,
 ) -> bool {
     exists|i: int, v: Seq<Value>|
-        0 <= i < before.len() && #[trigger] results::is_in_group(
-            s,
-            k,
-            once,
-            before[i].row,
-            keys,
-            v,
-        ) && of == results::as_numbers(v)
+        0 <= i < before.len() && #[trigger] results::is_in_group(s, k, once, before[i].row, keys, v)
+            && of == results::as_numbers(v)
 }
 
 /// A group of the node with its key as the row of the group shows it.
 pub open spec fn as_shown(of: opentide_semantics::keys::Group) -> opentide_semantics::keys::Group {
-    opentide_semantics::keys::Group {
-        values: results::as_numbers(of.values),
-        rows: of.rows,
-    }
+    opentide_semantics::keys::Group { values: results::as_numbers(of.values), rows: of.rows }
 }
 
 /// What a group shows is the same key as its own, and as settled.
