@@ -1,0 +1,3328 @@
+//! What each command and each aggregate of ES|QL gives, apart from its
+//! lowering: Elastic's pages
+//! (<https://www.elastic.co/docs/reference/query-languages/esql/>),
+//! Elasticsearch 9.5.6's source, the measured cases of
+//! `tests/cases/esql.json` and the profile (`data/catalogs/esql/mir/`), as
+//! definitions over the plain tree of a query (`opentide_esql::reading`). What
+//! each expression gives is [`super::meaning`]'s.
+//!
+//! A table is its rows in the order they come and what is known of its columns,
+//! a [`Flow`]. A command is a relation between the table before it and the table
+//! after it: where the engine promises no order, or picks among ties, the
+//! relation allows each. A command, an aggregate or a part of one that nobody
+//! here computes is asked of the engine, by a name and by what it reads.
+//!
+//! [`query`] is the whole query, from the events to its rows.
+//!
+//! Only ghost code: a normal build has none of it.
+//!
+//! # What this leaves out
+//!
+//! Each of these is known. The end of the line says where an answer can differ.
+//!
+//! - The order of the columns, so which of `KEEP`'s patterns places a column
+//!   (`Analyzer.java`, `keepResolver`): a row is a record.
+//! - `FORK` gives every branch one and the same input table: after a `SORT` with
+//!   ties or a `LIMIT` the engine may pick other rows for each branch.
+//! - A column that an `EVAL` set to a literal is not folded into an aggregate
+//!   (`SubstituteSurrogateAggregations.java`): `AVG`, `SUM`, `MIN` and others
+//!   of it over no rows.
+//! - A sum of fractions is the exact sum rounded once, and the engine's is a
+//!   compensated one: in the last bit.
+//! - `COUNT_DISTINCT` under its precision is taken as exact: two values that
+//!   have one hash count once.
+//! - An aggregate inside `IN`, `LIKE`, `RLIKE` or `MATCH` of a `STATS`: the
+//!   engine is asked the whole of it by its text and the group's key.
+//! - `CHANGE_POINT` with `BY`: the columns after `BY` are not told apart from
+//!   the key, so which rows come and in which order is the engine's.
+//! - A column of one name that two parts of a `FORK` or of a `FROM` with
+//!   subqueries store under two names, as `@timestamp` after a `STATS` in one of
+//!   them only: two columns here.
+//! - Columns of an index that is joined or enriched which no query names: their
+//!   names are the mapping's.
+//! - The first `STATS` of a `TS`, `TOP` with an output column, and every command
+//!   and aggregate that only the engine computes: any answer is allowed.
+//! - Whether a subquery of `IN` with a `SORT` and no `LIMIT` is cut at 10,000
+//!   rows, as one of `FROM` is: here it is not.
+#[cfg(verus_keep_ghost)]
+use opentide_core::ByteSpan;
+#[cfg(verus_keep_ghost)]
+use opentide_esql::reading::{
+    Call, Command, Expr, Field, Given, Kind, Pipeline, Query, Says, Source, Stats, Title,
+};
+#[cfg(verus_keep_ghost)]
+use opentide_esql::reading::{Does, Key as SortKey, Pattern, Rename, Step};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::aggregate::{mean, percentile, total, variance};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Env, Table, Tuple, behind, is_order};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::function::{different, extreme, sorted};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::keys::{Group, as_keys, those};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::nodes::{event_row, named};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::number::{Operation, RealFunction, arithmetic, divide, real_call};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::{fold, int_text};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::truth::{Truth, all, any, not};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{
+    Order, Record, Text, Value, column, key, keys, listed, one, then, turned, two_to, value_at,
+    with,
+};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::{Case, ListKey, Method, MissingKey, OfOne, Over, Quotient};
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use crate::esql::meaning::{
+    Asked, Column, Columns, argument_ids, as_truth, as_value, call_type, called, cast_type,
+    cast_value, column_name, comparison, ecs_type, joined_type, kept, mapped, mapping_id, meet,
+    minus_value, one_column, opaque, operand_name, operate, row_free, single, source_at, stored,
+    type_of, uncased, upper, value, whole_type,
+};
+#[cfg(verus_keep_ghost)]
+use crate::esql::value::{Ty, doubled};
+#[cfg(verus_keep_ghost)]
+use crate::told::groups::{is_grouped, keys_in};
+#[cfg(verus_keep_ghost)]
+use crate::told::{answer, second};
+
+verus! {
+
+// The frame ----------------------------------------------------------------------
+/// What every command of one run is asked with.
+pub ghost struct Told {
+    /// What the engine answers where nothing here does.
+    pub env: Env,
+    /// The tokenizers a module declares by itself.
+    pub own: Map<Text, Text>,
+    /// The time of the run.
+    pub now: int,
+    /// The text of the query.
+    pub text: Text,
+    /// The events the query runs on.
+    pub events: Seq<opentide_semantics::env::Event>,
+}
+
+/// A table: what is known of its columns, and its rows in the order they come.
+/// A column that is null is one a row lacks.
+pub ghost struct Flow {
+    /// The columns.
+    pub cols: Columns,
+    /// The rows, each with the events behind it.
+    pub rows: Table,
+    /// Whether it comes from a `TS`.
+    pub series: bool,
+}
+
+/// What an expression is asked of on a row.
+pub open spec fn asked(t: Told, cols: Columns, row: Record) -> Asked {
+    Asked { env: t.env, own: t.own, now: t.now, text: t.text, row, cols }
+}
+
+/// What an expression gives on a row.
+pub open spec fn on(t: Told, cols: Columns, row: Record, of: Expr) -> Value {
+    value(asked(t, cols, row), of)
+}
+
+/// What a command's text is.
+pub open spec fn text_at(t: Told, at: ByteSpan) -> Value {
+    Value::Str(source_at(t.text, at))
+}
+
+/// What the engine answers to a question, `Missing` where it gives none.
+pub open spec fn ask(t: Told, name: Text, args: Seq<Value>) -> Value {
+    answer(t.env, name, args)
+}
+
+/// The rows of a table as one value: what each shows.
+pub open spec fn as_list(cols: Columns, rows: Table) -> Value {
+    Value::List(rows.map_values(|r: Tuple| Value::Map(shown(cols, r.row))))
+}
+
+/// The record that a value is, empty where it is none.
+pub open spec fn as_record(v: Value) -> Record {
+    match v {
+        Value::Map(r) => r,
+        _ => Seq::empty(),
+    }
+}
+
+/// A row with one column written, a null one being a column it lacks.
+pub open spec fn put(row: Record, name: Text, v: Value) -> Record {
+    if v is Missing {
+        row.filter(|c: (Text, Value)| c.0 != name)
+    } else {
+        with(row, name, v)
+    }
+}
+
+/// The same row behind the same events.
+pub open spec fn of_events(r: Tuple, row: Record) -> Tuple {
+    Tuple { row, behind: r.behind }
+}
+
+/// Whether the rows of `after` are those of `before` at these places, each
+/// place taken once.
+pub open spec fn picks(before: Table, after: Table, places: Seq<int>) -> bool {
+    &&& places.len() == after.len()
+    &&& forall|i: int| 0 <= i < places.len() ==> 0 <= #[trigger] places[i] < before.len()
+    &&& places.no_duplicates()
+    &&& forall|i: int| 0 <= i < places.len() ==> #[trigger] after[i] == before[places[i]]
+}
+
+/// Whether `after` has the rows of `before` in some order.
+pub open spec fn rearranged(before: Table, after: Table) -> bool {
+    after.len() == before.len() && exists|places: Seq<int>| #[trigger] picks(before, after, places)
+}
+
+/// Columns that nothing is known of but these, in a table that has no others.
+pub open spec fn closed(known: Map<Text, Column>) -> Columns {
+    Columns { known, open: false, ecs: false, clock: false }
+}
+
+/// A column by its name in the query, of a type the query says, or `Unknown`.
+pub open spec fn column_of(name: Text, ty: Ty, single: bool) -> Column {
+    Column { stored: doubled(name), ty, single }
+}
+
+/// The columns with these added, each of an unknown type.
+pub open spec fn with_unknown(cols: Columns, names: Seq<Text>) -> Columns
+    decreases names.len(),
+{
+    if names.len() == 0 {
+        cols
+    } else {
+        let before = with_unknown(cols, names.drop_last());
+        let name = names.last();
+        Columns {
+            known: before.known.insert(
+                name,
+                Column { stored: stored(before, name), ty: Ty::Unknown, single: false },
+            ),
+            ..before
+        }
+    }
+}
+
+/// A command that nothing here reads: the engine is asked, by the command's
+/// text and the whole table, for the rows it gives. They have the events of the
+/// whole table behind them, and any column.
+pub open spec fn told_table(t: Told, at: ByteSpan, before: Flow, after: Flow) -> bool {
+    let said = ask(t, "ESQL_COMMAND"@, seq![text_at(t, at), as_list(before.cols, before.rows)]);
+    &&& after.cols == Columns {
+        known: Map::empty(),
+        open: true,
+        ecs: false,
+        clock: before.cols.clock,
+    }
+    &&& after.series == before.series
+    &&& after.rows == listed(said).map_values(
+        |v: Value| Tuple { row: as_record(v), behind: behind(before.rows) },
+    )
+}
+
+/// The name of a field's column: "the text of the whole field" where it gives
+/// none. `None` where the name has a parameter.
+pub open spec fn title(t: Told, of: Field) -> Option<Text> {
+    match of.name {
+        Title::Name(n) => Some(n@),
+        Title::Text => Some(source_at(t.text, of.at)),
+        Title::Parameter => None,
+    }
+}
+
+// FROM, TS, ROW and SHOW ---------------------------------------------------------
+/// Whether an index of this name holds ECS documents, as `logs-*` do.
+pub uninterp spec fn ecs_index(index: Text) -> bool;
+
+/// The names that `METADATA` asks for, as columns: "`_id` and `_index` are $id
+/// and $source".
+pub open spec fn metadata_columns(names: Seq<Text>) -> Map<Text, Column> {
+    Map::new(
+        names.to_set(),
+        |n: Text|
+            Column {
+                stored: if n == "_id"@ {
+                    "$id"@
+                } else if n == "_index"@ {
+                    "$source"@
+                } else {
+                    doubled(n)
+                },
+                ty: if n == "_id"@ || n == "_index"@ {
+                    Ty::Text
+                } else {
+                    Ty::Unknown
+                },
+                single: true,
+            },
+    )
+}
+
+/// The row of one event: its own, and each other piece of metadata asked of the
+/// engine by its name and the event's id.
+pub open spec fn read_row(t: Told, names: Seq<Text>, row: Record) -> Record
+    decreases names.len(),
+{
+    if names.len() == 0 {
+        row
+    } else {
+        let before = read_row(t, names.drop_last(), row);
+        let name = names.last();
+        if name == "_id"@ || name == "_index"@ {
+            before
+        } else {
+            put(
+                before,
+                doubled(name),
+                ask(t, "ESQL_METADATA"@, seq![Value::Str(name), value_at(row, "$id"@)]),
+            )
+        }
+    }
+}
+
+/// What `FROM` and `TS` read of their indices: a row for each event of a source
+/// they name (`from.md`), in any order, a `-` name leaving sources out.
+pub open spec fn indexed(t: Told, indices: Seq<Text>, metadata: Seq<Text>, rows: Table) -> bool {
+    let chosen = t.events.filter(|v: opentide_semantics::env::Event| named(indices, v.source));
+    let all = chosen.map_values(
+        |v: opentide_semantics::env::Event|
+            Tuple { row: read_row(t, metadata, event_row(v)), behind: set![v.id] },
+    );
+    rearranged(all, rows)
+}
+
+/// The columns of a `FROM`: those of metadata, and whatever the indices have.
+pub open spec fn source_columns(indices: Seq<Text>, metadata: Seq<Text>) -> Columns {
+    Columns {
+        known: metadata_columns(metadata),
+        open: true,
+        ecs: forall|i: int| 0 <= i < indices.len() ==> ecs_index(#[trigger] indices[i]),
+        clock: true,
+    }
+}
+
+/// The columns of a union: each of any part, "a column that a part lacks is
+/// null there".
+pub open spec fn union_columns(parts: Seq<Columns>) -> Columns
+    decreases parts.len(),
+{
+    if parts.len() == 0 {
+        closed(Map::empty())
+    } else {
+        let before = union_columns(parts.drop_last());
+        let next = parts.last();
+        Columns {
+            known: next.known.union_prefer_right(before.known),
+            open: before.open || next.open,
+            ecs: if parts.len() == 1 {
+                next.ecs
+            } else {
+                before.ecs && next.ecs
+            },
+            clock: before.clock || next.clock,
+        }
+    }
+}
+
+/// The tables of some parts, one after the other.
+pub open spec fn all_rows(parts: Seq<Flow>) -> Table {
+    parts.map_values(|p: Flow| p.rows).flatten()
+}
+
+/// The fields of `ROW` and `EVAL` set from left to right: a field reads those
+/// before it, and "of two of one name the last wins" (`eval.md`).
+pub open spec fn evaled(t: Told, fields: Seq<Field>, n: nat, cols: Columns, row: Record) -> (
+    Columns,
+    Record,
+)
+    decreases n,
+{
+    if n == 0 || n > fields.len() {
+        (cols, row)
+    } else {
+        let (c, r) = evaled(t, fields, (n - 1) as nat, cols, row);
+        let field = fields[n - 1];
+        match title(t, field) {
+            Some(name) => (
+                set_column(c, name, type_of(c, field.value), single(c, field.value)),
+                put(r, stored(c, name), on(t, c, r, field.value)),
+            ),
+            None => (c, r),
+        }
+    }
+}
+
+/// The columns once one is written.
+pub open spec fn set_column(cols: Columns, name: Text, ty: Ty, single: bool) -> Columns {
+    Columns {
+        known: cols.known.insert(name, Column { stored: stored(cols, name), ty, single }),
+        ..cols
+    }
+}
+
+/// Whether every field has a name that is read.
+pub open spec fn all_titled(t: Told, fields: Seq<Field>) -> bool {
+    forall|i: int| 0 <= i < fields.len() ==> title(t, #[trigger] fields[i]) is Some
+}
+
+/// `ROW`: one row of the fields, behind no event (`row.md`).
+pub open spec fn row_command(t: Told, fields: Seq<Field>, after: Flow) -> bool {
+    let (cols, row) = evaled(t, fields, fields.len(), closed(Map::empty()), Seq::empty());
+    &&& after.cols == cols
+    &&& after.rows == seq![Tuple { row, behind: Set::empty() }]
+    &&& !after.series
+}
+
+// WHERE and EVAL -------------------------------------------------------------------
+/// `WHERE`: "the rows for which the condition is true", in their order
+/// (`where.md`). What is true is [`kept`].
+pub open spec fn where_command(t: Told, condition: Expr, before: Flow, after: Flow) -> bool {
+    &&& after.cols == before.cols
+    &&& after.series == before.series
+    &&& after.rows == before.rows.filter(|r: Tuple| kept(asked(t, before.cols, r.row), condition))
+}
+
+/// `EVAL`: each row with its fields set, in the order of the rows (`eval.md`).
+pub open spec fn eval_command(t: Told, fields: Seq<Field>, before: Flow, after: Flow) -> bool {
+    &&& after.cols == evaled(t, fields, fields.len(), before.cols, Seq::empty()).0
+    &&& after.series == before.series
+    &&& after.rows == before.rows.map_values(
+        |r: Tuple| of_events(r, evaled(t, fields, fields.len(), before.cols, r.row).1),
+    )
+}
+
+// KEEP, DROP and RENAME --------------------------------------------------------
+/// Whether a name has these texts between its stars: "`*` stands for any
+/// characters" (`keep.md`), and a `*` in backquotes is one of the texts.
+pub open spec fn fits_pieces(pieces: Seq<Text>, name: Text) -> bool
+    decreases pieces.len(),
+{
+    if pieces.len() == 0 {
+        false
+    } else if pieces.len() == 1 {
+        name == pieces[0]
+    } else {
+        &&& pieces[0].len() <= name.len()
+        &&& name.take(pieces[0].len() as int) == pieces[0]
+        &&& exists|k: int|
+            pieces[0].len() <= k <= name.len() && fits_pieces(
+                pieces.skip(1),
+                #[trigger] name.skip(k),
+            )
+    }
+}
+
+/// The texts between the stars of each pattern.
+pub open spec fn piece_texts(patterns: Seq<Pattern>) -> Seq<Seq<Text>> {
+    patterns.map_values(|p: Pattern| p.pieces@.map_values(|s: String| s@))
+}
+
+/// Whether one of some patterns takes a name.
+pub open spec fn matched_by(patterns: Seq<Seq<Text>>, name: Text) -> bool {
+    exists|i: int| 0 <= i < patterns.len() && fits_pieces(#[trigger] patterns[i], name)
+}
+
+/// Whether the column a row has under `s` is the one that `name` is.
+pub open spec fn is_column(cols: Columns, s: Text, name: Text) -> bool {
+    stored(cols, name) == s
+}
+
+/// Whether one of some patterns takes the column a row has under `s`.
+pub open spec fn taken_column(cols: Columns, patterns: Seq<Seq<Text>>, s: Text) -> bool {
+    exists|name: Text| #[trigger] is_column(cols, s, name) && matched_by(patterns, name)
+}
+
+/// The row with the columns that the patterns take, or those they do not.
+pub open spec fn projected(
+    cols: Columns,
+    patterns: Seq<Seq<Text>>,
+    keep: bool,
+    row: Record,
+) -> Record {
+    row.filter(|c: (Text, Value)| taken_column(cols, patterns, c.0) == keep)
+}
+
+/// The columns after `KEEP`, or after `DROP`.
+pub open spec fn projected_columns(cols: Columns, patterns: Seq<Seq<Text>>, keep: bool) -> Columns {
+    let stays = |n: Text| matched_by(patterns, n) == keep;
+    Columns {
+        known: cols.known.restrict(cols.known.dom().filter(|n: Text| stays(n))),
+        open: cols.open && (!keep || exists|i: int|
+            0 <= i < patterns.len() && (#[trigger] patterns[i]).len() > 1),
+        clock: cols.clock && stays("@timestamp"@),
+        ..cols
+    }
+}
+
+/// Whether every pattern is read.
+pub open spec fn all_read(patterns: Seq<Pattern>) -> bool {
+    forall|i: int| 0 <= i < patterns.len() ==> (#[trigger] patterns[i]).name is Some
+}
+
+/// `KEEP` and `DROP`: each row with the columns that a pattern takes, or with
+/// the others (`keep.md`, `drop.md`).
+pub open spec fn project_command(
+    patterns: Seq<Seq<Text>>,
+    keep: bool,
+    before: Flow,
+    after: Flow,
+) -> bool {
+    &&& after.cols == projected_columns(before.cols, patterns, keep)
+    &&& after.series == before.series
+    &&& after.rows == before.rows.map_values(
+        |r: Tuple| of_events(r, projected(before.cols, patterns, keep, r.row)),
+    )
+}
+
+/// One clause of `RENAME` on a row: the column `from` moves to `to`, and what
+/// was at `to` is gone (`rename.md`).
+pub open spec fn moved_to(row: Record, from: Text, to: Text) -> Record {
+    put(put(put(row, from, Value::Missing), to, Value::Missing), to, value_at(row, from))
+}
+
+/// What is known of a column by its name.
+pub open spec fn known_as(cols: Columns, name: Text) -> Column {
+    if cols.known.contains_key(name) {
+        cols.known[name]
+    } else {
+        Column {
+            stored: stored(cols, name),
+            ty: if name == "@timestamp"@ && cols.clock {
+                Ty::Time
+            } else if cols.ecs {
+                ecs_type(name)
+            } else {
+                Ty::Unknown
+            },
+            single: name == "@timestamp"@ && cols.clock,
+        }
+    }
+}
+
+/// The columns once one is renamed.
+pub open spec fn renamed_columns(cols: Columns, old: Text, new: Text) -> Columns {
+    let was = known_as(cols, old);
+    Columns {
+        known: cols.known.remove(old).remove(new).insert(
+            new,
+            Column { stored: doubled(new), ..was },
+        ),
+        clock: cols.clock && old != "@timestamp"@ && new != "@timestamp"@,
+        ..cols
+    }
+}
+
+/// One clause of `RENAME` on a table. A name given to itself changes nothing.
+pub open spec fn renamed_once(of: Flow, old: Text, new: Text) -> Flow {
+    if old == new {
+        of
+    } else {
+        Flow {
+            cols: renamed_columns(of.cols, old, new),
+            rows: of.rows.map_values(
+                |r: Tuple| of_events(r, moved_to(r.row, stored(of.cols, old), doubled(new))),
+            ),
+            series: of.series,
+        }
+    }
+}
+
+/// `RENAME`: its clauses one after another, `a AS b, b AS c` giving `c`
+/// (`Analyzer.java`, `projectionsForRename`).
+pub open spec fn renamed_by(clauses: Seq<(Text, Text)>, of: Flow) -> Flow
+    decreases clauses.len(),
+{
+    if clauses.len() == 0 {
+        of
+    } else {
+        renamed_once(renamed_by(clauses.drop_last(), of), clauses.last().0, clauses.last().1)
+    }
+}
+
+/// Whether every clause is read.
+pub open spec fn all_named(of: Seq<Rename>) -> bool {
+    forall|i: int| 0 <= i < of.len() ==> (#[trigger] of[i]).names is Some
+}
+
+/// The old and the new name of each clause.
+pub open spec fn clauses(of: Seq<Rename>) -> Seq<(Text, Text)> {
+    of.map_values(
+        |r: Rename|
+            match r.names {
+                Some((old, new)) => (old@, new@),
+                None => (Seq::empty(), Seq::empty()),
+            },
+    )
+}
+
+// SORT ------------------------------------------------------------------------------
+/// A value as it is ordered: "an IPv4 address is ordered as the IPv6 one it
+/// maps to".
+pub open spec fn as_sorted(v: Value) -> Value {
+    match v {
+        Value::Ip(six, n) => Value::Ip(true, mapped(six, n)),
+        _ => v,
+    }
+}
+
+/// The order of two values: numbers by value, texts by code point, `false`
+/// before `true`.
+pub open spec fn compared_values(a: Value, b: Value) -> Order {
+    keys(key(as_sorted(a)), key(as_sorted(b)))
+}
+
+/// Whether the engine says how the values of an expression are ordered: a
+/// `version`, and where only the mapping says the type and it is that.
+pub open spec fn asks_order(t: Told, cols: Columns, of: Expr) -> bool {
+    ||| type_of(cols, of) is Version
+    ||| type_of(cols, of) is Unknown && second(t.env, mapping_id(asked(t, cols, Seq::empty()), of))
+}
+
+/// What a row is ordered by: of a list "the lowest value when sorting in
+/// ascending order and the highest when descending" (`sort.md`).
+pub open spec fn sort_value(
+    t: Told,
+    cols: Columns,
+    row: Record,
+    by: Expr,
+    greatest: bool,
+) -> Value {
+    let v = one(on(t, cols, row, by));
+    let found = extreme(listed(v).map_values(|x: Value| as_sorted(x)), greatest);
+    if asks_order(t, cols, by) && !(found is Missing) {
+        ask(t, "SORT_KEY"@, seq![found])
+    } else {
+        found
+    }
+}
+
+/// Which of two values of one key comes first: "`null` values are treated as
+/// being larger than any other value", unless `NULLS FIRST` or `NULLS LAST`
+/// says where they go (`sort.md`).
+pub open spec fn order_of(
+    a: Value,
+    b: Value,
+    descending: bool,
+    nulls_first: Option<bool>,
+) -> Order {
+    let first = match nulls_first {
+        Some(first) => first,
+        None => descending,
+    };
+    if a is Missing && b is Missing {
+        Order::Tied
+    } else if a is Missing {
+        if first {
+            Order::Before
+        } else {
+            Order::After
+        }
+    } else if b is Missing {
+        if first {
+            Order::After
+        } else {
+            Order::Before
+        }
+    } else if descending {
+        turned(compared_values(a, b))
+    } else {
+        compared_values(a, b)
+    }
+}
+
+/// Which of two rows comes first: by the first key that does not tie them.
+pub open spec fn rows_order(t: Told, cols: Columns, by: Seq<SortKey>, a: Record, b: Record) -> Order
+    decreases by.len(),
+{
+    if by.len() == 0 {
+        Order::Tied
+    } else {
+        let k = by.last();
+        then(
+            rows_order(t, cols, by.drop_last(), a, b),
+            order_of(
+                sort_value(t, cols, a, k.by, k.is_descending),
+                sort_value(t, cols, b, k.by, k.is_descending),
+                k.is_descending,
+                k.nulls_first,
+            ),
+        )
+    }
+}
+
+/// Whether `after` has the rows of `before` with none behind one that it comes
+/// before. Rows that tie stand in any order.
+pub open spec fn in_order(
+    before: Table,
+    after: Table,
+    order: spec_fn(Record, Record) -> Order,
+) -> bool {
+    &&& rearranged(before, after)
+    &&& forall|i: int, j: int|
+        0 <= i < j < after.len() ==> !(order(
+            (#[trigger] after[i]).row,
+            (#[trigger] after[j]).row,
+        ) is After)
+}
+
+/// `SORT` (`sort.md`).
+pub open spec fn sort_command(t: Told, by: Seq<SortKey>, before: Flow, after: Flow) -> bool {
+    &&& after.cols == before.cols
+    &&& after.series == before.series
+    &&& in_order(
+        before.rows,
+        after.rows,
+        |a: Record, b: Record| rows_order(t, before.cols, by, a, b),
+    )
+}
+
+// LIMIT ------------------------------------------------------------------------------
+/// The number a `LIMIT` writes; `None` where it is not read.
+pub open spec fn row_limit(t: Told, cols: Columns, of: Expr) -> Option<int> {
+    match one(on(t, cols, Seq::empty(), of)) {
+        Value::Int(n) => if n >= 0 {
+            Some(n)
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+/// The first `n` rows.
+pub open spec fn taken_first(rows: Table, n: int) -> Table {
+    if 0 <= n < rows.len() {
+        rows.take(n)
+    } else {
+        rows
+    }
+}
+
+/// How many of some rows have this key.
+pub open spec fn alike(rows: Table, of: spec_fn(Record) -> Seq<Value>, k: Seq<Value>) -> nat
+    decreases rows.len(),
+{
+    if rows.len() == 0 {
+        0
+    } else {
+        alike(rows.drop_last(), of, k) + if as_keys(of(rows.last().row)) == as_keys(k) {
+            1nat
+        } else {
+            0nat
+        }
+    }
+}
+
+/// The first `n` rows of each key, in the order of the rows: a key is the values
+/// as they are, a list as one and a null as one (`GroupKeyEncoder.java`).
+pub open spec fn limited_by(rows: Table, of: spec_fn(Record) -> Seq<Value>, n: int) -> Table
+    decreases rows.len(),
+{
+    if rows.len() == 0 {
+        rows
+    } else {
+        let before = limited_by(rows.drop_last(), of, n);
+        if alike(rows.drop_last(), of, of(rows.last().row)) < n {
+            before.push(rows.last())
+        } else {
+            before
+        }
+    }
+}
+
+/// `LIMIT n` and `LIMIT n BY …` (`limit.md`). Where the number is not read,
+/// some first rows.
+pub open spec fn limit_command(
+    t: Told,
+    count: Expr,
+    by: Seq<Expr>,
+    before: Flow,
+    after: Flow,
+) -> bool {
+    &&& after.cols == before.cols
+    &&& after.series == before.series
+    &&& match row_limit(t, before.cols, count) {
+        Some(n) => after.rows == if by.len() == 0 {
+            taken_first(before.rows, n)
+        } else {
+            limited_by(
+                before.rows,
+                |r: Record| by.map_values(|e: Expr| one(on(t, before.cols, r, e))),
+                n,
+            )
+        },
+        None => exists|k: int|
+            0 <= k <= before.rows.len() && after.rows == #[trigger] before.rows.take(k),
+    }
+}
+
+// MV_EXPAND --------------------------------------------------------------------------
+/// The rows of one row: one for each value of the list it has under `name`, in
+/// the list's order, and the row itself where it has no list
+/// (`mv_expand.md`).
+pub open spec fn expanded_row(r: Tuple, name: Text) -> Table {
+    match one(value_at(r.row, name)) {
+        Value::List(items) => items.map_values(|v: Value| of_events(r, put(r.row, name, one(v)))),
+        _ => seq![r],
+    }
+}
+
+/// Those of each row, in the order of the rows. The engine keeps that order,
+/// though the page says that it may not (`MvExpandOperator.java`).
+pub open spec fn expanded_rows(rows: Table, name: Text) -> Table
+    decreases rows.len(),
+{
+    if rows.len() == 0 {
+        rows
+    } else {
+        expanded_rows(rows.drop_last(), name) + expanded_row(rows.last(), name)
+    }
+}
+
+/// `MV_EXPAND name`.
+pub open spec fn expand_command(name: Text, before: Flow, after: Flow) -> bool {
+    let was = known_as(before.cols, name);
+    &&& after.cols == set_column(before.cols, name, was.ty, true)
+    &&& after.series == before.series
+    &&& after.rows == expanded_rows(before.rows, stored(before.cols, name))
+}
+
+// FORK -----------------------------------------------------------------------------
+/// The row of the branch with this number, from 0: `_fork` is `fork1` and on
+/// (`fork.md`).
+pub open spec fn forked(row: Record, branch: int) -> Record {
+    put(row, doubled("_fork"@), Value::Str("fork"@ + int_text(branch + 1)))
+}
+
+/// The rows of the branches, each with the number of its branch.
+pub open spec fn branch_rows(outs: Seq<Flow>) -> Seq<(int, Tuple)>
+    decreases outs.len(),
+{
+    if outs.len() == 0 {
+        Seq::empty()
+    } else {
+        let n = outs.len() - 1;
+        branch_rows(outs.drop_last()) + outs.last().rows.map_values(
+            |r: Tuple| (n, of_events(r, forked(r.row, n))),
+        )
+    }
+}
+
+/// The rows without their numbers.
+pub open spec fn rows_of(parts: Seq<(int, Tuple)>) -> Table {
+    parts.map_values(|p: (int, Tuple)| p.1)
+}
+
+/// Whether `after` has the rows of the branches mixed in any way that keeps the
+/// order of each: "row order is preserved within each branch" (`fork.md`).
+pub open spec fn mixed(parts: Seq<(int, Tuple)>, after: Table) -> bool {
+    &&& after.len() == parts.len()
+    &&& exists|places: Seq<int>|
+        {
+            &&& #[trigger] picks(rows_of(parts), after, places)
+            &&& forall|i: int, j: int|
+                0 <= i < j < places.len() && parts[#[trigger] places[i]].0
+                    == parts[#[trigger] places[j]].0 ==> places[i] < places[j]
+        }
+}
+
+/// The union of what the branches give.
+pub open spec fn fork_union(before: Flow, outs: Seq<Flow>, after: Flow) -> bool {
+    &&& after.cols == set_column(
+        union_columns(outs.map_values(|o: Flow| o.cols)),
+        "_fork"@,
+        Ty::Text,
+        true,
+    )
+    &&& after.series == before.series
+    &&& mixed(branch_rows(outs), after.rows)
+}
+
+// LOOKUP JOIN ------------------------------------------------------------------------
+/// The columns that an index has, which its mapping says.
+pub uninterp spec fn lookup_columns(index: Text) -> Set<Text>;
+
+/// Whether a row of the index joins a row: each column of `ON` is equal in the
+/// two, and "a null or a list matches nothing".
+pub open spec fn joins(
+    t: Told,
+    cols: Columns,
+    on_names: Seq<Text>,
+    row: Record,
+    other: Record,
+) -> bool {
+    forall|i: int|
+        0 <= i < on_names.len() ==> meet(
+            asked(t, cols, row),
+            opentide_esql::reading::Compare::Eq,
+            value_at(row, stored(cols, #[trigger] on_names[i])),
+            value_at(other, on_names[i]),
+        ) is True
+}
+
+/// Whether the index writes over the column a row has under `s`.
+pub open spec fn written_over(cols: Columns, index: Text, on_names: Seq<Text>, s: Text) -> bool {
+    exists|name: Text| #[trigger]
+        is_column(cols, s, name) && lookup_columns(index).contains(name) && !on_names.contains(name)
+}
+
+/// What the index writes of one of its rows: every column but those of `ON`.
+pub open spec fn brought(on_names: Seq<Text>, other: Record) -> Record {
+    other.filter(|c: (Text, Value)| !on_names.contains(c.0)).map_values(
+        |c: (Text, Value)| (doubled(c.0), c.1),
+    )
+}
+
+/// The rows of one row: one for each row of the index that joins it, and itself
+/// where none does. The columns of the index are its own, "also where they are
+/// null" (`lookup-join.md`).
+pub open spec fn joined_rows(
+    t: Told,
+    cols: Columns,
+    index: Text,
+    on_names: Seq<Text>,
+    left: Tuple,
+    table: Seq<Record>,
+) -> Table {
+    let cleared = left.row.filter(|c: (Text, Value)| !written_over(cols, index, on_names, c.0));
+    let found = table.filter(|other: Record| joins(t, cols, on_names, left.row, other));
+    if found.len() == 0 {
+        seq![of_events(left, cleared)]
+    } else {
+        found.map_values(
+            |other: Record|
+                of_events(left, opentide_semantics::value::over(cleared, brought(on_names, other))),
+        )
+    }
+}
+
+/// The columns after a join.
+pub open spec fn joined_columns(cols: Columns, index: Text, on_names: Seq<Text>) -> Columns {
+    Columns {
+        known: cols.known.union_prefer_right(
+            Map::new(
+                lookup_columns(index).filter(|n: Text| !on_names.contains(n)),
+                |n: Text| column_of(n, Ty::Unknown, false),
+            ),
+        ),
+        ..cols
+    }
+}
+
+/// `LOOKUP JOIN index ON …`: the rows of each row, in any order: the rows "can
+/// be in any order and may not respect preceding SORTs".
+pub open spec fn lookup_command(
+    t: Told,
+    index: Text,
+    on_names: Seq<Text>,
+    before: Flow,
+    after: Flow,
+) -> bool {
+    &&& after.cols == joined_columns(before.cols, index, on_names)
+    &&& after.series == before.series
+    &&& rearranged(
+        before.rows.map_values(
+            |r: Tuple| joined_rows(t, before.cols, index, on_names, r, (t.env.references)(index)),
+        ).flatten(),
+        after.rows,
+    )
+}
+
+// What a row is asked of -----------------------------------------------------------
+/// What a part of a command is asked with: its value on the row, or its text.
+pub open spec fn part_value(t: Told, cols: Columns, row: Record, part: Given) -> Value {
+    match part {
+        Given::Value(e) => on(t, cols, row, e),
+        Given::Text(at) => text_at(t, at),
+    }
+}
+
+/// What the engine answers of a command for one row: asked by the command's
+/// name, its text and the value of each of its parts.
+pub open spec fn of_one_row(
+    t: Told,
+    cols: Columns,
+    name: Text,
+    at: ByteSpan,
+    parts: Seq<Given>,
+    row: Record,
+) -> Value {
+    ask(
+        t,
+        upper(name),
+        seq![text_at(t, at)] + parts.map_values(|p: Given| part_value(t, cols, row, p)),
+    )
+}
+
+/// The row with each of these columns set to what the answer has under its name,
+/// or gone where it has none: "no match sets every name to null".
+pub open spec fn filled(row: Record, cols: Columns, names: Seq<Text>, said: Record) -> Record
+    decreases names.len(),
+{
+    if names.len() == 0 {
+        row
+    } else {
+        let name = names.last();
+        put(filled(row, cols, names.drop_last(), said), stored(cols, name), value_at(said, name))
+    }
+}
+
+/// `DISSECT`, `GROK`, `ENRICH` and the commands that split a value into columns:
+/// each row, in its order, with the columns the command sets. Where the query
+/// does not say which, those of the answer, and any column after.
+pub open spec fn columns_command(
+    said: spec_fn(Record) -> Value,
+    names: Option<Seq<Text>>,
+    before: Flow,
+    after: Flow,
+) -> bool {
+    &&& after.cols == match names {
+        Some(names) => with_unknown(before.cols, names),
+        None => Columns { open: true, ..before.cols },
+    }
+    &&& after.series == before.series
+    &&& after.rows == before.rows.map_values(
+        |r: Tuple|
+            of_events(
+                r,
+                match names {
+                    Some(names) => filled(r.row, before.cols, names, as_record(said(r.row))),
+                    None => opentide_semantics::value::over(r.row, as_record(said(r.row))),
+                },
+            ),
+    )
+}
+
+/// `COMPLETION` and `RERANK`: each row, in its order, with what the engine
+/// answers in one column.
+pub open spec fn value_command(
+    said: spec_fn(Record) -> Value,
+    name: Text,
+    ty: Ty,
+    before: Flow,
+    after: Flow,
+) -> bool {
+    &&& after.cols == set_column(before.cols, name, ty, true)
+    &&& after.series == before.series
+    &&& after.rows == before.rows.map_values(
+        |r: Tuple| of_events(r, put(r.row, stored(before.cols, name), said(r.row))),
+    )
+}
+
+/// The column that `COMPLETION` and `RERANK` write: the one before `=`, else
+/// their own.
+pub open spec fn written_to(target: Option<String>, is_assigned: bool, else_to: Text) -> Text {
+    match target {
+        Some(name) => if is_assigned {
+            name@
+        } else {
+            else_to
+        },
+        None => else_to,
+    }
+}
+
+// CHANGE_POINT, SAMPLE and DEDUP ----------------------------------------------------
+/// `CHANGE_POINT`: at most 1,000 rows of a group (`ChangePoint.java`), each with
+/// the columns that the engine answers, asked by the command's text, the rows
+/// and which of them it is.
+pub open spec fn change_point_command(t: Told, at: ByteSpan, before: Flow, after: Flow) -> bool {
+    exists|kept_rows: Table, places: Seq<int>|
+        {
+            &&& #[trigger] picks(before.rows, kept_rows, places)
+            &&& before.rows.len() <= 1000 ==> kept_rows.len() == before.rows.len()
+            &&& after.cols == Columns { open: true, ..before.cols }
+            &&& after.series == before.series
+            &&& after.rows == Seq::new(
+                kept_rows.len(),
+                |i: int|
+                    of_events(
+                        kept_rows[i],
+                        opentide_semantics::value::over(
+                            kept_rows[i].row,
+                            as_record(
+                                ask(
+                                    t,
+                                    "CHANGE_POINT"@,
+                                    seq![
+                                        text_at(t, at),
+                                        as_list(before.cols, kept_rows),
+                                        Value::Int(i),
+                                    ],
+                                ),
+                            ),
+                        ),
+                    ),
+            )
+        }
+}
+
+/// `SAMPLE p`: some of the rows, which ones and in what order the engine says.
+pub open spec fn sample_command(before: Flow, after: Flow) -> bool {
+    &&& after.cols == before.cols
+    &&& after.series == before.series
+    &&& exists|places: Seq<int>| #[trigger] picks(before.rows, after.rows, places)
+}
+
+/// `DEDUP`: `LIMIT 1 BY` every column of the result, so the first of each in
+/// the order of the rows (`Dedup.java`).
+pub open spec fn dedup_command(before: Flow, after: Flow) -> bool {
+    &&& after.cols == before.cols
+    &&& after.series == before.series
+    &&& after.rows == limited_by(
+        before.rows,
+        |r: Record| seq![Value::Map(shown(before.cols, r))],
+        1,
+    )
+}
+
+// Aggregates -------------------------------------------------------------------------
+/// What an aggregate reads of the values of its rows: each value of each list,
+/// and no null. "Null values are not considered."
+pub open spec fn read_values(values: Seq<Value>) -> Seq<Value>
+    decreases values.len(),
+{
+    if values.len() == 0 {
+        values
+    } else {
+        let v = one(values.last());
+        read_values(values.drop_last()) + if v is Missing {
+            Seq::empty()
+        } else {
+            listed(v)
+        }
+    }
+}
+
+/// What holds some values: null for none, the value for one, else the list.
+pub open spec fn shaped(values: Seq<Value>) -> Value {
+    if values.len() == 0 {
+        Value::Missing
+    } else if values.len() == 1 {
+        values[0]
+    } else {
+        Value::List(values)
+    }
+}
+
+/// Whether `arranged` has these values in some order.
+pub open spec fn reordered(values: Seq<Value>, arranged: Seq<Value>) -> bool {
+    exists|places: Seq<int>| #[trigger]
+        is_order(places, values.len()) && arranged == places.map_values(|i: int| values[i])
+}
+
+/// Whether `v` holds these values, in an order that the engine picks.
+pub open spec fn in_any_order(values: Seq<Value>, v: Value) -> bool {
+    exists|arranged: Seq<Value>| #[trigger] reordered(values, arranged) && v == shaped(arranged)
+}
+
+/// The values in their order, which a question that reads them all is asked
+/// with, so that it does not turn on the order of the rows.
+pub open spec fn in_rank(values: Seq<Value>) -> Seq<Value> {
+    sorted(values, |a: Value, b: Value| compared_values(a, b))
+}
+
+/// `SUM`: of whole numbers a `long`, "null with a warning" past it
+/// (`sum.md`), of no value null.
+pub open spec fn sum_of(values: Seq<Value>, whole: bool) -> Value {
+    if values.len() == 0 {
+        Value::Missing
+    } else {
+        match total(values) {
+            Value::Int(n) => if whole && !(-0x8000_0000_0000_0000 <= n < 0x8000_0000_0000_0000) {
+                Value::Missing
+            } else {
+                Value::Int(n)
+            },
+            v => v,
+        }
+    }
+}
+
+/// `AVG`: their mean, a `double` (`Avg.java`).
+pub open spec fn mean_of(values: Seq<Value>) -> Value {
+    if values.len() == 0 {
+        Value::Missing
+    } else {
+        mean(values)
+    }
+}
+
+/// `VARIANCE`: that of the population, 0 of one value (`WelfordAlgorithm.java`).
+pub open spec fn variance_of(values: Seq<Value>) -> Value {
+    if values.len() == 0 {
+        Value::Missing
+    } else {
+        variance(values, Over::Population, OfOne::Zero)
+    }
+}
+
+/// `STD_DEV`: the root of the variance.
+pub open spec fn deviation_of(values: Seq<Value>) -> Value {
+    let v = variance_of(values);
+    if v is Missing {
+        v
+    } else {
+        real_call(RealFunction::Sqrt, v, v)
+    }
+}
+
+/// Whether `v` is the least of these values, or the greatest.
+pub open spec fn is_extreme(values: Seq<Value>, greatest: bool, v: Value) -> bool {
+    if values.len() == 0 {
+        v is Missing
+    } else {
+        exists|i: int|
+            0 <= i < values.len() && v == #[trigger] values[i] && forall|j: int|
+                0 <= j < values.len() ==> !(compared_values(#[trigger] values[j], v)
+                    == if greatest {
+                    Order::After
+                } else {
+                    Order::Before
+                })
+    }
+}
+
+/// `COUNT_DISTINCT`: exact while there are no more than its precision, 3,000
+/// where the query says none and never over 40,000 (`count_distinct.md`); past
+/// it an estimate, which is asked of the engine.
+pub open spec fn distinct_of(t: Told, values: Seq<Value>, precision: int) -> Value {
+    let found = different(values);
+    if found.len() <= precision {
+        Value::Int(found.len() as int)
+    } else {
+        ask(t, "COUNT_DISTINCT"@, seq![Value::List(in_rank(found)), Value::Int(precision)])
+    }
+}
+
+/// The precision a `COUNT_DISTINCT` is held to.
+pub open spec fn precision_of(written: Value) -> int {
+    match written {
+        Value::Int(n) => if n > 40000 {
+            40000
+        } else {
+            n
+        },
+        _ => 3000,
+    }
+}
+
+/// Whether a `p` of `PERCENTILE` is out of range.
+pub open spec fn past_percent(p: Value) -> bool {
+    p matches Value::Int(n) && (n < 0 || n > 100)
+}
+
+/// `PERCENTILE` and `MEDIAN`: "usually" an estimate (a t-digest), so the engine
+/// is asked with the values and `p`; null of no value (`percentile.md`).
+pub open spec fn percentile_of(t: Told, values: Seq<Value>, p: Value) -> Value {
+    if values.len() == 0 || past_percent(p) {
+        Value::Missing
+    } else {
+        ask(t, "PERCENTILE"@, seq![Value::List(in_rank(values)), p])
+    }
+}
+
+/// Whether `v` holds the first `n` of the values in ascending or descending
+/// order, with repeats (`top.md`).
+pub open spec fn is_top(values: Seq<Value>, n: int, descending: bool, v: Value) -> bool {
+    exists|arranged: Seq<Value>|
+        {
+            &&& #[trigger] reordered(values, arranged)
+            &&& forall|i: int, j: int|
+                0 <= i < j < arranged.len() ==> !(compared_values(
+                    #[trigger] arranged[i],
+                    #[trigger] arranged[j],
+                ) == if descending {
+                    Order::Before
+                } else {
+                    Order::After
+                })
+            &&& v == shaped(
+                if 0 <= n < arranged.len() {
+                    arranged.take(n)
+                } else {
+                    arranged
+                },
+            )
+        }
+}
+
+/// Whether `v` holds `n` of the values, or all where there are fewer: "which
+/// ones and in what order" the engine says (`sample.md`).
+pub open spec fn is_sample(values: Seq<Value>, n: int, v: Value) -> bool {
+    exists|places: Seq<int>|
+        {
+            &&& #[trigger] places.no_duplicates()
+            &&& forall|i: int| 0 <= i < places.len() ==> 0 <= #[trigger] places[i] < values.len()
+            &&& places.len() == if n < values.len() {
+                n
+            } else {
+                values.len() as int
+            }
+            &&& v == shaped(places.map_values(|i: int| values[i]))
+        }
+}
+
+/// The pairs that `FIRST` and `LAST` choose among: those of rows that have
+/// something to be ordered by, or all where none has.
+pub open spec fn choosable(pairs: Seq<(Value, Value)>) -> Seq<(Value, Value)> {
+    let ordered = pairs.filter(|p: (Value, Value)| !(p.1 is Missing));
+    if ordered.len() == 0 {
+        pairs
+    } else {
+        ordered
+    }
+}
+
+/// `FIRST` and `LAST`, of pairs of a row's value and what it is ordered by: the
+/// whole value of a row with the least, or the greatest, a row that has nothing
+/// to be ordered by only where none has (`X-AllValueByTimestampAggregator.java.st`).
+pub open spec fn is_first(pairs: Seq<(Value, Value)>, last: bool, v: Value) -> bool {
+    if pairs.len() == 0 {
+        v is Missing
+    } else {
+        exists|i: int|
+            0 <= i < choosable(pairs).len() && v == choosable(pairs)[i].0 && #[trigger] none_past(
+                choosable(pairs),
+                i,
+                last,
+            )
+    }
+}
+
+/// Whether no row is ordered before the one at `i`, or for `LAST` after it.
+pub open spec fn none_past(among: Seq<(Value, Value)>, i: int, last: bool) -> bool {
+    forall|j: int|
+        0 <= j < among.len() ==> !(compared_values((#[trigger] among[j]).1, among[i].1) == if last {
+            Order::After
+        } else {
+            Order::Before
+        })
+}
+
+/// `WEIGHTED_AVG`: the sum of value times weight over the sum of the weights, a
+/// product being null where either is null or a list (`WeightedAvg.java`).
+pub open spec fn weighted_of(pairs: Seq<(Value, Value)>) -> Value {
+    let products = pairs.map_values(
+        |p: (Value, Value)|
+            if one(p.0) is List || one(p.1) is List {
+                Value::Missing
+            } else {
+                arithmetic(Operation::Multiply, one(p.0), one(p.1))
+            },
+    );
+    let weights = pairs.map_values(|p: (Value, Value)| p.1);
+    divide(
+        sum_of(read_values(products), false),
+        sum_of(read_values(weights), false),
+        Quotient::Real,
+    )
+}
+
+/// The value of what reads no row.
+pub open spec fn constant(t: Told, of: Expr) -> Value {
+    one(on(t, closed(Map::empty()), Seq::empty(), of))
+}
+
+/// Whether an aggregate of a constant is that function of the constant's own
+/// values, whatever rows there are (`SubstituteSurrogateAggregations.java`).
+pub open spec fn folds(name: Text) -> bool {
+    ||| name == "avg"@ || name == "min"@ || name == "max"@ || name == "median"@
+    ||| name == "percentile"@ || name == "weighted_avg"@ || name == "median_absolute_deviation"@
+}
+
+/// Such an aggregate of the constant's values, `p` its percentage.
+pub open spec fn folded(t: Told, name: Text, values: Seq<Value>, p: Value, v: Value) -> bool {
+    if name == "min"@ {
+        is_extreme(values, false, v)
+    } else if name == "max"@ {
+        is_extreme(values, true, v)
+    } else if values.len() == 0 {
+        v is Missing
+    } else if name == "median"@ {
+        v == percentile(in_rank(values), Value::Int(50), Method::Linear)
+    } else if name == "percentile"@ {
+        v == if past_percent(p) {
+            Value::Missing
+        } else {
+            percentile(in_rank(values), p, Method::Linear)
+        }
+    } else if name == "median_absolute_deviation"@ {
+        v == ask(t, "MEDIAN_ABSOLUTE_DEVIATION"@, seq![Value::List(in_rank(values))])
+    } else {
+        v == mean_of(values)
+    }
+}
+
+/// The argument of a call at `i`, as it reads each row.
+pub open spec fn column_of_rows(t: Told, cols: Columns, c: Call, i: int, rows: Seq<Record>) -> Seq<
+    Value,
+> {
+    rows.map_values(|r: Record| on(t, cols, r, c.args@[i]))
+}
+
+/// Each row's value beside what it is ordered by.
+pub open spec fn ordered_pairs(
+    t: Told,
+    cols: Columns,
+    of: Expr,
+    by: spec_fn(Record) -> Value,
+    last: bool,
+    rows: Seq<Record>,
+) -> Seq<(Value, Value)> {
+    rows.map_values(
+        |r: Record|
+            (
+                on(t, cols, r, of),
+                extreme(listed(one(by(r))).map_values(|x: Value| as_sorted(x)), last),
+            ),
+    )
+}
+
+/// What an aggregate that has no meaning here is asked with: what its arguments
+/// give on each row, the rows in the order of those.
+pub open spec fn asked_of_rows(
+    t: Told,
+    cols: Columns,
+    c: Call,
+    rows: Seq<Record>,
+    v: Value,
+) -> bool {
+    v == ask(
+        t,
+        upper(c.name@),
+        seq![
+            Value::List(
+                in_rank(
+                    rows.map_values(
+                        |r: Record| Value::List(c.args@.map_values(|a: Expr| on(t, cols, r, a))),
+                    ),
+                ),
+            ),
+        ],
+    )
+}
+
+/// What an aggregate says of some rows, those its `WHERE` keeps. The page of
+/// each function, under `functions-operators/aggregation-functions`.
+pub open spec fn aggregate_is(
+    t: Told,
+    cols: Columns,
+    c: Call,
+    rows: Seq<Record>,
+    v: Value,
+) -> bool {
+    let name = c.name@;
+    let n = c.args@.len();
+    if name == "count"@ && (n == 0 || c.args@[0].says is Star) {
+        // `COUNT(*)` counts rows.
+        v == Value::Int(rows.len() as int)
+    } else if n == 0 {
+        asked_of_rows(t, cols, c, rows, v)
+    } else {
+        let x = c.args@[0];
+        let each = column_of_rows(t, cols, c, 0, rows);
+        let values = read_values(each);
+        let second_arg = if n > 1 {
+            constant(t, c.args@[1])
+        } else {
+            Value::Missing
+        };
+        if row_free(x) && folds(name) {
+            folded(t, name, read_values(seq![constant(t, x)]), second_arg, v)
+        } else if row_free(x) && name == "sum"@ {
+            // "The sum of the constant, times the number of rows."
+            let own = read_values(seq![constant(t, x)]);
+            v == if own.len() == 0 {
+                Value::Missing
+            } else {
+                arithmetic(Operation::Multiply, total(own), Value::Int(rows.len() as int))
+            }
+        } else if name == "count"@ {
+            v == Value::Int(values.len() as int)
+        } else if name == "present"@ {
+            v == Value::Bool(values.len() > 0)
+        } else if name == "absent"@ {
+            v == Value::Bool(values.len() == 0)
+        } else if name == "sum"@ {
+            v == sum_of(values, whole_type(type_of(cols, x)))
+        } else if name == "avg"@ {
+            v == mean_of(values)
+        } else if name == "std_dev"@ && n == 1 {
+            v == deviation_of(values)
+        } else if name == "variance"@ && n == 1 {
+            v == variance_of(values)
+        } else if name == "count_distinct"@ {
+            v == distinct_of(t, values, precision_of(second_arg))
+        } else if name == "median"@ {
+            v == percentile_of(t, values, Value::Int(50))
+        } else if name == "percentile"@ && n == 2 {
+            v == percentile_of(t, values, second_arg)
+        } else if name == "median_absolute_deviation"@ {
+            v == if values.len() == 0 {
+                Value::Missing
+            } else {
+                ask(t, "MEDIAN_ABSOLUTE_DEVIATION"@, seq![Value::List(in_rank(values))])
+            }
+        } else if name == "min"@ || name == "max"@ {
+            if asks_order(t, cols, x) && values.len() > 0 {
+                v == ask(t, upper(name), seq![Value::List(in_rank(values))])
+            } else {
+                is_extreme(values, name == "max"@, v)
+            }
+        } else if name == "values"@ {
+            in_any_order(different(values), v)
+        } else if name == "sample"@ && n == 2 && second_arg is Int {
+            is_sample(values, second_arg->Int_0, v)
+        } else if name == "top"@ && (n == 2 || n == 3) && second_arg is Int {
+            let order = if n == 3 {
+                constant(t, c.args@[2])
+            } else {
+                Value::Missing
+            };
+            let descending = order matches Value::Str(s) && fold(Case::Ascii, s) == "desc"@;
+            is_top(values, second_arg->Int_0, descending, v)
+        } else if (name == "first"@ || name == "last"@) && n == 2 {
+            let by = |r: Record| on(t, cols, r, c.args@[1]);
+            is_first(ordered_pairs(t, cols, x, by, name == "last"@, rows), name == "last"@, v)
+        } else if (name == "earliest"@ || name == "latest"@) && n == 1 {
+            let by = |r: Record| value_at(r, stored(cols, "@timestamp"@));
+            is_first(ordered_pairs(t, cols, x, by, name == "latest"@, rows), name == "latest"@, v)
+        } else if name == "weighted_avg"@ && n == 2 {
+            if row_free(c.args@[1]) {
+                // A constant weight leaves the mean.
+                v == mean_of(values)
+            } else {
+                v == weighted_of(
+                    rows.map_values(|r: Record| (on(t, cols, r, x), on(t, cols, r, c.args@[1]))),
+                )
+            }
+        } else {
+            asked_of_rows(t, cols, c, rows, v)
+        }
+    }
+}
+
+/// What a call of an aggregate says of some rows.
+pub open spec fn call_is(t: Told, cols: Columns, of: Expr, rows: Seq<Record>, v: Value) -> bool {
+    match of.says {
+        Says::Call(c) => aggregate_is(t, cols, c, rows, v),
+        _ => false,
+    }
+}
+
+// Expressions over aggregates ----------------------------------------------------
+/// Whether an expression is a call of an aggregate.
+pub open spec fn is_aggregate_call(of: Expr) -> bool {
+    of.says matches Says::Call(c) && c.kind is Aggregate
+}
+
+/// Whether `a` is `of` or a part of it.
+pub open spec fn within(a: Expr, of: Expr) -> bool
+    decreases of,
+{
+    a == of || match of.says {
+        Says::Minus(x) => within(a, *x),
+        Says::Cast(x, _) => within(a, *x),
+        Says::Not(x) => within(a, *x),
+        Says::IsNull(x, _) => within(a, *x),
+        Says::Chain(first, rest) => within(a, *first) || exists|i: int|
+            0 <= i < rest@.len() && within(a, (#[trigger] rest@[i]).1),
+        Says::Call(c) => exists|i: int| 0 <= i < c.args@.len() && within(a, #[trigger] c.args@[i]),
+        Says::All(parts) => exists|i: int| 0 <= i < parts@.len() && within(a, #[trigger] parts@[i]),
+        Says::Any(parts) => exists|i: int| 0 <= i < parts@.len() && within(a, #[trigger] parts@[i]),
+        Says::Compare(_, left, right) => within(a, *left) || within(a, *right),
+        Says::In(x, _, values) => within(a, *x) || exists|i: int|
+            0 <= i < values@.len() && within(a, #[trigger] values@[i]),
+        Says::List(items) => exists|i: int|
+            0 <= i < items@.len() && within(a, (#[trigger] items@[i]).1),
+        Says::InTuples(operands, _) => exists|i: int|
+            0 <= i < operands@.len() && within(a, #[trigger] operands@[i]),
+        Says::Like(like) => within(a, *like.of),
+        Says::Match(field, asked) => within(a, *field) || within(a, *asked),
+        _ => false,
+    }
+}
+
+/// Whether a call of an aggregate is in an expression.
+pub open spec fn has_aggregate(of: Expr) -> bool {
+    exists|a: Expr| #[trigger] within(a, of) && is_aggregate_call(a)
+}
+
+/// The type an aggregate gives.
+pub open spec fn aggregate_type(cols: Columns, c: Call) -> Ty {
+    let name = c.name@;
+    let first = if c.args@.len() > 0 {
+        type_of(cols, c.args@[0])
+    } else {
+        Ty::Unknown
+    };
+    if name == "count"@ || name == "count_distinct"@ {
+        Ty::Long
+    } else if name == "avg"@ || name == "median"@ || name == "percentile"@ || name == "std_dev"@
+        || name == "variance"@ || name == "weighted_avg"@ || name == "median_absolute_deviation"@ {
+        Ty::Double
+    } else if name == "sum"@ {
+        if whole_type(first) {
+            Ty::Long
+        } else {
+            first
+        }
+    } else if name == "present"@ || name == "absent"@ {
+        Ty::Bool
+    } else if name == "min"@ || name == "max"@ || name == "first"@ || name == "last"@ || name
+        == "earliest"@ || name == "latest"@ || name == "top"@ || name == "values"@ || name
+        == "sample"@ {
+        first
+    } else {
+        Ty::Unknown
+    }
+}
+
+/// Whether an aggregate never gives a list.
+pub open spec fn aggregate_single(cols: Columns, c: Call) -> bool {
+    let name = c.name@;
+    ||| name == "count"@ || name == "count_distinct"@ || name == "sum"@ || name == "avg"@
+    ||| name == "median"@ || name == "percentile"@ || name == "std_dev"@ || name == "variance"@
+    ||| name == "weighted_avg"@ || name == "median_absolute_deviation"@ || name == "present"@
+    ||| name == "absent"@ || name == "min"@ || name == "max"@
+    ||| (name == "first"@ || name == "last"@ || name == "earliest"@ || name == "latest"@)
+        && c.args@.len() > 0 && single(cols, c.args@[0])
+}
+
+/// The type of an expression over aggregates.
+pub open spec fn over_type(cols: Columns, of: Expr) -> Ty
+    decreases of, 1nat, 0nat,
+{
+    match of.says {
+        Says::Call(c) => if c.kind is Aggregate {
+            aggregate_type(cols, c)
+        } else {
+            let types = over_types(cols, of, c.args@.len());
+            call_type(c.name@, types, first_typed(types))
+        },
+        Says::Chain(first, rest) => over_chain_type(cols, of, rest@.len()),
+        Says::Cast(x, name) => cast_type(name@, over_type(cols, *x)),
+        Says::Minus(x) => over_type(cols, *x),
+        _ => type_of(cols, of),
+    }
+}
+
+/// The types of the first `n` arguments of a call.
+pub open spec fn over_types(cols: Columns, of: Expr, n: nat) -> Seq<Ty>
+    decreases of, 0nat, n,
+{
+    match of.says {
+        Says::Call(c) => if n == 0 || n > c.args@.len() {
+            Seq::empty()
+        } else {
+            over_types(cols, of, (n - 1) as nat).push(over_type(cols, c.args@[n - 1]))
+        },
+        _ => Seq::empty(),
+    }
+}
+
+/// The type of the first `n` steps of a chain of arithmetic.
+pub open spec fn over_chain_type(cols: Columns, of: Expr, n: nat) -> Ty
+    decreases of, 0nat, n,
+{
+    match of.says {
+        Says::Chain(first, rest) => if n == 0 || n > rest@.len() {
+            over_type(cols, *first)
+        } else {
+            joined_type(over_chain_type(cols, of, (n - 1) as nat), over_type(cols, rest@[n - 1].1))
+        },
+        _ => Ty::Unknown,
+    }
+}
+
+/// The first type that is not that of a null.
+pub open spec fn first_typed(types: Seq<Ty>) -> Ty
+    decreases types.len(),
+{
+    if types.len() == 0 {
+        Ty::Null
+    } else if types[0] is Null {
+        first_typed(types.skip(1))
+    } else {
+        types[0]
+    }
+}
+
+/// The name of the key that an expression is written as, the last of them.
+pub open spec fn key_written(t: Told, keys_of: Seq<Field>, of: Expr) -> Option<Text>
+    decreases keys_of.len(),
+{
+    if keys_of.len() == 0 {
+        None
+    } else if source_at(t.text, of.at) == source_at(t.text, keys_of.last().value.at) {
+        title(t, keys_of.last())
+    } else {
+        key_written(t, keys_of.drop_last(), of)
+    }
+}
+
+/// What an expression of `STATS` gives: `said` is what each call of an
+/// aggregate in it says, `row` holds the group's key, and an expression that is
+/// written as a key is that key (`stats-by.md`). What reads no aggregate is
+/// [`value`].
+pub open spec fn over_value(
+    t: Told,
+    cols: Columns,
+    row: Record,
+    keys_of: Seq<Field>,
+    said: spec_fn(Expr) -> Value,
+    of: Expr,
+) -> Value
+    decreases of, 2nat, 0nat,
+{
+    let q = asked(t, cols, row);
+    match key_written(t, keys_of, of) {
+        Some(name) => one(value_at(row, stored(cols, name))),
+        None => if is_aggregate_call(of) {
+            said(of)
+        } else if !has_aggregate(of) {
+            value(q, of)
+        } else {
+            match of.says {
+                Says::Minus(x) => minus_value(q, *x, over_value(t, cols, row, keys_of, said, *x)),
+                Says::Cast(x, _) => cast_value(q, of, over_value(t, cols, row, keys_of, said, *x)),
+                Says::Chain(first, rest) => over_chain(
+                    t,
+                    cols,
+                    row,
+                    keys_of,
+                    said,
+                    of,
+                    rest@.len(),
+                ),
+                Says::Call(c) => if c.name@ == "case"@ {
+                    over_case(t, cols, row, keys_of, said, of, 0)
+                } else {
+                    called(
+                        q,
+                        c,
+                        over_args(t, cols, row, keys_of, said, of, c.args@.len()),
+                        over_types(cols, of, c.args@.len()),
+                        argument_ids(q, c),
+                    )
+                },
+                Says::All(parts) => as_value(
+                    all(
+                        over_args(t, cols, row, keys_of, said, of, parts@.len()).map_values(
+                            |v: Value| as_truth(v),
+                        ),
+                    ),
+                ),
+                Says::Any(parts) => as_value(
+                    any(
+                        over_args(t, cols, row, keys_of, said, of, parts@.len()).map_values(
+                            |v: Value| as_truth(v),
+                        ),
+                    ),
+                ),
+                Says::Compare(op, left, right) => as_value(
+                    comparison(
+                        q,
+                        op,
+                        *left,
+                        *right,
+                        over_value(t, cols, row, keys_of, said, *left),
+                        over_value(t, cols, row, keys_of, said, *right),
+                        uncased(q, *left),
+                        uncased(q, *right),
+                    ),
+                ),
+                Says::Not(x) => as_value(
+                    not(as_truth(over_value(t, cols, row, keys_of, said, *x))),
+                ),
+                Says::IsNull(x, is_not) => Value::Bool(
+                    !(over_value(t, cols, row, keys_of, said, *x) is Missing) == is_not,
+                ),
+                _ => opaque(q, of),
+            }
+        },
+    }
+}
+
+/// The first `n` steps of a chain of arithmetic over aggregates.
+pub open spec fn over_chain(
+    t: Told,
+    cols: Columns,
+    row: Record,
+    keys_of: Seq<Field>,
+    said: spec_fn(Expr) -> Value,
+    of: Expr,
+    n: nat,
+) -> Value
+    decreases of, 1nat, n,
+{
+    match of.says {
+        Says::Chain(first, rest) => if n == 0 || n > rest@.len() {
+            over_value(t, cols, row, keys_of, said, *first)
+        } else {
+            let before = (n - 1) as nat;
+            let next = rest@[n - 1].1;
+            operate(
+                asked(t, cols, row),
+                rest@[n - 1].0,
+                over_chain(t, cols, row, keys_of, said, of, before),
+                over_chain_type(cols, of, before),
+                "?"@,
+                over_value(t, cols, row, keys_of, said, next),
+                over_type(cols, next),
+                operand_name(cols, next),
+            )
+        },
+        _ => Value::Missing,
+    }
+}
+
+/// The values of the first `n` parts of a call, an `AND` or an `OR` over
+/// aggregates.
+pub open spec fn over_args(
+    t: Told,
+    cols: Columns,
+    row: Record,
+    keys_of: Seq<Field>,
+    said: spec_fn(Expr) -> Value,
+    of: Expr,
+    n: nat,
+) -> Seq<Value>
+    decreases of, 1nat, n,
+{
+    match of.says {
+        Says::Call(c) => if n == 0 || n > c.args@.len() {
+            Seq::empty()
+        } else {
+            over_args(t, cols, row, keys_of, said, of, (n - 1) as nat).push(
+                over_value(t, cols, row, keys_of, said, c.args@[n - 1]),
+            )
+        },
+        Says::All(parts) => if n == 0 || n > parts@.len() {
+            Seq::empty()
+        } else {
+            over_args(t, cols, row, keys_of, said, of, (n - 1) as nat).push(
+                over_value(t, cols, row, keys_of, said, parts@[n - 1]),
+            )
+        },
+        Says::Any(parts) => if n == 0 || n > parts@.len() {
+            Seq::empty()
+        } else {
+            over_args(t, cols, row, keys_of, said, of, (n - 1) as nat).push(
+                over_value(t, cols, row, keys_of, said, parts@[n - 1]),
+            )
+        },
+        _ => Seq::empty(),
+    }
+}
+
+/// `CASE` over aggregates from the argument at `i` on, as `case_from` has it.
+pub open spec fn over_case(
+    t: Told,
+    cols: Columns,
+    row: Record,
+    keys_of: Seq<Field>,
+    said: spec_fn(Expr) -> Value,
+    of: Expr,
+    i: nat,
+) -> Value
+    decreases
+            of,
+            1nat,
+            (match of.says {
+                Says::Call(c) => c.args@.len() - i,
+                _ => 0int,
+            }),
+{
+    match of.says {
+        Says::Call(c) => if i >= c.args@.len() {
+            Value::Missing
+        } else if i == c.args@.len() - 1 {
+            over_value(t, cols, row, keys_of, said, c.args@[i as int])
+        } else if as_truth(over_value(t, cols, row, keys_of, said, c.args@[i as int])) is True {
+            over_value(t, cols, row, keys_of, said, c.args@[i as int + 1])
+        } else {
+            over_case(t, cols, row, keys_of, said, of, i + 2)
+        },
+        _ => Value::Missing,
+    }
+}
+
+// STATS and INLINE STATS -----------------------------------------------------------
+/// The fields that are not shadowed: "of two of one name the last wins"
+/// (`RemoveStatsOverride.java`).
+pub open spec fn last_named(t: Told, fields: Seq<Field>) -> Seq<Field>
+    decreases fields.len(),
+{
+    if fields.len() == 0 {
+        fields
+    } else {
+        let name = title(t, fields.last());
+        last_named(t, fields.drop_last()).filter(|f: Field| title(t, f) != name).push(fields.last())
+    }
+}
+
+/// The aggregates of a `STATS`: those no key has the name of.
+pub open spec fn given_fields(t: Told, gives: Seq<Field>, by: Seq<Field>) -> Seq<Field> {
+    last_named(t, gives).filter(
+        |g: Field| !exists|k: int| 0 <= k < by.len() && title(t, #[trigger] by[k]) == title(t, g),
+    )
+}
+
+/// What a key gives on a row. `CATEGORIZE` puts the values of all rows into
+/// groups, so the engine is asked of one beside them all (`categorize.md`).
+pub open spec fn key_term(t: Told, cols: Columns, rows: Table, of: Expr, row: Record) -> Value {
+    match of.says {
+        Says::Call(c) => if c.name@ == "categorize"@ && c.args@.len() > 0 {
+            ask(
+                t,
+                "CATEGORIZE"@,
+                seq![
+                    on(t, cols, row, c.args@[0]),
+                    Value::List(
+                        in_rank(column_of_rows(t, cols, c, 0, rows.map_values(|r: Tuple| r.row))),
+                    ),
+                ],
+            )
+        } else {
+            on(t, cols, row, of)
+        },
+        _ => on(t, cols, row, of),
+    }
+}
+
+/// The keys of a row: "a row is in the group of each value" of a list, for
+/// several keys each way to take one of each, and a null is a key of its own
+/// (`stats-by.md`).
+pub open spec fn row_keys_of(
+    t: Told,
+    cols: Columns,
+    rows: Table,
+    by: Seq<Field>,
+    row: Record,
+) -> Seq<Seq<Value>> {
+    keys_in(
+        MissingKey::Same,
+        ListKey::Each,
+        by.map_values(|f: Field| key_term(t, cols, rows, f.value, row)),
+    )
+}
+
+/// The groups of a `STATS`: by key, and without `BY` one of all rows, also of
+/// none.
+pub open spec fn stats_groups(
+    t: Told,
+    cols: Columns,
+    rows: Table,
+    by: Seq<Field>,
+    groups: Seq<Group>,
+) -> bool {
+    if by.len() == 0 {
+        groups == seq![Group { values: Seq::empty(), rows: Seq::new(rows.len(), |i: int| i) }]
+    } else {
+        is_grouped(rows, |r: Record| row_keys_of(t, cols, rows, by, r), groups)
+    }
+}
+
+/// A row with each of these values under its name.
+pub open spec fn put_all(row: Record, names: Seq<Text>, values: Seq<Value>) -> Record
+    decreases names.len(),
+{
+    if names.len() == 0 || values.len() == 0 {
+        row
+    } else {
+        put(
+            put_all(row, names.drop_last(), values.drop_last()),
+            doubled(names.last()),
+            values.last(),
+        )
+    }
+}
+
+/// The names of some fields.
+pub open spec fn titles(t: Told, fields: Seq<Field>) -> Seq<Text> {
+    fields.map_values(
+        |f: Field|
+            match title(t, f) {
+                Some(name) => name,
+                None => Seq::empty(),
+            },
+    )
+}
+
+/// The columns of the keys, those of a `STATS` alone.
+pub open spec fn key_columns(t: Told, cols: Columns, by: Seq<Field>, to: Columns) -> Columns
+    decreases by.len(),
+{
+    if by.len() == 0 {
+        to
+    } else {
+        let before = key_columns(t, cols, by.drop_last(), to);
+        let f = by.last();
+        match title(t, f) {
+            Some(name) => Columns {
+                known: before.known.insert(name, column_of(name, type_of(cols, f.value), true)),
+                ..before
+            },
+            None => before,
+        }
+    }
+}
+
+/// The columns once the aggregates are added.
+pub open spec fn given_columns(t: Told, cols: Columns, gives: Seq<Field>, to: Columns) -> Columns
+    decreases gives.len(),
+{
+    if gives.len() == 0 {
+        to
+    } else {
+        let before = given_columns(t, cols, gives.drop_last(), to);
+        let f = gives.last();
+        let one_value = match f.value.says {
+            Says::Call(c) => c.kind is Aggregate ==> aggregate_single(cols, c),
+            _ => true,
+        };
+        match title(t, f) {
+            Some(name) => Columns {
+                known: before.known.insert(
+                    name,
+                    column_of(name, over_type(cols, f.value), one_value),
+                ),
+                ..before
+            },
+            None => before,
+        }
+    }
+}
+
+/// Whether `v` is what a field of `STATS` gives for a group: `members` are the
+/// rows of the group with their keys set, `cols` their columns, and `key_row`
+/// the group's key. A
+/// `WHERE` leaves every aggregate of its field the rows it keeps.
+pub open spec fn field_is(
+    t: Told,
+    cols: Columns,
+    by: Seq<Field>,
+    field: Field,
+    members: Seq<Record>,
+    key_row: Record,
+    v: Value,
+) -> bool {
+    let read = members.filter(
+        |r: Record|
+            match field.only {
+                Some(condition) => kept(asked(t, cols, r), condition),
+                None => true,
+            },
+    );
+    exists|said: spec_fn(Expr) -> Value|
+        {
+            &&& forall|a: Expr|
+                #![trigger said(a)]
+                within(a, field.value) && is_aggregate_call(a) ==> call_is(
+                    t,
+                    cols,
+                    a,
+                    read,
+                    said(a),
+                )
+            &&& v == #[trigger] over_value(t, cols, key_row, by, said, field.value)
+        }
+}
+
+/// The values of the aggregates of a group, in the order of the fields.
+pub open spec fn group_values(
+    t: Told,
+    cols: Columns,
+    rows: Table,
+    by: Seq<Field>,
+    gives: Seq<Field>,
+    of: Group,
+    values: Seq<Value>,
+) -> bool {
+    // The keys are set on each row before the aggregates read it, so a name of a
+    // key is the key inside them too.
+    let members = of.rows.map_values(|i: int| keyed_row(t, cols, rows, by, rows[i].row));
+    let keyed_cols = key_columns(t, cols, by, cols);
+    let key_row = put_all(Seq::empty(), titles(t, by), of.values);
+    &&& values.len() == gives.len()
+    &&& forall|i: int|
+        0 <= i < gives.len() ==> field_is(
+            t,
+            keyed_cols,
+            by,
+            gives[i],
+            members,
+            key_row,
+            #[trigger] values[i],
+        )
+}
+
+/// `STATS`: a row for each group, in any order, with its key and its
+/// aggregates, behind the events of the group's rows (`stats-by.md`). `by` and
+/// `gives` are those that nothing shadows.
+pub open spec fn stats_command(
+    t: Told,
+    by: Seq<Field>,
+    gives: Seq<Field>,
+    before: Flow,
+    after: Flow,
+) -> bool {
+    &&& after.cols == given_columns(
+        t,
+        key_columns(t, before.cols, by, before.cols),
+        gives,
+        key_columns(t, before.cols, by, closed(Map::empty())),
+    )
+    &&& !after.series
+    &&& exists|groups: Seq<Group>|
+        {
+            &&& #[trigger] stats_groups(t, before.cols, before.rows, by, groups)
+            &&& after.rows.len() == groups.len()
+            &&& forall|g: int|
+                0 <= g < groups.len() ==> {
+                    &&& (#[trigger] after.rows[g]).behind == behind(
+                        those(before.rows, groups[g].rows),
+                    )
+                    &&& exists|values: Seq<Value>|
+                        {
+                            &&& #[trigger] group_values(
+                                t,
+                                before.cols,
+                                before.rows,
+                                by,
+                                gives,
+                                groups[g],
+                                values,
+                            )
+                            &&& after.rows[g].row == put_all(
+                                put_all(Seq::empty(), titles(t, by), groups[g].values),
+                                titles(t, gives),
+                                values,
+                            )
+                        }
+                }
+        }
+}
+
+/// What the aggregate `k` gives a row of an `INLINE STATS` with `BY`: the
+/// values of the groups that the row is in, each value of a list, no null
+/// (`InlineStats.java`, `RowInTableLookup`).
+pub open spec fn of_its_groups(groups: Seq<Group>, said: Seq<Seq<Value>>, row: int, k: int) -> Seq<
+    Value,
+> {
+    read_values(
+        Seq::new(groups.len(), |g: int| g).filter(|g: int| groups[g].rows.contains(row)).map_values(
+            |g: int| said[g][k],
+        ),
+    )
+}
+
+/// The columns of the keys, set on a row's own.
+pub open spec fn keyed_row(
+    t: Told,
+    cols: Columns,
+    rows: Table,
+    by: Seq<Field>,
+    row: Record,
+) -> Record {
+    put_all(row, titles(t, by), by.map_values(|f: Field| key_term(t, cols, rows, f.value, row)))
+}
+
+/// `INLINE STATS`: each row, in its order, with its keys as columns and the
+/// aggregates of its groups; one of a name a column has replaces it
+/// (`inline-stats-by.md`).
+pub open spec fn inline_command(
+    t: Told,
+    by: Seq<Field>,
+    gives: Seq<Field>,
+    before: Flow,
+    after: Flow,
+) -> bool {
+    &&& after.cols == given_columns(
+        t,
+        key_columns(t, before.cols, by, before.cols),
+        gives,
+        key_columns(t, before.cols, by, before.cols),
+    )
+    &&& after.series == before.series
+    &&& after.rows.len() == before.rows.len()
+    &&& exists|groups: Seq<Group>, said: Seq<Seq<Value>>|
+        {
+            &&& #[trigger] stats_groups(t, before.cols, before.rows, by, groups)
+            &&& #[trigger] said.len() == groups.len()
+            &&& forall|g: int|
+                0 <= g < groups.len() ==> group_values(
+                    t,
+                    before.cols,
+                    before.rows,
+                    by,
+                    gives,
+                    groups[g],
+                    #[trigger] said[g],
+                )
+            &&& forall|i: int|
+                0 <= i < after.rows.len() ==> {
+                    &&& (#[trigger] after.rows[i]).behind == before.rows[i].behind
+                    &&& exists|values: Seq<Value>|
+                        {
+                            &&& #[trigger] values.len() == gives.len()
+                            &&& forall|k: int|
+                                0 <= k < gives.len() ==> if by.len() == 0 {
+                                    #[trigger] values[k] == said[0][k]
+                                } else {
+                                    in_any_order(of_its_groups(groups, said, i, k), values[k])
+                                }
+                            &&& after.rows[i].row == put_all(
+                                keyed_row(t, before.cols, before.rows, by, before.rows[i].row),
+                                titles(t, gives),
+                                values,
+                            )
+                        }
+                }
+        }
+}
+
+// The commands, one after another -------------------------------------------------
+/// The table that nothing has been done for.
+pub open spec fn nothing() -> Flow {
+    Flow { cols: closed(Map::empty()), rows: Seq::empty(), series: false }
+}
+
+/// Whether a `SORT` of some steps has no `LIMIT` after it.
+pub open spec fn unbounded_sort(steps: Seq<Step>) -> bool {
+    exists|i: int|
+        0 <= i < steps.len() && (#[trigger] steps[i]).does is Sort && forall|j: int|
+            i < j < steps.len() ==> !((#[trigger] steps[j]).does matches Does::Limit(_, by)
+                && by@.len() == 0)
+}
+
+/// What a subquery of `FROM` gives of what its steps give: one whose `SORT` has
+/// no `LIMIT` is given one of 10,000
+/// (`PushDownFilterAndLimitIntoUnionAll.java`).
+pub open spec fn as_subquery(of: Pipeline, full: Flow, out: Flow) -> bool {
+    out == if unbounded_sort(of.steps@) {
+        Flow { rows: taken_first(full.rows, 10000), ..full }
+    } else {
+        full
+    }
+}
+
+/// `FROM` and `TS`: the rows of the indices and those of each subquery, in any
+/// order (`from.md`).
+pub open spec fn from_command(t: Told, of: Source, subs: Seq<Flow>, after: Flow) -> bool {
+    let indices = of.indices@.map_values(|s: String| s@);
+    let metadata = of.metadata@.map_values(|s: String| s@);
+    let cols = source_columns(indices, metadata);
+    exists|main: Table|
+        {
+            &&& #[trigger] indexed(t, indices, metadata, main)
+            &&& after.series == of.is_series
+            &&& if subs.len() == 0 {
+                after.cols == cols && after.rows == main
+            } else {
+                let parts = if indices.len() == 0 {
+                    subs
+                } else {
+                    seq![Flow { cols, rows: main, series: false }] + subs
+                };
+                &&& after.cols == union_columns(parts.map_values(|p: Flow| p.cols))
+                &&& rearranged(all_rows(parts), after.rows)
+            }
+        }
+}
+
+/// The names that `DISSECT`, `GROK` and `ENRICH` set, where the query says.
+pub open spec fn set_names(of: Option<Vec<String>>) -> Option<Seq<Text>> {
+    match of {
+        Some(names) => Some(names@.map_values(|s: String| s@)),
+        None => None,
+    }
+}
+
+/// The step `i` of a pipeline.
+pub open spec fn step(t: Told, of: Pipeline, i: int, before: Flow, after: Flow) -> bool
+    decreases of, 0nat, 0nat,
+{
+    if !(0 <= i < of.steps@.len()) {
+        false
+    } else {
+        let at = of.steps@[i].at;
+        let unread = told_table(t, at, before, after);
+        match of.steps@[i].does {
+            Does::From(source) => exists|subs: Seq<Flow>|
+                {
+                    &&& #[trigger] subs.len() == source.subqueries@.len()
+                    &&& forall|j: int|
+                        0 <= j < source.subqueries@.len() ==> exists|full: Flow|
+                            {
+                                &&& #[trigger] run(
+                                    t,
+                                    source.subqueries@[j],
+                                    source.subqueries@[j].steps@.len(),
+                                    nothing(),
+                                    full,
+                                )
+                                &&& as_subquery(source.subqueries@[j], full, #[trigger] subs[j])
+                            }
+                    &&& from_command(t, source, subs, after)
+                },
+            Does::Row(fields) => if all_titled(t, fields@) {
+                row_command(t, fields@, after)
+            } else {
+                unread
+            },
+            Does::Where(condition) => where_command(t, condition, before, after),
+            Does::Eval(fields) => if all_titled(t, fields@) {
+                eval_command(t, fields@, before, after)
+            } else {
+                unread
+            },
+            Does::Keep(patterns) => if all_read(patterns@) {
+                project_command(piece_texts(patterns@), true, before, after)
+            } else {
+                unread
+            },
+            Does::Drop(patterns) => if all_read(patterns@) {
+                project_command(piece_texts(patterns@), false, before, after)
+            } else {
+                unread
+            },
+            Does::Rename(renames) => if all_named(renames@) {
+                after == renamed_by(clauses(renames@), before)
+            } else {
+                unread
+            },
+            Does::Sort(by) => sort_command(t, by@, before, after),
+            Does::Limit(count, by) => limit_command(t, count, by@, before, after),
+            Does::Stats(stats) => if before.series {
+                // The first `STATS` of a `TS` reads each series by itself.
+                exists|said: Flow| #[trigger]
+                    told_table(t, at, before, said) && after == (Flow { series: false, ..said })
+            } else if !all_titled(t, stats.gives@) || !all_titled(t, stats.by@) {
+                unread
+            } else {
+                let by = last_named(t, stats.by@);
+                let gives = given_fields(t, stats.gives@, stats.by@);
+                if stats.is_inline {
+                    inline_command(t, by, gives, before, after)
+                } else {
+                    stats_command(t, by, gives, before, after)
+                }
+            },
+            Does::Expand(expr) => match column_name(expr) {
+                Some(name) => expand_command(name, before, after),
+                None => unread,
+            },
+            Does::Grok(grok) => columns_command(
+                |r: Record|
+                    ask(
+                        t,
+                        "GROK"@,
+                        seq![
+                            text_at(t, at),
+                            if grok.is_value {
+                                on(t, before.cols, r, grok.of)
+                            } else {
+                                text_at(t, grok.of.at)
+                            },
+                        ],
+                    ),
+                set_names(grok.sets),
+                before,
+                after,
+            ),
+            Does::Fork(branches) => exists|outs: Seq<Flow>|
+                {
+                    &&& #[trigger] outs.len() == branches@.len()
+                    &&& forall|j: int|
+                        0 <= j < branches@.len() ==> run(
+                            t,
+                            branches@[j],
+                            branches@[j].steps@.len(),
+                            before,
+                            #[trigger] outs[j],
+                        )
+                    &&& fork_union(before, outs, after)
+                },
+            Does::Join(join) => match join.lookup {
+                Some(lookup) => lookup_command(
+                    t,
+                    source_at(t.text, lookup.index),
+                    lookup.on@.map_values(|s: String| s@),
+                    before,
+                    after,
+                ),
+                None => unread,
+            },
+            Does::Dedup => dedup_command(before, after),
+            Does::Other(other) => {
+                let said = |r: Record| of_one_row(t, before.cols, other.name@, at, other.parts@, r);
+                match other.kind {
+                    Command::Dissect
+                    | Command::Enrich
+                    | Command::Grok
+                    | Command::IpLocation
+                    | Command::RegisteredDomain
+                    | Command::UriParts
+                    | Command::UserAgent => columns_command(
+                        said,
+                        set_names(other.sets),
+                        before,
+                        after,
+                    ),
+                    Command::Completion => value_command(
+                        said,
+                        written_to(other.target, other.is_assigned, "completion"@),
+                        Ty::Text,
+                        before,
+                        after,
+                    ),
+                    Command::ChangePoint => change_point_command(t, at, before, after),
+                    Command::Sample => sample_command(before, after),
+                    Command::Else => if other.name@ == "rerank"@ {
+                        value_command(
+                            said,
+                            written_to(other.target, other.is_assigned, "_score"@),
+                            Ty::Double,
+                            before,
+                            after,
+                        )
+                    } else {
+                        // `SHOW`, `FUSE` and the others give the engine's table.
+                        unread
+                    },
+                }
+            },
+            Does::Deep => unread,
+        }
+    }
+}
+
+/// The first `n` steps of a pipeline, from `before` to `after`.
+pub open spec fn run(t: Told, of: Pipeline, n: nat, before: Flow, after: Flow) -> bool
+    decreases of, 1nat, n,
+{
+    if n == 0 || n > of.steps@.len() {
+        after == before
+    } else {
+        exists|mid: Flow| #[trigger]
+            run(t, of, (n - 1) as nat, before, mid) && step(t, of, n - 1, mid, after)
+    }
+}
+
+/// A pipeline: all its steps.
+pub open spec fn pipeline(t: Told, of: Pipeline, before: Flow, after: Flow) -> bool {
+    run(t, of, of.steps@.len(), before, after)
+}
+
+/// Whether a table has this column and no other.
+pub open spec fn only_column(cols: Columns, name: Text) -> bool {
+    cols.known.dom() == set![name]
+}
+
+/// What `IN (FROM …)` compares with: [`one_column`] has the values of the one
+/// column of what the subquery gives, row by row in some order.
+pub open spec fn says_column(t: Told, of: Pipeline) -> bool {
+    exists|out: Flow, name: Text|
+        {
+            &&& #[trigger] pipeline(t, of, nothing(), out)
+            &&& #[trigger] only_column(out.cols, name)
+            &&& reordered(
+                out.rows.map_values(|r: Tuple| value_at(r.row, out.cols.known[name].stored)),
+                one_column(t.env, t.now, of),
+            )
+        }
+}
+
+// The query ---------------------------------------------------------------------------
+/// Whether the query is a `TS` with a `STATS`.
+pub open spec fn series_stats(of: Seq<Step>) -> bool {
+    &&& of.len() > 0 && (of[0].does matches Does::From(source) && source.is_series)
+    &&& exists|i: int| 0 <= i < of.len() && (#[trigger] of[i]).does is Stats
+}
+
+/// Whether a `TS` is sorted by time without being asked: one with no `SORT` and
+/// no `STATS` (`AddImplicitTimestampSort.java`).
+pub open spec fn sorted_by_time(of: Seq<Step>) -> bool {
+    &&& of.len() > 0 && (of[0].does matches Does::From(source) && source.is_series)
+    &&& forall|i: int|
+        0 <= i < of.len() ==> !((#[trigger] of[i]).does is Sort || of[i].does is Stats)
+}
+
+/// How many rows a query gives at most: 1,000 where it writes no `LIMIT`
+/// without `BY` and never more than 10,000 (`limit.md`); of a `TS` with a
+/// `STATS` 10,000 and 10,000,000 (`AnalyzerSettings.java`).
+pub open spec fn most_rows(series: bool, is_limited: bool) -> int {
+    if series {
+        if is_limited {
+            10_000_000
+        } else {
+            10000
+        }
+    } else if is_limited {
+        10000
+    } else {
+        1000
+    }
+}
+
+/// Whether a column of a module's rows is one of its own.
+pub open spec fn module_column(s: Text) -> bool {
+    s == "$time"@ || s == "$arrived"@ || s == "$id"@ || s == "$source"@
+}
+
+/// The row as the query gives it: without the module's own columns, but for
+/// `@timestamp` while it is the event's, and `_id` and `_index` where the query
+/// has them.
+pub open spec fn shown(cols: Columns, row: Record) -> Record {
+    row.filter(
+        |c: (Text, Value)|
+            !module_column(c.0) || c.0 == "$time"@ && cols.clock || exists|name: Text|
+                cols.known.contains_key(name) && (#[trigger] cols.known[name]).stored == c.0,
+    )
+}
+
+/// Each row as the query gives it.
+pub open spec fn without_hidden(cols: Columns, rows: Table) -> Table {
+    rows.map_values(|r: Tuple| of_events(r, shown(cols, r.row)))
+}
+
+/// Whether `after` has the rows of `before`, the newest first and those with no
+/// time last.
+pub open spec fn newest_first(before: Table, after: Table) -> bool {
+    in_order(
+        before,
+        after,
+        |a: Record, b: Record|
+            order_of(value_at(a, "$time"@), value_at(b, "$time"@), true, Some(false)),
+    )
+}
+
+/// The end of a query: the order a `TS` is given, the limit every query is
+/// given, and no hidden column.
+pub open spec fn ended(of: Query, last: Flow, after: Flow) -> bool {
+    exists|arranged: Table|
+        #![trigger taken_first(arranged, most_rows(series_stats(of.main.steps@), of.is_limited))]
+        {
+            &&& if sorted_by_time(of.main.steps@) {
+                newest_first(last.rows, arranged)
+            } else {
+                arranged == last.rows
+            }
+            &&& after.cols == last.cols
+            &&& after.series == last.series
+            &&& after.rows == without_hidden(
+                last.cols,
+                taken_first(arranged, most_rows(series_stats(of.main.steps@), of.is_limited)),
+            )
+        }
+}
+
+/// The whole query, from the events to its rows. One with a `SET` is the
+/// engine's to say.
+pub open spec fn query(t: Told, of: Query, after: Flow) -> bool {
+    if of.settings@.len() > 0 {
+        let said = ask(t, "ESQL_QUERY"@, seq![Value::Str(t.text)]);
+        &&& after.cols == Columns { known: Map::empty(), open: true, ecs: false, clock: false }
+        &&& after.rows.map_values(|r: Tuple| Value::Map(r.row)) == listed(said)
+    } else {
+        exists|last: Flow| #[trigger]
+            pipeline(t, of.main, nothing(), last) && ended(of, last, after)
+    }
+}
+
+// Cases, worked out by hand -------------------------------------------------------
+proof fn lemma_two_to_positive(n: nat)
+    ensures
+        two_to(n) > 0,
+    decreases n,
+{
+    reveal_with_fuel(two_to, 2);
+    if n > 0 {
+        lemma_two_to_positive((n - 1) as nat);
+    }
+}
+
+/// `FROM t METADATA _id`: `_id` is the module's `$id`.
+proof fn case_metadata_id(names: Seq<Text>)
+    requires
+        names == seq!["_id"@],
+    ensures
+        metadata_columns(names).contains_key("_id"@),
+        metadata_columns(names)["_id"@].stored == "$id"@,
+{
+    assert(names[0] == "_id"@);
+    assert(names.to_set().contains("_id"@));
+}
+
+/// `FROM`: the index may have more columns, and `@timestamp` is the event's.
+proof fn case_from_columns(indices: Seq<Text>, metadata: Seq<Text>)
+    ensures
+        source_columns(indices, metadata).open,
+        source_columns(indices, metadata).clock,
+{
+}
+
+/// The module's own `$id` is not a column of the result.
+proof fn case_hidden_column(v: Value, row: Record)
+    requires
+        row == seq![("$id"@, v)],
+    ensures
+        shown(closed(Map::empty()), row) =~= Seq::empty(),
+{
+    reveal_with_fuel(Seq::filter, 3);
+    assert(row.drop_last() =~= Seq::empty());
+}
+
+/// `@timestamp` is one while it is the event's.
+proof fn case_timestamp_shown(v: Value, row: Record, cols: Columns)
+    requires
+        row == seq![("$time"@, v)],
+        cols.clock,
+    ensures
+        shown(cols, row) =~= row,
+{
+    reveal_with_fuel(Seq::filter, 3);
+    assert(row.drop_last() =~= Seq::empty());
+}
+
+/// A query gives 1,000 rows, and 10,000 where it writes a `LIMIT`.
+proof fn case_default_limit()
+    ensures
+        most_rows(false, false) == 1000,
+        most_rows(false, true) == 10000,
+{
+}
+
+/// A `TS` with a `STATS` gives 10,000, and 10,000,000 where it writes a `LIMIT`.
+proof fn case_series_limit()
+    ensures
+        most_rows(true, false) == 10000,
+        most_rows(true, true) == 10_000_000,
+{
+}
+
+/// `ROW` of no field is one row behind no event.
+proof fn case_row_of_nothing(t: Told, fields: Seq<Field>, after: Flow)
+    requires
+        fields.len() == 0,
+        after.cols == closed(Map::empty()),
+        after.rows == seq![Tuple { row: Seq::empty(), behind: Set::empty() }],
+        !after.series,
+    ensures
+        row_command(t, fields, after),
+{
+}
+
+/// A field of `ROW` or `EVAL` is a column of its type under its own name.
+proof fn case_field_column(cols: Columns, name: Text, ty: Ty)
+    ensures
+        set_column(cols, name, ty, true).known[name].stored == stored(cols, name),
+        set_column(cols, name, ty, true).known[name].ty == ty,
+{
+}
+
+/// `WHERE` of no rows gives none.
+proof fn case_where_nothing(t: Told, condition: Expr, before: Flow, after: Flow)
+    requires
+        before.rows.len() == 0,
+        where_command(t, condition, before, after),
+    ensures
+        after.rows.len() == 0,
+{
+    reveal_with_fuel(Seq::filter, 2);
+}
+
+/// `EVAL` of no rows gives none, with the fields' columns.
+proof fn case_eval_nothing(t: Told, fields: Seq<Field>, before: Flow, after: Flow)
+    requires
+        before.rows.len() == 0,
+        eval_command(t, fields, before, after),
+    ensures
+        after.rows.len() == 0,
+{
+}
+
+/// A null that is written is a column the row lacks.
+proof fn case_null_drops(row: Record)
+    requires
+        row == seq![("a"@, Value::Int(1))],
+    ensures
+        put(row, "a"@, Value::Missing) =~= Seq::empty(),
+{
+    reveal_with_fuel(Seq::filter, 3);
+    assert(row.drop_last() =~= Seq::empty());
+}
+
+/// A value that is written is in the row.
+proof fn case_value_written()
+    ensures
+        put(Seq::empty(), "a"@, Value::Int(1)) == seq![("a"@, Value::Int(1))],
+{
+}
+
+/// `ROW a=1, a=5`: the last wins.
+proof fn case_last_field_wins(row: Record)
+    requires
+        row == seq![("a"@, Value::Int(1))],
+    ensures
+        put(row, "a"@, Value::Int(5)) == seq![("a"@, Value::Int(5))],
+{
+    reveal_with_fuel(with, 2);
+    assert(row.drop_last() =~= Seq::empty());
+    opentide_semantics::records::lemma_texts("a"@, "a"@);
+}
+
+/// `a*` takes `abc`.
+proof fn case_prefix_pattern(pieces: Seq<Text>, name: Text)
+    requires
+        pieces == seq![seq!['a'], Seq::<char>::empty()],
+        name == seq!['a', 'b', 'c'],
+    ensures
+        fits_pieces(pieces, name),
+{
+    reveal_with_fuel(fits_pieces, 3);
+    assert(name.take(1) =~= pieces[0]);
+    assert(pieces.skip(1) =~= seq![Seq::<char>::empty()]);
+    assert(name.skip(3) =~= Seq::<char>::empty());
+}
+
+/// `a*` does not take `b`.
+proof fn case_prefix_pattern_misses(pieces: Seq<Text>, name: Text)
+    requires
+        pieces == seq![seq!['a'], Seq::<char>::empty()],
+        name == seq!['b'],
+    ensures
+        !fits_pieces(pieces, name),
+{
+    assert(name.take(1)[0] != pieces[0][0]);
+}
+
+/// `*` takes any name.
+proof fn case_star_pattern(pieces: Seq<Text>, name: Text)
+    requires
+        pieces == seq![Seq::<char>::empty(), Seq::<char>::empty()],
+    ensures
+        fits_pieces(pieces, name),
+{
+    reveal_with_fuel(fits_pieces, 3);
+    assert(name.take(0) =~= pieces[0]);
+    assert(pieces.skip(1) =~= seq![Seq::<char>::empty()]);
+    assert(name.skip(name.len() as int) =~= Seq::<char>::empty());
+}
+
+/// A name without a star takes itself alone.
+proof fn case_whole_name(name: Text, other: Text)
+    requires
+        name != other,
+    ensures
+        fits_pieces(seq![name], name),
+        !fits_pieces(seq![name], other),
+{
+}
+
+/// `a*c` takes `abc`.
+proof fn case_middle_star(pieces: Seq<Text>, name: Text)
+    requires
+        pieces == seq![seq!['a'], seq!['c']],
+        name == seq!['a', 'b', 'c'],
+    ensures
+        fits_pieces(pieces, name),
+{
+    reveal_with_fuel(fits_pieces, 3);
+    assert(name.take(1) =~= pieces[0]);
+    assert(pieces.skip(1) =~= seq![seq!['c']]);
+    assert(name.skip(2) =~= seq!['c']);
+}
+
+/// Of two patterns either takes a name.
+proof fn case_either_pattern(first: Seq<Text>, name: Text)
+    ensures
+        matched_by(seq![first, seq![name]], name),
+{
+    let patterns = seq![first, seq![name]];
+    assert(patterns[1] == seq![name]);
+    assert(fits_pieces(patterns[1], name));
+}
+
+/// `KEEP` of a column's name keeps the row's column.
+proof fn case_keep_column(cols: Columns, name: Text, v: Value, row: Record)
+    requires
+        row == seq![(stored(cols, name), v)],
+    ensures
+        projected(cols, seq![seq![name]], true, row) =~= row,
+{
+    reveal_with_fuel(Seq::filter, 3);
+    assert(row.drop_last() =~= Seq::empty());
+    assert(is_column(cols, stored(cols, name), name));
+    let patterns = seq![seq![name]];
+    assert(fits_pieces(patterns[0], name));
+    assert(matched_by(patterns, name));
+}
+
+/// `DROP` of a column's name takes it away.
+proof fn case_drop_column(cols: Columns, name: Text, v: Value, row: Record)
+    requires
+        row == seq![(stored(cols, name), v)],
+    ensures
+        projected(cols, seq![seq![name]], false, row) =~= Seq::empty(),
+{
+    reveal_with_fuel(Seq::filter, 3);
+    assert(row.drop_last() =~= Seq::empty());
+    assert(is_column(cols, stored(cols, name), name));
+    let patterns = seq![seq![name]];
+    assert(fits_pieces(patterns[0], name));
+    assert(matched_by(patterns, name));
+}
+
+/// `RENAME a AS a` changes nothing.
+proof fn case_rename_to_itself(of: Flow, name: Text)
+    ensures
+        renamed_once(of, name, name) == of,
+{
+}
+
+/// `RENAME` of a column it moves the column: the new name is the old one's type.
+proof fn case_rename_type(cols: Columns, old: Text, new: Text)
+    ensures
+        renamed_columns(cols, old, new).known[new].ty == known_as(cols, old).ty,
+        renamed_columns(cols, old, new).known[new].stored == doubled(new),
+{
+}
+
+/// `@timestamp` under another name is no longer the event's.
+proof fn case_rename_timestamp(cols: Columns, new: Text)
+    ensures
+        !renamed_columns(cols, "@timestamp"@, new).clock,
+{
+}
+
+/// Ascending puts a null last.
+proof fn case_nulls_last(a: Value)
+    requires
+        !(a is Missing),
+    ensures
+        order_of(a, Value::Missing, false, None) is Before,
+        order_of(Value::Missing, a, false, None) is After,
+{
+}
+
+/// Descending puts it first.
+proof fn case_nulls_first_descending(a: Value)
+    requires
+        !(a is Missing),
+    ensures
+        order_of(Value::Missing, a, true, None) is Before,
+{
+}
+
+/// `NULLS FIRST` and `NULLS LAST` say otherwise.
+proof fn case_nulls_said(a: Value)
+    requires
+        !(a is Missing),
+    ensures
+        order_of(Value::Missing, a, false, Some(true)) is Before,
+        order_of(Value::Missing, a, true, Some(false)) is After,
+{
+}
+
+/// Two nulls tie.
+proof fn case_nulls_tie(descending: bool, first: Option<bool>)
+    ensures
+        order_of(Value::Missing, Value::Missing, descending, first) is Tied,
+{
+}
+
+/// 1 comes before 2, and after it in descending order.
+proof fn case_numbers_in_order()
+    ensures
+        order_of(Value::Int(1), Value::Int(2), false, None) is Before,
+        order_of(Value::Int(1), Value::Int(2), true, None) is After,
+{
+    lemma_two_to_positive(1074);
+    let p = two_to(1074) as int;
+    assert(1 * p == p);
+    assert(2 * p == p + p);
+}
+
+/// An IPv4 address is ordered as the IPv6 one it maps to.
+proof fn case_address_order()
+    ensures
+        as_sorted(Value::Ip(false, 1)) == Value::Ip(true, 0xffff_0000_0001),
+{
+}
+
+/// `LIMIT 0` gives no row.
+proof fn case_limit_none(rows: Table)
+    ensures
+        taken_first(rows, 0).len() == 0,
+{
+}
+
+/// A `LIMIT` past the rows gives them all.
+proof fn case_limit_all(rows: Table)
+    ensures
+        taken_first(rows, rows.len() + 1int) == rows,
+{
+}
+
+/// `LIMIT 1` of two rows gives the first.
+proof fn case_limit_first(a: Tuple, b: Tuple)
+    ensures
+        taken_first(seq![a, b], 1) =~= seq![a],
+{
+}
+
+/// `LIMIT 1 BY k` of two rows of one key keeps the first.
+proof fn case_limit_by_same(a: Tuple, b: Tuple, of: spec_fn(Record) -> Seq<Value>)
+    requires
+        of(a.row) == of(b.row),
+    ensures
+        limited_by(seq![a, b], of, 1) =~= seq![a],
+{
+    reveal_with_fuel(limited_by, 3);
+    reveal_with_fuel(alike, 3);
+    assert(seq![a, b].drop_last() =~= seq![a]);
+    assert(seq![a].drop_last() =~= Seq::empty());
+}
+
+/// Rows of two keys each stay.
+proof fn case_limit_by_other(a: Tuple, b: Tuple, of: spec_fn(Record) -> Seq<Value>)
+    requires
+        as_keys(of(a.row)) != as_keys(of(b.row)),
+    ensures
+        limited_by(seq![a, b], of, 1) =~= seq![a, b],
+{
+    reveal_with_fuel(limited_by, 3);
+    reveal_with_fuel(alike, 3);
+    assert(seq![a, b].drop_last() =~= seq![a]);
+    assert(seq![a].drop_last() =~= Seq::empty());
+}
+
+/// `LIMIT 0 BY k` keeps none.
+proof fn case_limit_by_none(a: Tuple, of: spec_fn(Record) -> Seq<Value>)
+    ensures
+        limited_by(seq![a], of, 0) =~= Seq::empty(),
+{
+    reveal_with_fuel(limited_by, 2);
+    assert(seq![a].drop_last() =~= Seq::empty());
+}
+
+/// `MV_EXPAND` leaves a row whose column is no list.
+proof fn case_expand_single(r: Tuple, name: Text)
+    requires
+        !(one(value_at(r.row, name)) is List),
+    ensures
+        expanded_row(r, name) =~= seq![r],
+{
+}
+
+/// It gives a row for each value of a list, in the list's order.
+proof fn case_expand_list(r: Tuple, name: Text, a: Value, b: Value)
+    requires
+        one(value_at(r.row, name)) == Value::List(seq![a, b]),
+    ensures
+        expanded_row(r, name).len() == 2,
+        expanded_row(r, name)[0].row == put(r.row, name, one(a)),
+        expanded_row(r, name)[1].behind == r.behind,
+{
+}
+
+/// `MV_EXPAND` of no rows gives none.
+proof fn case_expand_nothing(name: Text)
+    ensures
+        expanded_rows(Seq::empty(), name).len() == 0,
+{
+}
+
+/// `STATS` without `BY` over no rows has one group, of no rows.
+proof fn case_stats_of_nothing(t: Told, cols: Columns, rows: Table, by: Seq<Field>)
+    requires
+        rows.len() == 0,
+        by.len() == 0,
+    ensures
+        stats_groups(t, cols, rows, by, seq![Group { values: Seq::empty(), rows: Seq::empty() }]),
+{
+    assert(Seq::new(rows.len(), |i: int| i) =~= Seq::<int>::empty());
+}
+
+/// A null is a key of its own.
+proof fn case_null_key()
+    ensures
+        keys_in(MissingKey::Same, ListKey::Each, seq![Value::Missing]) =~= seq![
+            seq![Value::Missing],
+        ],
+{
+    let values = seq![Value::Missing];
+    let ways = values.map_values(|v: Value| opentide_semantics::keys::choices(v, ListKey::Each));
+    assert(ways =~= seq![seq![Value::Missing]]);
+    reveal_with_fuel(opentide_semantics::keys::product, 3);
+    assert(ways.drop_last() =~= Seq::empty());
+    let found = opentide_semantics::keys::product(ways);
+    let last = seq![Value::Missing];
+    let pairs = seq![Seq::<Value>::empty()].map_values(
+        |front: Seq<Value>| last.map_values(|v: Value| front.push(v)),
+    );
+    assert(last.map_values(|v: Value| Seq::<Value>::empty().push(v)) =~= seq![
+        seq![Value::Missing],
+    ]);
+    assert(pairs.len() == 1);
+    assert(pairs[0] =~= seq![seq![Value::Missing]]);
+    assert(pairs =~= seq![seq![seq![Value::Missing]]]);
+    pairs.lemma_flatten_singleton();
+    assert(found =~= seq![seq![Value::Missing]]);
+    reveal_with_fuel(opentide_semantics::keys::different_keys, 2);
+    assert(found.drop_last() =~= Seq::empty());
+}
+
+/// An aggregate does not read a null.
+proof fn case_nulls_not_read(values: Seq<Value>)
+    requires
+        values == seq![Value::Int(1), Value::Missing],
+    ensures
+        read_values(values) =~= seq![Value::Int(1)],
+{
+    reveal_with_fuel(read_values, 3);
+    assert(values.drop_last() =~= seq![Value::Int(1)]);
+    assert(seq![Value::Int(1)].drop_last() =~= Seq::empty());
+    reveal_with_fuel(one, 2);
+}
+
+/// It reads each value of a list.
+proof fn case_list_read(a: Value, b: Value, values: Seq<Value>)
+    requires
+        values == seq![Value::List(seq![a, b])],
+    ensures
+        read_values(values) =~= seq![a, b],
+{
+    reveal_with_fuel(read_values, 2);
+    reveal_with_fuel(one, 2);
+    assert(values.drop_last() =~= Seq::empty());
+}
+
+/// What holds no value is null, and one value is itself.
+proof fn case_shaped(a: Value, b: Value)
+    ensures
+        shaped(Seq::empty()) is Missing,
+        shaped(seq![a]) == a,
+        shaped(seq![a, b]) == Value::List(seq![a, b]),
+{
+}
+
+/// `SUM`, `AVG`, `VARIANCE` and `STD_DEV` of no value are null.
+proof fn case_sums_of_nothing(whole: bool)
+    ensures
+        sum_of(Seq::empty(), whole) is Missing,
+        mean_of(Seq::empty()) is Missing,
+        variance_of(Seq::empty()) is Missing,
+        deviation_of(Seq::empty()) is Missing,
+{
+}
+
+/// A `SUM` of whole numbers past a `long` is null.
+proof fn case_sum_past_long(values: Seq<Value>)
+    requires
+        values.len() > 0,
+        total(values) == Value::Int(0x8000_0000_0000_0000),
+    ensures
+        sum_of(values, true) is Missing,
+        sum_of(values, false) == Value::Int(0x8000_0000_0000_0000),
+{
+}
+
+/// `MEDIAN` of no value is null, and `PERCENTILE` past 100.
+proof fn case_percentile_nulls(t: Told, values: Seq<Value>)
+    ensures
+        percentile_of(t, Seq::empty(), Value::Int(50)) is Missing,
+        percentile_of(t, values, Value::Int(101)) is Missing,
+{
+}
+
+/// `MIN` and `MAX` of no value are null.
+proof fn case_extreme_of_nothing(greatest: bool)
+    ensures
+        is_extreme(Seq::empty(), greatest, Value::Missing),
+{
+}
+
+/// Of one value they are that value.
+proof fn case_extreme_of_one(greatest: bool, v: Value)
+    requires
+        v == Value::Bool(true),
+    ensures
+        is_extreme(seq![v], greatest, v),
+{
+    assert(seq![v][0] == v);
+}
+
+proof fn lemma_reordered_empty()
+    ensures
+        reordered(Seq::empty(), Seq::empty()),
+{
+    let places = Seq::<int>::empty();
+    let values = Seq::<Value>::empty();
+    assert(is_order(places, 0));
+    assert(places.map_values(|i: int| values[i]) =~= values);
+}
+
+/// `VALUES` of no value is null.
+proof fn case_values_of_nothing()
+    ensures
+        in_any_order(Seq::empty(), Value::Missing),
+{
+    lemma_reordered_empty();
+}
+
+/// `TOP` of no value is null.
+proof fn case_top_of_nothing(n: int, descending: bool)
+    requires
+        n >= 0,
+    ensures
+        is_top(Seq::empty(), n, descending, Value::Missing),
+{
+    lemma_reordered_empty();
+    let none = Seq::<Value>::empty();
+    assert(none.take(0) =~= none);
+}
+
+/// `SAMPLE` of more than there are takes them all.
+proof fn case_sample_all(a: Value)
+    ensures
+        is_sample(seq![a], 5, a),
+{
+    let places = seq![0int];
+    assert(places.no_duplicates());
+    assert(places.map_values(|i: int| seq![a][i]) =~= seq![a]);
+}
+
+/// `FIRST` passes over a row that has nothing to be ordered by.
+proof fn case_first_skips_null(a: Value, b: Value, pairs: Seq<(Value, Value)>)
+    requires
+        pairs == seq![(a, Value::Missing), (b, Value::Bool(true))],
+    ensures
+        is_first(pairs, false, b),
+{
+    reveal_with_fuel(Seq::filter, 4);
+    assert(pairs.drop_last() =~= seq![(a, Value::Missing)]);
+    assert(seq![(a, Value::Missing)].drop_last() =~= Seq::empty());
+    let among = choosable(pairs);
+    assert(among =~= seq![(b, Value::Bool(true))]);
+    assert(compared_values(Value::Bool(true), Value::Bool(true)) is Tied);
+    assert(none_past(among, 0, false));
+}
+
+/// Where no row has one, it gives the value of one of them.
+proof fn case_first_of_unordered(a: Value, pairs: Seq<(Value, Value)>)
+    requires
+        pairs == seq![(a, Value::Missing)],
+    ensures
+        is_first(pairs, true, a),
+{
+    reveal_with_fuel(Seq::filter, 3);
+    assert(pairs.drop_last() =~= Seq::empty());
+    let among = choosable(pairs);
+    assert(among =~= pairs);
+    assert(compared_values(Value::Missing, Value::Missing) is Tied);
+    assert(none_past(among, 0, true));
+}
+
+/// `COUNT(*)` counts rows.
+proof fn case_count_rows(t: Told, cols: Columns, c: Call, rows: Seq<Record>, v: Value)
+    requires
+        c.name@ == "count"@,
+        c.args@.len() == 0,
+        aggregate_is(t, cols, c, rows, v),
+    ensures
+        v == Value::Int(rows.len() as int),
+{
+}
+
+/// The precision of `COUNT_DISTINCT` is 3,000, and never over 40,000.
+proof fn case_precision()
+    ensures
+        precision_of(Value::Missing) == 3000,
+        precision_of(Value::Int(100000)) == 40000,
+        precision_of(Value::Int(5)) == 5,
+{
+}
+
+/// No value is 0 different ones.
+proof fn case_distinct_of_nothing(t: Told)
+    ensures
+        distinct_of(t, Seq::empty(), 3000) == Value::Int(0),
+{
+}
+
+/// A field without a later one of its name stands.
+proof fn case_nothing_shadowed(t: Told, fields: Seq<Field>)
+    requires
+        fields.len() == 1,
+    ensures
+        last_named(t, fields) =~= fields,
+{
+    reveal_with_fuel(last_named, 2);
+    reveal_with_fuel(Seq::filter, 2);
+    assert(fields.drop_last() =~= Seq::empty());
+    assert(seq![fields.last()] =~= fields);
+}
+
+/// `INLINE STATS`: a row in no group has no value of an aggregate.
+proof fn case_inline_no_group(said: Seq<Seq<Value>>, row: int, k: int)
+    ensures
+        of_its_groups(Seq::empty(), said, row, k).len() == 0,
+{
+    reveal_with_fuel(Seq::filter, 2);
+    assert(Seq::new(0, |g: int| g) =~= Seq::<int>::empty());
+}
+
+/// The first branch of a `FORK` is `fork1`.
+proof fn case_fork_name()
+    ensures
+        forked(Seq::empty(), 0) == seq![(doubled("_fork"@), Value::Str("fork"@ + int_text(1)))],
+{
+}
+
+/// Branches that give nothing are mixed into nothing.
+proof fn case_fork_of_nothing()
+    ensures
+        mixed(Seq::empty(), Seq::empty()),
+{
+    let parts = Seq::<(int, Tuple)>::empty();
+    let places = Seq::<int>::empty();
+    let after = Seq::<Tuple>::empty();
+    assert(picks(rows_of(parts), after, places));
+}
+
+/// `LOOKUP JOIN`: a null key joins nothing.
+proof fn case_null_joins_nothing(t: Told, cols: Columns, name: Text, row: Record, other: Record)
+    requires
+        value_at(row, stored(cols, name)) is Missing,
+    ensures
+        !joins(t, cols, seq![name], row, other),
+{
+    reveal_with_fuel(one, 1);
+    assert(seq![name][0] == name);
+    assert(meet(
+        asked(t, cols, row),
+        opentide_esql::reading::Compare::Eq,
+        value_at(row, stored(cols, seq![name][0])),
+        value_at(other, seq![name][0]),
+    ) is Unknown);
+}
+
+/// A row that nothing joins stays.
+proof fn case_left_row_stays(t: Told, cols: Columns, index: Text, on_names: Seq<Text>, left: Tuple)
+    ensures
+        joined_rows(t, cols, index, on_names, left, Seq::empty()).len() == 1,
+        joined_rows(t, cols, index, on_names, left, Seq::empty())[0].behind == left.behind,
+{
+    reveal_with_fuel(Seq::filter, 2);
+}
+
+/// `DISSECT` or `GROK` that does not match sets its names to null.
+proof fn case_no_match(row: Record, cols: Columns, name: Text)
+    ensures
+        filled(row, cols, seq![name], Seq::empty()) == put(row, stored(cols, name), Value::Missing),
+{
+    reveal_with_fuel(filled, 2);
+    assert(seq![name].drop_last() =~= Seq::empty());
+}
+
+/// `ENRICH` of no rows gives none.
+proof fn case_enrich_nothing(said: spec_fn(Record) -> Value, before: Flow, after: Flow)
+    requires
+        before.rows.len() == 0,
+        columns_command(said, None, before, after),
+    ensures
+        after.rows.len() == 0,
+{
+}
+
+/// `COMPLETION` writes `completion`, and `RERANK` `_score`.
+proof fn case_default_columns()
+    ensures
+        written_to(None, false, "completion"@) == "completion"@,
+        written_to(None, false, "_score"@) == "_score"@,
+{
+}
+
+/// The name before `=` is the column written.
+proof fn case_assigned_column(name: String)
+    ensures
+        written_to(Some(name), true, "completion"@) == name@,
+{
+}
+
+/// `CHANGE_POINT` of no rows gives none.
+proof fn case_change_point_nothing(t: Told, at: ByteSpan, before: Flow, after: Flow)
+    requires
+        before.rows.len() == 0,
+        change_point_command(t, at, before, after),
+    ensures
+        after.rows.len() == 0,
+{
+}
+
+/// `SAMPLE` may give no row.
+proof fn case_sample_may_give_none(before: Flow, after: Flow)
+    requires
+        after.cols == before.cols,
+        after.series == before.series,
+        after.rows.len() == 0,
+    ensures
+        sample_command(before, after),
+{
+    assert(picks(before.rows, after.rows, Seq::empty()));
+}
+
+/// And it may give every row.
+proof fn case_sample_may_give_all(a: Tuple, before: Flow)
+    requires
+        before.rows == seq![a],
+    ensures
+        sample_command(before, before),
+{
+    let places = seq![0int];
+    assert(places.no_duplicates());
+    assert(picks(before.rows, before.rows, places));
+}
+
+/// `DEDUP` of no rows gives none.
+proof fn case_dedup_nothing(before: Flow, after: Flow)
+    requires
+        before.rows.len() == 0,
+        dedup_command(before, after),
+    ensures
+        after.rows.len() == 0,
+{
+}
+
+/// `SHOW` and the commands nobody reads give as many rows as the answer lists.
+proof fn case_show(t: Told, at: ByteSpan, before: Flow, after: Flow)
+    requires
+        told_table(t, at, before, after),
+    ensures
+        after.rows.len() == listed(
+            ask(t, "ESQL_COMMAND"@, seq![text_at(t, at), as_list(before.cols, before.rows)]),
+        ).len(),
+{
+}
+
+/// `IN (FROM …)` of a subquery with no rows compares with nothing.
+proof fn case_in_of_nothing(values: Seq<Value>)
+    requires
+        reordered(Seq::empty(), values),
+    ensures
+        values.len() == 0,
+{
+}
+
+} // verus!
