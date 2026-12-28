@@ -5,7 +5,8 @@
 //!
 //! The event is the document: where the index holds something else (a number it
 //! rounded or cut short, the one value of a `constant_keyword` field that the
-//! document leaves out), what the document has is compared.
+//! document leaves out, the sign of a zero, which a `double` field keeps and a
+//! comparison does not), what the document has is compared.
 //!
 //! Only ghost code: a normal build has none of it.
 
@@ -19,8 +20,8 @@ use crate::indexed::{Stands, Written, boolean_in, is_literal, itself, text_of};
 use crate::kuery::Mapped;
 #[cfg(verus_keep_ghost)]
 use crate::kuery::meaning::{
-    a_word, column_of, constant, event, kind, like_word, literal_of, never_in_a_word, odd_address,
-    past_all, stands_for, whole_word, worded, words_of,
+    a_word, column_of, constant, cut_in, event, finds_no_whole, kind, left_to_index, like_word,
+    literal_of, never_in_a_word, past_all, stands_for, whole_word, worded, words_of,
 };
 #[cfg(verus_keep_ghost)]
 use crate::lucene::meaning::{digits_in, of_wildcards};
@@ -35,9 +36,9 @@ use opentide_semantics::module::Op;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{glob, int_text};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::unicode::{simple_fold, unicode_lower};
+use opentide_semantics::unicode::{Mapping, one_to_one, simple_fold, unicode_lower};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text, Value, column, listed, one};
+use opentide_semantics::value::{Record, Text, Value, column, listed, one, scaled, two_to};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::Case;
 #[cfg(verus_keep_ghost)]
@@ -360,7 +361,9 @@ pub open spec fn term(
 }
 
 /// Whether a value of the field is the text, where `case_insensitive` was measured
-/// to take A to Z for a to z and no other letter for another.
+/// to take A to Z for a to z and no other letter for another. Elastic's page of
+/// the `keyword` type says Unicode's simple case folding instead, as planned for
+/// the Stack and so far true of Serverless alone.
 pub open spec fn same_text(q: Asked, v: Value, text: Text, case: Case) -> bool {
     one_meets(q.env, q.own, Op::Eq, case, v, seq![Value::Str(text)])
 }
@@ -371,6 +374,31 @@ pub open spec fn read_as(value: Json, ty: Ty) -> Written {
         Json::Str(text) => literal_of(text@, true, ty),
         _ => written(value),
     }
+}
+
+/// Whether a value is a number past 2 to the 53rd that is not written as a whole
+/// one. A `long` field was measured to read such a number as the whole number that
+/// Java writes it as, by the fewest digits that give the double back:
+/// `9223372036854774784.0` as a number finds nothing, and as a text the document
+/// that has it.
+pub open spec fn past_exact(value: Json) -> bool {
+    match value {
+        Json::Float(x) => {
+            let end = 0x20_0000_0000_0000 * two_to(1074);
+            scaled(x.to_bits_spec()) > end || scaled(x.to_bits_spec()) < -end
+        },
+        _ => false,
+    }
+}
+
+/// Whether only the index can say what a value is to a field whose type nobody
+/// gave. A text is, where it is one that Kibana's `:` leaves to the index, or a
+/// number past the least of 64 bits: the double nearest to
+/// `-9223372036854775809` is that least one, and a `long` field was measured to
+/// find nothing by it.
+pub open spec fn unsure_of(value: Json) -> bool {
+    let text = text_of(written(value));
+    value is Str && (left_to_index(text) || past_all(text) && text[0] == '-') || past_exact(value)
 }
 
 /// `term` of a field that keeps its values whole and whose type nobody gave: with
@@ -388,7 +416,7 @@ pub open spec fn any_term(q: Asked, v: Value, value: Json, caseless: bool) -> bo
             v,
             seq![Value::Bool(is)],
         ))
-    } else if odd_address(text) {
+    } else if unsure_of(value) {
         asked(q, false, v, text)
     } else {
         is_literal(q.env, q.own, v, Ty::Unknown, itself(of), stands_for(of, Ty::Unknown))
@@ -412,8 +440,16 @@ pub open spec fn typed_term(q: Asked, v: Value, ty: Ty, value: Json, caseless: b
     } else if ty is Version && !(value is Str) || ty is Time && value is Float {
         // A number fails a `version` field, and some fractions a `date` field.
         asked(q, false, v, text)
-    } else if (ty is Int || ty is Long) && past_all(text) {
-        // No whole number of 64 bits is it, and nothing was found.
+    } else if ty is Long && past_exact(value) || ty is Int && value is Str && cut_in(
+        text,
+    ) is Whole {
+        // An `integer` field was measured to read a text as the nearest double:
+        // `22.999999999999999999` is 23 to it, and 22 to a `long` one.
+        asked(q, false, v, text)
+    } else if (ty is Int || ty is Long) && !(value is Float) && finds_no_whole(text) {
+        // No whole number of 64 bits is it, and nothing was found, also by
+        // `9223372036854775807.5`. No field of ECS is an `unsigned_long`, which
+        // holds larger ones.
         false
     } else if ty is Double && digits_in(text) > 6 {
         // A `float` has "24" significant bits, "7.22" digits.
@@ -427,12 +463,22 @@ pub open spec fn typed_term(q: Asked, v: Value, ty: Ty, value: Json, caseless: b
 }
 
 /// Whether a text is written as a token of the analyzer could be, which
-/// "Lowercases the tokens": with no capital letter, but for one from A to Z where
-/// case is ignored.
+/// "Lowercases the tokens", as measured letter by letter: each character is its
+/// own lower case, but for one from A to Z where case is ignored. A word of more
+/// than 255 characters was measured to be cut, so no token is longer.
 pub open spec fn in_token_case(text: Text, caseless: bool) -> bool {
-    forall|i: int|
-        0 <= i < text.len() ==> simple_fold(#[trigger] text[i]) == text[i] || caseless
-            && text[i] as u32 <= 0x7f
+    text.len() <= 255 && forall|i: int|
+        0 <= i < text.len() ==> one_to_one(Mapping::Lower, #[trigger] text[i]) == text[i]
+            || caseless && text[i] as u32 <= 0x7f
+}
+
+/// Whether a text has a letter in lower case that case folding takes for another,
+/// as `ſ` for `s` and `ς` for `σ`. A token keeps it, which a module's test of
+/// words does not, so only the index can say.
+pub open spec fn two_formed(text: Text) -> bool {
+    exists|i: int|
+        0 <= i < text.len() && one_to_one(Mapping::Lower, #[trigger] text[i]) == text[i]
+            && simple_fold(text[i]) != text[i]
 }
 
 /// Whether a token of the field is the text, which "The `term` query does not
@@ -447,8 +493,12 @@ pub open spec fn token(
 ) -> bool {
     if words_of(text) is None {
         asked(q, wild, v, sent)
+    } else if !(whole_word(text) && in_token_case(text, caseless)) {
+        false
+    } else if two_formed(text) {
+        asked(q, wild, v, sent)
     } else {
-        whole_word(text) && in_token_case(text, caseless) && worded(q.env, q.own, v, text, false)
+        worded(q.env, q.own, v, text, false)
     }
 }
 
@@ -533,9 +583,12 @@ pub open spec fn token_like(q: Asked, v: Value, pattern: Text, caseless: bool) -
         a_word(q.env, q.own, v)
     } else if never_in_a_word(texts) is None {
         asked(q, true, v, pattern)
+    } else if exists|i: int| 0 <= i < texts.len() && !in_token_case(#[trigger] texts[i], caseless) {
+        false
+    } else if exists|i: int| 0 <= i < texts.len() && two_formed(#[trigger] texts[i]) {
+        asked(q, true, v, pattern)
     } else {
-        (forall|i: int| 0 <= i < texts.len() ==> in_token_case(#[trigger] texts[i], caseless))
-            && like_word(q.env, q.own, v, texts)
+        like_word(q.env, q.own, v, texts)
     }
 }
 
