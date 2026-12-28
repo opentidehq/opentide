@@ -171,23 +171,42 @@ fn past(away: Ratio, limit: &Value, edge: Option<Edge>) -> bool {
     }
 }
 
-/// Whether two times or two durations are further apart than a limit that is
-/// a whole number: what [`distance`] and [`past`] say of them, without numbers
+/// How far the second value is from the first, where the limit measures it: a
+/// duration between times or durations, a number between numbers.
+#[verus_spec(r =>
+    ensures
+        away_of(r) == formal::measured(value_of(*a), value_of(*b), value_of(*limit)),
+        r matches Some(r) ==> r.under.is() > 0,
+)]
+pub(crate) fn measured(a: &Value, b: &Value, limit: &Value) -> Option<Ratio> {
+    let is_time = matches!(one(a), Value::Time(_) | Value::Duration(_));
+    if matches!(one(limit), Value::Duration(_)) == is_time {
+        distance(a, b)
+    } else {
+        None
+    }
+}
+
+/// Whether two times or two durations are further apart than a duration: what
+/// [`measured`] and [`past`] say of them, without numbers
 /// of any size, so a `sequence` can ask it of every pair of rows.
 #[verus_spec(r =>
     ensures
-        r matches Some(r) ==> (formal::distance(value_of(*from), value_of(*to)) matches Some(away)
-            && r == formal::past(away, value_of(*limit), edge)),
+        r matches Some(r) ==> (formal::measured(
+            value_of(*from),
+            value_of(*to),
+            value_of(*limit),
+        ) matches Some(away) && r == formal::past(away, value_of(*limit), edge)),
 )]
 fn past_whole(from: &Value, to: &Value, limit: &Value, edge: Option<Edge>) -> Option<bool> {
     let (x, y) = match (one(from), one(to)) {
         (Value::Time(x), Value::Time(y)) | (Value::Duration(x), Value::Duration(y)) => (*x, *y),
         _ => return None,
     };
-    let end = match one(limit) {
-        Value::Int(n) | Value::Time(n) | Value::Duration(n) => i128::from(*n),
-        _ => return None,
+    let Value::Duration(end) = one(limit) else {
+        return None;
     };
+    let end = i128::from(*end);
     let way = i128::from(y) - i128::from(x);
     let apart = if way < 0 { -way } else { way };
     proof! {
@@ -206,36 +225,14 @@ fn past_whole(from: &Value, to: &Value, limit: &Value, edge: Option<Edge>) -> Op
         r == formal_far(value_of(*from), value_of(*to), end_of(*limit), edge),
 )]
 pub(crate) fn far(from: &Value, to: &Value, limit: &Option<Value>, edge: Option<Edge>) -> bool {
-    if let Some(limit) = limit {
-        if let Some(past) = past_whole(from, to, limit, edge) {
-            return past;
-        }
-    }
-    match (distance(from, to), limit) {
-        (Some(away), Some(limit)) => past(away, limit, edge),
-        _ => false,
-    }
-}
-
-/// Whether a value is within a limit of another, where there is a limit: then
-/// they must have a distance.
-#[verus_spec(r =>
-    ensures
-        r == match (end_of(*limit), formal::distance(value_of(*from), value_of(*to))) {
-            (None, _) => true,
-            (Some(limit), Some(away)) => !formal::past(away, limit, edge),
-            (Some(_), None) => false,
-        },
-)]
-pub(crate) fn within(from: &Value, to: &Value, limit: &Option<Value>, edge: Option<Edge>) -> bool {
     let Some(limit) = limit else {
-        return true;
+        return false;
     };
     if let Some(past) = past_whole(from, to, limit, edge) {
-        return !past;
+        return past;
     }
-    match distance(from, to) {
-        Some(away) => !past(away, limit, edge),
+    match measured(from, to, limit) {
+        Some(away) => past(away, limit, edge),
         None => false,
     }
 }
