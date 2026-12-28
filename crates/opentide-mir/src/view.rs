@@ -906,6 +906,10 @@ pub open spec fn estimate_of(of: Estimate) -> formal::Estimate
             Some(v) => Some(v as nat),
             None => None,
         },
+        rank_within: match of.rank_within {
+            Some(v) => Some(value_of(v)),
+            None => None,
+        },
         low: of.low,
     }
 }
