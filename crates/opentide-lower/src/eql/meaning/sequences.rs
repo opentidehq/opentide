@@ -26,8 +26,6 @@ use opentide_eql::reading::{Expr, Length, Says, Sequence, Term};
 use opentide_semantics::keys::as_keys;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Key, Order, Record, Value, key, keys};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Text;
 use vstd::prelude::*;
 
 verus! {
@@ -686,12 +684,11 @@ pub open spec fn is_refused_keyless(log: Log, sequence: Sequence) -> bool {
 
 // What is left out, by name.
 /// A step whose condition Elasticsearch's optimizer may change (`steps`).
-pub open spec fn is_optimized(query: Text, sequence: Sequence) -> bool {
+pub open spec fn is_optimized(sequence: Sequence) -> bool {
     ||| exists|n: int|
         0 <= n < all_terms(sequence).len() && is_lost_or(#[trigger] all_terms(sequence)[n])
     ||| exists|n: int|
         0 <= n < positive(sequence).len() && is_rewritten(
-            query,
             sequence.by@,
             #[trigger] positive(sequence)[n],
         )

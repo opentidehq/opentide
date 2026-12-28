@@ -155,10 +155,9 @@ pub open spec fn has_none(log: Log, sample: Sample, n: int, key: Seq<Key>) -> bo
 
 // What is left out, by name.
 /// A step whose condition Elasticsearch's optimizer may change (`steps`).
-pub open spec fn is_optimized(query: Text, sample: Sample) -> bool {
+pub open spec fn is_optimized(sample: Sample) -> bool {
     exists|n: int|
         0 <= n < sample.terms@.len() && (is_lost_or(#[trigger] sample.terms@[n]) || is_rewritten(
-            query,
             sample.by@,
             sample.terms@[n],
         ))
