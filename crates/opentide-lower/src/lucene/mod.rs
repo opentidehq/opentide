@@ -3059,7 +3059,7 @@ fn literal_of(is: bool) -> Predicate {
     ensures
         r.name() == undecided(name@, field@),
 )]
-fn unknown(dialect: Dialect, name: &str, field: &str) -> Unknown {
+pub(crate) fn unknown(dialect: Dialect, name: &str, field: &str) -> Unknown {
     let mut id = "lucene:".to_owned();
     id.push_str(name);
     id.push(':');

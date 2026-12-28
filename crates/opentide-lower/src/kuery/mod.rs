@@ -851,7 +851,7 @@ pub(crate) fn is_there(of: &Term) -> Predicate {
     ensures
         r.name() == undecided(name@, field@),
 )]
-fn unknown(name: &str, field: &str) -> Unknown {
+pub(crate) fn unknown(name: &str, field: &str) -> Unknown {
     let mut id = "kuery:".to_owned();
     id.push_str(name);
     id.push(':');
