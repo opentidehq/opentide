@@ -82,22 +82,15 @@ pub open spec fn text_or(args: Seq<Value>, at: int, default: Text) -> Text {
     }
 }
 
-/// The text that a regular expression is tried on: "If the UDM field includes
-/// newline characters, the regexp only matches the first line of the UDM field.
-/// To enforce full UDM field matching, add a (?s) to the regular expression"
-/// (functions, re.regex).
-pub open spec fn searched(pattern: Text, text: Text) -> Text {
-    let lines = split(text, seq!['\n']);
-    if contains(pattern, "(?s"@) || lines.len() == 0 {
-        text
-    } else {
-        lines[0]
-    }
-}
-
 /// Whether a regular expression is found in a value: "true if the string
 /// contains a substring that matches" (functions, re.regex), "the RE2 regular
 /// expression engine". What is no text has no match.
+///
+/// "If the UDM field includes newline characters, the regexp only matches the
+/// first line of the UDM field. To enforce full UDM field matching, add a (?s)
+/// to the regular expression": that is what RE2's `.` does, which stops at a
+/// newline unless `(?s)` is on, so `.*` ends with the line. A pattern without a
+/// `.` is found in any line.
 pub open spec fn found_in(q: Asked, pattern: Text, value: Value, ignoring_case: bool) -> bool {
     match one(value) {
         Value::Str(text) => {
@@ -111,7 +104,7 @@ pub open spec fn found_in(q: Asked, pattern: Text, value: Value, ignoring_case: 
                     Case::Exact
                 },
                 Asks::Part,
-                searched(pattern, text),
+                text,
             );
             found is Some && found->0.len() > 0
         },
@@ -754,7 +747,7 @@ pub open spec fn call_value(q: Asked, call: Call, args: Seq<Value>, unknown: Val
                 Value::Bool(found_in(q, pattern, argument(args, 0), true))
             } else {
                 let subject = match argument(args, 0) {
-                    Value::Str(text) => Value::Str(searched(pattern, text)),
+                    Value::Str(text) => Value::Str(text),
                     other => other,
                 };
                 Value::Bool(
