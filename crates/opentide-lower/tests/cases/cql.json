@@ -16484,5 +16484,80 @@
     }
    }
   }
+ },
+ {
+  "name": "a number with a bare point is matched as a text",
+  "query": "x = .5",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "x": "0.5"
+    }
+   },
+   {
+    "fields": {
+     "x": ".5"
+    }
+   },
+   {
+    "fields": {
+     "x": "5"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:number_equality": 0
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "a number with a bare point is compared as a number",
+  "query": "x = .5",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "x": "0.5"
+    }
+   },
+   {
+    "fields": {
+     "x": ".5"
+    }
+   },
+   {
+    "fields": {
+     "x": "5"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:number_equality": 1
+   }
+  },
+  "ids": [
+   "a",
+   "b"
+  ]
  }
 ]
