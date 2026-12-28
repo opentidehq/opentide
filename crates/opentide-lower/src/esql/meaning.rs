@@ -3252,6 +3252,19 @@ pub open spec fn row_free(of: Expr) -> bool
             0 <= i < rest@.len() ==> row_free((#[trigger] rest@[i]).1),
         Says::Call(c) => !is_full_text(c.name@) && !(c.kind is Aggregate) && forall|i: int|
             0 <= i < c.args@.len() ==> row_free(#[trigger] c.args@[i]),
+        // A condition of constants is a constant too, so `NOT (null AND 1 == 2)`
+        // keeps every row and `NOT (null OR 1 == 2)` none.
+        Says::Compare(_, left, right) => row_free(*left) && row_free(*right),
+        Says::In(x, _, values) => row_free(*x) && forall|i: int|
+            0 <= i < values@.len() ==> row_free(#[trigger] values@[i]),
+        Says::IsNull(x, _) => row_free(*x),
+        Says::Like(like) => row_free(*like.of) && forall|i: int|
+            0 <= i < like.patterns@.len() ==> row_free(#[trigger] like.patterns@[i]),
+        Says::Not(x) => row_free(*x),
+        Says::All(parts) => forall|i: int|
+            0 <= i < parts@.len() ==> row_free(#[trigger] parts@[i]),
+        Says::Any(parts) => forall|i: int|
+            0 <= i < parts@.len() ==> row_free(#[trigger] parts@[i]),
         _ => false,
     }
 }
