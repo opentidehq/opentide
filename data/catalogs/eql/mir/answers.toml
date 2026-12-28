@@ -11,19 +11,19 @@ language = "eql"
 
 [[answer]]
 to = "letter case"
-says = "Exact for `==`, `!=`, `in`, `like`, `regex`, the functions, the event category and join keys. `:`, `in~`, `like~`, `regex~` and a function with `~` ignore it: of ASCII letters alone where a field is compared with a literal, which the index answers, and of every letter where a script compares a computed value with a text. A pattern beside a computed value ignores it of ASCII letters alone, and beside a constant not at all. `regex~` minds it in a range: `[a-z]` finds no capital."
+says = "Exact for `==`, `!=`, `in`, `like`, `regex`, the functions, the event category and join keys. `:`, `in~`, `like~`, `regex~` and a function with `~` ignore it: of ASCII letters alone where a field is compared with a literal, which the index answers, but of every letter for a `regex~` expression there, and of every letter where a script compares a computed value with a text. A pattern beside a computed value ignores it of ASCII letters alone, and beside a constant not at all. `regex~` minds it in a range: `[a-z]` finds no capital."
 status = "measured"
-source = 'https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-comparison-operators and Elasticsearch 9.5.6: `s : "é"` does not find `É`, and `concat(s, "") : "é"` does; `s regex~ "[a-z]oo"` finds `fOO` and not `FOO`'
+source = 'https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-comparison-operators and Elasticsearch 9.5.6: `s : "é"` does not find `É`, and `concat(s, "") : "é"` and `s regex~ "é+"` do; `s regex~ "[a-z]oo"` finds `fOO` and not `FOO`'
 
 [[answer]]
 to = "missing"
-says = 'Every condition is true or false. A comparison with a missing value is false, and `!=`, `not in` and `not` turn that to true. `== null` asks whether there is no value, `!= null` whether there is one; `""` is a value. A function of a missing value gives null. An optional field (`?user.id`) that no index has is null when the query is planned: a comparison other than `==` and `!=` then has no answer, `and` with one has none, `or` leaves it out, `not` of one has none, and what has none selects nothing. A comparison that also reads a field that is not optional has an answer, but for a sum of the two. `x < null` and its like ask of a field whether it has a value, and have no answer for a computed value.'
+says = 'Every condition is true or false. A comparison with a missing value is false, and `!=`, `not in` and `not` turn that to true. `== null` asks whether there is no value, `!= null` whether there is one; `""` is a value. A function of a missing value gives null. An optional field (`?user.id`) that no index has is null when the query is planned: a comparison other than `==` and `!=` then has no answer, `and` with one has none, `or` leaves it out, `not` of one has none, and what has none selects nothing. A comparison that also reads a field that is not optional has an answer. `x < null` and its like ask of a field whether it has a value, also of one that whole numbers are added to or taken from or that a sign stands before, and are false of what else is computed. Elasticsearch takes such numbers to the other side of a comparison, `?user.id` among them: `?id + n > 1` asks whether `n` has a value.'
 status = "measured"
 source = 'https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-optional-fields and Elasticsearch 9.5.6: `not s == "x"` and `s != "x"` keep an event with no s; `not ?nope : "a"` keeps none and `not ?nope == "a"` all'
 
 [[answer]]
 to = "lists"
-says = "A condition holds when one of the values meets it, so `!=` when none is equal. What a script computes, it computes from each combination of one value of each field it reads. Two conditions may be met by two values. As a join key each value is a key, and a condition that reads nothing but a key is asked of every step but `until`."
+says = "A condition holds when one of the values meets it, so `!=` when none is equal. What a script computes, it computes from each combination of one value of each field it reads. Two conditions may be met by two values. As a join key each value is a key, and a condition that reads nothing but keys, and has no `or`, is asked of every step but `until` and a missing event: the first key it names is then the other step's own, and any other keeps its name."
 status = "measured"
 source = 'Elasticsearch 9.5.6: for s = [aa, bbbb], `s == "aa" and s == "bbbb"` and `length(s) == 4` hold and `length(s) != 4` does not'
 
@@ -35,7 +35,7 @@ source = 'Elasticsearch 9.5.6: `ts == "2024-03-06"` finds each time of that day,
 
 [[answer]]
 to = "order"
-says = "Events are in the order of their time, then of the request's tiebreaker field, then of their place in the shard. An event without a value of either is before the others, and a sequence reads none without its time. Elasticsearch lets an event with a tiebreaker and one of the same time without it follow each other in neither order; the module puts the one without it first. Computed texts are in the order of their UTF-16 units. Sequences are in the order in which they ended, samples in none."
+says = "Events are in the order of their time, then of the request's tiebreaker field, then of their place in the shard. An event without a value of either is before the others in what `head` and `tail` count, and a sequence reads none without its time. In a sequence an event without the tiebreaker is after those of its time, and it is open whether Elasticsearch finds it there. Elasticsearch may also find one such event and miss another, or read one twice, as two steps, which the module does not say. Computed texts are in the order of their UTF-16 units. Sequences are in the order in which they ended, samples in none."
 status = "measured"
 source = "https://www.elastic.co/docs/explore-analyze/query-filter/languages/eql#eql-search-specify-a-sort-tiebreaker and Elasticsearch 9.5.6"
 
@@ -78,8 +78,8 @@ name = "ties"
 reason = "Events of one time and tiebreaker are in the order of their place in the shard, which the log does not say, and not in any order where both match the first step."
 
 [[open]]
-name = "until"
-reason = "Elasticsearch may drop a sequence whose first event is also the `until` event, and keeps it where no other event waited for that key."
+name = "tiebreaker"
+reason = "Of two events of one time, of which one lacks the tiebreaker's field, Elasticsearch may miss the second: it goes by which events it read before them."
 
 [[open]]
 name = "whole_numbers"
@@ -147,9 +147,9 @@ source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#e
 [[row]]
 of = "clause"
 names = ["until"]
-code = "`until`, which the last event of a sequence never is. Whether the first one may be is open."
+code = "`until`, which the last event of a sequence never is, and the first may be. The first event of all that the first step finds, whatever its key, does not count as one. A box where a missing event is the first step."
 status = "measured"
-source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-until-keyword and Elasticsearch 9.5.6: an event that ends the sequence and is also the until event does not stop it; one that begins it stops it where another event waited before it, and not else"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-until-keyword and Elasticsearch 9.5.6: an event that ends the sequence and is also the until event does not stop it; one that begins it does, but for the first event of the first step of any key, for `until` is looked for after that one (where the first step finds `fetch_size` events or more, 1,000 unless the request says so, the first of each page of them, which the module does not say). After a missing event it forgets each `until` event before the last one of the first step"
 
 [[row]]
 of = "clause"
@@ -216,14 +216,14 @@ of = "operator"
 names = ["in", "in~"]
 code = "`eq` with each value, `not in` its `not`."
 status = "measured"
-source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-lookup-operators and Elasticsearch 9.5.6: `null` in the list matches nothing, and with nothing else in it `not in` does not either"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-lookup-operators and Elasticsearch 9.5.6: `null` in the list matches nothing, and with nothing else in it `not in` does not either; `in~` of a field fails the query on a `null`, and of a computed value `not in~ (null)` holds"
 
 [[row]]
 of = "operator"
 names = ["+", "-", "*", "/", "%"]
 code = "The functions add, subtract, multiply, divide and modulo."
 status = "measured"
-source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-math-operators and Elasticsearch 9.5.6: `n / 0` fails the query"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-math-operators and Elasticsearch 9.5.6: `n / 0` fails the query; of a `double` field `d`, `d * 49 == 1` finds 1.0 / 49, which it asks as `d == 1.0 / 49`"
 
 [[row]]
 of = "operator"

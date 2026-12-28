@@ -117,6 +117,44 @@ fn what_a_call_or_a_stage_does_not_read_is_in_its_box() {
     }
 }
 
+/// A YARA-L part that a module would say wrongly is a box with its text.
+#[test]
+fn what_yaral_would_say_wrongly_is_in_its_box() {
+    let queries = [
+        // An aggregate reads an `any` over the rows of its group, where no
+        // element of the test around it stands.
+        (
+            r#"rule r { events: $e.principal.hostname = $h $x = $e.b $f.a = $h match: $h over 5m outcome: $o = (count_distinct((math.abs(strings.to_lower(any $e.principal.ip)) and not $e.d = 1)) = true) condition: $e and #f >= 0 }"#,
+            vec![r#""box":"yaral""#, "any $e.principal.ip"],
+        ),
+        // The `any` is of the test in the `if`: around the whole test it would
+        // ask for an element that is not `a`, where the query asks for none
+        // that is.
+        (
+            r#"rule r { events: $e.principal.hostname = $h match: $h over 5m outcome: $o = (if(any $e.principal.ip = "a", 1, 0) = 0) condition: $e }"#,
+            vec![r#""box":"yaral""#, "any $e.principal.ip"],
+        ),
+        (
+            r#"rule r { events: (any $e.principal.ip = "a") = false condition: $e }"#,
+            vec![r#""box":"yaral""#, "any $e.principal.ip"],
+        ),
+        // No page has `ms` for a window: it is not minutes.
+        (
+            "$h = principal.hostname match: $h by 1 ms",
+            vec![r#""box":"yaral.window""#, "by 1 ms"],
+        ),
+    ];
+    for (query, says) in queries {
+        let lowered = lower("yaral", query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        assert!(lowered.mended.is_empty(), "{query}: {:?}", lowered.mended);
+        let module = lowered.module.write();
+        for part in says {
+            assert!(module.contains(part), "{query}: no {part} in {module}");
+        }
+    }
+}
+
 /// KQL finds a column without a name itself: nothing is mended, only that stage
 /// is a box, and what `k` is stays in it.
 #[test]
@@ -529,5 +567,310 @@ fn a_cql_value_with_a_name_for_a_column_is_a_box() {
         let module = lower("cql", query).module.write();
         assert!(!module.contains(r#""box""#), "{query}: {module}");
         assert!(module.contains(r#"["zzq","#), "{query}: {module}");
+    }
+}
+
+/// Elasticsearch refuses `null` beside a condition. The query is no box as a
+/// whole: the part is in a box, or said to be left out.
+#[test]
+fn an_eql_condition_beside_null_is_in_a_box_or_left_out() {
+    for (query, said) in [
+        ("any where (b == 1 and c == 2) : null", r#""box":":""#),
+        ("any where (b == 1 and c == 2) like null", r#""box":"like""#),
+        ("any where (b == 1 and c == 2) in (null)", ""),
+    ] {
+        let lowered = lower("eql", query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        assert!(lowered.mended.is_empty(), "{query}: {:?}", lowered.mended);
+        let module = lowered.module.write();
+        if said.is_empty() {
+            assert!(!lowered.left_out.is_empty(), "{query}: {module}");
+        } else {
+            assert!(module.contains(said), "{query}: {module}");
+            assert!(module.contains("b == 1 and c == 2"), "{query}: {module}");
+        }
+    }
+}
+
+/// Elasticsearch takes each of these, so none is one box as a whole.
+#[test]
+fn an_eql_condition_that_is_not_read_whole_is_still_lowered() {
+    for query in [
+        "any where (not true) <= null",
+        "any where (((true) and true)) >= null",
+        "any where string(a == 1 or b == 2) <= null",
+    ] {
+        let lowered = lower("eql", query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        assert!(lowered.mended.is_empty(), "{query}: {:?}", lowered.mended);
+    }
+}
+
+/// A forbidden step reads the last row of a step of several, so a module can't
+/// tell a missing event at the time of the first apart: the sequence is a box.
+#[test]
+fn an_eql_missing_event_before_runs_beside_a_tiebreaker_is_a_box() {
+    let query =
+        "sequence with maxspan=5s [a where true] ![c where true] [d where true] with runs=2";
+    let context = opentide_lower::eql::Context {
+        tiebreaker: Some("n"),
+        ..Default::default()
+    };
+    let lowered = opentide_lower::eql::lower(query, context).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(lowered.gave_up, None);
+    let module = lowered.module.write();
+    assert!(module.contains(r#""box":"sequence""#), "{module}");
+}
+
+/// A box is given the event and what the query writes, so that two questions
+/// of the same values don't share an answer.
+#[test]
+fn an_eql_box_shows_all_that_is_asked() {
+    for (query, written) in [
+        ("any where cidrMatch(a, b)", "cidrMatch(a, b)"),
+        ("any where cidrMatch(c, b)", "cidrMatch(c, b)"),
+    ] {
+        let module = lower("eql", query).module.write();
+        assert!(module.contains(r#"{"row":true}"#), "{query}: {module}");
+        assert!(module.contains(written), "{query}: {module}");
+    }
+}
+
+/// Elasticsearch drops what else such a step asks, asks for minus zero, or goes by how a
+/// step is written: no module says so, so each is a box and never another answer.
+#[test]
+fn an_eql_part_no_module_says_is_a_box() {
+    let either = "(a == 1 or b == 2)";
+    let deep = format!("a == 1 or {}b == 2", "not ".repeat(150));
+    let mut boxes = Vec::new();
+    for condition in [
+        format!("{either} == true"),
+        format!("{either} != false"),
+        format!("true == {either}"),
+        format!("not ({either} == false)"),
+        format!("(not {either}) == false"),
+        "(a == 1 and b == 2) == false".to_owned(),
+        "not ((a == 1 and b == 2) == true)".to_owned(),
+        format!("{either} and (a == 1 or n == 4)"),
+        format!("1 < 2 and {either}"),
+        format!("{either} and true"),
+        format!("{either} and ?z != 1"),
+        format!("{either} and not ?z == 1"),
+        format!("{either} and ?z == null"),
+        format!("{either} and not (?z == 1 and ?y == 1)"),
+        "(a == 1 and 1 < 2 or b == 2) and (a == 1 or n == 4)".to_owned(),
+        "(a == 1 and (a == 1 or m == 1) or b == 2) and (a == 1 or n == 4)".to_owned(),
+        "(a == 01 or b == 2) and (a == 1 or n == 4)".to_owned(),
+        "(a == 1.5 or b == 2) and (a == 1.50 or n == 4)".to_owned(),
+        format!("({either} and (a == 1 or n == 4) or m == 1) and (b == 2 and n == 4 or j == 1)"),
+        "(a != 1 or b == 2) and not (a == 1 and n == 4)".to_owned(),
+        "(a != 1 or b == 2) and (a == 1 and n == 4) == false".to_owned(),
+        format!("({either} and (a == 1 or n == 4) or m == 1) and (a == 1 or j == 1)"),
+        format!("{either} and (?z != 1 or n == 4)"),
+        format!("{either} and (1 == a or n == 4)"),
+        format!("{either} and (a == 0 + 1 or n == 4)"),
+        format!("(a == 1 or a == 2) and {either}"),
+        format!("{either} and (a == 1 or a == 2)"),
+        format!("not (not {either} or false)"),
+        format!("not (true and not {either})"),
+        "not ((a == 1 and b == 2) or (a == 1 and n == 4))".to_owned(),
+        "not (j not in~ (\"x\", \"y\"))".to_owned(),
+        "j like (\"x*\", \"y\")".to_owned(),
+        "a == 1 or a == null".to_owned(),
+        "not (a == 1 and a == 2)".to_owned(),
+        "?y != 1 and (?z != 1 or a == 1)".to_owned(),
+        "a == 1 or ?a == 1".to_owned(),
+        "a == 1 or a not in (2)".to_owned(),
+        deep.clone(),
+    ] {
+        let query = format!("sequence [any where {condition}] [b where true]");
+        boxes.push((query, "sequence"));
+    }
+    for steps in [
+        "[a where k == \"x\"] ![any where a == 1 or b == 2] [b where true]",
+        "[any where a == 1 or b == 2] ![any where k == \"x\"] [b where true]",
+        "[a where true] [b where true] until [any where a == 1 or b == 2]",
+    ] {
+        let query = format!("sequence by ?k with maxspan=9s {steps}");
+        boxes.push((query, "sequence"));
+    }
+    boxes.push((
+        format!("sample by k [any where {deep}] [b where true]"),
+        "sample",
+    ));
+    for sample in [
+        "sample by ?event.category [a where true] [any where true]",
+        "sample by ?k [any where k == 1] [any where true]",
+        "sample by ?n [any where true] by ?j [any where true] by ?k",
+        "sample [a where true] by k [b where true] by ?j",
+    ] {
+        boxes.push((sample.to_owned(), "sample"));
+    }
+    for (query, name) in boxes {
+        let lowered = lower("eql", &query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        let module = lowered.module.write();
+        let whole = format!(r#""box":"{name}""#);
+        assert!(module.contains(&whole), "{query}: {module}");
+    }
+    // Nobody says what type the field has, and `null` in a call has no pattern here.
+    for (condition, name) in [("string(s) < null", "<"), ("null == length(null)", "==")] {
+        let module = lower("eql", &format!("any where {condition}"))
+            .module
+            .write();
+        let part = format!(r#""box":"{name}""#);
+        assert!(module.contains(&part), "{condition}: {module}");
+    }
+    let sum = |terms: usize| format!("{} == 32", vec!["a"; terms].join(" + "));
+    for (condition, boxed) in [
+        ("s regex~ \"é[a-z0-9]\"".to_owned(), true),
+        ("s regex~ \"İ.?\"".to_owned(), true),
+        ("s regex~ (\"\", \"zz[q-r]\")".to_owned(), true),
+        ("s regex~ (\"y\", \"zz[q-r]\")".to_owned(), false),
+        (sum(32), false),
+        (sum(33), true),
+    ] {
+        let module = lower("eql", &format!("any where {condition}"))
+            .module
+            .write();
+        assert_eq!(module.contains(r#""box""#), boxed, "{condition}: {module}");
+    }
+}
+
+/// A box has the text of all that is asked, not of a part of it, and where another step
+/// asks it, which key stands for which.
+#[test]
+fn an_eql_box_says_what_it_asks_and_of_which_key() {
+    let whole = "(length(s) == 2 and ((a == 1) == null)) == null";
+    let module = lower("eql", &format!("any where {whole}")).module.write();
+    assert!(
+        module.contains(&format!(r#"{{"const":"{whole}"}}"#)),
+        "{module}"
+    );
+    for condition in ["(k == 1 and k != 2) == null", "k + 1"] {
+        let query = format!("sequence [a where {condition}] by k [b where true] by j");
+        let module = lower("eql", &query).module.write();
+        assert_eq!(module.matches(r#""box""#).count(), 2, "{query}: {module}");
+        let keys = r#"{"const":"k"},{"const":"j"}"#;
+        assert_eq!(module.matches(keys).count(), 1, "{query}: {module}");
+    }
+}
+
+/// `until` with runs is that many steps, the last of them `until` itself.
+#[test]
+fn eql_runs_of_until_are_steps() {
+    let runs = "sequence [a where true] [b where true] until [c where true] with runs=8";
+    let module = lower("eql", runs).module.write();
+    assert!(module.contains(r#""name":"9""#), "{module}");
+    assert!(!module.contains(r#""name":"10""#), "{module}");
+}
+
+/// What is asked of a step, and what is not, where a wrong answer to that question would
+/// only make a box: each of these has its answer.
+#[test]
+fn an_eql_step_that_keeps_its_or_is_no_box() {
+    let either = "(a == 1 or b == 2)";
+    let mut queries = Vec::new();
+    for condition in [
+        format!("{either} and n == 4"),
+        format!("n == 4 and {either}"),
+        format!("{either} and a == 1"),
+        "j : (\"x\", \"y\") and j not in~ (\"x\", \"z\")".to_owned(),
+        format!("{either} and (n == 1 or m == 2)"),
+        format!("{either} and (a == 3 or b == 4)"),
+        format!("{either} and ?z == 1"),
+        format!("{either} and not (?z == 1 or n == 4)"),
+        format!("{either} and ?z not in (1, 2)"),
+        format!("{either} and not (?z in (1, 2))"),
+        format!("{either} and not (1 < ?z)"),
+        format!("{either} and not (?z != 1)"),
+        format!("{either} and 1 == ?z"),
+        format!("{either} and ?z in (1, 2)"),
+        format!("{either} == false"),
+        format!("{either} and false"),
+        format!("not {either}"),
+        "not (true and a == 1)".to_owned(),
+        "a == 1 or false".to_owned(),
+        "a == 1 or a in (2, 3)".to_owned(),
+        "a == 1 or 2 == a".to_owned(),
+    ] {
+        queries.push(format!("sequence [any where {condition}] [b where true]"));
+    }
+    queries.push(format!("sequence by k [any where {either}] [b where true]"));
+    // One key that every step needs is enough.
+    let sample = "sample by k, ?j [a where j == \"y\"] [b where true]";
+    queries.push(sample.to_owned());
+    for query in queries {
+        let module = lower("eql", &query).module.write();
+        assert!(!module.contains(r#""box""#), "{query}: {module}");
+    }
+}
+
+/// Of a `double` that a negative number takes a factor of, Elasticsearch asks for
+/// minus zero, and of one that divides, the wrong side: those are boxes.
+#[test]
+fn an_eql_factor_of_a_double_is_a_box_where_no_module_says_it() {
+    let context = opentide_lower::eql::Context {
+        indices: &["logs-*"],
+        ..Default::default()
+    };
+    for (condition, boxed) in [
+        ("event.risk_score * -1 == 0", true),
+        ("event.risk_score / -3 != 0", true),
+        ("-event.risk_score * 49 < 0", true),
+        ("2 / event.risk_score < 4", true),
+        ("event.risk_score * (48 + 1) == 1", true),
+        ("event.risk_score * 49 == 0", false),
+        ("event.risk_score * -1 == 1", false),
+        ("event.risk_score * 0 == 1", false),
+        ("event.risk_score * 1.0 == 1", false),
+        ("event.risk_score * 49 == 1.0", false),
+        ("string(message) < null", false),
+    ] {
+        let query = format!("any where {condition}");
+        let lowered = opentide_lower::eql::lower(&query, context).unwrap_or_else(|e| panic!("{e}"));
+        let module = lowered.module.write();
+        assert_eq!(module.contains(r#""box""#), boxed, "{query}: {module}");
+    }
+}
+
+/// Two samples that are not lowered are two questions.
+#[test]
+fn an_eql_sample_in_a_box_shows_its_text() {
+    let query = "sample [any where a == 1] by ?n [any where true] by ?j";
+    let module = lower("eql", query).module.write();
+    assert!(module.contains(r#""box":"sample""#), "{module}");
+    assert!(module.contains(query), "{module}");
+}
+
+/// CQL is read to a depth. What is deeper is in a box, and the parts around it
+/// are lowered: a column that is set never loses its name to it.
+#[test]
+fn a_deep_cql_query_is_lowered_as_drafted() {
+    let nested = |s: &str| format!("{}{s}{}", "(".repeat(7), ")".repeat(7));
+    let mut stages = "{count() | y := 1}".to_owned();
+    for _ in 0..6 {
+        let function = nested(&stages);
+        stages = format!("{{count() | groupBy(_count, function={function})}}");
+    }
+    let query = format!("groupBy(x, function={})", nested(&stages));
+    let lowered = lower("cql", &query);
+    assert!(lowered.as_drafted, "{:?}", lowered.mended);
+    assert!(!lowered.module.write().contains("\"box\""));
+
+    for depth in [30, 31, 32, 33] {
+        let query = |inner: &str| {
+            (0..depth).fold(inner.to_owned(), |inner, _| {
+                format!("groupBy(x, function={{count() | {inner}}})")
+            })
+        };
+        for inner in [
+            "y := 1",
+            "case { a=1 | y := 1 ; * }",
+            "a match { * => y := 1 }",
+        ] {
+            let lowered = lower("cql", &query(inner));
+            assert!(lowered.as_drafted, "{depth} {inner}: {:?}", lowered.mended);
+        }
     }
 }

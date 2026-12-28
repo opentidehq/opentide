@@ -4,7 +4,7 @@
 //! at its own position), an item (`union_leg` …) 25.
 
 use super::*;
-use crate::parser::tabular::Item;
+use crate::parser::tabular::{Item, Values};
 use opentide_parse::touching;
 
 verus! {
@@ -28,7 +28,7 @@ pub open spec fn table_name(t: Seq<Tok>, i: int, starts: bool) -> Option<int> {
     }
 }
 
-/// `table_pattern: NAME | (word | "*") (word | NUMBER | TIMESPAN | "*")*`, the
+/// `table_pattern: NAME | (word | "*") (word | NUMBER | "*")*`, the
 /// parts touching each other, as a union and a search's `in` list take a table
 /// (`Sec*`, `*Events`, `*`). A single part is a name.
 pub open spec fn table_run(t: Seq<Tok>, i: int) -> Option<int> {
@@ -109,7 +109,7 @@ pub open spec fn union_(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 28nat,
 {
     if on(t, i, K::UNION_KW) {
-        match options(t, i + 1) {
+        match options(t, i + 1, Values::Free) {
             Some(o) => if ahead(t, i, o) {
                 items(t, o, Item::UnionLeg)
             } else {
@@ -138,16 +138,23 @@ pub open spec fn union_leg(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
+/// Whether a source operator starts at `i`: `print`, `union`, `search`, `find`,
+/// or a `range` that is no name.
+pub open spec fn operator_starts(t: Seq<Tok>, i: int) -> bool {
+    on(t, i, K::PRINT_KW) || on(t, i, K::UNION_KW) || on(t, i, K::SEARCH_KW) || on(t, i, K::FIND_KW)
+        || on(t, i, K::RANGE_KW) && range_starts(t, i)
+}
+
 /// `("join" | "lookup") option* source ("where" expr | "on" expr ("," expr)*)`,
-/// the `where` of a `join` only. Kusto takes a source operator (`print`,
-/// `union`) as the right side in parentheses only (#5513).
+/// the `where` of a `join` only. The source is no operator (`print x=1`), which
+/// Kusto takes there in parentheses only.
 #[verifier::opaque]
 pub open spec fn join_(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 28nat,
 {
     if on(t, i, K::JOIN_KW) || on(t, i, K::LOOKUP_KW) {
-        match options(t, i + 1) {
-            Some(o) => if ahead(t, i, o) {
+        match options(t, i + 1, Values::Free) {
+            Some(o) => if ahead(t, i, o) && !operator_starts(t, o) {
                 match source(t, o) {
                     Some(e) => if !ahead(t, i, e) {
                         None
@@ -185,7 +192,7 @@ pub open spec fn search_options(t: Seq<Tok>, i: int) -> Option<int>
     ) == "case_insensitive"@ || text(t, i + 2) == "case_sensitive"@)) {
         None
     } else {
-        match option_after_name(t, i) {
+        match option_after_name(t, i, Values::Free) {
             Some(e) => if ahead(t, i, e) {
                 search_options(t, e)
             } else {
@@ -262,7 +269,7 @@ pub open spec fn find_datascope(t: Seq<Tok>, i: int) -> Option<int> {
     if !named_option(t, i, seq!["datascope"]) {
         Some(i)
     } else if name(t, i + 2) && (text(t, i + 2) == "all"@ || text(t, i + 2) == "hotcache"@) {
-        option_after_name(t, i)
+        option_after_name(t, i, Values::Checked)
     } else {
         None
     }
@@ -286,7 +293,7 @@ pub open spec fn find_options(t: Seq<Tok>, i: int) -> Option<int>
     if !find_option(t, i) {
         Some(i)
     } else {
-        match option_after_name(t, i) {
+        match option_after_name(t, i, Values::Free) {
             Some(e) => if ahead(t, i, e) {
                 find_options(t, e)
             } else {
@@ -481,13 +488,14 @@ pub open spec fn datatable_(t: Seq<Tok>, i: int) -> Option<int>
 }
 
 /// `("externaldata" | "external_data") option* typed_columns
-///  "[" expr ("," expr)* ","? "]" with_options?`, the options of any name.
+///  "[" expr ("," expr)* ","? "]" with_options?`, the options of any name, those
+/// of the `with` any property.
 #[verifier::opaque]
 pub open spec fn externaldata_(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 2nat,
 {
     let columns = if on(t, i, K::EXTERNALDATA_KW) || on(t, i, K::EXTERNAL_DATA_KW) {
-        match options(t, i + 1) {
+        match options(t, i + 1, Values::Free) {
             Some(o) => typed_columns(t, o),
             None => None,
         }

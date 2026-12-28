@@ -137,8 +137,11 @@ fn oracle() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// A list of 3,000 parts takes some ten times what one of 300 does. The bound
-/// is far from both that and the hundred times of a quadratic one.
+/// A list with ten times the parts takes some ten times as long. The shorter one
+/// is lowered ten times, so that both sides run as long and a busy machine
+/// interrupts them alike: they take about the same, and a quadratic one would
+/// take ten times as long. The two take turns, so that a machine that is busy
+/// for a while is busy for both.
 #[test]
 fn a_long_list_is_linear() {
     let clauses = |parts: usize| {
@@ -150,19 +153,35 @@ fn a_long_list_is_linear() {
         let of: Vec<String> = (0..parts).map(|n| n.to_string()).collect();
         format!("@a:(-x OR {})", of.join(" OR "))
     };
-    let takes = |query: String| {
-        (0..3)
-            .map(|_| {
-                let start = std::time::Instant::now();
-                assert_eq!(lower(&query, Surface::Rule).unwrap().gave_up, None);
-                start.elapsed()
-            })
-            .min()
-            .unwrap()
+    // A glued term: its sides, its words, and sides that a value searches.
+    let glued = |of: &str, by: &str, parts: usize| {
+        let all: Vec<String> = (0..parts).map(|n| format!("w{n}")).collect();
+        format!("{of}{}", all.join(by))
     };
-    for (short, long) in [(clauses(300), clauses(3000)), (values(300), values(3000))] {
-        let (short, long) = (takes(short), takes(long));
-        assert!(long < short * 40, "300: {short:?}, 3000: {long:?}");
+    let takes = |query: &str, times: usize| {
+        let start = std::time::Instant::now();
+        for _ in 0..times {
+            assert_eq!(lower(query, Surface::Rule).unwrap().gave_up, None);
+        }
+        start.elapsed()
+    };
+    let bounds = |parts: usize| {
+        let of: Vec<String> = (0..parts).map(|n| format!(">{n}")).collect();
+        format!("@a:({})", of.join(" OR "))
+    };
+    for (short, long) in [
+        (clauses(300), clauses(3000)),
+        (values(300), values(3000)),
+        (bounds(100), bounds(1000)),
+        (glued("", "&&", 300), glued("", "&&", 3000)),
+        (glued("", "-", 300), glued("", "-", 3000)),
+        (glued("*:", "&&", 300), glued("*:", "&&", 3000)),
+    ] {
+        let (short, long) = (0..8)
+            .map(|_| (takes(&short, 10), takes(&long, 1)))
+            .reduce(|(short, long), (s, l)| (short.min(s), long.min(l)))
+            .unwrap();
+        assert!(long < short * 4, "ten short: {short:?}, one long: {long:?}");
     }
 }
 
@@ -234,7 +253,9 @@ fn a_box_in_a_group_of_values_names_its_field() {
         &mut of,
     );
     let asked = |field: &str| ("value".to_owned(), vec!["x~".to_owned(), field.to_owned()]);
-    assert_eq!(of, [asked("@a"), asked("@b"), asked("$*")]);
+    // Under `*:` what is searched is asked of too, since it may be in a tag.
+    let tags = ("*:".to_owned(), vec!["zz".to_owned(), "$*".to_owned()]);
+    assert_eq!(of, [asked("@a"), asked("@b"), asked("$*"), tags]);
 
     // A term with two `!` in it, and a group that is deeper than is lowered.
     let deep = "(-(-(-(-(-(-(-(-zz))))))))";
@@ -274,6 +295,140 @@ fn a_field_that_no_page_describes_is_a_box() {
         boxes(&module(query), &mut of);
         let names: Vec<&str> = of.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(names, [name], "{query}");
+    }
+}
+
+/// A bound with a `!`, `~`, `^`, `*` or `?` by itself, or that begins as a
+/// number and goes on as a unit that is not read, is a box. Quotes and escapes
+/// keep those characters in a text, and no unit.
+#[test]
+fn a_bound_that_no_page_describes_is_a_box() {
+    for (query, name) in [
+        ("@bytes:>20MB", "comparison"),
+        ("-@duration:>5seconds", "comparison"),
+        ("@a:<=1EB", "comparison"),
+        ("@a:>.5GB", "comparison"),
+        ("@a:>+5MB", "comparison"),
+        ("@a:>-5MB", "comparison"),
+        ("@a:>1e3MB", "comparison"),
+        ("@a:>1e3", "comparison"),
+        ("@a:>1,5GB", "comparison"),
+        ("@a:>1h30m", "comparison"),
+        ("@a:>5%", "comparison"),
+        ("@a:>5MB/s", "comparison"),
+        // The Greek mu, which looks as the micro sign does.
+        ("@a:>5\u{3bc}s", "comparison"),
+        ("@a:>5\u{b5}B", "comparison"),
+        (r#"@a:>"20MB""#, "comparison"),
+        (r"@a:>20\M\B", "comparison"),
+        (r"@a:>20\ MB", "comparison"),
+        ("@a:>5!x", "comparison"),
+        ("@a:>=!5", "comparison"),
+        ("@a:>5~", "comparison"),
+        ("@a:>5^2", "comparison"),
+        ("@a:>5*", "comparison"),
+        ("@a:>5?", "comparison"),
+        ("@a:>*", "comparison"),
+        ("@a:[1 TO 5!x]", "range"),
+        ("@a:{10GB TO *]", "range"),
+        ("@a:[5* TO 9]", "range"),
+        ("@a:[* TO 5~]", "range"),
+    ] {
+        let mut of = Vec::new();
+        boxes(&module(query), &mut of);
+        let names: Vec<&str> = of.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, [name], "{query}");
+    }
+    for query in [
+        r#"@a:>"5!x""#,
+        r#"@a:>"5*""#,
+        r#"@a:>"5""#,
+        r"@a:>5\!",
+        "@a:>5ms",
+        "@a:>5\u{b5}s",
+        "@a:>MB",
+        "@a:>v20MB",
+        "@a:>10.0.0.1",
+        "@a:>2020-01-01",
+        "@a:>abc",
+        "@a:>1_000",
+        "@a:>+5",
+        "@a:>.MB",
+        "@a:[* TO *]",
+        "@a:[* TO 5]",
+        "@a:[5 TO *]",
+    ] {
+        let mut of = Vec::new();
+        boxes(&module(query), &mut of);
+        assert!(of.is_empty(), "{query}: {of:?}");
+    }
+}
+
+/// No page says what `&&` finds beside `**` or `?`, beside `*` and a side of more
+/// than one word, behind a negation, or beside a sign or an escaped space. So such
+/// a term is a box in free text, and under `*:` and `message:` where the `&&` is
+/// written outside quotes: a value's signs are read before its quotes are settled.
+#[test]
+fn both_words_beside_what_no_page_combines_with_them_is_a_box() {
+    for (query, name) in [
+        ("a**b&&c", "&&"),
+        ("-te?t&&x", "&&"),
+        ("x!a**b&&c", "&&"),
+        ("*:a**b&&c", "value"),
+        ("*:te?t&&x", "value"),
+        ("-message:a**b&&c", "value"),
+        ("-a&&b", "&&"),
+        ("NOT a&&b", "&&"),
+        ("a!b&&c", "&&"),
+        ("a&&!b&&c", "&&"),
+        ("@x:y!b&&c", "&&"),
+        ("a&&-b", "&&"),
+        ("a&&+b", "&&"),
+        (r"a\ &&b", "&&"),
+        (r"a&&\ b", "&&"),
+        (r"a*&&b\ c", "&&"),
+        ("a*&&b-c", "&&"),
+        ("-(a&&b)", "&&"),
+        ("*:a&&-b", "value"),
+        ("*:a*&&b-c", "value"),
+        ("*:(x -a&&b)", "value"),
+        ("message:(x -a&&b)", "value"),
+    ] {
+        let mut of = Vec::new();
+        boxes(&module(query), &mut of);
+        // `*:` has a box of its own, for the tags.
+        of.retain(|(name, _)| name != "*:");
+        let names: Vec<&str> = of.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, [name], "{query}");
+    }
+    // One `*` stays within a word, an attribute is compared whole, a field's
+    // negation is of the whole value, and what is escaped or quoted is no sign.
+    for query in [
+        "alpha&&bet*",
+        "*:alpha&&bet*",
+        "@a:te?t&&x",
+        "a**b",
+        "a&&b",
+        "a&&!b",
+        "a&&b!c",
+        "a-&&b",
+        "a*&&b&&c*",
+        "a&&*",
+        "-(a&&b OR c)",
+        "-*:a&&b",
+        "-@x:a&&b",
+        "@x:(y -a&&b)",
+        "@x:a&&-b",
+        r"a&&\-b",
+        r"a&&b\ c",
+        r#"-"a&&b""#,
+        r#"a&&"-b""#,
+    ] {
+        let mut of = Vec::new();
+        boxes(&module(query), &mut of);
+        // `*:` has a box of its own, for the tags.
+        of.retain(|(name, _)| name != "*:");
+        assert!(of.is_empty(), "{query}: {of:?}");
     }
 }
 

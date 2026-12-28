@@ -24,7 +24,7 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
 [[answer]]
 to = 'conversion'
-says = "An attribute's value is compared as text, so 200 matches `200`. Comparisons and ranges compare numbers. What they make of a value that is a text depends on the facet, and is open."
+says = "An attribute's value is compared as text, so 200 matches `200`. Comparisons and ranges compare numbers. What they make of a value that is a text depends on the facet, and is open. So is what a bound that is a text compares with, and, in a log search, whether a number compares as one. Quotes around a bound take nothing away: `\"400\"` is a number and `\"20ms\"` a time."
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/facets/'
 
@@ -54,19 +54,19 @@ source = 'https://docs.datadoghq.com/security/cloud_siem/detect_and_monitor/cust
 
 [[answer]]
 to = 'words'
-says = 'Free text is split into words at Unicode word boundaries and matches whole words: `hello` matches `Hello, world!`, `"hello world"` matches `hello-world`, `my.friend` is one word.'
+says = 'Free text is split into words at Unicode word boundaries and matches whole words: `hello` matches `Hello, world!`, `"hello world"` matches `hello-world`, `my.friend` is one word. `*:`, and `message:` where it searches words, read a term the same way. `a&&b` in free text finds both words in any order, as measured; whether each side is a search by itself is open, and so is what `&&` does in a value of `*:` or `message:`. Whether the words of a term such as `hello-world` must stand next to each other, or in one attribute, is open; words that escaped spaces join stand next to each other. A wildcard term with a separator, also right beside a wildcard as in `version.*`, is open too.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
 [[answer]]
 to = 'fields'
-says = "`@a.b` is an attribute, read into maps at the dots. A bare key is a reserved attribute or a tag. `tags` is the list of an event's tags. `#name` is a calculated field. Free text reads `message`, `@title`, `@error.message` and `@error.stack`; `*:` reads every value: the page says every attribute and the message, and does not say whether tags are among them, which a module cannot leave open; here they are. A template variable (`$x`, `{{x}}`) is not expanded: opentide sends the query as written."
+says = "`@a.b` is an attribute, read into maps at the dots. A bare key is a reserved attribute or a tag. `tags` is the list of an event's tags, each as `key:value`, also when the tag is a column of its own, so a search for `env\\:prod` finds it there. `#name` is a calculated field. Free text reads `message`, `@title`, `@error.message` and `@error.stack`; `*:` reads every value: the page says every attribute and the message. Whether tags are among them is open: they are read, or what the message has is found and Datadog is asked of the rest. A template variable (`$x`, `{{x}}`) is not expanded: opentide sends the query as written."
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
 [[open]]
 name = 'facet_type'
-reason = 'A number compares as a number. A value that is a text may be read as a number, match nothing, or compare as a text, as in the open source of Datadog for Observability Pipelines (vectordotdev/vrl, src/stdlib/match_datadog_query.rs): the facet decides, which the query does not say.'
+reason = 'In a detection rule a number compares as a number. A value that is a text may be read as a number, match nothing, or compare as a text, as in the open source of Datadog for Observability Pipelines (vectordotdev/vrl, src/stdlib/match_datadog_query.rs). A log search compares numbers on a numerical facet, so there a number or a time may also compare as a text, which is assumed of a facet of texts, or the field have no facet and nothing be found. The facet decides, which the query does not say.'
 
 [[open]]
 name = 'facet_unit'
@@ -74,7 +74,7 @@ reason = 'A number written with a time unit is converted to the unit of the meas
 
 [[open]]
 name = 'range_of_text'
-reason = 'A comparison or a range with a bound that is not a number: nothing says whether it compares as text or matches nothing.'
+reason = 'A comparison or a range with a bound that is not a number: nothing says how it compares. A value that is a text may compare as a text with the text of the bound, or the bound may be read as a number, which mostly it cannot be. The text of every value, that of a number too, may compare with both ends, as on a facet of texts. Or each bound may compare by its own kind, a number bound with a number as numbers and everything else as texts, as in the open source of Datadog for Observability Pipelines (vectordotdev/vrl, src/datadog/filter/filter.rs and src/stdlib/match_datadog_query.rs). In a rule a test of Datadog speaks against the last two: `@elapsed:>100ms` did not find 250, which it would if the texts were compared.'
 
 [[open]]
 name = 'message_search'
@@ -86,7 +86,15 @@ reason = 'Free text ignores case. Nothing says that it does so beyond the ASCII 
 
 [[open]]
 name = 'term_words'
-reason = 'A term without quotes that holds a separator is several words. Nothing says whether they must stand next to each other.'
+reason = 'A term without quotes that holds a separator other than an escaped space is several words. Nothing says what they ask for: to stand next to each other, to be anywhere in one attribute, or each to be in any attribute that is searched.'
+
+[[open]]
+name = 'glued_and'
+reason = '`alpha&&beta` was measured to find `beta alpha`. Nothing says why: `&&` may be AND, so that each side is a search by itself ("both terms are in the selected events"), or ask that one attribute holds both sides, in any order.'
+
+[[open]]
+name = 'searched_and'
+reason = "`&&` in a value of `*:` or `message:` was not measured. Nothing says whether it separates words there, as other marks do, or asks for both sides, as in free text. The page says of `*:` that the rules of free text apply."
 
 [[open]]
 name = 'no_words'
@@ -98,11 +106,11 @@ reason = '`**` matches across words. Nothing says whether what it matches starts
 
 [[open]]
 name = 'wildcard_separators'
-reason = 'A wildcard term that holds a separator of words may be a pattern of one word, which then finds nothing, or be cut into words that follow each other, as the page says of a query, or match across the message.'
+reason = 'A wildcard term that holds a separator of words, also right beside a wildcard, may be a pattern of one word, or be cut into words that follow each other, as the page says of a query, or match across the message, or ask for those words wherever they are in one attribute, or each in any attribute that is searched.'
 
 [[open]]
 name = 'tag_case'
-reason = 'The page says that searches of attributes are case-sensitive, and does not say it of tags.'
+reason = 'The search page says that searches of attributes are case-sensitive and does not say it of tags. The tagging page says "Unlike tags, span attributes and log attributes are case-sensitive", but beside span and metric tags, which it says are put in lower case. It does not say what a tag of a log does.'
 
 [[open]]
 name = 'tag_key_case'
@@ -111,6 +119,18 @@ reason = 'Datadog writes some tags in lower case. Nothing says whether a key wit
 [[open]]
 name = 'glued_quotes'
 reason = 'Quotes that touch the text before them are in the pages of Observability Pipelines (`tags:service\:"web-store"` finds the tag `service:web-store`), and in none of the log search syntax: they may group the text, or be characters of it, which in free text separate words.'
+
+[[open]]
+name = 'bang_in_value'
+reason = 'The page lists `!` among the characters that need a `\` and says no more. Inside the value of a field other than `message` it may negate the rest as free text, or the term may find nothing. A test of Datadog showed that `@a:foo!bar` finds neither the value `foo!bar` nor `foo` with the free word `bar`.'
+
+[[open]]
+name = 'bang_in_text'
+reason = 'The page lists `!` among the characters that need a `\` and says no more. Inside free text, or a value of `*:` or `message:`, it may negate the rest, the term may find nothing, or it may separate words as other punctuation does. A test of Datadog showed that the value of an attribute is not read so: `@a:foo!bar` finds neither the value `foo!bar` nor `foo` with the free word `bar`.'
+
+[[open]]
+name = 'full_text_tags'
+reason = '`*:` searches all log attributes, the message among them. Nothing says whether it reads the tags.'
 
 [[open]]
 name = 'question_mark'
@@ -215,7 +235,7 @@ source = 'https://docs.datadoghq.com/getting_started/tagging/'
 [[row]]
 of = 'syntax'
 names = ['all_attributes']
-code = 'A search of the words of every value of the event.'
+code = 'A search of the words of every value of the event. Whether it reads the tags is open.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
@@ -257,7 +277,7 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 [[row]]
 of = 'syntax'
 names = ['term']
-code = 'A value of a field, or free text where no field is written. Quotes glued to it are open.'
+code = 'A value of a field, or free text where no field is written. Quotes glued to it are open. A term with `~` or `^` is a box: the search page does not list them among the special characters, while the grammar of VRL (vectordotdev/vrl) takes neither in a term without a `\`.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
@@ -271,14 +291,14 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 [[row]]
 of = 'syntax'
 names = ['comparison']
-code = 'A test as numbers.'
+code = 'A test as numbers. A bound that is a text leaves open how it compares, and so does the facet of the field, above all in a log search. A `!`, `~`, `^`, `*` or `?` by itself in the bound makes the comparison a box. So does a bound that begins as a number and goes on as a unit that is not read here, between quotes or escaped too: `20MB`, `5%`, `1h30m`, `1e3` (an exponent is read with `E` alone).'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
 [[row]]
 of = 'syntax'
 names = ['range']
-code = 'A test of both bounds on one element; `[ ]` includes a bound, `{ }` excludes it, `*` leaves a side open.'
+code = 'A test of both bounds on one element; `[ ]` includes a bound, `{ }` excludes it, `*` leaves a side open. What it compares, and which bounds make it a box, is as of a comparison.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
@@ -320,7 +340,7 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 [[row]]
 of = 'value'
 names = ['duration']
-code = "A number with a time unit: in a rule it matches nothing; in a search it is converted to the unit of the measure, which is open."
+code = "A number with a time unit: in a rule it matches nothing; in a search it is converted to the unit of the measure, which is open, or compares as it is written where the facet is one of texts. A number that goes on as another unit, a size, the whole name of a unit or two units, makes the comparison a box."
 status = 'measured'
 source = 'crates/testdata/oracles/datadog/expected.tsv'
 
@@ -348,14 +368,14 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 [[row]]
 of = 'text'
 names = ['all_attributes']
-test = '{"test":{"row":"values"},"op":"word","values":[{"arg":0}],"as":"string","case":"simple","tokenizer":"uax29","part":"phrase","missing":false}'
+code = 'A search of the words of every value of the event, as free text reads a term: a quoted text is a phrase, words that escaped spaces join stand next to each other, and whether those that other separators join do, or are in one attribute, is open. So is whether `&&` is one of those separators.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
 [[row]]
 of = 'text'
 names = ['wildcard']
-code = 'A pattern of one word matches a word of the message; escaped spaces join words that follow each other. What a pattern with another separator in it matches is open.'
+code = 'A pattern of one word matches a word of the message; escaped spaces join words that follow each other. A wildcard stays in the word that it touches. What it stands for may or may not join a separator beside it, so what `192.168.*` or `*.exe` matches is open, as it is for any other separator.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
@@ -390,14 +410,14 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 [[row]]
 of = 'operator'
 names = ['!']
-code = '`not(settle(p))`; glued inside a term it negates the rest as free text.'
+code = '`not(settle(p))`. What one glued inside a term does is open.'
 status = 'measured'
 source = 'crates/testdata/oracles/datadog/expected.tsv'
 
 [[row]]
 of = 'operator'
 names = ['&&']
-code = '`all` when it stands alone; glued between free words, both words.'
+code = '`all` when it stands alone; glued between free words, both words: whether each side is a search by itself, or both are in one attribute, is open. So is whether it does the same in a value of `*:` or `message:`, or separates words there. A box where words are searched (under `*:` and `message:`, only where the `&&` is written outside quotes) and the term has `**` or `?`, or `*` where a side is more than one word, a negation before it (`-a&&b`, `a!b&&c`), a `-` or a `+` right behind it, or an escaped space on either side: no page says what those find.'
 status = 'measured'
 source = 'crates/testdata/oracles/datadog/expected.tsv'
 
@@ -418,28 +438,28 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 [[row]]
 of = 'operator'
 names = ['>']
-code = 'Greater, as numbers.'
+code = 'Greater, as numbers; see `comparison` for what else it may be.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
 [[row]]
 of = 'operator'
 names = ['>=']
-code = 'Greater or equal, as numbers.'
+code = 'Greater or equal, as numbers; see `comparison` for what else it may be.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
 [[row]]
 of = 'operator'
 names = ['<']
-code = 'Less, as numbers.'
+code = 'Less, as numbers; see `comparison` for what else it may be.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
 [[row]]
 of = 'operator'
 names = ['<=']
-code = 'Less or equal, as numbers.'
+code = 'Less or equal, as numbers; see `comparison` for what else it may be.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
@@ -474,9 +494,9 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 [[row]]
 of = 'attribute'
 names = ['device']
-code = 'The column of that name, compared with its case.'
+code = 'The tag of that name. The letter case of its values is open, as that of every tag.'
 status = 'documented'
-source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
+source = 'https://docs.datadoghq.com/getting_started/tagging/'
 
 [[row]]
 of = 'attribute'

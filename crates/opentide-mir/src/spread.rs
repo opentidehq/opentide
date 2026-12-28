@@ -25,7 +25,7 @@ use crate::scope::Times;
 #[cfg(verus_keep_ghost)]
 use crate::scope::time_of;
 use crate::size::hold_line;
-use crate::table::{Line, same_line};
+use crate::table::Line;
 #[cfg(verus_keep_ghost)]
 use crate::table::{line_of, lines_of, tag_of};
 use crate::value::Value;
@@ -349,7 +349,7 @@ pub(crate) fn expand_row(
             set(&mut row, name.clone(), Value::Int(nth));
         }
         let behind = of.behind.again();
-        out.push(Line { row, behind });
+        out.push(Line::new(row, behind));
         i += 1;
     }
     proof! {
@@ -635,9 +635,10 @@ pub(crate) fn hop_row(
             };
             budget.make(1)?;
             hold_line(budget, of, 1)?;
-            let mut one = same_line(of);
-            set(&mut one.row, names.0.to_owned(), Value::Time(start));
-            set(&mut one.row, names.1.to_owned(), Value::Time(end));
+            let mut row = map_again(&of.row);
+            set(&mut row, names.0.to_owned(), Value::Time(start));
+            set(&mut row, names.1.to_owned(), Value::Time(end));
+            let one = Line::new(row, of.behind.again());
             proof_decl! { let ghost was = out@; }
             out.push(one);
             proof! {
