@@ -1031,7 +1031,7 @@ ts:"-1000"
 
 ## n:9007199254740993.0
 n:9007199254740993.0
-{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,20],"id":"kuery:mapping:n","open":[{"missing":false,"op":"eq","test":{"field":"n"},"values":[{"const":"9007199254740993.0"},{"const":9007199254740992.0,"type":"real"}]},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"n"},"tokenizer":"uax29","values":[{"const":"9007199254740993.0"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,20],"id":"kuery:mapping:n","open":[{"settle":{"truth":{"args":[{"field":"n"},{"const":"9007199254740993.0"}],"box":":","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"n"},"tokenizer":"uax29","values":[{"const":"9007199254740993.0"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
 
 ## n:9223372036854775808
 n:9223372036854775808
@@ -2200,3 +2200,19 @@ message:foo **
 ## a time from now past what a module reads is asked
 event.created < now+100000d
 {"alert":null,"context":["index"],"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,27],"settle":{"truth":{"args":[{"field":"event.created"},{"const":"now+100000d"}],"box":"<","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"kuery/1"}
+
+## a whole number above 2^53 with an exponent is the one its digits write
+process.pid:9007199254740993e0
+{"alert":null,"context":["index"],"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,30],"missing":false,"op":"eq","test":{"field":"process.pid"},"values":[{"const":9007199254740993}]}}},"profile":"kuery/1"}
+
+## a range at an end of 64 bits with a fraction cuts it
+process.pid>=9223372036854775807.5
+{"alert":null,"context":["index"],"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,34],"missing":false,"op":"ge","test":{"field":"process.pid"},"values":[{"const":9223372036854775807}]}}},"profile":"kuery/1"}
+
+## a number a long field may read as another is asked of a field of unknown type
+n:9007199254740993.0
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,20],"id":"kuery:mapping:n","open":[{"settle":{"truth":{"args":[{"field":"n"},{"const":"9007199254740993.0"}],"box":":","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"n"},"tokenizer":"uax29","values":[{"const":"9007199254740993.0"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+
+## a range with such a number is asked of a field of unknown type
+n < 9007199254740993.0
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,22],"settle":{"truth":{"args":[{"field":"n"},{"const":"9007199254740993.0"}],"box":"<","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"kuery/1"}
