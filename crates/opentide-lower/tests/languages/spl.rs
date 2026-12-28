@@ -305,6 +305,36 @@ fn a_window_within_a_condition_is_of_that_search_alone() {
     assert_eq!(text.matches("\"box\":\"latest\"").count(), 1, "{text}");
 }
 
+/// A subsearch whose columns are not all known may set the window too (measured), so one that is
+/// written beside it is a box. One that returns other fields leaves it.
+#[test]
+fn a_window_that_a_subsearch_may_replace_is_a_box() {
+    let boxed = |query: &str| {
+        let lowered = lower(query, &Context::default()).unwrap();
+        assert!(lowered.gave_up.is_none(), "{query}");
+        lowered.module.write().contains("\"box\":\"earliest\"")
+    };
+    for inner in [
+        "| makeresults | eval earliest=\"-3h\" | return earliest",
+        "| makeresults | eval earliest=\"-3h\" | return 1 earliest",
+        "| makeresults | eval earliest=\"-3h\" | table earliest | format",
+        "| makeresults | eval search=\"earliest=-3h\" | table search",
+        "| makeresults | eval x=\"earliest=-3h\" | return $x",
+        "| makeresults | eval x=\"-3h\" | return earliest=x",
+    ] {
+        let query = format!("index=a earliest=-1h [ {inner} ]");
+        assert!(boxed(&query), "{query}");
+    }
+    for query in [
+        "index=a earliest=-1h [ search index=b | return 5 src ]",
+        "index=a earliest=-1h [ search index=b | return src, dest ]",
+        "index=a earliest=-1h [ search index=b | table src ]",
+        "index=a [ search index=b | return $x ]",
+    ] {
+        assert!(!boxed(query), "{query}");
+    }
+}
+
 /// What only Splunk can say of a word of the window, elsewhere than among the terms that set it.
 #[test]
 fn a_word_of_the_window_is_never_a_field() {

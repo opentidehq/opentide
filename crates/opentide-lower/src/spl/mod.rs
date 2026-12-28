@@ -162,8 +162,9 @@ pub struct Lowering<'q> {
     /// first, or under a `NOT` or an `OR`.
     loose: bool,
     /// What sets the window from within the condition being read, as it is written: a term in a
-    /// group or a branch, or a subsearch that gives one.
-    timed: Vec<String>,
+    /// group or a branch, or a subsearch that gives one. Whether it surely does: a subsearch
+    /// whose columns are not all known only may, which matters beside a window that is written.
+    timed: Vec<(String, bool)>,
 }
 
 verus! {

@@ -218,12 +218,33 @@ fn arrival(of: &When) -> Option<bool> {
     }
 }
 
+/// Whether a subsearch ends in a `return` of fields alone, none of them a word of the window or
+/// one whose value is read as a search: `return 5 src, dest`.
+// unproved(pending #5244)
+fn returns_fields(of: &Pipeline) -> bool {
+    of.stages.last().is_some_and(|last| {
+        last.name == "return"
+            && last.given.iter().all(|(name, given)| {
+                name.is_none()
+                    && given.split([' ', ',']).all(|word| {
+                        !word.contains(['$', '=', '"', '`'])
+                            && !matches!(word, "search" | "query")
+                            && !super::read::is_when(word)
+                    })
+            })
+    })
+}
+
 impl Lowering<'_> {
     /// The events in the window that `earliest=` and `latest=` set, for `search` or `tstats`, once
     /// the other terms are read.
     // unproved(pending #5244)
     pub(super) fn window(&mut self, table: Table, times: &[When], tstats: bool) -> Table {
-        let inside = std::mem::take(&mut self.timed);
+        let inside: Vec<String> = std::mem::take(&mut self.timed)
+            .into_iter()
+            .filter(|(_, sure)| *sure || !times.is_empty())
+            .map(|(text, _)| text)
+            .collect();
         let (indexed, times): (Vec<&When>, Vec<&When>) =
             times.iter().partition(|t| t.word.starts_with("_index_"));
         // Of several with one word, the value that is greatest as a text counts, and for `tstats`
@@ -340,7 +361,8 @@ impl Lowering<'_> {
             Asks::Among(among) => {
                 let field = among.field.as_deref();
                 if field.is_some_and(super::read::is_when) {
-                    self.timed.push(self.session.written(of.at.span).to_owned());
+                    self.timed
+                        .push((self.session.written(of.at.span).to_owned(), true));
                 }
                 self.among(among, table)
             }
@@ -492,7 +514,7 @@ impl Lowering<'_> {
             return refused(self);
         };
         if of.is_time {
-            self.timed.push(of.text.clone());
+            self.timed.push((of.text.clone(), true));
             return refused(self);
         }
         let written = match written {
@@ -629,8 +651,8 @@ impl Lowering<'_> {
             .names()
             .iter()
             .any(|n| super::read::is_when(n));
-        if when {
-            self.timed.push(written.to_owned());
+        if when || text || (!inner.closed && !returns_fields(pipeline)) {
+            self.timed.push((written.to_owned(), when));
         }
         if !inner.closed || text || when || names.is_empty() {
             // Its fields are the condition's, and the search does not say them.
