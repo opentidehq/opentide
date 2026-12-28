@@ -2660,3 +2660,23 @@ FROM t | WHERE x < "2024-01-01T00:00:00.123456789Z" | KEEP id
 ## `:` with the text false finds the boolean false
 FROM t | WHERE x : "false" | KEEP id
 {"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[29,36],"input":{"at":[9,26],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,26],"id":"esql:mapping:x","open":[{"missing":false,"op":"eq","test":{"at":[15,16],"field":"x"},"values":[{"at":[19,26],"const":"false"},{"const":false}]},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"at":[15,16],"field":"x"},"tokenizer":"uax29","values":[{"const":"false"}]}],"reason":"The answer depends on the field's type in the index mapping, which the query does not say."}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## EVAL sets @timestamp to a number, which it keeps as the column
+FROM t | EVAL @timestamp = 1 | KEEP id, @timestamp
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[31,50],"input":{"at":[9,28],"input":{"at":[0,6],"name":"t","node":"source"},"node":"map","set":[["@timestamp",{"at":[27,28],"const":1}]]},"keep":["@timestamp","id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## a later WHERE reads the @timestamp that EVAL set
+FROM t | EVAL @timestamp = c | WHERE @timestamp == 1 | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[55,62],"input":{"at":[31,52],"input":{"at":[9,28],"input":{"at":[0,6],"name":"t","node":"source"},"node":"map","set":[["@timestamp",{"at":[27,28],"field":"c"}]]},"node":"filter","where":{"at":[37,52],"elements":"single","missing":"unknown","op":"eq","test":{"at":[37,47],"field":"@timestamp"},"values":[{"at":[51,52],"const":1}]}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## EVAL of null is a column that every row lacks
+FROM t | EVAL n = null | KEEP id, n
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[25,35],"input":{"at":[9,22],"input":{"at":[0,6],"name":"t","node":"source"},"node":"map","set":[["n",{"at":[18,22],"const":null}]]},"keep":["id","n"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## EVAL of null takes a column away from a row that had a value
+FROM t | EVAL x = c | EVAL x = null | KEEP id, x
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[38,48],"input":{"at":[22,35],"input":{"at":[9,19],"input":{"at":[0,6],"name":"t","node":"source"},"node":"map","set":[["x",{"at":[18,19],"field":"c"}]]},"node":"map","set":[["x",{"at":[31,35],"const":null}]]},"keep":["id","x"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## a field of EVAL reads the null that an earlier one set
+FROM t | EVAL n = null, m = n | KEEP id, n, m
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[32,45],"input":{"at":[9,29],"input":{"at":[9,29],"input":{"at":[0,6],"name":"t","node":"source"},"node":"map","set":[["n",{"at":[18,22],"const":null}]]},"node":"map","set":[["m",{"at":[28,29],"field":"n"}]]},"keep":["id","m","n"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
