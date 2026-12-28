@@ -36,6 +36,8 @@ use super::meaning::{Asked, loose, number_type, whole_type};
 #[cfg(verus_keep_ghost)]
 use super::own::constant_in;
 #[cfg(verus_keep_ghost)]
+use super::own::constant_text;
+#[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
 use crate::made::{
@@ -288,7 +290,7 @@ fn compared(
             let cb = constant_in(y0);
             // What each side comes to.
             let a4 = left_out(q, a, ta, tb, eq, ca);
-            let b4 = right_out(q, b, ta, tb, eq, cb, text_known(y0));
+            let b4 = right_out(q, b, ta, tb, eq, cb, (constant_text(y0) is Some));
             lemma_no_brought(q, written@, a, ta, b, tb);
             if brought_of(q, written@, a, ta, b, tb) is None {
                 lemma_anything(w, r2, at, compared_to(q, written@, a, ta, b, tb, cb), written@, q, a, ta, b, tb, cb);
@@ -299,7 +301,7 @@ fn compared(
                 let shaped = shape(how, miss, both, whole, negated);
                 lemma_dressed_keys(r.formal(), third);
                 lemma_sides(w, r2, x4, y4, first, second, third, r.formal(), op, how, miss, both, whole, negated, at, a4, b4);
-                lemma_close(q, written@, a, ta, b, tb, cb, a4, b4, shaped, how, miss, both, whole, negated, x0, y0, ca, text_known(y0));
+                lemma_close(q, written@, a, ta, b, tb, cb, a4, b4, shaped, how, miss, both, whole, negated, x0, y0, ca, (constant_text(y0) is Some));
                 lemma_wider_may_be(w, r2, at, tried(w.env, w.module.tokenizers, shaped, a4, seq![b4]), compared_to(q, written@, a, ta, b, tb, cb));
             }
         }
@@ -317,12 +319,12 @@ fn compared(
         plainly(r.0.formal()),
         right.1 != Type::Real || !(left == Type::Bool || whole_type(left)) ==> r == right,
         right.1 == Type::Real && left == Type::Bool ==> r.1 == Type::Bool,
-        right.1 == Type::Real && whole_type(left) && (has_const(right.0) ==> real_whole(constant_in(right.0))) ==> r.1 == Type::Long,
+        right.1 == Type::Real && whole_type(left) && (has_const(right.0) ==> written_real(right.0) && real_whole(constant_in(right.0))) ==> r.1 == Type::Long,
         forall|q: Asked, w: World, at: Scope, b: Comes|
             q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] worth_any(w, right.0, at, b) ==> {
                 &&& right.1 == Type::Real && left == Type::Bool ==> worth_any(w, r.0, at, conv(q, b, Type::Real, Type::Bool, constant_in(right.0)))
                 &&& right.1 == Type::Real && whole_type(left) && !has_const(right.0) ==> worth_any(w, r.0, at, conv(q, b, Type::Real, Type::Long, constant_in(right.0)))
-                &&& right.1 == Type::Real && whole_type(left) && has_const(right.0) && real_whole(constant_in(right.0)) ==> worth_any(w, r.0, at, just(cut(constant_in(right.0)->0)))
+                &&& right.1 == Type::Real && whole_type(left) && written_real(right.0) && real_whole(constant_in(right.0)) ==> worth_any(w, r.0, at, just(cut(constant_in(right.0)->0)))
             },
 )]
 fn real_read_as(profile: &Profile, left: Type, right: (Term, Type)) -> (Term, Type) {
@@ -345,7 +347,7 @@ fn real_read_as(profile: &Profile, left: Type, right: (Term, Type)) -> (Term, Ty
             let term = Term::constant(whole);
             proof! {
                 assert forall|q: Asked, w: World, at: Scope, b: Comes|
-                    q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] worth_any(w, right, at, b) && has_const(right) && real_whole(constant_in(right))
+                    q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] worth_any(w, right, at, b) && written_real(right) && real_whole(constant_in(right))
                         implies worth_any(w, term, at, just(cut(constant_in(right)->0))) by {
                     assert(value_in(made) == Some(cut(constant_in(right)->0)));
                     lemma_constant_worth_any(w, made, term, at);
@@ -453,8 +455,8 @@ fn year_one() -> Term {
                 &&& !loose(left.1) && loose(right.1) ==> worth_any(w, r.1, at, conv(q, b, right.1, read_beside_of(left.1), constant_in(right.0)))
                 &&& (loose(left.1) && loose(right.1)) || left.1 == right.1 || (number_type(left.1) && number_type(right.1)) ==> worth_any(w, r.1, at, b)
                 &&& left.1 == Type::Str && !equality && !loose(right.1) && right.1 != Type::Str ==> worth_any(w, r.1, at, b)
-                &&& left.1 == Type::Str && equality && right.1 == Type::Guid && text_known(right.0) ==> worth_any(w, r.1, at, b)
-                &&& left.1 == Type::Str && equality && !loose(right.1) && right.1 != Type::Str && !(right.1 == Type::Guid && text_known(right.0))
+                &&& left.1 == Type::Str && equality && right.1 == Type::Guid && (constant_text(right.0) is Some) ==> worth_any(w, r.1, at, b)
+                &&& left.1 == Type::Str && equality && !loose(right.1) && right.1 != Type::Str && !(right.1 == Type::Guid && (constant_text(right.0) is Some))
                         && !real_constant(right.0, right.1)
                         ==> worth_any(w, r.1, at, conv(q, b, right.1, Type::Str, constant_in(right.0)))
                 &&& left.1 != Type::Str && !loose(left.1) && right.1 == Type::Str ==> worth_any(w, r.1, at, conv(q, b, right.1, read_beside_of(left.1), constant_in(right.0)))
@@ -861,68 +863,6 @@ fn folds_simply(c: char) -> bool {
 
 verus! {
 
-// ------------------------------------------------------------------ helpers of convert.rs
-// STUBS: `convert.rs` proves or says these; each contract stands for that one.
-pub(super) assume_specification[ super::convert::beside ](ty: Type) -> (r: Type)
-    returns
-        beside_of(ty),
-;
-
-pub(super) assume_specification<'a>[ super::convert::text_of ](term: &'a Term) -> (r: Option<
-    &'a str,
->)
-    ensures
-        r is Some <==> text_known(*term),
-;
-
-pub(super) assume_specification[ super::convert::cast_constant ](of: &Term, to: Type) -> (r: Option<
-    Constant,
->)
-    ensures
-        to == Type::Long && has_const(*of) && real_whole(constant_in(*of)) ==> (r matches Some(c)
-            && value_in(c) == Some(cut(constant_in(*of)->0))),
-;
-
-pub(super) assume_specification[ super::convert::one_as ](
-    profile: &Profile,
-    term: Term,
-    from: Type,
-    to: Type,
-) -> (r: Term)
-    requires
-        plainly(term.formal()),
-    ensures
-        plainly(r.formal()),
-        forall|q: Asked, w: World, at: Scope, may: Comes|
-            q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] worth_any(
-                w,
-                term,
-                at,
-                may,
-            ) && to == Type::Str && !real_constant(term, from) ==> worth_any(
-                w,
-                r,
-                at,
-                conv(q, may, from, to, constant_in(term)),
-            ),
-;
-
-pub(super) assume_specification[ super::convert::begins ](text: &str, with: &str) -> (r: bool)
-    ensures
-        r == (with@.len() <= text@.len() && text@.take(with@.len() as int) == with@),
-;
-
-pub(super) assume_specification<'a>[ super::convert::texts_of ](term: &'a Term) -> (r: Option<
-    Vec<&'a str>,
->)
-    ensures
-        constant_in(*term) matches Some(Value::Str(s)) ==> (r matches Some(all) && all@.len() == 1
-            && all@[0]@ == s),
-;
-
-pub(super) assume_specification[ super::convert::is_plain_value ](term: &Term) -> bool
-;
-
 // ------------------------------------------------------------------ what the code makes
 /// Whether these are one value, written as this text.
 pub(super) open spec fn one_text(values: Seq<Term>, s: Text) -> bool {
@@ -1210,12 +1150,14 @@ pub(super) open spec fn has_const(of: Term) -> bool {
     get(of.formal(), "const"@) is Some
 }
 
-/// Whether a term is a constant text, as `text_of` reads it.
-pub(super) uninterp spec fn text_known(of: Term) -> bool;
-
 /// A real number without its fraction.
 pub(super) open spec fn cut(v: Value) -> Value {
     cast(v, Kind::Int, None, Fraction::Cut)
+}
+
+/// Whether a term writes a real number as its constant.
+pub(super) open spec fn written_real(of: Term) -> bool {
+    get(of.formal(), "const"@) matches Some(formal::Json::Real(_))
 }
 
 /// Whether a constant is a real with a whole number.
@@ -1376,11 +1318,11 @@ pub(super) open spec fn said_of(
     ) is None
     &&& tb == Type::Bool && number_type(ta) ==> !(cb matches Some(Value::Real(_)))
     &&& !loose(ta) && loose(tb) && !eq && cb is Some ==> read_constant(tb, ta, cb->0) is None
-    &&& eq && tb == Type::Real && whole_type(ta) && has_const(right) ==> real_whole(cb)
-    &&& eq && ta == Type::Str && !loose(tb) && tb != Type::Str && !(tb == Type::Guid && text_known(
-        right,
-    )) ==> !real_constant(right, tb)
-    &&& eq && ta == Type::Str && tb == Type::Guid && text_known(right) ==> !may_miss(
+    &&& eq && tb == Type::Real && whole_type(ta) && has_const(right) ==> written_real(right)
+        && real_whole(cb)
+    &&& eq && ta == Type::Str && !loose(tb) && tb != Type::Str && !(tb == Type::Guid && (
+    constant_text(right) is Some)) ==> !real_constant(right, tb)
+    &&& eq && ta == Type::Str && tb == Type::Guid && (constant_text(right) is Some) ==> !may_miss(
         b,
     )
     // What the sides come to.
@@ -1708,7 +1650,7 @@ proof fn lemma_close(
     requires
         ca == constant_in(x0),
         cb == constant_in(y0),
-        text == text_known(y0),
+        text == (constant_text(y0) is Some),
         equality(written) <==> how is Eq,
         equality(written) || order_op(written) == Some(how),
         how is Eq || how is Lt || how is Le || how is Gt || how is Ge,
@@ -1851,7 +1793,7 @@ proof fn lemma_covered(
     requires
         ca == constant_in(x0),
         cb == constant_in(y0),
-        text == text_known(y0),
+        text == (constant_text(y0) is Some),
         said_of(q, written, a, ta, b, tb, x0, y0),
         brought_of(q, written, a, ta, b, tb) is Some,
         left_out(q, a, ta, tb, equality(written), ca)(fa),

@@ -57,6 +57,30 @@ pub(super) open spec fn constant_in(of: Term) -> Option<Value> {
     }
 }
 
+// ------------------------------------------------------------------ constants
+/// The text that a term writes as a constant, without a type.
+pub(in crate::kql) open spec fn constant_text(of: Term) -> Option<Text> {
+    match (get(of.formal(), "const"@), get(of.formal(), "type"@)) {
+        (Some(formal::Json::Str(s)), Some(formal::Json::Str(_))) => None,
+        (Some(formal::Json::Str(s)), _) => Some(s),
+        _ => None,
+    }
+}
+
+/// The whole number that a term writes as a constant. One that 64 bits do not
+/// hold is none.
+pub(in crate::kql) open spec fn constant_int(of: Term) -> Option<int> {
+    match (get(of.formal(), "const"@), get(of.formal(), "type"@), of.const_member()) {
+        (Some(formal::Json::Int(n)), Some(formal::Json::Str(_)), _) => None,
+        (Some(formal::Json::Int(n)), _, Some(v)) => if v.kind is Int {
+            Some(n)
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
 /// The keys of a constant.
 spec fn keys_of() -> Seq<Text> {
     seq!["const"@, "type"@, "from"@]

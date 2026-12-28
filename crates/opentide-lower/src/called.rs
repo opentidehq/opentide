@@ -450,7 +450,14 @@ proof fn lemma_last_function(
 {
     reveal(function);
     let items = listed(texts(of));
+    assert(items.len() == of.len());
     assert(items[items.len() - 1] == Value::Str(of.last()));
+    assert(one(args[1]) == Value::Int(-1));
+    assert(opentide_semantics::number::whole(args[1]) == Some(-1int));
+    assert(opentide_semantics::function::get(args[0], args[1]) == Value::Str(of.last()));
+    assert(function(e, means::Function::Get, args, inner) == Ok::<Value, Stop>(
+        opentide_semantics::function::get(args[0], args[1]),
+    ));
 }
 
 /// And of none.

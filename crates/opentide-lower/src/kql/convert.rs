@@ -4,38 +4,64 @@
 //! Verus: pending #5243
 
 use opentide_core::duration::decimal_of;
-use opentide_mir::Kind as Is;
+#[cfg(verus_keep_ghost)]
+use opentide_mir::json;
+use opentide_mir::{Kind as Is, Value as Held, cast};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::form;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::fold;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Value;
+use opentide_semantics::words::{Fraction, Kind};
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::*;
+#[cfg(verus_keep_ghost)]
+use vstd::utf8::*;
 
+#[cfg(verus_keep_ghost)]
+use super::compared::{beside_of, conv, cut, real_constant, real_whole, written_real};
 use super::literal;
 #[cfg(verus_keep_ghost)]
 use super::meaning::Asked;
 #[cfg(verus_keep_ghost)]
 use super::meaning::values::{as_written, asks, converted as value_converted, counted};
 #[cfg(verus_keep_ghost)]
-use super::own::constant_in;
-use super::rows::{given, made, of_row};
+use super::meaning::{loose, number_type, whole_type};
 #[cfg(verus_keep_ghost)]
-use super::texts::reads::{constant_int, constant_text};
+use super::own::{constant_in, constant_int, constant_text};
+use super::rows::{given, made, of_row};
 use super::types::Type;
+use crate::exabeam::glyphs;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{
     Agg, Aggregate, Argument, Boxed, Constant, Json, Op, Plan, Predicate, Term, Why, list, under,
 };
 #[cfg(verus_keep_ghost)]
-use crate::made::plainly;
+use crate::made::{plainly, says_term};
 use crate::profile::Profile;
 #[cfg(verus_keep_ghost)]
-use crate::told::outcomes::{Comes, worth_any};
+use crate::told::outcomes::drafts::{
+    argument_worth, lemma_boxed_worth_any, lemma_plain_worth_any, unknown_box,
+};
+#[cfg(verus_keep_ghost)]
+use crate::told::outcomes::{Comes, just, worth_any};
+#[cfg(verus_keep_ghost)]
+use crate::told::value_in;
 use crate::words::{Case, Truth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::Case as FoldCase;
@@ -63,13 +89,38 @@ pub(super) fn numbered(of: &str, number: usize) -> String {
 }
 
 /// Whether a text begins with another.
+#[verus_spec(r =>
+    ensures
+        r == (with@.len() <= text@.len() && text@.take(with@.len() as int) == with@),
+)]
 pub(super) fn begins(text: &str, with: &str) -> bool {
-    text.starts_with(with)
+    glyphs::starts(text, with)
 }
 
 /// Whether a text ends with another.
+// unproved(no-promise): a sign of where to look, which no contract reads
+#[verus_verify]
 pub(super) fn ends(text: &str, with: &str) -> bool {
-    text.ends_with(with)
+    let (all, own) = (glyphs::characters(text), glyphs::characters(with));
+    if all.len() < own.len() {
+        return false;
+    }
+    let from = all.len() - own.len();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from + own@.len() == all@.len(),
+            all@.len() <= usize::MAX,
+            i <= own@.len(),
+        decreases own@.len() - i,
+    ))]
+    while i < own.len() {
+        if all[from + i] != own[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 /// A whole number as a text.
@@ -88,20 +139,21 @@ fn parsed_long(text: &str) -> Option<i64> {
 }
 
 /// A text with the letters of ASCII in lower case.
-// STUB: for the steps' proof (kql/calls.rs, kql/texts.rs); proved with convert.rs.
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         r@ == fold(FoldCase::Ascii, text@),
 )]
 pub(super) fn lowercased(text: &str) -> String {
-    text.to_ascii_lowercase()
+    glyphs::lower(text)
 }
 
 /// The bits of a real number with the other sign.
 fn negated_bits(bits: u64) -> f64 {
     -f64::from_bits(bits)
 }
+
+/// The greatest number up to which a real holds every whole one.
+const EVERY_WHOLE: i64 = 1 << 53;
 
 /// A value as another type, as the profile's row of the pair says.
 // STUB: proved in convert.rs's own branch; this contract stands.
@@ -119,11 +171,20 @@ pub(super) fn converted(profile: &Profile, term: Term, from: Type, to: Type) -> 
     if from.is(to) || matches!(to, Type::Unknown | Type::Dyn) {
         return term;
     }
+    // A real that is a constant is written as one, `5.0`: its text says so. A
+    // real does not hold every larger whole number, which stays as it is.
+    if from.is_whole()
+        && matches!(to, Type::Real)
+        && let Some(whole) = whole_of(&term)
+        && (-EVERY_WHOLE..=EVERY_WHOLE).contains(&whole)
+    {
+        return Term::constant(Constant::Real(real_from(whole)));
+    }
     // A module's number is whole or not by itself.
     if from.is_whole() && matches!(to, Type::Long | Type::Real) {
         return term;
     }
-    if let Some(made) = constant_as(&term, to) {
+    if let Some(made) = constant_as(&term, from, to) {
         return Term::constant(made);
     }
     let from = if from.is_loose() { Type::Dyn } else { from };
@@ -131,15 +192,16 @@ pub(super) fn converted(profile: &Profile, term: Term, from: Type, to: Type) -> 
     made(profile, "conversion", &name, vec![given(term)])
 }
 
+// unproved(pending #5243)
 /// A constant as a constant of another type, where that can be told here.
-fn constant_as(term: &Term, to: Type) -> Option<Constant> {
+fn constant_as(term: &Term, from: Type, to: Type) -> Option<Constant> {
     match term.as_constant() {
         Some((value, None)) => match &value.kind {
             Is::Null if matches!(to, Type::Str) => Some(Constant::Text(String::new())),
             Is::Null => Some(Constant::Missing),
             Is::Str(text) => text_as(text, to),
             Is::Int(n) if matches!(to, Type::Str) => Some(Constant::Text(written_whole(*n))),
-            Is::Bool(b) if matches!(to, Type::Str) => Some(Constant::Text(bool_text(*b))),
+            Is::Bool(b) if matches!(to, Type::Str) => Some(Constant::Text(bool_text(*b, from))),
             _ => None,
         },
         _ => None,
@@ -205,18 +267,25 @@ fn bool_of(text: &str) -> Option<bool> {
     }
 }
 
-/// A `bool` as KQL writes it as a text.
-fn bool_text(of: bool) -> String {
-    if of {
-        "True".to_owned()
-    } else {
-        "False".to_owned()
-    }
+/// A `bool` as KQL writes it as a text: `True` of the type `bool`, `true` in
+/// a `dynamic`.
+fn bool_text(of: bool, from: Type) -> String {
+    let text = match (of, from.is_loose()) {
+        (true, false) => "True",
+        (false, false) => "False",
+        (true, true) => "true",
+        (false, true) => "false",
+    };
+    text.to_owned()
 }
 
 /// Whether a value of one type has to be converted to stand beside one of
 /// another: one of several types stays, and a whole number is a number of
 /// either kind.
+#[verus_spec(r =>
+    ensures
+        r == !(loose(from) || from == to || whole_type(from) && number_type(to)),
+)]
 pub(super) fn converts(from: Type, to: Type) -> bool {
     !(from.is_loose() || from.is(to) || from.is_whole() && to.is_number())
 }
@@ -272,20 +341,43 @@ fn elements_of_list(profile: &Profile, of: &Term, to: Type) -> Option<Vec<Term>>
     changed.then_some(elements)
 }
 
+// unproved(pending #5243)
 /// An element of a constant list as a value of a type; `None` where it stays.
 fn element_as(profile: &Profile, of: &Json, to: Type) -> Option<Term> {
     let (term, from) = match &of.kind {
         Is::Str(text) => (Term::text(text), Type::Str),
         Is::Int(n) => (Term::constant(Constant::Int(*n)), Type::Long),
         Is::Bool(b) => (Term::constant(Constant::Bool(*b)), Type::Bool),
-        Is::Real(bits) => (Term::constant(Constant::Real(real_of(*bits))), Type::Real),
+        Is::Real(bits) => (
+            Term::constant(Constant::Real(f64::from_bits(*bits))),
+            Type::Real,
+        ),
         _ => return None,
     };
     converts(from, to).then(|| one_as(profile, term, from, to))
 }
 
 /// A value of a list as one of a type: a constant where that can be told here.
-// unproved(pending #5243)
+// STUB: proved against the meaning when that has what Kusto answers.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    requires
+        plainly(term.formal()),
+    ensures
+        plainly(r.formal()),
+        forall|q: Asked, w: World, at: Scope, may: Comes|
+            q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] worth_any(
+                w,
+                term,
+                at,
+                may,
+            ) && to == Type::Str && !real_constant(term, from) ==> worth_any(
+                w,
+                r,
+                at,
+                conv(q, may, from, to, constant_in(term)),
+            ),
+)]
 pub(super) fn one_as(profile: &Profile, term: Term, from: Type, to: Type) -> Term {
     // A whole constant typed as a real, `toreal(5)`, is written as one: `5.0`.
     let term = match (from, to, whole_of(&term)) {
@@ -307,8 +399,13 @@ pub(super) fn one_as(profile: &Profile, term: Term, from: Type, to: Type) -> Ter
 
 /// The constant that a number or a `bool` is as another type, where the row of
 /// the pair would write an expression.
-// unproved(pending #5243)
+#[verus_spec(r =>
+    ensures
+        to == Type::Long && written_real(*of) && real_whole(constant_in(*of)) ==> (r matches Some(c)
+            && value_in(c) == Some(cut(constant_in(*of)->0))),
+)]
 pub(super) fn cast_constant(of: &Term, to: Type) -> Option<Constant> {
+    proof! { reveal(form::constant); }
     // A time and a duration are texts in a constant, which nothing here casts.
     let (value, _) = of.as_constant()?;
     match (&value.kind, to) {
@@ -317,16 +414,21 @@ pub(super) fn cast_constant(of: &Term, to: Type) -> Option<Constant> {
         (Is::Real(bits), Type::Int) => Some(Constant::Int(whole_part(*bits)?)),
         (Is::Real(bits), Type::Long) => Some(Constant::Int(long_part(*bits)?)),
         // The fraction is cut first, which `tobool` does not do.
-        (Is::Real(bits), Type::Bool) => Some(Constant::Bool(real_of(*bits).abs() >= 1.0)),
+        (Is::Real(bits), Type::Bool) => Some(Constant::Bool(at_least_one(*bits))),
         (Is::Bool(b), Type::Int | Type::Long | Type::Real) => Some(Constant::Int(i64::from(*b))),
         (Is::Int(n), Type::Bool) => Some(Constant::Bool(*n != 0)),
         _ => None,
     }
 }
 
-/// The number that bits are.
-fn real_of(bits: u64) -> f64 {
-    f64::from_bits(bits)
+/// Whether a real number is 1 or more, or -1 or less.
+// unproved(no-promise): which constant it is, no contract says
+#[verus_verify]
+const fn at_least_one(bits: u64) -> bool {
+    // Without its sign a double's bits are in the order of its size, and those
+    // above infinity's are no number.
+    let size = bits & 0x7fff_ffff_ffff_ffff;
+    0x3ff0_0000_0000_0000 <= size && size <= 0x7ff0_0000_0000_0000
 }
 
 /// A whole number as the nearest real.
@@ -340,36 +442,39 @@ fn real_from(whole: i64) -> f64 {
 }
 
 /// A real number without its fraction, as far as the row `real::long` casts one.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "cutting the fraction is the conversion, and the bounds hold the rest"
+#[verus_spec(r =>
+    ensures
+        r matches Some(n) ==> cut(Value::Real(bits)) == Value::Int(n as int),
+        r is None ==> !(cut(Value::Real(bits)) is Int),
 )]
-// unproved(pending #5243)
 fn long_part(bits: u64) -> Option<i64> {
-    let of = real_of(bits);
-    let fits = (-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&of);
-    fits.then_some(of as i64)
+    match cast(&Held::Real(bits), Kind::Int, None, Fraction::Cut) {
+        Held::Int(n) => Some(n),
+        _ => None,
+    }
 }
 
 /// A real number without its fraction, as far as the row `real::int` casts one.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "cutting the fraction is the conversion, and the bounds hold the rest"
-)]
+#[verus_verify]
 fn whole_part(bits: u64) -> Option<i64> {
-    let of = real_of(bits);
-    let fits = of > -2_147_483_649.0 && of < 2_147_483_648.0;
-    fits.then_some(of as i64)
+    let n = long_part(bits)?;
+    match i32::try_from(n) {
+        Ok(_) => Some(n),
+        Err(_) => None,
+    }
 }
 
 /// A real number as KQL writes it as a text, where Rust is known to write it the
 /// same: a smaller one has an exponent in KQL, and of a larger one it is not known.
+// unproved(library): `format!` writes the digits
+#[verus_verify(external_body)]
 fn real_text(bits: u64) -> Option<String> {
-    let of = real_of(bits);
+    let of = f64::from_bits(bits);
     let plain = of == 0.0 || (1e-4..1e15).contains(&of.abs());
     plain.then(|| format!("{of:?}"))
 }
 
+// unproved(pending #5243)
 /// Adds the converted elements of a list: one constant list where they all are
 /// constants, else each a value.
 fn put_list(elements: Vec<Term>, to: Type, out: &mut Vec<(Term, Type)>) {
@@ -392,10 +497,10 @@ fn put_list(elements: Vec<Term>, to: Type, out: &mut Vec<(Term, Type)>) {
     }
 }
 
+// unproved(pending #5243)
 /// Whether a value of a list matches nothing and is left out: a null beside a
 /// text, and beside a guid a text that is none. A null written beside a guid
 /// stays: it leaves `!in` unknown.
-// unproved(pending #5243)
 fn is_left_out(of: &Json, to: Type) -> bool {
     match &of.kind {
         Is::Null => matches!(to, Type::Str),
@@ -414,27 +519,104 @@ fn is_dropped(of: &Term, to: Type) -> bool {
 }
 
 /// [`has_null`] of values with their types.
+#[verus_spec(r =>
+    ensures
+        r == exists|i: int| 0 <= i < values@.len() && null_in((#[trigger] values@[i]).0),
+)]
 pub(super) fn has_null_among(values: &[(Term, Type)]) -> bool {
-    values.iter().any(|(value, _)| holds_null(value))
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= values@.len(),
+            forall|k: int| 0 <= k < i ==> !null_in((#[trigger] values@[k]).0),
+        decreases values@.len() - i,
+    ))]
+    while i < values.len() {
+        if holds_null(&values[i].0) {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 /// Whether a value of a list, or an element of a constant one, is null.
+#[verus_spec(r =>
+    ensures
+        r == exists|i: int| 0 <= i < values@.len() && null_in(#[trigger] values@[i]),
+)]
 pub(super) fn has_null(values: &[Term]) -> bool {
-    values.iter().any(holds_null)
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= values@.len(),
+            forall|k: int| 0 <= k < i ==> !null_in(#[trigger] values@[k]),
+        decreases values@.len() - i,
+    ))]
+    while i < values.len() {
+        if holds_null(&values[i]) {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
+verus! {
+
+/// Whether a term is written as the constant null, or as a constant list with
+/// one in it.
+pub(super) open spec fn null_in(of: Term) -> bool {
+    &&& !(get(of.formal(), "type"@) matches Some(formal::Json::Str(_)))
+    &&& get(of.formal(), "const"@) matches Some(j) && (j is Null || (j matches formal::Json::List(
+        all,
+    ) && exists|k: int| 0 <= k < all.len() && (#[trigger] all[k]) is Null))
+}
+
+} // verus!
+
 /// Whether a term is the constant null or a constant list with one in it.
+#[verus_spec(r =>
+    ensures
+        r == null_in(*of),
+)]
 fn holds_null(of: &Term) -> bool {
     let Some((value, None)) = of.as_constant() else {
         return false;
     };
+    proof! { crate::made::lemma_json(*value); }
     match &value.kind {
         Is::Null => true,
-        Is::List(all) => all.iter().any(|one| matches!(one.kind, Is::Null)),
+        Is::List(all) => {
+            proof_decl! { let ghost written = json(*value)->List_0; }
+            let mut i = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i <= all@.len(),
+                    written.len() == all@.len(),
+                    json(*value) == formal::Json::List(written),
+                    get(of.formal(), "const"@) == Some(json(*value)),
+                    !(get(of.formal(), "type"@) matches Some(formal::Json::Str(_))),
+                    forall|k: int| 0 <= k < all@.len() ==> #[trigger] written[k] == json(all@[k]),
+                    forall|k: int| 0 <= k < i ==> !((#[trigger] written[k]) is Null),
+                decreases all@.len() - i,
+            ))]
+            while i < all.len() {
+                if matches!(all[i].kind, Is::Null) {
+                    proof! { assert(written[i as int] is Null); }
+                    return true;
+                }
+                proof! { assert(written[i as int] == json(all@[i as int])); }
+                i += 1;
+            }
+            false
+        }
         _ => false,
     }
 }
 
+// unproved(pending #5243): the meaning gives `-i` of an `int` column its
+// own type, and Kusto a `long`
 /// `-x`.
 pub(super) fn negative(profile: &Profile, term: Term, ty: Type) -> (Term, Type) {
     if let Some(minus) = minus_of(&term) {
@@ -442,6 +624,9 @@ pub(super) fn negative(profile: &Profile, term: Term, ty: Type) -> (Term, Type) 
     }
     let (term, ty) = if ty.is_loose() {
         (converted(profile, term, ty, Type::Real), Type::Real)
+    } else if matches!(ty, Type::Int) {
+        // Of an `int` that is no constant, a `long`.
+        (term, Type::Long)
     } else {
         (term, ty)
     };
@@ -449,6 +634,7 @@ pub(super) fn negative(profile: &Profile, term: Term, ty: Type) -> (Term, Type) 
     (Term::call("multiply", vec![term, minus_one]), ty)
 }
 
+// unproved(pending #5243)
 /// A constant number with the other sign, where there is one.
 fn minus_of(term: &Term) -> Option<Constant> {
     match term.as_constant() {
@@ -461,6 +647,7 @@ fn minus_of(term: &Term) -> Option<Constant> {
     }
 }
 
+// unproved(pending #5243)
 /// The test that a term of a `bool` is, negated where asked.
 pub(super) fn negated_test(made: Term, negated: bool) -> Predicate {
     let test = match under(made.draft(), "bool") {
@@ -471,6 +658,11 @@ pub(super) fn negated_test(made: Term, negated: bool) -> Predicate {
 }
 
 /// The text a value is, where it is one.
+#[verus_spec(r =>
+    ensures
+        r matches Some(t) ==> json(*of) == formal::Json::Str(t@),
+        r is None ==> !(of.kind is Str),
+)]
 pub(super) fn as_text(of: &Json) -> Option<&str> {
     match &of.kind {
         Is::Str(text) => Some(text),
@@ -479,8 +671,6 @@ pub(super) fn as_text(of: &Json) -> Option<&str> {
 }
 
 /// The constant text of a term, where it is one.
-// STUB: for the steps' proof (kql/calls.rs, kql/texts.rs); proved with convert.rs.
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         r matches Some(t) ==> constant_text(*term) == Some(t@),
@@ -494,8 +684,6 @@ pub(super) fn text_of(term: &Term) -> Option<&str> {
 }
 
 /// The whole number a term is, where it is one.
-// STUB: for the steps' proof (kql/calls.rs, kql/texts.rs); proved with convert.rs.
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         r matches Some(n) ==> constant_int(*term) == Some(n as int),
@@ -512,15 +700,28 @@ pub(super) fn whole_of(term: &Term) -> Option<i64> {
 }
 
 /// The texts of a constant that is a text or a list of texts alone.
+#[verus_spec(r =>
+    ensures
+        constant_in(*term) matches Some(Value::Str(s)) ==> (r matches Some(all) && all@.len() == 1
+            && all@[0]@ == s),
+)]
 pub(super) fn texts_of(term: &Term) -> Option<Vec<&str>> {
+    proof! { reveal(form::constant); }
     let (value, None) = term.as_constant()? else {
         return None;
     };
     match &value.kind {
-        Is::Str(text) => Some(vec![text]),
+        Is::Str(text) => Some(vec![text.as_str()]),
         Is::List(all) => {
+            proof! { crate::made::lemma_json(*value); }
             let mut texts = Vec::with_capacity(all.len());
             let mut i = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i <= all@.len(),
+                    !(constant_in(*term) matches Some(Value::Str(_))),
+                decreases all@.len() - i,
+            ))]
             while i < all.len() {
                 texts.push(as_text(&all[i])?);
                 i += 1;
@@ -533,6 +734,7 @@ pub(super) fn texts_of(term: &Term) -> Option<Vec<&str>> {
 
 /// Whether a term is a column, a constant or the whole row, and so holds
 /// nothing else of the query.
+#[verus_verify]
 pub(super) fn is_plain_value(term: &Term) -> bool {
     under(term.draft(), "field").is_some()
         || under(term.draft(), "const").is_some()
@@ -540,6 +742,10 @@ pub(super) fn is_plain_value(term: &Term) -> bool {
 }
 
 /// Whether a term is the whole row, `*`.
+#[verus_spec(r =>
+    ensures
+        r == (get(term.formal(), "row"@) is Some),
+)]
 pub(super) fn on_row(term: &Term) -> bool {
     under(term.draft(), "row").is_some()
 }
@@ -551,6 +757,8 @@ pub(super) fn member(of: Term, name: Term) -> Term {
     Term::call("get", vec![Term::call("least", vec![of]), name])
 }
 
+// unproved(pending #5243): a row of the profile reads it, which the
+// meaning of `a[b]` does not allow
 /// The element of a list with a number. A column that has a list of one reads as
 /// its element, so a call that is of a list makes it one again; no module can tell
 /// the two, and an array is what a query means that asks for its first element.
@@ -568,6 +776,7 @@ pub(super) fn nth(profile: &Profile, of: Term, number: Term) -> Term {
     }
 }
 
+// unproved(pending #5243)
 /// The list of one value. What a row wrote once is already the first of a list of
 /// one ([`crate::fill::once`]), and that list is taken as it is.
 fn in_a_list(of: Term) -> Term {
@@ -635,6 +844,7 @@ pub(super) fn element(profile: &Profile, object: Term, index: (Term, Type)) -> T
     }
 }
 
+// unproved(pending #5243)
 /// A column as the values of a list: converted where its type is another than
 /// the tested value's. A null stays none, also as a text.
 pub(super) fn column(profile: &Profile, name: &str, ty: Type, to: Option<Type>) -> (Term, Type) {
@@ -662,6 +872,7 @@ pub(super) fn whole_list(of: Term) -> Term {
     Term::call("slice", vec![of, Term::constant(Constant::Int(0))])
 }
 
+// unproved(pending #5243)
 /// The elements that `mv-apply` makes rows of: a list's, and of a bag one for each
 /// of its keys, none for an empty one. A column's bag may be a list of one that
 /// holds it, which is what a query of an event's arrays means: it is one element.
@@ -689,6 +900,7 @@ pub(super) fn elements_of(of: Term) -> Term {
     Term::choose(vec![(is_list, of), (empty, none)], Some(entries))
 }
 
+// unproved(pending #5243)
 /// Whether a list of one is told from its element: what makes a list or takes a
 /// part of a value gives it as it is, and a column does not.
 pub(super) fn is_exact(of: &Json) -> bool {
@@ -776,17 +988,64 @@ fn calls(of: &Json, name: &str) -> bool {
     }
 }
 
+verus! {
+
+/// A term that is read as a text comes to it.
+proof fn lemma_plain_text(w: World, of: Term, at: Scope, text: Text)
+    requires
+        forall|x: means::Term| #[trigger]
+            says_term(of.formal(), x) ==> x == means::Term::Const(Value::Str(text)),
+    ensures
+        worth_any(w, of, at, just(Value::Str(text))),
+{
+    lemma_plain_worth_any(w, of, means::Term::Const(Value::Str(text)), at);
+}
+
+} // verus!
+
 /// What reads a parameter of the query that has no value.
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        forall|w: World, at: Scope| #[trigger]
+            worth_any(
+                w,
+                r,
+                at,
+                unknown_box(w.env, "a parameter of the query"@, seq![just(Value::Str(name@))]),
+            ),
+)]
 pub(super) fn unset(name: &str) -> Term {
-    let name = vec![Argument::Of(Term::text(name))];
-    Term::boxed(Boxed::new(
+    let text = Term::text(name);
+    proof_decl! { let ghost written = text; }
+    let of = Boxed::new(
         "a parameter of the query",
         Why::Unresolved,
-        name,
-    ))
+        vec![Argument::Of(text)],
+    );
+    let r = Term::boxed(of);
+    proof! {
+        assert forall|w: World, at: Scope| #[trigger]
+            worth_any(
+                w,
+                r,
+                at,
+                unknown_box(w.env, "a parameter of the query"@, seq![just(Value::Str(name@))]),
+            ) by {
+            let args = seq![just(Value::Str(name@))];
+            lemma_plain_text(w, written, at, name@);
+            assert(argument_worth(w, of.args@[0], at, args[0]));
+            lemma_boxed_worth_any(w, r, of, at, args);
+        }
+    }
+    r
 }
 
 /// What a dynamic value is converted to beside a value of a type.
+#[verus_spec(r =>
+    returns
+        beside_of(ty),
+)]
 pub(super) const fn beside(ty: Type) -> Type {
     match ty {
         Type::Int => Type::Long,
@@ -803,6 +1062,7 @@ fn suffix_of(name: &str) -> Option<&str> {
     }
 }
 
+// unproved(pending #5243)
 /// A custom table's column says its type in its name.
 pub(super) fn custom(name: &str) -> Type {
     if let Some(suffix) = suffix_of(name) {
@@ -838,15 +1098,51 @@ pub(super) fn one_row() -> Plan {
 }
 
 /// A pattern without the `(?i)` before it.
-// STUB: for the steps' proof (kql/calls.rs, kql/texts.rs); proved with convert.rs.
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         r matches Some(rest) ==> pattern@ == "(?i)"@ + rest@,
         r is None ==> !(exists|rest: Text| pattern@ == #[trigger] ("(?i)"@ + rest)),
 )]
 pub(super) fn without_flag(pattern: &str) -> Option<&str> {
-    pattern.strip_prefix("(?i)")
+    proof! { reveal_strlit("(?i)"); }
+    if !begins(pattern, "(?i)") {
+        proof! {
+            assert forall|rest: Text| pattern@ != #[trigger] ("(?i)"@ + rest) by {
+                assert(("(?i)"@ + rest).take(4) =~= "(?i)"@);
+            }
+        }
+        return None;
+    }
+    proof_decl! {
+        let ghost flag = "(?i)"@;
+        let ghost tail = pattern@.skip(4);
+    }
+    proof! {
+        assert(pattern@ =~= flag + tail);
+        encode_utf8_concat(flag, tail);
+        assert(is_ascii_chars(flag));
+        is_ascii_chars_encode_utf8(flag);
+        assert(encode_utf8(flag).len() == 4);
+        encode_utf8_valid_utf8(pattern@);
+        encode_utf8_valid_utf8(tail);
+        if tail.len() == 0 {
+            assert(encode_utf8(tail).len() == 0) by { reveal_with_fuel(encode_utf8, 2); }
+            is_char_boundary_start_end_of_seq(pattern.spec_bytes());
+        } else {
+            is_char_boundary_start_end_of_seq(encode_utf8(tail));
+            is_char_boundary_iff_not_is_continuation_byte(encode_utf8(tail), 0);
+            assert(encode_utf8(tail).len() > 0) by { reveal_with_fuel(encode_utf8, 2); }
+            assert(pattern.spec_bytes()[4] == encode_utf8(tail)[0]);
+            is_char_boundary_iff_not_is_continuation_byte(pattern.spec_bytes(), 4);
+        }
+    }
+    let (_, rest) = pattern.split_at(4);
+    proof! {
+        assert(rest.spec_bytes() =~= encode_utf8(tail));
+        encode_utf8_decode_utf8(rest@);
+        encode_utf8_decode_utf8(tail);
+    }
+    Some(rest)
 }
 
 #[cfg(test)]

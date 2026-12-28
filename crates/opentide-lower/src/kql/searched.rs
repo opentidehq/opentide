@@ -851,27 +851,6 @@ fn pattern(
 
 verus! {
 
-// ------------------------------------------------------------------ helpers of convert.rs
-// STUBS: `convert.rs` proves or says these; each contract stands for that one.
-pub(super) assume_specification[ super::convert::on_row ](term: &Term) -> (r: bool)
-    ensures
-        r == (get(term.formal(), "row"@) is Some),
-;
-
-pub(super) assume_specification[ super::convert::ends ](text: &str, with: &str) -> bool
-;
-
-pub(super) assume_specification<'a>[ super::convert::without_flag ](pattern: &'a str) -> Option<
-    &'a str,
->
-;
-
-// STUB of `literal.rs`: nothing is claimed of it.
-pub(super) assume_specification[ super::literal::searched ](text: &str) -> Option<
-    crate::form::Constant,
->
-;
-
 // ------------------------------------------------------------------ names
 /// The operator that a name is, without what negates it.
 pub(super) open spec fn op_named(plain: Text) -> Option<TextOp> {

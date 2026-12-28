@@ -7,6 +7,9 @@ use opentide_kql::ast::{DynamicLiteral, JsonValue, Literal};
 use opentide_kql::{SyntaxKind, SyntaxToken, string_token_value};
 use opentide_mir::Kind as Is;
 use opentide_parse::ast::AstNode as _;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::verus_spec;
+use vstd::prelude::verus_verify;
 
 use super::types::Type;
 use crate::form::{Constant, Duration, Json, boolean, int, list, object, text};
@@ -60,6 +63,8 @@ fn number(written: &str) -> Option<(Constant, Type)> {
 /// whole number, `0.5`, `.5` and `5e-1` one with a fraction. `4625.0` and `4625e0`
 /// find a `real` and no whole number, which one test of the row can't tell apart,
 /// so they are none.
+// unproved(pending #5243)
+#[verus_verify(external_body)]
 pub(super) fn searched(text: &str) -> Option<Constant> {
     let text = text.trim_matches(|c: char| c.is_ascii_whitespace());
     if text.starts_with("0x") || text.starts_with("0X") {
