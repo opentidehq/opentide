@@ -40,7 +40,7 @@ use crate::cast::as_kind;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
-use crate::made::{each, put_in, says_term};
+use crate::made::{each, plainly, put_in, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::told::{gives, lemma_constant_worth, lemma_plain_gives, lemma_text_worth, worth};
 
@@ -1363,11 +1363,41 @@ fn again(of: &Read) -> Read {
     }
 }
 
-/// A macro nobody gave: a box over `args`, and what the call gives it.
-// unproved(pending #5244)
+/// A macro nobody gave: a box of its name between backticks, over `args` and what the
+/// call gives it.
+#[verus_spec(r =>
+    ensures
+        r.name@ == "`"@ + of.name@ + "`"@,
+        r.args@.len() == args@.len() + if of.given is Some {
+            1int
+        } else {
+            0int
+        },
+        forall|k: int| 0 <= k < args@.len() ==> #[trigger] r.args@[k] == args@[k],
+        of.given matches Some(given) ==> (r.args@.last() matches Argument::Of(t) && plainly(
+            t.formal(),
+        ) && forall|w: World, s: Scope|
+            #[trigger] worth(w, t, s, Value::Str(given@))),
+)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(
+        clippy::single_char_add_str,
+        reason = "a text is added, which has a contract"
+    )
+)]
 pub(super) fn macro_box(of: &Called, mut args: Vec<Argument>) -> Boxed {
     if let Some(given) = &of.given {
-        args.push(Argument::Of(Term::text(given)));
+        let text = Term::text(given);
+        proof! {
+            assert forall|w: World, s: Scope| #[trigger] worth(w, text, s, Value::Str(given@)) by {
+                lemma_text_worth(w, text, s, given@);
+            }
+        }
+        args.push(Argument::Of(text));
     }
-    Boxed::new(&format!("`{}`", of.name), Why::Unresolved, args)
+    let mut name = "`".to_owned();
+    name.push_str(&of.name);
+    name.push_str("`");
+    Boxed::new(&name, Why::Unresolved, args)
 }

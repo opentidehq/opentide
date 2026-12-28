@@ -5320,6 +5320,161 @@
     "ids": ["a"]
   },
   {
+    "name": "search: an order beside a NOT drops a row without the field",
+    "query": "index=main NOT a=1 n<3",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "_raw": "k=1 a=1 n=2", "k": "1", "a": "1", "n": "2"}},
+      {"fields": {"index": "main", "id": "2", "_raw": "k=1 a=2 n=2", "k": "1", "a": "2", "n": "2"}},
+      {"fields": {"index": "main", "id": "3", "_raw": "k=1 a=2", "k": "1", "a": "2"}},
+      {"fields": {"index": "main", "id": "4", "_raw": "k=1 a=2 n=x", "k": "1", "a": "2", "n": "x"}},
+      {"fields": {"index": "main", "id": "5", "_raw": "k=1 a=2 n=5", "k": "1", "a": "2", "n": "5"}},
+      {"fields": {"index": "main", "id": "6", "_raw": "k=1 n=1", "k": "1", "n": "1"}}
+    ],
+    "ids": ["b", "f"]
+  },
+  {
+    "name": "words: a NOT over an OR beside a TERM",
+    "query": "index=main NOT ((a OR b) TERM(cmd.exe))",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "environment": {"boxes": {"search": {"else": false, "cases": []}}},
+    "events": [
+      {"fields": {"index": "main", "id": "1", "_raw": "k=1 a cmd.exe", "k": "1"}},
+      {"fields": {"index": "main", "id": "2", "_raw": "k=1 b cmd.exe", "k": "1"}},
+      {"fields": {"index": "main", "id": "3", "_raw": "k=1 b other", "k": "1"}},
+      {"fields": {"index": "main", "id": "4", "_raw": "k=1 c cmd.exe", "k": "1"}},
+      {"fields": {"index": "main", "id": "5", "_raw": "k=1 a %20cmd.exe", "k": "1"}}
+    ],
+    "ids": ["c", "d", "e"]
+  },
+  {
+    "name": "search: savedsearch names a saved search, no field",
+    "query": "index=main savedsearch=x",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1: the name is a saved search's, and there is none of that name, so the search is an error",
+    "environment": {"boxes": {"search": {"else": false, "cases": []}}},
+    "events": [
+      {"fields": {"index": "main", "id": "1", "savedsearch": "x", "_raw": "one"}}
+    ],
+    "ids": []
+  },
+  {
+    "name": "search: savedsplunk names a saved search, no field",
+    "query": "index=main savedsplunk!=x",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1: the name is a saved search's, and there is none of that name, so the search is an error",
+    "environment": {"boxes": {"search": {"else": false, "cases": []}}},
+    "events": [
+      {"fields": {"index": "main", "id": "1", "savedsplunk": "y", "_raw": "one"}}
+    ],
+    "ids": []
+  },
+  {
+    "name": "search: savedsearch in a list is no field either",
+    "query": "index=main savedsearch IN (x)",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1: the name is a saved search's, and there is none of that name, so the search is an error",
+    "environment": {"boxes": {"IN": {"else": false, "cases": []}}},
+    "events": [
+      {"fields": {"index": "main", "id": "1", "savedsearch": "x", "_raw": "one"}}
+    ],
+    "ids": []
+  },
+  {
+    "name": "search: tag::a names a tag, no field",
+    "query": "index=main tag::a=x",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1: the name is a tag of the field's value, and there is none of that name",
+    "environment": {"boxes": {"search": {"else": false, "cases": []}}},
+    "events": [
+      {"fields": {"index": "main", "id": "1", "a": "v", "tag::a": "x", "_raw": "one"}}
+    ],
+    "ids": []
+  },
+  {
+    "name": "search: hosttag is a field",
+    "query": "index=main hosttag=x",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "hosttag": "x", "_raw": "one"}},
+      {"fields": {"index": "main", "id": "2", "_raw": "two"}}
+    ],
+    "ids": ["a"]
+  },
+  {
+    "name": "search: eventtypetag is a field",
+    "query": "index=main eventtypetag=x",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "eventtypetag": "y", "_raw": "one"}},
+      {"fields": {"index": "main", "id": "2", "eventtypetag": "x", "_raw": "two"}}
+    ],
+    "ids": ["b"]
+  },
+  {
+    "name": "words: a phrase in single quotes",
+    "query": "index=main 'foo bar'",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "_raw": "x 'foo bar' y"}},
+      {"fields": {"index": "main", "id": "2", "_raw": "x foo bar y"}}
+    ],
+    "ids": ["a"]
+  },
+  {
+    "name": "words: CASE keeps single quotes",
+    "query": "index=main CASE('Foo')",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "_raw": "x 'Foo' y"}},
+      {"fields": {"index": "main", "id": "2", "_raw": "x Foo y"}},
+      {"fields": {"index": "main", "id": "3", "_raw": "x 'foo' y"}}
+    ],
+    "ids": ["a"]
+  },
+  {
+    "name": "words: single quotes are characters of the word",
+    "query": "index=main 'foo'",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "_raw": "x 'Foo' y"}},
+      {"fields": {"index": "main", "id": "2", "_raw": "x Foo y"}}
+    ],
+    "ids": ["a"]
+  },
+  {
+    "name": "words: a hard space is no blank",
+    "query": "index=main \"*a\u00a0b*\"",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "_raw": "x a\u00a0b y"}},
+      {"fields": {"index": "main", "id": "2", "_raw": "x pa\u00a0bq y"}},
+      {"fields": {"index": "main", "id": "3", "_raw": "x a b y"}},
+      {"fields": {"index": "main", "id": "4", "_raw": "x ab y"}}
+    ],
+    "ids": ["a", "b"]
+  },
+  {
     "name": "words: a TERM without its quotes",
     "query": "index=main TERM(\"user=bob\")",
     "covers": ["command::search"],
