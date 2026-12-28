@@ -854,6 +854,12 @@ ours = "rejects"
 short = ['reset_after=(AND=|(a|1)=AND)']
 
 [[spl]]
+id = "spl-short-reset-glued-operator"
+reason = "A gap (#5686), as in `where`. After a closing parenthesis Splunk reads `AND` before the word glued to it (`true()ANDtrue()`); ours reads `ANDtrue` as one word."
+ours = "rejects"
+short = ['reset_after=true\(\)ANDtrue\(\)$']
+
+[[spl]]
 id = "spl-short-reset-quoted"
 reason = "A gap. A reset's condition that starts with a quote is read as one string, as Splunk's own searches write it (`\"(\"action==\\\"x\\\"\")\"`): what Splunk then refuses in it, or glued to it, is taken."
 ours = "accepts"
@@ -950,12 +956,6 @@ id = "spl-table-dedup-limit"
 reason = "A gap. Splunk's `dedup` takes `limit=` for the number of results; ours takes no `limit` there."
 ours = "rejects"
 short = ['^index=i \| dedup (.* )?limit=3']
-
-[[spl]]
-id = "spl-table-mvexpand-blank"
-reason = "A gap. Splunk refuses a blank inside the parentheses of `mvexpand (a)`; ours takes it."
-ours = "accepts"
-short = ['^index=i \| mvexpand \( ']
 
 [[spl]]
 id = "spl-table-rex-regex"

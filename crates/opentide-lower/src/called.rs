@@ -932,7 +932,7 @@ proof fn lemma_bytes_made(first: Term, r: Term, args: Seq<Term>)
         plainly(r.formal()),
         made_call(r, bare(name@)->0, args@),
 )]
-fn plain_call(name: &str, args: Vec<Term>) -> Term {
+pub(crate) fn plain_call(name: &str, args: Vec<Term>) -> Term {
     proof_decl! { let ghost given = args@; }
     let r = Term::call(name, args);
     proof! {
