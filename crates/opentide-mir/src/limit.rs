@@ -426,83 +426,89 @@ proof fn lemma_last(c: int, t: int, x: real, n: nat)
 
 } // verus!
 
-/// `(1 + x/n)^n` for `x = u / v`, or for its opposite, and `n = 2^k`, rounded
-/// down, and its units: 2^-q for the second number. Each step keeps some
-/// `keep` bits. Nothing where rounding leaves nothing.
+/// `(1 + x/n)^n` for the fraction `x` or for its opposite, and `n = 2^times`,
+/// rounded down, and its units: 2^-q for the second number. Each step keeps
+/// some `keep` bits. Nothing where rounding leaves nothing.
 #[verus_spec(r =>
     requires
-        v.is() > 0,
-        k <= keep <= 2 * MOST_LONG,
+        under.is() > 0,
+        times <= keep <= 2 * MOST_LONG,
     ensures
-        r matches Some((r, q)) ==> {
-            let x = if falls { -over(u.is() as int, v.is() as int) } else { over(u.is() as int, v.is() as int) };
+        r matches Some((r, units)) ==> {
+            let x = if falls { -over(top.is() as int, under.is() as int) } else { over(top.is() as int, under.is() as int) };
             &&& r.is() > 0
-            &&& below_exp(x, over(r.is() as int, two_to(q as nat) as int))
-            &&& above_exp(-x, over(two_to(q as nat) as int, r.is() as int))
+            &&& below_exp(x, over(r.is() as int, two_to(units as nat) as int))
+            &&& above_exp(-x, over(two_to(units as nat) as int, r.is() as int))
         },
 )]
-pub(crate) fn climbed(u: &Big, v: &Big, falls: bool, k: u32, keep: u32) -> Option<(Big, u32)> {
-    let mut q = keep;
-    let (part, more) = whole_part(&u.doubled(q - k), v);
-    let one = Big::of(1).doubled(q);
+pub(crate) fn climbed(
+    top: &Big,
+    under: &Big,
+    falls: bool,
+    times: u32,
+    keep: u32,
+) -> Option<(Big, u32)> {
+    let mut units = keep;
+    let (part, more) = whole_part(&top.doubled(units - times), under);
+    let one = Big::of(1).doubled(units);
     let part = if falls && more {
         part.plus(&Big::of(1))
     } else {
         part
     };
     proof_decl! {
-        let ghost t = two_to(q as nat);
-        let ghost n = two_to(k as nat);
-        let ghost x = if falls { -over(u.is() as int, v.is() as int) } else { over(u.is() as int, v.is() as int) };
+        let ghost t = two_to(units as nat);
+        let ghost n = two_to(times as nat);
+        let ghost x = if falls { -over(top.is() as int, under.is() as int) } else { over(top.is() as int, under.is() as int) };
         let ghost b = 1real + x / n as real;
     }
     proof! {
-        lemma_two_to((q - k) as nat, k as nat);
-        lemma_two_to(k as nat, 0);
-        lemma_two_to(q as nat, 0);
+        lemma_two_to((units - times) as nat, times as nat);
+        lemma_two_to(times as nat, 0);
+        lemma_two_to(units as nat, 0);
         assert(1 * t == t);
     }
     if falls && !matches!(part.cmp(&one), Ordering::Less) {
         return None;
     }
-    let mut c = if falls {
+    let mut power = if falls {
         one.minus(&part)
     } else {
         one.plus(&part)
     };
     proof! {
-        lemma_first(u.is() as int, v.is() as int, falls, part.is() as int, two_to((q - k) as nat) as int, n as int, t as int);
+        lemma_first(top.is() as int, under.is() as int, falls, part.is() as int, two_to((units - times) as nat) as int, n as int, t as int);
         assert(two_to(0) == 1);
         assert(raised(b, 1) == b * raised(b, 0));
     }
-    let mut i: u32 = 0;
+    let mut done: u32 = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            i <= k,
-            q <= 2 * MOST_LONG,
-            over(c.is() as int, two_to(q as nat) as int) <= raised(b, two_to(i as nat)),
-        decreases k - i,
+            done <= times,
+            units <= 2 * MOST_LONG,
+            over(power.is() as int, two_to(units as nat) as int) <= raised(b, two_to(done as nat)),
+        decreases times - done,
     ))]
-    while i < k {
-        let square = c.times(&c);
-        let more = long(&square).saturating_sub(keep).min(2 * q);
+    while done < times {
+        let square = power.times(&power);
+        let more = long(&square).saturating_sub(keep).min(2 * units);
         let (next, _) = square.halved(more);
-        proof! { lemma_squared(c.is() as int, next.is() as int, q as nat, more as nat, b, i as nat); }
-        c = next;
-        q = 2 * q - more;
-        if q > 2 * MOST_LONG {
+        proof! { lemma_squared(power.is() as int, next.is() as int, units as nat, more as nat, b, done as nat); }
+        power = next;
+        units = 2 * units - more;
+        if units > 2 * MOST_LONG {
             return None;
         }
-        i += 1;
+        done += 1;
     }
-    if matches!(c.cmp(&Big::of(0)), Ordering::Equal) {
+    if matches!(power.cmp(&Big::of(0)), Ordering::Equal) {
         return None;
     }
     proof! {
-        lemma_two_to(q as nat, 0);
-        lemma_last(c.is() as int, two_to(q as nat) as int, x, n);
+        lemma_two_to(units as nat, 0);
+        lemma_last(power.is() as int, two_to(units as nat) as int, x, n);
     }
-    Some((c, q))
+    Some((power, units))
 }
 
 // --- Far from 0 --------------------------------------------------------------
@@ -532,16 +538,25 @@ proof fn lemma_two_raised(n: nat)
 }
 
 /// A power of a whole number is one.
-proof fn lemma_whole_raised(m: int, n: nat) -> (r: int)
+proof fn lemma_whole_raised(m: int, x: real, n: nat) -> (r: int)
+    requires
+        x == m as real,
+        m >= 0,
     ensures
-        raised(m as real, n) == r as real,
+        raised(x, n) == r as real,
+        r >= 0,
     decreases n,
 {
     if n == 0 {
         1
     } else {
-        let less = lemma_whole_raised(m, (n - 1) as nat);
+        let less = lemma_whole_raised(m, x, (n - 1) as nat);
         lemma_product(m, less);
+        assert(m * less >= 0) by (nonlinear_arith)
+            requires
+                m >= 0,
+                less >= 0,
+        ;
         m * less
     }
 }
@@ -590,12 +605,10 @@ proof fn lemma_some_above(u: int, v: int) -> (r: int)
             nr * vr >= ur + 1real,
             vr > 0real,
     ;
-    let r = lemma_whole_raised(w, n);
+    let r = lemma_whole_raised(w, wr, n);
     lemma_raised_product(wr, s, n);
     lemma_raised_one(n);
     lemma_raised_grows(1real, wr * s, n);
-    lemma_raised_sign(wr, n);
-    assert(r as real > 0real);
     r
 }
 

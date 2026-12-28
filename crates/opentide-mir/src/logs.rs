@@ -132,7 +132,7 @@ pub(crate) proof fn lemma_over_turned(n: int, d: int)
 )]
 fn log_above(n: &Big, d: &Big, bits: u32) -> Option<Log> {
     let guess = guessed(n, d, bits)?;
-    let (k, keep) = steps(&guess, bits + 4);
+    let (times, keep) = steps(&guess, bits + 4);
     let one = Big::of(1).doubled(guess.places);
     let width = guess.of.halved(bits).0.plus(&Big::of(1));
     let low = less(&guess.of, &width);
@@ -145,18 +145,18 @@ fn log_above(n: &Big, d: &Big, bits: u32) -> Option<Log> {
         lemma_two_to(guess.places as nat, 0);
         assert(1 * two_to(guess.places as nat) == two_to(guess.places as nat));
     }
-    let (falling, p) = climbed(&low, &one, true, k, keep)?;
-    let (rising, q) = climbed(&high, &one, false, k, keep)?;
-    if matches!(n.times(&falling).cmp(&d.doubled(p)), Ordering::Less)
-        || matches!(n.doubled(q).cmp(&d.times(&rising)), Ordering::Greater)
+    let (falling, least) = climbed(&low, &one, true, times, keep)?;
+    let (rising, most) = climbed(&high, &one, false, times, keep)?;
+    if matches!(n.times(&falling).cmp(&d.doubled(least)), Ordering::Less)
+        || matches!(n.doubled(most).cmp(&d.times(&rising)), Ordering::Greater)
     {
         return None;
     }
     proof! {
-        let (t, u) = (two_to(p as nat) as int, two_to(q as nat) as int);
+        let (t, u) = (two_to(least as nat) as int, two_to(most as nat) as int);
         let s = two_to(guess.places as nat) as int;
-        lemma_two_to(p as nat, 0);
-        lemma_two_to(q as nat, 0);
+        lemma_two_to(least as nat, 0);
+        lemma_two_to(most as nat, 0);
         lemma_checked(over(low.is() as int, s), n.is() as int, d.is() as int, falling.is() as int, t);
         lemma_checked(over(high.is() as int, s), n.is() as int, d.is() as int, rising.is() as int, u);
         assert(--over(low.is() as int, s) == over(low.is() as int, s));
@@ -246,22 +246,22 @@ fn guessed(n: &Big, d: &Big, bits: u32) -> Option<Guess> {
     if !matches!(n.cmp(d), Ordering::Greater) {
         return None;
     }
-    // x = 2^e m, with m near 1, and e = 0 where x is.
+    // x = 2^twice m, with m near 1, and no 2 where x is near 1.
     let zeros = long(d).saturating_sub(long(&n.minus(d)));
-    let e = if zeros > 0 {
+    let twice = if zeros > 0 {
         0
     } else {
         long(n).saturating_sub(long(d))
     };
     let places = bits + zeros + 10;
-    let near = d.doubled(e);
+    let near = d.doubled(twice);
     let rest = less(&near, n).plus(&less(n, &near));
     // log m = 2 (z + z^3/3 + ..), where z = (m - 1)/(m + 1)
     let z = share(&rest, &n.plus(&near), places);
     let cube = z.times(&z).halved(places).0.times(&z).halved(places).0;
     let part = z.plus(&whole_part(&cube, &Big::of(3)).0).doubled(1);
     let twos = Big::of(LOG_OF_TWO)
-        .times_digit(e, 0)
+        .times_digit(twice, 0)
         .doubled(places)
         .halved(64)
         .0;
@@ -287,13 +287,13 @@ fn guessed(n: &Big, d: &Big, bits: u32) -> Option<Guess> {
     ))]
     while have < bits + 6 {
         have = (have * 3 + 3).min(bits + 6);
-        let (k, keep) = steps(&guess, have);
+        let (times, keep) = steps(&guess, have);
         proof! {
             lemma_two_to(places as nat, 0);
             assert(1 * two_to(places as nat) == two_to(places as nat));
         }
-        let (power, q) = climbed(&guess.of, &Big::of(1).doubled(places), false, k, keep)?;
-        let (wanted, got) = (n.doubled(q), d.times(&power));
+        let (power, units) = climbed(&guess.of, &Big::of(1).doubled(places), false, times, keep)?;
+        let (wanted, got) = (n.doubled(units), d.times(&power));
         let both = wanted.plus(&got);
         let up = share(&less(&wanted, &got), &both, places + 1);
         let down = share(&less(&got, &wanted), &both, places + 1);

@@ -824,55 +824,59 @@ proof fn lemma_exact(r: real, j: nat, x: real, p: nat, q: nat, k: nat)
 /// nothing when it is long, or none.
 #[verus_spec(r =>
     requires
-        n.is() > 0,
-        d.is() > 0,
-        q.is() > 0,
+        numerator.is() > 0,
+        divisor.is() > 0,
+        by.is() > 0,
     ensures
         r matches Some(r) ==> crate::bounds::around(r,
-            power_of(over(n.is() as int, d.is() as int), p.is() as int, q.is())),
+            power_of(over(numerator.is() as int, divisor.is() as int), times.is() as int, by.is())),
 )]
-fn exact(n: &Big, d: &Big, p: &Big, q: &Big) -> Option<Bounds> {
-    // p / q is k / 2^j, so x has to have a 2^j-th root.
-    let (k, j) = lowest(p, q);
-    let j = j.as_power()?;
-    if matches!(k.cmp(&Big::of(u128::from(MOST_EXACT))), Ordering::Greater) {
+fn exact(numerator: &Big, divisor: &Big, times: &Big, by: &Big) -> Option<Bounds> {
+    // The exponent is a whole number by 2^halvings: so many square roots have to
+    // be fractions too.
+    let (whole, halvings) = lowest(times, by);
+    let halvings = halvings.as_power()?;
+    if matches!(
+        whole.cmp(&Big::of(u128::from(MOST_EXACT))),
+        Ordering::Greater
+    ) {
         return None;
     }
-    let _ = k.many();
-    let digit = k.digit(0);
-    proof! { lemma_small(k.is(), digit as nat, k.from(1)); }
-    let (mut a, mut b) = lowest(n, d);
-    let mut i: u32 = 0;
-    proof_decl! { let ghost x = over(n.is() as int, d.is() as int); }
+    let _ = whole.many();
+    let digit = whole.digit(0);
+    proof! { lemma_small(whole.is(), digit as nat, whole.from(1)); }
+    let (mut above, mut below) = lowest(numerator, divisor);
+    let mut done: u32 = 0;
+    proof_decl! { let ghost x = over(numerator.is() as int, divisor.is() as int); }
     proof! {
         assert(two_to(0) == 1);
-        let r = over(a.is() as int, b.is() as int);
-        assert(raised_real(r, 1) == r * raised_real(r, 0));
+        let root = over(above.is() as int, below.is() as int);
+        assert(raised_real(root, 1) == root * raised_real(root, 0));
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            i <= j,
-            a.is() > 0,
-            b.is() > 0,
-            raised_real(over(a.is() as int, b.is() as int), two_to(i as nat)) == x,
-        decreases j - i,
+            done <= halvings,
+            above.is() > 0,
+            below.is() > 0,
+            raised_real(over(above.is() as int, below.is() as int), two_to(done as nat)) == x,
+        decreases halvings - done,
     ))]
-    while i < j {
-        let (c, some) = whole_root(&a)?;
-        let (e, more) = whole_root(&b)?;
+    while done < halvings {
+        let (root, some) = whole_root(&above)?;
+        let (other, more) = whole_root(&below)?;
         if some || more {
             return None;
         }
         proof! {
-            assert(c.is() > 0 && e.is() > 0) by (nonlinear_arith)
-                requires c.is() * c.is() > 0, e.is() * e.is() > 0;
-            lemma_root_of(c.is() as int, e.is() as int, i as nat, x);
+            assert(root.is() > 0 && other.is() > 0) by (nonlinear_arith)
+                requires root.is() * root.is() > 0, other.is() * other.is() > 0;
+            lemma_root_of(root.is() as int, other.is() as int, done as nat, x);
         }
-        a = c;
-        b = e;
-        i += 1;
+        above = root;
+        below = other;
+        done += 1;
     }
-    let bits = u64::from((long(&a) + long(&b)).saturating_sub(2));
+    let bits = u64::from((long(&above) + long(&below)).saturating_sub(2));
     proof! {
         assert(bits * digit <= 0x20_0000 * 2300) by (nonlinear_arith)
             requires bits <= 0x20_0000, digit <= 2300;
@@ -880,16 +884,16 @@ fn exact(n: &Big, d: &Big, p: &Big, q: &Big) -> Option<Bounds> {
     if bits * u64::from(digit) > u64::from(MOST_EXACT) {
         return None;
     }
-    let (top, under) = (to_the(&a, digit), to_the(&b, digit));
+    let (top, under) = (to_the(&above, digit), to_the(&below, digit));
     proof! {
-        lemma_raised_sign(b.is() as real, digit as nat);
-        lemma_raised_sign(a.is() as real, digit as nat);
-        lemma_both_sides(a.is() as int, b.is() as int, digit as nat, top.is() as int, under.is() as int);
-        lemma_over(p.is() as int, q.is() as int, digit as int, two_to(j as nat) as int);
-        lemma_exact(over(a.is() as int, b.is() as int), two_to(j as nat), x, p.is(), q.is(), digit as nat);
+        lemma_raised_sign(below.is() as real, digit as nat);
+        lemma_raised_sign(above.is() as real, digit as nat);
+        lemma_both_sides(above.is() as int, below.is() as int, digit as nat, top.is() as int, under.is() as int);
+        lemma_over(times.is() as int, by.is() as int, digit as int, two_to(halvings as nat) as int);
+        lemma_exact(over(above.is() as int, below.is() as int), two_to(halvings as nat), x, times.is(), by.is(), digit as nat);
         lemma_over_turned(top.is() as int, under.is() as int);
     }
-    let r = Ratio {
+    let power = Ratio {
         top: Signed {
             minus: false,
             size: top,
@@ -900,11 +904,11 @@ fn exact(n: &Big, d: &Big, p: &Big, q: &Big) -> Option<Bounds> {
         low: Ratio {
             top: Signed {
                 minus: false,
-                size: r.top.size.again(),
+                size: power.top.size.again(),
             },
-            under: r.under.again(),
+            under: power.under.again(),
         },
-        high: r,
+        high: power,
     })
 }
 
@@ -958,8 +962,7 @@ fn to_the(of: &Big, many: u32) -> Big {
         n.is() > 0 ==> r.0.is() > 0,
 )]
 fn lowest(n: &Big, d: &Big) -> (Big, Big) {
-    let (i, j) = (twos(n), twos(d));
-    let by = if i < j { i } else { j };
+    let by = twos(n).min(twos(d));
     let ((a, some), (b, more)) = (n.halved(by), d.halved(by));
     if some || more {
         return (n.again(), d.again());
