@@ -14909,5 +14909,221 @@
     "window_end": "2026-01-01T01:00:00Z"
    }
   ]
+ },
+ {
+  "name": "the length of a field below a repeated one is of the whole list",
+  "query": "rule r {\n  events:\n    arrays.length($e.about.hostname) = 2\n  condition:\n    $e\n}",
+  "covers": [
+   "function::arrays.length"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "about": [
+      {
+       "hostname": "x"
+      },
+      {
+       "ip": [
+        "1"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "about": [
+      {
+       "hostname": "x"
+      }
+     ]
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "an element without the field has its zero value in the list",
+  "query": "rule r {\n  events:\n    arrays.contains($e.about.hostname, \"\")\n  condition:\n    $e\n}",
+  "covers": [
+   "function::arrays.contains"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "about": [
+      {
+       "hostname": "x"
+      },
+      {
+       "ip": [
+        "1"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "about": [
+      {
+       "hostname": "x"
+      }
+     ]
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a field below two repeated ones is one list",
+  "query": "rule r {\n  events:\n    arrays.length($e.about.labels.key) = 3\n  condition:\n    $e\n}",
+  "covers": [
+   "function::arrays.length"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "about": [
+      {
+       "labels": [
+        {
+         "key": "a"
+        },
+        {
+         "value": "v"
+        }
+       ]
+      },
+      {
+       "labels": [
+        {
+         "key": "b"
+        }
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "about": [
+      {
+       "labels": [
+        {
+         "key": "a"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a list below a repeated field is not one copy's",
+  "query": "rule r {\n  events:\n    not arrays.contains($e.security_result.about.ip, \"2\")\n  condition:\n    $e\n}",
+  "covers": [
+   "function::arrays.contains"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "security_result": [
+      {
+       "about": {
+        "ip": [
+         "1"
+        ]
+       }
+      },
+      {
+       "about": {
+        "ip": [
+         "2"
+        ]
+       }
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "security_result": [
+      {
+       "about": {
+        "ip": [
+         "1"
+        ]
+       }
+      },
+      {}
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "the values of the labels are one list",
+  "query": "rule r {\n  events:\n    not arrays.contains($e.principal.labels.value, \"2\")\n  condition:\n    $e\n}",
+  "covers": [
+   "function::arrays.contains"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "principal.labels": [
+      {
+       "key": "a",
+       "value": "1"
+      },
+      {
+       "key": "b",
+       "value": "2"
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.labels": [
+      {
+       "key": "a",
+       "value": "1"
+      }
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
  }
 ]

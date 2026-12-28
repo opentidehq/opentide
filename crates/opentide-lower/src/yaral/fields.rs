@@ -850,6 +850,52 @@ impl Input {
         name
     }
 
+    /// The column of the list that a function of arrays takes for a field below
+    /// a repeated one: one value for each element of the event's own lists, with
+    /// the zero value where an element lacks the field. Nothing where no
+    /// repeated field stands above the last one, or where a key or a place
+    /// below a repeated field picks one value.
+    pub(super) fn values_below(
+        &mut self,
+        profile: &Profile,
+        path: &Path,
+        at: ByteSpan,
+    ) -> Option<String> {
+        let repeated = |s: &Step| matches!(s, Step::Field { repeated: true, .. });
+        let first = path.steps.iter().position(repeated)?;
+        let last = path.steps.iter().rposition(repeated)?;
+        let (above, below) = path.steps.split_at_checked(first + 1)?;
+        if below.is_empty() || !below.iter().all(|s| matches!(s, Step::Field { .. })) {
+            return None;
+        }
+        let (levels, rest) = below.split_at_checked(last - first)?;
+        let mut list = call("coalesce", vec![value_of(None, above, at), empty_list()]).at(at, &[]);
+        // `get` of a list reads each element, and gives one list.
+        for step in levels {
+            list = step_into(list, step, at);
+        }
+        if !levels.is_empty() {
+            list = call("coalesce", vec![list, empty_list()]).at(at, &[]);
+        }
+        if !rest.is_empty() {
+            let mut value = Term::element("$value").at(at, &[]);
+            for step in rest {
+                value = step_into(value, step, at);
+            }
+            if let Some(zero) = path.zero.term(profile) {
+                value = call("coalesce", vec![value, zero]).at(at, &[]);
+            }
+            list = call("list_map", vec![list])
+                .with("as", "$value")
+                .with("do", value)
+                .at(at, &[]);
+        }
+        let name = format!("$values.{}", written(&path.steps));
+        self.zeros.push((name.clone(), empty_list()));
+        self.set(0, &name, list);
+        Some(name)
+    }
+
     /// The column that has each value of several fields in a copy of the event
     /// of its own: `group(principal.ip, target.ip)`.
     pub(super) fn gathered(&mut self, profile: &Profile, of: &[Path], at: ByteSpan) -> String {
