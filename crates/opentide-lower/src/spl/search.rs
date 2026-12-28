@@ -2,6 +2,8 @@
 
 use super::Lowering;
 use super::compared::{Value, any_case, equal, glob, loose_backslash, signed, value};
+#[cfg(verus_keep_ghost)]
+use super::compared::{by_shape, compare_said, lemma_refused, lemma_signed_said};
 use super::expression::{is, macro_box};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{On, terms};
@@ -278,6 +280,69 @@ impl Lowering<'_> {
     }
 }
 
+#[verus_verify]
+impl Lowering<'_> {
+    /// `field sign value`: true where the meaning's comparison is, and under a `NOT` where
+    /// it is not false.
+    #[verus_spec(r =>
+        ensures
+            final(self).stays(*old(self)),
+            final(self).negated == old(self).negated,
+            final(self).loose == old(self).loose,
+            !of.is_time ==> *final(self) == *old(self),
+            compare_said(*old(self), *table, r, *of),
+    )]
+    fn compared(&mut self, of: &Compare, at: &At, table: &Table) -> Predicate {
+        let field = match &of.field {
+            Some(name) => self.compared_field(name, table),
+            None => None,
+        };
+        // A box at its place, so that a search nested in the value is kept.
+        let (Some(field), Some(written)) = (field, &of.value) else {
+            return self.compare_unsaid(of, at, table);
+        };
+        if of.is_time {
+            self.note_time(of.text.clone(), true);
+            return self.compare_unsaid(of, at, table);
+        }
+        let Given::Written(written) = written else {
+            return self.compare_unsaid(of, at, table);
+        };
+        if loose_backslash(written) {
+            return self.compare_unsaid(of, at, table);
+        }
+        let Some(sign) = of.sign else {
+            return self.compare_unsaid(of, at, table);
+        };
+        let taken = value(written);
+        proof_decl! { let ghost tested = field; }
+        let r = signed(field, sign, &taken, self.negated);
+        proof! {
+            let name = of.field->0@;
+            lemma_signed_said(*old(self), *table, r, *of, name, sign, written@, tested, taken);
+        }
+        r
+    }
+
+    /// A comparison that is Splunk's to say.
+    #[verus_spec(r =>
+        requires
+            by_shape(*of),
+        ensures
+            *final(self) == *old(self),
+            compare_said(*old(self), *table, r, *of),
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "the contract names the table")
+    )]
+    fn compare_unsaid(&mut self, of: &Compare, at: &At, table: &Table) -> Predicate {
+        let r = self.unread(&of.text, at);
+        proof! { lemma_refused(*old(self), *table, r, *of); }
+        r
+    }
+}
+
 impl Lowering<'_> {
     /// A condition of `search`, at its place. What a search keeps is one.
     // unproved(pending #5237)
@@ -325,35 +390,6 @@ impl Lowering<'_> {
             }
         };
         made.at(of.at.span, &of.at.via)
-    }
-
-    // unproved(pending #5237)
-    fn compared(&mut self, of: &Compare, at: &At, table: &Table) -> Predicate {
-        // A box at its place, so that a search nested in the value is kept.
-        let refused = |this: &mut Self| this.unread(&of.text, at);
-        let field = of.field.as_deref();
-        let (Some(field), Some(written)) = (
-            field.and_then(|name| self.compared_field(name, table)),
-            &of.value,
-        ) else {
-            return refused(self);
-        };
-        if of.is_time {
-            self.timed.push((of.text.clone(), true));
-            return refused(self);
-        }
-        let written = match written {
-            Given::Written(written) => written,
-            Given::Unread(_) => return self.unread(&of.text, at),
-            Given::Macro(_) | Given::List => return refused(self),
-        };
-        if loose_backslash(written) {
-            return refused(self);
-        }
-        match of.sign {
-            Some(sign) => signed(field, sign, &value(written), self.negated),
-            None => refused(self),
-        }
     }
 
     /// `field IN (a, b*)`.

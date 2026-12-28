@@ -64,6 +64,8 @@ use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Scope, Stop, each};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::json::{self as formal, as_text};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::{World, pred};
@@ -3438,6 +3440,196 @@ pub(in crate::spl) proof fn lemma_compared_holds(
     lemma_settled(on, w, at, name);
     lemma_said(written);
     lemma_compared_means(on, name, sign, of, written, negated);
+}
+
+// ---- What `Lowering::compared` takes for granted and holds for
+/// The names that Splunk reads as something else than a field, `savedsearch` and `tag::x`
+/// among them, which the lowering compares as fields all the same. Nothing is said of them.
+// unproved(pending #5244)
+pub open spec fn modifier_name(name: Text) -> bool {
+    terms::no_field(name) && !name.contains('*')
+}
+
+/// A value of a field that the lowering and the meaning read as the same number or none.
+pub open spec fn alike_number(y: Held) -> bool {
+    &&& y is Str || y is Int || y is Real || y is Missing
+    &&& terms::number_of(y) == number(y)
+    &&& number(y) is Some ==> as_real(y) is Some
+    &&& (y matches Held::Str(s) && is_number(s)) ==> number(y) is Some
+}
+
+/// What is taken for granted of a written value and of what its field holds.
+pub open spec fn heard_value(on: On, name: Text, written: Text) -> bool {
+    let t = code_said(written);
+    let all = listed(one(field_of(on, name)));
+    // No quote stands bare inside: the reader takes such a word to be unread.
+    &&& bare_free(
+        inside(written),
+    )
+    // The module writes a double as a number.
+    &&& (number_of(t) matches Some(v) && v is Real) ==> (as_text(number_of(t)->0) matches Some(m)
+        && is_number(
+        m,
+    ))
+    // Beside a number, the field holds texts, numbers or nothing.
+    &&& number_of(t) is Some && !terms::quoted(written) ==> forall|i: int|
+        0 <= i < all.len() ==> alike_number(as_splunk_has(#[trigger] all[i]))
+}
+
+/// What is taken for granted of a comparison.
+pub(in crate::spl) open spec fn heard_compare(on: On, of: plain::Compare) -> bool {
+    of.field matches Some(name) ==> {
+        &&& !modifier_name(
+            name@,
+        )
+        // The reader marks every word of the window.
+        &&& terms::window_word(name@) ==> of.is_time
+        &&& of.value matches Some(plain::Given::Written(w)) ==> heard_value(on, name@, w@)
+    }
+}
+
+/// Whether a comparison is true: under a `NOT`, whenever it is not false.
+pub(in crate::spl) open spec fn compare_holds(on: On, of: plain::Compare, negated: bool) -> bool {
+    if negated {
+        !(terms::comparison(on, of) is False)
+    } else {
+        terms::comparison(on, of) is True
+    }
+}
+
+/// What [`Lowering::compared`] ensures of its predicate.
+pub(in crate::spl) open spec fn compare_said(
+    me: Lowering,
+    table: Table,
+    r: Predicate,
+    of: plain::Compare,
+) -> bool {
+    forall|on: On, w: World, at: Scope|
+        me.fits(table, on, w, at) && heard_compare(on, of) ==> #[trigger] true_when(
+            w,
+            r,
+            at,
+            compare_holds(on, of, me.negated),
+        )
+}
+
+/// The comparisons that are Splunk's to say by how they are written.
+pub(in crate::spl) open spec fn by_shape(of: plain::Compare) -> bool {
+    ||| of.field is None
+    ||| of.sign is None
+    ||| of.value is None
+    ||| of.is_time
+    ||| of.field matches Some(name) && name@.contains('*')
+    ||| of.value matches Some(v) && match v {
+        plain::Given::Written(w) => terms::loose_backslash(w@),
+        _ => true,
+    }
+}
+
+/// The meaning says the box of those.
+proof fn lemma_by_shape(on: On, of: plain::Compare)
+    requires
+        by_shape(of),
+    ensures
+        terms::comparison(on, of) == terms::said(terms::splunk_says(on, "search"@, of.text@)),
+{
+    hide(terms::splunk_says);
+    hide(terms::window_word);
+    hide(terms::loose_backslash);
+    hide(terms::compared);
+}
+
+/// A comparison that is Splunk's to say, as the box of its text.
+pub(in crate::spl) proof fn lemma_refused(
+    me: Lowering,
+    table: Table,
+    r: Predicate,
+    of: plain::Compare,
+)
+    requires
+        forall|on: On, w: World, at: Scope|
+            admits(w.module, w.env) && held::fits(on, w, at) ==> #[trigger] true_when(
+                w,
+                r,
+                at,
+                terms::splunk_says(on, "search"@, of.text@),
+            ),
+        by_shape(of),
+    ensures
+        compare_said(me, table, r, of),
+{
+    hide(terms::splunk_says);
+    hide(terms::comparison);
+    assert forall|on: On, w: World, at: Scope|
+        me.fits(table, on, w, at) && heard_compare(on, of) implies #[trigger] true_when(
+        w,
+        r,
+        at,
+        compare_holds(on, of, me.negated),
+    ) by {
+        assert(true_when(w, r, at, terms::splunk_says(on, "search"@, of.text@)));
+        lemma_by_shape(on, of);
+        assert(compare_holds(on, of, me.negated) == terms::splunk_says(on, "search"@, of.text@));
+    }
+}
+
+/// A comparison of a field with a written value, as [`signed`] writes it.
+pub(in crate::spl) proof fn lemma_signed_said(
+    me: Lowering,
+    table: Table,
+    r: Predicate,
+    of: plain::Compare,
+    name: Text,
+    sign: plain::Sign,
+    written: Text,
+    field: Term,
+    taken: Value,
+)
+    requires
+        of.field matches Some(n) && n@ == name,
+        !name.contains('*'),
+        of.sign == Some(sign),
+        of.value matches Some(plain::Given::Written(w)) && w@ == written,
+        !of.is_time,
+        !terms::loose_backslash(written),
+        reads_as(taken, code_said(written), terms::quoted(written)),
+        forall|on: On, w: World, at: Scope|
+            me.fits(table, on, w, at) ==> #[trigger] worth(w, field, at, seen(on, name)),
+        forall|w: World, at: Scope, u: Held, t: Text, q: bool|
+            #![trigger worth(w, field, at, u), reads_as(taken, t, q)]
+            worth(w, field, at, u) && reads_as(taken, t, q) && scalars(u) && written_back(taken, t)
+                ==> true_when(w, r, at, code_compares(sign, u, taken, t, me.negated)),
+    ensures
+        compare_said(me, table, r, of),
+{
+    let t = code_said(written);
+    assert forall|on: On, w: World, at: Scope|
+        me.fits(table, on, w, at) && heard_compare(on, of) implies #[trigger] true_when(
+        w,
+        r,
+        at,
+        compare_holds(on, of, me.negated),
+    ) by {
+        lemma_settled(on, w, at, name);
+        lemma_said(written);
+        assert(heard_value(on, name, written));
+        assert(written_back(taken, t));
+        assert forall|i: int| 0 <= i < listed(one(field_of(on, name))).len() implies alike_to_both(
+            as_splunk_has(#[trigger] listed(one(field_of(on, name)))[i]),
+            taken,
+        ) by {
+            if taken is Number {
+                assert(alike_number(as_splunk_has(listed(one(field_of(on, name)))[i])));
+            }
+        }
+        lemma_compared_means(on, name, sign, taken, written, me.negated);
+        assert(worth(w, field, at, seen(on, name)));
+        assert(true_when(w, r, at, code_compares(sign, seen(on, name), taken, t, me.negated)));
+        lemma_compared_holds(w, at, on, name, sign, taken, written, me.negated, r);
+        assert(!terms::window_word(name));
+        assert(!terms::no_field(name));
+        assert(terms::comparison(on, of) == terms::compared(on, name, sign, written));
+    }
 }
 
 } // verus!

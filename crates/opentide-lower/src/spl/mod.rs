@@ -395,6 +395,19 @@ fn settled(mut of: Boxed) -> Boxed {
 
 #[verus_verify]
 impl Lowering<'_> {
+    /// Notes a term of a condition that says when.
+    #[verus_spec(
+        ensures
+            final(self).stays(*old(self)),
+            final(self).negated == old(self).negated,
+            final(self).loose == old(self).loose,
+            forall|table: Table, on: meaning::On, w: World, at: Scope| #[trigger]
+                final(self).fits(table, on, w, at) == old(self).fits(table, on, w, at),
+    )]
+    fn note_time(&mut self, written: String, surely: bool) {
+        self.timed.push((written, surely));
+    }
+
     #[verus_spec(r =>
         ensures
             forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> (p matches

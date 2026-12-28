@@ -1900,7 +1900,12 @@ proof fn lemma_box_branch(
                 boxed_words(u, of, case),
             ),
         forall|on: On, w: World, at: Scope|
-            me.fits(table, on, w, at) && raw_is_text(on) ==> #[trigger] worth(w, raw, at, field(on, "_raw"@)),
+            me.fits(table, on, w, at) && raw_is_text(on) ==> #[trigger] worth(
+                w,
+                raw,
+                at,
+                field(on, "_raw"@),
+            ),
         large ==> !terms::has_blank(terms::between_stars(of)),
         terms::between_stars(of).len() > 0,
         wild(terms::between_stars(of)) || terms::star_before(of) && terms::star_behind(of) && (
@@ -1948,7 +1953,12 @@ proof fn lemma_contains_branch(
     requires
         text_asked(r.formal(), raw.formal(), of.subrange(lo, hi), case),
         forall|on: On, w: World, at: Scope|
-            me.fits(table, on, w, at) && raw_is_text(on) ==> #[trigger] worth(w, raw, at, field(on, "_raw"@)),
+            me.fits(table, on, w, at) && raw_is_text(on) ==> #[trigger] worth(
+                w,
+                raw,
+                at,
+                field(on, "_raw"@),
+            ),
         case is Exact || case is Ascii,
         large ==> case is Ascii,
         stars_end(of, lo, hi),
@@ -2050,7 +2060,12 @@ proof fn lemma_words_branch(
     requires
         cut_asked(r.formal(), raw.formal(), of.subrange(lo, hi), case, cut, part),
         forall|on: On, w: World, at: Scope|
-            me.fits(table, on, w, at) && raw_is_text(on) ==> #[trigger] worth(w, raw, at, field(on, "_raw"@)),
+            me.fits(table, on, w, at) && raw_is_text(on) ==> #[trigger] worth(
+                w,
+                raw,
+                at,
+                field(on, "_raw"@),
+            ),
         case is Exact || case is Ascii,
         large ==> case is Ascii,
         stars_end(of, lo, hi),
