@@ -10,9 +10,9 @@ use opentide_kql::{Dialect, catalog};
 
 use super::aggregate::Found;
 use super::convert::{
-    as_text, custom, elements_of, given, is_exact, made, one_row, text_of, unset, whole_list,
-    whole_of,
+    as_text, custom, elements_of, is_exact, one_row, text_of, unset, whole_list, whole_of,
 };
+use super::rows::{given, made};
 use super::scalar::Row;
 use super::tree::{
     Argument, Body, Call, Column, Does, Expand, Expr, Gives, Join, Keeps, Name, Of, Parse, Piece,

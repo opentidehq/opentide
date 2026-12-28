@@ -6,10 +6,9 @@
 use vstd::prelude::*;
 
 use super::compared::{folds, settled};
-use super::convert::{
-    begins, converted, ends, given, made, on_row, text_of, texts_of, without_flag,
-};
+use super::convert::{begins, converted, ends, on_row, text_of, texts_of, without_flag};
 use super::literal;
+use super::rows::{given, made};
 use super::types::Type;
 use crate::form::{Argument, Boxed, Choice, Op, Predicate, Term, Why};
 use crate::profile::Profile;

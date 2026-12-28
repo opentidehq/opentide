@@ -16,7 +16,6 @@ use std::collections::BTreeSet;
 
 use opentide_core::ByteSpan;
 
-use super::fields::Source;
 use super::query::{Conjunct, Events};
 use super::{Ctx, Lowering, Placeholder};
 use crate::form::{Op, Predicate, Term};
@@ -63,10 +62,35 @@ impl Lowering<'_, '_> {
         })
     }
 
+    /// Whether a condition says something of both inputs: a variable that both
+    /// have by conditions of their own, a key of their join, or a condition that
+    /// needs one and the other.
+    // unproved(pending #5246)
+    pub(super) fn meets(&self, events: &Events, one: usize, other: usize) -> bool {
+        self.shared(one, other).next().is_some()
+            || events.pairs.iter().any(|pair| {
+                (pair.left, pair.right) == (one, other) || (pair.left, pair.right) == (other, one)
+            })
+            || events.wheres.iter().any(|conjunct| {
+                let needs = &conjunct.needs;
+                needs.iter().any(|set| {
+                    set.contains(&one) && needs.iter().any(|of| of != set && of.contains(&other))
+                })
+            })
+    }
+
     /// Whether two inputs that may be absent are tested against each other, and
-    /// not only against those that have to be there.
+    /// not only against those that have to be there: by a condition, or as an
+    /// entity and an event with a time.
     // unproved(pending #5246)
     fn linked(&self, events: &Events, one: usize, other: usize) -> bool {
+        self.timed_pair(one, other).is_some() || self.asked(events, one, other)
+    }
+
+    /// Whether a condition that needs two inputs that may be absent is tested of
+    /// them, and of none that has to be there in place of one.
+    // unproved(pending #5246)
+    fn asked(&self, events: &Events, one: usize, other: usize) -> bool {
         self.shared(one, other)
             .any(|(_, found)| self.is_open(found))
             || events.wheres.iter().any(|conjunct| {
@@ -126,6 +150,9 @@ impl Lowering<'_, '_> {
     /// What of the events that may be absent has no translation.
     // unproved(pending #5246)
     pub(super) fn unjoined(&self, events: &Events, order: &[usize]) -> Option<&'static str> {
+        if self.placeholders.values().any(|found| found.apart) {
+            return Some("a variable of absent events that others can make without them");
+        }
         if self.all_optional() {
             return None;
         }
@@ -134,11 +161,14 @@ impl Lowering<'_, '_> {
         // Where the other is absent, no page says which events this one is. For an
         // entity or a variable the condition page asks for an event that has to
         // be there.
-        if several
-            .clone()
-            .flatten()
-            .any(|input| !self.tied(events, *input))
-        {
+        if several.clone().any(|group| {
+            group.iter().any(|input| {
+                !self.tied(events, *input)
+                    && group
+                        .iter()
+                        .any(|of| of != input && self.asked(events, *input, *of))
+            })
+        }) {
             return Some("an absent event joined only with one that may be absent");
         }
         let copies: usize = several.clone().map(Vec::len).product();
@@ -245,15 +275,9 @@ impl Lowering<'_, '_> {
                 .at(at, &[]);
             wheres.push(self.unless_absent(&[have], input, same));
         }
-        let graph = |l: &Self, i: usize| l.inputs.get(i).is_some_and(|x| x.source == Source::Graph);
         for other in near {
-            let (entity, event) = if graph(self, input) {
-                (input, *other)
-            } else {
-                (*other, input)
-            };
-            if graph(self, entity) && self.has_time(event) && self.linked(events, entity, event) {
-                let holds = self.interval(entity, event, input);
+            if let Some((entity, event)) = self.timed_pair(input, *other) {
+                let holds = self.held(events, entity, event, input);
                 wheres.push(self.unless_absent(&[BTreeSet::from([*other])], input, holds));
             }
         }
