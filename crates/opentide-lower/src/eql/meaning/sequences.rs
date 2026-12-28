@@ -12,8 +12,10 @@
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::answer;
 #[cfg(verus_keep_ghost)]
+use crate::eql::meaning::matches;
+#[cfg(verus_keep_ghost)]
 use crate::eql::meaning::steps::{
-    Log, asked_at, bare, bare_is_part, field_of, fields_of, has_values, is_event_of, is_lost_or, is_of_step,
+    Log, asked_at, bare, bare_is_part, field_of, fields_of, has_values, is_event_of, is_lost_or, is_of_step, is_required, key_values,
     is_rewritten, keys_at, time_of,
 };
 #[cfg(verus_keep_ghost)]
@@ -706,6 +708,30 @@ pub open spec fn is_without_tiebreaker(log: Log, sequence: Sequence) -> bool {
             &&& is_timed(log, i)
             &&& #[trigger] is_event_of(log, sequence.by@, all_terms(sequence)[n], row_of(log, i))
             &&& !there(field_of(log, field, row_of(log, i)))
+        }
+}
+
+/// `until` names a key without `?` that an event it asks for lacks, where the sequence
+/// can have the key "none" (every step that names that key has `?`). Such an event's
+/// key is "none" for `until`. Measured, from the queries Elasticsearch logs: it asks
+/// for `until` by the values of the keys then waiting, so it reads that event only
+/// while no key waiting has a value there. Not modelled.
+pub open spec fn is_until_keyless(log: Log, sequence: Sequence) -> bool {
+    until_step(sequence) matches Some(until) && exists|i: int, place: int|
+        {
+            &&& 0 <= i < log.events.len()
+            &&& 0 <= place < keys_at(sequence.by@, until).len()
+            &&& !is_required(sequence.by@, positive(sequence), place)
+            &&& until.events matches Some(events) && matches(
+                asked_at(log, Seq::empty(), row_of(log, i)),
+                log.category,
+                events,
+            )
+            &&& (#[trigger] key_values(
+                log,
+                keys_at(sequence.by@, until)[place],
+                row_of(log, i),
+            )).len() == 0
         }
 }
 
