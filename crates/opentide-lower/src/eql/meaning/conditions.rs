@@ -10,11 +10,11 @@
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
 use super::values::{
-    all_reads, all_stars, all_worked, are_picks, some_argument_stops, some_names, as_double, calc_of, computed, index_finds, index_holds, is_below,
-    is_field, is_numeric, literal_in, matches_all, names_a_field, negated, number_written,
-    one_text_in, patterns_in, reads, real_literal, run_from, run_reads, run_values, same_number,
-    script_finds, script_holds, signed, stops, to_float, too_long, type_in, type_of_written,
-    union_of, unsaid_regex, worked, zero_signed,
+    all_reads, all_stars, all_worked, are_picks, as_double, calc_of, computed, index_finds,
+    index_holds, is_below, is_field, is_numeric, literal_in, matches_all, names_a_field, negated,
+    number_written, one_text_in, patterns_in, reads, real_literal, run_from, run_reads, run_values,
+    same_number, script_finds, script_holds, signed, some_argument_stops, some_names, stops,
+    to_float, too_long, type_in, type_of_written, union_of, unsaid_regex, worked, zero_signed,
 };
 #[cfg(verus_keep_ghost)]
 use super::{Asked, asked, is_float, is_mapped, kind, open_name, read_as, unread, value_of};
@@ -142,12 +142,37 @@ pub open spec fn of_other_kinds(a: Ty, b: Ty) -> bool {
     &&& !(number(a) && number(b) || a is Text && b is Text || a is Bool && b is Bool)
 }
 
+/// Where a computed constant may be no value, or another one than a script
+/// computes: at `indexOf`, which gives `null` for a text that is not there
+/// (`n == indexOf("abc", "z")` finds where `n` has no value, measured), and at a
+/// number of 2^24 or more, which a `float` rounds (`f == 16777216 + 1` finds
+/// 16777216) and past which a `double` may be infinite (`d < 1e308 * 10` finds
+/// each `d`).
+pub open spec fn unsure_constant() -> spec_fn(Expr) -> bool {
+    |x: Expr|
+        match x.says {
+            Says::Call { name, .. } => name@ == "indexOf"@,
+            Says::Number(text) => is_large(number_written(text@)),
+            _ => false,
+        }
+}
+
+/// Whether it is a number of 2^24 or more, or of -2^24 or less.
+pub open spec fn is_large(of: Option<Written>) -> bool {
+    match of {
+        Some(Written::Int(n)) => n >= 16_777_216 || n <= -16_777_216,
+        Some(Written::Real(bits, _)) => bits % 0x8000_0000_0000_0000u64 >= 0x4170_0000_0000_0000u64,
+        _ => false,
+    }
+}
+
 /// What is computed beside another side that a script compares otherwise than
 /// Elasticsearch, which makes a literal of what it has computed before it asks:
 /// `n == concat("1")` finds 1, and `concat("a") != 1` finds nothing. So it is a
 /// box where the two are of other kinds, and beside a `float`, which rounds a
-/// literal, unless a whole number is computed.
+/// literal, unless a whole number is computed. And where the constant is unsure.
 pub open spec fn computed_beside(q: Asked, left: Expr, right: Expr) -> bool {
+    ||| literal_in(right) is None && !planned_null(right) && anywhere(right, unsure_constant())
     ||| literal_in(right) is None && !planned_null(right) && (of_other_kinds(
         type_in(q, left),
         type_in(q, right),
@@ -177,15 +202,51 @@ pub open spec fn is_run(of: Expr) -> bool {
     }
 }
 
-/// Whether it has a run of arithmetic with a `null` in it.
+/// Where the parts that are runs of arithmetic are.
+pub open spec fn runs() -> spec_fn(Expr) -> bool {
+    |x: Expr| is_run(x)
+}
+
+/// Whether it has arithmetic, and a `null` anywhere in it: `concat(null, n + 1)`
+/// is such a side too.
 pub open spec fn run_with_null(of: Expr) -> bool {
-    anywhere(of, |x: Expr| is_run(x) && has_null(x))
+    anywhere(of, runs()) && has_null(of)
+}
+
+/// Whether it reads fields of two names.
+pub open spec fn two_names(of: Expr) -> bool {
+    exists|a: Text, b: Text|
+        a != b && #[trigger] anywhere(of, named_by(a)) && #[trigger] anywhere(of, named_by(b))
+}
+
+/// Where the field of a name is.
+pub open spec fn named_by(name: Text) -> spec_fn(Expr) -> bool {
+    |x: Expr| x.says matches Says::Field { name: of, .. } && of@ == name
+}
+
+/// Whether it has arithmetic and no `null`, and reads an optional field beside
+/// another one.
+pub open spec fn optional_among(of: Expr) -> bool {
+    &&& anywhere(of, runs()) && !has_null(of) && two_names(of)
+    &&& anywhere(of, optionals())
+}
+
+/// Where the optional fields are.
+pub open spec fn optionals() -> spec_fn(Expr) -> bool {
+    |x: Expr| x.says matches Says::Field { optional, .. } && optional
 }
 
 /// Whether it has a run of arithmetic with "an optional field beside another
 /// field, where no index has the optional one".
 pub open spec fn optional_beside(q: Asked, of: Expr) -> bool {
-    anywhere(of, |x: Expr| is_run(x) && unmapped_in(q, x) && mapped_in(q, x))
+    &&& anywhere(of, |x: Expr| is_run(x) && unmapped_in(q, x) && mapped_in(q, x))
+    &&& two_names(of)
+}
+
+/// Whether it is `null`, or only a remainder of it, without a field or with one:
+/// it is in no order, and false of a field an index has.
+pub open spec fn unordered(side: Expr, sign: Sign) -> bool {
+    is_order(sign) && planned_null(side) && (is_remainder(side) || !names_a_field(side))
 }
 
 /// Whether it is nothing but a remainder.
@@ -928,20 +989,16 @@ pub open spec fn constants(q: Asked, a: Value, sign: Sign, b: Value) -> Option<b
 
 /// The comparisons of arithmetic with `null`, or with an optional field that no
 /// index has beside another field, that are boxes. `== null` and `!= null` are
-/// none; nor is an order where each such side is `null` or a remainder.
+/// none; nor is an order where the side is `null` or only a remainder of it. An
+/// order with `null` of arithmetic over an optional field beside another is one
+/// too, wherever the field is.
 pub open spec fn boxed_run(q: Asked, left: Expr, sign: Sign, right: Expr) -> bool {
-    let plainly_null = !is_order(sign) && (planned_null(left) && !names_a_field(left)
-        || planned_null(right) && !names_a_field(right));
-    let excused = |side: Expr|
-        run_with_null(side) ==> is_remainder(side) || (!mapped_in(q, side) && constant(
-            q,
-            side,
-        ) is Missing);
-    !plainly_null && {
+    let plainly_null = !is_order(sign) && planned_null(right) && !names_a_field(right);
+    !plainly_null && !unordered(left, sign) && {
         ||| optional_beside(q, left)
         ||| optional_beside(q, right)
-        ||| (run_with_null(left) || run_with_null(right)) && !(is_order(sign) && excused(left)
-            && excused(right))
+        ||| run_with_null(left)
+        ||| is_order(sign) && planned_null(right) && optional_among(left)
     }
 }
 
@@ -1011,17 +1068,16 @@ pub open spec fn of_values(
     sign: Sign,
     right: Expr,
 ) -> Option<bool> {
-    if boxed_run(q, left, sign, right) || twice_box(q, whole, left, sign, right) || twice_box(
-        q,
-        whole,
-        right,
-        sign,
-        left,
-    ) || named_beside_null(left, sign, right) || computed_beside(q, left, right) || minus_zero_unknown(
-        q,
-        left,
-        right,
-    ) {
+    if unordered(left, sign) {
+        // False of a field an index has, and no answer else.
+        if mapped_in(q, left) {
+            Some(false)
+        } else {
+            None
+        }
+    } else if boxed_run(q, left, sign, right) || twice_box(q, whole, left, sign, right)
+        || twice_box(q, whole, right, sign, left) || named_beside_null(left, sign, right)
+        || computed_beside(q, left, right) || minus_zero_unknown(q, left, right) {
         Some(asked(q, text_of_sign(sign), at))
     } else if mapped_in(q, left) {
         Some(beside_constant(q, at, left, sign, right))
@@ -1106,15 +1162,12 @@ pub open spec fn of_condition(
     } else {
         match other.says {
             Says::Null => if is_order(sign) {
-                // False of what is computed; no answer where it is planned:
-                // `not ((false and n > 0) < null)` finds nothing. What a part
-                // of an `and` or an `or` decides so is a box.
-                if names_a_field(c) && anywhere(c, is_joined()) {
+                // No answer where it reads no field. Else it is a box: what
+                // Elasticsearch answers goes by how the condition is written.
+                if names_a_field(c) {
                     Some(asked(q, name, at))
-                } else if settled(q, whole, c) {
-                    None
                 } else {
-                    Some(false)
+                    None
                 }
             } else if tangled(c) {
                 Some(asked(q, name, at))
@@ -1561,7 +1614,7 @@ pub open spec fn another_in_a_list(q: Asked, side: Expr, value: Expr) -> bool {
 pub open spec fn twice_box(q: Asked, whole: Expr, side: Expr, sign: Sign, other: Expr) -> bool {
     &&& !is_order(sign)
     &&& names_a_field(side) && !names_a_field(other)
-    &&& !(literal_in(other) matches Some(Written::Null))
+    &&& !planned_null(other)
     &&& is_twice(whole, unplussed(side))
     &&& another_in_a_list(q, side, other)
 }
@@ -1907,14 +1960,20 @@ pub open spec fn runs_and_holds(
     args: Seq<Expr>,
     picks: Seq<Value>,
 ) -> bool {
-    script_runs(q, args, picks) && script_says(q, at, name, folded, args, all_worked(q, args, picks))
+    script_runs(q, args, picks) && script_says(
+        q,
+        at,
+        name,
+        folded,
+        args,
+        all_worked(q, args, picks),
+    )
 }
 
 /// Whether a script runs for these picks and computes a value of each argument.
 pub open spec fn runs_with_values(q: Asked, args: Seq<Expr>, picks: Seq<Value>) -> bool {
     &&& script_runs(q, args, picks)
-    &&& forall|i: int|
-        0 <= i < args.len() ==> there(#[trigger] all_worked(q, args, picks)[i])
+    &&& forall|i: int| 0 <= i < args.len() ==> there(#[trigger] all_worked(q, args, picks)[i])
 }
 
 /// Whether every field read is optional and no index has it.

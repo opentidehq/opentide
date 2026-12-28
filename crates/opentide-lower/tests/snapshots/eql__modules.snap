@@ -3892,3 +3892,15 @@ any where startsWith(substring("abc", ?gone), "a")
 ## not of what is computed of a field no index has
 any where not startsWith(substring("abc", ?gone), "b")
 {"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,54],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"all":[{"at":[10,54],"not":{"settle":{"at":[14,54],"settle":{"as":"v1","some":{"choose":[[{"present":{"field":"gone"}},{"field":"gone"}]],"else":{"const":true}},"where":{"case":"exact","missing":false,"op":"prefix","test":{"args":[{"at":[35,40],"const":"abc"},{"at":[42,47],"choose":[[{"present":{"field":"gone"}},{"element":"v1"}]]}],"at":[25,48],"box":"substring","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"},"values":[{"at":[50,53],"const":"b"}]}}}}},{"any":[{"any":[{"present":{"field":"gone"}},{"id":"eql:unmapped:gone","open":[{"lit":true},{"lit":false}],"reason":"No index has this optional field, or one does and the event has no value: the query does not say, and `not` tells them apart."}]},{"settle":{"as":"v1","some":{"choose":[[{"present":{"field":"gone"}},{"field":"gone"}]],"else":{"const":true}},"where":{"all":[{"present":{"args":[{"at":[35,40],"const":"abc"},{"at":[42,47],"choose":[[{"present":{"field":"gone"}},{"element":"v1"}]]}],"at":[25,48],"box":"substring","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}},{"present":{"at":[50,53],"const":"b"}}]}}}]}]}}},"profile":"eql/1"}
+
+## indexOf that finds nothing is null beside a field
+any where n == indexOf("abc", "z")
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,34],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,34],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"n == indexOf(\"abc\", \"z\")"}],"at":[10,34],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## a whole number past 2^24 computed beside a float is rounded
+any where f == 16777216 + 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,27],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,27],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"f == 16777216 + 1"}],"at":[10,27],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## a double is below what is computed past every number
+any where d < 1e308 * 10
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,24],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"d < 1e308 * 10"}],"at":[10,24],"box":"<","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}

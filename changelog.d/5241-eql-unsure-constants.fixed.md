@@ -1,0 +1,1 @@
+- **EQL: a computed constant that Elasticsearch may plan otherwise is left to it.** Beside `indexOf` of a text that is not there, and beside a number of 2^24 or more that is computed (`f == 16777216 + 1`, `d < 1e308 * 10`), a comparison is now a box, where it selected nothing that Elasticsearch finds.
