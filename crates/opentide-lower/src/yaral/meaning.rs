@@ -832,8 +832,9 @@ pub open spec fn leaf(q: Asked, part: Part, depth: nat, bound: Option<Value>) ->
         Kind::Regex(pattern) => Value::Str(pattern@),
         Kind::Int(n) => Value::Int(n as int),
         Kind::Real(r) => Value::Real(r.to_bits_spec()),
-        // "`timestamp.seconds` is a number of seconds": a duration is one too.
-        Kind::Duration(seconds) => Value::Int(seconds as int),
+        // The pages write a duration after `by` and `over` of `match` alone
+        // (windowing logic): anywhere else it has no meaning.
+        Kind::Duration(_) => boxed(q, part),
         Kind::Bool(b) => Value::Bool(b),
         Kind::Array(_) => listed_parts(q, part, depth, bound),
         Kind::Field(path) => field_here(q, path, part),
