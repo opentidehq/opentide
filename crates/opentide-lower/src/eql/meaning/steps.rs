@@ -297,19 +297,47 @@ pub open spec fn asks_of(log: Log, by: Seq<Key>, from: Term, to: Term, row: Reco
     }
 }
 
+/// Whether the key in this place must have a value: one of the steps with an event
+/// names it without `?`.
+pub open spec fn is_required(by: Seq<Key>, terms: Seq<Term>, place: int) -> bool {
+    exists|j: int|
+        0 <= j < terms.len() && !(#[trigger] terms[j]).missing && 0 <= place < keys_at(
+            by,
+            terms[j],
+        ).len() && (keys_at(by, terms[j])[place].field matches Some(field) && !field.optional)
+}
+
+/// Measured: a `?` counts only where every step with an event has it in that place.
+/// `[a] by ?k [b] by k` does not read an `a` without `k`, as the first step or any.
+pub open spec fn has_required(
+    log: Log,
+    by: Seq<Key>,
+    terms: Seq<Term>,
+    term: Term,
+    row: Record,
+) -> bool {
+    forall|i: int|
+        0 <= i < keys_at(by, term).len() && is_required(by, terms, i) ==> exists|v: Value|
+            there(v) && #[trigger] key_values(log, keys_at(by, term)[i], row).contains(v)
+}
+
 /// Whether an event is one of step `n` of `terms`, the steps that are no `until`:
-/// its own brackets and keys, and, for a step that must be there, what every other
-/// such step asks of its keys. A sequence asks for a time beside this.
+/// its own brackets and keys, and, for a step that must be there, the keys no step
+/// makes optional and what every other such step asks of its keys. A sequence asks
+/// for a time beside this.
 pub open spec fn is_of_step(log: Log, by: Seq<Key>, terms: Seq<Term>, n: int, row: Record) -> bool {
     &&& is_event_of(log, by, terms[n], row)
-    &&& !terms[n].missing ==> forall|j: int|
-        0 <= j < terms.len() && j != n && !terms[j].missing ==> asks_of(
-            log,
-            by,
-            #[trigger] terms[j],
-            terms[n],
-            row,
-        )
+    &&& !terms[n].missing ==> {
+        &&& has_required(log, by, terms, terms[n], row)
+        &&& forall|j: int|
+            0 <= j < terms.len() && j != n && !terms[j].missing ==> asks_of(
+                log,
+                by,
+                #[trigger] terms[j],
+                terms[n],
+                row,
+            )
+    }
 }
 
 // What is left out, by name.

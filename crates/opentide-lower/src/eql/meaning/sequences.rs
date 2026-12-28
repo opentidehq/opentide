@@ -615,15 +615,26 @@ pub open spec fn one_settled(log: Log, of: Vec<Expr>, truth: bool, n: nat) -> bo
     }
 }
 
+/// Whether no event can meet the condition of a step.
+pub open spec fn is_never(log: Log, term: Term) -> bool {
+    term.events matches Some(events) && (events.condition matches Some(condition) && is_settled(
+        log,
+        condition,
+        false,
+    ))
+}
+
 /// What Elasticsearch refuses whatever the events. Measured, by its errors: "Unsupported
 /// join key", "Inconsistent number of join keys", "A positive runs value is required",
 /// "cannot be repeated more than 100 times", "requires a minimum of 2 queries", "at
 /// least one positive event query", a `maxspan` it cannot read, "[maxspan] is required
 /// for sequences with missing events", and a missing event whose condition no event can
-/// meet ("Expected a query but got LocalExec"). A key that no index has, and keys of
-/// types that do not go together, are refused too: the mapping is not known here.
+/// meet ("Expected a query but got LocalExec"), unless the same is so of a step with an
+/// event, where it answers no sequence. A key that no index has, and keys of types that
+/// do not go together, are refused too: the mapping is not known here.
 pub open spec fn is_refused(log: Log, sequence: Sequence) -> bool {
     let all = all_terms(sequence);
+    let steps = steps(sequence);
     ||| exists|i: int|
         0 <= i < sequence.by@.len() && (#[trigger] sequence.by@[i]).field is None
     ||| exists|n: int, i: int|
@@ -632,17 +643,22 @@ pub open spec fn is_refused(log: Log, sequence: Sequence) -> bool {
     ||| exists|n: int|
         0 <= n < all.len() && ((#[trigger] all[n]).runs matches Some(runs) && (runs < 1 || runs
             > 100))
-    ||| steps(sequence).len() < 2
+    ||| steps.len() < 2
     ||| positive(sequence).len() == 0
     ||| sequence.within matches Some(within) && span_of(within) is None
-    ||| exists|n: int|
-        0 <= n < steps(sequence).len() && (#[trigger] steps(sequence)[n]).missing && (
-        sequence.within is None || (steps(sequence)[n].events matches Some(events) && (
-        events.condition matches Some(condition) && is_settled(log, condition, false))))
+    ||| sequence.within is None && exists|n: int|
+        0 <= n < steps.len() && (#[trigger] steps[n]).missing
+    ||| {
+        &&& exists|n: int|
+            0 <= n < steps.len() && (#[trigger] steps[n]).missing && is_never(log, steps[n])
+        &&& forall|n: int|
+            0 <= n < positive(sequence).len() ==> !is_never(log, #[trigger] positive(sequence)[n])
+    }
 }
 
-/// What Elasticsearch refuses for these events: with a missing event, a finished
-/// sequence whose key has no value ("value cannot be null").
+/// What Elasticsearch may refuse for these events: with a missing event, a finished
+/// sequence whose key has no value ("value cannot be null"). Whether one is finished
+/// can hang on the shard's order, so this is so where it is in some order.
 pub open spec fn is_refused_keyless(log: Log, sequence: Sequence) -> bool {
     &&& exists|n: int|
         0 <= n < steps(sequence).len() && (#[trigger] steps(sequence)[n]).missing
