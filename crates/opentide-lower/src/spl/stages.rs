@@ -276,7 +276,9 @@ impl Lowering<'_> {
                 let kept = Term::call("list_filter", vec![cut])
                     .with("as", "it")
                     .with("where", some);
-                put(table, field, full(kept), Column::TEXT)
+                // Where none is left the field stays, with no value: `mvexpand` drops such a row, and
+                // keeps one without the field (measured).
+                put(table, field, kept, Column::TEXT)
             }
             "nomv" => {
                 let Does::Nomv(Some(field)) = &of.does else {
@@ -931,7 +933,7 @@ impl Lowering<'_> {
             plan.expand(
                 vec![(field.clone(), field.clone())],
                 DropKeep::Keep,
-                DropKeep::Keep,
+                DropKeep::Drop,
                 Maps::One,
             )
             .with("index", index.as_str())
