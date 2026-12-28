@@ -15,7 +15,7 @@ use super::super::{Layout, known_of};
 #[cfg(verus_keep_ghost)]
 use super::operators::{binds, chained};
 #[cfg(verus_keep_ghost)]
-use super::{is_condition, named, one_field, too_large, written_text, written_whole};
+use super::{is_condition, named, one_field, written_text, written_whole};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{read_number, split};
 #[cfg(verus_keep_ghost)]
@@ -697,30 +697,24 @@ pub(in crate::spl) open spec fn known(cols: Layout, of: plain::Expr) -> Column
         | plain::Says::Among(..)
         | plain::Says::AmongMacro(..)
         | plain::Says::Like(..) => column(Kind::Text, false),
-        plain::Says::Chain(first, rest) => if too_large(cols, of) {
-            anything()
-        } else {
-            chained(
-                known(cols, *first),
-                Seq::new(
-                    rest@.len(),
-                    |i: int|
-                        if 0 <= i < rest@.len() {
-                            (rest@[i].0, known(cols, rest@[i].1))
-                        } else {
-                            (plain::Join::Point, anything())
-                        },
-                ),
-                |join: plain::Join, a: Column, b: Column| join_column(join, a, b),
-            )
-        },
+        plain::Says::Chain(first, rest) => chained(
+            known(cols, *first),
+            Seq::new(
+                rest@.len(),
+                |i: int|
+                    if 0 <= i < rest@.len() {
+                        (rest@[i].0, known(cols, rest@[i].1))
+                    } else {
+                        (plain::Join::Point, anything())
+                    },
+            ),
+            |join: plain::Join, a: Column, b: Column| join_column(join, a, b),
+        ),
         plain::Says::Minus(_) => column(Kind::Num, false),
         plain::Says::Plus(a) => known(cols, *a),
         plain::Says::Call(name, parts) => {
             let n = parts@.len();
-            if too_large(cols, of) {
-                anything()
-            } else if name@ == "mvfilter"@ && n == 1 && one_field(parts@[0]) is Some {
+            if name@ == "mvfilter"@ && n == 1 && one_field(parts@[0]) is Some {
                 let list = known_of(cols, one_field(parts@[0])->0);
                 column(list.kind, list.list)
             } else if name@ == "mvmap"@ && n == 2 && named(parts@[0]) is Some {

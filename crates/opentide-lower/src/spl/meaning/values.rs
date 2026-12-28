@@ -17,6 +17,11 @@
 //!   arithmetic and comparisons, and a text here;
 //! - a search that Splunk refuses ([`typing::refused`]): nothing is said of it.
 //!
+//! A part too large for a module is not in the meaning. Splunk computes it as it
+//! computes any other; how large a module may be is the lowering's limit, not
+//! Splunk's, so a part it cannot write is the lowering's to report (`Lowered::cut`),
+//! and what is said here holds where nothing was cut.
+//!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
 use super::super::plain;
@@ -125,16 +130,6 @@ pub(in crate::spl) open spec fn written_whole(of: plain::Expr) -> Option<int> {
 }
 
 // ---- Boxes
-/// An expression too large for the module. The proof's author gives it a body (#5244).
-pub(in crate::spl) uninterp spec fn too_large(cols: Layout, of: plain::Expr) -> bool;
-
-/// What the box of such an expression is called: what is written at its `read`, without
-/// the white space at its ends, in small letters.
-pub(in crate::spl) uninterp spec fn box_name(on: On, of: plain::Expr) -> Text;
-
-/// What the box of such an expression reads: what its parts read.
-pub(in crate::spl) uninterp spec fn parts_read(of: plain::Expr) -> Seq<plain::Read>;
-
 /// What a box is given for a value: a condition's as true or false, where undecided is
 /// false, and any other as Splunk has it.
 pub open spec fn argument(of: Made) -> Value {
@@ -563,23 +558,19 @@ pub(in crate::spl) open spec fn made(on: On, of: plain::Expr) -> Made
         plain::Says::Chain(first, rest) => settled(
             on.cols,
             of,
-            if too_large(on.cols, of) {
-                unread_box(on, box_name(on, of), parts_read(of))
-            } else {
-                chained(
-                    made(on, *first),
-                    Seq::new(
-                        rest@.len(),
-                        |i: int|
-                            if 0 <= i < rest@.len() {
-                                (rest@[i].0, made(on, rest@[i].1))
-                            } else {
-                                (plain::Join::Point, nothing())
-                            },
-                    ),
-                    |join: plain::Join, a: Made, b: Made| joined_by(join, a, b),
-                )
-            },
+            chained(
+                made(on, *first),
+                Seq::new(
+                    rest@.len(),
+                    |i: int|
+                        if 0 <= i < rest@.len() {
+                            (rest@[i].0, made(on, rest@[i].1))
+                        } else {
+                            (plain::Join::Point, nothing())
+                        },
+                ),
+                |join: plain::Join, a: Made, b: Made| joined_by(join, a, b),
+            ),
         ),
         plain::Says::Minus(a) => negated(made(on, *a)),
         // Splunk: `+lower(n)` is the text itself, `+l` the list.
@@ -587,9 +578,7 @@ pub(in crate::spl) open spec fn made(on: On, of: plain::Expr) -> Made
         plain::Says::Call(name, parts) => settled(
             on.cols,
             of,
-            if too_large(on.cols, of) {
-                unread_box(on, box_name(on, of), parts_read(of))
-            } else if name@ == "mvfilter"@ && parts@.len() == 1 && one_field(parts@[0]) is Some {
+            if name@ == "mvfilter"@ && parts@.len() == 1 && one_field(parts@[0]) is Some {
                 let list = one_field(parts@[0])->0;
                 let kept = values_of(on, list).filter(
                     |x: Value| holds(made(inside(on, list, as_splunk_has(x)), parts@[0])),
