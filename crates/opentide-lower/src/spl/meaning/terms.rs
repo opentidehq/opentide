@@ -154,8 +154,8 @@ pub open spec fn number_of(x: Value) -> Option<Value> {
     }
 }
 
-/// The number that a value of the search writes. "A written number past a double is a
-/// text": `v=10e399` finds `10e399` alone (#5244).
+/// The number that a value of the search writes. Numbers past a double are texts:
+/// `v=10e399` finds `10e399` alone (#5244, measured).
 pub open spec fn written_number(t: Text) -> Option<Value> {
     match read_number(t) {
         Some(Value::Real(bits)) => if is_finite(bits) {
