@@ -50,7 +50,7 @@ pub fn filtered(
     };
     let tests: Option<Vec<Predicate>> = entries
         .iter()
-        .map(|(_, clause)| read.clause(clause))
+        .map(|(_, clause)| read.clause(clause, 16))
         .collect();
     let tests = tests.ok_or("an exclusion's filter is not one that deploy writes")?;
     let names: Vec<&Entry> = entries.iter().map(|(entry, _)| entry).collect();
