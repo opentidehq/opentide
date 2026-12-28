@@ -13,7 +13,7 @@ pub proof fn lemma_part_is_smaller(e: Expr, i: int)
     requires
         0 <= i < parts_of(e).len(),
     ensures
-        decreases_to!(e => parts_of(e)[i]),
+        is_smaller_than(parts_of(e)[i], e),
 {
     lemma_parts_smaller(e);
     assert(is_smaller_than(parts_of(e)[i], e));

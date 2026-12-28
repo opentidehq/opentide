@@ -310,7 +310,7 @@ fn gather_conjuncts<'e>(node: &'e Expr, all: &mut Vec<&'e Expr>) {
                 invariant
                     n <= of.len(),
                     core.says == Says::And(*of),
-                    *core == *node || decreases_to!(*node => *core),
+                    *core == *node || is_smaller_than(*core, *node),
                     all@.map_values(|e: &Expr| *e) == before + as_written(conjuncts_in(*of, n as nat)),
                 decreases of.len() - n,
             ))]

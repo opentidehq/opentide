@@ -154,8 +154,8 @@ fn each_says_the_same_after(of: &Vec<(Calc, Expr)>, other: &Vec<(Calc, Expr)>) -
     ))]
     while n < of.len() {
         proof! {
-            assert(decreases_to!(*of => of@[n as int]));
-            assert(decreases_to!(of@[n as int] => of@[n as int].1));
+            assert(is_smaller_than(of@[n as int], *of));
+            assert(is_smaller_than(of@[n as int].1, of@[n as int]));
         }
         same = same && same_calc(of[n].0, other[n].0) && says_the_same(&of[n].1, &other[n].1);
         n += 1;
@@ -408,7 +408,7 @@ pub(super) proof fn lemma_symmetric(a: Expr, b: Expr)
             assert forall|i: int| 0 <= i < rest@.len() implies (#[trigger] r@[i]).0 == rest@[i].0
                 && says_same(r@[i].1, rest@[i].1) by {
                 assert(rest@[i].0 == r@[i].0 && says_same(rest@[i].1, r@[i].1));
-                assert(decreases_to!(rest => rest@[i]));
+                assert(is_smaller_than(rest@[i], rest));
                 lemma_symmetric(rest@[i].1, r@[i].1);
             }
         },
@@ -533,7 +533,7 @@ pub(super) proof fn lemma_transitive(a: Expr, b: Expr, c: Expr)
                 && says_same(rest@[i].1, r2@[i].1) by {
                 assert(rest@[i].0 == r@[i].0 && says_same(rest@[i].1, r@[i].1));
                 assert(r@[i].0 == r2@[i].0 && says_same(r@[i].1, r2@[i].1));
-                assert(decreases_to!(rest => rest@[i]));
+                assert(is_smaller_than(rest@[i], rest));
                 lemma_transitive(rest@[i].1, r@[i].1, r2@[i].1);
             }
         },
@@ -626,7 +626,7 @@ proof fn lemma_same_fields_after(of: Vec<(Calc, Expr)>, other: Vec<(Calc, Expr)>
 {
     if n > 0 {
         lemma_same_fields_after(of, other, (n - 1) as nat);
-        assert(decreases_to!(of => of@[n - 1]));
+        assert(is_smaller_than(of@[n - 1], of));
         lemma_same_fields(of@[n - 1].1, other@[n - 1].1);
     }
 }

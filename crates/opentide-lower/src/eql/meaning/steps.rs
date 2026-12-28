@@ -200,7 +200,7 @@ proof fn conjuncts_ends(e: Expr) {
 /// What `bare` finds is the expression or inside it.
 pub(crate) proof fn bare_is_part(e: Expr)
     ensures
-        bare(e).0 == e || decreases_to!(e => bare(e).0),
+        bare(e).0 == e || is_smaller_than(bare(e).0, e),
     decreases e,
 {
     match e.says {
