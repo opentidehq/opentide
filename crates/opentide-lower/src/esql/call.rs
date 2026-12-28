@@ -9,16 +9,19 @@ use opentide_mir::Kind as Is;
 use super::arithmetic::within_32_bits;
 #[cfg(verus_keep_ghost)]
 use super::call_proof::{
-    gives_list, gives_maybe_list, gives_term, gives_terms, is_mark, lemma_boxed_gives,
-    lemma_same_term, lemma_word_of_cut, read_ty, reads_event, word_of,
+    gives_list, gives_maybe_list, gives_scalars, gives_term, gives_terms, is_call, is_mark,
+    lemma_box_shape, lemma_boxed_gives, lemma_call_gives, lemma_plain_box, lemma_same_term,
+    lemma_scalar_box, lemma_word_of_cut, read_ty, reads_event, word_of,
 };
 use super::compared::converted;
 use super::expr::{Lower, Stands, constant, pure, pure_of, some_of_it, terms, uppercase, whole};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    all_proved, casts, covered, filled_row, fits, gives_box, gives_call, gives_expr, keeps, proved,
-    steady, written_only,
+    all_proved, bare, casts, covered, filled_row, fits, gives_box, gives_call, gives_expr, keeps,
+    proved, steady, written_only,
 };
+#[cfg(verus_keep_ghost)]
+use super::fits_call::{box_row, esql_says, pending_name, plain_signature};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
 use super::once::{bound, held, held_one};
@@ -27,13 +30,17 @@ use crate::fill::writes_again;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Choice, Constant, Op, Predicate, Term, Why, under};
-use crate::profile::{Given, Lowers, Row, Signature, Template, asks};
+#[cfg(verus_keep_ghost)]
+use crate::made::plainly;
+use crate::profile::{Given, Lowers, Profile, Row, Signature, Template, asks};
 use crate::texts::address::{addressed, as_own, every_ipv4};
 #[cfg(verus_keep_ghost)]
 use crate::told::filled::{elsewhere, stays_worth};
 #[cfg(verus_keep_ghost)]
 use crate::told::lemma_text_worth;
 use crate::words::{Case, Dialect, Repeats, Span, Truth};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
@@ -45,22 +52,46 @@ use vstd::prelude::*;
 #[verus_verify]
 impl Lower<'_> {
     /// A call of a function or an aggregate.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            forall|of: Expr| #[trigger] is_call(of, *call) && proved(of) ==> gives_expr(*old(self), r, of, stands)
+                && bare(*old(self), r, of, stands),
+    )]
+    pub(super) fn call(&mut self, call: &Call, at: ByteSpan, stands: Stands) -> Val {
+        if matches!(call.kind, Kind::Unknown) {
+            return self.call_unknown(call, stands);
+        }
+        if matches!(call.kind, Kind::Aggregate) && self.aggs.is_some() {
+            return self.aggregate_of(call, at, stands);
+        }
+        let r = self.function(&call.name, &call.args, at, stands);
+        proof! { lemma_call_gives(*old(self), r, *call, stands); }
+        r
+    }
+
+    /// A call of a function that the catalogue does not have: a box of its name.
     // unproved(pending #5242)
     #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
     )]
-    pub(super) fn call(&mut self, call: &Call, at: ByteSpan, stands: Stands) -> Val {
-        if matches!(call.kind, Kind::Unknown) {
-            let args = self.arguments(&call.args, stands, Vec::new());
-            let of = Boxed::new(&uppercase(&call.name), Why::Unresolved, args);
-            return boxed_value(of);
-        }
-        if matches!(call.kind, Kind::Aggregate) && self.aggs.is_some() {
-            return self.aggregated(&call.name, &call.args, at, stands);
-        }
-        self.function(&call.name, &call.args, at, stands)
+    fn call_unknown(&mut self, call: &Call, stands: Stands) -> Val {
+        let args = self.arguments(&call.args, stands, Vec::new());
+        let of = Boxed::new(&uppercase(&call.name), Why::Unresolved, args);
+        boxed_value(of)
+    }
+
+    /// An aggregate beside a `STATS`: the aggregates are the stage's.
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+    )]
+    fn aggregate_of(&mut self, call: &Call, at: ByteSpan, stands: Stands) -> Val {
+        self.aggregated(&call.name, &call.args, at, stands)
     }
 
     /// The arguments of a box, in order, after those it already has.
@@ -96,6 +127,7 @@ impl Lower<'_> {
         ensures
             keeps(*old(self), *final(self)),
     )]
+    #[inline(always)]
     fn argument(&mut self, expr: &Expr, stands: Stands) -> Argument {
         Argument::Of(self.argument_term(expr, stands))
     }
@@ -108,6 +140,7 @@ impl Lower<'_> {
             keeps(*old(self), *final(self)),
             proved(*expr) ==> gives_term(*old(self), t, *expr, stands),
     )]
+    #[inline(always)]
     fn argument_term(&mut self, expr: &Expr, stands: Stands) -> Term {
         match &expr.says {
             Says::Star | Says::Options => {
@@ -181,8 +214,15 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            says is None && !reads_event(function@) && all_proved(args@) ==> gives_box(*old(self), r, function@, args@, stands)
-                && r.ty is Unknown && !r.one,
+            !(says is None && reads_event(function@)) ==> {
+                &&& r.ty is Unknown && !r.one
+                &&& plainly(r.term.formal())
+                &&& get(r.term.formal(), "const"@) is None
+                &&& get(r.term.formal(), "field"@) is None
+                &&& get(r.term.formal(), "bool"@) is None
+            },
+            (if let Some(s) = says { plain_signature(s.says()) } else { !reads_event(function@) })
+                && all_proved(args@) ==> gives_box(*old(self), r, function@, args@, stands),
     )]
     pub(super) fn boxed(
         &mut self,
@@ -191,65 +231,58 @@ impl Lower<'_> {
         says: Option<&Signature>,
         stands: Stands,
     ) -> Val {
-        if says.is_none() && !reads_the_event(function) {
-            let name = uppercase(function);
-            let terms = self.argument_terms(args, stands);
-            proof_decl! { let ghost given = terms@; }
-            let term = crate::index::pure(&name, terms);
-            let r = Val {
-                term,
-                ty: Ty::Unknown,
-                one: false,
-            };
-            proof! {
+        if says.is_none() && reads_the_event(function) {
+            return self.boxed_of_event(function, args, stands);
+        }
+        let name = uppercase(function);
+        let terms = self.argument_terms(args, stands);
+        proof_decl! { let ghost given = terms@; }
+        let arguments = as_arguments(terms);
+        let of = match says {
+            Some(says) => says.of(&name, arguments),
+            None => pure_of(&name, arguments),
+        };
+        proof_decl! { let ghost asked = of; }
+        let term = Term::boxed(of);
+        let r = Val {
+            term,
+            ty: Ty::Unknown,
+            one: false,
+        };
+        proof! {
+            lemma_box_shape(asked, r.term);
+            if (if let Some(s) = says { plain_signature(s.says()) } else { true }) {
+                lemma_plain_box(asked, r.term, given);
                 if all_proved(args@) {
                     lemma_boxed_gives(*old(self), r, function@, args@, given, stands);
                 }
             }
-            return r;
         }
-        self.boxed_other(function, args, says, stands)
+        r
     }
 
-    /// A box of a call that reads the event, or that its row says what it is.
+    /// A box of a call that reads the event, and the time of the run.
     // unproved(pending #5242)
     #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
     )]
-    fn boxed_other(
-        &mut self,
-        function: &str,
-        args: &[Expr],
-        says: Option<&Signature>,
-        stands: Stands,
-    ) -> Val {
+    fn boxed_of_event(&mut self, function: &str, args: &[Expr], stands: Stands) -> Val {
         let name = uppercase(function);
-        let mut given = Vec::new();
-        if says.is_none() && reads_the_event(function) {
-            given.push(Argument::Row);
-        }
-        let args = self.arguments(args, stands, given);
-        let of = match says {
-            Some(says) => says.of(&name, args),
-            None => {
-                let mut of = pure_of(&name, args);
-                // It reads the time of the run as well, as `now-1d` does.
-                if reads_the_event(function) {
-                    of.same_answer = Some(Repeats::Run);
-                }
-                of
-            }
-        };
+        let args = self.arguments(args, stands, vec![Argument::Row]);
+        let mut of = pure_of(&name, args);
+        // It reads the time of the run as well, as `now-1d` does.
+        of.same_answer = Some(Repeats::Run);
         boxed_value(of)
     }
 
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    /// The lowering of a function by what its row says.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
+            all_proved(args@) && !pending_name(function@) && box_row(function@) ==> gives_scalars(*old(self), r, function@, args@, stands),
     )]
     pub(super) fn function(
         &mut self,
@@ -258,16 +291,42 @@ impl Lower<'_> {
         at: ByteSpan,
         stands: Stands,
     ) -> Val {
-        let profile = self.s.profile;
-        let Some(row) = profile.row("function", function) else {
-            return self.boxed(function, args, None, stands);
-        };
+        proof! { reveal_strlit("function"); }
+        match rows().row("function", function) {
+            None => self.boxed(function, args, None, stands),
+            Some(row) => match &row.lowers {
+                Lowers::Box(says) => {
+                    let made = self.boxed(function, args, Some(says), stands);
+                    let r = as_given(made, gives_of(row));
+                    proof! {
+                        if all_proved(args@) && !pending_name(function@) && box_row(function@) {
+                            lemma_scalar_box(*old(self), made, r, function@, args@, stands);
+                        }
+                    }
+                    r
+                }
+                _ => self.function_other(function, args, at, row, stands),
+            },
+        }
+    }
+
+    /// A function whose row is a term, a test, code or nothing.
+    // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+    )]
+    fn function_other(
+        &mut self,
+        function: &str,
+        args: &[Expr],
+        at: ByteSpan,
+        row: &Row,
+        stands: Stands,
+    ) -> Val {
         let options = has_options(args);
         match &row.lowers {
-            Lowers::Box(says) => {
-                let of = self.boxed(function, args, Some(says), stands);
-                as_given(of, gives_of(row))
-            }
             Lowers::Code(_) if !options => match self.coded(function, args, at, stands) {
                 Some(of) => of,
                 None => self.boxed(function, args, None, stands),
@@ -286,6 +345,10 @@ impl Lower<'_> {
             {
                 let values = self.values(args, stands);
                 self.filled("function", function, function, values)
+            }
+            Lowers::Box(says) => {
+                let of = self.boxed(function, args, Some(says), stands);
+                as_given(of, gives_of(row))
             }
             _ => self.boxed(function, args, None, stands),
         }
@@ -473,6 +536,41 @@ impl Lower<'_> {
         let term = Term::choose(vec![(fits, term), (is_large, large)], None);
         Some(Val::one(bound(term, held), Ty::Double))
     }
+}
+
+/// The profile that ES|QL's lowering reads its rows from: the data of the catalogue,
+/// read once by `crate::esql::profile`.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r.says() == esql_says(),
+)]
+fn rows() -> &'static Profile {
+    super::profile()
+}
+
+/// Terms as the arguments of a box, in order.
+#[verus_spec(r =>
+    ensures
+        r@ == terms@.map_values(|t: Term| Argument::Of(t)),
+)]
+fn as_arguments(terms: Vec<Term>) -> Vec<Argument> {
+    let mut all: Vec<Argument> = Vec::with_capacity(terms.len());
+    proof_decl! { let ghost given = terms@; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == given,
+            all@ == given.take(iter.index() as int).map_values(|one: Term| Argument::Of(one)),
+    ))]
+    for one in terms {
+        proof_decl! { let ghost n = iter.index() as int; }
+        all.push(Argument::Of(one));
+        proof! {
+            assert(all@ =~= given.take(n + 1).map_values(|one: Term| Argument::Of(one)));
+        }
+    }
+    proof! { assert(given.take(given.len() as int) =~= given); }
+    all
 }
 
 /// A box as a value.
@@ -743,5 +841,230 @@ fn since_1970(of: &Val, whole: bool) -> Val {
         },
         ty,
         one: of.one,
+    }
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::string_slice,
+    reason = "the texts cut are the sources of this crate and the names in them, all ASCII"
+)]
+mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use super::{Lowers, Repeats, Ty, uppercase};
+    use crate::words::{Depends, OnFailure};
+
+    /// The names that stand between double quotes and `@`, as the meaning and
+    /// the premises write them, in a text.
+    fn names_in(text: &str) -> BTreeSet<String> {
+        let mut found = BTreeSet::new();
+        let mut rest = text;
+        while let Some(start) = rest.find('"') {
+            let after = &rest[start + 1..];
+            let Some(end) = after.find("\"@") else { break };
+            let name = &after[..end];
+            if !name.is_empty()
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+            {
+                found.insert(name.to_owned());
+            }
+            rest = &after[end + 2..];
+        }
+        found
+    }
+
+    /// The text of a spec function, from its first line to the line that ends it.
+    fn spec_fn<'a>(source: &'a str, name: &str) -> &'a str {
+        let marker = format!("spec fn {name}(");
+        let start = source
+            .find(&marker)
+            .unwrap_or_else(|| panic!("`{name}` is gone"));
+        let body = &source[start..];
+        body.find("\n}\n").map_or(body, |end| &body[..end])
+    }
+
+    /// What the meaning and the premises call pending: a term, a test or code.
+    fn pending() -> BTreeSet<String> {
+        let mut all = names_in(spec_fn(include_str!("meaning.rs"), "has_row"));
+        all.extend(names_in(spec_fn(
+            include_str!("fits_call.rs"),
+            "coded_name",
+        )));
+        all.extend(names_in(spec_fn(
+            include_str!("fits_call.rs"),
+            "typed_by_arguments",
+        )));
+        all
+    }
+
+    /// Whether a row says it gives one value: its type has no mark of a list.
+    fn says_one(gives: &str) -> bool {
+        !(gives.is_empty() || gives.ends_with('*') || gives.ends_with(']'))
+    }
+
+    /// The signature a box row says it has, as the proof reads it.
+    fn is_plain(says: &crate::profile::Signature) -> bool {
+        let made = says.of("F", Vec::new());
+        matches!(made.reads, Some(Depends::Args))
+            && matches!(made.same_answer, Some(Repeats::Always))
+            && matches!(made.on_failure, Some(OnFailure::Missing))
+    }
+
+    #[test]
+    fn a_box_is_called_by_its_name_in_upper_case_and_only_the_ascii_letters_change() {
+        assert_eq!(uppercase("mv_count"), "MV_COUNT");
+        assert_eq!(uppercase("st_x2"), "ST_X2");
+        assert_eq!(uppercase("é_ß"), "é_ß");
+        assert_eq!(uppercase(""), "");
+    }
+
+    #[test]
+    fn each_function_of_a_row_that_is_code_or_a_term_or_a_test_is_a_pending_name() {
+        let pending = pending();
+        for (of, name, row) in crate::esql::profile().rows() {
+            if of != "function" {
+                continue;
+            }
+            let boxed = matches!(row.lowers, Lowers::Box(_));
+            assert!(
+                boxed || pending.contains(name),
+                "`{name}` has a row that is no box, and the proof does not say that it is pending",
+            );
+        }
+        // A name of the meaning that has no row is a box asked by its name.
+        for name in &pending {
+            assert!(
+                crate::esql::profile().row("function", name).is_some(),
+                "`{name}` is named by the meaning and has no row",
+            );
+        }
+    }
+
+    #[test]
+    fn the_calls_of_boxes_that_the_proof_leaves_out_are_these() {
+        let pending = pending();
+        let mut plain_not = BTreeSet::new();
+        let mut one_value = BTreeSet::new();
+        for (of, name, row) in crate::esql::profile().rows() {
+            let (true, Lowers::Box(says)) =
+                (of == "function" && !pending.contains(name), &row.lowers)
+            else {
+                continue;
+            };
+            assert!(
+                !name.is_empty() && !name.starts_with('?'),
+                "`{name}` is no name of a function"
+            );
+            if !is_plain(says) {
+                plain_not.insert(name.to_owned());
+            }
+            let gives = row.gives.as_deref().unwrap_or_default();
+            if says_one(gives) {
+                one_value.insert(name.to_owned());
+            }
+        }
+        // A box that is not a function of its arguments alone: its answer is
+        // what the vendor gives at that time, or of a model.
+        let stands_out: BTreeSet<String> = [
+            "absent_over_time",
+            "avg_over_time",
+            "categorize",
+            "count_distinct_over_time",
+            "count_over_time",
+            "delta",
+            "deriv",
+            "embedding",
+            "first_over_time",
+            "idelta",
+            "increase",
+            "irate",
+            "knn",
+            "last_over_time",
+            "max_over_time",
+            "median_absolute_deviation",
+            "min_over_time",
+            "percentile_over_time",
+            "present_over_time",
+            "rate",
+            "sample",
+            "score",
+            "sparkline",
+            "st_centroid_agg",
+            "st_extent_agg",
+            "stddev_over_time",
+            "sum_over_time",
+            "text_embedding",
+            "trange",
+            "tstep",
+            "variance_over_time",
+            "without",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        assert_eq!(plain_not, stands_out);
+        // A row that says it gives one value, where the meaning does not take a
+        // function of no code of its own to give one.
+        let ones: BTreeSet<String> = [
+            "from_base64",
+            "reverse",
+            "to_aggregate_metric_double",
+            "to_exponential_histogram",
+            "to_tdigest",
+            "url_decode",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        assert_eq!(one_value, ones);
+    }
+
+    #[test]
+    fn the_type_a_box_row_gives_is_the_one_the_meaning_gives_the_function() {
+        // `call_type`'s chain of names and the type each gives, where it is one.
+        let source = spec_fn(include_str!("meaning.rs"), "call_type");
+        let mut typed: BTreeMap<String, String> = BTreeMap::new();
+        for chunk in source.split("} else if ").skip(1) {
+            let Some((condition, body)) = chunk.split_once('{') else {
+                continue;
+            };
+            let body = body.trim();
+            let Some(ty) = body.strip_prefix("Ty::") else {
+                continue;
+            };
+            let ty: String = ty
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric())
+                .collect();
+            // The chunk ends where the next branch begins, or at the last `}`.
+            let after = body[4..].trim_start_matches(&*ty).trim_start();
+            if after.is_empty() || after.starts_with('}') {
+                for name in names_in(condition) {
+                    typed.insert(name, ty.clone());
+                }
+            }
+        }
+        let pending = pending();
+        for (of, name, row) in crate::esql::profile().rows() {
+            let (true, Lowers::Box(says)) =
+                (of == "function" && !pending.contains(name), &row.lowers)
+            else {
+                continue;
+            };
+            let gives = row.gives.as_deref().unwrap_or_default();
+            if !is_plain(says) || says_one(gives) {
+                continue;
+            }
+            let word = gives.trim_end_matches(['*', '[', ']']);
+            let row_says = format!("{:?}", Ty::read(word));
+            let meaning_says = typed.get(name).map_or("Unknown", String::as_str);
+            assert_eq!(
+                row_says, meaning_says,
+                "`{name}`: its row gives {gives:?}, the meaning {meaning_says}"
+            );
+        }
     }
 }

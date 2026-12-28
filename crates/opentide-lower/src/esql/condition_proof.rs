@@ -13,6 +13,7 @@ use opentide_semantics::truth::{Truth, all, any, not};
 use opentide_semantics::value::{Text, Value, one};
 use vstd::prelude::*;
 
+use super::call_proof::lemma_call_not_null;
 use super::expr::{Lower, Stands};
 use super::fits::{
     bare, cols_of, const_agrees, covered, fits, gives_expr, keeps, proved, said_of, steady,
@@ -758,14 +759,14 @@ proof fn lemma_truth_twice_at(
 }
 
 // A condition with no part that waits -----------------------------------------------
-/// The kinds such a condition is of: none is a comparison, a call or one of the
-/// others that [`super::fits::waits`] lists.
+/// The kinds such a condition is of: none is a comparison or one of the others that
+/// [`super::fits::waits`] lists.
 proof fn lemma_proved_kind(of: Expr)
     requires
         proved(of),
     ensures
         !(of.says is Compare || of.says is In || of.says is InQuery || of.says is InTuples),
-        !(of.says is Like || of.says is Match || of.says is Call || of.says is List),
+        !(of.says is Like || of.says is Match || of.says is List),
         !(of.says is Cast || of.says is Chain),
         of.says matches Says::Minus(x) ==> x.says is Number,
 {
@@ -1187,6 +1188,9 @@ proof fn lemma_constant(q: Asked, of: Expr)
         Says::Null => {},
         Says::IsNull(x, not) => {
             assert(meaning::value(q, of) is Bool);
+        },
+        Says::Call(c) => {
+            lemma_call_not_null(q.cols, of, c);
         },
         _ => {
             assert(!(meaning::type_of(q.cols, of) is Null));

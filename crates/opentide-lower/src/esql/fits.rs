@@ -68,6 +68,7 @@ use super::cased_proof::{agrees_cased, casing_of};
 use super::compared_proof::plain_address;
 use super::expr;
 use super::expr::{Lower, Stands};
+use super::fits_call::{agrees_call_types, agrees_calls, call_pending};
 use super::meaning::{self, Asked};
 use super::value::{Length, Ty, Val, address_of};
 use crate::form::{Constant, Predicate, Term, Value as _};
@@ -363,6 +364,7 @@ pub(super) open spec fn typed(cols: meaning::Columns, of: Expr) -> bool {
                 &&& agrees_cast(e)
                 &&& agrees_substring(e)
                 &&& agrees_list_types(cols, e)
+                &&& agrees_call_types(cols, e)
             },
     )
 }
@@ -757,6 +759,7 @@ pub(super) open spec fn covered(q: Asked, choosing: bool, of: Expr) -> bool {
                 &&& agrees_functions(q, e)
                 &&& agrees_left(q, choosing, e)
                 &&& agrees_casing(q, e)
+                &&& agrees_calls(e)
                 &&& choosing ==> agrees_choosing(q, e)
             },
     )
@@ -801,7 +804,8 @@ pub(super) open spec fn agrees_compared_casing(
 /// contracts of [`Lower::value`] and [`Lower::condition`] say nothing of an
 /// expression that has such a part ([`proved`]).
 ///
-/// - A call: `call`, `function`, `filled` and `boxed` are not proved.
+/// - A call of a function whose row is not a box (`call_pending`): `filled`, `coded` and the
+///   aggregates are not proved.
 /// - A comparison: `comparison` is not proved.
 /// - `LIKE` and `RLIKE`: `like` is not proved.
 /// - `:`: `matches` is not proved.
@@ -814,7 +818,7 @@ pub(super) open spec fn agrees_compared_casing(
 ///   and the lowering reads.
 pub(super) open spec fn waits(of: Expr) -> bool {
     match of.says {
-        Says::Call(_) => true,
+        Says::Call(c) => call_pending(c),
         Says::Compare(..) => true,
         Says::Like(_) => true,
         Says::Match(..) => true,

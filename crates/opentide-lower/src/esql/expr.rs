@@ -22,6 +22,8 @@ use vstd::prelude::*;
 
 use super::arithmetic::negated_number;
 #[cfg(verus_keep_ghost)]
+use super::call_proof::is_call;
+#[cfg(verus_keep_ghost)]
 use super::expr_proof::{
     lemma_bare_plain, lemma_beside_aggregates, lemma_condition_value, lemma_constant_truth,
     lemma_opaque, lemma_opaque_box, lemma_placed, lemma_same_state, lemma_span, lemma_unread,
@@ -462,7 +464,7 @@ pub fn terms(of: Vec<Val>) -> Vec<Term> {
 }
 
 /// A text with its ASCII letters in upper case, as a box is called.
-// unproved(library): `str::to_ascii_uppercase`.
+// unproved(library): vstd has no specification of `str::to_ascii_uppercase`
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
@@ -716,7 +718,11 @@ impl Lower<'_> {
             }
             Says::Chain(first, rest) => self.chained(expr, first, rest, stands),
             Says::Cast(of, to) => self.cast(expr, of, to, stands),
-            Says::Call(call) => self.call(call, expr.at, stands),
+            Says::Call(call) => {
+                let r = self.call(call, expr.at, stands);
+                proof! { assert(is_call(*expr, *call)); }
+                r
+            }
             Says::Compare(..)
             | Says::All(_)
             | Says::Any(_)
