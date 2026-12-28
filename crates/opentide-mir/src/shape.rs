@@ -19,7 +19,7 @@ use opentide_semantics::words::Word;
 
 use crate::json::{Json, Kind};
 #[cfg(verus_keep_ghost)]
-use crate::json::{json, jsons, lemma_json, members, sized};
+use crate::json::{holds, json, jsons, lemma_holds_places, lemma_json, members, sized};
 use crate::module::{Choice, Open};
 use crate::moment;
 #[cfg(verus_keep_ghost)]
@@ -48,7 +48,10 @@ pub struct Problem {
 }
 
 /// A problem of a value.
-#[verus_spec]
+#[verus_spec(r =>
+    ensures
+        r.at == j.at,
+)]
 pub(crate) fn wrong(j: &Json, says: &'static str) -> Problem {
     Problem {
         at: j.at,
@@ -262,7 +265,7 @@ proof fn lemma_member(of: Seq<(Seq<char>, formal::Json)>, name: Seq<char>, i: in
         sound(*j),
     ensures
         match r {
-            Some(v) => get(json(*j), name@) == Some(json(*v)) && inside(*v, *j),
+            Some(v) => get(json(*j), name@) == Some(json(*v)) && inside(*v, *j) && holds(*j, *v),
             None => get(json(*j), name@) is None,
         },
 )]
@@ -284,7 +287,10 @@ pub(crate) fn find<'a>(j: &'a Json, name: &str) -> Option<&'a Json> {
     while i > 0 {
         i -= 1;
         if of[i].0.as_str() == name {
-            proof! { lemma_member(members(of@), name@, i as int); }
+            proof! {
+                lemma_member(members(of@), name@, i as int);
+                lemma_holds_places(*j, i as int);
+            }
             return Some(&of[i].1);
         }
     }

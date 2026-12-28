@@ -8,7 +8,13 @@ use opentide_semantics::json as formal;
 use opentide_semantics::text::{digits_value, fits};
 
 /// A JSON value, and where its text starts.
+///
+/// One that is read nests at most [`DEEPEST`](crate::DEEPEST) levels, and
+/// [`Checked::of`](crate::Checked::of) refuses a deeper one made in Rust without
+/// going further down. Dropping it goes all the way, and can use up the stack.
 #[verus_verify]
+#[derive(Debug)]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub struct Json {
     /// The number of its first character in the text it was read from.
     pub at: usize,
@@ -18,6 +24,8 @@ pub struct Json {
 
 /// What a JSON value is.
 #[verus_verify]
+#[derive(Debug)]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub enum Kind {
     /// `null`.
     Null,
@@ -105,6 +113,69 @@ pub open spec fn sized(j: Json) -> bool
         Kind::Object(of) => forall|i: int| 0 <= i < of@.len() ==> sized((#[trigger] of@[i]).1),
         _ => true,
     }
+}
+
+/// Whether every value in a value starts before this character.
+pub open spec fn within(j: Json, end: nat) -> bool
+    decreases j,
+{
+    &&& j.at < end
+    &&& match j.kind {
+        Kind::List(of) => forall|i: int| 0 <= i < of@.len() ==> within(#[trigger] of@[i], end),
+        Kind::Object(of) => forall|i: int|
+            0 <= i < of@.len() ==> within((#[trigger] of@[i]).1, end),
+        _ => true,
+    }
+}
+
+/// Whether a value starts at this character, or one that it holds does.
+pub open spec fn starts_at(j: Json, at: usize) -> bool
+    decreases j,
+{
+    ||| j.at == at
+    ||| match j.kind {
+        Kind::List(of) => exists|i: int| 0 <= i < of@.len() && starts_at(#[trigger] of@[i], at),
+        Kind::Object(of) => exists|i: int|
+            0 <= i < of@.len() && starts_at((#[trigger] of@[i]).1, at),
+        _ => false,
+    }
+}
+
+/// Where a value starts is within what all of them are within.
+pub proof fn lemma_starts_within(j: Json, at: usize, end: nat)
+    requires
+        within(j, end),
+        starts_at(j, at),
+    ensures
+        at < end,
+    decreases j,
+{
+    if j.at != at {
+        match j.kind {
+            Kind::List(of) => {
+                let i = choose|i: int| 0 <= i < of@.len() && starts_at(#[trigger] of@[i], at);
+                lemma_starts_within(of@[i], at, end);
+            },
+            Kind::Object(of) => {
+                let i = choose|i: int| 0 <= i < of@.len() && starts_at((#[trigger] of@[i]).1, at);
+                lemma_starts_within(of@[i].1, at, end);
+            },
+            _ => {},
+        }
+    }
+}
+
+/// Whether each place where a value of `inner` starts is one in `j` too.
+pub open spec fn holds(j: Json, inner: Json) -> bool {
+    forall|at: usize| #[trigger] starts_at(inner, at) ==> starts_at(j, at)
+}
+
+/// A list holds its values, and an object those of its members.
+pub proof fn lemma_holds_places(j: Json, i: int)
+    ensures
+        j.kind matches Kind::List(of) ==> 0 <= i < of@.len() ==> holds(j, of@[i]),
+        j.kind matches Kind::Object(of) ==> 0 <= i < of@.len() ==> holds(j, of@[i].1),
+{
 }
 
 /// Lists and objects are those of their values and members.

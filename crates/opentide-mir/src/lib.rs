@@ -132,6 +132,7 @@ mod held;
 mod history;
 mod hours;
 mod hunt;
+mod indexed;
 mod items;
 mod join;
 mod json;
@@ -169,6 +170,7 @@ mod pattern;
 mod perl;
 mod picks;
 mod place;
+mod placed;
 mod plans;
 mod position;
 mod printed;
@@ -251,7 +253,7 @@ pub use cast::cast;
 pub use check::{Fault, Where, check};
 #[cfg(verus_keep_ghost)]
 pub use checked::is_form;
-pub use checked::{Checked, read};
+pub use checked::{Checked, TOO_DEEP, read};
 pub use compared::{Comparison, Operator, compare};
 pub use dated::{format_time, is_format, is_read_format, parse_time};
 pub use dates::{date_diff, date_part, fixed_zone};
@@ -282,7 +284,7 @@ pub use position::{MOST_POSITIONS, TooMany, position};
 pub use printed::{Layout, format_number};
 pub use provenance::{Origin, provenance};
 pub use quiet::comes_apart;
-pub use read::{DEEPEST, read_text};
+pub use read::{DEEPEST, Misread, Why, read_text};
 pub use reads::{decides, lineage, reads};
 pub use remains::{bin, modulo};
 pub use schedule::Trace;
@@ -302,3 +304,19 @@ pub use wording::{
 };
 pub use words::Worded;
 pub use zone::{Clocks, clock_of};
+
+// The words that the options of a module take, and what a predicate gives: the
+// formal definition's own types.
+pub use opentide_semantics::part::Role;
+pub use opentide_semantics::text::Asks;
+pub use opentide_semantics::truth::Truth;
+/// The types a value is cast to; [`Kind`] is what a JSON value is.
+pub use opentide_semantics::words::Kind as Type;
+pub use opentide_semantics::words::{
+    Algorithm, As, BoxRows, Case, Charset, Clash, Clock, DateCount, DatePart, DateUnit, Depends,
+    Dialect, Dir, DropKeep, Edge, Edges, Elements, Fraction, Grammar, Half, JoinKind, KeepTies,
+    ListKey, Maps, Method, MissingKey, Negative, NoMatch, OfOne, OnEmpty, OnFail, OnFailure,
+    OnUrlFail, Over, PastApply, PastCap, PastGroups, PastKeep, PastLength, PickKind, Place, Plus,
+    Quantor, Quotient, Repeats, Span, StepTies, TextSide, TextUnit, TriggerOp, Unit, Whole,
+    Wildcards, WordPart,
+};

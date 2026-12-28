@@ -6915,5 +6915,210 @@
       {"id": "2"},
       {"id": "1", "who": "bob"}
     ]
+  },
+  {
+    "name": "window: a unit is read in any case",
+    "query": "index=main earliest=-1D@D",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T10:30:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "1"}, "time": "2026-12-23T23:59:59Z"},
+      {"fields": {"index": "main", "age": "2"}, "time": "2026-12-24T00:00:00Z"},
+      {"fields": {"index": "main", "age": "3"}, "time": "2026-12-25T10:00:00Z"}
+    ],
+    "ids": ["b", "c"]
+  },
+  {
+    "name": "window: several snaps are read one after another",
+    "query": "index=main earliest=@d@h",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T10:30:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "1"}, "time": "2026-12-24T23:59:59Z"},
+      {"fields": {"index": "main", "age": "2"}, "time": "2026-12-25T00:00:00Z"},
+      {"fields": {"index": "main", "age": "3"}, "time": "2026-12-25T10:10:00Z"}
+    ],
+    "ids": ["b", "c"]
+  },
+  {
+    "name": "window: white space behind a value is left out",
+    "query": "index=main earliest=\"-3600 \"",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T10:30:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "1"}, "time": "2026-12-25T09:29:59Z"},
+      {"fields": {"index": "main", "age": "2"}, "time": "2026-12-25T09:30:00Z"}
+    ],
+    "ids": ["b"]
+  },
+  {
+    "name": "window: a value with white space in front is asked of Splunk",
+    "query": "index=main earliest=\" -1h\"",
+    "covers": ["command::search"],
+    "says": "hand",
+    "source": "Splunk 10.6.1",
+    "now": "2026-12-25T10:30:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "1"}, "time": "2026-12-25T09:00:00Z"},
+      {"fields": {"index": "main", "age": "2"}, "time": "2026-12-25T09:45:00Z"}
+    ],
+    "environment": {"boxes": {"earliest": {"else": {"type": "time", "value": "2026-12-25T09:40:00Z"}}}},
+    "ids": ["b"]
+  },
+  {
+    "name": "search: an order takes a number as it is written",
+    "query": "index=main v<1.50",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over made rows",
+    "events": [
+      {"fields": {"index": "main", "v": "1.5.2"}},
+      {"fields": {"index": "main", "v": "1.49x"}},
+      {"fields": {"index": "main", "v": "05x"}},
+      {"fields": {"index": "main", "v": "1.5a"}},
+      {"fields": {"index": "main", "v": "1.50a"}},
+      {"fields": {"index": "main", "v": ""}},
+      {"fields": {"index": "main", "v": "1.4"}},
+      {"fields": {"index": "main", "v": "1.6"}},
+      {"fields": {"index": "main", "v": ["1", "1"]}},
+      {"fields": {"index": "main"}}
+    ],
+    "ids": ["a", "b", "c", "f", "g"]
+  },
+  {
+    "name": "search: NOT of an order with a number as it is written",
+    "query": "index=main NOT v<1.50",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over made rows",
+    "events": [
+      {"fields": {"index": "main", "v": "1.5.2"}},
+      {"fields": {"index": "main", "v": "1.5a"}},
+      {"fields": {"index": "main", "v": "1.4"}},
+      {"fields": {"index": "main", "v": ["1", "2"]}},
+      {"fields": {"index": "main"}}
+    ],
+    "ids": ["b", "d"]
+  },
+  {
+    "name": "search: an order with a number as the module writes it",
+    "query": "index=main v<1.5",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over made rows",
+    "events": [
+      {"fields": {"index": "main", "v": "1.49x"}},
+      {"fields": {"index": "main", "v": "05x"}},
+      {"fields": {"index": "main", "v": "1.5.2"}}
+    ],
+    "ids": ["a", "b"]
+  },
+  {
+    "name": "search: below a number with a leading zero",
+    "query": "index=main v<05",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over made rows",
+    "events": [
+      {"fields": {"index": "main", "v": "1.50"}},
+      {"fields": {"index": "main", "v": "1.5"}},
+      {"fields": {"index": "main", "v": "1.6"}},
+      {"fields": {"index": "main", "v": "5x"}},
+      {"fields": {"index": "main", "v": "1.5.2"}},
+      {"fields": {"index": "main", "v": "05x"}}
+    ],
+    "ids": ["a", "b", "c"]
+  },
+  {
+    "name": "search: above a number with a leading zero",
+    "query": "index=main v>05",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over made rows",
+    "events": [
+      {"fields": {"index": "main", "v": "1.5.2"}},
+      {"fields": {"index": "main", "v": "05x"}},
+      {"fields": {"index": "main", "v": "5x"}},
+      {"fields": {"index": "main", "v": "1.5"}}
+    ],
+    "ids": ["a", "b", "c"]
+  },
+  {
+    "name": "search: below a number with an exponent",
+    "query": "index=main v<1e1",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over made rows",
+    "events": [
+      {"fields": {"index": "main", "v": "1.5.2"}},
+      {"fields": {"index": "main", "v": "1.50"}},
+      {"fields": {"index": "main", "v": "1.5a"}},
+      {"fields": {"index": "main", "v": "05x"}},
+      {"fields": {"index": "main", "v": "1e1x"}},
+      {"fields": {"index": "main", "v": "5x"}}
+    ],
+    "ids": ["a", "b", "c", "d"]
+  },
+  {
+    "name": "search: at most a number",
+    "query": "index=main v<=5",
+    "covers": ["command::search"],
+    "says": "documented",
+    "source": "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Search",
+    "events": [
+      {"fields": {"index": "main", "v": "4"}},
+      {"fields": {"index": "main", "v": "5"}},
+      {"fields": {"index": "main", "v": "5.0"}},
+      {"fields": {"index": "main", "v": "5.5"}},
+      {"fields": {"index": "main", "v": "6"}}
+    ],
+    "ids": ["a", "b", "c"]
+  },
+  {
+    "name": "search: at least a number",
+    "query": "index=main v>=5",
+    "covers": ["command::search"],
+    "says": "documented",
+    "source": "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Search",
+    "events": [
+      {"fields": {"index": "main", "v": "4"}},
+      {"fields": {"index": "main", "v": "5"}},
+      {"fields": {"index": "main", "v": "5.0"}},
+      {"fields": {"index": "main", "v": "5.5"}},
+      {"fields": {"index": "main", "v": "6"}}
+    ],
+    "ids": ["b", "c", "d", "e"]
+  },
+  {
+    "name": "window: a week is seven days",
+    "query": "index=main earliest=-1w",
+    "covers": ["command::search"],
+    "says": "documented",
+    "source": "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/SearchTimeModifiers",
+    "now": "2026-12-25T10:30:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "1"}, "time": "2026-12-18T10:29:59Z"},
+      {"fields": {"index": "main", "age": "2"}, "time": "2026-12-18T10:30:00Z"}
+    ],
+    "ids": ["b"]
+  },
+  {
+    "name": "window: from the start of the month",
+    "query": "index=main earliest=@mon",
+    "covers": ["command::search"],
+    "says": "documented",
+    "source": "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/SearchTimeModifiers",
+    "now": "2026-12-25T10:30:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "1"}, "time": "2026-11-30T23:59:59Z"},
+      {"fields": {"index": "main", "age": "2"}, "time": "2026-12-01T00:00:00Z"}
+    ],
+    "ids": ["b"]
   }
 ]

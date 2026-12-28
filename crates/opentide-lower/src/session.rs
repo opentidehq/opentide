@@ -23,7 +23,7 @@ use crate::alert::Alert;
 #[cfg(verus_keep_ghost)]
 use crate::alert::{lemma_rule_around, meaning::is_alert};
 use crate::form::{
-    Argument, Boxed, Json, Limit, Plan, Value, Via, Why, copy, list, object, put, text,
+    Argument, Boxed, Json, Limit, Plan, Unknown, Value, Via, Why, copy, list, object, put, text,
 };
 #[cfg(verus_keep_ghost)]
 use crate::made::{
@@ -267,6 +267,15 @@ impl Session<'_> {
         );
     }
 
+    /// Why a value of the profile it follows is open.
+    #[verus_spec(r =>
+        ensures
+            r.name() == self.speaks() + seq![':'] + name@,
+    )]
+    pub(crate) fn unknown(&self, name: &str) -> Unknown {
+        self.profile.unknown(name)
+    }
+
     /// A limit that no node can state.
     #[verus_spec(
         ensures
@@ -275,6 +284,7 @@ impl Session<'_> {
             final(self).cuts() == old(self).cuts(),
             final(self).set_aside() == old(self).set_aside(),
             final(self).call() == old(self).call(),
+            final(self).speaks() == old(self).speaks(),
     )]
     pub fn bound(&mut self, name: &str, max: Limit<u32>, reason: &str) {
         self.bounds.push(object(vec![
@@ -564,6 +574,11 @@ pub closed spec fn named(self) -> Seq<(Seq<char>, formal::Json)> {
 /// The names of those that are evaluated once, however many refer to them.
 pub closed spec fn alone(self) -> Seq<Seq<char>> {
     self.once@.map_values(|one: String| one@)
+}
+
+/// The language of the profile it follows.
+pub closed spec fn speaks(self) -> Seq<char> {
+    self.profile.says().language
 }
 
 /// Whether it has the plans of another, and says the rest that a module has of its
