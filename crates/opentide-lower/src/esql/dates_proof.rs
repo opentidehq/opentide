@@ -2445,6 +2445,38 @@ proof fn lemma_truncation_shape(cols: meaning::Columns, of: Expr, c: Call, span:
     meaning::lemma_types_to(cols, of, 2);
 }
 
+/// Which function of `meaning` the two calls are, and nothing else in sight.
+#[verifier::spinoff_prover]
+proof fn lemma_truncation_called(
+    q: Asked,
+    c: Call,
+    args: Seq<Value>,
+    types: Seq<Ty>,
+    ids: Seq<Text>,
+)
+    requires
+        c.name@ == "date_trunc"@ || c.name@ == "bucket"@,
+        !(c.kind is Aggregate),
+        types.len() > 0,
+    ensures
+        c.name@ == "date_trunc"@ ==> meaning::called(q, c, args, types, ids) == meaning::date_trunc(
+            q,
+            c,
+            args,
+        ),
+        c.name@ == "bucket"@ ==> meaning::called(q, c, args, types, ids) == meaning::bucket(
+            q,
+            c,
+            types[0],
+            args,
+        ),
+{
+    hide(meaning::date_trunc);
+    hide(meaning::bucket);
+    function_names!();
+    reveal(meaning::called);
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_truncation_meant(q: Asked, of: Expr, c: Call, span: Expr, date: Expr)
     requires
@@ -2465,7 +2497,13 @@ proof fn lemma_truncation_meant(q: Asked, of: Expr, c: Call, span: Expr, date: E
     hide(meaning::span_of);
     function_names!();
     lemma_call_value(q, of, c);
-    reveal(meaning::called);
+    lemma_truncation_called(
+        q,
+        c,
+        meaning::values_to(q, of, 2),
+        meaning::argument_types(q, c),
+        meaning::argument_ids(q, c),
+    );
     assert(!written_only(span));
     assert(meaning::is_value_argument(span));
 }
