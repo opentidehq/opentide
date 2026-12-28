@@ -1,0 +1,10 @@
+name: Archive packed and then sent
+uuid: 00000000-0000-4000-8000-0000000000c6
+type: eql
+tenant: elastic::lab
+query: sequence by host.name with maxspan=2m [any where process.name == "tar" and event.action == "executed"] [any where process.name == "curl" and event.action == "executed"]
+judges: group
+schedule: {every: 1m, lookback: 3m}
+entities: {Host: [host.name], IP: [host.ip]}
+implements: [00000000-0000-4000-8000-0000000000b5, 00000000-0000-4000-8000-0000000000b6]
+correlates: true

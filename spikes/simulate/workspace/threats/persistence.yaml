@@ -1,0 +1,32 @@
+name: Persistence on a Linux server
+uuid: 00000000-0000-4000-8000-0000000000a1
+kind: technique
+surface: ["OS::Linux"]
+procedures:
+  - name: Drop a file in /etc/cron.d
+    uuid: 00000000-0000-4000-8000-0000000000b1
+    steps:
+      - action: Writes a job for root into /etc/cron.d
+        command: echo "0 0 1 1 * root /bin/true" | sudo tee /etc/cron.d/{{run}}
+        traces:
+          - {log: "Auditbeat::file changed", find: "auditd.summary.object.primary:*cron.d* AND event.category:file"}
+    cleanup: sudo rm -f /etc/cron.d/{{run}}
+  - name: Create a local account
+    uuid: 00000000-0000-4000-8000-0000000000b2
+    steps:
+      - action: Adds an account with useradd
+        command: sudo useradd -M {{run}}
+        traces:
+          - {log: "Auditbeat::executed", find: "process.name:useradd"}
+          - {log: "Auditbeat::added-user-account", find: "event.action:added-user-account"}
+    cleanup: sudo userdel {{run}}
+  - name: Install a systemd service
+    uuid: 00000000-0000-4000-8000-0000000000b3
+    steps:
+      - action: Writes a unit file
+        command: printf '[Service]\nExecStart=/bin/true\n[Install]\nWantedBy=multi-user.target\n' | sudo tee /etc/systemd/system/{{run}}.service
+      - action: Enables it
+        command: sudo systemctl enable {{run}}.service
+        traces:
+          - {log: "Auditbeat::executed", find: "process.name:systemctl AND process.args:enable"}
+    cleanup: sudo systemctl disable {{run}}.service; sudo rm -f /etc/systemd/system/{{run}}.service

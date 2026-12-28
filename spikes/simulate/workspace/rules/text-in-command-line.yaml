@@ -1,0 +1,9 @@
+name: useradd anywhere in a command line
+uuid: 00000000-0000-4000-8000-0000000000c9
+type: query
+tenant: elastic::lab
+query: process.title:*useradd* OR process.args:*useradd*
+judges: event
+schedule: {every: 1m, lookback: 2m}
+entities: {Host: [host.name], IP: [host.ip]}
+implements: [00000000-0000-4000-8000-0000000000b2]

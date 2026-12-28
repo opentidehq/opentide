@@ -1,0 +1,6 @@
+# Stands in for opentide's platform configuration.
+["elastic::lab"]
+url = "http://localhost:9200"
+user = "elastic"
+password = "$LAB_ES_PASSWORD"
+index = "auditbeat-*"

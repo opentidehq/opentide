@@ -1,0 +1,29 @@
+[simulation]
+owner = "detection-lab"
+timeout = "60s"
+wait = "3m"
+real_alerts = "avoid"
+
+[policy]
+every = "7d"
+budget = "20m"
+
+[[machines]]
+name = "linux-lab-01"
+host = "10.20.0.11"
+user = "simulator"
+key = "$SIMULATION_SSH_KEY"
+host_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKTStsMdtGi4RyHiik4YFRRBpq5XRL9rlXXmOJX4fN1M"
+labels = ["OS::Linux::Ubuntu", "domain-member"]
+seen_as = ["linux-lab-01", "linux-lab-01.lab.example", "10.20.0.11"]
+tenants = ["elastic::lab"]
+
+[[machines]]
+name = "linux-lab-02"
+host = "10.20.0.12"
+user = "simulator"
+key = "$SIMULATION_SSH_KEY"
+host_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPdqXYgkGplUWqsH+vjIokhOJz9Y63LrsYYVwKbhFtaD"
+labels = ["OS::Linux::Ubuntu", "target"]
+seen_as = ["linux-lab-02", "linux-lab-02.lab.example", "10.20.0.12"]
+tenants = ["elastic::lab"]

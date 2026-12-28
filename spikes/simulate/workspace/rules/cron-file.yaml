@@ -1,0 +1,9 @@
+name: File written to cron.d
+uuid: 00000000-0000-4000-8000-0000000000c1
+type: esql
+tenant: elastic::lab
+query: FROM auditbeat-* METADATA _id | WHERE process.name == "tee" AND MV_CONTAINS(process.args, "tee") AND process.working_directory IS NOT NULL AND MV_CONCAT(process.args, " ") LIKE "*/etc/cron.d/*" | KEEP @timestamp, _id, host.name, host.ip, user.name, process.args
+judges: event
+schedule: {every: 1m, lookback: 2m}
+entities: {Host: [host.name], IP: [host.ip], Account: [user.name]}
+implements: [00000000-0000-4000-8000-0000000000b1]

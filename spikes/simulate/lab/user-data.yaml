@@ -1,0 +1,30 @@
+#cloud-config
+hostname: @NAME@
+fqdn: @NAME@.lab.example
+manage_etc_hosts: true
+ssh_deletekeys: true
+ssh_keys: {ed25519_private: @HOSTKEY@, ed25519_public: @HOSTPUB@}
+users:
+  - {name: simulator, shell: /bin/bash, sudo: "ALL=(ALL) NOPASSWD:ALL", ssh_authorized_keys: ["@KEY@"]}
+write_files:
+  - path: /etc/auditbeat/lab.yml
+    permissions: "0600"
+    content: |
+      auditbeat.modules:
+        - module: auditd
+          resolve_ids: true
+          audit_rules: |
+            -a always,exit -F arch=b64 -S execve,execveat -k exec
+            -a always,exit -F arch=b64 -S connect -F a2!=110 -k connect
+            -w /etc/passwd -p wa -k identity
+            -w /etc/cron.d -p wa -k cron
+            -w /etc/systemd/system -p wa -k systemd
+      queue.mem.flush.timeout: 1s
+      output.elasticsearch: {hosts: ["http://10.20.0.1:9200"], username: elastic, password: "@PASS@", pipeline: arrival}
+      setup.template.settings: {index.number_of_replicas: 0}
+      processors: [{add_host_metadata: {netinfo.enabled: true}}]
+runcmd:
+  - systemctl stop unattended-upgrades apt-daily.timer apt-daily-upgrade.timer motd-news.timer || true
+  - [sh, -c, "curl -s -o /tmp/ab.deb http://10.20.0.1:8080/auditbeat.deb && dpkg -i /tmp/ab.deb"]
+  - [sh, -c, "cp /etc/auditbeat/lab.yml /etc/auditbeat/auditbeat.yml && systemctl enable --now auditbeat"]
+  - [sh, -c, "echo LAB-READY > /dev/ttyS0"]
