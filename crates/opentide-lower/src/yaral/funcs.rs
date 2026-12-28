@@ -11,6 +11,7 @@ use super::expr::is_literal;
 use super::fields::Source;
 use super::kinds::put_case;
 use super::numbers::Half;
+use super::parts::takes_list;
 use super::patterns::{groups, patterns_of, replacement};
 use super::times::zone_of;
 use super::{Ctx, Lowering, NEST};
@@ -21,11 +22,6 @@ use crate::words::Truth;
 /// The most arguments of a call that is lowered. One with more is a box as a
 /// whole, with its text: never a call of the first of them.
 pub(super) const ARGUMENTS: usize = 32;
-
-/// Whether the first argument of a function is a whole list.
-pub(super) fn takes_list(name: &str) -> bool {
-    name.starts_with("arrays.")
-}
 
 /// The arguments of a call that have a value, with the names of the named ones.
 // unproved(pending #5246)

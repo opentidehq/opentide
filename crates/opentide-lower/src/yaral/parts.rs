@@ -1,6 +1,8 @@
 //! The parts inside a part, each before what is in it, in the query's order.
 
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Text;
+#[cfg(verus_keep_ghost)]
 use opentide_yaral::reading::Operator;
 use opentide_yaral::reading::{Argument, Kind, Part};
 use vstd::prelude::*;
@@ -400,3 +402,40 @@ pub(super) fn walk(part: &Part) -> impl Iterator<Item = &Part> {
         Some(one)
     })
 }
+
+/// Whether the first argument of a function is a whole list.
+#[verus_spec(r =>
+    ensures
+        r == takes_list_of(name@),
+)]
+pub(super) fn takes_list(name: &str) -> bool {
+    proof! { reveal_strlit("arrays."); }
+    let r = name.unicode_len() >= 7
+        && name.get_char(0) == 'a'
+        && name.get_char(1) == 'r'
+        && name.get_char(2) == 'r'
+        && name.get_char(3) == 'a'
+        && name.get_char(4) == 'y'
+        && name.get_char(5) == 's'
+        && name.get_char(6) == '.';
+    proof! {
+        if r {
+            assert("arrays."@ =~= name@.subrange(0, 7));
+        } else if "arrays."@.is_prefix_of(name@) {
+            let start = name@.subrange(0, 7);
+            assert(start[0] == name@[0] && start[1] == name@[1] && start[2] == name@[2]);
+            assert(start[3] == name@[3] && start[4] == name@[4] && start[5] == name@[5]);
+            assert(start[6] == name@[6]);
+        }
+    }
+    r
+}
+
+verus! {
+
+/// Whether a function takes a whole list.
+pub(super) open spec fn takes_list_of(name: Text) -> bool {
+    "arrays."@.is_prefix_of(name)
+}
+
+} // verus!

@@ -20,7 +20,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::columns::reads;
 #[cfg(verus_keep_ghost)]
-use super::fits::{fits, placeholder_column, placeholder_input, read_term, result_column};
+use super::fits::{fits, grows, placeholder_column, placeholder_input, read_term, result_column};
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::Asked;
 #[cfg(verus_keep_ghost)]
@@ -57,13 +57,23 @@ pub(super) fn conjuncts_of(part: &Part) -> &[Part] {
 /// [`Kind::Deep`] for being in [`opentide_yaral::reading::DEEPEST`] others: that has it alone,
 /// where the query writes it. The path of an `any` can be so deep where the
 /// `any` is not.
-// unproved(pending #5246)
+#[verus_spec(r =>
+    ensures
+        r.is is Field ==> fieldish(*part),
+)]
 pub(super) fn itself(part: &Part) -> &Part {
     match &part.is {
-        Kind::Deep(parts, _) => parts
-            .first()
-            .filter(|p| p.at == part.at && matches!(p.is, Kind::Field(_) | Kind::Variable(_)))
-            .unwrap_or(part),
+        Kind::Deep(parts, _) if !parts.is_empty() => {
+            let first = &parts[0];
+            if first.at.start == part.at.start
+                && first.at.end == part.at.end
+                && matches!(first.is, Kind::Field(_) | Kind::Variable(_))
+            {
+                first
+            } else {
+                part
+            }
+        }
         _ => part,
     }
 }
@@ -437,7 +447,7 @@ impl Lowering<'_, '_> {
                 Value::Str(text@),
             ),
     )]
-    fn placed_text(&self, text: &str, place: ByteSpan) -> Term {
+    pub(super) fn placed_text(&self, text: &str, place: ByteSpan) -> Term {
         let made = Term::text(text);
         proof_decl! { let ghost first = made; }
         let r = made.at(place, self.session.via());
@@ -453,12 +463,15 @@ impl Lowering<'_, '_> {
     /// A variable that is no event: a column where it has one, else a box.
     #[verus_spec(r =>
         ensures
+            plainly(r.formal()),
+            expr.is is Variable ==> grows(*old(self), *final(self)),
             result_column(*old(self), name@, ctx) || placeholder_column(*old(self), name@, ctx) ==> {
                 &&& *final(self) == *old(self)
                 &&& forall|q: Asked, w: World, s: Scope|
                     #![trigger fits(*old(self), ctx, q, w, s)]
                     fits(*old(self), ctx, q, w, s) ==> worth(w, r, s, held(q, name@))
             },
+        decreases *expr, 2nat,
     )]
     pub(super) fn variable(&mut self, expr: &Part, name: &str, ctx: Ctx) -> Term {
         let at = expr.at;
@@ -541,7 +554,7 @@ impl Lowering<'_, '_> {
     ensures
         r == inputs@.contains(input),
 )]
-fn has_input(inputs: &[usize], input: usize) -> bool {
+pub(super) fn has_input(inputs: &[usize], input: usize) -> bool {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -559,6 +572,14 @@ fn has_input(inputs: &[usize], input: usize) -> bool {
 }
 
 verus! {
+
+/// Whether a part is a field, or one that the reader gives as a part too deep
+/// ([`Kind::Deep`]) that is the field alone.
+pub(super) open spec fn fieldish(part: Part) -> bool {
+    ||| part.is is Field
+    ||| part.is matches Kind::Deep(parts, _) && parts@.len() > 0 && parts@[0].at == part.at
+        && parts@[0].is is Field
+}
 
 /// The one of two readings of a text that the environment takes.
 pub(super) open spec fn taken_reading(readings: Seq<String>, w: World) -> Value {
@@ -618,7 +639,7 @@ proof fn lemma_text_leaf(q: Asked, part: Part, texts: Vec<String>, depth: nat, b
 }
 
 /// A term at its place is worth what the term is.
-proof fn lemma_placed_worth(w: World, placed: Term, of: Term, at: Scope, v: Value)
+pub(super) proof fn lemma_placed_worth(w: World, placed: Term, of: Term, at: Scope, v: Value)
     requires
         dressed(placed.formal(), of.formal()),
         plainly(of.formal()),
