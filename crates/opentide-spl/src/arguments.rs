@@ -2102,12 +2102,7 @@ fn catalog(node: &SyntaxNode) -> Option<Finding> {
                 }
             }
             // `sum(bytes)` is a column that `stats` made.
-            K::IDENTIFIER
-            | K::STR
-            | K::GLOB
-            | K::NUMBER
-            | K::SEARCH_WORD
-            | K::FUNCTION_CALL
+            K::IDENTIFIER | K::STR | K::GLOB | K::NUMBER | K::SEARCH_WORD | K::FUNCTION_CALL
                 if !field =>
             {
                 field = true;
