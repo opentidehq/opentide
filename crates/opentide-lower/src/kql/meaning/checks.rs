@@ -15,18 +15,19 @@ use super::super::types::Type;
 #[cfg(verus_keep_ghost)]
 use super::calls::{
     bag, binned_back, binned_type, builtin, cut_text, dollars, first_present, json_at, member_of,
-    of_weeks, parsed, steps_of, typed_by,
+    of_weeks, parsed, steps_of, substring, typed_by,
 };
 #[cfg(verus_keep_ghost)]
 use super::texts::{
-    Looked, Member, ascii_text, equals_member, folded_member, held, needle_of, number_searched,
-    of_members, on_text, set_box, spread_all, star_column, tabled_null, text_operator,
+    Looked, Member, any_folding, ascii_text, equals_member, folded_member, held, needle_of,
+    number_searched, of_members, of_needle, on_text, read_loose, set_box, spread_all, star_column,
+    tabled_null, text_of, text_operator,
 };
 #[cfg(verus_keep_ghost)]
 use super::values::{
-    both_of, by_box, by_row, compared, compared_to, converted, dated, either_revived, element,
-    guid_like, held_as, indexed, pair, property, readings, related, revived, sum, test_of,
-    text_read, timed_value, unlike, written,
+    both_of, brought, by_box, by_row, compared, compared_to, converted, dated, either_revived,
+    element, guid_like, held_as, indexed, pair, property, read_constant, readings, real_ticks,
+    related, revived, sum, test_of, text_box, text_read, timed_value, unlike, whole_text, written,
 };
 #[cfg(verus_keep_ghost)]
 use super::{
@@ -45,6 +46,8 @@ use opentide_semantics::env::{Fate, Stop, each};
 use opentide_semantics::json::Json;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::cast;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::test::said;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{contains, digits_at, find, fold, read_number, split, starts};
 #[cfg(verus_keep_ghost)]
@@ -2602,6 +2605,20 @@ proof fn lemma_null_in_a_table(q: Asked)
     reveal_with_fuel(spread_all, 2);
     let null = seq![Ok::<Value, Stop>(Value::Missing)];
     assert(null.drop_last() =~= Seq::<Fate<Value>>::empty());
+}
+
+// ------------------------------------------------------------------ Kusto's later answers
+/// A null constant is null as a `bool`, a `bool` of a `dynamic` is "true" and
+/// one of a `bool` "True", a whole number has its digits, and a text too short
+/// for a `guid` is null as one.
+proof fn lemma_constants_read(q: Asked)
+    ensures
+        read_constant(Type::Long, Type::Bool, Value::Missing) == Some(Value::Missing),
+        read_constant(Type::Dyn, Type::Str, Value::Bool(true)) == Some(Value::Str("true"@)),
+        read_constant(Type::Bool, Type::Str, Value::Bool(true)) == Some(Value::Str("True"@)),
+        read_constant(Type::Long, Type::Str, Value::Int(5)) == Some(Value::Str(whole_text(5))),
+        read_constant(Type::Dyn, Type::Guid, Value::Str(seq!['a'])) == Some(Value::Missing),
+{
 }
 
 } // verus!
