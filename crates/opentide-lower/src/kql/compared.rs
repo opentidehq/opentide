@@ -4,11 +4,11 @@
 //!
 
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::get;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Fate, Scope, Stop, each as each_of};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
@@ -42,15 +42,11 @@ use crate::made::{
     Reads as _, compares, each, lemma_plain_options, lemma_test, plainly, put_in, says, says_term,
 };
 #[cfg(verus_keep_ghost)]
+use crate::profile::RowsSay;
+#[cfg(verus_keep_ghost)]
 use crate::told::exact::{
     May, all_of, comes_to, lemma_all_comes, lemma_dressed_may, lemma_not_comes, may_be, not_of,
 };
-#[cfg(verus_keep_ghost)]
-use crate::profile::RowsSay;
-#[cfg(verus_keep_ghost)]
-use crate::told::value_in;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::words::{Quantor, Word as _};
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::drafts::{
     lemma_constant_worth_any, lemma_test_may_be, lemma_wider_may_be, lemma_wider_worth_any,
@@ -58,7 +54,11 @@ use crate::told::outcomes::drafts::{
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::{Comes, just, tried, worth_any};
 #[cfg(verus_keep_ghost)]
+use crate::told::value_in;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::test::{compare, compared_with, lemma_compared_alone, said, test};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::{Quantor, Word as _};
 
 use super::convert::{
     begins, beside, cast_constant, converted, has_null, is_plain_value, one_as, text_of, texts_of,
@@ -180,6 +180,7 @@ pub(super) fn related(
     ensures
         compared_says(profile.says().rows, written@, left, right, r),
 )]
+#[expect(clippy::too_many_lines, reason = "most of the lines are its proof")]
 fn compared(
     profile: &Profile,
     left: (Term, Type),
@@ -730,6 +731,7 @@ pub(super) fn settled(
 
 /// Adds a test that reads a value and gives what is asked, for any but a column
 /// or a constant.
+// unproved(pending #5243): part of [`settled`].
 #[verus_spec(
     requires
         plainly(of.0.formal()),
@@ -1955,7 +1957,13 @@ mod tests {
 
     #[test]
     fn a_letter_that_shares_its_capital_does_not_fold_simply() {
-        for (letter, simply) in [('a', true), ('é', true), ('k', false), ('S', false), ('σ', false)] {
+        for (letter, simply) in [
+            ('a', true),
+            ('é', true),
+            ('k', false),
+            ('S', false),
+            ('σ', false),
+        ] {
             assert_eq!(folds_simply(letter), simply, "{letter}");
         }
     }

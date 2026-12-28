@@ -15,7 +15,9 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::test::{compare, compared_with, lemma_compared_alone, on_texts, said, test};
+use opentide_semantics::test::{
+    compare, compared_with, lemma_compared_alone, on_texts, said, test,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{contains, ends as ends_in, fold, has_word, starts};
 #[cfg(verus_keep_ghost)]
@@ -31,34 +33,36 @@ use vstd::utf8::is_ascii_chars;
 #[cfg(verus_keep_ghost)]
 use super::compared::one_text;
 use super::compared::{folds, settled};
+use super::convert::{begins, converted, ends, on_row, text_of, texts_of, without_flag};
+use super::literal;
 #[cfg(verus_keep_ghost)]
-use super::meaning::texts::{Looked, cased, of_texts, on_text as on_text_may, text_of as text_in, text_operator};
+use super::meaning::texts::{
+    Looked, cased, of_texts, on_text as on_text_may, text_of as text_in, text_operator,
+};
 #[cfg(verus_keep_ghost)]
 use super::meaning::values::{as_written, asks, converted as value_converted, read_constant};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Asked, loose};
 #[cfg(verus_keep_ghost)]
 use super::own::constant_in;
+use super::rows::{given, made};
+use super::types::Type;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-#[cfg(verus_keep_ghost)]
-use crate::profile::RowsSay;
+use crate::form::{Argument, Boxed, Choice, Op, Predicate, Term, Why};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
     Reads as _, compares, each, lemma_plain_options, lemma_test, plainly, put_in, says, says_term,
 };
+use crate::profile::Profile;
+#[cfg(verus_keep_ghost)]
+use crate::profile::RowsSay;
 #[cfg(verus_keep_ghost)]
 use crate::told::exact::{May, may_be, not_of};
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::drafts::{lemma_test_may_be, lemma_wider_may_be};
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::{Comes, just, tried, worth_any};
-use super::convert::{begins, converted, ends, on_row, text_of, texts_of, without_flag};
-use super::literal;
-use super::rows::{given, made};
-use super::types::Type;
-use crate::form::{Argument, Boxed, Choice, Op, Predicate, Term, Why};
-use crate::profile::Profile;
 use crate::words::{As, Case, Dialect, Elements, Quantor, Span as Whole, Truth, WordPart};
 
 /// A string operator, without the `!` or `not` that negates it.
@@ -642,6 +646,7 @@ fn is_plain(text: &str) -> bool {
 }
 
 /// Whether a text, in any letter case, is a part of a word of JSON.
+// unproved(library): it is std that says whether a text is in another.
 fn in_a_json_word(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     "true".contains(&lower) || "false".contains(&lower) || "null".contains(&lower)
@@ -764,7 +769,35 @@ pub(super) fn anywhere(profile: &Profile, text: &str, exact: bool) -> Predicate 
 }
 
 /// The operator that a `search` is, by where its `*` stand, and its name.
+#[verus_spec(r =>
+    ensures
+        op_named(r.1@) == Some(r.0),
+)]
 fn searched_as(from: bool, to: bool, exact: bool) -> (TextOp, &'static str) {
+    proof! {
+        reveal_strlit("==");
+        reveal_strlit("=~");
+        reveal_strlit("~");
+        reveal_strlit("has_any");
+        reveal_strlit("has_all");
+        reveal_strlit("matches regex");
+        reveal_strlit("contains");
+        reveal_strlit("like");
+        reveal_strlit("contains_cs");
+        reveal_strlit("containscs");
+        reveal_strlit("likecs");
+        reveal_strlit("startswith");
+        reveal_strlit("startswith_cs");
+        reveal_strlit("endswith");
+        reveal_strlit("endswith_cs");
+        reveal_strlit("has");
+        reveal_strlit(":");
+        reveal_strlit("has_cs");
+        reveal_strlit("hasprefix");
+        reveal_strlit("hasprefix_cs");
+        reveal_strlit("hassuffix");
+        reveal_strlit("hassuffix_cs");
+    }
     match (from, to, exact) {
         (true, true, false) => (TextOp::Contains(false), "contains"),
         (true, true, true) => (TextOp::Contains(true), "contains_cs"),
@@ -778,7 +811,6 @@ fn searched_as(from: bool, to: bool, exact: bool) -> (TextOp, &'static str) {
 }
 
 /// The pattern that a leading `(?i)` makes of a text.
-// unproved(pending #5243): part of `matches regex`.
 #[verus_verify]
 fn unflagged(of: &Term) -> Option<Term> {
     Some(Term::text(without_flag(text_of(of)?)?))
