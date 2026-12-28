@@ -25,8 +25,8 @@ use opentide_semantics::truth::Truth;
 use opentide_semantics::value::Value as Means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{
-    As, Case, Clock, Depends, Dialect, Elements, KeepTies, OnFailure, PastKeep, Quantor, Repeats,
-    Span, Wildcards, Word, WordPart,
+    As, Case, Clock, Depends, Dialect, Elements, KeepTies, ListKey, MissingKey, OnFailure,
+    PastKeep, Quantor, Repeats, Span, Wildcards, Word, WordPart,
 };
 use vstd::prelude::*;
 
@@ -1604,6 +1604,69 @@ pub proof fn lemma_keep_first(
     assert(order->Set_0 =~= Seq::<means::OrderKey>::empty());
 }
 
+/// The first row of each key that some terms are, where a row without one stands alone.
+pub proof fn lemma_keep_one(j: formal::Json, input: formal::Json, per: Seq<Term>, p: means::Plan)
+    requires
+        says_plan(j, p),
+        nodes::is_node(
+            j,
+            "keep"@,
+            seq![
+                ("input"@, input),
+                ("n"@, 1u32.formal()),
+                ("per"@, each(per)),
+                ("missing_key"@, MissingKey::Alone.formal()),
+                ("order"@, formal::Json::List(Seq::empty())),
+            ],
+        ),
+    ensures
+        p matches means::Plan::Keep { input: q, n, per: by, order, ties, past } && says_plan(
+            input,
+            *q,
+        ) && n == means::Choice::Set(1nat) && terms_say(each(per), by.terms) && by.list
+            == means::Choice::Set(ListKey::Whole) && by.missing == Some(
+            means::Choice::Set(MissingKey::Alone),
+        ) && order == means::Choice::Set(Seq::<means::OrderKey>::empty()) && ties
+            == means::Choice::Set(KeepTies::Pick) && past == means::Choice::Set(PastKeep::Cut),
+{
+    letters!["node" "input" "n" "per" "order" "past" "ties" "keep" "missing_key" "list_key" "open"];
+    let of = seq![
+        ("input"@, input),
+        ("n"@, 1u32.formal()),
+        ("per"@, each(per)),
+        ("missing_key"@, MissingKey::Alone.formal()),
+        ("order"@, formal::Json::List(Seq::empty())),
+    ];
+    let all = seq![("node"@, formal::Json::Str("keep"@))] + of;
+    lemma_there(all, 0);
+    lemma_there(all, 1);
+    lemma_there(all, 2);
+    lemma_there(all, 3);
+    lemma_there(all, 4);
+    lemma_there(all, 5);
+    lemma_absent(all);
+    assert(get(j, "node"@) == member(all, "node"@));
+    assert(get(j, "input"@) == member(all, "input"@));
+    assert(get(j, "n"@) == member(all, "n"@));
+    assert(get(j, "per"@) == member(all, "per"@));
+    assert(get(j, "order"@) == member(all, "order"@));
+    assert(get(j, "past"@) == member(all, "past"@));
+    assert(get(j, "ties"@) == member(all, "ties"@));
+    assert(get(j, "missing_key"@) == member(all, "missing_key"@));
+    assert(get(j, "list_key"@) == member(all, "list_key"@));
+    nodes::lemma_keep_says(j, p);
+    nodes::lemma_count(1, p->Keep_n);
+    let by = p->Keep_per;
+    nodes::lemma_set::<MissingKey>(MissingKey::Alone, by.missing->0);
+    let order = p->Keep_order;
+    let empty = formal::Json::List(Seq::empty());
+    reveal(nodes::says_order);
+    let deep = choose|deep: nat| #[trigger] form::order(readers(deep), empty) == Some(order);
+    reveal(form::order);
+    assert(!has_key(empty, "open"@));
+    assert(order->Set_0 =~= Seq::<means::OrderKey>::empty());
+}
+
 /// Whether a module has just these plans, each read from what is written
 /// under its name.
 pub open spec fn module_says(m: means::Module, plans: Seq<(Seq<char>, formal::Json)>) -> bool {
@@ -1800,6 +1863,29 @@ pub proof fn lemma_module_once(j: formal::Json, of: Seq<String>, m: means::Modul
             }
         }
     }
+}
+
+/// The form of a module is an object.
+pub proof fn lemma_form_is_object(j: formal::Json, m: means::Module)
+    requires
+        is_form(j, m),
+    ensures
+        j is Object,
+{
+    reveal(is_form);
+    reveal(form::module_of);
+}
+
+/// A module whose form says `null` for its alert level has none.
+pub proof fn lemma_module_alert(j: formal::Json, m: means::Module)
+    requires
+        is_form(j, m),
+        get(j, "alert"@) == Some(formal::Json::Null),
+    ensures
+        m.alert is None,
+{
+    reveal(is_form);
+    reveal(form::module_of);
 }
 
 /// A name that none of the first members has is found among those after them.

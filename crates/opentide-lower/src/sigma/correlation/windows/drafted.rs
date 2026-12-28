@@ -15,6 +15,9 @@ use vstd::prelude::*;
 
 use super::super::super::correlated::{Rules, between, choice, seconds, span};
 use super::super::are_once;
+use super::super::grid::{
+    Grid, is_term, is_width, lemma_part_reads, lemma_width, part_read, part_term,
+};
 use super::super::says::{
     all_prepared, by_column, gives_numbers, has_all_numbers, has_the_numbers, reading, seen,
     time_column,
@@ -511,7 +514,8 @@ pub open spec fn bin_json(of: formal::Json, width: Seq<char>) -> formal::Json {
 }
 
 /// The draft reads as a `bin` of the term.
-proof fn lemma_bin_form(s: int, of: formal::Json, x: means::Term) -> (y: means::Term)
+pub(in super::super) proof fn lemma_bin_form(s: int, of: formal::Json, x: means::Term) -> (y:
+    means::Term)
     requires
         0 < s <= i64::MAX,
         says_term(bin_json(of, opentide_semantics::text::duration_text(s)), x),
@@ -564,38 +568,7 @@ proof fn lemma_bin_form(s: int, of: formal::Json, x: means::Term) -> (y: means::
 }
 
 /// A `bin` of a column by a length of time is the part of the grid that the row lies in.
-proof fn lemma_bin_reads(w: World, tc: Text, s: int, y: means::Term)
-    requires
-        reads_row(w, y, read_of(Says::Column(tc))),
-    ensures
-        reads_row(
-            w,
-            means::Term::Call(
-                means::Function::Bin {
-                    width: means::Choice::Set(Value::Duration(s)),
-                    origin: None,
-                },
-                seq![y],
-                false,
-            ),
-            super::frames::bin_read(tc, s),
-        ),
-{
-    let f = means::Function::Bin { width: means::Choice::Set(Value::Duration(s)), origin: None };
-    let x = means::Term::Call(f, seq![y], false);
-    let read = super::frames::bin_read(tc, s);
-    reveal(gives);
-    assert forall|at: Scope| #[trigger] gives(w, x, at, read(at.row)) by {
-        assert forall|here: Scope| #[trigger] alike(here, at) implies (term(w, x, here) matches Ok(
-            u,
-        ) && u == read(at.row)) by {
-            lemma_bin_at(w, tc, s, y, here);
-        }
-    }
-}
-
-/// The same at one place.
-proof fn lemma_bin_at(w: World, tc: Text, s: int, y: means::Term, at: Scope)
+pub(in super::super) proof fn lemma_bin_at(w: World, tc: Text, s: int, y: means::Term, at: Scope)
     requires
         reads_row(w, y, read_of(Says::Column(tc))),
     ensures
@@ -610,7 +583,7 @@ proof fn lemma_bin_at(w: World, tc: Text, s: int, y: means::Term, at: Scope)
                 false,
             ),
             at,
-        ) == Ok::<Value, Stop>((super::frames::bin_read(tc, s))(at.row)),
+        ) == Ok::<Value, Stop>((part_read(tc, Grid::Length(s)))(at.row)),
 {
     let f = means::Function::Bin { width: means::Choice::Set(Value::Duration(s)), origin: None };
     let args = seq![y];
@@ -692,9 +665,8 @@ pub ghost struct Drafts {
     /// The time that the frame reads, its edges.
     pub time: formal::Json,
     pub edges: formal::Json,
-    /// The key of the grid, of this time.
+    /// The key of the grid, of the time of each row.
     pub bin: formal::Json,
-    pub binned: formal::Json,
     /// The aggregates of the counts, under their names, and those of each window.
     pub made: Seq<formal::Json>,
     pub aggs1: Seq<formal::Json>,
@@ -735,7 +707,13 @@ pub open spec fn is_missing(missing: formal::Json) -> bool {
 }
 
 /// Whether the windows are drafted so.
-pub open spec fn windows_drafted(d: Drafts, once: Seq<&Word>, nested: bool, s: int) -> bool {
+pub open spec fn windows_drafted(
+    d: Drafts,
+    once: Seq<&Word>,
+    nested: bool,
+    s: int,
+    g: Grid,
+) -> bool {
     let tc = time_of(nested);
     &&& are_keys(d.keys, once)
     &&& are_keys(d.again, once)
@@ -744,8 +722,7 @@ pub open spec fn windows_drafted(d: Drafts, once: Seq<&Word>, nested: bool, s: i
     &&& d.order.0@.len() == 0
     &&& says_reading(d.time, Says::Column(tc))
     &&& is_edge(d.edges)
-    &&& says_reading(d.binned, Says::Column(tc))
-    &&& d.bin == bin_json(d.binned, opentide_semantics::text::duration_text(s))
+    &&& is_width(g) ==> is_term(d.bin, part_term(g, means::Term::Field(tc, None)))
     &&& window_has(
         d.sliding,
         d.input,
@@ -1161,7 +1138,7 @@ proof fn lemma_least(w: World, j: formal::Json, name: Text, agg: Agg, a: means::
 
 // ---- the whole plan ----
 /// A time frame is some time that can be written.
-pub(super) proof fn lemma_span(of: Correlation)
+pub(in super::super) proof fn lemma_span(of: Correlation)
     ensures
         span(of) matches Some(s) ==> 0 < s <= i64::MAX,
 {
@@ -1223,10 +1200,11 @@ proof fn lemma_sliding_window(
     once: Seq<&Word>,
     nested: bool,
     s: int,
+    g: Grid,
     reads: Seq<spec_fn(Record) -> Value>,
 )
     requires
-        windows_drafted(d, once, nested, s),
+        windows_drafted(d, once, nested, s, g),
         0 < s <= i64::MAX,
         window_of(
             p,
@@ -1287,11 +1265,12 @@ proof fn lemma_grid_window(
     once: Seq<&Word>,
     nested: bool,
     s: int,
+    g: Grid,
     reads: Seq<spec_fn(Record) -> Value>,
 )
     requires
-        windows_drafted(d, once, nested, s),
-        0 < s <= i64::MAX,
+        windows_drafted(d, once, nested, s, g),
+        is_width(g),
         window_of(
             p,
             d.again.push(d.bin),
@@ -1309,11 +1288,11 @@ proof fn lemma_grid_window(
                 &&& aggs[n].of matches Some(x) && reads_row(w, x, reads[n])
             },
     ensures
-        is_window(w, p, grid_of(w.env, once, time_of(nested), s), reads),
+        is_window(w, p, grid_of(w.env, once, time_of(nested), g), reads),
 {
     let e = w.env;
     let tc = time_of(nested);
-    let of = grid_of(e, once, tc, s);
+    let of = grid_of(e, once, tc, g);
     if let means::Plan::Window { input, partition, order, frame, before, after, aggs } = p {
         lemma_order(d.order, order);
         assert(order->Set_0 =~= Seq::<means::OrderKey>::empty());
@@ -1332,9 +1311,10 @@ proof fn lemma_grid_window(
                     lemma_reads_column(w, by_column(once[k].text@));
                 } else {
                     assert(keys[k] == d.bin);
-                    let y = lemma_bin_form(s, d.binned, partition.terms[k]);
-                    assert(reads_row(w, y, read_of(Says::Column(tc))));
-                    lemma_bin_reads(w, tc, s, y);
+                    let y = means::Term::Field(tc, None);
+                    assert(partition.terms[k] == part_term(g, y));
+                    lemma_reads_column(w, tc);
+                    lemma_part_reads(w, tc, g, y);
                 }
             }
         }
@@ -1402,7 +1382,7 @@ proof fn lemma_run(
     q: means::Plan,
 )
     requires
-        windows_drafted(d, once, nested, s),
+        windows_drafted(d, once, nested, s, super::super::grid::grid(of)),
         aggs_drafted(d, counts, inner, nested),
         map_drafted(d, inner, nested),
         drafts_are(counts, plan_of(of)),
@@ -1472,10 +1452,12 @@ proof fn lemma_run(
     let r = reads_of(cs);
     let both = Both { a1, r1: r, a2, r2: r };
     lemma_layout(w, counts, names, d, plan, inner, nested, a1, a2);
-    lemma_sliding_window(w, sliding, d, once, nested, s, r);
-    lemma_grid_window(w, grid, d, once, nested, s, r);
+    lemma_width(of);
+    let width = super::super::grid::grid(of);
+    lemma_sliding_window(w, sliding, d, once, nested, s, width, r);
+    lemma_grid_window(w, grid, d, once, nested, s, width, r);
     lemma_window_rows(w, sliding, at1, sliding_of(e, once, tc, s), r);
-    lemma_window_rows(w, grid, at2, grid_of(e, once, tc, s), r);
+    lemma_window_rows(w, grid, at2, grid_of(e, once, tc, width), r);
     if inner {
         lemma_map_table(w, at, d, nested, p, grid);
     }
@@ -1491,7 +1473,7 @@ proof fn lemma_run(
                 windows(w, a1, sliding_of(e, once, tc, s), r, rows, out1, which);
             let out2 = opentide_semantics::meaning::table(w, grid, at2)->Ok_0;
             let which2 = choose|which: Seq<int>| #[trigger]
-                windows(w, a2, grid_of(e, once, tc, s), r, out1, out2, which);
+                windows(w, a2, grid_of(e, once, tc, width), r, out1, out2, which);
             let out = table->Ok_0;
             assert(table matches Ok(out));
             assert forall|hits: Seq<super::super::super::correlated::Hit>| #[trigger]
@@ -1607,7 +1589,7 @@ pub(super) proof fn lemma_plan(
     p: means::Plan,
 )
     requires
-        windows_drafted(d, once, nested, s),
+        windows_drafted(d, once, nested, s, super::super::grid::grid(of)),
         aggs_drafted(d, counts, inner, nested),
         map_drafted(d, inner, nested),
         drafts_are(counts, plan_of(of)),

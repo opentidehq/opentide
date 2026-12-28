@@ -7,22 +7,34 @@
 //! knowingly does something else than the rule (consecutive windows for a
 //! sliding one), the platform's file changes the view there and says so.
 //!
-//! Verus: out of scope (rule 1): each field of the view is one field of the level,
-//! and the backtests of each platform hold what a replay counts
+//! That the view is of what the module says is proved ([`meaning`]).
 
 use std::time::Duration;
 
+use jiff::Timestamp;
+use jiff::civil::DateTime;
 use opentide_lower::alert::{
-    Alert, Calendar, Dedup as Same, Grammar, Schedule as Timing, Setting, Unit as Of, When,
+    Alert, Calendar, Dedup as Same, Grammar, Schedule as Timing, Setting, Stops, Unit as Of, When,
 };
 use opentide_lower::words::{Edges, PastCap, TriggerOp};
+use vstd::prelude::*;
 
 use super::alert_model::{
     AlertModel, Cap, Comparator, Dedup, Guardrail, Past, Suppression, Trigger, Unit,
 };
 use super::schedule::{Active, Clock, Schedule};
+#[cfg(verus_keep_ghost)]
+use meaning::{
+    compares, instant, lasts, on_a_clock, own, shows_alerts, shows_cap, shows_guardrail,
+    shows_runs, shows_suppression, shows_trigger, texts,
+};
+
+pub mod meaning;
+#[cfg(verus_keep_ghost)]
+mod types;
 
 /// What a rule's block says of when it runs and what it raises.
+#[verus_verify]
 #[derive(Clone)]
 pub struct Level {
     /// The alert level of its module.
@@ -34,9 +46,16 @@ pub struct Level {
     pub missing: Vec<String>,
 }
 
+#[verus_verify]
 impl Level {
     /// One that says all of its rule.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r.alert == alert,
+            r.clock == clock,
+            r.missing@.len() == 0,
+    )]
     pub fn new(alert: Alert, clock: Clock) -> Self {
         Self {
             alert,
@@ -47,6 +66,10 @@ impl Level {
 
     /// When a backtest runs the rule, and what each run reads.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            shows_runs(*self, r),
+    )]
     pub fn schedule(&self) -> Schedule {
         let Timing {
             when,
@@ -57,26 +80,29 @@ impl Level {
             ends,
             ..
         } = &self.alert.schedule;
-        let known = |of: &Option<Setting<Duration>>| {
-            of.as_ref()
-                .and_then(Setting::value)
-                .copied()
-                .unwrap_or_default()
-        };
-        let (lookback, delay, clock) = (known(lookback), known(delay), self.clock);
+        let lookback = maybe(lookback.as_ref());
+        let delay = maybe(delay.as_ref());
+        let clock = self.clock;
         match when {
             When::Every(every) => {
-                let at = |of: &Option<String>| of.as_ref().and_then(|at| at.parse().ok());
-                let active = Active {
-                    from: at(begins),
-                    to: at(ends),
+                let from = match begins {
+                    Some(begins) => read_instant(begins),
+                    None => None,
+                };
+                let to = match ends {
+                    Some(ends) => read_instant(ends),
+                    None => None,
                 };
                 Schedule::Interval {
-                    every: every.value().copied().unwrap_or_default(),
+                    every: length(every),
                     lookback,
                     delay,
                     clock,
-                    active: (active != Active::default()).then_some(active),
+                    active: if from.is_some() || to.is_some() {
+                        Some(Active { from, to })
+                    } else {
+                        None
+                    },
                     mask: None,
                     end_inclusive: matches!(edges, Some(Edges::Closed)),
                 }
@@ -101,7 +127,10 @@ impl Level {
                     Grammar::Rrule => Schedule::Recurrence {
                         rrule: text.clone(),
                         zone,
-                        start: start.as_ref().and_then(|start| start.parse().ok()),
+                        start: match start {
+                            Some(start) => read_clock(start),
+                            None => None,
+                        },
                         lookback,
                         delay,
                         clock,
@@ -115,79 +144,191 @@ impl Level {
     /// How a backtest turns a run's rows into alerts. A guardrail is not
     /// verified while its number is open.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            shows_alerts(self.alert, r),
+    )]
     pub fn model(&self) -> AlertModel {
-        let Alert {
-            unit,
-            trigger,
-            cap,
-            dedup,
-            suppression,
-            guardrails,
-            ..
-        } = &self.alert;
-        let (unit, group_by) = match unit {
+        let of = &self.alert;
+        let (unit, group_by) = match &of.unit {
             Of::Run => (Unit::PerRun, Vec::new()),
             Of::Row => (Unit::PerResult, Vec::new()),
             Of::Event => (Unit::PerEvent, Vec::new()),
-            Of::Group(by) => (Unit::PerGroup, by.clone()),
+            Of::Group(by) => (Unit::PerGroup, names(by)),
         };
         AlertModel {
             unit,
             group_by,
-            trigger: trigger.as_ref().and_then(|(op, count)| {
-                Some(Trigger {
-                    comparator: comparator(*op),
-                    threshold: count.value()?.0,
-                })
-            }),
-            cap: cap.as_ref().and_then(|cap| {
-                let n = *cap.n.value()?;
-                Some(match cap.past {
-                    PastCap::Drop => Cap {
-                        n,
-                        past: Past::Drop,
-                    },
-                    PastCap::Fold => Cap {
-                        n,
-                        past: Past::Fold,
-                    },
-                    // The one more alert is not counted in a module's `n`, and is
-                    // in the model's.
-                    PastCap::Rest | PastCap::All => Cap {
-                        n: n.saturating_add(1),
-                        past: Past::Summary,
-                    },
-                })
-            }),
-            dedup: match dedup {
+            trigger: trigger(of),
+            cap: cap(of),
+            dedup: match &of.dedup {
                 None => Dedup::None,
                 Some(Same::Events) => Dedup::ByDocument,
-                Some(Same::Columns(by, _)) => Dedup::ByColumns(by.clone()),
+                Some(Same::Columns(by, _)) => Dedup::ByColumns(names(by)),
                 Some(Same::Open {
                     open_for, at_most, ..
                 }) => Dedup::OpenSignal {
-                    keep_alive: open_for.value().copied().unwrap_or_default(),
-                    max_duration: at_most.value().copied().unwrap_or_default(),
+                    keep_alive: length(open_for),
+                    max_duration: length(at_most),
                 },
             },
-            suppression: suppression.as_ref().and_then(|of| {
-                Some(Suppression {
-                    duration: *of.lasts.value()?,
-                    group_by: of.by.clone(),
-                })
-            }),
-            guardrail: guardrails.first().and_then(|of| {
-                Some(Guardrail {
-                    outcomes: *of.n.value()?,
-                    per: *of.per.value()?,
-                    verified: matches!((&of.n, &of.per), (Setting::Is(..), Setting::Is(..))),
-                })
-            }),
+            suppression: suppression(of),
+            guardrail: guardrail(of),
             correlation: None,
         }
     }
 }
 
+/// A length of time, or what the vendor shows of an open one; none is 0.
+#[verus_spec(r =>
+    ensures
+        lasts(Some(*of), r),
+)]
+fn length(of: &Setting<Duration>) -> Duration {
+    match of.value() {
+        Some(long) => *long,
+        None => Duration::from_secs(0),
+    }
+}
+
+/// One that a rule need not say; none is 0.
+#[verus_spec(r =>
+    ensures
+        lasts(own(of), r),
+)]
+fn maybe(of: Option<&Setting<Duration>>) -> Duration {
+    match of {
+        Some(of) => length(of),
+        None => Duration::from_secs(0),
+    }
+}
+
+/// The instant that a text names, if any.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == instant(of@),
+)]
+fn read_instant(of: &str) -> Option<Timestamp> {
+    of.parse().ok()
+}
+
+/// The time on a clock that a text names, if any.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == on_a_clock(of@),
+)]
+fn read_clock(of: &str) -> Option<DateTime> {
+    of.parse().ok()
+}
+
+/// The same names, in their order.
+#[verus_spec(r =>
+    ensures
+        texts(r@) == texts(of@),
+)]
+fn names(of: &[String]) -> Vec<String> {
+    let mut r: Vec<String> = Vec::with_capacity(of.len());
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == of@.map(|_i, one: String| &one),
+            r@.len() == iter.index(),
+            iter.index() <= of@.len(),
+            forall|i: int| 0 <= i < r@.len() ==> (#[trigger] r@[i])@ == of@[i]@,
+    ))]
+    for name in of {
+        r.push(name.clone());
+    }
+    proof! {
+        assert(texts(r@) =~= texts(of@));
+    }
+    r
+}
+
+/// What the number of rows has to be.
+#[verus_spec(r =>
+    ensures
+        shows_trigger(of.trigger, r),
+)]
+fn trigger(of: &Alert) -> Option<Trigger> {
+    let Some((op, count)) = &of.trigger else {
+        return None;
+    };
+    Some(Trigger {
+        comparator: comparator(*op),
+        threshold: count.value()?.0,
+    })
+}
+
+/// The most alerts of a run, and what happens to the rest.
+#[verus_spec(r =>
+    ensures
+        shows_cap(of.cap, r),
+)]
+fn cap(of: &Alert) -> Option<Cap> {
+    let Some(cap) = &of.cap else {
+        return None;
+    };
+    let n = *cap.n.value()?;
+    Some(match cap.past {
+        PastCap::Drop => Cap {
+            n,
+            past: Past::Drop,
+        },
+        PastCap::Fold => Cap {
+            n,
+            past: Past::Fold,
+        },
+        // The one more alert is not counted in a module's `n`, and is in the
+        // model's.
+        PastCap::Rest | PastCap::All => Cap {
+            n: n.saturating_add(1),
+            past: Past::Summary,
+        },
+    })
+}
+
+/// How long no other alert follows, and for which. One that holds back
+/// notifications alone holds back no alert.
+#[verus_spec(r =>
+    ensures
+        shows_suppression(of.suppression, r),
+)]
+fn suppression(of: &Alert) -> Option<Suppression> {
+    let Some(of) = &of.suppression else {
+        return None;
+    };
+    if matches!(of.stops, Stops::Notification) {
+        return None;
+    }
+    Some(Suppression {
+        duration: *of.lasts.value()?,
+        group_by: names(&of.by),
+    })
+}
+
+/// The first number that turns the rule off.
+#[verus_spec(r =>
+    ensures
+        shows_guardrail(of.guardrails@, r),
+)]
+fn guardrail(of: &Alert) -> Option<Guardrail> {
+    if of.guardrails.is_empty() {
+        return None;
+    }
+    let first = &of.guardrails[0];
+    Some(Guardrail {
+        outcomes: *first.n.value()?,
+        per: *first.per.value()?,
+        verified: matches!((&first.n, &first.per), (Setting::Is(..), Setting::Is(..))),
+    })
+}
+
+#[verus_spec(r =>
+    ensures
+        compares(op, r),
+)]
 fn comparator(op: TriggerOp) -> Comparator {
     match op {
         TriggerOp::Gt => Comparator::Gt,
@@ -201,6 +342,10 @@ fn comparator(op: TriggerOp) -> Comparator {
 
 /// The operator of a trigger, as a module has it.
 #[must_use]
+#[verus_spec(r =>
+    ensures
+        compares(r, of),
+)]
 pub fn operator(of: Comparator) -> TriggerOp {
     match of {
         Comparator::Gt => TriggerOp::Gt,
@@ -209,5 +354,41 @@ pub fn operator(of: Comparator) -> TriggerOp {
         Comparator::Le => TriggerOp::Le,
         Comparator::Eq => TriggerOp::Eq,
         Comparator::Ne => TriggerOp::Ne,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opentide_lower::alert::Suppression as Quiet;
+    use opentide_lower::words::MissingKey;
+
+    #[test]
+    fn an_instant_and_a_clock_are_read_as_written() {
+        let noon = Timestamp::from_second(1_767_182_400).unwrap();
+        assert_eq!(read_instant("2025-12-31T12:00:00Z"), Some(noon));
+        assert_eq!(read_instant("2025-12-31T14:00:00+02:00"), Some(noon));
+        assert_eq!(read_instant("noon"), None);
+        assert_eq!(
+            read_clock("2027-03-28T02:30:00"),
+            Some(jiff::civil::date(2027, 3, 28).at(2, 30, 0, 0))
+        );
+        assert_eq!(read_clock("noon"), None);
+    }
+
+    #[test]
+    fn a_suppression_of_notifications_holds_back_no_alert() {
+        let hour = || Setting::rule(Duration::from_secs(3_600));
+        let mut alert = Alert::new(Timing::new(When::Every(hour()), None), Of::Run);
+        for (stops, held) in [(Stops::Alert, true), (Stops::Notification, false)] {
+            alert.suppression = Some(Quiet {
+                lasts: hour(),
+                by: Vec::new(),
+                missing_key: Ok(MissingKey::Alone),
+                stops,
+            });
+            let model = Level::new(alert.clone(), Clock::Event).model();
+            assert_eq!(model.suppression.is_some(), held);
+        }
     }
 }

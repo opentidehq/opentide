@@ -1,0 +1,1 @@
+index=main | streamstats count reset_after=case(a=1, b)=1 by host

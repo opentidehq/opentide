@@ -1,0 +1,37 @@
+{
+  "about": "a step whose input holds one row twice has two rows to take, and gives an occurrence with each",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "sequence",
+          "steps": [
+            {
+              "name": "x",
+              "input": {"node": "union", "inputs": [{"node": "source", "name": "events"}, {"node": "source", "name": "events"}]},
+              "by": []
+            }
+          ],
+          "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+          "ties": "pick",
+          "within": "1h",
+          "edge": "stays",
+          "pick": "every",
+          "in_order": false
+        },
+        "set": [],
+        "keep": ["x.n"]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [{"id": "e1", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"n": 1}}]
+  },
+  "expect": [{"rows": [{"events": ["e1"], "columns": {"x.n": 1}}, {"events": ["e1"], "columns": {"x.n": 1}}]}]
+}

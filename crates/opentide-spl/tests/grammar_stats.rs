@@ -464,3 +464,192 @@ fn what_runs_into_the_next_word_is_refused() {
         "| tstats count where index=a reset_after=a*",
     ]);
 }
+
+#[test]
+fn mstats_takes_the_options_of_its_chart_mode() {
+    assert_clean(&[
+        "| mstats chart=true chart.limit=5 avg(cpu) WHERE index=m BY host span=1m",
+        "| mstats avg(cpu) WHERE index=m BY host span=1m every=5m",
+        "| mstats chart=t CHART.LIMIT=top5 chart.useother=f avg(cpu) WHERE index=m span=1m",
+    ]);
+    assert_refused(&[
+        (
+            "| mstats chart=abc avg(cpu) WHERE index=m",
+            ARGUMENTS,
+            "`chart` must be true or false",
+            "chart=abc",
+        ),
+        (
+            "| mstats chart=t chart.foo=1 avg(cpu) WHERE index=m span=1m",
+            ARGUMENTS,
+            "takes no option `chart.foo`",
+            "chart.foo=1",
+        ),
+    ]);
+}
+
+#[test]
+fn a_reset_is_cut_at_a_blank_outside_parentheses() {
+    assert_clean(&[
+        "index=a | streamstats count reset_after=case(a=1, b)=1",
+        "index=a | streamstats count reset_after=a=(b + 1)",
+        "index=a | streamstats count reset_after=len( a )>5",
+        "index=a | streamstats count reset_before=(a=1) by x",
+    ]);
+    assert_refused(&[
+        (
+            "index=a | streamstats count reset_after=a=0 AND b=1",
+            ARGUMENTS,
+            "in parentheses",
+            "reset_after=a=0 AND b=1",
+        ),
+        (
+            "index=a | streamstats count reset_after=len (a)>5",
+            ARGUMENTS,
+            "in parentheses",
+            "reset_after=len (a)>5",
+        ),
+        (
+            "index=a | streamstats count reset_after=isnull (a)",
+            ARGUMENTS,
+            "in parentheses",
+            "reset_after=isnull (a)",
+        ),
+        (
+            "index=a | streamstats count reset_after=a=\"x y\"",
+            ARGUMENTS,
+            "quote the whole condition",
+            "reset_after=a=\"x y\"",
+        ),
+    ]);
+}
+
+#[test]
+fn a_charts_where_is_read_only_with_one_aggregate_and_a_series() {
+    assert_clean(&[
+        "| timechart count sum(a) by a where sum(a) > 5",
+        "| chart avg(a) max(a) by b where avg in 5",
+        "| timechart count count by a where foo > 5",
+        "| timechart count(*) by a where foo > 1",
+        "| timechart values(*) by a where foo > 5",
+        "| timechart sparkline by a where foo > 5",
+        "| timechart `m` count by a where foo > 5",
+        "| timechart count `m` where sum > 5",
+        "| chart count by a where foo > 5",
+        "| chart sum(x) by a where sum in x",
+        "| timechart count by a where count > \" 5\"",
+        "| timechart count by a where count > \"5 \"",
+    ]);
+    assert_refused(&[
+        (
+            "| chart count over a by b where foo > 1",
+            ARGUMENTS,
+            "takes an aggregate",
+            "foo",
+        ),
+        (
+            "| chart count by a b where sum in x",
+            ARGUMENTS,
+            "write `top<n>`",
+            "x",
+        ),
+        (
+            "| timechart sum(eval(x*2)) by a where foo > 5",
+            ARGUMENTS,
+            "takes an aggregate",
+            "foo",
+        ),
+        (
+            "| chart count sum(a) over a where sum > 5",
+            ARGUMENTS,
+            "has no `by` before it",
+            "where sum > 5",
+        ),
+    ]);
+}
+
+#[test]
+fn a_count_may_have_blanks_and_a_plus_before_it() {
+    assert_clean(&[
+        "index=a | chart limit=\"top 5\" count by a",
+        "index=a | chart limit=\" 5\" count by a",
+        "index=a | chart limit=\"top  +5\" count by a",
+        "index=a | stats limit=\" +5\" count by a",
+        "| tstats use_summary_index_values=t count",
+    ]);
+    assert_refused(&[
+        (
+            "index=a | chart limit=\"5 \" count by a",
+            ARGUMENTS,
+            "`limit` must be a whole number",
+            "limit=\"5 \"",
+        ),
+        (
+            "index=a | chart limit=\" top5\" count by a",
+            ARGUMENTS,
+            "`limit` must be a whole number",
+            "limit=\" top5\"",
+        ),
+        (
+            "index=a | stats limit=\"5 \" count by a",
+            ARGUMENTS,
+            "`limit` must be a whole number",
+            "limit=\"5 \"",
+        ),
+        (
+            "| tstats use_summary_index_values=abc count",
+            ARGUMENTS,
+            "must be true or false",
+            "use_summary_index_values=abc",
+        ),
+    ]);
+}
+
+#[test]
+fn a_wildcard_between_quotes_is_several_aggregates_too() {
+    assert_clean(&[
+        "index=a | timechart sum(\"a*\") by b where foo > 5",
+        "index=a | timechart sum(\"*\") by b where sum(a) > 5",
+        "index=a | chart sum(\"a*\") by b c where foo > 5",
+    ]);
+    assert_refused(&[(
+        "index=a | timechart sum(\"a\") by b where foo > 5",
+        ARGUMENTS,
+        "takes an aggregate",
+        "foo",
+    )]);
+}
+
+#[test]
+fn a_chart_where_keeps_what_it_ranks_by_and_what_it_compares_with() {
+    let tokens = |query: &str| -> Vec<(String, String)> {
+        let (root, parsed) = parse(query);
+        assert!(parsed.errors.is_empty(), "{query}: {:?}", parsed.errors);
+        root.descendants_with_tokens()
+            .filter_map(|e| e.into_token())
+            .map(|t| (format!("{:?}", t.kind()), t.text().to_owned()))
+            .collect()
+    };
+    for (word, kind) in [("in", "IN_LOWER_KW"), ("notin", "NOTIN_KW")] {
+        let query = format!("index=a | timechart count by b where sum {word} top5");
+        assert!(
+            tokens(&query).contains(&(kind.to_owned(), word.to_owned())),
+            "{query}"
+        );
+    }
+    for (value, kind) in [
+        ("5", "NUMBER"),
+        ("\"5\"", "STR"),
+        ("1e5", "SEARCH_WORD"),
+        ("-5", "SEARCH_WORD"),
+    ] {
+        let query = format!("index=a | timechart count by b where sum < {value}");
+        let (root, _) = parse(&query);
+        let last = root
+            .descendants()
+            .filter(|n| n.text() == value)
+            .map(|n| format!("{:?}", n.kind()))
+            .last();
+        assert_eq!(last.as_deref(), Some(kind), "{query}");
+    }
+}

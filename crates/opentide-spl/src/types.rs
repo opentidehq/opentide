@@ -405,9 +405,12 @@ pub(crate) fn collect<'n>(
         let covered = until.is_some_and(|end| range.end() <= end);
         let kind = node.kind();
         operands.see(node, kind, range);
-        let checked = matches!(kind, K::WHERE_COMMAND | K::EVAL_COMMAND | K::HEAD_COMMAND)
-            || is_aggregate_eval(node)
-            || is_reset(node);
+        let checked = match kind {
+            K::WHERE_COMMAND | K::EVAL_COMMAND | K::HEAD_COMMAND => true,
+            K::FUNCTION_CALL => is_aggregate_eval(node),
+            K::COMMAND_OPTION => is_reset(node),
+            _ => false,
+        };
         if !covered && checked {
             until = Some(range.end());
         } else if !covered {
@@ -886,11 +889,19 @@ struct Side<'a> {
 /// Whether `node` is `streamstats`' `reset_before` or `reset_after`.
 // unproved(pending #5394)
 fn is_reset(node: &SyntaxNode) -> bool {
+    // Read from the green tree: this is asked of every option.
     node.kind() == K::COMMAND_OPTION
-        && node.first_child().is_some_and(|name| {
-            let name = name.green().to_string();
-            name.eq_ignore_ascii_case("reset_before") || name.eq_ignore_ascii_case("reset_after")
-        })
+        && node
+            .green()
+            .children()
+            .find_map(NodeOrToken::into_node)
+            .and_then(|name| name.children().next())
+            .and_then(NodeOrToken::into_token)
+            .is_some_and(|name| {
+                let name = name.text();
+                name.eq_ignore_ascii_case("reset_before")
+                    || name.eq_ignore_ascii_case("reset_after")
+            })
 }
 
 /// Whether it is a value that `AND`, `OR`, `XOR` and `NOT` refuse.

@@ -18,7 +18,7 @@ use crate::grammar::words as w;
 #[cfg(verus_keep_ghost)]
 use crate::parser::expr::OR;
 use crate::syntax::SyntaxKind as K;
-use opentide_parse::Parser;
+use opentide_parse::{CompletedMarker, Parser};
 #[cfg(verus_keep_ghost)]
 use opentide_parse::{Tok, group_follows};
 use vstd::prelude::*;
@@ -119,7 +119,8 @@ pub(super) fn at_field(p: &Parser<'_>) -> bool {
         p@.cut() || r == w::option(p@.toks, p@.pos),
 )]
 pub(super) fn at_option(p: &Parser<'_>) -> bool {
-    at_field(p) && on(p, 1, K::EQ)
+    // The `=` first: most words have none after them.
+    on(p, 1, K::EQ) && at_field(p)
 }
 
 /// `"Display Name"`: a field name in double quotes. In single quotes a name with a space is two
@@ -195,27 +196,19 @@ pub(super) fn at_call(p: &Parser<'_>) -> bool {
 )]
 #[inline]
 fn at_prefix(p: &Parser<'_>) -> bool {
+    if !on(p, 0, K::IDENT) {
+        return false;
+    }
+    let word = p.current_text();
     proof! {
+        reveal(g::spells);
         if gs::prefix_at(p@.toks, p@.pos) {
             gs::lemma_prefix_is_a_field(p@.toks, p@.pos);
         }
     }
-    on(p, 0, K::IDENT) && (p.current_text() == "PREFIX" || at_prefix_in_another_case(p))
-}
-
-#[verus_spec(r =>
-    requires
-        ready(*p),
-    ensures
-        r ==> p@.live(),
-        p@.cut() || r == (w::call(p@.toks, p@.pos) && g::word(p@.toks, p@.pos, "PREFIX"@) && g::on(
-            p@.toks,
-            p@.pos + 2,
-            K::TERM_TEXT_TOKEN,
-        )),
-)]
-fn at_prefix_in_another_case(p: &Parser<'_>) -> bool {
-    at_call(p) && super::at_word(p, "PREFIX") && on(p, 2, K::TERM_TEXT_TOKEN)
+    // The length first, which rules out most names. In another case it wants its `(` and its text.
+    is(word, "PREFIX")
+        && (word == "PREFIX" || (on(p, 1, K::L_PAREN) && on(p, 2, K::TERM_TEXT_TOKEN)))
 }
 
 /// Every comma here.
@@ -308,7 +301,7 @@ pub(super) fn list_commas(p: &mut Parser<'_>, any: bool) {
             Some(w::name_end(old(p)@.toks, old(p)@.pos)),
         ),
 )]
-pub(super) fn name_leaf(p: &mut Parser<'_>) {
+pub(super) fn name_leaf(p: &mut Parser<'_>) -> CompletedMarker {
     proof_decl! {
         let ghost begun = p@;
         let ghost t = p@.toks;
@@ -344,7 +337,7 @@ pub(super) fn name_leaf(p: &mut Parser<'_>) {
         quoted = true;
         p.bump();
     }
-    m.complete(p, K::IDENTIFIER.raw());
+    m.complete(p, K::IDENTIFIER.raw())
 }
 
 /// Whether the current token is a word: a name, a number or any other.
@@ -424,7 +417,9 @@ pub(super) fn option_value(p: &mut Parser<'_>) -> bool {
         K::IDENT => {
             expr::name_or_call(p);
         }
-        K::FIELD_WORD => name_leaf(p),
+        K::FIELD_WORD => {
+            name_leaf(p);
+        }
         K::NUMBER_TOKEN => {
             leaf(p, K::NUMBER, K::NUMBER_TOKEN);
         }
@@ -619,7 +614,7 @@ fn alias(p: &mut Parser<'_>) {
         ready(*final(p)),
         final(p)@.reads(old(p)@, gs::glued_rest(old(p)@.toks, old(p)@.pos + 1)),
 )]
-fn glued_alias(p: &mut Parser<'_>, name: opentide_parse::CompletedMarker) {
+fn glued_alias(p: &mut Parser<'_>, name: CompletedMarker) {
     let call = name.precede(p);
     p.bump();
     glued_rest(p);
@@ -718,15 +713,15 @@ fn named_field(p: &mut Parser<'_>) {
             w::lemma_name_end(p@.toks, p@.pos);
         }
     }
-    let prefix = super::at_word(p, "prefix");
-    let call = p.start();
-    name_leaf(p);
-    if !prefix && on(p, 0, K::L_PAREN) && p.touches_previous() {
+    // The first word, read before the name moves past it.
+    let ident = on(p, 0, K::IDENT);
+    let word = p.current_text();
+    let name = name_leaf(p);
+    if on(p, 0, K::L_PAREN) && p.touches_previous() && !(ident && is(word, "prefix")) {
+        let call = name.precede(p);
         p.bump();
         glued_rest(p);
         call.complete(p, K::FUNCTION_CALL.raw());
-    } else {
-        call.abandon(p);
     }
 }
 
@@ -1093,7 +1088,11 @@ fn threshold(p: &mut Parser<'_>) -> bool {
         p@.cut() || r == gs::reset_at(p@.toks, p@.pos),
 )]
 fn at_reset_option(p: &Parser<'_>) -> bool {
-    super::at_word(p, "reset_before") || super::at_word(p, "reset_after")
+    if !on(p, 0, K::IDENT) {
+        return false;
+    }
+    let word = p.current_text();
+    is(word, "reset_before") || is(word, "reset_after")
 }
 
 /// An option of a stats command: `name=value`, or a `reset_...=` condition.

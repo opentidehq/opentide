@@ -16,7 +16,7 @@ use crate::form::{Choice, Json, Term, copy, under};
 use crate::words::Case;
 
 /// A value's type, as far as the query and the catalogue say it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Typed {
     /// Text, or something nobody says is not.
     Text,
@@ -108,31 +108,25 @@ impl Lowering<'_, '_> {
         (pattern, case.unwrap_or_else(|| Choice::of(Case::Exact)))
     }
 
+    /// The type of a value, or none where it is that of a variable whose type
+    /// is not found yet.
+    // unproved(pending #5246)
+    pub(super) fn typed_so_far(&mut self, expr: &Part) -> Option<Typed> {
+        if let reading::Kind::Variable(name) = &typed_by(expr).is
+            && self
+                .placeholders
+                .get(name)
+                .is_some_and(|found| found.typed.is_none())
+        {
+            return None;
+        }
+        Some(self.typed(expr))
+    }
+
     /// The type of a value.
     // unproved(pending #5246)
     pub(super) fn typed(&mut self, expr: &Part) -> Typed {
-        let mut expr = expr;
-        // What these give has the type of what they read.
-        loop {
-            let inner = match &expr.is {
-                reading::Kind::If(parts) => parts.get(1),
-                reading::Kind::Call(call) => match call.name.as_str() {
-                    "min" | "max" => argument(call, 0),
-                    "window.first" | "window.last" => argument(call, 1),
-                    _ => None,
-                },
-                _ => None,
-            };
-            match inner {
-                Some(inner) => expr = inner,
-                None => break,
-            }
-        }
-        // Past the reader's depth, it says what the chain ends in.
-        let expr = match &expr.is {
-            reading::Kind::Deep(_, Gives::Part(part)) => part,
-            _ => expr,
-        };
+        let expr = typed_by(expr);
         match &expr.is {
             reading::Kind::Text(_) => Typed::Text,
             reading::Kind::Regex(_)
@@ -259,6 +253,33 @@ impl Lowering<'_, '_> {
             .and_then(|p| p.typed)
             .or_else(|| self.defined.get(name).copied())
             .unwrap_or(Typed::Text)
+    }
+}
+
+/// The part of a value that has its type: what `if`, `min` and the like give has
+/// the type of what they read.
+// unproved(pending #5246)
+fn typed_by(expr: &Part) -> &Part {
+    let mut expr = expr;
+    loop {
+        let inner = match &expr.is {
+            reading::Kind::If(parts) => parts.get(1),
+            reading::Kind::Call(call) => match call.name.as_str() {
+                "min" | "max" => argument(call, 0),
+                "window.first" | "window.last" => argument(call, 1),
+                _ => None,
+            },
+            _ => None,
+        };
+        match inner {
+            Some(inner) => expr = inner,
+            None => break,
+        }
+    }
+    // Past the reader's depth, it says what the chain ends in.
+    match &expr.is {
+        reading::Kind::Deep(_, Gives::Part(part)) => part,
+        _ => expr,
     }
 }
 

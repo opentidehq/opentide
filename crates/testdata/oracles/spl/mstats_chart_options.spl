@@ -1,0 +1,1 @@
+| mstats chart=true chart.limit=5 avg(cpu) WHERE index=main BY host span=1m

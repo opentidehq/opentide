@@ -10,7 +10,7 @@ use opentide_semantics::meaning::visible;
 use opentide_semantics::value::{self as formal, Record, Text, Value as Means, below, place};
 
 use crate::compared::same_text;
-use crate::keyed::again;
+use crate::keyed::{again, one};
 use crate::members::gather;
 #[cfg(verus_keep_ghost)]
 use crate::members::lemma_one_more;
@@ -52,6 +52,58 @@ pub(crate) fn find(of: &Vec<(String, Value)>, name: &[char]) -> Option<usize> {
         }
     }
     None
+}
+
+/// Where a row has a name, the name as a text: it is not read into its
+/// characters first, which every field of every row would.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(i) => i < of@.len() && place(record_of(*of), name@) == i,
+            None => place(record_of(*of), name@) == -1,
+        },
+)]
+fn find_text(of: &Vec<(String, Value)>, name: &str) -> Option<usize> {
+    let mut i: usize = of.len();
+    proof_decl! { let ghost all = record_of(*of); }
+    proof! { assert(all.take(i as int) =~= all); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            all == record_of(*of),
+            all.len() == of@.len(),
+            place(all, name@) == place(all.take(i as int), name@),
+        decreases i,
+    ))]
+    while i > 0 {
+        i -= 1;
+        proof! {
+            let upto = all.take(i + 1);
+            assert(upto.drop_last() =~= all.take(i as int));
+            assert(upto.last() == all[i as int]);
+            assert(all[i as int] == (of@[i as int].0@, value_of(of@[i as int].1)));
+        }
+        if of[i].0.as_str() == name {
+            return Some(i);
+        }
+    }
+    None
+}
+
+/// The value of a field: the column of the name, a list of one as its value.
+#[verus_spec(r =>
+    ensures
+        value_of(r) == opentide_semantics::value::one(
+            formal::column(Means::Map(record_of(*of)), name@),
+        ),
+)]
+pub(crate) fn field_value(of: &Vec<(String, Value)>, name: &str) -> Value {
+    proof! { reveal(formal::column); }
+    if let Some(i) = find_text(of, name) {
+        proof! { assert(record_of(*of)[i as int].1 == value_of(of@[i as int].1)); }
+        return again(one(&of[i].1));
+    }
+    again(one(&column_of_row(of, characters(name).as_slice())))
 }
 
 /// The value of a row's own column.
@@ -296,7 +348,8 @@ pub open(crate) spec fn outside(row: Record) -> Record {
         },
 )]
 pub(crate) fn columns(row: &Vec<(String, Value)>, present: bool) -> Vec<(String, Value)> {
-    let mut out: Vec<(String, Value)> = Vec::new();
+    // No block larger than the row that is copied, which is what is counted.
+    let mut out: Vec<(String, Value)> = Vec::with_capacity(row.len());
     let mut i: usize = 0;
     proof_decl! {
         let ghost all = record_of(*row);

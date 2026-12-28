@@ -468,7 +468,7 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 [[row]]
 of = "function"
 names = ["strings.concat"]
-code = "`concat` of the arguments, numbers written as texts."
+code = "`concat` of the arguments, each that is no string literal made a text."
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 
