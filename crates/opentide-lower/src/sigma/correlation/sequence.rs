@@ -22,6 +22,8 @@ pub(super) mod rows;
 use super::super::correlated::{Rules, near};
 use super::super::unknown;
 #[cfg(verus_keep_ghost)]
+use super::grid::{is_width, width_of};
+#[cfg(verus_keep_ghost)]
 use super::is_whole;
 #[cfg(verus_keep_ghost)]
 use super::says::{are_plans, gives_occurrences};
@@ -30,7 +32,7 @@ use super::windows::drafted::{lemma_span, time_of};
 use super::{FIRST, LAST, Whole, by, missing_key};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Choice, Constant, Limit, Order, Plan, Sequence, Step, Term};
+use crate::form::{Choice, Constant, Duration, Limit, Order, Plan, Sequence, Step, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::{says_plan, says_term};
 use crate::words::{Dir, Edge, MissingKey, PickKind, Place, StepTies};
@@ -40,7 +42,7 @@ use frame::lemma_zero;
 use node::{
     is_looked_for, is_mark, is_step, lemma_first_members, lemma_looked_for, lemma_put_in_order,
     lemma_put_reuse, lemma_reads_bool, lemma_reads_either, lemma_reads_open, lemma_reads_set,
-    lemma_step, texts_of,
+    lemma_step, reach, texts_of,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
@@ -135,15 +137,15 @@ impl Whole<'_> {
     #[verus_spec(r =>
         ensures
             r@.len() == inputs@.len(),
-            0 < self.within.0 ==> forall|n: int, s: means::Step|
+            is_width(width_of(*self)) ==> forall|n: int, s: means::Step|
                 0 <= n < r@.len() && #[trigger] crate::made::nodes::says_step(r@[n].formal(), s)
                     ==> is_step(s, n, inputs@[n], texts_of(keys@), time_of(self.nested),
-                        self.within.0 as int),
+                        width_of(*self)),
     )]
     fn steps(&self, keys: &[&Word], inputs: Vec<Plan>) -> Vec<Step> {
         proof_decl! {
             let ghost all = inputs@;
-            let ghost (names, time, longest) = (texts_of(keys@), time_of(self.nested), self.within.0 as int);
+            let ghost (names, time, longest) = (texts_of(keys@), time_of(self.nested), width_of(*self));
         }
         let total = inputs.len();
         let mut out: Vec<Step> = Vec::with_capacity(total);
@@ -153,9 +155,9 @@ impl Whole<'_> {
                 total == all.len(),
                 names == texts_of(keys@),
                 time == time_of(self.nested),
-                longest == self.within.0,
+                longest == width_of(*self),
                 out@.len() == iter.index(),
-                0 < longest ==> forall|n: int, s: means::Step|
+                is_width(longest) ==> forall|n: int, s: means::Step|
                     0 <= n < out@.len() && #[trigger] crate::made::nodes::says_step(out@[n].formal(), s)
                         ==> is_step(s, n, all[n], names, time, longest),
         ))]
@@ -169,7 +171,7 @@ impl Whole<'_> {
             proof_decl! { let ghost (terms, input) = (key@, plan); }
             let step = Step::new(&name, plan, key);
             proof! {
-                assert forall|s: means::Step| 0 < longest && #[trigger] crate::made::nodes::says_step(step.formal(), s)
+                assert forall|s: means::Step| is_width(longest) && #[trigger] crate::made::nodes::says_step(step.formal(), s)
                     implies is_step(s, n as int, input, names, time, longest) by {
                     lemma_step(step, name@, input, terms, names, time, longest, n as int, s);
                 }
@@ -177,6 +179,46 @@ impl Whole<'_> {
             out.push(step);
         }
         out
+    }
+
+    /// The longest from the first row of an occurrence to the last: the `timespan`. A part of a
+    /// grid of months can be longer than the mean months of the `timespan` are, so where time frames
+    /// lie on a grid it is the longest time there is, and the key of the grid alone holds them in.
+    #[verus_spec(r =>
+        ensures
+            !(r.formal() is Null),
+            forall|c: means::Choice<int>| #[trigger] opentide_semantics::form::lasting(r.formal())
+                == Some(c) ==> c == reach(self.within.0 as int, width_of(*self)),
+    )]
+    fn longest(&self) -> Limit<Duration> {
+        if self.months.is_none() {
+            let r = Limit::stated(self.within);
+            proof! {
+                assert forall|c: means::Choice<int>| #[trigger]
+                    opentide_semantics::form::lasting(r.formal()) == Some(c) implies c == reach(
+                    self.within.0 as int,
+                    width_of(*self),
+                ) by {
+                    crate::made::nodes::lemma_lasting(self.within, c);
+                }
+            }
+            return r;
+        }
+        let why = unknown("time_frame");
+        let most = Duration(i64::MAX);
+        proof_decl! { let ghost given = why; }
+        let r = Limit::open(&why, self.within, most);
+        proof! {
+            assert(given.name() == "sigma:"@ + "time_frame"@);
+            assert forall|c: means::Choice<int>| #[trigger]
+                opentide_semantics::form::lasting(r.formal()) == Some(c) implies c == reach(
+                self.within.0 as int,
+                width_of(*self),
+            ) by {
+                crate::made::nodes::lemma_lasting_either(given, self.within, most, c);
+            }
+        }
+        r
     }
 
     /// The `sequence` of the steps.
@@ -188,6 +230,7 @@ impl Whole<'_> {
                     steps@,
                     time_of(self.nested),
                     self.within.0 as int,
+                    width_of(*self),
                     keyed,
                     ordered,
                 ),
@@ -221,7 +264,11 @@ impl Whole<'_> {
             Choice::of(Dir::Asc),
             Choice::of(Place::Last),
         )]);
-        let within = Limit::stated(self.within);
+        let within = self.longest();
+        proof_decl! {
+            let ghost length = self.within.0 as int;
+            let ghost width = width_of(*self);
+        }
         proof_decl! {
             let ghost order_is = order;
             let ghost written = seq![
@@ -255,8 +302,9 @@ impl Whole<'_> {
                 lemma_reads_either(why, "same_event"@);
                 lemma_put_reuse(first, made.formal(), reuse_is, written, missing_is, None);
                 assert forall|p: means::Plan| #[trigger] says_plan(made.formal(), p)
-                    implies is_looked_for(p, all, time, self.within.0 as int, keyed, ordered) by {
-                    lemma_looked_for(made.formal(), p, all, order_is, self.within, written,
+                    implies is_looked_for(p, all, time, length, width, keyed, ordered) by {
+                    lemma_looked_for(made.formal(), p, all, order_is, within.formal(), length,
+                        width, written,
                         missing_is, None, reuse_is, time, keyed, ordered);
                 }
             }
@@ -272,8 +320,9 @@ impl Whole<'_> {
                 lemma_put_in_order(first, second, no, written, missing_is);
                 lemma_put_reuse(second, made.formal(), yes, written, missing_is, Some(no));
                 assert forall|p: means::Plan| #[trigger] says_plan(made.formal(), p)
-                    implies is_looked_for(p, all, time, self.within.0 as int, keyed, ordered) by {
-                    lemma_looked_for(made.formal(), p, all, order_is, self.within, written,
+                    implies is_looked_for(p, all, time, length, width, keyed, ordered) by {
+                    lemma_looked_for(made.formal(), p, all, order_is, within.formal(), length,
+                        width, written,
                         missing_is, Some(no), yes, time, keyed, ordered);
                 }
             }

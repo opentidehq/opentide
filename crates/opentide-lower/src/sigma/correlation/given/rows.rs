@@ -76,12 +76,14 @@ pub(in super::super) open spec fn reads_term(
 
 /// What a name of the correlation is in a row of the rule at place `n`.
 pub(in super::super) open spec fn under_row(
+    e: Env,
     rules: correlated::Rules,
     of: Correlation,
     name: Word,
     n: int,
 ) -> spec_fn(Record) -> Means {
-    |row: Record| under(rules, of, name, hit_of(rules, of, n, Tuple { row, behind: Set::empty() }))
+    |row: Record|
+        under(e, rules, of, name, hit_of(rules, of, n, Tuple { row, behind: Set::empty() }))
 }
 
 /// The same as it is compared.
@@ -163,9 +165,9 @@ pub(in super::super) open spec fn readings(
     fields: Seq<&Word>,
     n: int,
 ) -> Seq<spec_fn(Record) -> Means> {
-    Seq::new(keys.len(), |i: int| several_read(e, under_row(rules, of, *keys[i], n))) + Seq::new(
+    Seq::new(keys.len(), |i: int| several_read(e, under_row(e, rules, of, *keys[i], n))) + Seq::new(
         fields.len(),
-        |i: int| field_read(e, of, under_row(rules, of, *fields[i], n)),
+        |i: int| field_read(e, of, under_row(e, rules, of, *fields[i], n)),
     ) + (if near(of.kind->0.text@) {
         seq![rule_read(n)]
     } else {
@@ -1253,10 +1255,8 @@ pub(in super::super) proof fn lemma_reads_field(
     requires
         0 <= n < of.rules@.len(),
         resolved(rules, of, name.text@, n) == Some(field),
-        at_column == if (inner(rules, of, n) matches Some(of_it) && is_named(
-            of_it.group_by@,
-            field,
-        )) {
+        inner(rules, of, n) matches Some(of_it) ==> is_named(of_it.group_by@, field),
+        at_column == if inner(rules, of, n) is Some {
             by_column(field)
         } else {
             field
@@ -1264,15 +1264,15 @@ pub(in super::super) proof fn lemma_reads_field(
         forall|y: means::Term| #[trigger]
             says_term(x.formal(), y) ==> y == means::Term::Field(at_column, None),
     ensures
-        forall|w: World| #[trigger] reads_term(w, x, under_row(rules, of, name, n)),
+        forall|w: World| #[trigger] reads_term(w, x, under_row(w.env, rules, of, name, n)),
 {
-    assert forall|w: World| #[trigger] reads_term(w, x, under_row(rules, of, name, n)) by {
+    assert forall|w: World| #[trigger] reads_term(w, x, under_row(w.env, rules, of, name, n)) by {
         assert forall|y: means::Term| #[trigger] says_term(x.formal(), y) implies reads_row(
             w,
             y,
-            under_row(rules, of, name, n),
+            under_row(w.env, rules, of, name, n),
         ) by {
-            let out = under_row(rules, of, name, n);
+            let out = under_row(w.env, rules, of, name, n);
             assert forall|at: Scope| #[trigger]
                 term(w, y, at) == Ok::<Means, Stop>(out(at.row)) by {
                 lemma_field(w, at_column, None, at);
@@ -1280,6 +1280,54 @@ pub(in super::super) proof fn lemma_reads_field(
             lemma_rows_read(w, y, out);
         }
     }
+}
+
+/// The term of a field that another correlation counts but does not group by reads the field of the
+/// event at which its count holds, or nothing.
+pub(in super::super) proof fn lemma_nested_field(
+    w: World,
+    rules: correlated::Rules,
+    of: Correlation,
+    name: Word,
+    n: int,
+    field: Text,
+    why: Unknown,
+    here: formal::Json,
+    nothing: formal::Json,
+    x: means::Term,
+)
+    requires
+        resolved(rules, of, name.text@, n) == Some(field),
+        inner(rules, of, n) matches Some(of_it) && !is_named(of_it.group_by@, field),
+        why.name() == "sigma:"@ + "nested_fields"@,
+        x matches means::Term::Open(open) && term_opens(open, why, here, nothing),
+        forall|y: means::Term| #[trigger]
+            says_term(here, y) ==> y == means::Term::Field(field, None),
+        forall|y: means::Term| #[trigger]
+            says_term(nothing, y) ==> y == means::Term::Const(Means::Missing),
+    ensures
+        reads_row(w, x, under_row(w.env, rules, of, name, n)),
+{
+    let a = |row: Record| seen(row, field);
+    let b = |row: Record| Means::Missing;
+    assert forall|y: means::Term| #[trigger] says_term(here, y) implies reads_row(w, y, a) by {
+        assert forall|at: Scope| #[trigger] term(w, y, at) == Ok::<Means, Stop>(a(at.row)) by {
+            lemma_field(w, field, None, at);
+        }
+        lemma_rows_read(w, y, a);
+    }
+    assert forall|y: means::Term| #[trigger] says_term(nothing, y) implies reads_row(w, y, b) by {
+        assert forall|at: Scope| #[trigger] term(w, y, at) == Ok::<Means, Stop>(b(at.row)) by {
+            lemma_const(w, Means::Missing, at);
+        }
+        lemma_rows_read(w, y, b);
+    }
+    lemma_open_reads(w, why, "nested_fields"@, here, nothing, a, b, x);
+    let out = picked(w.env, "nested_fields"@, a, b);
+    assert forall|row: Record| #[trigger] out(row) == under_row(w.env, rules, of, name, n)(row) by {
+        opentide_semantics::value::lemma_one_is_settled(column(Means::Map(row), field));
+    }
+    lemma_same_reading(w, x, out, under_row(w.env, rules, of, name, n));
 }
 
 /// When a row of an event was.
@@ -1674,6 +1722,7 @@ pub(in super::super) proof fn lemma_number_one(e: Env, v: Means)
 
 /// A name with the same text reads the same, of the hit of the row.
 pub(in super::super) proof fn lemma_under_row(
+    e: Env,
     rules: correlated::Rules,
     of: Correlation,
     one_name: Word,
@@ -1684,7 +1733,8 @@ pub(in super::super) proof fn lemma_under_row(
     requires
         one_name.text@ == other.text@,
     ensures
-        under_row(rules, of, one_name, n)(t.row) == under(
+        under_row(e, rules, of, one_name, n)(t.row) == under(
+            e,
             rules,
             of,
             other,

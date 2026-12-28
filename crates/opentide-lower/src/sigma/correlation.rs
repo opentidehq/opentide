@@ -9,6 +9,7 @@
 //! that the whole finds what the correlation means is proved in [`plan`].
 
 mod given;
+mod grid;
 mod meets;
 mod once;
 #[cfg(verus_keep_ghost)]
@@ -26,8 +27,8 @@ use vstd::prelude::*;
 use super::book::{correlation_at, deep, is_of};
 #[cfg(verus_keep_ghost)]
 use super::correlated::{
-    asks_in_order, counts_values, fields_of, has_meaning, is_unsure, looks_near, seconds, span,
-    wants_all,
+    asks_in_order, counts_values, fields_of, has_meaning, is_unsure, looks_near, months, seconds,
+    span, wants_all,
 };
 use super::detection::joined;
 use super::names::Names;
@@ -119,6 +120,8 @@ struct Whole<'c> {
     of: &'c Correlation,
     kind: &'c str,
     within: Duration,
+    /// The months of the `timespan`, where its unit is one of the calendar's.
+    months: Option<i64>,
     /// Whether a rule it names is a correlation.
     nested: bool,
     /// Whether another correlation names it.
@@ -141,6 +144,10 @@ spec fn is_whole(of: Whole<'_>, rules: super::correlated::Rules) -> bool {
     &&& c.kind matches Some(kind) && kind.text@ == of.kind@
     &&& c.rules@.len() > 0
     &&& span(c) == Some(of.within.0 as int)
+    &&& months(c) == match of.months {
+        Some(n) => Some(n as int),
+        None => None,
+    }
     &&& of.nested == says::nests(rules, c)
 }
 
@@ -639,7 +646,8 @@ const fn seconds_in(unit: char) -> Option<i64> {
         'h' => 3_600,
         'd' => 86_400,
         'w' => 604_800,
-        // A twelfth of a mean year of the Gregorian calendar, and the year, as pySigma has them.
+        // A twelfth of a mean year of the Gregorian calendar, and the year, as pySigma has them:
+        // the length of a time frame that slides. A grid counts the calendar's (`months_of`).
         'M' => 2_629_746,
         'y' => 31_556_952,
         _ => return None,
@@ -669,6 +677,25 @@ fn within(of: &Correlation) -> Read<Duration> {
     Ok(Duration::seconds(count * seconds))
 }
 
+/// The months of a `timespan` of months or years, which a grid counts in the calendar's.
+#[verus_spec(r =>
+    requires
+        span(*of) is Some,
+    ensures
+        match r {
+            Some(n) => months(*of) == Some(n as int),
+            None => months(*of) is None,
+        },
+)]
+fn months_of(of: &Correlation) -> Option<i64> {
+    let span = of.timespan.as_ref()?;
+    match span.unit {
+        'M' => Some(span.count),
+        'y' => Some(12 * span.count),
+        _ => None,
+    }
+}
+
 /// What the parts of the lowering of a correlation start from.
 #[verus_spec(r =>
     ensures
@@ -685,6 +712,7 @@ fn read<'c>(rules: &Names<'_>, of: &'c Correlation, inner: bool) -> Read<Whole<'
         return Err(Not("correlation", Why::Unresolved));
     }
     let within = within(of)?;
+    let months = months_of(of);
     let mut nested = false;
     let mut n = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -717,6 +745,7 @@ fn read<'c>(rules: &Names<'_>, of: &'c Correlation, inner: bool) -> Read<Whole<'
         of,
         kind: kind.text.as_str(),
         within,
+        months,
         nested,
         inner,
     })

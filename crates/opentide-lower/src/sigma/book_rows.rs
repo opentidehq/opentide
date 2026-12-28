@@ -471,8 +471,15 @@ proof fn lemma_found_in_happened(
         lemma_near_happened(e, rules, of, rows, all, out, found, s);
     } else {
         let left = choose|left: Seq<int>| #[trigger]
-            are_read(once(e, rules, of), all.len(), same_hits(e, rules, of, all), left)
-                && is_counted_in(e, rules, of, true, rows_of(rows, left), some_of(all, left), out);
+            are_read(once(e, of), all.len(), same_hits(e, rules, of, all), left) && is_counted_in(
+                e,
+                rules,
+                of,
+                true,
+                rows_of(rows, left),
+                some_of(all, left),
+                out,
+            );
         let (some, theirs) = (rows_of(rows, left), some_of(all, left));
         assert forall|k: int| 0 <= k < some.len() implies #[trigger] is_sound_at(
             some,

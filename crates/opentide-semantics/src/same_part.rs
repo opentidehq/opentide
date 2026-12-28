@@ -174,6 +174,40 @@ proof fn lemma_on_nothing(j: Json)
     }
 }
 
+/// The options that stand on the aggregate they are for still do: the canonical
+/// form writes no key more.
+#[verifier::spinoff_prover]
+proof fn lemma_options_fit(j: Json)
+    requires
+        is_plain(j),
+        !has_key(j, "test"@),
+        agg(j) is Some,
+        maybe(j, "estimate"@, |v: Json| estimate(v)) is Some,
+        options_fit(j, agg(j)->0),
+    ensures
+        options_fit(canonical(j), agg(j)->0),
+{
+    letters!["const" "at" "via" "written" "reason" "agg" "clock" "window" "list_key" "maps" "partial"
+        "ties" "past" "per" "clash" "in_order" "reuse" "missing" "no_match" "on_fail" "fraction"
+        "empty_list" "skip_missing" "one" "empty" "reads" "same_answer" "rows" "times" "trigger"
+        "edges" "match" "elements" "negated" "case" "flags" "wildcards" "list" "test"];
+    reveal(free_3);
+    reveal(free_6);
+    lemma_skip_missing(j);
+    assert(has_key(j, "agg"@)) by {
+        reveal(agg);
+    }
+    lemma_constant_kept(j, "empty"@);
+    if get(j, "empty"@) is Some {
+        lemma_kind(get(j, "empty"@)->0);
+    }
+    lemma_free(j, "estimate"@);
+    if get(j, "estimate"@) is Some {
+        let v = get(j, "estimate"@)->0;
+        lemma_free(v, "rank_within"@);
+    }
+}
+
 } // verus!
 
 same! {
@@ -348,6 +382,7 @@ same! {
         lemma_lacks(j, seq!["name"@, "agg"@, "of"@, "where"@, "elements"@, "skip_missing"@, "empty"@, "over"@, "one"@, "p"@, "method"@, "order"@, "max"@, "offset"@, "estimate"@], "test"@);
         lemma_agg(r, q, j);
         lemma_on_nothing(j);
+        lemma_options_fit(j);
         lemma_one(j);
         lemma_skip_missing(j);
         lemma_elements(j);
