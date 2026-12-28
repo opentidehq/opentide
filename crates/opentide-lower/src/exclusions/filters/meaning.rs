@@ -28,19 +28,19 @@
 //! by its network; and a `constant_keyword` reads the `*` of a `term` as a wildcard and
 //! lowers every letter.
 //!
-//! Four limits are of the functions that Kibana's meaning shares, in a field cut
-//! into words or of addresses:
+//! The functions that Kibana's meaning shares answer as the index does, in a field
+//! cut into words or of addresses, or leave a document to it (#5712):
 //!
 //! - the analyzer lowers a token letter by letter, and a module's test of words
-//!   folds case: `İstanbul` has the token `istanbul`, which a module does not
-//!   find by `istanbul` or `i*`, and `ſam` is found by `sam` and `*s*`, where
-//!   Elasticsearch finds nothing;
+//!   folds case: `İstanbul` has the token `istanbul`, and `ſam` the token `ſam`.
+//!   Where a value has a character that lowers otherwise than it folds, or a word
+//!   of more than 255 characters, which the index cuts into several tokens, only
+//!   the index says what a test of words finds;
 //! - a module's regular expression takes only ASCII letters and digits for those
-//!   of a word: `stra*e` does not find `Straße`;
-//! - a word of more than 255 characters is cut into several tokens, which the
-//!   index finds and a module does not;
+//!   of a word, so a value beyond ASCII is the index's there too: `stra*e` and
+//!   `Straße`;
 //! - an IPv4 address that a document writes as IPv6 (`::ffff:10.9.9.9`) is the
-//!   IPv4 one to the index, and not to a module.
+//!   IPv4 one to the index, and so it is to a module.
 //!
 //! Only ghost code: a normal build has none of it.
 

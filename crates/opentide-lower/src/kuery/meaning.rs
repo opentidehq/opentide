@@ -34,7 +34,7 @@ use opentide_semantics::meaning::visible;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module::{Choice, Op};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::fold;
+use opentide_semantics::text::{fold, joined};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value, column, listed, one};
 #[cfg(verus_keep_ghost)]
@@ -568,9 +568,21 @@ pub open spec fn some_word(q: Asked, v: Value) -> bool {
     a_word(q.env, q.own, v)
 }
 
-/// The same, for every language whose fields that analyzer cuts.
+/// The same, for every language whose fields that analyzer cuts: a letter or a digit of
+/// ASCII is in a token. A text without one has a token where it has one of the many other
+/// characters that are ("makes a word of a symbol such as an emoji, and one of each
+/// character of a script without spaces"), which only the index says.
 pub open spec fn a_word(e: Env, own: Map<Text, Text>, v: Value) -> bool {
-    matched(e, own, v, r"[^\W_²³¹¼½¾]"@)
+    if exactly(e, own, v, beyond_ascii_alone()) {
+        says_so(e, "wildcard"@, seq![v, Value::Str("*"@)])
+    } else {
+        exactly(e, own, v, "[0-9A-Za-z]"@)
+    }
+}
+
+/// A text with a character beyond ASCII and no letter or digit of ASCII.
+pub open spec fn beyond_ascii_alone() -> Text {
+    r"\A[^0-9A-Za-z]*[\x{80}-\x{10ffff}][^0-9A-Za-z]*\z"@
 }
 
 /// Whether a value has a match of a regular expression, in any letter case.
@@ -583,6 +595,49 @@ pub open spec fn matched(e: Env, own: Map<Text, Text>, v: Value, pattern: Text) 
         v,
         seq![Value::Str(pattern)],
     )
+}
+
+/// The same in its letter case.
+pub open spec fn exactly(e: Env, own: Map<Text, Text>, v: Value, pattern: Text) -> bool {
+    one_meets(
+        e,
+        own,
+        Op::Regex(Choice::Set(Dialect::Pcre), ""@, Choice::Set(Span::Part)),
+        Case::Exact,
+        v,
+        seq![Value::Str(pattern)],
+    )
+}
+
+/// The characters whose lower case is not their simple case folding, and `Ⓜ`, which
+/// lowered is a pictograph no longer, which moves where words end. The analyzer "lowercases
+/// the tokens" one character at a time, as Java's `Character.toLowerCase`: `İ` is `i` and
+/// `ſ` stays, where a module's test of words folds `ſ` to `s` and keeps `İ`. Measured on the
+/// Java of Elasticsearch 9.5.6 (27) and on Java 21, which has older tables: every other
+/// character lowers as it folds.
+pub open spec fn lowered_apart() -> Text {
+    r"[\x{b5}\x{130}\x{17f}\x{345}\x{3c2}\x{3d0}-\x{3d1}\x{3d5}-\x{3d6}\x{3f0}-\x{3f1}\x{3f5}\x{13a0}-\x{13f5}\x{13f8}-\x{13fd}\x{1c80}-\x{1c89}\x{1e9b}\x{1fbe}\x{1fd3}\x{1fe3}\x{24c2}\x{a7cb}-\x{a7cc}\x{a7ce}\x{a7d2}\x{a7d4}\x{a7da}\x{a7dc}\x{ab70}-\x{abbf}\x{fb05}\x{10d50}-\x{10d65}\x{16ea0}-\x{16eb8}]"@
+}
+
+/// A word that may be longer than the 255 characters of UTF-16 at which "the standard
+/// tokenizer" cuts it into tokens: 255 characters that a word may have in a row, or 128 with
+/// one past U+FFFF, which is two of UTF-16. Only white space and the marks of ASCII that end
+/// a word part them; such a character can only begin a word, before the marks that follow it,
+/// so the rest of a word longer than 255 is at least 255 long.
+pub open spec fn long_word() -> Text {
+    r"[^\t-\r !#-&(-+\-/<-@\[-^`{-~]{255}|(?=[^\t-\r !#-&(-+\-/<-@\[-^`{-~]{128})[^\t-\r !#-&(-+\-/<-@\[-^`{-~]*[\x{10000}-\x{10ffff}]"@
+}
+
+/// Whether the tokens of a value may be other than the words a module's test of words cuts
+/// it into, folded: then only the index says what it finds.
+pub open spec fn unlike_tokens(e: Env, own: Map<Text, Text>, v: Value) -> bool {
+    exactly(e, own, v, lowered_apart() + "|"@ + long_word())
+}
+
+/// The same for a module's regular expression of a word, whose `\w` is of ASCII: a value
+/// with a character beyond ASCII is the index's too.
+pub open spec fn unlike_ascii_tokens(e: Env, own: Map<Text, Text>, v: Value) -> bool {
+    exactly(e, own, v, r"[\x{80}-\x{10ffff}]|"@ + long_word())
 }
 
 /// Whether a character is "a letter that has two lower-case forms": the index
@@ -608,20 +663,20 @@ pub open spec fn in_a_row(words: Seq<Text>) -> Text
 }
 
 /// "An unquoted value finds any of its words, a quoted one all of them in a row",
-/// whatever their letter case. A text without a word finds nothing.
+/// whatever their letter case. A text without a word finds nothing. Where the value's
+/// tokens may be other than a module's words, only the index says.
 pub open spec fn worded(e: Env, own: Map<Text, Text>, v: Value, text: Text, quoted: bool) -> bool {
+    let name = if quoted {
+        "match_phrase"@
+    } else {
+        "match"@
+    };
     match words_of(text) {
-        None => says_so(
-            e,
-            if quoted {
-                "match_phrase"@
-            } else {
-                "match"@
-            },
-            seq![v, Value::Str(text)],
-        ),
+        None => says_so(e, name, seq![v, Value::Str(text)]),
         Some(words) => if words.len() == 0 {
             false
+        } else if unlike_tokens(e, own, v) {
+            says_so(e, name, seq![v, Value::Str(text)])
         } else if quoted {
             one_meets(
                 e,
@@ -831,22 +886,39 @@ pub open spec fn word_like(e: Env, own: Map<Text, Text>, v: Value, word: Seq<Tex
     }
 }
 
-/// The same of one with a wildcard.
+/// The same of one with a wildcard. Where the value's tokens may be other than a module's
+/// words, or where a regular expression of a word, whose `\w` is of ASCII, is asked of a
+/// value beyond ASCII, only the index says.
 pub open spec fn like_word(e: Env, own: Map<Text, Text>, v: Value, word: Seq<Text>) -> bool {
     let (first, last, between) = (word[0], word.last(), middle(word));
     let begins = Op::Word(Choice::Set("uax29"@), Choice::Set(WordPart::Prefix));
     let ends = Op::Word(Choice::Set("uax29"@), Choice::Set(WordPart::Suffix));
     let has = |op: Op, text: Text| one_meets(e, own, op, Case::Simple, v, seq![Value::Str(text)]);
+    let asked = says_so(e, "word_like"@, seq![v, Value::Str(joined(word, seq!['*']))]);
     if never_in_a_word(word) == Some(true) {
         false
     } else if first.len() == 0 && between.len() == 0 && last.len() == 0 {
         a_word(e, own, v)
     } else if between.len() == 0 && last.len() == 0 && whole_word(first) {
-        has(begins, first)
+        if unlike_tokens(e, own, v) {
+            asked
+        } else {
+            has(begins, first)
+        }
     } else if between.len() == 0 && first.len() == 0 && whole_word(last) {
-        has(ends, last)
+        if unlike_tokens(e, own, v) {
+            asked
+        } else {
+            has(ends, last)
+        }
     } else if between.len() == 1 && first.len() == 0 && last.len() == 0 && whole_word(between[0]) {
-        has(Op::Contains, between[0])
+        if unlike_tokens(e, own, v) {
+            asked
+        } else {
+            has(Op::Contains, between[0])
+        }
+    } else if unlike_ascii_tokens(e, own, v) {
+        asked
     } else {
         matched(e, own, v, word_expression(word))
     }
