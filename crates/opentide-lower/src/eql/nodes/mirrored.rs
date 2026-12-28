@@ -25,14 +25,14 @@ use super::super::mirrors::{
     has_read, is_not_said, is_ordered_as, is_read_by, is_read_by_until, mirrors, passes_as, stages,
 };
 use super::{
-    Holds, Turned, held, is_sequence_said, is_step_said, lemma_span, name_of_step, open_named,
-    order_said, tie_column, time_column, time_field, where_of,
+    Holds, Turned, around, held, is_apart_from, is_sequence_said, is_step_said, lemma_span,
+    name_of_step, open_named, order_said, row_at, tie_column, time_column, time_field, where_of,
 };
 use crate::form::{Term, Value as _};
 use crate::made::nodes::says_step;
-use crate::made::{Reads as _, each as each_of, says_plan, terms_say};
+use crate::made::{Reads as _, each as each_of, says_plan, says_term, terms_say};
 use crate::told::pending::{Readings, is_waiting, read_as, reads, wanted_of};
-use crate::told::worth;
+use crate::told::{alike, gives, tells, worth};
 
 verus! {
 
@@ -302,6 +302,264 @@ pub open spec fn asked_scope(s: SequenceOf, row: Entry, found: Found) -> Scope {
         at: arbitrary(),
     };
     beside(x, Scope::empty(arbitrary()).on(row.nth, row.tuple.row), found)
+}
+
+// What the terms read of a row.
+/// What the terms of the node read: the keys, the columns of the order, and whether a row
+/// passes what `where_of` asks of its step.
+pub open spec fn readings(
+    w: World,
+    s: SequenceOf,
+    context: Context<'_>,
+    language: Text,
+    steps: Seq<Written>,
+    keys: Seq<Seq<spec_fn(Record) -> Value>>,
+    until_keys: Seq<spec_fn(Record) -> Value>,
+) -> Readings {
+    Readings {
+        keys,
+        until: until_keys,
+        order: Seq::new(
+            s.order.len(),
+            |j: int|
+                |row: Record|
+                    held(
+                        row,
+                        if j == 0 {
+                            time_column(context)
+                        } else {
+                            tie_column(context)->0
+                        },
+                    ),
+        ),
+        passes: |n: int, row: Entry, found: Found|
+            match where_of(
+                time_column(context),
+                tie_column(context),
+                open_named(language, "tiebreaker"@),
+                steps,
+                n,
+            ) {
+                Some(holds) => holds(w, asked_scope(s, row, found)),
+                None => true,
+            },
+    }
+}
+
+/// Key terms read what they are worth.
+proof fn lemma_read_key(
+    w: World,
+    by: Seq<Term>,
+    terms: Seq<means::Term>,
+    values: Seq<spec_fn(Record) -> Value>,
+)
+    requires
+        terms_say(each_of(by), terms),
+        are_worth(w, by, values),
+    ensures
+        read_as(reads_of(w, terms), values),
+{
+    reveal(opentide_semantics::meaning::reads);
+    assert(each_of(by)->List_0.len() == by.len());
+    assert forall|j: int, at: Scope| 0 <= j < reads_of(w, terms).len() implies #[trigger] (reads_of(
+        w,
+        terms,
+    )[j])(at) == Ok::<Value, Stop>((values[j])(at.row)) by {
+        assert(says_term(each_of(by)->List_0[j], terms[j]));
+        assert(worth(w, by[j], at, (values[j])(at.row)));
+        reveal(gives);
+        assert(alike(at, at));
+    }
+}
+
+/// Which rows stand beside a row does not depend on where it is asked.
+proof fn lemma_beside_alike(x: Search, y: Search, a: Scope, b: Scope, found: Found)
+    requires
+        x.seq == y.seq,
+        x.slots == y.slots,
+        x.wanted == y.wanted,
+        a.row == b.row,
+        a.of == b.of,
+    ensures
+        beside(x, a, found).row == beside(y, b, found).row,
+        beside(x, a, found).of == beside(y, b, found).of,
+    decreases found.len(),
+{
+    if found.len() == 0 || found.len() > x.wanted.len() {
+    } else {
+        lemma_beside_alike(x, y, a, b, found.drop_last());
+    }
+}
+
+/// What `where_of` asks reads the row and the rows of the other steps, nothing else.
+proof fn lemma_where_alike(
+    time: Text,
+    tie: Option<Text>,
+    open: Text,
+    steps: Seq<Written>,
+    n: int,
+    w: World,
+    a: Scope,
+    b: Scope,
+)
+    requires
+        a.row == b.row,
+        a.of == b.of,
+    ensures
+        where_of(time, tie, open, steps, n) matches Some(holds) ==> holds(w, a) == holds(w, b),
+{
+    let beside_them = around(steps, n);
+    assert(is_apart_from(w, a, time, beside_them) == is_apart_from(w, b, time, beside_them)) by {
+        assert forall|i: int| 0 <= i < beside_them.len() implies #[trigger] row_at(
+            a,
+            beside_them[i]->0 as int,
+        ) == row_at(b, beside_them[i]->0 as int) by {}
+    }
+}
+
+/// The terms of the machine's sequence read the readings, where no other side is named.
+proof fn lemma_readings(
+    w: World,
+    s: SequenceOf,
+    of: Seq<means::Step>,
+    context: Context<'_>,
+    language: Text,
+    steps: Seq<Written>,
+    bys: Seq<Seq<Term>>,
+    keys: Seq<Seq<spec_fn(Record) -> Value>>,
+    until_by: Seq<Term>,
+    until_terms: Seq<means::Term>,
+    until_keys: Seq<spec_fn(Record) -> Value>,
+)
+    requires
+        s.steps.len() == steps.len(),
+        of.len() == steps.len(),
+        bys.len() == steps.len(),
+        keys.len() == steps.len(),
+        forall|n: int|
+            0 <= n < steps.len() ==> (#[trigger] s.steps[n]).by == reads_of(w, of[n].by)
+                && s.steps[n].condition == says_of(w, of[n].condition),
+        forall|n: int|
+            0 <= n < steps.len() ==> terms_say(each_of(#[trigger] bys[n]), of[n].by) && are_worth(
+                w,
+                bys[n],
+                keys[n],
+            ),
+        forall|n: int|
+            0 <= n < steps.len() ==> is_asking(
+                #[trigger] of[n],
+                where_of(
+                    time_column(context),
+                    tie_column(context),
+                    open_named(language, "tiebreaker"@),
+                    steps,
+                    n,
+                ),
+            ),
+        s.until matches Some((_, terms, _)) ==> terms == reads_of(w, until_terms) && terms_say(
+            each_of(until_by),
+            until_terms,
+        ) && are_worth(w, until_by, until_keys),
+        s.order.len() == order_said(context, Place::Last).len(),
+        forall|at: Scope| #[trigger]
+            (s.order[0].term)(at) == Ok::<Value, Stop>(held(at.row, time_column(context))),
+        tie_column(context) matches Some(tie) ==> forall|at: Scope| #[trigger]
+            (s.order[1].term)(at) == Ok::<Value, Stop>(held(at.row, tie)),
+    ensures
+        reads(
+            s,
+            readings(w, s, context, language, steps, keys, until_keys),
+            Map::<Text, Record>::empty(),
+        ),
+{
+    let r = readings(w, s, context, language, steps, keys, until_keys);
+    assert forall|n: int| 0 <= n < s.steps.len() implies read_as(
+        #[trigger] s.steps[n].by,
+        r.keys[n],
+    ) by {
+        assert(terms_say(each_of(bys[n]), of[n].by));
+        lemma_read_key(w, bys[n], of[n].by, keys[n]);
+    }
+    if let Some((_, terms, _)) = s.until {
+        lemma_read_key(w, until_by, until_terms, until_keys);
+    }
+    let terms = s.order.map_values(|b: By| b.term);
+    assert forall|j: int, at: Scope| 0 <= j < terms.len() implies #[trigger] (terms[j])(at) == Ok::<
+        Value,
+        Stop,
+    >((r.order[j])(at.row)) by {
+        if j == 0 {
+            assert((s.order[0].term)(at) == Ok::<Value, Stop>(held(at.row, time_column(context))));
+        } else {
+            assert(j == 1 && tie_column(context) is Some);
+            assert((s.order[1].term)(at) == Ok::<Value, Stop>(
+                held(at.row, tie_column(context)->0),
+            ));
+        }
+    }
+    assert forall|x: Search, step: int, row: Entry, found: Found|
+        x.seq == s && x.slots == slots(s, s.steps.len()) && x.wanted == wanted_of(s) && x.at.of
+            == Map::<Text, Record>::empty() && 0 <= step < s.steps.len() implies #[trigger] fits(
+        x,
+        step,
+        row,
+        found,
+    ) == Ok::<bool, Stop>((r.passes)(step, row, found)) by {
+        let asked = where_of(
+            time_column(context),
+            tie_column(context),
+            open_named(language, "tiebreaker"@),
+            steps,
+            step,
+        );
+        assert(is_asking(of[step], asked));
+        assert(s.steps[step].condition == says_of(w, of[step].condition));
+        reveal(opentide_semantics::meaning::says);
+        if let Some(holds) = asked {
+            let p = of[step].condition->0;
+            let here = x.at.part(step as nat).on(row.nth, row.tuple.row);
+            let scope = beside(x, here, found);
+            assert(holds(w, scope) == holds(w, scope) && tells(w, p, scope, holds(w, scope)));
+            reveal(tells);
+            assert(alike(scope, scope));
+            let other = Search {
+                seq: s,
+                slots: slots(s, s.steps.len()),
+                wanted: wanted_of(s),
+                tables: arbitrary(),
+                until: arbitrary(),
+                broken: arbitrary(),
+                run: arbitrary(),
+                at: arbitrary(),
+            };
+            lemma_beside_alike(
+                x,
+                other,
+                here,
+                Scope::empty(arbitrary()).on(row.nth, row.tuple.row),
+                found,
+            );
+            lemma_where_alike(
+                time_column(context),
+                tie_column(context),
+                open_named(language, "tiebreaker"@),
+                steps,
+                step,
+                w,
+                scope,
+                asked_scope(s, row, found),
+            );
+        }
+    }
+}
+
+/// Whether a step of the plan asks this of its row, as `is_step_said` has it.
+pub open spec fn is_asking(s: means::Step, holds: Option<Holds>) -> bool {
+    match holds {
+        Some(holds) => s.condition matches Some(p) && forall|w: World, at: Scope| #[trigger]
+            holds(w, at) == holds(w, at) && tells(w, p, at, holds(w, at)),
+        None => s.condition is None,
+    }
 }
 
 /// The node of a sequence is the machine's sequence over the tables of its steps, and it
