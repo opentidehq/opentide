@@ -853,17 +853,16 @@ pub(in crate::eql) open(in crate::eql) spec fn is_until_of(
             false,
             true,
         )(w, row)
-    &&& forall|w: World, row: Record|
-        admits(w.module, w.env) && !is_until_keyless(work.log_of(w), q) && time_of(
+    &&& forall|w: World, i: int|
+        admits(w.module, w.env) && !is_until_keyless(work.log_of(w), q) && 0 <= i < work.log_of(
+            w,
+        ).events.len() && time_of(work.log_of(w), row_of(work.log_of(w), i)) is Some
+            && are_taken_apart(work.log_of(w), keys, row_of(work.log_of(w), i)) ==> (
+        #[trigger] asks(w, row_of(work.log_of(w), i)) && (!optional ==> has_keys(
             work.log_of(w),
-            row,
-        ) is Some && are_taken_apart(work.log_of(w), keys, row) ==> (#[trigger] asks(w, row) && (
-        !optional ==> has_keys(work.log_of(w), keys, row))) == is_event_of(
-            work.log_of(w),
-            q.by@,
-            until,
-            row,
-        )
+            keys,
+            row_of(work.log_of(w), i),
+        ))) == is_event_of(work.log_of(w), q.by@, until, row_of(work.log_of(w), i))
     &&& reads_until(events, work, named, q, asks)
 }
 

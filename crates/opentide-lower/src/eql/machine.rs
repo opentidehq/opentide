@@ -31,7 +31,9 @@ mod step;
 mod waits;
 
 pub(super) use rank::lemma_held_key;
-pub(super) use slots::{lemma_first_step, lemma_head, lemma_some_present};
+pub(super) use slots::{
+    is_alike, lemma_first_step, lemma_head, lemma_positive_steps, lemma_some_present,
+};
 
 verus! {
 

@@ -3369,6 +3369,83 @@ pub(super) proof fn lemma_is_until(
     assert(there(field_of(work.log_of(w), time_field(work.context), row)));
 }
 
+/// What the plan of `until` asks of an event is what makes it an event of `until`, where
+/// `until` is asked for a value of the keys that it names without `?` and a step requires,
+/// and no event that it asks for lacks a value of another such key.
+pub(super) proof fn lemma_until_asks(
+    work: Work,
+    w: World,
+    row: Record,
+    shared: Seq<Key>,
+    terms: Seq<Written>,
+    until: Written,
+    by: By,
+    optional: bool,
+)
+    requires
+        until.events is Some,
+        time_of(work.log_of(w), row) is Some,
+        are_fields(shared, seq![until]),
+        is_named(by.names@, keys_at(shared, until)),
+        by.needed@ == Seq::new(
+            keys_at(shared, until).len(),
+            |p: int| own_needed(keys_at(shared, until))[p] && is_required(shared, terms, p),
+        ),
+        are_taken_apart(work.log_of(w), keys_at(shared, until), row),
+        matches(
+            asked_at(work.log_of(w), Seq::empty(), row),
+            category_field(work.context),
+            until.events->0,
+        ) ==> forall|p: int|
+            0 <= p < keys_at(shared, until).len() && !is_required(shared, terms, p) ==> (
+            #[trigger] key_values(work.log_of(w), keys_at(shared, until)[p], row)).len() > 0,
+    ensures
+        (work.step_asks(until, by, optional, true)(w, row) && (!optional ==> has_keys(
+            work.log_of(w),
+            keys_at(shared, until),
+            row,
+        ))) == is_event_of(work.log_of(w), shared, until, row),
+{
+    let log = work.log_of(w);
+    let keys = keys_at(shared, until);
+    let every = seq![until];
+    assert(every[0] == until);
+    lemma_is_until(work, w, row, shared, until, by);
+    assert(work.step_asks(until, by, optional, true)(w, row) == (work.step_asks(
+        until,
+        by,
+        false,
+        true,
+    )(w, row) && (optional ==> work.has_every(by)(w, row))));
+    if optional && work.step_asks(until, by, false, true)(w, row) {
+        if has_keys(log, keys, row) {
+            assert forall|k: int|
+                0 <= k < by.names@.len() && (#[trigger] by.names@[k]) is Some
+                    && by.needed@[k] implies there(field_of(log, by.names@[k]->0@, row)) by {
+                assert(keys_at(shared, every[0])[k].field is Some);
+                assert(!is_optional(keys[k]));
+                assert(key_values(log, keys[k], row).len() > 0);
+                lemma_held(log, keys[k], row);
+            }
+        }
+        if work.has_every(by)(w, row) {
+            assert forall|k: int| 0 <= k < keys.len() implies (#[trigger] key_values(
+                log,
+                keys[k],
+                row,
+            )).len() > 0 by {
+                assert(keys_at(shared, every[0])[k].field is Some);
+                lemma_held(log, keys[k], row);
+                if !is_optional(keys[k]) && is_required(shared, terms, k) {
+                    assert(by.names@[k] is Some && by.needed@[k]);
+                    assert(there(field_of(log, by.names@[k]->0@, row)));
+                    assert(is_flat(key_value(log, keys[k], row)));
+                }
+            }
+        }
+    }
+}
+
 /// What a step asks in its brackets is what `is_of_asked` says it asks of itself.
 pub(super) proof fn lemma_asks_own(
     work: Work,

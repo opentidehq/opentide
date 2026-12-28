@@ -313,6 +313,7 @@ impl Lower<'_> {
         &&& self.s.alone() == of.s.alone()
         &&& self.s.cuts() == of.s.cuts()
         &&& self.s.call() == of.s.call()
+        &&& self.s.follows() == of.s.follows()
     }
 }
 

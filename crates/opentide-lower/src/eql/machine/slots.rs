@@ -105,7 +105,7 @@ proof fn lemma_expanded_prefix(terms: Seq<Term>, m: int, n: int)
 }
 
 /// Each step is in them, first where those before it end.
-proof fn lemma_expanded_has(terms: Seq<Term>, n: int)
+pub(in crate::eql) proof fn lemma_expanded_has(terms: Seq<Term>, n: int)
     requires
         0 <= n < terms.len(),
     ensures
@@ -1025,6 +1025,50 @@ proof fn lemma_node_covered(q: Sequence, j: int)
     assert(positive(q) == steps(q).filter(with_event()));
     let k = choose|k: int| 0 <= k < positive(q).len() && positive(q)[k] == term;
     assert(is_alike(all[j], positive(q)[k]));
+}
+
+/// The steps with an event of the meaning are those of the node's that have one.
+pub(in crate::eql) proof fn lemma_positive_steps(q: Sequence)
+    ensures
+        forall|m: int|
+            0 <= m < positive(q).len() ==> exists|n: int|
+                0 <= n < stages(q).len() && !stages(q)[n].missing && is_alike(
+                    #[trigger] positive(q)[m],
+                    #[trigger] stages(q)[n],
+                ),
+        forall|n: int|
+            0 <= n < stages(q).len() && !(#[trigger] stages(q)[n]).missing ==> exists|m: int|
+                0 <= m < positive(q).len() && is_alike(#[trigger] positive(q)[m], stages(q)[n]),
+{
+    let all = stages(q);
+    lemma_steps_are(q);
+    assert(positive(q) == steps(q).filter(with_event()));
+    assert forall|m: int| 0 <= m < positive(q).len() implies exists|n: int|
+        0 <= n < all.len() && !all[n].missing && is_alike(
+            #[trigger] positive(q)[m],
+            #[trigger] all[n],
+        ) by {
+        let one = positive(q)[m];
+        steps(q).lemma_filter_pred(with_event(), m);
+        steps(q).lemma_filter_contains_rev(with_event(), one);
+        assert(positive(q).contains(one));
+        let i = choose|i: int| 0 <= i < steps(q).len() && steps(q)[i] == one;
+        assert(is_alike(steps(q)[i], expanded(all)[i]));
+        let n = lemma_expanded_at(all, i);
+        assert(is_alike(positive(q)[m], all[n]));
+    }
+    assert forall|n: int| 0 <= n < all.len() && !(#[trigger] all[n]).missing implies exists|m: int|
+        0 <= m < positive(q).len() && is_alike(#[trigger] positive(q)[m], all[n]) by {
+        lemma_expanded_has(all, n);
+        let i = expanded(all.take(n)).len() as int;
+        assert(is_alike(steps(q)[i], expanded(all)[i]));
+        let one = steps(q)[i];
+        assert(with_event()(one));
+        steps(q).lemma_filter_contains(with_event(), i);
+        assert(positive(q).contains(one));
+        let m = choose|m: int| 0 <= m < positive(q).len() && positive(q)[m] == one;
+        assert(is_alike(positive(q)[m], all[n]));
+    }
 }
 
 /// Where the meaning has a step with an event, so has the node.

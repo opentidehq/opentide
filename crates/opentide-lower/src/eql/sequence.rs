@@ -1,6 +1,7 @@
 //! `sequence by ... with maxspan=... [...] [...] until [...]`.
 //!
-//! Verus: pending #5241
+//! Verus: `Work::sequence` gives what Elasticsearch finds (`whole::finds_sequence`), or a box
+//! for a reason that has a name (`whole::is_left_out`).
 use opentide_core::ByteSpan;
 use opentide_core::duration::decimal_u64;
 use opentide_eql::reading::{Key, Length, Sequence as Matched, Term as Written};
@@ -11,18 +12,30 @@ use opentide_semantics::formed::admits;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::table;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Record;
+use opentide_semantics::value::{Record, Text};
 use vstd::prelude::*;
 
 use super::Work;
 #[cfg(verus_keep_ghost)]
 use super::category_field;
 #[cfg(verus_keep_ghost)]
+use super::machine::{is_alike, lemma_positive_steps};
+#[cfg(verus_keep_ghost)]
+use super::meaning::matches;
+#[cfg(verus_keep_ghost)]
+use super::meaning::sequences::{
+    all_terms, is_optimized, is_refused, is_until_keyless, row_of, until_step,
+};
+#[cfg(verus_keep_ghost)]
 use super::meaning::sequences::{
     expanded, has_leading, has_trailing, positive, positives_before, steps as meant_steps, times,
 };
+#[cfg(verus_keep_ghost)]
+use super::meaning::steps::{asked_at, is_event_of, is_required, is_rewritten, key_values};
 #[cfg(verus_keep_ghost)]
 use super::meaning::steps::{field_of, is_of_asked, is_of_step, keys_at, names_of, place, time_of};
 #[cfg(verus_keep_ghost)]
@@ -37,11 +50,18 @@ use super::nodes::{
 };
 use super::parts::{asked_place, conjuncts, open_or, too_deep};
 #[cfg(verus_keep_ghost)]
+use super::read::every as every_row;
+#[cfg(verus_keep_ghost)]
 use super::read::{Asks, passes};
 #[cfg(verus_keep_ghost)]
 use super::read::{both, drafts, lemma_placed, lemma_same};
 #[cfg(verus_keep_ghost)]
 use super::steps::needed_names;
+#[cfg(verus_keep_ghost)]
+use super::steps::{
+    _VERUS_VERIFIED_may_be_missing, _VERUS_VERIFIED_need_alike, _VERUS_VERIFIED_of_keys,
+    _VERUS_VERIFIED_until_needs,
+};
 use super::steps::{
     By, KeyAsked, KeyedCategory, any_optional, may_be_missing, missing_key, need_alike, of_keys,
     optional_key, position_of, step_name, until_needs,
@@ -49,16 +69,21 @@ use super::steps::{
 #[cfg(verus_keep_ghost)]
 use super::steps::{
     and_until, are_asked, are_categories, are_fields, are_paired, are_parts, are_taken_apart,
-    asks_no_time, has_keys, have_brackets, is_keyed, is_named, is_regular_over, lemma_asks_own,
-    lemma_is_step, lemma_meets_all, lemma_same_entries, needed_of, none_optional, reads, same_step,
+    asks_no_time, has_keys, have_brackets, is_by, is_keyed, is_named, is_optional, is_regular_over,
+    lemma_asks_own, lemma_is_step, lemma_meets_all, lemma_same_entries, lemma_until_asks,
+    needed_of, none_optional, none_rewritten, own_needed, reads, same_step,
 };
 #[cfg(verus_keep_ghost)]
 use super::whole::joined::{
-    deeper, drafts_with, is_but_for, is_first_step, lemma_asked_with, lemma_but_for_node,
-    lemma_filter_with, lemma_first_kept, lemma_named_reads, lemma_same_with,
+    are_read, asks_step, deeper, drafts_with, is_but_for, is_first_step, is_step_of, is_until_of,
+    lemma_asked_with, lemma_but_for_node, lemma_drafts_with, lemma_filter_with, lemma_first_kept,
+    lemma_joined, lemma_named_reads, lemma_reads_until, lemma_same_with, reads_until,
 };
 #[cfg(verus_keep_ghost)]
-use super::whole::{all_stages, is_deep, is_left_out, is_regular, may_lose};
+use super::whole::{
+    all_stages, finds_sequence, has_plans, is_claimed, is_deep, is_found, is_left_out, is_regular,
+    may_lose, ties_in,
+};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{
@@ -68,7 +93,11 @@ use crate::form::{
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::each_equal;
 #[cfg(verus_keep_ghost)]
+use crate::made::nodes::lemma_box_says;
+#[cfg(verus_keep_ghost)]
 use crate::made::{each as each_of, put_in, says};
+#[cfg(verus_keep_ghost)]
+use crate::made::{lemma_dressed_plan, says_plan};
 #[cfg(verus_keep_ghost)]
 use crate::told::{lemma_any_tells, lemma_literal_tells, lemma_open_tells, second, tells, there};
 use crate::words::{
@@ -104,6 +133,369 @@ pub(super) open(super) spec fn taken_stages(q: Matched) -> Seq<Written> {
 /// Whether step `n` has several runs and a missing event stands before it.
 pub(super) open(super) spec fn is_runs_after_missing(terms: Seq<Written>, n: int) -> bool {
     0 < n < terms.len() && terms[n - 1].missing && !terms[n].missing && times(terms[n]) > 1
+}
+
+/// Whether a draft is the box that a sequence is left as: a call by the name `sequence`.
+pub(super) open(super) spec fn is_boxed_sequence(of: Plan) -> bool {
+    forall|p: means::Plan| #[trigger]
+        says_plan(of.formal(), p) ==> (p matches means::Plan::Opaque { call, .. } && call.name
+            == "sequence"@)
+}
+
+/// Whether what the lowering of a sequence leaves of its query is as it was, but for the
+/// plans that have a name.
+pub(super) open(super) spec fn is_as_before(one: Work, was: Work) -> bool {
+    &&& one.context == was.context
+    &&& one.lower.of_ecs() == was.lower.of_ecs()
+    &&& one.lower.source == was.lower.source
+    &&& one.lower.renamed == was.lower.renamed
+    &&& one.lower.s.alone() == was.lower.s.alone()
+    &&& one.lower.s.cuts() == was.lower.s.cuts()
+    &&& one.lower.s.call() == was.lower.s.call()
+    &&& one.lower.s.follows() == was.lower.s.follows()
+}
+
+/// Nothing is claimed of a sequence with more runs of `until` than Elasticsearch takes, or
+/// without a step.
+proof fn lemma_unclaimed(work: Work, named: Seq<(Text, formal::Json)>, of: Plan, q: Matched)
+    requires
+        q.until matches Some(until) && times(until) > 100 || stages(q).len() == 0,
+    ensures
+        finds_sequence(work, named, of, q),
+{
+    assert forall|p: means::Plan, w: World, at: Scope|
+        says_plan(of.formal(), p) && admits(w.module, w.env) && has_plans(w, named) && at.of
+            == Map::<Text, Record>::empty() && is_claimed(
+            work.log_of(w),
+            q,
+            ties_in(work, w),
+        ) implies is_found(#[trigger] table(w, p, at), work.log_of(w), q) by {
+        if q.until matches Some(until) && times(until) > 100 {
+            let until = q.until->0;
+            let written = q.terms@.push(until);
+            lemma_expanded(written);
+            let terms = all_terms(q);
+            assert(terms.last() == until);
+            assert(terms[terms.len() - 1].runs matches Some(runs) && runs > 100);
+        } else {
+            lemma_positive_steps(q);
+            if positive(q).len() > 0 {
+                let one = positive(q)[0];
+                assert(0 <= 0 < positive(q).len());
+            }
+        }
+        assert(is_refused(work.log_of(w), q));
+    }
+}
+
+/// Where no part of a step is rewritten as `is_optimized` says, none of the node's is.
+proof fn lemma_none_rewritten(q: Matched)
+    requires
+        !is_optimized(q),
+    ensures
+        none_rewritten(q.by@, stages(q)),
+{
+    lemma_positive_steps(q);
+    assert forall|j: int| 0 <= j < stages(q).len() && !stages(q)[j].missing implies !is_rewritten(
+        q.by@,
+        #[trigger] stages(q)[j],
+    ) by {
+        let m = choose|m: int|
+            0 <= m < positive(q).len() && is_alike(#[trigger] positive(q)[m], stages(q)[j]);
+        assert(!is_rewritten(q.by@, positive(q)[m]));
+        assert(keys_at(q.by@, positive(q)[m]) == keys_at(q.by@, stages(q)[j]));
+    }
+}
+
+/// What the plan of a step is drafted to ask is what `asks_step` says it asks.
+proof fn lemma_asks_of_step(
+    was: Work,
+    before: Work,
+    q: Matched,
+    by: By,
+    optional: bool,
+    n: int,
+    asks: Asks,
+    parts: Seq<KeyAsked>,
+)
+    requires
+        is_as_before(before, was),
+        asks == if are_asked(parts, q.by@, stages(q)) {
+            before.event_asks(q.by@, stages(q), n, by, optional)
+        } else {
+            before.entry_asks(q.by@, stages(q), n, by, optional, parts)
+        },
+        none_rewritten(q.by@, stages(q)) ==> are_asked(parts, q.by@, stages(q)),
+        forall|w: World, row: Record|
+            #![trigger before.event_asks(q.by@, stages(q), n, by, optional)(w, row)]
+            time_of(before.log_of(w), row) is Some && are_taken_apart(
+                before.log_of(w),
+                keys_at(q.by@, stages(q)[n]),
+                row,
+            ) ==> (before.event_asks(q.by@, stages(q), n, by, optional)(w, row) && has_keys(
+                before.log_of(w),
+                keys_at(q.by@, stages(q)[n]),
+                row,
+            )) == is_of_step(before.log_of(w), q.by@, stages(q), n, row),
+    ensures
+        asks_step(was, q, by, optional, n, asks),
+{
+    assert forall|w: World, row: Record|
+        admits(w.module, w.env) && #[trigger] asks(w, row) implies was.step_asks(
+        stages(q)[n],
+        by,
+        optional,
+        true,
+    )(w, row) by {
+        assert(before.log_of(w) == was.log_of(w));
+        assert(before.step_asks(stages(q)[n], by, optional, true)(w, row));
+        assert(before.has_every(by)(w, row) == was.has_every(by)(w, row));
+    }
+    assert forall|w: World, row: Record|
+        admits(w.module, w.env) && !is_optimized(q) && time_of(was.log_of(w), row) is Some
+            && are_taken_apart(was.log_of(w), keys_at(q.by@, stages(q)[n]), row) implies (
+    #[trigger] asks(w, row) && has_keys(was.log_of(w), keys_at(q.by@, stages(q)[n]), row))
+        == is_of_step(was.log_of(w), q.by@, stages(q), n, row) by {
+        lemma_none_rewritten(q);
+        assert(before.log_of(w) == was.log_of(w));
+        let all = before.event_asks(q.by@, stages(q), n, by, optional);
+        assert((all(w, row) && has_keys(before.log_of(w), keys_at(q.by@, stages(q)[n]), row))
+            == is_of_step(before.log_of(w), q.by@, stages(q), n, row));
+    }
+}
+
+/// The log of a run one level down is the same.
+proof fn lemma_asks_deeper(work: Work, q: Matched, by: By, optional: bool, n: int, asks: Asks)
+    requires
+        asks_step(work, q, by, optional, n, asks),
+    ensures
+        asks_step(work, q, by, optional, n, deeper(asks)),
+{
+    let lower = deeper(asks);
+    assert forall|w: World, row: Record|
+        admits(w.module, w.env) && #[trigger] lower(w, row) implies work.step_asks(
+        stages(q)[n],
+        by,
+        optional,
+        true,
+    )(w, row) by {
+        let below = w.deeper();
+        assert(work.log_of(below) == work.log_of(w));
+        assert(asks(below, row));
+        assert(work.step_asks(stages(q)[n], by, optional, true)(below, row));
+        assert(work.has_every(by)(below, row) == work.has_every(by)(w, row));
+    }
+    assert forall|w: World, row: Record|
+        admits(w.module, w.env) && !is_optimized(q) && time_of(work.log_of(w), row) is Some
+            && are_taken_apart(work.log_of(w), keys_at(q.by@, stages(q)[n]), row) implies (
+    #[trigger] lower(w, row) && has_keys(work.log_of(w), keys_at(q.by@, stages(q)[n]), row))
+        == is_of_step(work.log_of(w), q.by@, stages(q), n, row) by {
+        let below = w.deeper();
+        assert(work.log_of(below) == work.log_of(w));
+        assert((asks(below, row) && has_keys(work.log_of(below), keys_at(q.by@, stages(q)[n]), row))
+            == is_of_step(work.log_of(below), q.by@, stages(q), n, row));
+    }
+}
+
+/// What `first_of` gives is the same said of the work before the first step.
+proof fn lemma_first_of_work(
+    events: Plan,
+    first: Plan,
+    asked: Work,
+    was: Work,
+    named: Seq<(Text, formal::Json)>,
+    by: By,
+    asks: Asks,
+)
+    requires
+        is_as_before(asked, was),
+        is_first_step(events, first, asked, named, by, asks),
+    ensures
+        is_first_step(events, first, was, named, by, asks),
+{
+    assert(asked.names() == was.names());
+    assert forall|w: World| #[trigger] asked.log_of(w) == was.log_of(w) by {}
+    assert(asked.has_every(by) =~= was.has_every(by)) by {
+        assert forall|w: World, row: Record| #[trigger]
+            asked.has_every(by)(w, row) == was.has_every(by)(w, row) by {
+            assert(asked.log_of(w) == was.log_of(w));
+        }
+    }
+}
+
+/// What `sequence` knows of `until` is what `is_until_of` says, but for its plan.
+proof fn lemma_until_of(
+    was: Work,
+    before: Work,
+    q: Matched,
+    named: Seq<(Text, formal::Json)>,
+    optional: bool,
+    by: By,
+    events: Plan,
+)
+    requires
+        q.until matches Some(until) && until.events is Some && times(until) <= 100,
+        is_as_before(before, was),
+        are_fields(q.by@, seq![q.until->0]),
+        is_named(by.names@, keys_at(q.by@, q.until->0)),
+        by.needed@ == Seq::new(
+            keys_at(q.by@, q.until->0).len(),
+            |p: int| own_needed(keys_at(q.by@, q.until->0))[p] && is_required(q.by@, stages(q), p),
+        ),
+        are_read(was, by.terms@, keys_at(q.by@, q.until->0)),
+        reads_until(events, was, named, q, before.step_asks(q.until->0, by, optional, true)),
+    ensures
+        is_until_of(
+            was,
+            q,
+            named,
+            optional,
+            by,
+            before.step_asks(q.until->0, by, optional, true),
+            events,
+        ),
+{
+    let until = q.until->0;
+    let keys = keys_at(q.by@, until);
+    let asks = before.step_asks(until, by, optional, true);
+    lemma_positive_steps(q);
+    lemma_expanded(q.terms@.push(until));
+    assert(all_terms(q).last() == until);
+    assert(until_step(q) == Some(until));
+    assert forall|w: World, row: Record|
+        admits(w.module, w.env) && #[trigger] asks(w, row) implies was.step_asks(
+        until,
+        by,
+        false,
+        true,
+    )(w, row) by {
+        assert(before.log_of(w) == was.log_of(w));
+    }
+    assert forall|w: World, i: int|
+        admits(w.module, w.env) && !is_until_keyless(was.log_of(w), q) && 0 <= i < was.log_of(
+            w,
+        ).events.len() && time_of(was.log_of(w), row_of(was.log_of(w), i)) is Some
+            && are_taken_apart(was.log_of(w), keys, row_of(was.log_of(w), i)) implies (
+    #[trigger] asks(w, row_of(was.log_of(w), i)) && (!optional ==> has_keys(
+        was.log_of(w),
+        keys,
+        row_of(was.log_of(w), i),
+    ))) == is_event_of(was.log_of(w), q.by@, until, row_of(was.log_of(w), i)) by {
+        let log = was.log_of(w);
+        let row = row_of(log, i);
+        assert(before.log_of(w) == log);
+        assert(asks(w, row) == was.step_asks(until, by, optional, true)(w, row)) by {
+            assert(before.has_every(by)(w, row) == was.has_every(by)(w, row));
+        }
+        if matches(asked_at(log, Seq::empty(), row), category_field(was.context), until.events->0) {
+            assert forall|p: int| 0 <= p < keys.len() && !is_required(q.by@, stages(q), p) implies (
+            #[trigger] key_values(log, keys_at(q.by@, until)[p], row)).len() > 0 by {
+                lemma_required_positive(q, p);
+                if key_values(log, keys[p], row).len() == 0 {
+                    assert(row_of(log, i) == row);
+                }
+            }
+        }
+        lemma_until_asks(was, w, row, q.by@, stages(q), until, by, optional);
+    }
+}
+
+/// A key that the meaning's steps need, the node's need.
+proof fn lemma_required_positive(q: Matched, place: int)
+    ensures
+        is_required(q.by@, positive(q), place) ==> is_required(q.by@, stages(q), place),
+{
+    lemma_positive_steps(q);
+    if is_required(q.by@, positive(q), place) {
+        let steps = positive(q);
+        let j = choose|j: int|
+            0 <= j < steps.len() && !(#[trigger] steps[j]).missing && 0 <= place < keys_at(
+                q.by@,
+                steps[j],
+            ).len() && (keys_at(q.by@, steps[j])[place].field matches Some(field)
+                && !field.optional);
+        let n = choose|n: int|
+            0 <= n < stages(q).len() && !stages(q)[n].missing && is_alike(
+                steps[j],
+                #[trigger] stages(q)[n],
+            );
+        assert(keys_at(q.by@, stages(q)[n]) == keys_at(q.by@, steps[j]));
+    }
+}
+
+/// What is regular of the steps is so of the node's, where they are those taken.
+proof fn lemma_regular(work: Work, q: Matched)
+    requires
+        is_regular_over(
+            category_field(work.context),
+            q.by@,
+            stages(q),
+            and_until(stages(q), q.until),
+        ),
+    ensures
+        is_regular(work, q),
+{
+    assert(and_until(stages(q), q.until) == all_stages(q));
+}
+
+/// The steps without `until` are as regular as with it.
+proof fn lemma_front(shared: Seq<Key>, terms: Seq<Written>, until: Option<Written>)
+    requires
+        have_brackets(and_until(terms, until)),
+        are_fields(shared, and_until(terms, until)),
+        are_paired(shared, and_until(terms, until)),
+    ensures
+        have_brackets(terms),
+        are_fields(shared, terms),
+        are_paired(shared, terms),
+{
+    let every = and_until(terms, until);
+    assert(forall|j: int| 0 <= j < terms.len() ==> #[trigger] every[j] == terms[j]);
+    assert forall|j: int| 0 <= j < terms.len() implies (#[trigger] terms[j]).events is Some by {
+        assert(every[j].events is Some);
+    }
+    assert forall|j: int, i: int|
+        0 <= j < terms.len() && 0 <= i < keys_at(shared, terms[j]).len() implies (
+    #[trigger] keys_at(shared, terms[j])[i]).field is Some by {
+        assert(every[j] == terms[j]);
+        assert(keys_at(shared, every[j])[i].field is Some);
+    }
+    assert forall|j: int, k: int| 0 <= j < terms.len() && 0 <= k < terms.len() implies (
+    #[trigger] keys_at(shared, terms[j])).len() == (#[trigger] keys_at(shared, terms[k])).len() by {
+        assert(every[j] == terms[j]);
+        assert(every[k] == terms[k]);
+        assert(keys_at(shared, every[j]).len() == keys_at(shared, every[k]).len());
+    }
+}
+
+/// Where no key of a step may be missing and none of `until`'s own, none of them all.
+proof fn lemma_none_optional(shared: Seq<Key>, terms: Seq<Written>, until: Option<Written>)
+    requires
+        terms.len() > 0,
+        none_optional(shared, terms),
+        until matches Some(until) ==> forall|i: int|
+            0 <= i < until.by@.len() ==> !is_optional(#[trigger] until.by@[i]),
+    ensures
+        none_optional(shared, and_until(terms, until)),
+{
+    let every = and_until(terms, until);
+    assert forall|j: int, i: int|
+        0 <= j < every.len() && 0 <= i < keys_at(shared, every[j]).len() implies ((
+    #[trigger] keys_at(shared, every[j])[i]).field matches Some(field) ==> !field.optional) by {
+        if j < terms.len() {
+            assert(every[j] == terms[j]);
+            assert(keys_at(shared, terms[j])[i] == keys_at(shared, every[j])[i]);
+        } else {
+            let last = until->0;
+            if i < shared.len() {
+                assert(keys_at(shared, terms[0])[i] == shared[i]);
+                assert(keys_at(shared, every[j])[i] == shared[i]);
+            } else {
+                assert(keys_at(shared, every[j])[i] == last.by@[i - shared.len()]);
+                assert(!is_optional(last.by@[i - shared.len()]));
+            }
+        }
+    }
 }
 
 /// What is irregular of the steps as they are taken is so of all of them.
@@ -259,67 +651,445 @@ pub(super) proof fn lemma_taken(q: Matched)
 }
 
 } // verus!
+#[verus_verify]
 impl Work<'_, '_> {
-    // unproved(pending #5241)
+    /// The draft of a sequence: one that gives what Elasticsearch finds, or a box.
+    #[verus_spec(r =>
+        requires
+            old(self).lower.renamed is None,
+        ensures
+            final(self).context == old(self).context,
+            final(self).lower.of_ecs() == old(self).lower.of_ecs(),
+            final(self).lower.source == old(self).lower.source,
+            final(self).lower.renamed == old(self).lower.renamed,
+            final(self).lower.s.alone() == old(self).lower.s.alone(),
+            final(self).lower.s.cuts() == old(self).lower.s.cuts(),
+            final(self).lower.s.call() == old(self).lower.s.call(),
+            final(self).lower.s.follows() == old(self).lower.s.follows(),
+            is_left_out(*old(self), *sequence) && is_boxed_sequence(r) || finds_sequence(
+                *old(self),
+                final(self).lower.s.named(),
+                r,
+                *sequence,
+            ),
+    )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "most of it is what the proof keeps of the loop"
+    )]
+    #[expect(clippy::manual_map, reason = "Verus reads no closure over `self`")]
     pub(super) fn sequence(&mut self, sequence: &Matched, at: ByteSpan) -> Plan {
+        proof_decl! {
+            let ghost was = *self;
+            let ghost q = *sequence;
+            let ghost shared = sequence.by@;
+            let ghost taken = taken_stages(*sequence);
+            let ghost every = and_until(taken, sequence.until);
+            let ghost field = category_field(self.context);
+        }
         let all = stages_of(sequence);
         let terms = all.as_slice();
         let written = sequence.terms.len();
-        let optional = may_be_missing(&sequence.by, terms)
-            || sequence.until.iter().any(|term| any_optional(&term.by));
-        let mut keys = Vec::new();
-        for term in terms {
+        proof_with! { Ghost(taken) }
+        let may = may_be_missing(&sequence.by, terms);
+        let optional = may
+            || match &sequence.until {
+                Some(term) => any_optional(&term.by),
+                None => false,
+            };
+        let mut keys: Vec<By> = Vec::new();
+        let mut n = 0;
+        proof! { assert(terms.len() == taken.len()); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= terms@.len(),
+                *self == was,
+                was.lower.renamed is None,
+                shared == sequence.by@,
+                reads(terms@, taken),
+                keys@.len() == n,
+                forall|i: int|
+                    0 <= i < n ==> is_by(was, #[trigger] keys@[i], keys_at(shared, taken[i])),
+            decreases terms@.len() - n,
+        ))]
+        while n < terms.len() {
+            let term = terms[n];
+            proof! { assert(term.by == taken[n as int].by); }
             keys.push(self.keys(&sequence.by, &term.by));
+            n += 1;
         }
-        let last = sequence
-            .until
-            .as_ref()
-            .map(|term| self.keys(&sequence.by, &term.by));
+        let last = match &sequence.until {
+            Some(term) => Some(self.keys(&sequence.by, &term.by)),
+            None => None,
+        };
+        proof! {
+            assert forall|j: int| 0 <= j < taken.len() implies is_named(
+                (#[trigger] keys@[j]).names@,
+                keys_at(shared, taken[j]),
+            ) by {
+                assert(is_by(was, keys@[j], keys_at(shared, taken[j])));
+            }
+        }
         // Elasticsearch refuses what is irregular.
-        if self.is_irregular(terms, &keys, sequence.until.as_ref(), last.as_ref())
-            || self.not_said(sequence, terms, &keys)
-        {
+        proof_with! { Ghost(shared), Ghost(taken) }
+        let irregular = self.is_irregular(terms, &keys, sequence.until.as_ref(), last.as_ref());
+        if irregular {
+            proof! { lemma_irregular(was, q); }
             return self.unread_sequence(sequence, at);
         }
+        if self.not_said(sequence, terms, &keys) {
+            return self.unread_sequence(sequence, at);
+        }
+        proof! {
+            assert(is_regular_over(field, shared, taken, every));
+            lemma_front(shared, taken, q.until);
+        }
+        proof_decl! { let ghost plain = keys@; }
+        proof! {
+            assert forall|j: int| 0 <= j < taken.len() implies (#[trigger] plain[j]).needed@
+                == own_needed(keys_at(shared, taken[j])) by {
+                assert(is_by(was, plain[j], keys_at(shared, taken[j])));
+            }
+        }
+        proof_with! { Ghost(shared), Ghost(taken) }
         need_alike(terms, &mut keys);
+        proof_decl! { let ghost bys = keys@; }
+        proof! {
+            assert forall|j: int| 0 <= j < taken.len() implies is_named(
+                (#[trigger] bys[j]).names@,
+                keys_at(shared, taken[j]),
+            ) && bys[j].needed@ == needed_of(shared, taken, j) && are_read(
+                was,
+                bys[j].terms@,
+                keys_at(shared, taken[j]),
+            ) by {
+                assert(is_by(was, plain[j], keys_at(shared, taken[j])));
+                assert(bys[j].names == plain[j].names && bys[j].terms == plain[j].terms);
+            }
+        }
         let last = match last {
             Some(by) => {
-                proof_with! { Ghost(sequence.by@), Ghost(taken_stages(*sequence)) }
+                proof! {
+                    let until = q.until->0;
+                    assert(every[taken.len() as int] == until);
+                    assert forall|k: int| 0 <= k < taken.len() implies (#[trigger] keys_at(
+                        shared,
+                        taken[k],
+                    )).len() == by.needed@.len() by {
+                        assert(every[k] == taken[k]);
+                        assert(keys_at(shared, every[k]).len() == keys_at(
+                            shared,
+                            every[taken.len() as int],
+                        ).len());
+                    }
+                }
+                proof_with! { Ghost(shared), Ghost(taken) }
                 let by = until_needs(terms, &keys, by);
                 Some(by)
             }
             None => None,
         };
+        proof_with! { Ghost(shared), Ghost(taken) }
         let of_keys = of_keys(terms, &keys);
+        proof_with! { Ghost(shared), Ghost(taken) }
         let categories = self.category_keys(terms, &keys);
-        let mut steps = Vec::new();
+        let mut steps: Vec<Step> = Vec::new();
         let mut keyed = false;
-        let mut first = None;
-        for (n, (term, by)) in terms.iter().zip(keys).enumerate() {
-            keyed |= !by.terms.is_empty();
+        let mut first: Option<Plan> = None;
+        proof_decl! {
+            let ghost whole = taken == stages(q);
+            let ghost mut asks: Seq<Asks> = Seq::empty();
+            let ghost mut inputs: Seq<Plan> = Seq::empty();
+            let ghost mut numbers: Seq<Step> = Seq::empty();
+            // What the first step asks, as `first_of` is given it.
+            let ghost mut opening: Asks = every_row();
+            let ghost mut opened: Seq<(Text, formal::Json)> = Seq::empty();
+        }
+        #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+            invariant
+                iter.seq() == bys,
+                bys.len() == taken.len(),
+                terms@.len() == taken.len(),
+                reads(terms@, taken),
+                q == *sequence,
+                shared == sequence.by@,
+                taken == taken_stages(q),
+                whole == (taken == stages(q)),
+                written == q.terms@.len(),
+                written <= taken.len(),
+                forall|i: int| 0 <= i < written ==> *#[trigger] terms@[i] == q.terms@[i],
+                forall|i: int| 0 <= i < written ==> (#[trigger] taken[i]).runs == q.terms@[i].runs,
+                forall|i: int| written <= i < taken.len() ==> (#[trigger] taken[i]).runs is None,
+                have_brackets(taken),
+                are_fields(shared, taken),
+                are_paired(shared, taken),
+                forall|j: int|
+                    0 <= j < taken.len() ==> #[trigger] asks_no_time(field, shared, taken, j),
+                !optional ==> none_optional(shared, taken),
+                field == category_field(was.context),
+                forall|j: int|
+                    0 <= j < taken.len() ==> is_named(
+                        (#[trigger] bys[j]).names@,
+                        keys_at(shared, taken[j]),
+                    ) && bys[j].needed@ == needed_of(shared, taken, j) && are_read(
+                        was,
+                        bys[j].terms@,
+                        keys_at(shared, taken[j]),
+                    ),
+                are_categories(categories@, field, shared, taken),
+                are_parts(of_keys@, shared, taken),
+                none_rewritten(shared, taken) ==> are_asked(of_keys@, shared, taken),
+                was.lower.renamed is None,
+                is_as_before(*self, was),
+                self.lower.s.named() == if iter.index() > 0 && q.until is Some {
+                    opened
+                } else {
+                    was.lower.s.named()
+                },
+                steps@.len() == iter.index(),
+                asks.len() == iter.index(),
+                inputs.len() == iter.index(),
+                numbers.len() == iter.index(),
+                keyed == exists|m: int|
+                    0 <= m < iter.index() && (#[trigger] bys[m]).terms@.len() > 0,
+                whole ==> forall|m: int|
+                    0 <= m < iter.index() ==> is_step_of(
+                        was,
+                        q,
+                        self.lower.s.named(),
+                        optional,
+                        m,
+                        #[trigger] bys[m],
+                        asks[m],
+                        inputs[m],
+                        numbers[m],
+                        steps@[m],
+                    ),
+                q.until is None ==> first is None,
+                iter.index() > 0 && q.until is Some ==> first is Some && is_first_step(
+                    inputs[0],
+                    first->0,
+                    was,
+                    opened,
+                    bys[0],
+                    opening,
+                ) && (whole ==> asks_step(was, q, bys[0], optional, 0, opening)),
+        ))]
+        for by in keys {
+            let n = steps.len();
+            let term = terms[n];
+            proof_decl! {
+                let ghost before = *self;
+                let ghost one = by;
+                let ghost so_far = numbers;
+            }
+            proof! {
+                assert(one == bys[n as int]);
+                assert(is_named(bys[n as int].names@, keys_at(shared, taken[n as int])));
+                assert(asks_no_time(field, shared, taken, n as int));
+                assert(same_step(*terms@[n as int], taken[n as int]));
+                assert(before.context == was.context);
+            }
+            if !by.terms.is_empty() {
+                keyed = true;
+            }
+            proof_with! { Ghost(shared), Ghost(taken) }
             let mut events = self.events_of_step(term, n, &by, optional, &categories, &of_keys);
+            proof_decl! {
+                let ghost mine = if are_asked(of_keys@, shared, taken) {
+                    before.event_asks(shared, taken, n as int, one, optional)
+                } else {
+                    before.entry_asks(shared, taken, n as int, one, optional, of_keys@)
+                };
+                let ghost mut used = mine;
+            }
+            proof! {
+                assert(before.names() == was.names());
+                assert(drafts(events, was.names(), mine));
+                if whole {
+                    lemma_asks_of_step(was, before, q, one, optional, n as int, mine, of_keys@);
+                }
+            }
             if n == 0 && sequence.until.is_some() {
-                (events, first) = self.first_of(events, &by);
+                proof_decl! { let ghost asked = *self; }
+                proof_with! { Ghost(mine) }
+                let (found, one_of) = self.first_of(events, &by);
+                proof! {
+                    let named = self.lower.s.named();
+                    used = deeper(mine);
+                    opening = mine;
+                    opened = named;
+                    lemma_first_of_work(found, one_of->0, asked, was, named, one, mine);
+                    if whole {
+                        lemma_asks_deeper(was, q, one, optional, 0, mine);
+                    }
+                }
+                events = found;
+                first = one_of;
+            }
+            proof! {
+                let named = self.lower.s.named();
+                if !(n == 0 && q.until is Some) {
+                    lemma_drafts_with(events, was.names(), named, used);
+                }
             }
             let runs = if n < written { term.runs } else { None };
+            proof_decl! { let ghost input = events; }
             let step = numbered(n, events, by.terms, runs);
+            proof_decl! { let ghost numbered_step = step; }
+            proof_with! { Ghost(taken) }
             let step = self.beside(step, terms, n);
+            proof_decl! {
+                let ghost asked_of_all = asks;
+                let ghost inputs_of_all = inputs;
+                let ghost steps_of_all = steps@;
+            }
             steps.push(step);
+            proof! {
+                asks = asks.push(used);
+                inputs = inputs.push(input);
+                numbers = numbers.push(numbered_step);
+                assert(keyed == exists|m: int| 0 <= m < n + 1 && (#[trigger] bys[m]).terms@.len() > 0);
+                if whole {
+                    let named = self.lower.s.named();
+                    assert(taken[n as int].runs == runs) by {
+                        if n < written {
+                            assert(*terms@[n as int] == q.terms@[n as int]);
+                        }
+                    }
+                    assert(is_step_of(
+                        was,
+                        q,
+                        named,
+                        optional,
+                        n as int,
+                        one,
+                        used,
+                        input,
+                        numbered_step,
+                        step,
+                    ));
+                    assert forall|m: int| 0 <= m < n + 1 implies is_step_of(
+                        was,
+                        q,
+                        named,
+                        optional,
+                        m,
+                        #[trigger] bys[m],
+                        asks[m],
+                        inputs[m],
+                        numbers[m],
+                        steps@[m],
+                    ) by {
+                        if m < n {
+                            assert(asks[m] == asked_of_all[m]);
+                            assert(inputs[m] == inputs_of_all[m]);
+                            assert(numbers[m] == so_far[m]);
+                            assert(steps@[m] == steps_of_all[m]);
+                        }
+                    }
+                }
+                if q.until is Some {
+                    assert(inputs[0] == if n == 0 {
+                        input
+                    } else {
+                        inputs_of_all[0]
+                    });
+                }
+            }
         }
-        let last_missing = terms.last().is_some_and(|term| term.missing);
+        let last_missing = !terms.is_empty() && terms[terms.len() - 1].missing;
         let within = sequence.within.as_ref();
-        let missing = keyed.then(|| missing_key(optional));
+        let missing = if keyed {
+            Some(missing_key(optional))
+        } else {
+            None
+        };
+        proof_decl! {
+            let ghost all_steps = steps@;
+            let ghost lacking = missing;
+        }
         let mut plan = self.in_turn(steps, within, missing, last_missing);
+        proof_decl! {
+            let ghost node = plan;
+            let ghost mut ending: Option<(By, Asks, Plan)> = None;
+        }
         if let (Some(term), Some(by)) = (&sequence.until, last) {
+            proof_decl! {
+                let ghost before = *self;
+                let ghost one = by;
+            }
             let events = self.step(term, &by, optional, true);
+            proof_decl! {
+                let ghost asked = before.step_asks(*term, one, optional, true);
+                let ghost raw = events;
+            }
             let events = self.placed(events, term.at);
+            proof! { lemma_placed(events.formal(), raw, was.names(), asked); }
+            proof_decl! { let ghost ends = events; }
             let events = match first {
                 Some(first) => but_for(events, first),
                 None => events,
             };
+            proof_decl! { let ghost rest = events; }
+            proof! {
+                ending = Some((one, asked, rest));
+                if whole && taken.len() > 0 {
+                    assert(every[taken.len() as int] == q.until->0);
+                    lemma_reads_until(
+                        was,
+                        self.lower.s.named(),
+                        q,
+                        optional,
+                        bys[0],
+                        opening,
+                        inputs[0],
+                        first->0,
+                        ends,
+                        asked,
+                        rest,
+                    );
+                    lemma_until_of(was, before, q, self.lower.s.named(), optional, one, rest);
+                }
+            }
             plan = with_until(plan, events, by.terms);
         }
-        self.placed(plan, at)
+        proof_decl! { let ghost whole_plan = plan; }
+        let r = self.placed(plan, at);
+        proof! {
+            let named = self.lower.s.named();
+            if q.until matches Some(until) && times(until) > 100 || stages(q).len() == 0 {
+                lemma_unclaimed(was, named, r, q);
+            } else {
+                lemma_taken(q);
+                assert(whole);
+                lemma_regular(was, q);
+                assert(!optional ==> none_optional(shared, all_stages(q))) by {
+                    if !optional {
+                        lemma_none_optional(shared, taken, q.until);
+                    }
+                }
+                assert(terms@.len() <= usize::MAX);
+                lemma_joined(
+                    was,
+                    named,
+                    q,
+                    optional,
+                    bys,
+                    asks,
+                    inputs,
+                    numbers,
+                    all_steps,
+                    lacking,
+                    last_missing,
+                    node,
+                    ending,
+                    whole_plan,
+                    r,
+                );
+            }
+        }
+        r
     }
 }
 
@@ -544,17 +1314,45 @@ impl Work<'_, '_> {
     }
 }
 
+#[verus_verify]
 impl Work<'_, '_> {
     /// A sequence that is not lowered, whole: one that only both ends rule out,
     /// one with `until` after a missing event, one that is irregular, which
     /// Elasticsearch refuses, one with a step that nests too deep or loses its `or`,
     /// or one with a tiebreaker and a missing event before several runs.
-    // unproved(pending #5241)
+    #[verus_spec(r =>
+        ensures
+            *final(self) == *old(self),
+            is_boxed_sequence(r),
+    )]
     fn unread_sequence(&mut self, sequence: &Matched, at: ByteSpan) -> Plan {
         let of = Argument::Of(Term::text(&sequence.text));
         let of = Boxed::new("sequence", Why::Unsupported, vec![of]);
-        let plan = Plan::boxed(of, vec![self.source()], BoxRows::Any);
-        self.placed(plan, at)
+        proof_decl! { let ghost called = of; }
+        let inputs = vec![self.source()];
+        proof_decl! { let ghost over = inputs@; }
+        let plan = Plan::boxed(of, inputs, BoxRows::Any);
+        proof_decl! { let ghost node = plan; }
+        let r = self.placed(plan, at);
+        proof! {
+            assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies (
+            p matches means::Plan::Opaque { call, .. } && call.name == "sequence"@) by {
+                lemma_dressed_plan(r.formal(), node.formal(), p);
+                let box_of = called.says().insert(1, ("inputs"@, each_of(over))).push(
+                    ("rows"@, BoxRows::Any.formal()),
+                );
+                assert(box_of + Seq::<(Seq<char>, formal::Json)>::empty() =~= box_of);
+                lemma_box_says(
+                    called,
+                    each_of(over),
+                    BoxRows::Any.formal(),
+                    None,
+                    node.formal(),
+                    p,
+                );
+            }
+        }
+        r
     }
 }
 
