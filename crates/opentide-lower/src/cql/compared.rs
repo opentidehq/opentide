@@ -46,7 +46,7 @@ use crate::words::{As, Case, Truth, Wildcards};
 
 use super::Lowerer;
 #[cfg(verus_keep_ghost)]
-use super::meaning::{self, ordered, same_number, text_matches, written_number};
+use super::meaning::{self, counted, ordered, same_number, text_matches, written_number};
 #[cfg(verus_keep_ghost)]
 use super::seen::one_string;
 use super::text::{self, Pattern};
@@ -257,13 +257,12 @@ impl Lowerer<'_> {
         r
     }
 
-    /// A value that is the same number as a written one, both read as the
-    /// definition reads numbers, which takes a boolean for 1 or 0.
+    /// A value that is the same number as a written one.
     #[verus_spec(r =>
         ensures
             forall|w: World, s: Scope, v: Value|
                 #![trigger worth(w, read, s, v)]
-                worth(w, read, s, v) && one_string(v) ==> true_when(w, r, s, read_as_numbers(w, means::Op::Eq, v, written_number(exact@)) != negated),
+                worth(w, read, s, v) && one_string(v) ==> true_when(w, r, s, same_number(v, Value::Str(exact@)) != negated),
     )]
     pub(super) fn exact_number(
         &self,
@@ -280,11 +279,12 @@ impl Lowerer<'_> {
         proof! {
             assert forall|w: World, s: Scope, v: Value|
                 #![trigger worth(w, tested_term, s, v)]
-                worth(w, tested_term, s, v) && one_string(v) implies true_when(w, r, s, read_as_numbers(w, means::Op::Eq, v, written_number(exact@)) != negated) by {
+                worth(w, tested_term, s, v) && one_string(v) implies true_when(w, r, s, same_number(v, Value::Str(exact@)) != negated) by {
                 let u = written_number(exact@);
                 assert(worth(w, first, s, u));
                 assert(worth(w, given, s, u));
                 lemma_written(exact@);
+                lemma_number_compare(w.env, w.module.tokenizers, means::Op::Eq, v, u);
             }
         }
         r
@@ -337,8 +337,7 @@ impl Lowerer<'_> {
         }
     }
 
-    /// A value before or after a bound, both read as the definition reads numbers,
-    /// which takes a boolean for 1 or 0.
+    /// A value before or after a bound, both read as numbers.
     #[verus_spec(r =>
         requires
             sign is Lt || sign is Le || sign is Gt || sign is Ge,
@@ -346,7 +345,7 @@ impl Lowerer<'_> {
             forall|w: World, s: Scope, v: Value, u: Value|
                 #![trigger worth(w, read, s, v), worth(w, bound, s, u)]
                 worth(w, read, s, v) && worth(w, bound, s, u) && one_string(v) && one_string(u) ==>
-                    true_when(w, r, s, read_as_numbers(w, ordering(sign), v, u)),
+                    true_when(w, r, s, ordered(sign, v, u) == Value::Bool(true)),
     )]
     pub(super) fn order(&self, read: Term, sign: Sign, bound: Term) -> Predicate {
         let op = match sign {
@@ -355,7 +354,17 @@ impl Lowerer<'_> {
             Sign::Gt => Op::Gt,
             _ => Op::Ge,
         };
-        self.one_test(read, op, bound, As::Number, false)
+        proof_decl! { let ghost (tested_term, given) = (read, bound); }
+        let r = self.one_test(read, op, bound, As::Number, false);
+        proof! {
+            assert forall|w: World, s: Scope, v: Value, u: Value|
+                #![trigger worth(w, tested_term, s, v), worth(w, given, s, u)]
+                worth(w, tested_term, s, v) && worth(w, given, s, u) && one_string(v) && one_string(u) implies
+                    true_when(w, r, s, ordered(sign, v, u) == Value::Bool(true)) by {
+                lemma_number_compare(w.env, w.module.tokenizers, meant(op), v, u);
+            }
+        }
+        r
     }
 
     /// A value before or after a written one.
@@ -365,7 +374,7 @@ impl Lowerer<'_> {
         ensures
             forall|w: World, s: Scope, v: Value|
                 #![trigger worth(w, read, s, v)]
-                worth(w, read, s, v) && one_string(v) ==> true_when(w, r, s, read_as_numbers(w, ordering(sign), v, written_number(value@))),
+                worth(w, read, s, v) && one_string(v) ==> true_when(w, r, s, ordered(sign, v, Value::Str(value@)) == Value::Bool(true)),
     )]
     pub(super) fn order_written(
         &self,
@@ -382,7 +391,7 @@ impl Lowerer<'_> {
         proof! {
             assert forall|w: World, s: Scope, v: Value|
                 #![trigger worth(w, tested_term, s, v)]
-                worth(w, tested_term, s, v) && one_string(v) implies true_when(w, r, s, read_as_numbers(w, ordering(sign), v, written_number(value@))) by {
+                worth(w, tested_term, s, v) && one_string(v) implies true_when(w, r, s, ordered(sign, v, Value::Str(value@)) == Value::Bool(true)) by {
                 let u = written_number(value@);
                 assert(worth(w, first, s, u));
                 assert(worth(w, given, s, u));
@@ -540,22 +549,24 @@ proof fn lemma_text_compare(e: Env, own: Map<Text, Text>, op: Op, v: Value, x: T
     assert(as_text(Value::Str(x)) == Some(x));
 }
 
-/// What is read as a number is a whole one or a double.
-proof fn lemma_a_number(v: Value)
+/// A value is counted as the definition's conversion to a number reads it, and
+/// what is read so is a whole number or a double.
+proof fn lemma_counted(v: Value)
+    requires
+        one_string(v),
     ensures
-        opentide_semantics::number::number(v) matches Some(x) ==> (x is Int || x is Real),
+        counted(v) == opentide_semantics::test::as_number(v),
+        counted(v) matches Some(x) ==> (x is Int || x is Real),
 {
     reveal(opentide_semantics::text::read_number);
 }
 
-/// A value that is no boolean is compared with numbers as `meaning` compares it.
+/// Numbers are compared as `meaning` compares them.
 proof fn lemma_number_compare(e: Env, own: Map<Text, Text>, op: means::Op, v: Value, u: Value)
     requires
         op is Eq || op is Lt || op is Le || op is Gt || op is Ge,
         one_string(v),
         one_string(u),
-        !(v is Bool),
-        !(u is Bool),
     ensures
         (compare(e, own, asking(op, Case::Exact, Some(As::Number)), v, u) is True) == match op {
             means::Op::Eq => same_number(v, u),
@@ -569,21 +580,15 @@ proof fn lemma_number_compare(e: Env, own: Map<Text, Text>, op: means::Op, v: Va
     hide(opentide_semantics::value::keys);
     lemma_as_it_is(v);
     lemma_as_it_is(u);
+    lemma_counted(v);
+    lemma_counted(u);
     let p = asking(op, Case::Exact, Some(As::Number));
     if v is Missing || u is Missing {
         assert(!(compare(e, own, p, v, u) is True));
-        assert(opentide_semantics::number::number(v) is None || opentide_semantics::number::number(
-            u,
-        ) is None);
-    } else if v is List || u is List {
     } else {
         assert(opentide_semantics::test::conversion(op, Some(As::Number)) == Some(As::Number));
-        assert(opentide_semantics::test::as_number(v) == opentide_semantics::number::number(v));
-        assert(opentide_semantics::test::as_number(u) == opentide_semantics::number::number(u));
-        match (opentide_semantics::number::number(v), opentide_semantics::number::number(u)) {
+        match (counted(v), counted(u)) {
             (Some(x), Some(y)) => {
-                lemma_a_number(v);
-                lemma_a_number(u);
                 assert(opentide_semantics::test::folded(Case::Exact, x) == x);
                 assert(opentide_semantics::test::folded(Case::Exact, y) == y);
             },
@@ -596,8 +601,7 @@ proof fn lemma_number_compare(e: Env, own: Map<Text, Text>, op: means::Op, v: Va
 proof fn lemma_written(of: Text)
     ensures
         one_string(written_number(of)),
-        opentide_semantics::number::number(written_number(of))
-            == opentide_semantics::number::number(Value::Str(of)),
+        counted(written_number(of)) == counted(Value::Str(of)),
 {
 }
 
@@ -621,21 +625,6 @@ spec fn text_is(v: Value, op: means::Op, x: Text) -> bool {
         means::Op::Suffix => ends(s, x),
         means::Op::Contains => contains(s, x),
         _ => matched(s, pieces(x, Wildcards::Star, Case::Exact)),
-    }
-}
-
-/// Whether two values meet under an operator, both read as numbers.
-pub(super) open spec fn read_as_numbers(w: World, op: means::Op, v: Value, u: Value) -> bool {
-    compare(w.env, w.module.tokenizers, asking(op, Case::Exact, Some(As::Number)), v, u) is True
-}
-
-/// The operator of an order.
-pub(super) open spec fn ordering(sign: Sign) -> means::Op {
-    match sign {
-        Sign::Lt => means::Op::Lt,
-        Sign::Le => means::Op::Le,
-        Sign::Gt => means::Op::Gt,
-        _ => means::Op::Ge,
     }
 }
 

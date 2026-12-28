@@ -545,9 +545,28 @@ pub open spec fn needed_number(q: Asked, p: Parameter) -> Value {
 }
 
 // ---- Comparisons
+/// The number that a comparison reads a value as: a boolean is 1 or 0, anything
+/// else its [`number`]. A limit of ours, not LogScale's, which has the text
+/// `true`, no number: a module reads it so where it converts to a number
+/// (#5689).
+pub open spec fn counted(v: Value) -> Option<Value> {
+    match v {
+        Value::Bool(b) => Some(
+            Value::Int(
+                if b {
+                    1
+                } else {
+                    0
+                },
+            ),
+        ),
+        _ => number(v),
+    }
+}
+
 /// Whether two values are numbers, and the same one.
 pub open spec fn same_number(a: Value, b: Value) -> bool {
-    number(a) matches Some(x) && (number(b) matches Some(y) && key(x) == key(y))
+    counted(a) matches Some(x) && (counted(b) matches Some(y) && key(x) == key(y))
 }
 
 /// Whether two values have the same text.
@@ -558,7 +577,7 @@ pub open spec fn same_text(a: Value, b: Value) -> bool {
 /// The order of two values: "`<`, `<=`, `>`, `>=` … read numbers; a value that
 /// is none gives no result" (profile, "conversion").
 pub open spec fn ordered(sign: Sign, a: Value, b: Value) -> Value {
-    match (number(a), number(b)) {
+    match (counted(a), counted(b)) {
         (Some(x), Some(y)) => {
             let stands = keys(key(x), key(y));
             Value::Bool(
