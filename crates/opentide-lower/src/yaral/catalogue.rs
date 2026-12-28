@@ -52,7 +52,6 @@ pub(super) fn start_at(root: Root) -> At {
 }
 
 /// A type that the catalogue does not have.
-// unproved(library): it makes the type that no table gives
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures

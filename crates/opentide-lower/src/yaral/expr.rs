@@ -1,7 +1,7 @@
 //! Values and tests of an expression, over one variable's input, over a join,
 //! or over the groups: the connectives, the literals and the variables.
 //!
-//! Verus: the connectives, arithmetic and `if` are pending #5246
+//! Verus: pending #5246
 
 use std::slice;
 

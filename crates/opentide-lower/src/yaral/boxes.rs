@@ -29,7 +29,6 @@ const OF_THE_RUN: &[&str] = &["timestamp.current_seconds", "timestamp.now"];
 impl Lowering<'_, '_> {
     /// A part nobody here lowers. A part that is itself a field or a variable
     /// is one that names no value: it is asked of its text alone.
-    // unproved(pending #5246)
     #[verus_verify(external_body)]
     pub(super) fn boxed_term(&mut self, expr: &Part, name: &str, why: Why, ctx: Ctx) -> Term {
         self.part_box(expr, name, why, ctx, false)

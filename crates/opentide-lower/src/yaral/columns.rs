@@ -1,7 +1,7 @@
 //! What a part reads: a field, a data table's column or a stage's, as a column
 //! of its input, where the query asks for it.
 //!
-//! Verus: the boxes are pending #5246
+//! Verus: pending #5246
 
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
@@ -499,7 +499,6 @@ fn str_is(a: &str, b: &str) -> bool {
 }
 
 /// A time as whole seconds since the epoch.
-// unproved(pending #5246)
 #[verus_verify]
 fn epoch_seconds(time: Term) -> Term {
     Term::call("cast", vec![time])

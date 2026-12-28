@@ -412,13 +412,11 @@ pub(super) fn without_places(name: &str) -> String {
     out
 }
 
-// unproved(no-decision): it names `Term::call`
 #[verus_verify]
 fn call(name: &str, args: Vec<Term>) -> Term {
     Term::call(name, args)
 }
 
-// unproved(no-decision): it makes one call
 #[verus_verify]
 fn empty_list() -> Term {
     call("list", Vec::new())
@@ -477,7 +475,6 @@ fn step_into(base: Term, step: &Step, at: ByteSpan) -> Term {
 }
 
 /// What a key of a value has.
-// unproved(no-decision): it makes one call
 #[verus_verify]
 fn got(base: Term, key: Term, at: ByteSpan) -> Term {
     call("get", vec![base, key]).at(at, &[])
