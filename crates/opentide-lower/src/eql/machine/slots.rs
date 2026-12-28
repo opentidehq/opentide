@@ -655,7 +655,7 @@ proof fn lemma_before_missing(q: Sequence, n: int, at: int)
 
 // ---- the lemmas of the machine ----
 /// Steps that ask the same are events of the same.
-proof fn lemma_event_alike(log: Log, q: Sequence, a: Term, b: Term, row: Record)
+pub proof fn lemma_event_alike(log: Log, q: Sequence, a: Term, b: Term, row: Record)
     requires
         is_alike(a, b),
     ensures

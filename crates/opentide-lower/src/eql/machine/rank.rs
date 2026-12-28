@@ -6,7 +6,7 @@ use opentide_eql::reading::Sequence;
 use opentide_semantics::env::{Scope, Stop};
 use opentide_semantics::function::sorted;
 use opentide_semantics::keys::{By, as_keys, places};
-use opentide_semantics::sequence::{Entry, Search, SequenceOf, Who, stands, turn};
+use opentide_semantics::sequence::{Entry, Search, SequenceOf, Who, before, stands, turn};
 use opentide_semantics::value::{
     Key, Order, Record, Text, Value, key, keys, lemma_one_is_settled, numbers, then, turned,
 };
@@ -118,6 +118,32 @@ proof fn lemma_two_places(order: Seq<By>, a: Seq<Key>, b: Seq<Key>, at: int, oth
     if 2 <= order.len() && order[1].dir is Asc && !(a[1] is Missing) && !(b[1] is Missing) {
         assert(places(order, a, b, 2) == then(places(order, a, b, 1), keys(a[1], b[1])));
     }
+}
+
+/// Where rows of one moment are in no order, one is before another just where its event comes
+/// before the other's.
+pub proof fn lemma_apart(
+    log: Log,
+    q: Sequence,
+    s: SequenceOf,
+    r: Readings,
+    x: Search,
+    a: Entry,
+    b: Entry,
+)
+    requires
+        mirrors(log, q, s, r),
+        is_waiting(s),
+        is_search(x, s, r),
+        is_told(log, q, s.ties),
+        all_of(x).contains(a),
+        all_of(x).contains(b),
+    ensures
+        before(x, StepTies::Apart, a, b) <==> comes_before(log, event_of(log, a), event_of(log, b)),
+{
+    hide(places);
+    lemma_read_place(log, q, s, r, x, a, b);
+    lemma_before(log, event_of(log, a), event_of(log, b));
 }
 
 /// No event comes before itself.

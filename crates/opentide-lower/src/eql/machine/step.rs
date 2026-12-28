@@ -73,7 +73,7 @@ pub proof fn lemma_row_event(
 }
 
 /// Two rows are of one event when they stand at one place, and then are alike.
-proof fn lemma_same_place(
+pub proof fn lemma_same_place(
     log: Log,
     q: Sequence,
     s: SequenceOf,
@@ -386,13 +386,11 @@ proof fn lemma_near(
     }
 }
 
-/// A later time is past a span just where more than the span lies between.
-proof fn lemma_far(a: int, b: int, span: int)
-    requires
-        a <= b,
+/// A time is past a span from another just where more than the span lies between them.
+pub proof fn lemma_far(a: int, b: int, span: int)
     ensures
         far(Value::Time(a), Value::Time(b), Some(Value::Duration(span)), Some(Edge::Stays)) <==> b
-            - a > span,
+            - a > span && a <= b || a - b > span && b < a,
 {
     let (one_a, one_b) = (Value::Time(a), Value::Time(b));
     assert(one(one_a) == one_a && one(one_b) == one_b);
