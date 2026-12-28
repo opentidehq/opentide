@@ -2648,4 +2648,19 @@ proof fn lemma_ticks_beside_times(q: Asked, a: Comes, b: Comes)
 {
 }
 
+/// `==` of two `dynamic`s is refused, so anything is said of it.
+proof fn lemma_two_dynamics_refused(q: Asked, e: Expr, x: Expr, y: Expr, t: Fate<Truth>)
+    requires
+        compares(e, "=="@, x, y),
+        !(x.says is Star) && !(y.says is Star),
+        type_of(q, x) == Type::Dyn,
+        type_of(q, y) == Type::Dyn,
+    ensures
+        test(q, e)(t),
+{
+    lemma_operators();
+    reveal_with_fuel(test, 2);
+    reveal_with_fuel(shaped, 2);
+}
+
 } // verus!
