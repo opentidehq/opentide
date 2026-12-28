@@ -670,6 +670,18 @@ pub closed spec fn asked_of(w: World, dialect: Dialect, ecs: bool, row: Record) 
     Asked { env: w.env, own: w.module.tokenizers, dialect, ecs, now: w.run.now, row }
 }
 
+/// Whether a condition tells at a place whether the query holds for the event there.
+pub closed spec fn told(
+    w: World,
+    condition: means::Predicate,
+    here: Scope,
+    context: Context<'_>,
+    part: Part,
+) -> bool {
+    let ecs = context.indices@.len() > 0 && kibana::hold_ecs(context.indices@);
+    tells(w, condition, here, holds(asked_of(w, context.dialect, ecs, here.row), part))
+}
+
 /// Whether a plan gives, in every run, the events of a query's indices that the
 /// query holds for, in their order. It stops only where the reading of the indices
 /// does.
@@ -678,7 +690,11 @@ pub closed spec fn keeps(p: means::Plan, context: Context<'_>, part: Part) -> bo
     p matches means::Plan::Filter { input, .. } && reads_all(
         *input,
         kibana::sources(context.indices@),
-    ) && forall|w: World, at: Scope|
+    ) && (p matches means::Plan::Filter { condition, .. } && forall|w: World, here: Scope|
+        admits(w.module, w.env) ==> #[trigger] told(w, condition, here, context, part)) && forall|
+        w: World,
+        at: Scope,
+    |
         admits(w.module, w.env) ==> #[trigger] table(w, p, at) == match table(
             w,
             *input,
@@ -1175,6 +1191,9 @@ impl Lower<'_, '_> {
                 says_plan(r.formal(), p) && self.within(context, names@) implies keeps(p, context, *part) by {
                 let condition = p->Filter_condition;
                 assert(says(meets.formal(), condition));
+                assert forall|w: World, here: Scope| admits(w.module, w.env) implies #[trigger] told(w, condition, here, context, *part) by {
+                    assert(self.fits(asked_of(w, self.dialect, self.ecs, here.row), w, here));
+                }
                 assert forall|w: World, at: Scope| admits(w.module, w.env) implies #[trigger] table(w, p, at) == match table(w, *p->Filter_input, at.part(0)) {
                     Err(stop) => Err(stop),
                     Ok(rows) => Ok::<Table, Stop>(rows_kept(rows, |row: Record| holds(asked_of(w, self.dialect, self.ecs, row), *part))),
@@ -3061,7 +3080,7 @@ fn literal_of(is: bool) -> Predicate {
     ensures
         r.name() == undecided(name@, field@),
 )]
-fn unknown(dialect: Dialect, name: &str, field: &str) -> Unknown {
+pub(crate) fn unknown(dialect: Dialect, name: &str, field: &str) -> Unknown {
     let mut id = "lucene:".to_owned();
     id.push_str(name);
     id.push(':');
