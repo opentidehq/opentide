@@ -424,8 +424,11 @@ pub(super) open spec fn unnarrowed(
     }
 }
 
-/// No step of a chain of `integer`s and no negation of one leaves 32 bits. The
-/// module computes with 64 and declares the bounds; `meaning` gives no value.
+/// An `integer` part holds a whole number of `integer` or nothing, as a column of
+/// an index does. The module checks the range of a sum, a difference, a product
+/// and a negation, but takes its operands to be whole: of `a + 1` over an `a`
+/// that holds 1.5 it cuts the half. A quotient and a remainder of two such
+/// numbers have 32 bits, but for the one quotient that the module tells apart.
 pub(super) open spec fn agrees_range(q: Asked, of: Expr) -> bool {
     &&& of.says matches Says::Chain(first, rest) ==> forall|i: int|
         0 <= i < rest@.len() ==> {
@@ -433,25 +436,25 @@ pub(super) open spec fn agrees_range(q: Asked, of: Expr) -> bool {
             let ta = meaning::chain_type(q.cols, of, i as nat);
             let tb = meaning::type_of(q.cols, next);
             let t = meaning::joined_type(ta, tb);
-            let raw = unnarrowed(
-                q,
-                sign,
-                meaning::chain_value(q, of, i as nat),
-                ta,
-                if i == 0 {
-                    meaning::operand_name(q.cols, *first)
-                } else {
-                    "?"@
-                },
-                meaning::value(q, next),
-                tb,
-                meaning::operand_name(q.cols, next),
-            );
-            meaning::narrow(t, raw) == raw
+            let name_a = if i == 0 {
+                meaning::operand_name(q.cols, *first)
+            } else {
+                "?"@
+            };
+            let name_b = meaning::operand_name(q.cols, next);
+            let a = meaning::chain_value(q, of, i as nat);
+            let b = meaning::value(q, next);
+            let raw = unnarrowed(q, sign, a, ta, name_a, b, tb, name_b);
+            &&& t is Int && !(sign is Over) && !(sign is Modulo) ==> raw is Int || raw is Missing
+            &&& sign is Modulo ==> meaning::narrow(t, raw) == raw
+            &&& sign is Over && !(meaning::quotient(q.env, ta, tb, name_a, name_b) is Truncate
+                && meaning::wraps(t, one(a), one(b))) ==> meaning::narrow(t, raw) == raw
         }
-    &&& of.says matches Says::Minus(x) ==> {
-        let raw = meaning::of_row(q, "operator"@, "neg"@, seq![one(meaning::value(q, *x))]);
-        meaning::narrow(meaning::type_of(q.cols, *x), raw) == raw
+    &&& of.says matches Says::Minus(x) ==> meaning::type_of(q.cols, *x) is Int && !(one(
+        meaning::value(q, *x),
+    ) is Duration) ==> {
+        let row = negation_row(q.env, q.own, q.now, one(meaning::value(q, *x)));
+        row is Int || row is Missing
     }
 }
 
@@ -465,11 +468,22 @@ pub(super) open spec fn rounds(name: Text) -> bool {
     name == "ceil"@ || name == "floor"@ || name == "round"@
 }
 
+/// `MATCH` of two arguments takes no `*` and no map for either, which
+/// Elasticsearch refuses (`MATCH(title, {"a": 1})`). It is opaque, since a proof
+/// of another function has no use of it.
+#[verifier::opaque]
+pub(super) open spec fn agrees_match(c: Call) -> bool {
+    (c.name@ == "match"@ || c.name@ == "match_phrase"@) && c.args@.len() == 2 ==> !written_only(
+        c.args@[0],
+    ) && !written_only(c.args@[1])
+}
+
 /// `MV_MIN` and `MV_MAX` of what has no order of its own are the engine's, and
 /// the lowering gives a rounding of a whole literal as that literal, which the
 /// function around it then takes as written.
 pub(super) open spec fn agrees_call(q: Asked, of: Expr) -> bool {
     of.says matches Says::Call(c) ==> {
+        &&& agrees_match(c)
         &&& (c.name@ == "mv_min"@ || c.name@ == "mv_max"@) && c.args@.len() == 1 ==> {
             let t = meaning::type_of(q.cols, c.args@[0]);
             &&& !(t is Ip) && !(t is Version)
@@ -1110,11 +1124,14 @@ pub(super) open spec fn spans(of: Expr, r: Option<Length>) -> bool {
     calendar(meaning::span_of(of)) ==> r matches Some(Length::Months(_)))
 }
 
-/// A term of a list, as nothing where the list is empty.
+/// A term of a list, as nothing where the list is empty. A list is no longer
+/// than a count says.
 pub(super) open spec fn gives_some(of: Term, r: Val) -> bool {
     forall|w: World, at: Scope, items: Seq<Value>|
         #![trigger stays_worth(w, of, at, Value::List(items))]
-        plainly(of.formal()) && stays_worth(w, of, at, Value::List(items)) ==> stays_worth(
+        plainly(of.formal()) && stays_worth(w, of, at, Value::List(items)) && fits_64(
+            items.len() as int,
+        ) ==> stays_worth(
             w,
             r.term,
             at,

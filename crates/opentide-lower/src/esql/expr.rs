@@ -15,7 +15,7 @@ use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::leading;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Text, Value, column, one};
+use opentide_semantics::value::{Text, Value, column, listed, one};
 use vstd::prelude::*;
 
 use super::arithmetic::negated_number;
@@ -27,17 +27,24 @@ use super::expr_proof::{
 };
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    agrees_cast, agrees_interval, calendar, cast_named, casts, chain_step, cols_of, column_of,
-    everywhere, fits, gives_chain, gives_column, gives_constant, gives_each, gives_expr,
-    gives_opaque, gives_some, keeps, known_of, lemma_absent, lemma_first, lemma_leading,
-    named_type, negates, refused, representable, said_single, spans, typed,
+    agrees_cast, agrees_interval, calendar, cast_named, casts, chain_step, cols_of, column_in,
+    column_of, everywhere, fits, fits_64, gives_chain, gives_column, gives_constant, gives_each,
+    gives_expr, gives_opaque, gives_some, keeps, known_of, lemma_absent, lemma_first,
+    lemma_leading, mapping_of, named_type, negates, refused, representable, said_single, spans,
+    typed,
 };
+#[cfg(verus_keep_ghost)]
+use super::lists_proof::lemma_above_none;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
 use super::same::same;
 #[cfg(verus_keep_ghost)]
+use super::texts_proof::lemma_choose_one;
+#[cfg(verus_keep_ghost)]
 use super::value::doubled;
 use super::value::{Length, Ty, Val, length, length_of, number, stored};
+#[cfg(verus_keep_ghost)]
+use crate::called::how_many;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{
@@ -45,12 +52,12 @@ use crate::form::{
     list,
 };
 #[cfg(verus_keep_ghost)]
-use crate::made::{plainly, says_term};
+use crate::made::{plainly, says, says_term};
 use crate::session::Session;
 #[cfg(verus_keep_ghost)]
 use crate::told::filled::{elsewhere, stays_worth};
 #[cfg(verus_keep_ghost)]
-use crate::told::{gives, lemma_constant_worth, lemma_plain_gives, value_in, worth};
+use crate::told::{gives, lemma_constant_worth, lemma_plain_gives, tells, value_in, worth};
 use crate::words::{Depends, OnFailure, Repeats, Truth};
 
 /// A column of the query: the module's name for it, and what is known of it.
@@ -513,14 +520,22 @@ impl Lower<'_> {
             .to_owned()
     }
 
-    /// Why a value is open, for one field where the answer goes by it.
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    /// Why a value is open, for one field where the answer goes by it. Its name
+    /// is the profile's: the language, the open value's and the field's.
+    #[verus_spec(r =>
+        ensures
+            r.name() == open_name(name@, match field {
+                Some(of) => Some(of@),
+                None => None,
+            }),
+    )]
     pub fn unknown(&self, name: &str, field: Option<&str>) -> Unknown {
-        let mut of = self.s.profile.unknown(name);
+        let mut of = self.s.profile().unknown(name);
+        let mut id = joined("esql", ':', name);
         if let Some(field) = field {
-            of.id = joined(&of.id, ':', field);
+            id = joined(&id, ':', field);
         }
+        of.id = id;
         of
     }
 
@@ -912,17 +927,48 @@ impl Lower<'_> {
     }
 
     /// How the values of a column are ranked.
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
-    pub fn rank(&self, of: &Val) -> Rank {
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Rank::Own => !(of.ty is Ip) && !(of.ty is Version) && !(of.ty is Unknown),
+                Rank::Other => of.ty is Ip || of.ty is Version,
+                Rank::Open(why) => of.ty is Unknown && why.name() == mapping_of(*of),
+            },
+    )]
+    pub(super) fn rank(&self, of: &Val) -> Rank {
         match of.ty {
             Ty::Ip | Ty::Version => Rank::Other,
-            Ty::Unknown => Rank::Open(self.unknown("mapping", of.column())),
+            Ty::Unknown => {
+                let why = self.unknown("mapping", of.column());
+                proof! {
+                    reveal_strlit("esql");
+                    reveal_strlit("mapping");
+                    reveal_strlit("esql:mapping:");
+                    reveal_strlit("esql:mapping");
+                    assert("esql:mapping"@ =~= "esql"@.push(':') + "mapping"@);
+                    if column_in(of.term) is Some {
+                        assert("esql:mapping:"@ =~= "esql:mapping"@.push(':'));
+                    }
+                }
+                Rank::Open(why)
+            }
             _ => Rank::Own,
         }
     }
 }
 
+verus! {
+
+/// The name of an open value of ES|QL, for one field where it has one.
+pub open spec fn open_name(name: Text, field: Option<Text>) -> Text {
+    let of = "esql"@.push(':') + name;
+    match field {
+        Some(field) => of.push(':') + field,
+        None => of,
+    }
+}
+
+} // verus!
 /// Whether a name after `::` is one of the conversions' types.
 // unproved(library): the catalog of the types.
 #[verus_verify(external_body)]
@@ -976,18 +1022,71 @@ fn cast_function(to: &str) -> Option<String> {
 }
 
 /// A list, or nothing where it is empty.
-// unproved(pending #5242)
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         r.ty == ty && !r.one,
+        plainly(r.term.formal()),
         gives_some(of, r),
 )]
 pub(super) fn some_of_it(of: Term, ty: Ty) -> Val {
-    let size = Term::call("size", vec![of.again()]);
-    let there = Predicate::test(size, Op::Gt, vec![whole(0)], Truth::False);
+    proof_decl! { let ghost list = of; }
+    let same = of.again();
+    proof_decl! { let ghost read = same; }
+    let size = crate::called::size(same);
+    proof_decl! { let ghost counted = size; }
+    let zero = whole(0);
+    proof_decl! { let ghost none = zero; }
+    let zeros = vec![zero];
+    proof! { assert(zeros@ =~= seq![none]); }
+    let there = Predicate::test(size, Op::Gt, zeros, Truth::False);
+    proof_decl! { let ghost test = there; }
+    let cases = vec![(there, of)];
+    proof! { assert(cases@ =~= seq![(test, list)]); }
+    let term = Term::choose(cases, None);
+    proof! {
+        assert forall|w: World, at: Scope, items: Seq<Value>|
+            #![trigger stays_worth(w, list, at, Value::List(items))]
+            plainly(list.formal()) && stays_worth(w, list, at, Value::List(items)) && fits_64(
+                items.len() as int,
+            ) implies stays_worth(
+            w,
+            term,
+            at,
+            if items.len() == 0 {
+                Value::Missing
+            } else {
+                Value::List(items)
+            },
+        ) by {
+            let v = Value::List(items);
+            assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(
+                w,
+                term,
+                here,
+                if items.len() == 0 {
+                    Value::Missing
+                } else {
+                    v
+                },
+            ) by {
+                assert(worth(w, list, here, v));
+                assert(worth(w, read, here, v));
+                assert(listed(v) == items);
+                assert(worth(w, counted, here, how_many(v)));
+                assert forall|p: means::Predicate| #[trigger] says(test.formal(), p) implies tells(
+                    w,
+                    p,
+                    here,
+                    items.len() > 0,
+                ) by {
+                    lemma_above_none(w, here, test, counted, none, items.len(), p);
+                }
+                lemma_choose_one(w, term, test, list, here, items.len() > 0, v);
+            }
+        }
+    }
     Val {
-        term: Term::choose(vec![(there, of)], None),
+        term,
         ty,
         one: false,
     }
@@ -1023,11 +1122,16 @@ pub fn read_by(of: &Json, out: &mut Vec<String>) {
 }
 
 /// Two texts with a mark between them.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        r@ == of@.push(by) + more@,
+)]
 pub fn joined(of: &str, by: char, more: &str) -> String {
-    let mut joined = String::from(of);
+    let mut joined = String::new();
+    joined.push_str(of);
     joined.push(by);
     joined.push_str(more);
+    proof! { assert(joined@ =~= of@.push(by) + more@); }
     joined
 }
 
