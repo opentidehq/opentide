@@ -4,6 +4,8 @@
 #[cfg(verus_keep_ghost)]
 use crate::form::{Choice, Chosen as _, Op, Predicate, Term, Value as _};
 #[cfg(verus_keep_ghost)]
+use crate::made::plainly;
+#[cfg(verus_keep_ghost)]
 use crate::made::{
     Reads as _, compares, each, lemma_plain_options, lemma_test, put_in, says, says_term,
 };
@@ -12,13 +14,15 @@ use crate::told::exact::only;
 #[cfg(verus_keep_ghost)]
 use crate::told::filled::{elsewhere, stays_truth, stays_worth};
 #[cfg(verus_keep_ghost)]
-use crate::told::worth;
+use crate::told::{answer, asks, gives, lemma_asks_worth, worth};
 #[cfg(verus_keep_ghost)]
 use crate::words::{Elements, Truth as Word};
 #[cfg(verus_keep_ghost)]
 use opentide_esql::reading::{Expr, Says};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
@@ -39,6 +43,8 @@ use vstd::prelude::*;
 use super::compared_proof::{compared_to, lemma_any_one, lemma_one_twice, unlisted};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
+#[cfg(verus_keep_ghost)]
+use super::texts_proof::lemma_text_worth;
 
 verus! {
 
@@ -93,6 +99,60 @@ pub(super) open spec fn agrees_cased(q: Asked, casing: Expr, x: Value, s: Text, 
     &&& !ascii_text(s) ==> meaning::as_truth(
         meaning::boxed(q, "equal in any case"@, seq![x, Value::Str(s)]),
     ) == meaning::alike(q, x, s)
+}
+
+/// A text of ASCII with one more character.
+pub(super) proof fn lemma_ascii_push(s: Text, c: char)
+    ensures
+        ascii_text(s.push(c)) == (ascii_text(s) && (c as u32) < 128),
+{
+    if ascii_text(s.push(c)) {
+        assert(s.push(c)[s.len() as int] == c);
+        assert forall|i: int| 0 <= i < s.len() implies ((#[trigger] s[i]) as u32) < 128 by {
+            assert(s.push(c)[i] == s[i]);
+        }
+    }
+}
+
+/// The box of a call of a value and a text asks the engine of the two.
+pub(super) proof fn lemma_two_box(
+    w: World,
+    boxed: Term,
+    name: Text,
+    args: Seq<Term>,
+    of: Term,
+    text: Term,
+    at: Scope,
+    v: Value,
+    s: Text,
+)
+    requires
+        admits(w.module, w.env),
+        forall|x: means::Term| #[trigger] says_term(boxed.formal(), x) ==> asks(x, name, args),
+        args == seq![of, text],
+        plainly(of.formal()),
+        stays_worth(w, of, at, v),
+        plainly(text.formal()),
+        forall|x: means::Term| #[trigger]
+            says_term(text.formal(), x) ==> x == means::Term::Const(Value::Str(s)),
+    ensures
+        stays_worth(w, boxed, at, answer(w.env, name, seq![v, Value::Str(s)])),
+{
+    let values = seq![v, Value::Str(s)];
+    let b = answer(w.env, name, values);
+    assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(w, boxed, here, b) by {
+        assert forall|x: means::Term| #[trigger] says_term(boxed.formal(), x) implies gives(
+            w,
+            x,
+            here,
+            b,
+        ) by {
+            lemma_text_worth(w, text, here, s);
+            assert forall|i: int| 0 <= i < args.len() implies plainly((#[trigger] args[i]).formal())
+                && worth(w, args[i], here, values[i]) by {}
+            lemma_asks_worth(w, x, name, args, here, values);
+        }
+    }
 }
 
 /// The test of `==` that folds ASCII says what `meaning` says, and its `!=` the
