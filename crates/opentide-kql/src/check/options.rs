@@ -6,6 +6,7 @@
 //! `hint.*` value and a boolean are not, as in Kusto.
 
 use super::in_other_case;
+use crate::parser::reserved::names_column;
 use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode};
 use crate::{Catalog, OperatorOption};
 use opentide_core::{Diagnostic, LineIndex, Range, codes, suggest};
@@ -15,6 +16,32 @@ use rowan::{GreenNodeData, NodeOrToken, TextRange, TextSize};
 /// name they have is in the catalog: any other is an error. `union`'s own
 /// `__` names (`__isFuzzy`) Kusto takes too.
 const NAMED: &[&str] = &["join", "lookup", "union", "parse", "parse-where", "scan"];
+
+/// The options Kusto's parser takes after `externaldata`, beside the hints:
+/// any other is an error. None is documented, and `with (...)` holds the
+/// operator's properties.
+const EXTERNALDATA: &[&str] = &[
+    "__crossCluster",
+    "__crossDB",
+    "__id",
+    "__isFuzzy",
+    "__noWithSource",
+    "__packedColumn",
+    "__sourceColumnIndex",
+    "bagexpansion",
+    "bin_legacy",
+    "cycles",
+    "decodeblocks",
+    "expandoutput",
+    "force_remote",
+    "isfuzzy",
+    "kind",
+    "with_itemindex",
+    "with_match_id",
+    "with_source",
+    "with_step_name",
+    "withsource",
+];
 
 /// The operator an option's node belongs to, as the catalog names it.
 fn operator_name(kind: K) -> Option<&'static str> {
@@ -101,6 +128,8 @@ fn child_node(
 
 /// Every finding on the operators' options in `nodes`, the nodes of
 /// `source`.
+// unproved(library): it walks rowan's nodes, which Verus cannot read, and asks
+// a function below of each
 pub(super) fn check(
     nodes: &[SyntaxNode],
     source: &str,
@@ -147,8 +176,48 @@ pub(super) fn check(
             render_property(green, start, name, &query, out);
         } else if let Some(op) = operator_name(parent.kind()) {
             option(green, start, name, op, &query, out);
+        } else if !unchecked(node, &parent, name.1) && !of_externaldata(&parent, name, &query, out)
+        {
+            word_in_brackets(green, start, name.1, &query, out);
         }
     }
+}
+
+/// Whether `name`, the option `node` of `parent`, needs no check of its value:
+/// Kusto takes any for `partition`'s and those of `externaldata`'s `with` list,
+/// and the parser reports a wrong `kind` of `search`.
+// unproved(vendor): which options are left unchecked is Kusto's to say; the
+// cases of tests/operator_options.rs have its verdicts
+fn unchecked(node: &SyntaxNode, parent: &SyntaxNode, name: &str) -> bool {
+    parent.kind() == K::PARTITION_OPERATOR
+        || parent.kind() == K::SEARCH_OPERATOR && name == "kind"
+        || parent.kind() == K::EXTERNALDATA_EXPRESSION
+            && (parent.green().children().take(node.index()))
+                .any(|c| <Lang as rowan::Language>::kind_from_raw(c.kind()) == K::WITH_KW)
+}
+
+/// An error for the option `name`, before the columns of an `externaldata`,
+/// that Kusto does not know, and whether there is one. A wrong hint the parser
+/// reports.
+// unproved(vendor): which options it takes is Kusto's to say; the cases of
+// tests/operator_options.rs have its verdicts
+fn of_externaldata(
+    parent: &SyntaxNode,
+    (kind, text, range): (K, &str, TextRange),
+    query: &Query<'_>,
+    out: &mut Vec<Diagnostic>,
+) -> bool {
+    let wrong = parent.kind() == K::EXTERNALDATA_EXPRESSION
+        && kind != K::HINT_NAME
+        && !EXTERNALDATA.contains(&text);
+    if wrong {
+        out.push(Diagnostic::error(
+            codes::KQL_PARSE_ERROR,
+            format!("`{text}` is not an option of `externaldata`: write a property in `with (...)`, after the source"),
+            query.range(range),
+        ));
+    }
+    wrong
 }
 
 /// An error when the options just before `node`, in the same list of
@@ -201,6 +270,8 @@ fn given_twice(
 
 /// `name=value` after an operator: the name, then the value. `green` is the
 /// option's node, which starts at `start`.
+// unproved(vendor): which options an operator has is Kusto's to say; the cases
+// of tests/operator_options.rs have its verdicts
 fn option(
     green: &GreenNodeData,
     start: TextSize,
@@ -222,9 +293,44 @@ fn option(
         out.push(named(what, text, names, query.range(range)));
         return;
     }
+    if word_in_brackets(green, start, text, query, out) {
+        return;
+    }
     if let (Some(row), Some(value)) = (row, child_node(green, start, |k| k == K::OPTION_VALUE)) {
         check_value(row, op, value, query, out);
     }
+}
+
+/// An error for a value in brackets where the option `name` does not name a
+/// column (`getschema kind=['csl']`), and whether there is one. Kusto reads a
+/// column there, and refuses the query when the table has none of that name
+/// (KS142). Where it has one, the option still means nothing by it.
+// unproved(vendor): which options name a column is Kusto's to say; each has a
+// case in tests/operator_options.rs
+fn word_in_brackets(
+    green: &GreenNodeData,
+    start: TextSize,
+    name: &str,
+    query: &Query<'_>,
+    out: &mut Vec<Diagnostic>,
+) -> bool {
+    let Some((value, range)) = child_node(green, start, |k| k == K::OPTION_VALUE) else {
+        return false;
+    };
+    let bracketed = first_token(value, range.start())
+        .is_some_and(|(kind, ..)| matches!(kind, K::QUOTED_IDENT | K::L_BRACKET));
+    let wrong = bracketed && !names_column(name);
+    if wrong {
+        out.push(Diagnostic::error(
+            codes::KQL_PARSE_ERROR,
+            format!(
+                "`{}` is a column, and `{name}` takes none: write the value without brackets",
+                query.text(range)
+            ),
+            query.range(range),
+        ));
+    }
+    wrong
 }
 
 /// An error that `text` is not one of `candidates`: a case error when one
@@ -260,6 +366,16 @@ fn check_value(
     };
     let text = query.text(range);
     let name = &row.name;
+    // A keyword (`kind=where`) the parser has refused already, in general terms:
+    // what the option takes says more, in the same place of the list, whose
+    // first is the syntax error.
+    let mut wrong = |d: Diagnostic| {
+        let refused = |o: &&mut Diagnostic| o.code == codes::KQL_PARSE_ERROR && o.range == d.range;
+        match out.iter_mut().find(refused) {
+            Some(o) => *o = d,
+            None => out.push(d),
+        }
+    };
     let what = match row.kind.as_deref() {
         Some("enum") => {
             if row.numbers && number(text)
@@ -275,7 +391,7 @@ fn check_value(
                 expected(&row.values)
             );
             let values = row.values.iter().map(String::as_str);
-            out.push(named(what, text, values, query.range(range)));
+            wrong(named(what, text, values, query.range(range)));
             return;
         }
         Some("boolean") if first != K::BOOLEAN => {
@@ -286,7 +402,7 @@ fn check_value(
         }
         _ => return,
     };
-    out.push(Diagnostic::error(
+    wrong(Diagnostic::error(
         codes::KQL_PARSE_ERROR,
         what,
         query.range(range),

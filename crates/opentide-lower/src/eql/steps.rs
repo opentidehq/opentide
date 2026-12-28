@@ -108,14 +108,8 @@ impl Work<'_, '_> {
         }
     }
 
-    /// The order of the events: their time, and the field that breaks ties. One
-    /// without a value is before the others.
-    pub(super) fn order(&self) -> Order {
-        self.ordered(Place::First)
-    }
-
-    /// The same, with the events that lack the field that breaks ties first or last
-    /// among those of their time.
+    /// The order of the events: their time, and the field that breaks ties. The events
+    /// that lack that field are first or last among those of their time.
     // unproved(pending #5241)
     pub(super) fn ordered(&self, untied: Place) -> Order {
         let mut keys = vec![(

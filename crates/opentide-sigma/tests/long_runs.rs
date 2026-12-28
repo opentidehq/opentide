@@ -38,6 +38,13 @@ fn time_checks(source: &str) -> Duration {
     start.elapsed()
 }
 
+/// One reading of what `source` says, timed.
+fn time_reading(source: &str) -> Duration {
+    let start = Instant::now();
+    let _ = std::hint::black_box(opentide_sigma::rule::read(source, Dialect::Standard));
+    start.elapsed()
+}
+
 /// The best of [`RUNS`] runs of each of `small` and `large`, alternated so that a busy spell
 /// slows both sizes alike.
 fn measure(timed: fn(&str) -> Duration, small: &str, large: &str) -> (Duration, Duration) {
@@ -274,4 +281,17 @@ fn the_checks_of_a_long_modifier_chain_are_linear() {
     for (name, build) in cases {
         grows_linearly_by(time_checks, name, build);
     }
+}
+
+#[test]
+fn a_correlation_of_many_rules_reads_in_linear_time() {
+    let build = |n: usize| {
+        let names: Vec<String> = (0..n).map(|i| format!("r{i}")).collect();
+        format!(
+            "title: c\ncorrelation:\n  type: temporal\n  timespan: 5m\n  rules: [{}]\n  condition: {}\n",
+            names.join(", "),
+            names.join(" and ")
+        )
+    };
+    grows_linearly_by(time_reading, "rules in a list and in a text", build);
 }

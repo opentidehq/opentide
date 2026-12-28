@@ -1237,8 +1237,8 @@ pub open spec fn stands(a: Value, b: Value, size: Option<Size>) -> Truth {
     }
 }
 
-/// Whether one value is less than a number, or more. "Sigma compares sizes of numbers and does not
-/// say what a field does that holds a number as a text" (`conversion`): it is read as one, only
+/// Whether one value is less than a number, or more. "Sigma compares sizes of numbers […] and does
+/// not say what a field does that holds a number as a text" (`conversion`): it is read as one, only
 /// where both sides are, or not at all.
 pub open spec fn sized(v: Value, n: Value, size: Option<Size>, how: int) -> Truth {
     let to = if how == 0 {

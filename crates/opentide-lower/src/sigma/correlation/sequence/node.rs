@@ -2,7 +2,7 @@
 //!
 //! Only ghost code.
 use opentide_semantics::canonical::{get, member};
-use opentide_semantics::env::each;
+use opentide_semantics::env::{Env, each};
 use opentide_semantics::form;
 use opentide_semantics::json as formal;
 use opentide_semantics::module as means;
@@ -12,13 +12,15 @@ use opentide_semantics::words::{Dir, Edge, ListKey, MissingKey, PickKind, StepTi
 use opentide_sigma::rule::Word as Named;
 use vstd::prelude::*;
 
-use super::super::super::correlated::{choice, in_order, span, within};
+use super::super::super::correlated::{choice, in_order, on_a_grid, span, within};
 use super::super::Whole;
+use super::super::grid::Grid;
 use super::super::says::by_column;
-use crate::form::{Choice, Duration, Order, Plan, Step, Term, Value as _};
+use super::frame::step_frame;
+use crate::form::{Choice, Order, Plan, Step, Term, Value as _};
 use crate::made::nodes::{
-    is_node, lemma_lasting, lemma_order, lemma_order_key, lemma_sequence_says, lemma_step_says,
-    says_step, steps_say,
+    is_node, lemma_order, lemma_order_key, lemma_sequence_says, lemma_step_says, says_step,
+    steps_say,
 };
 use crate::made::{Reads as _, lemma_under, open_json, says_plan, says_term, terms_say};
 
@@ -35,11 +37,23 @@ pub open spec fn field(name: Text) -> means::Term {
     means::Term::Field(name, None)
 }
 
+/// What the terms of a step's key are read as: the columns of the keys and the time frame.
+pub open spec fn key_of_step(names: Seq<Text>, time: Text, g: Grid) -> Seq<means::Term> {
+    names.map_values(|f: Text| field(by_column(f))).push(step_frame(time, g))
+}
+
 /// What the step of the rule at place `n` is read as.
-pub open spec fn is_step(s: means::Step, n: int, input: Plan, names: Seq<Text>) -> bool {
+pub open spec fn is_step(
+    s: means::Step,
+    n: int,
+    input: Plan,
+    names: Seq<Text>,
+    time: Text,
+    g: Grid,
+) -> bool {
     &&& s.name == decimal((n + 1) as nat)
     &&& says_plan(input.formal(), *s.input)
-    &&& s.by == names.map_values(|f: Text| field(by_column(f)))
+    &&& s.by == key_of_step(names, time, g)
     &&& s.condition is None
     &&& s.times == means::Choice::Set(1nat)
     &&& s.within is None
@@ -87,12 +101,47 @@ pub open spec fn reads_only<T: Word>(j: formal::Json, c: means::Choice<T>) -> bo
     form::option::<T>(j) matches Some(d) ==> d == c
 }
 
+/// What a missing part of a key does: with no `group-by` there is none that may miss.
+pub open spec fn missing_as(keyed: bool) -> means::Choice<MissingKey> {
+    if keyed {
+        open_of("missing_key"@, seq![MissingKey::Drop, MissingKey::Same])
+    } else {
+        means::Choice::Set(MissingKey::Same)
+    }
+}
+
+/// The limit of the `sequence` as it is read: the `timespan`, and where the grid is one of months,
+/// whose parts can be longer than that, the longest time where time frames lie on it.
+pub open spec fn reach(span: int, g: Grid) -> means::Choice<int> {
+    match g {
+        Grid::Length(_) => means::Choice::Set(span),
+        Grid::Months(_) => open_of("time_frame"@, seq![span, i64::MAX as int]),
+    }
+}
+
+/// The one of them that the product has.
+pub open spec fn far(e: Env, span: int, g: Grid) -> int {
+    if g is Months && on_a_grid(e) {
+        i64::MAX as int
+    } else {
+        span
+    }
+}
+
+/// And that is what is taken of it.
+pub proof fn lemma_reach(e: Env, span: int, g: Grid)
+    ensures
+        opentide_semantics::env::taken(e, reach(span, g)) == far(e, span, g),
+{
+}
+
 /// Whether a draft is of the `sequence` that a correlation looks for events with.
 pub open spec fn is_looked_for(
     p: means::Plan,
     steps: Seq<Step>,
     time: Text,
     within: int,
+    g: Grid,
     keyed: bool,
     ordered: bool,
 ) -> bool {
@@ -125,16 +174,12 @@ pub open spec fn is_looked_for(
         } else {
             means::Choice::Set(StepTies::Together)
         }
-        &&& longest == Some(means::Choice::Set(within))
+        &&& longest == Some(reach(within, g))
         &&& edge == Some(open_of("edge"@, seq![Edge::Stays, Edge::Splits]))
         &&& until is None
         &&& settled is None
-        &&& pick == open_of("occurrences"@, seq![PickKind::Every, PickKind::One])
-        &&& missing == if keyed {
-            Some(open_of("missing_key"@, seq![MissingKey::Drop, MissingKey::Same]))
-        } else {
-            None
-        }
+        &&& pick == means::Choice::Set(PickKind::Every)
+        &&& missing == Some(missing_as(keyed))
         &&& list == means::Choice::Set(ListKey::Whole)
     }
 }
@@ -146,6 +191,8 @@ pub proof fn lemma_step(
     input: Plan,
     terms: Seq<Term>,
     names: Seq<Text>,
+    time: Text,
+    longest: Grid,
     n: int,
     s: means::Step,
 )
@@ -158,14 +205,15 @@ pub proof fn lemma_step(
             ],
         ),
         name == decimal((n + 1) as nat),
-        terms.len() == names.len(),
+        terms.len() == names.len() + 1,
         forall|j: int, x: means::Term|
-            0 <= j < terms.len() && #[trigger] says_term(terms[j].formal(), x) ==> x == field(
+            0 <= j < names.len() && #[trigger] says_term(terms[j].formal(), x) ==> x == field(
                 by_column(names[j]),
             ),
+        super::frame::is_term(terms[names.len() as int].formal(), step_frame(time, longest)),
         says_step(step.formal(), s),
     ensures
-        is_step(s, n, input, names),
+        is_step(s, n, input, names, time, longest),
 {
     reveal_strlit("name");
     reveal_strlit("input");
@@ -199,10 +247,9 @@ pub proof fn lemma_step(
     assert(get(j, "ties"@) == member(of, "ties"@));
     let all = crate::made::each(terms)->List_0;
     assert(terms_say(crate::made::each(terms), s.by));
-    assert(s.by =~= names.map_values(|f: Text| field(by_column(f)))) by {
-        assert forall|i: int| 0 <= i < s.by.len() implies #[trigger] s.by[i] == field(
-            by_column(names[i]),
-        ) by {
+    let keys = key_of_step(names, time, longest);
+    assert(s.by =~= keys) by {
+        assert forall|i: int| 0 <= i < s.by.len() implies #[trigger] s.by[i] == keys[i] by {
             assert(all[i] == terms[i].formal());
             assert(says_term(all[i], s.by[i]));
         }
@@ -559,7 +606,9 @@ pub proof fn lemma_looked_for(
     p: means::Plan,
     steps: Seq<Step>,
     order: Order,
-    longest: Duration,
+    longest: formal::Json,
+    span: int,
+    g: Grid,
     of: Seq<formal::Json>,
     missing: Option<formal::Json>,
     in_order: Option<formal::Json>,
@@ -573,7 +622,10 @@ pub proof fn lemma_looked_for(
         has_members(j, of, missing, in_order, Some(reuse)),
         of[0] == crate::made::each(steps),
         of[1] == order.formal(),
-        of[4] == longest.formal(),
+        of[4] == longest,
+        !(longest is Null),
+        forall|c: means::Choice<int>| #[trigger]
+            form::lasting(longest) == Some(c) ==> c == reach(span, g),
         order.0@.len() == 1,
         forall|x: means::Term| #[trigger] says_term(order.0@[0].0.formal(), x) ==> x == field(time),
         order.0@[0].1.formal() == Dir::Asc.formal(),
@@ -585,18 +637,9 @@ pub proof fn lemma_looked_for(
                 means::Choice::Set(StepTies::Together)
             },
         ),
-        reads_only::<PickKind>(
-            of[3],
-            open_of("occurrences"@, seq![PickKind::Every, PickKind::One]),
-        ),
+        reads_only::<PickKind>(of[3], means::Choice::Set(PickKind::Every)),
         reads_only::<Edge>(of[5], open_of("edge"@, seq![Edge::Stays, Edge::Splits])),
-        match missing {
-            Some(m) => keyed && reads_only::<MissingKey>(
-                m,
-                open_of("missing_key"@, seq![MissingKey::Drop, MissingKey::Same]),
-            ),
-            None => !keyed,
-        },
+        missing matches Some(m) && reads_only::<MissingKey>(m, missing_as(keyed)),
         match in_order {
             Some(v) => !ordered && reads_only::<bool>(v, means::Choice::Set(false)),
             None => ordered,
@@ -610,10 +653,10 @@ pub proof fn lemma_looked_for(
             },
         ),
     ensures
-        is_looked_for(p, steps, time, longest.0 as int, keyed, ordered),
+        is_looked_for(p, steps, time, span, g, keyed, ordered),
 {
     lemma_sequence_says(j, p);
-    if let means::Plan::Sequence { steps: made, order: by, within: span, .. } = p {
+    if let means::Plan::Sequence { steps: made, order: by, within: limit, .. } = p {
         assert(steps_say(of[0], made));
         let all = of[0]->List_0;
         assert forall|i: int| 0 <= i < made.len() implies says_step(
@@ -626,7 +669,7 @@ pub proof fn lemma_looked_for(
         let keys = by->Set_0;
         lemma_order_key(order.0@[0], keys[0]);
         Dir::Asc.lemma_reads();
-        lemma_lasting(longest, span->0);
+        assert(form::lasting(longest) == Some(limit->0));
         assert(!(of[4] is Null));
     }
 }

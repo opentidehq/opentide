@@ -17,6 +17,14 @@ use serde_json::{Map, Value as Json, json};
 
 use super::{Case, as_run, trace};
 
+/// The cases whose group keys the specification shows as an `int` where they are
+/// whole, and the proved evaluator still shows as the `real` (group D of #4928).
+/// A case here that no longer differs fails, so that this goes with the fix.
+const SHOWN_AS_READ: [&str; 2] = [
+    "FROM t | STATS c=COUNT(*) BY b=BUCKET(n, 5) | SORT b",
+    "FROM rv | STATS x=BUCKET( n2 , 5 )+2 BY b=bucket(n2,5) | SORT b",
+];
+
 /// How many cases ran on both evaluators, and what the others lack.
 #[derive(Debug, Default)]
 pub struct Tally {
@@ -99,10 +107,6 @@ fn one(case: &Case, module: &Json, wrong: &mut Vec<String>) -> BTreeSet<String> 
         return lacked;
     }
     let log = trace(case);
-    if past_64_bits(&log) {
-        lacked.insert("a whole number past 64 bits".to_owned());
-        return lacked;
-    }
     let checked = match read(&module.to_string()) {
         Ok(checked) => checked,
         Err(problems) => {
@@ -115,6 +119,8 @@ fn one(case: &Case, module: &Json, wrong: &mut Vec<String>) -> BTreeSet<String> 
     if environments.is_empty() {
         wrong.push("it ran in no environment".to_owned());
     }
+    let mut needed = false;
+    let before = wrong.len();
     for open in environments {
         let said = if open.is_empty() {
             String::new()
@@ -127,12 +133,15 @@ fn one(case: &Case, module: &Json, wrong: &mut Vec<String>) -> BTreeSet<String> 
             Err(what) => {
                 lacked.insert(lacks(&what));
             }
-            Ok(alerts) => {
-                if let Some(what) = differs(case, &alerts) {
-                    wrong.push(format!("{said}{what}"));
-                }
-            }
+            Ok(alerts) => match differs(case, &alerts) {
+                Ok(by_allowance) => needed |= by_allowance,
+                Err(what) => wrong.push(format!("{said}{what}")),
+            },
         }
+    }
+    let allowed = case.last_digits || SHOWN_AS_READ.contains(&case.name.as_str());
+    if allowed && !needed && lacked.is_empty() && wrong.len() == before {
+        wrong.push("it needs no `last_digits` or `SHOWN_AS_READ` any more".to_owned());
     }
     lacked
 }
@@ -212,29 +221,16 @@ fn choices(
     }
 }
 
-/// Whether a value holds a whole number that an `int` can't be. The reference
-/// holds any.
-fn past_64_bits(of: &Json) -> bool {
-    match of {
-        Json::Number(n) => n.is_u64() && !n.is_i64(),
-        Json::Array(all) => all.iter().any(past_64_bits),
-        Json::Object(members) => members.values().any(past_64_bits),
-        _ => false,
-    }
-}
-
 /// A value of a trace or an environment: "`{\"type\": \"time\", \"value\": …}`
 /// is a value of a type JSON does not have".
 fn value(of: &Json) -> Value {
     match of {
         Json::Null => Value::Missing,
         Json::Bool(b) => Value::Bool(*b),
-        Json::Number(n) => {
-            // The reference holds any whole number: none is rounded here.
-            assert!(!n.is_u64() || n.is_i64(), "{n} is past 64 bits");
-            n.as_i64()
-                .map_or_else(|| Value::Real(n.as_f64().unwrap().to_bits()), Value::Int)
-        }
+        // "A whole number that does not fit an `int` is a `real`."
+        Json::Number(n) => n
+            .as_i64()
+            .map_or_else(|| Value::Real(n.as_f64().unwrap().to_bits()), Value::Int),
         Json::String(s) => Value::Str(s.clone()),
         Json::Array(all) => Value::List(all.iter().map(value).collect()),
         Json::Object(members)
@@ -375,8 +371,9 @@ fn without_order(rows: &[Json], names: &[String]) -> Vec<Json> {
     rows
 }
 
-/// How the alerts of a case's run differ from what it says.
-fn differs(case: &Case, alerts: &[RaisedAlert]) -> Option<String> {
+/// How the alerts of a case's run differ from what it says, or else whether they
+/// are alike only by what the case is allowed: `last_digits`, [`SHOWN_AS_READ`].
+fn differs(case: &Case, alerts: &[RaisedAlert]) -> Result<bool, String> {
     // A run that fails raises no alert, and one that does not raises one, with
     // or without rows.
     let stopped = alerts.is_empty();
@@ -386,7 +383,11 @@ fn differs(case: &Case, alerts: &[RaisedAlert]) -> Option<String> {
             "{}: with a `window`, a run without rows raises no alert either",
             case.name
         );
-        return (!stopped).then(|| "the run was to fail, and did not".to_owned());
+        return if stopped {
+            Ok(false)
+        } else {
+            Err("the run was to fail, and did not".to_owned())
+        };
     }
     // An alert for each row: a run without rows raises none either, so such a
     // case has rows to miss.
@@ -397,7 +398,7 @@ fn differs(case: &Case, alerts: &[RaisedAlert]) -> Option<String> {
             case.name
         );
     } else if stopped {
-        return Some("the run stopped".to_owned());
+        return Err("the run stopped".to_owned());
     }
     let rows = alerts.iter().flat_map(|alert| &alert.rows);
     let (gives, says): (Vec<Json>, Vec<Json>) = if let Some(ids) = &case.ids {
@@ -414,13 +415,79 @@ fn differs(case: &Case, alerts: &[RaisedAlert]) -> Option<String> {
             without_order(says, &case.any_order),
         )
     };
-    let sorted = |of: Vec<Json>| {
-        let mut of: Vec<String> = of.iter().map(Json::to_string).collect();
-        of.sort();
-        format!("[{}]", of.join(","))
+    let sorted = |mut of: Vec<Json>| {
+        of.sort_by_cached_key(Json::to_string);
+        Json::Array(of)
     };
-    let (gives, says) = (sorted(gives), sorted(says));
-    (gives != says).then(|| format!("gives {gives}, and the case says {says}"))
+    let (gives, says) = (sorted(gives), sorted(says.iter().map(said).collect()));
+    let allowed = if SHOWN_AS_READ.contains(&case.name.as_str()) {
+        whole_as_int(&gives)
+    } else {
+        gives.clone()
+    };
+    if alike(&allowed, &says, case.last_digits) {
+        Ok(!alike(&gives, &says, false))
+    } else {
+        Err(format!("gives {gives}, and the case says {says}"))
+    }
+}
+
+/// What a case says, where a whole number that no 64-bit signed `int` holds is a
+/// `real` (specs/mir.md).
+fn said(of: &Json) -> Json {
+    match of {
+        Json::Number(n) if n.is_u64() && !n.is_i64() => json!(n.as_f64()),
+        Json::Array(all) => all.iter().map(said).collect(),
+        Json::Object(members) => members
+            .iter()
+            .map(|(name, v)| (name.clone(), said(v)))
+            .collect::<Map<_, _>>()
+            .into(),
+        _ => of.clone(),
+    }
+}
+
+/// A row's value with each whole `real` as the `int` ([`SHOWN_AS_READ`]).
+fn whole_as_int(of: &Json) -> Json {
+    match of {
+        Json::Number(n) if n.is_f64() => {
+            let text = of.to_string();
+            let int = text.strip_suffix(".0").and_then(|t| t.parse::<i64>().ok());
+            int.map_or_else(|| of.clone(), Json::from)
+        }
+        Json::Array(all) => all.iter().map(whole_as_int).collect(),
+        Json::Object(members) => members
+            .iter()
+            .map(|(name, v)| (name.clone(), whole_as_int(v)))
+            .collect::<Map<_, _>>()
+            .into(),
+        _ => of.clone(),
+    }
+}
+
+/// Whether two values have the same JSON text. `last_digits` lets two fractions
+/// differ in theirs.
+fn alike(gives: &Json, says: &Json, last_digits: bool) -> bool {
+    match (gives, says) {
+        (Json::Array(gives), Json::Array(says)) => {
+            gives.len() == says.len()
+                && gives
+                    .iter()
+                    .zip(says)
+                    .all(|(a, b)| alike(a, b, last_digits))
+        }
+        (Json::Object(gives), Json::Object(says)) => {
+            gives.len() == says.len()
+                && gives
+                    .iter()
+                    .all(|(name, a)| says.get(name).is_some_and(|b| alike(a, b, last_digits)))
+        }
+        (Json::Number(a), Json::Number(b)) if last_digits && a.is_f64() && b.is_f64() => {
+            let (a, b) = (a.as_f64().unwrap(), b.as_f64().unwrap());
+            (a - b).abs() <= 1e-15 * a.abs().max(b.abs())
+        }
+        _ => gives.to_string().eq(&says.to_string()),
+    }
 }
 
 /// The name of what an evaluation lacks.

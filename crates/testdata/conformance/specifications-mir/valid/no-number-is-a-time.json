@@ -1,0 +1,30 @@
+{
+  "about": "in a test no number converts to a time, and no time or duration to a number",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          ["number_as_time", {"bool": {"test": {"const": 1}, "op": "eq", "values": [{"const": "2026-01-01T00:00:00Z"}], "missing": "unknown", "as": "time"}}],
+          [
+            "duration_as_time",
+            {"bool": {"test": {"const": "1h", "type": "duration"}, "op": "eq", "values": [{"const": "1h"}], "missing": "unknown", "as": "time"}}
+          ],
+          [
+            "time_as_number",
+            {"bool": {"test": {"const": "2026-01-01T00:00:00Z", "type": "time"}, "op": "gt", "values": [{"const": 1}], "missing": false, "as": "number"}}
+          ],
+          ["duration_as_number", {"bool": {"test": {"const": "1h", "type": "duration"}, "op": "gt", "values": [{"const": 1}], "missing": true, "as": "number"}}]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}}]},
+  "expect": [{"rows": [{"events": ["a"], "columns": {"time_as_number": false, "duration_as_number": true}}]}]
+}

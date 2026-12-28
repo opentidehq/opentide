@@ -1173,27 +1173,28 @@ proof fn lemma_times_zero(v: Value)
         ) is Some),
 {
     let zero = Value::Int(0);
+    let product = arithmetic(Operation::Multiply, v, zero);
     assert(one(zero) == zero);
     assert(operand(zero) == Some(zero));
     lemma_one_is_settled(v);
     lemma_two_to_positive(1074);
     let t = two_to(1074) as int;
-    assert(1 * 1 == 1);
     if let Value::Str(s) = one(v) {
         assert(number(v) == opentide_semantics::text::read_number(s));
     }
     match operand(v) {
         Some(a) => {
             let (n, d) = opentide_semantics::number::fraction(a);
-            assert(n * 0 == 0);
+            assert(n * 0 == 0 && d * 1 == d);
             match a {
                 Value::Int(x) => {
                     assert(x * 0 == 0);
+                    assert(product == zero);
                 },
                 Value::Real(bits) => {
                     assert(d == t);
-                    assert(d * 1 == d);
                     lemma_nought_real(d);
+                    assert(product == Value::Real(0));
                 },
                 Value::Duration(x) => {
                     assert(opentide_semantics::number::rounded(
@@ -1203,11 +1204,17 @@ proof fn lemma_times_zero(v: Value)
                     ) == 0) by {
                         assert(x * 0 == 0);
                     }
+                    assert(product == Value::Duration(0));
+                },
+                Value::Time(_) => {
+                    assert(product is Missing);
                 },
                 _ => {},
             }
         },
-        None => {},
+        None => {
+            assert(product is Missing);
+        },
     }
 }
 

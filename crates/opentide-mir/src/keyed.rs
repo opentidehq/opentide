@@ -8,11 +8,15 @@ use opentide_semantics::keys::{
     self as formal, KeyedBy, RowKey, as_keys, choices, different_keys, lacks, product,
 };
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::value::two_to;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Value as Means, key};
 use opentide_semantics::words::{ListKey, MissingKey};
 
 #[cfg(verus_keep_ghost)]
 use crate::key_order::{lemma_whole, whole};
+#[cfg(verus_keep_ghost)]
+use crate::rules::lemma_two_to;
 use crate::sorted_keys::place_of;
 #[cfg(verus_keep_ghost)]
 use crate::sorted_keys::{Keys, lemma_alone, lemma_more_sorted, sorts};
@@ -316,6 +320,24 @@ pub(crate) fn same_keys(a: &Vec<Value>, b: &Vec<Value>) -> bool {
     if a.len() != b.len() {
         proof! { assert(x.len() != y.len()); }
         return false;
+    }
+    // One whole number each is what a key mostly is, and a `sequence` asks
+    // this of every pair of rows.
+    if a.len() == 1 {
+        if let (Value::Int(m), Value::Int(n)) = (&a[0], &b[0]) {
+            proof! {
+                assert(x[0] == key(value_of(a@[0])));
+                assert(y[0] == key(value_of(b@[0])));
+                lemma_two_to(1074, 0);
+                let unit = two_to(1074) as int;
+                assert((*m as int) * unit == (*n as int) * unit <==> m == n) by (nonlinear_arith)
+                    requires unit > 0;
+                if m == n {
+                    assert(x =~= y);
+                }
+            }
+            return *m == *n;
+        }
     }
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(

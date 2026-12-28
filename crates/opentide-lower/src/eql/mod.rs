@@ -514,7 +514,7 @@ impl Work<'_, '_> {
     /// The order of events, or the same from the latest.
     // unproved(pending #5241)
     fn towards(&self, latest: bool) -> Order {
-        let mut order = self.order();
+        let mut order = self.ordered(Place::First);
         for (_, dir, place) in &mut order.0 {
             *dir = towards(latest).into();
             *place = if latest { Place::Last } else { Place::First }.into();

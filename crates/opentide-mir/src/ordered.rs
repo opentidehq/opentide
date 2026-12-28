@@ -209,7 +209,7 @@ fn stood(
                 made,
                 #[trigger] each_one(f, s)(i as int),
             ) by {
-                let own = s.on(n as nat, record_of(table@[n as int].row));
+                let own = s.on(n as nat, record_of(*table@[n as int].row));
                 assert(is_here(*w, on, f, own));
                 assert(agrees(*w, given, place_of(ordering(f, ordering_of(*order)), own)));
             }

@@ -21,9 +21,10 @@ use crate::falco;
 use crate::form::{From, Json, Op, Plan, Predicate, Term, Unknown, Value as _};
 use crate::form::{copy, list, object, text};
 use crate::index::{Val, any_of, equal, negated, pure, test};
-use crate::kuery::{self, Mapped, beyond, literal, mapped, words};
+use crate::kuery::{self, Mapped, literal, mapped, words};
 use crate::lucene;
 use crate::session::Lowered;
+use crate::texts::number::is_past;
 use crate::words::{Case, Truth, Wildcards};
 
 /// The module `lowered` of an Elastic rule's query with its exclusions: each entry, and
@@ -255,7 +256,7 @@ impl Clauses {
         let says = value.to_text();
         let quoted = value.as_str().is_some();
         let typed = |ty: Ty| {
-            if matches!(ty, Ty::Int | Ty::Long) && beyond(&says) {
+            if matches!(ty, Ty::Int | Ty::Long) && is_past(&says) {
                 // No whole number is.
                 return Predicate::literal(Truth::False);
             }

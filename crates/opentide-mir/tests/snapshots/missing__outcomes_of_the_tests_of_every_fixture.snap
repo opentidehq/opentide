@@ -12,6 +12,10 @@ apply main[0, 0, 0, 1]: goes
 apply main[0, 1, 0, 1, 0]: goes
 apply main[0, 1, 0, 1, 1]: goes
 both-missing main[1]: depends
+both-missing-and-an-empty-list main[1, 0]: of no filter
+both-missing-and-an-empty-list main[2, 0]: of no filter
+both-missing-and-an-empty-list main[3, 0]: of no filter
+both-missing-and-an-empty-list main[4, 0]: of no filter
 case-and-glob main[1, 0]: depends
 case-and-glob main[1, 1]: depends
 case-simple-full main[1]: goes
@@ -26,7 +30,10 @@ exclusion-on-a-forbidden-step main[0, 0, 0, 1]: goes
 exclusion-on-a-forbidden-step main[0, 1, 0, 0, 1, 0, 0]: stays
 exclusion-on-a-forbidden-step main[0, 1, 0, 1]: goes
 failed-run-raises-nothing main[1]: goes
+fails-before-false main[1, 0]: goes
 fails-beside-false main[1, 1]: goes
+fails-beside-true main[1, 1]: stays
+first-of-tied-rows-is-one-row main[1, 0]: of no filter
 functions-lists main[4, 1]: of no filter
 functions-more main[16, 0, 1]: of no filter
 glob-of-like main[1]: goes
@@ -37,11 +44,33 @@ list-no-value main[1]: stays
 list-of-one-from-a-function main[0, 1]: goes
 list-single main[1]: goes
 list-some-value-is-not main[1]: goes
+lists-of-one-inside-a-list main[1, 0]: of no filter
+lists-of-one-inside-a-list main[2, 0]: of no filter
+lists-of-one-inside-a-list main[3, 0]: of no filter
+lists-of-one-inside-a-list main[4, 0]: of no filter
 lookup-all-matches main[1, 0, 1]: goes
+maps-and-lists-as-text main[3, 0]: of no filter
+maps-and-lists-as-text main[4, 0]: of no filter
+maps-and-lists-as-text main[5, 0]: of no filter
+maps-and-lists-as-text main[6, 0]: of no filter
 missing-ne-dropped main[1]: goes
 missing-ne-kept main[1]: stays
 missing-not-settled main[1, 0, 0]: stays
 missing-not-three-valued main[1, 0]: goes
+no-number-is-a-time main[1, 0]: of no filter
+no-number-is-a-time main[2, 0]: of no filter
+no-number-is-a-time main[3, 0]: of no filter
+no-number-is-a-time main[4, 0]: of no filter
+nothing-to-compare main[1, 0]: of no filter
+nothing-to-compare main[2, 0]: of no filter
+nothing-to-compare main[3, 0]: of no filter
+nothing-to-compare main[4, 0]: of no filter
+nothing-to-compare main[5, 0]: of no filter
+numbers-stay-exact main[1, 0]: of no filter
+numbers-stay-exact main[2, 0]: of no filter
+numbers-stay-exact main[4, 0]: of no filter
+open-any-duration main[0, 0, 0, 1]: goes
+open-any-duration main[0, 1, 0, 1]: goes
 open-value main[0, 1, 0]: depends
 open-value main[0, 1, 1]: depends
 own-columns main[0, 0, 0, 1]: goes
@@ -68,17 +97,29 @@ sequence-any-order main[0, 0, 0, 1]: goes
 sequence-any-order main[0, 1, 0, 1]: goes
 sequence-every main[0, 0, 0, 1]: goes
 sequence-every main[0, 1, 0, 1]: goes
+sequence-first-and-last-by-order main[0, 0, 0, 1]: goes
+sequence-first-and-last-by-order main[0, 1, 0, 1]: goes
 sequence-forbidden-between main[0, 0, 0, 1]: goes
 sequence-forbidden-between main[0, 1, 0, 1]: goes
 sequence-forbidden-between main[0, 2, 0, 1]: goes
 sequence-forbidden-ties-apart main[0, 0, 0, 1]: goes
 sequence-forbidden-ties-apart main[0, 1, 0, 1]: goes
+sequence-forbidden-ties-pick-first main[0, 0, 0, 1]: goes
+sequence-forbidden-ties-pick-first main[0, 1, 0, 1]: goes
+sequence-forbidden-ties-pick-first main[0, 2, 0, 1]: goes
+sequence-forbidden-ties-pick-last main[0, 0, 0, 1]: goes
+sequence-forbidden-ties-pick-last main[0, 1, 0, 1]: goes
+sequence-forbidden-ties-pick-last main[0, 2, 0, 1]: goes
 sequence-forbidden-ties-together main[0, 0, 0, 1]: goes
 sequence-forbidden-ties-together main[0, 1, 0, 1]: goes
 sequence-key-each main[0, 0, 0, 1]: goes
 sequence-key-each main[0, 1, 0, 1]: goes
 sequence-pending main[0, 0, 0, 1]: goes
 sequence-pending main[0, 1, 0, 1]: goes
+sequence-pending-forbidden-between main[0, 0, 0, 1]: goes
+sequence-pending-forbidden-between main[0, 1, 0, 1]: goes
+sequence-pending-forbidden-between main[0, 2, 0, 1]: goes
+sequence-pending-forbidden-between main[0, 3, 0, 1]: goes
 sequence-pending-forbidden-last main[0, 0, 0, 1]: goes
 sequence-pending-forbidden-last main[0, 1, 0, 1]: goes
 sequence-pending-ruled-out main[0, 0, 0, 1]: goes
@@ -96,18 +137,29 @@ sequence-step-within main[0, 0, 0, 1]: goes
 sequence-step-within main[0, 1, 0, 1]: goes
 sequence-step-within-once main[0, 0, 0, 1]: goes
 sequence-step-within-once main[0, 1, 0, 1]: goes
+sequence-tie-broken-by-the-trace main[0, 0, 0, 1]: goes
+sequence-tie-broken-by-the-trace main[0, 1, 0, 1]: goes
 sequence-ties-apart main[0, 0, 0, 1]: goes
 sequence-ties-apart main[0, 1, 0, 1]: goes
 sequence-ties-together main[0, 0, 0, 1]: goes
 sequence-ties-together main[0, 1, 0, 1]: goes
+sequence-times-in-any-order main[0, 0, 0, 1]: goes
+sequence-times-in-any-order main[0, 1, 0, 1]: goes
 sequence-until-closed main[0, 0, 0, 1]: goes
 sequence-until-closed main[0, 1, 0, 1]: goes
 sequence-until-closed main[0, 3, 1]: goes
 sequence-until-open main[0, 0, 0, 1]: goes
 sequence-until-open main[0, 1, 0, 1]: goes
 sequence-until-open main[0, 3, 1]: goes
+sequence-where-reads-the-last-of-times main[0, 0, 0, 1]: goes
+sequence-where-reads-the-last-of-times main[0, 1, 0, 1]: goes
+sequence-where-reads-the-last-of-times main[0, 1, 1]: of no filter
+sequence-within-of-numbers main[0, 0, 0, 1]: goes
+sequence-within-of-numbers main[0, 1, 0, 1]: goes
 session-counted-from-the-last main[0, 4]: of no filter
 session-ends main[0, 4]: of no filter
+sum-of-nothing main[1, 0]: of no filter
+sum-of-nothing main[2, 0]: of no filter
 text-operators-as-auto main[1, 0]: of no filter
 text-operators-as-auto main[2, 0]: of no filter
 text-operators-on-a-number main[1, 0]: of no filter
@@ -123,6 +175,7 @@ text-operators-on-a-number main[7, 0, 3]: of no filter
 text-operators-on-a-number main[7, 0, 4]: of no filter
 text-operators-on-a-number main[7, 0, 5]: of no filter
 text-operators-on-a-number main[8, 0]: of no filter
+time-casts-are-exact main[6, 0]: of no filter
 types-differ main[1, 0]: depends
 types-differ main[1, 1]: depends
 undecided-does-not-matter main[1]: goes

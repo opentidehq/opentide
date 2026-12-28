@@ -11,6 +11,7 @@
 //! | `search` | a condition over the search identifiers |
 //! | `detection` | a rule with its filters, and a file of such rules |
 //! | `names` | which rule a correlation names, and which rules nobody names |
+//! | `once` | a correlation that names a rule twice, as one that names it once |
 //! | `rules` | a file with correlations: a plan for each rule |
 //! | `correlation` | counts and sequences of the events of other rules |
 //!
@@ -41,6 +42,7 @@ pub mod meaning;
 pub mod modifier;
 mod names;
 mod notes;
+mod once;
 mod other;
 mod rules;
 mod search;
@@ -121,7 +123,7 @@ pub fn lower(source: &str, context: &Context<'_>) -> Result<Lowered, Refused> {
     for document in &own.documents {
         tell_document(&mut session, document);
     }
-    rules::file(session, regexes(context.dialect), &own, &others)
+    rules::file(session, regexes(context.dialect), own, others)
 }
 
 /// Whose regular expressions a dialect has: "The supported flavor is PCRE", and HarfangLab's

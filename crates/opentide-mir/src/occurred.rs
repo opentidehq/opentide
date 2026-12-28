@@ -260,7 +260,7 @@ fn rows_of_step<'a>(h: &Hunt<'a>, found: &Vec<Met<'a>>, step: usize) -> Vec<&'a 
         if h.slots[h.wanted[i]].step == step {
             let of: &'a Entered = found[i].of;
             out.push(&of.line.row);
-            proof! { assert(records_of(out@) =~= was.push(record_of(of.line.row))); }
+            proof! { assert(records_of(out@) =~= was.push(record_of(*of.line.row))); }
         }
         i += 1;
     }
@@ -505,10 +505,7 @@ pub(crate) fn rows_of(
         proof! {
             assert(founds_of(all@)[i as int] == found_of(found@));
         }
-        out.push(Line {
-            row,
-            behind: events(found, budget)?,
-        });
+        out.push(Line::new(row, events(found, budget)?));
         i += 1;
     }
     proof! {

@@ -153,8 +153,8 @@ impl Work<'_, '_> {
         // Only a missing event at each end rules out such a sequence together, which
         // no forbidden step says.
         let ends = sequence.terms.last().is_some_and(|t| t.missing);
-        // Of `until`, Elasticsearch forgets the events before the last one of the first
-        // step that finds one.
+        // After a missing event, Elasticsearch forgets each `until` event that comes before
+        // the last event of the first step that finds one.
         (first_missing && (ends || sequence.until.is_some()))
             // A forbidden step reads the last row of a step of several, and the time
             // of its first is what a missing event before it is told apart by.

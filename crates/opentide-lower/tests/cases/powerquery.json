@@ -8585,5 +8585,41 @@
       }
     ],
     "quiet": true
+  },
+  {
+    "name": "the host fails on a regular expression that is not read",
+    "query": "b matches '\\\\p{Greek}+' or a = 'k'",
+    "covers": [
+      "operator::matches",
+      "operator::or"
+    ],
+    "says": "hand",
+    "source": "where the host has no answer the part beside it still finds the event: https://github.com/opentidehq/specifications/blob/main/specs/mir.md",
+    "events": [
+      {
+        "fields": {
+          "a": "k",
+          "b": "v"
+        }
+      },
+      {
+        "fields": {
+          "b": "v"
+        }
+      },
+      {
+        "fields": {
+          "a": "z"
+        }
+      }
+    ],
+    "environment": {
+      "boxes": {
+        "regex": "fails"
+      }
+    },
+    "ids": [
+      "a"
+    ]
   }
 ]

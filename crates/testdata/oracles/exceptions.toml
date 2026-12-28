@@ -180,7 +180,7 @@ short = ['fork (\(take 1\) )?\( (T|a|f\(1\)|dynamic\(\[1\]\)) \)', 'mv-apply a ,
 id = "kql-short-own-words"
 reason = "Harmless. Kusto.Language refuses a few words of an operator where that operator takes a column or an option's value, and ours reads a name there."
 ours = "accepts"
-short = ['mv-apply a (to typeof\(int\) )?, on on ', 'by a , declare with ', 'quote = (as|int)\)', 'characters = (as|by)$']
+short = ['mv-apply a (to typeof\(int\) )?, on on ', 'by a , declare with ']
 
 [[kql]]
 id = "kql-short-options-elsewhere"

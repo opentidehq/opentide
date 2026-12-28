@@ -10,25 +10,99 @@
 //! of a pipe (`stages`) are not proved yet (#5250). `docs/internal/proofs.md` lists
 //! what is trusted.
 
+#[cfg(verus_keep_ghost)]
+mod beside_told;
 pub mod column;
 pub mod compared;
+pub mod each;
+#[cfg(verus_keep_ghost)]
+mod each_first_told;
+#[cfg(verus_keep_ghost)]
+mod each_run_told;
+#[cfg(verus_keep_ghost)]
+mod each_told;
+#[cfg(verus_keep_ghost)]
+mod each_whole_told;
+pub mod extracted;
+#[cfg(verus_keep_ghost)]
+pub mod extracted_told;
 pub mod filter;
+#[cfg(verus_keep_ghost)]
+mod filtered_told;
+pub mod first;
+#[cfg(verus_keep_ghost)]
+pub mod given;
+#[cfg(verus_keep_ghost)]
+mod given_told;
 pub mod glyphs;
+pub mod grouped;
+#[cfg(verus_keep_ghost)]
+mod grouped_columns;
+#[cfg(verus_keep_ghost)]
+mod grouped_keys;
+#[cfg(verus_keep_ghost)]
+mod grouped_made;
+mod grouped_own;
+#[cfg(verus_keep_ghost)]
+mod grouped_rows;
+#[cfg(verus_keep_ghost)]
+mod grouped_runs;
+#[cfg(verus_keep_ghost)]
+mod grouped_shown;
+#[cfg(verus_keep_ghost)]
+mod grouped_sorted;
+#[cfg(verus_keep_ghost)]
+mod grouped_step;
+#[cfg(verus_keep_ghost)]
+pub mod grouped_told;
+#[cfg(verus_keep_ghost)]
+mod grouped_whole;
+pub mod later;
+#[cfg(verus_keep_ghost)]
+mod looked_told;
 pub mod lookup;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
+pub mod names;
+#[cfg(verus_keep_ghost)]
+mod names_told;
 pub mod numbers;
 pub mod patterns;
+#[cfg(verus_keep_ghost)]
+pub mod piped_told;
 pub mod place;
+#[cfg(verus_keep_ghost)]
+pub mod results;
+#[cfg(verus_keep_ghost)]
+mod search_told;
+pub mod select;
+#[cfg(verus_keep_ghost)]
+pub mod select_asked_told;
+#[cfg(verus_keep_ghost)]
+mod select_before_told;
+#[cfg(verus_keep_ghost)]
+pub mod select_each_told;
+#[cfg(verus_keep_ghost)]
+pub mod select_node_told;
+#[cfg(verus_keep_ghost)]
+pub mod select_rows_told;
+#[cfg(verus_keep_ghost)]
+pub mod select_sort_told;
+#[cfg(verus_keep_ghost)]
+pub mod select_told;
 mod stages;
+#[cfg(verus_keep_ghost)]
+mod stages_told;
+mod stated;
 pub mod texts;
 
 use std::sync::LazyLock;
 
 use opentide_core::ByteSpan;
-use opentide_exabeam::ast::{self, Expr, Part, Query};
+use opentide_exabeam::ast::{self, Part, Query};
 use opentide_exabeam::check::check;
 use opentide_exabeam::reading::{self, Says, part};
+use opentide_exabeam::statements::{Stage, stages};
 use opentide_exabeam::{Profile as Runs, SyntaxNode, syntax_tree};
 use opentide_parse::ast::AstNode;
 #[cfg(verus_keep_ghost)]
@@ -50,8 +124,10 @@ use opentide_semantics::value::{Record, Text};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use crate::form::Predicate;
+#[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Argument, Boxed, From, Keys, Limit, Order, Plan, Predicate, Term, Why};
+use crate::form::{Argument, Boxed, From, Keys, Limit, Order, Plan, Term, Why};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
     dressed, each, lemma_absent, lemma_dressed_plan, lemma_filter_from, lemma_keep_first,
@@ -69,13 +145,23 @@ use crate::words::{BoxRows, Clock, KeepTies, PastKeep};
 
 use column::Shown;
 #[cfg(verus_keep_ghost)]
+use given::{given, lemma_given_dressed, lemma_given_events};
+#[cfg(verus_keep_ghost)]
 use lookup::lists;
 use lookup::{Table, filled, tables};
 #[cfg(verus_keep_ghost)]
-use meaning::{Asked, looks_in};
+use meaning::{Asked, Named, looks_in};
+#[cfg(verus_keep_ghost)]
+use piped_told::{answers_search, lemma_answers, looked_at};
 #[cfg(verus_keep_ghost)]
 use place::declared;
 use place::{Lower, cuts};
+#[cfg(verus_keep_ghost)]
+use results::{Row, Setting};
+#[cfg(verus_keep_ghost)]
+use stages::{first_filter, searching};
+#[cfg(verus_keep_ghost)]
+use stages_told::apart;
 
 /// The events a query reads.
 #[verus_verify]
@@ -84,10 +170,13 @@ const SOURCE: &str = "events";
 #[verus_verify]
 const DEFAULT_ROWS: u32 = 3000;
 /// The rows a context table may have.
+#[verus_verify]
 const TABLE_ROWS: u32 = 100_000;
 /// The days a search with a pipe reads.
+#[verus_verify]
 const PIPE_DAYS: u32 = 7;
 /// The days a lookup in a context table reads.
+#[verus_verify]
 const TABLE_DAYS: u32 = 90;
 
 /// The profile, `data/catalogs/exabeam/mir/profile.toml`.
@@ -105,9 +194,9 @@ pub fn profile() -> Result<&'static Profile, &'static Wrong> {
 }
 
 /// A lowering of one query.
+#[verus_verify]
 struct Lowering<'q> {
     session: Session<'q>,
-    profile: &'static Profile,
     query: &'q str,
     /// The field of the `FOREACH` being lowered.
     each: Option<String>,
@@ -116,7 +205,7 @@ struct Lowering<'q> {
     /// The context tables read.
     tables: Vec<Table>,
     /// The sort that waits for a `keep`.
-    order: Option<stages::Sorted>,
+    order: Option<first::Sorted>,
     /// The name `AS` gave the result at hand, and where.
     named: Option<(String, ByteSpan)>,
     /// Whether the last statement states a `LIMIT`.
@@ -196,7 +285,6 @@ pub fn lower(query: &str, runs: Runs) -> Result<Lowered, Refused> {
     let file = ast::SourceFile::cast(tree).ok_or_else(|| unreadable(query, runs))?;
     let mut lowering = Lowering {
         session,
-        profile,
         query,
         each: None,
         shown: Shown::default(),
@@ -219,8 +307,101 @@ pub fn lower(query: &str, runs: Runs) -> Result<Lowered, Refused> {
             None => searched(lowering.session, query, runs, None, &[]),
         };
     }
-    let plan = lowering.file(&file, runs);
-    lowering.session.finish_boxing(plan)
+    if runs == Runs::Rule {
+        let plan = lowering.advanced_rule();
+        return lowering.session.finish_boxing(plan);
+    }
+    let (first, stages) = parts(&file);
+    piped(lowering, first.as_slice(), &stages)
+}
+
+/// The module of a search with more than a filter: the events, the filter that it
+/// begins with, where it has one, and its stages.
+///
+/// The tokenizers are those that the session was told of, for the filters of the
+/// query. What is proved is said of the runs in which no `FOREACH` meets a list inside a
+/// list (`piped_told::looked_at`).
+#[verus_spec(r =>
+    requires
+        lowering.session.cuts() == Map::<Text, Text>::empty() || declared(lowering.session.cuts()),
+        lowering.known() == results::as_events(),
+        lowering.each is None,
+        lowering.order is None,
+        !lowering.limited,
+        lowering.tables@.len() == 0,
+        lowering.session.named().len() == 0,
+        lowering.session.alone().len() == 0,
+        filter@.len() <= 1,
+    ensures
+        r matches Ok(it) ==> it.as_drafted && declared(lowering.session.cuts())
+            ==> declared(it.module@.tokenizers),
+        r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 ==> {
+            &&& it.module@.plans.dom().contains("main"@)
+            &&& answers_search(it.module@, lowering.query@, filter@, stages@)
+        },
+)]
+fn piped(
+    lowering: Lowering<'_>,
+    filter: &[(reading::Part, ByteSpan)],
+    stages: &[Stage],
+) -> Result<Lowered, Refused> {
+    let mut lowering = lowering;
+    let all = ByteSpan {
+        start: 0,
+        end: lowering.query.len(),
+    };
+    proof_decl! { let ghost start = lowering; }
+    let source = events();
+    proof_decl! { let ghost bare = source.formal(); }
+    let plan = source.at(lowering.session.place(all), lowering.session.via());
+    proof! {
+        let how = lowering.how(looked_at(first_filter(filter@), stages@));
+        lemma_given_events(bare, how);
+        lemma_given_dressed(plan.formal(), bare, how, Seq::empty(), |s: Setting, out: Seq<Row>| out == s.events);
+    }
+    if stages.len() > 1 {
+        lowering.session.bound(
+            "exabeam:pipe_days",
+            Limit::by(From::Engine, PIPE_DAYS),
+            "A search with a pipe reads at most 7 days.",
+        );
+    }
+    let plan = lowering.search(plan, filter, stages, all);
+    // `eased` calls a part `part::N`, which it does not promise: a part of the name
+    // of the query's own plan would hide it.
+    if lowering.session.has_plan("main") {
+        return Err(Refused::Long);
+    }
+    proof_decl! {
+        let ghost when = looked_at(first_filter(filter@), stages@);
+        let ghost (named, main, how) = (lowering.session.named(), plan.formal(), lowering.how(when));
+        let ghost cut = lowering.session.cuts();
+        let ghost by = choose|by: Seq<Named>| #[trigger] given(main, how, by, searching(filter@, stages@));
+        assert(apart(start.session.named()));
+        assert(lowering.session.alone() =~= Seq::<Text>::empty());
+    }
+    let r = lowering.session.finish_boxing(plan);
+    proof! {
+        if r is Ok && r->Ok_0.as_drafted {
+            let it = r->Ok_0;
+            assert(it.module@.tokenizers == cut);
+            if it.unread@.len() == 0 {
+                assert(it.module@.once =~= Set::<Text>::empty());
+                lemma_answers(it.module@, named, main, how, by, filter@, stages@);
+            }
+        }
+    }
+    r
+}
+
+/// The filter that a search begins with, where it does, and its stages.
+// unproved(library): it walks the parser's tree
+fn parts(file: &ast::SourceFile) -> (Option<(reading::Part, ByteSpan)>, Vec<Stage>) {
+    let first = file.filter().and_then(|filter| {
+        let at = span(filter.syntax());
+        filter.expr().map(|expr| (part(expr), at))
+    });
+    (first, stages(&file.queries().collect::<Vec<_>>()))
 }
 
 /// The module of a query that is one filter, whose words the session declares here
@@ -282,6 +463,7 @@ fn searched(
     let shown = Shown {
         names: Vec::new(),
         closed: false,
+        before: None,
     };
     let source = events();
     proof_decl! {
@@ -454,7 +636,7 @@ pub struct ExRuns(Runs);
 /// What a filter is asked of where a module reads a row of the events: a filter
 /// that is the whole query has no `FOREACH` around it and no statement before it.
 pub open spec fn asked_of(w: World, query: Text, row: Record) -> Asked {
-    Asked { env: w.env, query, row, each: None, shown: Seq::empty(), closed: false }
+    Asked { env: w.env, query, row, each: None, shown: Seq::empty(), closed: false, before: None }
 }
 
 /// Whether a query that is this filter finds a row; with none, as an empty
@@ -521,7 +703,7 @@ pub open spec fn keeps(
 }
 
 /// A source of the events.
-spec fn of_events(p: means::Plan) -> bool {
+pub open spec fn of_events(p: means::Plan) -> bool {
     p matches means::Plan::Source { names, clock, window } && names == seq!["events"@] && clock
         == means::Choice::Set(Clock::Time) && window is Run
 }
@@ -937,25 +1119,8 @@ fn alone(file: &ast::SourceFile) -> Option<ast::Filter> {
 }
 
 impl Lowering<'_> {
-    fn text(&self, at: ByteSpan) -> &str {
-        self.query.get(at.start..at.end).unwrap_or_default()
-    }
-
     fn placed_plan(&self, plan: Plan, at: ByteSpan) -> Plan {
         plan.at(self.session.place(at), self.session.via())
-    }
-
-    /// The predicate of a filter in a statement.
-    fn meets(&mut self, expr: Expr) -> Predicate {
-        let of = part(expr);
-        tables(&of, &mut self.tables);
-        let lower = Lower {
-            s: &self.session,
-            query: self.query,
-            each: self.each.as_deref(),
-            shown: &self.shown,
-        };
-        lower.part(&of, 0, None)
     }
 
     /// What the tree says it has of connectives and stages, and the words of this
@@ -982,60 +1147,39 @@ impl Lowering<'_> {
         }
     }
 
-    /// A query with more than a filter.
-    fn file(&mut self, file: &ast::SourceFile, runs: Runs) -> Plan {
+    /// A rule's query that is more than a filter, which no rule's is: the advanced
+    /// form is search's.
+    fn advanced_rule(&self) -> Plan {
         let all = ByteSpan::new(0, self.query.len());
-        let mut plan = self.placed_plan(events(), all);
-        if runs == Runs::Rule {
-            // A rule's query is a filter: the advanced form is search's.
-            let written = Term::text(self.query);
-            let of = Boxed::new(
-                "advanced search",
-                Why::Unsupported,
-                vec![Argument::Of(written)],
-            );
-            let boxed = Plan::boxed(of, vec![plan], BoxRows::Any);
-            return self.placed_plan(boxed, all);
-        }
-        let top = file.filter();
-        if let Some(filter) = &top
-            && let Some(expr) = filter.expr()
-        {
-            let at = span(filter.syntax());
-            let meets = self.meets(expr);
-            let filtered = plan.filter(meets);
-            plan = self.placed_plan(filtered, at);
-        }
-        let queries: Vec<Query> = file.queries().collect();
-        if queries.len() > 1 {
-            self.session.bound(
-                "exabeam:pipe_days",
-                Limit::by(From::Engine, PIPE_DAYS),
-                "A search with a pipe reads at most 7 days.",
-            );
-        }
-        plan = self.statements(plan, &queries, top.is_some());
-        if let Some((_, named)) = self.named.take() {
-            self.session.leave_out(named, "no FROM reads the name");
-        }
-        self.table_bounds();
-        for table in std::mem::take(&mut self.tables) {
-            let filtered = plan
-                .filter(filled(&self.session, &table))
-                .from(From::Engine);
-            plan = self.placed_plan(filtered, table.at);
-        }
-        if !self.limited {
-            let rows = Limit::by(From::Default, DEFAULT_ROWS);
-            let kept = self.kept(plan, rows, Keys::None);
-            plan = self.placed_plan(kept, all);
-        }
-        self.forget_order();
-        plan
+        let plan = self.placed_plan(events(), all);
+        let written = Term::text(self.query);
+        let of = Boxed::new(
+            "advanced search",
+            Why::Unsupported,
+            vec![Argument::Of(written)],
+        );
+        let boxed = Plan::boxed(of, vec![plan], BoxRows::Any);
+        self.placed_plan(boxed, all)
     }
+}
 
+#[verus_verify]
+impl Lowering<'_> {
     /// What a query that looks in a context table may read.
-    // unproved(no-decision): it tells the session two limits where a table is read
+    #[verus_spec(
+        ensures
+            final(self).session.named() == old(self).session.named(),
+            final(self).session.alone() == old(self).session.alone(),
+            final(self).session.cuts() == old(self).session.cuts(),
+            final(self).session.call() == old(self).session.call(),
+            final(self).query == old(self).query,
+            final(self).each == old(self).each,
+            final(self).shown == old(self).shown,
+            final(self).tables == old(self).tables,
+            final(self).order == old(self).order,
+            final(self).named == old(self).named,
+            final(self).limited == old(self).limited,
+    )]
     fn table_bounds(&mut self) {
         if self.tables.is_empty() {
             return;
@@ -1076,7 +1220,74 @@ fn connectives(s: &mut Session<'_>, of: &reading::Part) {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::Value;
+
     use super::*;
+
+    /// The module of a search, as it is written.
+    pub(super) fn module(query: &str) -> Value {
+        let done = lower(query, Runs::Search).unwrap();
+        assert!(done.gave_up.is_none(), "{query}");
+        serde_json::from_str(&done.module.write()).unwrap()
+    }
+
+    /// Every object in a module that has this text under this name.
+    pub(super) fn having(of: &Value, name: &str, text: &str) -> Vec<Value> {
+        let mut out = match of.get(name) {
+            Some(Value::String(found)) if found == text => vec![of.clone()],
+            _ => Vec::new(),
+        };
+        let parts: Vec<&Value> = match of {
+            Value::Object(members) => members.values().collect(),
+            Value::Array(items) => items.iter().collect(),
+            _ => Vec::new(),
+        };
+        out.extend(parts.into_iter().flat_map(|part| having(part, name, text)));
+        out
+    }
+
+    /// No stage that nobody can compute fails the search, nor does a column that
+    /// nobody can name.
+    #[test]
+    fn a_box_of_a_stage_or_of_a_name_does_not_stop_the_search() {
+        for (query, name) in [
+            ("SELECT user FROM nowhere", "FROM"),
+            ("SELECT COUNT(*), MAX(bytes_in)", "column name"),
+            (r#"SELECT RGX_EXTRACT(user, "a")"#, "column name"),
+            ("SELECT user, COUNT(*) AS user GROUP-BY user", "SELECT"),
+            ("SELECT COUNT(*) AS user GROUP-BY user", "GROUP-BY"),
+            ("SELECT DISTINCT *", "DISTINCT"),
+            ("FOREACH user [ SELECT user ]", "FOREACH"),
+            ("SELECT user LIMIT 99999999999", "statement"),
+        ] {
+            let boxes = having(&module(query), "box", name);
+            assert_eq!(boxes.len(), 1, "{query}");
+            assert_eq!(boxes[0]["on_failure"], "missing", "{query}");
+        }
+    }
+
+    /// A box of a form that no page gives a meaning is asked the text of the form:
+    /// what Exabeam answers for it is what comes of the rows.
+    #[test]
+    fn a_box_of_a_form_that_has_no_meaning_is_asked_its_text() {
+        for (query, name, form) in [
+            ("SELECT user FROM nowhere", "FROM", "FROM nowhere"),
+            ("SELECT DISTINCT *", "DISTINCT", "SELECT DISTINCT *"),
+            (
+                "SELECT COUNT(*) AS user GROUP-BY user",
+                "GROUP-BY",
+                "SELECT COUNT(*) AS user GROUP-BY user",
+            ),
+            (
+                "FOREACH user [ SELECT user ]",
+                "FOREACH",
+                "FOREACH user [ SELECT user ]",
+            ),
+        ] {
+            let boxes = having(&module(query), "box", name);
+            assert_eq!(boxes[0]["args"][0]["const"], form, "{query}");
+        }
+    }
 
     /// How many times a module writes a node of a kind.
     fn nodes_of(query: &str, runs: Runs, kind: &str) -> usize {
@@ -1101,7 +1312,6 @@ mod tests {
             let tree = syntax_tree(query).unwrap();
             let mut told = Lowering {
                 session: Session::new(profile().unwrap(), query),
-                profile: profile().unwrap(),
                 query,
                 each: None,
                 shown: Shown::default(),
@@ -1112,7 +1322,7 @@ mod tests {
             };
             told.outline(&tree);
             let all = ByteSpan::new(0, query.len());
-            let none = Predicate::literal(crate::words::Truth::False);
+            let none = crate::form::Predicate::literal(crate::words::Truth::False);
             let plan = told.placed_plan(events().filter(none), all);
             let done = told.session.finish_boxing(plan).unwrap();
             assert_eq!(done.gave_up.is_some(), lost, "{query}");

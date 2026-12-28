@@ -658,6 +658,21 @@ pub struct Limit<T> {
 
 #[verus_verify]
 impl<T: Value> Limit<T> {
+    /// One of two, which the product decides.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r.formal() == open_json(*why, formal::Json::List(seq![one.formal(), other.formal()])),
+    )]
+    pub fn open(why: &Unknown, one: T, other: T) -> Self {
+        let of = vec![one.json(), other.json()];
+        proof! { assert(listed(of@)->List_0 =~= seq![one.formal(), other.formal()]); }
+        Self {
+            json: open(why, Some(of)),
+            of: PhantomData,
+        }
+    }
+
     /// The query states it.
     #[must_use]
     #[verus_spec(r =>
@@ -2734,6 +2749,32 @@ impl Plan {
             ("maps", maps.json()),
         ];
         proof! { assert(written(members@) =~= seq![("input"@, self.formal()), ("columns"@, each_two(columns@)), ("missing"@, missing.chosen()), ("empty"@, empty.chosen()), ("maps"@, maps.formal())]); }
+        node("expand", members)
+    }
+
+    /// A row for each element of its list columns, with a column that numbers them from 0.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            is_node(r.formal(), "expand"@, seq![("input"@, self.formal()), ("columns"@, each_two(columns@)), ("index"@, formal::Json::Str(index@)), ("missing"@, missing.chosen()), ("empty"@, empty.chosen()), ("maps"@, maps.formal())]),
+    )]
+    pub fn expand_numbered(
+        self,
+        columns: Vec<(String, String)>,
+        index: &str,
+        missing: impl Chosen<DropKeep>,
+        empty: impl Chosen<DropKeep>,
+        maps: Maps,
+    ) -> Self {
+        let members = vec![
+            ("input", self.0),
+            ("columns", twos(columns)),
+            ("index", text(index)),
+            ("missing", missing.choice().json()),
+            ("empty", empty.choice().json()),
+            ("maps", maps.json()),
+        ];
+        proof! { assert(written(members@) =~= seq![("input"@, self.formal()), ("columns"@, each_two(columns@)), ("index"@, formal::Json::Str(index@)), ("missing"@, missing.chosen()), ("empty"@, empty.chosen()), ("maps"@, maps.formal())]); }
         node("expand", members)
     }
 

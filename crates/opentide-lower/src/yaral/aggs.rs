@@ -75,6 +75,7 @@ impl Lowering<'_, '_> {
                 (None, Some(found)) => found.inputs.iter().copied().collect(),
                 _ => BTreeSet::new(),
             };
+            let sharing: Vec<_> = sharing.into_iter().map(|i| BTreeSet::from([i])).collect();
             if let Some(there) = self.all_there(&sharing, place) {
                 made = made.only(Predicate::open(
                     &self.profile.unknown("absent_shared"),
@@ -146,12 +147,12 @@ impl Lowering<'_, '_> {
             aggregate = aggregate.only(where_);
         } else if name != "sum"
             && let Some((_, of)) = args.first()
-            && let reads = self.reads_of(of)
-            && let Some(there) = self.all_there(&reads, place)
+            && let Some(there) = self.all_there(&self.needs_of(of), place)
         {
-            let of = &self.inputs;
-            let table = |i: &usize| matches!(of.get(*i).map(|x| &x.source), Some(Source::Table(_)));
-            aggregate = aggregate.only(if reads.iter().any(table) {
+            let inputs = &self.inputs;
+            let table =
+                |i: &usize| matches!(inputs.get(*i).map(|x| &x.source), Some(Source::Table(_)));
+            aggregate = aggregate.only(if self.reads_of(of).iter().any(table) {
                 there
             } else {
                 Predicate::open(
@@ -191,18 +192,26 @@ impl Lowering<'_, '_> {
         made
     }
 
-    /// That a joined row has an event of each of these inputs that may have none,
-    /// or nothing where all of them always have one.
-    fn all_there(&self, inputs: &BTreeSet<usize>, place: ByteSpan) -> Option<Predicate> {
-        let mut there: Vec<Predicate> = inputs
-            .intersection(&self.optional)
-            .map(|i| Predicate::present(self.there(*i).at(place, &[])).at(place, &[]))
-            .collect();
-        match there.len() {
-            0 => None,
-            1 => there.pop(),
-            _ => Some(Predicate::all(there).at(place, &[])),
-        }
+    /// That a joined row has an event of one of the inputs of each set, or nothing
+    /// where it always has.
+    // unproved(pending #5246)
+    fn all_there(&self, needs: &[BTreeSet<usize>], place: ByteSpan) -> Option<Predicate> {
+        let one = |mut of: Vec<Predicate>, joined: fn(Vec<Predicate>) -> Predicate| {
+            if of.len() > 1 {
+                return Some(joined(of).at(place, &[]));
+            }
+            of.pop()
+        };
+        let there = needs
+            .iter()
+            .filter(|need| need.is_subset(&self.optional))
+            .filter_map(|need| {
+                let of = need.iter().map(|input| {
+                    Predicate::present(self.there(*input).at(place, &[])).at(place, &[])
+                });
+                one(of.collect(), Predicate::some_of)
+            });
+        one(there.collect(), Predicate::all)
     }
 
     /// The greatest value, beside the least one.

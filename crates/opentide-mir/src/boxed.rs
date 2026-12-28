@@ -44,7 +44,7 @@ use crate::rows;
 #[cfg(verus_keep_ghost)]
 use crate::rows::{lemma_no_rows, rows_give, to_table};
 use crate::scope::{Here, Scope};
-use crate::table::{Line, picked, same_line};
+use crate::table::{Line, picked};
 #[cfg(verus_keep_ghost)]
 use crate::table::{ids_of, line_of, lines_of, names_if};
 use crate::terms::arguments;
@@ -207,18 +207,20 @@ proof fn lemma_all_stay(r: Record)
         line_of(r) == (Tuple { row: over(line_of(*of).row, record_of(*more)), ..line_of(*of) }),
 )]
 fn with_more(of: &Line, more: &Row) -> Line {
-    let mut r = same_line(of);
+    let mut row = map_again(&of.row);
     let mut i: usize = 0;
-    proof_decl! { let ghost (was, new) = (record_of(of.row), record_of(*more)); }
+    proof_decl! {
+        let ghost was = line_of(*of).row;
+        let ghost new = record_of(*more);
+    }
     proof! { assert(over(was, new.take(0)) == was); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= more@.len(),
-            was == record_of(of.row),
+            was == record_of(*of.row),
             new == record_of(*more),
             new.len() == more@.len(),
-            record_of(r.row) == over(was, new.take(i as int)),
-            r.behind.ids() == of.behind.ids(),
+            record_of(row) == over(was, new.take(i as int)),
         decreases more@.len() - i,
     ))]
     while i < more.len() {
@@ -228,11 +230,11 @@ fn with_more(of: &Line, more: &Row) -> Line {
             assert(upto.last() == new[i as int]);
             assert(new[i as int] == (more@[i as int].0@, value_of(more@[i as int].1)));
         }
-        set(&mut r.row, more[i].0.clone(), again(&more[i].1));
+        set(&mut row, more[i].0.clone(), again(&more[i].1));
         i += 1;
     }
     proof! { assert(new.take(i as int) =~= new); }
-    r
+    Line::new(row, of.behind.again())
 }
 
 /// The events behind all rows of some tables.
@@ -351,10 +353,7 @@ fn answer_rows(v: &Value, inputs: &Vec<Vec<Line>>, budget: &Budget) -> Result<Ve
             assert(upto.last() == value_of(all@[i as int]));
         }
         if matches!(one(&all[i]), Value::Map(_)) {
-            let line = Line {
-                row: answer_row(&all[i], &none),
-                behind: behind_all.again(),
-            };
+            let line = Line::new(answer_row(&all[i], &none), behind_all.again());
             proof! { assert(line_of(line) == as_row(value_of(all@[i as int]))); }
             out.push(line);
             proof! {

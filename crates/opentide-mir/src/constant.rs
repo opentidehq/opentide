@@ -132,6 +132,8 @@ pub(crate) fn set(all: &mut Vec<(String, Value)>, name: String, v: Value) {
             }
         }
     }
+    // One place more and no spare ones: rows are counted by their columns.
+    let _ = all.try_reserve_exact(1);
     all.insert(i, (name, v));
     proof! {
         if i > 0 {
