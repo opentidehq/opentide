@@ -14,7 +14,7 @@ use crate::eql::meaning::conditions::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::{
-    all_reads, boxed_name, index_holds as index_says, is_field as field_in, names_a_field, reads,
+    all_reads, boxed_name, index_holds as index_says, is_field as field_in, literal_in, names_a_field, reads,
     type_in, wildcard_shape,
 };
 #[cfg(verus_keep_ghost)]
@@ -171,17 +171,52 @@ proof fn lemma_names_read(of: Expr)
     }
 }
 
-/// A field behind `+` or `string()` is not `substring` or `indexOf`.
-proof fn lemma_wrapped(q: Asked, of: Expr)
+/// A script stops at an argument that stands alone where that stops.
+proof fn lemma_only_argument_stops(q: Asked, args: Seq<Expr>, picks: Seq<Value>)
     requires
-        bare(q, of).says is Field,
+        args.len() == 1,
     ensures
-        !meaning::conditions::has_places(of),
+        meaning::values::some_argument_stops(q, args, picks, false, 1) == meaning::values::stops(
+            q,
+            args[0],
+            picks,
+            false,
+        ),
 {
-    reveal_strlit("string");
-    reveal_strlit("substring");
-    reveal_strlit("indexOf");
-    assert("string"@.len() == 6 && "substring"@.len() == 9 && "indexOf"@.len() == 7);
+    let none = args.drop_last();
+    assert(none =~= Seq::<Expr>::empty());
+    let n = all_reads(none).len() as int;
+    assert(n == 0);
+    assert(picks.skip(n) =~= picks);
+    assert(!meaning::values::some_argument_stops(q, none, picks.take(n), false, 1));
+    assert(args.last() == args[0]);
+}
+
+/// A script stops at a field that has no value, also behind `+` or `string()`.
+proof fn lemma_wrapped(q: Asked, of: Expr, picks: Seq<Value>)
+    requires
+        bare(q, of).says matches Says::Field { name, .. } && !there(value_of(q, name@)),
+    ensures
+        meaning::values::stops(q, of, picks, false),
+        literal_in(of) is None,
+    decreases of,
+{
+    match of.says {
+        Says::Signed { of: x, .. } => lemma_wrapped(q, *x, picks),
+        Says::Call { args, .. } => {
+            assert(is_smaller_than(args@[0], of)) by {
+                lemma_parts_smaller(of);
+                assert(parts_of(of)[0] == args@[0]);
+            }
+            reveal_strlit("string");
+            reveal_strlit("substring");
+            reveal_strlit("indexOf");
+            assert("string"@.len() == 6 && "substring"@.len() == 9 && "indexOf"@.len() == 7);
+            lemma_only_argument_stops(q, args@, picks);
+            lemma_wrapped(q, args@[0], picks);
+        },
+        _ => {},
+    }
 }
 
 /// `true` beside a field that is no date and no address is only values.
@@ -382,9 +417,7 @@ proof fn lemma_field_call(
         assert(names_a_field(args[0])) by {
             lemma_names_read(args[0]);
         }
-        assert(!meaning::conditions::has_places(args[0])) by {
-            lemma_wrapped(q, args[0]);
-        }
+        lemma_wrapped(q, args[0], Seq::new(reads(args[0]).len(), |i: int| Value::Missing));
         let given = meaning::conditions::constant_args(q, args);
         assert(given[0] == meaning::conditions::constant(q, args[0]));
         assert(given[0] is Missing);
