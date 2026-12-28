@@ -515,8 +515,7 @@ pub(super) open spec fn covered(q: Asked, choosing: bool, of: Expr) -> bool {
                 &&& agrees_call(q, e)
                 &&& agrees_any(e)
                 &&& agrees_functions(q, e)
-                &&& agrees_conditions(q, e)
-                &&& agrees_twice(q, choosing, e)
+                &&& agrees_left(q, e)
                 &&& choosing ==> agrees_choosing(q, e)
             },
     )
@@ -1137,33 +1136,38 @@ pub(super) open spec fn pattern_is_read(q: Asked, c: Call, of: Value) -> bool {
 }
 
 // Where the two differ: conditions ------------------------------------------------
-/// What stands as a condition is a boolean, a null or several. The lowering asks
-/// of anything else whether it is `true`, and says false where `meaning` says
-/// unknown: `WHERE NOT b` where the mapping says nothing of `b` and an event has
-/// `"yes"` there.
-pub(super) open spec fn agrees_condition(q: Asked, of: Expr) -> bool {
-    let v = one(meaning::value(q, of));
-    v is Bool || v is Missing || v is List
+/// An `AND` or `OR` that is one test of a casing, the same test said again or
+/// `true` and `false` beside it. `NOT` of it is `!=` to the engine, which the
+/// lowering gives as the `not` of the test. The two differ for a text in the
+/// case that the casing does not put it in: `WHERE NOT (TO_LOWER(s) == "A" OR
+/// false)` keeps the rows without `s` too. They differ for an `IN` of one text
+/// said twice, which the lowering computes: `NOT (TO_LOWER(s) IN ("k", "k") OR
+/// false)`. The rest holds of every query: what is settled is what it is settled
+/// to.
+pub(super) open spec fn agrees_lone(q: Asked, of: Expr) -> bool {
+    forall|column: (Seq<Text>, Text), text: Text| #[trigger]
+        meaning::where_left_as(q, of, column, text) ==> {
+            &&& meaning::keeps_case(q, column.0[0], text)
+            &&& !meaning::decided(q, of, true)
+            &&& of.says matches Says::All(parts) ==> forall|i: int|
+                0 <= i < parts@.len() ==> !((#[trigger] parts@[i]).says matches Says::In(
+                    _,
+                    _,
+                    values,
+                ) && values@.len() > 1)
+            &&& of.says matches Says::Any(parts) ==> forall|i: int|
+                0 <= i < parts@.len() ==> {
+                    &&& !((#[trigger] parts@[i]).says matches Says::In(_, _, values) && values@.len()
+                        > 1)
+                    &&& meaning::decided(q, parts@[i], false) && !meaning::null_for_all(q, parts@[i])
+                        ==> meaning::filtered(q, parts@[i]) is False
+                }
+        }
 }
 
-/// The same of each condition that an `AND`, an `OR` or a `NOT` is made of.
-pub(super) open spec fn agrees_conditions(q: Asked, of: Expr) -> bool {
-    &&& of.says matches Says::All(parts) ==> forall|i: int|
-        0 <= i < parts@.len() ==> agrees_condition(q, #[trigger] parts@[i])
-    &&& of.says matches Says::Any(parts) ==> forall|i: int|
-        0 <= i < parts@.len() ==> agrees_condition(q, #[trigger] parts@[i])
-    &&& of.says matches Says::Not(x) ==> agrees_condition(q, *x)
-}
-
-/// `NOT NOT x`: the lowering negates twice what it gives of `x`, so `NOT x` has
-/// to be the `not` of `x`, also where rows are chosen. It is not where `x`
-/// compares `TO_LOWER` or `TO_UPPER` with a text in the other case:
-/// `WHERE NOT NOT TO_LOWER(s) == "A"` keeps the rows without `s`.
-pub(super) open spec fn agrees_twice(q: Asked, choosing: bool, of: Expr) -> bool {
-    of.says matches Says::Not(x) ==> (x.says matches Says::Not(y) ==> {
-        &&& not(meaning::holds(q, *x)) == meaning::holds(q, *y)
-        &&& choosing ==> meaning::filtered(q, *x) == meaning::holds(q, *x)
-    })
+/// The same of what a `NOT` stands over.
+pub(super) open spec fn agrees_left(q: Asked, of: Expr) -> bool {
+    of.says matches Says::Not(x) ==> agrees_lone(q, *x)
 }
 
 // Where the two differ: the functions of lists ---------------------------------------

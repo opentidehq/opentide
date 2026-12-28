@@ -1,0 +1,1 @@
+- **ES|QL `WHERE` with `NOT`, `null` or a column that may not be a boolean** keeps the rows Elasticsearch keeps: `NOT (null OR …)`, `NOT (x == null AND …)` and `NOT NOT` of a `TO_LOWER` comparison, and a text such as `"yes"` is unknown, not false ([#5242](https://github.com/opentidehq/opentide/issues/5242)).

@@ -35,7 +35,7 @@ FROM t | EVAL x.y.z = 1 | KEEP `x.y.z` | LIMIT 1
 
 ## z = CASE(b, "T", "F") | KEEP id, z
 FROM t | EVAL z = CASE(b, "T", "F") | KEEP id, z
-{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[38,48],"input":{"at":[9,35],"input":{"at":[0,6],"name":"t","node":"source"},"node":"map","set":[["z",{"at":[18,35],"choose":[[{"at":[23,24],"elements":"single","missing":"unknown","op":"eq","test":{"at":[23,24],"field":"b"},"values":[{"const":true}]},{"at":[26,29],"const":"T"}]],"else":{"at":[31,34],"const":"F"}}]]},"keep":["id","z"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[38,48],"input":{"at":[9,35],"input":{"at":[0,6],"name":"t","node":"source"},"node":"map","set":[["z",{"at":[18,35],"choose":[[{"at":[23,24],"truth":{"at":[23,24],"field":"b"}},{"at":[26,29],"const":"T"}]],"else":{"at":[31,34],"const":"F"}}]]},"keep":["id","z"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
 
 ## z = CONCAT(s, "-", u) | KEEP id, z
 FROM t | EVAL z = CONCAT(s, "-", u) | KEEP id, z
@@ -299,7 +299,7 @@ FROM t | WHERE @timestamp >= "2024-03" and ts < "2024-03-06T10:17:36.123+01:00" 
 
 ## FROM t | WHERE CASE(b, true, false) | KEEP id
 FROM t | WHERE CASE(b, true, false) | KEEP id
-{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[38,45],"input":{"at":[9,35],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,35],"truth":{"at":[15,35],"choose":[[{"at":[20,21],"elements":"single","missing":"unknown","op":"eq","test":{"at":[20,21],"field":"b"},"values":[{"const":true}]},{"at":[23,27],"const":true}]],"else":{"at":[29,34],"const":false}}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[38,45],"input":{"at":[9,35],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,35],"truth":{"at":[15,35],"choose":[[{"at":[20,21],"truth":{"at":[20,21],"field":"b"}},{"at":[23,27],"const":true}]],"else":{"at":[29,34],"const":false}}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
 
 ## FROM t | WHERE CONCAT(s,"") LIKE "*" | KEEP id
 FROM t | WHERE CONCAT(s,"") LIKE "*" | KEEP id
@@ -1655,7 +1655,7 @@ FROM rv | WHERE NOT (n==7 AND null) | KEEP id
 
 ## FROM rv | WHERE null OR n==7 | KEEP id
 FROM rv | WHERE null OR n==7 | KEEP id
-{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[31,38],"input":{"at":[10,28],"input":{"at":[0,7],"name":"rv","node":"source"},"node":"filter","where":{"any":[{"at":[16,20],"lit":"unknown"},{"at":[24,28],"elements":"single","missing":"unknown","op":"eq","test":{"at":[24,25],"field":"n"},"values":[{"at":[27,28],"const":7}]}],"at":[16,28]}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[31,38],"input":{"at":[10,28],"input":{"at":[0,7],"name":"rv","node":"source"},"node":"filter","where":{"any":[{"all":[{"at":[16,20],"lit":"unknown"},{"lit":false}],"at":[16,20]},{"at":[24,28],"elements":"single","missing":"unknown","op":"eq","test":{"at":[24,25],"field":"n"},"values":[{"at":[27,28],"const":7}]}],"at":[16,28]}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
 
 ## FROM rv | STATS s=SUM(1)
 FROM rv | STATS s=SUM(1)
@@ -1824,6 +1824,18 @@ FROM rv | WHERE TO_LOWER(s) == "FOO" OR TO_LOWER(s) == "foo" | KEEP id
 ## FROM rv | WHERE TO_LOWER(s) == "k" OR TO_LOWER(s) == "foo" | KEEP id
 FROM rv | WHERE TO_LOWER(s) == "k" OR TO_LOWER(s) == "foo" | KEEP id
 {"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[61,68],"input":{"at":[10,58],"input":{"at":[0,7],"name":"rv","node":"source"},"node":"filter","where":{"any":[{"at":[16,34],"elements":"single","missing":"unknown","op":"eq","test":{"args":[{"at":[25,26],"field":"s"}],"at":[16,27],"call":"lower","case":"full","lists":"each"},"values":[{"at":[31,34],"const":"k"}]},{"at":[38,58],"elements":"single","missing":"unknown","op":"eq","test":{"args":[{"at":[47,48],"field":"s"}],"at":[38,49],"call":"lower","case":"full","lists":"each"},"values":[{"at":[53,58],"const":"foo"}]}],"at":[16,58]}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## a LIKE of one text is part of the IN of an OR
+FROM rv | WHERE TO_LOWER(s) LIKE "k" OR TO_LOWER(s) == "b" | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[61,68],"input":{"at":[10,58],"input":{"at":[0,7],"name":"rv","node":"source"},"node":"filter","where":{"any":[{"at":[16,36],"case":"exact","elements":"single","missing":"unknown","op":"glob","test":{"args":[{"at":[25,26],"field":"s"}],"at":[16,27],"call":"lower","case":"full","lists":"each"},"values":[{"const":"k"}],"wildcards":"*?"},{"at":[40,58],"elements":"single","missing":"unknown","op":"eq","test":{"args":[{"at":[49,50],"field":"s"}],"at":[40,51],"call":"lower","case":"full","lists":"each"},"values":[{"at":[55,58],"const":"b"}]}],"at":[16,58]}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## an IN of one text is part of the IN of an OR
+FROM rv | WHERE TO_LOWER(s) IN ("k") OR TO_LOWER(s) == "b" | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[61,68],"input":{"at":[10,58],"input":{"at":[0,7],"name":"rv","node":"source"},"node":"filter","where":{"any":[{"at":[16,36],"elements":"single","missing":"unknown","op":"eq","test":{"args":[{"at":[25,26],"field":"s"}],"at":[16,27],"call":"lower","case":"full","lists":"each"},"values":[{"at":[32,35],"const":"k"}]},{"at":[40,58],"elements":"single","missing":"unknown","op":"eq","test":{"args":[{"at":[49,50],"field":"s"}],"at":[40,51],"call":"lower","case":"full","lists":"each"},"values":[{"at":[55,58],"const":"b"}]}],"at":[16,58]}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## one text said twice in an OR is one ==
+FROM rv | WHERE TO_LOWER(s) == "k" OR TO_LOWER(s) == "k" | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[59,66],"input":{"at":[10,56],"input":{"at":[0,7],"name":"rv","node":"source"},"node":"filter","where":{"any":[{"at":[16,34],"case":"ascii","elements":"single","missing":"unknown","op":"eq","test":{"at":[25,26],"field":"s"},"values":[{"const":"k"}]},{"at":[38,56],"case":"ascii","elements":"single","missing":"unknown","op":"eq","test":{"at":[47,48],"field":"s"},"values":[{"const":"k"}]}],"at":[16,56]}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
 
 ## FROM rv | EVAL z = NOT (n==1 AND n IN (2,3)) | KEEP id, z
 FROM rv | EVAL z = NOT (n==1 AND n IN (2,3)) | KEEP id, z
@@ -2507,4 +2519,32 @@ FROM t | EVAL c = REPLACE(b, """\p{Greek}+""", "x") | WHERE c IS NULL AND a == "
 
 ## CIDR_MATCH of an address with a zone is asked
 FROM t | WHERE CIDR_MATCH(source.ip, "fe80::1%eth0") | KEEP id
-{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[55,62],"input":{"at":[9,52],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,52],"elements":"single","missing":"unknown","op":"eq","test":{"args":[{"at":[26,35],"field":"source.ip"},{"at":[37,51],"const":"fe80::1%eth0"}],"at":[15,52],"box":"CIDR_MATCH","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"},"values":[{"const":true}]}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[55,62],"input":{"at":[9,52],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,52],"truth":{"args":[{"at":[26,35],"field":"source.ip"},{"at":[37,51],"const":"fe80::1%eth0"}],"at":[15,52],"box":"CIDR_MATCH","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## a null part of an OR is dropped under NOT
+FROM t | WHERE NOT (null OR c == 1) | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[38,45],"input":{"at":[9,35],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,35],"not":{"any":[{"all":[{"at":[20,24],"lit":"unknown"},{"lit":false}],"at":[20,24]},{"at":[28,34],"elements":"single","missing":"unknown","op":"eq","test":{"at":[28,29],"field":"c"},"values":[{"at":[33,34],"const":1}]}],"at":[20,34]}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## null AND false is false before a row is read
+FROM t | WHERE NOT (null AND false) | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[38,45],"input":{"at":[9,35],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,35],"not":{"all":[{"all":[{"at":[20,24],"lit":"unknown"},{"at":[29,34],"lit":false}],"at":[20,34]},{"lit":false}],"at":[20,34]}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## a column that is nothing but null makes an AND null
+FROM t | EVAL n = null | WHERE NOT (n AND c == 1) | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[52,59],"input":{"at":[25,49],"input":{"at":[9,22],"input":{"at":[0,6],"name":"t","node":"source"},"node":"map","set":[["n",{"at":[18,22],"const":null}]]},"node":"filter","where":{"at":[31,49],"not":{"all":[{"any":[{"all":[{"at":[36,37],"truth":{"at":[36,37],"field":"n"}},{"at":[42,48],"elements":"single","missing":"unknown","op":"eq","test":{"at":[42,43],"field":"c"},"values":[{"at":[47,48],"const":1}]}],"at":[36,48]},{"lit":true}]},{"lit":"unknown"}],"at":[36,48]}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## a comparison with null makes an AND null
+FROM t | WHERE NOT (x == null AND c == 1) | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[44,51],"input":{"at":[9,41],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,41],"not":{"all":[{"any":[{"all":[{"at":[20,29],"elements":"single","missing":"unknown","op":"eq","test":{"at":[20,21],"field":"x"},"values":[{"at":[25,29],"const":null}]},{"at":[34,40],"elements":"single","missing":"unknown","op":"eq","test":{"at":[34,35],"field":"c"},"values":[{"at":[39,40],"const":1}]}],"at":[20,40]},{"lit":true}]},{"lit":"unknown"}],"at":[20,40]}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## NOT NOT is gone before the letter case is looked at
+FROM t | WHERE NOT NOT TO_LOWER(s) == "A" | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[44,51],"input":{"at":[9,41],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,41],"not":{"at":[19,41],"not":{"at":[23,41],"lit":false}}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## a text that is no boolean is unknown as a condition
+FROM t | WHERE NOT b | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[23,30],"input":{"at":[9,20],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,20],"not":{"at":[19,20],"truth":{"at":[19,20],"field":"b"}}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## a text that is no boolean is unknown beside AND
+FROM t | WHERE NOT (b AND c == 1) | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[36,43],"input":{"at":[9,33],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,33],"not":{"all":[{"at":[20,21],"truth":{"at":[20,21],"field":"b"}},{"at":[26,32],"elements":"single","missing":"unknown","op":"eq","test":{"at":[26,27],"field":"c"},"values":[{"at":[31,32],"const":1}]}],"at":[20,32]}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
