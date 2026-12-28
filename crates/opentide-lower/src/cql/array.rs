@@ -102,6 +102,7 @@ impl Lowerer<'_> {
     }
 
     /// `array:contains()`, `array:regex()` and `array:exists()`.
+    // unproved(pending #5245)
     pub(super) fn array_test(&mut self, call: &Call, cols: &Columns) -> Option<Predicate> {
         let at = call.at;
         let name = self.array(call, "array")?;

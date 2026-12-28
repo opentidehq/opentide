@@ -210,9 +210,11 @@ fn name_at(s: &[char], start: usize) -> Option<(usize, usize)> {
 }
 
 /// The characters of a slice from one place to another, as a text.
-#[verus_spec(
+#[verus_spec(r =>
     requires
         from <= to <= s@.len(),
+    ensures
+        r@ == s@.subrange(from as int, to as int),
 )]
 fn text_of(s: &[char], from: usize, to: usize) -> String {
     let mut out = String::new();
@@ -220,10 +222,12 @@ fn text_of(s: &[char], from: usize, to: usize) -> String {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             from <= i <= to <= s@.len(),
+            out@ == s@.subrange(from as int, i as int),
         decreases to - i
     ))]
     while i < to {
         out.push(s[i]);
+        proof! { assert(s@.subrange(from as int, i + 1) =~= s@.subrange(from as int, i as int).push(s@[i as int])); }
         i += 1;
     }
     out

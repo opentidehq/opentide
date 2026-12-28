@@ -1,10 +1,9 @@
 //! Filters: field filters, free text, regular expressions and the connectives.
 //!
-//! What is proved: a field against a value and a free search hold exactly where
-//! `meaning` says so, wherever the row is seen. What a named group takes is not
-//! claimed.
-//!
-//! Verus: pending #5245
+//! What is proved: a filter, with its fields against values, its free searches and
+//! its connectives, holds exactly where `meaning`'s `holds` says so, wherever the
+//! row is seen. What a named group takes is not claimed, and what puts a filter
+//! into a plan (`filter_step`, `extract`) is not proved.
 
 use opentide_core::ByteSpan;
 use opentide_cql::reading::{self, Asks, Compared, Operand, Sign};
@@ -101,6 +100,7 @@ impl Cond {
 
 impl Lowerer<'_> {
     /// A stage that is a filter.
+    // unproved(pending #5245): it adds a node to the plan.
     pub(super) fn filter_step(&mut self, filter: &reading::Filter, flow: &mut Flow) {
         let at = filter.at;
         let cond = self.condition(filter, &flow.cols);
@@ -109,6 +109,7 @@ impl Lowerer<'_> {
     }
 
     /// The columns of named groups, added to each row.
+    // unproved(pending #5245): a stage's matter, as the columns it sets.
     pub(super) fn extract(&mut self, flow: &mut Flow, extracts: Vec<(String, Term)>, at: ByteSpan) {
         if extracts.is_empty() {
             return;
@@ -149,6 +150,7 @@ impl Lowerer<'_> {
     }
 
     /// The columns an expression adds, from a value written anew for each.
+    // unproved(pending #5245): what the columns of named groups hold.
     #[verus_spec()]
     pub(super) fn captures(&self, of: &Term, re: &Regexp, at: ByteSpan) -> Vec<(String, Term)> {
         let mut r = Vec::new();
@@ -876,6 +878,7 @@ impl Lowerer<'_> {
 
     /// The named groups of a free-text expression, which come from
     /// `@rawstring` where it matches there.
+    // unproved(pending #5245): what the columns of named groups hold.
     #[verus_spec()]
     fn free_captures(&self, re: &Regexp, at: ByteSpan) -> Vec<(String, Term)> {
         let mut r = Vec::new();
@@ -1347,6 +1350,7 @@ fn only_stars(of: &str) -> bool {
 }
 
 /// A sign as the query writes it, `like` in lower case.
+// unproved(no-promise): a sentence of what it gives would be this table again.
 #[verus_spec()]
 fn word(sign: Sign) -> &'static str {
     match sign {

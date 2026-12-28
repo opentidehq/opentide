@@ -2,8 +2,6 @@
 //! of time.
 //!
 //! What is proved: a pattern and a glob ask of a text what `meaning`'s `pieces` ask.
-//!
-//! Verus: pending #5245
 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{Piece, contains, ends, glob as matched, pieces, starts};
@@ -554,6 +552,7 @@ proof fn lemma_then_anything(s: Text, x: Text, n: nat)
 } // verus!
 
 /// A length of time as CQL writes one (`5m`, `1day`, `2 h`), in seconds.
+// unproved(pending #5245): what a length of time is comes with the functions that take one.
 pub(super) fn seconds(of: &str) -> Option<i64> {
     let of = of.trim();
     let digits = of.len() - of.trim_start_matches(|c: char| c.is_ascii_digit()).len();

@@ -7,8 +7,6 @@
 //! matches anywhere, and an order where `ordered` says so. Each negation takes a
 //! value that is not there. A number is written as the constant that `meaning`
 //! reads it as.
-//!
-//! Verus: pending #5245
 
 use opentide_core::ByteSpan;
 use opentide_cql::reading::Sign;

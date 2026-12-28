@@ -596,6 +596,7 @@ impl Lowerer<'_> {
 
     /// `regex()`: a filter, unless `strict=false`, and a column for each
     /// named group.
+    // unproved(pending #5245)
     fn regex_call(&mut self, call: &Call, cols: &Columns) -> Option<Cond> {
         if !call.only(&["field", "regex", "flags", "strict", "repeat", "limit"]) {
             return None;

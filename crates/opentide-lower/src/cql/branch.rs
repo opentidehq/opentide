@@ -225,6 +225,7 @@ impl Lowerer<'_> {
     }
 
     /// A guard, which picks the rows, and the branch's stages.
+    // unproved(pending #5245)
     fn match_branch(&mut self, branch: &Matched, field: &Arg, cols: &Columns) -> Option<Branch> {
         let guard_at = branch.at;
         let name = field.literal()?;
