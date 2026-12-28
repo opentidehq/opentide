@@ -32,6 +32,8 @@ use super::given::{
 use super::glyphs::{is, lower};
 #[cfg(verus_keep_ghost)]
 use super::looked_told::{flat_at, flat_in, lemma_flat};
+#[cfg(verus_keep_ghost)]
+use super::lookup::Table;
 use super::lookup::filled;
 #[cfg(verus_keep_ghost)]
 use super::lookup::lists;
@@ -198,6 +200,58 @@ pub open spec fn first_filter(of: Seq<(Part, ByteSpan)>) -> Option<Part> {
         None
     } else {
         Some(of[0].0)
+    }
+}
+
+/// The tables after one stage more: those of before, and those it looks in.
+proof fn lemma_listed_in_turn(
+    first: Seq<Table>,
+    before: Seq<Table>,
+    now: Seq<Table>,
+    stages: Seq<Stage>,
+    preceded: bool,
+    i: int,
+)
+    requires
+        0 <= i < stages.len(),
+        forall|table: Text| #[trigger]
+            lists(before, table) <==> lists(first, table) || exists|j: int|
+                0 <= j < i && #[trigger] results::nth_looks_in(stages, preceded, j, table),
+        forall|table: Text| #[trigger]
+            lists(now, table) <==> lists(before, table) || results::stage_looks_in(
+                results::known(stages, preceded, i),
+                stages[i],
+                preceded || i > 0,
+                table,
+            ),
+    ensures
+        forall|table: Text| #[trigger]
+            lists(now, table) <==> lists(first, table) || exists|j: int|
+                0 <= j < i + 1 && #[trigger] results::nth_looks_in(stages, preceded, j, table),
+{
+    assert forall|table: Text| #[trigger]
+        lists(now, table) <==> lists(first, table) || exists|j: int|
+            0 <= j < i + 1 && #[trigger] results::nth_looks_in(stages, preceded, j, table) by {
+        assert(results::nth_looks_in(stages, preceded, i, table) == results::stage_looks_in(
+            results::known(stages, preceded, i),
+            stages[i],
+            preceded || i > 0,
+            table,
+        ));
+        assert(lists(now, table) <==> lists(before, table) || results::nth_looks_in(
+            stages,
+            preceded,
+            i,
+            table,
+        ));
+        if exists|j: int|
+            0 <= j < i + 1 && #[trigger] results::nth_looks_in(stages, preceded, j, table) {
+            let j = choose|j: int|
+                0 <= j < i + 1 && #[trigger] results::nth_looks_in(stages, preceded, j, table);
+            if j < i {
+                assert(lists(before, table));
+            }
+        }
     }
 }
 
@@ -512,19 +566,7 @@ impl Lowering<'_> {
                 assert(self.known() == known_made);
                 assert((preceded || i + 1 > 1) == (preceded || i > 0));
                 assert(self.known() == results::known(stages@, preceded, i + 1));
-                assert forall|table: Text| #[trigger] lists(self.tables@, table) <==> lists(old(self).tables@, table)
-                    || exists|j: int| 0 <= j < i + 1 && #[trigger] results::nth_looks_in(stages@, preceded, j, table) by {
-                    assert(results::nth_looks_in(stages@, preceded, i as int, table)
-                        == results::stage_looks_in(k, stages@[i as int], preceded || i > 0, table));
-                    assert(lists(self.tables@, table) <==> lists(tables_before, table)
-                        || results::nth_looks_in(stages@, preceded, i as int, table));
-                    if exists|j: int| 0 <= j < i + 1 && #[trigger] results::nth_looks_in(stages@, preceded, j, table) {
-                        let j = choose|j: int| 0 <= j < i + 1 && #[trigger] results::nth_looks_in(stages@, preceded, j, table);
-                        if j < i {
-                            assert(lists(tables_before, table));
-                        }
-                    }
-                }
+                lemma_listed_in_turn(old(self).tables@, tables_before, self.tables@, stages@, preceded, i as int);
                 assert forall|when: spec_fn(Setting) -> bool, may: May| #[trigger] given(input, old(self).how(when), by, may)
                     && flat_in(when, may, stages@, preceded)
                     implies given(plan.formal(), self.how(when), sorts_of(self.order), then(may, staged(stages@, preceded, i + 1))) by {
