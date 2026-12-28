@@ -449,32 +449,119 @@ pub(super) open spec fn comparison_of(q: Asked, op: Compare, left: Expr, right: 
     )
 }
 
-/// A comparison as a condition is that comparison.
-proof fn lemma_holds_compare(q: Asked, expr: Expr, op: Compare, left: Expr, right: Expr)
+/// A text a query writes folds to no truth value and is no test of a casing, so
+/// no rule drops it from a comparison.
+proof fn lemma_text_is_no_truth(q: Asked, of: Expr)
+    requires
+        meaning::text_literal(of) is Some,
+    ensures
+        forall|to: bool| !#[trigger] meaning::folds(q, of, to),
+        meaning::one_test(q, of) is None,
+{
+    lemma_text_value(q, of);
+    reveal(meaning::one_test);
+}
+
+/// A casing compared with a text as a condition is that comparison.
+proof fn lemma_holds_compare(
+    q: Asked,
+    expr: Expr,
+    op: Compare,
+    left: Expr,
+    right: Expr,
+    casing: Expr,
+    other: Expr,
+)
     requires
         compare_of(expr, op, left, right),
+        (casing == left && other == right) || (casing == right && other == left),
+        meaning::is_casing(casing),
+        meaning::text_literal(other) is Some,
     ensures
         meaning::holds(q, expr) == comparison_of(q, op, left, right),
 {
+    reveal_with_fuel(meaning::value, 2);
+    lemma_text_is_no_truth(q, other);
+    let t = comparison_of(q, op, left, right);
+    meaning::lemma_truth_of_value(t);
+    assert(meaning::value(q, expr) == meaning::as_value(t)) by {
+        if casing == left {
+            assert(!meaning::folds(q, right, true) && !meaning::folds(q, right, false));
+            assert(meaning::one_test(q, right) is None);
+        } else {
+            assert(!meaning::folds(q, left, true) && !meaning::folds(q, left, false));
+            assert(meaning::one_test(q, left) is None);
+        }
+    }
 }
 
-/// `NOT` of `==` is `!=`, and of `!=` it is `==`.
-proof fn lemma_negation_compare(q: Asked, expr: Expr, op: Compare, left: Expr, right: Expr)
+/// `NOT` of a casing that is `==` a text is `!=`, and of `!=` it is `==`: the
+/// test is written with its `NOT`.
+proof fn lemma_negation_compare(
+    q: Asked,
+    expr: Expr,
+    op: Compare,
+    left: Expr,
+    right: Expr,
+    casing: Expr,
+    other: Expr,
+)
     requires
         compare_of(expr, op, left, right),
         op is Eq || op is Ne,
+        (casing == left && other == right) || (casing == right && other == left),
+        meaning::is_casing(casing),
+        meaning::text_literal(other) is Some,
     ensures
-        meaning::negation_truth(q, expr) == comparison_of(
+        meaning::negation_truth(q, expr) == meaning::cased_equals(
             q,
-            if op is Eq {
-                Compare::Ne
-            } else {
-                Compare::Eq
-            },
-            left,
-            right,
+            casing,
+            meaning::uncased(q, casing),
+            meaning::text_literal(other)->0,
+            !(op is Ne),
         ),
 {
+    hide(meaning::one_test);
+    lemma_one_test_of_casing(q, expr, op, left, right, casing, other);
+}
+
+/// A casing compared with a text is one test of that casing.
+#[verifier::spinoff_prover]
+proof fn lemma_one_test_of_casing(
+    q: Asked,
+    expr: Expr,
+    op: Compare,
+    left: Expr,
+    right: Expr,
+    casing: Expr,
+    other: Expr,
+)
+    requires
+        compare_of(expr, op, left, right),
+        op is Eq || op is Ne,
+        (casing == left && other == right) || (casing == right && other == left),
+        meaning::is_casing(casing),
+        meaning::text_literal(other) is Some,
+    ensures
+        meaning::one_test(q, expr) == Some(
+            meaning::test_of(
+                q,
+                casing,
+                meaning::uncased(q, casing),
+                meaning::value(q, other),
+                if op is Ne {
+                    1nat
+                } else {
+                    0nat
+                },
+            ),
+        ),
+{
+    hide(meaning::unchanged);
+    lemma_text_value(q, other);
+    assert(meaning::row_free(other));
+    assert(!meaning::is_casing(other));
+    reveal_with_fuel(meaning::one_test, 2);
 }
 
 /// A casing compared with a text, on either side.
@@ -541,21 +628,9 @@ pub(super) proof fn lemma_compared_casing(
     hide(comparison_of);
     hide(meaning::cased_equals);
     hide(meaning::uncased);
-    lemma_holds_compare(q, expr, op, left, right);
-    lemma_negation_compare(q, expr, op, left, right);
+    lemma_holds_compare(q, expr, op, left, right, casing, other);
+    lemma_negation_compare(q, expr, op, left, right, casing, other);
     lemma_cased_comparison(q, op, left, right, casing, other);
-    lemma_cased_comparison(
-        q,
-        if op is Eq {
-            Compare::Ne
-        } else {
-            Compare::Eq
-        },
-        left,
-        right,
-        casing,
-        other,
-    );
 }
 
 /// What a call of one argument is given.
