@@ -168,4 +168,6 @@ pub open spec fn matches(q: Asked, field: Text, events: Events) -> bool {
 
 } // verus!
 #[cfg(verus_keep_ghost)]
+pub mod sequences;
+#[cfg(verus_keep_ghost)]
 pub mod steps;
