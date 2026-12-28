@@ -168,9 +168,9 @@ pub(crate) fn holds(
         assert forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) implies agrees(
             *w,
             said,
-            formal_pred(f, predicate_of(*p), s.on(row as nat, record_of(table@[row as int].row))),
+            formal_pred(f, predicate_of(*p), s.on(row as nat, record_of(*table@[row as int].row))),
         ) by {
-            assert(is_here(*w, on, f, s.on(row as nat, record_of(table@[row as int].row))));
+            assert(is_here(*w, on, f, s.on(row as nat, record_of(*table@[row as int].row))));
         }
     }
     match said {

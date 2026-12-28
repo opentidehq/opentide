@@ -79,23 +79,23 @@ index=main | search h=web1 NOT u=bob
 
 ## words: a word of the event
 index=main rundll32
-{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,19],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,19],"case":"ascii","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::word","values":[{"const":"rundll32"}]}],"at":[0,19]}}},"profile":"spl/1","tokenizers":{"spl::word":"[^\\s\\[\\]<>(){}|!;,'\"*&?+/:=@.$#%\\\\_-]+"}}
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,19],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,19],"case":"ascii","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::indexed","values":[{"const":"rundll32"}]}],"at":[0,19]}}},"profile":"spl/1","tokenizers":{"spl::indexed":"(?i:%2520|%2526|%20|%21|%26|%28|%29|%2b|%2c|%3a|%3b|%3d|%5b|%5d|%7c|%0a)|[0-9A-Za-z^`~]+"}}
 
 ## words: a phrase
 index=main "cmd.exe /c"
-{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,23],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,23],"case":"ascii","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::word","values":[{"const":"cmd.exe /c"}]}],"at":[0,23]}}},"profile":"spl/1","tokenizers":{"spl::word":"[^\\s\\[\\]<>(){}|!;,'\"*&?+/:=@.$#%\\\\_-]+"}}
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,23],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,23],"case":"ascii","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::word","values":[{"const":"cmd.exe /c"}]}],"at":[0,23]}}},"profile":"spl/1","tokenizers":{"spl::word":"[0-9A-Za-z^`~]+"}}
 
 ## words: TERM goes by the major breakers
 index=main TERM(a.dll)
-{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,22],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,22],"case":"ascii","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::term","values":[{"const":"a.dll"}]}],"at":[0,22]}}},"profile":"spl/1","tokenizers":{"spl::term":"[^\\s\\[\\]<>(){}|!;,'\"*&?+]+"}}
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,22],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,22],"case":"ascii","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::term","values":[{"const":"a.dll"}]}],"at":[0,22]}}},"profile":"spl/1","tokenizers":{"spl::term":"(?:(?i:%2520|%2526|%20|%21|%26|%28|%29|%2b|%2c|%3a|%3b|%3d|%5b|%5d|%7c|%0a)(?=[0-9A-Za-z^`~]))?(?:(?!(?i:%2520|%2526|%20|%21|%26|%28|%29|%2b|%2c|%3a|%3b|%3d|%5b|%5d|%7c|%0a)|--)[0-9A-Za-z^`~/:=@.$#%\\\\_-])+|(?i:%2520|%2526|%20|%21|%26|%28|%29|%2b|%2c|%3a|%3b|%3d|%5b|%5d|%7c|%0a)|--"}}
 
 ## words: a part of a word is none
 index=main rundll
-{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,17],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,17],"case":"ascii","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::word","values":[{"const":"rundll"}]}],"at":[0,17]}}},"profile":"spl/1","tokenizers":{"spl::word":"[^\\s\\[\\]<>(){}|!;,'\"*&?+/:=@.$#%\\\\_-]+"}}
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,17],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,17],"case":"ascii","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::indexed","values":[{"const":"rundll"}]}],"at":[0,17]}}},"profile":"spl/1","tokenizers":{"spl::indexed":"(?i:%2520|%2526|%20|%21|%26|%28|%29|%2b|%2c|%3a|%3b|%3d|%5b|%5d|%7c|%0a)|[0-9A-Za-z^`~]+"}}
 
 ## words: a word and a wildcard
 index=main rundll*
-{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,18],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,18],"case":"ascii","missing":false,"op":"word","part":"prefix","test":{"field":"_raw"},"tokenizer":"spl::word","values":[{"const":"rundll"}]}],"at":[0,18]}}},"profile":"spl/1","tokenizers":{"spl::word":"[^\\s\\[\\]<>(){}|!;,'\"*&?+/:=@.$#%\\\\_-]+"}}
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,18],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,18],"case":"ascii","missing":false,"op":"word","part":"prefix","test":{"field":"_raw"},"tokenizer":"spl::indexed","values":[{"const":"rundll"}]}],"at":[0,18]}}},"profile":"spl/1","tokenizers":{"spl::indexed":"(?i:%2520|%2526|%20|%21|%26|%28|%29|%2b|%2c|%3a|%3b|%3d|%5b|%5d|%7c|%0a)|[0-9A-Za-z^`~]+"}}
 
 ## window: earliest is in, latest is not
 index=main earliest=1798128695 latest=1798130101 | eval k=id
@@ -883,15 +883,15 @@ index=main | search TERM()
 
 ## words: a CASE goes on past a blank
 index=main CASE(alpha beta)
-{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,27],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,27],"case":"exact","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::word","values":[{"const":"alpha beta"}]}],"at":[0,27]}}},"profile":"spl/1","tokenizers":{"spl::word":"[^\\s\\[\\]<>(){}|!;,'\"*&?+/:=@.$#%\\\\_-]+"}}
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,27],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,27],"case":"exact","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::word","values":[{"const":"alpha beta"}]}],"at":[0,27]}}},"profile":"spl/1","tokenizers":{"spl::word":"[0-9A-Za-z^`~]+"}}
 
 ## words: a CASE without its quotes
 index=main CASE("alpha beta")
-{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,29],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,29],"case":"exact","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::word","values":[{"const":"alpha beta"}]}],"at":[0,29]}}},"profile":"spl/1","tokenizers":{"spl::word":"[^\\s\\[\\]<>(){}|!;,'\"*&?+/:=@.$#%\\\\_-]+"}}
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,29],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,29],"case":"exact","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::word","values":[{"const":"alpha beta"}]}],"at":[0,29]}}},"profile":"spl/1","tokenizers":{"spl::word":"[0-9A-Za-z^`~]+"}}
 
 ## words: a TERM without its quotes
 index=main TERM("user=bob")
-{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,27],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,27],"case":"ascii","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::term","values":[{"const":"user=bob"}]}],"at":[0,27]}}},"profile":"spl/1","tokenizers":{"spl::term":"[^\\s\\[\\]<>(){}|!;,'\"*&?+]+"}}
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,27],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,27],"case":"ascii","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::term","values":[{"const":"user=bob"}]}],"at":[0,27]}}},"profile":"spl/1","tokenizers":{"spl::term":"(?:(?i:%2520|%2526|%20|%21|%26|%28|%29|%2b|%2c|%3a|%3b|%3d|%5b|%5d|%7c|%0a)(?=[0-9A-Za-z^`~]))?(?:(?!(?i:%2520|%2526|%20|%21|%26|%28|%29|%2b|%2c|%3a|%3b|%3d|%5b|%5d|%7c|%0a)|--)[0-9A-Za-z^`~/:=@.$#%\\\\_-])+|(?i:%2520|%2526|%20|%21|%26|%28|%29|%2b|%2c|%3a|%3b|%3d|%5b|%5d|%7c|%0a)|--"}}
 
 ## words: a TERM of a space asks nothing
 index=main | search TERM( )
@@ -952,3 +952,91 @@ index=main | eval x="v" . 1e5 . "|" . 1. . "|" . .5e3 . "|" . 1.5e-3 | where x="
 ## number: a join with a number
 index=main | eval x=n . 5 . 5. ."-" . n . 1.e2 | where x="755-7100"
 {"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[49,67],"input":{"at":[13,46],"input":{"at":[0,10],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}},"node":"map","set":[["x",{"args":[{"args":[{"args":[{"args":[{"args":[{"at":[20,21],"field":"n"},{"at":[24,25],"const":5}],"call":"concat"},{"at":[28,30],"const":5.0,"type":"real"}],"call":"concat"},{"at":[32,35],"const":"-"}],"call":"concat"},{"at":[38,39],"field":"n"}],"call":"concat"},{"at":[42,46],"const":100.0,"type":"real"}],"at":[20,46],"call":"concat"}]]},"node":"filter","where":{"as":"string","at":[55,67],"elements":"any","missing":false,"op":"eq","test":{"at":[55,56],"field":"x"},"values":[{"at":[57,67],"const":"755-7100"}],"written":"="}}},"profile":"spl/1"}
+
+## the host fails on a regular expression that is not read
+index=main | where match(b, "\p{Greek}+") OR a="k"
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[13,50],"input":{"at":[0,10],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}},"node":"filter","where":{"any":[{"at":[19,41],"missing":false,"op":"eq","test":{"args":[{"at":[25,26],"field":"b"},{"const":"\\p{Greek}+"},["case",{"const":"exact"}],["dialect",{"const":"pcre"}],["span",{"const":"part"}],["as",{"const":"string"}]],"box":"regex","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"},"values":[{"const":true}]},{"as":"string","at":[45,50],"elements":"any","missing":false,"op":"eq","test":{"at":[45,46],"field":"a"},"values":[{"at":[47,50],"const":"k"}],"written":"="}],"at":[19,50]}}},"profile":"spl/1"}
+
+## words: %20 is one breaker
+index=main b
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,12],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,12],"case":"ascii","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::indexed","values":[{"const":"b"}]}],"at":[0,12]}}},"profile":"spl/1","tokenizers":{"spl::indexed":"(?i:%2520|%2526|%20|%21|%26|%28|%29|%2b|%2c|%3a|%3b|%3d|%5b|%5d|%7c|%0a)|[0-9A-Za-z^`~]+"}}
+
+## words: no word is inside %20
+index=main 20b
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,14],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,14],"case":"ascii","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::indexed","values":[{"const":"20b"}]}],"at":[0,14]}}},"profile":"spl/1","tokenizers":{"spl::indexed":"(?i:%2520|%2526|%20|%21|%26|%28|%29|%2b|%2c|%3a|%3b|%3d|%5b|%5d|%7c|%0a)|[0-9A-Za-z^`~]+"}}
+
+## words: %3D is one breaker
+index=main foo
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,14],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,14],"case":"ascii","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::indexed","values":[{"const":"foo"}]}],"at":[0,14]}}},"profile":"spl/1","tokenizers":{"spl::indexed":"(?i:%2520|%2526|%20|%21|%26|%28|%29|%2b|%2c|%3a|%3b|%3d|%5b|%5d|%7c|%0a)|[0-9A-Za-z^`~]+"}}
+
+## words: no word is inside %3D
+index=main 3Dfoo
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,16],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,16],"case":"ascii","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::indexed","values":[{"const":"3Dfoo"}]}],"at":[0,16]}}},"profile":"spl/1","tokenizers":{"spl::indexed":"(?i:%2520|%2526|%20|%21|%26|%28|%29|%2b|%2c|%3a|%3b|%3d|%5b|%5d|%7c|%0a)|[0-9A-Za-z^`~]+"}}
+
+## words: TERM is cut at two hyphens
+index=main TERM(-b)
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,19],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,19],"case":"ascii","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::term","values":[{"const":"-b"}]}],"at":[0,19]}}},"profile":"spl/1","tokenizers":{"spl::term":"(?:(?i:%2520|%2526|%20|%21|%26|%28|%29|%2b|%2c|%3a|%3b|%3d|%5b|%5d|%7c|%0a)(?=[0-9A-Za-z^`~]))?(?:(?!(?i:%2520|%2526|%20|%21|%26|%28|%29|%2b|%2c|%3a|%3b|%3d|%5b|%5d|%7c|%0a)|--)[0-9A-Za-z^`~/:=@.$#%\\\\_-])+|(?i:%2520|%2526|%20|%21|%26|%28|%29|%2b|%2c|%3a|%3b|%3d|%5b|%5d|%7c|%0a)|--"}}
+
+## words: a letter beyond ASCII parts words
+index=main cole
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,15],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,15],"case":"ascii","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::indexed","values":[{"const":"cole"}]}],"at":[0,15]}}},"profile":"spl/1","tokenizers":{"spl::indexed":"(?i:%2520|%2526|%20|%21|%26|%28|%29|%2b|%2c|%3a|%3b|%3d|%5b|%5d|%7c|%0a)|[0-9A-Za-z^`~]+"}}
+
+## words: TERM is cut at a letter beyond ASCII
+index=main TERM(b)
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,18],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,18],"case":"ascii","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::indexed","values":[{"const":"b"}]}],"at":[0,18]}}},"profile":"spl/1","tokenizers":{"spl::indexed":"(?i:%2520|%2526|%20|%21|%26|%28|%29|%2b|%2c|%3a|%3b|%3d|%5b|%5d|%7c|%0a)|[0-9A-Za-z^`~]+"}}
+
+## words: a backslash is dropped from a word
+index=main a\sb
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,15],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,15],"case":"ascii","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::indexed","values":[{"const":"asb"}]}],"at":[0,15]}}},"profile":"spl/1","tokenizers":{"spl::indexed":"(?i:%2520|%2526|%20|%21|%26|%28|%29|%2b|%2c|%3a|%3b|%3d|%5b|%5d|%7c|%0a)|[0-9A-Za-z^`~]+"}}
+
+## words: a term beside %20 and two hyphens
+index=main TERM(b.c)
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,20],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,20],"case":"ascii","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::term","values":[{"const":"b.c"}]}],"at":[0,20]}}},"profile":"spl/1","tokenizers":{"spl::term":"(?:(?i:%2520|%2526|%20|%21|%26|%28|%29|%2b|%2c|%3a|%3b|%3d|%5b|%5d|%7c|%0a)(?=[0-9A-Za-z^`~]))?(?:(?!(?i:%2520|%2526|%20|%21|%26|%28|%29|%2b|%2c|%3a|%3b|%3d|%5b|%5d|%7c|%0a)|--)[0-9A-Za-z^`~/:=@.$#%\\\\_-])+|(?i:%2520|%2526|%20|%21|%26|%28|%29|%2b|%2c|%3a|%3b|%3d|%5b|%5d|%7c|%0a)|--"}}
+
+## words: a term that begins with a breaker, after %20
+index=main TERM(-b.c)
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,21],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,21],"case":"ascii","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::term","values":[{"const":"-b.c"}]}],"at":[0,21]}}},"profile":"spl/1","tokenizers":{"spl::term":"(?:(?i:%2520|%2526|%20|%21|%26|%28|%29|%2b|%2c|%3a|%3b|%3d|%5b|%5d|%7c|%0a)(?=[0-9A-Za-z^`~]))?(?:(?!(?i:%2520|%2526|%20|%21|%26|%28|%29|%2b|%2c|%3a|%3b|%3d|%5b|%5d|%7c|%0a)|--)[0-9A-Za-z^`~/:=@.$#%\\\\_-])+|(?i:%2520|%2526|%20|%21|%26|%28|%29|%2b|%2c|%3a|%3b|%3d|%5b|%5d|%7c|%0a)|--"}}
+
+## words: a phrase is compared with the text, %20 and all
+index=main b.c
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,14],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,14],"case":"ascii","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::word","values":[{"const":"b.c"}]}],"at":[0,14]}}},"profile":"spl/1","tokenizers":{"spl::word":"[0-9A-Za-z^`~]+"}}
+
+## words: a CASE further down is a phrase
+index=main | search CASE(b.c)
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[13,29],"input":{"at":[0,10],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}},"node":"filter","where":{"as":"string","at":[20,29],"case":"exact","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::word","values":[{"const":"b.c"}]}}},"profile":"spl/1","tokenizers":{"spl::word":"[0-9A-Za-z^`~]+"}}
+
+## words: a phrase begins after one of two hyphens
+index=main -enc
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,15],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,15],"case":"ascii","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::word","values":[{"const":"-enc"}]}],"at":[0,15]}}},"profile":"spl/1","tokenizers":{"spl::word":"[0-9A-Za-z^`~]+"}}
+
+## words: a phrase that ends with %20
+index=main "a%20"
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,17],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,17],"case":"ascii","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::word","values":[{"const":"a%20"}]}],"at":[0,17]}}},"profile":"spl/1","tokenizers":{"spl::word":"[0-9A-Za-z^`~]+"}}
+
+## words: any control character parts words
+index=main b
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,12],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,12],"case":"ascii","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::indexed","values":[{"const":"b"}]}],"at":[0,12]}}},"profile":"spl/1","tokenizers":{"spl::indexed":"(?i:%2520|%2526|%20|%21|%26|%28|%29|%2b|%2c|%3a|%3b|%3d|%5b|%5d|%7c|%0a)|[0-9A-Za-z^`~]+"}}
+
+## words: a TERM drops a backslash
+index=main TERM(a\\sb)
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,22],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,22],"case":"ascii","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::term","values":[{"const":"a\\sb"}]}],"at":[0,22]}}},"profile":"spl/1","tokenizers":{"spl::term":"(?:(?i:%2520|%2526|%20|%21|%26|%28|%29|%2b|%2c|%3a|%3b|%3d|%5b|%5d|%7c|%0a)(?=[0-9A-Za-z^`~]))?(?:(?!(?i:%2520|%2526|%20|%21|%26|%28|%29|%2b|%2c|%3a|%3b|%3d|%5b|%5d|%7c|%0a)|--)[0-9A-Za-z^`~/:=@.$#%\\\\_-])+|(?i:%2520|%2526|%20|%21|%26|%28|%29|%2b|%2c|%3a|%3b|%3d|%5b|%5d|%7c|%0a)|--"}}
+
+## words: a CASE drops a backslash
+index=main CASE(a\sb)
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,21],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,21],"case":"exact","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::indexed","values":[{"const":"asb"}]}],"at":[0,21]}}},"profile":"spl/1","tokenizers":{"spl::indexed":"(?i:%2520|%2526|%20|%21|%26|%28|%29|%2b|%2c|%3a|%3b|%3d|%5b|%5d|%7c|%0a)|[0-9A-Za-z^`~]+"}}
+
+## search: an order takes a pattern as a text
+index=main n<a\\b*
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,18],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,18],"case":"ascii","elements":"single","missing":false,"op":"lt","test":{"field":"n"},"values":[{"const":"a\\b*"}]}],"at":[0,18]}}},"profile":"spl/1"}
+
+## words: a wildcard before a word does not reach into %20
+index=main *20
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,14],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,14],"case":"ascii","missing":false,"op":"word","part":"suffix","test":{"field":"_raw"},"tokenizer":"spl::word","values":[{"const":"20"}]}],"at":[0,14]}}},"profile":"spl/1","tokenizers":{"spl::word":"[0-9A-Za-z^`~]+"}}
+
+## words: a wildcard before a word does not reach into %2B
+index=main *b
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,13],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,13],"case":"ascii","missing":false,"op":"word","part":"suffix","test":{"field":"_raw"},"tokenizer":"spl::word","values":[{"const":"b"}]}],"at":[0,13]}}},"profile":"spl/1","tokenizers":{"spl::word":"[0-9A-Za-z^`~]+"}}
+
+## words: a tilde and a caret are part of a word
+index=main a~b^c
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,16],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,16],"case":"ascii","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::indexed","values":[{"const":"a~b^c"}]}],"at":[0,16]}}},"profile":"spl/1","tokenizers":{"spl::indexed":"(?i:%2520|%2526|%20|%21|%26|%28|%29|%2b|%2c|%3a|%3b|%3d|%5b|%5d|%7c|%0a)|[0-9A-Za-z^`~]+"}}

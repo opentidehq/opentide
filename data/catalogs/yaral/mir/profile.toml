@@ -24,7 +24,7 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/match-syntax; http
 
 [[answer]]
 to = "lists"
-says = "A repeated field gives one copy of the event for each element, and every test that does not say `any` or `all` must hold on the same copy. A nested repeated field unnests level by level. `any` and `all` test the list of the original event. `[n]` reads one element and gives the zero value out of bounds. An event with no element keeps one copy, in which the field has its zero value. What `any` or `all` give on an empty list is open."
+says = "A repeated field gives one copy of the event for each element, and every test that does not say `any` or `all` must hold on the same copy. A nested repeated field unnests level by level. `any` and `all` test the list of the original event. `[n]` reads one element and gives the zero value out of bounds. An event with no element keeps one copy, in which the field has its zero value. The copies are not in the result: an event that matches, or a pair of events, is there once, in a rule and in a search. A search that shows a variable or an outcome of a repeated field has a row for each of its values. What `any` or `all` give on an empty list is open."
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields; https://docs.cloud.google.com/chronicle/docs/detection/yara-l-issues"
 
@@ -205,7 +205,7 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions"
 [[row]]
 of = "operator"
 names = ["/regex/"]
-code = "An RE2 test that matches anywhere in the value."
+code = "An RE2 test that matches anywhere in the value. `!=` is `not =`, so it holds where the value is missing."
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions"
 
@@ -289,7 +289,7 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax"
 [[row]]
 of = "operator"
 names = ["any of [..]"]
-code = "At least that many of the parts hold: `or` for `any`, `and` for `all`."
+code = "At least that many of the parts hold: `or` for `any`, `and` for `all`. `0 of` is always true, and more than there are parts never."
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/multievent-n-of"
 
@@ -335,7 +335,7 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/events-syntax"
 [[row]]
 of = "section"
 names = ["match"]
-code = "A group by the match variables and the window."
+code = "A group by the match variables and the window. A field has its path as its column, after its event variable where the same path of another event is one too, which no page names. Above the group, a field that `match` does not name is a box."
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/match-syntax"
 
@@ -391,9 +391,9 @@ source = "https://docs.cloud.google.com/chronicle/docs/investigation/statistics-
 [[row]]
 of = "section"
 names = ["select", "unselect"]
-code = "The columns of the result."
+code = "The columns of the result, which change no row. Of a map and of a repeated field it is the whole, also where one key or place is written."
 status = "documented"
-source = "https://docs.cloud.google.com/chronicle/docs/yara-l/getting-started"
+source = "https://docs.cloud.google.com/chronicle/docs/investigation/select-unselect; https://docs.cloud.google.com/chronicle/docs/investigation/udm-search"
 
 [[row]]
 of = "section"

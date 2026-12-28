@@ -227,7 +227,7 @@ spec fn is_beside(
     s: Sees,
 ) -> bool {
     &&& suits(w, f)
-    &&& s.row == record_of(row.of.line.row)
+    &&& s.row == record_of(*row.of.line.row)
     &&& s.of == besides(h, p, sides_of(*at.of), found, found.len())
     &&& s.params == bound_of(*at.params)
     &&& s.elements == bound_of(*at.elements)

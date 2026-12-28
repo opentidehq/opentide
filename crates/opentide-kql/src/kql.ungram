@@ -81,7 +81,7 @@ TableRef = '['? table:('ident' | 'quoted_ident' | 'string') ']'?
 // or a function stored there, `database("d").f(1)`.
 QualifiedTable = FunctionCall ('.' FunctionCall)* ('.' (TableRef | TablePattern))?
 // A union leg's or a search's tables by pattern: `Sec*`, `*Events`, `*`.
-TablePattern = pieces:('ident' | 'number' | 'timespan' | '*')*
+TablePattern = pieces:('ident' | 'number' | '*')*
 ParenTabular = '(' TabularExpression ')'
 
 // `search "x"`, `search in (A, B) Account == "a"`, `find in (T) where x`,
@@ -183,7 +183,7 @@ RenameItem = new:ColumnRef '=' old:ColumnRef
 // `Foo`, `['Foo bar']`, `User*`, `*Id`: a name, or a glob over the columns.
 ColumnRef = NameRef | ColumnPattern
 // The tokens of a pattern touch one another: no trivia between them.
-ColumnPattern = pieces:('ident' | 'number' | 'timespan' | '*')*
+ColumnPattern = pieces:('ident' | 'number' | '*')*
 
 ExtendOperator = 'extend' ColumnItem (',' ColumnItem)*
 ColumnItem = Assignment | TupleAssignment | Expr
@@ -216,6 +216,7 @@ ParseWhereOperator =
 // A literal piece (`"id="`, `*`) or a typed column (`id:long`).
 ParsePart = ParsePiece | ParseColumn
 ParsePiece = piece:('string' | '*')
+// The type is a scalar one (`a: long`), not a table's.
 ParseColumn = name:('ident' | 'quoted_ident') (':' Type)?
 // `parse-kv Message as (Level: string) with (pair_delimiter = ",")`.
 ParseKvOperator =

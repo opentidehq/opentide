@@ -244,10 +244,7 @@ fn all_joined(line: &Line, found: &Vec<Line>, budget: &Budget) -> Result<Vec<Lin
     while i < found.len() {
         proof! { assert(lines_of(found@)[i as int] == line_of(found@[i as int])); }
         let behind = line.behind.with(&found[i].behind, budget)?;
-        out.push(Line {
-            row: merged(&line.row, &found[i].row),
-            behind,
-        });
+        out.push(Line::new(merged(&line.row, &found[i].row), behind));
         i += 1;
     }
     proof! { assert(lines_of(out@) =~= all); }
@@ -287,17 +284,17 @@ fn apply_row(w: &Here<'_>, p: &Plan, line: &Line, at: Scope<'_>) -> Result<Vec<L
     proof! {
         assert(record_of(empty) =~= Seq::empty());
         assert forall|f: World, s: Sees, n: int|
-            #![trigger is_here(*w, at, f, s), s.on(n as nat, record_of(line.row))]
+            #![trigger is_here(*w, at, f, s), s.on(n as nat, record_of(*line.row))]
             is_here(*w, at, f, s) implies agrees(
             *w,
             first,
             formal_set(
                 Seq::empty(),
                 sets(f, columns_of(*params)),
-                s.on(n as nat, record_of(line.row)).part(0),
+                s.on(n as nat, record_of(*line.row)).part(0),
             ),
         ) by {
-            assert(is_here(*w, on, f, s.on(n as nat, record_of(line.row)).part(0)));
+            assert(is_here(*w, on, f, s.on(n as nat, record_of(*line.row)).part(0)));
         }
     }
     let given = given?;
@@ -311,7 +308,7 @@ fn apply_row(w: &Here<'_>, p: &Plan, line: &Line, at: Scope<'_>) -> Result<Vec<L
     proof_decl! { let ghost then = to_table(found); }
     proof! {
         assert forall|f: World, s: Sees, n: int|
-            #![trigger is_here(*w, at, f, s), s.on(n as nat, record_of(line.row))]
+            #![trigger is_here(*w, at, f, s), s.on(n as nat, record_of(*line.row))]
             is_here(*w, at, f, s) implies agrees(
             *w,
             then,
@@ -320,7 +317,7 @@ fn apply_row(w: &Here<'_>, p: &Plan, line: &Line, at: Scope<'_>) -> Result<Vec<L
                 plan_of(**plan),
                 Sees {
                     row: Seq::empty(),
-                    ..s.on(n as nat, record_of(line.row)).part(1).given(
+                    ..s.on(n as nat, record_of(*line.row)).part(1).given(
                         record_of(given),
                     )
                 },
@@ -328,7 +325,7 @@ fn apply_row(w: &Here<'_>, p: &Plan, line: &Line, at: Scope<'_>) -> Result<Vec<L
         ) by {
             let own = Sees {
                 row: Seq::empty(),
-                ..s.on(n as nat, record_of(line.row)).part(1).given(record_of(given))
+                ..s.on(n as nat, record_of(*line.row)).part(1).given(record_of(given))
             };
             assert(own.params == bound_of(bound));
             assert(is_here(*w, inside, f, own));

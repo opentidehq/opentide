@@ -67,9 +67,14 @@ pub open spec fn gives_answer(call: Opaque, many: nat, nth: int, n: Name) -> boo
     call.holds is Some && nth == many - 1 && n == Name::Param("answer"@)
 }
 
-/// Whether a name is one of a step's.
-pub open spec fn names_step(steps: Seq<Step>, n: Name) -> bool {
-    exists|i: int| 0 <= i < steps.len() && n == Name::Side((#[trigger] steps[i]).name)
+/// Whether the `where` of the step with this number may name another step so:
+/// "`where` reads the step's row, and with `\"of\"` the steps listed before it,
+/// or for a forbidden step all others. A forbidden step has no row, so no
+/// `where` may name one, nor the step it is of."
+pub open spec fn names_step(steps: Seq<Step>, nth: int, n: Name) -> bool {
+    exists|i: int|
+        0 <= i < steps.len() && n == Name::Side((#[trigger] steps[i]).name) && !steps[i].forbid && (
+        i < nth || i > nth && steps[nth].forbid)
 }
 
 /// Whether a plan node gives a name to its part with this number, or to a part
@@ -80,7 +85,7 @@ pub open spec fn plan_gives(p: Plan, many: nat, nth: int, then: Option<nat>, n: 
         Plan::Join { on, .. } => nth == 2 + 2 * on.len() && (n == Name::Side("left"@) || n
             == Name::Side("right"@)),
         Plan::Sequence { steps, .. } => nth < steps.len() && then == Some(1 + steps[nth].by.len())
-            && names_step(steps, n),
+            && names_step(steps, nth, n),
         Plan::Group { aggs, .. } | Plan::Window { aggs, .. } => gives_values(aggs, many, nth, n),
         Plan::Opaque { call, .. } => gives_answer(call, many, nth, n),
         _ => false,

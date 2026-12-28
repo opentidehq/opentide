@@ -493,6 +493,32 @@ proof fn lemma_extends(x: Search, found: Found, row: Entry)
 
 } // verus!
 
+/// Whether a row has the first one's key and is near enough to it. When it has
+/// not, it cannot fill the next slot: this takes less than [`extends`], so a
+/// loop over all rows of a step asks it first.
+#[verus_spec(r =>
+    requires
+        found@.len() > 0,
+        all_met(*h, found@),
+        is_met(*h, row),
+    ensures
+        !r ==> !formal::extends(plain(*h), found_of(found@), met_of(row)),
+)]
+pub(crate) fn may_follow(h: &Hunt<'_>, found: &Vec<Met<'_>>, row: Met<'_>) -> bool {
+    let first = found[0];
+    proof! {
+        lemma_extends(plain(*h), found_of(found@), met_of(row));
+        assert(found_of(found@)[0] == met_of(first));
+    }
+    let r = one_key(h, first, row) && near(first, row, &h.within, h.edge);
+    proof! {
+        if !r {
+            assert(!goes_with(plain(*h), found_of(found@), met_of(row), 0));
+        }
+    }
+    r
+}
+
 /// Whether a row can fill the next slot, but for its step's `where`.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>

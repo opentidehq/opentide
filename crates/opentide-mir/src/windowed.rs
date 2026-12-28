@@ -237,9 +237,9 @@ fn read_there(
         assert forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) implies agrees(
             *w,
             to_value(r),
-            formal_term(f, term_of(*of), s.on(row as nat, record_of(table@[row as int].row))),
+            formal_term(f, term_of(*of), s.on(row as nat, record_of(*table@[row as int].row))),
         ) by {
-            assert(is_here(*w, on, f, s.on(row as nat, record_of(table@[row as int].row))));
+            assert(is_here(*w, on, f, s.on(row as nat, record_of(*table@[row as int].row))));
         }
     }
     r

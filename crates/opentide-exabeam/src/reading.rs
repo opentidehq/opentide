@@ -111,7 +111,7 @@ pub fn part(of: Expr) -> Part {
     read(of, 0)
 }
 
-fn span(of: &SyntaxNode) -> ByteSpan {
+pub(crate) fn span(of: &SyntaxNode) -> ByteSpan {
     let at = of.text_range();
     ByteSpan::new(at.start().into(), at.end().into())
 }
@@ -190,7 +190,7 @@ fn both(of: &Expr) -> Vec<(bool, bool, Expr)> {
 }
 
 /// The text of each token of a list but the commas.
-fn texts(of: impl IntoIterator<Item = SyntaxToken>) -> Vec<String> {
+pub(crate) fn texts(of: impl IntoIterator<Item = SyntaxToken>) -> Vec<String> {
     of.into_iter()
         .filter(|token| token.text() != ",")
         .map(|token| token.text().to_owned())

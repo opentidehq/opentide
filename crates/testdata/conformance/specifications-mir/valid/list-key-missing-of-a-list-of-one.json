@@ -1,0 +1,24 @@
+{
+  "about": "`list_key: missing` takes a list of one for its value, also one that a function made",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "group",
+        "input": {"node": "source", "name": "events"},
+        "keys": [["l", {"call": "list", "args": [{"field": "n"}]}]],
+        "aggs": [{"name": "c", "agg": "count"}],
+        "missing_key": "drop",
+        "list_key": "missing"
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [{"id": "e1", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"n": "a"}}]
+  },
+  "expect": [{"rows": [{"events": ["e1"], "columns": {"l": "a", "c": 1}}]}]
+}

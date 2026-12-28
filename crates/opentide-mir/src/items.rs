@@ -10,7 +10,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::aggregate::{Item, items_of};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Fate, Scope as Sees, Table, each_row};
+use opentide_semantics::env::{Fate, Scope as Sees, Stop, Table, each_row};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::{as_keys, place_of};
 #[cfg(verus_keep_ghost)]
@@ -40,7 +40,7 @@ use crate::module::{Choice, OrderKey};
 #[cfg(verus_keep_ghost)]
 use crate::rows::{lemma_more_rows, lemma_no_rows, rows_give};
 use crate::scope::{Bound, Here, Scope};
-use crate::size::hold_read;
+use crate::size::{hold_one, hold_read};
 use crate::standing::Way;
 use crate::table::Line;
 #[cfg(verus_keep_ghost)]
@@ -81,6 +81,14 @@ pub open(crate) spec fn all_items(of: Seq<Taken>) -> Seq<Item> {
 pub open(crate) spec fn to_items(r: Result<Vec<Taken>, Ended>) -> Result<Seq<Item>, Ended> {
     match r {
         Ok(of) => Ok(all_items(of@)),
+        Err(why) => Err(why),
+    }
+}
+
+/// One alone, or why there is none.
+pub open(crate) spec fn to_one(r: Result<Taken, Ended>) -> Result<Seq<Item>, Ended> {
+    match r {
+        Ok(one) => Ok(seq![item_of(one)]),
         Err(why) => Err(why),
     }
 }
@@ -314,6 +322,145 @@ fn placed_items(
     Ok(out)
 }
 
+/// A value, and a list of one as that value, without a copy.
+#[verus_spec(r =>
+    ensures
+        value_of(r) == formal_one(value_of(of)),
+)]
+fn one_of(of: Value) -> Value {
+    if matches!(&of, Value::List(all) if all.len() == 1) {
+        again(one(&of))
+    } else {
+        of
+    }
+}
+
+verus! {
+
+/// A row whose term stops gives nothing but that.
+#[verifier::spinoff_prover]
+proof fn lemma_read_alone(w: Here, at: Scope, of: means::Term, row: int, r: Result<Means, Ended>)
+    requires
+        forall|f: World, s: Sees| #[trigger]
+            is_here(w, at, f, s) ==> agrees(w, r, formal_term(f, of, s)),
+    ensures
+        r matches Ok(read) ==> forall|f: World, s: Sees|
+            is_here(w, at, f, s) ==> agrees(
+                w,
+                Ok::<Means, Ended>(read),
+                #[trigger] formal_term(f, of, s.part(0)),
+            ),
+        r matches Err(why) ==> forall|f: World, s: Sees|
+            is_here(w, at, f, s) ==> agrees(
+                w,
+                Err::<Seq<Item>, Ended>(why),
+                #[trigger] of_row(of, false, None, row)(f, s),
+            ),
+{
+    assert forall|f: World, s: Sees| is_here(w, at, f, s) implies agrees(
+        w,
+        r,
+        #[trigger] formal_term(f, of, s.part(0)),
+    ) by {
+        assert(is_here(w, at, f, s.part(0)));
+    }
+    if let Err(why) = r {
+        assert forall|f: World, s: Sees| is_here(w, at, f, s) implies agrees(
+            w,
+            Err::<Seq<Item>, Ended>(why),
+            #[trigger] of_row(of, false, None, row)(f, s),
+        ) by {
+            assert(agrees(w, r, formal_term(f, of, s.part(0))));
+        }
+    }
+}
+
+/// A value that stands alone and has no order is all a row gives.
+#[verifier::spinoff_prover]
+proof fn lemma_one_value(w: Here, at: Scope, of: means::Term, row: int, read: Means)
+    requires
+        forall|f: World, s: Sees|
+            is_here(w, at, f, s) ==> agrees(
+                w,
+                Ok::<Means, Ended>(read),
+                #[trigger] formal_term(f, of, s.part(0)),
+            ),
+    ensures
+        forall|f: World, s: Sees|
+            is_here(w, at, f, s) ==> agrees(
+                w,
+                Ok::<Seq<Item>, Ended>(
+                    seq![Item { value: formal_one(read), row, place: Seq::empty() }],
+                ),
+                #[trigger] of_row(of, false, None, row)(f, s),
+            ),
+{
+    let one = Item { value: formal_one(read), row, place: Seq::empty() };
+    assert forall|f: World, s: Sees| is_here(w, at, f, s) implies agrees(
+        w,
+        Ok::<Seq<Item>, Ended>(seq![one]),
+        #[trigger] of_row(of, false, None, row)(f, s),
+    ) by {
+        assert(agrees(w, Ok::<Means, Ended>(read), formal_term(f, of, s.part(0))));
+        let values = counted(read, false);
+        let theirs = of_values(None, values, row)(f, s);
+        assert(theirs(0) == Ok::<Seq<Item>, Stop>(seq![one]));
+        assert(Seq::<Item>::empty() + seq![one] =~= seq![one]);
+        reveal_with_fuel(each_row, 2);
+        assert(each_row(1, theirs) == Ok::<Seq<Item>, Stop>(seq![one]));
+    }
+}
+
+} // verus!
+
+/// The one value of a row where the aggregate reads no elements and has no
+/// order: what [`row_items`] gives then, without the lists of one that it
+/// makes on the way.
+#[verus_verify(spinoff_prover)]
+#[verus_spec(r =>
+    requires
+        all_held(*w, aggregate_own(aggregate_of(*a))),
+        a.of is Some,
+        !a.each,
+        a.order is None,
+    ensures
+        forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
+            *w,
+            to_one(r),
+            #[trigger] of_row(term_of(a.of->Some_0), false, None, row as int)(f, s),
+        ),
+        r matches Ok(one) ==> one.place@.len() == 0,
+    decreases w.left, *a, 1nat,
+)]
+fn one_item(
+    w: &Here<'_>,
+    a: &Aggregate,
+    many: usize,
+    row: usize,
+    at: Scope<'_>,
+) -> Result<Taken, Ended> {
+    // Unfolded, the module would cost this its limit.
+    verus_exec_expr! { { hide(module_of); } };
+    let Some(of) = &a.of else {
+        return Err(Ended::Lacks(Lacks::Module));
+    };
+    proof! { lemma_aggregate(module_of(*w.module), *a); }
+    let found = term(w, of, at);
+    proof! { lemma_read_alone(*w, at, term_of(*of), row as int, to_value(found)); }
+    let v = found?;
+    proof_decl! { let ghost read = value_of(v); }
+    let value = one_of(v);
+    hold_one(w.budget, &value, many)?;
+    let place: Vec<Value> = Vec::new();
+    let one = Taken { value, row, place };
+    proof! {
+        assert(as_keys(values_of(one.place)) =~= Seq::empty());
+        assert(item_of(one) == (Item { value: formal_one(read), row: row as int, place: Seq::empty() }));
+        lemma_one_value(*w, at, term_of(*of), row as int, read);
+    }
+    Ok(one)
+}
+
 /// The values a row gives.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
@@ -503,6 +650,117 @@ proof fn lemma_all_items(
 
 } // verus!
 
+/// The values an aggregate reads of some rows where each gives one, in no
+/// order: what [`items`] gives then, which it mostly is.
+#[verus_verify(spinoff_prover)]
+#[verus_spec(r =>
+    requires
+        all_held(*w, aggregate_own(aggregate_of(*a))),
+        a.of is Some,
+        !a.each,
+        a.order is None,
+        are_rows(rows@, table@.len() as int),
+    ensures
+        forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
+            *w,
+            to_items(r),
+            #[trigger] items_of(
+                agg(f, aggregate_of(*a)),
+                lines_of(table@),
+                ints_of(rows@),
+                s,
+            ),
+        ),
+        r matches Ok(r) ==> all_long(r@, *a, many as nat),
+    decreases w.left, *a, 2nat,
+)]
+fn plain_items(
+    w: &Here<'_>,
+    a: &Aggregate,
+    many: usize,
+    table: &Vec<Line>,
+    rows: &Vec<usize>,
+    at: Scope<'_>,
+) -> Result<Vec<Taken>, Ended> {
+    let mut out: Vec<Taken> = Vec::with_capacity(rows.len());
+    let mut i: usize = 0;
+    proof_decl! {
+        let ghost each_one = of_items(
+            term_of(a.of->Some_0),
+            false,
+            None,
+            lines_of(table@),
+            ints_of(rows@),
+        );
+    }
+    proof! {
+        lemma_no_rows(*w, at, each_one);
+        assert(all_items(out@) =~= Seq::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            all_held(*w, aggregate_own(aggregate_of(*a))),
+            i <= rows@.len(),
+            a.of is Some,
+            !a.each,
+            a.order is None,
+            are_rows(rows@, table@.len() as int),
+            each_one == of_items(
+                term_of(a.of->Some_0),
+                false,
+                None,
+                lines_of(table@),
+                ints_of(rows@),
+            ),
+            rows_give(*w, at, each_one, i as nat, Ok(all_items(out@))),
+            all_long(out@, *a, many as nat),
+        decreases rows@.len() - i,
+    ))]
+    while i < rows.len() {
+        let n = rows[i];
+        let on = Scope {
+            row: &table[n].row,
+            ..at
+        };
+        let made = one_item(w, a, many, n, on);
+        proof_decl! {
+            let ghost given = to_one(made);
+            let ghost was = all_items(out@);
+        }
+        proof! {
+            assert(lines_of(table@)[n as int] == line_of(table@[n as int]));
+            assert(ints_of(rows@)[i as int] == n);
+            assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(
+                *w,
+                given,
+                #[trigger] each_one(f, s)(i as int),
+            ) by {
+                let own = s.on(n as nat, record_of(*table@[n as int].row));
+                assert(is_here(*w, on, f, own));
+            }
+            assert(gives(*w, at, each_one, i as int, given));
+            lemma_more_rows(*w, at, each_one, i as nat, rows@.len(), was, given);
+        }
+        match made {
+            Ok(one) => {
+                proof! { assert(all_items(out@.push(one)) =~= was + seq![item_of(one)]); }
+                out.push(one);
+            }
+            Err(Ended::Row) => {}
+            Err(why) => {
+                proof! { lemma_all_items(*w, at, *a, lines_of(table@), ints_of(rows@), Err(why)); }
+                return Err(why);
+            }
+        }
+        i += 1;
+    }
+    proof! {
+        lemma_all_items(
+            *w, at, *a, lines_of(table@), ints_of(rows@), Ok(all_items(out@)));
+    }
+    Ok(out)
+}
+
 /// The values an aggregate reads of some rows, as these stand.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
@@ -534,6 +792,9 @@ pub(crate) fn items(
     rows: &Vec<usize>,
     at: Scope<'_>,
 ) -> Result<Vec<Taken>, Ended> {
+    if !a.each && a.order.is_none() {
+        return plain_items(w, a, ways.len(), table, rows, at);
+    }
     let mut out: Vec<Taken> = Vec::with_capacity(rows.len());
     let mut i: usize = 0;
     proof_decl! {
@@ -587,7 +848,7 @@ pub(crate) fn items(
                 given,
                 #[trigger] each_one(f, s)(i as int),
             ) by {
-                let own = s.on(n as nat, record_of(table@[n as int].row));
+                let own = s.on(n as nat, record_of(*table@[n as int].row));
                 assert(is_here(*w, on, f, own));
             }
             assert(gives(*w, at, each_one, i as int, given));

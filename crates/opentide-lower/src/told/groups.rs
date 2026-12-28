@@ -33,6 +33,8 @@ use super::rows::within;
 #[cfg(verus_keep_ghost)]
 use super::*;
 
+pub mod one;
+
 verus! {
 
 // ---- Keys
@@ -980,7 +982,7 @@ proof fn lemma_members(
 
 // ---- Some rows in the picked order
 /// Whether these are numbers of rows of a table of this length, each once.
-pub(super) open spec fn are_rows(members: Seq<int>, len: nat) -> bool {
+pub open spec fn are_rows(members: Seq<int>, len: nat) -> bool {
     &&& members.no_duplicates()
     &&& forall|i: int| 0 <= i < members.len() ==> 0 <= #[trigger] members[i] < len
 }
@@ -1763,6 +1765,16 @@ pub open spec fn is_some_of(picked: Seq<int>, of: Seq<int>, n: nat) -> bool {
         0 <= i < j < picked.len() ==> #[trigger] picked[i] != #[trigger] picked[j]
 }
 
+/// How many rows a `keep` with no order takes of a group: with no order all are tied, so one that
+/// keeps what is tied with the last takes each.
+pub open spec fn as_many(ties: KeepTies, n: nat, len: nat) -> nat {
+    if ties is All && n > 0 {
+        len
+    } else {
+        n
+    }
+}
+
 /// "`n` rows of each group" where nothing orders them: as many as `n` of the rows of
 /// each key, which the engine picks, one key after the other.
 pub proof fn lemma_keep_each_tells(
@@ -1808,6 +1820,56 @@ pub proof fn lemma_keep_each_tells(
                 },
         },
 {
+    lemma_keep_ties_tells(w, p, at, values);
+}
+
+/// The same whatever it does with what is tied, which without an order is every row of a key.
+pub proof fn lemma_keep_ties_tells(
+    w: World,
+    p: means::Plan,
+    at: Scope,
+    values: spec_fn(Record) -> Seq<Value>,
+)
+    requires
+        p matches means::Plan::Keep { per, order, ties, past, .. } && {
+            &&& order == means::Choice::Set(Seq::<means::OrderKey>::empty())
+            &&& past == means::Choice::Set(PastKeep::Cut)
+            &&& !(taken(w.env, per.list) is Every)
+            &&& per.missing matches Some(missing) ==> !(taken(w.env, missing) is Alone)
+            &&& forall|here: Scope, k: int|
+                within(here, at) && 0 <= k < per.terms.len() ==> #[trigger] gives(
+                    w,
+                    per.terms[k],
+                    here,
+                    values(here.row)[k],
+                )
+            &&& forall|row: Record| (#[trigger] values(row)).len() == per.terms.len()
+        },
+    ensures
+        p matches means::Plan::Keep { input, n, per, ties, .. } && match table(
+            w,
+            *input,
+            at.part(0),
+        ) {
+            Err(stop) => table(w, p, at) == Err::<Table, Stop>(stop),
+            Ok(rows) => table(w, p, at) matches Ok(out) && exists|
+                groups: Seq<Group>,
+                picked: Seq<Seq<int>>,
+            |
+                #![trigger groups.len(), picked.len()]
+                {
+                    &&& is_grouped(rows, keys_by(w.env, per, values), groups)
+                    &&& picked.len() == groups.len()
+                    &&& forall|g: int|
+                        0 <= g < groups.len() ==> is_some_of(
+                            #[trigger] picked[g],
+                            groups[g].rows,
+                            as_many(taken(w.env, ties), taken(w.env, n), rows.len()),
+                        )
+                    &&& out == those(rows, picked.flatten())
+                },
+        },
+{
     keep_is(w, p, at);
     if let means::Plan::Keep { input, n, per, order, ties, past } = p {
         if let Ok(rows) = table(w, *input, at.part(0)) {
@@ -1821,7 +1883,12 @@ pub proof fn lemma_keep_each_tells(
             assert(within(top.part(0), at));
             lemma_rows_keys(w, per, top.part(0), rows, values);
             lemma_wide_keys(w.env, per, values);
-            lemma_keep_node(w.env, rows, taken(w.env, n), by, top, keys_by(w.env, per, values));
+            let keys = keys_by(w.env, per, values);
+            let most = as_many(taken(w.env, ties), taken(w.env, n), rows.len());
+            lemma_keep_node(w.env, rows, most, by, top, keys);
+            if taken(w.env, ties) is All {
+                lemma_keep_tied(w.env, rows, taken(w.env, n), by, top, keys);
+            }
         }
     }
 }
@@ -2084,6 +2151,108 @@ proof fn lemma_keep_groups(
     reveal(nodes::keep);
     broadcast use lemma_same_rows;
 
+}
+
+/// Some different numbers of rows are no more than the rows.
+pub proof fn lemma_no_more(members: Seq<int>, len: nat)
+    requires
+        are_rows(members, len),
+    ensures
+        members.len() <= len,
+{
+    let all = vstd::set_lib::set_int_range(0, len as int);
+    vstd::set_lib::lemma_int_range(0, len as int);
+    members.unique_seq_to_set();
+    assert(members.to_set().subset_of(all));
+    vstd::set_lib::lemma_len_subset(members.to_set(), all);
+}
+
+/// With no order all rows of a group are tied: a `keep` that keeps what is tied with the last is
+/// one of all rows.
+proof fn lemma_keep_tied(
+    e: Env,
+    rows: Table,
+    n: nat,
+    by: KeyedBy,
+    at: Scope,
+    keys: spec_fn(Record) -> Seq<Seq<Value>>,
+)
+    requires
+        forall|i: int|
+            #![trigger rows[i]]
+            0 <= i < rows.len() ==> row_keys(by, at.part(0).on(i as nat, rows[i].row)) == Ok::<
+                Seq<RowKey>,
+                Stop,
+            >(keys(rows[i].row).map_values(|k: Seq<Value>| Some(k))),
+        forall|row: Record| distinct_keys(#[trigger] keys(row)),
+    ensures
+        nodes::keep(e, rows, n, by, Seq::empty(), KeepTies::All, PastKeep::Cut, at) == nodes::keep(
+            e,
+            rows,
+            as_many(KeepTies::All, n, rows.len()),
+            by,
+            Seq::empty(),
+            KeepTies::Pick,
+            PastKeep::Cut,
+            at,
+        ),
+{
+    lemma_all_grouped(by, rows, at.part(0), keys);
+    let found = grouped_by(by, rows, at.part(0), rows.len())->Ok_0;
+    assert forall|g: int| 0 <= g < found.groups.len() implies is_turn(
+        #[trigger] ordered(e, Seq::empty(), rows, found.groups[g].rows, at.part(1)),
+        rows.len(),
+    ) by {
+        let members = found.groups[g].rows;
+        lemma_members(rows, keys, found.groups, g);
+        lemma_no_more(members, rows.len());
+        lemma_unordered(e, rows, members, at.part(1));
+        lemma_picked_rows(e, rows, members, at.part(1));
+    }
+    lemma_tied_node(e, rows, n, by, at, found);
+}
+
+/// Whether some rows are put in an order, and are no more than `most`.
+spec fn is_turn(turn: Fate<Seq<Placed>>, most: nat) -> bool {
+    turn matches Ok(of) && of.len() <= most
+}
+
+/// The two nodes take the same of each group.
+proof fn lemma_tied_node(e: Env, rows: Table, n: nat, by: KeyedBy, at: Scope, found: Groups)
+    requires
+        grouped_by(by, rows, at.part(0), rows.len()) == Ok::<Groups, Stop>(found),
+        forall|g: int|
+            0 <= g < found.groups.len() ==> is_turn(
+                #[trigger] ordered(e, Seq::empty(), rows, found.groups[g].rows, at.part(1)),
+                rows.len(),
+            ),
+    ensures
+        nodes::keep(e, rows, n, by, Seq::empty(), KeepTies::All, PastKeep::Cut, at) == nodes::keep(
+            e,
+            rows,
+            as_many(KeepTies::All, n, rows.len()),
+            by,
+            Seq::empty(),
+            KeepTies::Pick,
+            PastKeep::Cut,
+            at,
+        ),
+{
+    hide(grouped_by);
+    hide(ordered);
+    reveal(nodes::keep);
+    reveal_with_fuel(places, 1);
+    broadcast use {lemma_same_rows, super::windowed::lemma_filter_all};
+
+}
+
+/// With `missing_key` of `same` and each list a value, a row has one key: its values.
+pub proof fn lemma_one_key_in(values: Seq<Value>)
+    ensures
+        keys_in(MissingKey::Same, ListKey::Whole, values) == seq![super::windowed::ones(values)],
+{
+    super::windowed::lemma_whole_ways(ListKey::Whole, values);
+    super::windowed::lemma_one_key(super::windowed::ones(values));
 }
 
 } // verus!

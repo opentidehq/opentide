@@ -367,7 +367,7 @@ fn read_row(
         ) by {
             assert(is_here(*w, at, f, s.part(0)));
             assert(is_here(*w, at, f, s.part(1)));
-            let own = s.part(2).on(row as nat, record_of(table@[row as int].row));
+            let own = s.part(2).on(row as nat, record_of(*table@[row as int].row));
             assert(is_here(*w, on, f, own));
         }
     }

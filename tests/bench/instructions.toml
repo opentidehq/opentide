@@ -87,13 +87,13 @@ parse_external = 624344
 parse_external_allocations = 863
 
 [esql]
-analyze_corpus = 7499610
-analyze_corpus_allocations = 26550
-analyze_external = 1809937
+analyze_corpus = 7567294
+analyze_corpus_allocations = 26570
+analyze_external = 1804985
 analyze_external_allocations = 5023
-parse_corpus = 2769480
-parse_corpus_allocations = 5840
-parse_external = 768397
+parse_corpus = 2792408
+parse_corpus_allocations = 5837
+parse_external = 767187
 parse_external_allocations = 1002
 
 [exabeam]
@@ -171,13 +171,13 @@ parse_external = 17149960
 parse_external_allocations = 12055
 
 [spl]
-analyze_corpus = 7485446
-analyze_corpus_allocations = 17244
-analyze_external = 6993284
-analyze_external_allocations = 9155
-parse_corpus = 3078335
+analyze_corpus = 7445591
+analyze_corpus_allocations = 17143
+analyze_external = 6846651
+analyze_external_allocations = 9069
+parse_corpus = 3097389
 parse_corpus_allocations = 5303
-parse_external = 2497183
+parse_external = 2461546
 parse_external_allocations = 1878
 
 [yara]

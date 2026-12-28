@@ -471,6 +471,33 @@ pub open spec fn words_test(t: means::Test, e: Env, by: Cut, case: Case) -> bool
     &&& t.convert == Some(means::Choice::Set(As::Str))
 }
 
+/// The operator of words asks whether one text has the words of the other.
+proof fn lemma_on_words(
+    e: Env,
+    tokenizers: Map<Text, Text>,
+    op: means::Op,
+    case: Case,
+    s: Text,
+    x: Text,
+    name: Text,
+)
+    requires
+        op matches means::Op::Word(tokenizer, part) && taken(e, part) == WordPart::AllWords
+            && taken(e, tokenizer) == name,
+    ensures
+        opentide_semantics::test::on_texts(e, tokenizers, op, case, s, x) is True == has_word(
+            tokenizers,
+            name,
+            WordPart::AllWords,
+            fold(case, s),
+            fold(case, x),
+        ),
+{
+    hide(fold);
+    hide(has_word);
+    reveal(opentide_semantics::test::on_texts);
+}
+
 /// What a test of words holds for.
 proof fn lemma_words(
     e: Env,
@@ -490,9 +517,12 @@ proof fn lemma_words(
         ) matches Some(s) && meaning::has_words(by, case, x, s)),
 {
     hide(fold);
+    hide(has_word);
+    hide(meaning::has_words);
+    hide(opentide_semantics::test::on_texts);
     lemma_compare_texts(e, tokenizers, t, a, b);
-    reveal(opentide_semantics::test::on_texts);
     if let (Some(x), Some(s)) = (as_text(a), as_text(b)) {
+        lemma_on_words(e, tokenizers, t.op, case, x, s, cut_name(by));
         lemma_has_words(tokenizers, by, case, x, s);
     }
 }
@@ -598,6 +628,9 @@ proof fn lemma_worded(
         },
         None => {
             lemma_one_is_settled(opentide_semantics::value::column(Value::Map(q.row), of.name));
+            if let Some((_, name)) = of.other {
+                lemma_one_is_settled(opentide_semantics::value::column(Value::Map(q.row), name));
+            }
         },
     }
     assert(one(v) == v);

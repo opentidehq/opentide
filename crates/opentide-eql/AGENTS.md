@@ -21,6 +21,7 @@ tests). Domain modules:
 - `src/builder.rs`: the checks of Elasticsearch's `LogicalPlanBuilder` and `AbstractBuilder`.
 - `src/check/semantics.rs`: the Verifier's literal type checks and the field-versus-field
   comparisons, with the operand typing `ecs.rs` shares.
+- `src/reading.rs`: the plain tree of a query, owned data alone, that `opentide-lower` lowers.
 - `src/regex.rs`: `regex` and `regex~` patterns, compiled as Elasticsearch's Lucene `RegExp`.
 - `src/ecs.rs`: the ECS checks of a query that reads ECS indices.
 - `src/lexical.rs`: where Elasticsearch's lexer differs from the grammar (below).

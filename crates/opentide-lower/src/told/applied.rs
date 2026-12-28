@@ -316,6 +316,71 @@ pub proof fn lemma_apply_tells(
                 },
         },
 {
+    let every = |row: Record| true;
+    assert forall|here: Scope, row: Record| #[trigger]
+        is_run_of(here, at, passed_in(p->Apply_params, values(row))) && every(row) implies (table(
+        w,
+        *p->Apply_plan,
+        here,
+    ) matches Ok(found) && gives_so(row, found)) by {}
+    lemma_apply_among_tells(w, p, at, values, every, gives_so);
+}
+
+/// The same, where the plan is known to give rows only for those rows that `among`
+/// holds of, as every input row is.
+pub proof fn lemma_apply_among_tells(
+    w: World,
+    p: means::Plan,
+    at: Scope,
+    values: spec_fn(Record) -> Seq<Value>,
+    among: spec_fn(Record) -> bool,
+    gives_so: spec_fn(Record, Table) -> bool,
+)
+    requires
+        p matches means::Plan::Apply { params, plan, left, max, past, .. } && {
+            &&& !left
+            &&& past is Some ==> !(taken(w.env, past->Some_0) is Fail)
+            &&& forall|here: Scope, k: int|
+                within(here, at) && 0 <= k < params.len() ==> #[trigger] gives(
+                    w,
+                    params[k].1,
+                    here,
+                    values(here.row)[k],
+                )
+            &&& forall|here: Scope, row: Record| #[trigger]
+                is_run_of(here, at, passed_in(params, values(row))) && among(row) ==> (table(
+                    w,
+                    *plan,
+                    here,
+                ) matches Ok(found) && gives_so(row, found))
+        },
+        p matches means::Plan::Apply { input, .. } && (table(w, *input, at.part(0)) matches Ok(rows)
+            ==> forall|i: int| 0 <= i < rows.len() ==> among((#[trigger] rows[i]).row)),
+    ensures
+        p matches means::Plan::Apply { input, max, .. } && match table(w, *input, at.part(0)) {
+            Err(stop) => table(w, p, at) == Err::<Table, Stop>(stop),
+            Ok(rows) => table(w, p, at) matches Ok(out) && exists|runs: Seq<int>, found: Seq<Table>|
+
+                #![trigger runs.len(), found.len()]
+                {
+                    &&& is_run_for(
+                        runs,
+                        rows.len(),
+                        match max {
+                            Some(max) => Some(taken(w.env, max)),
+                            None => None,
+                        },
+                    )
+                    &&& found.len() == runs.len()
+                    &&& forall|k: int|
+                        0 <= k < runs.len() ==> gives_so(rows[runs[k]].row, #[trigger] found[k])
+                    &&& out == Seq::new(
+                        runs.len(),
+                        |k: int| beside(rows[runs[k]], found[k]),
+                    ).flatten()
+                },
+        },
+{
     apply_is(w, p, at);
     if let means::Plan::Apply { input, params, plan, left, max, past } = p {
         if let Ok(rows) = table(w, *input, at.part(0)) {
@@ -344,6 +409,7 @@ pub proof fn lemma_apply_tells(
                     ..(#[trigger] here.on(i as nat, rows[i].row)).part(1).given(given(i))
                 },
             ) == Ok::<Table, Stop>(found(i)) && gives_so(rows[i].row, found(i)) by {
+                assert(among(rows[i].row));
                 assert(is_run_of(run(i), at, passed_in(params, values(rows[i].row))));
             }
             lemma_apply_node(

@@ -151,7 +151,7 @@ pub open(crate) spec fn most_of(e: Env, of: Option<Choice<u64>>) -> Option<nat> 
         forall|i: int| 0 <= i < r@.len() ==> adds(#[trigger] r@[i]),
 )]
 fn to_add(read: &Vec<Value>) -> Vec<Value> {
-    let mut out: Vec<Value> = Vec::new();
+    let mut out: Vec<Value> = Vec::with_capacity(read.len());
     let mut i: usize = 0;
     proof_decl! {
         let ghost all = values_of(*read);

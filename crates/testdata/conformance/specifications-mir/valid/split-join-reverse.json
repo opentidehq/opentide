@@ -1,0 +1,25 @@
+{
+  "about": "an empty separator cuts nothing, join is missing when an element has no text, and reverse turns characters round",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          ["whole", {"call": "split", "args": [{"const": "ab"}, {"const": ""}]}],
+          ["joined", {"call": "join", "args": [{"const": ["a", 1]}, {"const": "-"}]}],
+          ["with_missing", {"call": "join", "args": [{"const": ["a", null]}, {"const": "-"}]}],
+          ["with_a_list", {"call": "join", "args": [{"const": ["a", ["b", "c"]]}, {"const": "-"}]}],
+          ["reversed", {"call": "reverse", "args": [{"const": "aé😀"}]}]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}}]},
+  "expect": [{"rows": [{"events": ["a"], "columns": {"whole": "ab", "joined": "a-1", "reversed": "😀éa"}}]}]
+}

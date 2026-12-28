@@ -49,7 +49,7 @@ use crate::items::{Taken, items};
 #[cfg(verus_keep_ghost)]
 use crate::items::{all_items, all_long, item_of, order_if, to_items, ways_are};
 use crate::keyed::{again, all_again};
-use crate::lists::present;
+use crate::lists::how_many_present;
 use crate::module::{Agg, Aggregate};
 #[cfg(verus_keep_ghost)]
 use crate::picks::numbers_of;
@@ -548,7 +548,7 @@ fn read_exactly(
                         Err(why) => Err(why),
                         Ok(()) => match aggregated(w.env, a, &every) {
                             Err(why) => Err(why),
-                            Ok(v) => Ok((v, present(&every).len())),
+                            Ok(v) => Ok((v, how_many_present(&every))),
                         },
                     },
                 }

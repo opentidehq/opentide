@@ -171,12 +171,46 @@ fn past(away: Ratio, limit: &Value, edge: Option<Edge>) -> bool {
     }
 }
 
+/// Whether two times or two durations are further apart than a limit that is
+/// a whole number: what [`distance`] and [`past`] say of them, without numbers
+/// of any size, so a `sequence` can ask it of every pair of rows.
+#[verus_spec(r =>
+    ensures
+        r matches Some(r) ==> (formal::distance(value_of(*from), value_of(*to)) matches Some(away)
+            && r == formal::past(away, value_of(*limit), edge)),
+)]
+fn past_whole(from: &Value, to: &Value, limit: &Value, edge: Option<Edge>) -> Option<bool> {
+    let (x, y) = match (one(from), one(to)) {
+        (Value::Time(x), Value::Time(y)) | (Value::Duration(x), Value::Duration(y)) => (*x, *y),
+        _ => return None,
+    };
+    let end = match one(limit) {
+        Value::Int(n) | Value::Time(n) | Value::Duration(n) => i128::from(*n),
+        _ => return None,
+    };
+    let way = i128::from(y) - i128::from(x);
+    let apart = if way < 0 { -way } else { way };
+    proof! {
+        let limit = value_of(*limit);
+        assert(opentide_semantics::number::fraction(opentide_semantics::value::one(limit)) == (end as int, 1int));
+        assert(formal::distance(value_of(*from), value_of(*to)) == Some((way as int, 1int)));
+        assert(formal::size((way as int, 1int)) == (apart as int, 1int));
+        assert(apart as int * 1 == apart as int && end as int * 1 == end as int);
+    }
+    Some(apart > end || (apart == end && matches!(edge, Some(Edge::Splits))))
+}
+
 /// Whether a value is further from another than a limit that is there.
 #[verus_spec(r =>
     ensures
         r == formal_far(value_of(*from), value_of(*to), end_of(*limit), edge),
 )]
 pub(crate) fn far(from: &Value, to: &Value, limit: &Option<Value>, edge: Option<Edge>) -> bool {
+    if let Some(limit) = limit {
+        if let Some(past) = past_whole(from, to, limit, edge) {
+            return past;
+        }
+    }
     match (distance(from, to), limit) {
         (Some(away), Some(limit)) => past(away, limit, edge),
         _ => false,
@@ -197,6 +231,9 @@ pub(crate) fn within(from: &Value, to: &Value, limit: &Option<Value>, edge: Opti
     let Some(limit) = limit else {
         return true;
     };
+    if let Some(past) = past_whole(from, to, limit, edge) {
+        return !past;
+    }
     match distance(from, to) {
         Some(away) => !past(away, limit, edge),
         None => false,

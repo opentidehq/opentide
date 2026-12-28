@@ -1,0 +1,26 @@
+{
+  "about": "an offset has at most 23 hours and 59 minutes: a text with another is no time",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          ["minutes", {"call": "cast", "args": [{"const": "2026-01-01T00:00:00+05:60"}], "to": "time"}],
+          ["hours", {"call": "cast", "args": [{"const": "2026-01-01T00:00:00-24:00"}], "to": "time"}],
+          ["most", {"call": "cast", "args": [{"const": "2026-01-01T00:00:00+23:59"}], "to": "time"}]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [{"id": "e", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}}]
+  },
+  "expect": [{"rows": [{"events": ["e"], "columns": {"most": "2025-12-31T00:01:00Z"}}]}]
+}

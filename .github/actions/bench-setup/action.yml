@@ -1,0 +1,42 @@
+name: Set up the benchmarks
+description: >-
+  The toolchain, the compiler cache and uv that both measuring jobs of bench.yml need, on the
+  caller's checkout and with its env.
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Rust
+      shell: bash
+      run: rustup toolchain install --profile minimal --no-self-update
+
+    # Restore-only: the full set's compiler cache for Linux, which ci.yml's
+    # `conformance` saves (its RUSTFLAGS and dev debug level, which the jobs
+    # set, so that the crates both build hit). This workflow saves none: its two
+    # target trees evicted the caches pull requests restore (the 10 GB
+    # GitHub keeps per repository).
+    - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+      with:
+        tool: sccache@0.19.0
+    # The compiler cache's week: a family's copies are keyed on the toolchain,
+    # the ISO week and the run that saved them (.github/actions/rust-setup):
+    # the newest of this week, else the newest.
+    - name: Compiler cache week
+      id: week
+      shell: bash
+      run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+    - name: Restore the compiler cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ env.SCCACHE_DIR }}
+        key: sccache-full-set-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ steps.week.outputs.week }}-${{ github.run_id }}
+        restore-keys: |
+          sccache-full-set-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ steps.week.outputs.week }}-
+          sccache-full-set-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+
+    # One uv release: the oracle's Python (ORACLE_PYTHON in xtask/src/bench/oracle.rs) is
+    # a uv-managed download this release knows.
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        version: "0.11.32"
+        enable-cache: false

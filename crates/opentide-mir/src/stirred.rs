@@ -577,7 +577,7 @@ fn output(
     match said {
         Ok(Truth::True) => {
             let behind = line.behind.with(from, w.budget)?;
-            out.push(Line { row, behind });
+            out.push(Line::new(row, behind));
             proof! { assert(lines_of(out@) =~= seq![line_of(out@[0])]); }
             Ok(out)
         }

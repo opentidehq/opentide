@@ -403,9 +403,9 @@ fn apart_from(
         assert forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) implies agrees(
             *w,
             given,
-            formal_term(f, term_of(*of), s.on(n as nat, record_of(table@[n as int].row))),
+            formal_term(f, term_of(*of), s.on(n as nat, record_of(*table@[n as int].row))),
         ) by {
-            assert(is_here(*w, on, f, s.on(n as nat, record_of(table@[n as int].row))));
+            assert(is_here(*w, on, f, s.on(n as nat, record_of(*table@[n as int].row))));
         }
     }
     match there {
@@ -491,9 +491,9 @@ pub(crate) fn framed(
         assert forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) implies agrees(
             *w,
             given,
-            formal_term(f, term_of(*of), s.on(n as nat, record_of(table@[n as int].row))),
+            formal_term(f, term_of(*of), s.on(n as nat, record_of(*table@[n as int].row))),
         ) by {
-            assert(is_here(*w, on, f, s.on(n as nat, record_of(table@[n as int].row))));
+            assert(is_here(*w, on, f, s.on(n as nat, record_of(*table@[n as int].row))));
         }
     }
     let here = here?;
