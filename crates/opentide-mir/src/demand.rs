@@ -21,9 +21,10 @@ use opentide_semantics::owned::*;
 use opentide_semantics::part::{self as formal, Parts, some_terms};
 use opentide_semantics::words::JoinKind;
 
-use crate::asked::Asked;
+use crate::asked::{Asked, append};
 #[cfg(verus_keep_ghost)]
 use crate::asked::{asked_of, lists};
+use crate::indexed::once;
 use crate::module::*;
 use crate::part::{Own, Part, parts};
 #[cfg(verus_keep_ghost)]
@@ -121,6 +122,7 @@ proof fn lemma_itself(of: formal::Part, side: Option<Seq<char>>)
 /// No column by name; and the whole row, or nothing.
 #[verus_spec(r =>
     ensures
+        !r.but,
         asked_of(r) == (Columns { whole, ..Columns::none() }),
 )]
 fn only_whole(whole: bool) -> Asked {
@@ -133,6 +135,7 @@ fn only_whole(whole: bool) -> Asked {
 /// What a term asks by itself, apart from what those in it do.
 #[verus_spec(r =>
     ensures
+        !r.but,
         asked_of(r) == itself_asks(formal::Part::Term(term_of(*of)), side_of(side)),
 )]
 fn itself(of: &Term, side: Option<&str>) -> Asked {
@@ -167,19 +170,34 @@ fn itself(of: &Term, side: Option<&str>) -> Asked {
     }
 }
 
-/// What a term or a predicate asks of a row, or of a side.
-#[verus_spec(r =>
+/// Adds some columns to some others, and keeps a name as often as it is added:
+/// a look through the list for each would take longer the longer it grows.
+#[verus_spec(
+    requires
+        !old(all).but,
+        !one.but,
     ensures
-        asked_of(r) == wants::asks(part_of(of), side_of(side)),
+        !final(all).but,
+        asked_of(*final(all)) == asked_of(*old(all)).and(asked_of(*one)),
+)]
+fn gather(all: &mut Asked, one: &Asked) {
+    append(&mut all.names, &one.names);
+    all.whole = all.whole || one.whole;
+    proof! { assert(asked_of(*all).names =~= asked_of(*old(all)).and(asked_of(*one)).names); }
+}
+
+/// Adds what a term or a predicate asks of a row, or of a side.
+#[verus_spec(
+    requires
+        !old(all).but,
+    ensures
+        !final(all).but,
+        asked_of(*final(all)) == asked_of(*old(all)).and(wants::asks(part_of(of), side_of(side))),
     decreases tall(part_of(of)),
 )]
-pub(crate) fn asks(of: Part<'_>, side: Option<&str>) -> Asked {
-    let own = parts(of);
-    let mut all = match of {
-        Part::Term(term) => itself(term, side),
-        _ => Asked::none(),
-    };
+fn add_asks(of: Part<'_>, side: Option<&str>, all: &mut Asked) {
     proof_decl! {
+        let ghost was = asked_of(*all);
         let ghost first = itself_asks(part_of(of), side_of(side));
         let ghost those = formal::parts(part_of(of));
     }
@@ -188,15 +206,23 @@ pub(crate) fn asks(of: Part<'_>, side: Option<&str>) -> Asked {
         lemma_itself(part_of(of), side_of(side));
         lemma_asks_is(part_of(of), side_of(side));
         assert(own_of(those.take(0), side_of(side)).names =~= Columns::none().names);
-        assert(first.and(own_of(those.take(0), side_of(side))).names =~= first.names);
     }
+    if let Part::Term(term) = of {
+        let one = itself(term, side);
+        gather(all, &one);
+    }
+    proof! {
+        assert(asked_of(*all).names =~= was.and(first).and(own_of(those.take(0), side_of(side))).names);
+    }
+    let own = parts(of);
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= own@.len(),
             owns(own@) == those,
             forall|j: int| 0 <= j < those.len() ==> tall(#[trigger] those[j].0) < tall(part_of(of)),
-            asked_of(all) == first.and(own_of(those.take(i as int), side_of(side))),
+            !all.but,
+            asked_of(*all) == was.and(first).and(own_of(those.take(i as int), side_of(side))),
         decreases own@.len() - i,
     ))]
     while i < own.len() {
@@ -205,18 +231,34 @@ pub(crate) fn asks(of: Part<'_>, side: Option<&str>) -> Asked {
             assert(those.take(i + 1) =~= those.take(i as int).push(those[i as int]));
             lemma_own_push(those.take(i as int), those[i as int], side_of(side));
         }
-        let one = match own[i].part {
-            Part::Plan(_) => Asked::none(),
-            part => asks(part, side),
-        };
-        all = all.and(&one);
+        match own[i].part {
+            Part::Plan(_) => {}
+            part => add_asks(part, side, all),
+        }
         i += 1;
         proof! {
-            assert(asked_of(all).names =~= first.and(own_of(those.take(i as int), side_of(side))).names);
+            assert(asked_of(*all).names =~= was.and(first).and(own_of(those.take(i as int), side_of(side))).names);
         }
     }
-    proof! { assert(those.take(i as int) =~= those); }
-    all
+    proof! {
+        assert(those.take(i as int) =~= those);
+        assert(asked_of(*all).names =~= was.and(wants::asks(part_of(of), side_of(side))).names);
+    }
+}
+
+/// Takes the repeats out of some columns.
+#[verus_spec(r =>
+    ensures
+        asked_of(r) == asked_of(all),
+)]
+fn without_repeats(all: Asked) -> Asked {
+    let r = Asked {
+        but: all.but,
+        names: once(&all.names),
+        whole: all.whole,
+    };
+    proof! { assert(asked_of(r).names =~= asked_of(all).names); }
+    r
 }
 
 /// What some parts ask of a row, or of a side; a plan among them asks for
@@ -234,6 +276,7 @@ pub(crate) fn asks_of(own: &Vec<Own<'_>>, side: Option<&str>) -> Asked {
         invariant
             i <= own@.len(),
             owns(own@) == those,
+            !all.but,
             asked_of(all) == own_of(those.take(i as int), side_of(side)),
         decreases own@.len() - i,
     ))]
@@ -243,15 +286,15 @@ pub(crate) fn asks_of(own: &Vec<Own<'_>>, side: Option<&str>) -> Asked {
             assert(those.take(i + 1) =~= those.take(i as int).push(those[i as int]));
             lemma_own_push(those.take(i as int), those[i as int], side_of(side));
         }
-        let one = match own[i].part {
-            Part::Plan(_) => Asked::none(),
-            part => asks(part, side),
-        };
-        all = all.and(&one);
+        match own[i].part {
+            Part::Plan(_) => {}
+            part => add_asks(part, side, &mut all),
+        }
         i += 1;
+        proof! { assert(asked_of(all).names =~= own_of(those.take(i as int), side_of(side)).names); }
     }
     proof! { assert(those.take(i as int) =~= those); }
-    all
+    without_repeats(all)
 }
 
 /// Whether an order may be any.
@@ -337,6 +380,7 @@ fn reads_of_side(on: &Vec<(Term, Term)>, condition: &Option<Predicate>, first: b
             i <= on@.len(),
             those == some_terms(terms_on(ends_of(*on), first)),
             those.len() == on@.len(),
+            !all.but,
             asked_of(all) == own_of(those.take(i as int), None),
         decreases on@.len() - i,
     ))]
@@ -347,18 +391,23 @@ fn reads_of_side(on: &Vec<(Term, Term)>, condition: &Option<Predicate>, first: b
             assert(those.take(i + 1) =~= those.take(i as int).push(those[i as int]));
             lemma_own_push(those.take(i as int), those[i as int], None);
         }
-        all = all.and(&asks(Part::Term(term), None));
+        add_asks(Part::Term(term), None, &mut all);
         i += 1;
+        proof! { assert(asked_of(all).names =~= own_of(those.take(i as int), None).names); }
     }
     proof! { assert(those.take(i as int) =~= those); }
-    let more = match condition {
-        Some(p) => asks(
+    proof_decl! { let ghost on_terms = asked_of(all); }
+    if let Some(p) = condition {
+        add_asks(
             Part::Predicate(p),
             Some(if first { "left" } else { "right" }),
-        ),
-        None => Asked::none(),
-    };
-    all.and(&more)
+            &mut all,
+        );
+    }
+    proof! {
+        assert(on_terms.and(Columns::none()).names =~= on_terms.names);
+    }
+    without_repeats(all)
 }
 
 /// The names that some columns are set by.

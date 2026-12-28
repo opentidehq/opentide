@@ -158,6 +158,47 @@ fn both(a: &Vec<String>, b: &Vec<String>) -> Vec<String> {
     out
 }
 
+/// Puts the names of a list behind those of another, whether it has them or not.
+#[verus_spec(
+    ensures
+        forall|c: Seq<char>| #[trigger] lists(final(out)@, c) == (lists(old(out)@, c) || lists(of@, c)),
+)]
+pub(crate) fn append(out: &mut Vec<String>, of: &Vec<String>) {
+    proof_decl! { let ghost before = out@; }
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            out@.len() == before.len() + i,
+            forall|k: int| 0 <= k < before.len() ==> #[trigger] out@[k] == before[k],
+            forall|k: int| 0 <= k < i ==> (#[trigger] out@[before.len() + k])@ == of@[k]@,
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        out.push(of[i].clone());
+        i += 1;
+    }
+    proof! {
+        assert forall|c: Seq<char>| #[trigger] lists(out@, c) == (lists(before, c) || lists(of@, c)) by {
+            if lists(before, c) {
+                let k = choose|k: int| 0 <= k < before.len() && (#[trigger] before[k])@ == c;
+                assert(out@[k]@ == c);
+            }
+            if lists(of@, c) {
+                let k = choose|k: int| 0 <= k < of@.len() && (#[trigger] of@[k])@ == c;
+                assert(out@[before.len() + k]@ == c);
+            }
+            if lists(out@, c) {
+                let k = choose|k: int| 0 <= k < out@.len() && (#[trigger] out@[k])@ == c;
+                if k >= before.len() {
+                    assert(out@[before.len() + (k - before.len())]@ == of@[k - before.len()]@);
+                    assert(of@[k - before.len()]@ == c);
+                }
+            }
+        }
+    }
+}
+
 /// Puts the names of a list in another.
 #[verus_spec(
     ensures
@@ -186,6 +227,7 @@ impl Asked {
     /// None.
     #[verus_spec(r =>
         ensures
+            !r.but,
             asked_of(r) == Columns::none(),
     )]
     pub(crate) fn none() -> Asked {
@@ -433,6 +475,7 @@ impl Asked {
     /// Those that a name may be read from.
     #[verus_spec(r =>
         ensures
+            !r.but,
             asked_of(r) == stems(name@),
     )]
     pub(crate) fn stems(name: &String) -> Asked {
