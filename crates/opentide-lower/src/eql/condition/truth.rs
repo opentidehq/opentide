@@ -71,7 +71,7 @@ impl Lower<'_> {
                 #![trigger answers(w, r, at, of_condition(q, whole, old(self).asking, *node, sign_of(negate), other))]
                 old(self).fits(q, w, at) && old(self).merged.is_of(whole) && literal_in(other) == Some(literal.means())
                     ==> answers(w, r, at, of_condition(q, whole, old(self).asking, *node, sign_of(negate), other)),
-        decreases node, 5nat,
+        decreases node, 6nat,
     )]
     pub(super) fn against_truth(&mut self, node: &Expr, literal: &Literal, negate: bool) -> Cond {
         match literal {
@@ -148,7 +148,7 @@ impl Lower<'_> {
                 old(self).fits(q, w, at) && old(self).merged.is_of(whole) && followed_truth(*node)
                     && other.says == Says::Bool(whether)
                     ==> answers(w, r, at, of_condition(q, whole, old(self).asking, *node, sign_of(negate), other)),
-        decreases node, 4nat,
+        decreases node, 5nat,
     )]
     fn against_bool(&mut self, node: &Expr, whether: bool, negate: bool) -> Cond {
         let asking = self.asking;
@@ -321,7 +321,7 @@ impl Lower<'_> {
                 old(self).fits(q, w, at) && old(self).merged.is_of(whole) && other.says is Null
                     && !is_order(sign_of(negate)) && sure_null(q, *node)
                     ==> answers(w, r, at, of_condition(q, whole, old(self).asking, *node, sign_of(negate), other)),
-        decreases node, 4nat,
+        decreases node, 5nat,
     )]
     fn against_null(&mut self, node: &Expr, negate: bool) -> Cond {
         let asking = self.asking;
