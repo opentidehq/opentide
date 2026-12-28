@@ -1,0 +1,24 @@
+{
+  "about": "with `lists: each` a bin reads its origin like an argument: one that is missing, or a list of several, gives no value for any element",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          ["plain", {"call": "bin", "args": [{"field": "l"}], "lists": "each", "width": 5}],
+          ["from_one", {"call": "bin", "args": [{"field": "l"}], "lists": "each", "width": 5, "origin": {"field": "o"}}],
+          ["missing", {"call": "bin", "args": [{"field": "l"}], "lists": "each", "width": 5, "origin": {"field": "nope"}}],
+          ["several", {"call": "bin", "args": [{"field": "l"}], "lists": "each", "width": 5, "origin": {"field": "os"}}]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"l": [7, 12], "o": 1, "os": [1, 2]}}]},
+  "expect": [{"rows": [{"events": ["a"], "columns": {"from_one": [6, 11], "plain": [5, 10]}}]}]
+}

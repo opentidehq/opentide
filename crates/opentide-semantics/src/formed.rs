@@ -180,6 +180,11 @@ pub open spec fn keys_agree(steps: Seq<Step>) -> bool {
         #[trigger] steps[j]).by.len()
 }
 
+/// "`until`: […] its `by` with as many terms as a step's."
+pub open spec fn until_agrees(steps: Seq<Step>, until: Option<Until>) -> bool {
+    until matches Some(of) ==> steps.len() > 0 && of.by.len() == steps[0].by.len()
+}
+
 /// "An `any` MUST NOT stand for a `list_key`, whose values depend on the node:
 /// its candidates are listed."
 pub open spec fn is_listed(list: Choice<ListKey>) -> bool {
@@ -312,6 +317,7 @@ pub open spec fn plan_well(m: Module, p: Plan) -> bool {
             pick,
             missing,
             list,
+            until,
             ..
         } => {
             &&& some_wanted(steps)
@@ -322,6 +328,7 @@ pub open spec fn plan_well(m: Module, p: Plan) -> bool {
             &&& never_every(list)
             &&& is_listed(list)
             &&& keys_agree(steps)
+            &&& until_agrees(steps, until)
             &&& settled_well(
                 steps,
                 settled,
@@ -608,10 +615,12 @@ pub open spec fn lengths_well(rule: Alert) -> bool {
         0 <= i < rule.guardrails.len() ==> positive((#[trigger] rule.guardrails[i]).1)
 }
 
-/// The rules of the alert level.
+/// The rules of the alert level. Of a `suppression`, "`missing_key` is required
+/// where `by` has a term."
 pub open spec fn alert_well(m: Module, rule: Alert) -> bool {
     &&& rule.unit is Group <==> rule.group_by.len() > 0
     &&& lengths_well(rule)
+    &&& rule.suppression matches Some(of) ==> keyed_well(of.1)
     &&& !(rule.schedule.timing is Stream) ==> rule.schedule.lookback is Some
     &&& rule.active matches Some(hours) ==> hours_well(hours)
     &&& forall|i: int|
