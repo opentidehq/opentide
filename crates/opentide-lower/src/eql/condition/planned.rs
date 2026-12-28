@@ -1100,6 +1100,74 @@ proof fn lemma_compare_settles(node: Expr, left: Expr, sign: Sign, right: Expr, 
 }
 
 /// Two literals are compared when the query is planned.
+/// A literal with a `null` in it is `null` itself.
+proof fn lemma_literal_null(of: Expr)
+    requires
+        literal_in(of) is Some,
+    ensures
+        meaning::conditions::has_null(of) ==> meaning::conditions::planned_null(of),
+        !meaning::conditions::is_condition(of),
+    decreases of,
+{
+    lemma_parts_smaller(of);
+    if let Says::Signed { of: x, .. } = of.says {
+        assert(parts_of(of) == seq![*x]);
+        lemma_literal_null(*x);
+        assert(meaning::conditions::has_null(of) ==> meaning::conditions::has_null(*x));
+    } else {
+        assert(parts_of(of).len() == 0);
+    }
+}
+
+/// Literals on both sides go to what is not about a condition or a field.
+proof fn lemma_literals_sided(
+    q: Asked,
+    whole: Expr,
+    node: Expr,
+    left: Expr,
+    sign: Sign,
+    right: Expr,
+)
+    requires
+        node.says matches Says::Compare(l, s, o) && *l == left && s == sign && *o == right,
+        literal_in(left) is Some,
+        literal_in(right) is Some,
+        !names_a_field(left),
+        !names_a_field(right),
+    ensures
+        meaning::conditions::comparison(q, whole, node) == meaning::conditions::of_values(
+            q,
+            whole,
+            node.at,
+            left,
+            sign,
+            right,
+        ),
+{
+    hide(meaning::conditions::of_values);
+    hide(meaning::conditions::of_condition);
+    hide(meaning::conditions::has_null);
+    hide(meaning::conditions::planned_null);
+    hide(meaning::conditions::is_condition);
+    hide(names_a_field);
+    hide(meaning::conditions::text_of_sign);
+    hide(literal_in);
+    lemma_literal_null(left);
+    lemma_literal_null(right);
+    assert(!(meaning::conditions::has_null(right) && !meaning::conditions::planned_null(right)));
+    assert(!meaning::conditions::is_condition(left) && !meaning::conditions::is_condition(right));
+    reveal_with_fuel(meaning::conditions::comparison, 2);
+    reveal_with_fuel(meaning::conditions::sided, 2);
+    assert(meaning::conditions::comparison(q, whole, node) == meaning::conditions::sided(
+        q,
+        whole,
+        node,
+        left,
+        sign,
+        right,
+    ));
+}
+
 proof fn lemma_literals_compared(
     q: Asked,
     whole: Expr,
@@ -1118,16 +1186,73 @@ proof fn lemma_literals_compared(
         planned(q, whole, node, b),
 {
     // Neither side names a field, so what stands beside a constant plays no part.
-    hide(meaning::conditions::beside_constant);
+    hide(meaning::conditions::constants);
+    hide(meaning::conditions::comparison);
+    hide(meaning::conditions::of_values);
+    hide(literal_in);
     lemma_literal_shape(q, left);
     lemma_literal_shape(q, right);
-    assert(!boxed_run(q, left, sign, right));
+    lemma_literals_sided(q, whole, node, left, sign, right);
+    lemma_literals_unboxed(q, whole, left, sign, right);
     lemma_plain_values(q, whole, node, left, sign, right);
+    lemma_compare_answer(q, whole, node);
+    lemma_comparison_planned(q, whole, node, left, sign, right, b);
+}
+
+/// What a comparison answers.
+proof fn lemma_compare_answer(q: Asked, whole: Expr, node: Expr)
+    requires
+        node.says is Compare,
+    ensures
+        meaning::conditions::answer(q, whole, node) == meaning::conditions::comparison(
+            q,
+            whole,
+            node,
+        ),
+{
+}
+
+/// A comparison of what reads no mapped field is planned as what it answers.
+proof fn lemma_comparison_planned(
+    q: Asked,
+    whole: Expr,
+    node: Expr,
+    left: Expr,
+    sign: Sign,
+    right: Expr,
+    b: bool,
+)
+    requires
+        node.says matches Says::Compare(l, s, o) && *l == left && s == sign && *o == right,
+        !names_a_field(left),
+        !names_a_field(right),
+        !mapped_in(q, left),
+        !mapped_in(q, right),
+        meaning::conditions::answer(q, whole, node) == Some(b),
+    ensures
+        planned(q, whole, node, b),
+{
+    hide(meaning::conditions::answer);
     assert(!mapped_in(q, node)) by {
         assert(parts_of(node) == seq![left, right]);
     }
-    assert(meaning::conditions::comparison(q, whole, node) == Some(b));
     lemma_leaf_planned(q, whole, node);
+}
+
+/// Nothing boxes a comparison of two literals.
+proof fn lemma_literals_unboxed(q: Asked, whole: Expr, left: Expr, sign: Sign, right: Expr)
+    requires
+        literal_in(left) is Some,
+        literal_in(right) is Some,
+    ensures
+        !boxed_run(q, left, sign, right),
+        !meaning::conditions::twice_box(q, whole, left, sign, right),
+        !meaning::conditions::twice_box(q, whole, right, sign, left),
+        !meaning::conditions::computed_beside(q, left, right),
+{
+    hide(literal_in);
+    lemma_literal_shape(q, left);
+    lemma_literal_shape(q, right);
 }
 
 /// Two sides that nothing boxes and no index is asked for.
@@ -1136,6 +1261,7 @@ proof fn lemma_plain_values(q: Asked, whole: Expr, node: Expr, left: Expr, sign:
         !boxed_run(q, left, sign, right),
         !meaning::conditions::twice_box(q, whole, left, sign, right),
         !meaning::conditions::twice_box(q, whole, right, sign, left),
+        !meaning::conditions::computed_beside(q, left, right),
         !mapped_in(q, left),
         !mapped_in(q, right),
     ensures
@@ -1146,6 +1272,11 @@ proof fn lemma_plain_values(q: Asked, whole: Expr, node: Expr, left: Expr, sign:
             constant_of(q, right),
         ),
 {
+    hide(meaning::conditions::boxed_run);
+    hide(meaning::conditions::twice_box);
+    hide(meaning::conditions::computed_beside);
+    hide(meaning::conditions::beside_constant);
+    hide(meaning::conditions::constants);
 }
 
 proof fn lemma_numbers(q: Asked, a: MeansValue, sign: Sign, b: MeansValue, order: Ordering)
