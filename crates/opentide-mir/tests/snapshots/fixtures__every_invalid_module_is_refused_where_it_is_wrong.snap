@@ -47,6 +47,8 @@ length-negative-candidate: a length is not negative: "-1m"],"reason":"r"},"no
 length-negative-gap: a length is not negative: -1,"node":"session","ord
 length-of-minus-nothing: a length is not negative: "-0s","node":"session","
 letter-case: a key is missing `case`: {"missing":false,"op":"c
+log-base-of-one: the base of a logarithm is above 0 and not 1: {"args":[{"field":"n"}],
+log-base-of-zero: the base of a logarithm is above 0 and not 1: {"args":[{"field":"n"}],
 map-both-sides: what stays and what goes are not for one `map`: {"drop_like":["event.*"]
 missing-key: a key without `missing_key`: {"aggs":[],"input":{"nam
 missing-outcome: a key is missing `missing`: {"op":"eq","test":{"fiel

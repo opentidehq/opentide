@@ -275,7 +275,6 @@ fn lacks(of: &Lacks) -> String {
         Lacks::Estimate => "estimate".to_owned(),
         Lacks::Order(id) => format!("order {id}"),
         Lacks::Zone(zone) => format!("zone {zone}"),
-        Lacks::Function(of) => format!("function {of:?}"),
         Lacks::Pattern(p) => format!("pattern {p}"),
         Lacks::Depth => "depth".to_owned(),
         Lacks::Budget => "budget".to_owned(),
