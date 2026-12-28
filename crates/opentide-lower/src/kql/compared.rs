@@ -509,8 +509,10 @@ fn read_beside(ty: Type) -> Type {
 
 /// `a between (b .. c)`: `a >= b and a <= c`.
 ///
-/// Not said of a span that ends the range: the code adds it by `add`, and KQL's
-/// meaning by a row of the profile, of which nothing is known.
+/// Not said of a span that ends a range of times. The code adds it by `add`,
+/// and KQL's meaning by a row of the profile, of which nothing is known; and
+/// the code adds only after a start that is a time, where KQL's meaning also
+/// adds after a loose one.
 #[verus_spec(r =>
     requires
         written@ == "between"@ || written@ == "!between"@,
@@ -521,7 +523,7 @@ fn read_beside(ty: Type) -> Type {
         forall|q: Asked, w: World, at: Scope, a: Comes, lo: Comes, hi: Comes|
             #![trigger asks(q, w, at), worth_any(w, value.0, at, a), worth_any(w, from.0, at, lo), worth_any(w, to.0, at, hi)]
             q.rows == profile.says().rows && asks(q, w, at) && worth_any(w, value.0, at, a) && worth_any(w, from.0, at, lo) && worth_any(w, to.0, at, hi)
-                && !(from.1 == Type::Time && to.1 == Type::Span)
+                && !(to.1 == Type::Span && (value.1 == Type::Time || from.1 == Type::Time))
                 && said_of(q, ">="@, a, value.1, lo, from.1, value.0, from.0)
                 && said_of(q, "<="@, a, value.1, hi, to.1, value.0, to.0)
                 ==> may_be(w, r, at, between_may(q, written@, a, value.1, lo, from.1, hi, to.1)),
@@ -602,7 +604,7 @@ pub(super) fn between(
         assert forall|q: Asked, w: World, at: Scope, a: Comes, lo: Comes, hi: Comes|
             #![trigger asks(q, w, at), worth_any(w, x, at, a), worth_any(w, y, at, lo), worth_any(w, z, at, hi)]
             q.rows == profile.says().rows && asks(q, w, at) && worth_any(w, x, at, a) && worth_any(w, y, at, lo) && worth_any(w, z, at, hi)
-                && !(tlo == Type::Time && thi == Type::Span)
+                && !(thi == Type::Span && (ty == Type::Time || tlo == Type::Time))
                 && said_of(q, ">="@, a, ty, lo, tlo, x, y)
                 && said_of(q, "<="@, a, ty, hi, thi, x, z)
             implies may_be(w, r, at, between_may(q, written@, a, ty, lo, tlo, hi, thi)) by {
