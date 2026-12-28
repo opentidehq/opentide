@@ -1,0 +1,2 @@
+``` prod:catalog_command valid
+index=main | addtotals sum(*) true | convert ctime(a.b) as time num(`field`) | filldown "a b"!="c"
