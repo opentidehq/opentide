@@ -17,7 +17,7 @@ use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::decimal;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Value};
+use opentide_semantics::value::{Record, Value, listed, one};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -25,9 +25,9 @@ use super::meaning::column_of;
 #[cfg(verus_keep_ghost)]
 use super::meaning::steps::{
     Log, asked_at, asks_same, bare, bare_is_part, conjuncts as conjuncts_said, conjuncts_in,
-    field_of, fields_of, is_asked as is_asked_part, is_carried, is_of_asked, is_required,
-    is_rewritten, is_rewritten_part, key_value, keys_at, meets_asked, meets_carried, names_of,
-    parts_of, place, place_of,
+    field_of, fields_of, has_required, is_asked as is_asked_part, is_carried, is_event_of,
+    is_of_asked, is_of_step, is_required, is_rewritten, is_rewritten_part, key_value, key_values,
+    keys_at, meets_asked, meets_carried, names_of, parts_of, place, place_of, time_of,
 };
 #[cfg(verus_keep_ghost)]
 use super::written::is_written_as;
@@ -2500,6 +2500,365 @@ proof fn lemma_meets_all(
             implies #[trigger] meets_asked(work.log_of(w), shared, terms, n, j, i, row) by {
             lemma_meets_each(work, w, row, asked, shared, terms, n, j, i);
         }
+    }
+}
+
+// What the events of a step are.
+/// Whether no key of any step may be missing: none has a `?`.
+pub(super) open(super) spec fn none_optional(shared: Seq<Key>, terms: Seq<Written>) -> bool {
+    forall|j: int, i: int|
+        0 <= j < terms.len() && 0 <= i < keys_at(shared, terms[j]).len() ==> ((#[trigger] keys_at(
+            shared,
+            terms[j],
+        )[i]).field matches Some(field) ==> !field.optional)
+}
+
+/// Whether a value has no list and no null in it, as the rows of an index are: lists in
+/// lists and nulls in lists are taken apart.
+pub(super) open(super) spec fn is_flat(v: Value) -> bool {
+    v matches Value::List(items) ==> forall|m: int|
+        0 <= m < items.len() ==> !((#[trigger] items[m]) is List) && !(items[m] is Missing)
+}
+
+/// Whether what an event holds under each of some keys is so.
+pub(super) open(super) spec fn are_taken_apart(log: Log, keys: Seq<Key>, row: Record) -> bool {
+    forall|i: int| 0 <= i < keys.len() ==> is_flat(key_value(log, #[trigger] keys[i], row))
+}
+
+/// Whether an event has a value to join by under each of some keys.
+pub(super) open(super) spec fn has_keys(log: Log, keys: Seq<Key>, row: Record) -> bool {
+    forall|i: int| 0 <= i < keys.len() ==> (#[trigger] key_values(log, keys[i], row)).len() > 0
+}
+
+impl Work<'_, '_> {
+    /// What the plan of step `n` of a sequence asks of an event.
+    pub(super) open(super) spec fn event_asks(
+        self,
+        shared: Seq<Key>,
+        terms: Seq<Written>,
+        n: int,
+        by: By,
+        optional: bool,
+    ) -> Asks {
+        |w: World, row: Record|
+            {
+                &&& self.step_asks(terms[n], by, optional, true)(w, row)
+                &&& !terms[n].missing ==> self.of_asked(shared, terms, n)(w, row) && self.meets_all(
+                    shared,
+                    terms,
+                    n,
+                )(w, row)
+            }
+    }
+}
+
+/// What the plan of `until` asks of an event, with a value of every key, is what makes it an
+/// event of `until`.
+pub(super) proof fn lemma_is_until(
+    work: Work,
+    w: World,
+    row: Record,
+    shared: Seq<Key>,
+    until: Written,
+    by: By,
+)
+    requires
+        until.events is Some,
+        time_of(work.log_of(w), row) is Some,
+    ensures
+        (work.step_asks(until, by, false, true)(w, row) && has_keys(
+            work.log_of(w),
+            keys_at(shared, until),
+            row,
+        )) == is_event_of(work.log_of(w), shared, until, row),
+{
+    assert(there(field_of(work.log_of(w), time_field(work.context), row)));
+}
+
+/// What a step asks in its brackets is what `is_of_asked` says it asks of itself.
+pub(super) proof fn lemma_asks_own(
+    work: Work,
+    w: World,
+    row: Record,
+    shared: Seq<Key>,
+    term: Written,
+    by: By,
+    optional: bool,
+    timed: bool,
+)
+    requires
+        term.events is Some,
+        work.step_asks(term, by, optional, timed)(w, row),
+    ensures
+        is_of_asked(work.log_of(w), shared, term, term, row),
+{
+    let names = names_of(keys_at(shared, term));
+    let field = category_field(work.context);
+    if names.contains(field) {
+        lemma_found(names, field);
+    }
+}
+
+/// What is held under a key that is a field, without what is no value.
+spec fn joined(log: Log, key: Key, row: Record) -> Seq<Value> {
+    let value = key_value(log, key, row);
+    if there(value) {
+        listed(one(value)).filter(|v: Value| there(v))
+    } else {
+        Seq::empty()
+    }
+}
+
+/// A key has values where its field has one, and each is one.
+proof fn lemma_held(log: Log, key: Key, row: Record)
+    ensures
+        key_values(log, key, row) == if joined(log, key, row).len() == 0 && (key.field matches Some(
+            field,
+        ) && field.optional) {
+            seq![Value::Missing]
+        } else {
+            joined(log, key, row)
+        },
+        joined(log, key, row).len() > 0 ==> there(key_value(log, key, row)),
+        forall|m: int|
+            0 <= m < joined(log, key, row).len() ==> there(#[trigger] joined(log, key, row)[m]),
+        is_flat(key_value(log, key, row)) && there(key_value(log, key, row)) ==> joined(log, key, row).len() > 0,
+{
+    let value = key_value(log, key, row);
+    let of = listed(one(value));
+    let stays = |v: Value| there(v);
+    assert forall|m: int| 0 <= m < joined(log, key, row).len() implies there(
+        #[trigger] joined(log, key, row)[m],
+    ) by {
+        of.lemma_filter_pred(stays, m);
+    }
+    if is_flat(value) && there(value) {
+        reveal_with_fuel(one, 3);
+        match value {
+            Value::List(items) => {
+                assert(items.len() > 0) by {
+                    if items.len() == 0 {
+                        assert(items =~= Seq::empty());
+                    }
+                }
+                assert(!(items[0] is List) && !(items[0] is Missing));
+                if items.len() == 1 {
+                    assert(one(value) == items[0]);
+                    assert(of =~= seq![items[0]]);
+                } else {
+                    assert(of == items);
+                }
+            },
+            _ => {
+                assert(of =~= seq![value]);
+            },
+        }
+        assert(stays(of[0]));
+        of.lemma_filter_contains(stays, 0);
+    }
+}
+
+/// What the plan of a step asks of an event, with a value of every key, is what makes it an
+/// event of the step.
+pub(super) proof fn lemma_is_step(
+    work: Work,
+    w: World,
+    row: Record,
+    shared: Seq<Key>,
+    terms: Seq<Written>,
+    n: int,
+    by: By,
+    optional: bool,
+)
+    requires
+        0 <= n < terms.len(),
+        have_brackets(terms),
+        are_fields(shared, terms),
+        !optional ==> none_optional(shared, terms),
+        is_named(by.names@, keys_at(shared, terms[n])),
+        by.needed@ == needed_of(shared, terms, n),
+        time_of(work.log_of(w), row) is Some,
+        are_taken_apart(work.log_of(w), keys_at(shared, terms[n]), row),
+    ensures
+        (work.event_asks(shared, terms, n, by, optional)(w, row) && has_keys(
+            work.log_of(w),
+            keys_at(shared, terms[n]),
+            row,
+        )) == is_of_step(work.log_of(w), shared, terms, n, row),
+{
+    let log = work.log_of(w);
+    let term = terms[n];
+    let keys = keys_at(shared, term);
+    assert(term.events is Some);
+    assert(is_event_of(log, shared, term, row) == (matches(
+        asked_at(log, Seq::empty(), row),
+        category_field(work.context),
+        term.events->0,
+    ) && has_keys(log, keys, row)));
+    if has_keys(log, keys, row) {
+        assert(there(field_of(log, time_field(work.context), row)));
+        if !term.missing {
+            if optional {
+                if work.has_every(by)(w, row) {
+                    lemma_required_of(work, w, row, shared, terms, n, by);
+                }
+            } else {
+                lemma_required_all(log, row, shared, terms, n);
+            }
+            if has_required(log, shared, terms, term, row) {
+                lemma_every_of(work, w, row, shared, terms, n, by);
+            }
+        } else {
+            lemma_every_own(work, w, row, shared, terms, n, by);
+        }
+    }
+}
+
+/// An event that has each needed key has a value of each key that a step makes it have.
+proof fn lemma_required_of(
+    work: Work,
+    w: World,
+    row: Record,
+    shared: Seq<Key>,
+    terms: Seq<Written>,
+    n: int,
+    by: By,
+)
+    requires
+        0 <= n < terms.len(),
+        !terms[n].missing,
+        are_fields(shared, terms),
+        is_named(by.names@, keys_at(shared, terms[n])),
+        by.needed@ == needed_of(shared, terms, n),
+        are_taken_apart(work.log_of(w), keys_at(shared, terms[n]), row),
+        work.has_every(by)(w, row),
+    ensures
+        has_required(work.log_of(w), shared, terms, terms[n], row),
+{
+    let log = work.log_of(w);
+    let keys = keys_at(shared, terms[n]);
+    assert forall|i: int| 0 <= i < keys.len() && is_required(shared, terms, i) implies exists|
+        v: Value,
+    |
+        there(v) && #[trigger] key_values(log, keys_at(shared, terms[n])[i], row).contains(v) by {
+        assert(keys_at(shared, terms[n])[i].field is Some);
+        assert(by.names@[i] is Some && by.needed@[i]);
+        assert(there(field_of(log, by.names@[i]->0@, row)));
+        assert(is_flat(key_value(log, keys[i], row)));
+        lemma_held(log, keys[i], row);
+        assert(joined(log, keys[i], row).len() > 0);
+        let v = joined(log, keys[i], row)[0];
+        assert(key_values(log, keys[i], row) == joined(log, keys[i], row));
+        assert(there(v));
+        assert(key_values(log, keys_at(shared, terms[n])[i], row)[0] == v);
+        assert(key_values(log, keys_at(shared, terms[n])[i], row).contains(v));
+    }
+}
+
+/// Where no key may be missing, a value of every key is one of each that is required.
+proof fn lemma_required_all(
+    log: Log,
+    row: Record,
+    shared: Seq<Key>,
+    terms: Seq<Written>,
+    n: int,
+)
+    requires
+        0 <= n < terms.len(),
+        are_fields(shared, terms),
+        none_optional(shared, terms),
+        has_keys(log, keys_at(shared, terms[n]), row),
+    ensures
+        has_required(log, shared, terms, terms[n], row),
+{
+    let keys = keys_at(shared, terms[n]);
+    assert forall|i: int| 0 <= i < keys.len() && is_required(shared, terms, i) implies exists|
+        v: Value,
+    |
+        there(v) && #[trigger] key_values(log, keys_at(shared, terms[n])[i], row).contains(v) by {
+        assert(keys_at(shared, terms[n])[i].field is Some);
+        assert(key_values(log, keys[i], row).len() > 0);
+        lemma_held(log, keys[i], row);
+        assert(joined(log, keys[i], row).len() > 0);
+        let v = joined(log, keys[i], row)[0];
+        assert(key_values(log, keys[i], row) == joined(log, keys[i], row));
+        assert(there(v));
+        assert(key_values(log, keys_at(shared, terms[n])[i], row)[0] == v);
+        assert(key_values(log, keys_at(shared, terms[n])[i], row).contains(v));
+    }
+}
+
+/// An event with a value of each required key has each needed one.
+proof fn lemma_every_of(
+    work: Work,
+    w: World,
+    row: Record,
+    shared: Seq<Key>,
+    terms: Seq<Written>,
+    n: int,
+    by: By,
+)
+    requires
+        0 <= n < terms.len(),
+        !terms[n].missing,
+        are_fields(shared, terms),
+        is_named(by.names@, keys_at(shared, terms[n])),
+        by.needed@ == needed_of(shared, terms, n),
+        has_required(work.log_of(w), shared, terms, terms[n], row),
+    ensures
+        work.has_every(by)(w, row),
+{
+    let log = work.log_of(w);
+    let keys = keys_at(shared, terms[n]);
+    assert forall|k: int|
+        0 <= k < by.names@.len() && (#[trigger] by.names@[k]) is Some && by.needed@[k] implies there(
+        field_of(log, by.names@[k]->0@, row),
+    ) by {
+        assert(keys_at(shared, terms[n])[k].field is Some);
+        assert(is_required(shared, terms, k));
+        let v = choose|v: Value|
+            there(v) && #[trigger] key_values(log, keys_at(shared, terms[n])[k], row).contains(v);
+        lemma_held(log, keys[k], row);
+        assert(joined(log, keys[k], row).len() > 0) by {
+            if joined(log, keys[k], row).len() == 0 {
+                let of = key_values(log, keys[k], row);
+                let m = choose|m: int| 0 <= m < of.len() && of[m] == v;
+                assert(v == Value::Missing);
+            }
+        }
+    }
+}
+
+/// A missing event needs its own keys alone, which it has where it has a value of every key.
+proof fn lemma_every_own(
+    work: Work,
+    w: World,
+    row: Record,
+    shared: Seq<Key>,
+    terms: Seq<Written>,
+    n: int,
+    by: By,
+)
+    requires
+        0 <= n < terms.len(),
+        terms[n].missing,
+        are_fields(shared, terms),
+        is_named(by.names@, keys_at(shared, terms[n])),
+        by.needed@ == needed_of(shared, terms, n),
+        has_keys(work.log_of(w), keys_at(shared, terms[n]), row),
+    ensures
+        work.has_every(by)(w, row),
+{
+    let log = work.log_of(w);
+    let keys = keys_at(shared, terms[n]);
+    assert forall|k: int|
+        0 <= k < by.names@.len() && (#[trigger] by.names@[k]) is Some && by.needed@[k] implies there(
+        field_of(log, by.names@[k]->0@, row),
+    ) by {
+        assert(keys_at(shared, terms[n])[k].field is Some);
+        assert(by.needed@[k] == own_needed(keys)[k]);
+        assert(key_values(log, keys[k], row).len() > 0);
+        lemma_held(log, keys[k], row);
     }
 }
 
