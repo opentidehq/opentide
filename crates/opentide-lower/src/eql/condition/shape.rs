@@ -1,7 +1,6 @@
 //! What an expression of a condition looks like: the literals, fields and
 //! `null`s it has, without lowering it.
 
-use super::Left;
 use super::listed::one_text;
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning;
@@ -654,46 +653,6 @@ pub(super) fn is_remainder(node: &Expr) -> bool {
         }
         Says::Call { name, .. } => name.as_str() == "modulo",
         _ => false,
-    }
-}
-
-/// Whether a side of a comparison reads no field.
-#[verus_spec(r =>
-    ensures
-        r == match left {
-            Left::One(node) => !names_a_field(*node),
-            Left::Run(first, rest) => !names_a_field(*first) && !run_names(rest@),
-        },
-)]
-pub(super) fn constant(left: Left<'_>) -> bool {
-    match left {
-        Left::One(node) => !reads_a_field(node),
-        Left::Run(first, rest) => {
-            if reads_a_field(first) {
-                return false;
-            }
-            let mut n = 0;
-            #[cfg_attr(verus_keep_ghost, verus_spec(
-                invariant
-                    n <= rest@.len(),
-                    !names_a_field(*first),
-                    left == Left::Run(first, rest),
-                    forall|i: int| 0 <= i < n ==> !names_a_field(#[trigger] rest@[i].1),
-                decreases rest@.len() - n,
-            ))]
-            while n < rest.len() {
-                if reads_a_field(&rest[n].1) {
-                    proof! {
-                        lemma_run_names(rest@);
-                        assert(names_a_field(rest@[n as int].1));
-                    }
-                    return false;
-                }
-                n += 1;
-            }
-            proof! { lemma_run_names(rest@); }
-            true
-        }
     }
 }
 
