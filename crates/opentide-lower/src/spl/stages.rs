@@ -429,7 +429,7 @@ impl Lowering<'_> {
                 if !table.closed {
                     // What `_*` hides is Splunk's own, and no result has it.
                     if drops && name == "_*" {
-                        chosen.extend(["_raw".to_owned(), "_time".to_owned()]);
+                        chosen.extend(["_raw", "_time", "_indextime"].map(str::to_owned));
                         continue;
                     }
                     return Err(table);
@@ -1008,6 +1008,7 @@ impl Lowering<'_> {
             columns,
             closed: table.closed && inner.closed,
             clock: table.clock,
+            arrival: table.arrival,
             order: Running::Unknown,
         })
     }
@@ -1189,12 +1190,20 @@ fn union(tables: Vec<Table>) -> Table {
     // Rows with the event's own time beside rows with a column of that name have
     // the column alone.
     let own_time = clocks.iter().all(|c| *c == Clock::Own);
+    // So with the time of indexing, beside rows that lost it or have a column of that name.
+    let arrival = tables
+        .iter()
+        .all(|t| t.is_arrival("_indextime") || t.closed && !t.columns.contains_key("_indextime"));
     let mut plans = Vec::new();
     let mut times = Vec::new();
     for mut table in tables {
         if !own_time && table.clock == Clock::Own {
             let time = table.read("_time");
             table = put(table, "_time", time, Column::one(Kind::Time));
+        }
+        if !arrival && table.is_arrival("_indextime") {
+            let time = table.read("_indextime");
+            table = put(table, "_indextime", time, Column::one(Kind::Time));
         }
         if table.clock == Clock::Column {
             times.push(table.column("_time").kind);
@@ -1235,6 +1244,7 @@ fn union(tables: Vec<Table>) -> Table {
         columns,
         closed,
         clock,
+        arrival,
         order: Running::Unknown,
     }
 }

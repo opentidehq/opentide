@@ -5904,5 +5904,65 @@
       {"fields": {"index": "main", "age": "300"}, "time": "2026-12-24T19:00:00Z", "arrived": "2026-12-24T23:40:00Z"}
     ],
     "ids": ["b", "c"]
+  },
+  {
+    "name": "fields: a removed _indextime is gone",
+    "query": "index=main | fields - _indextime | where isnotnull(_indextime) | table h",
+    "covers": ["command::search", "command::fields", "command::where", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "h": "a"}},
+      {"fields": {"index": "main", "h": "b"}}
+    ],
+    "rows": []
+  },
+  {
+    "name": "fields: _* takes _indextime too",
+    "query": "index=main | fields - _* | where isnotnull(_indextime) | table h",
+    "covers": ["command::search", "command::fields", "command::where", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "h": "a"}},
+      {"fields": {"index": "main", "h": "b"}}
+    ],
+    "rows": []
+  },
+  {
+    "name": "fields: a removed _indextime that was set is gone",
+    "query": "index=main | eval _indextime=3 | fields - _indextime | where isnotnull(_indextime) | table h",
+    "covers": ["command::search", "command::fields", "command::where", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "h": "a"}},
+      {"fields": {"index": "main", "h": "b"}}
+    ],
+    "rows": []
+  },
+  {
+    "name": "rename: _indextime has only its new name",
+    "query": "index=main | rename _indextime as t | eval old=if(isnull(_indextime), \"gone\", \"there\"), new=if(isnull(t), \"gone\", \"there\") | table h old new",
+    "covers": ["command::search", "command::rename", "command::eval", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "h": "a"}},
+      {"fields": {"index": "main", "h": "b"}}
+    ],
+    "rows": [{"h": "a", "old": "gone", "new": "there"}, {"h": "b", "old": "gone", "new": "there"}]
+  },
+  {
+    "name": "append: _indextime stays where it was not removed",
+    "query": "index=main h=a | fields - _indextime | append [ search index=main h=b ] | eval at=if(isnull(_indextime), \"gone\", \"there\") | table h at",
+    "covers": ["command::search", "command::fields", "command::append", "command::eval", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "h": "a"}},
+      {"fields": {"index": "main", "h": "b"}}
+    ],
+    "rows": [{"h": "a", "at": "gone"}, {"h": "b", "at": "there"}]
   }
 ]
