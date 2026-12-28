@@ -15,10 +15,9 @@ use super::expression::{is, macro_box};
 #[cfg(verus_keep_ghost)]
 use super::held;
 #[cfg(verus_keep_ghost)]
-use super::listed::names_window;
-#[cfg(verus_keep_ghost)]
-use super::meaning::{On, terms};
+use super::meaning::{On, terms, whole_row};
 use super::plain::{Among, Asked, Asks, At, Called, Compare, Given, Pipeline, Search, When};
+use super::read::is_when;
 use super::settled;
 use super::stages::MOST_OF_A_SUBSEARCH;
 use super::table::{Kind, Table, own, whole};
@@ -26,6 +25,8 @@ use super::table::{Kind, Table, own, whole};
 use super::times::{
     asked_time, asked_word, is_start, is_text, lemma_asked_word, lemma_dressed_worth,
 };
+#[cfg(verus_keep_ghost)]
+use super::words::{lemma_macro_tells, macro_so};
 use super::words::{spoken, unquote};
 use crate::form::{
     Agg, Aggregate, Argument, Boxed, Choice, From as Who, Keys, Limit, Op, Order, Predicate, Reach,
@@ -42,6 +43,8 @@ use opentide_semantics::env::Scope;
 use opentide_semantics::formed::admits;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Value as Held;
 use vstd::prelude::*;
 
 /// Whether a term of the window says from when events were indexed, or until when. `None` for
@@ -66,7 +69,7 @@ fn returns_fields(of: &Pipeline) -> bool {
                     && given.split([' ', ',']).all(|word| {
                         !word.contains(['$', '=', '"', '`'])
                             && !matches!(word, "search" | "query")
-                            && !super::read::is_when(word)
+                            && !is_when(word)
                     })
             })
     })
@@ -347,14 +350,6 @@ impl Lowering<'_> {
     }
 }
 
-/// [`super::read::is_when`]. All that is claimed is that the name decides the answer.
-// unproved(pending #5244)
-#[verus_verify(external_body)]
-#[verus_spec(r => ensures r == names_window(name@))]
-pub(super) fn names_time(name: &str) -> bool {
-    super::read::is_when(name)
-}
-
 #[verus_verify]
 impl Lowering<'_> {
     /// A condition of `search`, at its place. What a search keeps is one.
@@ -518,7 +513,7 @@ impl Lowering<'_> {
     )]
     fn note_list(&mut self, of: &Among, at: &At) {
         let timed = match &of.field {
-            Some(field) => names_time(field),
+            Some(field) => is_when(field),
             None => false,
         };
         if timed {
@@ -528,7 +523,6 @@ impl Lowering<'_> {
     }
 
     /// A macro that nobody gave, as a term of a condition.
-    // TEMPORARY(#5244): what it says is taken for granted until `macro_box` is proved.
     #[verus_spec(r =>
         ensures
             forall|on: On, w: World, at: Scope|
@@ -539,9 +533,34 @@ impl Lowering<'_> {
                     terms::macro_says(on, *called),
                 ),
     )]
-    #[cfg_attr(verus_keep_ghost, verifier::external_body)]
     fn macro_asked(&self, called: &Called) -> Predicate {
-        self.unsure(settled(macro_box(called, vec![Argument::Row])))
+        let made = settled(macro_box(called, vec![Argument::Row]));
+        proof_decl! { let ghost kept = made; }
+        let r = self.unsure(made);
+        proof! {
+            let rest = match &called.given {
+                Some(given) => seq![Held::Str(given@)],
+                None => Seq::empty(),
+            };
+            let more = rest;
+            if called.given is Some {
+                assert(kept.args@[1] == kept.args@.last());
+            }
+            assert forall|on: On, w: World, at: Scope|
+                admits(w.module, w.env) && held::fits(on, w, at) implies #[trigger] true_when(
+                w,
+                r,
+                at,
+                terms::macro_says(on, *called),
+            ) by {
+                assert(seq![whole_row(on)] + Seq::<Held>::empty() + rest =~= seq![whole_row(on)] + more);
+                    lemma_macro_tells(r, kept, more, on, w, at);
+                let so = macro_so(on, kept.name@, more);
+                assert(true_when(w, r, at, so));
+                assert(terms::macro_says(on, *called) == so);
+            }
+        }
+        r
     }
 }
 
@@ -583,11 +602,7 @@ impl Lowering<'_> {
             .names()
             .iter()
             .any(|n| matches!(n.as_str(), "search" | "query"));
-        let when = inner
-            .columns
-            .names()
-            .iter()
-            .any(|n| super::read::is_when(n));
+        let when = inner.columns.names().iter().any(|n| is_when(n));
         if when || text || (!inner.closed && !returns_fields(pipeline)) {
             self.timed.push((written.to_owned(), when));
         }

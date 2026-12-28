@@ -1119,6 +1119,70 @@ pub(super) proof fn lemma_boxed_tells(
     lemma_truth_tells(w, means::Term::Opaque(call), at, answer(w.env, call.name, args));
 }
 
+/// What Splunk says of a macro: of its name, the row and `more`.
+pub(super) open spec fn macro_so(on: On, name: Text, more: Seq<Value>) -> bool {
+    says_so(on.env, name, seq![crate::spl::meaning::whole_row(on)] + more)
+}
+
+/// The box of a macro that nobody gave: the row, then terms worth `more`.
+pub(super) proof fn lemma_macro_tells(
+    r: Predicate,
+    made: Boxed,
+    more: Seq<Value>,
+    on: On,
+    w: World,
+    s: Scope,
+)
+    requires
+        admits(w.module, w.env),
+        crate::spl::held::fits(on, w, s),
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> (p matches means::Predicate::Truth(x) && (
+            x matches means::Term::Opaque(call) && box_says(made, call))),
+        made.reads == Some(Depends::Args),
+        made.same_answer == Some(Repeats::Always),
+        made.on_failure == Some(OnFailure::Missing),
+        made.args@.len() == 1 + more.len(),
+        made.args@[0] == Argument::Row,
+        forall|k: int|
+            0 <= k < more.len() ==> (#[trigger] made.args@[k + 1] matches Argument::Of(t)
+                && plainly(t.formal()) && forall|w: World, s: Scope|
+                #[trigger] worth(w, t, s, more[k])),
+    ensures
+        true_when(w, r, s, macro_so(on, made.name@, more)),
+{
+    let values = seq![crate::spl::meaning::whole_row(on)] + more;
+    let holds = says_so(on.env, made.name@, values);
+        assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
+            w,
+            p,
+            s,
+            holds,
+        ) by {
+            let x = p->Truth_0;
+            let call = x->Opaque_0;
+            assert forall|i: int| 0 <= i < call.args.len() implies argument_gives(
+                w,
+                #[trigger] call.args[i],
+                s,
+                values[i],
+            ) by {
+                assert(crate::made::argument_says(made.args@[i], call.args[i]));
+                if i > 0 {
+                    let k = i - 1;
+                    assert(made.args@[k + 1] == made.args@[i]);
+                    let t = match made.args@[i] {
+                        Argument::Of(t) => t,
+                        _ => arbitrary(),
+                    };
+                    assert(worth(w, t, s, more[k]));
+                    lemma_term_argument(w, s, made.args@[i], call.args[i], more[k], t);
+                }
+            }
+            lemma_boxed_tells(w, s, p, call, values);
+        }
+}
+
 } // verus!
 
 verus! {

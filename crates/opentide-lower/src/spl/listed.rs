@@ -19,10 +19,10 @@ use super::held;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{On, terms, whole_row};
 use super::plain::{Among, At, Called, Given};
-use super::search::names_time;
+use super::read::is_when;
 use super::table::Table;
 #[cfg(verus_keep_ghost)]
-use super::words::{lemma_boxed_tells, lemma_term_argument};
+use super::words::{lemma_boxed_tells, lemma_macro_tells, lemma_term_argument, macro_so};
 use super::{Lowering, settled};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -57,7 +57,6 @@ pub(in crate::spl) open spec fn value_says(on: On, written: Text, name: Text) ->
 }
 
 /// Whether the lowering takes a name for a word of the window.
-pub(in crate::spl) uninterp spec fn names_window(name: Text) -> bool;
 
 /// What is taken for granted of an `IN`: of each value that is written, what is taken for
 /// granted of a value beside its field.
@@ -66,8 +65,6 @@ pub(in crate::spl) open spec fn heard_among(on: On, of: Among) -> bool {
         &&& !modifier_name(
             name@,
         )
-        // The lowering's words of the window are the meaning's.
-        &&& names_window(name@) == terms::window_word(name@)
         &&& of.values matches Some(values) ==> forall|i: int|
             0 <= i < values@.len() ==> ((#[trigger] values@[i]).0 matches Given::Written(w) ==> (
             terms::loose_backslash(w@) || heard_value(on, name@, w@)))
@@ -320,7 +317,7 @@ pub(in crate::spl) proof fn lemma_heads(
 /// An `IN` that is Splunk's to say as a whole.
 pub(in crate::spl) proof fn lemma_list_unsaid(me: Lowering, table: Table, r: Predicate, of: Among)
     requires
-        of.field matches Some(name) ==> of.values is None || name@.contains('*') || names_window(
+        of.field matches Some(name) ==> of.values is None || name@.contains('*') || terms::window_word(
             name@,
         ),
         forall|on: On, w: World, at: Scope|
@@ -714,7 +711,7 @@ pub(in crate::spl) proof fn lemma_together(
     values: int,
 )
     requires
-        of.field matches Some(name) && !name@.contains('*') && !names_window(name@),
+        of.field matches Some(name) && !name@.contains('*') && !terms::window_word(name@),
         of.values matches Some(list) && list@.len() == values,
         parts == head + rest,
         rest.len() == idx.len(),
@@ -856,7 +853,7 @@ impl Lowering<'_> {
     pub(super) fn among(&self, of: &Among, at: &At, table: &Table) -> Predicate {
         let field = match &of.field {
             Some(name) => {
-                if names_time(name) {
+                if is_when(name) {
                     None
                 } else {
                     match self.compared_field(name, table) {
@@ -881,7 +878,7 @@ impl Lowering<'_> {
     #[expect(clippy::ptr_arg, reason = "the contract names the vector")]
     #[verus_spec(r =>
         requires
-            of.field matches Some(name) && !name@.contains('*') && !names_window(name@),
+            of.field matches Some(name) && !name@.contains('*') && !terms::window_word(name@),
             of.values == Some(*list),
             forall|on: On, w: World, s: Scope|
                 self.fits(*table, on, w, s) ==> #[trigger] worth(
@@ -1262,7 +1259,6 @@ impl Lowering<'_> {
 
     /// A macro that nobody gave, as a value of an `IN`. Two fields may ask the same macro,
     /// and each has its own answer.
-    // TEMPORARY(#5244): what it says is taken for granted until `macro_box` is proved.
     #[verus_spec(r =>
         ensures
             forall|on: On, w: World, s: Scope|
@@ -1273,10 +1269,43 @@ impl Lowering<'_> {
                     terms::macro_box(on, *called, seq![Held::Str(name@)]),
                 ),
     )]
-    #[cfg_attr(verus_keep_ghost, verifier::external_body)]
     fn macro_listed(&self, called: &Called, name: &str) -> Predicate {
-        let args = vec![Argument::Row, Argument::Of(Term::text(name))];
-        self.unsure(settled(macro_box(called, args)))
+        let text = Term::text(name);
+        proof_decl! { let ghost given = text; }
+        proof! {
+            assert forall|w: World, s: Scope| #[trigger] worth(w, given, s, Held::Str(name@)) by {
+                lemma_text_worth(w, given, s, name@);
+            }
+        }
+        let args = vec![Argument::Row, Argument::Of(text)];
+        let made = settled(macro_box(called, args));
+        proof_decl! { let ghost kept = made; }
+        let r = self.unsure(made);
+        proof! {
+            let rest = match &called.given {
+                Some(given) => seq![Held::Str(given@)],
+                None => Seq::empty(),
+            };
+            let more = seq![Held::Str(name@)] + rest;
+            assert(kept.args@[1] == Argument::Of(given));
+            if called.given is Some {
+                assert(kept.args@[2] == kept.args@.last());
+            }
+            assert forall|on: On, w: World, s: Scope|
+                admits(w.module, w.env) && held::fits(on, w, s) implies #[trigger] true_when(
+                w,
+                r,
+                s,
+                terms::macro_box(on, *called, seq![Held::Str(name@)]),
+            ) by {
+                assert(seq![whole_row(on)] + seq![Held::Str(name@)] + rest =~= seq![whole_row(on)] + more);
+                lemma_macro_tells(r, kept, more, on, w, s);
+                let so = macro_so(on, kept.name@, more);
+                assert(true_when(w, r, s, so));
+                assert(terms::macro_box(on, *called, seq![Held::Str(name@)]) == so);
+            }
+        }
+        r
     }
 }
 

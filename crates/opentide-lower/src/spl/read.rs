@@ -5,11 +5,15 @@
 
 use std::collections::BTreeSet;
 
+use vstd::prelude::*;
+
 use opentide_core::ByteSpan;
 use opentide_core::splunk_macros::Expanded;
 use opentide_spl::SyntaxKind as K;
 use opentide_spl::SyntaxNode as Node;
 
+#[cfg(verus_keep_ghost)]
+use super::meaning::terms;
 use super::place::Places;
 use super::plain::{
     Aggregation, Among, Asked, Asks, Assigned, At, Called, Columns, Compare, Counts, Cut, Dedup,
@@ -1414,40 +1418,39 @@ fn is_or(k: K) -> bool {
     matches!(k, K::OR_KW | K::OR_LOWER_KW | K::XOR_KW)
 }
 
-/// The words of a search that say when, and are no field. In small letters only: `Earliest` is one.
-const WHEN: [&str; 25] = [
-    "earliest",
-    "latest",
-    "_index_earliest",
-    "_index_latest",
-    // The older ones.
-    "starttime",
-    "endtime",
-    "timeformat",
-    "starttimeu",
-    "endtimeu",
-    "daysago",
-    "hoursago",
-    "minutesago",
-    "monthsago",
-    "startdaysago",
-    "starthoursago",
-    "startminutesago",
-    "startmonthsago",
-    "enddaysago",
-    "endhoursago",
-    "endminutesago",
-    "endmonthsago",
-    "searchtimespandays",
-    "searchtimespanhours",
-    "searchtimespanminutes",
-    "searchtimespanmonths",
-];
-
-/// Whether a name of a search says when, and is no field.
-// unproved(pending #5244)
+/// Whether a name of a search says when, and is no field. In small letters only: `Earliest`
+/// is one.
+#[verus_spec(r =>
+    ensures
+        r == terms::window_word(name@),
+)]
 pub(super) fn is_when(name: &str) -> bool {
-    WHEN.contains(&name)
+    name == "earliest"
+        || name == "latest"
+        || name == "_index_earliest"
+        || name == "_index_latest"
+        // The older ones.
+        || name == "starttime"
+        || name == "endtime"
+        || name == "timeformat"
+        || name == "starttimeu"
+        || name == "endtimeu"
+        || name == "daysago"
+        || name == "hoursago"
+        || name == "minutesago"
+        || name == "monthsago"
+        || name == "startdaysago"
+        || name == "starthoursago"
+        || name == "startminutesago"
+        || name == "startmonthsago"
+        || name == "enddaysago"
+        || name == "endhoursago"
+        || name == "endminutesago"
+        || name == "endmonthsago"
+        || name == "searchtimespandays"
+        || name == "searchtimespanhours"
+        || name == "searchtimespanminutes"
+        || name == "searchtimespanmonths"
 }
 
 /// `earliest=-1h`: the word and its value. A sign that is not `=`, and `IN`, set the window too.
