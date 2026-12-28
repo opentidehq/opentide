@@ -238,7 +238,7 @@ report no scenario budgets fail too.
 One machine can be slower than another of the same CPU model. When all that fails is a p50 over its
 limit, the first job passes, and the job `Benchmarks (language server cold start, second machine)`
 decides. It builds and measures all four scenarios on another machine and holds them to the same
-limits. Any other failure fails the first job at once.
+budgets. Any other failure fails the first job at once.
 
 Re-record the figures only from a CI run of the job, in a change of its own that says why. Add a
 `[[cpu_baseline]]` when a run's summary names an unrecorded CPU. The reports, every sample kept,

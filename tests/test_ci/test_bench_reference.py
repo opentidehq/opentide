@@ -342,12 +342,13 @@ def test_no_undecided_slow_time_passes_and_becomes_a_reference() -> None:
 
 
 def test_a_slow_cold_start_passes_only_with_a_second_machine_to_decide() -> None:
-    """Each of these, broken, leaves the workflow green on a slow cold start."""
+    """Broken, one of these can leave the workflow green on a slow cold start."""
     import yaml
 
     path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "bench.yml"
     jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
     first, second = jobs["lsp-cold-start"], jobs["lsp-cold-start-again"]
+    assert "if" not in first
     assert first["outputs"] == {"over": "${{ steps.check.outputs.over }}"}
     assert second["needs"] == "lsp-cold-start"
     assert second["if"] == "needs.lsp-cold-start.outputs.over != ''"

@@ -19,7 +19,7 @@
 #
 # One machine can be slower than another of the same CPU model. When all that fails is a p50
 # over its limit, `Benchmarks (language server cold start, second machine)` measures all four
-# scenarios again, holds them to the same limits, and decides.
+# scenarios again, holds them to the same budgets, and decides.
 #
 # Re-record only from a CI run of the job, in a change of its own that says why. Add a
 # [[cpu_baseline]] when a run's summary names an unrecorded CPU, copying that run's p50s.
