@@ -298,6 +298,7 @@ pub fn stored(name: &str) -> String {
             None => refused(raw@) && !(formal_read(raw@) matches Some(Value::Int(_))),
         },
 )]
+#[expect(clippy::manual_range_contains, reason = "the form the proof reads")]
 pub fn number(raw: &str) -> Option<(Constant, Ty)> {
     match read_number(raw)? {
         Read::Int(n) => {
@@ -410,6 +411,8 @@ impl Length {
         ) && calendar(meaning::span_parts(digits_value(count@) as int, unit@))
             ==> r matches Some(Length::Months(_)),
 )]
+#[expect(clippy::manual_let_else, reason = "the form the proof reads")]
+#[expect(clippy::manual_map, reason = "the form the proof reads")]
 pub(super) fn length(count: &str, unit: &str) -> Option<Length> {
     proof! {
         if count@.len() > 0 && digits_only(count@) {
@@ -466,6 +469,7 @@ pub(super) fn length(count: &str, unit: &str) -> Option<Length> {
             None
         }),
 )]
+#[expect(clippy::manual_map, reason = "the form the proof reads")]
 fn times(n: i64, each: i64) -> Option<Length> {
     match n.checked_mul(each) {
         Some(of) => Some(Length::Fixed(of)),
@@ -478,6 +482,7 @@ fn times(n: i64, each: i64) -> Option<Length> {
     ensures
         r == digits_only(raw@),
 )]
+#[expect(clippy::manual_is_ascii_check, reason = "the form the proof reads")]
 fn digits(raw: &str) -> bool {
     let of = characters(raw);
     let mut i = 0;
@@ -517,6 +522,7 @@ fn is_space(c: char) -> bool {
             &&& representable(of) && calendar(of) ==> r matches Some(Length::Months(_))
         }),
 )]
+#[expect(clippy::manual_is_ascii_check, reason = "the form the proof reads")]
 pub(super) fn length_of(text: &str) -> Option<Length> {
     let of = characters(text);
     let mut end = of.len();

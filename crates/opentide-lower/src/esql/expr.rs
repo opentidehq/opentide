@@ -386,12 +386,27 @@ pub fn whole(n: i64) -> Term {
 }
 
 /// A box of a call that nothing but its arguments decides.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        r.name@ == name@,
+        r.args@ == args@.map_values(|x: Term| Argument::Of(x)),
+        r.why is Unsupported,
+        r.reads == Some(Depends::Args),
+        r.same_answer == Some(Repeats::Always),
+        r.on_failure == Some(OnFailure::Missing),
+)]
 pub fn pure(name: &str, args: Vec<Term>) -> Boxed {
     let mut given = Vec::with_capacity(args.len());
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == args@,
+            given@ =~= args@.take(iter.index() as int).map_values(|x: Term| Argument::Of(x)),
+    ))]
     for arg in args {
         given.push(Argument::Of(arg));
+        proof! { assert(args@.take(iter.index() as int + 1) =~= args@.take(iter.index() as int).push(arg)); }
     }
+    proof! { assert(args@.take(args@.len() as int) =~= args@); }
     pure_of(name, given)
 }
 
@@ -414,12 +429,22 @@ pub fn pure_of(name: &str, args: Vec<Argument>) -> Boxed {
 }
 
 /// The values of some expressions, each in turn.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        r@ == of@.map_values(|x: Val| x.term),
+)]
 pub fn terms(of: Vec<Val>) -> Vec<Term> {
     let mut terms = Vec::with_capacity(of.len());
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == of@,
+            terms@ =~= of@.take(iter.index() as int).map_values(|x: Val| x.term),
+    ))]
     for one in of {
         terms.push(one.term);
+        proof! { assert(of@.take(iter.index() as int + 1) =~= of@.take(iter.index() as int).push(one)); }
     }
+    proof! { assert(of@.take(of@.len() as int) =~= of@); }
     terms
 }
 
@@ -455,7 +480,10 @@ pub(super) fn ecs_ty(name: &str) -> Ty {
 
 /// Whether an expression stands by itself, with no parentheses and no `+`
 /// around it.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        r == (expr.at.start == expr.outer.start && expr.at.end == expr.outer.end),
+)]
 pub fn is_bare(expr: &Expr) -> bool {
     expr.at.start == expr.outer.start && expr.at.end == expr.outer.end
 }
