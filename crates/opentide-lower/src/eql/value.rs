@@ -4,7 +4,7 @@
 //! number, date, address or version a text is, `texts` defines and proves.
 
 #[cfg(verus_keep_ghost)]
-use crate::eql::meaning::values::{java_text, signed};
+use crate::eql::meaning::values::{java_text, signed, type_of_written};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
@@ -266,6 +266,7 @@ impl Literal {
     }
 
     /// Its type.
+    #[verus_spec(r => ensures r == type_of_written(self.means()))]
     pub const fn ty(&self) -> Ty {
         match self {
             Self::Null => Ty::Null,
@@ -785,6 +786,7 @@ pub fn expression(pattern: &str) -> String {
 }
 
 /// A text as a regular expression of itself.
+// unproved(pending #5241)
 pub fn literally(text: &str) -> String {
     let mut out = String::new();
     text.chars().for_each(|c| quoted(&mut out, c));
