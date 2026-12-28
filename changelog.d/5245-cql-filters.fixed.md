@@ -3,4 +3,6 @@
   - `x > ?{p=5}` compares with the default, `5`
   - `x = .5` can compare as a number, as `x = 0.5` does
   - An unknown regular expression flag is left to LogScale, not ignored
+  - A regular expression with `(?P<name>`, which LogScale does not read, is left to LogScale
+  - What `\Q` and `\E` quote in a regular expression is taken as it is, and opens no group
   - A `not` nested past our depth limit no longer drops events that LogScale keeps
