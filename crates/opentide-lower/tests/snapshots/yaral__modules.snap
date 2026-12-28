@@ -742,7 +742,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,61],"input":{"at":[0,83],"input":{"at":[0,83],"name":"events","node":"source"},"node":"map","set":[["network.sent_bytes",{"args":[{"at":[32,53],"field":"network.sent_bytes"},{"const":0}],"at":[32,53],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,61],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[32,53],"field":"network.sent_bytes"},{"at":[55,56],"const":2}],"call":"pow"},{"const":0}],"at":[23,57],"call":"coalesce"},"values":[{"at":[60,61],"const":4}]}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,61],"input":{"at":[0,83],"input":{"at":[0,83],"name":"events","node":"source"},"node":"map","set":[["network.sent_bytes",{"args":[{"at":[32,53],"field":"network.sent_bytes"},{"const":0}],"at":[32,53],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,61],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[32,53],"field":"network.sent_bytes"}],"call":"cast","to":"real"},{"args":[{"at":[55,56],"const":2}],"call":"cast","to":"real"}],"call":"pow"},{"const":0}],"at":[23,57],"call":"coalesce"},"values":[{"at":[60,61],"const":4}]}}},"profile":"yaral/1"}
 
 ## log
 rule r {
@@ -2301,3 +2301,12 @@ rule r {
     $e
 }
 {"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,74],"input":{"at":[0,96],"input":{"at":[0,96],"name":"events","node":"source"},"node":"map","set":[["$values.principal.labels.value",{"args":[{"args":[{"at":[43,68],"field":"principal.labels"},{"args":[],"call":"list"}],"at":[43,68],"call":"coalesce"}],"as":"$value","at":[43,68],"call":"list_map","do":{"args":[{"args":[{"at":[43,68],"element":"$value"},{"const":"value"}],"at":[43,68],"call":"get"},{"const":""}],"at":[43,68],"call":"coalesce"}}]]},"node":"filter","where":{"at":[23,74],"not":{"at":[23,74],"settle":{"as":"$item","at":[27,74],"some":{"at":[43,68],"field":"$values.principal.labels.value"},"where":{"case":"exact","missing":false,"op":"eq","test":{"element":"$item"},"values":[{"at":[70,73],"const":"2"}]}}}}}},"profile":"yaral/1"}
+
+## pow past the whole numbers is a float
+rule r {
+  events:
+    math.pow(10, $e.network.sent_bytes) > 1000
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,65],"input":{"at":[0,87],"input":{"at":[0,87],"name":"events","node":"source"},"node":"map","set":[["network.sent_bytes",{"args":[{"at":[36,57],"field":"network.sent_bytes"},{"const":0}],"at":[36,57],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,65],"missing":false,"op":"gt","test":{"args":[{"args":[{"args":[{"at":[32,34],"const":10}],"call":"cast","to":"real"},{"args":[{"at":[36,57],"field":"network.sent_bytes"}],"call":"cast","to":"real"}],"call":"pow"},{"const":0}],"at":[23,58],"call":"coalesce"},"values":[{"at":[61,65],"const":1000}]}}},"profile":"yaral/1"}

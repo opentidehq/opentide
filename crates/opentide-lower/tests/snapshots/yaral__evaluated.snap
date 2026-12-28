@@ -1,6 +1,6 @@
 ---
 source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-415 cases: 410 ran on both evaluators, 5 on the reference only
+416 cases: 409 ran on both evaluators, 7 on the reference only
      1  fit yaral:hop_step
-     4  function RealFunction
+     6  function RealFunction

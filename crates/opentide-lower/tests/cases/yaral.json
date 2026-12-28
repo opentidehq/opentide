@@ -15125,5 +15125,29 @@
   "ids": [
    "b"
   ]
+ },
+ {
+  "name": "pow past the whole numbers is a float",
+  "query": "rule r {\n  events:\n    math.pow(10, $e.network.sent_bytes) > 1000\n  condition:\n    $e\n}",
+  "covers": [
+   "function::math.pow"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "network.sent_bytes": 19
+    }
+   },
+   {
+    "fields": {
+     "network.sent_bytes": 2
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
  }
 ]
