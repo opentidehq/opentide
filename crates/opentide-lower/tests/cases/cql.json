@@ -16620,5 +16620,92 @@
   "ids": [
    "a"
   ]
+ },
+ {
+  "name": "a group that captures nothing has no number",
+  "query": "x=/(?:a)(?<g>\\d)/ | g=1",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-regex-syntax.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a1"
+    }
+   },
+   {
+    "fields": {
+     "x": "a2"
+    }
+   },
+   {
+    "fields": {
+     "x": "b1"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a plain group is counted before a named one",
+  "query": "x=/(a)(?<g>\\d)/ | g=1",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-regex-syntax.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a1"
+    }
+   },
+   {
+    "fields": {
+     "x": "a2"
+    }
+   },
+   {
+    "fields": {
+     "x": "1"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "the named groups of a free search come from the event as it was sent",
+  "query": "/(?<a>x)(?<b>y)/ | b=y",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-regex-syntax.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "xy"
+    }
+   },
+   {
+    "fields": {
+     "@rawstring": "xz"
+    }
+   },
+   {
+    "fields": {
+     "@rawstring": "yx"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
  }
 ]
