@@ -127,7 +127,7 @@ impl Lowering<'_, '_> {
     // unproved(pending #5246)
     pub(super) fn unjoined(&self, events: &Events, order: &[usize]) -> Option<&'static str> {
         if self.placeholders.values().any(|found| found.apart) {
-            return Some("a variable made of others that only an absent event has together");
+            return Some("a variable of absent events that others can make without them");
         }
         if self.all_optional() {
             return None;

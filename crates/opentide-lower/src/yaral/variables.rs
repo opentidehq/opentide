@@ -10,8 +10,8 @@
 //! alone is said of every event that has them all: it gives the variable where
 //! the event has it not, and is a test where it has. Where such an event may be
 //! absent and others have the variables together, it is also a test of those.
-//! Where what it defines is of absent events only, those others would give it a
-//! value that no join carries, so the query is a box.
+//! A variable that only absent events have, and that others can make without
+//! them, has a value that no join carries, so the query is a box.
 //!
 //! Verus: pending #5246
 
@@ -70,7 +70,7 @@ impl Lowering<'_, '_> {
         for found in self.placeholders.values_mut() {
             found.inputs.sort_by_key(|input| optional.contains(input));
         }
-        self.find_apart(&sides, &steps);
+        self.find_apart(&sides);
         let mut used = vec![false; conditions.len()];
         for step in &steps {
             let Some(side) = sides.get(step.side) else {
@@ -170,23 +170,19 @@ impl Lowering<'_, '_> {
         steps
     }
 
-    /// Marks a variable that no event which has to be there has, where it is
-    /// made of variables alone on an event and those can be had by other events
-    /// too. It has a value there, which its own events do not give it.
-    ///
-    /// Each such condition counts, whether it gives the variable or tests it:
-    /// which of two it does depends on the order of the lines.
+    /// Marks a variable that only events have that may be absent, where one of
+    /// its definitions can have a value without any of them. It has that value
+    /// there, and no event gives it.
     // unproved(pending #5246)
-    fn find_apart(&mut self, sides: &[Side], steps: &[Step]) {
-        let made = steps.iter().filter_map(|step| {
-            let side = sides.get(step.side)?;
-            (side.fields.is_empty() && !self.settles(step.input, side.other)).then_some(&side.name)
-        });
-        let apart: Vec<&String> = made
-            .filter(|name| (self.placeholders.get(*name)).is_some_and(|found| self.is_open(found)))
-            .collect();
-        for name in apart {
-            if let Some(found) = self.placeholders.get_mut(name) {
+    fn find_apart(&mut self, sides: &[Side]) {
+        for side in sides {
+            let needs = self.needs_of(side.other);
+            let Some(found) = self.placeholders.get(&side.name) else {
+                continue;
+            };
+            let of_its_own = |set: &BTreeSet<usize>| set.iter().all(|i| found.inputs.contains(i));
+            let apart = !needs.is_empty() && self.is_open(found) && !needs.iter().any(of_its_own);
+            if apart && let Some(found) = self.placeholders.get_mut(&side.name) {
                 found.apart = true;
             }
         }

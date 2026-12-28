@@ -614,7 +614,7 @@ fn a_variable_that_only_an_absent_event_can_make_is_a_box() {
     let y = ["$y = $a.target.hostname", "$y = $b.target.hostname"];
     let z = ["$z = $b.src.hostname", "$z = $c.src.hostname"];
     let q = ["$q = strings.concat($y, $z)", "$q != \"rr\""];
-    let apart = "a variable made of others that only an absent event has together";
+    let apart = "a variable of absent events that others can make without them";
     let mut lines = [&x[..], &y, &z, &q].concat();
     let condition = "$c and !$a and #b >= 0";
     assert_boxed_whole(&rule(&lines, condition), "yaral.condition", apart);
@@ -638,6 +638,11 @@ fn a_variable_that_only_an_absent_event_can_make_is_a_box() {
     ];
     let two = rule(&apiece, "$c and $d and !$a");
     assert_boxed_whole(&two, "yaral.condition", apart);
+    // Two events that have to be there make `$q` of their fields.
+    let made = "$q = strings.concat($c.target.hostname, $d.src.hostname)";
+    let lines = [apiece[0], apiece[1], made, "$q = $a.target.hostname", q[1]];
+    let two = rule(&lines, "$c and $d and !$a");
+    assert_boxed_whole(&two, "yaral.condition", apart);
     // Every event may be absent: the rule is a box already.
     let lines = [&x[..], &y, &z, &q].concat();
     let any = rule(&lines, "$a or $b or $c");
@@ -647,6 +652,9 @@ fn a_variable_that_only_an_absent_event_can_make_is_a_box() {
         let module = module_of(&rule(lines, condition));
         assert_eq!(boxes(&module), [""; 0], "{lines:?}");
     };
+    // One of the two that make `$q` has it too.
+    let lines = [apiece[0], apiece[1], made, "$q = $c.src.hostname", q[1]];
+    joined(&lines, "$c and $d and !$a");
     // An event that has to be there has `$q`.
     let field = ["$q = $c.principal.userid"];
     joined(&[&x[..], &y, &z, &q, &field].concat(), condition);
