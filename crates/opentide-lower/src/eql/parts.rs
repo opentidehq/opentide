@@ -117,7 +117,7 @@ pub(super) fn is_one(arms: &[Expr]) -> bool {
     is_one_in(arms) || (arms.iter().all(|arm| is_alike(arm, &arms[0])) && !alternative(&arms[0]))
 }
 
-/// Whether two arms are the same, where `in~` and `like~` of one value are one operator.
+/// Whether two arms are the same, where two operators that ask for the same are one.
 // unproved(pending #5241)
 fn is_alike(one: &Expr, other: &Expr) -> bool {
     match (folded(one), folded(other)) {
@@ -128,18 +128,28 @@ fn is_alike(one: &Expr, other: &Expr) -> bool {
     }
 }
 
-/// What `of in~ (value)` or `of like~ value` compares, and whether it is negated.
+/// What `of like~ value` compares, and whether it is negated, also where another operator
+/// that asks for the same is written: `in~`, `regex~` of an exact pattern, and `:` of one
+/// with a wildcard.
 // unproved(pending #5241)
 fn folded(node: &Expr) -> Option<(&Expr, &Expr, bool)> {
-    match &node.says {
-        Says::Among {
-            of,
-            negated,
-            how: How::InFold | How::LikeFold,
-            values,
-        } if !differ(values) => values.first().map(|value| (&**of, value, *negated)),
-        _ => None,
-    }
+    let Says::Among {
+        of,
+        negated,
+        how,
+        values,
+    } = &node.says
+    else {
+        return None;
+    };
+    let value = values.first().filter(|_| !differ(values))?;
+    let like = match how {
+        How::InFold | How::LikeFold => true,
+        How::RegexFold => is_exact(How::Regex, value),
+        How::Is => !is_exact(How::Like, value),
+        _ => false,
+    };
+    like.then_some((&**of, value, *negated))
 }
 
 /// Whether the arms of an `or` are one `in`: each is never true or asks for values of

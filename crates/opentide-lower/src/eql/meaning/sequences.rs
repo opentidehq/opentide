@@ -25,8 +25,6 @@ use opentide_eql::reading::{Expr, Length, Says, Sequence, Term};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::as_keys;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Text;
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Key, Order, Record, Value, key, keys};
 use vstd::prelude::*;
 
@@ -398,10 +396,7 @@ pub open spec fn run(
 {
     if n == 0 {
         Machine {
-            waiting: Seq::new(
-                (positive(sequence).len() - 1) as nat,
-                |i: int| None::<Seq<int>>,
-            ),
+            waiting: Seq::new((positive(sequence).len() - 1) as nat, |i: int| None::<Seq<int>>),
             found: Seq::empty(),
         }
     } else {
@@ -479,8 +474,8 @@ pub open spec fn is_leading(
     events: Seq<int>,
     j: int,
 ) -> bool {
-    &&& exists|at: int|
-        #[trigger] is_missed(log, sequence, at, values, j) && positives_before(sequence, at) == 0
+    &&& exists|at: int| #[trigger]
+        is_missed(log, sequence, at, values, j) && positives_before(sequence, at) == 0
     &&& sequence.within matches Some(within) && at_time(log, events.last()) - span_of(within)->0
         <= at_time(log, j)
     &&& at_time(log, j) < at_time(log, events[0])
@@ -495,9 +490,10 @@ pub open spec fn is_trailing(
     events: Seq<int>,
     j: int,
 ) -> bool {
-    &&& exists|at: int|
-        #[trigger] is_missed(log, sequence, at, values, j) && positives_before(sequence, at)
-            == positive(sequence).len()
+    &&& exists|at: int| #[trigger]
+        is_missed(log, sequence, at, values, j) && positives_before(sequence, at) == positive(
+            sequence,
+        ).len()
     &&& at_time(log, events.last()) < at_time(log, j)
     &&& sequence.within matches Some(within) && at_time(log, j) <= at_time(log, events[0])
         + span_of(within)->0
@@ -528,12 +524,9 @@ pub open spec fn is_ruled_out(
 
 // The answer.
 /// The sequences of one key, in the order in which they ended.
-pub open spec fn completed(
-    log: Log,
-    sequence: Sequence,
-    rank: Seq<int>,
-    values: Seq<Value>,
-) -> Seq<Seq<int>> {
+pub open spec fn completed(log: Log, sequence: Sequence, rank: Seq<int>, values: Seq<Value>) -> Seq<
+    Seq<int>,
+> {
     run(log, sequence, rank, values, rank.len()).found.filter(
         |events: Seq<int>| !is_ruled_out(log, sequence, values, events),
     )
@@ -557,8 +550,8 @@ pub open spec fn finds_in(
                 rank,
                 values,
             ).contains(found[a].events)
-    &&& forall|values: Seq<Value>, events: Seq<int>|
-        #[trigger] completed(log, sequence, rank, values).contains(events) ==> found.contains(
+    &&& forall|values: Seq<Value>, events: Seq<int>| #[trigger]
+        completed(log, sequence, rank, values).contains(events) ==> found.contains(
             Occurrence { key: as_keys(values), events },
         )
     &&& forall|a: int, b: int|
@@ -593,10 +586,8 @@ pub open spec fn is_settled(log: Log, e: Expr, truth: bool) -> bool
         } else {
             all_settled(log, of, false, of@.len())
         },
-        _ => fields_of(core).len() == 0 && (answer(
-            asked_at(log, Seq::empty(), Seq::empty()),
-            core,
-        ) == Some(true)) == want,
+        _ => fields_of(core).len() == 0 && (answer(asked_at(log, Seq::empty(), Seq::empty()), core)
+            == Some(true)) == want,
     }
 }
 
@@ -647,8 +638,7 @@ pub open spec fn is_never(log: Log, term: Term) -> bool {
 pub open spec fn is_refused(log: Log, sequence: Sequence) -> bool {
     let all = all_terms(sequence);
     let steps = steps(sequence);
-    ||| exists|i: int|
-        0 <= i < sequence.by@.len() && (#[trigger] sequence.by@[i]).field is None
+    ||| exists|i: int| 0 <= i < sequence.by@.len() && (#[trigger] sequence.by@[i]).field is None
     ||| exists|n: int, i: int|
         0 <= n < all.len() && 0 <= i < all[n].by@.len() && (#[trigger] all[n].by@[i]).field is None
     ||| exists|n: int| 0 <= n < all.len() && (#[trigger] all[n]).by@.len() != all[0].by@.len()
@@ -672,8 +662,7 @@ pub open spec fn is_refused(log: Log, sequence: Sequence) -> bool {
 /// sequence whose key has no value ("value cannot be null"). Whether one is finished
 /// can hang on the shard's order, so this is so where it is in some order.
 pub open spec fn is_refused_keyless(log: Log, sequence: Sequence) -> bool {
-    &&& exists|n: int|
-        0 <= n < steps(sequence).len() && (#[trigger] steps(sequence)[n]).missing
+    &&& exists|n: int| 0 <= n < steps(sequence).len() && (#[trigger] steps(sequence)[n]).missing
     &&& exists|rank: Seq<int>, values: Seq<Value>|
         is_rank(log, rank) && values.contains(Value::Missing) && (#[trigger] run(
             log,
@@ -686,12 +675,11 @@ pub open spec fn is_refused_keyless(log: Log, sequence: Sequence) -> bool {
 
 // What is left out, by name.
 /// A step whose condition Elasticsearch's optimizer may change (`steps`).
-pub open spec fn is_optimized(query: Text, sequence: Sequence) -> bool {
+pub open spec fn is_optimized(sequence: Sequence) -> bool {
     ||| exists|n: int|
         0 <= n < all_terms(sequence).len() && is_lost_or(#[trigger] all_terms(sequence)[n])
     ||| exists|n: int|
         0 <= n < positive(sequence).len() && is_rewritten(
-            query,
             sequence.by@,
             #[trigger] positive(sequence)[n],
         )
@@ -739,8 +727,7 @@ pub open spec fn is_until_keyless(log: Log, sequence: Sequence) -> bool {
 /// then reads in pages: `until` is read from after the first of each page, and no
 /// comparison was made past one page.
 pub open spec fn is_paged(log: Log, sequence: Sequence) -> bool {
-    Seq::new(log.events.len(), |i: int| i).filter(|i: int| is_start(log, sequence, i)).len()
-        >= 1000
+    Seq::new(log.events.len(), |i: int| i).filter(|i: int| is_start(log, sequence, i)).len() >= 1000
 }
 
 /// Where `| head` changes what is found. Measured: the query then reads the first step

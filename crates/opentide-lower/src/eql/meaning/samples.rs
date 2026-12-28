@@ -45,8 +45,8 @@ pub open spec fn is_fetched(log: Log, sample: Sample, n: int, row: Record, name:
 /// match more than one filter". Measured: that holds only where both steps read the
 /// same key fields of it. `[..] by k [..] by k2` takes one event twice.
 pub open spec fn may_both(log: Log, sample: Sample, m: int, i: int, n: int, j: int) -> bool {
-    i != j || exists|name: Text|
-        #[trigger] is_fetched(log, sample, m, log.events[i].row, name) != is_fetched(
+    i != j || exists|name: Text| #[trigger]
+        is_fetched(log, sample, m, log.events[i].row, name) != is_fetched(
             log,
             sample,
             n,
@@ -75,16 +75,11 @@ pub open spec fn is_sample(log: Log, sample: Sample, key: Seq<Key>, events: Seq<
 /// Which events of a key it takes hangs on their order in the shard: any may be it.
 pub open spec fn finds(log: Log, sample: Sample, found: Seq<Occurrence>) -> bool {
     &&& forall|a: int|
-        0 <= a < found.len() ==> is_sample(
-            log,
-            sample,
-            (#[trigger] found[a]).key,
-            found[a].events,
-        )
+        0 <= a < found.len() ==> is_sample(log, sample, (#[trigger] found[a]).key, found[a].events)
     &&& forall|a: int, b: int|
         0 <= a < b < found.len() ==> (#[trigger] found[a]).key != (#[trigger] found[b]).key
-    &&& forall|key: Seq<Key>, events: Seq<int>|
-        #[trigger] is_sample(log, sample, key, events) ==> exists|a: int|
+    &&& forall|key: Seq<Key>, events: Seq<int>| #[trigger]
+        is_sample(log, sample, key, events) ==> exists|a: int|
             0 <= a < found.len() && (#[trigger] found[a]).key == key
 }
 
@@ -105,8 +100,7 @@ pub open spec fn is_refused(sample: Sample) -> bool {
     let terms = sample.terms@;
     ||| terms.len() < 2
     ||| terms.len() > 5
-    ||| exists|i: int|
-        0 <= i < sample.by@.len() && (#[trigger] sample.by@[i]).field is None
+    ||| exists|i: int| 0 <= i < sample.by@.len() && (#[trigger] sample.by@[i]).field is None
     ||| exists|n: int, i: int|
         0 <= n < terms.len() && 0 <= i < terms[n].by@.len() && (
         #[trigger] terms[n].by@[i]).field is None
@@ -143,8 +137,8 @@ pub open spec fn is_reached(log: Log, sample: Sample, n: int, key: Seq<Key>) -> 
 /// it has reached, and fails where one has no event of one ("\"matches\" is null").
 /// Events with several values of a key can bring that about.
 pub open spec fn is_refused_keys(log: Log, sample: Sample) -> bool {
-    exists|key: Seq<Key>|
-        #[trigger] is_reached(log, sample, sample.terms@.len() - 1, key) && exists|n: int|
+    exists|key: Seq<Key>| #[trigger]
+        is_reached(log, sample, sample.terms@.len() - 1, key) && exists|n: int|
             0 <= n < sample.terms@.len() && #[trigger] has_none(log, sample, n, key)
 }
 
@@ -155,10 +149,9 @@ pub open spec fn has_none(log: Log, sample: Sample, n: int, key: Seq<Key>) -> bo
 
 // What is left out, by name.
 /// A step whose condition Elasticsearch's optimizer may change (`steps`).
-pub open spec fn is_optimized(query: Text, sample: Sample) -> bool {
+pub open spec fn is_optimized(sample: Sample) -> bool {
     exists|n: int|
         0 <= n < sample.terms@.len() && (is_lost_or(#[trigger] sample.terms@[n]) || is_rewritten(
-            query,
             sample.by@,
             sample.terms@[n],
         ))

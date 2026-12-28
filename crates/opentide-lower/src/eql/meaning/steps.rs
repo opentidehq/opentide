@@ -6,7 +6,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use crate::eql::meaning::{Asked, is_of, matches, selects, source_at, value_of};
+use crate::eql::meaning::{Asked, is_of, matches, selects, value_of};
 #[cfg(verus_keep_ghost)]
 use crate::told::there;
 #[cfg(verus_keep_ghost)]
@@ -145,8 +145,8 @@ pub open spec fn is_event_of(log: Log, by: Seq<Key>, term: Term, row: Record) ->
 /// Whether an expression is something Elasticsearch calls a function: it drops
 /// `== true` and the like beside these only, not beside a field or a literal.
 pub open spec fn is_function(e: Expr) -> bool {
-    !(e.says is Field || e.says is Unnamed || e.says is Bool || e.says is Text
-        || e.says is Number || e.says is Null)
+    !(e.says is Field || e.says is Unnamed || e.says is Bool || e.says is Text || e.says is Number
+        || e.says is Null)
 }
 
 /// Whether an expression is `true`.
@@ -294,47 +294,189 @@ pub open spec fn is_sort(e: Expr, sort: int) -> bool {
 }
 
 /// A `like` or `regex` pattern with nothing in it that stands for other text:
-/// Elasticsearch reads it as `==` (`ReplaceRegexMatch`).
+/// Elasticsearch reads it as `==` (`ReplaceRegexMatch`). To `like` a backslash is a
+/// character like any other (measured).
 pub open spec fn is_exact(e: Expr, how: How) -> bool {
     e.says matches Says::Text(text) && forall|c: char| #[trigger]
         text@.contains(c) ==> if how is Like {
-            !seq!['*', '?', '\\'].contains(c)
+            !seq!['*', '?'].contains(c)
         } else {
-            !seq!['.', '?', '+', '*', '|', '(', ')', '[', ']', '{', '}', '"', '\\', '#', '@', '&', '<', '>', '~'].contains(
-                c,
-            )
+            !seq![
+                '.',
+                '?',
+                '+',
+                '*',
+                '|',
+                '(',
+                ')',
+                '[',
+                ']',
+                '{',
+                '}',
+                '"',
+                '\\',
+                '#',
+                '@',
+                '&',
+                '<',
+                '>',
+                '~',
+            ].contains(c)
         }
 }
 
-/// Whether a branch of an `or` says, once Elasticsearch has simplified it, that the
-/// field is one of some literals: `==` either way round, `in`, `like` and `regex` of
-/// exact patterns, an `or` of these, and these under `not`, `== true` and the like.
-/// Not `:`, `like~`, `regex~`, a pattern with a wildcard, or `regex` of two patterns
-/// that differ, which is one pattern to it (measured).
-pub open spec fn equates(e: Expr, negated: bool, field: Text, sort: int) -> bool
+/// Whether a list says one value, however often: all its values are the one text, and
+/// for `regex` and `regex~`, which make one pattern of a list, an exact one
+/// (`regex ("x.*", "x.*")` is not `regex "x.*"`, measured).
+pub open spec fn is_one_value(how: How, values: Seq<Expr>) -> bool {
+    &&& values.len() > 0
+    &&& all_same(values)
+    &&& (how is Regex || how is RegexFold) && values.len() > 1 ==> is_exact(values[0], how)
+}
+
+/// Whether two expressions are alike wherever each is written: the same thing said,
+/// also with a literal on the other side of the comparison (`"a" > k` is `k < "a"`;
+/// the optimizer writes literals on the right).
+pub open spec fn says_same(a: Expr, b: Expr) -> bool
+    decreases a, 0nat,
+{
+    match a.says {
+        Says::And(of) => b.says matches Says::And(other) && of@.len() == other@.len() && same_in(
+            of,
+            other,
+            of@.len(),
+        ),
+        Says::Or(of) => b.says matches Says::Or(other) && of@.len() == other@.len() && same_in(
+            of,
+            other,
+            of@.len(),
+        ),
+        Says::Not(x) => b.says matches Says::Not(y) && says_same(*x, *y),
+        Says::Compare(left, sign, right) => b.says matches Says::Compare(l, s, r) && ((s == sign
+            && says_same(*left, *l) && says_same(*right, *r)) || (s == mirrored(sign) && (
+        is_literal(*left) || is_literal(*right)) && says_same(*left, *r) && says_same(*right, *l))),
+        Says::Among { of, negated, how, values } => {
+            b.says matches Says::Among { of: o, negated: n, how: h, values: v } && n == negated
+                && says_same(*of, *o) && ((h == how && if is_one_value(how, values@) {
+                is_one_value(h, v@) && is_same_text(values@[0], v@[0])
+            } else {
+                values@.len() == v@.len() && same_in(values, v, values@.len())
+            }) || (is_one_value(how, values@) && is_one_value(h, v@) && operator_of(how, values@[0])
+                != 0 && operator_of(how, values@[0]) == operator_of(h, v@[0]) && is_same_text(
+                values@[0],
+                v@[0],
+            )))
+        },
+        Says::Null => b.says is Null,
+        Says::Bool(x) => b.says matches Says::Bool(y) && x == y,
+        Says::Text(x) => b.says matches Says::Text(y) && x@ == y@,
+        Says::Number(x) => b.says matches Says::Number(y) && x@ == y@,
+        Says::Field { name, optional } => b.says matches Says::Field { name: n, optional: o } && n@
+            == name@ && o == optional,
+        Says::Signed { minus, of } => b.says matches Says::Signed { minus: m, of: o } && m == minus
+            && says_same(*of, *o),
+        Says::Math(first, rest) => b.says matches Says::Math(f, r) && says_same(*first, *f)
+            && rest@.len() == r@.len() && same_after(rest, r, rest@.len()),
+        Says::Call { name, folded, args } => {
+            b.says matches Says::Call { name: n, folded: f, args: other } && n@ == name@ && f
+                == folded && args@.len() == other@.len() && same_in(args, other, args@.len())
+        },
+        _ => false,
+    }
+}
+
+/// Whether the first `n` of two lists of expressions are alike, place by place.
+pub open spec fn same_in(of: Vec<Expr>, other: Vec<Expr>, n: nat) -> bool
+    decreases of, n,
+{
+    if n == 0 || n > of@.len() || n > other@.len() {
+        true
+    } else {
+        same_in(of, other, (n - 1) as nat) && says_same(of@[n - 1], other@[n - 1])
+    }
+}
+
+/// The same for the operands after the first of some arithmetic.
+pub open spec fn same_after(
+    of: Vec<(opentide_eql::reading::Calc, Expr)>,
+    other: Vec<(opentide_eql::reading::Calc, Expr)>,
+    n: nat,
+) -> bool
+    decreases of, n,
+{
+    if n == 0 || n > of@.len() || n > other@.len() {
+        true
+    } else {
+        same_after(of, other, (n - 1) as nat) && of@[n - 1].0 == other@[n - 1].0 && says_same(
+            of@[n - 1].1,
+            other@[n - 1].1,
+        )
+    }
+}
+
+/// `<` for `>` and so on.
+pub open spec fn mirrored(sign: Sign) -> Sign {
+    match sign {
+        Sign::Lt => Sign::Gt,
+        Sign::Le => Sign::Ge,
+        Sign::Gt => Sign::Lt,
+        Sign::Ge => Sign::Le,
+        _ => sign,
+    }
+}
+
+/// The one operator two ways of writing can be, for one value; 0 for none. `in~`,
+/// `like~` and `regex~` of an exact pattern are one (1), `:` and `like~` with a
+/// wildcard another (2). `:` of a value without one is its own (measured).
+pub open spec fn operator_of(how: How, value: Expr) -> int {
+    if how is InFold || ((how is LikeFold) && is_exact(value, How::Like)) || (how is RegexFold
+        && is_exact(value, how)) {
+        1
+    } else if (how is Is || how is LikeFold) && !is_exact(value, How::Like) {
+        2
+    } else {
+        0
+    }
+}
+
+/// Whether two branches are one condition: alike once `not`, `== true` and the like
+/// are read.
+pub open spec fn alike(a: Expr, b: Expr) -> bool {
+    bare(a).1 == bare(b).1 && says_same(bare(a).0, bare(b).0)
+}
+
+/// Whether a branch of an `or` says, once Elasticsearch has simplified it, that `of`
+/// is one of some constants: `==` either way round, `in`, `like` and `regex` of exact
+/// patterns, an `or` of these, and these under `not`, `== true` and the like. A `null`
+/// among the values of an `in` is dropped. Not `:`, `like~`, `regex~`, a pattern with
+/// a wildcard, or `regex` of two patterns that differ, which is one pattern to it
+/// (measured).
+pub open spec fn equates(e: Expr, negated: bool, of: Expr, sort: int) -> bool
     decreases e, 0nat,
 {
     match e.says {
-        Says::Not(x) => equates(*x, !negated, field, sort),
+        Says::Not(x) => equates(*x, !negated, of, sort),
         Says::Compare(left, sign, right) => {
             if (sign is Eq || sign is Ne) && right.says is Bool && is_function(*left) {
-                equates(*left, negated != ((sign is Ne) == is_true(*right)), field, sort)
+                equates(*left, negated != ((sign is Ne) == is_true(*right)), of, sort)
             } else if (sign is Eq || sign is Ne) && left.says is Bool && is_function(*right) {
-                equates(*right, negated != ((sign is Ne) == is_true(*left)), field, sort)
+                equates(*right, negated != ((sign is Ne) == is_true(*left)), of, sort)
             } else {
                 (if negated {
                     sign is Ne
                 } else {
                     sign is Eq
-                }) && ((is_field(*left, field) && is_sort(*right, sort)) || (is_sort(*left, sort)
-                    && is_field(*right, field)))
+                }) && ((says_same(*left, of) && is_sort(*right, sort)) || (is_sort(*left, sort)
+                    && says_same(*right, of)))
             }
         },
-        Says::Or(of) => !negated && equate_in(of, of@.len(), field, sort),
-        Says::Among { of, negated: not_in, how, values } => {
+        Says::Or(branches) => !negated && equate_in(branches, branches@.len(), of, sort),
+        Says::Among { of: asked, negated: not_in, how, values } => {
             &&& not_in == negated
-            &&& is_field(*of, field)
-            &&& forall|i: int| 0 <= i < values@.len() ==> is_sort(#[trigger] values@[i], sort)
+            &&& says_same(*asked, of)
+            &&& forall|i: int|
+                0 <= i < values@.len() ==> (#[trigger] values@[i]).says is Null && how is In
+                    || is_sort(values@[i], sort)
             &&& how is In || ((how is Like || (how is Regex && (values@.len() == 1 || all_same(
                 values@,
             )))) && forall|i: int| 0 <= i < values@.len() ==> is_exact(#[trigger] values@[i], how))
@@ -343,23 +485,30 @@ pub open spec fn equates(e: Expr, negated: bool, field: Text, sort: int) -> bool
     }
 }
 
-/// Whether each of the first `n` of some branches equates the one field.
-pub open spec fn equate_in(of: Vec<Expr>, n: nat, field: Text, sort: int) -> bool
-    decreases of, n,
+/// Whether each of the first `n` of some branches equates the one expression.
+pub open spec fn equate_in(branches: Vec<Expr>, n: nat, of: Expr, sort: int) -> bool
+    decreases branches, n,
 {
-    if n == 0 || n > of@.len() {
+    if n == 0 || n > branches@.len() {
         true
     } else {
-        equate_in(of, (n - 1) as nat, field, sort) && equates(of@[n - 1], false, field, sort)
+        equate_in(branches, (n - 1) as nat, of, sort) && equates(branches@[n - 1], false, of, sort)
     }
 }
 
-/// An `or` that says which values one field may have: Elasticsearch makes an `in` of
-/// it (`CombineDisjunctionsToIn`), and asks that as one condition. The literals are of
-/// one sort: `k == "x" or k == 5` stays an `or` (measured).
+/// An `or` that says which values one expression that names a field may have, such as
+/// `k` or `length(k)`: Elasticsearch makes an `in` of it (`CombineDisjunctionsToIn`),
+/// and asks that as one condition. The constants are of one sort: `k == "x" or k == 5`
+/// stays an `or` (measured).
 pub open spec fn is_one_in(part: Expr) -> bool {
-    part.says matches Says::Or(of) && exists|field: Text, sort: int| #[trigger]
-        equate_in(of, of@.len(), field, sort)
+    part.says matches Says::Or(branches) && exists|of: Expr, sort: int| #[trigger]
+        equate_in(branches, branches@.len(), of, sort) && fields_of(of).len() > 0
+}
+
+/// Whether all the branches of an `or` are one condition, which the `or` then is
+/// (`BooleanSimplification`; `k < "a" or k < "a"`, measured).
+pub open spec fn all_alike(branches: Seq<Expr>) -> bool {
+    forall|i: int| 0 <= i < branches.len() ==> alike(branches[0], #[trigger] branches[i])
 }
 
 /// Whether two values are the one text.
@@ -369,8 +518,7 @@ pub open spec fn is_same_text(a: Expr, b: Expr) -> bool {
 
 /// Whether all of some values are the one text.
 pub open spec fn all_same(values: Seq<Expr>) -> bool {
-    forall|i: int|
-        0 <= i < values.len() ==> is_same_text(#[trigger] values[i], values[0])
+    forall|i: int| 0 <= i < values.len() ==> is_same_text(#[trigger] values[i], values[0])
 }
 
 /// A list that Elasticsearch writes as an `or`, one branch for each value, and leaves
@@ -389,7 +537,7 @@ pub open spec fn holds_or(e: Expr) -> bool
     decreases e, 0nat,
 {
     match e.says {
-        Says::Or(_) => !is_one_in(e),
+        Says::Or(of) => !is_one_in(e) && !(of@.len() > 0 && all_alike(of@) && !holds_or(of@[0])),
         Says::And(of) => holds_or_in(of, of@.len()),
         Says::Not(x) => holds_or(*x),
         Says::Compare(left, _, right) => holds_or(*left) || holds_or(*right),
@@ -558,6 +706,11 @@ pub open spec fn holds_computed(e: Expr) -> bool
         Says::Not(x) => holds_computed(*x),
         Says::Compare(left, sign, right) => ((sign is Eq || sign is Ne) && (is_computed(*left)
             || is_computed(*right))) || holds_computed(*left) || holds_computed(*right),
+        Says::Call { args, .. } => (exists|i: int|
+            0 <= i < args@.len() && is_computed(#[trigger] args@[i])) || holds_computed_in(
+            args,
+            args@.len(),
+        ),
         _ => false,
     }
 }
@@ -575,34 +728,36 @@ pub open spec fn holds_computed_in(of: Vec<Expr>, n: nat) -> bool
 
 /// A step with a part that names a key and that Elasticsearch may read otherwise than
 /// `is_asked` says: a comparison of a condition with a computed truth value, or an
-/// `or`, no `in`, that has such a comparison, a branch Elasticsearch folds, or the
-/// same branch twice (`k like "x*" or k like "x*"` is asked, measured). Not modelled.
-pub open spec fn is_rewritten(query: Text, by: Seq<Key>, term: Term) -> bool {
+/// `or`, no `in` and not one condition said again, that has such a comparison, a branch
+/// Elasticsearch folds, or arithmetic (`1 + length(k)` is `length(k) + 1` to it). Not
+/// modelled.
+pub open spec fn is_rewritten(by: Seq<Key>, term: Term) -> bool {
     let keys = names_of(keys_at(by, term));
     term.events matches Some(events) && (events.condition matches Some(condition) && exists|i: int|
         0 <= i < conjuncts(condition).len() && is_rewritten_part(
-            query,
             (#[trigger] conjuncts(condition)[i]).0,
             keys,
         ))
 }
 
 /// Such a part.
-pub open spec fn is_rewritten_part(query: Text, part: Expr, keys: Seq<Text>) -> bool {
+pub open spec fn is_rewritten_part(part: Expr, keys: Seq<Text>) -> bool {
     &&& exists|i: int|
         0 <= i < fields_of(part).len() && keys.contains(#[trigger] fields_of(part)[i])
     &&& {
         ||| part.says matches Says::Compare(left, sign, right) && (sign is Eq || sign is Ne) && ((
         is_computed(*left) && is_function(*right)) || (is_computed(*right) && is_function(*left)))
-        ||| part.says matches Says::Or(of) && !is_one_in(part) && (holds_computed(part) || (exists|
+        ||| part.says matches Says::Or(of) && !is_one_in(part) && (holds_computed(part) || exists|
             i: int,
         |
-            0 <= i < of@.len() && is_folded(#[trigger] of@[i], keys)) || exists|i: int, j: int|
-            0 <= i < j < of@.len() && source_at(query, (#[trigger] of@[i]).at) == source_at(
-                query,
-                (#[trigger] of@[j]).at,
-            ))
+            0 <= i < of@.len() && (is_folded(#[trigger] of@[i], keys) || compares_math(of@[i])))
     }
+}
+
+/// Whether a branch compares arithmetic.
+pub open spec fn compares_math(branch: Expr) -> bool {
+    bare(branch).0.says matches Says::Compare(left, _, right) && (left.says is Math
+        || right.says is Math)
 }
 
 } // verus!
