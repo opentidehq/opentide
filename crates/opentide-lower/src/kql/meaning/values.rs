@@ -5,6 +5,8 @@ use super::super::tree::Sign;
 #[cfg(verus_keep_ghost)]
 use super::super::types::Type;
 #[cfg(verus_keep_ghost)]
+use super::texts::letters_only;
+#[cfg(verus_keep_ghost)]
 use super::{Asked, Tabled, kept_as, loose, number_type, type_named, whole_type};
 #[cfg(verus_keep_ghost)]
 use crate::fill::{Absent, Given, expression_gives};
@@ -487,7 +489,14 @@ pub(in crate::kql) open spec fn written_text(to: Type, s: Text) -> Option<Value>
         } else {
             match read_number(s) {
                 Some(Value::Int(n)) => Some(Value::Bool(n != 0)),
-                _ => text_read(to, s),
+                // As measured, of a number with a fraction or an exponent and
+                // of another word null.
+                Some(_) => Some(Value::Missing),
+                None => if s.len() == 0 || letters_only(Some(Value::Str(s))) {
+                    Some(Value::Missing)
+                } else {
+                    text_read(to, s)
+                },
             }
         }
     } else if to == Type::Guid && s.len() < 32 {
@@ -526,6 +535,30 @@ pub(in crate::kql) open spec fn not_a_number(c: Value) -> bool {
         && bits & 0x000f_ffff_ffff_ffffu64 != 0
 }
 
+/// Whether a type has room for a value: an `int` and a `long` have their
+/// ranges.
+pub(in crate::kql) open spec fn has_room(to: Type, v: Value) -> bool {
+    match v {
+        Value::Int(n) => (to == Type::Int ==> -0x8000_0000 <= n <= 0x7fff_ffff) && (to == Type::Long
+            ==> -0x8000_0000_0000_0000 <= n <= 0x7fff_ffff_ffff_ffff),
+        _ => true,
+    }
+}
+
+/// What a constant that the query writes is as a value of another type
+/// ([`read_value`]), where the type has room for it. Past that only the row or
+/// the box says what KQL gives: it wraps round, saturates or gives null.
+pub(in crate::kql) open spec fn read_constant(from: Type, to: Type, c: Value) -> Option<Value> {
+    match read_value(from, to, c) {
+        Some(v) => if has_room(to, v) && !(c is Real && whole_type(to) && v is Missing) {
+            Some(v)
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
 /// What a constant that the query writes is as a value of another type, where
 /// that can be said while translating. Null is "" as a string and null as any
 /// other type. A text is read ([`written_text`]). A whole number is its
@@ -533,7 +566,7 @@ pub(in crate::kql) open spec fn not_a_number(c: Value) -> bool {
 /// `real` as a whole number is cut, as a `bool` true when not 0 and null of
 /// none, and as a string `5.0`. A `bool` is "True" or "False", and "true" or
 /// "false" where it is a `dynamic`. Of a `dynamic` also the value itself.
-pub(in crate::kql) open spec fn read_constant(from: Type, to: Type, c: Value) -> Option<Value> {
+pub(in crate::kql) open spec fn read_value(from: Type, to: Type, c: Value) -> Option<Value> {
     let dynamic = from == Type::Dyn;
     match c {
         Value::Missing => if to == Type::Str {
@@ -722,6 +755,10 @@ pub(in crate::kql) open spec fn unlike(ta: Type, tb: Type) -> bool {
 
 /// The type a `dynamic`, a `real` or a text is read as beside a value of this
 /// type: beside an `int`, as a `long`.
+///
+/// Known difference (#5624): past an `int`'s range KQL's `==` with the `int`
+/// on the left keeps only the low 32 bits of the right side, and of a `real`
+/// constant the nearest `int`.
 pub(in crate::kql) open spec fn met(t: Type) -> Type {
     if t == Type::Int {
         Type::Long
@@ -735,13 +772,24 @@ pub(in crate::kql) open spec fn real_ticks(v: Value, to: Type) -> Value {
     ticked(cast(one(v), Kind::Int, None, Fraction::Cut), to)
 }
 
+/// The ticks of a `datetime`, from the year 1, or of a `timespan`; of anything
+/// else null.
+pub(in crate::kql) open spec fn ticks_of(v: Value) -> Value {
+    match one(v) {
+        Value::Time(n) => Value::Int((n - year_one()) / 100),
+        Value::Duration(n) => Value::Int(n / 100),
+        _ => Value::Missing,
+    }
+}
+
 /// Two values brought to types that compare; `equal` for `==` and `!=`. "A
 /// `dynamic` is converted to the type of what it is compared with"; a `bool`
 /// beside a number is a number. For `==` the right side is otherwise read as
 /// the left's type: a `real` beside a whole number is cut, one beside a `bool`
 /// is true when not 0, and a text is read; beside an `int` all of these are
 /// read as a `long` ([`met`]). A whole number or a `real` beside a time counts
-/// its ticks, from either side for a whole number. `<` and its like convert
+/// its ticks, from either side for a whole number; a `real` at the left is
+/// compared with the ticks as a `real`, so a fraction equals none. `<` and its like convert
 /// nothing else, which KQL refuses.
 pub(in crate::kql) open spec fn brought(
     q: Asked,
@@ -777,6 +825,8 @@ pub(in crate::kql) open spec fn brought(
         Some((converted(q, a, ta, tb), b))
     } else if equal && (ta == Type::Time || ta == Type::Span) && tb == Type::Real {
         Some((a, mapped(b, |x: Value| real_ticks(x, ta))))
+    } else if equal && ta == Type::Real && (tb == Type::Time || tb == Type::Span) {
+        Some((a, mapped(b, |x: Value| real_of(ticks_of(x)))))
     } else {
         None
     }

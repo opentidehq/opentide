@@ -21,18 +21,20 @@ use super::calls::{
 use super::texts::{
     Looked, Member, any_folding, ascii_text, equals_member, folded_member, held, needle_of,
     number_searched, of_members, of_needle, on_text, read_loose, set_box, spread_all, star_column,
-    tabled_null, text_of, text_operator,
+    tabled_null, text_of, text_operator, text_test,
 };
 #[cfg(verus_keep_ghost)]
 use super::values::{
     both_of, brought, by_box, by_row, compared, compared_to, converted, dated, either_revived,
     element, guid_like, held_as, indexed, pair, property, read_constant, readings, real_ticks,
-    related, revived, sum, test_of, text_box, text_read, timed_value, unlike, whole_text, written,
+    related, revived, sum, test_of, text_box, text_read, ticks_of, timed_value, unlike, whole_text,
+    written, written_text,
 };
 #[cfg(verus_keep_ghost)]
 use super::{
     Asked, call, chain, chain_type, constant, either_type, found, guessed, kept, kept_as, members,
-    outside, plain, read, result_type, shaped, test, type_of, value, without_point_zero,
+    outside, plain, read, refused_member, result_type, shaped, test, type_of, value,
+    without_point_zero,
 };
 #[cfg(verus_keep_ghost)]
 use crate::form::Constant;
@@ -554,6 +556,37 @@ proof fn lemma_not_of_null(q: Asked, e: Expr, of: Expr, x: Expr, y: Expr)
     assert(only(Truth::True)(Ok(Truth::True)));
 }
 
+/// What a null `long` is beside `5` and beside `int(null)`.
+#[verifier::spinoff_prover]
+proof fn lemma_null_beside_members(q: Asked, lc: Option<Value>)
+    ensures
+        equals_member(
+            q,
+            just(Value::Missing),
+            Type::Long,
+            lc,
+            Member { value: Value::Int(5), ty: Type::Long, written: true, tabled: false },
+        ) == only(Truth::False),
+        equals_member(
+            q,
+            just(Value::Missing),
+            Type::Long,
+            lc,
+            Member { value: Value::Missing, ty: Type::Int, written: true, tabled: false },
+        ) == only(Truth::Unknown),
+{
+    lemma_operators();
+    lemma_compared(q, "=="@, Value::Missing, Type::Long, Value::Int(5), Type::Long);
+    lemma_compared(q, "=="@, Value::Missing, Type::Long, Value::Missing, Type::Int);
+    // The null `int` is also read as a `long` while translating.
+    lemma_compared(q, "=="@, Value::Missing, Type::Long, Value::Missing, Type::Long);
+    let null_left = just(Value::Missing);
+    let five = Member { value: Value::Int(5), ty: Type::Long, written: true, tabled: false };
+    let null = Member { value: Value::Missing, ty: Type::Int, written: true, tabled: false };
+    assert(equals_member(q, null_left, Type::Long, lc, five) =~= only(Truth::False));
+    assert(equals_member(q, null_left, Type::Long, lc, null) =~= only(Truth::Unknown));
+}
+
 /// `D | where n in (5, int(null))`: a null `n` is in no list, not even one with
 /// a null, and the row is dropped.
 #[verifier::spinoff_prover]
@@ -569,6 +602,11 @@ proof fn lemma_null_is_in_nothing(q: Asked, e: Expr, x: Expr, five: Expr, null: 
         kept(test(q, e))(Ok(false)),
         !kept(test(q, e))(Ok(true)),
 {
+    hide(equals_member);
+    hide(test);
+    hide(value);
+    hide(constant);
+    hide(type_of);
     lemma_column(q, x, "n"@, Type::Long, Value::Missing);
     lemma_literal(q, five, Constant::Int(5), Type::Long, Value::Int(5));
     lemma_literal(q, null, Constant::Missing, Type::Int, Value::Missing);
@@ -577,16 +615,7 @@ proof fn lemma_null_is_in_nothing(q: Asked, e: Expr, x: Expr, five: Expr, null: 
         Member { value: Value::Missing, ty: Type::Int, written: true, tabled: false },
     ];
     lemma_among_two(q, e, x, five, null, list);
-    lemma_operators();
-    lemma_compared(q, "=="@, Value::Missing, Type::Long, Value::Int(5), Type::Long);
-    lemma_compared(q, "=="@, Value::Missing, Type::Long, Value::Missing, Type::Int);
-    // The null `int` is also read as a `long` while translating.
-    lemma_compared(q, "=="@, Value::Missing, Type::Long, Value::Missing, Type::Long);
-    let null_left = just(Value::Missing);
-    assert(equals_member(q, null_left, Type::Long, constant(q, x), list[0]) =~= only(Truth::False));
-    assert(equals_member(q, null_left, Type::Long, constant(q, x), list[1]) =~= only(
-        Truth::Unknown,
-    ));
+    lemma_null_beside_members(q, constant(q, x));
     lemma_two(Truth::False, Truth::Unknown);
     assert(seq![Truth::False, Truth::Unknown].contains(Truth::Unknown)) by {
         assert(seq![Truth::False, Truth::Unknown][1] == Truth::Unknown);
@@ -923,6 +952,8 @@ proof fn lemma_between_ends(q: Asked, e: Expr, x: Expr, low: Expr, high: Expr, n
         n == 5 ==> test(q, e)(Ok(Truth::True)) && !test(q, e)(Ok(Truth::False)),
         n == -7 ==> test(q, e)(Ok(Truth::False)) && !test(q, e)(Ok(Truth::True)),
 {
+    hide(test);
+    hide(related);
     lemma_between_ints(q, e, x, low, high, Value::Int(n));
     lemma_ordered_ints(q, n, 0);
     lemma_ordered_ints(q, n, 5);
@@ -977,9 +1008,54 @@ proof fn lemma_null_between(q: Asked, e: Expr, x: Expr, low: Expr, high: Expr)
     assert(only(Truth::Unknown)(Ok(Truth::Unknown)));
 }
 
+/// The operators `contains`, `contains_cs` and `startswith`.
+#[verifier::spinoff_prover]
+proof fn lemma_part_operators()
+    ensures
+        text_operator("contains"@) == Some((Looked::Contains, false, false)),
+        text_operator("contains_cs"@) == Some((Looked::Contains, true, false)),
+        text_operator("startswith"@) == Some((Looked::Starts, false, false)),
+        "contains"@ != "matches regex"@,
+        "contains_cs"@ != "matches regex"@,
+        "contains_cs"@ != "contains"@,
+        "startswith"@ != "matches regex"@,
+{
+    lemma_operators();
+    reveal_strlit("contains");
+    reveal_strlit("contains_cs");
+    reveal_strlit("startswith");
+    reveal_strlit("matches regex");
+}
+
+/// "admin" has "MIN" in any case, and not as it is written.
+#[verifier::spinoff_prover]
+proof fn lemma_min_in_admin(q: Asked)
+    ensures
+        held(q, Looked::Contains, Case::Ascii, seq!['a', 'd', 'm', 'i', 'n'], seq!['M', 'I', 'N']),
+        !held(q, Looked::Contains, Case::Exact, seq!['a', 'd', 'm', 'i', 'n'], seq!['M', 'I', 'N']),
+{
+    let s = seq!['a', 'd', 'm', 'i', 'n'];
+    let v = seq!['M', 'I', 'N'];
+    assert(fold(Case::Ascii, s) =~= s);
+    assert(fold(Case::Ascii, v) =~= seq!['m', 'i', 'n']);
+    assert(starts(s.skip(2), seq!['m', 'i', 'n'])) by {
+        assert(s.skip(2).take(3) =~= seq!['m', 'i', 'n']);
+    }
+    assert(contains(s, seq!['m', 'i', 'n']));
+    assert(fold(Case::Exact, s) == s && fold(Case::Exact, v) == v);
+    assert(!contains(s, v)) by {
+        assert forall|at: int| 0 <= at <= s.len() implies !starts(#[trigger] s.skip(at), v) by {
+            if at <= 2 {
+                assert(s.skip(at).take(3)[0] == s[at]);
+            }
+        }
+    }
+}
+
 // ------------------------------------------------------------------ texts
 /// `D | project i, x=s contains "MIN"` is true of "admin", and
 /// `x=s contains_cs "MIN"` false.
+#[verifier::spinoff_prover]
 proof fn lemma_contains_folds(q: Asked, e: Expr, x: Expr, y: Expr, c: Constant)
     requires
         compares(e, "contains"@, x, y) || compares(e, "contains_cs"@, x, y),
@@ -991,39 +1067,29 @@ proof fn lemma_contains_folds(q: Asked, e: Expr, x: Expr, y: Expr, c: Constant)
         op_of(e) == "contains"@ ==> test(q, e)(Ok(Truth::True)) && !test(q, e)(Ok(Truth::False)),
         op_of(e) == "contains_cs"@ ==> test(q, e)(Ok(Truth::False)) && !test(q, e)(Ok(Truth::True)),
 {
+    hide(test);
+    hide(value);
+    hide(type_of);
+    hide(constant);
+    hide(on_text);
+    hide(held);
+    hide(text_operator);
     let s = seq!['a', 'd', 'm', 'i', 'n'];
     let v = seq!['M', 'I', 'N'];
     lemma_column(q, x, "s"@, Type::Str, Value::Str(s));
     lemma_literal(q, y, c, Type::Str, Value::Str(v));
-    lemma_operators();
-    reveal_strlit("contains");
-    reveal_strlit("contains_cs");
+    lemma_part_operators();
+    lemma_min_in_admin(q);
     let op = op_of(e);
     lemma_text_test(q, e, op, x, y);
     assert(ascii_text(v));
     lemma_on_strings(q, op, s, v, constant(q, y));
-    if op == "contains"@ {
-        assert(fold(Case::Ascii, s) =~= s);
-        assert(fold(Case::Ascii, v) =~= seq!['m', 'i', 'n']);
-        assert(starts(s.skip(2), seq!['m', 'i', 'n'])) by {
-            assert(s.skip(2).take(3) =~= seq!['m', 'i', 'n']);
-        }
-        assert(contains(s, seq!['m', 'i', 'n']));
-        assert(only(Truth::True)(Ok(Truth::True)));
-    } else {
-        assert(fold(Case::Exact, s) == s && fold(Case::Exact, v) == v);
-        assert(!contains(s, v)) by {
-            assert forall|at: int| 0 <= at <= s.len() implies !starts(#[trigger] s.skip(at), v) by {
-                if at <= 2 {
-                    assert(s.skip(at).take(3)[0] == s[at]);
-                }
-            }
-        }
-        assert(only(Truth::False)(Ok(Truth::False)));
-    }
+    assert(only(Truth::True)(Ok(Truth::True)));
+    assert(only(Truth::False)(Ok(Truth::False)));
 }
 
 /// `D | project i, x=s startswith "ad"`: true of "ADMIN-x y", in any case.
+#[verifier::spinoff_prover]
 proof fn lemma_starts_folds(q: Asked, e: Expr, x: Expr, y: Expr, c: Constant)
     requires
         compares(e, "startswith"@, x, y),
@@ -1035,12 +1101,17 @@ proof fn lemma_starts_folds(q: Asked, e: Expr, x: Expr, y: Expr, c: Constant)
         test(q, e)(Ok(Truth::True)),
         !test(q, e)(Ok(Truth::False)),
 {
+    hide(test);
+    hide(value);
+    hide(type_of);
+    hide(constant);
+    hide(on_text);
+    hide(text_operator);
     let s = seq!['A', 'D', 'M', 'I', 'N'];
     let v = seq!['a', 'd'];
     lemma_column(q, x, "s"@, Type::Str, Value::Str(s));
     lemma_literal(q, y, c, Type::Str, Value::Str(v));
-    lemma_operators();
-    reveal_strlit("startswith");
+    lemma_part_operators();
     lemma_text_test(q, e, "startswith"@, x, y);
     assert(ascii_text(v));
     lemma_on_strings(q, "startswith"@, s, v, constant(q, y));
@@ -1240,6 +1311,7 @@ proof fn lemma_member_in_any_case(q: Asked, e: Expr, x: Expr, y: Expr, c: Consta
 
 // ------------------------------------------------------------------ members and elements
 /// A member of a column that holds a bag.
+#[verifier::spinoff_prover]
 proof fn lemma_member(q: Asked, e: Expr, column: Text, name: Text, bag: Value, v: Value)
     requires
         e.says matches Says::Member(d, n) && names(*d, column) && n@ == name,
@@ -1802,8 +1874,52 @@ proof fn lemma_to_built(
     lemma_names();
 }
 
+/// The conversion of a `real` to a `long`, and of a `long` to a `string`, is
+/// the row's.
+#[verifier::spinoff_prover]
+proof fn lemma_converted_by_row(q: Asked, a: Comes, to_long: bool, v: Value)
+    requires
+        by_row(
+            q,
+            "conversion"@,
+            if to_long {
+                "real::long"@
+            } else {
+                "long::string"@
+            },
+            seq![a],
+        ) == just(v),
+    ensures
+        converted(
+            q,
+            a,
+            if to_long {
+                Type::Real
+            } else {
+                Type::Long
+            },
+            if to_long {
+                Type::Long
+            } else {
+                Type::Str
+            },
+        ) == just(v),
+{
+    reveal_strlit("string");
+    reveal_strlit("long");
+    reveal_strlit("real");
+    reveal_strlit("::");
+    reveal_strlit("long::string");
+    reveal_strlit("real::long");
+    assert(super::values::type_name(Type::Long) + "::"@ + super::values::type_name(Type::Str)
+        =~= "long::string"@);
+    assert(super::values::type_name(Type::Real) + "::"@ + super::values::type_name(Type::Long)
+        =~= "real::long"@);
+}
+
 /// `D | project i, x=tostring(n)` and `x=tolong(r)`: a conversion gives its
 /// argument to the row from the argument's type to its own.
+#[verifier::spinoff_prover]
 proof fn lemma_to_converts(q: Asked, e: Expr, of: Expr, held: Value, v: Value, to_long: bool)
     requires
         calls_of(
@@ -1837,6 +1953,8 @@ proof fn lemma_to_converts(q: Asked, e: Expr, of: Expr, held: Value, v: Value, t
         value(q, e)(Ok(v)),
         forall|other: Value| other != v ==> !#[trigger] value(q, e)(Ok(other)),
 {
+    hide(converted);
+    hide(by_row);
     hide(builtin);
     lemma_names();
     let name = if to_long {
@@ -1851,16 +1969,7 @@ proof fn lemma_to_converts(q: Asked, e: Expr, of: Expr, held: Value, v: Value, t
     assert(Seq::new(1, |i: int| super::written_here(q, seq![of][i])) =~= seq![
         super::written_here(q, of),
     ]);
-    reveal_strlit("string");
-    reveal_strlit("long");
-    reveal_strlit("real");
-    reveal_strlit("::");
-    reveal_strlit("long::string");
-    reveal_strlit("real::long");
-    assert(super::values::type_name(Type::Long) + "::"@ + super::values::type_name(Type::Str)
-        =~= "long::string"@);
-    assert(super::values::type_name(Type::Real) + "::"@ + super::values::type_name(Type::Long)
-        =~= "real::long"@);
+    lemma_converted_by_row(q, just(held), to_long, v);
     assert(value(q, e) == just(v));
     assert(just(v)(Ok::<Value, Stop>(v)));
 }
@@ -2090,7 +2199,96 @@ proof fn lemma_greater_names()
     }
 }
 
+/// The type of `coalesce` of two `long`s, whatever its first constant.
+#[verifier::spinoff_prover]
+proof fn lemma_coalesce_type_of(q: Asked, first: Option<Value>, typed: Option<Type>)
+    ensures
+        super::calls::builtin_type(
+            q.rows,
+            "coalesce"@,
+            seq![Type::Long, Type::Long],
+            first,
+            typed,
+            q.columns,
+        ) == Type::Long,
+{
+    lemma_names();
+    let types = seq![Type::Long, Type::Long];
+    assert(types.drop_last() =~= seq![Type::Long]);
+    reveal_with_fuel(super::calls::any_type, 3);
+    assert(super::calls::any_type(types) == Type::Long);
+}
+
+/// What the name `coalesce` is not.
+proof fn lemma_name_of_coalesce()
+    ensures
+        !super::calls::is_parse_json("coalesce"@),
+        "coalesce"@ != "tostring"@,
+{
+    reveal_strlit("coalesce");
+    reveal_strlit("tostring");
+    lemma_names();
+    assert("coalesce"@[0] != "tostring"@[0]);
+}
+
+/// The function `coalesce` of two `long`s is the first value that is there.
+#[verifier::spinoff_prover]
+proof fn lemma_coalesce_builtin(
+    q: Asked,
+    values: Seq<Comes>,
+    consts: Seq<Option<Value>>,
+    written: Seq<bool>,
+    typed: Option<Type>,
+)
+    requires
+        values.len() == 2,
+        consts.len() == 2,
+    ensures
+        builtin(q, "coalesce"@, values, seq![Type::Long, Type::Long], consts, written, typed)
+            == super::values::of_all(values, |v: Seq<Value>| super::calls::first_present(v)),
+{
+    let types = seq![Type::Long, Type::Long];
+    lemma_names();
+    lemma_coalesce_type_of(q, consts[0], typed);
+    let taken = Seq::new(2, |i: int| super::calls::taken(q, values[i], types[i], Type::Long));
+    assert(taken =~= values);
+}
+
+/// The same of a call in the query.
+#[verifier::spinoff_prover]
+proof fn lemma_coalesce_of_longs(q: Asked, e: Expr, x: Expr, y: Expr, a: Value, b: Value)
+    requires
+        calls_of(e, "coalesce"@, seq![x, y]),
+        value(q, x) == just(a),
+        type_of(q, x) == Type::Long,
+        value(q, y) == just(Value::Int(1)),
+        type_of(q, y) == Type::Long,
+        b == Value::Int(1),
+    ensures
+        value(q, e) == super::values::of_all(
+            seq![just(a), just(b)],
+            |v: Seq<Value>| super::calls::first_present(v),
+        ),
+{
+    lemma_name_of_coalesce();
+    let values = seq![just(a), just(b)];
+    let types = seq![Type::Long, Type::Long];
+    let of = seq![x, y];
+    assert(of[0] == x && of[1] == y);
+    assert forall|i: int| 0 <= i < of.len() implies #[trigger] value(q, of[i]) == values[i] by {}
+    assert forall|i: int| 0 <= i < of.len() implies #[trigger] type_of(q, of[i]) == types[i] by {}
+    lemma_builtin(q, e, "coalesce"@, of, values, types);
+    lemma_coalesce_builtin(
+        q,
+        values,
+        Seq::new(2, |i: int| constant(q, of[i])),
+        Seq::new(2, |i: int| super::written_here(q, of[i])),
+        typed_by(args_of(e)),
+    );
+}
+
 /// `D | project i, x=coalesce(n,1)`: 1 where `n` is null, else `n`.
+#[verifier::spinoff_prover]
 proof fn lemma_coalesce(q: Asked, e: Expr, x: Expr, y: Expr, n: Value)
     requires
         calls_of(e, "coalesce"@, seq![x, y]),
@@ -2103,15 +2301,7 @@ proof fn lemma_coalesce(q: Asked, e: Expr, x: Expr, y: Expr, n: Value)
         n is Missing ==> value(q, e)(Ok(Value::Int(1))) && !value(q, e)(Ok(Value::Missing)),
         !(n is Missing) ==> value(q, e)(Ok(Value::Int(-7))) && !value(q, e)(Ok(Value::Int(1))),
 {
-    lemma_names();
-    let values = seq![just(n), just(Value::Int(1))];
-    let types = seq![Type::Long, Type::Long];
-    lemma_builtin(q, e, "coalesce"@, seq![x, y], values, types);
-    assert(types.drop_last() =~= seq![Type::Long]);
-    reveal_with_fuel(super::calls::any_type, 3);
-    assert(super::calls::any_type(types) == Type::Long);
-    let taken = Seq::new(2, |i: int| super::calls::taken(q, values[i], types[i], Type::Long));
-    assert(taken =~= values);
+    lemma_coalesce_of_longs(q, e, x, y, n, Value::Int(1));
     let got = if n is Missing {
         Value::Int(1)
     } else {
@@ -2832,6 +3022,98 @@ proof fn lemma_null_box_of_a_text(q: Asked, name: Text, args: Seq<Comes>)
         text_box(q, name, args)(Ok(Value::Str(Seq::empty()))),
 {
     assert(by_box(q, name, args)(Ok::<Value, Stop>(Value::Missing)));
+}
+
+/// A null `dynamic` `has_cs` the empty text of a column.
+proof fn lemma_null_has_the_empty_text(q: Asked)
+    ensures
+        ({
+            let empty = just(Value::Str(Seq::empty()));
+            let may = text_test(
+                q,
+                Looked::Word(WordPart::Whole),
+                true,
+                just(Value::Missing),
+                Type::Dyn,
+                empty,
+                Type::Str,
+                None,
+            );
+            may(Ok(Truth::True)) && !may(Ok(Truth::False))
+        }),
+{
+    assert(just(Value::Missing)(Ok::<Value, Stop>(Value::Missing)));
+    assert(just(Value::Str(Seq::empty()))(Ok::<Value, Stop>(Value::Str(Seq::empty()))));
+    assert(one(Value::Missing) is Missing);
+}
+
+/// `d in ("a", 1)` is one Kusto answers, as `d in (1, "a")` is not.
+proof fn lemma_first_member_decides(q: Asked, one_: Expr)
+    requires
+        writes(one_, Constant::Int(1), Type::Long),
+    ensures
+        !refused_member(q, Type::Dyn, one_, false),
+        refused_member(q, Type::Dyn, one_, true),
+{
+    reveal_with_fuel(type_of, 2);
+}
+
+/// `l in (dynamic(null))` is one Kusto answers.
+proof fn lemma_in_a_dynamic_null(q: Asked, m: Expr, c: Constant)
+    requires
+        m.says == Says::Dynamic(c),
+        written(c) == Some(Value::Missing),
+    ensures
+        !refused_member(q, Type::Long, m, true),
+{
+    reveal_with_fuel(type_of, 2);
+}
+
+/// A constant past an `int`'s range is not read as one.
+proof fn lemma_no_room_in_an_int()
+    ensures
+        read_constant(Type::Dyn, Type::Int, Value::Int(3000000000)) is None,
+        read_constant(Type::Dyn, Type::Long, Value::Int(3000000000)) == Some(
+            Value::Int(3000000000),
+        ),
+{
+}
+
+/// A `real` at the left of a `timespan` is compared with its ticks: `1s` has
+/// 10000000 of them.
+proof fn lemma_real_beside_ticks(q: Asked, a: Comes, b: Comes)
+    ensures
+        brought(q, true, a, Type::Real, b, Type::Span) matches Some((x, y)) && x == a,
+        ticks_of(Value::Duration(1_000_000_000)) == Value::Int(10_000_000),
+{
+}
+
+/// `substring(s, true)` is from the second character.
+proof fn lemma_substring_from_true(s: Text)
+    requires
+        s.len() >= 1,
+    ensures
+        substring(just(Value::Str(s)), seq![just(Value::Str(s)), just(Value::Bool(true))])(
+            Ok(Value::Str(s.subrange(1, s.len() as int))),
+        ),
+{
+    let cut = substring(just(Value::Str(s)), seq![just(Value::Str(s)), just(Value::Bool(true))]);
+    assert(just(Value::Str(s))(Ok::<Value, Stop>(Value::Str(s))));
+    assert(just(Value::Bool(true))(Ok::<Value, Stop>(Value::Bool(true))));
+    assert(cut_text(s, 1, None) =~= s.subrange(1, s.len() as int));
+    assert(cut(Ok(Value::Str(s.subrange(1, s.len() as int)))));
+}
+
+/// A word that is neither `true` nor `false` is no `bool`.
+proof fn lemma_no_bool_in_a_word(s: Text)
+    requires
+        fold(Case::Ascii, s) != "true"@,
+        fold(Case::Ascii, s) != "false"@,
+        read_number(s) is None,
+        super::texts::letters_only(Some(Value::Str(s))),
+    ensures
+        written_text(Type::Bool, s) == Some(Value::Missing),
+{
 }
 
 } // verus!

@@ -270,9 +270,13 @@ pub(in crate::kql) open spec fn text_test(
                             wanted,
                         );
                         if one(x) is Missing && absent_dynamic(looked) is Some {
-                            ||| t == Ok::<Truth, Stop>(
-                                said(absent_dynamic(looked)->0),
-                            )
+                            // As measured, `has_cs` and its like find in
+                            // it the empty text of a column.
+                            ||| if cs && needle is None && looked is Word {
+                                test_of(wanted, |w: Value| only(said(text_of(w).len() == 0)))(t)
+                            } else {
+                                t == Ok::<Truth, Stop>(said(absent_dynamic(looked)->0))
+                            }
                             // A column of no known type may be an absent string.
                             ||| tl == Type::Unknown && of_needle(
                                 q,
