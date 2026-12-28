@@ -1,1 +1,0 @@
-- **ES|QL: `LOCATE` finds a text in a number or a true or false value** ([#5242](https://github.com/opentidehq/opentide/issues/5242)). Where an event has `5` in a text field, `LOCATE(field, "5")` gives 1 as Elasticsearch does, not 0.

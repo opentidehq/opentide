@@ -1,1 +1,0 @@
-- **ES|QL reads `TO_LOWER` and `TO_UPPER` in an `OR` as Elasticsearch does** ([#5242](https://github.com/opentidehq/opentide/issues/5242)). A `LIKE`, `RLIKE` or `IN` of one text counts as `==` there, so the call is computed only where the `OR` asks for two different texts. A letter past ASCII, such as the Kelvin sign, can change which events match.

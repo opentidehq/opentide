@@ -1,0 +1,1 @@
+- **ES|QL computes `integer`s and `LOCATE` as Elasticsearch does** ([#5242](https://github.com/opentidehq/opentide/issues/5242)). A sum, difference, product, negation, `ABS` or `MV_SUM` past 32 bits is null, the smallest number divided by -1 is itself, and `LOCATE` finds a text in a number or a boolean.
