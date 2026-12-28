@@ -302,11 +302,9 @@ impl Lowering<'_, '_> {
         if input >= self.inputs.len() {
             return Term::constant(Constant::Missing).at(place, self.session.via());
         }
-        // The event's own id and time are module columns.
-        let own = matches!(
-            self.inputs[input].source,
-            Source::Events | Source::Detections
-        );
+        // The event's own id and time are module columns. A detection's
+        // `metadata` is a field of it, as any other.
+        let own = matches!(self.inputs[input].source, Source::Events);
         let written = fields::written(path.steps.as_slice());
         if own {
             let special = if written.as_str() == "metadata.id" {

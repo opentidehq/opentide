@@ -148,7 +148,7 @@ pub(super) open spec fn read_term(l: Lowering, input: int, name: Text, ctx: Ctx)
 
 /// Whether the source names its events' id and time itself.
 pub(super) open spec fn names_itself(source: Source) -> bool {
-    source is Events || source is Detections
+    source is Events
 }
 
 /// Whether the rows of an input come from where the meaning says.
@@ -251,12 +251,17 @@ pub(super) open spec fn fits_tables(l: Lowering, ctx: Ctx, q: Asked, w: World, a
         )
 }
 
+/// Whether a source's rows have the module's `$id` and `$time`.
+pub(super) open spec fn has_own(source: Source) -> bool {
+    source is Events || source is Detections
+}
+
 /// The row has the id and the time of each event under the source's own names,
 /// which are columns of the source.
 pub(super) open spec fn fits_own(l: Lowering, ctx: Ctx, q: Asked, w: World, at: Scope) -> bool {
     forall|i: int, name: Text|
         #![trigger read_term(l, i, name, ctx)]
-        0 <= i < l.inputs@.len() && names_itself(l.inputs@[i].source) && (name == "$id"@ || name
+        0 <= i < l.inputs@.len() && has_own(l.inputs@[i].source) && (name == "$id"@ || name
             == "$time"@) ==> gives(
             w,
             read_term(l, i, name, ctx),
@@ -473,7 +478,7 @@ pub(super) proof fn lemma_fits_fewer(
     assert(fits_own(was, ctx, q, w, at)) by {
         assert forall|i: int, name: Text|
             #![trigger read_term(was, i, name, ctx)]
-            0 <= i < was.inputs@.len() && names_itself(was.inputs@[i].source) && (name == "$id"@
+            0 <= i < was.inputs@.len() && has_own(was.inputs@[i].source) && (name == "$id"@
                 || name == "$time"@) implies gives(
             w,
             read_term(was, i, name, ctx),

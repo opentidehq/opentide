@@ -15241,5 +15241,48 @@
   "ids": [
    "a"
   ]
+ },
+ {
+  "name": "a detection's own metadata is not the module's id",
+  "query": "rule r {\n  events:\n    $d.detection.detection.rule_name = \"RULE_A\"\n    $d.detection.metadata.id = \"k\"\n  condition:\n    $d\n}",
+  "covers": [
+   "operator::="
+  ],
+  "says": "hand",
+  "source": "By hand: only the `metadata.id` of an event is the event's identity, so under `detection.` the path is a field of the detection.",
+  "events": [
+   {
+    "source": "detection",
+    "fields": {
+     "metadata.id": "k",
+     "detection": [
+      {
+       "rule_name": "RULE_A"
+      }
+     ]
+    }
+   },
+   {
+    "source": "detection",
+    "fields": {
+     "metadata.id": "z",
+     "detection": [
+      {
+       "rule_name": "RULE_A"
+      }
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "yaral:uncatalogued_type": {
+     "value": ""
+    }
+   }
+  }
  }
 ]
