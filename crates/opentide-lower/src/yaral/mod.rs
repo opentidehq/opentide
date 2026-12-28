@@ -22,8 +22,6 @@ mod fields;
 mod funcs;
 mod kinds;
 mod lists;
-#[cfg(verus_keep_ghost)]
-pub mod meaning;
 mod named;
 mod numbers;
 mod patterns;
