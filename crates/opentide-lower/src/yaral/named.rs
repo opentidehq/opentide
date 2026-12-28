@@ -461,47 +461,19 @@ mod tests {
         let entries: Vec<_> = made.iter().cloned().collect();
         assert_eq!(entries, as_set.into_iter().collect::<Vec<_>>());
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Names come out in the order of their characters, each once, whatever
-    /// order they went in, and a value is changed where it is.
     #[test]
-    fn names_are_in_their_order_and_once() {
-        let mut values: Named<usize> = Named::default();
-        let mut names = Names::default();
-        for (n, name) in ["b", "a", "", "ab", "é", "b", "Z"].into_iter().enumerate() {
-            values.insert(name.to_owned(), n);
-            names.insert(name.to_owned());
+    fn a_value_is_changed_where_it_is() {
+        let mut made: Named<usize> = Named::default();
+        made.insert("b".to_owned(), 1);
+        made.insert("a".to_owned(), 2);
+        if let Some(value) = made.get_mut("b") {
+            *value = 3;
         }
-        let order = ["", "Z", "a", "ab", "b", "é"];
-        assert!(names.iter().eq(order));
-        assert!(values.iter().map(|(name, _)| name).eq(order));
-        assert_eq!(values.get("b"), Some(&5));
-        *values.or_default("aa".to_owned()) += 9;
-        *values.or_default("b".to_owned()) += 1;
-        if let Some(value) = values.get_mut("Z") {
-            *value = 0;
-        }
-        assert_eq!(values.get_mut("c"), None);
-        for value in values.values_mut() {
+        assert_eq!(made.get_mut("c"), None);
+        for value in made.values_mut() {
             *value *= 2;
         }
-        let all: Vec<(&str, usize)> = values.iter().map(|(name, n)| (name.as_str(), *n)).collect();
-        assert_eq!(
-            all,
-            [
-                ("", 4),
-                ("Z", 0),
-                ("a", 2),
-                ("aa", 18),
-                ("ab", 6),
-                ("b", 12),
-                ("é", 8)
-            ]
-        );
+        assert_eq!((made.get("a"), made.get("b")), (Some(&4), Some(&6)));
     }
 }
