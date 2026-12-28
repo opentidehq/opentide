@@ -757,35 +757,6 @@ impl Lower<'_> {
         }
     }
 
-    /// A chain of one level's operators, from the left.
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        expect(unused_variables, reason = "the contract is of the whole chain")
-    )]
-    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
-    #[verus_spec(r =>
-        ensures
-            keeps(*old(self), *final(self)),
-    )]
-    fn chained(&mut self, expr: &Expr, first: &Expr, rest: &[(Sign, Expr)], stands: Stands) -> Val {
-        let mut left = self.value(first, stands);
-        let mut i = 0;
-        #[cfg_attr(
-            verus_keep_ghost,
-            verus_spec(
-                invariant
-                    i <= rest@.len(),
-                    keeps(*old(self), *self),
-                decreases rest@.len() - i,
-            )
-        )]
-        while i < rest.len() {
-            left = self.computed(left, first, rest[i].0, &rest[i].1, stands);
-            i += 1;
-        }
-        left
-    }
-
     /// `::` and the conversions it stands for.
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>

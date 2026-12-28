@@ -821,7 +821,7 @@ pub(super) open spec fn waits(of: Expr) -> bool {
         Says::In(..) | Says::InQuery(..) | Says::InTuples(..) => true,
         Says::List(_) => true,
         Says::Cast(..) => true,
-        Says::Chain(..) => true,
+        Says::Chain(..) => super::arithmetic_proof::waits_chain(of),
         _ => false,
     }
 }

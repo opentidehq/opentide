@@ -1,0 +1,1101 @@
+//! The proofs of ES|QL's chains of operators: what the term of a step is worth,
+//! and that it is what `meaning` says of the step.
+//!
+//! Only ghost code: a normal build has none of it.
+
+use opentide_esql::reading::{Expr, Says, Sign};
+use opentide_semantics::canonical::get;
+use opentide_semantics::env::{Env, Fate, Scope, Stop};
+use opentide_semantics::function::{call, function};
+use opentide_semantics::json as formal;
+use opentide_semantics::meaning::World;
+use opentide_semantics::module as means;
+use opentide_semantics::number::{Operation, arithmetic};
+use opentide_semantics::value::{Text, Value, one};
+use vstd::prelude::*;
+
+use super::expr::{Lower, Stands};
+use super::fits::{
+    agrees_chain, agrees_chain_types, agrees_range, chain_step, cols_of, covered, everywhere, fits,
+    gives_chain, gives_expr, int_of, keeps, lowered_sum, of_32_bits, proved, steady, step_at, typed,
+    uncomputed, unnarrowed, waits, shaped, worth_of, written_only, agrees_read, spans,
+    agrees_span_text, calendar,
+};
+use super::texts_proof::lemma_whole_value;
+use super::meaning::{self, Asked};
+use super::value::{Ty, Val};
+use crate::called::{comes_out, lemma_call_worth, made_call};
+use crate::form::{Boxed, Term, Value as _};
+use super::arithmetic::narrowed;
+use super::texts_proof::{function_names, lemma_add_call};
+use super::dates_proof::lemma_subtract_call;
+use super::expr_proof::{chain_so_far, lemma_same_chain};
+use super::value::Length;
+use crate::made::{call_json, each, lemma_under, plainly, says_function, says_term, terms_say};
+use crate::called::lemma_calls;
+use crate::told::filled::{elsewhere, stays_worth};
+use crate::told::worth;
+
+verus! {
+
+/// Whether the first operand of a chain is this expression.
+pub(super) open spec fn chain_first(of: Expr, first: Expr) -> bool {
+    of.says matches Says::Chain(f, _) && *f == first
+}
+
+/// What a term that a step makes says of itself: a term of a plain draft that is
+/// neither a constant, a column nor a predicate.
+pub(super) open spec fn bare_term(r: Term) -> bool {
+    &&& plainly(r.formal())
+    &&& get(r.formal(), "const"@) is None
+    &&& get(r.formal(), "field"@) is None
+    &&& get(r.formal(), "bool"@) is None
+}
+
+/// The contract of one step of a chain: where the chain has the step `m`, its
+/// first operand and no operand that waits, and what came before is what
+/// `gives_chain` says, the value after it is what the chain has after `m + 1`
+/// steps.
+pub(super) open spec fn steps(
+    before: Lower<'_>,
+    left: Val,
+    first: Expr,
+    operator: Sign,
+    right: Expr,
+    r: Val,
+    stands: Stands,
+) -> bool {
+    forall|e: Expr, m: int| #[trigger]
+        chain_step(e, m, operator, right) && chain_first(e, first) && proved(e) && gives_chain(
+            before,
+            left,
+            e,
+            m,
+            stands,
+        ) ==> gives_chain(before, r, e, m + 1, stands) && bare_term(r.term)
+}
+
+/// The operation that the sign of a sum, a difference or a product is.
+pub(super) open spec fn operation_of(sign: Sign) -> Operation {
+    match sign {
+        Sign::Minus => Operation::Subtract,
+        Sign::Times => Operation::Multiply,
+        _ => Operation::Add,
+    }
+}
+
+/// The function that the sign of a sum, a difference or a product is.
+pub(super) open spec fn function_of(sign: Sign) -> means::Function {
+    match sign {
+        Sign::Minus => means::Function::Subtract,
+        Sign::Times => means::Function::Multiply,
+        _ => means::Function::Add,
+    }
+}
+
+/// Whether a sign is that of a sum, a difference or a product.
+pub(super) open spec fn is_plain(sign: Sign) -> bool {
+    sign is Plus || sign is Minus || sign is Times
+}
+
+/// Whether the lowering reads an expression as an `unsigned_long`.
+pub(super) open spec fn lowered_unsigned(of: Expr) -> bool
+    decreases of,
+{
+    match of.says {
+        Says::Call(c) => c.name@ == "to_unsigned_long"@ || c.name@ == "to_ulong"@ || c.name@
+            == "to_ul"@,
+        Says::Cast(_, to) => to@ == "unsigned_long"@,
+        Says::Chain(first, _) => lowered_unsigned(*first),
+        _ => false,
+    }
+}
+
+/// Whether a chain of operators is not proved yet: one of its operands is an
+/// `unsigned_long`, which differences leave null below zero, or one of its steps is a
+/// quotient or a rest.
+pub(super) open spec fn waits_chain(of: Expr) -> bool {
+    of.says matches Says::Chain(first, rest) && (meaning::written_unsigned(*first)
+        || lowered_unsigned(*first) || exists|i: int|
+        0 <= i < rest@.len() && (meaning::written_unsigned((#[trigger] rest@[i]).1)
+            || lowered_unsigned(rest@[i].1) || rest@[i].0 is Over || rest@[i].0 is Modulo))
+}
+
+/// A list of one value, read as that value, is read so once.
+pub(super) proof fn lemma_one_idempotent(v: Value)
+    ensures
+        one(one(v)) == one(v),
+    decreases v,
+{
+    if v is List && v->List_0.len() == 1 {
+        lemma_one_idempotent(v->List_0[0]);
+    }
+}
+
+/// A value that is no number gives no arithmetic: the operand of a missing value or of
+/// a list that is not of one is none.
+pub(super) proof fn lemma_no_operand(v: Value)
+    requires
+        one(v) is Missing || one(v) is List,
+    ensures
+        opentide_semantics::number::operand(v) is None,
+{
+    lemma_one_idempotent(v);
+}
+
+/// A missing value, or a list that has not one value, gives no arithmetic.
+pub(super) proof fn lemma_arithmetic_missing(op: Operation, a: Value, b: Value)
+    requires
+        one(a) is Missing || one(a) is List || one(b) is Missing || one(b) is List,
+    ensures
+        arithmetic(op, one(a), one(b)) is Missing,
+{
+    let (x, y) = (one(a), one(b));
+    lemma_one_idempotent(a);
+    lemma_one_idempotent(b);
+    if x is Missing || x is List {
+        assert(opentide_semantics::number::operand(x) is None);
+    } else {
+        assert(y is Missing || y is List);
+        assert(opentide_semantics::number::operand(y) is None);
+    }
+}
+
+/// What a call of `add`, `subtract` or `multiply` gives of two values.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_arithmetic_call(e: Env, sign: Sign, a: Value, b: Value)
+    requires
+        is_plain(sign),
+    ensures
+        comes_out(
+            e,
+            function_of(sign),
+            seq![a, b],
+            arithmetic(operation_of(sign), one(a), one(b)),
+        ),
+{
+    let f = function_of(sign);
+    let op = operation_of(sign);
+    let (x, y) = (one(a), one(b));
+    let given = seq![a, b];
+    let args = given.map_values(|v: Value| one(v));
+    assert(args =~= seq![x, y]);
+    assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
+        call(e, f, given, false, inner) == Ok::<Value, Stop>(arithmetic(op, x, y)) by {
+        reveal(call);
+        reveal(function);
+        assert(args[0] == x && args[1] == y);
+        if x is Missing || y is Missing {
+            assert(opentide_semantics::function::some_missing(args));
+            lemma_arithmetic_missing(op, a, b);
+        } else if x is List || y is List {
+            assert(opentide_semantics::function::some_list(args, 0));
+            lemma_arithmetic_missing(op, a, b);
+        } else {
+            assert(!opentide_semantics::function::some_missing(args));
+            assert(!opentide_semantics::function::some_list(args, 0));
+        }
+    }
+}
+
+/// Whether the two sides of a sum, a difference or a product are numbers that the
+/// query writes, and the result has 32 bits.
+pub(super) open spec fn room_spec(left: Val, sign: Sign, right: Val) -> bool {
+    match (int_of(left), int_of(right)) {
+        (Some(a), Some(b)) => is_plain(sign) && of_32_bits(a) && of_32_bits(b) && of_32_bits(match sign {
+            Sign::Minus => a - b,
+            Sign::Times => a * b,
+            _ => a + b,
+        }),
+        _ => false,
+    }
+}
+
+/// Whether an expression is a chain of this first operand and these steps.
+pub(super) open spec fn chain_of(of: Expr, first: Expr, rest: Seq<(Sign, Expr)>) -> bool {
+    match of.says {
+        Says::Chain(f, parts) => *f == first && parts@ == rest,
+        _ => false,
+    }
+}
+
+/// The step of a chain that is the part of it at a place.
+pub(super) proof fn lemma_chain_step_at(of: Expr, first: Expr, rest: Seq<(Sign, Expr)>, i: int)
+    requires
+        chain_of(of, first, rest),
+        0 <= i < rest.len(),
+    ensures
+        chain_step(of, i, rest[i].0, rest[i].1),
+        chain_first(of, first),
+{
+}
+
+/// What the term of a sum, a difference or a product is worth of what its two sides
+/// are, kept to 32 bits of an `integer` where the numbers do not say that it has them
+/// (`room`).
+#[verifier::opaque]
+pub(super) open spec fn plain_worth(left: Val, right: Val, r: Val, operator: Sign, room: bool) -> bool {
+    &&& room ==> room_spec(left, operator, right)
+    &&& forall|w: World, at: Scope, a: Value, b: Value|
+        #![trigger stays_worth(w, left.term, at, a), stays_worth(w, right.term, at, b)]
+        stays_worth(w, left.term, at, a) && stays_worth(w, right.term, at, b) && ((r.ty is Int
+            && !room) ==> {
+            let v = arithmetic(operation_of(operator), one(a), one(b));
+            v is Int || v is Missing
+        }) ==> stays_worth(
+            w,
+            r.term,
+            at,
+            kept(r.ty is Int && !room, arithmetic(operation_of(operator), one(a), one(b))),
+        )
+}
+
+/// A value kept to the 32 bits of an `integer` or as it is.
+pub(super) open spec fn kept(narrows: bool, v: Value) -> Value {
+    if narrows {
+        meaning::narrow(Ty::Int, v)
+    } else {
+        v
+    }
+}
+
+/// What a chain's step that the lowering writes of its parts says of its types and
+/// values, in one question.
+pub(super) proof fn lemma_step_facts(
+    q: Asked,
+    choosing: bool,
+    stands: Stands,
+    e: Expr,
+    m: int,
+    sign: Sign,
+    next: Expr,
+)
+    requires
+        chain_step(e, m, sign, next),
+        covered(q, choosing, e),
+        steady(q, stands, e),
+    ensures
+        typed(q.cols, e),
+        covered(q, choosing, next),
+        steady(q, stands, next),
+        ({
+            let ta = meaning::chain_type(q.cols, e, m as nat);
+            let tb = meaning::type_of(q.cols, next);
+            &&& !uncomputed(ta) && !uncomputed(tb)
+            &&& lowered_sum(ta, tb) == meaning::joined_type(ta, tb)
+            &&& is_plain(sign) && meaning::joined_type(ta, tb) is Int ==> {
+                let raw = arithmetic(
+                    operation_of(sign),
+                    one(meaning::chain_value(q, e, m as nat)),
+                    one(meaning::value(q, next)),
+                );
+                raw is Int || raw is Missing
+            }
+        }),
+{
+    reveal_with_fuel(everywhere, 2);
+    let (first, rest) = match e.says {
+        Says::Chain(f, r) => (*f, r@),
+        _ => arbitrary(),
+    };
+    assert(typed(q.cols, e));
+    assert(agrees_chain_types(q.cols, e));
+    assert(agrees_chain(q, e));
+    assert(agrees_range(q, e));
+    assert(covered(q, choosing, next));
+    assert(steady(q, stands, next));
+    let ta = meaning::chain_type(q.cols, e, m as nat);
+    let tb = meaning::type_of(q.cols, next);
+    let (sign0, next0) = step_at(rest, m);
+    assert(sign0 == sign && next0 == next);
+    assert(!uncomputed(ta));
+    assert(lowered_sum(ta, tb) == meaning::joined_type(ta, tb));
+    assert(!uncomputed(tb));
+    if is_plain(sign) && meaning::joined_type(ta, tb) is Int {
+        let a = meaning::chain_value(q, e, m as nat);
+        let b = meaning::value(q, next);
+        let name_a = if m == 0 {
+            meaning::operand_name(q.cols, first)
+        } else {
+            "?"@
+        };
+        let name_b = meaning::operand_name(q.cols, next);
+        let raw = unnarrowed(q, sign, a, ta, name_a, b, tb, name_b);
+        assert(raw is Int || raw is Missing);
+        assert(raw == arithmetic(operation_of(sign), one(a), one(b)));
+    }
+}
+
+/// What an operator of the lowering gives for two values is what `meaning` says of a
+/// sum, a difference or a product.
+pub(super) proof fn lemma_operate_plain(
+    q: Asked,
+    sign: Sign,
+    a: Value,
+    ta: Ty,
+    name_a: Text,
+    b: Value,
+    tb: Ty,
+    name_b: Text,
+)
+    requires
+        is_plain(sign),
+        !(ta is Other),
+        !(tb is Other),
+    ensures
+        meaning::operate(q, sign, a, ta, name_a, b, tb, name_b) == meaning::narrow(
+            meaning::joined_type(ta, tb),
+            arithmetic(operation_of(sign), one(a), one(b)),
+        ),
+{
+    reveal(meaning::operate);
+    let (x, y) = (one(a), one(b));
+    if x is Missing || y is Missing || x is List || y is List {
+        lemma_arithmetic_missing(operation_of(sign), a, b);
+    }
+}
+
+/// A sum, a difference or a product of two whole numbers that has 32 bits is that
+/// whole number.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_int_arithmetic(sign: Sign, x: int, y: int)
+    requires
+        is_plain(sign),
+        of_32_bits(match sign {
+            Sign::Minus => x - y,
+            Sign::Times => x * y,
+            _ => x + y,
+        }),
+    ensures
+        arithmetic(operation_of(sign), Value::Int(x), Value::Int(y)) == Value::Int(
+            match sign {
+                Sign::Minus => x - y,
+                Sign::Times => x * y,
+                _ => x + y,
+            },
+        ),
+{
+    let n = match sign {
+        Sign::Minus => x - y,
+        Sign::Times => x * y,
+        _ => x + y,
+    };
+    assert(opentide_semantics::text::fits(n));
+    assert(opentide_semantics::number::operand(Value::Int(x)) == Some(Value::Int(x)));
+    assert(opentide_semantics::number::operand(Value::Int(y)) == Some(Value::Int(y)));
+    let r = arithmetic(operation_of(sign), Value::Int(x), Value::Int(y));
+    match sign {
+        Sign::Minus => {
+            assert(r == opentide_semantics::number::int_value(x + (-1int) * y));
+            assert(x + (-1int) * y == x - y);
+            assert(r == Value::Int(n));
+        },
+        Sign::Times => {
+            assert(r == opentide_semantics::number::int_value(x * y));
+            assert(r == Value::Int(n));
+        },
+        _ => {
+            assert(r == opentide_semantics::number::int_value(x + 1int * y));
+            assert(x + 1int * y == x + y);
+            assert(r == Value::Int(n));
+        },
+    }
+}
+
+/// A sum, a difference and a product of two values are no list.
+pub(super) proof fn lemma_arithmetic_no_list(op: Operation, a: Value, b: Value)
+    ensures
+        !(arithmetic(op, a, b) is List),
+{
+}
+
+/// What a call of a function with two terms is worth, of what the terms are worth.
+pub(super) proof fn lemma_binary_worth(
+    w: World,
+    call: Term,
+    f: means::Function,
+    left: Term,
+    right: Term,
+    at: Scope,
+    a: Value,
+    b: Value,
+    v: Value,
+)
+    requires
+        made_call(call, f, seq![left, right]),
+        stays_worth(w, left, at, a),
+        stays_worth(w, right, at, b),
+        comes_out(w.env, f, seq![a, b], v),
+    ensures
+        stays_worth(w, call, at, v),
+{
+    assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(w, call, here, v) by {
+        assert(worth(w, left, here, a));
+        assert(worth(w, right, here, b));
+        lemma_call_worth(w, call, f, seq![left, right], here, seq![a, b], v);
+    }
+}
+
+/// The same of one question.
+#[verifier::spinoff_prover]
+proof fn lemma_plain_question(
+    l: Lower<'_>,
+    left: Val,
+    rv: Val,
+    r: Val,
+    e: Expr,
+    m: int,
+    sign: Sign,
+    next: Expr,
+    stands: Stands,
+    room: bool,
+    narrows: bool,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        is_plain(sign),
+        chain_step(e, m, sign, next),
+        proved(e),
+        gives_chain(l, left, e, m, stands),
+        gives_expr(l, rv, next, stands),
+        r.ty == lowered_sum(left.ty, rv.ty),
+        r.one,
+        room ==> room_spec(left, sign, rv),
+        narrows == (r.ty is Int && !room),
+        forall|w: World, at: Scope, a: Value, b: Value|
+            #![trigger stays_worth(w, left.term, at, a), stays_worth(w, rv.term, at, b)]
+            stays_worth(w, left.term, at, a) && stays_worth(w, rv.term, at, b) && (narrows ==> {
+                let v = arithmetic(operation_of(sign), one(a), one(b));
+                v is Int || v is Missing
+            }) ==> stays_worth(
+                w,
+                r.term,
+                at,
+                kept(narrows, arithmetic(operation_of(sign), one(a), one(b))),
+            ),
+        fits(l, q, w, at),
+        covered(q, stands.choosing, e),
+        steady(q, stands, e),
+    ensures
+        stays_worth(w, r.term, at, meaning::chain_value(q, e, (m + 1) as nat)),
+        r.one ==> !(meaning::chain_value(q, e, (m + 1) as nat) is List),
+{
+    hide(covered);
+    hide(steady);
+    hide(proved);
+    lemma_plain_values(l, left, rv, r, e, m, sign, next, stands, q, w, at);
+    let a = meaning::chain_value(q, e, m as nat);
+    let b = meaning::value(q, next);
+    let ta = meaning::chain_type(q.cols, e, m as nat);
+    let tb = meaning::type_of(q.cols, next);
+    let t = meaning::joined_type(ta, tb);
+    let raw = arithmetic(operation_of(sign), one(a), one(b));
+    lemma_step_facts(q, stands.choosing, stands, e, m, sign, next);
+    lemma_arithmetic_no_list(operation_of(sign), one(a), one(b));
+    if narrows {
+        assert(t is Int);
+        assert(raw is Int || raw is Missing);
+    }
+    assert(stays_worth(w, r.term, at, kept(narrows, raw)));
+    lemma_kept(l, left, rv, r, e, m, sign, next, stands, room, narrows, q, w, at);
+}
+
+/// What the two sides of a step are worth, and what the step is.
+#[verifier::spinoff_prover]
+proof fn lemma_plain_values(
+    l: Lower<'_>,
+    left: Val,
+    rv: Val,
+    r: Val,
+    e: Expr,
+    m: int,
+    sign: Sign,
+    next: Expr,
+    stands: Stands,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        is_plain(sign),
+        chain_step(e, m, sign, next),
+        proved(e),
+        gives_chain(l, left, e, m, stands),
+        gives_expr(l, rv, next, stands),
+        r.ty == lowered_sum(left.ty, rv.ty),
+        fits(l, q, w, at),
+        covered(q, stands.choosing, e),
+        steady(q, stands, e),
+    ensures
+        r.ty == meaning::joined_type(
+            meaning::chain_type(q.cols, e, m as nat),
+            meaning::type_of(q.cols, next),
+        ),
+        stays_worth(w, left.term, at, meaning::chain_value(q, e, m as nat)),
+        stays_worth(w, rv.term, at, meaning::value(q, next)),
+        meaning::chain_value(q, e, (m + 1) as nat) == meaning::narrow(
+            meaning::joined_type(
+                meaning::chain_type(q.cols, e, m as nat),
+                meaning::type_of(q.cols, next),
+            ),
+            arithmetic(
+                operation_of(sign),
+                one(meaning::chain_value(q, e, m as nat)),
+                one(meaning::value(q, next)),
+            ),
+        ),
+{
+    reveal_with_fuel(everywhere, 2);
+    lemma_step_facts(q, stands.choosing, stands, e, m, sign, next);
+    let cols = cols_of(l.env);
+    let (first, rest) = match e.says {
+        Says::Chain(f, rr) => (*f, rr@),
+        _ => arbitrary(),
+    };
+    let a = meaning::chain_value(q, e, m as nat);
+    let b = meaning::value(q, next);
+    let ta = meaning::chain_type(q.cols, e, m as nat);
+    let tb = meaning::type_of(q.cols, next);
+    let name_a = if m == 0 {
+        meaning::operand_name(q.cols, first)
+    } else {
+        "?"@
+    };
+    let name_b = meaning::operand_name(q.cols, next);
+    assert(typed(cols, e));
+    assert(left.ty == ta);
+    assert(rv.ty == tb);
+    assert(stays_worth(w, left.term, at, a));
+    assert(worth_of(l, rv, next, stands));
+    assert(stays_worth(w, rv.term, at, b));
+    // Nothing of the chain is an `unsigned_long`.
+    assert(!waits(e));
+    assert(!meaning::unsigned_after(first, rest, (m + 1) as nat));
+    meaning::lemma_chain_step(q, e, first, rest, m as nat);
+    lemma_operate_plain(q, sign, a, ta, name_a, b, tb, name_b);
+}
+
+/// A sum, a difference or a product that is kept to 32 bits where it need not be,
+/// or not where it has them, is the value that `meaning` has.
+#[verifier::spinoff_prover]
+proof fn lemma_kept(
+    l: Lower<'_>,
+    left: Val,
+    rv: Val,
+    r: Val,
+    e: Expr,
+    m: int,
+    sign: Sign,
+    next: Expr,
+    stands: Stands,
+    room: bool,
+    narrows: bool,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        is_plain(sign),
+        chain_step(e, m, sign, next),
+        gives_chain(l, left, e, m, stands),
+        gives_expr(l, rv, next, stands),
+        r.ty == meaning::joined_type(
+            meaning::chain_type(q.cols, e, m as nat),
+            meaning::type_of(q.cols, next),
+        ),
+        room ==> room_spec(left, sign, rv),
+        narrows == (r.ty is Int && !room),
+        fits(l, q, w, at),
+        covered(q, stands.choosing, e),
+        steady(q, stands, e),
+    ensures
+        kept(
+            narrows,
+            arithmetic(
+                operation_of(sign),
+                one(meaning::chain_value(q, e, m as nat)),
+                one(meaning::value(q, next)),
+            ),
+        ) == meaning::narrow(
+            r.ty,
+            arithmetic(
+                operation_of(sign),
+                one(meaning::chain_value(q, e, m as nat)),
+                one(meaning::value(q, next)),
+            ),
+        ),
+{
+    reveal_with_fuel(everywhere, 2);
+    let cols = cols_of(l.env);
+    let (first, rest) = match e.says {
+        Says::Chain(f, rr) => (*f, rr@),
+        _ => arbitrary(),
+    };
+    let a = meaning::chain_value(q, e, m as nat);
+    let b = meaning::value(q, next);
+    let raw = arithmetic(operation_of(sign), one(a), one(b));
+    if !narrows && r.ty is Int {
+        // The two sides are numbers that the query writes, and the result has 32 bits.
+        assert(room_spec(left, sign, rv));
+        let (x, y) = (int_of(left)->0, int_of(rv)->0);
+        assert(typed(cols, e));
+        assert(m == 0);
+        assert(shaped(cols, left, first));
+        assert(typed(cols, next));
+        assert(!written_only(next));
+        assert(shaped(cols, rv, next));
+        lemma_whole_value(q, first, x);
+        lemma_whole_value(q, next, y);
+        assert(meaning::chain_value(q, e, 0) == meaning::value(q, first));
+        assert(a == Value::Int(x) && b == Value::Int(y));
+        assert(one(a) == a && one(b) == b);
+        lemma_int_arithmetic(sign, x, y);
+        assert(of_32_bits(match sign {
+            Sign::Minus => x - y,
+            Sign::Times => x * y,
+            _ => x + y,
+        }));
+    }
+}
+
+/// A step of a chain that is a sum, a difference or a product: the term of it is
+/// worth what the chain has after the step.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_plain_chain(
+    l: Lower<'_>,
+    left: Val,
+    rv: Val,
+    r: Val,
+    e: Expr,
+    m: int,
+    sign: Sign,
+    next: Expr,
+    stands: Stands,
+    room: bool,
+    narrows: bool,
+)
+    requires
+        is_plain(sign),
+        chain_step(e, m, sign, next),
+        proved(e),
+        gives_chain(l, left, e, m, stands),
+        gives_expr(l, rv, next, stands),
+        r.ty == lowered_sum(left.ty, rv.ty),
+        r.one,
+        bare_term(r.term),
+        room ==> room_spec(left, sign, rv),
+        narrows == (r.ty is Int && !room),
+        forall|w: World, at: Scope, a: Value, b: Value|
+            #![trigger stays_worth(w, left.term, at, a), stays_worth(w, rv.term, at, b)]
+            stays_worth(w, left.term, at, a) && stays_worth(w, rv.term, at, b) && (narrows ==> {
+                let v = arithmetic(operation_of(sign), one(a), one(b));
+                v is Int || v is Missing
+            }) ==> stays_worth(
+                w,
+                r.term,
+                at,
+                kept(narrows, arithmetic(operation_of(sign), one(a), one(b))),
+            ),
+    ensures
+        gives_chain(l, r, e, m + 1, stands),
+{
+    let cols = cols_of(l.env);
+    let (first, rest) = match e.says {
+        Says::Chain(f, rr) => (*f, rr@),
+        _ => arbitrary(),
+    };
+    if l.aggs is None && typed(cols, e) {
+        reveal_with_fuel(everywhere, 2);
+        assert(agrees_chain_types(cols, e));
+        assert(typed(cols, next));
+        assert(agrees_read(e));
+        assert(!written_only(next));
+        assert(shaped(cols, rv, next));
+        assert(left.ty == meaning::chain_type(cols, e, m as nat));
+        let (sign0, next0) = step_at(rest, m);
+        assert(sign0 == sign && next0 == next);
+        assert(meaning::chain_type(cols, e, (m + 1) as nat) == meaning::joined_type(
+            meaning::chain_type(cols, e, m as nat),
+            meaning::type_of(cols, next),
+        ));
+        assert(r.ty == lowered_sum(left.ty, rv.ty));
+    }
+    assert forall|q: Asked, w: World, at: Scope|
+        #![trigger stays_worth(w, r.term, at, meaning::chain_value(q, e, (m + 1) as nat))]
+        fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) implies {
+        &&& stays_worth(w, r.term, at, meaning::chain_value(q, e, (m + 1) as nat))
+        &&& r.one ==> !(meaning::chain_value(q, e, (m + 1) as nat) is List)
+    } by {
+        lemma_plain_question(l, left, rv, r, e, m, sign, next, stands, room, narrows, q, w, at);
+    }
+}
+
+/// A chain that has no step reads as nothing.
+pub(super) proof fn lemma_chain_unread(cols: meaning::Columns, of: Expr)
+    requires
+        of.says matches Says::Chain(_, rest) && rest@.len() == 0,
+    ensures
+        !typed(cols, of),
+{
+    hide(agrees_chain_types);
+    if typed(cols, of) {
+        assert(agrees_read(of));
+    }
+}
+
+/// What a chain has after one step more, and what that step is.
+pub(super) proof fn lemma_chain_next_proved(
+    l: Lower<'_>,
+    before: Lower<'_>,
+    so_far: Val,
+    r: Val,
+    of: Expr,
+    n: int,
+    operator: Sign,
+    right: Expr,
+    first: Expr,
+    stands: Stands,
+)
+    requires
+        keeps(l, before),
+        chain_so_far(l, so_far, of, n, stands),
+        chain_step(of, n, operator, right),
+        chain_first(of, first),
+        proved(of),
+        steps(before, so_far, first, operator, right, r, stands),
+    ensures
+        chain_so_far(l, r, of, n + 1, stands),
+        bare_term(r.term),
+{
+    reveal(chain_so_far);
+    assert(keeps(before, l));
+    lemma_same_chain(before, l, so_far, of, n, stands);
+    assert(gives_chain(before, so_far, of, n, stands));
+    assert(gives_chain(before, r, of, n + 1, stands) && bare_term(r.term));
+    lemma_same_chain(l, before, r, of, n + 1, stands);
+}
+
+/// A step that the engine is asked of, where the type is not computed here, is
+/// no step that a typed chain has.
+pub(super) proof fn lemma_calendar_steps(
+    l: Lower<'_>,
+    left: Val,
+    r: Val,
+    first: Expr,
+    operator: Sign,
+    right: Expr,
+    stands: Stands,
+    months: bool,
+    length: Option<Length>,
+)
+    requires
+        bare_term(r.term),
+        spans(right, length),
+        months == (length matches Some(Length::Months(_))),
+        months || uncomputed(left.ty),
+    ensures
+        steps(l, left, first, operator, right, r, stands),
+{
+    assert forall|e: Expr, m: int| #[trigger]
+        chain_step(e, m, operator, right) && chain_first(e, first) && proved(e) && gives_chain(
+            l,
+            left,
+            e,
+            m,
+            stands,
+        ) implies gives_chain(l, r, e, m + 1, stands) && bare_term(r.term) by {
+        reveal_with_fuel(everywhere, 2);
+        let cols = cols_of(l.env);
+        let rest = match e.says {
+            Says::Chain(_, rr) => rr@,
+            _ => arbitrary(),
+        };
+        if typed(cols, e) {
+            assert(agrees_chain_types(cols, e));
+            assert(typed(cols, right));
+            let (sign0, next0) = step_at(rest, m);
+            assert(next0 == right);
+            if months {
+                assert(agrees_span_text(right));
+                assert(calendar(meaning::span_of(right)));
+            } else {
+                assert(left.ty == meaning::chain_type(cols, e, m as nat) || l.aggs is Some);
+            }
+            if l.aggs is None {
+                assert(false);
+            }
+        }
+        assert forall|q: Asked, w: World, at: Scope|
+            #![trigger stays_worth(w, r.term, at, meaning::chain_value(q, e, (m + 1) as nat))]
+            fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) implies {
+            &&& stays_worth(w, r.term, at, meaning::chain_value(q, e, (m + 1) as nat))
+            &&& r.one ==> !(meaning::chain_value(q, e, (m + 1) as nat) is List)
+        } by {
+            assert(typed(q.cols, e));
+            assert(typed(cols, e));
+            assert(l.aggs is None);
+            assert(false);
+        }
+    }
+}
+
+/// A difference of an `unsigned_long` is no step of a chain that is proved.
+pub(super) proof fn lemma_no_unsigned(
+    l: Lower<'_>,
+    left: Val,
+    r: Val,
+    first: Expr,
+    operator: Sign,
+    right: Expr,
+    stands: Stands,
+)
+    requires
+        operator is Minus && (lowered_unsigned(first) || lowered_unsigned(right)),
+    ensures
+        steps(l, left, first, operator, right, r, stands),
+{
+    assert forall|e: Expr, m: int| #[trigger]
+        chain_step(e, m, operator, right) && chain_first(e, first) && proved(e) && gives_chain(
+            l,
+            left,
+            e,
+            m,
+            stands,
+        ) implies gives_chain(l, r, e, m + 1, stands) && bare_term(r.term) by {
+        reveal_with_fuel(everywhere, 1);
+        assert(!waits(e));
+        assert(false);
+    }
+}
+
+/// A quotient or a rest is no step of a chain that is proved yet.
+pub(super) proof fn lemma_no_division(
+    l: Lower<'_>,
+    left: Val,
+    r: Val,
+    first: Expr,
+    operator: Sign,
+    right: Expr,
+    stands: Stands,
+)
+    requires
+        operator is Over || operator is Modulo,
+    ensures
+        steps(l, left, first, operator, right, r, stands),
+{
+    assert forall|e: Expr, m: int| #[trigger]
+        chain_step(e, m, operator, right) && chain_first(e, first) && proved(e) && gives_chain(
+            l,
+            left,
+            e,
+            m,
+            stands,
+        ) implies gives_chain(l, r, e, m + 1, stands) && bare_term(r.term) by {
+        reveal_with_fuel(everywhere, 1);
+        assert(!waits(e));
+        assert(false);
+    }
+}
+
+/// A sum, a difference or a product that the lowering writes is a step of a chain.
+pub(super) proof fn lemma_plain_steps(
+    l: Lower<'_>,
+    left: Val,
+    rv: Val,
+    r: Val,
+    first: Expr,
+    operator: Sign,
+    right: Expr,
+    stands: Stands,
+)
+    requires
+        is_plain(operator),
+        proved(right) ==> gives_expr(l, rv, right, stands),
+        r.ty == lowered_sum(left.ty, rv.ty),
+        r.one,
+        bare_term(r.term),
+        exists|room: bool| #[trigger] plain_worth(left, rv, r, operator, room),
+    ensures
+        steps(l, left, first, operator, right, r, stands),
+{
+    let room = choose|room: bool| plain_worth(left, rv, r, operator, room);
+    reveal(plain_worth);
+    assert forall|e: Expr, m: int| #[trigger]
+        chain_step(e, m, operator, right) && chain_first(e, first) && proved(e) && gives_chain(
+            l,
+            left,
+            e,
+            m,
+            stands,
+        ) implies gives_chain(l, r, e, m + 1, stands) && bare_term(r.term) by {
+        reveal_with_fuel(everywhere, 2);
+        assert(proved(right));
+        lemma_plain_chain(l, left, rv, r, e, m, operator, right, stands, room, r.ty is Int && !room);
+    }
+}
+
+/// What a box that the lowering writes says of itself.
+pub(super) proof fn lemma_boxed_bare(b: Boxed, r: Term)
+    requires
+        r.formal() == formal::Json::Object(b.says()),
+        plainly(r.formal()),
+    ensures
+        bare_term(r),
+{
+    reveal_strlit("const");
+    reveal_strlit("field");
+    reveal_strlit("bool");
+    let says = b.says();
+    assert forall|k: int| 0 <= k < says.len() implies (#[trigger] says[k]).0 != "const"@
+        && says[k].0 != "field"@ && says[k].0 != "bool"@ by {
+        reveal_strlit("box");
+        reveal_strlit("args");
+        reveal_strlit("why");
+        reveal_strlit("reads");
+        reveal_strlit("same_answer");
+        reveal_strlit("on_failure");
+    }
+    lemma_under(says, "const"@, -1);
+    lemma_under(says, "field"@, -1);
+    lemma_under(says, "bool"@, -1);
+}
+
+/// A call without options says nothing of its own but its function and arguments.
+pub(super) proof fn lemma_call_bare(r: Term, name: Text, args: Seq<Term>)
+    requires
+        r.formal() == call_json(name, each(args)),
+        plainly(r.formal()),
+    ensures
+        bare_term(r),
+{
+    reveal_strlit("const");
+    reveal_strlit("field");
+    reveal_strlit("bool");
+    reveal_strlit("call");
+    reveal_strlit("args");
+    lemma_calls(name, each(args));
+}
+
+/// A call of `multiply` is one.
+pub(super) proof fn lemma_multiply_call(r: Term, args: Seq<Term>)
+    requires
+        forall|x: means::Term| #[trigger]
+            says_term(r.formal(), x) ==> (x matches means::Term::Call(f, xs, false) && terms_say(
+                each(args),
+                xs,
+            ) && says_function(call_json("multiply"@, each(args)), f)),
+    ensures
+        made_call(r, means::Function::Multiply, args),
+{
+    function_names!();
+    reveal_strlit("multiply");
+    reveal_strlit("call");
+    reveal_strlit("args");
+    lemma_calls("multiply"@, each(args));
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == means::Function::Multiply && terms_say(
+        each(args),
+        xs,
+    )) by {
+        reveal(says_function);
+        reveal(opentide_semantics::form::function_form);
+    }
+}
+
+/// The call of a sum, a difference or a product is one of its function.
+pub(super) proof fn lemma_plain_call(call: Term, given: Seq<Term>, operator: Sign)
+    requires
+        is_plain(operator),
+        call.formal() == call_json(
+            match operator {
+                Sign::Minus => "subtract"@,
+                Sign::Times => "multiply"@,
+                _ => "add"@,
+            },
+            each(given),
+        ),
+        plainly(call.formal()),
+        forall|x: means::Term| #[trigger]
+            says_term(call.formal(), x) ==> (x matches means::Term::Call(f, xs, false)
+                && terms_say(each(given), xs) && says_function(
+                call_json(
+                    match operator {
+                        Sign::Minus => "subtract"@,
+                        Sign::Times => "multiply"@,
+                        _ => "add"@,
+                    },
+                    each(given),
+                ),
+                f,
+            )),
+    ensures
+        made_call(call, function_of(operator), given),
+        bare_term(call),
+{
+    match operator {
+        Sign::Minus => {
+            lemma_subtract_call(call, given);
+            lemma_call_bare(call, "subtract"@, given);
+        },
+        Sign::Times => {
+            lemma_multiply_call(call, given);
+            lemma_call_bare(call, "multiply"@, given);
+        },
+        _ => {
+            lemma_add_call(call, given);
+            lemma_call_bare(call, "add"@, given);
+        },
+    }
+}
+
+/// What the term of a step is worth, kept to 32 bits or not.
+pub(super) proof fn lemma_plain_term(
+    call: Term,
+    term: Term,
+    lt: Term,
+    rt: Term,
+    operator: Sign,
+    narrows: bool,
+)
+    requires
+        is_plain(operator),
+        made_call(call, function_of(operator), seq![lt, rt]),
+        bare_term(call),
+        narrows ==> narrowed(term, call),
+        !narrows ==> term == call,
+    ensures
+        bare_term(term),
+        forall|w: World, at: Scope, a: Value, b: Value|
+            #![trigger stays_worth(w, lt, at, a), stays_worth(w, rt, at, b)]
+            stays_worth(w, lt, at, a) && stays_worth(w, rt, at, b) && (narrows ==> {
+                let v = arithmetic(operation_of(operator), one(a), one(b));
+                v is Int || v is Missing
+            }) ==> stays_worth(
+                w,
+                term,
+                at,
+                kept(narrows, arithmetic(operation_of(operator), one(a), one(b))),
+            ),
+{
+    if narrows {
+        assert(bare_term(term));
+    }
+    assert forall|w: World, at: Scope, a: Value, b: Value|
+        stays_worth(w, lt, at, a) && stays_worth(w, rt, at, b) && (narrows ==> {
+            let v = arithmetic(operation_of(operator), one(a), one(b));
+            v is Int || v is Missing
+        }) implies #[trigger] stays_worth(
+        w,
+        term,
+        at,
+        kept(narrows, arithmetic(operation_of(operator), one(a), one(b))),
+    ) by {
+        let v = arithmetic(operation_of(operator), one(a), one(b));
+        lemma_arithmetic_call(w.env, operator, a, b);
+        lemma_binary_worth(w, call, function_of(operator), lt, rt, at, a, b, v);
+    }
+}
+
+} // verus!

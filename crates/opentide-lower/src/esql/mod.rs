@@ -7,6 +7,8 @@
 //! Verus: pending #5242
 
 mod arithmetic;
+#[cfg(verus_keep_ghost)]
+mod arithmetic_proof;
 mod call;
 mod cased;
 #[cfg(verus_keep_ghost)]

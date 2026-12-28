@@ -32,7 +32,18 @@ use opentide_semantics::words::Quotient;
 
 use super::expr::{Lower, Stands, constant, pure, whole};
 #[cfg(verus_keep_ghost)]
-use super::expr_proof::lemma_bare_plain;
+use super::arithmetic_proof::{
+    bare_term, chain_of, is_plain, kept, plain_worth, lemma_boxed_bare, lemma_calendar_steps, lemma_chain_next_proved,
+    lemma_chain_step_at,
+    lemma_chain_unread, lemma_no_division, lemma_no_unsigned, lemma_plain_call,
+    lemma_plain_steps, lemma_plain_term, lowered_unsigned, operation_of, room_spec, steps,
+};
+#[cfg(verus_keep_ghost)]
+use super::expr_proof::{
+    chain_so_far, lemma_bare_plain, lemma_chain_end, lemma_chain_start, lemma_opaque,
+};
+#[cfg(verus_keep_ghost)]
+use super::fits::of_32_bits;
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     agrees_chain_types, agrees_interval, agrees_minus, agrees_minus_types, agrees_range,
@@ -137,12 +148,85 @@ impl Lower<'_> {
         self.filled("operator", name, called, args)
     }
 
+    /// A chain of one level's operators, from the left.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        requires
+            chain_of(*expr, *first, rest@),
+        ensures
+            keeps(*old(self), *final(self)),
+            proved(*expr) ==> gives_expr(*old(self), r, *expr, stands) && bare(*old(self), r, *expr, stands),
+    )]
+    pub(super) fn chained(
+        &mut self,
+        expr: &Expr,
+        first: &Expr,
+        rest: &[(Sign, Expr)],
+        stands: Stands,
+    ) -> Val {
+        if rest.is_empty() {
+            let r = self.opaque(expr);
+            proof! {
+                lemma_chain_unread(cols_of(old(self).env), *expr);
+                lemma_opaque(*old(self), r, *expr, stands);
+                lemma_bare_plain(*old(self), r, *expr, stands);
+            }
+            return r;
+        }
+        let mut left = self.value(first, stands);
+        proof! {
+            if proved(*expr) {
+                lemma_chain_start(*old(self), left, *expr, stands);
+                reveal(chain_so_far);
+            }
+        }
+        let mut i = 0;
+        #[cfg_attr(
+            verus_keep_ghost,
+            verus_spec(
+                invariant
+                    i <= rest@.len(),
+                    rest@.len() > 0,
+                    chain_of(*expr, *first, rest@),
+                    keeps(*old(self), *self),
+                    proved(*expr) ==> chain_so_far(*old(self), left, *expr, i as int, stands),
+                    proved(*expr) && i > 0 ==> bare_term(left.term),
+                decreases rest@.len() - i,
+            )
+        )]
+        while i < rest.len() {
+            proof_decl! {
+                let ghost before = *self;
+                let ghost so_far = left;
+            }
+            left = self.computed(left, first, rest[i].0, &rest[i].1, stands);
+            proof! {
+                lemma_chain_step_at(*expr, *first, rest@, i as int);
+                if proved(*expr) {
+                    lemma_chain_next_proved(
+                        *old(self), before, so_far, left, *expr, i as int, rest[i as int].0,
+                        rest[i as int].1, *first, stands,
+                    );
+                }
+            }
+            i += 1;
+        }
+        proof! {
+            if proved(*expr) {
+                reveal(chain_so_far);
+                lemma_chain_end(*old(self), left, *expr, stands);
+                lemma_bare_plain(*old(self), left, *expr, stands);
+            }
+        }
+        left
+    }
+
     /// `a + b`, `a - b`, `a * b`, `a / b` and `a % b`.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
+            steps(*old(self), left, *first, operator, *right, r, stands),
     )]
     pub(super) fn computed(
         &mut self,
@@ -152,54 +236,120 @@ impl Lower<'_> {
         right: &Expr,
         stands: Stands,
     ) -> Val {
+        let length = self.span(right);
+        let months = matches!(length, Some(Length::Months(_)));
         // A month has no fixed length, and neither has a date plus one.
-        let months = matches!(self.span(right), Some(Length::Months(_)));
         if months
             || matches!(
                 left.ty,
                 Ty::Other | Ty::Ip | Ty::Version | Ty::Vector | Ty::Summary
             )
         {
-            let sign = if matches!(operator, Sign::Plus) {
-                "+"
-            } else {
-                "-"
-            };
-            // A text that names a column would say that every row has one answer.
-            let right = if months {
-                Term::text(&self.of(right.outer))
-            } else {
-                self.value(right, stands).term
-            };
-            let of = pure(sign, vec![left.term, right]);
-            return Val::one(Term::boxed(of), if months { Ty::Time } else { Ty::Unknown });
+            proof_decl! { let ghost kept_left = left; }
+            let r = self.calendar_sum(left, operator, right, months, stands);
+            proof! {
+                lemma_calendar_steps(
+                    *old(self), kept_left, r, *first, operator, *right, stands, months, length,
+                );
+            }
+            return r;
         }
         // Elasticsearch adds and subtracts an `unsigned_long` beside another alone,
         // so one side that says it is one tells of both.
         let unsigned =
             matches!(operator, Sign::Minus) && (is_unsigned(first) || is_unsigned(right));
-        let right = self.value(right, stands);
+        let rv = self.value(right, stands);
         if unsigned {
-            return Val::one(unsigned_difference(left, right), Ty::Long);
+            let r = Val::one(unsigned_difference(left, rv), Ty::Long);
+            proof! { lemma_no_unsigned(*old(self), left, r, *first, operator, *right, stands); }
+            return r;
         }
-        let ty = if matches!(right.ty, Ty::Span) && matches!(left.ty, Ty::Unknown) {
+        let ty = if matches!(rv.ty, Ty::Span) && matches!(left.ty, Ty::Unknown) {
             Ty::Time
         } else {
-            left.ty.with(right.ty)
+            left.ty.with(rv.ty)
         };
         if matches!(ty, Ty::Unknown) {
             self.narrow = true;
         }
-        // A sum, a difference and a product of `integer`s may leave 32 bits.
-        let room = !matches!(ty, Ty::Int) || has_room(&left, operator, &right);
+        match operator {
+            Sign::Plus | Sign::Minus | Sign::Times => {
+                proof_decl! {
+                    let ghost kept_left = left;
+                    let ghost kept_right = rv;
+                }
+                let r = plain_step(left, operator, rv, ty);
+                proof! {
+                    lemma_plain_steps(
+                        *old(self), kept_left, kept_right, r, *first, operator, *right, stands,
+                    );
+                }
+                r
+            }
+            Sign::Over | Sign::Modulo => {
+                let r = self.quotient_or_rest(left, rv, operator, ty, stands);
+                proof! { lemma_no_division(*old(self), left, r, *first, operator, *right, stands); }
+                r
+            }
+        }
+    }
+
+    /// A date plus a span of months, or what the lowering has no number for: asked of
+    /// the engine as a call of its operator.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            bare_term(r.term),
+    )]
+    fn calendar_sum(
+        &mut self,
+        left: Val,
+        operator: Sign,
+        right: &Expr,
+        months: bool,
+        stands: Stands,
+    ) -> Val {
+        let sign = if matches!(operator, Sign::Plus) {
+            "+"
+        } else {
+            "-"
+        };
+        // A text that names a column would say that every row has one answer.
+        let right = if months {
+            Term::text(&self.of(right.outer))
+        } else {
+            self.value(right, stands).term
+        };
+        let of = pure(sign, vec![left.term, right]);
+        proof_decl! { let ghost boxed = of; }
+        let term = Term::boxed(of);
+        proof! { lemma_boxed_bare(boxed, term); }
+        Val::one(term, if months { Ty::Time } else { Ty::Unknown })
+    }
+
+    /// A quotient or a rest.
+    // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+    )]
+    fn quotient_or_rest(
+        &mut self,
+        left: Val,
+        right: Val,
+        operator: Sign,
+        ty: Ty,
+        stands: Stands,
+    ) -> Val {
+        let _ = stands;
         let term = match operator {
-            Sign::Minus => Term::call("subtract", vec![left.term, right.term]),
-            Sign::Times => Term::call("multiply", vec![left.term, right.term]),
             Sign::Modulo => {
                 let of = self.filled("operator", "mod", "%", vec![left, right]);
                 return Val::one(of.term, ty);
             }
-            Sign::Over => match ty {
+            _ => match ty {
                 Ty::Int => whole_quotient(left, right, i64::from(i32::MIN)),
                 Ty::Long => whole_quotient(left, right, i64::MIN),
                 Ty::Double => divided(&left, &right, "real"),
@@ -213,12 +363,6 @@ impl Lower<'_> {
                     bound(Term::open(&whole, truncated, quotient), held)
                 }
             },
-            Sign::Plus => Term::call("add", vec![left.term, right.term]),
-        };
-        let term = if room || matches!(operator, Sign::Over) {
-            term
-        } else {
-            within_32_bits(term)
         };
         Val::one(term, ty)
     }
@@ -556,6 +700,7 @@ pub(super) open spec fn narrowed(r: Term, of: Term) -> bool {
     &&& plainly(r.formal())
     &&& const_of(r) is None && column_in(r) is None
     &&& get(r.formal(), "bool"@) is None
+    &&& get(r.formal(), "field"@) is None
     &&& forall|w: World, at: Scope, v: Value|
         #![trigger stays_worth(w, of, at, v)]
         stays_worth(w, of, at, v) && (v is Int || v is Missing) ==> stays_worth(
@@ -703,6 +848,7 @@ proof fn lemma_within(of: Term, scale: Term, again: Term, product: Term, first: 
         formal::Json::Str("truncate"@),
         r.formal(),
     );
+    assert(get(r.formal(), "field"@) is None);
     assert(made_call(r, by, sides)) by {
         assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
         x matches means::Term::Call(g, xs, false) && g == by && terms_say(each(sides), xs)) by {
@@ -967,18 +1113,110 @@ pub(super) fn within_32_bits(of: Term) -> Term {
 
 /// Whether two numbers that the query writes out have a sum, difference or
 /// product of 32 bits.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        r ==> room_spec(*left, operator, *right),
+)]
 fn has_room(left: &Val, operator: Sign, right: &Val) -> bool {
-    let (Some(a), Some(b)) = (left.int(), right.int()) else {
-        return false;
+    match (left.int(), right.int()) {
+        (Some(a), Some(b)) => {
+            if is_32_bits(a) && is_32_bits(b) {
+                proof! {
+                    assert(-0x4000_0000_0000_0000int <= a * b <= 0x4000_0000_0000_0000int) by (nonlinear_arith)
+                        requires
+                            -0x8000_0000int <= a <= 0x7fff_ffffint,
+                            -0x8000_0000int <= b <= 0x7fff_ffffint,
+                    ;
+                }
+                match operator {
+                    Sign::Plus => is_32_bits(a + b),
+                    Sign::Minus => is_32_bits(a - b),
+                    Sign::Times => is_32_bits(a * b),
+                    Sign::Over | Sign::Modulo => false,
+                }
+            } else {
+                false
+            }
+        }
+        _ => false,
+    }
+}
+
+/// Whether a whole number is one of an `integer`.
+#[verus_spec(r =>
+    ensures
+        r == of_32_bits(n as int),
+)]
+#[expect(clippy::manual_range_contains, reason = "the form the proof reads")]
+fn is_32_bits(n: i64) -> bool {
+    n >= -0x8000_0000 && n <= 0x7fff_ffff
+}
+
+/// A sum, a difference or a product of two values, kept to the 32 bits of an
+/// `integer` where that is its type and the numbers do not say that it has them.
+#[verus_spec(r =>
+    requires
+        is_plain(operator),
+    ensures
+        r.ty == ty,
+        r.one,
+        bare_term(r.term),
+        exists|room: bool| #[trigger] plain_worth(left, right, r, operator, room),
+)]
+fn plain_step(left: Val, operator: Sign, right: Val, ty: Ty) -> Val {
+    let room = has_room(&left, operator, &right);
+    let narrows = matches!(ty, Ty::Int) && !room;
+    proof_decl! {
+        let ghost lt = left.term;
+        let ghost rt = right.term;
+        let ghost kept_room = room;
+    }
+    let args = vec![left.term, right.term];
+    proof_decl! { let ghost given = args@; }
+    let call = match operator {
+        Sign::Minus => Term::call("subtract", args),
+        Sign::Times => Term::call("multiply", args),
+        _ => Term::call("add", args),
     };
-    let result = match operator {
-        Sign::Plus => a.checked_add(b),
-        Sign::Minus => a.checked_sub(b),
-        Sign::Times => a.checked_mul(b),
-        Sign::Over | Sign::Modulo => None,
+    proof! {
+        assert(given =~= seq![lt, rt]);
+        lemma_plain_call(call, given, operator);
+    }
+    let term = if narrows {
+        within_32_bits(call)
+    } else {
+        call
     };
-    matches!(result, Some(n) if (-0x8000_0000..=0x7fff_ffff).contains(&n))
+    proof! {
+        lemma_plain_term(call, term, lt, rt, operator, narrows);
+        reveal(plain_worth);
+        assert(plain_worth(left, right, Val { term, ty, one: true }, operator, kept_room));
+    }
+    Val::one(term, ty)
+}
+
+/// Whether an expression says that it is an `unsigned_long`. A column does not,
+/// and reads as a `long`.
+#[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+#[verus_spec(r =>
+    ensures
+        r == lowered_unsigned(*of),
+)]
+fn is_unsigned(of: &Expr) -> bool {
+    match &of.says {
+        Says::Call(call) => {
+            proof! { reveal_strlit("to_unsigned_long"); reveal_strlit("to_ulong"); reveal_strlit("to_ul"); }
+            call.name.as_str() == "to_unsigned_long"
+                || call.name.as_str() == "to_ulong"
+                || call.name.as_str() == "to_ul"
+        }
+        Says::Cast(_, to) => {
+            proof! { reveal_strlit("unsigned_long"); }
+            to.as_str() == "unsigned_long"
+        }
+        Says::Chain(first, _) => is_unsigned(first),
+        _ => false,
+    }
 }
 
 /// Two whole numbers divided, cut toward zero. The smallest number of their
@@ -1072,28 +1310,10 @@ fn whole_or_nearest(of: Term) -> Term {
     Term::choose(vec![(none, of.again())], Some(to_nearest(of)))
 }
 
-/// Whether an expression says that it is an `unsigned_long`. A column does not,
-/// and reads as a `long`.
-// unproved(pending #5242)
-#[cfg_attr(verus_keep_ghost, verifier::external)]
-fn is_unsigned(of: &Expr) -> bool {
-    match &of.says {
-        Says::Call(call) => {
-            matches!(
-                call.name.as_str(),
-                "to_unsigned_long" | "to_ulong" | "to_ul"
-            )
-        }
-        Says::Cast(_, to) => to == "unsigned_long",
-        Says::Chain(first, _) => is_unsigned(first),
-        _ => false,
-    }
-}
-
 /// One `unsigned_long` less another: null below zero
 /// (`unsignedLongSubtractExact` in `NumericUtils.java`).
 // unproved(pending #5242)
-#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[verus_verify(external_body)]
 fn unsigned_difference(left: Val, right: Val) -> Term {
     let (sides, held) = held(vec![left, right]);
     let not_below = Predicate::test(
