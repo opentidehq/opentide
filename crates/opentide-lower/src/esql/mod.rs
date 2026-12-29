@@ -25,6 +25,7 @@ mod condition_proof;
 mod dates;
 #[cfg(verus_keep_ghost)]
 mod dates_proof;
+mod evaluated;
 #[cfg(verus_keep_ghost)]
 mod evaluated_proof;
 mod expr;
@@ -63,10 +64,9 @@ pub(crate) mod value;
 
 use std::sync::LazyLock;
 
-use opentide_core::ByteSpan;
-use opentide_esql::reading::{self, Does, Field, Pipeline, Says, Step};
+use opentide_esql::reading::{self, Does, Pipeline, Says, Step};
 
-use self::expr::{Column, Env, Lower, Stands, read_by};
+use self::expr::{Env, Lower, Stands};
 use self::sorted::Pipe;
 use self::value::stored;
 use crate::form::{Argument, Boxed, From, Keys, Limit, Order, Plan, Term, Why, under};
@@ -296,42 +296,6 @@ impl Lower<'_> {
                 self.unread(step.at, vec![plan])
             }
         }
-    }
-
-    // unproved(pending #5242)
-    pub(super) fn eval(
-        &mut self,
-        plan: Plan,
-        at: ByteSpan,
-        fields: &[Field],
-        called: &str,
-    ) -> Plan {
-        let Some(assigned) = self.assigned(fields) else {
-            let args = self.texts(fields.iter().map(|field| field.at));
-            return self.boxed_stage(at, called, args, BoxRows::Any, vec![plan], None);
-        };
-        let place = self.s.place(at);
-        let mut plan = plan;
-        let mut batch: Vec<(String, Term)> = Vec::new();
-        for (name, value) in assigned {
-            let value = self.value(value, Stands::default());
-            let mut read = Vec::new();
-            read_by(value.term.draft(), &mut read);
-            let own = stored(&name);
-            // One map reads its input row, so what reads a new column is another.
-            if batch
-                .iter()
-                .any(|(set, _)| *set == own || read.contains(set))
-            {
-                let set = std::mem::take(&mut batch);
-                plan = plan.map(set).at(place, self.s.via());
-                plan = self.s.eased(plan);
-            }
-            let column = Column::made(&name, value.ty, value.one);
-            self.env.columns.insert(name, column);
-            batch.push((own, value.term));
-        }
-        plan.map(batch)
     }
 }
 

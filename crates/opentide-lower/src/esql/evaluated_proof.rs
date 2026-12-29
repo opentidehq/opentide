@@ -17,7 +17,8 @@ use vstd::prelude::*;
 use super::expr::Lower;
 use super::expr::Stands;
 use super::fits::{
-    cols_of, covered, fits, gives_expr, proved, singles_hold, steady, typed, written_only,
+    cols_of, covered, extends, fits, gives_expr, lemma_extends_trans, proved, singles_hold, steady,
+    typed, written_only,
 };
 use super::meaning::{Columns, type_of, value};
 use super::staged::{How, gives, is_read, singles};
@@ -576,10 +577,10 @@ pub(super) open spec fn eval_static(
     fields: Seq<Field>,
     flags: Seq<bool>,
 ) -> bool {
-    forall|k: int|
-        0 <= k < fields.len() && k < flags.len() ==> #[trigger] field_static(
-            cols_at(t, cols, fields, flags, k as nat),
-            fields[k].value,
+    forall|k: nat|
+        k < fields.len() && k < flags.len() ==> #[trigger] field_static(
+            cols_at(t, cols, fields, flags, k),
+            fields[k as int].value,
         )
 }
 
@@ -1259,7 +1260,7 @@ pub(super) open spec fn eval_given(h: How, start: Lower<'_>, fields: Seq<Field>)
     &&& h.named == start.s.named()
     &&& start.aggs is None
     &&& all_titled(h.t, fields)
-    &&& forall|k: int| 0 <= k < fields.len() ==> proved((#[trigger] fields[k]).value)
+    &&& all_values_proved(fields)
 }
 
 /// The columns of the lowering after `i` fields, whatever the fields after set.
@@ -1273,7 +1274,14 @@ pub(super) open spec fn inv_cols(
     forall|f: Seq<bool>, t: Told|
         #![trigger cols_at(t, cols_of(start.env), fields, f, i)]
         f.len() == fields.len() && f.take(i as int) == flags && t.text == start.text@
-            ==> cols_of(cur.env) == cols_at(t, cols_of(start.env), fields, f, i)
+            && start.aggs is None && eval_static(t, cols_of(start.env), fields, f) && all_values_proved(
+            fields,
+        ) ==> cols_of(cur.env) == cols_at(t, cols_of(start.env), fields, f, i)
+}
+
+/// Whether no part of any field's value waits.
+pub(super) open spec fn all_values_proved(fields: Seq<Field>) -> bool {
+    forall|k: int| 0 <= k < fields.len() ==> proved((#[trigger] fields[k]).value)
 }
 
 /// What the plan after `i` fields gives, and how it reads the table of the input.
@@ -1309,7 +1317,14 @@ pub(super) proof fn lemma_eval_start(start: Lower<'_>, input: Json, fields: Seq<
 {
     assert forall|f: Seq<bool>, t: Told|
         f.len() == fields.len() && f.take(0) == Seq::<bool>::empty() && t.text == start.text@
-            implies cols_of(start.env) == #[trigger] cols_at(t, cols_of(start.env), fields, f, 0) by {}
+            && start.aggs is None && eval_static(t, cols_of(start.env), fields, f)
+            && all_values_proved(fields) implies cols_of(start.env) == #[trigger] cols_at(
+        t,
+        cols_of(start.env),
+        fields,
+        f,
+        0,
+    ) by {}
     assert forall|f: Seq<bool>, h: How, series: bool, may: spec_fn(Flow) -> bool|
         #![trigger gives(input, h, cols_of(start.env), series, may), eval_static(h.t, cols_of(start.env), fields, f)]
         f.len() == fields.len() && f.take(0) == Seq::<bool>::empty() && eval_given(
@@ -1330,6 +1345,172 @@ pub(super) proof fn lemma_eval_start(start: Lower<'_>, input: Json, fields: Seq<
         assert(h2 == h);
         lemma_evals_base(input, h, cols_of(start.env), fields, f);
     }
+}
+
+/// What one more flag says of the flags before it.
+proof fn lemma_take_push(f: Seq<bool>, flags: Seq<bool>, flag: bool, i: nat)
+    requires
+        f.len() > i,
+        flags.len() == i,
+        f.take((i + 1) as int) == flags.push(flag),
+    ensures
+        f.take(i as int) == flags,
+        f[i as int] == flag,
+{
+    assert(f.take(i as int) =~= flags) by {
+        assert forall|j: int| 0 <= j < i implies f.take(i as int)[j] == flags[j] by {
+            assert(f.take((i + 1) as int)[j] == flags.push(flag)[j]);
+        }
+    }
+    assert(f.take((i + 1) as int)[i as int] == f[i as int]);
+    assert(f.take((i + 1) as int)[i as int] == flags.push(flag)[i as int]);
+}
+
+/// One field of the loop: from what holds before it to what holds after.
+pub(super) proof fn lemma_eval_step(
+    start: Lower<'_>,
+    before: Lower<'_>,
+    mid: Lower<'_>,
+    after: Lower<'_>,
+    r: Val,
+    made: super::expr::Column,
+    own: String,
+    term: crate::form::Term,
+    name: Text,
+    input: Json,
+    current: Json,
+    node: Json,
+    placed: Json,
+    next: Json,
+    fields: Seq<Field>,
+    flags: Seq<bool>,
+    i: nat,
+)
+    requires
+        i < fields.len(),
+        flags.len() == i,
+        // what held before the field
+        inv_cols(start, before, fields, flags, i),
+        inv_gives(start, before, input, current, fields, flags, i),
+        extends(start, before),
+        before.text@ == start.text@,
+        (before.aggs is None) == (start.aggs is None),
+        // its value
+        extends(before, mid),
+        mid.text@ == before.text@,
+        (mid.aggs is None) == (before.aggs is None),
+        mid.env == before.env,
+        proved(fields[i as int].value) ==> gives_expr(before, r, fields[i as int].value, plain()),
+        // its name, the column, the map that sets it
+        forall|t: Told| t.text == start.text@ ==> named_by(t, fields[i as int]) == name,
+        own@ == doubled(name),
+        r.term == term,
+        made.stored@ == doubled(name),
+        made.ty == r.ty,
+        made.one == r.one,
+        is_node(node, "map"@, seq![("input"@, current), ("set"@, each_pair(seq![(own, term)]))]),
+        dressed(placed, node),
+        // the columns after it
+        super::fits::known_of(after.env.columns.0@) == super::fits::known_of(
+            mid.env.columns.0@,
+        ).insert(name, super::fits::column_of(made)),
+        after.env.open == mid.env.open,
+        after.env.ecs == mid.env.ecs,
+        after.env.clock == mid.env.clock,
+        // the plan after it is named or not
+        next == placed && after.s.named() == mid.s.named() || exists|nm: Text|
+            after.s.named() == mid.s.named().push((nm, placed)) && #[trigger] refers(next, nm),
+        after.text@ == mid.text@,
+        (after.aggs is None) == (mid.aggs is None),
+    ensures
+        inv_cols(start, after, fields, flags.push(r.one), i + 1),
+        inv_gives(start, after, input, next, fields, flags.push(r.one), i + 1),
+        extends(start, after),
+        after.text@ == start.text@,
+        (after.aggs is None) == (start.aggs is None),
+{
+    let n = fields.len();
+    let e = fields[i as int].value;
+    let flag = r.one;
+    let flags2 = flags.push(flag);
+    let cols0 = cols_of(start.env);
+    lemma_extends_trans(start, before, mid);
+    assert(extends(mid, after)) by {
+        if !(next == placed && after.s.named() == mid.s.named()) {
+            let nm = choose|nm: Text|
+                after.s.named() == mid.s.named().push((nm, placed)) && #[trigger] refers(next, nm);
+            assert(mid.s.named().push((nm, placed)).subrange(0, mid.s.named().len() as int)
+                =~= mid.s.named());
+        } else {
+            assert(mid.s.named().subrange(0, mid.s.named().len() as int) =~= mid.s.named());
+        }
+    }
+    lemma_extends_trans(start, mid, after);
+    // the columns
+    assert forall|f: Seq<bool>, t: Told|
+        f.len() == n && f.take((i + 1) as int) == flags2 && t.text == start.text@
+            && start.aggs is None && eval_static(t, cols0, fields, f) && all_values_proved(fields)
+            implies cols_of(after.env) == #[trigger] cols_at(t, cols0, fields, f, i + 1) by {
+        lemma_take_push(f, flags, flag, i);
+        assert(cols_of(before.env) == cols_at(t, cols0, fields, f, i));
+        assert(field_static(cols_at(t, cols0, fields, f, i), e));
+        assert(gives_expr(before, r, e, plain()));
+        assert(before.aggs is None);
+        assert(r.ty == type_of(cols_of(before.env), e));
+        let c = cols_of(before.env);
+        assert(cols_at(t, cols0, fields, f, i + 1) == field_cols(c, name, e, flag));
+        assert(cols_of(after.env).known =~= field_cols(c, name, e, flag).known);
+    }
+    // what the plan gives
+    assert forall|f: Seq<bool>, h: How, series: bool, may: spec_fn(Flow) -> bool|
+        #![trigger gives(input, h, cols0, series, may), eval_static(h.t, cols0, fields, f)]
+        f.len() == n && f.take((i + 1) as int) == flags2 && eval_given(h, start, fields)
+            && gives(input, h, cols0, series, may) && eval_static(h.t, cols0, fields, f)
+            && covers_eval(input, h, cols0, fields, f) implies {
+        let h2 = How { t: h.t, named: after.s.named() };
+        &&& gives(next, h2, cols_of(after.env), series, chained(may, h.t, fields, f, i + 1))
+        &&& evals_to(input, next, h, h2, cols0, fields, f, i + 1)
+    } by {
+        lemma_take_push(f, flags, flag, i);
+        let t = h.t;
+        let h_i = How { t, named: before.s.named() };
+        let h_m = How { t, named: mid.s.named() };
+        // what held before
+        assert(gives(current, h_i, cols_of(before.env), series, chained(may, t, fields, f, i)));
+        assert(evals_to(input, current, h, h_i, cols0, fields, f, i));
+        lemma_gives_more(current, h_i, h_m, cols_of(before.env), series, chained(may, t, fields, f, i));
+        lemma_evals_more(input, current, h, h_i, h_m, cols0, fields, f, i);
+        assert(cols_of(before.env) == cols_at(t, cols0, fields, f, i));
+        assert(proved(e));
+        lemma_field(
+            before, r, own, term, input, current, node, h, h_m, cols0, fields, f, i, series, may2(
+                may, t, fields, f, i),
+        );
+        let c_next = cols_at(t, cols0, fields, f, i + 1);
+        assert(cols_of(after.env) == c_next);
+        let may_next = chained(may, t, fields, f, i + 1);
+        lemma_gives_dressed(placed, node, h_m, c_next, series, may_next);
+        lemma_evals_dressed(input, placed, node, h, h_m, cols0, fields, f, i + 1);
+        if next == placed && after.s.named() == mid.s.named() {
+            assert(h_m == How { t, named: after.s.named() });
+        } else {
+            let nm = choose|nm: Text|
+                after.s.named() == mid.s.named().push((nm, placed)) && #[trigger] refers(next, nm);
+            lemma_gives_named(placed, next, nm, h_m, c_next, series, may_next);
+            lemma_evals_named(input, placed, next, nm, h, h_m, cols0, fields, f, i + 1);
+        }
+    }
+}
+
+/// What may come before the field `i`.
+pub(super) open spec fn may2(
+    may: spec_fn(Flow) -> bool,
+    t: Told,
+    fields: Seq<Field>,
+    flags: Seq<bool>,
+    i: nat,
+) -> spec_fn(Flow) -> bool {
+    chained(may, t, fields, flags, i)
 }
 
 } // verus!
