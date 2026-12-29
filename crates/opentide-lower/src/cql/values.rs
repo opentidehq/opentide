@@ -8,12 +8,14 @@
 
 use opentide_core::ByteSpan;
 
-use crate::form::{Choice, Constant, Json, Op, Predicate, Term};
+use crate::form::{Choice, Constant, Json, Op, Predicate, Term, Why};
 use crate::profile::{Given, Lowers};
 use crate::words::{Case, Dialect, Span, Truth};
 
+use super::call::names_in_backticks;
 use super::expr::Ty;
 use super::filter::{regexp, text_test};
+use super::texts::{chosen_if, coalesced};
 use super::{Columns, Lowerer};
 use opentide_cql::reading::{Arg, Call, Kind};
 
@@ -25,6 +27,60 @@ const ISO: &str = "yyyy-MM-dd'T'HH:mm:ss[.SSSSSSSSS]XXXXX";
 
 /// The texts it reads: up to nine digits of a second, and a zone.
 const ISO_TEXT: &str = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$";
+
+/// Whether only `field` and `as` are written. A parameter given twice is the vendor's
+/// before this is asked ([`gives_a_parameter_twice`]).
+fn of_fields(call: &Call) -> bool {
+    call.args
+        .iter()
+        .all(|(name, _)| name == "field" || name == "as")
+}
+
+/// Whether a parameter is given twice. No page lets one repeat, so
+/// `crypto:md5(field=a, field=b)` is the vendor's, and a list is written
+/// `field=[a, b]` (review (a) of #5727, R5).
+fn gives_a_parameter_twice(call: &Call) -> bool {
+    call.args
+        .iter()
+        .enumerate()
+        .any(|(i, (name, _))| call.args.iter().skip(i + 1).any(|(other, _)| other == name))
+}
+
+/// What is known of a call's value before there is a row: a number where the function's
+/// name says so, else nothing (`call_kind` of the meaning). A call that is the vendor's is
+/// of that type too.
+fn kind_of(name: &str) -> Ty {
+    let number = (name.len() > 5 && name.starts_with("math:"))
+        || matches!(
+            name,
+            "time:year"
+                | "time:month"
+                | "time:dayOfMonth"
+                | "time:hour"
+                | "time:minute"
+                | "time:second"
+                | "time:millisecond"
+                | "time:dayOfWeek"
+                | "time:dayOfYear"
+                | "time:weekOfYear"
+                | "length"
+                | "text:length"
+                | "text:positionOf"
+                | "text:editDistance"
+                | "hash"
+                | "parseInt"
+                | "round"
+                | "parseTimestamp"
+                | "duration"
+                | "array:length"
+                | "shannonEntropy"
+                | "geography:distance"
+                | "now"
+                | "start"
+                | "end"
+        );
+    if number { Ty::Num } else { Ty::Any }
+}
 
 impl Lowerer<'_> {
     /// The value a call gives.
@@ -39,6 +95,11 @@ impl Lowerer<'_> {
             return None;
         }
         let row = self.profile.row("function", &call.name)?;
+        // The pages have no function that takes a parameter twice or a field in backticks:
+        // the call is the vendor's (review (a) of #5727, R5 and R6).
+        if names_in_backticks(call) || gives_a_parameter_twice(call) {
+            return Some((self.boxed_value(call, cols), kind_of(&call.name)));
+        }
         if matches!(row.lowers, Lowers::Term(_)) {
             return self.row_value(call, cols);
         }
@@ -81,13 +142,28 @@ impl Lowerer<'_> {
             "formatTime" => self.format_time(call, cols)?,
             "parseTimestamp" => self.parse_timestamp(call, cols)?,
             "splitString" => self.split_part(call, cols)?,
+            // What a call gives is of no known type but where the function's name says a
+            // number (`call_kind`): a text that a function makes is a value like a field's.
             "getField" => {
                 if !call.only(&["source", "as"]) {
                     return None;
                 }
-                let name = call.literal("source")?;
-                let (term, numeric) = self.read(&name, cols, call.at);
-                (term, if numeric { Ty::Num } else { Ty::Any })
+                let boxed = self.boxed_value(call, cols);
+                (self.get_field(call, cols, boxed), Ty::Any)
+            }
+            "lower" | "upper" => {
+                if !call.only(&["field", "as"]) {
+                    return None;
+                }
+                let boxed = self.boxed_value(call, cols);
+                (self.lower(call, call.name == "upper", cols, boxed), Ty::Any)
+            }
+            "crypto:md5" | "crypto:sha1" | "crypto:sha256" => {
+                if !of_fields(call) {
+                    return None;
+                }
+                let boxed = self.boxed_value(call, cols);
+                (self.digest(call, cols, boxed), Ty::Any)
             }
             "time:dayOfMonth" => self.date_part(call, cols, "day")?,
             "time:dayOfWeek" => self.date_part(call, cols, "weekday")?,
@@ -125,9 +201,7 @@ impl Lowerer<'_> {
         }
         let filled: Json = row.fill(&given)?;
         let ty = match call.name.as_str() {
-            "lower" | "upper" | "urlDecode" | "crypto:md5" | "crypto:sha1" | "crypto:sha256" => {
-                Ty::Str
-            }
+            "urlDecode" => Ty::Str,
             _ => Ty::Num,
         };
         Some((self.at(Term::from_json(filled), call.at), ty))
@@ -156,10 +230,9 @@ impl Lowerer<'_> {
         let then = call.get("then")?.clone();
         let otherwise = call.get("else")?.clone();
         let test = self.predicate(&condition, cols);
-        let (then, a) = self.arg_value(&then, cols);
-        let (otherwise, b) = self.arg_value(&otherwise, cols);
-        let ty = if a == b { a } else { Ty::Any };
-        Some((Term::choose(vec![(test, then)], Some(otherwise)), ty))
+        let then = self.arg_value(&then, cols).0;
+        let otherwise = self.arg_value(&otherwise, cols).0;
+        Some((chosen_if(test, then, otherwise), Ty::Any))
     }
 
     fn coalesce(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
@@ -176,41 +249,21 @@ impl Lowerer<'_> {
             return None;
         }
         let terms = parts.iter().map(|p| self.arg_value(p, cols).0).collect();
-        let term = Term::call("coalesce", terms);
-        let term = if ignore {
-            term.with("empty", true)
-        } else {
-            term
-        };
-        Some((term, Ty::Any))
+        Some((coalesced(terms, ignore), Ty::Any))
     }
 
     fn concat(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
-        if call
-            .args
-            .iter()
-            .any(|(name, _)| name != "field" && name != "as")
-        {
+        if !of_fields(call) {
             return None;
         }
-        let parts = call.all("field");
-        if parts.is_empty() || !parts.iter().all(simple) {
-            return None;
-        }
-        let terms: Vec<Term> = parts.iter().map(|p| self.arg_value(p, cols).0).collect();
-        // A missing part prints nothing, and with no part there is no field.
-        let there: Vec<Predicate> = terms
-            .iter()
-            .map(|t| self.at(Predicate::present(t.again()), call.at))
-            .collect();
-        let known = terms.iter().any(|t| t.as_constant().is_some());
-        let all = Term::call("concat", terms).with("missing", "");
-        if known {
-            return Some((all, Ty::Str));
-        }
-        let some = self.at(Predicate::some_of(there), call.at);
-        let all = self.at(all, call.at);
-        Some((Term::choose(vec![(some, all)], None), Ty::Str))
+        let boxed = self.boxed_value(call, cols);
+        Some((self.concatenated(call, cols, boxed), Ty::Any))
+    }
+
+    /// The box of a call, for where its value is not said.
+    fn boxed_value(&mut self, call: &Call, cols: &Columns) -> Term {
+        let of = self.signature_box(call, Why::Unsupported, cols);
+        self.at(Term::boxed(of), call.at)
     }
 
     fn replace(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {

@@ -1,16 +1,17 @@
 ---
 source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-80 queries: 10 with neither, 26 with a box, 63 with an open value
+80 queries: 10 with neither, 31 with a box, 63 with an open value
     15  open cql:format_missing
     12  open cql:regex_case
-    11  open cql:ignore_case
+    10  open cql:ignore_case
      9  box saved search (unresolved)
      9  open cql:number_equality
      7  open cql:sort_missing
      7  open cql:unicode_case
      6  open cql:false_positives
      6  open cql:parameter_value
+     5  box lower (unsupported)
      5  open cql:free_text_capture
      5  open cql:sort_case
      5  open cql:sort_text
@@ -27,9 +28,11 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      2  box parseJson (unsupported)
      2  box replace (unsupported)
      2  box timeChart (unsupported)
+     2  box upper (unsupported)
      2  open cql:parameter_default
      2  open cql:parse_int_range
      2  open cql:sum_empty
+     1  box !in (unsupported)
      1  box asn (closed)
      1  box capture (unsupported)
      1  box communityId (unsupported)
