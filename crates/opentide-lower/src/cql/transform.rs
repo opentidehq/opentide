@@ -956,7 +956,7 @@ impl Lowerer<'_> {
             sort_reads::reads_as(self.plans(), self.query@, cols, r, says,
                 |e: Env, v: Value| ways::number_key(v)),
     )]
-    fn number_of_key(&self, read: &Term, at: ByteSpan) -> Term {
+    pub(in crate::cql) fn number_of_key(&self, read: &Term, at: ByteSpan) -> Term {
         proof_decl! {
             let ghost (plans, query) = (self.plans(), self.query@);
             let ghost given = *read;

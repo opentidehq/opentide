@@ -542,12 +542,7 @@ pub proof fn lemma_exact_of_values(
         forall|i: int| 0 <= i < rows.len() ==> good(#[trigger] rows[i].row),
         a.of matches Some(x) ==> forall|there: Scope|
             #![trigger within(there, group_at(at))]
-            within(there, group_at(at)) && good(there.row) ==> gives(
-                w,
-                x,
-                there,
-                value(there.row),
-            ),
+            within(there, group_at(at)) && good(there.row) ==> gives(w, x, there, value(there.row)),
     ensures
         ({
             opentide_semantics::aggregate::exact(

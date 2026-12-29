@@ -17161,6 +17161,76 @@
   ]
  },
  {
+  "name": "max tells two whole numbers apart that no double does",
+  "query": "max(n)",
+  "covers": [
+   "function::max"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-max.html: \"Finds the largest number for the specified field\"; two whole numbers that no double tells apart are two numbers, as the page of sort() has them (a number is read exactly where it fits 64 bits)",
+  "events": [
+   {
+    "fields": {
+     "n": "9007199254740992"
+    }
+   },
+   {
+    "fields": {
+     "n": "9007199254740993"
+    }
+   },
+   {
+    "fields": {
+     "n": "5"
+    }
+   },
+   {
+    "fields": {
+     "n": "x"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "_max": 9007199254740993
+   }
+  ]
+ },
+ {
+  "name": "min tells two whole numbers apart that no double does",
+  "query": "min(n, as=lo) | table([lo])",
+  "covers": [
+   "function::min"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-min.html: \"Finds the smallest number for the specified field\"; two whole numbers that no double tells apart are two numbers, as the page of sort() has them (a number is read exactly where it fits 64 bits)",
+  "events": [
+   {
+    "fields": {
+     "n": "9007199254740993"
+    }
+   },
+   {
+    "fields": {
+     "n": "9007199254740992"
+    }
+   },
+   {
+    "fields": {
+     "n": "9007199254740994"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "lo": 9007199254740992
+   }
+  ]
+ },
+ {
   "name": "a list of functions in square brackets names its results by assignment",
   "query": "[min_response := min(responsetime), max_response := max(responsetime)]",
   "covers": [
