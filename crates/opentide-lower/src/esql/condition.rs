@@ -26,7 +26,8 @@ use super::fits::{
     can_read, cols_of, const_agrees, is_a_condition, keeps, order_holds, proved, read_at,
     seen_constant, seen_constant_of, seen_contradiction, seen_gone, seen_holds,
     seen_is_null_constant, seen_lone, seen_neutral, seen_null, seen_order, seen_plain, seen_read,
-    seen_same, seen_settled, seen_shares, seen_simplified, seen_with_true, seen_within, truth_of,
+    seen_same, seen_settled, seen_shares, seen_shares_with, seen_simplified, seen_tested,
+    seen_with_true, seen_within, truth_of,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning;
@@ -1047,30 +1048,75 @@ impl Lower<'_> {
     /// Whether a part of an `OR` tests a casing for one text and another part
     /// tests it for another: the engine makes one `IN` of the two
     /// (`CombineDisjunctions.java`), and computes the casing.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             r == seen_shares(self.text@, *part, parts@),
     )]
     fn shares(&self, part: &Expr, parts: &[Expr]) -> bool {
-        let Some((own, text)) = self.tested(part) else {
+        proof! { reveal(seen_shares); }
+        let Some((own, text)) = self.tested_of(part) else {
             return false;
         };
         if text.len() != 1 {
             return false;
         }
+        let mut found = false;
         let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= parts@.len(),
+                text.len() == 1,
+                seen_tested(self.text@, *part) matches Some((e, texts)) && e == *own && texts.len() == 1
+                    && texts[0] == text@[0]@,
+                found == exists|j: int| 0 <= j < i && #[trigger] seen_shares_with(self.text@, *own, text@[0]@, parts@[j]),
+            decreases parts@.len() - i,
+        ))]
         while i < parts.len() {
-            if let Some((other, texts)) = self.tested(&parts[i])
-                && same(self.text, own, other)
-                && has_other(&texts, &text[0])
-            {
-                return true;
+            if let Some((other, texts)) = self.tested_of(&parts[i]) {
+                {
+                    let alike = self.the_same(own, other);
+                    let has = has_other(&texts, text[0].as_str());
+                    proof! {
+                        let n = i as int;
+                        let said = text@[0]@;
+                        let kinds = (seen_tested(self.text@, parts@[n])->0).1;
+                        assert(kinds.len() == texts@.len());
+                        assert(has == exists|k: int| 0 <= k < kinds.len() && kinds[k] != said) by {
+                            if has {
+                                let k = choose|k: int| 0 <= k < texts@.len() && (#[trigger] texts@[k])@ != said;
+                                assert(kinds[k] == texts@[k]@);
+                            }
+                            if exists|k: int| 0 <= k < kinds.len() && kinds[k] != said {
+                                let k = choose|k: int| 0 <= k < kinds.len() && kinds[k] != said;
+                                assert(kinds[k] == texts@[k]@);
+                                assert(0 <= k < texts@.len() && texts@[k]@ != said);
+                            }
+                        }
+                        assert(seen_shares_with(self.text@, *own, said, parts@[n]) == (alike && has));
+                    }
+                    if alike && has {
+                        found = true;
+                    }
+                }
             }
             i += 1;
         }
-        false
+        found
+    }
+
+    /// What `tested` finds in a part of an `OR`.
+    // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Some((e, v)) => seen_tested(self.text@, *part) matches Some((x, texts)) && x == *e
+                    && texts.len() == v@.len() && forall|k: int| 0 <= k < v@.len() ==> texts[k] == (#[trigger] v@[k])@,
+                None => seen_tested(self.text@, *part) is None,
+            },
+    )]
+    fn tested_of<'e>(&self, part: &'e Expr) -> Option<(&'e Expr, Vec<String>)> {
+        self.tested(part)
     }
 
     /// What a part asks of an operand: it, the operator and the literal, read

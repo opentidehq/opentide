@@ -631,9 +631,29 @@ pub(super) uninterp spec fn seen_contradiction(
     parts: Seq<Expr>,
 ) -> bool;
 
-/// What `shares` says of a part of an `OR` with these parts: a function of the
-/// query's text, the part and the parts.
-pub(super) uninterp spec fn seen_shares(text: Text, part: Expr, parts: Seq<Expr>) -> bool;
+/// What `tested` finds in a part of an `OR`: the casing it tests for equality and
+/// the texts it tests it for. A function of the query's text and the part.
+pub(super) uninterp spec fn seen_tested(text: Text, part: Expr) -> Option<(Expr, Seq<Text>)>;
+
+/// Whether a part tests the casing `own` for a text other than `said`.
+pub(super) open spec fn seen_shares_with(text: Text, own: Expr, said: Text, part: Expr) -> bool {
+    match seen_tested(text, part) {
+        Some((other, others)) => seen_same(text, own, other) && exists|k: int|
+            0 <= k < others.len() && others[k] != said,
+        None => false,
+    }
+}
+
+/// What `shares` says of a part of an `OR` with these parts: it tests a casing for
+/// one text, and another part tests the same casing for another.
+#[verifier::opaque]
+pub(super) open spec fn seen_shares(text: Text, part: Expr, parts: Seq<Expr>) -> bool {
+    match seen_tested(text, part) {
+        Some((own, texts)) => texts.len() == 1 && exists|i: int|
+            0 <= i < parts.len() && #[trigger] seen_shares_with(text, own, texts[0], parts[i]),
+        None => false,
+    }
+}
 
 /// How one literal stands to another (`literal_order`): two texts, two numbers or
 /// two booleans, a text beside a boolean being one. A function of the query's
