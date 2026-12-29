@@ -51,6 +51,8 @@ use super::kind::{Kind, Side};
 use super::meaning::{self, Asked, open_name, other};
 use super::place::Lower;
 #[cfg(verus_keep_ghost)]
+use super::place::{hidden, lemma_same_named, same_named};
+#[cfg(verus_keep_ghost)]
 use super::shared::Shared;
 #[cfg(verus_keep_ghost)]
 use super::shared::inner;
@@ -132,7 +134,8 @@ pub open spec fn first_there(of: Seq<Value>) -> Value
 /// Whether a term has this value wherever this row is read, also where more values have
 /// a name than here.
 pub open spec fn throughout(w: World, of: Term, here: Scope, v: Value) -> bool {
-    forall|s: Scope| s.row == here.row ==> #[trigger] worth(w, of, s, v)
+    forall|s: Scope|
+        s.row == here.row && same_named(here.elements, s.elements) ==> #[trigger] worth(w, of, s, v)
 }
 
 /// Whether a term has, wherever this row is read, some value that arithmetic reads as
@@ -240,7 +243,14 @@ pub proof fn lemma_gives_throughout(
         throughout(w, r, here, v(q)),
         numbered(w, r, here, v(q)),
 {
-    assert forall|s: Scope| s.row == here.row implies #[trigger] worth(w, r, s, v(q)) by {
+    assert forall|s: Scope|
+        s.row == here.row && same_named(here.elements, s.elements) implies #[trigger] worth(
+        w,
+        r,
+        s,
+        v(q),
+    ) by {
+        lemma_same_named(q.elements, here.elements, s.elements);
         assert(lower.fits(q, w, s));
     }
     assert(throughout(w, r, here, v(q)) && same_number(v(q), v(q)));
@@ -1916,6 +1926,8 @@ proof fn lemma_two_shared(
 )
     requires
         left.name@ != right.name@,
+        hidden(left.name@),
+        hidden(right.name@),
         shares(w, left, a),
         shares(w, right, b),
         throughout(w, a, here, u),
@@ -1935,6 +1947,8 @@ proof fn lemma_two_shared(
     let inside = inner(right, outer, v);
     let other = inner(right, here, v);
     assert(outer.row == here.row && other.row == here.row);
+    assert(same_named(here.elements, outer.elements));
+    assert(same_named(here.elements, other.elements));
     assert(worth(w, a, here, u));
     assert(worth(w, b, outer, v));
     assert(worth(w, a, other, u));
@@ -2057,7 +2071,7 @@ impl Lower<'_, '_> {
         ensures
             forall|w: World, here: Scope| #[trigger] worth(w, r, here, Value::Str(of@)),
     )]
-    fn plain_text(&self, of: &str, at: ByteSpan) -> Term {
+    pub(super) fn plain_text(&self, of: &str, at: ByteSpan) -> Term {
         let made = Term::text(of);
         proof_decl! { let ghost first = made; }
         let r = term(self.s, made, at);
@@ -2162,6 +2176,42 @@ impl Lower<'_, '_> {
         r
     }
 
+    /// Whether the type of a value is `int` or `real`.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, here: Scope, v: Value| #[trigger] worth(w, of, here, v) ==> true_when(w, r, here, v is Int || v is Real),
+    )]
+    pub(super) fn typed_number(&self, of: Term, at: ByteSpan) -> Predicate {
+        proof_decl! { let ghost given = of; }
+        let args = vec![of];
+        proof_decl! { let ghost asked = args@; }
+        let call = Term::call("type_of", args);
+        proof_decl! { let ghost made_as = call; }
+        let read = term(self.s, call, at);
+        proof! {
+            assert(by_name(read, "type_of"@, asked)) by {
+                assert forall|x: means::Term| #[trigger] says_term(read.formal(), x) implies says_term(made_as.formal(), x) by {}
+            }
+        }
+        let kinds = vec![self.plain_text("int", at), self.plain_text("real", at)];
+        proof_decl! { let ghost words = kinds@; }
+        let test = Predicate::test(read, Op::Eq(None), kinds, Truth::False);
+        proof_decl! { let ghost tested = test; }
+        let r = put(self.s, test, at);
+        proof! {
+            assert forall|w: World, here: Scope, v: Value| #[trigger] worth(w, given, here, v) implies true_when(w, r, here, v is Int || v is Real) by {
+                lemma_type_of(w, read, asked, here, v);
+                let words_are = seq![Value::Str("int"@), Value::Str("real"@)];
+                lemma_is_one_of(w, tested, read, words, here, type_said(v), words_are);
+                lemma_typed_number(v);
+                assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, here, v is Int || v is Real) by {
+                    assert(says(tested.formal(), p));
+                }
+            }
+        }
+        r
+    }
+
     /// `NaN` where there is nothing.
     #[verus_spec(r =>
         ensures
@@ -2180,6 +2230,27 @@ impl Lower<'_, '_> {
     pub fn or_word(&self, of: Term, word: &str, at: ByteSpan) -> Term {
         proof_decl! { let ghost given = of; }
         let text = self.plain_text(word, at);
+        proof_decl! { let ghost other = text; }
+        let r = self.or_value(of, text, at);
+        proof! {
+            assert forall|w: World, here: Scope, v: Value| #[trigger] worth(w, given, here, v)
+                implies worth(w, r, here, if v is Missing { Value::Str(word@) } else { v }) by {
+                assert(worth(w, other, here, Value::Str(word@)));
+            }
+        }
+        r
+    }
+
+    /// Another value where there is nothing.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, here: Scope, v: Value, u: Value|
+                #![trigger worth(w, of, here, v), worth(w, text, here, u)]
+                worth(w, of, here, v) && worth(w, text, here, u) && !(u is Missing)
+                    ==> worth(w, r, here, if v is Missing { u } else { v }),
+    )]
+    pub(super) fn or_value(&self, of: Term, text: Term, at: ByteSpan) -> Term {
+        proof_decl! { let ghost (given, other) = (of, text); }
         let args = vec![of, text];
         proof_decl! { let ghost asked = args@; }
         let made = Term::call("coalesce", args);
@@ -2191,15 +2262,17 @@ impl Lower<'_, '_> {
                 assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies says_term(first.formal(), x) by {}
             }
             lemma_named(r, "coalesce"@, asked);
-            assert forall|w: World, here: Scope, v: Value| #[trigger] worth(w, given, here, v)
-                implies worth(w, r, here, if v is Missing { Value::Str(word@) } else { v }) by {
-                let values = seq![v, Value::Str(word@)];
-                let gets = if v is Missing { Value::Str(word@) } else { v };
+            assert forall|w: World, here: Scope, v: Value, u: Value|
+                #![trigger worth(w, given, here, v), worth(w, other, here, u)]
+                worth(w, given, here, v) && worth(w, other, here, u) && !(u is Missing)
+                implies worth(w, r, here, if v is Missing { u } else { v }) by {
+                let values = seq![v, u];
+                let gets = if v is Missing { u } else { v };
                 lemma_coalesce(w.env, values);
                 reveal_with_fuel(first_there, 3);
-                assert(values.skip(1) =~= seq![Value::Str(word@)]);
+                assert(values.skip(1) =~= seq![u]);
                 assert(first_there(values) == gets);
-                assert(asked =~= seq![given, text]);
+                assert(asked =~= seq![given, other]);
                 lemma_call_worth(w, r, means::Function::Coalesce { empty: means::Choice::Set(false) }, asked, here, values, gets);
             }
         }
@@ -2434,7 +2507,8 @@ impl Lower<'_, '_> {
                 lemma_operand_alike(kb.kind, vb, v);
                 lemma_applied_alike(q, j, op, k, m, n);
                 let made = applied(q, m, op, n);
-                assert forall|s: Scope| s.row == here.row implies #[trigger] worth(w, r, s, made) by {
+                assert forall|s: Scope| s.row == here.row && same_named(here.elements, s.elements) implies #[trigger] worth(w, r, s, made) by {
+                    lemma_same_named(q.elements, here.elements, s.elements);
                     assert(self.fits(q, w, s));
                     assert(worth(w, x, s, ua));
                     assert(worth(w, y, s, vb));
@@ -2903,10 +2977,10 @@ impl Lower<'_, '_> {
                 self.fits(q, w, here) && throughout(w, x, here, u) && throughout(w, y, here, v)
                     implies worth(w, r, here, meaning::math(q, ka, u, Math::Over, kb, v)) by {
                 let (m, n) = (meaning::operand(ka.kind, u), meaning::operand(kb.kind, v));
-                assert forall|s: Scope| s.row == here.row implies #[trigger] worth(w, c, s, m) by {
+                assert forall|s: Scope| s.row == here.row && same_named(here.elements, s.elements) implies #[trigger] worth(w, c, s, m) by {
                     assert(worth(w, x, s, u));
                 }
-                assert forall|s: Scope| s.row == here.row implies #[trigger] worth(w, d, s, n) by {
+                assert forall|s: Scope| s.row == here.row && same_named(here.elements, s.elements) implies #[trigger] worth(w, d, s, n) by {
                     assert(worth(w, y, s, v));
                 }
                 assert(throughout(w, c, here, m));
@@ -3049,6 +3123,31 @@ impl Lower<'_, '_> {
                 assert(forall|i: int| 0 <= i < values.len() ==> scalar(#[trigger] values[i]));
                 assert(true_when(w, r, here, unmet(v, values)));
                 lemma_none_of(empty, nan, v, values);
+            }
+        }
+        r
+    }
+
+    /// Whether a value is there and is not `NaN`, which is equal to nothing.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, here: Scope, v: Value| #[trigger] worth(w, of, here, v) ==> true_when(w, r, here, meaning::compares(true, v)),
+    )]
+    pub fn is_no_nan(&self, of: Term, at: ByteSpan) -> Predicate {
+        proof_decl! { let ghost tested = of; }
+        let word = vec![self.plain_text(NAN, at)];
+        proof_decl! { let ghost given = word@; }
+        let r = self.lacks(of, word, at);
+        proof! {
+            assert forall|w: World, here: Scope, v: Value| #[trigger] worth(w, tested, here, v) implies true_when(w, r, here, meaning::compares(true, v)) by {
+                let values = seq![Value::Str("NaN"@)];
+                assert(worth(w, given[0], here, values[0]));
+                assert(all_worth(w, given, here, values));
+                assert(forall|i: int| 0 <= i < values.len() ==> scalar(#[trigger] values[i]));
+                assert(true_when(w, r, here, unmet(v, values)));
+                assert(unmet(v, values) == meaning::compares(true, v)) by {
+                    assert(values[0] == Value::Str("NaN"@));
+                }
             }
         }
         r

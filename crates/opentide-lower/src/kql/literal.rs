@@ -63,7 +63,8 @@ fn number(written: &str) -> Option<(Constant, Type)> {
 /// whole number, `0.5`, `.5` and `5e-1` one with a fraction. `4625.0` and `4625e0`
 /// find a `real` and no whole number, which one test of the row can't tell apart,
 /// so they are none.
-// unproved(pending #5243)
+// unproved(library): it parses a text with std's readers, which Verus does not specify.
+// Trusted: claims nothing.
 #[verus_verify(external_body)]
 pub(super) fn searched(text: &str) -> Option<Constant> {
     let text = text.trim_matches(|c: char| c.is_ascii_whitespace());
@@ -310,6 +311,30 @@ mod tests {
             (r#""\\d+""#, "\\d+"),
         ] {
             assert_eq!(string_token_value(written), value, "{written}");
+        }
+    }
+
+    #[test]
+    fn a_search_reads_a_text_as_the_number_kusto_finds() {
+        for (text, whole) in [
+            ("4625", 4625),
+            ("+4625", 4625),
+            ("04625", 4625),
+            ("0x1211", 0x1211),
+        ] {
+            assert!(
+                matches!(searched(text), Some(Constant::Int(n)) if n == whole),
+                "{text}"
+            );
+        }
+        for (text, real) in [("0.5", 0.5), (".5", 0.5), ("5e-1", 0.5)] {
+            assert!(
+                matches!(searched(text), Some(Constant::Real(x)) if x.to_bits() == f64::to_bits(real)),
+                "{text}"
+            );
+        }
+        for text in ["4625.0", "4625e0", "abc", "", "-", "1e999"] {
+            assert!(searched(text).is_none(), "{text}");
         }
     }
 
