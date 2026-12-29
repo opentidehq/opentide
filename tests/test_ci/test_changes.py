@@ -856,6 +856,61 @@ def test_the_workspaces_proofs_are_each_in_one_job(monkeypatch: pytest.MonkeyPat
     assert not any(set(slowest) <= set(shard) for shard in shards)
 
 
+#: What a proof job may take by the plan's reckoning: the 30-minute limit of ci.yml's `verify`,
+#: less 8 minutes. A job spends 1 to 2 minutes besides proving (checking out, restoring Verus and
+#: the build, compiling the driver and the crates' code), and a crate's time varies by a third
+#: from run to run (opentide-mir: 425 to 793 s at the same solver work).
+PROOF_JOB_SECONDS = 1320.0
+
+
+def test_the_proof_table_names_every_verified_crate_and_no_other() -> None:
+    """A crate the table does not name takes the default, and one it names no longer does not
+    belong in it (xtask/verus.toml lists the crates)."""
+    assert set(TIMES) == set(PINNED)
+
+
+def test_the_slowest_crate_proves_alone_in_a_job_of_its_own(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The slowest crate is a shard by itself where it takes more than the others' target: a
+    tenth over its own time was room for a second crate, and a job of 22 minutes became 30."""
+    seconds = {"big": 1200.0, "a": 400.0, "b": 300.0, "c": 200.0, "d": 100.0}
+    monkeypatch.setattr(changes, "VERIFIED", tuple(seconds))
+    monkeypatch.setattr(changes, "PROOF_SECONDS", seconds)
+    shards = changes.proof_shards(seconds)
+    assert ["big"] in shards
+    assert sorted(c for shard in shards for c in shard) == sorted(seconds)
+    # The crates beside it are in as few jobs as hold them in its time.
+    assert len(shards) == 2
+    assert max(changes.proof_time([seconds[c] for c in shard]) for shard in shards) == 1200.0
+    # No room for another beside it, though one proves in a tenth of its time: the two would take
+    # 1075 s, and a tenth over the slowest was allowed once.
+    seconds = {"big": 1000.0, "small": 150.0}
+    monkeypatch.setattr(changes, "VERIFIED", tuple(seconds))
+    monkeypatch.setattr(changes, "PROOF_SECONDS", seconds)
+    assert changes.proof_shards(seconds) == [["big"], ["small"]]
+
+
+@pytest.mark.parametrize("growth", [0.0, 200.0, 400.0])
+def test_no_proof_job_of_the_workspace_passes_its_time_while_the_language_proofs_land(
+    monkeypatch: pytest.MonkeyPatch, growth: float
+) -> None:
+    """The real pin and times (#5769, #5717 hit the limit when the table said that
+    `opentide-lower` took 69 s: it took 885 s, in a job with 19 other crates). `opentide-lower`
+    grows by 200 to 400 s as the language proofs of the open pull requests land. Its job stays
+    its own, and none takes more than a proof job may.
+    When this fails, the table has grown past what one job holds: split the crate's proof
+    (verify its modules in two jobs) before raising PROOF_JOB_SECONDS."""
+    seconds = {**TIMES, "opentide-lower": TIMES["opentide-lower"] + growth}
+    monkeypatch.setattr(changes, "VERIFIED", PINNED)
+    monkeypatch.setattr(changes, "PROOF_SECONDS", seconds)
+    shards = changes.proof_shards(PINNED)
+    assert ["opentide-lower"] in shards
+    times = [changes.proof_time([seconds[c] for c in shard]) for shard in shards]
+    assert max(times) == seconds["opentide-lower"]
+    assert max(times) <= PROOF_JOB_SECONDS
+
+
 def test_a_release_pull_request_proves_every_verified_crate(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
