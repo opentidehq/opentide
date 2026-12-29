@@ -17774,5 +17774,112 @@
   "ids": [
    "a"
   ]
+ },
+ {
+  "name": "a time function of what is no whole number of milliseconds is the vendor's",
+  "query": "y := time:hour(field=t, timezone=UTC) | table([t, y])",
+  "covers": [
+   "function::time:hour"
+  ],
+  "says": "hand",
+  "source": "our reading: https://library.humio.com/crowdstrike-query-language/functions-time-hour.html says the field holds a timestamp and no page says what a text or a fraction of a millisecond is, so the module has the vendor's answer for it; a time before 1970 counts down (1969-12-31T23:59:59.999Z)",
+  "events": [
+   {
+    "fields": {
+     "t": "1756284711312"
+    }
+   },
+   {
+    "fields": {
+     "t": "-1"
+    }
+   },
+   {
+    "fields": {
+     "t": "abc"
+    }
+   },
+   {
+    "fields": {
+     "t": "1756284711312.5"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "time:hour": {
+     "else": "?"
+    }
+   }
+  },
+  "rows": [
+   {
+    "t": "1756284711312",
+    "y": 8
+   },
+   {
+    "t": "-1",
+    "y": 23
+   },
+   {
+    "t": "abc",
+    "y": "?"
+   },
+   {
+    "t": "1756284711312.5",
+    "y": "?"
+   },
+   {
+    "y": "?"
+   }
+  ]
+ },
+ {
+  "name": "a time function of an event with a field @timezone is the vendor's, but dayOfMonth reads none",
+  "query": "y := time:hour(field=t) | d := time:dayOfMonth(field=t) | table([y, d])",
+  "covers": [
+   "function::time:hour",
+   "function::time:dayOfMonth"
+  ],
+  "says": "hand",
+  "source": "our reading: https://library.humio.com/crowdstrike-query-language/functions-time-hour.html gives timezoneField the default @timezone, so an event that has the field names the zone, which only the vendor reads; time:dayOfMonth has no such parameter (functions-time-dayofmonth.html), so it uses the query's zone",
+  "events": [
+   {
+    "fields": {
+     "t": "1756284711312"
+    }
+   },
+   {
+    "fields": {
+     "t": "1756284711312",
+     "@timezone": "+05:00"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:time_zone": {
+     "value": "UTC"
+    }
+   },
+   "boxes": {
+    "time:hour": {
+     "else": "?"
+    }
+   }
+  },
+  "rows": [
+   {
+    "y": 8,
+    "d": 27
+   },
+   {
+    "y": "?",
+    "d": 27
+   }
+  ]
  }
 ]

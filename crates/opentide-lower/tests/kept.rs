@@ -572,6 +572,61 @@ fn a_cql_value_with_a_name_for_a_column_is_a_box() {
     }
 }
 
+/// The part of a time that `time:hour()` and its like give is computed where the zone is the
+/// query's or the `timezone` the call writes as a zone. Where the call names a
+/// `timezoneField`, writes no literal or no zone, or the event has the field `@timezone` (the
+/// default of `timezoneField`, which `time:dayOfMonth()` has not), the vendor reads the zone:
+/// the call is a box (functions-time-hour, #5245).
+#[test]
+fn a_zone_that_only_the_vendor_reads_makes_a_time_function_a_box() {
+    for (query, name) in [
+        ("x := time:hour(timezoneField=z)", "time:hour"),
+        ("x := time:hour(timezoneField=z, timezone=CDT)", "time:hour"),
+        ("x := time:hour(timezone=CDT)", "time:hour"),
+        ("x := time:minute(timezone=?z)", "time:minute"),
+        ("x := time:dayOfMonth(timezoneField=z)", "time:dayOfMonth"),
+    ] {
+        let lowered = lower("cql", query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        let module = lowered.module.write();
+        assert!(
+            module.contains(&format!(r#""box":"{name}""#)),
+            "{query}: {module}"
+        );
+        assert!(
+            !module.contains(r#""call":"date_part""#),
+            "{query}: {module}"
+        );
+    }
+    // Where `timezone` is a zone it gives the part, whatever `timezoneField` says: the page
+    // ignores that then.
+    let module = lower("cql", "x := time:hour(timezone=UTC, timezoneField=z)")
+        .module
+        .write();
+    assert!(module.contains(r#""call":"date_part""#), "{module}");
+    // The query's zone is read unless the event has a field `@timezone`, which names another;
+    // `time:dayOfMonth()` has no such default.
+    let hour = lower("cql", "x := time:hour()").module.write();
+    assert!(hour.contains(r#""call":"date_part""#), "{hour}");
+    assert!(hour.contains("@timezone"), "{hour}");
+    let day = lower("cql", "x := time:dayOfMonth()").module.write();
+    assert!(day.contains(r#""call":"date_part""#), "{day}");
+    assert!(!day.contains("@timezone"), "{day}");
+}
+
+/// `now()`, `start()` and `end()` are the whole milliseconds below the time, as
+/// the meaning says: a time before 1970 counts down (#5245).
+#[test]
+fn the_window_of_a_run_is_counted_in_milliseconds_rounded_down() {
+    for query in ["x := now()", "x := start()", "x := end()"] {
+        let module = lower("cql", query).module.write();
+        assert!(
+            module.contains(r#""to":"int","unit":"1ms","fraction":"floor""#),
+            "{query}: {module}"
+        );
+    }
+}
+
 /// Elasticsearch refuses `null` beside a condition. The query is no box as a
 /// whole: the part is in a box, or said to be left out.
 #[test]

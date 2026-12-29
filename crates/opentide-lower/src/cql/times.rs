@@ -29,9 +29,9 @@ use crate::told::{there, true_when, worth};
 use crate::words::{DatePart, Fraction, Kind, Truth};
 
 use super::expr::Ty;
+use super::given::{Named, field_in};
 #[cfg(verus_keep_ghost)]
 use super::given::{as_field, lemma_argument};
-use super::given::{Named, field_in};
 #[cfg(verus_keep_ghost)]
 use super::meaning::times::{
     TimePart, nanos_of, part_of, part_value, query_zone, time_given, time_millis,
@@ -367,7 +367,11 @@ impl Lowerer<'_> {
     fn now_value(&self, cols: &Columns, at: ByteSpan) -> Term {
         let now = Term::now();
         proof_decl! { let ghost run = now; }
-        let r = term(&self.s, count(now, Duration(1_000_000), Fraction::Floor), at);
+        let r = term(
+            &self.s,
+            count(now, Duration(1_000_000), Fraction::Floor),
+            at,
+        );
         proof! {
             assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) implies
                 worth(w, r, s, millis(Value::Time(q.now))) by {
@@ -392,7 +396,11 @@ impl Lowerer<'_> {
     fn edge_value(&self, start: bool, cols: &Columns, at: ByteSpan) -> Term {
         let edge = Term::edge(start);
         proof_decl! { let ghost run = edge; }
-        let r = term(&self.s, count(edge, Duration(1_000_000), Fraction::Floor), at);
+        let r = term(
+            &self.s,
+            count(edge, Duration(1_000_000), Fraction::Floor),
+            at,
+        );
         proof! {
             assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) implies
                 worth(w, r, s, window_value(if start { q.start } else { q.end })) by {
@@ -405,6 +413,11 @@ impl Lowerer<'_> {
     }
 
     /// The zone that a call writes, and whether it is the query's, which the module leaves open.
+    #[expect(
+        clippy::question_mark,
+        clippy::manual_map,
+        reason = "Verus has no `?` and no closure of this kind"
+    )]
     #[verus_spec(r =>
         ensures
             r is None <==> zone_written(args_of(*call)) is None,
@@ -472,6 +485,10 @@ impl Lowerer<'_> {
     }
 
     /// `time:year()` and the functions like it: a part of the time that a field holds.
+    #[expect(
+        clippy::match_like_matches_macro,
+        reason = "Verus has no `matches!` in code that it runs"
+    )]
     #[verus_spec(r =>
         ensures
             forall|q: Asked, w: World, s: Scope, v0: Value|

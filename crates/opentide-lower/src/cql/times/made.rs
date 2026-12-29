@@ -26,7 +26,9 @@ use opentide_semantics::words::{DatePart, Fraction, Kind};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::called::{lemma_arguments_give, lemma_call_gives, lemma_called, lemma_calls, lemma_option};
+use crate::called::{
+    lemma_arguments_give, lemma_call_gives, lemma_called, lemma_calls, lemma_option,
+};
 #[cfg(verus_keep_ghost)]
 use crate::form::{Term, Unknown, Value as _};
 #[cfg(verus_keep_ghost)]
@@ -39,9 +41,9 @@ use super::super::meaning::millis;
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::open_name;
 #[cfg(verus_keep_ghost)]
-use super::super::meaning::values::window_value;
-#[cfg(verus_keep_ghost)]
 use super::super::meaning::times::{nanos_of, part_value};
+#[cfg(verus_keep_ghost)]
+use super::super::meaning::values::window_value;
 
 /// The names of keys and functions, letter by letter.
 #[cfg(verus_keep_ghost)]
