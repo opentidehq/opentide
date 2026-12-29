@@ -1504,6 +1504,37 @@ fn select_reads_an_entity_and_a_detection() {
     assert_eq!(reads_of(&module, "$whole.detection.rule_name"), 1);
 }
 
+/// What reads a field of the entity below a repeated one reads the column of
+/// the fields down to that repeated one, and the entity graph is asked for that
+/// column and no other.
+#[test]
+fn a_list_below_a_repeated_field_of_the_graph_asks_for_the_column_it_reads() {
+    for (query, read) in [
+        (
+            "arrays.length($g.graph.entity.labels.key) = 1",
+            "entity.labels",
+        ),
+        ("any $g.graph.entity.labels.key = \"x\"", "entity.labels"),
+        ("arrays.length($g.graph.entity.ip) = 1", "entity.ip"),
+        // An index ends the fields that are read as a column.
+        (
+            "arrays.length($g.graph.entity.labels[0].key) = 1",
+            "entity.labels",
+        ),
+    ] {
+        let module = module_of(query);
+        let columns = having(&module, "columns");
+        let graph: Vec<&str> = columns[0]["columns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|name| !name.starts_with("metadata."))
+            .collect();
+        assert_eq!(graph, [read], "{query}: {module}");
+    }
+}
+
 /// A sort that is left out reads nothing: a repeated field read for it would
 /// be a row for each of its values.
 #[test]

@@ -11,6 +11,8 @@ use opentide_semantics::value::Text;
 use opentide_yaral::reading::Path;
 use vstd::prelude::*;
 
+pub(super) mod unique;
+
 #[cfg(verus_keep_ghost)]
 use super::fields::{Raw, Step};
 #[cfg(verus_keep_ghost)]

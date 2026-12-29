@@ -6,7 +6,6 @@
 use opentide_yaral::reading::{Call, Kind, Part};
 
 use super::aggs::AGGREGATES;
-use super::compare::one_of_reference;
 use super::expr::is_literal;
 use super::fields::Source;
 use super::kinds::put_case;
@@ -209,9 +208,6 @@ impl Lowering<'_, '_> {
             return None;
         }
         let column = one.values_below(self.profile, &path, place)?;
-        if one.source == Source::Graph {
-            one.table.insert(one_of_reference(&path));
-        }
         Some(
             self.named(input, &column, ctx)
                 .at(place, self.session.via()),

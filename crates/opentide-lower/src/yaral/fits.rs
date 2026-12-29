@@ -24,13 +24,19 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::fields::{Input, Raw, Source};
 #[cfg(verus_keep_ghost)]
-use super::meaning::asked::{Asked, From, Root};
+use super::meaning::asked::{Asked, From, Root, Seen, Step, Typing};
 #[cfg(verus_keep_ghost)]
 use super::meaning::fields::{
-    column_value, field_value, looked, prefix, record, seen, step_of, whole,
+    column_value, field_value, in_copy, list_at, looked, or_zero, own_column, prefix, read_at,
+    record, root_of, rootless, seconds_of, seen, start, step_of, steps_of, typed_after, whole,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::held;
+#[cfg(verus_keep_ghost)]
+use super::spelled::unique::{
+    lemma_spelled_not_dollar, lemma_spelled_unique, lemma_walked_text, lemma_walked_view,
+    reader_name, reader_steps, spelled,
+};
 #[cfg(verus_keep_ghost)]
 use super::spelled::{
     Said, below_root, ends_repeated, own_name, read_name, walked, without_graph, written_as,
@@ -168,6 +174,54 @@ pub(super) open spec fn is_bound_of(l: Lowering, source: Source, written: Text) 
         && stage.window is Some
 }
 
+/// What a path is worth in a column that is read as `steps` say: the list of
+/// its repeated field where the column is the whole list, else its value.
+pub(super) open spec fn path_value(q: Asked, path: Path, all: bool, steps: Seq<Said>) -> Value {
+    if all && ends_repeated(steps) {
+        Value::List(whole(q, path))
+    } else {
+        field_value(q, path)
+    }
+}
+
+/// The steps of a path are those that the reader makes: a name is of letters,
+/// digits and `_`, so it holds no dot and no bracket.
+pub(super) open spec fn reader_path(path: Path) -> bool {
+    reader_steps(steps_of(path))
+}
+
+/// The source that the paths of a variable are read from where they name none.
+pub(super) open spec fn own_root(source: Source) -> Root {
+    source_root(source, Seq::empty())
+}
+
+/// Whether a path names no source other than its variable's own, as `$g.graph.x`
+/// does of an entity and `$e.udm.x` of an event.
+pub(super) open spec fn rooted(l: Lowering, path: Path) -> bool {
+    input_of(l, path.of@) matches Some(i) ==> (prefix(steps_of(path)) matches Some(root) ==> root
+        == own_root(l.inputs@[i].source))
+}
+
+/// Whether the lowering leaves the steps behind the source's name as they are:
+/// it takes a `graph.` away from an entity's path once more.
+pub(super) open spec fn unstripped(l: Lowering, path: Path) -> bool {
+    input_of(l, path.of@) matches Some(i) ==> (path.of@.len() == 0 || without_graph(
+        l.inputs@[i].source is Graph,
+        below_root(path.steps@),
+    ) == below_root(path.steps@))
+}
+
+/// The paths that `fits` speaks of: those that the reader makes, that name no
+/// source of their own, and whose steps the lowering keeps. Two of them that
+/// one column serves have one value (`lemma_one_column_one_value`), which no
+/// path outside this has: `$e.principal.hostname` and a path of the one name
+/// `principal.hostname` share a column and not a zero value.
+pub(super) open spec fn plain(l: Lowering, path: Path) -> bool {
+    &&& reader_path(path)
+    &&& rooted(l, path)
+    &&& unstripped(l, path)
+}
+
 /// Whether the row has the value of one path, where an input has its column;
 /// of a column read whole, the list.
 pub(super) open spec fn path_fits(
@@ -179,7 +233,7 @@ pub(super) open spec fn path_fits(
     path: Path,
     all: bool,
 ) -> bool {
-    match located(l, path) {
+    plain(l, path) ==> (match located(l, path) {
         Some((i, steps)) => {
             let source = l.inputs@[i].source;
             let name = read_name(steps, all);
@@ -188,15 +242,11 @@ pub(super) open spec fn path_fits(
                 w,
                 read_term(l, i, name, ctx),
                 at,
-                if all && ends_repeated(steps) {
-                    Value::List(whole(q, path))
-                } else {
-                    field_value(q, path)
-                },
+                path_value(q, path, all, steps),
             )
         },
         None => true,
-    }
+    })
 }
 
 /// The same of a stage's column. A bound of its window is a time, of which the
@@ -209,7 +259,7 @@ pub(super) open spec fn stage_fits(
     at: Scope,
     path: Path,
 ) -> bool {
-    match located(l, path) {
+    plain(l, path) ==> (match located(l, path) {
         Some((i, steps)) => {
             let source = l.inputs@[i].source;
             let name = written_as(steps);
@@ -224,7 +274,7 @@ pub(super) open spec fn stage_fits(
             }
         },
         None => true,
-    }
+    })
 }
 
 /// Whether the row has, under the names that `ctx` reads, the value of every
@@ -439,6 +489,7 @@ pub(super) proof fn lemma_fits_fewer(
     assert forall|path: Path, all: bool| #[trigger] path_fits(was, ctx, q, w, at, path, all) by {
         assert(path_fits(is, ctx, q, w, at, path, all));
         lemma_same_located(was, is, path);
+        lemma_same_plain(was, is, path);
         assert(input_of(was, path.of@) == input_of(is, path.of@));
         if let Some((i, steps)) = located(was, path) {
             assert(input_grows(was.inputs@[i], is.inputs@[i]));
@@ -449,6 +500,7 @@ pub(super) proof fn lemma_fits_fewer(
     assert forall|path: Path| #[trigger] stage_fits(was, ctx, q, w, at, path) by {
         assert(stage_fits(is, ctx, q, w, at, path));
         lemma_same_located(was, is, path);
+        lemma_same_plain(was, is, path);
         assert(input_of(was, path.of@) == input_of(is, path.of@));
         if let Some((i, steps)) = located(was, path) {
             assert(input_grows(was.inputs@[i], is.inputs@[i]));
@@ -513,6 +565,282 @@ pub(super) proof fn lemma_fits_fewer(
             assert(read_term(was, i, "$ph."@ + name, ctx) == read_term(is, i, "$ph."@ + name, ctx));
         }
     }
+}
+
+/// The input that a variable is found at has that variable.
+pub(super) proof fn lemma_input_named(l: Lowering, variable: Text)
+    ensures
+        input_of(l, variable) matches Some(i) ==> 0 <= i < l.inputs@.len() && l.inputs@[i].var@
+            == variable,
+{
+    lemma_input_named_from(l.inputs@, variable, 0);
+}
+
+/// The same behind a place.
+proof fn lemma_input_named_from(inputs: Seq<Input>, variable: Text, from: int)
+    ensures
+        input_from(inputs, variable, from) matches Some(i) ==> 0 <= i < inputs.len()
+            && inputs[i].var@ == variable,
+    decreases inputs.len() - from,
+{
+    if 0 <= from < inputs.len() {
+        lemma_input_named_from(inputs, variable, from + 1);
+    }
+}
+
+/// A path is plain in a lowering that has grown where it was.
+pub(super) proof fn lemma_same_plain(was: Lowering, is: Lowering, path: Path)
+    requires
+        grows(was, is),
+    ensures
+        plain(is, path) == plain(was, path),
+{
+    assert forall|i: int| 0 <= i < was.inputs@.len() implies (#[trigger] is.inputs@[i]).var
+        == was.inputs@[i].var by {
+        assert(input_grows(was.inputs@[i], is.inputs@[i]));
+    }
+    lemma_same_input(was.inputs@, is.inputs@, path.of@, 0);
+    if let Some(i) = input_of(was, path.of@) {
+        assert(input_grows(was.inputs@[i], is.inputs@[i]));
+    }
+}
+
+/// What the steps of a path are worth where the source names the column itself:
+/// the event's id and time, in the steps behind the source's name.
+pub(super) open spec fn own_under(from: From, root: Root, under: Seq<Step>) -> Option<Text> {
+    if from is Events && root is Udm && under.len() == 2 && under[0] == Step::Name("metadata"@) {
+        if under[1] == Step::Name("id"@) {
+            Some("$id"@)
+        } else if under[1] == Step::Name("event_timestamp"@) {
+            Some("$time"@)
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
+/// What a path reads, as the event of its variable, the source it is read in and
+/// the steps behind the source's name give it (`field_value` of a path that is
+/// no stage's column).
+pub(super) open spec fn value_under(q: Asked, of: Seen, root: Root, under: Seq<Step>) -> Value {
+    match own_under(of.from, root, under) {
+        Some(name) => or_zero(q, typed_after(start(root), under), looked(record(of), name)),
+        None => if under.len() > 1 && under.last() == Step::Name("seconds"@) && typed_after(
+            start(root),
+            under.drop_last(),
+        ) == Typing::Message("google.protobuf.Timestamp"@) {
+            match own_under(of.from, root, under.drop_last()) {
+                Some(name) => seconds_of(looked(record(of), name)),
+                None => {
+                    let raw = in_copy(
+                        of.copy,
+                        start(root),
+                        record(of),
+                        Seq::empty(),
+                        Seq::empty(),
+                        under,
+                    );
+                    if !(raw is Missing) {
+                        raw
+                    } else {
+                        seconds_of(read_at(q, of, root, under.drop_last()))
+                    }
+                },
+            }
+        } else {
+            read_at(q, of, root, under)
+        },
+    }
+}
+
+/// Without its last step the steps have the source and the steps below it that
+/// the whole has, less the last.
+proof fn lemma_drop_last_root(from: From, steps: Seq<Step>)
+    requires
+        rootless(steps).len() > 1,
+    ensures
+        root_of(from, steps.drop_last()) == root_of(from, steps),
+        rootless(steps.drop_last()) == rootless(steps).drop_last(),
+{
+    let dl = steps.drop_last();
+    assert(steps.len() > 1);
+    if prefix(steps) is Some {
+        assert(steps.len() > 2);
+        assert(dl[0] == steps[0]);
+        assert(prefix(dl) == prefix(steps));
+        assert(rootless(dl) =~= rootless(steps).drop_last());
+    } else {
+        if dl.len() > 1 {
+            assert(dl[0] == steps[0]);
+            assert(prefix(dl) == prefix(steps));
+        }
+        assert(prefix(dl) is None);
+        assert(rootless(dl) =~= rootless(steps).drop_last());
+    }
+}
+
+/// The value of a path that is no stage's, and its list, are the ones that
+/// `value_under` and `list_at` give for its source and the steps behind it.
+pub(super) proof fn lemma_value_under(q: Asked, path: Path)
+    requires
+        !(seen(q, path.of@).from is Stage),
+    ensures
+        field_value(q, path) == value_under(
+            q,
+            seen(q, path.of@),
+            root_of(seen(q, path.of@).from, steps_of(path)),
+            rootless(steps_of(path)),
+        ),
+        whole(q, path) == list_at(
+            q,
+            seen(q, path.of@),
+            root_of(seen(q, path.of@).from, steps_of(path)),
+            rootless(steps_of(path)),
+        ),
+{
+    let of = seen(q, path.of@);
+    let steps = steps_of(path);
+    let root = root_of(of.from, steps);
+    let under = rootless(steps);
+    assert(own_column(of.from, steps) == own_under(of.from, root, under));
+    if under.len() > 1 {
+        lemma_drop_last_root(of.from, steps);
+        assert(own_column(of.from, steps.drop_last()) == own_under(
+            of.from,
+            root,
+            under.drop_last(),
+        ));
+    }
+}
+
+/// The rest of a path's steps is read by the reader too.
+proof fn lemma_reader_rootless(steps: Seq<Step>)
+    requires
+        reader_steps(steps),
+    ensures
+        reader_steps(rootless(steps)),
+{
+    if prefix(steps) is Some {
+        assert forall|i: int| 0 <= i < rootless(steps).len() implies (#[trigger] rootless(
+            steps,
+        )[i] matches Step::Name(name) ==> reader_name(name)) by {
+            assert(rootless(steps)[i] == steps[i + 1]);
+        }
+    }
+}
+
+/// A column that two paths of one variable share has one value, where each is
+/// plain and the column is read as each says: each of them is worth the same.
+pub(super) proof fn lemma_one_column_one_value(
+    l: Lowering,
+    q: Asked,
+    p: Path,
+    r: Path,
+    all_p: bool,
+    all_r: bool,
+    i: int,
+    sp: Seq<Said>,
+    sr: Seq<Said>,
+)
+    requires
+        0 <= i < l.inputs@.len(),
+        plain(l, p),
+        plain(l, r),
+        located(l, p) == Some((i, sp)),
+        located(l, r) == Some((i, sr)),
+        !(l.inputs@[i].source is Stage),
+        comes_from(l.inputs@[i].source, seen(q, l.inputs@[i].var@).from),
+        read_name(sp, all_p) == read_name(sr, all_r),
+    ensures
+        path_value(q, p, all_p, sp) == path_value(q, r, all_r, sr),
+{
+    let source = l.inputs@[i].source;
+    assert(input_of(l, p.of@) == Some(i));
+    assert(input_of(l, r.of@) == Some(i));
+    lemma_input_named(l, p.of@);
+    lemma_input_named(l, r.of@);
+    let ps = steps_of(p);
+    let rs = steps_of(r);
+    let d = own_root(source);
+    let of = seen(q, p.of@);
+    assert(p.of@ == r.of@);
+    assert(p.steps@.map_values(|step: Raw| step_of(step)) =~= ps);
+    assert(r.steps@.map_values(|step: Raw| step_of(step)) =~= rs);
+    // Both are read from the source that the variable's own paths are.
+    assert(source_root(source, p.steps@) == d);
+    assert(source_root(source, r.steps@) == d);
+    let raw_p = below_root(p.steps@);
+    let raw_r = below_root(r.steps@);
+    assert(sp == walked(d, raw_p).steps);
+    assert(sr == walked(d, raw_r).steps);
+    assert(raw_p.map_values(|step: Raw| step_of(step)) =~= rootless(ps));
+    assert(raw_r.map_values(|step: Raw| step_of(step)) =~= rootless(rs));
+    lemma_reader_rootless(ps);
+    lemma_reader_rootless(rs);
+    lemma_walked_text(d, raw_p);
+    lemma_walked_text(d, raw_r);
+    lemma_spelled_not_dollar(rootless(ps));
+    lemma_spelled_not_dollar(rootless(rs));
+    let wp = written_as(sp);
+    let wr = written_as(sr);
+    assert(wp == spelled(rootless(ps)));
+    assert(wr == spelled(rootless(rs)));
+    // The column is the path's text, with `$element.` before it where the path
+    // is unnested, and no text of a path starts with a `$`.
+    let el = "$element."@;
+    reveal_strlit("$element.");
+    assert(el.len() > 0 && el[0] == '$');
+    let ep = ends_repeated(sp) && !all_p;
+    let er = ends_repeated(sr) && !all_r;
+    if ep && !er {
+        assert(wr.len() > 0);
+        assert((el + wp)[0] == '$');
+        assert(wr[0] == '$');
+    }
+    if er && !ep {
+        assert(wp.len() > 0);
+        assert((el + wr)[0] == '$');
+        assert(wp[0] == '$');
+    }
+    assert(wp == wr) by {
+        if ep && er {
+            assert(wp =~= (el + wp).skip(el.len() as int));
+            assert(wr =~= (el + wr).skip(el.len() as int));
+        }
+    }
+    lemma_spelled_unique(rootless(ps), rootless(rs));
+    // The same steps, from the same source, are walked alike.
+    assert forall|k: int| 0 <= k < raw_p.len() implies step_of(#[trigger] raw_p[k]) == step_of(
+        raw_r[k],
+    ) by {
+        assert(raw_p.map_values(|step: Raw| step_of(step))[k] == step_of(raw_p[k]));
+        assert(raw_r.map_values(|step: Raw| step_of(step))[k] == step_of(raw_r[k]));
+    }
+    lemma_walked_view(d, raw_p, raw_r);
+    assert(sp == sr);
+    // Whether the column is the whole list is the same too.
+    assert((all_p && ends_repeated(sp)) == (all_r && ends_repeated(sr))) by {
+        if ends_repeated(sp) && all_p != all_r {
+            assert(read_name(sp, all_p) == read_name(sp, all_r));
+            if all_p {
+                assert(wp == el + wp);
+            } else {
+                assert(el + wp == wp);
+            }
+            assert((el + wp).len() == el.len() + wp.len());
+            assert(false);
+        }
+    }
+    // The source of each is that of the variable.
+    assert(root_of(of.from, ps) == d) by {
+        assert(comes_from(source, of.from));
+        assert(source_root(source, Seq::empty()) == d);
+    }
+    assert(root_of(of.from, rs) == d);
+    lemma_value_under(q, p);
+    lemma_value_under(q, r);
 }
 
 } // verus!
