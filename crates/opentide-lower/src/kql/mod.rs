@@ -622,6 +622,60 @@ mod tests {
         kql.work
     }
 
+    /// The parts counted for the `let`s of a query that are declared, and nothing else.
+    fn declared(query: &str) -> usize {
+        let mut session = Session::new(profile().unwrap(), query);
+        let catalog = Catalog::for_workspace(Dialect::Sentinel, query);
+        let tree = read::query(&mut session, query, Dialect::Sentinel, &catalog).unwrap();
+        let mut kql = Kql::new(session, query, catalog, tree.names.clone());
+        kql.declare(&tree.own, 0);
+        kql.work
+    }
+
+    /// Each `let` looks for itself among those of the query: one part for each, and one more for
+    /// each eight that it is looked for among.
+    #[test]
+    fn each_let_is_counted_by_the_number_that_it_is_looked_for_among() {
+        let lets = |n: usize| {
+            let all: String = (0..n).map(|k| format!("let a{k} = {k};\n")).collect();
+            all + "print 1"
+        };
+        assert_eq!(declared(&lets(1)), 1);
+        assert_eq!(declared(&lets(7)), 7);
+        assert_eq!(declared(&lets(8)), 16);
+        assert_eq!(declared(&lets(9)), 18);
+        assert_eq!(declared(&lets(20)), 60);
+    }
+
+    /// The parts counted for the `let`s that a text names, looked for among the `let`s of the query.
+    fn defined(lets: usize, text: &str) -> usize {
+        let long = "x".repeat(150);
+        let all: String = (0..lets)
+            .map(|k| format!("let a{k} = '{long}';\n"))
+            .collect();
+        let query = format!("{all}print 1");
+        let mut session = Session::new(profile().unwrap(), &query);
+        let catalog = Catalog::for_workspace(Dialect::Sentinel, &query);
+        let tree = read::query(&mut session, &query, Dialect::Sentinel, &catalog).unwrap();
+        let mut kql = Kql::new(session, &query, catalog, tree.names.clone());
+        kql.declare(&tree.own, 0);
+        let before = kql.work;
+        let found = kql.definitions(text, query.len());
+        assert_eq!(found.len(), text.split(' ').count(), "{text}");
+        kql.work - before
+    }
+
+    /// A `let` that a box has is nine parts, six more for each expansion it is in, and one more for
+    /// each eight `let`s that were looked through for it, and one for each 64 bytes of its text.
+    #[test]
+    fn the_lets_that_a_box_has_are_counted_by_their_number_and_their_text() {
+        // `let a7 = '` and the quote are 13 bytes beside the 150: 163 bytes, so two parts of text.
+        assert_eq!(defined(2, "a1"), 9 + 2);
+        assert_eq!(defined(2, "a0 a1"), 2 * 9 + 2 * 2);
+        assert_eq!(defined(9, "a7 a8"), 2 * (9 + 1) + 2 * 2);
+        assert_eq!(defined(17, "a7 a8 a16"), 3 * (9 + 2) + 3 * 2);
+    }
+
     /// Sixty names that each read the one before twice (#5492).
     #[test]
     fn names_that_double_are_one_box() {
