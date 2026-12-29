@@ -399,6 +399,16 @@ xtask verify -p <crate>` shows locally what CI will say. Make the costly proof c
 `assert` that names the step, a lemma of its own). If the growth is wanted, record it (`--record`) and
 say why in the pull request. Record every crate when the Verus pin moves: a new release counts anew.
 
+**A crate in parts.** A crate whose proof takes more than a job of CI (`opentide-lower`: 20 minutes and
+growing, a job's limit is 30) is proved in parts, each a job of its own: `xtask/verus.toml`'s `[parts]`
+lists, for the crate, the top-level modules of every part but the last, and the last proves the root
+and every module no part names. `cargo xtask verify -p <crate> --part N` proves part N (Verus's
+`--verify-only-module`, one for each module of it that holds a proof), and reports it as `<crate>:N`:
+its budget (`--record`) and its time are under that name in `tests/bench/verus.toml`; a run of the
+whole crate is held to the sum of its parts' budgets. A module added to the crate needs no line unless
+it should leave the last part: when a part takes much longer than the others (the Proofs jobs'
+tables say), move a module between the lists, record both parts' budgets, and refresh their `[seconds]`.
+
 A crate with proofs depends on `vstd.workspace = true`, has `[package.metadata.verus] verify =
 true`, and is listed in `xtask/verus.toml`: `cargo xtask verify` refuses the three out of step.
 The first proof in a crate does all three.
