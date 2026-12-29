@@ -1592,8 +1592,22 @@ def test_a_spec_gap_mutant_costs_its_crates_proof_and_its_tests(tmp_path: Path) 
     assert nm.spec_seeds(workspace) == {
         "c": round(nm.SPEC_DEFAULT_PROOF_SECONDS + nm.DEFAULT_SECONDS, 1)
     }
+    # A crate that xtask/verus.toml splits in parts takes the time of all of them.
+    (workspace / "tests" / "bench" / "verus.toml").write_text(
+        '[seconds]\n"c:1" = 300.5\n"c:2" = 200.0\n"cc:1" = 9000.0\nd = 1.0\n', encoding="utf-8"
+    )
+    assert nm.spec_seeds(workspace) == {"c": round(500.5 + nm.DEFAULT_SECONDS, 1)}
+    # Its own entry, when it has one, is the whole.
+    (workspace / "tests" / "bench" / "verus.toml").write_text(
+        '[seconds]\nc = 7.0\n"c:1" = 300.5\n', encoding="utf-8"
+    )
+    assert nm.spec_seeds(workspace) == {"c": round(7.0 + nm.DEFAULT_SECONDS, 1)}
     # The workspace's own: every verified crate has a seed.
     assert set(nm.spec_seeds(ROOT)) == set(nm.verified_crates(ROOT))
+    # `opentide-lower` is proved in parts: its seed counts all of them, never the default.
+    table = tomllib.loads((ROOT / "tests" / "bench" / "verus.toml").read_text(encoding="utf-8"))
+    parts = table["seconds"]["opentide-lower:1"] + table["seconds"]["opentide-lower:2"]
+    assert nm.spec_seeds(ROOT)["opentide-lower"] >= parts
 
 
 def test_the_spec_plan_lists_only_the_proved_mutants_from_its_own_state(
