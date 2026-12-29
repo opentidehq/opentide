@@ -60,7 +60,7 @@ impl Lowerer<'_> {
 verus! {
 
 /// How many values a box is told of the event beside its row.
-spec fn event_count(cols: Layout) -> int {
+pub(super) closed spec fn event_count(cols: Layout) -> int {
     (if cols.no_time {
         0int
     } else {
@@ -229,7 +229,7 @@ impl Lowerer<'_> {
                     r@[i] matches Argument::Of(t) && plainly(t.formal()) && worth(w, t, s, form_args(q, at)[i])
                 },
     )]
-    fn told(&self, cols: &Columns, at: ByteSpan) -> Vec<Argument> {
+    pub(super) fn told(&self, cols: &Columns, at: ByteSpan) -> Vec<Argument> {
         self.all_read(cols);
         let written = Term::text(self.source(at));
         let text = plain_term(&self.s, written, at);

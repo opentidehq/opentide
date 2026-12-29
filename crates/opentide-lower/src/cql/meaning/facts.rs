@@ -403,7 +403,7 @@ proof fn fact_not_in_holds_without_the_field(
     assert(is_parameter("in"@, "values"@));
     assert(binds("in"@, args));
     assert(argument(args, "ignoreCase"@) is None);
-    assert(unticked("x"@) == "x"@);
+    assert(plain_name("x"@) == Some("x"@));
     assert(literals(q, listed_@));
     assert("in"@ != "test"@);
     assert(in_said(q, args) == Some(false));
