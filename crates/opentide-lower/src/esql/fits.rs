@@ -944,8 +944,8 @@ pub(super) open spec fn steady_under(q: Asked, stands: Stands, of: Expr) -> bool
             0 <= i < operands@.len() ==> steady(q, stands, #[trigger] operands@[i]),
         Says::IsNull(x, _) => steady(q, stands, *x),
         Says::Like(like) => steady(q, stands, *like.of) && (forall|i: int|
-            0 <= i < like.patterns@.len() ==> steady(q, stands, #[trigger] like.patterns@[i]))
-            && (stands.several ==> meaning::cased_test(of) is Some),
+            0 <= i < like.patterns@.len() ==> steady(q, stands, #[trigger] like.patterns@[i])) && (
+        stands.several ==> meaning::cased_test(of) is Some),
         Says::Match(field, asked) => steady(q, stands, *field) && steady(q, stands, *asked),
         _ => steady(q, stands, of),
     }
