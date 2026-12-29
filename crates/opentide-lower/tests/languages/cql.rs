@@ -588,6 +588,60 @@ fn what_the_branches_of_case_leave_is_what_each_of_them_leaves() {
     assert!(!both.contains("cql:number_equality"), "{both}");
 }
 
+/// No page says what a stage that reads all the events does inside a branch of `case`
+/// or `match`, which take one event at a time (syntax-conditional): such a statement is
+/// a box. So is a guard that would name a group of a regular expression, which turns the
+/// event, where the page says a guard tests one field and does not transform the event.
+#[test]
+fn a_branch_that_reads_all_events_or_a_guard_that_turns_the_event_is_a_box() {
+    boxes(
+        "case",
+        &[
+            ("case { count() ; * }", true),
+            ("case { x=1 | count() ; * }", true),
+            ("case { x=1 | sort(a) ; * }", true),
+            ("case { x=1 | head(3) ; * }", true),
+            ("case { x=1 | tail(3) ; * }", true),
+            ("case { x=1 | table([a]) ; * }", true),
+            ("case { x=1 | groupBy(a) ; * }", true),
+            ("case { x=1 | y := 2 ; * }", false),
+        ],
+    );
+    boxes(
+        "match",
+        &[
+            ("x match { /(?<n>a)/ => y := 1 ; * => y := 2 }", true),
+            (
+                r#"x match { regex("(?<n>a)") => y := 1 ; * => y := 2 }"#,
+                true,
+            ),
+            (r#"x match { regex("a") => y := 1 ; * => y := 2 }"#, false),
+            ("x match { /a/ => y := 1 ; * => y := 2 }", false),
+            ("x match { a => count() ; * => y := 2 }", true),
+            ("x match { a => sort(y) ; * => y := 2 }", true),
+        ],
+    );
+}
+
+/// `sort(limit=0)`, `table(limit=0)` and `tail(0)` are boxes: the pages of `sort()` and
+/// `table()` give no least limit, and `tail()` has "Minimum 1". `head(0)` gives no event.
+#[test]
+fn a_limit_below_the_least_one_is_a_box() {
+    boxes(
+        "sort",
+        &[("sort(n, limit=0)", true), ("sort(n, limit=1)", false)],
+    );
+    boxes(
+        "table",
+        &[
+            ("table([n], limit=0)", true),
+            ("table([n], limit=1)", false),
+        ],
+    );
+    boxes("tail", &[("tail(0)", true), ("tail(1)", false)]);
+    boxes("head", &[("head(0)", false), ("head(1)", false)]);
+}
+
 /// A box writes the column of its field: `$time` as the query writes it is not the
 /// engine's own `$time`. One that would write a part of an array, which is one
 /// column, may give any rows.
