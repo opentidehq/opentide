@@ -1542,30 +1542,6 @@ fn not_lowered(name: &str, args: Vec<Term>) -> Term {
     Term::boxed(Boxed::new(name, Why::Unsupported, of))
 }
 
-/// `round(x, n)`.
-// unproved(pending #5243): the meaning converts the value to a `real` whatever
-// its type and has no box for digits that are not a written whole number, where
-// this passes a number as it is and boxes the call.
-pub(super) fn rounded(
-    profile: &Profile,
-    name: &str,
-    value: (Term, Type),
-    digits: Term,
-) -> (Term, Type) {
-    let (value, ty) = value;
-    // The digits are a whole number that the query writes.
-    if whole_of(&digits).is_none() {
-        return (not_lowered(name, vec![value, digits]), Type::Real);
-    }
-    let value = if ty.is_number() {
-        value
-    } else {
-        converted(profile, value, ty, Type::Real)
-    };
-    let args = vec![given(value), given(digits)];
-    (made(profile, "function", name, args), Type::Real)
-}
-
 /// `bin(x, w)` and `floor(x, w)`.
 // unproved(pending #5243): the meaning counts from the year 1 as a time that no
 // module holds (`bin::datetime`'s origin), where this writes the start of the
