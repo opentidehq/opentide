@@ -1196,8 +1196,30 @@ proof fn lemma_number_names()
     reveal_strlit("atan");
 }
 
+/// `6` and `3` are those numbers.
 #[verifier::spinoff_prover]
-#[verifier::rlimit(40)]
+#[verifier::rlimit(30)]
+proof fn lemma_six_and_three(on: On, six: Expr, three: Expr)
+    requires
+        numbers(six, "6"@),
+        numbers(three, "3"@),
+    ensures
+        made(on, six) == (Made { v: Value::Int(6), ty: Ty::Num }),
+        made(on, three) == (Made { v: Value::Int(3), ty: Ty::Num }),
+{
+    hide(settled);
+    reveal_strlit("6");
+    reveal_strlit("3");
+    assert("6"@ =~= seq!['6']);
+    assert("3"@ =~= seq!['3']);
+    lemma_digit('6');
+    lemma_digit('3');
+    lemma_number(on, six, "6"@, Value::Int(6));
+    lemma_number(on, three, "3"@, Value::Int(3));
+}
+
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_given_bits_of_two_numbers(on: On, e: Expr, six: Expr, three: Expr)
     requires
         calls2(e, "bit_and"@, six, three),
@@ -1218,14 +1240,7 @@ proof fn lemma_given_bits_of_two_numbers(on: On, e: Expr, six: Expr, three: Expr
     hide(super::super::calls::numbers::kept);
     hide(super::super::calls::numbers::of_doubles);
     hide(super::super::calls::numbers::extreme_of);
-    reveal_strlit("6");
-    reveal_strlit("3");
-    assert("6"@ =~= seq!['6']);
-    assert("3"@ =~= seq!['3']);
-    lemma_digit('6');
-    lemma_digit('3');
-    lemma_number(on, six, "6"@, Value::Int(6));
-    lemma_number(on, three, "3"@, Value::Int(3));
+    lemma_six_and_three(on, six, three);
     lemma_bit_and();
     lemma_number_names();
     lemma_dispatch(on, "bit_and"@, seq![made(on, six), made(on, three)], seq![six, three]);
