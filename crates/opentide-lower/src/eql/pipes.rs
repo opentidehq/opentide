@@ -10,8 +10,8 @@ use super::condition::{Settled, settled};
 #[cfg(verus_keep_ghost)]
 use super::meaning::pipes::{Found, computed, counted as is_counted, run, run_after, turns};
 use crate::form::{
-    Agg, Aggregate, Argument, Boxed, Constant, Frame, Keys, Limit, Op, Order, Plan, Predicate,
-    Term, Why,
+    Agg, Aggregate, Argument, Boxed, Choice, Constant, Frame, Keys, Limit, Op, Order, Plan,
+    Predicate, Term, Why,
 };
 use crate::words::{BoxRows, Dir, Place, Truth};
 use vstd::prelude::*;
@@ -19,9 +19,19 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 mod model;
 #[cfg(verus_keep_ghost)]
+mod order;
+#[cfg(verus_keep_ghost)]
 use self::model::{applied, cut, from_latest, lemma_decided, states};
 #[cfg(verus_keep_ghost)]
+use self::order::order_toward;
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+#[cfg(verus_keep_ghost)]
+use crate::made::nodes::says_order;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Table;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
 
 /// What a pipe reads.
 #[verus_verify]
@@ -362,6 +372,40 @@ proof fn lemma_run_after_ends(found: Found, last: Option<bool>, turned: bool, pi
 
 } // verus!
 
+#[verus_verify]
+impl Work<'_, '_> {
+    /// The order of events, or the same from the latest.
+    #[verus_spec(r =>
+        ensures
+            forall|o: means::Choice<Seq<means::OrderKey>>| #[trigger]
+                says_order(r.formal(), o) ==> o == means::Choice::Set(order_toward(self.context, latest)),
+    )]
+    pub(super) fn towards(&self, latest: bool) -> Order {
+        let (dir, place) = if latest {
+            (Dir::Desc, Place::Last)
+        } else {
+            (Dir::Asc, Place::First)
+        };
+        let mut keys = vec![(
+            Term::field(&self.time(), None),
+            Choice::of(dir),
+            Choice::of(place),
+        )];
+        if let Some(name) = self.breaker() {
+            let by = Term::field(&name, None);
+            keys.push((by, Choice::of(dir), Choice::of(place)));
+        }
+        let r = Order(keys);
+        proof! {
+            assert forall|o: means::Choice<Seq<means::OrderKey>>| #[trigger]
+                says_order(r.formal(), o) implies o == means::Choice::Set(order_toward(self.context, latest)) by {
+                order::lemma_order_toward(r, self.context, latest, o);
+            }
+        }
+        r
+    }
+}
+
 impl Work<'_, '_> {
     /// `| head 5` and `| tail 5`.
     // unproved(pending #5241)
@@ -385,17 +429,6 @@ impl Work<'_, '_> {
             plan = self.lower.s.eased(plan);
         }
         plan
-    }
-
-    /// The order of events, or the same from the latest.
-    // unproved(pending #5241)
-    fn towards(&self, latest: bool) -> Order {
-        let mut order = self.ordered(Place::First);
-        for (_, dir, place) in &mut order.0 {
-            *dir = towards(latest).into();
-            *place = if latest { Place::Last } else { Place::First }.into();
-        }
-        order
     }
 
     /// The events after the first `skip`.
