@@ -10,7 +10,7 @@
 //! | Module | Holds |
 //! | --- | --- |
 //! | `kleene` | Kleene's tables (`all`, `any`, `not`, `settle`) as an algebra: of none, one, two, a part more, lists joined or flattened or reordered, De Morgan, a part that settles or decides |
-//! | `tests` | what `test::test` gives, as the combination of its comparisons and then its options: a negated test, a test of n values as `any` or `all` of n one-value tests, a missing tested value |
+//! | `tests` | what `test::test` gives, as the combination of its comparisons and then its options: a negated test, a test of n values as `any` or `all` of n one-value tests, a missing tested value, a comparison with its sides swapped |
 //! | `preds` | predicates that give the same at every place (`equal_pred`): congruence, De Morgan, `not` twice, `settle`, a negated or settled test |
 
 pub mod kleene;

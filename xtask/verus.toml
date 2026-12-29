@@ -276,6 +276,22 @@ unverified = [
   { crate = "xtask-verus", rule = 2, shipped = false, reason = "the proof driver, never shipped: a flaw fails the proof job loudly, and the pin check holds its inputs" },
 ]
 
+# A crate whose proof does not fit one job of CI (30 minutes) is proved in parts, each a job of
+# its own (`cargo xtask verify -p <crate> --part N`, scripts/ci/changes.py plans them). For each
+# such crate, the top-level modules of every part but the last, which proves the crate's root and
+# every module no part names: a module added to the crate is proved without a line here. Each
+# part's budget and time are in tests/bench/verus.toml under `<crate>:<part>`, and `cargo xtask
+# verify` checks that each module named is the crate's own and is in one part only. To rebalance,
+# move a module between the lists and record the parts' budgets and times again.
+[parts]
+# `opentide-lower`: 4,500 M of solver work on 29 December 2026, 20 % of it `esql`, 15 % `eql`, 12 %
+# `sigma`, 9 % `exabeam`. The part named is about half of its work and of its time (the other
+# languages, the shared modules and the root, the rest). The first split had `exabeam` here too;
+# the `eql` and `esql` proofs that landed meanwhile (#5567, #5770) moved it to the rest.
+opentide-lower = [
+  ["esql", "eql"],
+]
+
 # Every function of a shipped crate that decides something is proved, or says
 # above it why not (#5275): `// unproved(<cause>): <reason>`, or
 # `// unproved(pending #N)`. A crate is shipped unless its `unverified` entry
