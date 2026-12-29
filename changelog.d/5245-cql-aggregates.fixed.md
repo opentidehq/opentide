@@ -5,3 +5,6 @@
   pipeline written where a function goes (`groupBy(u, function={...})`,
   `appendAggregation({...})`) are left to the vendor as a box, as no page says what rows they
   give; `count("")` is a box too.
+- **CrowdStrike `min()` and `max()` read a whole number exactly.** Two whole numbers that no double tells apart
+  (`9007199254740992` and `9007199254740993`) are two numbers to them, as they are to `sort()`; the least or the
+  greatest was the nearest double before.
