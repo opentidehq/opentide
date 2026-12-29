@@ -23,8 +23,8 @@ use super::fits::{
     agrees_chain, agrees_chain_types, agrees_interval, agrees_number, agrees_opaque, agrees_range,
     agrees_read, bare, calendar, chain_step, cols_of, column_in, const_agrees, const_of,
     constant_truth, covered, digits_only, everywhere, fits, gives_chain, gives_constant,
-    gives_expr, gives_opaque, keeps, refused, representable, said_of, shaped, signed_text, steady,
-    steady_under, takes_row, truth_of, typed, whole_literal, worth_of, written_only,
+    gives_expr, gives_opaque, keeps, refused, representable, said_of, shaped, steady, steady_under,
+    takes_row, truth_of, typed, whole_literal, worth_of, written_only,
 };
 use super::meaning::{self, Asked};
 use super::value::{Ty, Val};
@@ -619,7 +619,7 @@ proof fn lemma_all_digits(s: Text)
 }
 
 /// Digits and then something else lead a text as far as they go.
-proof fn lemma_digits_lead(s: Text, k: int)
+pub(super) proof fn lemma_digits_lead(s: Text, k: int)
     requires
         0 <= k <= s.len(),
         forall|i: int| 0 <= i < k ==> '0' <= #[trigger] s[i] <= '9',
@@ -640,7 +640,7 @@ proof fn lemma_digits_lead(s: Text, k: int)
 }
 
 /// A text without the blanks at its start is what follows them.
-proof fn lemma_blanks(s: Text, k: int, blank: spec_fn(char) -> bool)
+pub(super) proof fn lemma_blanks(s: Text, k: int, blank: spec_fn(char) -> bool)
     requires
         0 <= k <= s.len(),
         forall|c: char| #[trigger] blank(c) == unicode_space(c),
@@ -666,73 +666,6 @@ proof fn lemma_blanks(s: Text, k: int, blank: spec_fn(char) -> bool)
         }
         assert(s.skip(0) =~= s);
     }
-}
-
-/// What a span in a text is, by where its number and its unit start: a text
-/// with no blank at its end, and a sign before its number or not.
-pub(super) proof fn lemma_span_text(s: Text, start: int, cut: int, unit: int)
-    requires
-        0 <= start <= cut <= unit <= s.len(),
-        s.len() > 0 ==> !unicode_space(s.last()),
-        forall|i: int| 0 <= i < start ==> unicode_space(#[trigger] s[i]),
-        start < s.len() ==> !unicode_space(s[start]),
-        forall|i: int| start <= i < cut ==> '0' <= #[trigger] s[i] <= '9',
-        cut < s.len() ==> !('0' <= s[cut] <= '9'),
-        forall|i: int| cut <= i < unit ==> unicode_space(#[trigger] s[i]),
-        unit < s.len() ==> !unicode_space(s[unit]),
-    ensures
-        cut > start ==> meaning::span_text(s) == meaning::span_parts(
-            digits_value(s.subrange(start, cut)) as int,
-            s.skip(unit),
-        ),
-        cut == start && !signed_text(s) ==> meaning::span_text(s) is None,
-{
-    let rest = s.skip(start);
-    assert forall|blank: spec_fn(char) -> bool|
-        (forall|c: char| #[trigger] blank(c) == unicode_space(c)) implies #[trigger] trimmed_start(
-        s,
-        blank,
-    ) == rest by {
-        lemma_blanks(s, start, blank);
-    }
-    // No blank at its end: the text is what follows its start blanks.
-    assert(trimmed_end(rest, |c: char| unicode_space(c)) == rest) by {
-        if rest.len() > 0 {
-            assert(rest.last() == s.last());
-        }
-    }
-    let many = cut - start;
-    assert forall|i: int| 0 <= i < many implies '0' <= #[trigger] rest[i] <= '9' by {
-        assert(rest[i] == s[start + i]);
-    }
-    if cut < s.len() {
-        assert(rest[many] == s[cut]);
-    }
-    lemma_digits_lead(rest, many);
-    if many == 0 {
-        // The text starts with a sign or with what is no digit: no span.
-        assert(!signed_text(s) ==> !(rest.len() > 0 && (rest[0] == '-' || rest[0] == '+')));
-        assert(rest.len() > 0 ==> rest[0] == s[start]);
-        return;
-    }
-    assert(rest[0] == s[start]);
-    let after = rest.skip(many);
-    assert(after =~= s.skip(cut));
-    assert forall|i: int| 0 <= i < unit - cut implies unicode_space(#[trigger] after[i]) by {
-        assert(after[i] == s[cut + i]);
-    }
-    if unit < s.len() {
-        assert(after[unit - cut] == s[unit]);
-    }
-    assert forall|blank: spec_fn(char) -> bool|
-        (forall|c: char| #[trigger] blank(c) == unicode_space(c)) implies #[trigger] trimmed_start(
-        after,
-        blank,
-    ) == s.skip(unit) by {
-        lemma_blanks(after, unit - cut, blank);
-        assert(after.skip(unit - cut) =~= s.skip(unit));
-    }
-    assert(rest.take(many) =~= s.subrange(start, cut));
 }
 
 /// A text with its blanks off at its start and then its end is the same with
@@ -789,11 +722,9 @@ proof fn lemma_start_then_end(s: Text, blank: spec_fn(char) -> bool)
     }
 }
 
-/// The span of a text, and whether it has a sign, are those of the text without
-/// the blanks at its end.
+/// The span of a text is that of the text without the blanks at its end.
 pub(super) proof fn lemma_span_text_ends(s: Text)
     ensures
-        signed_text(s) == signed_text(trimmed_end(s, |c: char| unicode_space(c))),
         meaning::span_text(s) == meaning::span_text(trimmed_end(s, |c: char| unicode_space(c))),
 {
     lemma_strip_ends(s, |c: char| unicode_space(c));

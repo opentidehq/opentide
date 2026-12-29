@@ -30,7 +30,7 @@ use super::value::{DAY, Length, Ty, Val, digits_of, java_format};
 use crate::called::lemma_calls;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Choice, Constant, Duration, Op, Predicate, Term, copy};
+use crate::form::{Choice, Constant, Duration, Op, Predicate, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::{constant_says, each, plainly, says_term};
 #[cfg(verus_keep_ghost)]
@@ -462,28 +462,33 @@ impl Lower<'_> {
     }
 }
 
-/// The bins of a number, of a width the query writes. What they are is not
-/// stated: [`super::fits::agrees_truncation`] leaves them out.
+/// The bins of a number, of a width the query writes: `Bucket.java` of 9.5.6
+/// builds `Mul(Floor(Div(field, width)), width)` of doubles, so the quotient is
+/// rounded to a double before its floor is taken (`BUCKET(f, 0.1)` of 12.0 is
+/// 12.0, where the exact quotient would give 11.9), the answer is a `double`
+/// for whole numbers too, a negative width has a bin of its own, and a width of
+/// 0 gives null. What they are is not stated: [`super::fits::agrees_truncation`]
+/// leaves them out.
 #[verus_verify]
 #[verus_spec(r =>
     ensures
         r matches Some(v) ==> (plainly(of.term.formal()) ==> plainly(v.term.formal())),
 )]
 fn binned_by_number(width: &Val, of: Val) -> Option<Val> {
-    if !is_above_zero(width.number()?) {
-        return None;
-    }
-    let width = copy(width.term.as_constant()?.0);
-    let term = Term::call("bin", vec![of.term]).with("width", width);
-    let term = Term::call("cast", vec![term]).with("to", "real");
-    Some(Val::one(term, Ty::Double))
-}
-
-/// Whether a number is more than zero.
-// unproved(library): a comparison of floating point numbers.
-#[verus_verify(external_body)]
-fn is_above_zero(n: f64) -> bool {
-    n > 0.0
+    width.number()?;
+    width.term.as_constant()?;
+    let by = Term::call("cast", vec![width.term.again()]).with("to", "real");
+    let by_again = by.again();
+    let quotient = Term::call(
+        "divide",
+        vec![Term::call("cast", vec![of.term]).with("to", "real"), by],
+    )
+    .with("result", "real");
+    let whole = Term::call("floor", vec![quotient]);
+    Some(Val::one(
+        Term::call("multiply", vec![whole, by_again]),
+        Ty::Double,
+    ))
 }
 
 /// The first instant of the month or the year a time is in; none for a span of
@@ -842,15 +847,4 @@ fn spans_between(of: i64, from: Term, to: Term) -> Term {
         }
     }
     r
-}
-
-#[cfg(test)]
-mod tests {
-    use super::is_above_zero;
-
-    #[test]
-    fn only_a_number_past_zero_is_above_it() {
-        assert!(is_above_zero(0.5));
-        assert!(!is_above_zero(0.0) && !is_above_zero(-1.0) && !is_above_zero(f64::NAN));
-    }
 }

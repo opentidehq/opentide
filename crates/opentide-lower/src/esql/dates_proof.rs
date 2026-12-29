@@ -11,7 +11,7 @@ use opentide_semantics::env::{Env, Fate, Scope, Stop, taken};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::function::{call, date_diff, function};
+use opentide_semantics::function::{call, date_diff, function, trimmed_end, trimmed_start};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
@@ -29,7 +29,9 @@ use opentide_semantics::spelled::inner_of;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::test::compare;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::fold;
+use opentide_semantics::text::{digits_value, fold, leading};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::unicode::unicode_space;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, column, listed, one, two_to};
 #[cfg(verus_keep_ghost)]
@@ -43,12 +45,13 @@ use super::dates::Counted;
 #[cfg(verus_keep_ghost)]
 use super::expr::{Lower, Stands};
 #[cfg(verus_keep_ghost)]
+use super::expr_proof::{lemma_blanks, lemma_digits_lead};
+#[cfg(verus_keep_ghost)]
 use super::fits::{
     agrees_date_functions, agrees_date_value, agrees_difference, agrees_instant, agrees_period,
-    agrees_span_text, agrees_truncation, calls, cols_of, column_in, const_of, counts_fit, covered,
-    everywhere, fits, fixed_span, gives_call, gives_constant, gives_converted, gives_expr,
-    has_code, instant, keeps, of_32_bits, shaped, spans, steady, typed, whole_literal,
-    written_only,
+    agrees_truncation, calls, cols_of, column_in, const_of, counts_fit, covered, everywhere, fits,
+    fixed_span, gives_call, gives_constant, gives_converted, gives_expr, has_code, instant, keeps,
+    of_32_bits, shaped, spans, steady, typed, whole_literal, written_only,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
@@ -90,6 +93,92 @@ use crate::told::{
 use crate::words::Truth;
 
 verus! {
+
+/// The number of a span's text, with its sign: `-3` of `"-3 days"`.
+pub open spec fn signed_count(negative: bool, count: Text) -> int {
+    if negative {
+        -(digits_value(count) as int)
+    } else {
+        digits_value(count) as int
+    }
+}
+
+/// What a span in a text is, by where its sign, its number and its unit start:
+/// a text with no blank at its end. `meaning::span_text` strips the blanks,
+/// takes a `-` or a `+` before the number, reads the digits that follow and
+/// then the unit.
+pub(super) proof fn lemma_span_text_signed(s: Text, start: int, from: int, cut: int, unit: int)
+    requires
+        0 <= start <= from <= cut <= unit <= s.len(),
+        s.len() > 0 ==> !unicode_space(s.last()),
+        forall|i: int| 0 <= i < start ==> unicode_space(#[trigger] s[i]),
+        start < s.len() ==> !unicode_space(s[start]),
+        from == start || (from == start + 1 && (s[start] == '-' || s[start] == '+')),
+        from == start && start < s.len() ==> !(s[start] == '-' || s[start] == '+'),
+        forall|i: int| from <= i < cut ==> '0' <= #[trigger] s[i] <= '9',
+        cut < s.len() ==> !('0' <= s[cut] <= '9'),
+        forall|i: int| cut <= i < unit ==> unicode_space(#[trigger] s[i]),
+        unit < s.len() ==> !unicode_space(s[unit]),
+    ensures
+        cut > from ==> meaning::span_text(s) == meaning::span_parts(
+            signed_count(from > start && s[start] == '-', s.subrange(from, cut)),
+            s.skip(unit),
+        ),
+        cut == from ==> meaning::span_text(s) is None,
+{
+    let rest = s.skip(start);
+    assert forall|blank: spec_fn(char) -> bool|
+        (forall|c: char| #[trigger] blank(c) == unicode_space(c)) implies #[trigger] trimmed_start(
+        s,
+        blank,
+    ) == rest by {
+        lemma_blanks(s, start, blank);
+    }
+    assert(trimmed_end(rest, |c: char| unicode_space(c)) == rest) by {
+        if rest.len() > 0 {
+            assert(rest.last() == s.last());
+        }
+    }
+    if start < s.len() {
+        assert(rest[0] == s[start]);
+    }
+    let signed = rest.len() > 0 && (rest[0] == '-' || rest[0] == '+');
+    assert(signed == (from > start));
+    let number = if signed {
+        rest.skip(1)
+    } else {
+        rest
+    };
+    assert(number =~= s.skip(from));
+    let many = cut - from;
+    assert forall|i: int| 0 <= i < many implies '0' <= #[trigger] number[i] <= '9' by {
+        assert(number[i] == s[from + i]);
+    }
+    if cut < s.len() {
+        assert(number[many] == s[cut]);
+    }
+    lemma_digits_lead(number, many);
+    if many == 0 {
+        return;
+    }
+    let after = number.skip(many);
+    assert(after =~= s.skip(cut));
+    assert forall|i: int| 0 <= i < unit - cut implies unicode_space(#[trigger] after[i]) by {
+        assert(after[i] == s[cut + i]);
+    }
+    if unit < s.len() {
+        assert(after[unit - cut] == s[unit]);
+    }
+    assert forall|blank: spec_fn(char) -> bool|
+        (forall|c: char| #[trigger] blank(c) == unicode_space(c)) implies #[trigger] trimmed_start(
+        after,
+        blank,
+    ) == s.skip(unit) by {
+        lemma_blanks(after, unit - cut, blank);
+        assert(after.skip(unit - cut) =~= s.skip(unit));
+    }
+    assert(number.take(many) =~= s.subrange(from, cut));
+}
 
 /// A call of `date_part` with its part is one, by the clocks of UTC.
 #[verifier::spinoff_prover]
@@ -675,7 +764,7 @@ pub(super) proof fn lemma_span_made(
         args.len() == 1,
         name == "to_dateperiod"@ || name == "to_timeduration"@,
         args[0].says is Interval || args[0].says is Text,
-        agrees_span_text(args[0]) ==> lasts(meaning::span_of(args[0]), of as int),
+        lasts(meaning::span_of(args[0]), of as int),
         gives_constant(r, Constant::Duration(Duration(of)), Ty::Span),
     ensures
         gives_call(l, r, name, args, stands),
@@ -730,7 +819,7 @@ proof fn lemma_span_made_meant(q: Asked, choosing: bool, e: Expr, c: Call, of: i
         c.name@ == "to_dateperiod"@ || c.name@ == "to_timeduration"@,
         c.args@.len() == 1,
         c.args@[0].says is Interval || c.args@[0].says is Text,
-        agrees_span_text(c.args@[0]) ==> lasts(meaning::span_of(c.args@[0]), of),
+        lasts(meaning::span_of(c.args@[0]), of),
         covered(q, choosing, e),
     ensures
         meaning::value(q, e) == Value::Duration(of),
@@ -740,11 +829,6 @@ proof fn lemma_span_made_meant(q: Asked, choosing: bool, e: Expr, c: Call, of: i
     function_names!();
     assert(has_code(c.name@));
     assert(super::fits::agrees_functions(q, e));
-    assert(agrees_span_text(c.args@[0])) by {
-        reveal_with_fuel(everywhere, 1);
-        assert(typed(q.cols, e));
-        assert(typed(q.cols, c.args@[0]));
-    }
     lemma_call_value(q, e, c);
     reveal(meaning::called);
 }

@@ -12,11 +12,13 @@ use opentide_mir::{Kind as Is, Value as Read, read_number};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::expr_proof::{lemma_read_digits, lemma_span_text, lemma_span_text_ends};
+use super::dates_proof::{lemma_span_text_signed, signed_count};
+#[cfg(verus_keep_ghost)]
+use super::expr_proof::{lemma_read_digits, lemma_span_text_ends};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     calendar, column_in, const_of, digits_only, fits_64, int_of, number_says, refused,
-    representable, signed_digits, signed_text, text_of, with_type,
+    representable, signed_digits, text_of, with_type,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning;
@@ -401,30 +403,30 @@ impl Length {
 }
 
 /// A number and a unit: `5 minutes`. The number is digits alone, and neither
-/// has a blank around it.
+/// has a blank around it; `negative` says that a `-` stood before it.
 #[verus_spec(r =>
     ensures
         r matches Some(Length::Months(_)) ==> forall|many: int|
             calendar(#[trigger] meaning::span_parts(many, unit@)),
         r matches Some(Length::Fixed(n)) ==> meaning::span_parts(
-            digits_value(count@) as int,
+            signed_count(negative, count@),
             unit@,
         ) == Some(meaning::Span::Clock(n as int)),
         r matches Some(Length::Days(n)) ==> meaning::span_parts(
-            digits_value(count@) as int,
+            signed_count(negative, count@),
             unit@,
         ) == Some(meaning::Span::Days(n as int)),
         r is None && count@.len() > 0 && digits_only(count@) && representable(
-            meaning::span_parts(digits_value(count@) as int, unit@),
-        ) ==> meaning::span_parts(digits_value(count@) as int, unit@) is None,
+            meaning::span_parts(signed_count(negative, count@), unit@),
+        ) ==> meaning::span_parts(signed_count(negative, count@), unit@) is None,
         count@.len() > 0 && digits_only(count@) && representable(
-            meaning::span_parts(digits_value(count@) as int, unit@),
-        ) && calendar(meaning::span_parts(digits_value(count@) as int, unit@))
+            meaning::span_parts(signed_count(negative, count@), unit@),
+        ) && calendar(meaning::span_parts(signed_count(negative, count@), unit@))
             ==> r matches Some(Length::Months(_)),
 )]
 #[expect(clippy::manual_let_else, reason = "the form the proof reads")]
 #[expect(clippy::manual_map, reason = "the form the proof reads")]
-pub(super) fn length(count: &str, unit: &str) -> Option<Length> {
+pub(super) fn length(count: &str, unit: &str, negative: bool) -> Option<Length> {
     proof! {
         if count@.len() > 0 && digits_only(count@) {
             lemma_read_digits(count@);
@@ -437,6 +439,8 @@ pub(super) fn length(count: &str, unit: &str) -> Option<Length> {
         Some(Read::Int(n)) => n,
         _ => return None,
     };
+    proof! { assert(0 <= n); }
+    let n = if negative { -n } else { n };
     let unit = lowered(unit);
     let unit = unit.as_str();
     if unit == "millisecond" || unit == "milliseconds" || unit == "ms" {
@@ -524,7 +528,8 @@ fn is_space(c: char) -> bool {
     c.is_whitespace()
 }
 
-/// A span in a text: `"5 minutes"`, blanks around the number and the unit.
+/// A span in a text: `"5 minutes"`, `"-3 days"`, blanks around the number and
+/// the unit, a `-` or a `+` before the number.
 #[verus_spec(r =>
     ensures
         ({
@@ -532,12 +537,11 @@ fn is_space(c: char) -> bool {
             &&& r matches Some(Length::Months(_)) ==> calendar(of)
             &&& r matches Some(Length::Fixed(n)) ==> of == Some(meaning::Span::Clock(n as int))
             &&& r matches Some(Length::Days(n)) ==> of == Some(meaning::Span::Days(n as int))
-            &&& !signed_text(text@) && representable(of) && r is None ==> of is None
-            &&& !signed_text(text@) && representable(of) && calendar(of) ==> r matches Some(
-                Length::Months(_),
-            )
+            &&& representable(of) && r is None ==> of is None
+            &&& representable(of) && calendar(of) ==> r matches Some(Length::Months(_))
         }),
 )]
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
 #[expect(clippy::manual_is_ascii_check, reason = "the form the proof reads")]
 pub(super) fn length_of(text: &str) -> Option<Length> {
     let of = characters(text);
@@ -567,11 +571,18 @@ pub(super) fn length_of(text: &str) -> Option<Length> {
     while start < end && is_space(of[start]) {
         start += 1;
     }
-    let mut cut = start;
+    // A sign before the number.
+    let negative = start < end && of[start] == '-';
+    let from = if start < end && (of[start] == '-' || of[start] == '+') {
+        start + 1
+    } else {
+        start
+    };
+    let mut cut = from;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            start <= cut <= end <= of.len(),
-            forall|j: int| start <= j < cut ==> '0' <= #[trigger] of@[j] <= '9',
+            from <= cut <= end <= of.len(),
+            forall|j: int| from <= j < cut ==> '0' <= #[trigger] of@[j] <= '9',
         decreases end - cut,
     ))]
     while cut < end && matches!(of[cut], '0'..='9') {
@@ -587,21 +598,28 @@ pub(super) fn length_of(text: &str) -> Option<Length> {
     while unit < end && is_space(of[unit]) {
         unit += 1;
     }
-    let count = part(&of, start, cut);
+    let count = part(&of, from, cut);
     let unit_text = part(&of, unit, end);
     proof! {
-        lemma_span_text(of@.take(end as int), start as int, cut as int, unit as int);
+        let s = of@.take(end as int);
+        assert(forall|i: int| 0 <= i < start ==> unicode_space(#[trigger] s[i]));
+        assert(forall|i: int| from <= i < cut ==> '0' <= #[trigger] s[i] <= '9');
+        assert(forall|i: int| cut <= i < unit ==> unicode_space(#[trigger] s[i]));
+        assert(start < s.len() ==> s[start as int] == of@[start as int]);
+        assert(cut < s.len() ==> s[cut as int] == of@[cut as int]);
+        assert(unit < s.len() ==> s[unit as int] == of@[unit as int]);
+        lemma_span_text_signed(s, start as int, from as int, cut as int, unit as int);
         lemma_span_text_ends(text@);
         assert(trimmed_end(of@.take(end as int), |c: char| unicode_space(c)) == of@.take(end as int));
         assert(of@.take(end as int).len() > 0 ==> of@.take(end as int).last() == of@[end - 1]);
-        assert(of@.take(end as int).subrange(start as int, cut as int) =~= count@);
+        assert(of@.take(end as int).subrange(from as int, cut as int) =~= count@);
         assert(of@.take(end as int).skip(unit as int) =~= unit_text@);
     }
     // No number is no span, and no unit is one that `length` does not know.
-    if cut == start {
+    if cut == from {
         return None;
     }
-    length(&count, &unit_text)
+    length(&count, &unit_text, negative)
 }
 
 #[cfg(verus_keep_ghost)]
@@ -922,7 +940,7 @@ mod tests {
         assert_eq!(length_of("5 minutes"), Some(Length::Fixed(300_000_000_000)));
         assert_eq!(length_of("5m"), length_of("5 min"));
         assert_eq!(length_of("1 week"), Some(Length::Days(7)));
-        assert_eq!(length("1", "QUARTER"), Some(Length::Months(3)));
-        assert_eq!(length("1", "fortnight"), None);
+        assert_eq!(length("1", "QUARTER", false), Some(Length::Months(3)));
+        assert_eq!(length("1", "fortnight", false), None);
     }
 }

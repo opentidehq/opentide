@@ -356,7 +356,6 @@ pub(super) open spec fn typed(cols: meaning::Columns, of: Expr) -> bool {
                 &&& agrees_case_types(e)
                 &&& agrees_read(e)
                 &&& agrees_interval(e)
-                &&& agrees_span_text(e)
                 &&& agrees_period(e)
                 &&& agrees_truncation(cols, e)
                 &&& agrees_number(e)
@@ -382,7 +381,6 @@ pub(super) open spec fn agrees_period(of: Expr) -> bool {
 pub(super) open spec fn fixed_span(of: Expr) -> bool {
     &&& of.says is Interval || of.says is Text
     &&& of.says is Interval ==> agrees_interval(of)
-    &&& of.says is Text ==> agrees_span_text(of)
     &&& representable(meaning::span_of(of))
     &&& meaning::span_of(of) matches Some(meaning::Span::Days(_) | meaning::Span::Clock(_))
 }
@@ -394,9 +392,12 @@ pub(super) open spec fn fixed_span(of: Expr) -> bool {
 ///   instant written out reads back as itself is not shown (#5242).
 /// - A span that a conversion makes (`DATE_TRUNC("1 day"::time_duration, d)`),
 ///   which the lowering asks the engine of.
-/// - `BUCKET` of numbers (`BUCKET(n, 5)`): the lowering gives a `double`, as
-///   `Bucket.java` of 9.5.6 does, where `meaning` gives a whole number for
-///   whole numbers. This differs, and is open (#5242).
+/// - `BUCKET` of numbers (`BUCKET(n, 5)`): the lowering is `Bucket.java`'s
+///   `Mul(Floor(Div(field, width)), width)` of doubles, as `meaning::bucket_of` is
+///   (cases: "BUCKET of whole numbers is a double", "BUCKET(f, 0.1) rounds the
+///   quotient to a double first", "BUCKET(n, -5)", "BUCKET(n, 0) is null"). That
+///   its term gives what `bucket_of` does is not shown: `floor` gives a whole
+///   number that fits 64 bits, where `bucket_of` has no such limit (#5242).
 /// - A date of a type that only the mapping says: `meaning` types the call as
 ///   its date, and the lowering as a date (`DATE_TRUNC(1 day, a.b)`).
 pub(super) open spec fn agrees_truncation(cols: meaning::Columns, of: Expr) -> bool {
@@ -442,7 +443,8 @@ pub(super) open spec fn representable(of: Option<meaning::Span>) -> bool {
     match of {
         Some(meaning::Span::Clock(n)) => fits_64(n),
         Some(meaning::Span::Days(n)) => fits_64(n * 86_400_000_000_000),
-        Some(meaning::Span::Months(n)) => fits_64(n),
+        // Not `-2^63`: its digits are more than an `i64` holds.
+        Some(meaning::Span::Months(n)) => -0x7fff_ffff_ffff_ffff <= n <= 0x7fff_ffff_ffff_ffff,
         Some(meaning::Span::Years(n)) => fits_64(n * 12),
         None => true,
     }
@@ -456,23 +458,6 @@ pub(super) open spec fn fits_64(n: int) -> bool {
 /// Whether a text is digits alone.
 pub(super) open spec fn digits_only(of: Text) -> bool {
     forall|i: int| 0 <= i < of.len() ==> '0' <= #[trigger] of[i] <= '9'
-}
-
-/// Whether a text, once the blanks around it are off, starts with a sign.
-pub(super) open spec fn signed_text(s: Text) -> bool {
-    let text = trimmed_end(
-        trimmed_start(s, |c: char| unicode_space(c)),
-        |c: char| unicode_space(c),
-    );
-    text.len() > 0 && (text[0] == '-' || text[0] == '+')
-}
-
-/// A span in a text that starts with a sign. `meaning` reads the number with
-/// its sign, as `Integer.parseInt` does (`TO_DATEPERIOD("-3 days")` is a span of
-/// minus three days, a case of #5751), and the lowering reads digits alone: it
-/// asks the engine.
-pub(super) open spec fn agrees_span_text(of: Expr) -> bool {
-    of.says matches Says::Text(Some(s)) ==> !signed_text(s@)
 }
 
 /// A span of months or years is a text here and a box to the lowering, one that
@@ -1303,23 +1288,20 @@ pub(super) open spec fn calendar(of: Option<meaning::Span>) -> bool {
 /// What the span a query writes is, by the length the lowering reads of it. It
 /// reads none of a span that is not [`representable`].
 pub(super) open spec fn spans(of: Expr, r: Option<Length>) -> bool {
-    &&& agrees_span_text(of) ==> (r matches Some(Length::Months(_)) ==> calendar(
-        meaning::span_of(of),
-    ))
-    &&& of.says is Interval || of.says is Text && agrees_span_text(of) ==> (r matches Some(
-        Length::Fixed(n),
-    ) ==> meaning::span_of(of) == Some(meaning::Span::Clock(n as int)))
-    &&& of.says is Interval || of.says is Text && agrees_span_text(of) ==> (r matches Some(
-        Length::Days(n),
-    ) ==> meaning::span_of(of) == Some(meaning::Span::Days(n as int)))
+    &&& r matches Some(Length::Months(_)) ==> calendar(meaning::span_of(of))
+    &&& of.says is Interval || of.says is Text ==> (r matches Some(Length::Fixed(n))
+        ==> meaning::span_of(of) == Some(meaning::Span::Clock(n as int)))
+    &&& of.says is Interval || of.says is Text ==> (r matches Some(Length::Days(n))
+        ==> meaning::span_of(of) == Some(meaning::Span::Days(n as int)))
     &&& !(of.says is Interval || of.says is Text) ==> r is None
     &&& r is None && of.says is Interval && agrees_interval(of) && representable(
         meaning::span_of(of),
     ) ==> meaning::span_of(of) is None
-    &&& of.says is Text && agrees_span_text(of) && representable(meaning::span_of(of)) ==> (
-    calendar(meaning::span_of(of)) ==> r matches Some(Length::Months(_)))
-    &&& of.says is Text && agrees_span_text(of) && representable(meaning::span_of(of)) && r is None
-        ==> meaning::span_of(of) is None
+    &&& of.says is Text && representable(meaning::span_of(of)) ==> (calendar(meaning::span_of(of))
+        ==> r matches Some(Length::Months(_)))
+    &&& of.says is Text && representable(meaning::span_of(of)) && r is None ==> meaning::span_of(
+        of,
+    ) is None
 }
 
 /// A term of a list, as nothing where the list is empty. A list is no longer
