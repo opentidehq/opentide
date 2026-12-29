@@ -685,6 +685,175 @@ pub(super) open spec fn seen_null(text: Text, cols: meaning::Columns, of: Expr) 
     }
 }
 
+// What `lone` sees ----------------------------------------------------------------------
+/// Whether a condition is one that [`Lower::neutral`] says changes nothing of the
+/// chain it is in: an `AND`'s part that is worked out to `true` before a row is
+/// read, and an `OR`'s that is worked out to `false`, or null where the rows are
+/// chosen.
+pub(super) open spec fn seen_neutral(
+    text: Text,
+    cols: meaning::Columns,
+    choosing: bool,
+    and: bool,
+    part: Expr,
+) -> bool {
+    if and {
+        seen_settled(text, cols, part, true)
+    } else {
+        seen_settled(text, cols, part, false) || (choosing && seen_null(text, cols, part))
+    }
+}
+
+/// Whether a condition is the kind that `x == true` and `x != false` are of.
+pub(super) open spec fn is_a_condition(of: Expr) -> bool {
+    of.says is Compare || of.says is In || of.says is Like || of.says is All || of.says is Any
+        || of.says is Not || of.says is IsNull
+}
+
+/// Whether `x == true` and `x != false` are of the condition on the left.
+pub(super) open spec fn with_true_left(of: Expr) -> bool {
+    match of.says {
+        Says::Compare(op, left, right) => (op is Eq || op is Ne) && match right.says {
+            Says::Bool(with) => with == (op is Eq) && is_a_condition(*left),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// The same of the condition on the right.
+pub(super) open spec fn with_true_right(of: Expr) -> bool {
+    match of.says {
+        Says::Compare(op, left, right) => (op is Eq || op is Ne) && match left.says {
+            Says::Bool(with) => with == (op is Eq) && is_a_condition(*right),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// The `x` of `x == true` and `x != false`, where `x` is a condition.
+pub(super) open spec fn seen_with_true(of: Expr) -> Option<Expr> {
+    match of.says {
+        Says::Compare(_, left, right) => if with_true_left(of) {
+            Some(*left)
+        } else if with_true_right(of) {
+            Some(*right)
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+/// Whether the part `i` of an `AND` or `OR` is the one that is not neutral and
+/// every other is.
+pub(super) open spec fn only_read(
+    text: Text,
+    cols: meaning::Columns,
+    choosing: bool,
+    and: bool,
+    parts: Seq<Expr>,
+    i: int,
+) -> bool {
+    0 <= i < parts.len() && !seen_neutral(text, cols, choosing, and, parts[i]) && forall|j: int|
+        0 <= j < parts.len() && j != i ==> #[trigger] seen_neutral(
+            text,
+            cols,
+            choosing,
+            and,
+            parts[j],
+        )
+}
+
+/// The one part of a condition that `within` reads.
+pub(super) open spec fn seen_within(
+    text: Text,
+    cols: meaning::Columns,
+    choosing: bool,
+    of: Expr,
+) -> Option<Expr> {
+    match of.says {
+        Says::All(parts) => if exists|i: int| only_read(text, cols, choosing, true, parts@, i) {
+            Some(parts@[choose|i: int| only_read(text, cols, choosing, true, parts@, i)])
+        } else {
+            None
+        },
+        Says::Any(parts) => if exists|i: int| only_read(text, cols, choosing, false, parts@, i) {
+            Some(parts@[choose|i: int| only_read(text, cols, choosing, false, parts@, i)])
+        } else {
+            None
+        },
+        Says::Not(part) => Some(*part),
+        Says::Compare(..) => seen_with_true(of),
+        _ => None,
+    }
+}
+
+/// What `lone` reaches from a condition, reading the one part again and again
+/// ([`seen_within`]).
+pub(super) open spec fn seen_read(
+    text: Text,
+    cols: meaning::Columns,
+    choosing: bool,
+    of: Expr,
+) -> Expr
+    decreases of,
+{
+    match of.says {
+        Says::All(parts) => if exists|i: int| only_read(text, cols, choosing, true, parts@, i) {
+            seen_read(
+                text,
+                cols,
+                choosing,
+                parts@[choose|i: int| only_read(text, cols, choosing, true, parts@, i)],
+            )
+        } else {
+            of
+        },
+        Says::Any(parts) => if exists|i: int| only_read(text, cols, choosing, false, parts@, i) {
+            seen_read(
+                text,
+                cols,
+                choosing,
+                parts@[choose|i: int| only_read(text, cols, choosing, false, parts@, i)],
+            )
+        } else {
+            of
+        },
+        Says::Not(part) => seen_read(text, cols, choosing, *part),
+        Says::Compare(_, left, right) => if with_true_left(of) {
+            seen_read(text, cols, choosing, *left)
+        } else if with_true_right(of) {
+            seen_read(text, cols, choosing, *right)
+        } else {
+            of
+        },
+        _ => of,
+    }
+}
+
+/// What `lone` finds in what a `NOT` stands over: a comparison for equality, an
+/// `IN` of one value or a `LIKE` of a casing, once what the engine drops of what
+/// stands around it is taken away. A `NOT` is read where it stands.
+pub(super) open spec fn seen_lone(
+    text: Text,
+    cols: meaning::Columns,
+    choosing: bool,
+    of: Expr,
+) -> bool {
+    !(of.says is Not) && match seen_within(text, cols, choosing, of) {
+        Some(first) => match seen_read(text, cols, choosing, first).says {
+            Says::Compare(op, left, right) => (op is Eq || op is Ne) && (meaning::is_casing(*left)
+                || meaning::is_casing(*right)),
+            Says::In(x, _, values) => values@.len() == 1 && meaning::is_casing(*x),
+            Says::Like(like) => meaning::is_casing(*like.of),
+            _ => false,
+        },
+        None => false,
+    }
+}
+
 /// The parts of an `AND` or `OR`.
 pub(super) open spec fn parts_of(of: Expr) -> Seq<Expr> {
     match of.says {
@@ -1596,15 +1765,6 @@ pub(super) open spec fn agrees_lone(q: Asked, of: Expr) -> bool {
                 }
         }
 }
-
-/// What `lone` finds in what a `NOT` stands over: a function of the query's
-/// text, the columns, whether the condition chooses rows, and what stands there.
-pub(super) uninterp spec fn seen_lone(
-    text: Text,
-    cols: meaning::Columns,
-    choosing: bool,
-    of: Expr,
-) -> bool;
 
 /// The same of what a `NOT` stands over. A condition that `lone` finds is read
 /// by `beneath`, of which nothing is said.

@@ -14,16 +14,18 @@ use super::compared::{boolean_written, equal};
 #[cfg(verus_keep_ghost)]
 use super::condition_proof::{
     joins, lemma_core, lemma_core_dressed, lemma_false_beside, lemma_in_waits, lemma_joined_core,
-    lemma_lone_left_out, lemma_part_gone, lemma_part_read, lemma_stays_literal, lemma_stays_not,
-    lemma_stays_present, lemma_stays_truth_of, lemma_truth_as_value, lemma_truth_dressed,
-    lemma_truth_is_null, lemma_truth_kept, lemma_truth_negated, lemma_truth_same,
-    lemma_truth_twice, lemma_unknown, part_read,
+    lemma_lone_left_out, lemma_part_gone, lemma_part_read, lemma_read_step, lemma_read_stops,
+    lemma_stays_literal, lemma_stays_not, lemma_stays_present, lemma_stays_truth_of,
+    lemma_truth_as_value, lemma_truth_dressed, lemma_truth_is_null, lemma_truth_kept,
+    lemma_truth_negated, lemma_truth_same, lemma_truth_twice, lemma_two_read, lemma_unknown,
+    lemma_within_parts, option_of, part_read,
 };
 use super::expr::{Lower, Stands, pure_of};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    cols_of, const_agrees, keeps, proved, seen_constant, seen_contradiction, seen_lone, seen_null,
-    seen_settled, seen_shares, truth_of,
+    cols_of, const_agrees, is_a_condition, keeps, only_read, proved, seen_constant,
+    seen_contradiction, seen_lone, seen_neutral, seen_null, seen_read, seen_settled, seen_shares,
+    seen_with_true, seen_within, truth_of,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning;
@@ -611,15 +613,28 @@ impl Lower<'_> {
     /// `AND`, or `false` or null in an `OR`, under `NOT NOT` or `NOT`, and in
     /// `== true` (`BooleanSimplification.java`,
     /// `BooleanFunctionEqualsElimination.java`).
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Some(x) => seen_within(self.text@, cols_of(self.env), stands.choosing, *of) == Some(*x),
+                None => seen_within(self.text@, cols_of(self.env), stands.choosing, *of) is None,
+            },
+    )]
     fn within<'e>(&self, of: &'e Expr, stands: Stands) -> Option<&'e Expr> {
         match &of.says {
-            Says::All(parts) | Says::Any(parts) => {
-                let and = matches!(of.says, Says::All(_));
-                let mut read = parts.iter().filter(|part| !self.neutral(part, and, stands));
-                let only = read.next()?;
-                read.next().is_none().then_some(only)
+            Says::All(parts) => {
+                let r = self.only_read(parts, true, stands);
+                proof! {
+                    lemma_within_parts(self.text@, cols_of(self.env), stands.choosing, *of, true, parts@, option_of(r));
+                }
+                r
+            }
+            Says::Any(parts) => {
+                let r = self.only_read(parts, false, stands);
+                proof! {
+                    lemma_within_parts(self.text@, cols_of(self.env), stands.choosing, *of, false, parts@, option_of(r));
+                }
+                r
             }
             Says::Not(part) => Some(part),
             Says::Compare(..) => compared_with_true(of),
@@ -627,9 +642,53 @@ impl Lower<'_> {
         }
     }
 
+    /// The one of some parts of an `AND` or an `OR` that is not neutral, where
+    /// every other is.
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Some(x) => exists|k: int|
+                    only_read(self.text@, cols_of(self.env), stands.choosing, and, parts@, k) && *x == parts@[k],
+                None => !exists|k: int|
+                    only_read(self.text@, cols_of(self.env), stands.choosing, and, parts@, k),
+            },
+    )]
+    fn only_read<'e>(&self, parts: &'e [Expr], and: bool, stands: Stands) -> Option<&'e Expr> {
+        let mut found: Option<usize> = None;
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= parts@.len(),
+                match found {
+                    None => forall|j: int| 0 <= j < i ==> seen_neutral(self.text@, cols_of(self.env), stands.choosing, and, #[trigger] parts@[j]),
+                    Some(k) => k < i && !seen_neutral(self.text@, cols_of(self.env), stands.choosing, and, parts@[k as int])
+                        && forall|j: int| 0 <= j < i && j != k ==> seen_neutral(self.text@, cols_of(self.env), stands.choosing, and, #[trigger] parts@[j]),
+                },
+            decreases parts@.len() - i,
+        ))]
+        while i < parts.len() {
+            if !self.neutral(&parts[i], and, stands) {
+                if let Some(first) = found {
+                    proof! {
+                        lemma_two_read(self.text@, cols_of(self.env), stands.choosing, and, parts@, first as int, i as int);
+                    }
+                    return None;
+                }
+                found = Some(i);
+            }
+            i += 1;
+        }
+        match found {
+            Some(k) => Some(&parts[k]),
+            None => None,
+        }
+    }
+
     /// Whether a part changes nothing of the chain it is in.
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_spec(r =>
+        ensures
+            r == seen_neutral(self.text@, cols_of(self.env), stands.choosing, and, *part),
+    )]
     fn neutral(&self, part: &Expr, and: bool, stands: Stands) -> bool {
         if and {
             self.settled(part, true)
@@ -640,8 +699,7 @@ impl Lower<'_> {
 
     /// Whether what a `NOT` stands over is one comparison, `IN` or `LIKE` of a
     /// casing with more around it that the engine drops first.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             r == seen_lone(self.text@, cols_of(self.env), stands.choosing, *of),
@@ -654,14 +712,29 @@ impl Lower<'_> {
         let Some(mut read) = self.within(of, stands) else {
             return false;
         };
-        while let Some(part) = self.within(read, stands) {
+        proof_decl! { let ghost first = *read; }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant_except_break
+                seen_within(self.text@, cols_of(self.env), stands.choosing, *of) == Some(first),
+                seen_read(self.text@, cols_of(self.env), stands.choosing, first)
+                    == seen_read(self.text@, cols_of(self.env), stands.choosing, *read),
+            ensures
+                seen_within(self.text@, cols_of(self.env), stands.choosing, *of) == Some(first),
+                seen_read(self.text@, cols_of(self.env), stands.choosing, first) == *read,
+        ))]
+        loop {
+            let Some(part) = self.within(read, stands) else {
+                proof! { lemma_read_stops(self.text@, cols_of(self.env), stands.choosing, *read); }
+                break;
+            };
+            proof! { lemma_read_step(self.text@, cols_of(self.env), stands.choosing, *read, *part); }
             read = part;
         }
         match &read.says {
             Says::Compare(Compare::Eq | Compare::Ne, left, right) => {
                 self.cased(left).is_some() || self.cased(right).is_some()
             }
-            Says::In(of, _, values) => values.len() == 1 && self.cased(of).is_some(),
+            Says::In(operand, _, values) => values.len() == 1 && self.cased(operand).is_some(),
             Says::Like(like) => self.cased(&like.of).is_some(),
             _ => false,
         }
@@ -948,9 +1021,32 @@ impl Lower<'_> {
     }
 }
 
+/// Whether an expression is a condition: what `x == true` can stand over.
+#[verus_spec(r =>
+    ensures
+        r == is_a_condition(*of),
+)]
+fn reads_as_condition(of: &Expr) -> bool {
+    matches!(
+        of.says,
+        Says::Compare(..)
+            | Says::In(..)
+            | Says::Like(_)
+            | Says::All(_)
+            | Says::Any(_)
+            | Says::Not(_)
+            | Says::IsNull(..)
+    )
+}
+
 /// `x` of `x == true` and `x != false`, where `x` is a condition.
-// unproved(pending #5242)
-#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(x) => seen_with_true(*of) == Some(*x),
+            None => seen_with_true(*of) is None,
+        },
+)]
 fn compared_with_true(of: &Expr) -> Option<&Expr> {
     let Says::Compare(operator, left, right) = &of.says else {
         return None;
@@ -960,23 +1056,17 @@ fn compared_with_true(of: &Expr) -> Option<&Expr> {
         Compare::Ne => false,
         _ => return None,
     };
-    let condition = |of: &Expr| {
-        matches!(
-            of.says,
-            Says::Compare(..)
-                | Says::In(..)
-                | Says::Like(_)
-                | Says::All(_)
-                | Says::Any(_)
-                | Says::Not(_)
-                | Says::IsNull(..)
-        )
-    };
-    match (&left.says, &right.says) {
-        (_, Says::Bool(with)) if *with == kept && condition(left) => Some(left),
-        (Says::Bool(with), _) if *with == kept && condition(right) => Some(right),
-        _ => None,
+    if let Says::Bool(with) = &right.says {
+        if *with == kept && reads_as_condition(left) {
+            return Some(left);
+        }
     }
+    if let Says::Bool(with) = &left.says {
+        if *with == kept && reads_as_condition(right) {
+            return Some(right);
+        }
+    }
+    None
 }
 
 /// A predicate, or its `not`.

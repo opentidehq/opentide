@@ -15,8 +15,8 @@ use vstd::prelude::*;
 
 use super::expr::{Lower, Stands};
 use super::fits::{
-    bare, cols_of, const_agrees, covered, fits, gives_expr, keeps, proved, said_of, steady,
-    steady_under, truth_match, truth_of,
+    bare, cols_of, const_agrees, covered, fits, gives_expr, keeps, only_read, proved, said_of,
+    seen_neutral, seen_read, seen_within, steady, steady_under, truth_match, truth_of,
 };
 use super::meaning::{self, Asked};
 use super::value::{Ty, Val};
@@ -486,6 +486,122 @@ pub(super) proof fn lemma_truth_negated(
             }
         }
     }
+}
+
+/// What a part, a reference of the lowering, is as an option of an expression.
+pub(super) open spec fn option_of(r: Option<&Expr>) -> Option<Expr> {
+    match r {
+        Some(x) => Some(*x),
+        None => None,
+    }
+}
+
+/// Two parts of an `AND` or an `OR` that are not neutral leave no part that is the
+/// one alone.
+pub(super) proof fn lemma_two_read(
+    text: Text,
+    cols: meaning::Columns,
+    choosing: bool,
+    and: bool,
+    parts: Seq<Expr>,
+    i: int,
+    j: int,
+)
+    requires
+        0 <= i < parts.len(),
+        0 <= j < parts.len(),
+        i != j,
+        !seen_neutral(text, cols, choosing, and, parts[i]),
+        !seen_neutral(text, cols, choosing, and, parts[j]),
+    ensures
+        !exists|k: int| only_read(text, cols, choosing, and, parts, k),
+{
+    assert forall|k: int| !only_read(text, cols, choosing, and, parts, k) by {
+        if only_read(text, cols, choosing, and, parts, k) {
+            if k != i {
+                assert(seen_neutral(text, cols, choosing, and, parts[i]));
+            } else {
+                assert(seen_neutral(text, cols, choosing, and, parts[j]));
+            }
+        }
+    }
+}
+
+/// The one part that is read is the only one there is.
+pub(super) proof fn lemma_only_one(
+    text: Text,
+    cols: meaning::Columns,
+    choosing: bool,
+    and: bool,
+    parts: Seq<Expr>,
+    i: int,
+    j: int,
+)
+    requires
+        only_read(text, cols, choosing, and, parts, i),
+        only_read(text, cols, choosing, and, parts, j),
+    ensures
+        i == j,
+{
+    if i != j {
+        assert(seen_neutral(text, cols, choosing, and, parts[j]));
+    }
+}
+
+/// What `only_read` finds of the parts of an `AND` or an `OR` is what [`seen_within`]
+/// says.
+pub(super) proof fn lemma_within_parts(
+    text: Text,
+    cols: meaning::Columns,
+    choosing: bool,
+    of: Expr,
+    and: bool,
+    parts: Seq<Expr>,
+    r: Option<Expr>,
+)
+    requires
+        match of.says {
+            Says::All(list) => list@ == parts && and,
+            Says::Any(list) => list@ == parts && !and,
+            _ => false,
+        },
+        match r {
+            Some(x) => exists|k: int|
+                only_read(text, cols, choosing, and, parts, k) && x == parts[k],
+            None => !exists|k: int| only_read(text, cols, choosing, and, parts, k),
+        },
+    ensures
+        seen_within(text, cols, choosing, of) == r,
+{
+    if r is Some {
+        let k = choose|k: int| only_read(text, cols, choosing, and, parts, k) && r->0 == parts[k];
+        let c = choose|i: int| only_read(text, cols, choosing, and, parts, i);
+        lemma_only_one(text, cols, choosing, and, parts, k, c);
+    }
+}
+
+/// A condition `lone` reads one part of is read as that part.
+pub(super) proof fn lemma_read_step(
+    text: Text,
+    cols: meaning::Columns,
+    choosing: bool,
+    of: Expr,
+    part: Expr,
+)
+    requires
+        seen_within(text, cols, choosing, of) == Some(part),
+    ensures
+        seen_read(text, cols, choosing, of) == seen_read(text, cols, choosing, part),
+{
+}
+
+/// Where `lone` finds no part to read, the condition is what it reads.
+pub(super) proof fn lemma_read_stops(text: Text, cols: meaning::Columns, choosing: bool, of: Expr)
+    requires
+        seen_within(text, cols, choosing, of) is None,
+    ensures
+        seen_read(text, cols, choosing, of) == of,
+{
 }
 
 /// Nothing is said of a `NOT` over a condition that `lone` finds, which
