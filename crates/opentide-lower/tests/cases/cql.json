@@ -2004,6 +2004,55 @@
   ]
  },
  {
+  "name": "a field written with backticks in a text is the vendor's",
+  "query": "y := lower(field=\"`a b`\") | table([n, y])",
+  "covers": [
+   "function::lower"
+  ],
+  "says": "hand",
+  "source": "our reading: backticks quote a part of a name only in an array's name (syntax-array), a field's name with special characters is written in double quotes (syntax-datatypes-detail-fieldname), and no page says whether a function that takes a field reads \"`a b`\" as `a b` or as written; the call is the vendor's",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "a b": "ABC"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "`a b`": "ABC"
+    }
+   },
+   {
+    "fields": {
+     "n": "3"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "lower": {
+     "else": "?"
+    }
+   }
+  },
+  "rows": [
+   {
+    "n": "1",
+    "y": "?"
+   },
+   {
+    "n": "2",
+    "y": "?"
+   },
+   {
+    "n": "3",
+    "y": "?"
+   }
+  ]
+ },
+ {
   "name": "format",
   "query": "format(\"%s-%s\", field=[a, b], as=y) | y=\"1-2\"",
   "covers": [
@@ -2387,7 +2436,20 @@
   ],
   "ids": [
    "a"
-  ]
+  ],
+  "environment": {
+   "boxes": {
+    "crypto:md5": {
+     "else": "?"
+    },
+    "crypto:sha1": {
+     "else": "?"
+    },
+    "crypto:sha256": {
+     "else": "?"
+    }
+   }
+  }
  },
  {
   "name": "url decode",
@@ -7547,6 +7609,1011 @@
    },
    {
     "y": "d41d8cd98f00b204e9800998ecf8427e"
+   }
+  ]
+ },
+ {
+  "name": "the digests of the pages' Hello, world!",
+  "query": "a := \"Hello, world!\" | crypto:md5(a) | crypto:sha1(a) | crypto:sha256(a) | table([_md5, _sha1, _sha256])",
+  "covers": [
+   "function::crypto:md5",
+   "function::crypto:sha1",
+   "function::crypto:sha256"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-crypto-sha256.html",
+  "events": [
+   {
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "_md5": "6cd3556deb0da54bca060b4c39479839",
+    "_sha1": "943a702d06f34599aee1f8da8ef9f7296031d699",
+    "_sha256": "315f5bdb76d078c43b8ac0064e4a0164612b1fce77c869345bfc94c75894edd3"
+   }
+  ]
+ },
+ {
+  "name": "a digest of one missing field is the vendor's",
+  "query": "crypto:md5(a, as=y) | table([n, y])",
+  "covers": [
+   "function::crypto:md5"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-crypto-md5.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "a": "abc"
+    }
+   },
+   {
+    "fields": {
+     "n": "2"
+    }
+   },
+   {
+    "fields": {
+     "n": "3",
+     "a": ""
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "crypto:md5": {
+     "else": "?"
+    }
+   }
+  },
+  "rows": [
+   {
+    "n": "1",
+    "y": "900150983cd24fb0d6963f7d28e17f72"
+   },
+   {
+    "n": "2",
+    "y": "?"
+   },
+   {
+    "n": "3",
+    "y": "d41d8cd98f00b204e9800998ecf8427e"
+   }
+  ]
+ },
+ {
+  "name": "a parameter given twice is the vendor's",
+  "query": "crypto:md5(field=a, field=b, as=y) | table([n, y])",
+  "covers": [
+   "function::crypto:md5"
+  ],
+  "says": "hand",
+  "source": "our reading: no page says that a parameter may be given twice (function-operation-parameters is silent), so `field=a, field=b` is no list and the call is the vendor's",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "a": "ab",
+     "b": "c"
+    }
+   },
+   {
+    "fields": {
+     "n": "2"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "crypto:md5": {
+     "else": "?"
+    }
+   }
+  },
+  "rows": [
+   {
+    "n": "1",
+    "y": "?"
+   },
+   {
+    "n": "2",
+    "y": "?"
+   }
+  ]
+ },
+ {
+  "name": "getField of a quoted name reads that field",
+  "query": "result := getField(\"foo\") | table([foo, bar, result])",
+  "covers": [
+   "function::getField"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-getfield.html",
+  "events": [
+   {
+    "fields": {
+     "foo": "bar",
+     "bar": "123"
+    }
+   },
+   {
+    "fields": {
+     "foo": "quux"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "foo": "bar",
+    "bar": "123",
+    "result": "bar"
+   },
+   {
+    "foo": "quux",
+    "result": "quux"
+   }
+  ]
+ },
+ {
+  "name": "getField of a bare name is the vendor's",
+  "query": "result := getField(foo) | table([foo, bar, result])",
+  "covers": [
+   "function::getField"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-getfield.html gives 123 for foo=bar, bar=123 and no value for foo=quux; the definition makes a computed name the vendor's, told the event, and this case answers it with ?",
+  "events": [
+   {
+    "fields": {
+     "foo": "bar",
+     "bar": "123"
+    }
+   },
+   {
+    "fields": {
+     "foo": "quux"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "getField": {
+     "else": "?"
+    }
+   }
+  },
+  "rows": [
+   {
+    "foo": "bar",
+    "bar": "123",
+    "result": "?"
+   },
+   {
+    "foo": "quux",
+    "result": "?"
+   }
+  ]
+ },
+ {
+  "name": "coalesce passes over an empty field to the next",
+  "query": "coalesce([host, server, host[0].name, \"example.com\"]) | table([n, _coalesce])",
+  "covers": [
+   "function::coalesce"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-coalesce.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "host": "",
+     "server": "crowdstrike.com",
+     "host[0].name": "crowdstrike.com",
+     "machine": "clienta"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "host[0].name": "h0"
+    }
+   },
+   {
+    "fields": {
+     "n": "3"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "_coalesce": "crowdstrike.com"
+   },
+   {
+    "n": "2",
+    "_coalesce": "h0"
+   },
+   {
+    "n": "3",
+    "_coalesce": "example.com"
+   }
+  ]
+ },
+ {
+  "name": "lower and upper of an array's elements, joined",
+  "query": "lower(@error_msg[0], as=msg1) | upper(@error_msg[1], as=msg2) | concat([msg1, msg2], as=test) | table([n, msg1, msg2, test])",
+  "covers": [
+   "function::lower",
+   "function::upper",
+   "function::concat"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-lower.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "@error_msg[0]": "Disk Full",
+     "@error_msg[1]": "retry later"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "@error_msg[0]": "Only"
+    }
+   },
+   {
+    "fields": {
+     "n": "3"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "msg1": "disk full",
+    "msg2": "RETRY LATER",
+    "test": "disk fullRETRY LATER"
+   },
+   {
+    "n": "2",
+    "msg1": "only",
+    "test": "only"
+   },
+   {
+    "n": "3"
+   }
+  ]
+ },
+ {
+  "name": "nested if labels a status code",
+  "query": "statusClass := if(regex(\"^1\", field=statuscode), then=\"informational\", else=if(regex(\"^2\", field=statuscode), then=\"successful\", else=if(regex(\"^3\", field=statuscode), then=\"redirection\", else=if(regex(\"^4\", field=statuscode), then=\"client error\", else=if(regex(\"^5\", field=statuscode), then=\"server error\", else=\"unknown\"))))) | table([n, statusClass])",
+  "covers": [
+   "function::if"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-if.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "statuscode": "101"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "statuscode": "204"
+    }
+   },
+   {
+    "fields": {
+     "n": "3",
+     "statuscode": "302"
+    }
+   },
+   {
+    "fields": {
+     "n": "4",
+     "statuscode": "404"
+    }
+   },
+   {
+    "fields": {
+     "n": "5",
+     "statuscode": "503"
+    }
+   },
+   {
+    "fields": {
+     "n": "6",
+     "statuscode": "600"
+    }
+   },
+   {
+    "fields": {
+     "n": "7"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "statusClass": "informational"
+   },
+   {
+    "n": "2",
+    "statusClass": "successful"
+   },
+   {
+    "n": "3",
+    "statusClass": "redirection"
+   },
+   {
+    "n": "4",
+    "statusClass": "client error"
+   },
+   {
+    "n": "5",
+    "statusClass": "server error"
+   },
+   {
+    "n": "6",
+    "statusClass": "unknown"
+   },
+   {
+    "n": "7",
+    "statusClass": "unknown"
+   }
+  ]
+ },
+ {
+  "name": "nested if gives a number",
+  "query": "success := if(status >= 500, then=0, else=if(status == 404, then=0, else=1)) | table([n, success])",
+  "covers": [
+   "function::if"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-if.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "status": "503"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "status": "404"
+    }
+   },
+   {
+    "fields": {
+     "n": "3",
+     "status": "200"
+    }
+   },
+   {
+    "fields": {
+     "n": "4",
+     "status": "500"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "success": 0
+   },
+   {
+    "n": "2",
+    "success": 0
+   },
+   {
+    "n": "3",
+    "success": 1
+   },
+   {
+    "n": "4",
+    "success": 0
+   }
+  ]
+ },
+ {
+  "name": "concat of two ids",
+  "query": "concat([aidValue, cidValue], as=checkMe2) | table([n, checkMe2])",
+  "covers": [
+   "function::concat"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-concat.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "aidValue": "a1",
+     "cidValue": "c2"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "cidValue": "c2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "checkMe2": "a1c2"
+   },
+   {
+    "n": "2",
+    "checkMe2": "c2"
+   }
+  ]
+ },
+ {
+  "name": "concat of a quoted separator is the vendor's",
+  "query": "concat([a, \"/\", b], as=y) | table([n, y])",
+  "covers": [
+   "function::concat"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-concat.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "a": "x",
+     "b": "y"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "/": "s"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "concat": {
+     "else": "?"
+    }
+   }
+  },
+  "rows": [
+   {
+    "n": "1",
+    "y": "?"
+   },
+   {
+    "n": "2",
+    "y": "?"
+   }
+  ]
+ },
+ {
+  "name": "concat of a text that is no field's path is the vendor's",
+  "query": "a := concat([\"http://\", host]) | b := concat([user, \" at \", host]) | c := concat([dir, \"a/b\"]) | table([n, a, b, c])",
+  "covers": [
+   "function::concat"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-concat.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "host": "h",
+     "user": "u",
+     "dir": "d",
+     "a/b": "x"
+    }
+   },
+   {
+    "fields": {
+     "n": "2"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "concat": {
+     "else": "?"
+    }
+   }
+  },
+  "rows": [
+   {
+    "n": "1",
+    "a": "?",
+    "b": "?",
+    "c": "?"
+   },
+   {
+    "n": "2",
+    "a": "?",
+    "b": "?",
+    "c": "?"
+   }
+  ]
+ },
+ {
+  "name": "concat of a quoted path reads that field",
+  "query": "y := concat([\"in.a\", \"in.others[1].d\", b]) | table([n, y])",
+  "covers": [
+   "function::concat"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-concat.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "in.a": "1",
+     "in.others[1].d": "4",
+     "b": "x"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "b": "x"
+    }
+   },
+   {
+    "fields": {
+     "n": "3"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "y": "14x"
+   },
+   {
+    "n": "2",
+    "y": "x"
+   },
+   {
+    "n": "3"
+   }
+  ]
+ },
+ {
+  "name": "getField of a name in backticks is the vendor's",
+  "query": "y := getField(\"`a b`\") | table([n, y])",
+  "covers": [
+   "function::getField"
+  ],
+  "says": "hand",
+  "source": "our reading: https://library.humio.com/crowdstrike-query-language/functions-getfield.html names fields as \"foo\", \"time-in-ms\" and \"foo[3]\" and says nothing of backticks, so whether \"`a b`\" is read as `a b` or as written is the vendor's, as it is of every function that takes a field",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "a b": "1"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "`a b`": "2"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "getField": {
+     "else": "?"
+    }
+   }
+  },
+  "rows": [
+   {
+    "n": "1",
+    "y": "?"
+   },
+   {
+    "n": "2",
+    "y": "?"
+   }
+  ]
+ },
+ {
+  "name": "nested if in then gives a number",
+  "query": "success := if(status < 500, then=if(status!=404, then=1, else=0), else=0) | table([n, success])",
+  "covers": [
+   "function::if"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-if.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "status": "200"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "status": "404"
+    }
+   },
+   {
+    "fields": {
+     "n": "3",
+     "status": "503"
+    }
+   },
+   {
+    "fields": {
+     "n": "4",
+     "status": "500"
+    }
+   },
+   {
+    "fields": {
+     "n": "5",
+     "status": "499"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "success": 1
+   },
+   {
+    "n": "2",
+    "success": 0
+   },
+   {
+    "n": "3",
+    "success": 0
+   },
+   {
+    "n": "4",
+    "success": 0
+   },
+   {
+    "n": "5",
+    "success": 1
+   }
+  ]
+ },
+ {
+  "name": "if with in labels the critical statuses of the page",
+  "query": "critical_status := if((in(status, values=[\"500\", \"404\"])), then=\"Critical\", else=\"Non-Critical\") | table([srcIP, loglevel, status, user, critical_status])",
+  "covers": [
+   "function::if",
+   "function::in"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-if.html (the page's last row reads NonCritical, where the query writes Non-Critical)",
+  "events": [
+   {
+    "fields": {
+     "srcIP": "192.168.1.5",
+     "loglevel": "ERROR",
+     "status": "404",
+     "user": "admin"
+    }
+   },
+   {
+    "fields": {
+     "srcIP": "10.0.0.1",
+     "loglevel": "INFO",
+     "status": "200",
+     "user": "user1"
+    }
+   },
+   {
+    "fields": {
+     "srcIP": "172.16.0.5",
+     "loglevel": "WARN",
+     "status": "422",
+     "user": "user2"
+    }
+   },
+   {
+    "fields": {
+     "srcIP": "192.168.1.15",
+     "loglevel": "ERROR",
+     "status": "500",
+     "user": "admin"
+    }
+   },
+   {
+    "fields": {
+     "srcIP": "10.0.0.12",
+     "loglevel": "DEBUG",
+     "status": "302",
+     "user": "user1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "srcIP": "192.168.1.5",
+    "loglevel": "ERROR",
+    "status": "404",
+    "user": "admin",
+    "critical_status": "Critical"
+   },
+   {
+    "srcIP": "10.0.0.1",
+    "loglevel": "INFO",
+    "status": "200",
+    "user": "user1",
+    "critical_status": "Non-Critical"
+   },
+   {
+    "srcIP": "172.16.0.5",
+    "loglevel": "WARN",
+    "status": "422",
+    "user": "user2",
+    "critical_status": "Non-Critical"
+   },
+   {
+    "srcIP": "192.168.1.15",
+    "loglevel": "ERROR",
+    "status": "500",
+    "user": "admin",
+    "critical_status": "Critical"
+   },
+   {
+    "srcIP": "10.0.0.12",
+    "loglevel": "DEBUG",
+    "status": "302",
+    "user": "user1",
+    "critical_status": "Non-Critical"
+   }
+  ]
+ },
+ {
+  "name": "if by a tag chooses a field",
+  "query": "keyprocess := if(#eventType == \"Spawn\", then=ChildID, else=ProcessID) | table([n, keyprocess])",
+  "covers": [
+   "function::if"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-if.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "#eventType": "Spawn",
+     "ChildID": "c1",
+     "ProcessID": "p1"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "#eventType": "Exit",
+     "ChildID": "c2",
+     "ProcessID": "p2"
+    }
+   },
+   {
+    "fields": {
+     "n": "3",
+     "#eventType": "Spawn",
+     "ProcessID": "p3"
+    }
+   },
+   {
+    "fields": {
+     "n": "4",
+     "ChildID": "c4",
+     "ProcessID": "p4"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "keyprocess": "c1"
+   },
+   {
+    "n": "2",
+    "keyprocess": "p2"
+   },
+   {
+    "n": "3"
+   },
+   {
+    "n": "4",
+    "keyprocess": "p4"
+   }
+  ]
+ },
+ {
+  "name": "lower and upper of tags, joined and counted",
+  "query": "lower(#severity, as=severity) | upper(#category, as=category) | concat([severity, category], as=test) | top(test)",
+  "covers": [
+   "function::lower",
+   "function::upper",
+   "function::concat"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-lower.html",
+  "events": [
+   {
+    "fields": {
+     "#severity": "Info",
+     "#category": "Alert"
+    }
+   },
+   {
+    "fields": {
+     "#severity": "INFO",
+     "#category": "alert"
+    }
+   },
+   {
+    "fields": {
+     "#severity": "Error",
+     "#category": "Alert"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "test": "infoALERT",
+    "_count": 2
+   },
+   {
+    "test": "errorALERT",
+    "_count": 1
+   }
+  ]
+ },
+ {
+  "name": "upper of a text that Java cases otherwise is the vendor's",
+  "query": "y := upper(x) | table([n, y])",
+  "covers": [
+   "function::upper"
+  ],
+  "says": "hand",
+  "source": "our reading: LogScale requires a JVM of version 17 or higher (https://library.humio.com/falcon-logscale-self-hosted/installation-jvm.html); OpenJDK 21's String.toUpperCase gives STRASSE for straße and FILE for ﬁle, and Java 17 to 21 give ƛ no upper case, which Unicode 16.0 gave it",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "x": "straße"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "x": "ﬁle"
+    }
+   },
+   {
+    "fields": {
+     "n": "3",
+     "x": "ƛ"
+    }
+   },
+   {
+    "fields": {
+     "n": "4",
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {
+     "n": "5"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "upper": {
+     "else": "?"
+    }
+   }
+  },
+  "rows": [
+   {
+    "n": "1",
+    "y": "?"
+   },
+   {
+    "n": "2",
+    "y": "?"
+   },
+   {
+    "n": "3",
+    "y": "?"
+   },
+   {
+    "n": "4",
+    "y": "ABC"
+   },
+   {
+    "n": "5"
+   }
+  ]
+ },
+ {
+  "name": "lower of a text that Java cases otherwise is the vendor's",
+  "query": "y := lower(x) | table([n, y])",
+  "covers": [
+   "function::lower"
+  ],
+  "says": "hand",
+  "source": "our reading: LogScale requires a JVM of version 17 or higher (https://library.humio.com/falcon-logscale-self-hosted/installation-jvm.html); OpenJDK 21's String.toLowerCase gives οδος for ΟΔΟΣ and i with a dot above (two characters) for İ, and Java 17 to 21 give Ƛ no lower case; Straße is straße in both",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "x": "ΟΔΟΣ"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "x": "İ"
+    }
+   },
+   {
+    "fields": {
+     "n": "3",
+     "x": "Ƛ"
+    }
+   },
+   {
+    "fields": {
+     "n": "4",
+     "x": "ABC"
+    }
+   },
+   {
+    "fields": {
+     "n": "5",
+     "x": "STRAßE"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "lower": {
+     "else": "?"
+    }
+   }
+  },
+  "rows": [
+   {
+    "n": "1",
+    "y": "?"
+   },
+   {
+    "n": "2",
+    "y": "?"
+   },
+   {
+    "n": "3",
+    "y": "?"
+   },
+   {
+    "n": "4",
+    "y": "abc"
+   },
+   {
+    "n": "5",
+    "y": "straße"
    }
   ]
  },

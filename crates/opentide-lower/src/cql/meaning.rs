@@ -1179,19 +1179,41 @@ pub open spec fn flag(q: Asked, args: Seq<(Text, Arg)>, name: Text, left_out: bo
     }
 }
 
-/// A name without the backticks around it, with which a query quotes a field.
+/// Whether a name has a backtick at each end, and something between.
+pub open spec fn ticked(name: Text) -> bool {
+    name.len() >= 2 && name[0] == '`' && name.last() == '`'
+}
+
+/// A name without the backticks around it, where they are around the whole
+/// name: ``"`x`[]"`` is the array `x`. syntax-array quotes a part of an array's
+/// name so (``user.`e-mail`[]`` is `user.e-mail[0]`, …), which this does not
+/// read: such a name keeps its backticks here (plan task T6, #5245).
 pub open spec fn unticked(name: Text) -> Text {
-    if name.len() >= 2 && name[0] == '`' && name.last() == '`' {
+    if ticked(name) {
         name.subrange(1, name.len() - 1)
     } else {
         name
     }
 }
 
+/// A name as a field's, where it is one; none for one in backticks. Backticks
+/// quote a name only in an array's name (syntax-array); a field's name with
+/// special characters "must be enclosed in double quotes"
+/// (syntax-datatypes-detail-fieldname), and no page says whether a function
+/// that takes a field reads ``"`a b`"`` as `a b` or as written. That is the
+/// vendor's.
+pub open spec fn plain_name(name: Text) -> Option<Text> {
+    if ticked(name) {
+        None
+    } else {
+        Some(name)
+    }
+}
+
 /// The field that an argument names. A parameter names one only by its default.
 pub open spec fn field_named(q: Asked, arg: Arg) -> Option<Text> {
     let written = match literal(q, arg) {
-        Some(s) => Some(unticked(s)),
+        Some(s) => plain_name(s),
         None => None,
     };
     match arg.is {
@@ -1200,7 +1222,7 @@ pub open spec fn field_named(q: Asked, arg: Arg) -> Option<Text> {
                 Some(of) => if other(q, "parameter_default"@) {
                     None
                 } else {
-                    Some(unticked(of@))
+                    plain_name(of@)
                 },
                 None => None,
             },
@@ -1664,11 +1686,20 @@ pub open spec fn said(
     }
 }
 
-/// A call that is a box is "asked by its name and the values of its arguments".
-pub open spec fn boxed_call(q: Asked, name: Text, args: Seq<(Text, Arg)>, depth: nat) -> bool
+/// A call that is a box is asked by its name, told the event and the call's text
+/// as a box of a form is ([`form_args`]), and the values of its arguments. Two
+/// events whose arguments have the same values may so be answered apart, as
+/// `cidr(field=x, file="nets.csv")` is where the field `x` differs.
+pub open spec fn boxed_call(
+    q: Asked,
+    name: Text,
+    args: Seq<(Text, Arg)>,
+    at: ByteSpan,
+    depth: nat,
+) -> bool
     decreases room(depth), 1nat, 0nat,
 {
-    says_so(q.env, name, arg_values(q, args, depth))
+    says_so(q.env, name, form_args(q, at) + arg_values(q, args, depth))
 }
 
 /// Whether a call of a filter keeps the row: `!` turns it, "the inverse of the
@@ -1695,7 +1726,7 @@ pub open spec fn filtered(
         };
         match of {
             Some(b) => b != negated,
-            None => boxed_call(q, name, args, depth) != negated,
+            None => boxed_call(q, name, args, at, depth) != negated,
         }
     }
 }
