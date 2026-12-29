@@ -850,10 +850,136 @@ def test_the_workspaces_proofs_are_each_in_one_job(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(changes, "VERIFIED", PINNED)
     monkeypatch.setattr(changes, "PROOF_SECONDS", TIMES)
     shards = changes.proof_shards(PINNED)
-    assert sorted(c for shard in shards for c in shard) == sorted(PINNED)
+    units = sorted(unit for crate in PINNED for unit in changes.proof_units(crate))
+    assert sorted(c for shard in shards for c in shard) == units
     assert len(shards) > 1
-    slowest = sorted(PINNED, key=lambda c: -TIMES.get(c, 0))[:2]
+    slowest = sorted(units, key=lambda c: -TIMES.get(c, 0))[:2]
     assert not any(set(slowest) <= set(shard) for shard in shards)
+
+
+#: What a proof job may take by the plan's reckoning: the 30-minute limit of ci.yml's `verify`,
+#: less 8 minutes. A job spends 2 to 3 minutes besides proving (checking out, restoring Verus and
+#: the build, compiling the driver and the crates' code: 146 s of the 974 s of the job that proved
+#: `opentide-lower` alone, #5776), and a crate's time varies by a third from run to run
+#: (opentide-mir: 425 to 793 s at the same solver work).
+PROOF_JOB_SECONDS = 1320.0
+
+
+def test_the_proof_table_names_every_verified_crate_and_each_part_of_a_split_one() -> None:
+    """A crate the table does not name takes the default, and one it names no longer does not
+    belong in it (xtask/verus.toml lists the crates and the parts of those it splits)."""
+    units = {
+        unit
+        for crate in PINNED
+        for unit in ([crate] if crate not in changes.PROOF_PARTS else changes.proof_units(crate))
+    }
+    assert set(TIMES) == units
+    assert changes.PROOF_PARTS["opentide-lower"] >= 2
+
+
+def test_the_slowest_crate_proves_alone_in_a_job_of_its_own(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The slowest crate is a shard by itself where it takes more than the others' target: a
+    tenth over its own time was room for a second crate, and a job of 22 minutes became 30."""
+    seconds = {"big": 1200.0, "a": 400.0, "b": 300.0, "c": 200.0, "d": 100.0}
+    monkeypatch.setattr(changes, "VERIFIED", tuple(seconds))
+    monkeypatch.setattr(changes, "PROOF_SECONDS", seconds)
+    shards = changes.proof_shards(seconds)
+    assert ["big"] in shards
+    assert sorted(c for shard in shards for c in shard) == sorted(seconds)
+    # The crates beside it are in as few jobs as hold them in its time.
+    assert len(shards) == 2
+    assert max(changes.proof_time([seconds[c] for c in shard]) for shard in shards) == 1200.0
+    # No room for another beside it, though one proves in a tenth of its time: the two would take
+    # 1075 s, and a tenth over the slowest was allowed once.
+    seconds = {"big": 1000.0, "small": 150.0}
+    monkeypatch.setattr(changes, "VERIFIED", tuple(seconds))
+    monkeypatch.setattr(changes, "PROOF_SECONDS", seconds)
+    assert changes.proof_shards(seconds) == [["big"], ["small"]]
+
+
+@pytest.mark.parametrize("growth", [0.0, 200.0, 400.0])
+def test_no_proof_job_of_the_workspace_passes_its_time_while_the_language_proofs_land(
+    monkeypatch: pytest.MonkeyPatch, growth: float
+) -> None:
+    """The real pin and times (#5769, #5717 hit the limit when the table said that
+    `opentide-lower` took 69 s: it took 885 s, in a job with 19 other crates, and 1230 s a day
+    later, alone). The language proofs of the open pull requests add 200 to 400 s to the part
+    that holds their language. No job takes more than a proof job may.
+    When this fails, the table has grown past what the parts hold: move modules between the
+    parts of xtask/verus.toml, or add one, before raising PROOF_JOB_SECONDS."""
+    seconds = {**TIMES, "opentide-lower:1": TIMES["opentide-lower:1"] + growth}
+    monkeypatch.setattr(changes, "VERIFIED", PINNED)
+    monkeypatch.setattr(changes, "PROOF_SECONDS", seconds)
+    shards = changes.proof_shards(PINNED)
+    assert sorted(c for shard in shards for c in shard) == sorted(seconds)
+    times = [changes.proof_time([seconds[c] for c in shard]) for shard in shards]
+    assert max(times) <= PROOF_JOB_SECONDS
+    assert len(shards) <= changes.PROOF_SHARDS
+
+
+def test_the_parts_of_a_crate_each_prove_alone_and_the_others_share_what_is_left(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A part is a job of its own (Verus's module arguments are for one crate), the longest
+    first, and the whole crates fill the jobs the parts leave of the five."""
+    crates = ("big", "a", "b", "c")
+    monkeypatch.setattr(changes, "VERIFIED", crates)
+    monkeypatch.setattr(changes, "PROOF_PARTS", {"big": 3})
+    seconds = {"big:1": 500.0, "big:2": 700.0, "big:3": 600.0, "a": 400.0, "b": 380.0, "c": 20.0}
+    monkeypatch.setattr(changes, "PROOF_SECONDS", seconds)
+    assert changes.proof_units("big") == ["big:1", "big:2", "big:3"]
+    assert changes.proof_units("a") == ["a"]
+    # Five jobs less the three of the parts: the two crates that take longest, apart.
+    assert changes.proof_shards(crates) == [["big:2"], ["big:3"], ["big:1"], ["a"], ["b", "c"]]
+    # Only a part's crate is reached: only its parts.
+    assert changes.proof_shards(["big"]) == [["big:2"], ["big:3"], ["big:1"]]
+    # A crate with no part of its own in the table takes its time divided by the parts.
+    monkeypatch.setattr(changes, "PROOF_SECONDS", {"big": 900.0})
+    assert changes.proof_shards(["big"]) == [["big:1"], ["big:2"], ["big:3"]]
+    assert changes.proof_shards([]) == []
+
+
+@pytest.mark.parametrize(
+    ("unit", "arguments"),
+    [
+        ("opentide-lower", "-p opentide-lower"),
+        ("opentide-lower:1", "-p opentide-lower --part 1"),
+        ("opentide-lower:12", "-p opentide-lower --part 12"),
+    ],
+)
+def test_a_part_of_a_crate_is_proved_with_the_crates_name_and_its_number(
+    unit: str, arguments: str
+) -> None:
+    assert changes.proof_arguments(unit) == arguments
+
+
+def test_the_planned_jobs_prove_each_part_with_its_number(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The `proofs` output ci.yml's matrix reads: `-p <crate> --part N` for a part."""
+    monkeypatch.setattr(changes, "PROOF_PARTS", {"opentide-kql": 2})
+    result: Any = changes.plan_run(
+        {
+            "EVENT": "pull_request",
+            "BASE_SHA": "aaa",
+            "HEAD_SHA": "bbb",
+            "BASE_REF": "development",
+            "HEAD_REF": "release/1.0",
+            "LABELS": "[]",
+        },
+        metadata(),
+    )
+    dirs, _ = changes.workspace_graph(metadata())
+    outputs = result.outputs(dirs)
+    planned = json.loads(outputs["proofs"])
+    assert sorted(planned.values()) == [
+        "-p opentide-kql --part 1",
+        "-p opentide-kql --part 2",
+        "-p opentide-spec -p opentide-parse -p opentide-core -p opentide-datadog "
+        "-p opentide-schema -p opentide-compile -p opentide-connectors -p opentide-analysis",
+    ]
 
 
 def test_a_release_pull_request_proves_every_verified_crate(
