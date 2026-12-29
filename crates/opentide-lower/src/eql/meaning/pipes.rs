@@ -507,6 +507,11 @@ pub open spec fn kept(of: Found, pipes: Seq<Pipe>, rows: Table, order: Seq<int>)
 /// "A box": what Elasticsearch answers when it is asked by the pipe's name, with the
 /// texts of its arguments, about the rows before it. 9.5.6 refuses every pipe but
 /// `head` and `tail`.
+///
+/// The rows are given to it in an order that is not said: a box asks the engine about its
+/// whole input, a table, which "has no order", and nothing the query writes orders it (the
+/// order of the pipes before it is that of what they keep, not of what they give). So the
+/// input is any arrangement of `before`, and `after` is what the box says of that one.
 pub open spec fn asked_rows(env: Env, pipe: Pipe, before: Table, after: Fate<Table>) -> bool {
     exists|ask: Ask|
         #![trigger reply(env, ask)]
@@ -515,8 +520,9 @@ pub open spec fn asked_rows(env: Env, pipe: Pipe, before: Table, after: Fate<Tab
             &&& ask.args == pipe.args@.map_values(
                 |a: opentide_eql::reading::Arg| Value::Str(a.text@),
             )
-            &&& ask.inputs == seq![before]
-            &&& after == said_of_all(reply(env, ask), None, seq![before])
+            &&& ask.inputs.len() == 1
+            &&& ask.inputs[0].to_multiset() == before.to_multiset()
+            &&& after == said_of_all(reply(env, ask), None, ask.inputs)
         }
 }
 
