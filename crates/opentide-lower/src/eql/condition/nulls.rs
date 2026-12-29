@@ -11,6 +11,8 @@ use super::connected::{
     answers, every, lemma_every_of, lemma_is, lemma_negated, lemma_settled, lemma_three,
 };
 #[cfg(verus_keep_ghost)]
+use super::planned::lemma_scaled_none;
+#[cfg(verus_keep_ghost)]
 use super::renamed;
 #[cfg(verus_keep_ghost)]
 use super::script::{
@@ -31,8 +33,9 @@ use crate::eql::meaning::conditions::{
     has_null as nulls_within, has_run, is_condition as is_truth, is_order,
     is_remainder as remainder, is_run, is_zero_written, mapped_in, minus_zero_unknown,
     moves_dividend, moves_factor, named_beside_null, names_on_the_way, nulled, nulled_run,
-    of_condition, of_values, plain_numbers, planned, planned_null, settled, text_of_sign,
-    twice_box, unknown_under_string, unordered, unsure_order, unsure_sum, whole,
+    of_condition, of_values, plain_numbers, planned, planned_null, scaled_beside, settled,
+    text_of_sign, twice_box, unknown_under_string, unordered, unsure_order, unsure_sum,
+    unsure_text_order, whole,
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::{
@@ -1538,9 +1541,14 @@ proof fn lemma_null_unboxed(q: Asked, whole: Expr, of: Expr, sign: Sign, null: E
         !computed_beside(q, of, null),
         !minus_zero_unknown(q, of, null),
         !twice_box(q, whole, null, sign, of),
+        !unsure_text_order(q, of, sign, null),
+        !scaled_beside(q, of, null),
 {
     lemma_planned_as_null(null);
     lemma_planned_literal(null);
+    reveal(unsure_text_order);
+    reveal(scaled_beside);
+    lemma_scaled_none(q, null);
 }
 
 /// What is planned as `null` is written as no other literal.

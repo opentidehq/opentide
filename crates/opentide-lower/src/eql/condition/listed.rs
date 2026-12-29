@@ -28,9 +28,9 @@ use super::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::conditions::{
-    bare, boxed_list, constant, exact, false_of_null, field_kind, finds, finds_in_field,
+    anywhere, bare, boxed_list, constant, exact, false_of_null, field_kind, finds, finds_in_field,
     indexed_as, listed_box, listed_literals, listed_null, lists_null, mapped_in, number_kind,
-    ored_box, takes, text_of_how, unsaid_number, written_minus,
+    ored_box, scaled_field, takes, text_of_how, unsaid_number, written_minus,
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::{
@@ -67,9 +67,9 @@ use crate::told::{
 use crate::words::{Case, Dialect, Span, Truth, Wildcards};
 #[cfg(verus_keep_ghost)]
 use opentide_core::ByteSpan;
-#[cfg(verus_keep_ghost)]
-use opentide_eql::reading::parts_of;
 use opentide_eql::reading::{Expr, How, Says};
+#[cfg(verus_keep_ghost)]
+use opentide_eql::reading::{lemma_parts_smaller, parts_of};
 use opentide_lucene::regexp::collapse_quantifiers;
 use opentide_mir::spelled::characters;
 #[cfg(verus_keep_ghost)]
@@ -2134,6 +2134,9 @@ spec fn asked_as(
     falsy: bool,
 ) -> bool {
     &&& !(how is In) ==> !lists_null(values)
+    &&& how is In ==> forall|q: Asked, w: World, at: Scope|
+        #![trigger lower.fits(q, w, at)]
+        lower.fits(q, w, at) ==> !anywhere(left, scaled_field(q))
     &&& !every ==> asks_field(how, values, texts)
     &&& every ==> forall|q: Asked, w: World, at: Scope, whole: Expr|
         #![trigger lower.fits(q, w, at), lower.merged.is_of(whole)]
@@ -2223,6 +2226,7 @@ proof fn lemma_in_arm(
 )
     requires
         left.says is Field,
+        !anywhere(left, scaled_field(q)),
         number_kind(q, left) == kind.means(),
         meant(all) == listed_literals(values),
         forall|i: int|
@@ -2497,6 +2501,9 @@ proof fn lemma_in_all(
     requires
         left.says is Field,
         reads_field(lower, term, left),
+        forall|q: Asked, w: World, at: Scope|
+            #![trigger lower.fits(q, w, at)]
+            lower.fits(q, w, at) ==> !anywhere(left, scaled_field(q)),
         forall|q: Asked, w: World, at: Scope|
             #![trigger lower.fits(q, w, at)]
             lower.fits(q, w, at) ==> number_kind(q, left) == kind.means() && !signed,
@@ -2784,6 +2791,7 @@ proof fn lemma_boxed_all(
 }
 
 /// What `listed_of` and `texts_but_null` give is what `looked_up` is told.
+#[verifier::spinoff_prover]
 proof fn lemma_read_from(
     values: Seq<Expr>,
     literals: Option<Vec<Literal>>,
@@ -2829,6 +2837,8 @@ proof fn lemma_read_from(
                 0 <= i < all@.len() && !((#[trigger] all@[i]).means() is Text) && !(
                 all@[i].means() is Null);
             assert(listed_literals(values)[i] == all@[i].means());
+            assert(0 <= i < values.len() && !((listed_literals(values)[i]) is Text) && !(
+            listed_literals(values)[i] is Null));
         }
     }
 }
@@ -2848,6 +2858,9 @@ proof fn lemma_asked_as(
         left.says is Field,
         read_from(values, literals, texts),
         !(how is In) ==> !lists_null(values),
+        how is In ==> forall|q: Asked, w: World, at: Scope|
+            #![trigger lower.fits(q, w, at)]
+            lower.fits(q, w, at) ==> !anywhere(left, scaled_field(q)),
         every == match texts {
             Some(texts) => if how is Regex || how is RegexFold {
                 texts@.len() > 0 && matches_all(union_of(text_views(texts@)))
@@ -3088,8 +3101,12 @@ proof fn lemma_falsy(
 /// A list of nothing but `null` under `in` has no answer.
 pub(super) proof fn lemma_of_nothing(q: Asked, whole: Expr, node: Expr)
     requires
-        node.says matches Says::Among { how, values, .. } && how is In && lists_null(values@)
-            && forall|i: int| 0 <= i < values@.len() ==> listed_null(#[trigger] values@[i]),
+        node.says matches Says::Among { of, how, values, .. } && how is In && lists_null(values@)
+            && forall|i: int|
+            0 <= i < values@.len() ==> listed_null(#[trigger] values@[i]) && !anywhere(
+                *of,
+                scaled_field(q),
+            ),
     ensures
         meaning::conditions::answer(q, whole, node) is None,
 {
@@ -3102,6 +3119,93 @@ pub(super) proof fn lemma_of_nothing(q: Asked, whole: Expr, node: Expr)
     assert forall|i: int| 0 <= i < among.len() implies (#[trigger] among[i]) is Null by {
         assert(listed_null(values@[i]));
     }
+    assert(meaning::conditions::answer(q, whole, node) == meaning::conditions::listing(
+        q,
+        whole,
+        node,
+    ));
+}
+
+/// A field under a `+` or a `string()` is read where its side is.
+proof fn lemma_bare_scaled(q: Asked, of: Expr)
+    requires
+        bare(q, of).says is Field,
+    ensures
+        anywhere(of, scaled_field(q)) == anywhere(bare(q, of), scaled_field(q)),
+    decreases of,
+{
+    lemma_parts_smaller(of);
+    reveal_with_fuel(anywhere, 2);
+    let test = scaled_field(q);
+    match of.says {
+        Says::Signed { minus, of: a } => {
+            assert(parts_of(of) =~= seq![*a]);
+            assert(!test(of));
+            if !minus {
+                assert(bare(q, of) == bare(q, *a));
+                lemma_bare_scaled(q, *a);
+                if anywhere(*a, test) {
+                    assert(parts_of(of)[0] == *a);
+                    assert(anywhere(parts_of(of)[0], test));
+                }
+                if anywhere(of, test) {
+                    let i = choose|i: int|
+                        0 <= i < parts_of(of).len() && anywhere(#[trigger] parts_of(of)[i], test);
+                    assert(i == 0);
+                }
+                assert(anywhere(of, test) == anywhere(*a, test));
+            } else {
+                assert(bare(q, of) == of);
+                assert(false);
+            }
+        },
+        Says::Call { name, args, .. } => {
+            assert(!test(of));
+            if name@ == "string"@ && args@.len() == 1 && type_in(q, args@[0]) is Text {
+                assert(bare(q, of) == bare(q, args@[0]));
+                assert(parts_of(of) =~= seq![args@[0]]);
+                lemma_bare_scaled(q, args@[0]);
+                if anywhere(args@[0], test) {
+                    assert(parts_of(of)[0] == args@[0]);
+                    assert(anywhere(parts_of(of)[0], test));
+                }
+                if anywhere(of, test) {
+                    let i = choose|i: int|
+                        0 <= i < parts_of(of).len() && anywhere(#[trigger] parts_of(of)[i], test);
+                    assert(i == 0);
+                }
+                assert(anywhere(of, test) == anywhere(args@[0], test));
+            } else {
+                assert(bare(q, of) == of);
+                assert(false);
+            }
+        },
+        _ => {
+            assert(bare(q, of) == of);
+        },
+    }
+}
+
+/// A list of a field the index rounds, under `in`, is a box.
+proof fn lemma_scaled_listed(q: Asked, whole: Expr, node: Expr, left: Expr)
+    requires
+        node.says matches Says::Among { of, how, .. } && how is In && left == bare(q, *of),
+        left.says is Field,
+        anywhere(left, scaled_field(q)),
+    ensures
+        node.says matches Says::Among { negated, how, values, .. } && meaning::conditions::answer(
+            q,
+            whole,
+            node,
+        ) == Some(asked(q, text_of_how(how), node.at) != negated),
+{
+    let (of, negated, how, values) = match node.says {
+        Says::Among { of, negated, how, values } => (of, negated, how, values),
+        _ => arbitrary(),
+    };
+    lemma_bare_scaled(q, *of);
+    assert(listed_box(q, how, *of, values@));
+    assert(!ored_box(q, whole, how, *of, values@));
     assert(meaning::conditions::answer(q, whole, node) == meaning::conditions::listing(
         q,
         whole,
@@ -3129,6 +3233,7 @@ proof fn lemma_field_listing(q: Asked, whole: Expr, node: Expr, left: Expr)
         _ => arbitrary(),
     };
     assert(bare(q, left) == left);
+    lemma_bare_scaled(q, *of);
     assert(boxed_list(q, whole, how, *of, values@) == boxed_list(q, whole, how, left, values@));
     assert(listed_box(q, how, *of, values@) == listed_box(q, how, left, values@));
     assert(!ored_box(q, whole, how, *of, values@));
@@ -3536,6 +3641,9 @@ impl Lower<'_> {
         values: &[Expr],
     ) -> Cond {
         proof_decl! { let ghost (of, start) = (*left, *self); }
+        // What reads a `scaled_float` under `in`: the index rounds each number.
+        let scaled_any = self.reads_scaled(left);
+        let scaled_in = matches!(how, How::In) && scaled_any;
         // The index is asked about a field, also where the query writes `+f` or
         // `string(f)` of text.
         let field = self.listed_field(left);
@@ -3553,6 +3661,23 @@ impl Lower<'_> {
                     asked_of == of && !(bare(q, of).says is Field)
                 } by {}
         }
+        if scaled_in && matches!(left.says, Says::Field { .. }) {
+            let r = self.boxed_list(left, negate, how, values, false);
+            proof! {
+                assert forall|node: Expr, q: Asked, w: World, at: Scope, whole: Expr|
+                    #![trigger answers(w, r, at, meaning::conditions::answer(q, whole, node))]
+                    (node.says matches Says::Among { of: o, negated, how: h, values: v } && *o == of
+                        && negated == negate && h == how && v@ == values@)
+                        && node.at == old(self).asking && old(self).fits(q, w, at)
+                        && old(self).merged.is_of(whole)
+                        implies answers(w, r, at, meaning::conditions::answer(q, whole, node)) by {
+                    assert(asked_of == bare(q, of));
+                    lemma_bare_scaled(q, of);
+                    lemma_scaled_listed(q, whole, node, asked_of);
+                }
+            }
+            return r;
+        }
         let script = !is_field(left);
         let literals = listed_of(values);
         let texts = match &literals {
@@ -3563,7 +3688,7 @@ impl Lower<'_> {
             lemma_read_from(values@, literals, texts);
         }
         let null = any_null(values);
-        if null {
+        if null && !scaled_in {
             // Elasticsearch takes `null` among the values of `in`, and among
             // those of `:` and `in~` beside a computed text. Else the query fails.
             let text = matches!(how, How::Is | How::InFold) && script && !is_condition(left);
@@ -3602,6 +3727,7 @@ impl Lower<'_> {
                                 && node.at == old(self).asking && old(self).fits(q, w, at)
                                 && old(self).merged.is_of(whole)
                                 implies answers(w, r, at, meaning::conditions::answer(q, whole, node)) by {
+                            assert(start.fits(q, w, at));
                             lemma_of_nothing(q, whole, node);
                             assert(answers(w, r, at, None));
                         }
@@ -3630,6 +3756,13 @@ impl Lower<'_> {
         if matches!(left.says, Says::Field { .. }) {
             proof! {
                 assert(!script);
+                assert forall|q: Asked, w: World, at: Scope|
+                    #![trigger old(self).fits(q, w, at)]
+                    how is In && old(self).fits(q, w, at) implies !anywhere(asked_of, scaled_field(q)) by {
+                    assert(start.fits(q, w, at));
+                    assert(!scaled_any);
+                    lemma_bare_scaled(q, of);
+                }
                 lemma_asked_as(*old(self), how, asked_of, values@, literals, texts, every, falsy);
             }
             let r = self.listed_by(left, negate, how, values, literals, texts, every, falsy);
@@ -3835,6 +3968,15 @@ impl Lower<'_> {
             }
             there_is
         } else {
+            proof! {
+                if left.says is Field && how is In {
+                    assert forall|q: Asked, w: World, at: Scope|
+                        #![trigger self.fits(q, w, at)]
+                        self.fits(q, w, at) implies !anywhere(*left, scaled_field(q)) by {
+                        assert(old(self).fits(q, w, at));
+                    }
+                }
+            }
             match self.looked_up(left, how, values, literals, texts) {
                 Looked::Holds(holds) => {
                     proof! {
@@ -4004,6 +4146,9 @@ impl Lower<'_> {
         requires
             read_from(values@, literals, texts),
             left.says is Field ==> asks_field(how, values@, texts),
+            left.says is Field && how is In ==> forall|q: Asked, w: World, at: Scope|
+                #![trigger old(self).fits(q, w, at)]
+                old(self).fits(q, w, at) ==> !anywhere(*left, scaled_field(q)),
         ensures
             final(self).goes_on(*old(self)),
             final(self).asking == old(self).asking,

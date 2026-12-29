@@ -381,6 +381,7 @@ impl Lower<'_> {
                 self.fits(q, w, at) ==> r == anywhere(*node, scaled_field(q)),
         decreases node,
     )]
+    #[expect(clippy::collapsible_if, reason = "Verus reads no `let` in a condition")]
     pub(super) fn reads_scaled(&self, node: &Expr) -> bool {
         if let Says::Field { name, .. } = &node.says {
             if self.is_scaled(self.stands_for(name)) {

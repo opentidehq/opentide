@@ -11,6 +11,8 @@ use super::kinds::is_sound;
 use super::kinds::{Kind, Over, as_indexed, is_above_zero, unsigned};
 #[cfg(verus_keep_ghost)]
 use super::nulls::{field_name, one_names, sign_of};
+#[cfg(verus_keep_ghost)]
+use super::planned::lemma_scaled_none;
 use super::planned::texts_in_order;
 #[cfg(verus_keep_ghost)]
 use super::planned::{
@@ -510,6 +512,11 @@ impl Lower<'_> {
             assert(!null);
             assert(!planned_null(*right));
             lemma_followable(*old(self), *left, sign, *right);
+            assert forall|q: Asked, w: World, at: Scope|
+                #![trigger old(self).fits(q, w, at)]
+                old(self).fits(q, w, at) implies !anywhere(*left, scaled_field(q)) by {
+                assert(self.fits(q, w, at));
+            }
         }
         self.compared(left, right, sign, literal)
     }
@@ -522,6 +529,9 @@ impl Lower<'_> {
             literal matches Some(l) ==> literal_in(*right) == Some(l.means()) && is_sound(l),
             followable(*old(self), *left, sign, *right),
             !unordered(*left, sign),
+            forall|q: Asked, w: World, at: Scope|
+                #![trigger old(self).fits(q, w, at)]
+                old(self).fits(q, w, at) ==> !anywhere(*left, scaled_field(q)),
         ensures
             followed(*old(self), *final(self)),
             compares(*old(self), r, *left, sign, *right),
@@ -753,20 +763,8 @@ impl Lower<'_> {
         // A field whose type nobody gave beside minus zero, which its mapping decides, also
         // after a sign has gone over to the number, and also of what the query computes: a
         // box of this comparison, whatever sign the field stands under.
-        if is_field(unsigned(left)) && self.kind(unsigned(left)) == Kind::Unknown {
-            let number = match &literal {
-                Some(literal) => Some(literal.clone()),
-                None => folded(right),
-            };
-            let turned = turns(left);
-            let number = if turned {
-                number.and_then(|number| number.negative())
-            } else {
-                number
-            };
-            if number.as_ref().is_some_and(is_minus_zero) {
-                return self.not_followed(left, right, sign);
-            }
+        if self.is_minus_zero_unknown(left, right, literal.as_ref()) {
+            return self.not_followed(left, right, sign);
         }
         // A sign before what reads a field goes over to the literal.
         if let Says::Signed { minus, of } = &left.says
@@ -785,7 +783,10 @@ impl Lower<'_> {
             None => {}
         }
         let Some(literal) = literal else {
-            let folded = if self.is_product_beside(left, sign, right) {
+            // Beside a field the index is asked, and the number the query computes is the
+            // one it writes: which zero it is goes over with the sign. A script's side is
+            // not followed in that.
+            let folded = if !is_field(unsigned(left)) || self.is_product_beside(left, sign, right) {
                 None
             } else {
                 folded(right)
@@ -1041,6 +1042,27 @@ impl Lower<'_> {
         let holds = test(of.val.term, order(sign).op(), vec![to.val.term]);
         let of = self.answered(holds, true);
         self.of_constants(of, &[left, right], false)
+    }
+
+    /// Whether a field whose type nobody gave stands beside minus zero, as it is written or
+    /// computed, and after the signs before it have turned it.
+    // unproved(no-promise): it reads the query's signs and numbers for a box that the meaning
+    // names (`minus_zero_unknown`)
+    #[verus_verify(external_body)]
+    fn is_minus_zero_unknown(&self, left: &Expr, right: &Expr, literal: Option<&Literal>) -> bool {
+        if !is_field(unsigned(left)) || self.kind(unsigned(left)) != Kind::Unknown {
+            return false;
+        }
+        let number = match literal {
+            Some(literal) => Some(literal.clone()),
+            None => folded(right),
+        };
+        let number = if turns(left) {
+            number.and_then(|number| number.negative())
+        } else {
+            number
+        };
+        number.as_ref().is_some_and(is_minus_zero)
     }
 
     /// What the query computes from numbers it writes, beside the field, as that number.
@@ -1970,6 +1992,9 @@ proof fn lemma_field_values_answer(
         followable(old, left, sign, right),
         forall|q: Asked, w: World, at: Scope|
             #![trigger old.fits(q, w, at)]
+            old.fits(q, w, at) ==> !anywhere(left, scaled_field(q)),
+        forall|q: Asked, w: World, at: Scope|
+            #![trigger old.fits(q, w, at)]
             old.fits(q, w, at) ==> answers(w, r, at, Some(found(q, left, sign, of))),
     ensures
         compares(old, r, left, sign, right),
@@ -1984,6 +2009,7 @@ proof fn lemma_field_values_answer(
     ) by {
         assert(old.merged.is_of(whole));
         assert(!boxed_run(q, left, sign, right) && !twice_box(q, whole, left, sign, right));
+        assert(old.fits(q, w, at));
         assert(old.fits(q, w, at));
         lemma_field_values(q, whole, old.asking, left, sign, right, of);
     }
@@ -2004,6 +2030,7 @@ proof fn lemma_field_values(
         !(of is Null),
         !is_minus_zero_written(of),
         literal_in(right) == Some(of),
+        !anywhere(left, scaled_field(q)),
         !boxed_run(q, left, sign, right),
         !twice_box(q, whole, left, sign, right),
     ensures
@@ -2131,13 +2158,18 @@ proof fn lemma_field_unboxed(
         !(of is Null),
         !is_minus_zero_written(of),
         literal_in(right) == Some(of),
+        !anywhere(left, scaled_field(q)),
     ensures
         !unordered(left, sign),
         !twice_box(q, whole, right, sign, left),
         !named_beside_null(left, sign, right),
         !meaning::conditions::computed_beside(q, left, right),
         !meaning::conditions::minus_zero_unknown(q, left, right),
+        !meaning::conditions::unsure_text_order(q, left, sign, right),
+        !meaning::conditions::scaled_beside(q, left, right),
 {
+    reveal(meaning::conditions::unsure_text_order);
+    reveal(meaning::conditions::scaled_beside);
     lemma_field_bare(q, left);
     lemma_null_written(right);
     assert(!planned_null(left)) by {
@@ -2148,6 +2180,7 @@ proof fn lemma_field_unboxed(
         lemma_planned_null(right);
         lemma_literal_no_name(right);
     }
+    lemma_scaled_none(q, right);
 }
 
 /// A literal names no field.

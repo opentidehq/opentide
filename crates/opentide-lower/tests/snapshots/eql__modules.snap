@@ -2183,7 +2183,7 @@ any where n == - 3
 
 ## n == 3 + 4
 any where n == 3 + 4
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,20],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,20],"missing":false,"op":"eq","test":{"at":[10,11],"field":"n"},"values":[{"args":[{"at":[15,16],"const":3},{"at":[19,20],"const":4}],"at":[15,20],"call":"add"}]}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,20],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,20],"missing":false,"op":"eq","test":{"at":[10,11],"field":"n"},"values":[{"const":"7"},{"const":7}]}}},"profile":"eql/1"}
 
 ## n > length("abc")
 any where n > length("abc")
@@ -3723,7 +3723,7 @@ any where gen_ai.request.temperature * 49 * 1 == 1
 
 ## a product of doubles may be too small to be told from 0
 any where -gen_ai.request.temperature == 1e-300 * 1e-300
-{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,56],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,56],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"-gen_ai.request.temperature == 1e-300 * 1e-300"}],"at":[10,56],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,56],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,56],"lit":false}}},"profile":"eql/1"}
 
 ## a text beside a double field is the nearest double
 any where gen_ai.request.temperature == "9007199254740993"
@@ -4048,3 +4048,87 @@ any where s >= "😀"
 ## T3 a field beside a text is in code point order: "<U+E000>" <= s
 any where "" <= s
 {"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,20],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,20],"missing":false,"op":"ge","test":{"at":[19,20],"field":"s"},"values":[{"const":""}]}}},"profile":"eql/1"}
+
+## T3 a field of a type nobody gave beside a computed minus zero is a box: -x == 1.5 - 1.5
+any where -x == 1.5 - 1.5
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,25],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"-x == 1.5 - 1.5"}],"at":[10,25],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## T3 a field of a type nobody gave beside a computed minus zero is a box: x == 0.0 * -1
+any where x == 0.0 * -1
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,23],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,23],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"x == 0.0 * -1"}],"at":[10,23],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## T3 a field of a type nobody gave beside a computed minus zero is a box: -x >= 0.0 * 1
+any where -x >= 0.0 * 1
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,23],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,23],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"-x >= 0.0 * 1"}],"at":[10,23],"box":">=","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## T3 a field of a type nobody gave beside a computed minus zero is a box: x >= -(1.5 - 1.5)
+any where x >= -(1.5 - 1.5)
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,27],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,27],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"x >= -(1.5 - 1.5)"}],"at":[10,27],"box":">=","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## T3 which zero a computed constant is goes over with the sign: -gen_ai.request.temperature == 1.5 - 1.5
+any where -gen_ai.request.temperature == 1.5 - 1.5
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,50],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,50],"lit":false}}},"profile":"eql/1"}
+
+## T3 which zero a computed constant is goes over with the sign: -gen_ai.request.temperature == 1 - 1
+any where -gen_ai.request.temperature == 1 - 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,46],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,46],"missing":false,"op":"eq","test":{"at":[11,37],"field":"gen_ai.request.temperature"},"values":[{"const":0}]}}},"profile":"eql/1"}
+
+## T3 which zero a computed constant is goes over with the sign: -gen_ai.request.temperature >= 0.0 * 1
+any where -gen_ai.request.temperature >= 0.0 * 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,48],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,48],"missing":false,"op":"lt","test":{"at":[11,37],"field":"gen_ai.request.temperature"},"values":[{"const":0.0,"type":"real"}]}}},"profile":"eql/1"}
+
+## T3 which zero a computed constant is goes over with the sign: -gen_ai.request.temperature < 0 * 1.0
+any where -gen_ai.request.temperature < 0 * 1.0
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,47],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,47],"missing":false,"op":"ge","test":{"at":[11,37],"field":"gen_ai.request.temperature"},"values":[{"const":0.0,"type":"real"}]}}},"profile":"eql/1"}
+
+## T3 which zero a computed constant is goes over with the sign: gen_ai.request.temperature == 0.0 * -1
+any where gen_ai.request.temperature == 0.0 * -1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,48],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,48],"lit":false}}},"profile":"eql/1"}
+
+## T3 which zero a computed constant is goes over with the sign: gen_ai.request.temperature >= -(1.5 - 1.5)
+any where gen_ai.request.temperature >= -(1.5 - 1.5)
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,52],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,52],"missing":false,"op":"ge","test":{"at":[10,36],"field":"gen_ai.request.temperature"},"values":[{"const":0.0,"type":"real"}]}}},"profile":"eql/1"}
+
+## T3 which zero a computed constant is goes over with the sign: gen_ai.request.temperature > -1.5 * 0
+any where gen_ai.request.temperature > -1.5 * 0
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,47],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,47],"missing":false,"op":"ge","test":{"at":[10,36],"field":"gen_ai.request.temperature"},"values":[{"const":0.0,"type":"real"}]}}},"profile":"eql/1"}
+
+## T3 which zero a computed constant is goes over with the sign: -client.bytes == 1.5 - 1.5
+any where -client.bytes == 1.5 - 1.5
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,36],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,36],"missing":false,"op":"eq","test":{"at":[11,23],"field":"client.bytes"},"values":[{"const":0}]}}},"profile":"eql/1"}
+
+## T3 which zero a computed constant is goes over with the sign: -client.bytes > 0.0 * -1
+any where -client.bytes > 0.0 * -1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,34],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,34],"missing":false,"op":"lt","test":{"at":[11,23],"field":"client.bytes"},"values":[{"const":0}]}}},"profile":"eql/1"}
+
+## T3 which zero a computed constant is goes over with the sign: client.bytes <= -(0.0 * -1)
+any where client.bytes <= -(0.0 * -1)
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,37],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,37],"missing":false,"op":"le","test":{"at":[10,22],"field":"client.bytes"},"values":[{"const":0}]}}},"profile":"eql/1"}
+
+## T3 which zero a computed constant is goes over with the sign: client.bytes == 0.0 / -1
+any where client.bytes == 0.0 / -1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,34],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,34],"missing":false,"op":"eq","test":{"at":[10,22],"field":"client.bytes"},"values":[{"const":0}]}}},"profile":"eql/1"}
+
+## T3 a scaled_float rounds a number to its scaling factor: host.cpu.usage == 0.0004
+any where host.cpu.usage == 0.0004
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,34],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,34],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"host.cpu.usage == 0.0004"}],"at":[10,34],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## T3 a scaled_float rounds a number to its scaling factor: host.cpu.usage < 0.0004
+any where host.cpu.usage < 0.0004
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,33],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,33],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"host.cpu.usage < 0.0004"}],"at":[10,33],"box":"<","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## T3 a scaled_float rounds a number to its scaling factor: host.cpu.usage != -0.0
+any where host.cpu.usage != -0.0
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,32],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,32],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"host.cpu.usage != -0.0"}],"at":[10,32],"box":"!=","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## T3 a scaled_float rounds a number to its scaling factor: -host.cpu.usage == 0.0
+any where -host.cpu.usage == 0.0
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,32],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,32],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"-host.cpu.usage == 0.0"}],"at":[10,32],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## T3 a scaled_float rounds a number to its scaling factor: host.cpu.usage >= 0.4996
+any where host.cpu.usage >= 0.4996
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,34],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,34],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"host.cpu.usage >= 0.4996"}],"at":[10,34],"box":">=","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## T3 a scaled_float rounds a number to its scaling factor: host.cpu.usage in (-0.0)
+any where host.cpu.usage in (-0.0)
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,34],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,34],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"host.cpu.usage in (-0.0)"}],"at":[10,34],"box":"in","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}

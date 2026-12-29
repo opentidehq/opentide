@@ -13,6 +13,8 @@ use super::shape::lemma_more;
 #[cfg(verus_keep_ghost)]
 use super::shape::{any_mapped, is_condition, is_sure, lemma_sure_mapped, lemma_unmapped};
 use super::shape::{fields_in, literal_of, reads_a_sure_field};
+#[cfg(verus_keep_ghost)]
+use super::shape::{lemma_anywhere_names, lemma_names};
 use super::{Lower, names_of, truth};
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning;
@@ -892,7 +894,8 @@ proof fn lemma_leaf_planned(q: Asked, whole: Expr, c: Expr)
         if how is In && !meaning::conditions::is_condition(*of) && meaning::conditions::lists_null(
             values@,
         ) && forall|i: int|
-            0 <= i < values@.len() ==> meaning::conditions::listed_null(#[trigger] values@[i]) {
+            0 <= i < values@.len() ==> meaning::conditions::listed_null(#[trigger] values@[i])
+                && !meaning::conditions::anywhere(*of, meaning::conditions::scaled_field(q)) {
             lemma_of_nothing(q, whole, c);
         }
     }
@@ -1420,14 +1423,38 @@ proof fn lemma_literals_unboxed(q: Asked, whole: Expr, left: Expr, sign: Sign, r
         !meaning::conditions::twice_box(q, whole, right, sign, left),
         !meaning::conditions::computed_beside(q, left, right),
         !meaning::conditions::minus_zero_unknown(q, left, right),
+        !meaning::conditions::unsure_text_order(q, left, sign, right),
+        !meaning::conditions::scaled_beside(q, left, right),
 {
     hide(literal_in);
+    reveal(meaning::conditions::unsure_text_order);
+    reveal(meaning::conditions::scaled_beside);
+    lemma_literal_no_field(left);
+    lemma_literal_no_field(right);
+    lemma_scaled_none(q, left);
+    lemma_scaled_none(q, right);
     lemma_literal_no_run(q, left);
     lemma_literal_no_run(q, right);
     lemma_literal_no_risky(q, left);
     lemma_literal_no_field(left);
     lemma_literal_shape(q, left);
     lemma_literal_shape(q, right);
+}
+
+/// What names no field reads no `scaled_float`.
+pub(super) proof fn lemma_scaled_none(q: Asked, of: Expr)
+    requires
+        !names_a_field(of),
+    ensures
+        !meaning::conditions::anywhere(of, meaning::conditions::scaled_field(q)),
+{
+    if meaning::conditions::anywhere(of, meaning::conditions::scaled_field(q)) {
+        assert forall|x: Expr| #[trigger]
+            meaning::conditions::scaled_field(q)(x) implies names_a_field(x) by {
+            lemma_names(x);
+        }
+        lemma_anywhere_names(of, meaning::conditions::scaled_field(q));
+    }
 }
 
 /// Two sides that nothing boxes and no index is asked for.
@@ -1450,6 +1477,8 @@ proof fn lemma_plain_values(
         !meaning::conditions::names_on_the_way(right),
         !meaning::conditions::computed_beside(q, left, right),
         !meaning::conditions::minus_zero_unknown(q, left, right),
+        !meaning::conditions::unsure_text_order(q, left, sign, right),
+        !meaning::conditions::scaled_beside(q, left, right),
         !mapped_in(q, left),
         !mapped_in(q, right),
     ensures
