@@ -10,12 +10,14 @@ use opentide_semantics::function::{call, function};
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
-use opentide_semantics::number::{Operation, RealFunction, arithmetic, real_call};
+use opentide_semantics::number::{Operation, RealFunction, arithmetic, divide, real_call};
+use opentide_semantics::words::{Quotient, Word};
 use opentide_semantics::value::{Text, Value, one};
 use vstd::prelude::*;
 
 use super::arithmetic::narrowed;
-use super::dates_proof::lemma_subtract_call;
+use super::compared_proof::lemma_same_worth;
+use super::dates_proof::{lemma_divide_call, lemma_subtract_call};
 use super::expr::{Lower, Stands};
 use super::expr_proof::{chain_so_far, lemma_same_chain};
 use super::fits::{
@@ -1988,6 +1990,171 @@ proof fn lemma_base_is_one(b: Value)
     ensures
         one(b) == b,
 {
+}
+
+// `/` ---------------------------------------------------------------------------------
+/// What a call of `divide` gives of two values: null for what is none or a list of
+/// several.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_divided_call(e: Env, how: Quotient, a: Value, b: Value)
+    ensures
+        comes_out(
+            e,
+            means::Function::Divide { result: means::Choice::Set(how) },
+            seq![a, b],
+            divide(one(a), one(b), how),
+        ),
+{
+    let f = means::Function::Divide { result: means::Choice::Set(how) };
+    let (x, y) = (one(a), one(b));
+    let given = seq![a, b];
+    let args = given.map_values(|v: Value| one(v));
+    assert(args =~= seq![x, y]);
+    lemma_one_idempotent(a);
+    lemma_one_idempotent(b);
+    assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
+        call(e, f, given, false, inner) == Ok::<Value, Stop>(divide(x, y, how)) by {
+        reveal(call);
+        reveal(function);
+        assert(args[0] == x && args[1] == y);
+        if x is Missing || y is Missing {
+            assert(opentide_semantics::function::some_missing(args));
+            lemma_divide_missing(how, x, y);
+        } else if x is List || y is List {
+            assert(opentide_semantics::function::some_list(args, 0));
+            lemma_divide_missing(how, x, y);
+        } else {
+            assert(!opentide_semantics::function::some_missing(args));
+            assert(!opentide_semantics::function::some_list(args, 0));
+            assert(opentide_semantics::env::taken(e, means::Choice::Set(how)) == how);
+        }
+    }
+}
+
+/// A missing value, or a list that has not one value, is divided to nothing.
+proof fn lemma_divide_missing(how: Quotient, x: Value, y: Value)
+    requires
+        x is Missing || x is List || y is Missing || y is List,
+        one(x) == x,
+        one(y) == y,
+    ensures
+        divide(x, y, how) is Missing,
+{
+    if x is Missing || x is List {
+        assert(opentide_semantics::number::operand(x) is None);
+    } else {
+        assert(opentide_semantics::number::operand(y) is None);
+    }
+}
+
+/// A call of `divide` that gives a real is one.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_divide_real_call(first: Term, r: Term, args: Seq<Term>)
+    requires
+        first.formal() == call_json("divide"@, each(args)),
+        plainly(first.formal()),
+        put_in(first.formal(), "result"@, formal::Json::Str("real"@), r.formal()),
+    ensures
+        bare_term(r),
+        made_call(r, means::Function::Divide { result: means::Choice::Set(Quotient::Real) }, args),
+{
+    function_names!();
+    reveal_strlit("result");
+    reveal_strlit("truncate");
+    reveal_strlit("real");
+    reveal_strlit("floor");
+    reveal_strlit("call");
+    reveal_strlit("args");
+    reveal_strlit("lists");
+    reveal_strlit("field");
+    reveal_strlit("const");
+    reveal_strlit("bool");
+    reveal_strlit("row");
+    lemma_calls("divide"@, each(args));
+    lemma_one_option(
+        first.formal(),
+        "divide"@,
+        each(args),
+        "result"@,
+        formal::Json::Str("real"@),
+        r.formal(),
+    );
+    assert(get(r.formal(), "bool"@) is None);
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == (means::Function::Divide {
+        result: means::Choice::Set(Quotient::Real),
+    }) && terms_say(each(args), xs)) by {
+        let deep = lemma_called(r.formal(), "divide"@, each(args), x);
+        reveal(opentide_semantics::form::function_form);
+        reveal(opentide_semantics::form::divide_form);
+        assert(opentide_semantics::form::divide_form(
+            opentide_semantics::form::readers(deep),
+            r.formal(),
+        ) is Some);
+        assert(Quotient::Real.word() == opentide_semantics::json::value_of(formal::Json::Str("real"@)));
+        assert(opentide_semantics::form::word_of::<Quotient>(formal::Json::Str("real"@)) == Some(
+            Quotient::Real,
+        ));
+    }
+}
+
+/// A call of `divide` that cuts toward zero says no more than its function.
+pub(super) proof fn lemma_divide_truncate_bare(first: Term, r: Term, args: Seq<Term>)
+    requires
+        first.formal() == call_json("divide"@, each(args)),
+        plainly(first.formal()),
+        put_in(first.formal(), "result"@, formal::Json::Str("truncate"@), r.formal()),
+    ensures
+        bare_term(r),
+        made_call(
+            r,
+            means::Function::Divide { result: means::Choice::Set(Quotient::Truncate) },
+            args,
+        ),
+{
+    reveal_strlit("bool");
+    reveal_strlit("result");
+    lemma_calls("divide"@, each(args));
+    assert(get(r.formal(), "bool"@) is None);
+    lemma_divide_call(first, r, args);
+}
+
+/// The two terms of a quotient, each worth its value, make a term worth the quotient.
+pub(super) proof fn lemma_divided_term(
+    first: Term,
+    term: Term,
+    left: Val,
+    right: Val,
+    l: Term,
+    r: Term,
+    how: Quotient,
+)
+    requires
+        l.formal() == left.term.formal(),
+        r.formal() == right.term.formal(),
+        bare_term(term),
+        made_call(term, means::Function::Divide { result: means::Choice::Set(how) }, seq![l, r]),
+    ensures
+        forall|w: World, at: Scope, a: Value, b: Value|
+            #![trigger stays_worth(w, left.term, at, a), stays_worth(w, right.term, at, b)]
+            stays_worth(w, left.term, at, a) && stays_worth(w, right.term, at, b) ==> stays_worth(
+                w,
+                term,
+                at,
+                divide(one(a), one(b), how),
+            ),
+{
+    assert forall|w: World, at: Scope, a: Value, b: Value|
+        stays_worth(w, left.term, at, a) && stays_worth(w, right.term, at, b) implies #[trigger]
+    stays_worth(w, term, at, divide(one(a), one(b), how)) by {
+        lemma_same_worth(w, left.term, l, at, a);
+        lemma_same_worth(w, right.term, r, at, b);
+        lemma_divided_call(w.env, how, a, b);
+        lemma_binary_worth(
+            w, term, means::Function::Divide { result: means::Choice::Set(how) }, l, r, at, a, b,
+            divide(one(a), one(b), how),
+        );
+    }
 }
 
 } // verus!

@@ -32,6 +32,7 @@ use opentide_semantics::words::Quotient;
 
 #[cfg(verus_keep_ghost)]
 use super::arithmetic_proof::{
+    lemma_divide_real_call, lemma_divide_truncate_bare, lemma_divided_term,
     bare_term, chain_of, is_plain, kept, lemma_boxed_bare, lemma_calendar_steps,
     lemma_chain_next_proved, lemma_chain_step_at, lemma_chain_unread, lemma_log_base_made_of,
     lemma_log_call, lemma_log_one, lemma_log_two, lemma_modulo_steps, lemma_no_division,
@@ -364,14 +365,14 @@ impl Lower<'_> {
         let term = match ty {
             Ty::Int => whole_quotient(left, right, i64::from(i32::MIN)),
             Ty::Long => whole_quotient(left, right, i64::MIN),
-            Ty::Double => divided(&left, &right, "real"),
+            Ty::Double => divided(&left, &right, true),
             _ => {
                 // One answer for each pair of fields that decide it.
                 let of = undecided(&left, &right);
                 let whole = self.unknown("whole_numbers", Some(&of));
                 let (sides, held) = held(vec![left, right]);
                 let truncated = truncated_quotient(&sides[0], &sides[1], i64::MIN);
-                let quotient = divided(&sides[0], &sides[1], "real");
+                let quotient = divided(&sides[0], &sides[1], true);
                 bound(Term::open(&whole, truncated, quotient), held)
             }
         };
@@ -1278,7 +1279,7 @@ fn is_unsigned(of: &Expr) -> bool {
 // unproved(pending #5242)
 fn whole_quotient(left: Val, right: Val, least: i64) -> Term {
     if told_apart(&left, &right, least) {
-        return divided(&left, &right, "truncate");
+        return divided(&left, &right, false);
     }
     let (sides, held) = held(vec![left, right]);
     bound(truncated_quotient(&sides[0], &sides[1], least), held)
@@ -1294,7 +1295,7 @@ fn told_apart(left: &Val, right: &Val, least: i64) -> bool {
 /// The same of two sides that a module writes as they are.
 // unproved(pending #5242)
 fn truncated_quotient(left: &Val, right: &Val, least: i64) -> Term {
-    let quotient = divided(left, right, "truncate");
+    let quotient = divided(left, right, false);
     if told_apart(left, right, least) {
         return quotient;
     }
@@ -1312,9 +1313,53 @@ fn is_one_number(of: &Term, number: i64) -> Predicate {
     Predicate::test(of.again(), Op::Eq(None), numbers, Truth::False).with("elements", "single")
 }
 
-/// One side by the other.
-fn divided(left: &Val, right: &Val, result: &str) -> Term {
-    Term::call("divide", vec![left.term.again(), right.term.again()]).with("result", result)
+/// One side by the other, as a real or cut toward zero.
+#[verus_spec(r =>
+    ensures
+        bare_term(r),
+        forall|w: World, at: Scope, a: Value, b: Value|
+            #![trigger stays_worth(w, left.term, at, a), stays_worth(w, right.term, at, b)]
+            stays_worth(w, left.term, at, a) && stays_worth(w, right.term, at, b) ==> stays_worth(
+                w,
+                r,
+                at,
+                divide(
+                    one(a),
+                    one(b),
+                    if fractional {
+                        Quotient::Real
+                    } else {
+                        Quotient::Truncate
+                    },
+                ),
+            ),
+)]
+fn divided(left: &Val, right: &Val, fractional: bool) -> Term {
+    let l = left.term.again();
+    let r = right.term.again();
+    proof_decl! {
+        let ghost lt = l;
+        let ghost rt = r;
+    }
+    let args = vec![l, r];
+    proof_decl! { let ghost given = args@; }
+    let call = Term::call("divide", args);
+    proof! { assert(given =~= seq![lt, rt]); }
+    if fractional {
+        let term = call.with("result", "real");
+        proof! {
+            lemma_divide_real_call(call, term, given);
+            lemma_divided_term(call, term, *left, *right, lt, rt, Quotient::Real);
+        }
+        term
+    } else {
+        let term = call.with("result", "truncate");
+        proof! {
+            lemma_divide_truncate_bare(call, term, given);
+            lemma_divided_term(call, term, *left, *right, lt, rt, Quotient::Truncate);
+        }
+        term
+    }
 }
 
 /// The names of the sides of no known type, between `/`.
