@@ -40,7 +40,7 @@ use super::arithmetic_proof::{
     lemma_divide_real_call, lemma_divide_truncate_bare, lemma_divided_term,
     bare_term, chain_of, is_plain, kept, lemma_boxed_bare, lemma_calendar_steps,
     lemma_chain_next_proved, lemma_chain_step_at, lemma_chain_unread, lemma_log_base_made_of,
-    lemma_log_call, lemma_log_one, lemma_log_two, lemma_modulo_steps, lemma_no_division,
+    lemma_log_call, lemma_log_one, lemma_log_two, lemma_modulo_steps, lemma_over_steps,
     lemma_no_unsigned, lemma_plain_call, lemma_plain_steps, lemma_plain_term, lowered_unsigned,
     operation_of, plain_worth, room_spec, steps,
 };
@@ -322,8 +322,14 @@ impl Lower<'_> {
                 r
             }
             Sign::Over => {
+                proof_decl! {
+                    let ghost kept_left = left;
+                    let ghost kept_right = rv;
+                }
                 let r = self.quotient(left, rv, ty);
-                proof! { lemma_no_division(*old(self), left, r, *first, operator, *right, stands); }
+                proof! {
+                    lemma_over_steps(*old(self), kept_left, kept_right, r, *first, operator, *right, stands);
+                }
                 r
             }
         }

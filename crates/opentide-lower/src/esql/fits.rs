@@ -503,11 +503,19 @@ pub(super) open spec fn unnarrowed(
     }
 }
 
+/// Whether a value is a whole number, none, or a list.
+pub(super) open spec fn whole_or_none(v: Value) -> bool {
+    one(v) is Int || one(v) is Missing || one(v) is List
+}
+
 /// An `integer` part holds a whole number of `integer` or nothing, as a column of
 /// an index does. The module checks the range of a sum, a difference, a product
 /// and a negation, but takes its operands to be whole: of `a + 1` over an `a`
 /// that holds 1.5 it cuts the half. A quotient and a remainder of two such
-/// numbers have 32 bits, but for the one quotient that the module tells apart.
+/// numbers have 32 bits, but for the one quotient that the module tells apart. Where
+/// a quotient cuts toward zero, both sides are whole numbers or none (a column of no
+/// known type that the mapping says holds whole numbers holds them), and an
+/// `integer` holds no number of 64 bits.
 pub(super) open spec fn agrees_range(q: Asked, of: Expr) -> bool {
     &&& of.says matches Says::Chain(first, rest) ==> forall|i: int|
         0 <= i < rest@.len() ==> {
@@ -528,6 +536,9 @@ pub(super) open spec fn agrees_range(q: Asked, of: Expr) -> bool {
             &&& sign is Modulo ==> meaning::narrow(t, raw) == raw
             &&& sign is Over && !(meaning::quotient(q.env, ta, tb, name_a, name_b) is Truncate
                 && meaning::wraps(t, one(a), one(b))) ==> meaning::narrow(t, raw) == raw
+            &&& sign is Over && meaning::quotient(q.env, ta, tb, name_a, name_b) is Truncate
+                ==> whole_or_none(a) && whole_or_none(b)
+            &&& sign is Over && t is Int ==> one(a) != Value::Int(-0x8000_0000_0000_0000)
         }
     &&& of.says matches Says::Minus(x) ==> meaning::type_of(q.cols, *x) is Int && !(one(
         meaning::value(q, *x),

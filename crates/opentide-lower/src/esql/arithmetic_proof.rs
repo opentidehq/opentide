@@ -26,7 +26,7 @@ use super::dates_proof::{lemma_divide_call, lemma_subtract_call};
 use super::expr::{Lower, Stands};
 use super::expr_proof::{chain_so_far, lemma_same_chain};
 use super::fits::{
-    agrees_chain, agrees_chain_types, agrees_range, agrees_read, agrees_span_text, calendar, calls,
+    agrees_chain, agrees_chain_types, agrees_range, agrees_read, agrees_span_text, calendar, calls, column_in, const_of, whole_or_none,
     chain_step, cols_of, covered, everywhere, filled_row, fits, gives_chain, gives_expr,
     holds_values, int_of, keeps, lowered_sum, of_32_bits, proved, rest_row, rows_hold, shaped,
     spans, steady, step_at, typed, uncomputed, unnarrowed, waits, worth_of, written_only,
@@ -42,7 +42,7 @@ use crate::called::{comes_out, lemma_call_worth, made_call};
 use crate::called::{lemma_called, lemma_calls};
 use crate::form::{Boxed, Constant, Predicate, Term, Unknown, Value as _};
 use opentide_semantics::spelled::lemma_open_term;
-use super::arithmetic::undecided_names;
+use super::arithmetic::{side_name, undecided_names};
 use super::expr::open_name;
 use crate::told::second;
 use crate::made::{
@@ -131,13 +131,12 @@ pub(super) open spec fn lowered_unsigned(of: Expr) -> bool
 }
 
 /// Whether a chain of operators is not proved yet: one of its operands is an
-/// `unsigned_long`, which differences leave null below zero, or one of its steps is a
-/// quotient.
+/// `unsigned_long`, which differences leave null below zero.
 pub(super) open spec fn waits_chain(of: Expr) -> bool {
     of.says matches Says::Chain(first, rest) && (meaning::written_unsigned(*first)
         || lowered_unsigned(*first) || exists|i: int|
         0 <= i < rest@.len() && (meaning::written_unsigned((#[trigger] rest@[i]).1)
-            || lowered_unsigned(rest@[i].1) || rest@[i].0 is Over))
+            || lowered_unsigned(rest@[i].1)))
 }
 
 /// A list of one value, read as that value, is read so once.
@@ -918,35 +917,6 @@ pub(super) proof fn lemma_no_unsigned(
     }
 }
 
-/// A quotient is no step of a chain that is proved yet.
-pub(super) proof fn lemma_no_division(
-    l: Lower<'_>,
-    left: Val,
-    r: Val,
-    first: Expr,
-    operator: Sign,
-    right: Expr,
-    stands: Stands,
-)
-    requires
-        operator is Over,
-    ensures
-        steps(l, left, first, operator, right, r, stands),
-{
-    assert forall|e: Expr, m: int| #[trigger]
-        chain_step(e, m, operator, right) && chain_first(e, first) && proved(e) && gives_chain(
-            l,
-            left,
-            e,
-            m,
-            stands,
-        ) implies gives_chain(l, r, e, m + 1, stands) && bare_term(r.term) by {
-        reveal_with_fuel(everywhere, 1);
-        assert(!waits(e));
-        assert(false);
-    }
-}
-
 /// A sum, a difference or a product that the lowering writes is a step of a chain.
 pub(super) proof fn lemma_plain_steps(
     l: Lower<'_>,
@@ -1459,6 +1429,73 @@ proof fn lemma_modulo_values(
                 raw,
             ) == raw
         }),
+{
+    reveal_with_fuel(everywhere, 2);
+    lemma_step_facts(q, stands.choosing, stands, e, m, sign, next);
+    let cols = cols_of(l.env);
+    let (first, rest) = match e.says {
+        Says::Chain(f, rr) => (*f, rr@),
+        _ => arbitrary(),
+    };
+    let a = meaning::chain_value(q, e, m as nat);
+    let b = meaning::value(q, next);
+    let ta = meaning::chain_type(q.cols, e, m as nat);
+    let tb = meaning::type_of(q.cols, next);
+    assert(typed(cols, e));
+    assert(left.ty == ta);
+    assert(rv.ty == tb);
+    assert(stays_worth(w, left.term, at, a));
+    assert(worth_of(l, rv, next, stands));
+    assert(stays_worth(w, rv.term, at, b));
+    // Nothing of the chain is an `unsigned_long`.
+    assert(!waits(e));
+    assert(!meaning::unsigned_after(first, rest, (m + 1) as nat));
+    meaning::lemma_chain_step(q, e, first, rest, m as nat);
+}
+
+/// What the step of a quotient is, in the words of `meaning`.
+#[verifier::spinoff_prover]
+proof fn lemma_over_values(
+    l: Lower<'_>,
+    left: Val,
+    rv: Val,
+    e: Expr,
+    m: int,
+    sign: Sign,
+    next: Expr,
+    stands: Stands,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        sign is Over,
+        chain_step(e, m, sign, next),
+        proved(e),
+        gives_chain(l, left, e, m, stands),
+        gives_expr(l, rv, next, stands),
+        fits(l, q, w, at),
+        covered(q, stands.choosing, e),
+        steady(q, stands, e),
+    ensures
+        stays_worth(w, left.term, at, meaning::chain_value(q, e, m as nat)),
+        stays_worth(w, rv.term, at, meaning::value(q, next)),
+        meaning::chain_value(q, e, (m + 1) as nat) == meaning::operate(
+            q,
+            Sign::Over,
+            meaning::chain_value(q, e, m as nat),
+            meaning::chain_type(q.cols, e, m as nat),
+            if m == 0 {
+                meaning::operand_name(q.cols, step_first(e))
+            } else {
+                "?"@
+            },
+            meaning::value(q, next),
+            meaning::type_of(q.cols, next),
+            meaning::operand_name(q.cols, next),
+        ),
+        !(meaning::chain_type(q.cols, e, m as nat) is Other),
+        !(meaning::type_of(q.cols, next) is Other),
 {
     reveal_with_fuel(everywhere, 2);
     lemma_step_facts(q, stands.choosing, stands, e, m, sign, next);
@@ -2222,7 +2259,7 @@ pub(super) proof fn lemma_divided_term(
 
 /// Whether a value is a whole number, or none.
 pub(super) open spec fn whole_one(v: Value) -> bool {
-    one(v) is Int || one(v) is Missing || one(v) is List
+    whole_or_none(v)
 }
 
 /// What the test of a value against a whole number says.
@@ -2911,6 +2948,373 @@ pub(super) proof fn lemma_claim_open(left: Val, right: Val, ty: Ty, r: Val)
     ensures
         quotient_claim(left, right, ty, r),
 {
+}
+
+/// The name of the open value of the whole numbers, in the words of `meaning` and of the
+/// lowering.
+pub(super) proof fn lemma_open_names(names: Text)
+    ensures
+        "esql:whole_numbers:"@ + names == open_name("whole_numbers"@, Some(names)),
+{
+    reveal_strlit("esql:whole_numbers:");
+    reveal_strlit("esql");
+    reveal_strlit("whole_numbers");
+    let head = "esql"@.push(':') + "whole_numbers"@;
+    assert("esql:whole_numbers:"@ =~= head.push(':'));
+    assert("esql:whole_numbers:"@ + names =~= head.push(':') + names);
+}
+
+/// A quotient is no list.
+proof fn lemma_divide_not_list(a: Value, b: Value, how: Quotient)
+    ensures
+        !(divide(a, b, how) is List),
+{
+}
+
+/// The quotient of whole numbers is no list.
+proof fn lemma_whole_not_list(least: int, a: Value, b: Value)
+    ensures
+        !(whole_value(least, a, b) is List),
+{
+    lemma_divide_not_list(one(a), one(b), Quotient::Truncate);
+}
+
+/// What the answer of a quotient is where a side is none or a list.
+proof fn lemma_quotient_missing(a: Value, b: Value, how: Quotient)
+    requires
+        one(a) is Missing || one(a) is List || one(b) is Missing || one(b) is List,
+    ensures
+        divide(one(a), one(b), how) is Missing,
+        whole_value(i64::MIN as int, a, b) is Missing,
+        whole_value(-0x8000_0000int, a, b) is Missing,
+{
+    let (x, y) = (one(a), one(b));
+    lemma_one_idempotent(a);
+    lemma_one_idempotent(b);
+    if x is Missing || x is List {
+        assert(opentide_semantics::number::operand(x) is None);
+    } else {
+        assert(opentide_semantics::number::operand(y) is None);
+    }
+}
+
+/// What `meaning` has for the quotient of a step is what the lowering writes.
+#[verifier::spinoff_prover]
+proof fn lemma_over_value(
+    q: Asked,
+    w: World,
+    left: Val,
+    rv: Val,
+    a: Value,
+    name_a: Text,
+    b: Value,
+    name_b: Text,
+)
+    requires
+        q.env == w.env,
+        !(left.ty is Other),
+        !(rv.ty is Other),
+        left.ty is Unknown ==> name_a == side_name(left),
+        rv.ty is Unknown ==> name_b == side_name(rv),
+        ({
+            let t = meaning::joined_type(left.ty, rv.ty);
+            let how = meaning::quotient(q.env, left.ty, rv.ty, name_a, name_b);
+            let raw = divide(one(a), one(b), how);
+            &&& !(how is Truncate && meaning::wraps(t, one(a), one(b))) ==> meaning::narrow(t, raw)
+                == raw
+            &&& how is Truncate ==> whole_one(a) && whole_one(b)
+            &&& t is Int ==> one(a) != Value::Int(i64::MIN as int)
+            &&& t is Int || t is Long || t is Double || t is Unknown
+        }),
+    ensures
+        ({
+            let ty = meaning::joined_type(left.ty, rv.ty);
+            &&& over_premise(ty, left, rv, w, a, b)
+            &&& meaning::operate(q, Sign::Over, a, left.ty, name_a, b, rv.ty, name_b) == over_value(
+                ty,
+                left,
+                rv,
+                w,
+                a,
+                b,
+            )
+            &&& !(over_value(ty, left, rv, w, a, b) is List)
+        }),
+{
+    reveal(meaning::operate);
+    lemma_one_idempotent(a);
+    lemma_one_idempotent(b);
+    let (ta, tb) = (left.ty, rv.ty);
+    let ty = meaning::joined_type(ta, tb);
+    let (x, y) = (one(a), one(b));
+    let how = meaning::quotient(q.env, ta, tb, name_a, name_b);
+    lemma_divide_not_list(x, y, Quotient::Real);
+    lemma_whole_not_list(i64::MIN as int, a, b);
+    lemma_whole_not_list(-0x8000_0000int, a, b);
+    if ta is Unknown || tb is Unknown {
+        reveal_strlit("/");
+        let names = if ta is Unknown && tb is Unknown {
+            name_a + "/"@ + name_b
+        } else if ta is Unknown {
+            name_a
+        } else {
+            name_b
+        };
+        assert(names =~= undecided_names(left, rv));
+        lemma_open_names(names);
+    }
+    if x is Missing || y is Missing || x is List || y is List {
+        lemma_quotient_missing(a, b, how);
+        lemma_quotient_missing(a, b, Quotient::Real);
+        assert(meaning::operate(q, Sign::Over, a, ta, name_a, b, tb, name_b) == Value::Missing);
+    }
+}
+
+/// What a quotient step says of its types and values, in one question.
+#[verifier::spinoff_prover]
+proof fn lemma_over_facts(q: Asked, stands: Stands, e: Expr, m: int, next: Expr)
+    requires
+        chain_step(e, m, Sign::Over, next),
+        covered(q, stands.choosing, e),
+        steady(q, stands, e),
+    ensures
+        ({
+            let ta = meaning::chain_type(q.cols, e, m as nat);
+            let tb = meaning::type_of(q.cols, next);
+            let name_a = if m == 0 {
+                meaning::operand_name(q.cols, step_first(e))
+            } else {
+                "?"@
+            };
+            let name_b = meaning::operand_name(q.cols, next);
+            let a = meaning::chain_value(q, e, m as nat);
+            let b = meaning::value(q, next);
+            let t = meaning::joined_type(ta, tb);
+            let how = meaning::quotient(q.env, ta, tb, name_a, name_b);
+            let raw = divide(one(a), one(b), how);
+            &&& !(how is Truncate && meaning::wraps(t, one(a), one(b))) ==> meaning::narrow(t, raw)
+                == raw
+            &&& how is Truncate ==> whole_one(a) && whole_one(b)
+            &&& t is Int ==> one(a) != Value::Int(i64::MIN as int)
+            &&& t is Int || t is Long || t is Double || t is Unknown
+        }),
+{
+    reveal_with_fuel(everywhere, 2);
+    lemma_step_facts(q, stands.choosing, stands, e, m, Sign::Over, next);
+    let (first, rest) = match e.says {
+        Says::Chain(f, rr) => (*f, rr@),
+        _ => arbitrary(),
+    };
+    assert(agrees_chain(q, e));
+    assert(agrees_range(q, e));
+    let (sign0, next0) = step_at(rest, m);
+    assert(sign0 == Sign::Over && next0 == next);
+}
+
+/// What the two sides of a quotient step are, and what the lowering knows of them.
+#[verifier::spinoff_prover]
+proof fn lemma_over_sides(
+    l: Lower<'_>,
+    left: Val,
+    rv: Val,
+    e: Expr,
+    m: int,
+    next: Expr,
+    stands: Stands,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        chain_step(e, m, Sign::Over, next),
+        proved(e),
+        gives_chain(l, left, e, m, stands),
+        gives_expr(l, rv, next, stands),
+        fits(l, q, w, at),
+        covered(q, stands.choosing, e),
+        steady(q, stands, e),
+    ensures
+        left.ty == meaning::chain_type(q.cols, e, m as nat),
+        rv.ty == meaning::type_of(q.cols, next),
+        left.ty is Unknown ==> (if m == 0 {
+            meaning::operand_name(q.cols, step_first(e))
+        } else {
+            "?"@
+        }) == side_name(left),
+        rv.ty is Unknown ==> meaning::operand_name(q.cols, next) == side_name(rv),
+        written_ints(left, rv, meaning::chain_value(q, e, m as nat), meaning::value(q, next)),
+{
+    reveal_with_fuel(everywhere, 2);
+    lemma_step_facts(q, stands.choosing, stands, e, m, Sign::Over, next);
+    let cols = cols_of(l.env);
+    let (first, rest) = match e.says {
+        Says::Chain(f, rr) => (*f, rr@),
+        _ => arbitrary(),
+    };
+    assert(typed(cols, e));
+    assert(typed(cols, next));
+    assert(agrees_read(e));
+    assert(!written_only(next));
+    assert(shaped(cols, rv, next));
+    if m == 0 {
+        assert(shaped(cols, left, first));
+        assert(meaning::chain_value(q, e, 0) == meaning::value(q, first));
+        if int_of(left) is Some {
+            lemma_whole_value(q, first, int_of(left)->0);
+        }
+    } else {
+        assert(column_in(left.term) is None && const_of(left.term) is None);
+    }
+    if int_of(rv) is Some {
+        lemma_whole_value(q, next, int_of(rv)->0);
+    }
+}
+
+/// The same of one question.
+#[verifier::spinoff_prover]
+proof fn lemma_over_question(
+    l: Lower<'_>,
+    left: Val,
+    rv: Val,
+    r: Val,
+    e: Expr,
+    m: int,
+    next: Expr,
+    stands: Stands,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        chain_step(e, m, Sign::Over, next),
+        proved(e),
+        gives_chain(l, left, e, m, stands),
+        gives_expr(l, rv, next, stands),
+        r.ty == lowered_sum(left.ty, rv.ty),
+        r.one,
+        quotient_claim(left, rv, r.ty, r),
+        fits(l, q, w, at),
+        covered(q, stands.choosing, e),
+        steady(q, stands, e),
+    ensures
+        stays_worth(w, r.term, at, meaning::chain_value(q, e, (m + 1) as nat)),
+        r.one ==> !(meaning::chain_value(q, e, (m + 1) as nat) is List),
+{
+    hide(covered);
+    hide(steady);
+    hide(proved);
+    lemma_over_values(l, left, rv, e, m, Sign::Over, next, stands, q, w, at);
+    lemma_over_sides(l, left, rv, e, m, next, stands, q, w, at);
+    lemma_over_facts(q, stands, e, m, next);
+    lemma_side_facts(l, left, e, m, stands, q, w, at);
+    lemma_next_facts(l, rv, e, m, Sign::Over, next, stands, q, w, at);
+    let a = meaning::chain_value(q, e, m as nat);
+    let b = meaning::value(q, next);
+    let name_a = if m == 0 {
+        meaning::operand_name(q.cols, step_first(e))
+    } else {
+        "?"@
+    };
+    let name_b = meaning::operand_name(q.cols, next);
+    assert(q.env == w.env);
+    lemma_over_value(q, w, left, rv, a, name_a, b, name_b);
+    lemma_step_facts(q, stands.choosing, stands, e, m, Sign::Over, next);
+    assert(r.ty == meaning::joined_type(left.ty, rv.ty));
+    let v = over_value(r.ty, left, rv, w, a, b);
+    assert(meaning::chain_value(q, e, (m + 1) as nat) == v);
+    assert(stays_worth(w, left.term, at, a));
+    assert(stays_worth(w, rv.term, at, b));
+    assert(over_premise(r.ty, left, rv, w, a, b));
+    assert(stays_worth(w, r.term, at, v));
+}
+
+/// The same of one step of a chain.
+#[verifier::spinoff_prover]
+proof fn lemma_over_chain(
+    l: Lower<'_>,
+    left: Val,
+    rv: Val,
+    r: Val,
+    e: Expr,
+    m: int,
+    next: Expr,
+    stands: Stands,
+)
+    requires
+        chain_step(e, m, Sign::Over, next),
+        proved(e),
+        gives_chain(l, left, e, m, stands),
+        gives_expr(l, rv, next, stands),
+        r.ty == lowered_sum(left.ty, rv.ty),
+        r.one,
+        bare_term(r.term),
+        quotient_claim(left, rv, r.ty, r),
+    ensures
+        gives_chain(l, r, e, m + 1, stands),
+{
+    let cols = cols_of(l.env);
+    let (first, rest) = match e.says {
+        Says::Chain(f, rr) => (*f, rr@),
+        _ => arbitrary(),
+    };
+    if l.aggs is None && typed(cols, e) {
+        reveal_with_fuel(everywhere, 2);
+        assert(agrees_chain_types(cols, e));
+        assert(typed(cols, next));
+        assert(agrees_read(e));
+        assert(!written_only(next));
+        assert(shaped(cols, rv, next));
+        let (sign0, next0) = step_at(rest, m);
+        assert(sign0 == Sign::Over && next0 == next);
+        assert(left.ty == meaning::chain_type(cols, e, m as nat));
+        assert(meaning::chain_type(cols, e, (m + 1) as nat) == meaning::joined_type(
+            meaning::chain_type(cols, e, m as nat),
+            meaning::type_of(cols, next),
+        ));
+    }
+    assert forall|q: Asked, w: World, at: Scope|
+        #![trigger stays_worth(w, r.term, at, meaning::chain_value(q, e, (m + 1) as nat))]
+        fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) implies {
+        &&& stays_worth(w, r.term, at, meaning::chain_value(q, e, (m + 1) as nat))
+        &&& r.one ==> !(meaning::chain_value(q, e, (m + 1) as nat) is List)
+    } by {
+        lemma_over_question(l, left, rv, r, e, m, next, stands, q, w, at);
+    }
+}
+
+/// A quotient that the lowering writes is a step of a chain.
+pub(super) proof fn lemma_over_steps(
+    l: Lower<'_>,
+    left: Val,
+    rv: Val,
+    r: Val,
+    first: Expr,
+    operator: Sign,
+    right: Expr,
+    stands: Stands,
+)
+    requires
+        operator is Over,
+        proved(right) ==> gives_expr(l, rv, right, stands),
+        r.ty == lowered_sum(left.ty, rv.ty),
+        r.one,
+        bare_term(r.term),
+        quotient_claim(left, rv, r.ty, r),
+    ensures
+        steps(l, left, first, operator, right, r, stands),
+{
+    assert forall|e: Expr, m: int| #[trigger]
+        chain_step(e, m, operator, right) && chain_first(e, first) && proved(e) && gives_chain(
+            l,
+            left,
+            e,
+            m,
+            stands,
+        ) implies gives_chain(l, r, e, m + 1, stands) && bare_term(r.term) by {
+        reveal_with_fuel(everywhere, 2);
+        assert(proved(right));
+        lemma_over_chain(l, left, rv, r, e, m, right, stands);
+    }
 }
 
 } // verus!
