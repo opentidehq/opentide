@@ -1,6 +1,7 @@
-//! `IN`: of values, of tuples and of a query.
+//! `IN`: of values, of tuples and of a query. The first two are proved; the third waits for
+//! the whole query.
 //!
-//! Verus: `IN` of values and of tuples is proved. `IN` of a query waits (#5242).
+//! Verus: pending #5242
 
 use opentide_esql::reading::{Expr, Pipeline, Says};
 
