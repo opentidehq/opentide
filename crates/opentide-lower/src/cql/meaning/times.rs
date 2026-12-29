@@ -3,7 +3,11 @@
 //! pages `functions-<name>.html`. LogScale's times are milliseconds since the
 //! epoch; the module's are nanoseconds.
 #[cfg(verus_keep_ghost)]
-use opentide_cql::reading::Arg;
+use opentide_cql::reading::{Arg, arg_written};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::taken;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module::{Choice, Open};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::dated::{Piece, day_name, month_name, parse_time, pieces, twelve};
 #[cfg(verus_keep_ghost)]
@@ -14,7 +18,7 @@ use opentide_semantics::json::as_text;
 use opentide_semantics::number::{down, fraction, int_value, number, whole};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{
-    Civil, ascii_lower, civil, date, day_number, decimal, find, fixed_offset, int_text,
+    Civil, ascii_lower, civil, date, day_number, decimal, find, fits, fixed_offset, int_text,
     last_digits, read_time,
 };
 #[cfg(verus_keep_ghost)]
@@ -28,7 +32,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::values::{field_value, literal_or, named_value};
 #[cfg(verus_keep_ghost)]
-use super::{Asked, argument, field, field_of, flag, literal_of, open_name};
+use super::{Asked, argument, counted, field, flag, literal_of, open_name};
 #[cfg(verus_keep_ghost)]
 use crate::told::there;
 
@@ -36,12 +40,10 @@ verus! {
 
 // ---- Zones
 /// The zone of the query: "The time zone is the query's, which the text does
-/// not state" (profile, `time_zone`).
+/// not state" (profile, `time_zone`). It is the text that the environment names
+/// for that open value, as the module reads it.
 pub open spec fn query_zone(q: Asked) -> Text {
-    match (q.env.opened)(open_name("time_zone"@)).value {
-        Value::Str(zone) => zone,
-        _ => "UTC"@,
-    }
+    taken(q.env, Choice::Open(Open::<Text> { id: open_name("time_zone"@), candidates: None }))
 }
 
 /// Two digits.
@@ -49,141 +51,19 @@ pub open spec fn pair(n: int) -> Text {
     last_digits(n, 2)
 }
 
-/// A digit's value.
-pub open spec fn digit_of(c: char) -> Option<int> {
-    if '0' <= c <= '9' {
-        Some(c as int - '0' as int)
-    } else {
-        None
-    }
-}
+/// What the written name of a zone stands for, as the module writes a zone:
+/// UTC and its other names (`Z`, `GMT`), an offset from UTC with or without `UTC`
+/// or `GMT` before it, the abbreviations that syntax-time-timezones maps to
+/// another ("Timezone ID", "Mapped Timezone"), a name of the IANA database; none
+/// for anything else, as `CDT`. Which texts these are is the code's reading of
+/// that page (`zone_of` of `times.rs`, held by its test); nothing proves it.
+pub uninterp spec fn zone_text(s: Text) -> Option<Text>;
 
-/// The hours and minutes of an offset without its sign: `h`, `hh`, `hhmm` or
-/// `hh:mm`.
-pub open spec fn hours_minutes(s: Text) -> Option<(int, int)> {
-    if s.len() == 1 && digit_of(s[0]) is Some {
-        Some((digit_of(s[0])->0, 0int))
-    } else if s.len() == 2 && digit_of(s[0]) is Some && digit_of(s[1]) is Some {
-        Some((10 * digit_of(s[0])->0 + digit_of(s[1])->0, 0int))
-    } else if s.len() == 4 && digit_of(s[0]) is Some && digit_of(s[1]) is Some && digit_of(
-        s[2],
-    ) is Some && digit_of(s[3]) is Some {
-        Some(
-            (
-                10 * digit_of(s[0])->0 + digit_of(s[1])->0,
-                10 * digit_of(s[2])->0 + digit_of(s[3])->0,
-            ),
-        )
-    } else if s.len() == 5 && s[2] == ':' && digit_of(s[0]) is Some && digit_of(s[1]) is Some
-        && digit_of(s[3]) is Some && digit_of(s[4]) is Some {
-        Some(
-            (
-                10 * digit_of(s[0])->0 + digit_of(s[1])->0,
-                10 * digit_of(s[3])->0 + digit_of(s[4])->0,
-            ),
-        )
-    } else {
-        None
-    }
-}
-
-/// A signed offset as the module writes a zone, `+hh:mm`.
-pub open spec fn offset_zone(s: Text) -> Option<Text> {
-    if s.len() > 1 && (s[0] == '+' || s[0] == '-') {
-        match hours_minutes(s.skip(1)) {
-            Some((hours, minutes)) => if hours <= 18 && minutes < 60 {
-                Some(seq![s[0]] + pair(hours) + seq![':'] + pair(minutes))
-            } else {
-                None
-            },
-            None => None,
-        }
-    } else {
-        None
-    }
-}
-
-/// The names that the page of the zones maps to another
-/// (syntax-time-timezones, "Timezone ID" and "Mapped Timezone").
-pub open spec fn short_zone(s: Text) -> Option<Text> {
-    if s == "EST"@ {
-        Some("-05:00"@)
-    } else if s == "MST"@ {
-        Some("-07:00"@)
-    } else if s == "HST"@ {
-        Some("-10:00"@)
-    } else if s == "ACT"@ {
-        Some("Australia/Darwin"@)
-    } else if s == "AET"@ {
-        Some("Australia/Sydney"@)
-    } else if s == "AGT"@ {
-        Some("America/Argentina/Buenos_Aires"@)
-    } else if s == "ART"@ {
-        Some("Africa/Cairo"@)
-    } else if s == "AST"@ {
-        Some("America/Anchorage"@)
-    } else if s == "BET"@ {
-        Some("America/Sao_Paulo"@)
-    } else if s == "BST"@ {
-        Some("Asia/Dhaka"@)
-    } else if s == "CAT"@ {
-        Some("Africa/Harare"@)
-    } else if s == "CNT"@ {
-        Some("America/St_Johns"@)
-    } else if s == "CST"@ {
-        Some("America/Chicago"@)
-    } else if s == "CTT"@ {
-        Some("Asia/Shanghai"@)
-    } else if s == "EAT"@ {
-        Some("Africa/Addis_Ababa"@)
-    } else if s == "ECT"@ {
-        Some("Europe/Paris"@)
-    } else if s == "IET"@ {
-        Some("America/Indiana/Indianapolis"@)
-    } else if s == "IST"@ {
-        Some("Asia/Kolkata"@)
-    } else if s == "JST"@ {
-        Some("Asia/Tokyo"@)
-    } else if s == "MIT"@ {
-        Some("Pacific/Apia"@)
-    } else if s == "NET"@ {
-        Some("Asia/Yerevan"@)
-    } else if s == "NST"@ {
-        Some("Pacific/Auckland"@)
-    } else if s == "PLT"@ {
-        Some("Asia/Karachi"@)
-    } else if s == "PNT"@ {
-        Some("America/Phoenix"@)
-    } else if s == "PRT"@ {
-        Some("America/Puerto_Rico"@)
-    } else if s == "PST"@ {
-        Some("America/Los_Angeles"@)
-    } else if s == "SST"@ {
-        Some("Pacific/Guadalcanal"@)
-    } else if s == "VST"@ {
-        Some("Asia/Ho_Chi_Minh"@)
-    } else {
-        None
-    }
-}
-
-/// The zone that a query or a field names: UTC and its other names, an offset
-/// with or without `UTC` or `GMT` before it, a short name, or a region with a
-/// `/`. None for anything else.
+/// The zone that a query or a field names; none for a text that is no zone.
 pub open spec fn zone_of(s: Text) -> Option<Text> {
-    if s == "Z"@ || s == "UTC"@ || s == "GMT"@ {
-        Some("UTC"@)
-    } else if s.len() > 3 && (s.take(3) == "UTC"@ || s.take(3) == "GMT"@) && (s[3] == '+' || s[3]
-        == '-') {
-        offset_zone(s.skip(3))
-    } else if s.len() > 0 && (s[0] == '+' || s[0] == '-') {
-        offset_zone(s)
-    } else if short_zone(s) is Some {
-        short_zone(s)
-    } else if s.contains('/') {
-        Some(s)
-    } else {
-        None
+    match zone_text(s) {
+        Some(zone) if zone.len() > 0 => Some(zone),
+        _ => None,
     }
 }
 
@@ -522,52 +402,92 @@ pub open spec fn part_of(part: TimePart, millis: int, zone: Text) -> Value {
     }
 }
 
-/// The zone of a `time:` function: `timezone`; else what the field
-/// `timezoneField` holds, `@timezone` when left out, but not for
-/// `time:dayOfMonth`, whose page gives it no such default; else the query's.
-/// None where the zone has no meaning.
-pub open spec fn zone_asked(q: Asked, part: TimePart, args: Seq<(Text, Arg)>) -> Option<Text> {
+/// The zone that a call of a `time:` function writes: `timezone`, as the call writes
+/// it, or none for the zone of the query (`Some(None)`). None where the zone has no
+/// meaning: a `timezone` that is no literal (a parameter's value is the vendor's) or
+/// no zone, and a `timezoneField`, which names a field that only the vendor reads.
+pub open spec fn zone_written(args: Seq<(Text, Arg)>) -> Option<Option<Text>> {
     if argument(args, "timezone"@) is Some {
-        match literal_of(q, args, "timezone"@) {
-            Some(s) => zone_of(s),
-            None => None,
-        }
-    } else {
-        let at = if argument(args, "timezoneField"@) is Some {
-            match field_of(q, args, "timezoneField"@) {
-                Some(name) => Some(Some(name)),
+        match written_literal(args, "timezone"@) {
+            Some(s) => match zone_of(s) {
+                Some(zone) => Some(Some(zone)),
                 None => None,
-            }
-        } else if part is Day {
-            Some(None)
-        } else {
-            Some(Some("@timezone"@))
-        };
-        match at {
-            Some(Some(name)) => if there(field(q, name)) {
-                match as_text(field(q, name)) {
-                    Some(s) => zone_of(s),
-                    None => None,
-                }
-            } else {
-                Some(query_zone(q))
             },
-            Some(None) => Some(query_zone(q)),
             None => None,
         }
+    } else if argument(args, "timezoneField"@) is Some {
+        None
+    } else {
+        Some(None)
     }
 }
 
-/// A part of the time that a value holds: no value for what is no number, the
-/// vendor's answer for one with a fraction.
+/// The zone of a `time:` function. Where the call writes none, it is the query's, but
+/// for the field `@timezone` where it is there (the default of `timezoneField`, but
+/// not for `time:dayOfMonth`, whose page gives it no such default), which only the
+/// vendor reads: none.
+pub open spec fn zone_asked(q: Asked, part: TimePart, args: Seq<(Text, Arg)>) -> Option<Text> {
+    match zone_written(args) {
+        Some(Some(zone)) => Some(zone),
+        Some(None) => if !(part is Day) && there(field(q, "@timezone"@)) {
+            None
+        } else {
+            Some(query_zone(q))
+        },
+        None => None,
+    }
+}
+
+/// The text of a parameter's argument where the query writes it, which a
+/// parameter's value (`?p`) is not.
+pub open spec fn written_literal(args: Seq<(Text, Arg)>, name: Text) -> Option<Text> {
+    match argument(args, name) {
+        Some(arg) => arg_written(arg),
+        None => None,
+    }
+}
+
+/// The whole milliseconds that a value is: a number with no fraction, whose time
+/// in nanoseconds fits 64 bits. A value that is no number, or has a fraction, or
+/// is out of range, gives none: no page says what the vendor does then. A boolean
+/// is 1 or 0 here, as in a comparison (`counted`).
+pub open spec fn time_millis(v: Value) -> Option<int> {
+    match counted(v) {
+        Some(x) => {
+            let (n, d) = fraction(x);
+            if d > 0 && n % d == 0 && fits(n / d) && fits(n / d * 1_000_000) {
+                Some(n / d)
+            } else {
+                None
+            }
+        },
+        None => None,
+    }
+}
+
+/// The time, in nanoseconds, of the whole milliseconds that a value is: no value where
+/// it is none.
+pub open spec fn nanos_of(v: Value) -> Value {
+    match time_millis(v) {
+        Some(millis) => Value::Time(millis * 1_000_000),
+        None => Value::Missing,
+    }
+}
+
+/// What a part of a time is, in a zone: no value where there is no time.
+pub open spec fn part_value(v: Value, part: DatePart, zone: Text) -> Value {
+    match v {
+        Value::Time(at) => Value::Int(date_part(at, part, zone)),
+        _ => Value::Missing,
+    }
+}
+
+/// A part of the time that a value holds; none for a value that is no whole
+/// number of milliseconds.
 pub open spec fn time_value(part: TimePart, zone: Text, v: Value) -> Option<Value> {
-    if number(v) is None {
-        Some(Value::Missing)
-    } else {
-        match whole(v) {
-            Some(millis) => Some(part_of(part, millis, zone)),
-            None => None,
-        }
+    match time_millis(v) {
+        Some(millis) => Some(part_of(part, millis, zone)),
+        None => None,
     }
 }
 
@@ -975,42 +895,6 @@ proof fn fact_letters_without_padding(c: Civil, zone: Text, at: int)
         stamp('I', c, zone, at) == Some(pair(3)),
         stamp('L', c, zone, at) == Some(last_digits(678, 3)),
 {
-}
-
-/// "formatTime in the zones LogScale has other names for": EST is five hours
-/// behind, `GMT-8` eight, `UTC+02:00` two ahead, PST is Los Angeles.
-proof fn fact_zones_by_other_names()
-    ensures
-        zone_of("EST"@) == Some("-05:00"@),
-        zone_of("PST"@) == Some("America/Los_Angeles"@),
-        zone_of("Z"@) == Some("UTC"@),
-        zone_of(seq!['G', 'M', 'T', '-', '8']) == Some(seq!['-', '0', '8', ':', '0', '0']),
-        zone_of(seq!['U', 'T', 'C', '+', '0', '2', ':', '0', '0']) == Some(
-            seq!['+', '0', '2', ':', '0', '0'],
-        ),
-{
-    reveal_strlit("EST");
-    reveal_strlit("PST");
-    reveal_strlit("MST");
-    reveal_strlit("Z");
-    reveal_strlit("UTC");
-    reveal_strlit("GMT");
-    assert("EST"@[0] == 'E' && "PST"@[0] == 'P' && "MST"@[0] == 'M' && "UTC"@[0] == 'U' && "GMT"@[0]
-        == 'G');
-    reveal_with_fuel(last_digits, 3);
-    let gmt = seq!['G', 'M', 'T', '-', '8'];
-    assert(gmt.take(3) =~= "GMT"@);
-    assert(gmt.skip(3) =~= seq!['-', '8']);
-    assert(seq!['-', '8'].skip(1) =~= seq!['8']);
-    assert(pair(8) =~= seq!['0', '8']);
-    assert(pair(0) =~= seq!['0', '0']);
-    assert(offset_zone(seq!['-', '8']) =~= Some(seq!['-', '0', '8', ':', '0', '0']));
-    let utc = seq!['U', 'T', 'C', '+', '0', '2', ':', '0', '0'];
-    assert(utc.take(3) =~= "UTC"@);
-    assert(utc.skip(3) =~= seq!['+', '0', '2', ':', '0', '0']);
-    assert(utc.skip(3).skip(1) =~= seq!['0', '2', ':', '0', '0']);
-    assert(pair(2) =~= seq!['0', '2']);
-    assert(offset_zone(utc.skip(3)) =~= Some(seq!['+', '0', '2', ':', '0', '0']));
 }
 
 /// "a week belongs to the year that has its Thursday": 2021-01-01, a Friday,
