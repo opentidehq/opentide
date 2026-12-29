@@ -410,6 +410,89 @@ proof fn lemma_worth_alike(w: World, of: Term, a: Scope, b: Scope, v: Value)
     }
 }
 
+/// What `split` gives is what its module says of the arguments.
+#[verifier::spinoff_prover]
+proof fn lemma_split_parted(q: Asked, exact: bool, args: Seq<Part>, vs: Seq<Value>)
+    ensures
+        meaning::of_array(q, Function::Split(exact), args, vs) == meaning::parted(
+            q,
+            exact,
+            args,
+            vs[0],
+        ),
+{
+}
+
+/// What a module says `split` gives where its text and its most are written as it
+/// takes them: the text cut at, and the first of the parts where a most is given.
+proof fn lemma_parted_is(
+    q: Asked,
+    exact: bool,
+    args: Seq<Part>,
+    v: Value,
+    between: Text,
+    most: Option<int>,
+)
+    requires
+        args.len() == 2 || args.len() == 3,
+        meaning::written_text(args[1]) == Some(between),
+        meaning::plain_between(between),
+        exact || !meaning::has_letters(between),
+        most is None <==> args.len() == 2,
+        args.len() == 3 ==> meaning::written_int(args[2]) == most && most->0 >= 0,
+    ensures
+        meaning::parted(q, exact, args, v) == Some(
+            match most {
+                None => meaning::core(q.env, means::Function::Split, seq![v, Value::Str(between)]),
+                Some(n) => meaning::core(
+                    q.env,
+                    means::Function::Slice,
+                    seq![
+                        meaning::core(q.env, means::Function::Split, seq![v, Value::Str(between)]),
+                        Value::Int(0),
+                        Value::Int(n),
+                    ],
+                ),
+            },
+        ),
+{
+}
+
+/// The text that `split` cuts at and the most it gives, where the arguments are
+/// written as it takes them.
+#[verus_spec(r =>
+    ensures
+        r is None ==> forall|q: Asked, v: Value| #[trigger] meaning::parted(q, exact, args@, v) is None,
+        r is Some ==> {
+            let (between, most) = r->0;
+            &&& args@.len() == 2 || args@.len() == 3
+            &&& meaning::written_text(args@[1]) == Some(between@)
+            &&& meaning::plain_between(between@)
+            &&& exact || !meaning::has_letters(between@)
+            &&& most is None <==> args@.len() == 2
+            &&& args@.len() == 3 ==> most is Some && meaning::written_int(args@[2]) == Some(most->0 as int) && most->0 >= 0
+        },
+)]
+fn split_written(exact: bool, args: &[Part]) -> Option<(&str, Option<i64>)> {
+    if args.len() != 2 && args.len() != 3 {
+        return None;
+    }
+    let between = written_text(&args[1])?;
+    if !splits_as_written(between) || (!exact && has_letters(between)) {
+        return None;
+    }
+    let most = if args.len() == 2 {
+        None
+    } else {
+        let most = written_int(&args[2])?;
+        if most < 0 {
+            return None;
+        }
+        Some(most)
+    };
+    Some((between, most))
+}
+
 /// The count that a `slice` is given, as the values that follow its place.
 spec fn counted_by(count: Option<i64>) -> Seq<Value> {
     match count {
@@ -1546,6 +1629,7 @@ impl Lower<'_, '_> {
     }
 
     /// `get(list, index)`: a computed index is a whole number, its fraction cut.
+    #[verus_verify(spinoff_prover)]
     #[verus_spec(r =>
         requires
             terms@.len() == args@.len(),
@@ -1555,6 +1639,7 @@ impl Lower<'_, '_> {
                 self.fits(q, w, here) && all_worth(w, terms@, here, vs)
                     ==> gave(w, r, here, meaning::of_array(q, Function::Get, args@, vs)),
     )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     fn got(&self, args: &[Part], terms: &[Term], at: ByteSpan) -> Option<Term> {
         if args.len() != 2 {
             return None;
@@ -1902,6 +1987,7 @@ impl Lower<'_, '_> {
 
     /// `split(x, between)`, and with the most it gives: at a text with no sign of a
     /// regular expression, and none whose letters may be of either case.
+    #[verus_verify(spinoff_prover)]
     #[verus_spec(r =>
         requires
             terms@.len() == args@.len(),
@@ -1911,30 +1997,21 @@ impl Lower<'_, '_> {
                 self.fits(q, w, here) && all_worth(w, terms@, here, vs)
                     ==> gave(w, r, here, meaning::of_array(q, Function::Split(exact), args@, vs)),
     )]
-    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     fn split(&self, exact: bool, args: &[Part], terms: &[Term], at: ByteSpan) -> Option<Term> {
-        // `of_array` of a split, once: its match over every function weighs on each
-        // return (CI's solver ran over the limit, #5778).
-        proof! {
-            assert forall|q: Asked, vs: Seq<Value>|
-                #[trigger] meaning::of_array(q, Function::Split(exact), args@, vs)
-                    == meaning::parted(q, exact, args@, vs[0]) by {}
-        }
-        if args.len() != 2 && args.len() != 3 {
-            return None;
-        }
-        let between = written_text(&args[1])?;
-        if !splits_as_written(between) || (!exact && has_letters(between)) {
-            return None;
-        }
-        let most = if args.len() == 2 {
-            None
-        } else {
-            let most = written_int(&args[2])?;
-            if most < 0 {
-                return None;
+        #[expect(
+            clippy::question_mark,
+            reason = "the proof before the return is not Rust"
+        )]
+        let Some((between, most)) = split_written(exact, args) else {
+            proof! {
+                assert forall|q: Asked, w: World, here: Scope, vs: Seq<Value>|
+                    #![trigger self.fits(q, w, here), all_worth(w, terms@, here, vs)]
+                    self.fits(q, w, here) && all_worth(w, terms@, here, vs)
+                    implies meaning::of_array(q, Function::Split(exact), args@, vs) is None by {
+                    lemma_split_parted(q, exact, args@, vs);
+                }
             }
-            Some(most)
+            return None;
         };
         let text = self.text(between, at);
         proof_decl! { let ghost said = text; }
@@ -1956,6 +2033,15 @@ impl Lower<'_, '_> {
             }
         }
         let Some(most) = most else {
+            proof! {
+                assert forall|q: Asked, w: World, here: Scope, vs: Seq<Value>|
+                    #![trigger self.fits(q, w, here), all_worth(w, terms@, here, vs)]
+                    self.fits(q, w, here) && all_worth(w, terms@, here, vs)
+                    implies gave(w, Some(all), here, meaning::of_array(q, Function::Split(exact), args@, vs)) by {
+                    lemma_split_parted(q, exact, args@, vs);
+                    lemma_parted_is(q, exact, args@, vs[0], between@, None);
+                }
+            }
             return Some(all);
         };
         let first = self.constant(Constant::Int(0), at);
@@ -1970,6 +2056,8 @@ impl Lower<'_, '_> {
                 self.fits(q, w, here) && all_worth(w, terms@, here, vs)
                 implies (meaning::of_array(q, Function::Split(exact), args@, vs) matches Some(v) && worth(w, r, here, v)) by {
                 let parts = meaning::core(w.env, means::Function::Split, seq![vs[0], Value::Str(between@)]);
+                lemma_split_parted(q, exact, args@, vs);
+                lemma_parted_is(q, exact, args@, vs[0], between@, Some(most as int));
                 let values = seq![parts, Value::Int(0), Value::Int(most as int)];
                 assert(worth(w, split, here, parts));
                 assert(worth(w, cut[0], here, values[0]));

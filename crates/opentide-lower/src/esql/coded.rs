@@ -17,25 +17,33 @@ use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Value;
 
+#[cfg(verus_keep_ghost)]
+use super::case_proof::{
+    agreed, built, cleared, first_known, lemma_built_start, lemma_case, lemma_case_ends,
+    lemma_case_even, lemma_case_pushed, lemma_widened_same, lined, vals, widened_cases,
+};
+#[cfg(verus_keep_ghost)]
+use super::condition_proof::lemma_truth_kept;
 use super::expr::{Lower, Stands};
 #[cfg(verus_keep_ghost)]
-use super::expr_proof::lemma_as_value;
+use super::expr_proof::{lemma_as_value, lemma_same_state};
 #[cfg(verus_keep_ghost)]
 use super::fits::with_type;
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     agrees_call, agrees_case_types, agrees_match, all_proved, calls, cols_of, covered, fits,
-    gives_box, gives_call, gives_expr, keeps, shaped, steady, truth_match, typed, unproved_code,
-    whole_literal, written_only,
+    gives_box, gives_call, gives_expr, keeps, proved, shaped, steady, truth_match, typed,
+    unproved_code, whole_literal, written_only,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
 use super::value::{Ty, Val};
+use super::widened::widened;
 #[cfg(verus_keep_ghost)]
-use crate::form::Predicate;
-use crate::form::Term;
+use super::widened::widened_of;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
+use crate::form::{Predicate, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::{plainly, says, says_term};
 #[cfg(verus_keep_ghost)]
@@ -59,7 +67,7 @@ proof fn lemma_case_alone(l: Lower<'_>, r: Val, args: Seq<Expr>, stands: Stands)
         stands,
     ) by {
         reveal_with_fuel(super::fits::everywhere, 1);
-        assert(!agrees_case_types(of));
+        assert(!agrees_case_types(cols_of(l.env), of));
         assert(!typed(cols_of(l.env), of));
     }
 }
@@ -395,7 +403,8 @@ impl Lower<'_> {
             all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
-            r matches Some(v) ==> (!unproved_code(function@) ==> gives_call(*old(self), v, function@, args@, stands)),
+            // `CASE` of one argument is a box, which `boxed` does not say yet.
+            r matches Some(v) ==> (!unproved_code(function@) && !(function@ == "case"@ && args@.len() <= 1) ==> gives_call(*old(self), v, function@, args@, stands)),
     )]
     pub(super) fn coded(
         &mut self,
@@ -476,37 +485,148 @@ impl Lower<'_> {
 
     /// `CASE`: a condition and its value in turn, and the value where none
     /// holds.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_verify(spinoff_prover, rlimit(40))]
+    #[expect(clippy::too_many_lines, reason = "the proof stands between the lines")]
     #[verus_spec(r =>
+        requires
+            all_proved(args@),
+            args@.len() > 1,
         ensures
             keeps(*old(self), *final(self)),
+            gives_call(*old(self), r, "case"@, args@, stands),
     )]
     fn case(&mut self, args: &[Expr], stands: Stands) -> Val {
+        proof_decl! {
+            let ghost before = *self;
+            let ghost mut thens: Seq<Val> = Seq::empty();
+        }
+        // A condition among the values stands as one that nothing is right
+        // over.
+        let own = Stands {
+            choosing: stands.choosing,
+            several: stands.several,
+            under_not: false,
+        };
         let mut cases = Vec::new();
         let (mut ty, mut one) = (Ty::Null, true);
         let mut i = 0;
+        proof! { lemma_built_start(before, args@, stands); }
+        #[cfg_attr(
+            verus_keep_ghost,
+            verus_spec(
+                invariant
+                    i == 2 * cases@.len(),
+                    i <= args@.len(),
+                    keeps(before, *self),
+                    all_proved(args@),
+                    args@.len() > 1,
+                    own == cleared(stands),
+                    thens.len() == cases@.len(),
+                    built(before, args@, stands, cases@, thens),
+                    one ==> forall|k: int| 0 <= k < thens.len() ==> (#[trigger] thens[k]).one,
+                    lined(before, args@) && agreed(cols_of(before.env), args@) ==> {
+                        &&& ty == first_known(vals(cols_of(before.env), args@).take(i as int))
+                        &&& (ty is Null || ty == first_known(vals(cols_of(before.env), args@)))
+                    },
+                decreases args@.len() - i,
+            )
+        )]
         while i + 1 < args.len() {
-            let when = self.condition(&args[i], stands);
+            proof_decl! { let ghost held = *self; }
+            let when = self.condition(&args[i], own);
+            proof_decl! { let ghost mid = *self; }
             let then = self.value(&args[i + 1], stands);
-            ty = either(ty, then.ty);
+            let next = either(ty, then.ty);
+            proof! {
+                assert(proved(args@[i as int]));
+                assert(proved(args@[i as int + 1]));
+                lemma_truth_kept(before, held, when, args@[i as int], cleared(stands));
+                lemma_same_state(before, mid, then, args@[i as int + 1], stands);
+                lemma_case_pushed(
+                    before, args@, stands, cases@, thens, when, then, ty, next, i as int,
+                );
+                thens = thens.push(then);
+            }
+            ty = next;
             one = one && then.one;
             cases.push((when, then.term));
             i += 2;
         }
-        let mut otherwise = None;
+        proof_decl! { let ghost made = cases@; }
         if i < args.len() {
-            let last = self.value(&args[i], stands);
-            ty = either(ty, last.ty);
-            one = one && last.one;
-            otherwise = Some(last.term);
+            proof_decl! { let ghost held = *self; }
+            let rest = self.value(&args[i], stands);
+            let next = either(ty, rest.ty);
+            proof! {
+                assert(proved(args@[i as int]));
+                lemma_same_state(before, held, rest, args@[i as int], stands);
+                lemma_case_ends(before, args@, stands, cases@, thens, rest, ty, next, i as int);
+            }
+            let wide = matches!(next, Ty::Double);
+            let one = one && rest.one;
+            proof_decl! { let ghost fin = rest; }
+            let (cases, otherwise) = if wide {
+                (widen_cases(cases), widened(rest.term))
+            } else {
+                proof! { lemma_widened_same(cases@); }
+                (cases, rest.term)
+            };
+            proof_decl! { let ghost made_again = cases@; let ghost last = otherwise; }
+            let term = Term::choose(cases, Some(otherwise));
+            let r = Val {
+                term,
+                ty: next,
+                one,
+            };
+            proof! {
+                lemma_case(before, args@, stands, made, made_again, thens, Some(fin), Some(last), wide, r);
+            }
+            r
+        } else {
+            proof! { lemma_case_even(before, args@, ty, cases@, i as int); }
+            let wide = matches!(ty, Ty::Double);
+            let cases = if wide {
+                widen_cases(cases)
+            } else {
+                proof! { lemma_widened_same(cases@); }
+                cases
+            };
+            proof_decl! { let ghost made_again = cases@; }
+            let term = Term::choose(cases, None);
+            let r = Val { term, ty, one };
+            proof! {
+                lemma_case(before, args@, stands, made, made_again, thens, None, None, wide, r);
+            }
+            r
         }
-        let term = match otherwise {
-            Some(only) if cases.is_empty() => only,
-            otherwise => Term::choose(cases, otherwise),
-        };
-        Val { term, ty, one }
     }
+}
+
+/// The cases with the term of each one widened to a double.
+#[verus_spec(r =>
+    ensures
+        widened_cases(cases@, r@, true),
+)]
+fn widen_cases(cases: Vec<(Predicate, Term)>) -> Vec<(Predicate, Term)> {
+    proof_decl! { let ghost all = cases@; }
+    let mut made: Vec<(Predicate, Term)> = Vec::with_capacity(cases.len());
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == all,
+            made@.len() == iter.index(),
+            forall|k: int| 0 <= k < made@.len() ==> (#[trigger] made@[k]).0 == all[k].0 && widened_of(all[k].1, made@[k].1),
+    ))]
+    for (when, then) in cases {
+        proof_decl! { let ghost n = iter.index() as int; }
+        proof! { assert(all[n] == (when, then)); }
+        made.push((when, widened(then)));
+    }
+    proof! {
+        reveal(widened_cases);
+        assert(made@.len() == all.len());
+    }
+    made
 }
 
 /// The type of a value that is one of two.
@@ -514,14 +634,96 @@ impl Lower<'_> {
     ensures
         ty is Null ==> r == other,
         other is Null ==> r == ty,
+        ty == other ==> r == ty,
         !(ty is Null) && !(other is Null) ==> r == ty || r == with_type(ty, other),
 )]
 fn either(ty: Ty, other: Ty) -> Ty {
     if matches!(ty, Ty::Null) {
         other
-    } else if !matches!(other, Ty::Null) && other != ty {
+    } else if !matches!(other, Ty::Null) && !same_ty(ty, other) {
         ty.with(other)
     } else {
         ty
+    }
+}
+
+/// Whether two types are the same one. Its derived equality is not told to the
+/// verifier.
+#[verus_spec(r =>
+    ensures
+        r == (a == b),
+)]
+fn same_ty(a: Ty, b: Ty) -> bool {
+    matches!(
+        (a, b),
+        (Ty::Unknown, Ty::Unknown)
+            | (Ty::Null, Ty::Null)
+            | (Ty::Bool, Ty::Bool)
+            | (Ty::Int, Ty::Int)
+            | (Ty::Long, Ty::Long)
+            | (Ty::Double, Ty::Double)
+            | (Ty::Text, Ty::Text)
+            | (Ty::Time, Ty::Time)
+            | (Ty::Span, Ty::Span)
+            | (Ty::Ip, Ty::Ip)
+            | (Ty::Version, Ty::Version)
+            | (Ty::Vector, Ty::Vector)
+            | (Ty::Summary, Ty::Summary)
+            | (Ty::Other, Ty::Other)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Ty, either, same_ty};
+
+    const ALL: [Ty; 14] = [
+        Ty::Unknown,
+        Ty::Null,
+        Ty::Bool,
+        Ty::Int,
+        Ty::Long,
+        Ty::Double,
+        Ty::Text,
+        Ty::Time,
+        Ty::Span,
+        Ty::Ip,
+        Ty::Version,
+        Ty::Vector,
+        Ty::Summary,
+        Ty::Other,
+    ];
+
+    #[test]
+    fn two_types_are_the_same_where_they_are_equal() {
+        for a in ALL {
+            for b in ALL {
+                assert_eq!(same_ty(a, b), a == b, "{a:?} {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_value_of_a_type_beside_null_or_itself_has_that_type() {
+        for ty in ALL {
+            assert_eq!(either(Ty::Null, ty), ty, "null, {ty:?}");
+            assert_eq!(either(ty, Ty::Null), ty, "{ty:?}, null");
+            assert_eq!(either(ty, ty), ty, "{ty:?}, {ty:?}");
+        }
+    }
+
+    #[test]
+    fn a_value_of_another_type_is_the_sum_of_the_two() {
+        for (a, b, sum) in [
+            (Ty::Int, Ty::Long, Ty::Long),
+            (Ty::Long, Ty::Int, Ty::Long),
+            (Ty::Int, Ty::Double, Ty::Double),
+            (Ty::Double, Ty::Long, Ty::Double),
+            (Ty::Unknown, Ty::Int, Ty::Unknown),
+            (Ty::Time, Ty::Int, Ty::Time),
+            (Ty::Bool, Ty::Text, Ty::Int),
+        ] {
+            assert_eq!(either(a, b), sum, "{a:?}, {b:?}");
+        }
     }
 }
