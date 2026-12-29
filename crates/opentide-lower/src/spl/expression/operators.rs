@@ -9,7 +9,6 @@ use crate::spl::Lowering;
 use crate::spl::meaning;
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::values::operators::{joined_by, negated};
-#[cfg(verus_keep_ghost)]
 use crate::spl::plain::{Expr, Join, Sign};
 use crate::spl::table::{Kind, seconds, whole};
 use crate::spl::time;
