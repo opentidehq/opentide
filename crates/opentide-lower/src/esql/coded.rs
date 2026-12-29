@@ -137,10 +137,10 @@ proof fn lemma_matched(
 
 /// What is known of such a call beside its term.
 #[verifier::spinoff_prover]
-proof fn lemma_match_shape(cols: meaning::Columns, r: Val, of: Expr, c: Call)
+pub(super) proof fn lemma_match_shape(cols: meaning::Columns, r: Val, of: Expr, c: Call)
     requires
         of.says == Says::Call(c),
-        c.name@ == "match"@ || c.name@ == "match_phrase"@,
+        meaning::is_full_text(c.name@),
         r.ty == Ty::Bool,
         get(r.term.formal(), "const"@) is None,
     ensures
@@ -246,10 +246,10 @@ proof fn lemma_match_parts(q: Asked, stands: Stands, of: Expr, c: Call)
 /// A call that reads text for words has what [`meaning::full_text`] gives for
 /// the values of its arguments.
 #[verifier::spinoff_prover]
-proof fn lemma_full_text(q: Asked, of: Expr, c: Call)
+pub(super) proof fn lemma_full_text(q: Asked, of: Expr, c: Call)
     requires
         of.says == Says::Call(c),
-        c.name@ == "match"@ || c.name@ == "match_phrase"@,
+        meaning::is_full_text(c.name@),
     ensures
         meaning::values_to(q, of, c.args@.len()).len() == c.args@.len(),
         forall|i: int|
@@ -413,7 +413,7 @@ impl Lower<'_> {
         } else if function == "match" || function == "match_phrase" {
             self.match_called(args, function == "match_phrase", stands)
         } else if function == "kql" || function == "qstr" {
-            self.held(function, args, at)
+            self.held(function, args, at, stands)
         } else if function == "greatest" || function == "least" {
             self.extreme(function, args, stands)
         } else if function == "log" {

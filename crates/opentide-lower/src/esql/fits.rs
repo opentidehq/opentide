@@ -562,6 +562,7 @@ pub(super) open spec fn agrees_match(c: Call) -> bool {
 pub(super) open spec fn agrees_call(q: Asked, of: Expr) -> bool {
     of.says matches Says::Call(c) ==> {
         &&& agrees_match(c)
+        &&& super::matched_proof::agrees_held(q, c)
         &&& (c.name@ == "mv_min"@ || c.name@ == "mv_max"@) && c.args@.len() == 1 ==> {
             let t = meaning::type_of(q.cols, c.args@[0]);
             &&& !(t is Ip) && !(t is Version)

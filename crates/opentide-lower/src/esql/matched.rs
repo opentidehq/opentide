@@ -11,9 +11,11 @@ use super::compared::{boolean_written, converted, readings};
 use super::compared_proof::{held, lemma_ordered_boxed};
 use super::expr::{Lower, Stands, ecs_type, is_bare, pure};
 #[cfg(verus_keep_ghost)]
-use super::fits::{gives_call, keeps, truth_match};
+use super::fits::{all_proved, gives_call, keeps, truth_match};
 #[cfg(verus_keep_ghost)]
-use super::matched_proof::{lemma_fraction_push, match_box, match_name};
+use super::matched_proof::{
+    lemma_fraction_push, lemma_kql_gives, lemma_qstr_gives, match_box, match_name,
+};
 #[cfg(verus_keep_ghost)]
 use super::meaning;
 use super::value::{Ty, Val, address, network, number};
@@ -117,13 +119,21 @@ impl Lower<'_> {
 
     /// `KQL("…")` and `QSTR("…")`, whose query reads the fields of the index. The
     /// engine takes them only where nothing has changed those yet.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
+        requires
+            all_proved(args@),
+            function@ == "kql"@ || function@ == "qstr"@,
         ensures
             keeps(*old(self), *final(self)),
+            r matches Some(v) ==> gives_call(*old(self), v, function@, args@, stands),
     )]
-    pub(super) fn held(&mut self, function: &str, args: &[Expr], at: ByteSpan) -> Option<Val> {
+    pub(super) fn held(
+        &mut self,
+        function: &str,
+        args: &[Expr],
+        at: ByteSpan,
+        stands: Stands,
+    ) -> Option<Val> {
         if args.len() != 1 {
             return None;
         }
@@ -132,7 +142,9 @@ impl Lower<'_> {
         if !self.env.open || !is_bare(held) {
             return None;
         }
-        let says = self.string(held)?;
+        let Some(says) = self.string(held) else {
+            return None;
+        };
         let from = held.at.start.saturating_add(quotes(&self.of(held.at)));
         let written = if stands_at(self.text, from, &says) {
             Some(from)
@@ -140,12 +152,23 @@ impl Lower<'_> {
             None
         };
         let ecs = self.env.ecs;
-        let of = if function == "kql" {
-            kuery::held(&mut self.s, &says, at, written, ecs)?
+        if function == "kql" {
+            let Some(of) = kuery::held(&mut self.s, &says, at, written, ecs) else {
+                return None;
+            };
+            proof_decl! { let ghost p = of; }
+            let r = Val::one(Term::bool(of), Ty::Bool);
+            proof! { lemma_kql_gives(*old(self), r, p, args@, stands, ecs, says@); }
+            Some(r)
         } else {
-            lucene::held(&mut self.s, &says, at, written, ecs)?
-        };
-        Some(Val::one(Term::bool(of), Ty::Bool))
+            let Some(of) = lucene::held(&mut self.s, &says, at, written, ecs) else {
+                return None;
+            };
+            proof_decl! { let ghost p = of; }
+            let r = Val::one(Term::bool(of), Ty::Bool);
+            proof! { lemma_qstr_gives(*old(self), r, p, args@, stands, ecs, says@); }
+            Some(r)
+        }
     }
 }
 
@@ -273,15 +296,18 @@ fn has_fraction(says: &str) -> bool {
     found
 }
 
-/// How many quotes a string opens with.
-// unproved(pending #5242)
+/// How many quotes a string opens with. It only places the query's text: it
+/// claims nothing.
+// unproved(library): `str::starts_with`.
+#[verus_verify(external_body)]
 fn quotes(raw: &str) -> usize {
     if raw.starts_with("\"\"\"") { 3 } else { 1 }
 }
 
 /// Whether the query's text is what a string says from a place on, as it is
 /// where the string has no escape.
-// unproved(pending #5242)
+// unproved(library): `str::get` on a byte range.
+#[verus_verify(external_body)]
 fn stands_at(text: &str, from: usize, says: &str) -> bool {
     text.get(from..from.saturating_add(says.len())) == Some(says)
 }
