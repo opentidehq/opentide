@@ -65,6 +65,7 @@ use crate::form::{
 #[cfg(verus_keep_ghost)]
 use crate::made::{plainly, says_term};
 use crate::profile::{Given, Profile};
+use crate::texts::number::double;
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::drafts::{
     argument_worth, lemma_boxed_worth_any, lemma_constant_worth_any, lemma_plain_worth_any,
@@ -418,21 +419,22 @@ pub(super) fn converted(profile: &Profile, term: Term, from: Type, to: Type) -> 
             if let Is::Int(whole) = &value.kind {
                 let whole = *whole;
                 if -9_007_199_254_740_992 <= whole && whole <= 9_007_199_254_740_992 {
-                    let bits = real_from(whole);
-                    let made = Constant::Real(bits);
-                    proof_decl! { let ghost written = made; }
-                    let r = Term::constant(made);
-                    proof! {
-                        let n = whole as int;
-                        assert(constant_in(original) == Some(Value::Int(n)));
-                        assert forall|q: Asked, w: World, at: Scope, may: Comes|
-                            q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] worth_any(w, original, at, may)
-                                implies worth_any(w, r, at, as_written(value_converted(q, may, from, to), from, to, constant_in(original))) by {
-                            lemma_constant_worth_any(w, written, r, at);
-                            lemma_widened(q, w, at, original, may, from, n, bits.to_bits_spec(), r);
+                    if let Some(bits) = real_from(whole) {
+                        let made = Constant::Real(bits);
+                        proof_decl! { let ghost written = made; }
+                        let r = Term::constant(made);
+                        proof! {
+                            let n = whole as int;
+                            assert(constant_in(original) == Some(Value::Int(n)));
+                            assert forall|q: Asked, w: World, at: Scope, may: Comes|
+                                q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] worth_any(w, original, at, may)
+                                    implies worth_any(w, r, at, as_written(value_converted(q, may, from, to), from, to, constant_in(original))) by {
+                                lemma_constant_worth_any(w, written, r, at);
+                                lemma_widened(q, w, at, original, may, from, n, bits.to_bits_spec(), r);
+                            }
                         }
+                        return r;
                     }
-                    return r;
                 }
             }
         }
@@ -1035,8 +1037,10 @@ pub(super) fn one_as(profile: &Profile, term: Term, from: Type, to: Type) -> Ter
     proof_decl! { let ghost mut replaced = false; }
     if from.is(Type::Real) && to.is(Type::Str) {
         if let Some(whole) = whole_of(&term) {
-            term = Term::constant(Constant::Real(real_from(whole)));
-            proof! { replaced = true; }
+            if let Some(nearest) = real_from(whole) {
+                term = Term::constant(Constant::Real(nearest));
+                proof! { replaced = true; }
+            }
         }
     }
     proof! {
@@ -1183,21 +1187,16 @@ const fn at_least_one(bits: u64) -> bool {
     0x3ff0_0000_0000_0000 <= size && size <= 0x7ff0_0000_0000_0000
 }
 
-/// A whole number as the nearest real.
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "a real is what the value is typed as"
-)]
-// unproved(library): `as f64` rounds to the nearest double, which Verus does not specify.
-// Trusted: for a whole number that a double holds, its answer is `real_of`'s.
-#[verus_verify(external_body)]
+/// A whole number as the real that the meaning's cast gives it, `None` where it gives none.
 #[verus_spec(r =>
     ensures
-        -9_007_199_254_740_992 <= whole <= 9_007_199_254_740_992
-            ==> Value::Real(r.to_bits_spec()) == real_of(Value::Int(whole as int)),
+        r matches Some(x) ==> Value::Real(x.to_bits_spec()) == real_of(Value::Int(whole as int)),
 )]
-fn real_from(whole: i64) -> f64 {
-    whole as f64
+fn real_from(whole: i64) -> Option<f64> {
+    match cast(&Held::Int(whole), Kind::Real, None, Fraction::Cut) {
+        Held::Real(bits) => Some(double(bits)),
+        _ => None,
+    }
 }
 
 /// A real number without its fraction, as far as the row `real::long` casts one.
@@ -1907,8 +1906,8 @@ pub(super) fn without_flag(pattern: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Constant, is_no_guid, long_part, read_guid, read_span, read_time, real_from, real_text,
-        text_as, whole_part, written_whole,
+        Constant, Is, Term, is_guid, is_no_guid, long_part, one_as, read_guid, read_span,
+        read_time, real_from, real_text, text_as, whole_part, written_whole,
     };
     use crate::kql::types::Type;
 
@@ -1973,7 +1972,11 @@ mod tests {
         for whole in [0, 1, -1, 5, 9_007_199_254_740_992, -9_007_199_254_740_992] {
             #[expect(clippy::cast_precision_loss, reason = "the nearest real is the answer")]
             let nearest = whole as f64;
-            assert_eq!(real_from(whole).to_bits(), nearest.to_bits(), "{whole}");
+            assert_eq!(
+                real_from(whole).map(f64::to_bits),
+                Some(nearest.to_bits()),
+                "{whole}"
+            );
         }
     }
 
@@ -2019,5 +2022,54 @@ mod tests {
         assert!(matches!(read("short", Type::Guid), Some(Constant::Missing)));
         assert!(read("x", Type::Str).is_none());
         assert!(read("x", Type::Dyn).is_none());
+    }
+
+    #[test]
+    fn a_guid_has_a_dash_at_each_of_its_four_places_and_a_hex_digit_at_none_of_them() {
+        let guid = "74be27de-1e4e-49d9-b579-fe0b331d3642";
+        assert!(is_guid(guid));
+        assert!(is_guid(&guid.to_uppercase()));
+        for dash in [8, 13, 18, 23] {
+            let mut text = guid.to_owned();
+            text.replace_range(dash..=dash, "a");
+            assert!(!is_guid(&text), "a digit at {dash}");
+            assert!(read_guid(&text).is_none(), "a digit at {dash}");
+        }
+        for digit in [0, 7, 9, 12, 14, 17, 19, 22, 24, 35] {
+            let mut text = guid.to_owned();
+            text.replace_range(digit..=digit, "-");
+            assert!(!is_guid(&text), "a dash at {digit}");
+        }
+        assert!(!is_guid(&guid[1..]));
+        assert!(!is_guid(&format!("{guid}0")));
+    }
+
+    #[test]
+    fn a_whole_constant_typed_as_a_real_is_written_as_one_by_a_conversion_to_a_string() {
+        let profile = crate::kql::profile().expect("KQL's profile is read");
+        let converted = one_as(
+            profile,
+            Term::constant(Constant::Int(5)),
+            Type::Real,
+            Type::Str,
+        );
+        let (value, _) = converted.as_constant().expect("a constant");
+        assert!(
+            matches!(&value.kind, Is::Str(text) if text == "5.0"),
+            "{:?}",
+            value.kind
+        );
+        let converted = one_as(
+            profile,
+            Term::constant(Constant::Int(-7)),
+            Type::Real,
+            Type::Str,
+        );
+        let (value, _) = converted.as_constant().expect("a constant");
+        assert!(
+            matches!(&value.kind, Is::Str(text) if text == "-7.0"),
+            "{:?}",
+            value.kind
+        );
     }
 }
