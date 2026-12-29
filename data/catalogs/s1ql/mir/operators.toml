@@ -123,7 +123,7 @@ source = "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5d
 [[row]]
 of = "operator"
 names = ["=", "=="]
-code = "eq, exact; false on an absent field; a quoted number is also the number"
+code = "eq, exact; false on an absent field, and true of two expressions that are both null; a quoted number is also the number; NaN is equal to no expression"
 status = "documented"
 source = "https://app.scalyr.com/help/query-language"
 
@@ -137,7 +137,7 @@ source = "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5d
 [[row]]
 of = "operator"
 names = ["<", "<=", ">", ">="]
-code = "numbers by value and texts by code point; a quoted number is also the number; a number orders no text, which was measured for > and of which the references say only that mixed types are undefined; false on an absent field, which no page says"
+code = "numbers by value and texts by code point; a quoted number is also the number; a number orders no text, which was measured for > and of which the references say only that mixed types are undefined; false on an absent field, which no page says, but <= and >= are true of two expressions that are both null; NaN stands in no order"
 status = "documented"
 source = "https://app.scalyr.com/help/query-language"
 

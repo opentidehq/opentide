@@ -529,8 +529,7 @@ pub ghost struct GroupKey {
     /// The events of a row that no `match` or aggregate groups.
     pub rows: Map<Text, nat>,
     /// Of a search of events, its placeholders and outcome variables: "A search that shows a
-    /// variable or an outcome of a repeated field has a row for each of its values" (profile,
-    /// "lists").
+    /// variable of a repeated field has a row for each of its values" (profile, "lists").
     pub held: Map<Text, Key>,
 }
 
@@ -579,7 +578,11 @@ pub open spec fn outcome_names(lines: Seq<Line>) -> Seq<Text>
 }
 
 /// What a search of events keeps apart of a row: the value of each placeholder and of each
-/// outcome variable there, the outcomes read on the row's copy.
+/// outcome variable there, the outcomes read on the row's copy. Without `match`, "Repeated event
+/// fields when the query doesn't use a `match` section" and "Repeated event placeholders when
+/// the query doesn't use a `match` section" "must be aggregated" (outcome syntax), so an outcome
+/// that the vendor takes here is the same on every copy and keying by it splits nothing: the
+/// outcomes make this wider than the vendor only on queries that the vendor does not take.
 pub open spec fn held_keys(ctx: Ctx, m: Member) -> Map<Text, Key> {
     let held = assign_all(asked_of(ctx, m), ctx.query.outcome@);
     let names = placeholders(ctx.query) + outcome_names(ctx.query.outcome@);
@@ -591,7 +594,8 @@ pub open spec fn held_keys(ctx: Ctx, m: Member) -> Map<Text, Key> {
 /// "empty input"): one for each set of events, whatever their copies. "Aggregate searches
 /// specify the match keyword or use aggregate functions in the output" (select and unselect):
 /// a search with an aggregate and no `match` has one group. A search of events has a row for
-/// each set of events and each value of its placeholders and outcomes.
+/// each set of events and each value of its placeholders (and of its outcomes, see
+/// [`held_keys`]).
 pub open spec fn key_of(ctx: Ctx, span: Option<Span>, m: Member) -> Option<(GroupKey, Seq<Value>)> {
     if match_by(ctx.query).len() > 0 {
         match match_values(ctx, m) {

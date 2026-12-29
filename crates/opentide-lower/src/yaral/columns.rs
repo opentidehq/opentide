@@ -27,8 +27,8 @@ use super::fields::{self, Raw, Source, Zero};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     carried_name, comes_from, fits, grows, has, input_from, input_grows, input_of, is_bound_of,
-    lemma_same_input, lemma_same_located, located, names_itself, path_fits, read_term, stage_fits,
-    steps_at,
+    lemma_same_input, lemma_same_located, lemma_same_plain, located, names_itself, path_fits,
+    plain, read_term, stage_fits, steps_at,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::{Asked, From};
@@ -217,6 +217,7 @@ impl Lowering<'_, '_> {
                         steps,
                         zero: Zero::Open,
                         list: false,
+                        open: vec![false],
                     },
                 ))
             }
@@ -553,7 +554,8 @@ pub(super) open spec fn none_optional(l: Lowering, input: int) -> bool {
 }
 
 /// Whether the column of a path has what the meaning gives for it, `whole` as
-/// one list. A column that the source or a stage has is not read as a list, so
+/// one list. The path is a plain one (`fits::plain`): `fits` says nothing of the
+/// others. A column that the source or a stage has is not read as a list, so
 /// the path then ends in no repeated field. Where the
 /// source names the column itself, this asks that the source is of events, the
 /// path is `metadata.id` or `metadata.event_timestamp` by those names, the
@@ -566,7 +568,7 @@ pub(super) open spec fn reads_column(
     ctx: Ctx,
     q: Asked,
 ) -> bool {
-    located(l, path) matches Some((i, steps)) && {
+    plain(l, path) && (located(l, path) matches Some((i, steps)) && {
         let source = l.inputs@[i].source;
         let written = written_as(steps);
         if names_itself(source) && own_name(written) is Some {
@@ -584,7 +586,7 @@ pub(super) open spec fn reads_column(
         } else {
             true
         }
-    }
+    })
 }
 
 /// Whether the input of a table is a data table.
@@ -720,6 +722,7 @@ proof fn lemma_path_worth(
     lemma_input_is(was.inputs@, path.of@, 0);
     assert(input_grows(was.inputs@[input], is.inputs@[input]));
     lemma_same_located(was, is, path);
+    lemma_same_plain(was, is, path);
     assert(located(is, path) == Some((input, steps)));
     let expected = if whole && ends_repeated(steps) {
         Value::List(meaning_whole(q, path))

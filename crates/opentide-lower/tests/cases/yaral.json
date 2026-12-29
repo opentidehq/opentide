@@ -15286,6 +15286,231 @@
   }
  },
  {
+  "name": "an index below a repeated field is of each element",
+  "query": "rule r {\n  events:\n    arrays.length($e.about.ip[0]) = 2\n  condition:\n    $e\n}",
+  "covers": [
+   "function::arrays.length"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "about": [
+      {
+       "ip": [
+        "1",
+        "2"
+       ]
+      },
+      {
+       "ip": [
+        "3"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "about": [
+      {
+       "ip": [
+        "1",
+        "2"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "about": [
+      {
+       "hostname": "x"
+      },
+      {
+       "ip": [
+        "1"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "about": [
+      {
+       "ip": [
+        "1"
+       ]
+      },
+      {
+       "ip": [
+        "2"
+       ]
+      },
+      {
+       "ip": [
+        "3"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
+  "name": "a key below a repeated field is of each element",
+  "query": "rule r {\n  events:\n    arrays.length($e.about.labels[\"k\"]) = 2\n  condition:\n    $e\n}",
+  "covers": [
+   "function::arrays.length"
+  ],
+  "says": "hand",
+  "source": "By hand: the whole list of a field below a repeated one has a value for each element of the event's own list, here the value of the key `k` or the zero value of a text (repeated-fields).",
+  "events": [
+   {
+    "fields": {
+     "about": [
+      {
+       "labels": [
+        {
+         "key": "k",
+         "value": "v"
+        }
+       ]
+      },
+      {
+       "labels": [
+        {
+         "key": "j",
+         "value": "w"
+        }
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "about": [
+      {
+       "labels": [
+        {
+         "key": "k",
+         "value": "v"
+        }
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "about": [
+      {
+       "labels": [
+        {
+         "key": "k",
+         "value": "v"
+        }
+       ]
+      },
+      {
+       "labels": [
+        {
+         "key": "k",
+         "value": "w"
+        }
+       ]
+      },
+      {}
+     ]
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "pow takes the base first and the exponent second",
+  "query": "rule r {\n  events:\n    math.pow($e.network.sent_bytes, 3) = 8\n  condition:\n    $e\n}",
+  "covers": [
+   "function::math.pow"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "network.sent_bytes": 2
+    }
+   },
+   {
+    "fields": {
+     "network.sent_bytes": 3
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "pow of a base whose square is past the whole numbers is a float",
+  "query": "rule r {\n  events:\n    math.pow($e.network.sent_bytes, 2) > 1\n  condition:\n    $e\n}",
+  "covers": [
+   "function::math.pow"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "network.sent_bytes": 3037000500
+    }
+   },
+   {
+    "fields": {
+     "network.sent_bytes": 1
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "pow of a negative base by a fraction is 0",
+  "query": "rule r {\n  events:\n    $e.metadata.id != \"\"\n    math.pow(0-8, 0.5) = 0\n  condition:\n    $e\n}",
+  "covers": [
+   "function::math.pow"
+  ],
+  "says": "hand",
+  "source": "By hand: no page says what a power that is not a number is; the row gives 0, as for a function with no value.",
+  "events": [
+   {
+    "fields": {
+     "metadata.id": "x"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
   "name": "a tumbling window gives one detection for each user and block (the window columns assumed)",
   "quiet": true,
   "query": "rule r {\n  events:\n    $e.metadata.event_type = \"USER_LOGIN\"\n    $e.principal.user.userid = $userid\n  match:\n    $userid by 1h\n  condition:\n    $e\n}",
@@ -15343,14 +15568,14 @@
   ]
  },
  {
-  "name": "a search shows a row for each value of a repeated field that its outcome reads",
+  "name": "a search whose outcome reads a repeated field without aggregating it, which the pages refuse, has a row for each value",
   "quiet": true,
   "query": "principal.hostname = \"h\"\noutcome:\n  $ips = principal.ip",
   "covers": [
    "section::outcome"
   ],
-  "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "says": "hand",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax",
   "events": [
    {
     "fields": {
