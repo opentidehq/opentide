@@ -18,7 +18,9 @@ use super::values::{
     union_of, unsaid_regex, worked, zero_signed,
 };
 #[cfg(verus_keep_ghost)]
-use super::{Asked, asked, is_float, is_mapped, kind, open_name, read_as, unread, value_of};
+use super::{
+    Asked, asked, is_float, is_mapped, is_scaled, kind, open_name, read_as, unread, value_of,
+};
 #[cfg(verus_keep_ghost)]
 use crate::esql::value::Ty;
 #[cfg(verus_keep_ghost)]
@@ -177,8 +179,10 @@ pub open spec fn is_large(of: Option<Written>) -> bool {
 /// literal, also where a whole number is computed: `f == 4096 * 4096 + 1` finds
 /// 16777216, and the whole numbers a script computes past an `int` fail the query
 /// (`f == 65536 * 65536`, measured). And where the constant is unsure. And where a
-/// minus stands before a side and a text beside it: Elasticsearch takes the sign over
-/// to the text and fails the search (`-n == "1"`, measured; `+n == "1"` finds 1).
+/// minus stands before a side and a text or a truth value beside it, also one the
+/// query computes: Elasticsearch takes the sign over and fails the search (`-n ==
+/// "1"`, `-n == true`, `-x == true` of a field of any type, `-n == concat("1")`,
+/// measured; `+n == "1"` finds 1).
 pub open spec fn computed_beside(q: Asked, left: Expr, right: Expr) -> bool {
     ||| literal_in(right) is None && !planned_null(right) && anywhere(right, unsure_constant())
     ||| literal_in(right) is None && !planned_null(right) && (of_other_kinds(
@@ -187,9 +191,10 @@ pub open spec fn computed_beside(q: Asked, left: Expr, right: Expr) -> bool {
     ) || signed_field(left) is Some && number_kind(q, left) is Float)
     ||| literal_in(left) is None && !names_a_field(left) && (literal_in(right) matches Some(w) && !(
     w is Null) && of_other_kinds(type_in(q, left), type_of_written(w)))
-    ||| literal_in(left) is None && negated_side(left) && literal_in(right) matches Some(
-        Written::Text(_),
-    )
+    ||| literal_in(left) is None && negated_side(left) && (planned(q, right) is Str || planned(
+        q,
+        right,
+    ) is Bool)
 }
 
 /// Whether a minus stands before it, with or without a plus between.
@@ -203,12 +208,71 @@ pub open spec fn negated_side(of: Expr) -> bool
 }
 
 /// Whether a field whose type nobody gave is beside minus zero, also after a sign
-/// has gone over to the number: its mapping says which number that is there, so
-/// it is a box.
+/// has gone over to the number, and also one the query computes: its mapping says
+/// which number that is there, so it is a box. Of `x` = 1, 0 and -1, `-x == 1.5 -
+/// 1.5` and `x == 0.0 * -1` find 0 where `x` is a `long` and nothing where it is a
+/// `double` (measured).
 pub open spec fn minus_zero_unknown(q: Asked, left: Expr, right: Expr) -> bool {
     signed_field(left) matches Some((field, turned)) && number_kind(q, field) is Unknown && (
-    literal_in(right) matches Some(w) && (gone_over(turned, w) matches Written::Real(bits, _)
-        && bits == 0x8000_0000_0000_0000u64))
+    gone_over(turned, written_in(q, right)) matches Written::Real(bits, _) && bits
+        == 0x8000_0000_0000_0000u64)
+}
+
+/// The literal a side is, or that its constant is.
+pub open spec fn written_in(q: Asked, of: Expr) -> Written {
+    match literal_in(of) {
+        Some(w) => w,
+        None => written_of(planned(q, of)),
+    }
+}
+
+/// Whether a text has a character of U+E000 or above.
+pub open spec fn high_text(t: Text) -> bool {
+    exists|i: int| 0 <= i < t.len() && (#[trigger] t[i]) as int >= 0xE000
+}
+
+/// Whether a side that names no field is a text with such a character, as it is
+/// written or as the query computes it.
+pub open spec fn high_constant(q: Asked, of: Expr) -> bool {
+    !names_a_field(of) && (planned(q, of) matches Value::Str(t) && high_text(t))
+}
+
+/// An order of texts that a script or the planner asks in Java's order, where that
+/// may not be the order of code points: a box. The two orders part only where, at
+/// the first place two texts differ, one has a character past U+FFFF and the other
+/// one of U+E000-U+FFFF, so only beside a text with a character of U+E000 or above.
+/// Two literals are known when the query is planned ([`units_ordered`]), and a field
+/// beside a constant is asked of the index, in the order of code points (`s >=
+/// concat("😀")` finds `😀` alone, measured). Opaque, as [`units_ordered`].
+#[verifier::opaque]
+pub open spec fn unsure_text_order(q: Asked, left: Expr, sign: Sign, right: Expr) -> bool {
+    &&& is_order(sign)
+    &&& !(literal_in(left) is Some && literal_in(right) is Some)
+    &&& {
+        ||| high_constant(q, right) && signed_field(bare(q, left)) is None
+        ||| high_constant(q, left) && signed_field(bare(q, right)) is None
+    }
+}
+
+/// A field the index holds as a `scaled_float`.
+pub open spec fn scaled_field(q: Asked) -> spec_fn(Expr) -> bool {
+    |x: Expr|
+        match x.says {
+            Says::Field { name, .. } => is_scaled(read_as(q.renamed, name@), q.ecs),
+            _ => false,
+        }
+}
+
+/// What reads a `scaled_float` beside anything but `null` is a box: the index rounds
+/// the number to the field's scaling factor, which is the index's, and a script
+/// reads the value so rounded. With a factor of 1000 and the values 0 and 0.5,
+/// `host.cpu.usage == 0.0004` finds 0, `host.cpu.usage < 0.0004` finds 0, and
+/// `host.cpu.usage == -0.0` finds 0, where a `double` finds none (measured).
+/// Opaque: a proof that meets a `scaled_float` reveals it.
+#[verifier::opaque]
+pub open spec fn scaled_beside(q: Asked, left: Expr, right: Expr) -> bool {
+    ||| anywhere(left, scaled_field(q)) && !planned_null(right)
+    ||| anywhere(right, scaled_field(q)) && !planned_null(left)
 }
 
 /// Whether it is a run of arithmetic, or a function that is one.
@@ -1233,7 +1297,8 @@ pub open spec fn of_values(
         }
     } else if boxed_run(q, left, sign, right) || twice_box(q, whole, left, sign, right)
         || twice_box(q, whole, right, sign, left) || named_beside_null(left, sign, right)
-        || computed_beside(q, left, right) || minus_zero_unknown(q, left, right) || unsure_order(
+        || computed_beside(q, left, right) || minus_zero_unknown(q, left, right)
+        || unsure_text_order(q, left, sign, right) || scaled_beside(q, left, right) || unsure_order(
         q,
         left,
         sign,
@@ -2033,6 +2098,7 @@ pub open spec fn listed_box(q: Asked, how: How, of: Expr, values: Seq<Expr>) -> 
         0 <= i < among.len() && unsaid_number(number_kind(q, side), field, #[trigger] among[i])
     ||| (how is Regex || how is RegexFold) && !matches_all(union_of(patterns_in(among)))
         && unsaid_regex(how is RegexFold, field, patterns_in(among))
+    ||| how is In && anywhere(of, scaled_field(q))
 }
 
 /// A list beside what is known when the query is planned: `v`.
