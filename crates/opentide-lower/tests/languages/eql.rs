@@ -154,3 +154,28 @@ fn a_deep_query_lowers_on_a_small_stack() {
     let small = std::thread::Builder::new().stack_size(1 << 20);
     small.spawn(deep).unwrap().join().unwrap();
 }
+
+/// What is `null` without a field is in no order, so nothing is after it; a remainder of
+/// `null` of a field is false of the events that have the field and gives no answer for those
+/// that have not (Elasticsearch 9.5.6, `null > 1`, `n % null > 5`).
+#[test]
+fn an_order_with_a_null_before_it_is_read_by_what_the_null_is_of() {
+    let where_of = |query: &str| {
+        let module = lower(query, Context::default()).unwrap().module.write();
+        let (_, rest) = module.split_once(r#""where":"#).expect("a filter");
+        rest.split_once(r#","at":[0,"#)
+            .expect("its end")
+            .0
+            .to_owned()
+    };
+    let none = r#"{"lit":false,"at":[10,18]}"#;
+    assert_eq!(where_of("any where null > 1"), none);
+    assert_eq!(
+        where_of("any where null < 1"),
+        r#"{"lit":false,"at":[10,18]}"#
+    );
+    assert_eq!(
+        where_of("any where n % null > 5"),
+        r#"{"settle":{"some":{"field":"n"},"as":"v1","where":{"lit":false}},"at":[10,22]}"#
+    );
+}
