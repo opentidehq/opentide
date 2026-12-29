@@ -257,7 +257,11 @@ pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
 }
 
 /// The last field's elements are picked one of.
-#[verus_verify]
+#[verus_spec(
+    ensures
+        old(open)@.len() == 0 ==> final(open)@ == old(open)@,
+        old(open)@.len() > 0 ==> final(open)@ == old(open)@.update(old(open)@.len() - 1, false),
+)]
 fn picked(open: &mut Vec<bool>) {
     let n = open.len();
     if n > 0 {
@@ -900,6 +904,7 @@ impl Input {
     /// The entity graph is asked for the column that `steps` read from it, which
     /// is the one of the fields before the first step that is no field: a
     /// repeated field's elements and what is below them are read from it.
+    // unproved(pending #5246)
     fn ask_graph(&mut self, steps: &[Step]) {
         if matches!(self.source, Source::Graph) {
             let plain = steps
@@ -917,6 +922,7 @@ impl Input {
     /// the last repeated field picks within each element. Nothing where no
     /// repeated field stands above the last one, or where a place or a key sits
     /// between two repeated fields.
+    // unproved(pending #5246)
     pub(super) fn values_below(
         &mut self,
         profile: &Profile,
