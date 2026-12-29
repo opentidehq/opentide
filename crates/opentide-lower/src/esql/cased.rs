@@ -9,8 +9,8 @@ use opentide_esql::reading::{Compare, Expr, Like, Says};
 use super::cased_proof::{
     agrees_cased, argument, ascii_text, cased_said, casing_of, casing_side, in_case_of,
     lemma_ascii_push, lemma_cased_test, lemma_reads_under, lemma_reads_under_step,
-    lemma_recased_asked, lemma_recased_dressed, lemma_recased_text, lemma_two_box, reads_proved,
-    reads_under,
+    lemma_recased_asked, lemma_recased_asked_not, lemma_recased_dressed, lemma_recased_text,
+    lemma_two_box, reads_proved, reads_under,
 };
 use super::compared::test;
 #[cfg(verus_keep_ghost)]
@@ -342,20 +342,43 @@ impl Lower<'_> {
             let ghost before = *self;
             let ghost casing = casing_side(*left, *right);
         }
-        let asked = self.opaque(expr);
-        proof_decl! { let ghost boxed = asked.term; }
-        let term = asked.term.at(self.s.place(expr.at), self.s.via());
-        proof_decl! { let ghost placed = term; }
-        let of = Predicate::truth(term);
-        proof! {
-            assert forall|p: means::Predicate| #[trigger] crate::made::says(of.formal(), p) implies (p matches means::Predicate::Truth(x)
-                && says_term(boxed.formal(), x)) by {
-                if let means::Predicate::Truth(x) = p {
-                    lemma_dressed_term(placed.formal(), boxed.formal(), x);
+        let of = if under_not {
+            // The engine reads the `NOT` before the comparison: it asks the box of
+            // `NOT` and the comparison, which the `not` of this gives back.
+            let asked = self.opaque_not(expr);
+            proof_decl! { let ghost boxed = asked.term; }
+            let term = asked.term.at(self.s.place(expr.at), self.s.via());
+            proof_decl! { let ghost placed = term; }
+            let there = Predicate::truth(term);
+            proof_decl! { let ghost truth = there; }
+            let of = Predicate::not(there);
+            proof! {
+                assert forall|p: means::Predicate| #[trigger] crate::made::says(truth.formal(), p) implies (p matches means::Predicate::Truth(x)
+                    && says_term(boxed.formal(), x)) by {
+                    if let means::Predicate::Truth(x) = p {
+                        lemma_dressed_term(placed.formal(), boxed.formal(), x);
+                    }
                 }
+                lemma_recased_asked_not(before, of, truth, boxed, *expr, operator, *left, *right, casing, *says, stands);
             }
-            lemma_recased_asked(before, of, boxed, *expr, operator, *left, *right, casing, *says, under_not, stands);
-        }
+            of
+        } else {
+            let asked = self.opaque(expr);
+            proof_decl! { let ghost boxed = asked.term; }
+            let term = asked.term.at(self.s.place(expr.at), self.s.via());
+            proof_decl! { let ghost placed = term; }
+            let of = Predicate::truth(term);
+            proof! {
+                assert forall|p: means::Predicate| #[trigger] crate::made::says(of.formal(), p) implies (p matches means::Predicate::Truth(x)
+                    && says_term(boxed.formal(), x)) by {
+                    if let means::Predicate::Truth(x) = p {
+                        lemma_dressed_term(placed.formal(), boxed.formal(), x);
+                    }
+                }
+                lemma_recased_asked(before, of, boxed, *expr, operator, *left, *right, casing, *says, under_not, stands);
+            }
+            of
+        };
         proof_decl! { let ghost made = of; }
         let r = of.at(self.s.place(expr.at), self.s.via());
         proof! {

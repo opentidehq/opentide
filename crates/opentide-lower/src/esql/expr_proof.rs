@@ -797,6 +797,79 @@ pub(super) proof fn lemma_opaque_box(l: Lower<'_>, of: Expr, b: Boxed, made: Ter
     }
 }
 
+/// The box of `NOT` and a part's text is what the engine is asked of the part
+/// under a `NOT`, where it takes the row.
+pub(super) proof fn lemma_opaque_not_box(l: Lower<'_>, of: Expr, b: Boxed, made: Term)
+    requires
+        b.name@ == "NOT"@.push(' ') + meaning::source_at(l.text@, of.at),
+        b.args@ == if takes_row(of) {
+            seq![Argument::Row]
+        } else {
+            seq![]
+        },
+        b.reads == Some(Depends::Args),
+        b.same_answer == Some(Repeats::Always),
+        b.on_failure == Some(OnFailure::Missing),
+        made.formal() == formal::Json::Object(b.says()),
+        forall|x: means::Term| #[trigger]
+            says_term(made.formal(), x) ==> (x matches means::Term::Opaque(call) && box_says(
+                b,
+                call,
+            )),
+    ensures
+        forall|q: Asked, w: World, at: Scope|
+            #![trigger stays_worth(w, made, at, super::compared_said::negated_asked(q, of))]
+            fits(l, q, w, at) && takes_row(of) ==> stays_worth(
+                w,
+                made,
+                at,
+                super::compared_said::negated_asked(q, of),
+            ),
+{
+    reveal_strlit("box");
+    reveal_strlit("args");
+    reveal_strlit("why");
+    reveal_strlit("reads");
+    reveal_strlit("same_answer");
+    reveal_strlit("on_failure");
+    reveal_strlit("const");
+    reveal_strlit("field");
+    reveal_strlit("bool");
+    let says = b.says();
+    assert(says.len() == 6);
+    assert(says[0].0 == "box"@ && says[1].0 == "args"@ && says[2].0 == "why"@);
+    assert(says[3].0 == "reads"@ && says[4].0 == "same_answer"@ && says[5].0 == "on_failure"@);
+    reveal_with_fuel(member, 8);
+    assert forall|q: Asked, w: World, at: Scope|
+        #![trigger stays_worth(w, made, at, super::compared_said::negated_asked(q, of))]
+        fits(l, q, w, at) && takes_row(of) implies stays_worth(
+        w,
+        made,
+        at,
+        super::compared_said::negated_asked(q, of),
+    ) by {
+        assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(
+            w,
+            made,
+            here,
+            super::compared_said::negated_asked(q, of),
+        ) by {
+            assert forall|x: means::Term| #[trigger] says_term(made.formal(), x) implies gives(
+                w,
+                x,
+                here,
+                super::compared_said::negated_asked(q, of),
+            ) by {
+                let call = x->Opaque_0;
+                let args = seq![Value::Map(visible(q.row))];
+                assert(argument_says(b.args@[0], call.args[0]));
+                assert(argument_gives(w, call.args[0], here, args[0]));
+                lemma_box_gives(w, call, here, args);
+            }
+        }
+    }
+}
+
 /// What a lowering leaves to the engine is no expression that is compared.
 pub(super) proof fn lemma_untyped(cols: meaning::Columns, of: Expr)
     requires

@@ -2820,3 +2820,15 @@ FROM t | WHERE v < "10.0.0.0" | SORT id | KEEP id
 ## `:` with the text false finds the boolean false
 FROM t | WHERE x : "false" | KEEP id
 {"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[29,36],"input":{"at":[9,26],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,26],"id":"esql:mapping:x","open":[{"missing":false,"op":"eq","test":{"at":[15,16],"field":"x"},"values":[{"at":[19,26],"const":"false"},{"const":false}]},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"at":[15,16],"field":"x"},"tokenizer":"uax29","values":[{"const":"false"}]}],"reason":"The answer depends on the field's type in the index mapping, which the query does not say."}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## FROM t | WHERE NOT TO_LOWER(s) == CONCAT("", "K") | KEEP id
+FROM t | WHERE NOT TO_LOWER(s) == CONCAT("", "K") | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[52,59],"input":{"at":[9,49],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,49],"not":{"at":[19,49],"not":{"truth":{"args":[{"row":true}],"at":[19,49],"box":"NOT TO_LOWER(s) == CONCAT(\"\", \"K\")","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## FROM t | WHERE NOT TO_LOWER(s) != CONCAT("", "K") | KEEP id
+FROM t | WHERE NOT TO_LOWER(s) != CONCAT("", "K") | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[52,59],"input":{"at":[9,49],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,49],"not":{"at":[19,49],"not":{"truth":{"args":[{"row":true}],"at":[19,49],"box":"NOT TO_LOWER(s) != CONCAT(\"\", \"K\")","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## FROM t | WHERE NOT TO_UPPER(s) == CONCAT("", "k") | KEEP id
+FROM t | WHERE NOT TO_UPPER(s) == CONCAT("", "k") | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[52,59],"input":{"at":[9,49],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,49],"not":{"at":[19,49],"not":{"truth":{"args":[{"row":true}],"at":[19,49],"box":"NOT TO_UPPER(s) == CONCAT(\"\", \"k\")","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}

@@ -35,7 +35,8 @@ use super::expr::{Lower, Stands};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     cols_of, compare_of, covered, everywhere, fits, gives_expr, keeps, proved, read_as_meant,
-    said_of, shaped, steady, steady_under, text_of, truth_of, typed, waits, written_only,
+    said_of, shaped, steady, steady_under, takes_row, text_of, truth_of, typed, waits,
+    written_only,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
@@ -54,7 +55,7 @@ use crate::told::{plain, second};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::meaning::World;
+use opentide_semantics::meaning::{World, visible};
 
 verus! {
 
@@ -110,6 +111,26 @@ pub(super) open spec fn reads_alike(
 ) -> bool {
     meaning::cased_test(of) is Some || !casing_branch(q, op, left, right)
         || meaning::computed_equals(q, of) == meaning::holds(q, of)
+}
+
+/// What the engine answers of a part's text under a `NOT`: the box of the text
+/// with `NOT` before it, which takes the event's row.
+pub(super) open spec fn negated_asked(q: Asked, of: Expr) -> Value {
+    meaning::boxed(
+        q,
+        "NOT"@.push(' ') + meaning::source_at(q.text, of.at),
+        seq![Value::Map(visible(q.row))],
+    )
+}
+
+/// What a box of `NOT` and the text of a part is, where `meaning` asks the engine
+/// of it ([`gives_opaque`]'s kind).
+pub(super) open spec fn gives_opaque_not(l: Lower<'_>, r: Val, of: Expr) -> bool {
+    &&& r.ty is Unknown && !r.one
+    &&& plainly(r.term.formal())
+    &&& forall|q: Asked, w: World, at: Scope|
+        #![trigger stays_worth(w, r.term, at, negated_asked(q, of))]
+        fits(l, q, w, at) && takes_row(of) ==> stays_worth(w, r.term, at, negated_asked(q, of))
 }
 
 /// What a text beside a value has to be for the engine to read it as the value's

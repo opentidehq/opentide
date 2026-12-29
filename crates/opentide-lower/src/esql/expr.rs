@@ -22,10 +22,12 @@ use vstd::prelude::*;
 
 use super::arithmetic::negated_number;
 #[cfg(verus_keep_ghost)]
+use super::compared_said::gives_opaque_not;
+#[cfg(verus_keep_ghost)]
 use super::expr_proof::{
     lemma_bare_plain, lemma_beside_aggregates, lemma_condition_value, lemma_constant_truth,
-    lemma_opaque, lemma_opaque_box, lemma_placed, lemma_same_state, lemma_span, lemma_unread,
-    lemma_untyped,
+    lemma_opaque, lemma_opaque_box, lemma_opaque_not_box, lemma_placed, lemma_same_state,
+    lemma_span, lemma_unread, lemma_untyped,
 };
 #[cfg(verus_keep_ghost)]
 use super::fits::{
@@ -818,6 +820,35 @@ impl Lower<'_> {
         proof_decl! { let ghost boxed = of; }
         let term = Term::boxed(of);
         proof! { lemma_opaque_box(*self, *expr, boxed, term); }
+        Val {
+            term,
+            ty: Ty::Unknown,
+            one: false,
+        }
+    }
+
+    /// The box of the text of a part under a `NOT`, which the engine reads before
+    /// it reads the part: `NOT TO_LOWER(s) == CONCAT("", "K")` is not the `not` of
+    /// the comparison.
+    #[verus_spec(r =>
+        ensures
+            gives_opaque_not(*self, r, *expr),
+    )]
+    pub(super) fn opaque_not(&self, expr: &Expr) -> Val {
+        let mut args = Vec::new();
+        if expr.has_name || matches!(expr.says, Says::Name(_) | Says::Deep) {
+            args.push(Argument::Row);
+        }
+        let mut of = pure_of(&joined("NOT", ' ', &self.of(expr.at)), args);
+        if expr.has_parameter {
+            of.why = Why::Unresolved;
+        }
+        proof_decl! { let ghost boxed = of; }
+        let term = Term::boxed(of);
+        proof! {
+            reveal_strlit("NOT");
+            lemma_opaque_not_box(*self, *expr, boxed, term);
+        }
         Val {
             term,
             ty: Ty::Unknown,

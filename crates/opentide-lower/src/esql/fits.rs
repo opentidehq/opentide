@@ -74,7 +74,7 @@ use vstd::prelude::*;
 
 use super::cased_proof::{agrees_cased, casing_of};
 use super::compared_proof::plain_address;
-use super::compared_said::{agrees_compared, reads_alike};
+use super::compared_said::{agrees_compared, negated_asked, reads_alike};
 use super::expr;
 use super::expr::{Lower, Stands};
 use super::meaning::{self, Asked};
@@ -805,7 +805,9 @@ pub(super) open spec fn agrees_casing(q: Asked, e: Expr) -> bool {
 ///   the comparison as the query writes it, and the engine answers as `meaning`
 ///   does, also under a `NOT` (`WHERE TO_LOWER(s) == CONCAT("", "k")`). The box
 ///   takes the row, so the comparison has to name a column: it does not in
-///   `WHERE TO_LOWER("A") == CONCAT("a", "")`.
+///   `WHERE TO_LOWER("A") == CONCAT("a", "")`. Under a `NOT` the engine reads the
+///   `NOT` first, and the lowering asks it of `NOT` and the comparison
+///   (`NOT TO_LOWER(s) == CONCAT("", "K")` keeps the rows with a value of `s`).
 pub(super) open spec fn agrees_compared_casing(
     q: Asked,
     e: Expr,
@@ -818,7 +820,7 @@ pub(super) open spec fn agrees_compared_casing(
         None => !(other.says is Null) && !other.has_name ==> {
             &&& takes_row(e)
             &&& meaning::as_truth(meaning::opaque(q, e)) == meaning::holds(q, e)
-            &&& not(meaning::negation_truth(q, e)) == meaning::holds(q, e)
+            &&& meaning::as_truth(negated_asked(q, e)) == meaning::negation_truth(q, e)
         },
     }
 }
