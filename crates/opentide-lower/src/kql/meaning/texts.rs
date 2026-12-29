@@ -25,7 +25,7 @@ use opentide_semantics::text::{
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::unicode::unicode_lower;
+use opentide_semantics::unicode::{Mapping, one_to_one, unicode_lower};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value, column, key, one};
 #[cfg(verus_keep_ghost)]
@@ -144,14 +144,50 @@ pub(in crate::kql) open spec fn lowered(q: Asked, looked: Looked, s: Text, v: Te
     held(q, looked, Case::Exact, unicode_lower(s, false), unicode_lower(v, false))
 }
 
+/// A text made small as .NET's invariant culture makes it: by Unicode's simple
+/// lowercase mapping but for "İ" (U+0130), which stays itself, where
+/// `UnicodeData.txt` maps it to "i". Measured on .NET 10 with ICU
+/// (`"İ".ToLowerInvariant()` is "İ", `ToLower` of `en-US` "i").
+pub(in crate::kql) open spec fn invariant_lower(s: Text) -> Text {
+    s.map_values(
+        |c: char|
+            if c == 'İ' {
+                c
+            } else {
+                one_to_one(Mapping::Lower, c)
+            },
+    )
+}
+
+/// Whether `v` is found in `s` with both made small as [`invariant_lower`]
+/// does.
+pub(in crate::kql) open spec fn lowered_invariant(
+    q: Asked,
+    looked: Looked,
+    s: Text,
+    v: Text,
+) -> bool {
+    held(q, looked, Case::Exact, invariant_lower(s), invariant_lower(v))
+}
+
+/// What making both texts small says: by Unicode's mapping ([`lowered`]) or by
+/// .NET's invariant one ([`lowered_invariant`]). Which Kusto's engine takes is
+/// open: no answer of it with an "İ" in a text that is not ASCII is recorded.
+pub(in crate::kql) open spec fn made_small(q: Asked, looked: Looked, s: Text, v: Text) -> May {
+    |t: Fate<Truth>|
+        t == Ok::<Truth, Stop>(said(lowered(q, looked, s, v))) || t == Ok::<Truth, Stop>(
+            said(lowered_invariant(q, looked, s, v)),
+        )
+}
+
 /// What any of the foldings of letter case says: A to Z, each letter by
-/// Unicode's simple folding, or both texts made small ([`lowered`]).
+/// Unicode's simple folding, or both texts made small ([`made_small`]).
 pub(in crate::kql) open spec fn any_folding(q: Asked, looked: Looked, s: Text, v: Text) -> May {
     |t: Fate<Truth>|
         {
             ||| t == Ok::<Truth, Stop>(said(held(q, looked, Case::Ascii, s, v)))
             ||| t == Ok::<Truth, Stop>(said(held(q, looked, Case::Simple, s, v)))
-            ||| t == Ok::<Truth, Stop>(said(lowered(q, looked, s, v)))
+            ||| made_small(q, looked, s, v)(t)
         }
 }
 
@@ -160,16 +196,17 @@ pub(in crate::kql) open spec fn any_folding(q: Asked, looked: Looked, s: Text, v
 /// (#5669, comment 8149406306, item 8; `tests/cases/kql.json`): `"Σ" contains
 /// "σ"`, `has`, `startswith` and `=~` are true, and so is `"ẞ" =~ "ß"`, so a
 /// needle that is not ASCII is never folded A to Z only; `"ς" =~ "σ"` and
-/// `"ς" contains "σ"` are false, so it is made small ([`lowered`]), not folded
-/// by Unicode's simple folding, which makes "ς" a "σ"; and the Kelvin sign is
-/// not `=~` "k" nor `contains` it, so an ASCII needle folds A to Z only.
+/// `"ς" contains "σ"` are false, so it is made small ([`made_small`]), not
+/// folded by Unicode's simple folding, which makes "ς" a "σ"; and the Kelvin
+/// sign is not `=~` "k" nor `contains` it, so an ASCII needle folds A to Z
+/// only.
 pub(in crate::kql) open spec fn cased(q: Asked, looked: Looked, cs: bool, s: Text, v: Text) -> May {
     if cs {
         only(said(held(q, looked, Case::Exact, s, v)))
     } else if ascii_text(v) {
         only(said(held(q, looked, Case::Ascii, s, v)))
     } else {
-        only(said(lowered(q, looked, s, v)))
+        made_small(q, looked, s, v)
     }
 }
 

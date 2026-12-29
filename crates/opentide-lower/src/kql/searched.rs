@@ -93,12 +93,19 @@ pub(super) enum TextOp {
     Regex,
 }
 
-/// The operator that a text is, `None` for one that is none.
+/// The operator that a text is, `None` for one that is none. What it looks for and
+/// whether it counts letter case is what the meaning says of the same name.
 #[verus_spec(r =>
     ensures
         r == op_named(plain@),
+        match r {
+            Some(op) => is_looking(op) && plain@ != "~"@ ==> (text_operator(plain@) matches Some((looked, cs, negated))
+                && !negated && looks(op, looked, cs)),
+            None => true,
+        },
 )]
 pub(super) fn text_op(plain: &str) -> Option<TextOp> {
+    proof! { lemma_op_looks(plain@); }
     if plain == "==" {
         Some(TextOp::Equal)
     } else if plain == "=~" || plain == "~" {
@@ -1847,6 +1854,66 @@ proof fn lemma_drawn_one_of(fates: Seq<Fate<Value>>)
     if fates[0] is Ok {
         lemma_drawn_one(fates);
     }
+}
+
+/// Whether an operator looks for a text in another.
+pub(super) open spec fn is_looking(op: TextOp) -> bool {
+    match op {
+        TextOp::Caseless | TextOp::Contains(_) | TextOp::Prefix(_) | TextOp::Suffix(_) => true,
+        TextOp::Word(..) => true,
+        _ => false,
+    }
+}
+
+/// A name that is an operator that looks for a text is, for the meaning, the same one.
+proof fn lemma_op_looks(plain: Text)
+    ensures
+        match op_named(plain) {
+            Some(op) => is_looking(op) && plain != "~"@ ==> (text_operator(plain) matches Some(
+                (looked, cs, negated),
+            ) && !negated && looks(op, looked, cs)),
+            None => true,
+        },
+{
+    reveal_strlit("=~");
+    reveal_strlit("~");
+    reveal_strlit("==");
+    reveal_strlit("has_any");
+    reveal_strlit("has_all");
+    reveal_strlit("matches regex");
+    reveal_strlit("contains");
+    reveal_strlit("like");
+    reveal_strlit("contains_cs");
+    reveal_strlit("containscs");
+    reveal_strlit("likecs");
+    reveal_strlit("startswith");
+    reveal_strlit("startswith_cs");
+    reveal_strlit("endswith");
+    reveal_strlit("endswith_cs");
+    reveal_strlit("has");
+    reveal_strlit(":");
+    reveal_strlit("has_cs");
+    reveal_strlit("hasprefix");
+    reveal_strlit("hasprefix_cs");
+    reveal_strlit("hassuffix");
+    reveal_strlit("hassuffix_cs");
+    reveal_strlit("!~");
+    reveal_strlit("!contains");
+    reveal_strlit("notcontains");
+    reveal_strlit("notlike");
+    reveal_strlit("!contains_cs");
+    reveal_strlit("notcontainscs");
+    reveal_strlit("notlikecs");
+    reveal_strlit("!startswith");
+    reveal_strlit("!startswith_cs");
+    reveal_strlit("!endswith");
+    reveal_strlit("!endswith_cs");
+    reveal_strlit("!has");
+    reveal_strlit("!has_cs");
+    reveal_strlit("!hasprefix");
+    reveal_strlit("!hasprefix_cs");
+    reveal_strlit("!hassuffix");
+    reveal_strlit("!hassuffix_cs");
 }
 
 } // verus!
