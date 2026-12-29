@@ -712,3 +712,24 @@ fn render_3dchart_is_a_chart_type() {
     assert_eq!(parse_errors("T | render 3Dchart"), []);
     assert_eq!(parse_errors("T | render 3Dchart with (kind=stacked)"), []);
 }
+
+/// Each wrong option of an operator is an error of its own: the error one
+/// option's value gets does not take the place of another's, whether that one
+/// is a value the parser refused too or what the option takes.
+#[test]
+fn each_wrong_option_of_an_operator_is_reported() {
+    let message = |name: &str| format!("`bogus` is not a value of `join {name}`: it takes ");
+    let found = parse_errors("T | join kind=bogus hint.strategy=bogus hint.remote=bogus (T) on A");
+    let starts: Vec<&str> = found.iter().map(|(message, _)| message.as_str()).collect();
+    assert_eq!(found.len(), 3, "{starts:?}");
+    for (error, name) in found.iter().zip(["kind", "hint.strategy", "hint.remote"]) {
+        assert!(error.0.starts_with(&message(name)), "{name}: {error:?}");
+    }
+    let found = parse_errors("T | join kind=bogus hint.num_partitions=x (T) on A");
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found[0].0.starts_with(&message("kind")), "{found:?}");
+    assert_eq!(
+        found[1].0,
+        "`join hint.num_partitions` takes a whole number, not `x`"
+    );
+}
