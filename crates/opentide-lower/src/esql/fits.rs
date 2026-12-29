@@ -761,6 +761,7 @@ pub(super) open spec fn covered(q: Asked, choosing: bool, of: Expr) -> bool {
                 &&& agrees_number(e)
                 &&& agrees_call(q, e)
                 &&& agrees_any(e)
+                &&& super::like_proof::agrees_like(e)
                 &&& agrees_joined(q, e)
                 &&& agrees_functions(q, e)
                 &&& agrees_left(q, choosing, e)
@@ -824,7 +825,7 @@ pub(super) open spec fn waits(of: Expr) -> bool {
     match of.says {
         Says::Call(_) => true,
         Says::Compare(..) => true,
-        Says::Like(_) => true,
+        Says::Like(l) => super::like_proof::like_waits(l),
         Says::Match(..) => true,
         Says::In(..) | Says::InQuery(..) | Says::InTuples(..) => true,
         Says::List(_) => true,

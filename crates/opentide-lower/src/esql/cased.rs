@@ -30,7 +30,8 @@ use super::fits::{
 use super::fits::{said_of, steady_under};
 #[cfg(verus_keep_ghost)]
 use super::like_proof::{
-    asks_a_value, each_ascii, every_of, in_the_case_of, lemma_filter_push, lemma_plain_push,
+    asks_a_value, each_ascii, every_of, in_the_case_of, lemma_every_none, lemma_filter_push,
+    lemma_like_present_all, lemma_like_proved, lemma_like_tested_all, lemma_plain_push,
     lemma_stars_push, plain_text, regex_all, special, stars_only, views,
 };
 #[cfg(verus_keep_ghost)]
@@ -465,12 +466,15 @@ impl Lower<'_> {
     }
 
     /// `LIKE` and `RLIKE`.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_verify(spinoff_prover, rlimit(100))]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
+            (expr.says == Says::Like(*like)) && proved(*expr)
+                ==> truth_of(*old(self), r, *expr, Stands { under_not, ..stands }),
     )]
+    #[expect(clippy::manual_let_else, reason = "Verus reads no `let … else`")]
     pub(super) fn like(
         &mut self,
         expr: &Expr,
@@ -478,27 +482,64 @@ impl Lower<'_> {
         under_not: bool,
         stands: Stands,
     ) -> Predicate {
-        let patterns = self.strings(&like.patterns);
+        proof_decl! {
+            let ghost before = *self;
+            let ghost whole = Stands { under_not, ..stands };
+            let ghost mine = expr.says == Says::Like(*like) && proved(*expr);
+        }
+        let patterns = self.strings(like.patterns.as_slice());
         if let Some(of) = self.like_cased(like, patterns.as_ref(), under_not, stands) {
+            proof! { if mine { lemma_like_proved(*expr, *like); } }
             return of;
         }
+        proof_decl! { let ghost held = *self; }
         let of = self.value(&like.of, stands);
-        let Some(patterns) = patterns else {
-            return self.like_computed(expr, like, of, stands);
-        };
-        let every = every_text(&patterns, like.is_regex);
-        if every.is_none() {
-            let mut args = vec![of.term];
-            let mut i = 0;
-            while i < patterns.len() {
-                args.push(Term::text(&patterns[i]));
-                i += 1;
+        proof_decl! { let ghost given = of; }
+        let patterns = match patterns {
+            Some(patterns) => patterns,
+            None => {
+                proof! {
+                    if mine {
+                        lemma_like_proved(*expr, *like);
+                        assert(forall|i: int| 0 <= i < like.patterns@.len() ==> meaning::text_literal(#[trigger] like.patterns@[i]) is Some);
+                        assert(false);
+                    }
+                }
+                return self.like_computed(expr, like, of, stands);
             }
-            let of = Predicate::truth(Term::boxed(pure("RLIKE", args)));
-            return negated_if(like.is_not, of);
+        };
+        proof_decl! {
+            let ghost pats = views(patterns@);
+            let ghost regex = like.is_regex;
         }
-        if matches!(every, Some(true)) {
-            return negated_if(like.is_not, Predicate::present(of.term));
+        let every = every_text(patterns.as_slice(), like.is_regex);
+        if every.is_none() {
+            proof! {
+                if mine {
+                    lemma_like_proved(*expr, *like);
+                    assert(every == every_of(pats, regex, pats.len() as nat));
+                    lemma_every_none(pats, regex, pats.len() as nat);
+                    let i = choose|i: int| 0 <= i < pats.len() && regex_all(pats[i]) is None;
+                    assert(meaning::text_literal(like.patterns@[i]) == Some(pats[i]));
+                    assert(regex_all(meaning::text_literal(like.patterns@[i])->0) is Some);
+                    assert(false);
+                }
+            }
+            return like_unread(of, like, patterns.as_slice());
+        }
+        if every == Some(true) {
+            let there_is = Predicate::present(of.term);
+            proof_decl! { let ghost present = there_is; }
+            let r = negated_if(like.is_not, there_is);
+            proof! {
+                if mine {
+                    lemma_like_proved(*expr, *like);
+                    lemma_like_present_all(
+                        before, held, *expr, *like, whole, stands, given, present, r, pats, every,
+                    );
+                }
+            }
+            return r;
         }
         let op = if like.is_regex {
             let case = Choice::of(Case::Exact);
@@ -506,18 +547,50 @@ impl Lower<'_> {
         } else {
             Op::Glob(Choice::of(Case::Exact), Wildcards::StarMark)
         };
-        let of = test(of, op, texts(&patterns));
-        if like.is_not { of.negated() } else { of }
+        proof_decl! { let ghost asked_for = op; }
+        let values = texts(patterns.as_slice());
+        proof_decl! { let ghost vals = values@; }
+        let tested = test(of, op, values);
+        proof_decl! { let ghost made = tested; }
+        let r = negated_if(like.is_not, tested);
+        proof! {
+            if mine {
+                lemma_like_proved(*expr, *like);
+                lemma_like_tested_all(
+                    before, held, *expr, *like, whole, stands, given, made, r, asked_for, vals,
+                    patterns@, every,
+                );
+            }
+        }
+        r
     }
 
     /// The texts that some expressions are, where each is one.
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_verify]
+    #[verus_spec(r =>
+        ensures
+            (r is Some) == (forall|i: int|
+                0 <= i < parts@.len() ==> meaning::text_literal(#[trigger] parts@[i]) is Some),
+            r matches Some(texts) ==> texts@.len() == parts@.len() && forall|i: int|
+                0 <= i < parts@.len() ==> meaning::text_literal(#[trigger] parts@[i])
+                    == Some(texts@[i]@),
+    )]
+    #[expect(clippy::question_mark, reason = "Verus reads no `?`")]
     fn strings(&self, parts: &[Expr]) -> Option<Vec<String>> {
-        let mut texts = Vec::new();
+        let mut texts: Vec<String> = Vec::new();
         let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= parts@.len(),
+                texts@.len() == i,
+                forall|j: int| 0 <= j < i ==> meaning::text_literal(#[trigger] parts@[j]) == Some(texts@[j]@),
+            decreases parts@.len() - i,
+        ))]
         while i < parts.len() {
-            texts.push(self.string(&parts[i])?);
+            match self.string(&parts[i]) {
+                Some(text) => texts.push(text),
+                None => return None,
+            }
             i += 1;
         }
         Some(texts)
@@ -525,7 +598,11 @@ impl Lower<'_> {
 
     /// A `LIKE` of patterns that the engine cannot read: a box.
     // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+    )]
     fn like_computed(&mut self, expr: &Expr, like: &Like, of: Val, stands: Stands) -> Predicate {
         let mut args = vec![of.term];
         let mut i = 0;
@@ -541,7 +618,12 @@ impl Lower<'_> {
 
     /// `LIKE` of a `TO_LOWER` or a `TO_UPPER` with patterns the query writes.
     // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            r is Some ==> meaning::is_casing(*like.of),
+    )]
     fn like_cased(
         &mut self,
         like: &Like,
@@ -611,6 +693,25 @@ impl Lower<'_> {
         };
         Some(if negated { of.negated() } else { of })
     }
+}
+
+/// `LIKE` of patterns that the automaton of the engine does not tell: a box of the
+/// value and the patterns.
+// unproved(pending #5242)
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        true,
+)]
+fn like_unread(of: Val, like: &Like, patterns: &[String]) -> Predicate {
+    let mut args = vec![of.term];
+    let mut i = 0;
+    while i < patterns.len() {
+        args.push(Term::text(&patterns[i]));
+        i += 1;
+    }
+    let of = Predicate::truth(Term::boxed(pure("RLIKE", args)));
+    negated_if(like.is_not, of)
 }
 
 /// The one text that each of some patterns is, where each is that same text of
@@ -957,7 +1058,7 @@ fn in_case(says: &str, lower: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::in_case;
+    use super::{any_text, every_of_regex, in_case, is_plain, one_plain};
 
     /// What `in_case` is taken to tell (`in_case_of`).
     #[test]
@@ -966,5 +1067,44 @@ mod tests {
         assert!(in_case("K-1", false) && !in_case("k", false));
         // The Kelvin sign is a capital, and no other text becomes it.
         assert!(!in_case("\u{212a}", true) && in_case("\u{212a}", false));
+    }
+
+    /// What `every_of_regex` is taken to tell (`regex_all`): the automaton of a
+    /// pattern takes every text, or it does not.
+    #[test]
+    fn the_automaton_of_a_regular_expression_is_told_by_its_words() {
+        for every in [".*", "(.*)", "a*|.*", ".*.*"] {
+            assert_eq!(every_of_regex(every), Some(true), "{every}");
+        }
+        for some in ["a", "a.*", ".+", "[a-z]*", "ab|cd", "", "a?"] {
+            assert_eq!(every_of_regex(some), Some(false), "{some}");
+        }
+    }
+
+    /// What `LIKE` of a pattern asks only for a value (`stars_only`).
+    #[test]
+    fn a_pattern_of_stars_alone_asks_for_a_value() {
+        assert!(any_text("*") && any_text("***"));
+        assert!(!any_text("") && !any_text("*a") && !any_text("?") && !any_text("a*"));
+    }
+
+    /// Which patterns are the text they are written as (`plain_text`), and a list
+    /// that is one such text (`one_plain`).
+    #[test]
+    fn a_plain_pattern_has_no_character_with_a_meaning() {
+        assert!(is_plain("k-1 \u{212a}", false) && is_plain("k-1 \u{212a}", true));
+        assert!(!is_plain("k*", false) && !is_plain("k?", false) && !is_plain("k\\*", false));
+        assert!(is_plain("k.", false) && !is_plain("k.", true));
+        for meaning in [".?+*|{}[]()\"#@&<>~"] {
+            for c in meaning.chars() {
+                assert!(!is_plain(&format!("a{c}b"), true), "{c}");
+            }
+        }
+        let list = |texts: &[&str]| texts.iter().map(|t| (*t).to_owned()).collect::<Vec<_>>();
+        assert_eq!(one_plain(&list(&["k", "k"]), false).as_deref(), Some("k"));
+        assert_eq!(one_plain(&list(&["k"]), true).as_deref(), Some("k"));
+        assert_eq!(one_plain(&list(&["k", "K"]), false), None);
+        assert_eq!(one_plain(&list(&["k*", "k*"]), false), None);
+        assert_eq!(one_plain(&list(&[]), false), None);
     }
 }
