@@ -17,7 +17,7 @@ use opentide_semantics::text::{Asks, Match};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Value, column, key, one, value_at};
+use opentide_semantics::value::{Value, column, in_order, key, one, value_at};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Case, Quotient};
 #[cfg(verus_keep_ghost)]
@@ -1232,6 +1232,124 @@ proof fn a_box_is_told_the_group(
         told(q, bound) == seq![first],
         grouping.is matches Kind::Call(call) && told(q, grouping) == seq![group(q, call)],
 {
+}
+
+// ----- What a box is told: the review's findings -----
+/// "`any` - If *any* element of the repeated field satisfies the condition, the
+/// event as a whole satisfies the condition" (repeated fields): the vendor asks
+/// a part inside such a test once for each element. A chain of 40 operands or
+/// more is a box of ours, and at two elements it is told each one: so `X = 1
+/// and X = 2` of two such tests can both hold, at the two ports of
+/// `$e.about.port` (review (a) of #5729, F1).
+proof fn a_box_under_any_is_told_its_element(q: Asked, part: Part, x: Value, y: Value)
+    requires
+        part.is matches Kind::Math(_, rest) && rest@.len() >= 40,
+        !q.totals.dom().contains(part.at),
+        x != y,
+    ensures
+        value_in(q, part, 1, Some(x)) == (q.said)(
+            "yaral"@,
+            told(q, part).push(x).push(Value::Str(source_at(q.query, part.at))),
+        ),
+        told(q, part).push(x).push(Value::Str(source_at(q.query, part.at))) != told(q, part).push(
+            y,
+        ).push(Value::Str(source_at(q.query, part.at))),
+{
+    reveal_with_fuel(value_in, 2);
+    reveal_with_fuel(leaf, 2);
+    reveal_with_fuel(chain, 2);
+    let text = Value::Str(source_at(q.query, part.at));
+    let n = told(q, part).len();
+    assert(told(q, part).push(x).push(text)[n as int] == x);
+    assert(told(q, part).push(y).push(text)[n as int] == y);
+}
+
+/// The same past the depth limit of ours: `any` at depth 9 is its element, and
+/// the box at depth 10 is told it (review (a) of #5729, F1).
+proof fn a_box_past_the_depth_is_told_its_element(q: Asked, part: Part, x: Value)
+    requires
+        !q.totals.dom().contains(part.at),
+        !is_boolean(part.is),
+    ensures
+        value_in(q, part, depth_limit(), Some(x)) == (q.said)(
+            "yaral"@,
+            told(q, part).push(x).push(Value::Str(source_at(q.query, part.at))),
+        ),
+{
+}
+
+/// "`$var` // equivalent to `#var > 0`" (condition syntax): a box over `$e`, as
+/// ten `not` make one, is told the count of `$e` and whether its event is
+/// there, so it can tell `#e` = 1 from `#e` = 0 (review (a) of #5729, F2).
+proof fn a_box_of_a_variable_is_told_its_count(q: Asked, other: Asked, part: Part)
+    requires
+        part.is matches Kind::Variable(name) && name@ == seq!['e'],
+        !q.totals.dom().contains(part.at),
+        !other.totals.dom().contains(part.at),
+        q.counts.dom().contains(seq!['e']),
+        other.counts.dom().contains(seq!['e']),
+        q.counts[seq!['e']] == Value::Int(1),
+        other.counts[seq!['e']] == Value::Int(0),
+    ensures
+        told(q, part) != told(other, part),
+        exists_named(q, seq!['e']) && !exists_named(other, seq!['e']),
+{
+    assert(told(q, part)[1] == Value::Int(1));
+    assert(told(other, part)[1] == Value::Int(0));
+}
+
+/// The profile's box "bare field beside an event variable" ("do not say of
+/// which event such a field is"): in the search `$e.metadata.event_type =
+/// "USER_LOGIN" principal.hostname = "h"`, the box of `principal.hostname` is
+/// told the event and the copy of `$e` (review (a) of #5729, F3).
+proof fn a_bare_field_is_told_the_events(q: Asked, part: Part, path: Path)
+    requires
+        part.is == Kind::Field(path),
+        path.of@.len() == 0,
+        !q.grouped,
+        !q.totals.dom().contains(part.at),
+        q.of.dom().contains(seq!['e']),
+        q.of[seq!['e']].from is Events,
+        forall|name: Seq<char>| #[trigger] is_event_variable(q, name) ==> name == seq!['e'],
+    ensures
+        bare_beside_events(q, path),
+        told(q, part) == seq![field_value(q, path), Value::Map(told_events(q))],
+        exists|i: int|
+            0 <= i < told_events(q).len() && told_events(q)[i] == (
+                seq!['e'],
+                told_event(q, seq!['e']),
+            ),
+{
+    let e = seq!['e'];
+    assert(is_event_variable(q, e));
+    assert(bare_beside_events(q, path)) by {
+        assert(q.of.dom().contains(e) && e.len() > 0 && q.of[e].from is Events);
+    }
+    let r = seq![(e, told_event(q, e))];
+    assert(in_order(r));
+    assert forall|name: Seq<char>| #[trigger] is_event_variable(q, name) implies exists|i: int|
+        0 <= i < r.len() && r[i] == (name, told_event(q, name)) by {
+        assert(r[0] == (name, told_event(q, name)));
+    }
+    assert(lists_events(q, r));
+    assert(lists_events(q, told_events(q)));
+}
+
+/// "When comparing columns in data tables that are CIDR or regular expression
+/// data types, the cidr and regex keywords are optional" (data tables): each
+/// column has its own type, so `in %t.ranges` and `in %t.names` do not share one
+/// answer (review (a) of #5729, F6).
+proof fn each_column_has_its_own_type(table: Seq<char>, a: Seq<char>, b: Seq<char>)
+    requires
+        a != b,
+    ensures
+        column_type(table, a) != column_type(table, b),
+{
+    let head = "yaral:column_type:"@ + table + seq!['.'];
+    assert(column_type(table, a) =~= head + a);
+    assert(column_type(table, b) =~= head + b);
+    assert((head + a).skip(head.len() as int) =~= a);
+    assert((head + b).skip(head.len() as int) =~= b);
 }
 
 } // verus!

@@ -24,7 +24,9 @@ use opentide_semantics::text::{fold, read_time, second};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Order, Text, Value, key, keys, one, rank, value_at};
+use opentide_semantics::value::{
+    Order, Record, Text, Value, in_order, key, keys, one, rank, value_at,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Case, Quotient, Whole};
 #[cfg(verus_keep_ghost)]
@@ -135,12 +137,17 @@ pub open spec fn outer_in(of: Seen, root: Root, steps: Seq<Step>) -> Option<Valu
 /// under `any` or `all`, or as an argument of a function of arrays. "Expressions
 /// on repeated fields which use any or all operate on the list in
 /// event_original" and "the element list is the same for each event copy"
-/// (repeated fields): so it is the list of the event and not of the copy. No
-/// page says which list a path below two repeated fields is (`$e.about.ip`:
-/// each `ip` of each `about`, or one for each `about`, with the zero value
-/// where an `about` has none, as the page's table of copies of
-/// `event_repeated_message` has): the outermost list, with all it holds, is
-/// what both are made of. A stage's column is its own list; a path with no
+/// (repeated fields): so it is the list of the event and not of the copy. For a
+/// function of arrays, a path below two repeated fields is every element of
+/// each: "If multiple repeated fields are along the path, returns the total
+/// number of repeated field elements", `arrays.length($e.intermediary.ip) = 3`
+/// (functions, arrays.length), which [`given`] says. For `any` and `all` the
+/// repeated-fields page does not say it (`$e.about.ip`: each `ip` of each
+/// `about`, or one for each `about`, with the zero value where an `about` has
+/// none, as its table of copies of `event_repeated_message` has; a function's
+/// page does not settle what an operator of the language goes over): that is a
+/// box ([`nested`]). The outermost list, with all it holds, is what each reading
+/// is made of, so a box is told it. A stage's column is its own list; a path with no
 /// repeated field is its value.
 pub open spec fn outer_list(q: Asked, path: Path) -> Value {
     let of = seen(q, path.of@);
@@ -168,15 +175,88 @@ pub open spec fn outer_grouped(q: Asked, name: Text) -> Value {
 /// What a box is told of a field. Of a group, what `match` names is the
 /// group's value. A path with a key whose escape no page has is read by one of
 /// its two texts, which the path does not keep both of: the box is told the
-/// whole event too.
+/// whole event and the copy too ([`told_event`]). A field without a variable
+/// beside event variables is the profile's box "bare field beside an event
+/// variable", whose event no page says: it is told the event and copy of each
+/// event variable ([`told_events`]).
 pub open spec fn told_field(q: Asked, path: Path) -> Seq<Value> {
     if q.grouped && q.fields.dom().contains(field_key(path)) {
         seq![q.fields[field_key(path)]]
+    } else if bare_beside_events(q, path) {
+        seq![field_value(q, path), Value::Map(told_events(q))]
     } else if !path.known {
-        seq![field_value(q, path), record(seen(q, path.of@))]
+        seq![field_value(q, path), told_event(q, path.of@)]
     } else {
         seq![field_value(q, path)]
     }
+}
+
+/// What a box is told of `$name` and `#name`: all that [`exists_named`] reads,
+/// as each of them is a test too ("`$var` // equivalent to `#var > 0`",
+/// condition syntax): what the variable holds, its count, and whether its event
+/// is there.
+pub open spec fn told_named(q: Asked, name: Text) -> Seq<Value> {
+    seq![held(q, name), counted(q, name), Value::Bool(seen(q, name).there)]
+}
+
+/// Whether a name is an event variable of the query here: of events, of the
+/// entity graph or of detections.
+pub open spec fn is_event_variable(q: Asked, name: Text) -> bool {
+    name.len() > 0 && q.of.dom().contains(name) && (q.of[name].from is Events
+        || q.of[name].from is Graph || q.of[name].from is Detections)
+}
+
+/// The names down to a repeated field of a copy, as one text: they are names
+/// of fields, which have no dot.
+pub open spec fn copy_name(names: Seq<Text>) -> Text {
+    opentide_semantics::text::joined(names, seq!['.'])
+}
+
+/// Whether a record says which element a copy has of each repeated field: the
+/// names down to the field, dotted, with the element's place, each once in
+/// ascending order.
+pub open spec fn lists_copy(copy: Map<Seq<Text>, nat>, r: Record) -> bool {
+    &&& in_order(r)
+    &&& forall|names: Seq<Text>| #[trigger]
+        copy.dom().contains(names) ==> exists|i: int|
+            0 <= i < r.len() && r[i] == (copy_name(names), Value::Int(copy[names] as int))
+    &&& forall|i: int| 0 <= i < r.len() ==> copy_entry(copy, #[trigger] r[i])
+}
+
+/// Whether an entry says the element of one repeated field of a copy.
+pub open spec fn copy_entry(copy: Map<Seq<Text>, nat>, entry: (Text, Value)) -> bool {
+    exists|names: Seq<Text>| #[trigger]
+        copy.dom().contains(names) && entry == (copy_name(names), Value::Int(copy[names] as int))
+}
+
+/// Which element a copy has of each repeated field, as a record ([`lists_copy`]).
+pub open spec fn copy_record(copy: Map<Seq<Text>, nat>) -> Record {
+    choose|r: Record| lists_copy(copy, r)
+}
+
+/// What the vendor may read a field of: the event of a variable, and the copy
+/// of it that is looked at.
+pub open spec fn told_event(q: Asked, name: Text) -> Value {
+    Value::List(seq![record(seen(q, name)), Value::Map(copy_record(seen(q, name).copy))])
+}
+
+/// Whether a record has the event and copy of each event variable here, by its
+/// name, each once in ascending order.
+pub open spec fn lists_events(q: Asked, r: Record) -> bool {
+    &&& in_order(r)
+    &&& forall|name: Text| #[trigger]
+        is_event_variable(q, name) ==> exists|i: int|
+            0 <= i < r.len() && r[i] == (name, told_event(q, name))
+    &&& forall|i: int|
+        0 <= i < r.len() ==> is_event_variable(q, (#[trigger] r[i]).0) && r[i].1 == told_event(
+            q,
+            r[i].0,
+        )
+}
+
+/// The event and copy of each event variable here ([`lists_events`]).
+pub open spec fn told_events(q: Asked) -> Record {
+    choose|r: Record| lists_events(q, r)
 }
 
 /// What a box is told of `window_start` or `window_end`: the group's bound.
@@ -258,8 +338,8 @@ pub open spec fn told(q: Asked, part: Part) -> Seq<Value>
         match part.is {
             Kind::Field(path) => told_field(q, path),
             Kind::Column(table, name) => seq![column_value(q, table@, name@)],
-            Kind::Variable(name) => seq![held(q, name@)],
-            Kind::Count(name) => seq![counted(q, name@)],
+            Kind::Variable(name) => told_named(q, name@),
+            Kind::Count(name) => told_named(q, name@),
             Kind::Bound(start) => seq![told_bound(q, start)],
             Kind::Word(_) => match grouped_side(q, part) {
                 Some(names) => seq![
@@ -371,6 +451,32 @@ pub open spec fn boxed(q: Asked, part: Part) -> Value {
 /// Whether a box for a part answers that it holds.
 pub open spec fn box_holds(q: Asked, part: Part) -> bool {
     one(boxed(q, part)) == Value::Bool(true)
+}
+
+/// A box of a part that stands in a test which `any` or `all` goes over, at
+/// one element of the list: "`any` - If *any* element of the repeated field
+/// satisfies the condition, the event as a whole satisfies the condition"
+/// (repeated fields), so the vendor asks the part once for each element, and
+/// its answer can depend on that element. The box is told it after what the
+/// part reads, and before the text. With no element it is [`boxed_as`].
+pub open spec fn boxed_as_at(q: Asked, name: Text, part: Part, bound: Option<Value>) -> Value {
+    match bound {
+        Some(element) => (q.said)(
+            name,
+            told(q, part).push(element).push(Value::Str(source_at(q.query, part.at))),
+        ),
+        None => boxed_as(q, name, part),
+    }
+}
+
+/// The module's box for a part, at the element of `any` or `all` around it.
+pub open spec fn boxed_at(q: Asked, part: Part, bound: Option<Value>) -> Value {
+    boxed_as_at(q, "yaral"@, part, bound)
+}
+
+/// Whether that box answers that the part holds.
+pub open spec fn box_holds_at(q: Asked, part: Part, bound: Option<Value>) -> bool {
+    one(boxed_at(q, part, bound)) == Value::Bool(true)
 }
 
 /// Whether a part is a test by its kind.
@@ -559,15 +665,24 @@ pub open spec fn member(within: Within, value: Value, of: Value, case: Case) -> 
     }
 }
 
+/// The open value of the type of one column of a data table. "When comparing
+/// columns in data tables that are CIDR or regular expression data types, the
+/// cidr and regex keywords are optional" (data tables): the vendor goes by each
+/// column's own type, so each column has its own answer, and two `in` of one
+/// column share it.
+pub open spec fn column_type(table: Text, column: Text) -> Text {
+    "yaral:column_type:"@ + table + seq!['.'] + column
+}
+
 /// How `in` compares with a column of a data table: "`in` tests a column of a
 /// data table for equality, or as networks or patterns where the table gives
 /// the column that type, which the query does not say" (profile, open
-/// `column_type`).
-pub open spec fn column_within(q: Asked, within: Within) -> Within {
+/// `column_type`, one for each column: [`column_type`]).
+pub open spec fn column_within(q: Asked, within: Within, table: Text, column: Text) -> Within {
     if within == Within::Plain {
-        if (q.env.opened)("yaral:column_type"@).nth == 1 {
+        if (q.env.opened)(column_type(table, column)).nth == 1 {
             Within::Cidr
-        } else if (q.env.opened)("yaral:column_type"@).nth == 2 {
+        } else if (q.env.opened)(column_type(table, column)).nth == 2 {
             Within::Regex
         } else {
             Within::Plain
@@ -598,7 +713,7 @@ pub open spec fn found_among(
         Kind::Column(table, column) => Some(
             exists|i: int|
                 0 <= i < (q.env.references)(table@).len() && member(
-                    column_within(q, within),
+                    column_within(q, within, table@, column@),
                     value,
                     value_at(#[trigger] (q.env.references)(table@)[i], column@),
                     case,
@@ -704,7 +819,8 @@ pub open spec fn tally(answers: Seq<bool>) -> nat
 }
 
 /// Whether so many of a list are enough: `0 of` is always true, and more than
-/// there are parts never (profile, "any of [..]").
+/// there are parts never (profile, "any of [..]"). A list of more than 100
+/// parts is past a limit of ours, and a box ([`holds`]).
 pub open spec fn enough(least: Least, found: nat, of: nat) -> bool {
     match least {
         Least::Any => found >= 1,
@@ -821,10 +937,10 @@ pub open spec fn atom(q: Asked, part: Part, depth: nat, bound: Option<Value>) ->
                 } else if sign == Sign::Ne {
                     !found
                 } else {
-                    box_holds(q, part)
+                    box_holds_at(q, part, bound)
                 }
             } else if is_boolean(a.is) || is_boolean(b.is) {
-                box_holds(q, part)
+                box_holds_at(q, part, bound)
             } else {
                 let x = value_in(q, *a, depth + 1, bound);
                 let y = value_in(q, *b, depth + 1, bound);
@@ -842,7 +958,7 @@ pub open spec fn atom(q: Asked, part: Part, depth: nat, bound: Option<Value>) ->
                     } else if sign == Sign::Ne {
                         !found
                     } else {
-                        box_holds(q, part)
+                        box_holds_at(q, part, bound)
                     }
                 } else {
                     let left = if b.is is Bound {
@@ -861,7 +977,7 @@ pub open spec fn atom(q: Asked, part: Part, depth: nat, bound: Option<Value>) ->
                         !equal(left, right, case)
                     } else if types.0 is Enum || types.1 is Enum {
                         // The profile's box "enum order".
-                        one(boxed_as(q, "yaral.enum_order"@, part)) == Value::Bool(true)
+                        one(boxed_as_at(q, "yaral.enum_order"@, part, bound)) == Value::Bool(true)
                     } else {
                         ordered(left, right, sign)
                     }
@@ -878,7 +994,7 @@ pub open spec fn atom(q: Asked, part: Part, depth: nat, bound: Option<Value>) ->
                     letter_case(q, nocase),
                 ) == Some(true),
             None => if is_boolean(a.is) {
-                box_holds(q, part)
+                box_holds_at(q, part, bound)
             } else {
                 let x = one(value_in(q, *a, depth + 1, bound));
                 match found_among(
@@ -889,7 +1005,7 @@ pub open spec fn atom(q: Asked, part: Part, depth: nat, bound: Option<Value>) ->
                     case_of_sides(q, nocase, typing(q, *a), Typing::Unknown),
                 ) {
                     Some(found) => found,
-                    None => box_holds(q, part),
+                    None => box_holds_at(q, part, bound),
                 }
             },
         },
@@ -907,7 +1023,7 @@ pub open spec fn value_in(q: Asked, part: Part, depth: nat, bound: Option<Value>
     } else if is_boolean(part.is) {
         Value::Bool(holds(q, part, depth))
     } else if depth >= depth_limit() {
-        boxed(q, part)
+        boxed_at(q, part, bound)
     } else {
         leaf(q, part, depth, bound)
     }
@@ -953,7 +1069,7 @@ pub open spec fn listed_parts(q: Asked, part: Part, depth: nat, bound: Option<Va
 {
     match part.is {
         Kind::Array(parts) => if parts@.len() > 1000 {
-            boxed(q, part)
+            boxed_at(q, part, bound)
         } else {
             Value::List(
                 Seq::new(
@@ -967,7 +1083,7 @@ pub open spec fn listed_parts(q: Asked, part: Part, depth: nat, bound: Option<Va
                 ),
             )
         },
-        _ => boxed(q, part),
+        _ => boxed_at(q, part, bound),
     }
 }
 
@@ -977,7 +1093,7 @@ pub open spec fn chain(q: Asked, part: Part, depth: nat, bound: Option<Value>) -
 {
     match part.is {
         Kind::Math(first, rest) => if rest@.len() >= 40 {
-            boxed(q, part)
+            boxed_at(q, part, bound)
         } else {
             calculated(
                 value_in(q, *first, depth + 1, bound),
@@ -992,7 +1108,7 @@ pub open spec fn chain(q: Asked, part: Part, depth: nat, bound: Option<Value>) -
                 ),
             )
         },
-        _ => boxed(q, part),
+        _ => boxed_at(q, part, bound),
     }
 }
 
@@ -1012,9 +1128,9 @@ pub open spec fn chosen(q: Asked, part: Part, depth: nat, bound: Option<Value>) 
                 Value::Int(0)
             }
         } else {
-            boxed(q, part)
+            boxed_at(q, part, bound)
         },
-        _ => boxed(q, part),
+        _ => boxed_at(q, part, bound),
     }
 }
 
@@ -1024,16 +1140,16 @@ pub open spec fn called(q: Asked, part: Part, depth: nat, bound: Option<Value>) 
 {
     match part.is {
         Kind::Call(call) => if call.args@.len() > 32 {
-            boxed(q, part)
+            boxed_at(q, part, bound)
         } else {
             call_value(
                 q,
                 call,
                 Seq::new(call.args@.len(), |i: int| given(q, part, call, i, depth, bound)),
-                boxed(q, part),
+                boxed_at(q, part, bound),
             )
         },
-        _ => boxed(q, part),
+        _ => boxed_at(q, part, bound),
     }
 }
 
@@ -1055,14 +1171,14 @@ pub open spec fn leaf(q: Asked, part: Part, depth: nat, bound: Option<Value>) ->
                 },
             )
         } else {
-            boxed(q, part)
+            boxed_at(q, part, bound)
         },
         Kind::Regex(pattern) => Value::Str(pattern@),
         Kind::Int(n) => Value::Int(n as int),
         Kind::Real(r) => Value::Real(r.to_bits_spec()),
         // The pages write a duration after `by` and `over` of `match` alone
         // (windowing logic): anywhere else it has no meaning.
-        Kind::Duration(_) => boxed(q, part),
+        Kind::Duration(_) => boxed_at(q, part, bound),
         Kind::Bool(b) => Value::Bool(b),
         Kind::Array(_) => listed_parts(q, part, depth, bound),
         Kind::Field(path) => field_here(q, path, part),
@@ -1081,11 +1197,11 @@ pub open spec fn leaf(q: Asked, part: Part, depth: nat, bound: Option<Value>) ->
             Some(element) => element,
             None => match of.is {
                 Kind::Field(path) => if nested(q, path) {
-                    boxed(q, part)
+                    boxed_at(q, part, bound)
                 } else {
                     Value::List(each_list(q, path))
                 },
-                _ => boxed(q, part),
+                _ => boxed_at(q, part, bound),
             },
         },
         Kind::Math(_, _) => chain(q, part, depth, bound),
@@ -1096,7 +1212,7 @@ pub open spec fn leaf(q: Asked, part: Part, depth: nat, bound: Option<Value>) ->
         ),
         Kind::If(_) => chosen(q, part, depth, bound),
         Kind::Call(_) => called(q, part, depth, bound),
-        _ => boxed(q, part),
+        _ => boxed_at(q, part, bound),
     }
 }
 
