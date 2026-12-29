@@ -185,6 +185,6 @@ fn a_query_within_esql_is_elasticsearchs() {
     assert!(open.contains("kuery:mapping:process.name"), "{open}");
     // Kibana asks its index for `null`; Elasticsearch reads it as a text.
     let null = within("t", "s:null");
-    assert!(!null.contains("\"box\""), "{null}");
-    assert!(module("s:null", &[]).contains("\"box\""));
+    assert!(!null.contains(r#""box":":""#), "{null}");
+    assert!(module("s:null", &[]).contains(r#""box":":""#));
 }
