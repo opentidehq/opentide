@@ -27,6 +27,8 @@ use super::super::columns_of;
 #[cfg(verus_keep_ghost)]
 use super::super::flow;
 #[cfg(verus_keep_ghost)]
+use super::super::flow::Stage;
+#[cfg(verus_keep_ghost)]
 use super::super::flow::chain::lemma_behind_closed;
 #[cfg(verus_keep_ghost)]
 use super::super::flow::columns::set_in;
@@ -41,17 +43,23 @@ use super::super::flow::sets::lemma_as_flows;
 #[cfg(verus_keep_ghost)]
 use super::super::flow::sort_terms::{either_json, lemma_picks_open, picks, taken_of};
 #[cfg(verus_keep_ghost)]
+use super::super::meaning::args_of;
+#[cfg(verus_keep_ghost)]
 use super::super::meaning::column_of;
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::field;
 use super::super::names::{Names, bare};
 #[cfg(verus_keep_ghost)]
-use super::super::stages::read::aggregates::{alone, count_reading, gathered};
+use super::super::stages::read::aggregates::{alone, called_reading, count_reading, gathered};
+#[cfg(verus_keep_ghost)]
+use super::super::stages::read::calls::{aggregate_means, is_box};
 use super::super::{Columns, Event, Flow, Lowerer};
 #[cfg(verus_keep_ghost)]
 use super::chain::staged;
 use super::written::{each_once, field_written, given, switched, text_written};
 use crate::placed;
+#[cfg(verus_keep_ghost)]
+use crate::told::plans::has_all;
 
 #[verus_verify]
 impl Lowerer<'_> {
@@ -294,5 +302,50 @@ impl Lowerer<'_> {
             }
         }
         true
+    }
+
+    /// An aggregate function as a stage: `count()` is proved, whatever else is one of the
+    /// functions that `aggregate_rest` has until its proof.
+    #[verus_spec(
+        requires
+            old(flow).told(old(self).query@, old(self).plans()),
+            staged(*old(flow)),
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            has_all(final(self).plans(), old(self).plans()),
+            final(flow).told(final(self).query@, final(self).plans()),
+            staged(*final(flow)),
+            exists|s: Stage|
+                (aggregate_means(old(self).query@, old(flow).cols.layout(), *call, old(self).depth as nat, s, final(flow).cols.layout()) || is_box(s))
+                    && final(flow).may() == #[trigger] flow::behind(old(flow).may(), s),
+    )]
+    pub(in crate::cql) fn aggregate_entry(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
+        proof_decl! {
+            let ghost (query, depth, layout) = (self.query@, self.depth as nat, flow.cols.layout());
+            let ghost was = flow.may();
+        }
+        if call.name.as_str() == "count" {
+            let before = flow.cols.clone();
+            if self.count_step(call, flow, at) {
+                // The rows from here on have columns of their own.
+                self.closes(&before);
+                proof! {
+                    reveal_strlit("count");
+                    reveal_strlit("appendAggregation");
+                    assert(call.name@ == "count"@);
+                    assert(call.name@ != "appendAggregation"@);
+                    let reading = count_reading(*call)->Some_0;
+                    reveal_with_fuel(called_reading, 2);
+                    assert(called_reading(layout, call.name@, args_of(*call), call.stray, depth) == count_reading(*call));
+                    let s = alone(reading);
+                    assert(aggregate_means(query, layout, *call, depth, s, flow.cols.layout()));
+                    assert(flow.may() == flow::behind(was, s));
+                    assert(has_all(self.plans(), self.plans()));
+                }
+                return;
+            }
+        }
+        self.aggregate_rest(call, flow, at);
     }
 }

@@ -970,6 +970,88 @@ fn an_eql_sample_in_a_box_shows_its_text() {
     assert!(module.contains(query), "{module}");
 }
 
+/// What a page does not say enough of, or says is not so, has no reading, and a call that has
+/// none is a box: the call as written, not the part of it that is read.
+#[test]
+fn a_cql_aggregate_that_has_no_reading_is_a_box() {
+    for (query, name) in [
+        // An empty field is none, and the whole row is not a field.
+        (r#"count("")"#, "cql"),
+        (r#"count(field="", as=n)"#, "cql"),
+        ("sankey(source=a, target=b)", "sankey"),
+        ("percentage({a=1})", "percentage"),
+        ("groupBy(u, function={count() | y := 1})", "groupBy"),
+        ("appendAggregation({count()})", "appendAggregation"),
+        // groupBy(): `field` is required, and `limit` is from 1 to 1,000,000.
+        ("groupBy(function=count())", "groupBy"),
+        ("groupBy(u, limit=0)", "groupBy"),
+        ("groupBy(u, limit=1000001)", "groupBy"),
+        ("groupBy(u, limit=+5)", "groupBy"),
+        // top(): `limit` from 1, `error` from 0 to 100, one of `sum` and `max`, and
+        // `as` with `max`, which no page names a column of.
+        ("top(u, percent=true)", "top"),
+        ("top(u, limit=0)", "top"),
+        ("top(u, error=101)", "top"),
+        ("top(u, error=x)", "top"),
+        ("top(u, sum=n, max=m, as=x)", "top"),
+        ("top(u, max=n)", "top"),
+        // percentile(): a whole percent, and no accuracy.
+        ("percentile(n, accuracy=0.1)", "percentile"),
+        ("percentile(n, percentiles=99.9)", "percentile"),
+        ("percentile(n, percentiles=101)", "percentile"),
+        ("percentile(n, percentiles=+5)", "percentile"),
+        // collect(): `limit` from 1.
+        ("collect(u, limit=0)", "collect"),
+        ("collect(u, limit=-1)", "collect"),
+        // bucket() and timeChart(): `minSpan` and `unit` are not read, `buckets` is from 1
+        // to 1500 and not beside `span`, `limit` is at most 500, and `bucket()` groups by
+        // `field`, `timeChart()` by one `series`.
+        ("bucket(minSpan=1h, function=count())", "bucket"),
+        ("timeChart(minSpan=1h, function=count())", "timeChart"),
+        ("bucket(unit=ms, function=count())", "bucket"),
+        ("bucket(buckets=0)", "bucket"),
+        ("bucket(buckets=1501)", "bucket"),
+        ("bucket(span=auto, buckets=10)", "bucket"),
+        ("bucket(span=1h, buckets=10)", "bucket"),
+        ("bucket(limit=501)", "bucket"),
+        ("bucket(series=u)", "bucket"),
+        ("timeChart(field=u)", "timeChart"),
+        ("timeChart(series=[a, b])", "timeChart"),
+    ] {
+        let lowered = lower("cql", query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        let module = lowered.module.write();
+        assert!(
+            module.contains(&format!(r#""box":"{name}""#)),
+            "{query}: {module}"
+        );
+    }
+    // What has a reading is not one.
+    for query in [
+        "count(field=u)",
+        "groupBy(u, function=count())",
+        "groupBy([], function=count())",
+        "groupBy(u, limit=1)",
+        "groupBy(u, limit=max)",
+        "top(u, limit=3)",
+        "top(u, error=100)",
+        "top(u, max=n, as=x)",
+        "top(u, sum=n)",
+        "percentile(n, percentiles=[50, 99])",
+        "percentile(n, percentiles=0)",
+        "collect(u, limit=1)",
+        "bucket(span=1h, field=u)",
+        "bucket(buckets=1500)",
+        "bucket(buckets=1)",
+        "bucket(limit=500)",
+        "bucket(limit=0)",
+        "timeChart(span=1h, series=u)",
+    ] {
+        let module = lower("cql", query).module.write();
+        assert!(!module.contains(r#""box""#), "{query}: {module}");
+    }
+}
+
 /// CQL is read to a depth. What is deeper is in a box, and the parts around it
 /// are lowered: a column that is set never loses its name to it.
 #[test]

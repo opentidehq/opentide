@@ -6,7 +6,7 @@ use super::super::*;
 
 #[verus_verify]
 impl Lowerer<'_> {
-    /// TEMPORARY contract: the aggregate functions.
+    /// TEMPORARY contract: the aggregate functions that `aggregate_entry` does not prove.
     #[verus_verify(external_body)]
     #[verus_spec(
         requires
@@ -22,7 +22,7 @@ impl Lowerer<'_> {
                 (aggregate_means(old(self).query@, old(flow).cols.layout(), *call, old(self).depth as nat, s, final(flow).cols.layout()) || is_box(s))
                     && final(flow).may() == #[trigger] behind(old(flow).may(), s),
     )]
-    pub(in crate::cql) fn aggregate_entry(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
+    pub(in crate::cql) fn aggregate_rest(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         match call.name.as_str() {
             "groupBy" => self.group_by(call, flow, at),
             "top" => self.top(call, flow, at),

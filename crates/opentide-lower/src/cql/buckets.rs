@@ -62,21 +62,31 @@ impl Lowerer<'_> {
     /// The spans a call asks for. `None` where a zone has a name, whose clock
     /// may change between two of them.
     fn spans(&mut self, call: &Call, at: ByteSpan) -> Option<Spans> {
+        // "minSpan" is not read: no page says how the engine widens a span for it.
+        if call.get("minSpan").is_some() {
+            return None;
+        }
+        // "buckets" is from 1 to 1500, and the engine picks the span from it: it is not
+        // given beside a span.
+        let buckets = match call.get("buckets") {
+            None => false,
+            Some(buckets) => {
+                super::stats::whole(&buckets.literal()?).filter(|n| (1..=1500).contains(n))?;
+                true
+            }
+        };
         let written = match call.get("span") {
             None => None,
             Some(span) => Some(span.literal()?),
         };
+        if buckets && written.is_some() {
+            return None;
+        }
         let width = match written.as_deref() {
             // How the time searched is cut then is not said, nor are the
             // rounded spans that `buckets` gives.
             None | Some("auto") => None,
-            Some(span) => {
-                // One of them alone says the span.
-                if call.get("buckets").is_some() || call.get("minSpan").is_some() {
-                    return None;
-                }
-                Some(text::seconds(span)?)
-            }
+            Some(span) => Some(text::seconds(span)?),
         };
         let zone = match call.get("timezone") {
             None => None,
@@ -112,21 +122,33 @@ impl Lowerer<'_> {
     fn buckets(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
         // The time is the event's, or the `@timestamp` an earlier stage made.
         let made = flow.cols.made.contains("@timestamp");
-        if !call.only(&[
-            "span", "buckets", "minSpan", "field", "series", "function", "limit", "timezone",
-        ]) || (!made && (flow.cols.no_time || flow.cols.changed))
+        // `bucket()` groups by `field`, and `timeChart()` by `series`, one field
+        // (functions-bucket, -timechart); "minSpan" and "unit" are not read.
+        let chart = call.name == "timeChart";
+        let grouping = if chart { "series" } else { "field" };
+        if !call.only(&["span", "buckets", grouping, "function", "limit", "timezone"])
+            || (!made && (flow.cols.no_time || flow.cols.changed))
+            || (chart && call.all("series").len() > 1)
         {
             return false;
         }
+        // "from 0 to 500" series.
         let series = match call.get("limit") {
             None => Limit::by(From::Default, SERIES),
-            Some(limit) => match limit.literal().and_then(|n| n.parse().ok()) {
+            Some(limit) => match limit
+                .literal()
+                .and_then(|n| super::stats::whole(&n))
+                .filter(|n| *n <= 500)
+            {
                 Some(n) => Limit::stated(n),
                 None => return false,
             },
         };
-        let fields = call.all("field").into_iter().chain(call.all("series"));
-        let Some(fields) = fields.map(|a| a.literal()).collect::<Option<Vec<String>>>() else {
+        let fields = call.all(grouping).into_iter();
+        let Some(fields) = fields
+            .map(|a| a.literal().filter(|name| !name.is_empty()))
+            .collect::<Option<Vec<String>>>()
+        else {
             return false;
         };
         let Some(spans) = self.spans(call, at) else {

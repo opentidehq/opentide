@@ -17146,6 +17146,21 @@
   ]
  },
  {
+  "name": "two functions that give no row of no event are one empty row",
+  "query": "[min(n), max(n)]",
+  "covers": [
+   "statement::stats_shorthand",
+   "function::min",
+   "function::max"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-stats.html: \"if any of the subaggregators outputs zero rows, it is taken as it is outputting a single empty row\"; of no event too, as the function gives no row there either way",
+  "events": [],
+  "rows": [
+   {}
+  ]
+ },
+ {
   "name": "a list of functions in square brackets names its results by assignment",
   "query": "[min_response := min(responsetime), max_response := max(responsetime)]",
   "covers": [
