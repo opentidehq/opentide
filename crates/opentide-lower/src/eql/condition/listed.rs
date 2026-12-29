@@ -4428,6 +4428,7 @@ impl Lower<'_> {
                     matched(w, false, folded && !constant, v, wild@),
                 ),
     )]
+    #[expect(clippy::too_many_lines, reason = "most of them are its proof")]
     fn wildcards(&self, of: &Term, folded: bool, constant: bool, wild: &[String]) -> Predicate {
         let case = if folded && !constant {
             Case::Ascii
@@ -4635,7 +4636,8 @@ proof fn lemma_globs(
             ) is True;
         assert(glob::is_like(v, like_shape(patterns[j]), case));
     }
-    if exists|k: int| 0 <= k < patterns.len() && glob::is_like(v, like_shape(#[trigger] patterns[k]), case) {
+    if exists|k: int|
+        0 <= k < patterns.len() && glob::is_like(v, like_shape(#[trigger] patterns[k]), case) {
         let k = choose|k: int|
             0 <= k < patterns.len() && glob::is_like(v, like_shape(#[trigger] patterns[k]), case);
         let i = choose|i: int|
