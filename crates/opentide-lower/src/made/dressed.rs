@@ -50,6 +50,7 @@ pub proof fn lemma_dressed(j: formal::Json, of: formal::Json, p: means::Predicat
 
 /// Nor does who wrote it say anything of it: a predicate read with that is read
 /// without.
+#[verifier::spinoff_prover]
 pub proof fn lemma_marked(j: formal::Json, of: formal::Json, who: formal::Json, p: means::Predicate)
     requires
         put_in(of, "from"@, who, j),
