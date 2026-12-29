@@ -43,9 +43,9 @@ use crate::eql::meaning::values::{
 use crate::eql::meaning::values::{literal_in, type_in};
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::{self, Asked, asked, is_mapped, value_of};
-#[cfg(verus_keep_ghost)]
-use crate::eql::value::is_nought;
 use crate::eql::value::{Folded, Literal, expression, folded, glob, wild};
+#[cfg(verus_keep_ghost)]
+use crate::eql::value::{doubled, is_nought};
 use crate::esql::value::Ty;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -81,9 +81,9 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::test::compare;
+use opentide_semantics::test::{compare, on_texts};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{fold, joined};
+use opentide_semantics::text::{fold, glob as globbed, joined};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Value, listed, one, scaled as units, two_to};
 use vstd::prelude::*;
@@ -4414,9 +4414,9 @@ impl Lower<'_> {
         r
     }
 
-    /// Whether a value matches one of some patterns with a wildcard.
-    // unproved(pending #5241): what a glob and a script's expression match
-    #[verus_verify(external_body)]
+    /// Whether a value matches one of some patterns with a wildcard. Of the index it
+    /// is a glob, which reads a `\` as itself and `*` and `?` as wildcards; what a
+    /// script is given is not claimed here.
     #[verus_spec(r =>
         ensures
             forall|w: World, at: Scope, v: Value|
@@ -4428,6 +4428,7 @@ impl Lower<'_> {
                     matched(w, false, folded && !constant, v, wild@),
                 ),
     )]
+    #[expect(clippy::too_many_lines, reason = "most of them are its proof")]
     fn wildcards(&self, of: &Term, folded: bool, constant: bool, wild: &[String]) -> Predicate {
         let case = if folded && !constant {
             Case::Ascii
@@ -4437,17 +4438,218 @@ impl Lower<'_> {
         // A script makes a regular expression of the pattern.
         let script = self.reads.script.is_some();
         let op = if script {
-            Op::Regex(case.into(), Dialect::Re2, "", Span::Whole)
+            Op::Regex(Choice::of(case), Dialect::Re2, "", Span::Whole)
         } else {
-            Op::Glob(case.into(), Wildcards::StarMark)
+            Op::Glob(Choice::of(case), Wildcards::StarMark)
         };
-        let made = wild.iter().map(|t| {
-            let made = if script { expression(t) } else { glob(t) };
-            Term::text(&made)
-        });
-        test(of.again(), op, made.collect())
+        let mut made: Vec<Term> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= wild@.len(),
+                made@.len() == i,
+                !script ==> forall|j: int, w: World, at: Scope|
+                    #![trigger worth(w, made@[j], at, Value::Str(doubled(wild@[j]@)))]
+                    0 <= j < i ==> worth(w, made@[j], at, Value::Str(doubled(wild@[j]@))),
+            decreases wild@.len() - i,
+        ))]
+        while i < wild.len() {
+            let text = if script {
+                expression(wild[i].as_str())
+            } else {
+                glob(wild[i].as_str())
+            };
+            let term = Term::text(text.as_str());
+            proof! {
+                if !script {
+                    assert(text@ == doubled(wild@[i as int]@));
+                    assert forall|w: World, at: Scope|
+                        #![trigger worth(w, term, at, Value::Str(doubled(wild@[i as int]@)))]
+                        worth(w, term, at, Value::Str(doubled(wild@[i as int]@))) by {
+                        lemma_text_worth(w, term, at, text@);
+                    }
+                }
+            }
+            made.push(term);
+            i += 1;
+        }
+        proof_decl! { let ghost given = made@; }
+        let own = of.again();
+        let r = test(own, op, made);
+        proof! {
+            if !script {
+                reveal(matched);
+                let patterns = wild@.map_values(|t: String| t@);
+                let values = patterns.map_values(|p: Seq<char>| Value::Str(doubled(p)));
+                assert forall|w: World, at: Scope, v: Value|
+                    #![trigger worth(w, *of, at, v)]
+                    worth(w, *of, at, v) implies true_when(
+                        w,
+                        r,
+                        at,
+                        matched(w, false, folded && !constant, v, wild@),
+                    ) by {
+                    assert(worth(w, own, at, v));
+                    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
+                        w,
+                        p,
+                        at,
+                        matched(w, false, folded && !constant, v, wild@),
+                    ) by {
+                        case.lemma_reads();
+                        Wildcards::StarMark.lemma_reads();
+                        assert forall|j: int| 0 <= j < given.len() implies worth(
+                            w,
+                            #[trigger] given[j],
+                            at,
+                            values[j],
+                        ) && !(values[j] is List) by {
+                            assert(values[j] == Value::Str(doubled(wild@[j]@)));
+                        }
+                        lemma_tests_tell(w, p, own, op, given, at, v, values);
+                        lemma_globs(w.env, w.module.tokenizers, v, patterns, case);
+                        assert forall|k: int| 0 <= k < patterns.len() implies #[trigger] patterns[k]
+                            == wild@[k]@ by {}
+                        assert((exists|k: int|
+                            0 <= k < patterns.len() && glob::is_like(
+                                v,
+                                like_shape(#[trigger] patterns[k]),
+                                case,
+                            )) == matched(w, false, folded && !constant, v, wild@)) by {
+                            if exists|k: int|
+                                0 <= k < patterns.len() && glob::is_like(
+                                    v,
+                                    like_shape(#[trigger] patterns[k]),
+                                    case,
+                                ) {
+                                let k = choose|k: int|
+                                    0 <= k < patterns.len() && glob::is_like(
+                                        v,
+                                        like_shape(#[trigger] patterns[k]),
+                                        case,
+                                    );
+                                assert(glob::is_like(v, like_shape(wild@[k]@), case));
+                            }
+                            if matched(w, false, folded && !constant, v, wild@) {
+                                let k = choose|k: int|
+                                    0 <= k < wild@.len() && glob::is_like(
+                                        v,
+                                        like_shape(#[trigger] wild@[k]@),
+                                        case,
+                                    );
+                                assert(glob::is_like(v, like_shape(patterns[k]), case));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        r
     }
 }
+
+verus! {
+
+/// A pattern as `like` reads it, written for the index: a `\` before each `\`.
+proof fn lemma_doubled_is_pattern(text: Seq<char>)
+    ensures
+        glob::pattern_of(like_shape(text)) == doubled(text),
+    decreases text.len(),
+{
+    if text.len() > 0 {
+        lemma_doubled_is_pattern(text.skip(1));
+        assert(like_shape(text).skip(1) =~= like_shape(text.skip(1)));
+        let c = text[0];
+        let part = like_shape(text)[0];
+        assert(like_shape(text).len() == text.len());
+        if c == '*' || c == '?' {
+            assert(part == if c == '*' {
+                glob::Part::Run
+            } else {
+                glob::Part::One
+            });
+            assert(doubled(text) =~= seq![c] + doubled(text.skip(1)));
+        } else {
+            assert(part == glob::Part::Is(seq![c]));
+            assert(seq![c].skip(1) =~= Seq::<char>::empty());
+            reveal_with_fuel(glob::escaped, 2);
+            if c == '\\' {
+                assert(glob::escaped(seq![c]) =~= seq!['\\', '\\']);
+            } else {
+                assert(glob::escaped(seq![c]) =~= seq![c]);
+            }
+            assert(doubled(text) =~= glob::escaped(seq![c]) + doubled(text.skip(1)));
+        }
+        assert(glob::pattern_of(like_shape(text)) =~= (match part {
+            glob::Part::Is(t) => glob::escaped(t),
+            glob::Part::Run => seq!['*'],
+            glob::Part::One => seq!['?'],
+        }) + glob::pattern_of(like_shape(text).skip(1)));
+    }
+}
+
+/// The definition's test of the patterns of `like` is that one of a value's texts
+/// is like one of them.
+proof fn lemma_globs(
+    e: Env,
+    own: Map<Seq<char>, Seq<char>>,
+    v: Value,
+    patterns: Seq<Seq<char>>,
+    case: Case,
+)
+    ensures
+        one_meets(
+            e,
+            own,
+            means::Op::Glob(means::Choice::Set(Wildcards::StarMark)),
+            case,
+            v,
+            patterns.map_values(|p: Seq<char>| Value::Str(doubled(p))),
+        ) == exists|k: int|
+            0 <= k < patterns.len() && glob::is_like(v, like_shape(#[trigger] patterns[k]), case),
+{
+    reveal(on_texts);
+    let op = means::Op::Glob(means::Choice::Set(Wildcards::StarMark));
+    let all = listed(one(v));
+    let values = patterns.map_values(|p: Seq<char>| Value::Str(doubled(p)));
+    assert forall|i: int, k: int| 0 <= i < all.len() && 0 <= k < patterns.len() implies (compare(
+        e,
+        own,
+        plain(op, case),
+        #[trigger] all[i],
+        #[trigger] values[k],
+    ) is True) == (one(all[i]) matches Value::Str(s) && globbed(
+        fold(case, s),
+        glob::shape(like_shape(patterns[k]), case),
+    )) by {
+        lemma_doubled_is_pattern(patterns[k]);
+        glob::lemma_pattern(like_shape(patterns[k]), case);
+    }
+    if one_meets(e, own, op, case, v, values) {
+        let (i, j) = choose|i: int, j: int|
+            0 <= i < all.len() && 0 <= j < values.len() && #[trigger] compare(
+                e,
+                own,
+                plain(op, case),
+                all[i],
+                values[j],
+            ) is True;
+        assert(glob::is_like(v, like_shape(patterns[j]), case));
+    }
+    if exists|k: int|
+        0 <= k < patterns.len() && glob::is_like(v, like_shape(#[trigger] patterns[k]), case) {
+        let k = choose|k: int|
+            0 <= k < patterns.len() && glob::is_like(v, like_shape(#[trigger] patterns[k]), case);
+        let i = choose|i: int|
+            0 <= i < all.len() && (one(#[trigger] all[i]) matches Value::Str(s) && globbed(
+                fold(case, s),
+                glob::shape(like_shape(patterns[k]), case),
+            ));
+        assert(compare(e, own, plain(op, case), all[i], values[k]) is True);
+    }
+}
+
+} // verus!
 
 #[cfg(test)]
 mod tests {
