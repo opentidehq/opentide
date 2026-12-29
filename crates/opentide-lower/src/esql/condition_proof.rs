@@ -766,8 +766,7 @@ proof fn lemma_proved_kind(of: Expr)
     ensures
         !(of.says is Compare || of.says is In || of.says is InQuery || of.says is InTuples),
         !(of.says is Like || of.says is Match || of.says is Call || of.says is List),
-        !(of.says is Cast || of.says is Chain),
-        of.says matches Says::Minus(x) ==> x.says is Number,
+        !(of.says is Cast),
 {
 }
 
@@ -1167,6 +1166,9 @@ proof fn lemma_constant(q: Asked, of: Expr)
     decreases of, 2nat,
 {
     lemma_proved_kind(of);
+    // A chain or `-x` of constants alone waits, but for `-` before a number.
+    reveal_with_fuel(super::fits::everywhere, 1);
+    assert(!super::fits::waits(of));
     match of.says {
         Says::All(parts) => {
             lemma_constant_all(q, of, parts@);

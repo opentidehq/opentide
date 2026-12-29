@@ -8,8 +8,9 @@
 //!
 //! The theorem holds of an expression that is `proved` (no part [`waits`]) and
 //! [`covered`]. Waiting are calls, comparisons, `LIKE` and `RLIKE`, `:`, the
-//! three `IN`s, lists, casts, chains of operators, and `-x` but before a number
-//! that the lowering reads. An expression beside the aggregates of a `STATS` is
+//! three `IN`s, lists, casts, chains of operators with a quotient or an
+//! `unsigned_long` operand, and a chain or `-x` of constants alone but `-` before a
+//! number that the lowering reads. An expression beside the aggregates of a `STATS` is
 //! not covered, nor is `*` or a map of options.
 //!
 //! [`covered`] leaves out each part where the meaning and the lowering are known
@@ -809,9 +810,11 @@ pub(super) open spec fn agrees_compared_casing(
 /// - A list: `array` is not proved.
 /// - A cast: it is lowered by `function`. One to a name that is no type is left
 ///   out already ([`agrees_cast`]).
-/// - A chain of operators: `computed` is not proved.
-/// - `-x`: it is lowered by `filled`, but before a number that the query writes
-///   and the lowering reads.
+/// - A chain of operators with a quotient or an `unsigned_long` operand
+///   ([`super::arithmetic_proof::waits_chain`]), and a chain or `-x` of constants
+///   alone (`row_free`) that is not `-` before a number: as a condition of a
+///   `WHERE` it would have to be shown no truth value ([`super::condition_proof`]'s
+///   `lemma_constant`).
 pub(super) open spec fn waits(of: Expr) -> bool {
     match of.says {
         Says::Call(_) => true,
@@ -821,7 +824,9 @@ pub(super) open spec fn waits(of: Expr) -> bool {
         Says::In(..) | Says::InQuery(..) | Says::InTuples(..) => true,
         Says::List(_) => true,
         Says::Cast(..) => true,
-        Says::Chain(..) => super::arithmetic_proof::waits_chain(of),
+        Says::Chain(..) => super::arithmetic_proof::waits_chain(of) || meaning::row_free(of),
+        Says::Minus(x) => meaning::row_free(of) && !(x.says matches Says::Number(s)
+            && !refused(seq!['-'] + s@)),
         _ => false,
     }
 }
