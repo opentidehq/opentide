@@ -367,7 +367,9 @@ fn calls_inside_each_other_do_not_double() {
         ("TO_DOUBLE(TO_DATETIME(", "))", 4),
         ("DATE_DIFF(\"s\", ", ", b)", 10),
         ("DATE_PARSE(\"yyyy\", ", ")", 11),
-        ("1 / (", ")", 12),
+        // A quotient of a column of no known type writes its sides once more than a
+        // quotient by a number does: six levels of the limit of 64 for each, so ten.
+        ("1 / (", ")", 10),
     ] {
         let (open, close) = (open.repeat(levels), close.repeat(levels));
         let query = format!("FROM t | EVAL x = {open}a{close}");

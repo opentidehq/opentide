@@ -878,8 +878,7 @@ pub(super) open spec fn all_proved(of: Seq<Expr>) -> bool {
 /// The functions that [`Lower::coded`] hands to a function that is not proved.
 pub(super) open spec fn unproved_code(name: Text) -> bool {
     name == "match"@ || name == "match_phrase"@ || name == "kql"@ || name == "qstr"@ || name
-        == "round"@ || name == "field_extract"@ || name == "date_format"@ || name
-        == "date_parse"@
+        == "round"@ || name == "field_extract"@ || name == "date_format"@ || name == "date_parse"@
 }
 
 /// What the term of a constant says as a condition.

@@ -9,29 +9,32 @@ use opentide_semantics::env::{Env, Fate, Scope, Stop};
 use opentide_semantics::function::{call, function};
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::World;
+use opentide_semantics::meaning::{pred, term};
 use opentide_semantics::module as means;
 use opentide_semantics::number::{Operation, RealFunction, arithmetic, divide, real_call};
-use opentide_semantics::words::{Quotient, Word};
-use opentide_semantics::meaning::{pred, term};
 use opentide_semantics::test::compare;
 use opentide_semantics::truth::{Truth, all};
 use opentide_semantics::value::{Key, Text, Value, key, one, two_to};
 use opentide_semantics::words::Case;
+use opentide_semantics::words::{Quotient, Word};
 use vstd::prelude::*;
 
 use super::arithmetic::narrowed;
-use super::once::{held_as, holding, lemma_held, once_name, premises};
+use super::arithmetic::{side_name, undecided_names};
 use super::compared_proof::{compared_any, compared_to, lemma_any_one, lemma_same_worth, unlisted};
 use super::dates_proof::{lemma_divide_call, lemma_subtract_call};
+use super::expr::open_name;
 use super::expr::{Lower, Stands};
 use super::expr_proof::{chain_so_far, lemma_same_chain};
 use super::fits::{
-    agrees_chain, agrees_chain_types, agrees_range, agrees_read, agrees_span_text, calendar, calls, column_in, const_of, whole_or_none,
-    chain_step, cols_of, covered, everywhere, filled_row, fits, gives_chain, gives_expr,
-    holds_values, int_of, keeps, lowered_sum, of_32_bits, proved, rest_row, rows_hold, shaped,
-    spans, steady, step_at, typed, uncomputed, unnarrowed, waits, worth_of, written_only,
+    agrees_chain, agrees_chain_types, agrees_range, agrees_read, agrees_span_text, calendar, calls,
+    chain_step, cols_of, column_in, const_of, covered, everywhere, filled_row, fits, gives_chain,
+    gives_expr, holds_values, int_of, keeps, lowered_sum, of_32_bits, proved, rest_row, rows_hold,
+    shaped, spans, steady, step_at, typed, uncomputed, unnarrowed, waits, whole_or_none, worth_of,
+    written_only,
 };
 use super::meaning::{self, Asked};
+use super::once::{held_as, holding, lemma_held, once_name, premises};
 use super::texts_proof::{function_names, lemma_add_call, lemma_one_option};
 use super::texts_proof::{
     lemma_argument, lemma_call_value, lemma_covered_call, lemma_shaped_call, lemma_whole_value,
@@ -41,19 +44,17 @@ use super::value::{Ty, Val};
 use crate::called::{comes_out, lemma_call_worth, made_call};
 use crate::called::{lemma_called, lemma_calls};
 use crate::form::{Boxed, Constant, Predicate, Term, Unknown, Value as _};
-use opentide_semantics::spelled::lemma_open_term;
-use super::arithmetic::{side_name, undecided_names};
-use super::expr::open_name;
-use crate::told::second;
 use crate::made::{
     call_json, each, lemma_under, plainly, put_in, says_function, says_term, terms_say,
 };
 use crate::made::{cases_say, each_says, says, term_opens};
-use crate::told::filled::{elsewhere, stays_worth};
 use crate::told::exact::{comes_to, lemma_all_only, lemma_only_tells, only};
-use crate::told::{alike, gives, plain, tells};
+use crate::told::filled::{elsewhere, stays_worth};
+use crate::told::second;
 use crate::told::value_in;
 use crate::told::worth;
+use crate::told::{alike, gives, plain, tells};
+use opentide_semantics::spelled::lemma_open_term;
 
 verus! {
 

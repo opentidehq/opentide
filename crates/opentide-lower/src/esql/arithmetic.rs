@@ -31,22 +31,21 @@ use opentide_semantics::value::{Value, one};
 use opentide_semantics::words::Quotient;
 
 #[cfg(verus_keep_ghost)]
+use super::arithmetic_proof::{
+    bare_term, chain_of, eq_truth, is_plain, kept, lemma_boxed_bare, lemma_calendar_steps,
+    lemma_chain_next_proved, lemma_chain_step_at, lemma_chain_unread, lemma_claim_open,
+    lemma_claim_real, lemma_claim_whole, lemma_divide_real_call, lemma_divide_truncate_bare,
+    lemma_divided_term, lemma_eq_truth, lemma_log_base_made_of, lemma_log_call, lemma_log_one,
+    lemma_log_two, lemma_modulo_steps, lemma_no_unsigned, lemma_open_bound, lemma_over_steps,
+    lemma_plain_call, lemma_plain_steps, lemma_plain_term, lemma_told_apart, lemma_whole_bound,
+    lemma_wrap_choice, lowered_unsigned, open_claim, operation_of, plain_worth, quotient_claim,
+    room_spec, steps, whole_one, whole_value, written_ints,
+};
+#[cfg(verus_keep_ghost)]
 use super::compared_proof::{lemma_tests_say_here, tests_these};
 #[cfg(verus_keep_ghost)]
-use super::arithmetic_proof::{
-    eq_truth, lemma_claim_open, lemma_claim_real, lemma_claim_whole, lemma_eq_truth,
-    lemma_open_bound, lemma_told_apart, open_claim, quotient_claim, lemma_whole_bound, lemma_wrap_choice, whole_one,
-    whole_value, written_ints,
-    lemma_divide_real_call, lemma_divide_truncate_bare, lemma_divided_term,
-    bare_term, chain_of, is_plain, kept, lemma_boxed_bare, lemma_calendar_steps,
-    lemma_chain_next_proved, lemma_chain_step_at, lemma_chain_unread, lemma_log_base_made_of,
-    lemma_log_call, lemma_log_one, lemma_log_two, lemma_modulo_steps, lemma_over_steps,
-    lemma_no_unsigned, lemma_plain_call, lemma_plain_steps, lemma_plain_term, lowered_unsigned,
-    operation_of, plain_worth, room_spec, steps,
-};
-use super::expr::{Lower, Stands, constant, pure, whole};
-#[cfg(verus_keep_ghost)]
 use super::expr::open_name;
+use super::expr::{Lower, Stands, constant, pure, whole};
 #[cfg(verus_keep_ghost)]
 use super::expr_proof::{
     chain_so_far, lemma_bare_plain, lemma_chain_end, lemma_chain_start, lemma_opaque,
@@ -78,13 +77,13 @@ use crate::form::{Constant, Duration, Op, Predicate, Term, copy};
 #[cfg(verus_keep_ghost)]
 use crate::made::{call_json, each, plainly, put_in, says, says_function, says_term, terms_say};
 #[cfg(verus_keep_ghost)]
+use crate::told::exact::{comes_to, only};
+#[cfg(verus_keep_ghost)]
 use crate::told::filled::{elsewhere, stays_worth};
 #[cfg(verus_keep_ghost)]
 use crate::told::value_in;
 #[cfg(verus_keep_ghost)]
 use crate::told::worth;
-#[cfg(verus_keep_ghost)]
-use crate::told::exact::{comes_to, only};
 use crate::words::{Elements, Truth};
 use vstd::prelude::*;
 
