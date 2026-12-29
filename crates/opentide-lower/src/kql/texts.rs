@@ -57,8 +57,8 @@ use vstd::prelude::*;
 use super::convert::{converted, is_exact, member, nth, text_of, whole_of, without_flag};
 #[cfg(verus_keep_ghost)]
 use super::meaning::calls::{
-    cut_text, dollars, extracted, extracted_all, next_step, odd_rewrite, path_steps, split_text,
-    steps_of,
+    cut_text, dollars, extracted, extracted_all, next_step, odd_rewrite, path_steps,
+    replaced_pattern, split_text, steps_of, trimmed,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::texts::text_of as meant;
@@ -96,12 +96,20 @@ use dates::{lemma_run_is, lemma_stamped, letters_of, strf};
 #[cfg(verus_keep_ghost)]
 use opentide_mir::json;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::anchors::has_quote_escape;
+#[cfg(verus_keep_ghost)]
 use reads::{
     constant_int, constant_text, lemma_between, lemma_comes_all, lemma_comes_through,
     lemma_int_worth, lemma_made_capture, lemma_made_capture_all, lemma_made_coalesce,
-    lemma_made_format_time, lemma_made_replace_text, lemma_made_split, lemma_made_substring,
-    lemma_of_nothing, lemma_of_values, lemma_single, lemma_text_worth, lemma_three, lemma_two,
-    texts,
+    lemma_made_format_time, lemma_made_replace_first, lemma_made_replace_regex,
+    lemma_made_replace_text, lemma_made_split, lemma_made_substring, lemma_of_nothing,
+    lemma_of_values, lemma_single, lemma_text_worth, lemma_three, lemma_two, texts,
+};
+#[cfg(verus_keep_ghost)]
+use regexes::{
+    at_end, at_start, composed, lemma_flag_alike, lemma_regex_step, lemma_replace_comes,
+    lemma_replaced_strs, lemma_trim_comes, plain_pattern, replaced_by, stage_end, stage_start,
+    strs, trim_name,
 };
 
 /// The most points of a `range` that are written out.
@@ -436,66 +444,276 @@ pub(super) fn replace_string(of: Term, what: Term, by: Term) -> Term {
 }
 
 /// `replace_regex(of, what, new)` and `replace(what, new, of)`.
-// unproved(pending #5243): the rewrite is proved (`rewritten`: `${1}` fills as
-// `$1` does). A pattern's `(?i)` is read as a letter case, which the meaning reads
-// as the pattern's own text under `exact`; that these read alike is a fact of
-// `opentide-semantics`' reader of RE2 that no lemma there states.
+#[verus_spec(r =>
+    requires
+        plainly(of.formal()),
+    ensures
+        r matches Some(x) ==> plainly(x.formal()) && (constant_text(*what) matches Some(p)
+            && constant_text(*new) matches Some(n) && forall|w: World, at: Scope, s: Comes|
+            texts(s) && #[trigger] worth_any(w, of, at, s) ==> worth_any(
+                w,
+                x,
+                at,
+                replaced_pattern(s, p, n),
+            )),
+)]
 pub(super) fn replace_regex(of: Term, what: &Term, new: &Term) -> Option<Term> {
-    let new = rewritten(text_of(new)?)?;
-    Some(replaced(of, text_of(what)?, &new))
+    let written = text_of(what)?;
+    let rewrite = text_of(new)?;
+    let braced_as = rewritten(rewrite)?;
+    let r = replaced(of, written, &braced_as);
+    proof! {
+        assert forall|w: World, at: Scope, s: Comes|
+            texts(s) && #[trigger] worth_any(w, of, at, s)
+                implies worth_any(w, r, at, replaced_pattern(s, written@, rewrite@)) by {
+            assert forall|out: Fate<Value>|
+                #[trigger] replaced_by(s, Case::Exact, false, written@, braced_as@)(out)
+                    implies replaced_pattern(s, written@, rewrite@)(out) by {
+                lemma_replace_comes(
+                    s,
+                    Case::Exact,
+                    written@,
+                    written@,
+                    rewrite@,
+                    braced_as@,
+                    out,
+                );
+            }
+            lemma_wider_worth_any(
+                w,
+                r,
+                at,
+                replaced_by(s, Case::Exact, false, written@, braced_as@),
+                replaced_pattern(s, written@, rewrite@),
+            );
+        }
+    }
+    Some(r)
 }
 
 /// `trim`, `trim_start` and `trim_end`: one match at each end, not as many as
-/// there are.
-// unproved(pending #5243): the patterns are written with `\A(?:…)` and `(?:…)$`
-// and replace every match, the meaning's are `^(?:…)` and `(?:…)$` and take the
-// first. Equal needs: a match of `^(?:p)` starts at 0, one of `(?:p)$` ends at the
-// text's end, and `\A` reads as `^`. `opentide-semantics` has no lemma of the
-// matcher that says it.
-pub(super) fn trim(what: &Term, mut of: Term, start: bool, end: bool) -> Option<Term> {
+/// there are, of a pattern that has no `)`.
+#[verus_spec(r =>
+    requires
+        plainly(of.formal()),
+        start || end,
+    ensures
+        r matches Some(x) ==> plainly(x.formal()) && (constant_text(*what) matches Some(p)
+            && forall|w: World, at: Scope, s: Comes|
+            texts(s) && #[trigger] worth_any(w, of, at, s) ==> worth_any(
+                w,
+                x,
+                at,
+                trimmed(trim_name(start, end), p, s),
+            )),
+)]
+pub(super) fn trim(what: &Term, of: Term, start: bool, end: bool) -> Option<Term> {
     let what = text_of(what)?;
-    let (flags, what) = match without_flag(what) {
-        Some(rest) => ("(?i)", rest),
-        None => ("", what),
+    if !is_plain_pattern(what) {
+        return None;
+    }
+    proof_decl! { let ghost first_of = of; }
+    let x1 = if start {
+        replaced_first(of, at_the_start(what).as_str())
+    } else {
+        of
     };
-    if start {
-        of = replaced(of, &at_the_start(flags, what), "");
+    let x2 = if end {
+        replaced_first(x1, at_the_end(what).as_str())
+    } else {
+        x1
+    };
+    proof! {
+        assert forall|w: World, at: Scope, s: Comes|
+            texts(s) && #[trigger] worth_any(w, first_of, at, s) implies worth_any(
+                w,
+                x2,
+                at,
+                trimmed(trim_name(start, end), what@, s),
+            ) by {
+            assert(strs(s));
+            let one = if start { stage_start(s, what@) } else { s };
+            if start {
+                lemma_replaced_strs(s, Case::Exact, true, at_start(what@), ""@);
+            }
+            assert(strs(one));
+            let two = composed(s, what@, start, end);
+            if start {
+                assert(worth_any(w, x1, at, one));
+            }
+            if end {
+                assert(worth_any(w, x2, at, stage_end(one, what@)));
+            }
+            assert(worth_any(w, x2, at, two));
+            assert forall|out: Fate<Value>| #[trigger] two(out) implies trimmed(
+                trim_name(start, end),
+                what@,
+                s,
+            )(out) by {
+                lemma_trim_comes(s, what@, start, end, out);
+            }
+            lemma_wider_worth_any(w, x2, at, two, trimmed(trim_name(start, end), what@, s));
+        }
     }
-    if end {
-        of = replaced(of, &at_the_end(flags, what), "");
-    }
-    Some(of)
+    Some(x2)
 }
 
 /// The pattern that matches at the start of a text only.
-// unproved(pending #5243): proved with `trim`.
-fn at_the_start(flags: &str, what: &str) -> String {
+#[verus_spec(r =>
+    ensures
+        r@ == at_start(what@),
+)]
+fn at_the_start(what: &str) -> String {
+    proof! {
+        reveal_strlit("^(?:");
+        reveal_strlit(")");
+    }
     let mut out = String::new();
-    out.push_str(flags);
-    out.push_str("\\A(?:");
+    out.push_str("^(?:");
     out.push_str(what);
-    out.push(')');
+    out.push_str(")");
     out
 }
 
 /// The pattern that matches at the end of a text only.
-// unproved(pending #5243): proved with `trim`.
-fn at_the_end(flags: &str, what: &str) -> String {
+#[verus_spec(r =>
+    ensures
+        r@ == at_end(what@),
+)]
+fn at_the_end(what: &str) -> String {
+    proof! {
+        reveal_strlit("(?:");
+        reveal_strlit(")$");
+    }
     let mut out = String::new();
-    out.push_str(flags);
     out.push_str("(?:");
     out.push_str(what);
     out.push_str(")$");
     out
 }
 
+/// Whether a pattern has no `)` and no `\Q` or `\E`, which the anchored lemmas ask.
+#[verus_spec(r =>
+    ensures
+        r == plain_pattern(what@),
+)]
+fn is_plain_pattern(what: &str) -> bool {
+    let chars = characters(what);
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= chars@.len(),
+            chars@ == what@,
+            forall|k: int| 0 <= k < i ==> chars@[k] != ')',
+            forall|k: int|
+                0 <= k < i && k + 1 < chars@.len() ==> !(#[trigger] chars@[k] == '\\' && (chars@[k + 1] == 'Q'
+                    || chars@[k + 1] == 'E')),
+        decreases chars@.len() - i,
+    ))]
+    while i < chars.len() {
+        if chars[i] == ')' {
+            return false;
+        }
+        if chars[i] == '\\' && i + 1 < chars.len() && (chars[i + 1] == 'Q' || chars[i + 1] == 'E') {
+            proof! { assert(has_quote_escape(what@)); }
+            return false;
+        }
+        i += 1;
+    }
+    proof! {
+        assert(!has_quote_escape(what@));
+    }
+    true
+}
+
+/// A pattern's first match replaced by nothing, the pattern as it is.
+#[verus_spec(r =>
+    requires
+        plainly(of.formal()),
+    ensures
+        plainly(r.formal()),
+        forall|w: World, at: Scope, s: Comes|
+            strs(s) && #[trigger] worth_any(w, of, at, s) ==> worth_any(
+                w,
+                r,
+                at,
+                replaced_by(s, Case::Exact, true, pattern@, ""@),
+            ),
+)]
+fn replaced_first(of: Term, pattern: &str) -> Term {
+    proof_decl! { let ghost a = of; }
+    let by_pattern = Term::text(pattern);
+    proof_decl! { let ghost b = by_pattern; }
+    let nothing = Term::text("");
+    proof_decl! { let ghost c = nothing; }
+    let given = vec![of, by_pattern, nothing];
+    proof_decl! { let ghost args = given@; }
+    let first = Term::call("replace", given);
+    proof_decl! { let ghost m0 = first; }
+    let next = first.with("dialect", Dialect::Re2);
+    proof_decl! { let ghost m1 = next; }
+    let next = next.with("case", Case::Exact);
+    proof_decl! { let ghost m2 = next; }
+    let r = next.with("first", true);
+    proof! {
+        reveal_strlit("first");
+        reveal_strlit("");
+        assert(args =~= seq![a, b, c]);
+        lemma_made_replace_first(m0, m1, m2, r, args, Case::Exact);
+        assert forall|w: World, at: Scope, s: Comes|
+            strs(s) && #[trigger] worth_any(w, a, at, s)
+                implies worth_any(w, r, at, replaced_by(s, Case::Exact, true, pattern@, ""@)) by {
+            lemma_text_worth(w, b, at, pattern@);
+            lemma_text_worth(w, c, at, ""@);
+            lemma_regex_step(w, r, args, at, s, Case::Exact, true, pattern@, ""@);
+        }
+    }
+    r
+}
+
 /// Every match of a pattern replaced; `new` as a module writes it.
-// unproved(pending #5243): proved with `replace_regex`.
+#[verus_spec(r =>
+    requires
+        plainly(of.formal()),
+    ensures
+        plainly(r.formal()),
+        forall|w: World, at: Scope, s: Comes|
+            strs(s) && #[trigger] worth_any(w, of, at, s) ==> worth_any(
+                w,
+                r,
+                at,
+                replaced_by(s, Case::Exact, false, pattern@, new@),
+            ),
+)]
 fn replaced(of: Term, pattern: &str, new: &str) -> Term {
-    let (case, pattern) = split_flag(pattern);
-    Term::call("replace", vec![of, Term::text(pattern), Term::text(new)])
-        .with("dialect", Dialect::Re2)
-        .with("case", case)
+    let (case, rest) = split_flag(pattern);
+    proof_decl! { let ghost a = of; }
+    let by_pattern = Term::text(rest);
+    proof_decl! { let ghost b = by_pattern; }
+    let by_new = Term::text(new);
+    proof_decl! { let ghost c = by_new; }
+    let given = vec![of, by_pattern, by_new];
+    proof_decl! { let ghost args = given@; }
+    let first = Term::call("replace", given);
+    proof_decl! { let ghost m0 = first; }
+    let next = first.with("dialect", Dialect::Re2);
+    proof_decl! { let ghost m1 = next; }
+    let r = next.with("case", case);
+    proof! {
+        assert(args =~= seq![a, b, c]);
+        lemma_made_replace_regex(m0, m1, r, args, case);
+        assert forall|w: World, at: Scope, s: Comes|
+            strs(s) && #[trigger] worth_any(w, a, at, s)
+                implies worth_any(w, r, at, replaced_by(s, Case::Exact, false, pattern@, new@)) by {
+            lemma_text_worth(w, b, at, rest@);
+            lemma_text_worth(w, c, at, new@);
+            lemma_regex_step(w, r, args, at, s, case, false, rest@, new@);
+            if case == Case::Simple {
+                lemma_flag_alike(s, rest@, new@);
+            }
+        }
+    }
+    r
 }
 
 /// The letter case that a pattern's flag asks for, and the pattern without it.

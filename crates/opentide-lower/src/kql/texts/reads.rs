@@ -359,6 +359,73 @@ pub(in crate::kql) proof fn lemma_made_replace_regex(
     }
 }
 
+/// A call of `replace` of a pattern, for its first match.
+pub(in crate::kql) proof fn lemma_made_replace_first(
+    first: Term,
+    m0: Term,
+    m1: Term,
+    r: Term,
+    args: Seq<Term>,
+    case_of: Case,
+)
+    requires
+        first.formal() == call_json("replace"@, each_written(args)),
+        put_in(first.formal(), "dialect"@, Dialect::Re2.formal(), m0.formal()),
+        put_in(m0.formal(), "case"@, case_of.formal(), m1.formal()),
+        put_in(m1.formal(), "first"@, formal::Json::Bool(true), r.formal()),
+    ensures
+        made_call(
+            r,
+            (means::Function::Replace {
+                dialect: Some((means::Choice::Set(Dialect::Re2), Seq::empty())),
+                case: means::Choice::Set(case_of),
+                first: means::Choice::Set(true),
+            }),
+            args,
+        ),
+{
+    each_reveal!();
+    reveal_strlit("replace");
+    Dialect::Re2.lemma_reads();
+    case_of.lemma_reads();
+    lemma_word(true, formal::Json::Bool(true));
+    lemma_calls("replace"@, each_written(args));
+    lemma_option(
+        first.formal(),
+        "replace"@,
+        each_written(args),
+        "dialect"@,
+        Dialect::Re2.formal(),
+        m0.formal(),
+    );
+    lemma_option(
+        m0.formal(),
+        "replace"@,
+        each_written(args),
+        "case"@,
+        case_of.formal(),
+        m1.formal(),
+    );
+    lemma_option(
+        m1.formal(),
+        "replace"@,
+        each_written(args),
+        "first"@,
+        formal::Json::Bool(true),
+        r.formal(),
+    );
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == (means::Function::Replace {
+        dialect: Some((means::Choice::Set(Dialect::Re2), Seq::empty())),
+        case: means::Choice::Set(case_of),
+        first: means::Choice::Set(true),
+    }) && crate::made::terms_say(each_written(args), xs)) by {
+        let deep = lemma_called(r.formal(), "replace"@, each_written(args), x);
+        reveal(form::function_form);
+        reveal(form::replace_form);
+    }
+}
+
 /// A call of `capture` of one group.
 pub(in crate::kql) proof fn lemma_made_capture(
     first: Term,

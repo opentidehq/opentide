@@ -1,27 +1,29 @@
 //! What `trim` and `replace_regex` are to a module's `replace`: a pattern that
 //! stands at one end of a text and takes the first match away, and every match of
 //! a pattern replaced by a rewrite.
-use opentide_semantics::env::{Fate, Scope, Stop};
 use opentide_semantics::anchors::{
     has_quote_escape, lemma_anchored_end_plain, lemma_anchored_start_plain,
 };
+use opentide_semantics::env::{Fate, Scope, Stop};
 use opentide_semantics::function::{filled, rewritten};
-use opentide_semantics::same_case::lemma_regex_flag;
 use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
+use opentide_semantics::same_case::lemma_regex_flag;
 use opentide_semantics::text::{Asks, Match, regex_matches};
 use opentide_semantics::value::{Text, Value, one};
 use opentide_semantics::words::{Case, Dialect};
 use vstd::prelude::*;
 
 use super::reads::{lemma_comes_through, lemma_of_nothing, lemma_of_values, lemma_three};
-use crate::kql::meaning::calls::{without_end, without_start};
-use crate::kql::meaning::texts::text_of as meant;
-use crate::kql::meaning::values::{bind, anything};
-use crate::told::outcomes::drafts::lemma_wider_worth_any;
 use crate::called::made_call;
 use crate::form::Term;
-use crate::told::outcomes::{Comes, called, drawn, in_order, just, nothing_own, of_each, worth_any};
+use crate::kql::meaning::calls::{dollars, replaced_pattern, trimmed, without_end, without_start};
+use crate::kql::meaning::texts::text_of as meant;
+use crate::kql::meaning::values::{anything, bind};
+use crate::told::outcomes::drafts::lemma_wider_worth_any;
+use crate::told::outcomes::{
+    Comes, called, drawn, in_order, just, nothing_own, of_each, worth_any,
+};
 
 verus! {
 
@@ -40,9 +42,34 @@ pub(in crate::kql) open spec fn asks_of(first: bool) -> Asks {
     }
 }
 
-/// What a `replace` of a pattern by a rewrite gives of a text: the text with its
+/// What a `replace` of a pattern by a rewrite gives of a value: the text with its
 /// first match, or every match, replaced; nothing where the pattern is not read,
 /// and of nothing.
+pub(in crate::kql) open spec fn stepped(
+    case: Case,
+    first: bool,
+    pattern: Text,
+    new: Text,
+) -> spec_fn(Value) -> Comes {
+    |v: Value|
+        if one(v) is Missing {
+            just(Value::Missing)
+        } else {
+            match regex_matches(
+                Dialect::Re2,
+                pattern,
+                Seq::empty(),
+                case,
+                asks_of(first),
+                meant(v),
+            ) {
+                Some(found) => just(Value::Str(rewritten(meant(v), found, new, 0, first))),
+                None => just(Value::Missing),
+            }
+        }
+}
+
+/// The same of what may come.
 pub(in crate::kql) open spec fn replaced_by(
     s: Comes,
     case: Case,
@@ -50,25 +77,7 @@ pub(in crate::kql) open spec fn replaced_by(
     pattern: Text,
     new: Text,
 ) -> Comes {
-    bind(
-        s,
-        |v: Value|
-            if one(v) is Missing {
-                just(Value::Missing)
-            } else {
-                match regex_matches(
-                    Dialect::Re2,
-                    pattern,
-                    Seq::empty(),
-                    case,
-                    asks_of(first),
-                    meant(v),
-                ) {
-                    Some(found) => just(Value::Str(rewritten(meant(v), found, new, 0, first))),
-                    None => just(Value::Missing),
-                }
-            },
-    )
+    bind(s, stepped(case, first, pattern, new))
 }
 
 /// A call of `replace` with a pattern and a rewrite comes to what the module's
@@ -310,6 +319,242 @@ pub(in crate::kql) proof fn lemma_end_text(p: Text, t: Text)
             }
         } else {
             assert(t.skip(0) =~= t);
+        }
+    }
+}
+
+/// A `replace` gives a text or nothing.
+pub(in crate::kql) proof fn lemma_replaced_strs(
+    s: Comes,
+    case: Case,
+    first: bool,
+    pattern: Text,
+    new: Text,
+)
+    ensures
+        strs(replaced_by(s, case, first, pattern, new)),
+{
+    let g = stepped(case, first, pattern, new);
+    assert forall|f: Fate<Value>| #[trigger]
+        replaced_by(s, case, first, pattern, new)(f) implies (f matches Ok(v) ==> (one(v) is Str
+        || one(v) is Missing)) by {
+        let f0 = choose|f0: Fate<Value>| #[trigger]
+            s(f0) && match f0 {
+                Ok(v) => g(v)(f),
+                Err(stop) => f == Err::<Value, Stop>(stop),
+            };
+        if let Ok(v0) = f0 {
+            if !(one(v0) is Missing) {
+                if let Some(found) = regex_matches(
+                    Dialect::Re2,
+                    pattern,
+                    Seq::empty(),
+                    case,
+                    asks_of(first),
+                    meant(v0),
+                ) {
+                }
+            }
+        }
+    }
+}
+
+/// What `trim`, `trim_start` and `trim_end` are called in the meaning.
+pub(in crate::kql) open spec fn trim_name(start: bool, end: bool) -> Text {
+    if start && end {
+        "trim"@
+    } else if start {
+        "trim_start"@
+    } else {
+        "trim_end"@
+    }
+}
+
+/// The first match of the pattern taken from the start of what may come.
+pub(in crate::kql) open spec fn stage_start(s: Comes, p: Text) -> Comes {
+    replaced_by(s, Case::Exact, true, at_start(p), ""@)
+}
+
+/// The first match of the pattern taken from the end of what may come.
+pub(in crate::kql) open spec fn stage_end(s: Comes, p: Text) -> Comes {
+    replaced_by(s, Case::Exact, true, at_end(p), ""@)
+}
+
+/// What the calls of a `trim` come to.
+pub(in crate::kql) open spec fn composed(s: Comes, p: Text, start: bool, end: bool) -> Comes {
+    if start && end {
+        stage_end(stage_start(s, p), p)
+    } else if start {
+        stage_start(s, p)
+    } else {
+        stage_end(s, p)
+    }
+}
+
+/// The calls of a `trim` come to what the meaning's `trimmed` has.
+pub(in crate::kql) proof fn lemma_trim_comes(
+    s: Comes,
+    p: Text,
+    start: bool,
+    end: bool,
+    out: Fate<Value>,
+)
+    requires
+        crate::kql::texts::reads::texts(s),
+        plain_pattern(p),
+        start || end,
+        composed(s, p, start, end)(out),
+    ensures
+        trimmed(trim_name(start, end), p, s)(out),
+{
+    reveal_strlit("trim");
+    reveal_strlit("trim_start");
+    reveal_strlit("trim_end");
+    reveal_strlit("");
+    let gs = stepped(Case::Exact, true, at_start(p), ""@);
+    let ge = stepped(Case::Exact, true, at_end(p), ""@);
+    assert("trim"@ != "trim_end"@ && "trim"@ != "trim_start"@ && "trim_start"@ != "trim_end"@);
+    if start && end {
+        let f1 = choose|f1: Fate<Value>| #[trigger]
+            stage_start(s, p)(f1) && match f1 {
+                Ok(v1) => ge(v1)(out),
+                Err(stop) => out == Err::<Value, Stop>(stop),
+            };
+        let f0 = choose|f0: Fate<Value>| #[trigger]
+            s(f0) && match f0 {
+                Ok(v0) => gs(v0)(f1),
+                Err(stop) => f1 == Err::<Value, Stop>(stop),
+            };
+        if let Ok(v0) = f0 {
+            let t0 = meant(v0);
+            assert(one(v0) is Str);
+            lemma_start_text(p, t0);
+            if let Ok(v1) = f1 {
+                if let Some(found) = regex_matches(
+                    Dialect::Re2,
+                    at_start(p),
+                    Seq::empty(),
+                    Case::Exact,
+                    Asks::First,
+                    t0,
+                ) {
+                    let t1 = rewritten(t0, found, ""@, 0, true);
+                    assert(v1 == Value::Str(t1));
+                    lemma_end_text(p, t1);
+                } else {
+                    assert(v1 == Value::Missing);
+                }
+            }
+        }
+    } else if start {
+        let f0 = choose|f0: Fate<Value>| #[trigger]
+            s(f0) && match f0 {
+                Ok(v0) => gs(v0)(out),
+                Err(stop) => out == Err::<Value, Stop>(stop),
+            };
+        if let Ok(v0) = f0 {
+            assert(one(v0) is Str);
+            lemma_start_text(p, meant(v0));
+        }
+    } else {
+        let f0 = choose|f0: Fate<Value>| #[trigger]
+            s(f0) && match f0 {
+                Ok(v0) => ge(v0)(out),
+                Err(stop) => out == Err::<Value, Stop>(stop),
+            };
+        if let Ok(v0) = f0 {
+            assert(one(v0) is Str);
+            lemma_end_text(p, meant(v0));
+        }
+    }
+    assert(trimmed(trim_name(start, end), p, s)(out));
+}
+
+/// A rewrite fills a group by what it says, not by how it is written.
+pub(in crate::kql) proof fn lemma_rewritten_filled(
+    s: Text,
+    found: Seq<Match>,
+    a: Text,
+    b: Text,
+    at: nat,
+    first: bool,
+)
+    requires
+        forall|m: Match| filled(a, m) == filled(b, m),
+    ensures
+        rewritten(s, found, a, at, first) == rewritten(s, found, b, at, first),
+    decreases found.len(),
+{
+    reveal_with_fuel(rewritten, 2);
+    if found.len() == 0 || !(at <= found[0].start <= found[0].end <= s.len()) {
+    } else {
+        let m = found[0];
+        assert(filled(a, m) == filled(b, m));
+        if !first {
+            lemma_rewritten_filled(s, found.skip(1), a, b, m.end, first);
+        }
+    }
+}
+
+/// `(?i)` before a pattern, and the pattern under `simple`, are alike.
+pub(in crate::kql) proof fn lemma_flag_alike(s: Comes, rest: Text, new: Text)
+    ensures
+        replaced_by(s, Case::Simple, false, rest, new) == replaced_by(
+            s,
+            Case::Exact,
+            false,
+            "(?i)"@ + rest,
+            new,
+        ),
+{
+    let g1 = stepped(Case::Simple, false, rest, new);
+    let g2 = stepped(Case::Exact, false, "(?i)"@ + rest, new);
+    assert forall|v: Value| g1(v) == g2(v) by {
+        lemma_regex_flag(rest, Seq::empty(), Asks::Groups, meant(v));
+    }
+    assert(g1 =~= g2);
+}
+
+/// The calls of a `replace_regex` come to what the meaning's `replaced_pattern` has.
+pub(in crate::kql) proof fn lemma_replace_comes(
+    s: Comes,
+    case: Case,
+    rest: Text,
+    pattern: Text,
+    n: Text,
+    b: Text,
+    out: Fate<Value>,
+)
+    requires
+        crate::kql::texts::reads::texts(s),
+        (case == Case::Simple && pattern == "(?i)"@ + rest) || (case == Case::Exact && rest
+            == pattern),
+        forall|m: Match| filled(b, m) == filled(dollars(n), m),
+        replaced_by(s, case, false, rest, b)(out),
+    ensures
+        replaced_pattern(s, pattern, n)(out),
+{
+    if case == Case::Simple {
+        lemma_flag_alike(s, rest, b);
+    }
+    let g = stepped(Case::Exact, false, pattern, b);
+    assert(replaced_by(s, Case::Exact, false, pattern, b)(out));
+    let f0 = choose|f0: Fate<Value>| #[trigger]
+        s(f0) && match f0 {
+            Ok(v) => g(v)(out),
+            Err(stop) => out == Err::<Value, Stop>(stop),
+        };
+    if let Ok(v0) = f0 {
+        assert(one(v0) is Str);
+        if let Some(found) = regex_matches(
+            Dialect::Re2,
+            pattern,
+            Seq::empty(),
+            Case::Exact,
+            Asks::Groups,
+            meant(v0),
+        ) {
+            lemma_rewritten_filled(meant(v0), found, b, dollars(n), 0, false);
         }
     }
 }
