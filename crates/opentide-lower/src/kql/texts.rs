@@ -563,6 +563,13 @@ pub(super) fn trim(what: &Term, of: Term, start: bool, end: bool) -> Option<Term
     ensures
         r@ == at_start(what@),
 )]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(
+        clippy::single_char_add_str,
+        reason = "the proof reads the text that is pushed, a string"
+    )
+)]
 fn at_the_start(what: &str) -> String {
     proof! {
         reveal_strlit("^(?:");
@@ -2740,6 +2747,18 @@ mod tests {
         assert_eq!(strftime("yyyyy"), None);
         assert_eq!(strftime("ff"), None);
         assert_eq!(strftime("dd%"), None);
+    }
+
+    #[test]
+    fn a_trim_takes_a_pattern_that_has_no_parenthesis_to_close() {
+        assert!(is_plain_pattern("[ \\t]+|x"));
+        assert!(is_plain_pattern("a\\"));
+        assert!(!is_plain_pattern("(a|b)"));
+        assert!(!is_plain_pattern("a)|(?:b"));
+        assert!(!is_plain_pattern("\\Qa"));
+        assert!(!is_plain_pattern("a\\E"));
+        assert_eq!(at_the_start("x"), "^(?:x)");
+        assert_eq!(at_the_end("x"), "(?:x)$");
     }
 
     #[test]

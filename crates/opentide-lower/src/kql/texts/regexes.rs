@@ -202,7 +202,8 @@ proof fn lemma_plain_start(p: Text)
         assert(i >= 4);
         assert(i + 1 < w.len() - 1);
         assert(w[i] == p[i - 4] && w[i + 1] == p[i - 3]);
-        assert(0 <= i - 4 < p.len() - 1 && p[i - 4] == '\\' && (p[i - 3] == 'Q' || p[i - 3] == 'E'));
+        assert(0 <= i - 4 < p.len() - 1 && p[i - 4] == '\\' && (p[i - 3] == 'Q' || p[i - 3]
+            == 'E'));
         assert(has_quote_escape(p));
     }
 }
@@ -234,7 +235,8 @@ proof fn lemma_plain_end(p: Text)
         assert(i >= 3);
         assert(i + 1 < w.len() - 2);
         assert(w[i] == p[i - 3] && w[i + 1] == p[i - 2]);
-        assert(0 <= i - 3 < p.len() - 1 && p[i - 3] == '\\' && (p[i - 2] == 'Q' || p[i - 2] == 'E'));
+        assert(0 <= i - 3 < p.len() - 1 && p[i - 3] == '\\' && (p[i - 2] == 'Q' || p[i - 2]
+            == 'E'));
         assert(has_quote_escape(p));
     }
 }
@@ -276,9 +278,8 @@ pub(in crate::kql) proof fn lemma_start_text(p: Text, t: Text)
             lemma_filled_nothing(m);
             if m.end <= t.len() {
                 assert(t.subrange(0, 0) =~= Seq::<char>::empty());
-                assert(Seq::<char>::empty() + Seq::<char>::empty() + t.skip(m.end as int) =~= t.skip(
-                    m.end as int,
-                ));
+                assert(Seq::<char>::empty() + Seq::<char>::empty() + t.skip(m.end as int)
+                    =~= t.skip(m.end as int));
             }
         } else {
             assert(t.skip(0) =~= t);
@@ -335,9 +336,8 @@ pub(in crate::kql) proof fn lemma_replaced_strs(
         strs(replaced_by(s, case, first, pattern, new)),
 {
     let g = stepped(case, first, pattern, new);
-    assert forall|f: Fate<Value>| #[trigger]
-        replaced_by(s, case, first, pattern, new)(f) implies (f matches Ok(v) ==> (one(v) is Str
-        || one(v) is Missing)) by {
+    assert forall|f: Fate<Value>| #[trigger] replaced_by(s, case, first, pattern, new)(f) implies (
+    f matches Ok(v) ==> (one(v) is Str || one(v) is Missing)) by {
         let f0 = choose|f0: Fate<Value>| #[trigger]
             s(f0) && match f0 {
                 Ok(v) => g(v)(f),
