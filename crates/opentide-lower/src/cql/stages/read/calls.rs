@@ -24,6 +24,10 @@ use super::super::super::meaning::{
     self, Asked, Layout, args_of, argument, column_of, last_open, unticked,
 };
 #[cfg(verus_keep_ghost)]
+pub use super::super::arrays::array_means;
+#[cfg(verus_keep_ghost)]
+pub use super::super::parsed::{field_means, parse_means};
+#[cfg(verus_keep_ghost)]
 use super::super::{self as stages, Event, Events, rows};
 #[cfg(verus_keep_ghost)]
 use super::boxes::{any_events, left_open};
@@ -115,26 +119,6 @@ pub uninterp spec fn sequence_means(
     after: Layout,
 ) -> bool;
 
-/// `split()`, `splitString()` without an index, and the functions of arrays.
-pub uninterp spec fn array_means(
-    query: Text,
-    before: Layout,
-    call: Call,
-    depth: nat,
-    stage: Stage,
-    after: Layout,
-) -> bool;
-
-/// `parseCsv()`, `kvParse()` and `parseJson()`.
-pub uninterp spec fn parse_means(
-    query: Text,
-    before: Layout,
-    call: Call,
-    depth: nat,
-    stage: Stage,
-    after: Layout,
-) -> bool;
-
 /// `correlate()`.
 pub uninterp spec fn correlate_means(
     query: Text,
@@ -158,17 +142,6 @@ pub uninterp spec fn join_means(
 
 /// `!join()`, `!selfJoinFilter()`, `!match()` and `!matchAsArray()`.
 pub uninterp spec fn join_not_means(
-    query: Text,
-    before: Layout,
-    call: Call,
-    depth: nat,
-    stage: Stage,
-    after: Layout,
-) -> bool;
-
-/// `lowercase()`, `parseFixedWidth()`, the flags of a number and the two beta
-/// functions.
-pub uninterp spec fn field_means(
     query: Text,
     before: Layout,
     call: Call,
