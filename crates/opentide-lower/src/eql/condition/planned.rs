@@ -20,7 +20,7 @@ use crate::eql::meaning;
 use crate::eql::meaning::Asked;
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::conditions::{
-    anywhere, boxed_run, constant as constant_of, constants, mapped_in, optional_beside,
+    anywhere, boxed_run, constant as constant_of, constants, is_order, mapped_in, optional_beside,
     run_with_null, runs, unordered,
 };
 #[cfg(verus_keep_ghost)]
@@ -38,6 +38,8 @@ use opentide_core::ByteSpan;
 use opentide_eql::reading::{Expr, Says, Sign};
 #[cfg(verus_keep_ghost)]
 use opentide_eql::reading::{lemma_parts_smaller, parts_of};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::{by_units, utf16};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
@@ -116,6 +118,7 @@ pub fn settled(node: &Expr) -> Settled {
         r matches Settled::Is(b) ==> literal_in(*left) is Some && literal_in(*right) is Some
             && forall|q: Asked| #[trigger] constants(q, itself(literal_in(*left)->0), sign, itself(literal_in(*right)->0)) == Some(b),
 )]
+#[expect(clippy::collapsible_if, reason = "Verus reads no `let` in a condition")]
 fn compared_literals(left: &Expr, sign: Sign, right: &Expr) -> Settled {
     let (Some(a), Some(b)) = (literal_of(left), literal_of(right)) else {
         return Settled::Unsure;
@@ -127,6 +130,17 @@ fn compared_literals(left: &Expr, sign: Sign, right: &Expr) -> Settled {
             }
         }
         return Settled::Is(holds_of(sign, order));
+    }
+    if !matches!(sign, Sign::Eq | Sign::Ne) {
+        if let (Literal::Text(x), Literal::Text(y)) = (&a, &b) {
+            let order = texts_in_order(x, y);
+            proof! {
+                assert forall|q: Asked| #[trigger] constants(q, itself(a.means()), sign, itself(b.means())) == Some(holds_in(sign, order)) by {
+                    lemma_units(q, x@, sign, y@, order);
+                }
+            }
+            return Settled::Is(holds_of(sign, order));
+        }
     }
     let same = same_of_a_kind(&a, &b);
     proof! {
@@ -176,6 +190,16 @@ pub(super) fn numbers_in_order(left: &Literal, right: &Literal) -> Option<Orderi
         (Literal::Real(a, _), Literal::Real(b, _)) => place(*a).cmp(&place(*b)),
         _ => return None,
     })
+}
+
+/// The order Java puts two texts in, `String.compareTo`: by UTF-16 code units, which is
+/// not the order of code points where a character past U+FFFF stands against one in
+/// U+E000 to U+FFFF.
+// unproved(library): `encode_utf16` is the standard library's; a unit test holds the order
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r == order_of_units(left@, right@))]
+pub(super) fn texts_in_order(left: &str, right: &str) -> Ordering {
+    left.encode_utf16().cmp(right.encode_utf16())
 }
 
 /// The place of a double in Java's order, that of `total_cmp`.
@@ -1460,6 +1484,26 @@ proof fn lemma_fieldless_sure(q: Asked, left: Expr, sign: Sign, right: Expr)
     hide(meaning::values::names_a_field);
 }
 
+/// The order Java puts two texts in: by their UTF-16 code units.
+pub(super) open(super) spec fn order_of_units(a: Seq<char>, b: Seq<char>) -> Ordering {
+    match by_units(utf16(a), utf16(b)) {
+        opentide_semantics::value::Order::Before => Ordering::Less,
+        opentide_semantics::value::Order::Tied => Ordering::Equal,
+        opentide_semantics::value::Order::After => Ordering::Greater,
+    }
+}
+
+/// Two texts in an order are the constants the planner compares in Java's order.
+pub(super) proof fn lemma_units(q: Asked, a: Seq<char>, sign: Sign, b: Seq<char>, order: Ordering)
+    requires
+        is_order(sign),
+        order == order_of_units(a, b),
+    ensures
+        constants(q, MeansValue::Str(a), sign, MeansValue::Str(b)) == Some(holds_in(sign, order)),
+{
+    reveal(meaning::conditions::units_ordered);
+}
+
 pub(super) proof fn lemma_numbers(
     q: Asked,
     a: MeansValue,
@@ -1475,3 +1519,21 @@ pub(super) proof fn lemma_numbers(
 }
 
 } // verus!
+
+#[cfg(test)]
+mod tests {
+    use super::texts_in_order;
+    use std::cmp::Ordering;
+
+    #[test]
+    fn texts_are_in_the_order_of_utf16_units() {
+        // Code point order puts U+1F600 after U+FF61; its units, D83D DE00, come first.
+        assert_eq!(texts_in_order("\u{1F600}", "\u{FF61}"), Ordering::Less);
+        assert_eq!(texts_in_order("\u{10000}", "\u{E000}"), Ordering::Less);
+        assert_eq!(texts_in_order("\u{FFFF}", "\u{10000}"), Ordering::Greater);
+        assert_eq!(texts_in_order("a\u{1F600}", "a\u{E000}"), Ordering::Less);
+        assert_eq!(texts_in_order("a", "ab"), Ordering::Less);
+        assert_eq!(texts_in_order("ab", "ab"), Ordering::Equal);
+        assert_eq!(texts_in_order("", "a"), Ordering::Less);
+    }
+}

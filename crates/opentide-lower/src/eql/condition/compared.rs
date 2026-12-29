@@ -11,9 +11,11 @@ use super::kinds::is_sound;
 use super::kinds::{Kind, Over, as_indexed, is_above_zero, unsigned};
 #[cfg(verus_keep_ghost)]
 use super::nulls::{field_name, one_names, sign_of};
+use super::planned::texts_in_order;
 #[cfg(verus_keep_ghost)]
 use super::planned::{
-    holds_in, lemma_compare_answer, lemma_literals_values, lemma_numbers, order_of_numbers,
+    holds_in, lemma_compare_answer, lemma_literals_values, lemma_numbers, lemma_units,
+    order_of_numbers, order_of_units,
 };
 #[cfg(verus_keep_ghost)]
 use super::script::went_on;
@@ -154,6 +156,12 @@ fn is_unsure(node: &Expr) -> bool {
     false
 }
 
+/// Whether a literal is a text with a character of U+E000 or above, where Java's order of
+/// texts and the order of code points may differ.
+fn is_high_text(literal: &Literal) -> bool {
+    matches!(literal, Literal::Text(text) if text.chars().any(|c| c >= '\u{E000}'))
+}
+
 /// The order of `<`, `<=`, `>` or `>=`.
 #[verus_spec(r =>
     ensures
@@ -285,6 +293,21 @@ impl Lower<'_> {
                     }
                 }
                 proof! { lemma_numbers_answer(*old(self), r, *left, sign, *right, order); }
+                return r;
+            }
+            // Two texts are in Java's order, by UTF-16 units.
+            if let (true, Literal::Text(x), Literal::Text(y)) = (ordering, &a, b) {
+                let order = texts_in_order(x, y);
+                let is = Predicate::literal(truth(holds_of(sign, order)));
+                proof_decl! { let ghost last = is; }
+                let r = Cond::sure(is);
+                proof! {
+                    assert(truth_of(false) == Truth::False && truth_of(true) == Truth::True);
+                    assert forall|w: World, at: Scope| #[trigger] true_when(w, r.holds, at, holds_in(sign, order)) by {
+                        lemma_is(w, last, at, holds_in(sign, order));
+                    }
+                    lemma_texts_answer(*old(self), r, *left, sign, *right, x@, y@, order);
+                }
                 return r;
             }
             // A text and a number are in no order, and are not unequal either.
@@ -632,6 +655,12 @@ impl Lower<'_> {
         let Some(literal) = literal else {
             return self.beside_constant(left, right, sign);
         };
+        // A script and the planner order texts by UTF-16 units, and the index by code
+        // points: they differ where a character past U+FFFF stands against one of
+        // U+E000 and above, which the module cannot order, so it is a box.
+        if !matches!(sign, Sign::Eq | Sign::Ne) && is_high_text(&literal) {
+            return self.not_followed(left, right, sign);
+        }
         let kind = self.kind(left);
         if is_minus_zero(&literal) && is_field(left) && kind == Kind::Unknown {
             return self.not_followed(left, right, sign);
@@ -835,6 +864,10 @@ impl Lower<'_> {
         // Elasticsearch reads what it has computed as a literal of the other
         // side's type, which a script does not.
         if of_other_kinds(of.val.ty, to.val.ty) {
+            return self.not_followed(left, right, sign);
+        }
+        // Texts a script computes are ordered by UTF-16 units, which the module cannot do.
+        if !matches!(sign, Sign::Eq | Sign::Ne) && matches!(to.val.ty, Ty::Text) {
             return self.not_followed(left, right, sign);
         }
         // Which zero it is beside is not followed.
@@ -1231,6 +1264,43 @@ proof fn lemma_numbers_answer(
     ) by {
         lemma_literals_values(q, whole, old.asking, left, sign, right);
         lemma_numbers(q, itself(literal_in(left)->0), sign, itself(literal_in(right)->0), order);
+        assert(true_when(w, r.holds, at, holds_in(sign, order)));
+    }
+}
+
+/// Two texts are in the order Java puts them in.
+proof fn lemma_texts_answer(
+    old: Lower,
+    r: Cond,
+    left: Expr,
+    sign: Sign,
+    right: Expr,
+    x: Seq<char>,
+    y: Seq<char>,
+    order: Ordering,
+)
+    requires
+        literal_in(left) == Some(Written::Text(x)),
+        literal_in(right) == Some(Written::Text(y)),
+        is_order(sign),
+        order == order_of_units(x, y),
+        r.has is None,
+        forall|q: Asked, w: World, at: Scope|
+            #![trigger old.fits(q, w, at)]
+            old.fits(q, w, at) ==> true_when(w, r.holds, at, holds_in(sign, order)),
+    ensures
+        compares(old, r, left, sign, right),
+{
+    assert forall|q: Asked, w: World, at: Scope, whole: Expr|
+        #![trigger answers(w, r, at, of_values(q, whole, old.asking, left, sign, right))]
+        old.fits(q, w, at) && old.merged.is_of(whole) implies answers(
+        w,
+        r,
+        at,
+        of_values(q, whole, old.asking, left, sign, right),
+    ) by {
+        lemma_literals_values(q, whole, old.asking, left, sign, right);
+        lemma_units(q, x, sign, y, order);
         assert(true_when(w, r.holds, at, holds_in(sign, order)));
     }
 }

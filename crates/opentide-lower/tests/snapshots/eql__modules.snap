@@ -1299,7 +1299,7 @@ any where 3 > 2
 
 ## "b" > "a"
 any where "b" > "a"
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,19],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,19],"settle":{"missing":false,"op":"gt","test":{"at":[10,13],"const":"b"},"values":[{"const":"a"}]}}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,19],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,19],"lit":true}}},"profile":"eql/1"}
 
 ## 1 in (1,2)
 any where 1 in (1,2)
@@ -3972,3 +3972,75 @@ any where ?process.pid + process.parent.pid == 5
 ## an optional field summed with another that an index has, not equal
 any where ?process.pid + process.parent.pid != 5
 {"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,48],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,48],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"?process.pid + process.parent.pid != 5"}],"at":[10,48],"box":"!=","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## T3 texts a script computes are in UTF-16 order: concat(s) < "<U+E000>"
+any where concat(s) < ""
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,27],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,27],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"concat(s) < \"\""}],"at":[10,27],"box":"<","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## T3 texts a script computes are in UTF-16 order: concat(s) <= "<U+FF61>"
+any where concat(s) <= "｡"
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,28],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,28],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"concat(s) <= \"｡\""}],"at":[10,28],"box":"<=","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## T3 texts a script computes are in UTF-16 order: concat(s) > "<U+FFFF>"
+any where concat(s) > "￿"
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,27],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,27],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"concat(s) > \"￿\""}],"at":[10,27],"box":">","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## T3 texts a script computes are in UTF-16 order: concat(s) >= "a<U+E000>"
+any where concat(s) >= "a"
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,29],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,29],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"concat(s) >= \"a\""}],"at":[10,29],"box":">=","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## T3 texts a script computes are in UTF-16 order: "<U+E000>" > concat(s)
+any where "" > concat(s)
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,27],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,27],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"\"\" > concat(s)"}],"at":[10,27],"box":"<","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## T3 texts a script computes are in UTF-16 order: concat(s, "b") < "a<U+E000>"
+any where concat(s, "b") < "a"
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,33],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,33],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"concat(s, \"b\") < \"a\""}],"at":[10,33],"box":"<","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## T3 constant texts are in UTF-16 order: "😀" < "<U+FF61>"
+any where "😀" < "｡"
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,24],"lit":true}}},"profile":"eql/1"}
+
+## T3 constant texts are in UTF-16 order: "😀" <= "<U+E000>"
+any where "😀" <= ""
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,25],"lit":true}}},"profile":"eql/1"}
+
+## T3 constant texts are in UTF-16 order: "😀" > "<U+FFFF>"
+any where "😀" > "￿"
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,24],"lit":false}}},"profile":"eql/1"}
+
+## T3 constant texts are in UTF-16 order: "😀" >= "<U+FF61>"
+any where "😀" >= "｡"
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,25],"lit":false}}},"profile":"eql/1"}
+
+## T3 constant texts are in UTF-16 order: "<U+E000>" > "😀"
+any where "" > "😀"
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,24],"lit":true}}},"profile":"eql/1"}
+
+## T3 constant texts are in UTF-16 order: not ("<U+10000>" > "<U+E000>")
+any where not ("𐀀" > "")
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,30],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,30],"not":{"settle":{"at":[15,29],"lit":false}}}}},"profile":"eql/1"}
+
+## T3 constant texts are in UTF-16 order: "a😀" < "a<U+E000>" or s == "zz"
+any where "a😀" < "a" or s == "zz"
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,39],"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"at":[10,26],"lit":true},{"at":[30,39],"missing":false,"op":"eq","test":{"at":[30,31],"field":"s"},"values":[{"const":"zz"}]}],"at":[10,39]}}},"profile":"eql/1"}
+
+## T3 constant texts are in UTF-16 order: concat("😀") < "<U+FF61>"
+any where concat("😀") < "｡"
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,32],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,32],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"concat(\"😀\") < \"｡\""}],"at":[10,32],"box":"<","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## T3 a field beside a text is in code point order: s < "<U+E000>"
+any where s < ""
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,19],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,19],"missing":false,"op":"lt","test":{"at":[10,11],"field":"s"},"values":[{"const":""}]}}},"profile":"eql/1"}
+
+## T3 a field beside a text is in code point order: s > "<U+FFFF>"
+any where s > "￿"
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,19],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,19],"missing":false,"op":"gt","test":{"at":[10,11],"field":"s"},"values":[{"const":"￿"}]}}},"profile":"eql/1"}
+
+## T3 a field beside a text is in code point order: s >= "😀"
+any where s >= "😀"
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,21],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,21],"missing":false,"op":"ge","test":{"at":[10,11],"field":"s"},"values":[{"const":"😀"}]}}},"profile":"eql/1"}
+
+## T3 a field beside a text is in code point order: "<U+E000>" <= s
+any where "" <= s
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,20],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,20],"missing":false,"op":"ge","test":{"at":[19,20],"field":"s"},"values":[{"const":""}]}}},"profile":"eql/1"}
