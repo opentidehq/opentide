@@ -508,7 +508,9 @@ pub proof fn lemma_spread_at(rows: Table, o: Opening)
                 i,
             ),
         forall|j: int|
-            0 <= j < rows.len() ==> #[trigger] before(rows, o, j + 1) == before(rows, o, j) + count(
+            #![trigger before(rows, o, j + 1)]
+            #![trigger before(rows, o, j)]
+            0 <= j < rows.len() ==> before(rows, o, j + 1) == before(rows, o, j) + count(
                 rows[j],
                 o,
             ),
@@ -619,6 +621,185 @@ pub proof fn lemma_expand_stops(w: World, p: means::Plan, at: Scope, stop: Stop)
         table(w, p, at) == Err::<Table, Stop>(stop),
 {
     expand_is(w, p, at);
+}
+
+/// What the example below is told: the column `list` spread as `elem`, the place in `place`; a row
+/// with every column missing goes, a row with an empty list stays, a map is one element.
+pub open spec fn example_opening(list: Text, elem: Text, place: Text) -> Opening {
+    Opening {
+        columns: seq![(list, elem)],
+        index: Some(place),
+        missing: DropKeep::Drop,
+        empty: DropKeep::Keep,
+        maps: Maps::One,
+    }
+}
+
+/// Three input rows.
+pub open spec fn example_rows(a: Tuple, b: Tuple, c: Tuple) -> Table {
+    seq![a, b, c]
+}
+
+/// Whether the place `k` of the rows that the first `n` rows give is a place of an input row
+/// other than `x`.
+pub open spec fn arises_but(rows: Table, o: Opening, n: int, k: int, x: int) -> bool {
+    exists|j: int, i: int| comes_from(rows, o, n, k, j, i) && j != x
+}
+
+/// The longest of one list is its length.
+proof fn lemma_longest_one(x: Seq<Value>)
+    ensures
+        longest(seq![x]) == x.len(),
+{
+    reveal_with_fuel(longest, 2);
+    assert(seq![x].drop_last() =~= Seq::<Seq<Value>>::empty());
+}
+
+/// An example that uses every statement above, so that none can be weakened unnoticed: three
+/// input rows, the first with the list `[1, 2]`, the second with no such column, the third with
+/// an empty list, give the two elements with their places, no row for the second and one row
+/// with no element for the third, each row of the node comes from the first or the third, and the
+/// events behind stay.
+proof fn lemma_example_expand(
+    w: World,
+    p: means::Plan,
+    at: Scope,
+    a: Tuple,
+    b: Tuple,
+    c: Tuple,
+    list: Text,
+    elem: Text,
+    place: Text,
+)
+    requires
+        elem != place,
+        p matches means::Plan::Expand { input, columns, index, missing, empty, maps } && table(
+            w,
+            *input,
+            at.part(0),
+        ) == Ok::<Table, Stop>(seq![a, b, c]) && columns == seq![(list, elem)] && index == Some(
+            place,
+        ) && (taken(w.env, missing) is Drop) && (taken(w.env, empty) is Keep) && (taken(
+            w.env,
+            maps,
+        ) is One),
+        cell(a, list) == Value::List(seq![Value::Int(1), Value::Int(2)]),
+        cell(b, list) is Missing,
+        cell(c, list) == Value::List(Seq::<Value>::empty()),
+    ensures
+        table(w, p, at) matches Ok(out) && {
+            &&& out.len() == 3
+            &&& value_at(out[0].row, elem) == Value::Int(1)
+            &&& value_at(out[0].row, place) == Value::Int(0)
+            &&& value_at(out[1].row, elem) == Value::Int(2)
+            &&& value_at(out[1].row, place) == Value::Int(1)
+            &&& value_at(out[2].row, elem) is Missing
+            &&& value_at(out[2].row, place) == Value::Int(0)
+            &&& out[0].behind == a.behind
+            &&& out[1].behind == a.behind
+            &&& out[2].behind == c.behind
+            &&& (in_order(a.row) ==> in_order(out[0].row) && in_order(out[1].row))
+            &&& forall|k: int|
+                0 <= k < 3 ==> #[trigger] arises_but(
+                    example_rows(a, b, c),
+                    example_opening(list, elem, place),
+                    3,
+                    k,
+                    1,
+                )
+        },
+{
+    let rows = example_rows(a, b, c);
+    let o = example_opening(list, elem, place);
+    lemma_expand_tells(w, p, at, rows);
+    if let means::Plan::Expand { input, columns, index, missing, empty, maps } = p {
+        assert(Opening {
+            columns,
+            index,
+            missing: taken(w.env, missing),
+            empty: taken(w.env, empty),
+            maps: taken(w.env, maps),
+        } == o);
+    }
+    let one_list = seq![Value::Int(1), Value::Int(2)];
+    assert(o.columns[0].0 == list && o.columns[0].1 == elem);
+    assert(lists_of(a, o) =~= seq![one_list]);
+    assert(lists_of(b, o) =~= seq![Seq::<Value>::empty()]);
+    assert(lists_of(c, o) =~= seq![Seq::<Value>::empty()]);
+    lemma_longest_one(one_list);
+    lemma_longest_one(Seq::<Value>::empty());
+    lemma_count(a, o);
+    lemma_count(b, o);
+    lemma_count(c, o);
+    assert(all_missing(b, o));
+    assert(!all_missing(c, o));
+    assert(count(a, o) == 2 && count(b, o) == 0 && count(c, o) == 1);
+    lemma_spread_at(rows, o);
+    assert(before(rows, o, 0) == 0);
+    assert(before(rows, o, 1) == 2);
+    assert(before(rows, o, 2) == 2);
+    assert(before(rows, o, 3) == 3);
+    assert(rows[0] == a && rows[1] == b && rows[2] == c);
+    assert(placed_at(rows, o, 0, 0));
+    assert(placed_at(rows, o, 0, 1));
+    assert(placed_at(rows, o, 2, 0));
+    let out = spread(rows, o);
+    assert(out.len() == 3);
+    lemma_row_is(a, o, 0);
+    lemma_row_is(a, o, 1);
+    lemma_row_is(c, o, 0);
+    assert(o.columns[0].1 == elem);
+    assert(o.index != Some(o.columns[0].1));
+    assert(value_at(row_at(a, o, 0).row, elem) == element_at(lists_of(a, o)[0], 0));
+    assert(value_at(row_at(a, o, 1).row, elem) == element_at(lists_of(a, o)[0], 1));
+    assert(value_at(row_at(c, o, 0).row, elem) == element_at(lists_of(c, o)[0], 0));
+    assert(value_at(row_at(a, o, 0).row, place) == Value::Int(0));
+    assert(value_at(row_at(a, o, 1).row, place) == Value::Int(1));
+    assert(value_at(row_at(c, o, 0).row, place) == Value::Int(0));
+    lemma_spread_whence(rows, o);
+    assert forall|k: int| 0 <= k < 3 implies #[trigger] arises_but(rows, o, 3, k, 1) by {
+        assert(from_one(rows, o, k));
+        let (j, i) = choose|j: int, i: int|
+            comes_from(rows, o, rows.len() as int, k, j, i) && out[k] == row_at(rows[j], o, i);
+        assert(comes_from(rows, o, 3, k, j, i) && j != 1);
+    }
+}
+
+/// An `expand` of no rows gives none.
+proof fn lemma_example_none(w: World, p: means::Plan, at: Scope)
+    requires
+        p matches means::Plan::Expand { input, .. } && table(w, *input, at.part(0)) == Ok::<
+            Table,
+            Stop,
+        >(Seq::<Tuple>::empty()),
+    ensures
+        table(w, p, at) == Ok::<Table, Stop>(Seq::<Tuple>::empty()),
+{
+    lemma_expand_tells(w, p, at, Seq::<Tuple>::empty());
+    if let means::Plan::Expand { input, columns, index, missing, empty, maps } = p {
+        lemma_spread_none(
+            Opening {
+                columns,
+                index,
+                missing: taken(w.env, missing),
+                empty: taken(w.env, empty),
+                maps: taken(w.env, maps),
+            },
+        );
+    }
+}
+
+/// An `expand` of an input that stops stops with it.
+proof fn lemma_example_stops(w: World, p: means::Plan, at: Scope, stop: Stop)
+    requires
+        p matches means::Plan::Expand { input, .. } && table(w, *input, at.part(0)) == Err::<
+            Table,
+            Stop,
+        >(stop),
+    ensures
+        table(w, p, at) == Err::<Table, Stop>(stop),
+{
+    lemma_expand_stops(w, p, at, stop);
 }
 
 } // verus!
