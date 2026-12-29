@@ -3124,7 +3124,7 @@ proof fn lemma_real_beside_ticks(q: Asked, a: Comes, b: Comes)
 {
 }
 
-/// `substring(s, true)`, which Kusto.Language refuses (KS134), may give
+/// `substring(s, true)`, which Kusto's analyser refuses (KS134), may give
 /// anything.
 proof fn lemma_substring_from_true(s: Text, f: Fate<Value>)
     ensures

@@ -11,6 +11,11 @@
 //! [`texts`] the operators on texts, [`calls`] the functions, [`times`] the
 //! calendar. `checks` proves what this says of measured cases.
 //!
+//! "Kusto's analyser 12.4.1" is Microsoft's library of KQL's parser and type
+//! checker, the one CI's oracle runs (`scripts/engine/oracles/kusto`): it says
+//! which queries it refuses and of what type an expression is, never a value.
+//! Where Kusto's engine refused a query, the emulator's answer is cited.
+//!
 //! # Known differences
 //!
 //! Where a module is known to differ from KQL and it is not being changed now,
@@ -272,7 +277,7 @@ pub(super) open spec fn type_of(q: Asked, e: Expr) -> Type
         | Says::Between(..) => Type::Bool,
         Says::Chain(first, rest) => chain_type(q, e, rest@.len()),
         // As measured (#5669, 28 December 2026), `-x` of an `int` that the
-        // query does not settle is a `long`; Kusto.Language 12.4.1 types `+x`
+        // query does not settle is a `long`; Kusto's analyser 12.4.1 types `+x`
         // alike: `long` of an `int` column, `int` of `int(5)`.
         Says::Minus(a) | Says::Plus(a) => if type_of(q, *a) == Type::Int && constant(
             q,
@@ -617,8 +622,8 @@ pub(super) open spec fn names_column(q: Asked, m: Expr) -> bool {
 /// members decide (a column, the first literal, a list or null) is how this
 /// reads those answers, not a measurement of each member;
 /// `checks::lemma_first_member_decides` and `lemma_in_a_dynamic_null` state it.
-/// Kusto.Language 12.4.1 accepts every one of them, so its analyser is no
-/// witness here.
+/// Kusto's analyser 12.4.1 accepts every one of them, so it is no witness
+/// here.
 pub(super) open spec fn refused_member(q: Asked, left: Type, m: Expr, first: bool) -> bool {
     let ty = type_of(q, m);
     ||| left == Type::Dyn && (whole_type(ty) || ty == Type::Guid) && (names_column(q, m) || (first
@@ -692,7 +697,7 @@ pub(super) open spec fn shaped(q: Asked, e: Expr) -> May
         } else if values::equality(op@) && type_of(q, *left) == Type::Dyn && type_of(q, *right)
             == Type::Dyn {
             // Kusto refuses it: the emulator, asked for #5669 (comment
-            // 8149406306, item 7, 28 December 2026). Kusto.Language 12.4.1
+            // 8149406306, item 7, 28 December 2026). Kusto's analyser 12.4.1
             // accepts `d == d`, so the refusal is the engine's.
             anything_said()
         } else {
@@ -770,7 +775,7 @@ pub(super) open spec fn shaped(q: Asked, e: Expr) -> May
                 ],
             );
             // Kusto refuses a `dynamic` bound: the emulator (#5669, comment
-            // 8149406306, item 7), and Kusto.Language 12.4.1 (KS141 of
+            // 8149406306, item 7), and Kusto's analyser 12.4.1 (KS141 of
             // `i between (d .. 5)` and `i between (1 .. d)`).
             if type_of(q, *low) == Type::Dyn || type_of(q, *high) == Type::Dyn {
                 anything_said()
