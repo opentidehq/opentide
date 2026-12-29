@@ -260,6 +260,14 @@ impl Merged {
         &&& self.ored == is_ored(whole)
         &&& forall|side: Expr| #[trigger] among(self.twice@, side) <==> is_twice(whole, side)
     }
+
+    /// Whether what says the same as this is looked for more than once.
+    pub(super) fn is_repeated(&self, side: &Expr) -> (r: bool)
+        ensures
+            forall|whole: Expr| #[trigger] self.is_of(whole) ==> r == is_twice(whole, *side),
+    {
+        is_one_of(self.twice.as_slice(), side)
+    }
 }
 
 proof fn lemma_not_merged(r: Merged, node: Expr)

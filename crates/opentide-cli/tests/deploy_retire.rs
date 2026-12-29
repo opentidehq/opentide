@@ -26,7 +26,7 @@ use opentide_cli::render::text::Colour;
 use opentide_connectors::Registry;
 use opentide_connectors::connector::{
     BoxFuture, DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest, Deployer,
-    Operation, Platform, TenantContext,
+    Operation, Platform, RenameCleanup, TenantContext,
 };
 
 const GONE: &str = "00000000-0000-4000-8113-000000000001";
@@ -280,6 +280,8 @@ struct Recorder {
     id: &'static str,
     answers: Mutex<Vec<Result<(), DeployError>>>,
     seen: Mutex<Vec<Seen>>,
+    /// The rename cleanup of each request, in the order of `seen`.
+    cleanups: Mutex<Vec<RenameCleanup>>,
     /// Each done delete says the tenant had no such rule (`RULE_GONE`).
     gone: bool,
 }
@@ -295,6 +297,7 @@ impl Deployer for Recorder {
             operation: request.operation,
             body: String::from_utf8_lossy(&request.body).into_owned(),
         });
+        (self.cleanups.lock().unwrap()).push(request.rename_cleanup.clone());
         let mut answers = self.answers.lock().unwrap();
         let next = if answers.is_empty() {
             Ok(())
@@ -347,6 +350,7 @@ fn recording(
         id: platform,
         answers: Mutex::new(answers),
         seen: Mutex::new(Vec::new()),
+        cleanups: Mutex::new(Vec::new()),
         gone,
     }));
     let mut registry = Registry::new();
@@ -1338,6 +1342,8 @@ fn pruned_across_tenants(
 struct Pruned {
     tenants: Vec<String>,
     deletes: usize,
+    /// The rename cleanup of each delete, in the order sent.
+    cleanups: Vec<RenameCleanup>,
     warnings: Vec<String>,
 }
 
@@ -1388,6 +1394,7 @@ fn pruned_beside(
     Pruned {
         tenants,
         deletes,
+        cleanups: recorder.cleanups.lock().unwrap().clone(),
         warnings: warnings(&sent),
     }
 }
@@ -2306,6 +2313,7 @@ fn a_rule_is_retired_from_the_tenants_its_file_no_longer_selects() {
     let elsewhere = sentinel_block("PRODUCTION");
     let other = (OTHER_ELASTIC, "");
     let manual = (OTHER_ELASTIC, "manual = true\n");
+    let only_other = elastic_block("PRODUCTION", "[other]");
     let gone = "other delete (deselected)";
     for (case, tenant, before, after, expected) in [
         (
@@ -2333,6 +2341,14 @@ fn a_rule_is_retired_from_the_tenants_its_file_no_longer_selects() {
             "the list of a manual tenant removed",
             manual,
             &named,
+            both.clone(),
+            &["lab upsert", gone],
+        ),
+        // The rule named it, so its removal from the list is the rule's.
+        (
+            "the only list of a manual tenant removed",
+            manual,
+            &only_other,
             both.clone(),
             &["lab upsert", gone],
         ),
@@ -3408,4 +3424,242 @@ fn a_record_that_cannot_forget_a_deleted_rule_fails_the_retirement() {
     );
     assert!(log.contains("deployment_state_write_failed"), "{log}");
     assert_eq!(sent.result.exit, ExitCode::Failure);
+}
+
+/// The variables of a GitLab merge request run whose diff starts at the commit
+/// before the last one of *ws* (an `--all` run of a workspace with no commit
+/// has none): a run that records inflight id records, for no change it names.
+fn merge_request(ws: Option<&Path>) -> Env {
+    let rev = |ws: &Path, spec: &str| {
+        let output = isolate::command(&mut std::process::Command::new("git"))
+            .args(["rev-parse", spec])
+            .current_dir(ws)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let base = ws.map_or_else(String::new, |ws| rev(ws, "HEAD~1"));
+    let head = ws.map_or_else(String::new, |ws| rev(ws, "HEAD"));
+    Env::from_pairs(
+        [
+            ("S1_API_TOKEN", "secret"),
+            ("HARFANGLAB_API_TOKEN", "secret"),
+            ("CI", "true"),
+            ("CI_PIPELINE_SOURCE", "merge_request_event"),
+            ("CI_MERGE_REQUEST_DIFF_BASE_SHA", base.trim()),
+            ("CI_COMMIT_SHA", head.trim()),
+        ]
+        .map(|(name, value)| (name.to_owned(), value.to_owned())),
+    )
+}
+
+/// A SentinelOne workspace of the tenants `lab` and `other`, whose shard binds
+/// `GONE` on `lab` alone, and whose inflight id record of `GONE` does not read.
+fn s1_unread_record() -> tempfile::TempDir {
+    let block = "  sentinel_one:\n    status: DESIGN\n";
+    let ws = workspace(
+        "sentinel_one",
+        S1_SETUP,
+        &[
+            ("gone.yaml", rule("Gone rule", GONE, block)),
+            ("kept.yaml", rule("Kept rule", KEPT, block)),
+        ],
+    );
+    other_tenant(ws.path(), "sentinel_one", S1_SETUP, "");
+    record(ws.path(), "sentinel_one", GONE, "52");
+    let folder = ws.path().join(".opentide/inflight/deployment");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join(format!("{GONE}.json")), "{ not a record\n").unwrap();
+    ws
+}
+
+/// What a retirement of `GONE` did on the tenants `lab` and `other` of
+/// *ws* with *args* in *env*: nothing was sent, and each tenant's row failed
+/// with the record that does not read, since what it binds is not known.
+fn refused_for_every_tenant(ws: &Path, args: &Args, env: &Env) {
+    let (registry, recorder) = recorder("sentinel_one", Vec::new());
+    let (sent, stderr) = deploy_in(ws, args, &registry, env);
+    assert!(
+        recorder.seen.lock().unwrap().is_empty(),
+        "{:?} {stderr}",
+        recorder.seen
+    );
+    for tenant in ["lab", "other"] {
+        let (status, reason) = outcome_of(&sent, tenant, GONE);
+        assert_eq!(status, "failed", "{tenant}: {stderr}");
+        assert!(
+            reason
+                .unwrap_or_default()
+                .contains("cannot be read as JSON"),
+            "{tenant}: {:?}",
+            sent.result
+        );
+    }
+}
+
+/// A rule whose file the commits deleted, and that no other file holds, has
+/// its inflight id record read in a merge request run: one that does not read
+/// refuses the rule on every tenant of the platform, not only the one its
+/// shard binds.
+#[test]
+fn a_deleted_rule_whose_record_does_not_read_is_refused_on_every_tenant() {
+    let ws = s1_unread_record();
+    deleted_in_last_commit(ws.path(), "gone.yaml");
+    let env = merge_request(Some(ws.path()));
+    refused_for_every_tenant(ws.path(), &release("sentinel_one", true), &env);
+}
+
+/// An `--all` run reads the record of a rule whose shard no file holds the
+/// same way.
+#[test]
+fn a_rule_of_a_shard_whose_record_does_not_read_is_refused_on_every_tenant() {
+    let ws = s1_unread_record();
+    std::fs::remove_file(ws.path().join("objects/rules/gone.yaml")).unwrap();
+    let env = merge_request(None);
+    let mut args = release("sentinel_one", true);
+    args.all = true;
+    refused_for_every_tenant(ws.path(), &args, &env);
+}
+
+/// #4794: a Splunk delete of production's saved search names the copy an open
+/// change staged under another name, so the cleanup of earlier names leaves
+/// it; the tenant no copy is staged on cleans every earlier name.
+#[test]
+fn a_splunk_delete_beside_a_staged_copy_names_the_copy_it_leaves() {
+    let query = "  splunk:\n    status: STATUS\n    query: index=main\n";
+    let record = format!(
+        "{{\"changes\": {{\"splunk\": {{\"production\": [{{\"number\": 42, \"platform\": \
+         \"github\", \"recorded_at\": \"2026-12-24T10:15:00+00:00\", \"url\": \
+         \"https://github.com/o/r/pull/42\", \"version\": 1}}]}}}}, \"object_uuid\": \"{GONE}\", \
+         \"platforms\": {{\"splunk\": {{\"production\": \"Renamed\"}}}}, \"schema\": \
+         \"inflight.deployment::1.0\"}}\n"
+    );
+    let run = pruned_beside(
+        ("splunk", SPLUNK_SETUP, query),
+        true,
+        "REMOVED",
+        Some(&record),
+    );
+    assert_eq!(run.tenants, ["lab", "production"], "{:?}", run.warnings);
+    assert_eq!(
+        run.cleanups,
+        [
+            RenameCleanup::All,
+            RenameCleanup::Except {
+                name: "Renamed".to_owned(),
+                holder: "https://github.com/o/r/pull/42".to_owned(),
+            },
+        ]
+    );
+    let alone = pruned_beside(("splunk", SPLUNK_SETUP, query), true, "REMOVED", None);
+    assert_eq!(alone.cleanups, [RenameCleanup::All, RenameCleanup::All]);
+}
+
+/// A deleted Splunk rule's saved search is a correlation search where the
+/// tenant it is retired from runs Enterprise Security, and not where another
+/// tenant does.
+#[test]
+fn a_deleted_splunk_rule_is_named_as_each_tenant_runs_enterprise_security() {
+    let block = "  splunk:\n    status: PRODUCTION\n    query: index=main\n";
+    let ws = workspace(
+        "splunk",
+        SPLUNK_SETUP,
+        &[("gone.yaml", rule("Gone search", GONE, block))],
+    );
+    let config = ws
+        .path()
+        .join(".opentide/configurations/platforms/splunk.toml");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    for name in ["es_a", "es_b"] {
+        text.push_str(&format!(
+            "\n[[tenants]]\nname = \"{name}\"\nstrategies = [\"RELEASE\"]\n[tenants.setup]\n\
+             {SPLUNK_SETUP}enterprise_security = true\n"
+        ));
+    }
+    std::fs::write(&config, text).unwrap();
+    deleted_in_last_commit(ws.path(), "gone.yaml");
+    let (registry, recorder) = recorder("splunk", Vec::new());
+    let (sent, stderr) = deploy(ws.path(), &release("splunk", true), &registry);
+    let mut names: Vec<String> = (recorder.seen.lock().unwrap().iter())
+        .map(|seen| seen.rule_id.clone())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        ["Gone search", "Gone search - Rule", "Gone search - Rule"],
+        "{stderr} {:?}",
+        sent.result
+    );
+}
+
+/// What a merge request run plans for a deleted HarfangLab Sigma rule whose
+/// inflight id record binds `lab` to *binding* for another change too; nothing
+/// is sent, since the run cannot persist state.
+fn harfanglab_plan(binding: &str) -> Vec<String> {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = harfanglab_tenant(&rt, &[]);
+    let ws = workspace(
+        "harfanglab",
+        &format!(
+            "url = \"{}\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\nyara_source_id = \
+             \"yara-src\"\nsigma_source_id = \"sigma-src\"\n",
+            server.uri()
+        ),
+        &[(
+            "gone.yaml",
+            rule(
+                "Gone Sigma",
+                GONE,
+                "  harfanglab:\n    status: STAGING\n    sigma:\n      logsource:\n        \
+                 category: process_creation\n        product: windows\n      selections:\n        \
+                 - name: selection\n          field: Image\n          value: cmd.exe\n      \
+                 condition: selection\n",
+            ),
+        )],
+    );
+    let folder = ws.path().join(".opentide/inflight/deployment");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join(format!("{GONE}.json")),
+        format!(
+            "{{\"changes\": {{\"harfanglab\": {{\"lab\": [{{\"number\": 42, \"platform\": \
+             \"gitlab\", \"recorded_at\": \"2026-12-24T10:15:00+00:00\", \"url\": \
+             \"https://gitlab.com/o/r/-/merge_requests/42\", \"version\": 1}}]}}}}, \
+             \"object_uuid\": \"{GONE}\", \"platforms\": {{\"harfanglab\": {{\"lab\": \
+             \"{binding}\"}}}}, \"schema\": \"inflight.deployment::1.0\"}}\n"
+        ),
+    )
+    .unwrap();
+    deleted_in_last_commit(ws.path(), "gone.yaml");
+    let env = merge_request(Some(ws.path()));
+    let (sent, text) = deploy_in(
+        ws.path(),
+        &release("harfanglab", true),
+        &opentide_connectors::builtin(),
+        &env,
+    );
+    let deletes = received(&rt, &server)
+        .into_iter()
+        .filter(|request| request.starts_with("DELETE"))
+        .count();
+    assert_eq!(deletes, 0, "{text}");
+    assert_ne!(sent.result.exit, ExitCode::Failure, "{text}");
+    let said = "binds it on harfanglab tenant \"lab\" for another pull or merge request";
+    assert!(
+        warnings(&sent).iter().any(|warning| warning.contains(said)),
+        "{:?}",
+        warnings(&sent)
+    );
+    planned(&sent)
+}
+
+/// A HarfangLab rule whose record binding another change holds too is not
+/// this run's to retire. When the binding is the rule's own UUID, the address
+/// of a Sigma rule, nothing is planned. When it is a YARA file's id, the file
+/// stays and the Sigma rule the deleted block wrote, at its UUID, is planned.
+#[test]
+fn a_harfanglab_binding_another_change_holds_leaves_what_it_binds() {
+    assert_eq!(harfanglab_plan(GONE), [] as [String; 0]);
+    assert_eq!(harfanglab_plan("41"), ["lab delete"]);
 }
