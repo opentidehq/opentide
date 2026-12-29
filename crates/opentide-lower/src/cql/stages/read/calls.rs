@@ -544,6 +544,14 @@ pub open spec fn assign_says(
     ||| is_box(stage)
 }
 
+/// A fuel that is tried for a call or an assignment. It is true: it is the trigger of
+/// the two `exists` below, a function that is not in the decreasing group, so that a
+/// proof can pick the fuel it knows (Verus triggers a quantifier on a call of the group
+/// only at the group's own fuel, which no proof can name).
+pub open spec fn fuel_tried(fuel: nat, query: Text, depth: nat) -> bool {
+    true
+}
+
 /// A call as a stage.
 pub open spec fn run_means(
     query: Text,
@@ -555,7 +563,8 @@ pub open spec fn run_means(
 ) -> bool
     decreases room(depth), 5nat, 0nat, 0nat,
 {
-    exists|fuel: nat| #[trigger] run_says(fuel, query, before, call, depth, stage, after)
+    exists|fuel: nat| #[trigger]
+        fuel_tried(fuel, query, depth) && run_says(fuel, query, before, call, depth, stage, after)
 }
 
 /// `field := value` as a stage.
@@ -569,7 +578,8 @@ pub open spec fn assign_means(
 ) -> bool
     decreases room(depth), 5nat, 0nat, 0nat,
 {
-    exists|fuel: nat| #[trigger] assign_says(fuel, query, before, a, depth, stage, after)
+    exists|fuel: nat| #[trigger]
+        fuel_tried(fuel, query, depth) && assign_says(fuel, query, before, a, depth, stage, after)
 }
 
 /// `f()`, or `field =~ f()`, as a stage.
