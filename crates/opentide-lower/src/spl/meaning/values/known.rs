@@ -91,6 +91,8 @@ pub(in crate::spl) open spec fn done(of: plain::Expr) -> bool
 
 // ---- The leaves
 /// A condition's value, or nothing, is held by any column of one value.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_bool_held(v: Value)
     requires
         v is Bool || v is Missing,
@@ -101,6 +103,8 @@ proof fn lemma_bool_held(v: Value)
 }
 
 /// What a field holds is what is known of it.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_field_held(on: On, name: Text)
     requires
         laid_out(on),
@@ -127,6 +131,8 @@ proof fn lemma_field_held(on: On, name: Text)
 
 /// Splunk's own answer, as a box gives it, is held by a column of which nothing is
 /// known.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_answer_held(e: Env, name: Text, args: Seq<Value>)
     requires
         answers_as_splunk(e),
@@ -168,6 +174,8 @@ proof fn lemma_answer_held(e: Env, name: Text, args: Seq<Value>)
 }
 
 /// A box that is no condition gives what Splunk answers.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_boxed_held(on: On, name: Text, args: Seq<Value>)
     requires
         answers_as_splunk(on.env),
@@ -178,6 +186,8 @@ proof fn lemma_boxed_held(on: On, name: Text, args: Seq<Value>)
 }
 
 /// A number that is written is a number, or nothing.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_written_number(s: Text)
     ensures
         read_number(s) matches Some(v) ==> v is Int || v is Real,
@@ -185,6 +195,8 @@ proof fn lemma_written_number(s: Text)
 }
 
 /// A comparison gives true, false or nothing.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_compared(sign: plain::Sign, a: Made, b: Made)
     ensures
         compared(sign, a, b) is Bool || compared(sign, a, b) is Missing,
@@ -192,6 +204,8 @@ proof fn lemma_compared(sign: plain::Sign, a: Made, b: Made)
 }
 
 /// A number times -1 is a number, or nothing.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_negated(a: Made)
     ensures
         can_hold(column(Kind::Num, false), negated(a).v),
@@ -210,6 +224,8 @@ proof fn lemma_negated(a: Made)
 }
 
 /// A comparison.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_holds_compare(on: On, of: plain::Expr)
     requires
         of.says is Compare,
@@ -245,6 +261,8 @@ proof fn lemma_holds_compare(on: On, of: plain::Expr)
 }
 
 /// `-a`: a number, or nothing.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_holds_minus(on: On, of: plain::Expr)
     requires
         of.says is Minus,
@@ -272,6 +290,8 @@ proof fn lemma_holds_minus(on: On, of: plain::Expr)
 }
 
 /// A field, by its name.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_holds_field(on: On, of: plain::Expr)
     requires
         laid_out(on),
@@ -304,6 +324,8 @@ proof fn lemma_holds_field(on: On, of: plain::Expr)
 }
 
 /// What is written.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_holds_written(on: On, of: plain::Expr)
     requires
         of.says is Number || of.says is Text,
@@ -334,6 +356,8 @@ proof fn lemma_holds_written(on: On, of: plain::Expr)
 }
 
 /// A box of what no module says: what Splunk answers.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_holds_box(on: On, of: plain::Expr)
     requires
         answers_as_splunk(on.env),
@@ -370,6 +394,8 @@ proof fn lemma_holds_box(on: On, of: plain::Expr)
 }
 
 /// `+a` is `a`.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_plus(on: On, of: plain::Expr, a: plain::Expr)
     requires
         of.says matches plain::Says::Plus(x) && *x == a,
@@ -387,6 +413,8 @@ proof fn lemma_plus(on: On, of: plain::Expr, a: plain::Expr)
 /// What is known of an expression holds what it gives, in every row whose columns
 /// hold what is known of them, where Splunk takes the expression and its own answers
 /// are values Splunk has.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 pub(in crate::spl) proof fn lemma_known_holds(on: On, of: plain::Expr)
     requires
         laid_out(on),
@@ -417,6 +445,8 @@ pub(in crate::spl) proof fn lemma_known_holds(on: On, of: plain::Expr)
 
 /// Some environment has both what `admits` asks of every module and Splunk's answers,
 /// so the theorem above is not of no environment.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 pub proof fn lemma_splunk_answers_admitted(m: opentide_semantics::module::Module)
     ensures
         exists|e: Env| opentide_semantics::formed::admits(m, e) && #[trigger] answers_as_splunk(e),
