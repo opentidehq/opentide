@@ -50,6 +50,8 @@ pub proof fn lemma_dressed(j: formal::Json, of: formal::Json, p: means::Predicat
 
 /// Nor does who wrote it say anything of it: a predicate read with that is read
 /// without.
+// Its own query: a new module of the crate (`cql::texts::java`) tips it past its limit in the shared one.
+#[verifier::spinoff_prover]
 pub proof fn lemma_marked(j: formal::Json, of: formal::Json, who: formal::Json, p: means::Predicate)
     requires
         put_in(of, "from"@, who, j),

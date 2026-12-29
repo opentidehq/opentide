@@ -1546,6 +1546,8 @@ impl Lower<'_, '_> {
     }
 
     /// `get(list, index)`: a computed index is a whole number, its fraction cut.
+    // Its own query: a new module of the crate (`cql::texts::java`) tips it past its limit in the shared one.
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     #[verus_spec(r =>
         requires
             terms@.len() == args@.len(),
