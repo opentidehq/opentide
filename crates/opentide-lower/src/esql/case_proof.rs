@@ -16,10 +16,11 @@ use super::expr_proof::lemma_steady_under;
 use super::fits::{
     agrees_case_types, agrees_chain, agrees_chain_types, agrees_range, calls, cols_of, covered,
     everywhere, fits, gives_call, gives_expr, said_of, shaped, steady, truth_of, typed,
-    whole_literal, worth_of, written_only,
+    whole_literal, with_type, worth_of, written_only,
 };
 use super::meaning::{self, Asked};
 use super::value::{Ty, Val};
+use super::widened::{scalar_number, widened_of};
 use crate::form::{Predicate, Term, Value as _};
 use crate::made::{cases_say, plainly, says_term};
 use crate::told::exact::{may_be, only};
@@ -70,22 +71,49 @@ pub(super) open spec fn first_known(types: Seq<Ty>) -> Ty
     }
 }
 
-/// The values of a `CASE` are all of one type, or null.
+/// Whether Elasticsearch accepts a value of type `t` beside a first value that
+/// is not null and has type `first`: another of the same type, as long as the
+/// mapping says it (`Unknown` is no type to compare); or a number of a narrower
+/// type, which it casts to the first (`ImplicitCasting` of `Analyzer.java`:
+/// `integer` to `long`, and both to `double`). `keyword` and `text` are one
+/// type to it, as to [`Ty`]. [`Ty`] joins `long` and `unsigned_long`, so this
+/// takes a few that Elasticsearch refuses, which leaves nothing accepted out.
+pub(super) open spec fn fits_into(first: Ty, t: Ty) -> bool {
+    t is Null || (t == first && !(first is Unknown)) || (first is Long && t is Int) || (
+    first is Double && (t is Int || t is Long))
+}
+
+/// The values of a `CASE` are those that Elasticsearch accepts after the first
+/// that is not null ([`fits_into`]).
+#[verifier::opaque]
 pub(super) open spec fn agreed(cols: meaning::Columns, args: Seq<Expr>) -> bool {
     forall|i: int|
-        0 <= i < args.len() ==> (#[trigger] vals(cols, args)[i]) is Null || vals(cols, args)[i]
-            == first_known(vals(cols, args))
+        0 <= i < args.len() ==> fits_into(
+            first_known(vals(cols, args)),
+            #[trigger] vals(cols, args)[i],
+        )
 }
 
 /// What Elasticsearch takes of a `CASE` that the lowering reads as `meaning`
 /// does: two arguments or more, none of them `*` or a map of options, and
-/// values of one type, or null.
+/// values that it accepts beside the first ([`agreed`]).
 pub(super) open spec fn agrees_case(cols: meaning::Columns, of: Expr) -> bool {
     of.says matches Says::Call(c) ==> (c.name@ == "case"@ ==> {
         &&& c.args@.len() > 1
         &&& forall|i: int| 0 <= i < c.args@.len() ==> !written_only(#[trigger] c.args@[i])
         &&& agreed(cols, c.args@)
     })
+}
+
+/// A `CASE` that gives `double` takes the values that are numbers, or none, and
+/// no list: the lowering reads a list too (`widened`), which the proof does not.
+/// Measured on 9.5.6: `CASE(c, 1.5, [1, 2])` is `[1.5, [1.0, 2.0]]`.
+pub(super) open spec fn agrees_case_values(q: Asked, of: Expr) -> bool {
+    of.says matches Says::Call(c) ==> (c.name@ == "case"@ && meaning::type_of(q.cols, of) is Double
+        ==> forall|i: int|
+        0 <= i < c.args@.len() && is_value_at(i, c.args@.len() as int) ==> scalar_number(
+            meaning::value(q, #[trigger] c.args@[i]),
+        ))
 }
 
 /// A first known type does not change where null follows.
@@ -125,6 +153,22 @@ proof fn lemma_first_known_filter(types: Seq<Ty>, p: spec_fn(Ty) -> bool)
         }
     } else {
         reveal_with_fuel(Seq::<Ty>::filter, 1);
+    }
+}
+
+/// A first known type that is not null stays as more types follow.
+proof fn lemma_first_known_stable(types: Seq<Ty>, k: int, m: int)
+    requires
+        0 <= k <= m <= types.len(),
+        !(first_known(types.take(k)) is Null),
+    ensures
+        first_known(types.take(m)) == first_known(types.take(k)),
+    decreases m - k,
+{
+    if m > k {
+        lemma_first_known_stable(types, k, m - 1);
+        assert(types.take(m) =~= types.take(m - 1).push(types[m - 1]));
+        lemma_first_known_push(types.take(m - 1), types[m - 1]);
     }
 }
 
@@ -243,6 +287,7 @@ pub(super) proof fn lemma_type_step(
         from is Null ==> to == next,
         next is Null ==> to == from,
         from == next ==> to == from,
+        !(from is Null) && !(next is Null) ==> to == from || to == with_type(from, next),
     ensures
         to == first_known(vals(cols, args).take(i + 2)),
         to is Null || to == first_known(vals(cols, args)),
@@ -254,7 +299,12 @@ pub(super) proof fn lemma_type_step(
     assert(v.take(i + 2) =~= v.take(i).push(v[i]).push(v[i + 1]));
     lemma_first_known_push(v.take(i), v[i]);
     lemma_first_known_push(v.take(i).push(v[i]), v[i + 1]);
-    assert(v[i + 1] is Null || v[i + 1] == first_known(v));
+    reveal(agreed);
+    assert(fits_into(first_known(v), v[i + 1]));
+    if !(to is Null) {
+        lemma_first_known_stable(v, i + 2, n);
+        assert(v.take(n) =~= v);
+    }
 }
 
 /// The same for the last argument, which a `CASE` of an odd number of arguments
@@ -275,6 +325,7 @@ pub(super) proof fn lemma_type_last(
         from is Null ==> to == next,
         next is Null ==> to == from,
         from == next ==> to == from,
+        !(from is Null) && !(next is Null) ==> to == from || to == with_type(from, next),
     ensures
         to == first_known(vals(cols, args)),
 {
@@ -283,7 +334,8 @@ pub(super) proof fn lemma_type_last(
     assert(v.take(n) =~= v);
     assert(v.take(n) =~= v.take(n - 1).push(v[n - 1]));
     lemma_first_known_push(v.take(n - 1), v[n - 1]);
-    assert(v[n - 1] is Null || v[n - 1] == first_known(v));
+    reveal(agreed);
+    assert(fits_into(first_known(v), v[n - 1]));
 }
 
 /// The type of what is built at the end of a `CASE` of an even number of
@@ -325,12 +377,41 @@ pub(super) proof fn lemma_case_pushed(
         ty is Null ==> next == then.ty,
         then.ty is Null ==> next == ty,
         ty == then.ty ==> next == ty,
+        !(ty is Null) && !(then.ty is Null) ==> next == ty || next == with_type(ty, then.ty),
     ensures
         built(l, args, stands, cases.push((when, then.term)), thens.push(then)),
         lined(l, args) && agreed(cols_of(l.env), args) ==> {
             &&& next == first_known(vals(cols_of(l.env), args).take(i + 2))
             &&& (next is Null || next == first_known(vals(cols_of(l.env), args)))
         },
+{
+    lemma_pushed_built(l, args, stands, cases, thens, when, then, i);
+    if lined(l, args) && agreed(cols_of(l.env), args) {
+        lemma_pushed_type(l, args, stands, then, ty, next, i);
+    }
+}
+
+/// What is built after a case more.
+#[verifier::spinoff_prover]
+proof fn lemma_pushed_built(
+    l: Lower<'_>,
+    args: Seq<Expr>,
+    stands: Stands,
+    cases: Seq<(Predicate, Term)>,
+    thens: Seq<Val>,
+    when: Predicate,
+    then: Val,
+    i: int,
+)
+    requires
+        i == 2 * cases.len(),
+        i + 1 < args.len(),
+        thens.len() == cases.len(),
+        built(l, args, stands, cases, thens),
+        truth_of(l, when, args[i], cleared(stands)),
+        gives_expr(l, then, args[i + 1], stands),
+    ensures
+        built(l, args, stands, cases.push((when, then.term)), thens.push(then)),
 {
     reveal(built);
     let more = cases.push((when, then.term));
@@ -347,15 +428,43 @@ pub(super) proof fn lemma_case_pushed(
             assert(k == i / 2);
         }
     }
-    if lined(l, args) && agreed(cols_of(l.env), args) {
-        let cols = cols_of(l.env);
-        assert(typed(cols, args[i + 1]));
-        assert(shaped(cols, then, args[i + 1]));
-        assert(then.ty == vals(cols, args)[i + 1]) by {
-            assert(is_value_at(i + 1, args.len() as int));
-        }
-        lemma_type_step(cols, args, i, ty, then.ty, next);
+}
+
+/// The type after a case more.
+#[verifier::spinoff_prover]
+proof fn lemma_pushed_type(
+    l: Lower<'_>,
+    args: Seq<Expr>,
+    stands: Stands,
+    then: Val,
+    ty: Ty,
+    next: Ty,
+    i: int,
+)
+    requires
+        0 <= i,
+        i % 2 == 0,
+        i + 1 < args.len(),
+        gives_expr(l, then, args[i + 1], stands),
+        lined(l, args),
+        agreed(cols_of(l.env), args),
+        ty == first_known(vals(cols_of(l.env), args).take(i)),
+        ty is Null || ty == first_known(vals(cols_of(l.env), args)),
+        ty is Null ==> next == then.ty,
+        then.ty is Null ==> next == ty,
+        ty == then.ty ==> next == ty,
+        !(ty is Null) && !(then.ty is Null) ==> next == ty || next == with_type(ty, then.ty),
+    ensures
+        next == first_known(vals(cols_of(l.env), args).take(i + 2)),
+        next is Null || next == first_known(vals(cols_of(l.env), args)),
+{
+    let cols = cols_of(l.env);
+    assert(typed(cols, args[i + 1]));
+    assert(shaped(cols, then, args[i + 1]));
+    assert(then.ty == vals(cols, args)[i + 1]) by {
+        assert(is_value_at(i + 1, args.len() as int));
     }
+    lemma_type_step(cols, args, i, ty, then.ty, next);
 }
 
 /// The last argument, which a `CASE` of an odd number of arguments has for its
@@ -383,6 +492,7 @@ pub(super) proof fn lemma_case_ends(
         ty is Null ==> next == rest.ty,
         rest.ty is Null ==> next == ty,
         ty == rest.ty ==> next == ty,
+        !(ty is Null) && !(rest.ty is Null) ==> next == ty || next == with_type(ty, rest.ty),
     ensures
         args.len() % 2 == 1,
         i == args.len() - 1,
@@ -428,6 +538,90 @@ pub(super) proof fn lemma_case_even(
     }
 }
 
+// What is widened ------------------------------------------------------------------------
+/// Whether the cases made of `base`, each term widened where `wide`, are those
+/// that `made` has: the same conditions.
+#[verifier::opaque]
+pub(super) open spec fn widened_cases(
+    base: Seq<(Predicate, Term)>,
+    made: Seq<(Predicate, Term)>,
+    wide: bool,
+) -> bool {
+    &&& base.len() == made.len()
+    &&& forall|k: int|
+        0 <= k < base.len() ==> {
+            &&& (#[trigger] made[k]).0 == base[k].0
+            &&& wide ==> widened_of(base[k].1, made[k].1)
+            &&& !wide ==> made[k].1 == base[k].1
+        }
+}
+
+/// What `widened_cases` says of one case.
+pub(super) proof fn lemma_widened_at(
+    base: Seq<(Predicate, Term)>,
+    made: Seq<(Predicate, Term)>,
+    wide: bool,
+    k: int,
+)
+    requires
+        widened_cases(base, made, wide),
+        0 <= k < base.len(),
+    ensures
+        made[k].0 == base[k].0,
+        wide ==> widened_of(base[k].1, made[k].1),
+        !wide ==> made[k].1 == base[k].1,
+{
+    reveal(widened_cases);
+}
+
+/// Cases that are not widened are the cases.
+pub(super) proof fn lemma_widened_same(base: Seq<(Predicate, Term)>)
+    ensures
+        widened_cases(base, base, false),
+{
+    reveal(widened_cases);
+}
+
+/// What a value is in the type of a `CASE` is no list where it is none.
+proof fn lemma_case_value_not_list(t: Ty, v: Value)
+    requires
+        !(v is List),
+    ensures
+        !(meaning::case_value(t, v) is List),
+{
+}
+
+/// A value of a `CASE` that stays as the term of its argument, or is that term
+/// widened, is worth what it is in the type of the `CASE`.
+proof fn lemma_branch_worth(
+    w: World,
+    at: Scope,
+    base: Term,
+    made: Term,
+    wide: bool,
+    ty: Ty,
+    v: Value,
+)
+    requires
+        wide == (ty is Double),
+        stays_worth(w, base, at, v),
+        wide ==> widened_of(base, made) && scalar_number(v),
+        !wide ==> made == base,
+    ensures
+        stays_worth(w, made, at, meaning::case_value(ty, v)),
+{
+    if wide {
+        assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(
+            w,
+            made,
+            here,
+            meaning::case_value(ty, v),
+        ) by {
+            assert(worth(w, base, here, v));
+        }
+    }
+}
+
 // What is chosen -------------------------------------------------------------------------
 /// The cases from `k` on, by what their conditions and values are for a
 /// question, choose what `meaning` gives from the argument at `2 k`.
@@ -447,9 +641,21 @@ proof fn lemma_chooses(
         may.len() == args.len() / 2,
         forall|j: int|
             0 <= j < may.len() ==> (#[trigger] may[j]).0 == only(meaning::holds(q, args[2 * j]))
-                && may[j].1 == just(meaning::value(q, args[2 * j + 1])),
+                && may[j].1 == just(
+                meaning::case_value(
+                    meaning::type_of(q.cols, of),
+                    meaning::value(q, args[2 * j + 1]),
+                ),
+            ),
         other == if args.len() % 2 == 1 {
-            Some(just(meaning::value(q, args[args.len() - 1])))
+            Some(
+                just(
+                    meaning::case_value(
+                        meaning::type_of(q.cols, of),
+                        meaning::value(q, args[args.len() - 1]),
+                    ),
+                ),
+            )
         } else {
             None
         },
@@ -480,8 +686,8 @@ proof fn lemma_chooses(
     }
 }
 
-/// The argument of a call is covered and steady where the call is, and none is
-/// `*` or a map.
+/// The argument of a call is covered and steady where the call is, none is `*`
+/// or a map, and the values are numbers where the call gives `double`.
 #[verifier::spinoff_prover]
 proof fn lemma_part(q: Asked, stands: Stands, of: Expr, c: Call, i: int)
     requires
@@ -494,12 +700,15 @@ proof fn lemma_part(q: Asked, stands: Stands, of: Expr, c: Call, i: int)
         covered(q, stands.choosing, c.args@[i]),
         steady(q, stands, c.args@[i]),
         !written_only(c.args@[i]),
+        is_value_at(i, c.args@.len() as int) && meaning::type_of(q.cols, of) is Double
+            ==> scalar_number(meaning::value(q, c.args@[i])),
 {
     hide(agrees_chain_types);
     hide(agrees_chain);
     hide(agrees_range);
     reveal_with_fuel(everywhere, 2);
     assert(agrees_case_types(q.cols, of));
+    assert(agrees_case_values(q, of));
 }
 
 /// What a condition says in a value is what it holds.
@@ -563,14 +772,17 @@ proof fn lemma_then_worth(
 }
 
 /// What one case of a `CASE` is worth in one place, for one question: its
-/// condition says what it holds, and its value is what it is.
+/// condition says what it holds, and its value is what it is in the type of the
+/// `CASE`.
 #[verifier::spinoff_prover]
 proof fn lemma_case_at(
     l: Lower<'_>,
     args: Seq<Expr>,
     stands: Stands,
     cases: Seq<(Predicate, Term)>,
+    made: Seq<(Predicate, Term)>,
     thens: Seq<Val>,
+    wide: bool,
     of: Expr,
     q: Asked,
     w: World,
@@ -579,16 +791,23 @@ proof fn lemma_case_at(
 )
     requires
         built(l, args, stands, cases, thens),
+        widened_cases(cases, made, wide),
         0 <= k < cases.len(),
         cases.len() == thens.len(),
         2 * k + 1 < args.len(),
+        wide == (meaning::type_of(q.cols, of) is Double),
         calls(of, "case"@, args),
         fits(l, q, w, at),
         covered(q, stands.choosing, of),
         steady(q, stands, of),
     ensures
-        stays_truth(w, cases[k].0, at, meaning::holds(q, args[2 * k])),
-        stays_worth(w, cases[k].1, at, meaning::value(q, args[2 * k + 1])),
+        stays_truth(w, made[k].0, at, meaning::holds(q, args[2 * k])),
+        stays_worth(
+            w,
+            made[k].1,
+            at,
+            meaning::case_value(meaning::type_of(q.cols, of), meaning::value(q, args[2 * k + 1])),
+        ),
         thens[k].one ==> !(meaning::value(q, args[2 * k + 1]) is List),
 {
     hide(covered);
@@ -599,10 +818,21 @@ proof fn lemma_case_at(
         _ => arbitrary(),
     };
     lemma_built_at(l, args, stands, cases, thens, k);
+    lemma_widened_at(cases, made, wide, k);
     lemma_part(q, stands, of, c, 2 * k);
     lemma_cond_truth(l, cases[k].0, args[2 * k], stands, q, w, at);
     lemma_part(q, stands, of, c, 2 * k + 1);
     lemma_then_worth(l, thens[k], args[2 * k + 1], stands, q, w, at);
+    assert(is_value_at(2 * k + 1, args.len() as int));
+    lemma_branch_worth(
+        w,
+        at,
+        cases[k].1,
+        made[k].1,
+        wide,
+        meaning::type_of(q.cols, of),
+        meaning::value(q, args[2 * k + 1]),
+    );
 }
 
 /// The same of the last argument, which is the value where no condition holds.
@@ -612,6 +842,8 @@ proof fn lemma_case_else(
     args: Seq<Expr>,
     stands: Stands,
     v: Val,
+    made: Term,
+    wide: bool,
     of: Expr,
     q: Asked,
     w: World,
@@ -620,12 +852,23 @@ proof fn lemma_case_else(
     requires
         args.len() > 1,
         gives_expr(l, v, args[args.len() - 1], stands),
+        wide == (meaning::type_of(q.cols, of) is Double),
+        wide ==> widened_of(v.term, made),
+        !wide ==> made == v.term,
         calls(of, "case"@, args),
         fits(l, q, w, at),
         covered(q, stands.choosing, of),
         steady(q, stands, of),
     ensures
-        stays_worth(w, v.term, at, meaning::value(q, args[args.len() - 1])),
+        stays_worth(
+            w,
+            made,
+            at,
+            meaning::case_value(
+                meaning::type_of(q.cols, of),
+                meaning::value(q, args[args.len() - 1]),
+            ),
+        ),
         v.one ==> !(meaning::value(q, args[args.len() - 1]) is List),
 {
     hide(covered);
@@ -637,14 +880,24 @@ proof fn lemma_case_else(
     };
     lemma_part(q, stands, of, c, args.len() - 1);
     lemma_then_worth(l, v, args[args.len() - 1], stands, q, w, at);
+    assert(is_value_at(args.len() - 1, args.len() as int));
+    lemma_branch_worth(
+        w,
+        at,
+        v.term,
+        made,
+        wide,
+        meaning::type_of(q.cols, of),
+        meaning::value(q, args[args.len() - 1]),
+    );
 }
 
 /// What a `CASE` is worth in one place, by what its cases are worth.
 #[verifier::spinoff_prover]
 proof fn lemma_case_chosen(
     args: Seq<Expr>,
-    cases: Seq<(Predicate, Term)>,
-    last: Option<Val>,
+    made: Seq<(Predicate, Term)>,
+    last: Option<Term>,
     r: Val,
     of: Expr,
     q: Asked,
@@ -653,47 +906,58 @@ proof fn lemma_case_chosen(
 )
     requires
         args.len() > 1,
-        cases.len() == args.len() / 2,
+        made.len() == args.len() / 2,
         (args.len() % 2 == 1) == (last is Some),
         forall|x: means::Term| #[trigger]
             says_term(r.term.formal(), x) ==> (x matches means::Term::Choose(ps, other)
-                && cases_say(cases, ps) && match (last, other) {
-                (Some(v), Some(y)) => says_term(v.term.formal(), *y),
+                && cases_say(made, ps) && match (last, other) {
+                (Some(t), Some(y)) => says_term(t.formal(), *y),
                 (None, None) => true,
                 _ => false,
             }),
         calls(of, "case"@, args),
         forall|k: int|
-            0 <= k < cases.len() ==> #[trigger] stays_truth(
+            0 <= k < made.len() ==> #[trigger] stays_truth(
                 w,
-                cases[k].0,
+                made[k].0,
                 at,
                 meaning::holds(q, args[2 * k]),
             ),
         forall|k: int|
-            0 <= k < cases.len() ==> #[trigger] stays_worth(
+            0 <= k < made.len() ==> #[trigger] stays_worth(
                 w,
-                cases[k].1,
+                made[k].1,
                 at,
-                meaning::value(q, args[2 * k + 1]),
+                meaning::case_value(
+                    meaning::type_of(q.cols, of),
+                    meaning::value(q, args[2 * k + 1]),
+                ),
             ),
-        last matches Some(v) ==> stays_worth(
+        last matches Some(t) ==> stays_worth(
             w,
-            v.term,
+            t,
             at,
-            meaning::value(q, args[args.len() - 1]),
+            meaning::case_value(
+                meaning::type_of(q.cols, of),
+                meaning::value(q, args[args.len() - 1]),
+            ),
         ),
     ensures
         stays_worth(w, r.term, at, meaning::value(q, of)),
 {
-    let m = cases.len();
+    let m = made.len();
     let n = args.len();
+    let ty = meaning::type_of(q.cols, of);
     let may = Seq::new(
         m,
-        |k: int| (only(meaning::holds(q, args[2 * k])), just(meaning::value(q, args[2 * k + 1]))),
+        |k: int|
+            (
+                only(meaning::holds(q, args[2 * k])),
+                just(meaning::case_value(ty, meaning::value(q, args[2 * k + 1]))),
+            ),
     );
     let other: Option<Comes> = if n % 2 == 1 {
-        Some(just(meaning::value(q, args[n - 1])))
+        Some(just(meaning::case_value(ty, meaning::value(q, args[n - 1]))))
     } else {
         None
     };
@@ -704,28 +968,37 @@ proof fn lemma_case_chosen(
         here,
         picked,
     ) by {
-        assert forall|k: int| 0 <= k < m implies may_be(w, (#[trigger] cases[k]).0, here, may[k].0)
-            && worth_any(w, cases[k].1, here, may[k].1) by {
-            assert(stays_truth(w, cases[k].0, at, meaning::holds(q, args[2 * k])));
-            assert(stays_worth(w, cases[k].1, at, meaning::value(q, args[2 * k + 1])));
-            lemma_worth_just(w, cases[k].1, here, meaning::value(q, args[2 * k + 1]));
+        assert forall|k: int| 0 <= k < m implies may_be(w, (#[trigger] made[k]).0, here, may[k].0)
+            && worth_any(w, made[k].1, here, may[k].1) by {
+            assert(stays_truth(w, made[k].0, at, meaning::holds(q, args[2 * k])));
+            assert(stays_worth(
+                w,
+                made[k].1,
+                at,
+                meaning::case_value(ty, meaning::value(q, args[2 * k + 1])),
+            ));
+            lemma_worth_just(
+                w,
+                made[k].1,
+                here,
+                meaning::case_value(ty, meaning::value(q, args[2 * k + 1])),
+            );
         }
         if last is Some {
-            assert(stays_worth(w, last->0.term, at, meaning::value(q, args[n - 1])));
-            lemma_worth_just(w, last->0.term, here, meaning::value(q, args[n - 1]));
+            assert(stays_worth(
+                w,
+                last->0,
+                at,
+                meaning::case_value(ty, meaning::value(q, args[n - 1])),
+            ));
+            lemma_worth_just(
+                w,
+                last->0,
+                here,
+                meaning::case_value(ty, meaning::value(q, args[n - 1])),
+            );
         }
-        lemma_choose_worth_any(
-            w,
-            r.term,
-            cases,
-            match last {
-                Some(v) => Some(v.term),
-                None => None,
-            },
-            here,
-            may,
-            other,
-        );
+        lemma_choose_worth_any(w, r.term, made, last, here, may, other);
         assert forall|f: Fate<Value>| #[trigger] chosen(may, other)(f) implies just(picked)(f) by {
             assert(chosen(may, other)(f) == chooses(may, other, f));
             assert(may.skip(0) =~= may);
@@ -769,10 +1042,57 @@ proof fn lemma_not_list(
     meaning::lemma_case_step(q, of, args, 2 * k);
     if k < thens.len() {
         assert(thens[k as int].one);
+        lemma_case_value_not_list(
+            meaning::type_of(q.cols, of),
+            meaning::value(q, args[2 * k as int + 1]),
+        );
         if !(meaning::holds(q, args[2 * k as int]) is True) {
             lemma_not_list(q, of, args, thens, last, k + 1);
         }
+    } else if args.len() % 2 == 1 {
+        lemma_case_value_not_list(
+            meaning::type_of(q.cols, of),
+            meaning::value(q, args[args.len() - 1]),
+        );
     }
+}
+
+/// What the arguments and the question say of a `CASE` that is covered.
+#[verifier::spinoff_prover]
+proof fn lemma_lined(
+    l: Lower<'_>,
+    args: Seq<Expr>,
+    stands: Stands,
+    of: Expr,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        calls(of, "case"@, args),
+        fits(l, q, w, at),
+        covered(q, stands.choosing, of),
+        steady(q, stands, of),
+    ensures
+        lined(l, args),
+        agreed(cols_of(l.env), args),
+        q.cols == cols_of(l.env),
+{
+    hide(agrees_chain_types);
+    hide(agrees_chain);
+    hide(agrees_range);
+    let c = match of.says {
+        Says::Call(c) => c,
+        _ => arbitrary(),
+    };
+    assert forall|i: int| 0 <= i < args.len() implies !written_only(#[trigger] args[i]) && typed(
+        cols_of(l.env),
+        args[i],
+    ) by {
+        lemma_part(q, stands, of, c, i);
+    }
+    reveal_with_fuel(everywhere, 1);
+    assert(agrees_case_types(q.cols, of));
 }
 
 /// What a `CASE` is worth, for one question.
@@ -782,8 +1102,11 @@ proof fn lemma_case_question(
     args: Seq<Expr>,
     stands: Stands,
     cases: Seq<(Predicate, Term)>,
+    made: Seq<(Predicate, Term)>,
     thens: Seq<Val>,
     last: Option<Val>,
+    last_made: Option<Term>,
+    wide: bool,
     r: Val,
     of: Expr,
     q: Asked,
@@ -793,17 +1116,25 @@ proof fn lemma_case_question(
     requires
         args.len() > 1,
         built(l, args, stands, cases, thens),
+        widened_cases(cases, made, wide),
         cases.len() == thens.len(),
         cases.len() == args.len() / 2,
         (args.len() % 2 == 1) == (last is Some),
+        (last is Some) == (last_made is Some),
         last matches Some(v) ==> gives_expr(l, v, args[args.len() - 1], stands),
+        last matches Some(v) ==> (wide ==> widened_of(v.term, last_made->0)) && (!wide
+            ==> last_made->0 == v.term),
         forall|x: means::Term| #[trigger]
             says_term(r.term.formal(), x) ==> (x matches means::Term::Choose(ps, other)
-                && cases_say(cases, ps) && match (last, other) {
-                (Some(v), Some(y)) => says_term(v.term.formal(), *y),
+                && cases_say(made, ps) && match (last_made, other) {
+                (Some(t), Some(y)) => says_term(t.formal(), *y),
                 (None, None) => true,
                 _ => false,
             }),
+        lined(l, args) && agreed(cols_of(l.env), args) ==> r.ty == first_known(
+            vals(cols_of(l.env), args),
+        ),
+        wide == (r.ty is Double),
         r.one ==> (forall|k: int| 0 <= k < thens.len() ==> (#[trigger] thens[k]).one) && (
         last matches Some(v) ==> v.one),
         calls(of, "case"@, args),
@@ -817,35 +1148,53 @@ proof fn lemma_case_question(
     hide(covered);
     hide(fits);
     hide(steady);
+    let c = match of.says {
+        Says::Call(c) => c,
+        _ => arbitrary(),
+    };
+    lemma_lined(l, args, stands, of, q, w, at);
+    lemma_case_type(q.cols, of, c);
+    assert(wide == (meaning::type_of(q.cols, of) is Double));
     let m = cases.len();
     let n = args.len();
     assert forall|k: int| 0 <= k < m implies #[trigger] stays_truth(
         w,
-        cases[k].0,
+        made[k].0,
         at,
         meaning::holds(q, args[2 * k]),
     ) by {
-        lemma_case_at(l, args, stands, cases, thens, of, q, w, at, k);
+        lemma_case_at(l, args, stands, cases, made, thens, wide, of, q, w, at, k);
     }
     assert forall|k: int| 0 <= k < m implies #[trigger] stays_worth(
         w,
-        cases[k].1,
+        made[k].1,
         at,
-        meaning::value(q, args[2 * k + 1]),
+        meaning::case_value(meaning::type_of(q.cols, of), meaning::value(q, args[2 * k + 1])),
     ) by {
-        lemma_case_at(l, args, stands, cases, thens, of, q, w, at, k);
+        lemma_case_at(l, args, stands, cases, made, thens, wide, of, q, w, at, k);
     }
     if last is Some {
-        lemma_case_else(l, args, stands, last->0, of, q, w, at);
+        lemma_case_else(l, args, stands, last->0, last_made->0, wide, of, q, w, at);
     }
-    lemma_case_chosen(args, cases, last, r, of, q, w, at);
+    lemma_widened_len(cases, made, wide);
+    lemma_case_chosen(args, made, last_made, r, of, q, w, at);
     if r.one {
         assert forall|j: int| 0 <= j < thens.len() implies ((#[trigger] thens[j]).one ==> !(
         meaning::value(q, args[2 * j + 1]) is List)) by {
-            lemma_case_at(l, args, stands, cases, thens, of, q, w, at, j);
+            lemma_case_at(l, args, stands, cases, made, thens, wide, of, q, w, at, j);
         }
         lemma_not_list(q, of, args, thens, last, 0);
     }
+}
+
+/// The cases that are made are as many as those they are made of.
+proof fn lemma_widened_len(base: Seq<(Predicate, Term)>, made: Seq<(Predicate, Term)>, wide: bool)
+    requires
+        widened_cases(base, made, wide),
+    ensures
+        base.len() == made.len(),
+{
+    reveal(widened_cases);
 }
 
 // What `CASE` gives ------------------------------------------------------------------------
@@ -963,25 +1312,36 @@ proof fn lemma_case_worthy(
     args: Seq<Expr>,
     stands: Stands,
     cases: Seq<(Predicate, Term)>,
+    made: Seq<(Predicate, Term)>,
     thens: Seq<Val>,
     last: Option<Val>,
+    last_made: Option<Term>,
+    wide: bool,
     r: Val,
     of: Expr,
 )
     requires
         args.len() > 1,
         built(l, args, stands, cases, thens),
+        widened_cases(cases, made, wide),
         cases.len() == thens.len(),
         cases.len() == args.len() / 2,
         (args.len() % 2 == 1) == (last is Some),
+        (last is Some) == (last_made is Some),
         last matches Some(v) ==> gives_expr(l, v, args[args.len() - 1], stands),
+        last matches Some(v) ==> (wide ==> widened_of(v.term, last_made->0)) && (!wide
+            ==> last_made->0 == v.term),
         forall|x: means::Term| #[trigger]
             says_term(r.term.formal(), x) ==> (x matches means::Term::Choose(ps, other)
-                && cases_say(cases, ps) && match (last, other) {
-                (Some(v), Some(y)) => says_term(v.term.formal(), *y),
+                && cases_say(made, ps) && match (last_made, other) {
+                (Some(t), Some(y)) => says_term(t.formal(), *y),
                 (None, None) => true,
                 _ => false,
             }),
+        lined(l, args) && agreed(cols_of(l.env), args) ==> r.ty == first_known(
+            vals(cols_of(l.env), args),
+        ),
+        wide == (r.ty is Double),
         r.one ==> (forall|k: int| 0 <= k < thens.len() ==> (#[trigger] thens[k]).one) && (
         last matches Some(v) ==> v.one),
         calls(of, "case"@, args),
@@ -994,31 +1354,54 @@ proof fn lemma_case_worthy(
         &&& stays_worth(w, r.term, at, meaning::value(q, of))
         &&& r.one ==> !(meaning::value(q, of) is List)
     } by {
-        lemma_case_question(l, args, stands, cases, thens, last, r, of, q, w, at);
+        lemma_case_question(
+            l,
+            args,
+            stands,
+            cases,
+            made,
+            thens,
+            last,
+            last_made,
+            wide,
+            r,
+            of,
+            q,
+            w,
+            at,
+        );
     }
 }
 
-/// What a `CASE` of the cases built, and an `else` or none, gives.
+/// What a `CASE` of the cases built, and an `else` or none, gives. `made` are the
+/// cases with each term widened where the `CASE` gives `double`.
 pub(super) proof fn lemma_case(
     l: Lower<'_>,
     args: Seq<Expr>,
     stands: Stands,
     cases: Seq<(Predicate, Term)>,
+    made: Seq<(Predicate, Term)>,
     thens: Seq<Val>,
     last: Option<Val>,
+    last_made: Option<Term>,
+    wide: bool,
     r: Val,
 )
     requires
         args.len() > 1,
         built(l, args, stands, cases, thens),
+        widened_cases(cases, made, wide),
         cases.len() == thens.len(),
         cases.len() == args.len() / 2,
         (args.len() % 2 == 1) == (last is Some),
+        (last is Some) == (last_made is Some),
         last matches Some(v) ==> gives_expr(l, v, args[args.len() - 1], stands),
+        last matches Some(v) ==> (wide ==> widened_of(v.term, last_made->0)) && (!wide
+            ==> last_made->0 == v.term),
         forall|x: means::Term| #[trigger]
             says_term(r.term.formal(), x) ==> (x matches means::Term::Choose(ps, other)
-                && cases_say(cases, ps) && match (last, other) {
-                (Some(v), Some(y)) => says_term(v.term.formal(), *y),
+                && cases_say(made, ps) && match (last_made, other) {
+                (Some(t), Some(y)) => says_term(t.formal(), *y),
                 (None, None) => true,
                 _ => false,
             }),
@@ -1028,6 +1411,7 @@ pub(super) proof fn lemma_case(
         lined(l, args) && agreed(cols_of(l.env), args) ==> r.ty == first_known(
             vals(cols_of(l.env), args),
         ),
+        wide == (r.ty is Double),
         r.one ==> (forall|k: int| 0 <= k < thens.len() ==> (#[trigger] thens[k]).one) && (
         last matches Some(v) ==> v.one),
     ensures
@@ -1048,7 +1432,7 @@ pub(super) proof fn lemma_case(
             lemma_built_at(l, args, stands, cases, thens, k);
         }
         lemma_case_given(l, args, stands, thens, last, r, of);
-        lemma_case_worthy(l, args, stands, cases, thens, last, r, of);
+        lemma_case_worthy(l, args, stands, cases, made, thens, last, last_made, wide, r, of);
     }
 }
 

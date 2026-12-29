@@ -20,7 +20,7 @@ use opentide_semantics::value::Value;
 #[cfg(verus_keep_ghost)]
 use super::case_proof::{
     agreed, built, cleared, first_known, lemma_built_start, lemma_case, lemma_case_ends,
-    lemma_case_even, lemma_case_pushed, lined, vals,
+    lemma_case_even, lemma_case_pushed, lemma_widened_same, lined, vals, widened_cases,
 };
 #[cfg(verus_keep_ghost)]
 use super::condition_proof::lemma_truth_kept;
@@ -38,11 +38,12 @@ use super::fits::{
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
 use super::value::{Ty, Val};
+use super::widened::widened;
 #[cfg(verus_keep_ghost)]
-use crate::form::Predicate;
-use crate::form::Term;
+use super::widened::widened_of;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
+use crate::form::{Predicate, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::{plainly, says, says_term};
 #[cfg(verus_keep_ghost)]
@@ -485,6 +486,8 @@ impl Lower<'_> {
     /// `CASE`: a condition and its value in turn, and the value where none
     /// holds.
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_verify(spinoff_prover, rlimit(40))]
+    #[expect(clippy::too_many_lines, reason = "the proof stands between the lines")]
     #[verus_spec(r =>
         requires
             all_proved(args@),
@@ -560,22 +563,70 @@ impl Lower<'_> {
                 lemma_same_state(before, held, rest, args@[i as int], stands);
                 lemma_case_ends(before, args@, stands, cases@, thens, rest, ty, next, i as int);
             }
-            let term = Term::choose(cases, Some(rest.term));
+            let wide = matches!(next, Ty::Double);
+            let one = one && rest.one;
+            proof_decl! { let ghost fin = rest; }
+            let (cases, otherwise) = if wide {
+                (widen_cases(cases), widened(rest.term))
+            } else {
+                proof! { lemma_widened_same(cases@); }
+                (cases, rest.term)
+            };
+            proof_decl! { let ghost made_again = cases@; let ghost last = otherwise; }
+            let term = Term::choose(cases, Some(otherwise));
             let r = Val {
                 term,
                 ty: next,
-                one: one && rest.one,
+                one,
             };
-            proof! { lemma_case(before, args@, stands, made, thens, Some(rest), r); }
+            proof! {
+                lemma_case(before, args@, stands, made, made_again, thens, Some(fin), Some(last), wide, r);
+            }
             r
         } else {
             proof! { lemma_case_even(before, args@, ty, cases@, i as int); }
+            let wide = matches!(ty, Ty::Double);
+            let cases = if wide {
+                widen_cases(cases)
+            } else {
+                proof! { lemma_widened_same(cases@); }
+                cases
+            };
+            proof_decl! { let ghost made_again = cases@; }
             let term = Term::choose(cases, None);
             let r = Val { term, ty, one };
-            proof! { lemma_case(before, args@, stands, made, thens, None, r); }
+            proof! {
+                lemma_case(before, args@, stands, made, made_again, thens, None, None, wide, r);
+            }
             r
         }
     }
+}
+
+/// The cases with the term of each one widened to a double.
+#[verus_spec(r =>
+    ensures
+        widened_cases(cases@, r@, true),
+)]
+fn widen_cases(cases: Vec<(Predicate, Term)>) -> Vec<(Predicate, Term)> {
+    proof_decl! { let ghost all = cases@; }
+    let mut made: Vec<(Predicate, Term)> = Vec::with_capacity(cases.len());
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == all,
+            made@.len() == iter.index(),
+            forall|k: int| 0 <= k < made@.len() ==> (#[trigger] made@[k]).0 == all[k].0 && widened_of(all[k].1, made@[k].1),
+    ))]
+    for (when, then) in cases {
+        proof_decl! { let ghost n = iter.index() as int; }
+        proof! { assert(all[n] == (when, then)); }
+        made.push((when, widened(then)));
+    }
+    proof! {
+        reveal(widened_cases);
+        assert(made@.len() == all.len());
+    }
+    made
 }
 
 /// The type of a value that is one of two.

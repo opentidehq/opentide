@@ -26,7 +26,9 @@
 //!   text that ends in a blank (`interval`, `span_text`);
 //! - an `integer` column that holds a fraction (`range`);
 //! - a `CASE` of one argument, of `*` or a map as an argument, or of values of two
-//!   types that are not null, which Elasticsearch refuses (`case_types`);
+//!   types that it does not cast, which Elasticsearch refuses (`case_types`); a first
+//!   value whose type only the mapping says; a list that a `CASE` of a `double`
+//!   casts (`case_values`);
 //! - an `AND`, `OR` or `NOT` where what `shares`, `contradict` and `lone` find is
 //!   not what the meaning does, or where the two see different parts that are
 //!   null or settled before a row is read (`joined`, `left`, `any`, `lone`,
@@ -301,12 +303,21 @@ pub(super) open spec fn agrees_written_types(of: Expr) -> bool {
 /// What Elasticsearch 9.5.6 takes of a `CASE`, and the lowering asks the engine
 /// of the rest (see [`super::case_proof::agrees_case`]).
 ///
-/// - One argument or none: it refuses them (`CASE(c)`: "expects at least two
-///   arguments").
-/// - `*` or a map of options as an argument: its parser refuses them.
-/// - Values of two types that are not null: it refuses them (`CASE(c, 1, 2.5)`:
-///   "third argument of [CASE(c, 1, 2.5)] must be [integer], found value [2.5]
-///   type [double]"), where the lowering takes the sum of the types.
+/// - One argument or none: it refuses them (`CASE(c)`, `CASE(*)`: "expects at
+///   least two arguments").
+/// - `*` or a map of options as an argument: its parser refuses `*` beside
+///   another argument (`CASE(*, 1, 2)`: "no viable alternative"), and its type
+///   check a map (`CASE(c, i, {"a": 1})`: "found value [{"a": 1}] type
+///   [unsupported]").
+/// - Values that differ in type, but for those it casts: a later `integer` or
+///   `long` beside a first `long` or `double`, as `ImplicitCasting` of
+///   `Analyzer.java` does (`CASE(c, 1.5, 1)` is `1.0` where `c` is false); the
+///   rest it refuses (`CASE(c, 1, 2.5)`: "third argument of [CASE(c, 1, 2.5)]
+///   must be [integer], found value [2.5] type [double]"; `CASE(c, i, a)` of an
+///   `integer` and a `long` column the same). Null among them is accepted.
+/// - A first value whose type only the mapping says, beside another value
+///   (`CASE(c, s, "none")`): the lowering takes the sum of the types, which is
+///   no type for it, and `meaning` the first (`agreed`).
 pub(super) open spec fn agrees_case_types(cols: meaning::Columns, of: Expr) -> bool {
     super::case_proof::agrees_case(cols, of)
 }
@@ -762,6 +773,7 @@ pub(super) open spec fn covered(q: Asked, choosing: bool, of: Expr) -> bool {
                 &&& agrees_range(q, e)
                 &&& agrees_number(e)
                 &&& agrees_call(q, e)
+                &&& super::case_proof::agrees_case_values(q, e)
                 &&& agrees_any(e)
                 &&& agrees_joined(q, e)
                 &&& agrees_functions(q, e)

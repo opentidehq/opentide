@@ -46,6 +46,7 @@ mod texts;
 #[cfg(verus_keep_ghost)]
 mod texts_proof;
 pub(crate) mod value;
+mod widened;
 
 use std::sync::LazyLock;
 
