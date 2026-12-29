@@ -439,10 +439,111 @@ impl Operator {
     }
 }
 
+verus! {
+
+/// The text of a literal or a bare name: the kinds that have one.
+pub open spec fn written(kind: Kind) -> Option<Seq<char>> {
+    match kind {
+        Kind::Text(s)
+        | Kind::Number(s)
+        | Kind::Bool(_, s)
+        | Kind::Name(s)
+        | Kind::Signed(s) => Some(s@),
+        _ => None,
+    }
+}
+
+/// The same of an argument.
+pub open spec fn arg_written(arg: Arg) -> Option<Seq<char>> {
+    match arg.is {
+        Given::Expr(x) => written(x.is),
+        Given::Word(_, s) => Some(s@),
+        _ => None,
+    }
+}
+
+/// The first argument of a parameter.
+pub open spec fn first_named(args: Seq<(String, Arg)>, name: Seq<char>) -> Option<Arg>
+    decreases args.len(),
+{
+    if args.len() == 0 {
+        None
+    } else if args[0].0@ == name {
+        Some(args[0].1)
+    } else {
+        first_named(args.skip(1), name)
+    }
+}
+
+/// The elements of an array, or the argument itself.
+pub open spec fn items(arg: Arg) -> Seq<Arg> {
+    match arg.is {
+        Given::Expr(x) => match x.is {
+            Kind::Array(of) => of@,
+            _ => seq![arg],
+        },
+        _ => seq![arg],
+    }
+}
+
+/// The items of every argument of a parameter, in the order written.
+pub open spec fn all_named(args: Seq<(String, Arg)>, name: Seq<char>) -> Seq<Arg>
+    decreases args.len(),
+{
+    if args.len() == 0 {
+        Seq::empty()
+    } else {
+        all_named(args.drop_last(), name) + if args.last().0@ == name {
+            items(args.last().1)
+        } else {
+            Seq::empty()
+        }
+    }
+}
+
+/// Whether each argument has one of these names, and none twice.
+pub open spec fn each_once(args: Seq<(String, Arg)>, names: Seq<&str>) -> bool {
+    forall|i: int|
+        0 <= i < args.len() ==> (exists|k: int|
+            0 <= k < names.len() && (#[trigger] names[k])@ == (#[trigger] args[i]).0@) && (forall|
+            j: int,
+        |
+            0 <= j < i ==> (#[trigger] args[j]).0@ != args[i].0@)
+}
+
+/// What a `true` or `false` parameter says: only the two words as written.
+pub open spec fn flagged(args: Seq<(String, Arg)>, name: Seq<char>, left_out: bool) -> Option<
+    bool,
+> {
+    match first_named(args, name) {
+        None => Some(left_out),
+        Some(arg) => if arg_written(arg) == Some("true"@) {
+            Some(true)
+        } else if arg_written(arg) == Some("false"@) {
+            Some(false)
+        } else {
+            None
+        },
+    }
+}
+
+} // verus!
+
+/// Whether a text is one that an argument or a parameter wrote.
+#[verus_spec(r => ensures r == (of@ == word@))]
+fn same(of: &str, word: &str) -> bool {
+    of == word
+}
+
+#[verus_verify]
 impl Expr {
     /// The text of a literal or a bare name.
-    // unproved(pending #5245)
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r is Some <==> written(self.is) is Some,
+            r matches Some(s) ==> written(self.is) == Some(s@),
+    )]
     pub fn literal(&self) -> Option<String> {
         match &self.is {
             Kind::Text(of)
@@ -475,9 +576,23 @@ impl Arg {
         }
     }
 
-    /// The text of a literal or a bare name.
+    /// [`Self::parts`], as copies.
     // unproved(pending #5245)
     #[must_use]
+    pub fn elements(&self) -> Vec<Arg> {
+        self.parts().into_iter().cloned().collect()
+    }
+}
+
+#[verus_verify]
+impl Arg {
+    /// The text of a literal or a bare name.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r is Some <==> arg_written(*self) is Some,
+            r matches Some(s) ==> arg_written(*self) == Some(s@),
+    )]
     pub fn literal(&self) -> Option<String> {
         match &self.is {
             Given::Expr(expr) => expr.literal(),
@@ -486,13 +601,58 @@ impl Arg {
         }
     }
 
-    /// The elements of an array, or the value itself.
-    // unproved(pending #5245)
+    /// The elements of an array, or the value itself, where they stand.
     #[must_use]
-    pub fn elements(&self) -> Vec<Arg> {
-        match self.expr().map(|expr| &expr.is) {
-            Some(Kind::Array(elements)) => elements.clone(),
-            _ => vec![self.clone()],
+    #[verus_spec(r =>
+        ensures
+            r@.map_values(|a: &Arg| *a) == items(*self),
+    )]
+    pub fn parts(&self) -> Vec<&Arg> {
+        let mut found = Vec::new();
+        self.push_elements(&mut found);
+        proof! {
+            assert(found@.map_values(|a: &Arg| *a) =~= items(*self));
+        }
+        found
+    }
+
+    /// Puts its elements behind those found.
+    #[verus_spec(
+        ensures
+            final(found)@.map_values(|a: &Arg| *a) == old(found)@.map_values(|a: &Arg| *a) + items(*self),
+    )]
+    fn push_elements<'a>(&'a self, found: &mut Vec<&'a Arg>) {
+        proof_decl! { let ghost before = found@.map_values(|a: &Arg| *a); }
+        let array = match &self.is {
+            Given::Expr(expr) => match &expr.is {
+                Kind::Array(of) => Some(of),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(of) = array {
+            let mut i = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i <= of@.len(),
+                    found@.map_values(|a: &Arg| *a) == before + of@.take(i as int),
+                decreases of@.len() - i,
+            ))]
+            while i < of.len() {
+                proof_decl! { let ghost was = found@; }
+                found.push(&of[i]);
+                proof! {
+                    assert(found@.map_values(|a: &Arg| *a) =~= was.map_values(|a: &Arg| *a).push(of@[i as int]));
+                    assert(of@.take(i + 1) =~= of@.take(i as int).push(of@[i as int]));
+                }
+                i += 1;
+            }
+            proof! { assert(of@.take(i as int) =~= of@); }
+        } else {
+            found.push(self);
+            proof! {
+                assert(found@.map_values(|a: &Arg| *a) =~= before + seq![*self]);
+            }
         }
     }
 }
@@ -533,52 +693,11 @@ impl Call {
         self.args.push((name, value));
     }
 
-    /// The first value of a parameter.
-    // unproved(pending #5245)
-    #[must_use]
-    pub fn get(&self, name: &str) -> Option<&Arg> {
-        self.args.iter().find(|(n, _)| n == name).map(|(_, a)| a)
-    }
-
-    /// Every value of a parameter, an array being its elements.
+    /// [`Self::every`], as copies.
     // unproved(pending #5245)
     #[must_use]
     pub fn all(&self, name: &str) -> Vec<Arg> {
-        self.args
-            .iter()
-            .filter(|(n, _)| n == name)
-            .flat_map(|(_, a)| a.elements())
-            .collect()
-    }
-
-    /// Whether only these parameters are given, each once.
-    // unproved(pending #5245)
-    #[must_use]
-    pub fn only(&self, names: &[&str]) -> bool {
-        !self.stray
-            && self.args.iter().enumerate().all(|(i, (name, _))| {
-                names.contains(&name.as_str()) && !self.args[..i].iter().any(|(n, _)| n == name)
-            })
-    }
-
-    /// The literal given to a parameter; `None` also where it is not one.
-    #[must_use]
-    pub fn literal(&self, name: &str) -> Option<String> {
-        self.get(name).and_then(Arg::literal)
-    }
-
-    /// A `true` or `false` parameter; `None` where something else is written.
-    // unproved(pending #5245)
-    #[must_use]
-    pub fn flag(&self, name: &str, default: bool) -> Option<bool> {
-        match self.get(name) {
-            None => Some(default),
-            Some(a) => match a.literal()?.to_ascii_lowercase().as_str() {
-                "true" => Some(true),
-                "false" => Some(false),
-                _ => None,
-            },
-        }
+        self.every(name).into_iter().cloned().collect()
     }
 
     /// The column the result goes to: `as`, or the catalogue's default.
@@ -594,6 +713,174 @@ impl Call {
             .iter()
             .find(|p| p.name == "as")
             .and_then(|p| p.default.clone())
+    }
+}
+
+#[verus_verify]
+impl Call {
+    /// The first value of a parameter.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r is Some <==> first_named(self.args@, name@) is Some,
+            r matches Some(a) ==> first_named(self.args@, name@) == Some(*a),
+    )]
+    pub fn get(&self, name: &str) -> Option<&Arg> {
+        let mut i = 0;
+        proof! { assert(self.args@.skip(0) =~= self.args@); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.args@.len(),
+                first_named(self.args@, name@) == first_named(self.args@.skip(i as int), name@),
+            decreases self.args@.len() - i,
+        ))]
+        while i < self.args.len() {
+            proof! { assert(self.args@.skip(i as int).skip(1) =~= self.args@.skip(i + 1)); }
+            if same(self.args[i].0.as_str(), name) {
+                return Some(&self.args[i].1);
+            }
+            i += 1;
+        }
+        None
+    }
+
+    /// Every value of a parameter, an array being its elements, where they stand.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r@.map_values(|a: &Arg| *a) == all_named(self.args@, name@),
+    )]
+    pub fn every(&self, name: &str) -> Vec<&Arg> {
+        let mut found = Vec::new();
+        let mut i = 0;
+        proof! { assert(found@.map_values(|a: &Arg| *a) =~= all_named(self.args@.take(0), name@)); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.args@.len(),
+                found@.map_values(|a: &Arg| *a) == all_named(self.args@.take(i as int), name@),
+            decreases self.args@.len() - i,
+        ))]
+        while i < self.args.len() {
+            proof! { assert(self.args@.take(i + 1).drop_last() =~= self.args@.take(i as int)); }
+            if same(self.args[i].0.as_str(), name) {
+                self.args[i].1.push_elements(&mut found);
+            }
+            proof! {
+                if self.args@[i as int].0@ != name@ {
+                    assert(found@.map_values(|a: &Arg| *a) + Seq::<Arg>::empty() =~= found@.map_values(|a: &Arg| *a));
+                }
+            }
+            i += 1;
+        }
+        proof! { assert(self.args@.take(i as int) =~= self.args@); }
+        found
+    }
+
+    /// Whether only these parameters are given, each once.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r == (!self.stray && each_once(self.args@, names@)),
+    )]
+    pub fn only(&self, names: &[&str]) -> bool {
+        if self.stray {
+            return false;
+        }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.args@.len(),
+                each_once(self.args@.take(i as int), names@),
+            decreases self.args@.len() - i,
+        ))]
+        while i < self.args.len() {
+            let name = self.args[i].0.as_str();
+            let mut known = false;
+            let mut k = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    k <= names@.len(),
+                    known == exists|n: int| 0 <= n < k && (#[trigger] names@[n])@ == name@,
+                decreases names@.len() - k,
+            ))]
+            while k < names.len() {
+                if same(names[k], name) {
+                    known = true;
+                }
+                k += 1;
+            }
+            if !known {
+                proof! { assert(!each_once(self.args@, names@)) by {
+                    assert(self.args@[i as int].0@ == name@);
+                } }
+                return false;
+            }
+            let mut j = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    j <= i < self.args@.len(),
+                    name@ == self.args@[i as int].0@,
+                    forall|n: int| 0 <= n < j ==> (#[trigger] self.args@[n]).0@ != name@,
+                decreases i - j,
+            ))]
+            while j < i {
+                if same(self.args[j].0.as_str(), name) {
+                    proof! { assert(!each_once(self.args@, names@)) by {
+                        assert(self.args@[i as int].0@ == name@);
+                        assert(self.args@[j as int].0@ == name@);
+                    } }
+                    return false;
+                }
+                j += 1;
+            }
+            proof! {
+                let done = self.args@.take(i + 1);
+                assert forall|n: int| 0 <= n < done.len() implies
+                    (exists|k: int| 0 <= k < names@.len() && (#[trigger] names@[k])@ == (#[trigger] done[n]).0@)
+                        && (forall|m: int| 0 <= m < n ==> (#[trigger] done[m]).0@ != done[n].0@) by {
+                    if n < i {
+                        assert(done[n] == self.args@.take(i as int)[n]);
+                        assert forall|m: int| 0 <= m < n implies (#[trigger] done[m]).0@ != done[n].0@ by {
+                            assert(done[m] == self.args@.take(i as int)[m]);
+                        }
+                    }
+                }
+            }
+            i += 1;
+        }
+        proof! { assert(self.args@.take(i as int) =~= self.args@); }
+        true
+    }
+
+    /// The literal given to a parameter; `None` also where it is not one.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r matches Some(s) ==> first_named(self.args@, name@) matches Some(a) && arg_written(a) == Some(s@),
+            r is None ==> (first_named(self.args@, name@) matches Some(a) ==> arg_written(a) is None),
+    )]
+    pub fn literal(&self, name: &str) -> Option<String> {
+        match self.get(name) {
+            Some(a) => a.literal(),
+            None => None,
+        }
+    }
+
+    /// A `true` or `false` parameter; `None` where something else is written.
+    #[must_use]
+    #[verus_spec(r => ensures r == flagged(self.args@, name@, default))]
+    pub fn flag(&self, name: &str, default: bool) -> Option<bool> {
+        let Some(a) = self.get(name) else {
+            return Some(default);
+        };
+        let word = a.literal()?;
+        if same(word.as_str(), "true") {
+            Some(true)
+        } else if same(word.as_str(), "false") {
+            Some(false)
+        } else {
+            None
+        }
     }
 }
 

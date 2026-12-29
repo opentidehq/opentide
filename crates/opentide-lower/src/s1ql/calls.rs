@@ -1595,8 +1595,59 @@ pub(super) open spec fn comes(e: Env, f: means::Function, values: Seq<Value>, v:
         runs(e, f, values, false, inner) == Ok::<Value, Stop>(v)
 }
 
-/// A function with no part of its own gives what `core` says of one that does the same.
+/// Two functions that do the same here give the same, whatever a part of theirs gives.
+proof fn lemma_core_same(
+    e: Env,
+    f: means::Function,
+    g: means::Function,
+    values: Seq<Value>,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
+    requires
+        same(e, f, g),
+    ensures
+        runs(e, f, values, false, inner) == runs(e, g, values, false, inner),
+{
+    reveal(runs);
+    reveal(own_value);
+}
+
+/// A function with no part of its own gives the same whatever a part of its own gives.
+proof fn lemma_core_closed(
+    e: Env,
+    g: means::Function,
+    values: Seq<Value>,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
+    requires
+        closed_off(g),
+    ensures
+        runs(e, g, values, false, inner) == runs(
+            e,
+            g,
+            values,
+            false,
+            |i: int, v: Value| Fate::<Value>::Ok(Value::Missing),
+        ),
+{
+    reveal(runs);
+    reveal(own_value);
+}
+
+/// A function with no part of its own stops no run.
 #[verifier::spinoff_prover]
+proof fn lemma_core_ok(e: Env, g: means::Function, values: Seq<Value>)
+    requires
+        closed_off(g),
+    ensures
+        runs(e, g, values, false, |i: int, v: Value| Fate::<Value>::Ok(Value::Missing)) is Ok,
+{
+    reveal(runs);
+    reveal(own_value);
+}
+
+/// A function with no part of its own gives what `core` says of one that does the same.
+#[verifier::rlimit(40)]
 pub(super) proof fn lemma_core(e: Env, f: means::Function, g: means::Function, values: Seq<Value>)
     requires
         closed_off(g),
@@ -1604,13 +1655,13 @@ pub(super) proof fn lemma_core(e: Env, f: means::Function, g: means::Function, v
     ensures
         comes(e, f, values, meaning::core(e, g, values)),
 {
-    reveal(runs);
-    reveal(own_value);
+    let none = |i: int, v: Value| Fate::<Value>::Ok(Value::Missing);
     assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
         runs(e, f, values, false, inner) == Ok::<Value, Stop>(meaning::core(e, g, values)) by {
-        let none = |i: int, v: Value| Fate::<Value>::Ok(Value::Missing);
+        lemma_core_same(e, f, g, values, inner);
+        lemma_core_closed(e, g, values, inner);
+        lemma_core_ok(e, g, values);
         assert(runs(e, g, values, false, none) is Ok);
-        assert(runs(e, f, values, false, inner) == runs(e, g, values, false, none));
     }
 }
 

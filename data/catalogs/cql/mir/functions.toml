@@ -250,7 +250,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-communi
 [[row]]
 of = "function"
 names = ["concat"]
-code = "the fields joined: a missing one adds nothing, and with none there is no value"
+code = "the fields joined: a missing one adds nothing, and with none there is no value; a box where one is no field, or a quoted item is no path of syntax-array's grammar (identifiers joined by `.` and `[n]`): the page says `concat([field1,\"/\",field2])` \"will not work\" and `concat([dirname,\"/\",filename])` \"will raise an error\""
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-concat.html"
 
@@ -303,21 +303,21 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-createe
 [[row]]
 of = "function"
 names = ["crypto:md5"]
-term = '{"call": "hash", "args": [{"call": "concat", "args": [{"args": 0}], "missing": ""}], "algorithm": "md5"}'
+code = "the digest of the fields' texts, one after another, a missing one adding nothing; a box where one is no field, and of one field that is missing (the pages say what a missing field is only for more than one)"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-crypto-md5.html"
 
 [[row]]
 of = "function"
 names = ["crypto:sha1"]
-term = '{"call": "hash", "args": [{"call": "concat", "args": [{"args": 0}], "missing": ""}], "algorithm": "sha1"}'
+code = "the digest of the fields' texts, one after another, a missing one adding nothing; a box where one is no field, and of one field that is missing (the pages say what a missing field is only for more than one)"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-crypto-sha1.html"
 
 [[row]]
 of = "function"
 names = ["crypto:sha256"]
-term = '{"call": "hash", "args": [{"call": "concat", "args": [{"args": 0}], "missing": ""}], "algorithm": "sha256"}'
+code = "the digest of the fields' texts, one after another, a missing one adding nothing; a box where one is no field, and of one field that is missing (the pages say what a missing field is only for more than one)"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-crypto-sha256.html"
 
@@ -592,7 +592,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-match.h
 [[row]]
 of = "function"
 names = ["lower"]
-term = '{"call": "lower", "args": [{"arg": 0}], "case": {"open": ["simple", "ascii"], "id": "cql:unicode_case", "reason": "No page says which Unicode case mapping lower() and upper() use."}}'
+code = "the field in lower case, by Unicode's simple mapping or A to Z alone (cql:unicode_case); a box of what is no field, and of a text that Java lower-cases otherwise (`İ`, `Σ`, a character given a case after Unicode 13.0)"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-lower.html"
 
@@ -1407,7 +1407,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-unit-co
 [[row]]
 of = "function"
 names = ["upper"]
-term = '{"call": "upper", "args": [{"arg": 0}], "case": {"open": ["simple", "ascii"], "id": "cql:unicode_case", "reason": "No page says which Unicode case mapping lower() and upper() use."}}'
+code = "the field in upper case, by Unicode's simple mapping or A to Z alone (cql:unicode_case); a box of what is no field, and of a text that Java upper-cases otherwise (`ß` to `SS`, `ﬁ` to `FI`, a character given a case after Unicode 13.0)"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-upper.html"
 

@@ -1,0 +1,14 @@
+//! The algebra of the MIR's semantics: the facts every translation proof
+//! shares, stated once over this crate's own spec functions, so that a proof
+//! cites them by path instead of proving them again, and so that RFC 0040's
+//! e-graph can cite the same lemmas for its rewrite rules.
+//!
+//! Specifications and lemmas only, and nothing here names a language or a
+//! lowering. Each module is called by its path (`kleene::lemma_push(..)`),
+//! never glob-imported.
+//!
+//! | Module | Holds |
+//! | --- | --- |
+//! | `kleene` | Kleene's tables (`all`, `any`, `not`, `settle`) as an algebra: of none, one, two, a part more, lists joined or flattened or reordered, De Morgan, a part that settles or decides |
+
+pub mod kleene;
