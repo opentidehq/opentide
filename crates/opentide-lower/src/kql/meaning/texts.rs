@@ -569,7 +569,7 @@ pub(in crate::kql) open spec fn equals_member(
 
 /// Whether one member of `in~` equals the left side: of a `string` or a
 /// `dynamic` as `=~`, of another type as `in` does. A `guid` KQL refuses
-/// (Kusto.Language 12.4.1: KS107 of `g in~ ("a")`).
+/// (Kusto's analyser 12.4.1: KS107 of `g in~ ("a")`).
 pub(in crate::kql) open spec fn folded_member(
     q: Asked,
     left: Comes,

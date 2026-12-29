@@ -827,7 +827,7 @@ pub(in crate::kql) open spec fn ticks_of(v: Value) -> Value {
 /// read as a `long` ([`met`]). A whole number or a `real` beside a time counts
 /// its ticks, from either side for a whole number; a `real` at the left is
 /// compared with the ticks as a `real`, so a fraction equals none. `<` and its
-/// like convert nothing else, which KQL refuses (Kusto.Language 12.4.1: KS106
+/// like convert nothing else, which KQL refuses (Kusto's analyser 12.4.1: KS106
 /// of `t < 5`, `t < 5.0`, `i < "5"`, `s < 5`).
 pub(in crate::kql) open spec fn brought(
     q: Asked,
