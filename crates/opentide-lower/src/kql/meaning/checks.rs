@@ -19,16 +19,16 @@ use super::calls::{
 };
 #[cfg(verus_keep_ghost)]
 use super::texts::{
-    Looked, Member, any_folding, ascii_text, equals_member, folded_member, held, needle_of,
-    number_searched, of_members, of_needle, on_text, read_loose, set_box, spread_all, star_column,
-    tabled_null, text_of, text_operator, text_test,
+    Looked, Member, any_folding, ascii_text, equals_member, folded_member, held, lowered,
+    needle_of, number_searched, of_members, of_needle, on_text, read_loose, set_box, spread_all,
+    star_column, tabled_null, text_of, text_operator, text_test,
 };
 #[cfg(verus_keep_ghost)]
 use super::values::{
     both_of, brought, by_box, by_row, compared, compared_to, converted, dated, either_revived,
-    element, guid_like, held_as, indexed, pair, property, read_constant, readings, real_ticks,
-    related, revived, sum, test_of, text_box, text_read, ticks_of, timed_value, unlike, whole_text,
-    written, written_text,
+    element, guid_like, held_as, indexed, low_bits, low_of, nearest_int, pair, property,
+    read_constant, readings, real_ticks, related, revived, sum, test_of, text_box, text_read,
+    ticks_of, timed_value, unlike, whole_text, written, written_text,
 };
 #[cfg(verus_keep_ghost)]
 use super::{
@@ -54,6 +54,8 @@ use opentide_semantics::test::said;
 use opentide_semantics::text::{contains, digits_at, find, fold, read_number, split, starts};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::{Truth, all, any, not};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::unicode::{Mapping, one_to_one, unicode_lower};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, column, key, one, two_to, value_at};
 #[cfg(verus_keep_ghost)]
@@ -364,6 +366,7 @@ proof fn lemma_compared(q: Asked, op: Text, a: Value, ta: Type, b: Value, tb: Ty
         tb != Type::Dyn && tb != Type::Unknown,
         ta == tb || (super::number_type(ta) && super::number_type(tb) && !(super::whole_type(ta)
             && tb == Type::Real)),
+        !super::values::by_low_bits(op, ta, tb),
     ensures
         compared(q, op, just(a), ta, just(b), tb) == related(q, op, one(a), one(b)),
 {
@@ -1370,6 +1373,7 @@ proof fn lemma_member_of_a_bag(q: Asked, e: Expr, bag: Value)
 }
 
 /// `a[at]` of a column that holds an array of no one element, by a number.
+#[verifier::spinoff_prover]
 proof fn lemma_element(q: Asked, e: Expr, column: Text, items: Seq<Value>, c: Constant, n: int)
     requires
         e.says matches Says::Index(d, at) && names(*d, column) && writes(*at, c, Type::Long),
@@ -3226,7 +3230,8 @@ proof fn lemma_null_box_of_a_text(q: Asked, name: Text, args: Seq<Comes>)
     assert(by_box(q, name, args)(Ok::<Value, Stop>(Value::Missing)));
 }
 
-/// A null `dynamic` `has_cs` the empty text of a column.
+/// Open: a null `dynamic` may `has_cs` the empty text of a column, or have no
+/// word. No answer of Kusto to it is recorded, so both are allowed.
 proof fn lemma_null_has_the_empty_text(q: Asked)
     ensures
         ({
@@ -3241,7 +3246,7 @@ proof fn lemma_null_has_the_empty_text(q: Asked)
                 Type::Str,
                 None,
             );
-            may(Ok(Truth::True)) && !may(Ok(Truth::False))
+            may(Ok(Truth::True)) && may(Ok(Truth::False))
         }),
 {
     assert(just(Value::Missing)(Ok::<Value, Stop>(Value::Missing)));
@@ -3290,20 +3295,15 @@ proof fn lemma_real_beside_ticks(q: Asked, a: Comes, b: Comes)
 {
 }
 
-/// `substring(s, true)` is from the second character.
-proof fn lemma_substring_from_true(s: Text)
-    requires
-        s.len() >= 1,
+/// `substring(s, true)`, which Kusto's analyser refuses (KS134), may give
+/// anything.
+proof fn lemma_substring_from_true(s: Text, f: Fate<Value>)
     ensures
-        substring(just(Value::Str(s)), seq![just(Value::Str(s)), just(Value::Bool(true))])(
-            Ok(Value::Str(s.subrange(1, s.len() as int))),
-        ),
+        substring(just(Value::Str(s)), seq![just(Value::Str(s)), just(Value::Bool(true))])(f),
 {
-    let cut = substring(just(Value::Str(s)), seq![just(Value::Str(s)), just(Value::Bool(true))]);
     assert(just(Value::Str(s))(Ok::<Value, Stop>(Value::Str(s))));
     assert(just(Value::Bool(true))(Ok::<Value, Stop>(Value::Bool(true))));
-    assert(cut_text(s, 1, None) =~= s.subrange(1, s.len() as int));
-    assert(cut(Ok(Value::Str(s.subrange(1, s.len() as int)))));
+    assert(super::calls::placed(Value::Bool(true)) is None);
 }
 
 /// A word that is neither `true` nor `false` is no `bool`.
@@ -3316,6 +3316,185 @@ proof fn lemma_no_bool_in_a_word(s: Text)
     ensures
         written_text(Type::Bool, s) == Some(Value::Missing),
 {
+}
+
+/// An operator on texts that is not case-sensitive, of a needle that the query
+/// writes and that is not ASCII: both texts are made small.
+proof fn lemma_on_strings_made_small(q: Asked, op: Text, looked: Looked, s: Text, v: Text)
+    requires
+        text_operator(op) == Some((looked, false, false)),
+        !ascii_text(v),
+    ensures
+        on_text(
+            q,
+            op,
+            just(Value::Str(s)),
+            Type::Str,
+            just(Value::Str(v)),
+            Type::Str,
+            Some(Value::Str(v)),
+        ) == only(said(lowered(q, looked, s, v))),
+{
+    lemma_both(
+        Value::Str(s),
+        Value::Str(v),
+        |x: Value, y: Value|
+            super::texts::cased(
+                q,
+                looked,
+                false,
+                super::texts::text_of(x),
+                super::texts::text_of(y),
+            ),
+    );
+    assert(super::texts::of_texts(q, looked, false, just(Value::Str(s)), just(Value::Str(v)))
+        == only(said(lowered(q, looked, s, v))));
+}
+
+/// The operator `=~`.
+proof fn lemma_equal_operators()
+    ensures
+        text_operator("=~"@) == Some((Looked::Equal, false, false)),
+{
+    reveal_strlit("=~");
+}
+
+/// As measured (#5669, comment 8149406306, item 8): `"Σ" contains "σ"` and
+/// `"ẞ" =~ "ß"` are true and nothing else, so a needle that is not ASCII is
+/// not folded A to Z only, and `"ς" =~ "σ"` is false and nothing else, so it
+/// is not folded by Unicode's simple folding either. Each where Unicode's
+/// lowercase mapping is what `UnicodeData.txt` says of these letters.
+proof fn lemma_needle_made_small(q: Asked)
+    requires
+        one_to_one(Mapping::Lower, 'Σ') == 'σ',
+        one_to_one(Mapping::Lower, 'σ') == 'σ',
+        one_to_one(Mapping::Lower, 'ς') == 'ς',
+        one_to_one(Mapping::Lower, 'ẞ') == 'ß',
+        one_to_one(Mapping::Lower, 'ß') == 'ß',
+    ensures
+        on_text(
+            q,
+            "contains"@,
+            just(Value::Str(seq!['Σ'])),
+            Type::Str,
+            just(Value::Str(seq!['σ'])),
+            Type::Str,
+            Some(Value::Str(seq!['σ'])),
+        ) == only(Truth::True),
+        on_text(
+            q,
+            "=~"@,
+            just(Value::Str(seq!['ẞ'])),
+            Type::Str,
+            just(Value::Str(seq!['ß'])),
+            Type::Str,
+            Some(Value::Str(seq!['ß'])),
+        ) == only(Truth::True),
+        on_text(
+            q,
+            "=~"@,
+            just(Value::Str(seq!['ς'])),
+            Type::Str,
+            just(Value::Str(seq!['σ'])),
+            Type::Str,
+            Some(Value::Str(seq!['σ'])),
+        ) == only(Truth::False),
+{
+    lemma_part_operators();
+    lemma_equal_operators();
+    let (sigma, small, final_, sharp, eszett) = (
+        seq!['Σ'],
+        seq!['σ'],
+        seq!['ς'],
+        seq!['ẞ'],
+        seq!['ß'],
+    );
+    assert(!ascii_text(small)) by {
+        assert(small[0] as u32 >= 128);
+    }
+    assert(!ascii_text(eszett)) by {
+        assert(eszett[0] as u32 >= 128);
+    }
+    reveal(unicode_lower);
+    lemma_on_strings_made_small(q, "contains"@, Looked::Contains, sigma, small);
+    lemma_on_strings_made_small(q, "=~"@, Looked::Equal, sharp, eszett);
+    lemma_on_strings_made_small(q, "=~"@, Looked::Equal, final_, small);
+    assert(unicode_lower(sigma, false) =~= small);
+    assert(unicode_lower(small, false) =~= small);
+    assert(unicode_lower(final_, false) =~= final_);
+    assert(unicode_lower(sharp, false) =~= eszett);
+    assert(unicode_lower(eszett, false) =~= eszett);
+    assert(starts(small.skip(0), small)) by {
+        assert(small.skip(0).take(1) =~= small);
+    }
+    assert(contains(small, small));
+    assert(fold(Case::Exact, final_) != fold(Case::Exact, small)) by {
+        assert(final_[0] != small[0]);
+    }
+}
+
+/// Known difference (#5624): `int(5) == 4294967301` is true in Kusto, which
+/// reads the `long` at the right of an `int` by its low 32 bits, and false
+/// where the whole number is compared. Both are allowed, and no null.
+proof fn lemma_int_reads_low_bits(q: Asked)
+    ensures
+        low_bits(4294967301) == 5,
+        low_bits(-1) == -1,
+        low_bits(0x8000_0000) == -0x8000_0000,
+        ({
+            let may = compared_to(
+                q,
+                "=="@,
+                just(Value::Int(5)),
+                Type::Int,
+                just(Value::Int(4294967301)),
+                Type::Long,
+                Some(Value::Int(4294967301)),
+            );
+            may(Ok(Truth::True)) && may(Ok(Truth::False)) && !may(Ok(Truth::Unknown))
+        }),
+{
+    lemma_operators();
+    let (five, far) = (Value::Int(5), Value::Int(4294967301));
+    assert(low_of(far) == five);
+    assert(converted(q, just(far), Type::Long, Type::Long) == just(far));
+    lemma_equal_ints(q, 5, 4294967301);
+    lemma_equal_ints(q, 5, 5);
+    let holds = |x: Value, y: Value| related(q, "=="@, one(x), one(y));
+    lemma_both(five, far, holds);
+    lemma_mapped(far, |x: Value| low_of(x));
+    lemma_both(five, five, holds);
+    let low = super::values::mapped(just(far), |x: Value| low_of(x));
+    assert(low == just(five));
+    assert(both_of(just(five), just(far), holds) == only(Truth::False));
+    assert(both_of(just(five), low, holds) == only(Truth::True));
+    assert(read_constant(Type::Long, Type::Long, far) is None);
+    assert(!unlike(Type::Int, Type::Long));
+}
+
+/// Known difference (#5624): beside an `int` on the left, a `real` constant
+/// past an `int`'s range may be read as the nearest `int`, so
+/// `int(2147483647) == 3000000000.5` may be true.
+proof fn lemma_real_past_an_int(q: Asked, bits: u64)
+    requires
+        cast(Value::Real(bits), Kind::Int, None, Fraction::Cut) == Value::Int(3000000000),
+    ensures
+        nearest_int(Value::Real(bits)) == Value::Int(0x7fff_ffff),
+        compared_to(
+            q,
+            "=="@,
+            just(Value::Int(0x7fff_ffff)),
+            Type::Int,
+            just(Value::Real(bits)),
+            Type::Real,
+            Some(Value::Real(bits)),
+        )(Ok(Truth::True)),
+{
+    lemma_operators();
+    let top = Value::Int(0x7fff_ffff);
+    lemma_compared(q, "=="@, top, Type::Int, top, Type::Int);
+    lemma_equal_ints(q, 0x7fff_ffff, 0x7fff_ffff);
+    assert(compared(q, "=="@, just(top), Type::Int, just(top), Type::Int)(Ok(Truth::True)));
 }
 
 } // verus!
