@@ -1,8 +1,4 @@
 ---
 source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-<<<<<<< HEAD
-755 cases: 755 ran on both evaluators, 0 on the reference only
-=======
-775 cases: 775 ran on both evaluators, 0 on the reference only
->>>>>>> origin/fix/esql-meaning-values
+783 cases: 783 ran on both evaluators, 0 on the reference only

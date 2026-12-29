@@ -71,6 +71,7 @@ use vstd::prelude::*;
 
 use super::cased_proof::{agrees_cased, casing_of};
 use super::compared_proof::plain_address;
+use super::dates_proof::quoted;
 use super::expr;
 use super::expr::{Lower, Stands};
 use super::meaning::{self, Asked};
@@ -856,8 +857,7 @@ pub(super) open spec fn all_proved(of: Seq<Expr>) -> bool {
 /// The functions that [`Lower::coded`] hands to a function that is not proved.
 pub(super) open spec fn unproved_code(name: Text) -> bool {
     name == "match"@ || name == "match_phrase"@ || name == "kql"@ || name == "qstr"@ || name
-        == "log"@ || name == "round"@ || name == "field_extract"@ || name == "date_format"@ || name
-        == "date_parse"@
+        == "log"@ || name == "round"@ || name == "field_extract"@ || name == "date_parse"@
 }
 
 /// What the term of a constant says as a condition.
@@ -1494,7 +1494,7 @@ pub(super) open spec fn has_code(name: Text) -> bool {
         == "mv_union"@ || name == "mv_slice"@ || name == "mv_sort"@ || name == "greatest"@ || name
         == "least"@ || name == "date_extract"@ || name == "day_name"@ || name == "month_name"@
         || name == "to_dateperiod"@ || name == "to_timeduration"@ || name == "date_diff"@ || name
-        == "date_trunc"@ || name == "bucket"@ || name == "tbucket"@
+        == "date_trunc"@ || name == "bucket"@ || name == "tbucket"@ || name == "date_format"@
 }
 
 /// The functions of texts are proved for texts, whole numbers and truth values,
@@ -1869,6 +1869,21 @@ pub(super) open spec fn agrees_date_functions(q: Asked, c: Call) -> bool {
     )
     &&& (c.name@ == "day_name"@ || c.name@ == "month_name"@) && c.args@.len() == 1
         ==> agrees_date_value(c.args@[0], meaning::value(q, c.args@[0]))
+    &&& c.name@ == "date_format"@ && (c.args@.len() == 1 || c.args@.len() == 2)
+        ==> agrees_date_format(q, c)
+}
+
+/// `DATE_FORMAT` is proved for a date that is typed as one, as the others are,
+/// and not for a list whose one value is a text (`meaning` converts that text,
+/// and the lowering a list), nor for a format with a quote: `meaning` has no
+/// word for what stands between quotes, and the lowering reads it as the text it
+/// is (`DATE_FORMAT("yyyy-MM-dd'T'HH", d)`, a case).
+pub(super) open spec fn agrees_date_format(q: Asked, c: Call) -> bool {
+    let last = c.args@[c.args@.len() - 1];
+    let v = meaning::value(q, last);
+    &&& agrees_date_value(last, v)
+    &&& !(v is List) || !(one(v) is Str)
+    &&& c.args@.len() == 2 ==> (meaning::written_text(c, 0) matches Some(f) ==> !quoted(f))
 }
 
 } // verus!

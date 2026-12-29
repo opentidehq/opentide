@@ -12,7 +12,9 @@ use opentide_mir::{Kind as Is, Value as Read, read_number};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::dates_proof::{lemma_span_text_signed, signed_count};
+use super::dates_proof::{
+    format_piece, lemma_format_step, lemma_run_is, lemma_span_text_signed, quoted, signed_count,
+};
 #[cfg(verus_keep_ghost)]
 use super::expr_proof::{lemma_read_digits, lemma_span_text_ends};
 #[cfg(verus_keep_ghost)]
@@ -680,33 +682,181 @@ pub fn versioned(text: &str) -> bool {
 }
 
 /// A Java date format as the MIR writes one, where every letter has one.
+/// Where the format has no quote, it is `meaning::module_format`'s, or none:
+/// `meaning` has no word for what stands between quotes, and the lowering
+/// reads it as the text it is. A `%` is no format here, where `meaning` says
+/// it stands for itself.
+#[verus_spec(r =>
+    ensures
+        r matches Some(g) ==> (!quoted(of@) ==> meaning::module_format(of@) == Some(g@)),
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one loop, in the form the proof reads"
+)]
 pub fn java_format(of: &str) -> Option<String> {
+    let f = characters(of);
     let mut out = String::new();
-    let mut rest = of;
-    while let Some(c) = rest.chars().next() {
-        let run = rest.len() - rest.trim_start_matches(c).len();
-        let (word, after_word) = rest.split_at(run);
-        match word {
-            "yyyy" => out.push_str("%Y"),
-            "MM" => out.push_str("%m"),
-            "dd" => out.push_str("%d"),
-            "HH" => out.push_str("%H"),
-            "mm" => out.push_str("%M"),
-            "ss" => out.push_str("%S"),
-            "SSS" => out.push_str("%3f"),
-            _ if c == '\'' => {
-                let (literal, after) = rest.strip_prefix(c)?.split_once('\'')?;
-                if literal.is_empty() || literal.contains('%') {
+    let mut i: usize = 0;
+    proof! {
+        assert(f@.skip(0) =~= f@);
+        assert(Seq::<char>::empty() + meaning::module_format(f@)->0 =~= meaning::module_format(f@)->0);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= f.len(),
+            f@ == of@,
+            !quoted(of@) ==> meaning::module_format(of@) == match meaning::module_format(
+                f@.skip(i as int),
+            ) {
+                Some(rest) => Some(out@ + rest),
+                None => None,
+            },
+        decreases f.len() - i,
+    ))]
+    while i < f.len() {
+        let c = f[i];
+        if c == '\'' {
+            proof! { assert(f@[i as int] == '\'' && quoted(of@)); }
+            // A quoted text stands for itself.
+            let mut j = i + 1;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i + 1 <= j <= f.len(),
+                decreases f.len() - j,
+            ))]
+            while j < f.len() && f[j] != '\'' {
+                j += 1;
+            }
+            if j >= f.len() || j == i + 1 {
+                return None;
+            }
+            let mut k = i + 1;
+            let mut literal = String::new();
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i + 1 <= k <= j < f.len(),
+                    f@ == of@,
+                decreases j - k,
+            ))]
+            while k < j {
+                if f[k] == '%' {
                     return None;
                 }
-                out.push_str(literal);
-                rest = after;
-                continue;
+                literal.push(f[k]);
+                k += 1;
             }
-            _ if c.is_ascii_alphabetic() || "%[]{}#".contains(c) => return None,
-            _ => out.push_str(word),
+            out.push_str(literal.as_str());
+            i = j + 1;
+            proof! { assert(quoted(of@)); }
+            continue;
         }
-        rest = after_word;
+        let mut n: usize = 1;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                1 <= n,
+                i + n <= f.len(),
+                f@ == of@,
+                f@[i as int] == c,
+                forall|k: int| 0 <= k < n ==> #[trigger] f@[i + k] == c,
+            decreases f.len() - i - n,
+        ))]
+        while i + n < f.len() && f[i + n] == c {
+            n += 1;
+        }
+        proof! {
+            let s = f@.skip(i as int);
+            assert forall|k: int| 0 <= k < n implies #[trigger] s[k] == c by {
+                assert(s[k] == f@[i + k]);
+            }
+            if (n as int) < s.len() {
+                assert(s[n as int] == f@[i + n]);
+            }
+            lemma_run_is(s, c, n as nat);
+            lemma_format_step(s);
+            assert(s[0] == c);
+            assert(s.skip(n as int) =~= f@.skip((i + n) as int));
+        }
+        proof_decl! {
+            let ghost old_out = out@;
+            let ghost s0 = f@.skip(i as int);
+            let ghost old_i = i;
+            let ghost mut piece: Seq<char> = Seq::empty();
+        }
+        proof! {
+            reveal_strlit("%Y");
+            reveal_strlit("%m");
+            reveal_strlit("%d");
+            reveal_strlit("%H");
+            reveal_strlit("%M");
+            reveal_strlit("%S");
+            reveal_strlit("%3f");
+        }
+        if c == 'y' && n == 4 {
+            out.push_str("%Y");
+            proof! { piece = "%Y"@; }
+        } else if c == 'M' && n == 2 {
+            out.push_str("%m");
+            proof! { piece = "%m"@; }
+        } else if c == 'd' && n == 2 {
+            out.push_str("%d");
+            proof! { piece = "%d"@; }
+        } else if c == 'H' && n == 2 {
+            out.push_str("%H");
+            proof! { piece = "%H"@; }
+        } else if c == 'm' && n == 2 {
+            out.push_str("%M");
+            proof! { piece = "%M"@; }
+        } else if c == 's' && n == 2 {
+            out.push_str("%S");
+            proof! { piece = "%S"@; }
+        } else if c == 'S' && n == 3 {
+            out.push_str("%3f");
+            proof! { piece = "%3f"@; }
+        } else if matches!(c, 'a'..='z' | 'A'..='Z' | '%' | '[' | ']' | '{' | '}' | '#') {
+            return None;
+        } else {
+            let mut k = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    k <= n,
+                    out@ == old_out + Seq::new(k as nat, |_i: int| c),
+                decreases n - k,
+            ))]
+            while k < n {
+                out.push(c);
+                proof! {
+                    assert(Seq::new((k + 1) as nat, |_i: int| c) =~= Seq::new(k as nat, |_i: int| c).push(c));
+                }
+                k += 1;
+            }
+            proof! {
+                assert(Seq::new(n as nat, |_i: int| c) =~= s0.take(n as int)) by {
+                    assert forall|k: int| 0 <= k < n implies Seq::new(n as nat, |_i: int| c)[k] == s0.take(n as int)[k] by {
+                        assert(s0[k] == f@[old_i as int + k]);
+                    }
+                }
+                piece = s0.take(n as int);
+            }
+        }
+        proof! {
+            assert(format_piece(s0, c, n as nat) == Some(piece));
+            assert(out@ == old_out + piece);
+        }
+        i += n;
+        proof! {
+            match meaning::module_format(f@.skip(i as int)) {
+                Some(rest) => {
+                    assert(out@ + rest =~= old_out + (piece + rest));
+                },
+                None => {},
+            }
+        }
+    }
+    proof! {
+        assert(f@.skip(f.len() as int) =~= Seq::<char>::empty());
+        reveal_with_fuel(meaning::module_format, 2);
+        assert(out@ + Seq::<char>::empty() =~= out@);
     }
     Some(out)
 }
@@ -933,6 +1083,29 @@ mod tests {
         );
         assert_eq!(java_format("E d MMM"), None);
         assert_eq!(java_format("yy"), None);
+    }
+
+    #[test]
+    fn a_format_is_its_letters_in_runs_and_its_marks_as_they_are() {
+        assert_eq!(java_format("").as_deref(), Some(""));
+        assert_eq!(
+            java_format("yyyy-MM-dd HH:mm:ss.SSS").as_deref(),
+            Some("%Y-%m-%d %H:%M:%S.%3f")
+        );
+        assert_eq!(java_format("dd//MM__").as_deref(), Some("%d//%m__"));
+        // A run of another length is no letter of the language.
+        for no in [
+            "yyy", "yyyyy", "M", "MMM", "ddd", "H", "mmm", "s", "SS", "SSSS",
+        ] {
+            assert_eq!(java_format(no), None, "{no}");
+        }
+        // The marks that a module reads differently, and a quote that is not closed.
+        for no in [
+            "%", "a%", "[", "]", "{", "}", "#", "'", "''", "'a", "'a%b'", "a",
+        ] {
+            assert_eq!(java_format(no), None, "{no}");
+        }
+        assert_eq!(java_format("'yyyy'MM").as_deref(), Some("yyyy%m"));
     }
 
     #[test]

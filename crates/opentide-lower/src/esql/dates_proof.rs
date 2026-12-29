@@ -48,10 +48,11 @@ use super::expr::{Lower, Stands};
 use super::expr_proof::{lemma_blanks, lemma_digits_lead};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    agrees_date_functions, agrees_date_value, agrees_difference, agrees_instant, agrees_period,
-    agrees_truncation, calls, cols_of, column_in, const_of, counts_fit, covered, everywhere, fits,
-    fixed_span, gives_call, gives_constant, gives_converted, gives_expr, has_code, instant, keeps,
-    of_32_bits, shaped, spans, steady, typed, whole_literal, written_only,
+    agrees_date_format, agrees_date_functions, agrees_date_value, agrees_difference,
+    agrees_instant, agrees_period, agrees_truncation, calls, cols_of, column_in, const_of,
+    counts_fit, covered, everywhere, fits, fixed_span, gives_call, gives_constant, gives_converted,
+    gives_expr, has_code, instant, keeps, of_32_bits, shaped, spans, steady, typed, whole_literal,
+    written_only,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
@@ -100,6 +101,93 @@ pub open spec fn signed_count(negative: bool, count: Text) -> int {
         -(digits_value(count) as int)
     } else {
         digits_value(count) as int
+    }
+}
+
+/// Whether a format has a quote: `meaning::module_format` has no word for what
+/// stands between quotes, and the lowering has.
+pub open spec fn quoted(f: Text) -> bool {
+    exists|i: int| 0 <= i < f.len() && #[trigger] f[i] == '\''
+}
+
+/// What `meaning::module_format` says of a run of `n` letters or marks `c`
+/// that starts a format, before the rest of it.
+pub open spec fn format_piece(f: Text, c: char, n: nat) -> Option<Text> {
+    let letter = ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z');
+    if c == 'y' && n == 4 {
+        Some("%Y"@)
+    } else if c == 'M' && n == 2 {
+        Some("%m"@)
+    } else if c == 'd' && n == 2 {
+        Some("%d"@)
+    } else if c == 'H' && n == 2 {
+        Some("%H"@)
+    } else if c == 'm' && n == 2 {
+        Some("%M"@)
+    } else if c == 's' && n == 2 {
+        Some("%S"@)
+    } else if c == 'S' && n == 3 {
+        Some("%3f"@)
+    } else if letter || c == '\'' || c == '[' || c == ']' || c == '{' || c == '}' || c == '#' {
+        None
+    } else if c == '%' {
+        Some(Seq::new(2 * n, |i: int| '%'))
+    } else {
+        Some(f.take(n as int))
+    }
+}
+
+/// A format is its first run and the rest.
+pub proof fn lemma_format_step(f: Text)
+    requires
+        f.len() > 0,
+    ensures
+        ({
+            let n = meaning::run(f, f[0]);
+            &&& 1 <= n <= f.len()
+            &&& meaning::module_format(f) == match (
+                format_piece(f, f[0], n),
+                meaning::module_format(f.skip(n as int)),
+            ) {
+                (Some(made), Some(rest)) => Some(made + rest),
+                _ => None,
+            }
+        }),
+{
+    reveal_strlit("%Y");
+    reveal_strlit("%m");
+    reveal_strlit("%d");
+    reveal_strlit("%H");
+    reveal_strlit("%M");
+    reveal_strlit("%S");
+    reveal_strlit("%3f");
+    assert(meaning::run(f, f[0]) >= 1);
+    meaning::run_within(f, f[0]);
+    reveal(meaning::module_format);
+}
+
+/// A run that stops where the text ends or has another character is as long as
+/// its letters.
+pub proof fn lemma_run_is(s: Text, c: char, n: nat)
+    requires
+        n <= s.len(),
+        forall|k: int| 0 <= k < n ==> #[trigger] s[k] == c,
+        n < s.len() ==> s[n as int] != c,
+    ensures
+        meaning::run(s, c) == n,
+    decreases n,
+{
+    if n > 0 {
+        let t = s.skip(1);
+        assert forall|k: int| 0 <= k < n - 1 implies #[trigger] t[k] == c by {
+            assert(t[k] == s[k + 1]);
+        }
+        if n - 1 < t.len() {
+            assert(t[(n - 1) as int] == s[n as int]);
+        }
+        lemma_run_is(t, c, (n - 1) as nat);
+    } else if s.len() > 0 {
+        assert(s[0] != c);
     }
 }
 
@@ -736,6 +824,225 @@ proof fn lemma_named_at(
             seq![cv],
             got,
         );
+    }
+}
+
+// DATE_FORMAT ------------------------------------------------------------------------
+/// The arguments of a call of `DATE_FORMAT`, by the format that the lowering
+/// makes of them and the date it reads: `DATE_FORMAT(d)`, or
+/// `DATE_FORMAT("yyyy-MM-dd", d)` with no quote, whose format `meaning` says.
+pub open spec fn formats_date(args: Seq<Expr>, of: Expr, format: Text) -> bool {
+    ||| args.len() == 1 && args[0] == of && format == "%Y-%m-%dT%H:%M:%S.%3fZ"@
+    ||| args.len() == 2 && args[1] == of && meaning::text_literal(args[0]) is Some && (!quoted(
+        meaning::text_literal(args[0])->0,
+    ) ==> meaning::module_format(meaning::text_literal(args[0])->0) == Some(format))
+}
+
+/// What `meaning` gives for a date and a format, and what the module's
+/// `format_time` of the converted date gives, are one answer where the date is
+/// not a list whose one value is a text.
+proof fn lemma_format_same(format: Text, v: Value)
+    requires
+        !(v is List) || !(one(v) is Str),
+    ensures
+        meaning::named_of(format, meaning::converted(Ty::Time, v)) == match meaning::converted(
+            Ty::Time,
+            one(v),
+        ) {
+            Value::Time(at) => Value::Str(
+                opentide_semantics::dated::format_time(format, "UTC"@, at),
+            ),
+            _ => Value::Missing,
+        },
+{
+    reveal(meaning::converted);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_date_format_shape(cols: meaning::Columns, of: Expr, c: Call)
+    requires
+        of.says == Says::Call(c),
+        c.name@ == "date_format"@,
+    ensures
+        meaning::type_of(cols, of) == Ty::Text,
+        meaning::single(cols, of),
+        meaning::text_literal(of) is None,
+        whole_literal(of) is None,
+{
+    function_names!();
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_date_format_meant(q: Asked, of: Expr, c: Call, format: Text)
+    requires
+        of.says == Says::Call(c),
+        c.name@ == "date_format"@,
+        c.args@.len() == 1 || c.args@.len() == 2,
+        formats_date(c.args@, c.args@[c.args@.len() - 1], format),
+        c.args@.len() == 2 ==> !quoted(meaning::text_literal(c.args@[0])->0),
+        !(c.kind is Aggregate),
+    ensures
+        meaning::value(q, of) == match meaning::converted(
+            Ty::Time,
+            one(meaning::value(q, c.args@[c.args@.len() - 1])),
+        ) {
+            Value::Time(at) => Value::Str(
+                opentide_semantics::dated::format_time(format, "UTC"@, at),
+            ),
+            _ => Value::Missing,
+        },
+{
+    function_names!();
+    reveal_strlit("%Y-%m-%dT%H:%M:%S.%3fZ");
+    lemma_call_value(q, of, c);
+    reveal(meaning::called);
+    let values = meaning::values_to(q, of, c.args@.len());
+    assert(values.last() == meaning::value(q, c.args@[c.args@.len() - 1]));
+    if c.args@.len() == 2 {
+        assert(meaning::written(c, 0) is Some);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_date_format_at(
+    l: Lower<'_>,
+    args: Seq<Expr>,
+    format: Text,
+    stands: Stands,
+    of: Val,
+    read: Val,
+    r: Val,
+    e: Expr,
+    c: Call,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        formats_date(args, args[args.len() - 1], format),
+        args.len() == 1 || args.len() == 2,
+        gives_expr(l, of, args[args.len() - 1], stands),
+        gives_converted(of, Ty::Time, read),
+        made_call(
+            r.term,
+            means::Function::FormatTime { format, zone: means::Choice::Set("UTC"@) },
+            seq![read.term],
+        ),
+        e.says == Says::Call(c),
+        calls(e, "date_format"@, args),
+        fits(l, q, w, at),
+        covered(q, stands.choosing, e),
+        steady(q, stands, e),
+    ensures
+        stays_worth(w, r.term, at, meaning::value(q, e)),
+        !(meaning::value(q, e) is List),
+{
+    hide(meaning::value);
+    hide(meaning::type_of);
+    hide(meaning::converted);
+    function_names!();
+    assert(has_code(c.name@));
+    lemma_dated_call(q, stands.choosing, e, c);
+    let last = args.len() - 1;
+    let v = meaning::value(q, c.args@[last]);
+    assert(c.args@[last] == args[last]);
+    assert(agrees_date_format(q, c)) by {
+        reveal(agrees_date_functions);
+    }
+    assert(agrees_date_value(c.args@[last], v));
+    lemma_dated_argument(l, l, of, read, e, c, last, stands, q, w, at);
+    let cv = meaning::converted(Ty::Time, v);
+    if args.len() == 2 {
+        assert(meaning::is_value_argument(args[0]));
+        assert(meaning::written_text(c, 0) == meaning::text_literal(c.args@[0]));
+    }
+    lemma_date_format_meant(q, e, c, format);
+    lemma_format_same(format, v);
+    let got = meaning::value(q, e);
+    assert(got == meaning::named_of(format, cv));
+    assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(
+        w,
+        r.term,
+        here,
+        got,
+    ) by {
+        assert(worth(w, read.term, here, cv));
+        assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
+            call(
+                w.env,
+                means::Function::FormatTime { format, zone: means::Choice::Set("UTC"@) },
+                seq![cv],
+                false,
+                inner,
+            ) == Ok::<Value, Stop>(got) by {
+            lemma_format_value(w.env, format, cv, inner);
+        }
+        lemma_call_worth(
+            w,
+            r.term,
+            means::Function::FormatTime { format, zone: means::Choice::Set("UTC"@) },
+            seq![read.term],
+            here,
+            seq![cv],
+            got,
+        );
+    }
+}
+
+/// `DATE_FORMAT` gives what `meaning` does.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_date_format(
+    l: Lower<'_>,
+    args: Seq<Expr>,
+    format: Text,
+    stands: Stands,
+    of: Val,
+    read: Val,
+    r: Val,
+)
+    requires
+        args.len() == 1 || args.len() == 2,
+        formats_date(args, args[args.len() - 1], format),
+        gives_expr(l, of, args[args.len() - 1], stands),
+        gives_converted(of, Ty::Time, read),
+        r.ty == Ty::Text,
+        r.one,
+        plainly(r.term.formal()),
+        const_of(r.term) is None,
+        column_in(r.term) is None,
+        made_call(
+            r.term,
+            means::Function::FormatTime { format, zone: means::Choice::Set("UTC"@) },
+            seq![read.term],
+        ),
+    ensures
+        gives_call(l, r, "date_format"@, args, stands),
+{
+    hide(meaning::value);
+    hide(meaning::type_of);
+    let cols = cols_of(l.env);
+    assert forall|e: Expr| #[trigger] calls(e, "date_format"@, args) implies gives_expr(
+        l,
+        r,
+        e,
+        stands,
+    ) by {
+        let c = match e.says {
+            Says::Call(c) => c,
+            _ => arbitrary(),
+        };
+        lemma_date_format_shape(cols, e, c);
+        assert(shaped(cols, r, e));
+        assert forall|q: Asked, w: World, at: Scope|
+            #![trigger stays_worth(w, r.term, at, meaning::value(q, e))]
+            fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) ==> {
+                &&& stays_worth(w, r.term, at, meaning::value(q, e))
+                &&& r.one ==> !(meaning::value(q, e) is List)
+            } by {
+            if fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) {
+                lemma_date_format_at(l, args, format, stands, of, read, r, e, c, q, w, at);
+            }
+        }
     }
 }
 

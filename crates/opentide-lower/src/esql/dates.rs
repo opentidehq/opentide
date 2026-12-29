@@ -10,12 +10,12 @@ use super::compared::converted;
 #[cfg(verus_keep_ghost)]
 use super::dates_proof::{
     apart, countable_way, counted_right, counting, counts, cut_to, date_unit, elapsed,
-    lemma_apart_value, lemma_counted_right, lemma_counts, lemma_cut, lemma_cut_is_bin,
-    lemma_date_diff, lemma_date_extract, lemma_diff_call, lemma_diff_value, lemma_divide_call,
-    lemma_format_call, lemma_from_1970, lemma_from_monday, lemma_named, lemma_part_call,
-    lemma_quarters, lemma_quotient_value, lemma_span_constant, lemma_span_made,
-    lemma_subtract_call, lemma_tbucket, lemma_truncation, lemma_units, may_overflow, quotient,
-    truncating,
+    formats_date, lemma_apart_value, lemma_counted_right, lemma_counts, lemma_cut,
+    lemma_cut_is_bin, lemma_date_diff, lemma_date_extract, lemma_date_format, lemma_diff_call,
+    lemma_diff_value, lemma_divide_call, lemma_format_call, lemma_from_1970, lemma_from_monday,
+    lemma_named, lemma_part_call, lemma_quarters, lemma_quotient_value, lemma_span_constant,
+    lemma_span_made, lemma_subtract_call, lemma_tbucket, lemma_truncation, lemma_units,
+    may_overflow, quotient, truncating,
 };
 use super::expr::{Lower, Stands, constant, whole};
 #[cfg(verus_keep_ghost)]
@@ -163,20 +163,31 @@ impl Lower<'_> {
     }
 
     /// `DATE_FORMAT`, with a format the query writes, or none.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
+        requires
+            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
+            r matches Some(v) ==> gives_call(*old(self), v, "date_format"@, args@, stands),
     )]
     pub(super) fn date_format(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.len() == 1 {
+            proof! {
+                reveal_strlit("%Y-%m-%dT%H:%M:%S.%3fZ");
+                assert(args@ =~= seq![args@[0]]);
+            }
+            proof! { assert(formats_date(args@, args@[0], "%Y-%m-%dT%H:%M:%S.%3fZ"@)); }
             return self.formatted("%Y-%m-%dT%H:%M:%S.%3fZ", &args[0], stands);
         }
         if args.len() != 2 {
             return None;
         }
-        let format = java_format(&self.string(&args[0])?)?;
+        let written = self.string(&args[0])?;
+        let format = java_format(&written)?;
+        proof! {
+            assert(args@ =~= seq![args@[0], args@[1]]);
+            assert(formats_date(args@, args@[1], format@));
+        }
         self.formatted(&format, &args[1], stands)
     }
 
@@ -210,6 +221,15 @@ impl Lower<'_> {
             keeps(*old(self), *final(self)),
             r matches Some(v) ==> (format@ == "%A"@ ==> gives_call(*old(self), v, "day_name"@, seq![*of], stands)),
             r matches Some(v) ==> (format@ == "%B"@ ==> gives_call(*old(self), v, "month_name"@, seq![*of], stands)),
+            r matches Some(v) ==> forall|args: Seq<Expr>|
+                    #[trigger] formats_date(args, *of, format@) && (args.len() == 1 || args.len() == 2)
+                        && args[args.len() - 1] == *of ==> gives_call(
+                    *old(self),
+                    v,
+                    "date_format"@,
+                    args,
+                    stands,
+                ),
     )]
     fn formatted(&mut self, format: &str, of: &Expr, stands: Stands) -> Option<Val> {
         if format.unicode_len() == 0 {
@@ -236,6 +256,17 @@ impl Lower<'_> {
             }
             if format@ == "%B"@ {
                 lemma_named(before, "month_name"@, format@, args, stands, value, date, r);
+            }
+            assert forall|args: Seq<Expr>|
+                #[trigger] formats_date(args, *of, format@) && (args.len() == 1
+                    || args.len() == 2) && args[args.len() - 1] == *of implies gives_call(
+                before,
+                r,
+                "date_format"@,
+                args,
+                stands,
+            ) by {
+                lemma_date_format(before, args, format@, stands, value, date, r);
             }
         }
         Some(r)
