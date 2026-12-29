@@ -68,8 +68,9 @@ pub proof fn lemma_union_tells(w: World, p: means::Plan, at: Scope)
                 0 <= i < inputs.len() ==> (#[trigger] input_table(w, inputs, at, i)) is Ok)
                 ==> table(w, p, at) == Ok::<Table, Stop>(input_tables(w, inputs, at).flatten())
             &&& forall|i: int|
-                0 <= i < inputs.len() && (#[trigger] input_table(w, inputs, at, i)) is Err && (
-                forall|j: int| 0 <= j < i ==> (#[trigger] input_table(w, inputs, at, j)) is Ok)
+                0 <= i < inputs.len() && (#[trigger] input_table(w, inputs, at, i)) is Err
+                    && !(input_table(w, inputs, at, i)->Err_0 is Row) && (forall|j: int|
+                    0 <= j < i ==> (#[trigger] input_table(w, inputs, at, j)) is Ok)
                     ==> table(w, p, at) == Err::<Table, Stop>(input_table(w, inputs, at, i)->Err_0)
         },
 {
@@ -108,7 +109,12 @@ pub proof fn lemma_union_tells(w: World, p: means::Plan, at: Scope)
             lemma_no_tag(found);
         }
         assert forall|i: int|
-            0 <= i < n && (#[trigger] input_table(w, inputs, at, i)) is Err && (forall|j: int|
+            0 <= i < n && (#[trigger] input_table(w, inputs, at, i)) is Err && !(input_table(
+                w,
+                inputs,
+                at,
+                i,
+            )->Err_0 is Row) && (forall|j: int|
                 0 <= j < i ==> (#[trigger] input_table(w, inputs, at, j)) is Ok) implies table(
             w,
             p,
@@ -194,6 +200,7 @@ proof fn lemma_first_stop<T>(n: nat, f: spec_fn(int) -> Fate<T>, i: int)
     requires
         0 <= i < n,
         f(i) is Err,
+        !(f(i)->Err_0 is Row),
         forall|j: int| 0 <= j < i ==> (#[trigger] f(j)) is Ok,
     ensures
         each(n, f) == Err::<Seq<T>, Stop>(f(i)->Err_0),
@@ -2218,7 +2225,7 @@ proof fn lemma_items(
                     Err(stop) => Err(stop),
                     Ok(v) => {
                         let values = if made.agg.each {
-                            listed(v)
+                            listed(v).map_values(|v: Value| one(v))
                         } else {
                             seq![one(v)]
                         };

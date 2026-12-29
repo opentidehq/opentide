@@ -10,7 +10,7 @@
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{
-    Crumb, Env, Site, Table, behind, is_order, picked, shuffled, taken_if,
+    Crumb, Env, Site, Table, behind, both, is_order, picked, shuffled, taken_if,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::equation::{ending, keep_is, sequence_is};
@@ -33,11 +33,11 @@ use opentide_semantics::reading::each_row_same;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::sequence::{
     Entry, Found, Search, SequenceOf, Shared, Slot, StepOf, Who, allowed, before, beside, cut_off,
-    entries, every, extends, fits, has_settled, near, none_forbidden, once_each, output, rows_of,
-    slots, who,
+    end_of, entries, every, extends, fits, has_settled, near, none_forbidden, once_each, output,
+    rows_of, slots, stands as stands_of, who,
 };
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, key, one, over, turned, with};
+use opentide_semantics::value::{Order, Record, key, numbers as ranked, one, over, turned, with};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Dir, Edge, Edges, MissingKey, Place};
 use vstd::prelude::*;
@@ -509,6 +509,28 @@ pub ghost struct Asked {
     pub meets: spec_fn(int, Seq<Record>) -> bool,
     /// Where a row stands in the one order of rows that the engine picks.
     pub turn: spec_fn(Who) -> int,
+    /// The terms of the node's `order` as the world takes them: what `values` gives is
+    /// their values on a row.
+    pub order: Seq<By>,
+}
+
+/// How a row of the `i`th step stands to one of the `j`th: by their places in the
+/// order, and, where those are tied, by the one order of rows that the engine picks.
+pub open spec fn stands_in(q: Asked, i: int, a: Tuple, j: int, b: Tuple) -> Order {
+    match places(
+        q.order,
+        as_keys((q.values)(i, a.row)),
+        as_keys((q.values)(j, b.row)),
+        q.order.len(),
+    ) {
+        Order::Tied => ranked((q.turn)(who(a)), (q.turn)(who(b))),
+        apart => apart,
+    }
+}
+
+/// Whether a row of the `i`th step comes before one of the `j`th, as `in_order` asks.
+pub open spec fn ahead(q: Asked, i: int, a: Tuple, j: int, b: Tuple) -> bool {
+    stands_in(q, i, a, j, b) is Before
 }
 
 /// Whether a row with these key values is read: one with a key that has no value is
@@ -519,11 +541,7 @@ pub open spec fn is_read(missing: MissingKey, keys: Seq<Value>) -> bool {
 
 /// Whether two times are as near as `within` asks.
 pub open spec fn close(a: Value, b: Value, within: Option<Value>, edge: Option<Edge>) -> bool {
-    match (within, distance(a, b)) {
-        (None, _) => true,
-        (Some(limit), Some(away)) => !past(away, limit, edge),
-        (Some(_), None) => false,
-    }
+    !opentide_semantics::nodes::far(a, b, within, edge)
 }
 
 /// The rows with these numbers: the `i`th of the `i`th step's table.
@@ -558,7 +576,7 @@ pub open spec fn is_match(q: Asked, c: Seq<int>) -> bool {
             &&& close(time_at(q, i, rows[i]), time_at(q, j, rows[j]), q.within, q.edge)
         }
     &&& q.in_order ==> forall|i: int|
-        0 < i < c.len() ==> (q.turn)(who(rows[i - 1])) < (q.turn)(who(#[trigger] rows[i]))
+        0 < i < c.len() ==> ahead(q, i - 1, rows[i - 1], i, #[trigger] rows[i])
     &&& forall|i: int| 0 <= i < c.len() ==> #[trigger] (q.meets)(i, records(rows.take(i + 1)))
 }
 
@@ -606,21 +624,36 @@ pub open spec fn under_names(names: Seq<Text>, rows: Seq<Tuple>) -> Record
     }
 }
 
-/// The least time of some rows, or the greatest.
-pub open spec fn time_of(found: Found, latest: bool) -> Value {
-    extreme(found.map_values(|r: Entry| r.at), latest)
+/// Which of the first `n` rows of a match is the first in the order, or the last: "the
+/// first and the last row are those in `order`, also when `in_order` is false".
+pub open spec fn end_at(q: Asked, c: Seq<int>, latest: bool, n: nat) -> int
+    decreases n,
+{
+    if n <= 1 {
+        0
+    } else {
+        let best = end_at(q, c, latest, (n - 1) as nat);
+        let rows = rows_at(q, c);
+        let stands = stands_in(q, n - 1, rows[n - 1], best, rows[best]);
+        if (latest && stands is After) || (!latest && stands is Before) {
+            n - 1
+        } else {
+            best
+        }
+    }
 }
 
-/// The row of a match: `name.column` for each step, `first` and `last` the least and
-/// the greatest of its times, and behind it the events behind its rows.
+/// The row of a match: `name.column` for each step, `first` and `last` the times of the
+/// first and the last of its rows in the order, and behind it the events behind its rows.
 pub open spec fn match_row(names: Seq<Text>, q: Asked, c: Seq<int>) -> Tuple {
     let rows = rows_at(q, c);
-    let times = Seq::new(c.len(), |i: int| time_at(q, i, rows[i]));
+    let first = end_at(q, c, false, c.len());
+    let last = end_at(q, c, true, c.len());
     Tuple {
         row: with(
-            with(under_names(names, rows), "first"@, extreme(times, false)),
+            with(under_names(names, rows), "first"@, time_at(q, first, rows[first])),
             "last"@,
-            extreme(times, true),
+            time_at(q, last, rows[last]),
         ),
         behind: behind(rows),
     }
@@ -715,6 +748,11 @@ pub open spec fn asked(
             edge: taken_if(w.env, edge),
             meets,
             turn,
+            order: if p->Sequence_order is Set {
+                opentide_semantics::meaning::by(w, p->Sequence_order->Set_0)
+            } else {
+                Seq::empty()
+            },
         },
         _ => arbitrary(),
     }
@@ -848,6 +886,10 @@ pub proof fn lemma_sequence_every_on(
         let q = asked(w, p, inputs, keys, values, meets, turn);
         assert(q.inputs == inputs && q.missing == none && q.turn == turn && q.keys == keys
             && q.values == values && q.meets == meets);
+        assert(q.order == seq.order) by {
+            assert(p->Sequence_order is Set);
+            assert(seq.order == opentide_semantics::meaning::by(w, order));
+        }
         lemma_is_search(w, p, at, seq, q, x);
         lemma_all_matches(w, p, at, q, x, good);
         assert(asked(w, p, inputs, keys, values, meets, turn) == q);
@@ -953,6 +995,7 @@ proof fn lemma_is_search(w: World, p: means::Plan, at: Scope, s: SequenceOf, q: 
         s.edge == q.edge,
         s.until is None,
         !s.settled,
+        q.order == s.order,
         x == search_made(
             w.env,
             s,
@@ -1061,7 +1104,14 @@ spec fn search_made(
         tables,
         until: Seq::empty(),
         broken: sorted(
-            shuffled(e, at.site.at(Crumb::Part(2)), once_each(tables.flatten() + Seq::empty())),
+            shuffled(
+                e,
+                at.site.at(Crumb::Part(2)),
+                sorted(
+                    once_each(tables.flatten() + Seq::empty()),
+                    opentide_semantics::sequence::by_event(e.came),
+                ),
+            ),
             by_place,
         ),
         run,
@@ -1462,19 +1512,16 @@ proof fn lemma_step_entries(
         {
             let t = rows[r];
             let here = |n: nat| here0.part(n).on(r as nat, t.row);
-            match (
-                row_keys(by, here(0)),
-                place_of(s.order, here(1)),
+            match both(
+                both(row_keys(by, here(0)), place_of(s.order, here(1))),
                 if s.order.len() > 0 {
                     (s.order[0].term)(here(2))
                 } else {
                     Ok(Value::Missing)
                 },
             ) {
-                (Err(stop), _, _) => Err(stop),
-                (_, Err(stop), _) => Err(stop),
-                (_, _, Err(stop)) => Err(stop),
-                (Ok(found), Ok(place), Ok(time)) => Ok(
+                Err(stop) => Err(stop),
+                Ok(((found, place), time)) => Ok(
                     found.map_values(
                         |k: RowKey|
                             Entry {
@@ -1861,13 +1908,51 @@ proof fn lemma_sorted_once(e: Env, site: Site, order: Seq<By>, once: Seq<Entry>)
     lemma_all_kept(once, broken);
 }
 
+/// The rows of a table that are told apart, sorted by when their events came: the same
+/// rows, still told apart.
+proof fn lemma_by_event(came: Seq<Text>, items: Seq<Entry>)
+    requires
+        told_apart(items),
+    ensures
+        ({
+            let sorted_by = sorted(items, opentide_semantics::sequence::by_event(came));
+            &&& told_apart(sorted_by)
+            &&& forall|i: int| 0 <= i < sorted_by.len() ==> items.contains(#[trigger] sorted_by[i])
+            &&& forall|m: int| 0 <= m < items.len() ==> sorted_by.contains(#[trigger] items[m])
+        }),
+{
+    let by = opentide_semantics::sequence::by_event(came);
+    let of = |one: Entry| opentide_semantics::sequence::turn(items, one.who);
+    assert forall|a: Entry, b: Entry| #[trigger] by(b, a) == turned(by(a, b)) by {}
+    assert forall|a: Entry, b: Entry, c: Entry|
+        !(#[trigger] by(a, b) is After) && !(#[trigger] by(b, c) is After) implies !(by(
+        a,
+        c,
+    ) is After) by {}
+    assert forall|i: int, j: int| 0 <= i < j < items.len() implies of(#[trigger] items[i]) != of(
+        #[trigger] items[j],
+    ) by {
+        lemma_turn(items, i);
+        lemma_turn(items, j);
+    }
+    lemma_sorted_order(items, by, of);
+    lemma_all_kept(items, sorted(items, by));
+}
+
 /// The rows the engine picks an order of, sorted: each row once, and no row after
 /// one that the order puts later.
 proof fn lemma_broken(e: Env, site: Site, order: Seq<By>, all: Seq<Entry>)
     ensures
         ({
             let by_place = |a: Entry, b: Entry| places(order, a.place, b.place, order.len());
-            let broken = sorted(shuffled(e, site, once_each(all)), by_place);
+            let broken = sorted(
+                shuffled(
+                    e,
+                    site,
+                    sorted(once_each(all), opentide_semantics::sequence::by_event(e.came)),
+                ),
+                by_place,
+            );
             &&& told_apart(broken)
             &&& forall|i: int| 0 <= i < broken.len() ==> all.contains(#[trigger] broken[i])
             &&& forall|k: int| 0 <= k < all.len() ==> has_row(broken, (#[trigger] all[k]).who)
@@ -1884,20 +1969,25 @@ proof fn lemma_broken(e: Env, site: Site, order: Seq<By>, all: Seq<Entry>)
     hide(once_each);
     hide(shuffled);
     let by_place = |a: Entry, b: Entry| places(order, a.place, b.place, order.len());
-    let once = once_each(all);
+    let first = once_each(all);
     lemma_once_each(all);
+    lemma_by_event(e.came, first);
+    let once = sorted(first, opentide_semantics::sequence::by_event(e.came));
     lemma_sorted_once(e, site, order, once);
     let broken = sorted(shuffled(e, site, once), by_place);
     assert forall|i: int| 0 <= i < broken.len() implies all.contains(#[trigger] broken[i]) by {
         assert(once.contains(broken[i]));
         let m = choose|m: int| 0 <= m < once.len() && once[m] == broken[i];
-        assert(all.contains(once[m]));
+        assert(first.contains(once[m]));
+        let m2 = choose|m2: int| 0 <= m2 < first.len() && first[m2] == once[m];
+        assert(all.contains(first[m2]));
     }
     assert forall|k: int| 0 <= k < all.len() implies has_row(broken, (#[trigger] all[k]).who) by {
-        assert(has_row(once, all[k].who));
-        let m = choose|m: int| 0 <= m < once.len() && (#[trigger] once[m]).who == all[k].who;
-        assert(broken.contains(once[m]));
-        let i = choose|i: int| 0 <= i < broken.len() && broken[i] == once[m];
+        assert(has_row(first, all[k].who));
+        let m = choose|m: int| 0 <= m < first.len() && (#[trigger] first[m]).who == all[k].who;
+        assert(once.contains(first[m]));
+        assert(broken.contains(first[m]));
+        let i = choose|i: int| 0 <= i < broken.len() && broken[i] == first[m];
         assert(broken[i].who == all[k].who);
     }
 }
@@ -2134,6 +2224,7 @@ spec fn is_search(w: World, p: means::Plan, at: Scope, q: Asked, x: Search) -> b
             q.values,
         ).flatten()
     &&& q.turn == |one: Who| opentide_semantics::sequence::turn(x.broken, one)
+    &&& q.order == x.seq.order
     &&& x.at == at.part(9).part(3)
 }
 
@@ -2200,7 +2291,7 @@ proof fn lemma_match_push(q: Asked, c: Seq<int>, r: int)
                     &&& who(rows[i]) != who(t)
                     &&& close(time_at(q, i, rows[i]), time_at(q, n, t), q.within, q.edge)
                 }
-            &&& q.in_order && n > 0 ==> (q.turn)(who(rows[n - 1])) < (q.turn)(who(t))
+            &&& q.in_order && n > 0 ==> ahead(q, n - 1, rows[n - 1], n, t)
             &&& (q.meets)(n, records(rows.push(t)))
         },
 {
@@ -2227,7 +2318,7 @@ proof fn lemma_match_push(q: Asked, c: Seq<int>, r: int)
         assert(is_read(q.missing, (q.keys)(n, all[n].row)));
         if q.in_order && n > 0 {
             assert(all[n - 1] == rows[n - 1]);
-            assert((q.turn)(who(all[n - 1])) < (q.turn)(who(all[n])));
+            assert(ahead(q, n - 1, all[n - 1], n, all[n]));
         }
         assert((q.meets)(n, records(all.take(n + 1))));
     } else if is_read(q.missing, (q.keys)(n, t.row)) && (forall|i: int|
@@ -2235,7 +2326,7 @@ proof fn lemma_match_push(q: Asked, c: Seq<int>, r: int)
             &&& as_keys((q.keys)(i, (#[trigger] rows[i]).row)) == as_keys((q.keys)(n, t.row))
             &&& who(rows[i]) != who(t)
             &&& close(time_at(q, i, rows[i]), time_at(q, n, t), q.within, q.edge)
-        }) && (q.in_order && n > 0 ==> (q.turn)(who(rows[n - 1])) < (q.turn)(who(t))) && (q.meets)(
+        }) && (q.in_order && n > 0 ==> ahead(q, n - 1, rows[n - 1], n, t)) && (q.meets)(
         n,
         records(rows.push(t)),
     ) {
@@ -2260,8 +2351,12 @@ proof fn lemma_match_push(q: Asked, c: Seq<int>, r: int)
             }
         }
         if q.in_order {
-            assert forall|i: int| 0 < i < more.len() implies (q.turn)(who(all[i - 1])) < (q.turn)(
-                who(#[trigger] all[i]),
+            assert forall|i: int| 0 < i < more.len() implies ahead(
+                q,
+                i - 1,
+                all[i - 1],
+                i,
+                #[trigger] all[i],
             ) by {
                 assert(all[i - 1] == rows[i - 1]);
                 if i < n {
@@ -2348,13 +2443,18 @@ proof fn lemma_next(
             &&& who(rows[i]) != who(t)
             &&& close(time_at(q, i, rows[i]), time_at(q, n, t), q.within, q.edge)
         };
-    let ordered = q.in_order && n > 0 ==> (q.turn)(who(rows[n - 1])) < (q.turn)(who(t));
+    let ordered = q.in_order && n > 0 ==> ahead(q, n - 1, rows[n - 1], n, t);
     assert(extends(x, found, row) <==> met && ordered) by {
         assert(found.len() == n);
         if n > 0 {
             assert(found[n - 1] == entry(n - 1, rows[n - 1], c[n - 1], q.keys, q.values));
-            assert(before(x, x.seq.ties, found[n - 1], row) <==> (q.turn)(who(rows[n - 1])) < (
-            q.turn)(who(t)));
+            assert(before(x, x.seq.ties, found[n - 1], row) <==> ahead(
+                q,
+                n - 1,
+                rows[n - 1],
+                n,
+                t,
+            ));
         }
         if met && ordered {
             assert forall|i: int| 0 <= i < n implies {
@@ -2644,8 +2744,12 @@ proof fn lemma_match_front(q: Asked, c: Seq<int>, r: int)
         assert(rows[j] == all[j]);
     }
     if q.in_order {
-        assert forall|i: int| 0 < i < c.len() implies (q.turn)(who(rows[i - 1])) < (q.turn)(
-            who(#[trigger] rows[i]),
+        assert forall|i: int| 0 < i < c.len() implies ahead(
+            q,
+            i - 1,
+            rows[i - 1],
+            i,
+            #[trigger] rows[i],
         ) by {
             assert(rows[i - 1] == all[i - 1]);
             assert(rows[i] == all[i]);
@@ -3081,15 +3185,16 @@ proof fn lemma_match_row(w: World, p: means::Plan, at: Scope, q: Asked, x: Searc
     requires
         is_search(w, p, at, q, x),
         c.len() == q.inputs.len(),
+        c.len() > 0,
     ensures
         ({
             let f = entries_at(q, c);
             let n = q.inputs.len();
             match_row(step_names(p->Sequence_steps), q, c) == (Tuple {
                 row: with(
-                    with(output(x, f, n), "first"@, time_of(f, false)),
+                    with(output(x, f, n), "first"@, end_of(x, x.seq.ties, f, false).at),
                     "last"@,
-                    time_of(f, true),
+                    end_of(x, x.seq.ties, f, true).at,
                 ),
                 behind: behind(f.map_values(|r: Entry| r.tuple)),
             })
@@ -3099,11 +3204,65 @@ proof fn lemma_match_row(w: World, p: means::Plan, at: Scope, q: Asked, x: Searc
     let n = q.inputs.len();
     let rows = rows_at(q, c);
     let names = step_names(p->Sequence_steps);
-    let times = Seq::new(c.len(), |i: int| time_at(q, i, rows[i]));
     assert(f.map_values(|r: Entry| r.tuple) =~= rows);
-    assert(f.map_values(|r: Entry| r.at) =~= times);
     lemma_output(w, p, at, q, x, c, n);
     assert(rows.take(n as int) =~= rows);
+    assert(f.take(n as int) =~= f);
+    lemma_end_of(w, p, at, q, x, c, false, n);
+    lemma_end_of(w, p, at, q, x, c, true, n);
+    let first = end_at(q, c, false, n);
+    let last = end_at(q, c, true, n);
+    assert(f[first].at == time_at(q, first, rows[first]));
+    assert(f[last].at == time_at(q, last, rows[last]));
+}
+
+/// The first or last of the first `k` rows of a match, in the order, as the node finds it.
+proof fn lemma_end_of(
+    w: World,
+    p: means::Plan,
+    at: Scope,
+    q: Asked,
+    x: Search,
+    c: Seq<int>,
+    latest: bool,
+    k: nat,
+)
+    requires
+        is_search(w, p, at, q, x),
+        c.len() == q.inputs.len(),
+        1 <= k <= c.len(),
+    ensures
+        0 <= end_at(q, c, latest, k) < k,
+        end_of(x, x.seq.ties, entries_at(q, c).take(k as int), latest) == entries_at(q, c)[end_at(
+            q,
+            c,
+            latest,
+            k,
+        )],
+    decreases k,
+{
+    let f = entries_at(q, c);
+    let rows = rows_at(q, c);
+    if k > 1 {
+        let before = (k - 1) as nat;
+        lemma_end_of(w, p, at, q, x, c, latest, before);
+        let best = end_at(q, c, latest, before);
+        let taken = f.take(k as int);
+        assert(taken.drop_last() =~= f.take(before as int));
+        assert(taken.last() == f[(k - 1) as int]);
+        let a = f[(k - 1) as int];
+        let b = f[best];
+        assert(a.who == who(rows[(k - 1) as int]) && b.who == who(rows[best]));
+        assert(a.place == as_keys((q.values)((k - 1) as int, rows[(k - 1) as int].row)));
+        assert(b.place == as_keys((q.values)(best, rows[best].row)));
+        assert(stands_of(x, x.seq.ties, a, b) == stands_in(
+            q,
+            (k - 1) as int,
+            rows[(k - 1) as int],
+            best,
+            rows[best],
+        ));
+    }
 }
 
 /// The columns of the first `k` steps.
@@ -3570,6 +3729,7 @@ mod sane {
             edge: None,
             meets: |i: int, rows: Seq<Record>| true,
             turn,
+            order: Seq::empty(),
         }
     }
 
