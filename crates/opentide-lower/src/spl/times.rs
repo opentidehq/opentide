@@ -453,6 +453,7 @@ pub(super) open spec fn after_part(s: Text) -> Text {
 
 /// Where the meaning reads an offset at the start, the code's part has its number and
 /// its unit, and both go on with the same text.
+#[verifier::spinoff_prover]
 pub(super) proof fn lemma_offset_part(on: On, s: Text, at: int)
     requires
         s.len() > 0,
