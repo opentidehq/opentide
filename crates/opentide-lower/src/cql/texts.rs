@@ -51,15 +51,15 @@ use crate::told::many::lemma_call_gives;
 use crate::told::{alike, gives, lemma_any_tells, tells, there, true_when, worth};
 use crate::words::Case;
 
-use super::given::{Named, listed, named, places};
+use super::given::{Named, is_ticked, listed, named, places};
 #[cfg(verus_keep_ghost)]
 use super::given::{lemma_argument, lemma_items};
 #[cfg(verus_keep_ghost)]
 use super::meaning::texts::{cased_of, digest_of, hash_given, java_cased, lower_given};
 #[cfg(verus_keep_ghost)]
 use super::meaning::values::{
-    all_items, concat_given, concat_of, first_of, get_field_given, has_alnum, separator,
-    text_or_empty, texts_of,
+    all_items, begins_name, concat_given, concat_of, field_path, first_of, get_field_given,
+    in_name, no_path, path_from, text_or_empty, texts_of,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Asked, args_of, argument, field, open_name, other};
@@ -163,40 +163,82 @@ pub(super) fn coalesced(terms: Vec<Term>, skip: bool) -> Term {
     r
 }
 
-/// Whether a text has a letter of A to Z or a digit.
+/// Whether a character may begin an identifier of a path.
 #[expect(
     clippy::manual_range_contains,
     reason = "Verus has no specification of `RangeInclusive::contains`"
 )]
-#[verus_spec(r => ensures r == has_alnum(text@))]
-fn has_letter_or_digit(text: &str) -> bool {
+#[verus_spec(r => ensures r == begins_name(c))]
+fn begins(c: char) -> bool {
+    ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') || c == '_' || c == '@' || c == '#'
+}
+
+/// Whether a character may follow in an identifier of a path.
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus has no specification of `RangeInclusive::contains`"
+)]
+#[verus_spec(r => ensures r == in_name(c))]
+fn follows(c: char) -> bool {
+    ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') || ('0' <= c && c <= '9') || c == '_'
+}
+
+/// Whether a text is a field's path: identifiers joined by `.` and indices in
+/// brackets, as `in.others[1].d` (`field_path` of the meaning).
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus has no specification of `RangeInclusive::contains`"
+)]
+#[verus_spec(r => ensures r == field_path(text@))]
+fn is_path(text: &str) -> bool {
     let letters = characters(text);
     let mut i = 0;
+    // What has just been read: 0 a `.` or nothing, 1 a character of an identifier, 2 a `[`, 3 a
+    // digit of an index, 4 a `]`; 5 is no state, the end of the path.
+    let mut state: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= letters@.len(),
             letters@ == text@,
-            forall|j: int| 0 <= j < i ==> !(('a' <= #[trigger] letters@[j] <= 'z') || ('A' <= letters@[j] <= 'Z') || ('0' <= letters@[j] <= '9')),
+            state <= 4,
+            path_from(text@, 0, 0) == path_from(text@, i as nat, state as nat),
         decreases letters@.len() - i,
     ))]
     while i < letters.len() {
         let c = letters[i];
-        if ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') || ('0' <= c && c <= '9') {
-            proof! { reveal(has_alnum); }
-            return true;
+        let next: usize = if state == 0 {
+            if begins(c) { 1 } else { 5 }
+        } else if state == 1 && follows(c) {
+            1
+        } else if (state == 1 || state == 4) && c == '.' {
+            0
+        } else if (state == 1 || state == 4) && c == '[' {
+            2
+        } else if (state == 2 || state == 3) && ('0' <= c && c <= '9') {
+            3
+        } else if state == 3 && c == ']' {
+            4
+        } else {
+            5
+        };
+        proof! { reveal_with_fuel(path_from, 2); }
+        if next == 5 {
+            proof! { reveal(field_path); }
+            return false;
         }
+        state = next;
         i += 1;
     }
-    proof! { reveal(has_alnum); }
-    false
+    proof! { reveal(field_path); reveal_with_fuel(path_from, 2); }
+    state == 1 || state == 4
 }
 
-/// Whether an argument is a quoted text with no letter and no digit, as `"/"`.
-#[verus_spec(r => ensures r == separator(*arg))]
-fn is_separator(arg: &Arg) -> bool {
+/// Whether an argument is a quoted text that is no field's path, as `"/"`.
+#[verus_spec(r => ensures r == no_path(*arg))]
+fn is_no_path(arg: &Arg) -> bool {
     match &arg.is {
         Given::Expr(expr) => match &expr.is {
-            Kind::Text(text) => !has_letter_or_digit(text),
+            Kind::Text(text) => !is_path(text),
             _ => false,
         },
         _ => false,
@@ -206,9 +248,9 @@ fn is_separator(arg: &Arg) -> bool {
 /// Whether an item of the `field` parameter is such a text.
 #[verus_spec(r =>
     ensures
-        r == exists|i: int| 0 <= i < all_items(args_of(*call), "field"@).len() && separator(#[trigger] all_items(args_of(*call), "field"@)[i]),
+        r == exists|i: int| 0 <= i < all_items(args_of(*call), "field"@).len() && no_path(#[trigger] all_items(args_of(*call), "field"@)[i]),
 )]
-fn has_separator(call: &Call) -> bool {
+fn has_no_path(call: &Call) -> bool {
     let items = call.every("field");
     proof! { lemma_items(call.args@, "field"@); }
     proof_decl! { let ghost of = all_items(args_of(*call), "field"@); }
@@ -223,15 +265,15 @@ fn has_separator(call: &Call) -> bool {
             i <= items@.len(),
             items@.map_values(|a: &Arg| *a) == of,
             items@.len() == of.len(),
-            forall|j: int| 0 <= j < i ==> !separator(#[trigger] of[j]),
+            forall|j: int| 0 <= j < i ==> !no_path(#[trigger] of[j]),
         decreases items@.len() - i,
     ))]
     while i < items.len() {
         proof! { assert(of[i as int] == *items@[i as int]); }
-        let hit = is_separator(items[i]);
+        let hit = is_no_path(items[i]);
         if hit {
             proof! {
-                assert(separator(of[i as int]));
+                assert(no_path(of[i as int]));
                 assert(all_items(args_of(*call), "field"@)[i as int] == of[i as int]);
             }
             return true;
@@ -422,6 +464,10 @@ impl Lowerer<'_> {
         let Some(name) = written else {
             return boxed;
         };
+        // The page says nothing of backticks: a name in them is the vendor's.
+        if is_ticked(name) {
+            return boxed;
+        }
         let r = self.read(name, cols, call.at).0;
         proof! {
             assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) implies
@@ -589,9 +635,9 @@ impl Lowerer<'_> {
             forall|q: Asked| #[trigger] concat_given(q, args_of(*call)) matches Some(v) ==> v is Str || v is Missing,
     )]
     pub(super) fn concatenated(&self, call: &Call, cols: &Columns, boxed: Term) -> Term {
-        // `concat([field1,"/",field2])` "will raise an error": an item with no letter and no
-        // digit is the vendor's, as no page tells it from a field.
-        if has_separator(call) {
+        // `concat([dirname,"/",filename])` "will raise an error": a quoted item that is no
+        // field's path is the vendor's.
+        if has_no_path(call) {
             return boxed;
         }
         let Some((names, hedged)) = listed(call, "field") else {

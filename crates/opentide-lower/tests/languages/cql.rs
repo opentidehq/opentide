@@ -838,8 +838,12 @@ fn a_field_written_with_backticks_in_a_text_is_the_vendors() {
     // A pair with nothing in it is a pair, so it names no field either.
     let empty = module(r#"y := lower(field="``")"#);
     assert!(!empty.contains("\"call\":\"lower\""), "{empty}");
-    // A name that `getField()` reads is a column's, as written.
-    assert!(module(r#"y := getField(source="`a b`")"#).contains("\"field\":\"`a b`\""));
+    // `getField()` is no exception (review (a) of #5727, A2): its page names fields as `"foo"` and
+    // says nothing of backticks.
+    boxes("getField", &[(r#"y := getField(source="`a b`")"#, true)]);
+    boxes("getField", &[(r#"y := getField(source="`a")"#, false)]);
+    let read = module(r#"y := getField(source="`a")"#);
+    assert!(read.contains("\"field\":\"`a\""), "{read}");
 }
 
 #[test]
@@ -885,41 +889,89 @@ fn a_box_of_a_call_is_told_the_event_beside_its_arguments() {
 }
 
 #[test]
-fn a_quoted_item_with_no_letter_and_no_digit_is_no_field_of_concat() {
-    // functions-concat: `concat([field1,"/",field2])` "will raise an error"; the page's own
-    // examples are fields with a letter (review (a) of #5727, R3).
-    for (query, vendors) in [
-        (r#"y := concat([a, "/", b])"#, true),
-        (r#"y := concat(["", a])"#, true),
-        (r#"y := concat(["@", a])"#, true),
-        (r#"y := concat(["[", a])"#, true),
-        (r#"y := concat(["`", a])"#, true),
-        (r#"y := concat(["{", a])"#, true),
-        (r#"y := concat(["/", "-"])"#, true),
-        (r#"y := concat(["é", a])"#, true),
-        // One item without either is enough, wherever it stands.
-        (r#"y := concat([a, b, "."])"#, true),
-        (r#"y := concat(field=[a], field="/")"#, true),
-        // A letter or a digit, at the ends of their ranges, is a field.
-        (r#"y := concat(["0", a])"#, false),
-        (r#"y := concat(["9", a])"#, false),
-        (r#"y := concat(["A", a])"#, false),
-        (r#"y := concat(["Z", a])"#, false),
-        (r#"y := concat(["a", a])"#, false),
-        (r#"y := concat(["z", a])"#, false),
-        (r#"y := concat(["in.a", a])"#, false),
-        (r#"y := concat(["-a", a])"#, false),
-        (r#"y := concat(["x.key.others[0]", a])"#, false),
+fn a_quoted_item_of_concat_is_a_field_only_where_it_is_a_path() {
+    // functions-concat: the function "is not capable of combining arbitrary strings"; of
+    // `concat([dirname,"/",filename])` the page says "This will raise an error", yet its worked
+    // examples quote fields as `"in.others[1].d"`. A quoted item is a field where it is a path of
+    // syntax-array's grammar: identifiers (a letter, `_`, `@` or `#` first, then letters, digits
+    // and `_`) joined by `.` and `[n]` (review (a) of #5727, R3, A1).
+    for item in [
+        "/",
+        "",
+        "[",
+        "`",
+        "{",
+        "é",
+        ".",
+        "http://",
+        " at ",
+        "a/b",
+        "user name",
+        "a[]",
+        "1a",
+        "a.",
+        "a-b",
+        "a[0]b",
+        "-a",
+        "a[x]",
+        ".a",
+        "a..b",
+        "a[0",
+        "a]",
+        "[0]",
+        "a b",
+        "a.1",
+        "0",
     ] {
-        let lowered = module(query);
-        assert_eq!(
+        let query = format!("y := concat([\"{item}\", a])");
+        let lowered = module(&query);
+        assert!(
             !lowered.contains("\"call\":\"concat\""),
-            vendors,
             "{query}: {lowered}"
         );
-        assert_eq!(
-            lowered.contains("\"box\":\"concat\""),
-            vendors,
+        assert!(lowered.contains("\"box\":\"concat\""), "{query}: {lowered}");
+    }
+    for item in [
+        "in.a",
+        "x.key.others[0]",
+        "in.others[1].d",
+        "@e[12]",
+        "_x",
+        "#t",
+        "a_1",
+        "A",
+        "Z9",
+        "z",
+        "a[0][1]",
+        "@",
+        "a.b.c",
+        "a.b[0].c[1]",
+    ] {
+        let query = format!("y := concat([\"{item}\", a])");
+        let lowered = module(&query);
+        assert!(
+            lowered.contains("\"call\":\"concat\""),
+            "{query}: {lowered}"
+        );
+        assert!(
+            lowered.contains(&format!("\"field\":\"{item}\"")),
+            "{query}: {lowered}"
+        );
+        assert!(
+            !lowered.contains("\"box\":\"concat\""),
+            "{query}: {lowered}"
+        );
+    }
+    // One item that is no path is enough, wherever it stands and however it is given.
+    for query in [
+        r#"y := concat([a, b, "."])"#,
+        r#"y := concat(field=[a], field="/")"#,
+        r#"y := concat(["/", "-"])"#,
+        r#"y := concat([a, "/", b], as=y)"#,
+    ] {
+        let lowered = module(query);
+        assert!(
+            !lowered.contains("\"call\":\"concat\""),
             "{query}: {lowered}"
         );
     }
