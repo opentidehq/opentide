@@ -509,7 +509,7 @@ pub(in crate::kql) proof fn lemma_flag_alike(s: Comes, rest: Text, new: Text)
 {
     let g1 = stepped(Case::Simple, false, rest, new);
     let g2 = stepped(Case::Exact, false, "(?i)"@ + rest, new);
-    assert forall|v: Value| g1(v) == g2(v) by {
+    assert forall|v: Value| #[trigger] g1(v) == g2(v) by {
         lemma_regex_flag(rest, Seq::empty(), Asks::Groups, meant(v));
     }
     assert(g1 =~= g2);
