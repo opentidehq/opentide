@@ -744,3 +744,228 @@ fn an_aggregate_that_is_not_given_what_it_takes_is_unread_under_its_name() {
         Does::Unread(Unread { name: "top", .. })
     ));
 }
+
+/// What a `union` that starts a query says of the columns of its first branch.
+fn first_branch_columns(query: &str) -> String {
+    let start = hunt(query).start;
+    let Start::Union(_, queries) = start else {
+        panic!("{query}: {start:?}");
+    };
+    columns(&queries[0])
+}
+
+fn join_of(query: &str) -> Join {
+    let start = hunt(query).start;
+    let Start::Join(join) = start else {
+        panic!("{query}: {start:?}");
+    };
+    join
+}
+
+fn start_unread(query: &str) -> Unread {
+    let start = hunt(query).start;
+    let Start::Unread(unread, _) = start else {
+        panic!("{query}: {start:?}");
+    };
+    unread
+}
+
+/// `on k` names a column that each query has, whatever else the query gives.
+#[test]
+fn a_join_key_must_be_a_column_of_every_query() {
+    // One column each: a column that is not the key must not stand for it.
+    let join = join_of("| join (| columns k = 1), (| columns k = 2) on k");
+    assert_eq!(join.on, [["k"], ["k"]]);
+    let join = join_of("| join a = (| columns k = 1), b = (| columns j = 2) on a.k = b.j");
+    assert_eq!(join.on, [["k"], ["j"]]);
+    // One query does not have it.
+    let unread = Unread {
+        name: "join",
+        closed: false,
+    };
+    assert_eq!(
+        start_unread("| join (| columns k = 1), (| columns j = 2) on k"),
+        unread
+    );
+    assert_eq!(
+        start_unread("| join a = (| columns k = 1), b = (| columns j = 2) on a.k = b.k"),
+        unread
+    );
+}
+
+/// A key that every query has as a time is a time; one that another query has as a number
+/// makes the others' a number.
+#[test]
+fn a_join_key_that_every_query_has_as_a_time_stays_a_time() {
+    let join =
+        join_of("| join (| columns v = 1, t = timestamp), (| columns w = 2, t = timestamp) on t");
+    assert_eq!(columns(&join.queries[0]), "v>v t>t");
+    assert_eq!(columns(&join.queries[1]), "w>w t>t");
+    let join = join_of("| join (| columns v = 1, t = timestamp), (| columns w = 2, t = 'x') on t");
+    assert_eq!(columns(&join.queries[0]), "v>v t>t#");
+    assert_eq!(columns(&join.queries[1]), "w>w t>t");
+}
+
+#[test]
+fn an_outer_join_keeps_the_rows_of_both() {
+    let join = join_of("| outer join (| columns k = 1), (| columns k = 2) on k");
+    assert_eq!((join.keeps, join.every), (Keeps::Both, false));
+    let join = join_of("| sql outer join (| columns k = 1), (| columns k = 2) on k");
+    assert_eq!((join.keeps, join.every), (Keeps::Both, true));
+    assert_eq!(
+        start_unread("| outer left join (| columns k = 1), (| columns k = 2) on k"),
+        Unread {
+            name: "join",
+            closed: false
+        }
+    );
+}
+
+/// A `join` is of two to ten queries, a `union` of up to ten, and each is read.
+#[test]
+fn a_join_has_two_to_ten_queries_and_each_is_read() {
+    let queries = |n: usize| {
+        let queries: Vec<String> = (0..n).map(|n| format!("(| columns c{n} = 1)")).collect();
+        queries.join(", ")
+    };
+    let closed = Unread {
+        name: "join",
+        closed: true,
+    };
+    assert_eq!(start_unread(&format!("| join {}", queries(1))), closed);
+    assert_eq!(start_unread(&format!("| join {}", queries(11))), closed);
+    for n in [2, 3, 9, 10] {
+        let join = join_of(&format!("| join {}", queries(n)));
+        assert_eq!(join.queries.len(), n);
+    }
+    // Four pipelines inside one another are read: the branches of one are not inside
+    // each other, so every one of ten is.
+    for query in [
+        format!("| join {}", queries(10)),
+        format!("| union {}", queries(10)),
+    ] {
+        let branches = match hunt(&query).start {
+            Start::Join(join) => join.queries,
+            Start::Union(_, queries) => queries,
+            start => panic!("{query}: {start:?}"),
+        };
+        assert_eq!(branches.len(), 10);
+        for (n, branch) in branches.iter().enumerate() {
+            assert!(
+                matches!(branch.hunt.start, Start::Events(None, _)),
+                "{query}: {n}: {:?}",
+                branch.hunt.start
+            );
+            assert_eq!(branch.hunt.stages.len(), 1, "{query}: {n}");
+        }
+    }
+}
+
+/// The names that a `join` gives its query that stands first are each of its queries'
+/// once.
+#[test]
+fn the_columns_of_a_join_are_those_of_its_queries_each_once() {
+    let query = "| union (| join (| columns k = 1, v = 2), (| columns k = 1, w = 3) on k), \
+                 (| columns q = 1)";
+    assert_eq!(first_branch_columns(query), "k>k v>v w>w");
+}
+
+/// A column that a command defines is added to the names the rows have, once.
+#[test]
+fn a_defined_column_joins_the_columns_a_query_has_once() {
+    let union =
+        |inner: &str| first_branch_columns(&format!("| union ({inner}), (| columns z = 1)"));
+    // `lookup`.
+    assert_eq!(
+        union("| columns a, b | lookup a = x, c = y from t by k"),
+        "a>a b>b c>c"
+    );
+    // `let`.
+    assert_eq!(union("| columns a, b | let a = 1, c = 2"), "a>a b>b c>c");
+    // `parse` replaces the column it sets.
+    assert_eq!(
+        union("| columns a, b | parse '$a$ $c$' from x"),
+        "b>b a>a c>c"
+    );
+}
+
+#[test]
+fn a_lookup_key_is_compared_as_it_is_written() {
+    let lookup = |query: &str| match stage_of(query, 0).does {
+        Does::Lookup(lookup) => lookup
+            .by
+            .iter()
+            .map(|key| (key.column.clone(), key.how, say(&key.value)))
+            .collect::<Vec<_>>(),
+        does => panic!("{query}: {does:?}"),
+    };
+    assert_eq!(
+        lookup("| lookup c from t by a =:wildcard x"),
+        [("a".to_owned(), How::Wildcard, "x".to_owned())]
+    );
+    assert_eq!(
+        lookup("| lookup c from t by a =:cidr x, b = y"),
+        [
+            ("a".to_owned(), How::Cidr, "x".to_owned()),
+            ("b".to_owned(), How::Exact, "y".to_owned()),
+        ]
+    );
+    assert_eq!(
+        lookup("| lookup c from t by a =:ANYCASE x"),
+        [("a".to_owned(), How::Anycase, "x".to_owned())]
+    );
+    // What is not read: no key, two ranges, no name for a column, a mode that is not one.
+    for query in [
+        "| lookup c from t",
+        "| lookup c from t by a =:cidr x, b =:cidr y",
+        "| lookup c from t by '' = x",
+        "| lookup c from t by a =:cidr x, '' = y",
+        "| lookup c from t by a =:zzz x",
+    ] {
+        assert_eq!(
+            stage_of(query, 0).does,
+            Does::Unread(Unread {
+                name: "lookup",
+                closed: false
+            }),
+            "{query}"
+        );
+    }
+}
+
+/// `{regex=…}` ends at the brace that no backslash escapes and no `{` opened.
+#[test]
+fn a_parse_pattern_ends_at_the_brace_that_nothing_escapes() {
+    let pieces = |format: &str| match stage_of(&format!("| parse \"{format}\""), 0).does {
+        Does::Parse(_, pieces) => pieces,
+        does => panic!("{format}: {does:?}"),
+    };
+    let regex =
+        |name: &str, pattern: &str| Piece::Column(name.to_owned(), Flag::Regex(pattern.to_owned()));
+    assert_eq!(pieces(r"$c{regex=a\\}b}$"), [regex("c", r"a\}b")]);
+    assert_eq!(pieces(r"$c{regex=a\\\\}$"), [regex("c", r"a\\")]);
+    assert_eq!(
+        pieces(r"$c{regex=a{2}}$ $d{regex=b}$"),
+        [
+            regex("c", "a{2}"),
+            Piece::Text(" ".to_owned()),
+            regex("d", "b"),
+        ]
+    );
+}
+
+/// A `top` is of at least one group.
+#[test]
+fn a_top_of_no_group_is_unread() {
+    assert!(matches!(
+        stage_of("| top 1 count() by a", 0).does,
+        Does::Top(Top { n: 1, .. })
+    ));
+    assert_eq!(
+        stage_of("| top 0 count() by a", 0).does,
+        Does::Unread(Unread {
+            name: "top",
+            closed: false
+        })
+    );
+}
