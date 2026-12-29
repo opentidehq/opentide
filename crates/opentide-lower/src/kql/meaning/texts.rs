@@ -138,31 +138,38 @@ pub(in crate::kql) open spec fn ascii_text(s: Text) -> bool {
     forall|i: int| 0 <= i < s.len() ==> (#[trigger] s[i] as u32) < 128
 }
 
-/// What any of the foldings of letter case says: A to Z, each letter to its
-/// small one, or both texts made small.
+/// Whether `v` is found in `s` with both made small, each letter by Unicode's
+/// simple lowercase mapping.
+pub(in crate::kql) open spec fn lowered(q: Asked, looked: Looked, s: Text, v: Text) -> bool {
+    held(q, looked, Case::Exact, unicode_lower(s, false), unicode_lower(v, false))
+}
+
+/// What any of the foldings of letter case says: A to Z, each letter by
+/// Unicode's simple folding, or both texts made small ([`lowered`]).
 pub(in crate::kql) open spec fn any_folding(q: Asked, looked: Looked, s: Text, v: Text) -> May {
     |t: Fate<Truth>|
         {
             ||| t == Ok::<Truth, Stop>(said(held(q, looked, Case::Ascii, s, v)))
             ||| t == Ok::<Truth, Stop>(said(held(q, looked, Case::Simple, s, v)))
-            ||| t == Ok::<Truth, Stop>(
-                said(
-                    held(q, looked, Case::Exact, unicode_lower(s, false), unicode_lower(v, false)),
-                ),
-            )
+            ||| t == Ok::<Truth, Stop>(said(lowered(q, looked, s, v)))
         }
 }
 
 /// "Fold A to Z when the text looked for is ASCII, else each letter to its
-/// small one; where the two differ, the case is open." That is so of a needle
-/// that the query writes.
+/// small one." That is so of a needle that the query writes, as measured
+/// (#5669, comment 8149406306, item 8; `tests/cases/kql.json`): `"Σ" contains
+/// "σ"`, `has`, `startswith` and `=~` are true, and so is `"ẞ" =~ "ß"`, so a
+/// needle that is not ASCII is never folded A to Z only; `"ς" =~ "σ"` and
+/// `"ς" contains "σ"` are false, so it is made small ([`lowered`]), not folded
+/// by Unicode's simple folding, which makes "ς" a "σ"; and the Kelvin sign is
+/// not `=~` "k" nor `contains` it, so an ASCII needle folds A to Z only.
 pub(in crate::kql) open spec fn cased(q: Asked, looked: Looked, cs: bool, s: Text, v: Text) -> May {
     if cs {
         only(said(held(q, looked, Case::Exact, s, v)))
     } else if ascii_text(v) {
         only(said(held(q, looked, Case::Ascii, s, v)))
     } else {
-        any_folding(q, looked, s, v)
+        only(said(lowered(q, looked, s, v)))
     }
 }
 
@@ -186,8 +193,10 @@ pub(in crate::kql) open spec fn of_texts(
 }
 
 /// [`of_texts`], where the needle may be none that the query writes. As
-/// measured, Kusto is not of one mind outside ASCII about one of a column, so
-/// then any of the foldings is meant, also for an ASCII needle.
+/// measured (#5669, comment 8149406306, item 8), Kusto is not of one mind
+/// about one of a column: the Kelvin sign `contains` and `startswith` a column
+/// "k" but is not `=~` it, and "ẞ" `contains` a column "ß" but is not `=~` it.
+/// So then any of the foldings is meant, also for an ASCII needle.
 pub(in crate::kql) open spec fn of_needle(
     q: Asked,
     looked: Looked,
@@ -270,13 +279,18 @@ pub(in crate::kql) open spec fn text_test(
                             wanted,
                         );
                         if one(x) is Missing && absent_dynamic(looked) is Some {
-                            // As measured, `has_cs` and its like find in
-                            // it the empty text of a column.
-                            ||| if cs && needle is None && looked is Word {
-                                test_of(wanted, |w: Value| only(said(text_of(w).len() == 0)))(t)
-                            } else {
-                                t == Ok::<Truth, Stop>(said(absent_dynamic(looked)->0))
-                            }
+                            ||| t == Ok::<Truth, Stop>(
+                                said(absent_dynamic(looked)->0),
+                            )
+                            // Open: `has_cs` and its like may find in it the
+                            // empty text of a column. No answer of Kusto to
+                            // that is recorded, so both are meant.
+                            ||| cs && needle is None && looked is Word && test_of(
+                                wanted,
+                                |w: Value| only(said(text_of(w).len() == 0)),
+                            )(
+                                t,
+                            )
                             // A column of no known type may be an absent string.
                             ||| tl == Type::Unknown && of_needle(
                                 q,
@@ -554,7 +568,8 @@ pub(in crate::kql) open spec fn equals_member(
 }
 
 /// Whether one member of `in~` equals the left side: of a `string` or a
-/// `dynamic` as `=~`, of another type as `in` does. A `guid` KQL refuses.
+/// `dynamic` as `=~`, of another type as `in` does. A `guid` KQL refuses
+/// (Kusto.Language 12.4.1: KS107 of `g in~ ("a")`).
 pub(in crate::kql) open spec fn folded_member(
     q: Asked,
     left: Comes,

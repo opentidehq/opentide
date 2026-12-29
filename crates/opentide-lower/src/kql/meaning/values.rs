@@ -751,17 +751,57 @@ pub(in crate::kql) open spec fn unlike(ta: Type, tb: Type) -> bool {
 }
 
 /// The type a `dynamic`, a `real` or a text is read as beside a value of this
-/// type: beside an `int`, as a `long`.
-///
-/// Known difference (#5624): past an `int`'s range KQL's `==` with the `int`
-/// on the left keeps only the low 32 bits of the right side, and of a `real`
-/// constant the nearest `int`.
+/// type: beside an `int`, as a `long`. As measured (#5669, comment 8149406306,
+/// items 2 and 3), `int(1) < dynamic(3000000000)` is true, and
+/// `int(5) == 3000000000.5` and `int(5) == "3000000000"` are false.
 pub(in crate::kql) open spec fn met(t: Type) -> Type {
     if t == Type::Int {
         Type::Long
     } else {
         t
     }
+}
+
+/// The `int` that the low 32 bits of a whole number are, in two's complement.
+pub(in crate::kql) open spec fn low_bits(n: int) -> int {
+    let m = n % 0x1_0000_0000;
+    if m >= 0x8000_0000 {
+        m - 0x1_0000_0000
+    } else {
+        m
+    }
+}
+
+/// A whole number by its low 32 bits; anything else as it is.
+pub(in crate::kql) open spec fn low_of(v: Value) -> Value {
+    match one(v) {
+        Value::Int(n) => Value::Int(low_bits(n)),
+        w => w,
+    }
+}
+
+/// The `int` nearest to a `real`, its fraction cut: past an `int`'s range, the
+/// end of the range on its side.
+pub(in crate::kql) open spec fn nearest_int(v: Value) -> Value {
+    match cast(one(v), Kind::Int, None, Fraction::Cut) {
+        Value::Int(n) => Value::Int(
+            if n < -0x8000_0000 {
+                -0x8000_0000
+            } else if n > 0x7fff_ffff {
+                0x7fff_ffff
+            } else {
+                n
+            },
+        ),
+        w => w,
+    }
+}
+
+/// Whether KQL reads the right side of `op` by its low 32 bits: `==` and `!=`
+/// with an `int` on the left and a `long` or a value of no fixed type on the
+/// right.
+pub(in crate::kql) open spec fn by_low_bits(op: Text, ta: Type, tb: Type) -> bool {
+    equality(op) && ta == Type::Int && (tb == Type::Long || loose(tb))
 }
 
 /// A `real` as the ticks of a `datetime` or a `timespan`, its fraction cut.
@@ -786,8 +826,9 @@ pub(in crate::kql) open spec fn ticks_of(v: Value) -> Value {
 /// is true when not 0, and a text is read; beside an `int` all of these are
 /// read as a `long` ([`met`]). A whole number or a `real` beside a time counts
 /// its ticks, from either side for a whole number; a `real` at the left is
-/// compared with the ticks as a `real`, so a fraction equals none. `<` and its like convert
-/// nothing else, which KQL refuses.
+/// compared with the ticks as a `real`, so a fraction equals none. `<` and its
+/// like convert nothing else, which KQL refuses (Kusto.Language 12.4.1: KS106
+/// of `t < 5`, `t < 5.0`, `i < "5"`, `s < 5`).
 pub(in crate::kql) open spec fn brought(
     q: Asked,
     equal: bool,
@@ -830,8 +871,15 @@ pub(in crate::kql) open spec fn brought(
 }
 
 /// `a == b`, `a < b` and their like. A column of no known type may also be
-/// compared as what it holds, where the other side is no text. Of an equality of two types that are not alike a
-/// module may also answer by a box of the operator's name.
+/// compared as what it holds, where the other side is no text. Of an equality
+/// of two types that are not alike a module may also answer by a box of the
+/// operator's name.
+///
+/// Known difference (#5624): with an `int` on the left KQL's `==` and `!=` read
+/// a `long` or a `dynamic` at the right by its low 32 bits ([`by_low_bits`]),
+/// so `int(5) == 4294967301` is true, where a module may compare the whole
+/// number. Both are meant; `in` beside an `int`, which nobody measured, takes
+/// both too.
 pub(in crate::kql) open spec fn compared(
     q: Asked,
     op: Text,
@@ -848,12 +896,18 @@ pub(in crate::kql) open spec fn compared(
     let natural = (ta == Type::Unknown && tb != Type::Str && tb != Type::Guid) || (tb
         == Type::Unknown && ta != Type::Str && ta != Type::Guid);
     let boxed = equality(op) && !loose(ta) && !loose(tb) && unlike(ta, tb);
-    if natural || boxed {
+    let low = by_low_bits(op, ta, tb);
+    if natural || boxed || low {
         |t: Fate<Truth>|
             {
                 ||| core(t)
                 ||| natural && both_of(a, b, holds)(t)
                 ||| boxed && told_truth(by_box(q, op, seq![a, b]))(t)
+                ||| low && both_of(
+                    a,
+                    mapped(converted(q, b, tb, Type::Long), |x: Value| low_of(x)),
+                    holds,
+                )(t)
             }
     } else {
         core
@@ -862,7 +916,31 @@ pub(in crate::kql) open spec fn compared(
 
 /// [`compared`], where `c` is the right side's constant: for `==` and `!=` it
 /// may also be read as the left's type while translating ([`read_constant`]).
+///
+/// Known difference (#5624): with an `int` on the left KQL reads a `real`
+/// constant as the nearest `int` ([`nearest_int`]), where a module may read it
+/// by its own value. Both are meant.
 pub(in crate::kql) open spec fn compared_to(
+    q: Asked,
+    op: Text,
+    a: Comes,
+    ta: Type,
+    b: Comes,
+    tb: Type,
+    c: Option<Value>,
+) -> May {
+    let typed = typed_constant(q, op, a, ta, b, tb, c);
+    match c {
+        Some(Value::Real(bits)) if equality(op) && ta == Type::Int && tb == Type::Real => {
+            let near = just(nearest_int(Value::Real(bits)));
+            |t: Fate<Truth>| typed(t) || compared(q, op, a, ta, near, Type::Int)(t)
+        },
+        _ => typed,
+    }
+}
+
+/// [`compared_to`] but for the nearest `int` of a `real`.
+pub(in crate::kql) open spec fn typed_constant(
     q: Asked,
     op: Text,
     a: Comes,

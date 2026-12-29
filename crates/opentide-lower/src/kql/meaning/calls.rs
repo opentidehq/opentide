@@ -416,19 +416,11 @@ pub(in crate::kql) open spec fn cut_text(s: Text, start: int, count: Option<int>
     }
 }
 
-/// A place or a count in a text: a whole number, and as measured a `bool` is 1
-/// or 0.
+/// A place or a count in a text: a whole number. Of a `bool` nothing is said:
+/// Kusto.Language 12.4.1 refuses one there (KS134 of `substring(s, true)` and
+/// `substring(s, 1, true)`), and no answer of Kusto's engine is recorded.
 pub(in crate::kql) open spec fn placed(v: Value) -> Option<int> {
-    match one(v) {
-        Value::Bool(b) => Some(
-            if b {
-                1int
-            } else {
-                0int
-            },
-        ),
-        _ => whole(v),
-    }
+    whole(v)
 }
 
 /// `substring(s, start)` and `substring(s, start, count)`.
