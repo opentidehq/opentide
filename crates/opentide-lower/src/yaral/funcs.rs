@@ -4,7 +4,17 @@
 //! Verus: pending #5246
 
 #[cfg(verus_keep_ghost)]
+use super::expr::gives_truth;
+#[cfg(verus_keep_ghost)]
+use super::expr::gives_value;
+#[cfg(verus_keep_ghost)]
+use super::meaning::functions::{has_metric_argument, metric_argument};
+#[cfg(verus_keep_ghost)]
 use opentide_yaral::reading::Argument as Written;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::{final_, nat, old};
+use vstd::prelude::{verus, verus_spec, verus_verify};
+
 use opentide_yaral::reading::{Call, Kind, Part};
 use vstd::prelude::*;
 
@@ -18,8 +28,8 @@ use super::parts::takes_list;
 use super::parts::values_of;
 use super::patterns::{groups, patterns_of, replacement};
 use super::times::zone_of;
-use super::{Ctx, Lowering, NEST};
-use crate::form::{Argument, Boxed, Choice, Constant, Duration, Predicate, Term, Value, Why};
+use super::{Ctx, Lowering};
+use crate::form::{Argument, Choice, Constant, Duration, Predicate, Term, Value, Why};
 use crate::profile::{Given, Lowers, asks};
 use crate::words::Truth;
 
@@ -99,6 +109,37 @@ pub(super) fn names_arguments(call: &Call) -> bool {
     false
 }
 
+/// Whether a call has an argument that only a metrics function takes: a name
+/// (`period:1d`), a word (`agg:max`) or the wildcard `*`.
+#[verus_spec(r =>
+    ensures
+        r == has_metric_argument(*call),
+)]
+pub(super) fn metric_arguments(call: &Call) -> bool {
+    let mut k = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= call.args@.len(),
+            forall|i: int| 0 <= i < k ==> !metric_argument(*call, i),
+        decreases call.args@.len() - k,
+    ))]
+    while k < call.args.len() {
+        let a = &call.args[k];
+        let found = a.name.is_some()
+            || match &a.value {
+                None => true,
+                Some(of) => matches!(of.is, Kind::Word(_)),
+            };
+        if found {
+            proof! { assert(metric_argument(*call, k as int)); }
+            return true;
+        }
+        k += 1;
+    }
+    proof! { assert(!exists|i: int| metric_argument(*call, i)); }
+    false
+}
+
 /// The text of a string literal, where the pages say what each escape of it is.
 #[verus_spec(r =>
     ensures
@@ -153,6 +194,18 @@ pub(super) open spec fn names_of(args: Seq<Written>) -> Seq<Option<Seq<char>>>
 impl Lowering<'_, '_> {
     /// A call as a value.
     // unproved(pending #5246)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            covered(*expr, depth as nat) ==> gives_value(
+                *old(self),
+                *final(self),
+                r,
+                *expr,
+                ctx,
+                depth as nat,
+            ),
+    )]
     pub(super) fn call_value(&mut self, expr: &Part, call: &Call, ctx: Ctx, depth: u32) -> Term {
         let name = call.name.as_str();
         let at = expr.at;
@@ -163,12 +216,17 @@ impl Lowering<'_, '_> {
             return self.aggregate(expr, name, call, depth);
         }
         let Some(row) = self.profile.row("function", name) else {
-            return self.boxed_call(expr, name, call, Why::Unresolved, ctx, depth);
+            return self.boxed_call(expr, Why::Unresolved, ctx);
         };
+        // A named argument, a word or `*` is a metrics function's, and no page
+        // has another function take one; no page says that `nocase` may follow
+        // a function but `re.regex`.
+        if (metric_arguments(call) && !matches!(row.lowers, Lowers::Box(_)))
+            || (call.nocase && name != "re.regex")
+        {
+            return self.boxed_call(expr, Why::Unsupported, ctx);
+        }
         match &row.lowers {
-            of if names_arguments(call) && !matches!(of, Lowers::Box(_)) => {
-                self.boxed_call(expr, name, call, Why::Unsupported, ctx, depth)
-            }
             Lowers::Box(signature) => {
                 let args = self.box_arguments(call, ctx, depth);
                 let of = signature.of(name, args);
@@ -176,7 +234,7 @@ impl Lowering<'_, '_> {
             }
             Lowers::Test(_) => match self.test_row(expr, name, call, ctx, depth) {
                 Some(test) => Term::bool(test).at(self.session.place(at), self.session.via()),
-                None => self.boxed_call(expr, name, call, Why::Unsupported, ctx, depth),
+                None => self.boxed_call(expr, Why::Unsupported, ctx),
             },
             Lowers::Term(template) => {
                 let given = self.givens(call, name, &asks(template).tests, ctx, depth);
@@ -184,14 +242,14 @@ impl Lowering<'_, '_> {
                     Some(filled) => {
                         Term::from_json(filled).at(self.session.place(at), self.session.via())
                     }
-                    None => self.boxed_call(expr, name, call, Why::Unsupported, ctx, depth),
+                    None => self.boxed_call(expr, Why::Unsupported, ctx),
                 }
             }
             Lowers::Code(_) => match self.coded(expr, name, call, ctx, depth) {
                 Some(term) => term.at(self.session.place(at), self.session.via()),
-                None => self.boxed_call(expr, name, call, Why::Unsupported, ctx, depth),
+                None => self.boxed_call(expr, Why::Unsupported, ctx),
             },
-            Lowers::Nothing(_) => self.boxed_call(expr, name, call, Why::Unsupported, ctx, depth),
+            Lowers::Nothing(_) => self.boxed_call(expr, Why::Unsupported, ctx),
         }
     }
 
@@ -226,7 +284,10 @@ impl Lowering<'_, '_> {
         let Lowers::Test(template) = &row.lowers else {
             return None;
         };
-        if names_arguments(call) || call.args.len() > ARGUMENTS {
+        if metric_arguments(call)
+            || call.args.len() > ARGUMENTS
+            || (call.nocase && name != "re.regex")
+        {
             return None;
         }
         let at = expr.at;
@@ -311,58 +372,38 @@ impl Lowering<'_, '_> {
         )
     }
 
+    /// The arguments of a function that only the vendor answers, each told as
+    /// the meaning says (`vendor_told`): the list of its name, where it has
+    /// one, and its value; a word is its own text, and `*` is the text `*`.
     // unproved(pending #5246)
     fn box_arguments(&mut self, call: &Call, ctx: Ctx, depth: u32) -> Vec<Argument> {
-        let low = depth.max(NEST - 2) + 1;
         call.args
             .iter()
             .map(|argument| {
-                let value = argument.value.as_ref();
-                let (name, arg) = match (&argument.name, value) {
-                    (None, Some(e)) => return Argument::Of(self.value(e, ctx, low)),
-                    // The value with where it is written, or else the whole
-                    // argument, whose value is `*`.
-                    (name, value) => (
-                        name.clone().unwrap_or_default(),
-                        value.zip(argument.value_at).ok_or(argument.at),
-                    ),
+                let place = self.session.place(argument.at);
+                let value = match &argument.value {
+                    None => Term::text("*").at(place, self.session.via()),
+                    Some(Part {
+                        is: Kind::Word(word),
+                        at,
+                        ..
+                    }) => Term::text(word).at(self.session.place(*at), self.session.via()),
+                    Some(e) => self.value(e, ctx, depth + 1),
                 };
-                // These arguments of a metric are words of the language, not
-                // values of an event, and `*` is any value.
-                let term = match arg {
-                    Ok((arg, _))
-                        if !matches!(
-                            name.as_str(),
-                            "period" | "window" | "metric" | "agg" | "filter"
-                        ) =>
-                    {
-                        self.value(arg, ctx, low)
-                    }
-                    Ok((_, written)) => {
-                        let at = self.session.place(written);
-                        Term::text(self.session.written(written).trim()).at(at, &[])
-                    }
-                    Err(whole) => Term::text("*").at(self.session.place(whole), &[]),
-                };
-                Argument::Named(name, term)
+                let mut told = Vec::new();
+                if let Some(name) = &argument.name {
+                    told.push(Term::text(name).at(place, self.session.via()));
+                }
+                told.push(value);
+                Argument::Of(Term::call("list", told).at(place, self.session.via()))
             })
             .collect()
     }
 
-    // unproved(pending #5246)
-    pub(super) fn boxed_call(
-        &mut self,
-        expr: &Part,
-        name: &str,
-        call: &Call,
-        why: Why,
-        ctx: Ctx,
-        depth: u32,
-    ) -> Term {
-        let at = expr.at;
-        let args = self.box_arguments(call, ctx, depth);
-        let of = Boxed::new(name, why, args);
-        Term::boxed(of).at(self.session.place(at), self.session.via())
+    /// A call that the meaning has no value for: the box of the part, named
+    /// `yaral`, which is told what the part reads and then its text.
+    pub(super) fn boxed_call(&mut self, expr: &Part, why: Why, ctx: Ctx) -> Term {
+        self.boxed_term(expr, "yaral", why, ctx)
     }
 
     /// The functions that are not one expression with holes.
@@ -654,10 +695,12 @@ impl Lowering<'_, '_> {
             | "timestamp.get_hour"
             | "timestamp.get_minute"
             | "timestamp.get_week"
-            | "timestamp.get_timestamp" => return self.of_time(name, &args, ctx, depth, place),
+            | "timestamp.get_timestamp" => {
+                return self.of_time(expr, name, &args, ctx, depth, place);
+            }
             "timestamp.as_unix_seconds" => {
                 let (of, zone) = match args.as_slice() {
-                    [(_, of)] => (of, "UTC".to_owned()),
+                    [(_, of)] => (of, "GMT".to_owned()),
                     [(_, of), (_, z)] => (of, zone_of(&string_of(z)?)?),
                     _ => return None,
                 };
@@ -680,3 +723,21 @@ impl Lowering<'_, '_> {
 pub(super) fn duration(seconds: i64) -> Duration {
     Duration::seconds(seconds)
 }
+
+verus! {
+
+/// Whether [`Lowering::call_value`] is proved of a part. It is not yet: no part is covered.
+pub(super) open spec fn covered(part: Part, depth: nat) -> bool {
+    false
+}
+
+} // verus!
+
+verus! {
+
+/// Whether [`Lowering::call_truth`] is proved of a part. It is not yet: no part is covered.
+pub(super) open spec fn covered_truth(part: Part, depth: nat) -> bool {
+    false
+}
+
+} // verus!

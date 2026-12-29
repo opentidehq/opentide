@@ -866,6 +866,7 @@ proof fn a_row_is_the_function(
     requires
         call.name@ == "math.abs"@,
         !call.nocase,
+        !has_metric_argument(call),
         defined(call.name@) == Some(Defined::Value(row)),
     ensures
         call_value(q, call, args, unknown) == row_value(q.env, q.own, q.now, row, args),
@@ -880,6 +881,7 @@ proof fn arrays_length_counts(q: Asked, call: Call, x: Value, y: Value, unknown:
     requires
         call.name@ == "arrays.length"@,
         !call.nocase,
+        !has_metric_argument(call),
         defined(call.name@) == Some(Defined::Here),
     ensures
         call_value(q, call, seq![Value::List(seq![x, y])], unknown) == Value::Int(2),
@@ -890,6 +892,32 @@ proof fn arrays_length_counts(q: Asked, call: Call, x: Value, y: Value, unknown:
     reveal_strlit("re.capture_all");
     reveal_strlit("re.replace");
     reveal_strlit("group");
+    lemma_arrays_length_has_no_setting(call);
+}
+
+/// `arrays.length` takes no setting.
+proof fn lemma_arrays_length_has_no_setting(call: Call)
+    requires
+        call.name@ == "arrays.length"@,
+    ensures
+        settings_written(call),
+{
+    reveal_strlit("arrays.length");
+    reveal_strlit("re.replace");
+    reveal_strlit("timestamp.get_timestamp");
+    reveal_strlit("re.capture");
+    reveal_strlit("re.capture_all");
+    reveal_strlit("strings.trim");
+    reveal_strlit("strings.ltrim");
+    reveal_strlit("strings.rtrim");
+    reveal_strlit("strings.split");
+    reveal_strlit("arrays.min");
+    reveal_strlit("math.round");
+    reveal_strlit("timestamp.as_unix_seconds");
+    reveal_strlit("timestamp.get_");
+    assert(!"timestamp.get_"@.is_prefix_of(call.name@)) by {
+        assert(call.name@[0] != "timestamp.get_"@[0]);
+    }
 }
 
 /// `#e` alone holds where the count is over 0 ("such as #e", getting started).
@@ -908,6 +936,7 @@ proof fn capture_all_gives_the_group(value: Value, pattern: Seq<char>, found: Ma
     requires
         matches_of(pattern, value, Asks::Groups) == Some(seq![found]),
         found.groups == seq![Some(seq!['a', '=', '1']), Some(seq!['1'])],
+        !many_groups(pattern, Asks::Groups),
     ensures
         capture(value, pattern, true, unknown) == Value::List(seq![Value::Str(seq!['1'])]),
 {
@@ -1350,6 +1379,114 @@ proof fn each_column_has_its_own_type(table: Seq<char>, a: Seq<char>, b: Seq<cha
     assert(column_type(table, b) =~= head + b);
     assert((head + a).skip(head.len() as int) =~= a);
     assert((head + b).skip(head.len() as int) =~= b);
+}
+
+// ----- Calls: the questions of Y6 (#5246, C1-C9) -----
+/// "Defining two or more capture groups returns a compiler error" (functions,
+/// re.capture): such a pattern has no meaning, whether or not it matches (C8).
+proof fn two_groups_have_no_meaning(value: Value, pattern: Seq<char>, unknown: Value)
+    requires
+        many_groups(pattern, Asks::First),
+        many_groups(pattern, Asks::Groups),
+    ensures
+        capture(value, pattern, false, unknown) == unknown,
+        capture(value, pattern, true, unknown) == unknown,
+{
+}
+
+/// `("PST" is not supported)` and `("EST" is not supported)`, while `"UTC"`
+/// and `"GMT"` are valid (functions, timestamp.*) (C6).
+proof fn pst_and_est_are_no_zones()
+    ensures
+        !supported_zone("PST"@),
+        !supported_zone("EST"@),
+        supported_zone("UTC"@),
+        supported_zone("GMT"@),
+{
+    reveal_strlit("PST");
+    reveal_strlit("EST");
+    reveal_strlit("UTC");
+    reveal_strlit("GMT");
+    assert(!"PST"@.contains('/'));
+    assert(!"EST"@.contains('/'));
+    assert("PST"@ != "UTC"@ && "PST"@ != "GMT"@) by {
+        assert("PST"@[0] != "UTC"@[0] && "PST"@[0] != "GMT"@[0]);
+    }
+    assert("EST"@ != "UTC"@ && "EST"@ != "GMT"@) by {
+        assert("EST"@[0] != "UTC"@[0] && "EST"@[0] != "GMT"@[0]);
+    }
+}
+
+/// The page's zone is a literal: `timestamp.get_hour(x, $zone)` has no meaning
+/// here (C5), and what is no whole number has none either (C7).
+proof fn a_time_needs_a_whole_number_and_a_written_zone(
+    call: Call,
+    args: Seq<Value>,
+    unknown: Value,
+    text: Seq<char>,
+)
+    requires
+        call.name@ == "timestamp.get_hour"@,
+        call.args@.len() == 2,
+        call.args@[1].value matches Some(of) && of.is is Variable,
+    ensures
+        !settings_written(call),
+        time_part("timestamp.get_hour"@, seq![Value::Str(text)], unknown) == unknown,
+{
+    reveal_strlit("timestamp.get_hour");
+    reveal_strlit("timestamp.get_");
+    reveal_strlit("re.replace");
+    reveal_strlit("timestamp.get_timestamp");
+    assert("timestamp.get_"@.is_prefix_of(call.name@)) by {
+        assert(call.name@.subrange(0, 14) =~= "timestamp.get_"@);
+    }
+    assert(call.name@ != "re.replace"@) by {
+        assert(call.name@[0] != "re.replace"@[0]);
+    }
+    assert(call.name@ != "timestamp.get_timestamp"@) by {
+        assert(call.name@.len() != "timestamp.get_timestamp"@.len());
+    }
+}
+
+/// "named parameters, which can be specified in any order" are the metrics
+/// functions' (metrics functions): beside a function whose row is a term, a
+/// named argument has no meaning here (C3).
+proof fn a_named_argument_is_a_metrics_one(
+    q: Asked,
+    call: Call,
+    args: Seq<Value>,
+    unknown: Value,
+    row: formal::Json,
+)
+    requires
+        call.args@.len() == 1,
+        call.args@[0].name is Some,
+        defined(call.name@) == Some(Defined::Value(row)),
+    ensures
+        call_value(q, call, args, unknown) == unknown,
+{
+    assert(metric_argument(call, 0));
+}
+
+/// A metrics function's own answer is told the name of each filter: "a filter
+/// is known by its field's name", so `target.user.userid: $u` and
+/// `principal.user.userid: $u` are told apart (C2).
+proof fn a_filter_is_told_its_name(a: Call, b: Call, args: Seq<Value>)
+    requires
+        args.len() == 1,
+        a.args@.len() == 1,
+        b.args@.len() == 1,
+        a.args@[0].name is Some,
+        b.args@[0].name is Some,
+        a.args@[0].name->Some_0@ != b.args@[0].name->Some_0@,
+    ensures
+        vendor_told(a, args) != vendor_told(b, args),
+{
+    assert(vendor_told(a, args)[0] != vendor_told(b, args)[0]) by {
+        let x = vendor_told(a, args)[0];
+        let y = vendor_told(b, args)[0];
+        assert(x->List_0[0] != y->List_0[0]);
+    }
 }
 
 } // verus!

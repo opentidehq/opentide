@@ -98,7 +98,7 @@ reason = "No page says whether `#x` counts a value that only some of the events 
 
 [[open]]
 name = "column_type"
-reason = "`in` tests a column of a data table for equality, or as networks or patterns where the table gives the column that type, which the query does not say."
+reason = "`in` tests a column of a data table for equality, or as networks or patterns where the table gives the column that type, which the query does not say. Each column has its own type, so each column of a table has its own answer."
 
 [[open]]
 name = "string_escape"

@@ -1030,7 +1030,8 @@ pub open spec fn value_in(q: Asked, part: Part, depth: nat, bound: Option<Value>
 }
 
 /// What an argument of a call gives. A function of arrays has the whole list of
-/// a repeated field; a word, which a metric takes, is its text.
+/// a repeated field; a word, which a metric takes, is its own text, and `*` is
+/// the text `*` ([`functions::call_value`]).
 pub open spec fn given(
     q: Asked,
     part: Part,
@@ -1044,12 +1045,9 @@ pub open spec fn given(
 {
     if 0 <= at < call.args@.len() {
         match call.args@[at].value {
-            None => Value::Missing,
+            None => Value::Str(seq!['*']),
             Some(of) => match of.is {
-                Kind::Word(_) => match call.args@[at].value_at {
-                    Some(place) => Value::Str(source_at(q.query, place)),
-                    None => Value::Missing,
-                },
+                Kind::Word(word) => Value::Str(word@),
                 Kind::Field(path) => if "arrays."@.is_prefix_of(call.name@) && is_list(q, path) {
                     Value::List(whole(q, path))
                 } else {

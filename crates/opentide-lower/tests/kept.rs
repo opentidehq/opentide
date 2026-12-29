@@ -103,7 +103,7 @@ fn what_a_call_or_a_stage_does_not_read_is_in_its_box() {
         (
             "yaral",
             r#"rule r { meta: a = "b" events: $e.metadata.event_type = "X" $e.principal.hostname = $h match: $h over 5m outcome: $a = max($e.principal.port, $e.target.port) condition: $e }"#,
-            vec![r#""box":"max""#, r#""field":"target.port""#],
+            vec![r#""box":"yaral""#, r#""field":"target.port""#],
         ),
         // A parameter, whose box is called what the query writes.
         ("esql", "FROM l | WHERE x == ?who", vec![r#""box":"?who""#]),
@@ -150,8 +150,8 @@ fn a_yaral_call_with_an_argument_more_than_its_page_has_is_a_box_with_all_of_the
         let module = lowered.module.write();
         let name = call.split('(').next().unwrap_or_default();
         assert!(
-            module.contains(&format!(r#""box":"{name}""#)),
-            "{query}: no box of {name} in {module}"
+            module.contains(r#""box":"yaral""#) && module.contains(&format!("{name}(")),
+            "{query}: no box yaral of {name} in {module}"
         );
         assert!(
             module.contains(r#""field":"target.hostname""#)
@@ -159,6 +159,109 @@ fn a_yaral_call_with_an_argument_more_than_its_page_has_is_a_box_with_all_of_the
             "{query}: the extra argument is not read in {module}"
         );
     }
+}
+
+/// What the meaning has no value for is the box `yaral` of the call, told what
+/// the call reads and then its text, never a box named after the function
+/// (#5246, C1, C3, C4, C6, C7).
+#[test]
+fn a_yaral_call_without_a_value_is_the_box_yaral_of_the_part() {
+    let ts = "$e.metadata.event_timestamp.seconds";
+    let queries = [
+        // No row: the function is not one.
+        (
+            r#"zzz.fn($e.principal.hostname) = "x""#.to_owned(),
+            "zzz.fn(",
+        ),
+        // A word, or a name, beside a function that takes none.
+        (
+            r#"strings.to_lower(avg) = "x""#.to_owned(),
+            "strings.to_lower(avg)",
+        ),
+        (
+            r#"strings.to_lower(a: $e.principal.hostname) = "x""#.to_owned(),
+            "strings.to_lower(a:",
+        ),
+        // `nocase` after a function other than `re.regex`.
+        (
+            r#"strings.contains($e.principal.hostname, "a") nocase"#.to_owned(),
+            "nocase",
+        ),
+        (
+            r#"strings.to_lower($e.principal.hostname) nocase = "x""#.to_owned(),
+            "strings.to_lower(",
+        ),
+        // A zone that the page does not take, or a name without an area.
+        (format!(r#"timestamp.get_hour({ts}, "PST") = 1"#), "PST"),
+        (format!(r#"timestamp.get_hour({ts}, "CET") = 1"#), "CET"),
+    ];
+    for (call, text) in queries {
+        let query =
+            format!(r#"rule r {{ events: $e.metadata.event_type = "X" {call} condition: $e }}"#);
+        let lowered = lower("yaral", &query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        assert!(lowered.mended.is_empty(), "{query}: {:?}", lowered.mended);
+        let module = lowered.module.write();
+        assert!(
+            module.contains(r#""box":"yaral""#),
+            "{query}: no box yaral in {module}"
+        );
+        assert!(
+            module.contains(text),
+            "{query}: the text {text} is not in {module}"
+        );
+        let name = call.split('(').next().unwrap_or_default();
+        if name.contains('.') {
+            assert!(
+                !module.contains(&format!(r#""box":"{name}""#)),
+                "{query}: a box named {name} in {module}"
+            );
+        }
+    }
+}
+
+/// A time that is no whole number is the box, and a zone is `GMT` where the
+/// call names none (#5246, C6, C7).
+#[test]
+fn a_yaral_time_is_a_whole_number_of_seconds_in_gmt_by_default() {
+    let ts = "$e.metadata.event_timestamp.seconds";
+    let rule = |call: &str| {
+        format!(r#"rule r {{ events: $e.metadata.event_type = "X" {call} condition: $e }}"#)
+    };
+    let lowered = lower("yaral", &rule(&format!("timestamp.get_hour({ts}) = 1")));
+    assert_eq!(lowered.gave_up, None);
+    let module = lowered.module.write();
+    assert!(module.contains(r#""zone":"GMT""#), "{module}");
+    assert!(!module.contains(r#""zone":"UTC""#), "{module}");
+    // What is no whole number has no value: the choice is of the type, and
+    // its other case is the box.
+    assert!(module.contains(r#""call":"type_of""#), "{module}");
+    assert!(module.contains(r#""box":"yaral""#), "{module}");
+    // A written zone, a zone with an area and an offset are taken.
+    for zone in ["UTC", "GMT", "Europe/London", "-8", "+5:30"] {
+        let lowered = lower(
+            "yaral",
+            &rule(&format!(r#"timestamp.get_hour({ts}, "{zone}") = 1"#)),
+        );
+        assert_eq!(lowered.gave_up, None, "{zone}");
+        let module = lowered.module.write();
+        assert!(module.contains(r#""call":"date_part""#), "{zone}: {module}");
+    }
+}
+
+/// A function that only the vendor answers is told each argument as a list of
+/// its name, where it has one, and its value (#5246, C2).
+#[test]
+fn a_yaral_function_of_the_vendor_is_told_each_argument_as_a_list() {
+    let query = r#"rule r { events: $e.metadata.event_type = "X" hash.fingerprint2011($e.principal.hostname) = 1 condition: $e }"#;
+    let lowered = lower("yaral", query);
+    assert_eq!(lowered.gave_up, None);
+    let module = lowered.module.write();
+    assert!(
+        module.contains(r#""box":"hash.fingerprint2011""#),
+        "{module}"
+    );
+    assert!(module.contains(r#""call":"list""#), "{module}");
 }
 
 /// A YARA-L part that a module would say wrongly is a box with its text.
@@ -704,6 +807,29 @@ fn an_eql_box_of_an_event_is_told_its_time_and_goes_by_it_alone() {
             r#""on_failure":"missing""#,
         ] {
             assert_eq!(module.matches(says).count(), boxes, "{condition}: {module}");
+        }
+    }
+}
+
+/// Elasticsearch refuses an index into an array ("Array indexes are not supported"), so the
+/// function of one is a box named for the function: the field it reads is not one that a
+/// script or an index can be asked for.
+#[test]
+fn an_eql_function_of_an_indexed_field_is_a_box_of_its_name() {
+    for name in ["startsWith", "endsWith", "stringContains"] {
+        for place in ["process.args[0]", "args[0]"] {
+            let query = format!("any where {name}({place}, \"a\")");
+            let module = lower("eql", &query).module.write();
+            assert_eq!(module.matches(r#""box":""#).count(), 1, "{query}: {module}");
+            assert!(
+                module.contains(&format!(r#""box":"{name}""#)),
+                "{query}: {module}"
+            );
+            assert!(
+                module.contains(&format!("{name}({place}, \\\"a\\\")")),
+                "{query}: {module}"
+            );
+            assert!(!module.contains("script"), "{query}: {module}");
         }
     }
 }

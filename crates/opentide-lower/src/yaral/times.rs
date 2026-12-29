@@ -3,17 +3,19 @@
 //! Verus: pending #5246
 
 use opentide_core::ByteSpan;
-use opentide_yaral::reading::Part;
+use opentide_yaral::reading::{Kind, Part};
 
 use super::funcs::string_of;
 use super::{Ctx, Lowering};
-use crate::form::{Constant, Duration, Term};
+use crate::form::{Constant, Duration, Op, Predicate, Term, Why};
+use crate::words::Truth;
 
 impl Lowering<'_, '_> {
     /// The part, or the text, of a time given in seconds.
     // unproved(pending #5246)
     pub(super) fn of_time(
         &mut self,
+        expr: &Part,
         name: &str,
         args: &[(Option<&str>, &Part)],
         ctx: Ctx,
@@ -34,13 +36,15 @@ impl Lowering<'_, '_> {
         };
         let zone = match rest.next() {
             Some(zone) => zone_of(&zone?)?,
-            None => "UTC".to_owned(),
+            None => "GMT".to_owned(),
         };
         // An argument more than the page's is a box with all of them.
         if rest.next().is_some() {
             return None;
         }
+        let is_whole = matches!(of.1.is, Kind::Int(_));
         let of = self.value(of.1, ctx, depth + 1);
+        let whole = of.again();
         let time = call_of("cast", vec![of])
             .with("to", "time")
             .with("unit", "1s");
@@ -54,7 +58,7 @@ impl Lowering<'_, '_> {
                 .with("format", format)
                 .with("zone", zone.as_str())
         };
-        Some(match name {
+        let made = match name {
             "timestamp.get_date" => written("%Y-%m-%d"),
             "timestamp.get_hour" => part("hour"),
             "timestamp.get_minute" => part("minute"),
@@ -92,7 +96,22 @@ impl Lowering<'_, '_> {
                 other if plain_format(other) => written(other),
                 _ => return None,
             },
-        })
+        };
+        // "An integer representing the number of seconds past Unix epoch": no
+        // page says what another value gives, which is the box of the call.
+        if is_whole {
+            return Some(made);
+        }
+        let kind = call_of("type_of", vec![whole]);
+        let is_int = Predicate::test(
+            kind,
+            Op::Eq(None),
+            vec![Term::text("int").at(place, &[])],
+            Truth::False,
+        )
+        .at(place, &[]);
+        let other = self.boxed_term(expr, "yaral", Why::Unsupported, ctx);
+        Some(Term::choose(vec![(is_int, made)], Some(other)).at(place, &[]))
     }
 }
 
@@ -115,7 +134,8 @@ fn plain_format(format: &str) -> bool {
 /// from UTC, `(+|-)H[H][:M[M]]`. Google says that `EST` and `PST` are none
 /// (<https://cloud.google.com/chronicle/docs/yara-l/functions>).
 pub(super) fn zone_of(written: &str) -> Option<String> {
-    let named = crate::zone::is_name(written) && written != "EST";
+    let named = crate::zone::is_name(written)
+        && (written == "UTC" || written == "GMT" || written.contains('/'));
     crate::zone::offset(written).or_else(|| named.then(|| written.to_owned()))
 }
 
@@ -129,7 +149,7 @@ mod tests {
         assert_eq!(zone_of("+5:30").as_deref(), Some("+05:30"));
         assert_eq!(zone_of("GMT").as_deref(), Some("GMT"));
         assert_eq!(zone_of("Europe/London").as_deref(), Some("Europe/London"));
-        for of in ["PST", "EST", "GMT-8", ""] {
+        for of in ["PST", "EST", "CET", "GMT-8", ""] {
             assert_eq!(zone_of(of), None, "{of}");
         }
     }
