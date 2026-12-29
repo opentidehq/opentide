@@ -41,7 +41,7 @@ use crate::eql::meaning;
 use crate::eql::meaning::conditions::{
     another_in_a_list, anywhere, boxed_run, field_kind, indexed_as, is_order, is_twice, mapped_in,
     named_beside_null, number_kind, of_condition, of_index, of_values, order_of, past_whole,
-    planned_null, text_of_sign, twice_box, unordered, unplussed, unsure_constant,
+    planned_null, scaled_field, text_of_sign, twice_box, unordered, unplussed, unsure_constant,
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::conditions::{has_null as nulls_within, is_condition as is_truth};
@@ -53,7 +53,7 @@ use crate::eql::meaning::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::value::of_a_kind;
-use crate::eql::value::{Literal, Reading};
+use crate::eql::value::{Literal, Reading, java_double};
 use crate::esql::value::Ty;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -71,7 +71,7 @@ use crate::told::{second, there, worth};
 use crate::words::Truth;
 #[cfg(verus_keep_ghost)]
 use opentide_core::ByteSpan;
-use opentide_eql::reading::{Expr, Says, Sign};
+use opentide_eql::reading::{Calc, Expr, Says, Sign};
 #[cfg(verus_keep_ghost)]
 use opentide_eql::reading::{lemma_parts_smaller, parts_of};
 #[cfg(verus_keep_ghost)]
@@ -160,6 +160,109 @@ fn is_unsure(node: &Expr) -> bool {
 /// texts and the order of code points may differ.
 fn is_high_text(literal: &Literal) -> bool {
     matches!(literal, Literal::Text(text) if text.chars().any(|c| c >= '\u{E000}'))
+}
+
+/// Whether the signs before a side turn it: an odd number of minuses.
+fn turns(node: &Expr) -> bool {
+    match &node.says {
+        Says::Signed { minus, of } => *minus != turns(of),
+        _ => false,
+    }
+}
+
+/// Whether the query writes a text with a character of U+E000 or above anywhere in it.
+// unproved(no-promise): it is a test of the query's own text, and the meaning boxes by the
+// value that the query computes, which this over-approximates
+#[verus_verify(external_body)]
+fn has_high_text(node: &Expr) -> bool {
+    if let Says::Text(text) = &node.says
+        && text.chars().any(|c| c >= '\u{E000}')
+    {
+        return true;
+    }
+    node.parts().into_iter().any(has_high_text)
+}
+
+/// What a number the query computes of numbers it writes is, where that is known: `+`, `-`
+/// and `*` of numbers, `/` of a number that is not whole by one that is not 0, and the
+/// signs before them, as Java computes them.
+fn folded(node: &Expr) -> Option<Literal> {
+    let number = fold_number(node)?;
+    Some(match number {
+        Folded::Whole(n) => Literal::Int(n),
+        Folded::Real(x) => Literal::Real(x, java_double(x)),
+    })
+}
+
+#[derive(Clone, Copy)]
+enum Folded {
+    Whole(i64),
+    Real(f64),
+}
+
+impl Folded {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "Java widens a long in the same way"
+    )]
+    fn real(self) -> f64 {
+        match self {
+            Self::Whole(n) => n as f64,
+            Self::Real(x) => x,
+        }
+    }
+}
+
+fn fold_number(node: &Expr) -> Option<Folded> {
+    const SMALL: i64 = 1 << 24;
+    let made = match &node.says {
+        Says::Signed { minus, of } => {
+            let inner = fold_number(of)?;
+            match (minus, inner) {
+                (false, inner) => inner,
+                (true, Folded::Whole(n)) => Folded::Whole(n.checked_neg()?),
+                (true, Folded::Real(x)) => Folded::Real(-x),
+            }
+        }
+        Says::Math(first, rest) => {
+            let mut all = fold_number(first)?;
+            for (calc, next) in rest {
+                let next = fold_number(next)?;
+                all = match (calc, all, next) {
+                    (Calc::Add, Folded::Whole(a), Folded::Whole(b)) => {
+                        Folded::Whole(a.checked_add(b)?)
+                    }
+                    (Calc::Subtract, Folded::Whole(a), Folded::Whole(b)) => {
+                        Folded::Whole(a.checked_sub(b)?)
+                    }
+                    (Calc::Multiply, Folded::Whole(a), Folded::Whole(b)) => {
+                        Folded::Whole(a.checked_mul(b)?)
+                    }
+                    (Calc::Add, a, b) => Folded::Real(a.real() + b.real()),
+                    (Calc::Subtract, a, b) => Folded::Real(a.real() - b.real()),
+                    (Calc::Multiply, a, b) => Folded::Real(a.real() * b.real()),
+                    (Calc::Divide, a, b)
+                        if !(matches!(a, Folded::Whole(_)) && matches!(b, Folded::Whole(_)))
+                            && b.real() != 0.0 =>
+                    {
+                        Folded::Real(a.real() / b.real())
+                    }
+                    _ => return None,
+                };
+            }
+            all
+        }
+        _ => match literal_of(node)? {
+            Literal::Int(n) => Folded::Whole(n),
+            Literal::Real(x, _) => Folded::Real(x),
+            _ => return None,
+        },
+    };
+    match made {
+        Folded::Whole(n) if n.abs() >= SMALL => None,
+        Folded::Real(x) if !x.is_finite() => None,
+        made => Some(made),
+    }
 }
 
 /// The order of `<`, `<=`, `>` or `>=`.
@@ -381,6 +484,17 @@ impl Lower<'_> {
                 return r;
             }
             Nulls::None => {}
+        }
+        // What reads a `scaled_float` is a box: the index rounds the number beside it to
+        // its scaling factor, and a script reads the value so rounded.
+        if self.reads_scaled(left) {
+            let r = self.not_followed(left, right, sign);
+            proof! {
+                assert(!null);
+                assert(!planned_null(*right));
+                lemma_scaled_box(*old(self), r, *left, sign, *right);
+            }
+            return r;
         }
         // Another `==` may make a list of it.
         if !ordering
@@ -633,8 +747,26 @@ impl Lower<'_> {
         literal: Option<Literal>,
     ) -> Cond {
         // A minus goes over to a text, which Elasticsearch fails the search at: a box.
-        if is_negated(left) && matches!(literal, Some(Literal::Text(_))) {
+        if is_negated(left) && matches!(literal, Some(Literal::Text(_) | Literal::Bool(_))) {
             return self.not_followed(left, right, sign);
+        }
+        // A field whose type nobody gave beside minus zero, which its mapping decides, also
+        // after a sign has gone over to the number, and also of what the query computes: a
+        // box of this comparison, whatever sign the field stands under.
+        if is_field(unsigned(left)) && self.kind(unsigned(left)) == Kind::Unknown {
+            let number = match &literal {
+                Some(literal) => Some(literal.clone()),
+                None => folded(right),
+            };
+            let turned = turns(left);
+            let number = if turned {
+                number.and_then(|number| number.negative())
+            } else {
+                number
+            };
+            if number.as_ref().is_some_and(is_minus_zero) {
+                return self.not_followed(left, right, sign);
+            }
         }
         // A sign before what reads a field goes over to the literal.
         if let Says::Signed { minus, of } = &left.says
@@ -653,12 +785,20 @@ impl Lower<'_> {
             None => {}
         }
         let Some(literal) = literal else {
-            return self.beside_constant(left, right, sign);
+            let folded = if self.is_product_beside(left, sign, right) {
+                None
+            } else {
+                folded(right)
+            };
+            return self.beside_constant(left, right, sign, folded);
         };
         // A script and the planner order texts by UTF-16 units, and the index by code
         // points: they differ where a character past U+FFFF stands against one of
         // U+E000 and above, which the module cannot order, so it is a box.
-        if !matches!(sign, Sign::Eq | Sign::Ne) && is_high_text(&literal) {
+        if !matches!(sign, Sign::Eq | Sign::Ne)
+            && !is_field(unsigned(left))
+            && (is_high_text(&literal) || (!reads_a_field(left) && has_high_text(left)))
+        {
             return self.not_followed(left, right, sign);
         }
         let kind = self.kind(left);
@@ -843,7 +983,13 @@ impl Lower<'_> {
 
     /// A comparison with what the query computes from literals.
     // unproved(pending #5241): it has no contract yet, that of `beside_value` stands for it
-    fn beside_constant(&mut self, left: &Expr, right: &Expr, sign: Sign) -> Cond {
+    fn beside_constant(
+        &mut self,
+        left: &Expr,
+        right: &Expr,
+        sign: Sign,
+        fold: Option<Literal>,
+    ) -> Cond {
         // Elasticsearch may plan another constant than the script computes.
         if is_unsure(right) {
             return self.not_followed(left, right, sign);
@@ -854,7 +1000,7 @@ impl Lower<'_> {
         let rounded = is_field(unsigned(left)) && self.kind(left) == Kind::Float;
         let turned = matches!(left.says, Says::Signed { minus: true, .. });
         let turned = turned && !is_above_zero(right, false);
-        if rounded || (turned && self.kind(right) != Kind::Whole) {
+        if rounded || (turned && fold.is_none() && self.kind(right) != Kind::Whole) {
             return self.not_followed(left, right, sign);
         }
         self.start(!is_field(left));
@@ -866,9 +1012,22 @@ impl Lower<'_> {
         if of_other_kinds(of.val.ty, to.val.ty) {
             return self.not_followed(left, right, sign);
         }
-        // Texts a script computes are ordered by UTF-16 units, which the module cannot do.
-        if !matches!(sign, Sign::Eq | Sign::Ne) && matches!(to.val.ty, Ty::Text) {
+        // A minus before a side beside a truth value or a computed text fails the search.
+        if is_negated(left) && matches!(to.val.ty, Ty::Text | Ty::Bool) {
             return self.not_followed(left, right, sign);
+        }
+        // Texts a script computes are ordered by UTF-16 units, which the module cannot
+        // do, beside a text with a character of U+E000 or above.
+        if !matches!(sign, Sign::Eq | Sign::Ne)
+            && matches!(to.val.ty, Ty::Text)
+            && !is_field(unsigned(left))
+            && (has_high_text(right) || (!reads_a_field(left) && has_high_text(left)))
+        {
+            return self.not_followed(left, right, sign);
+        }
+        // What the query computes from numbers it writes is known: it is that literal.
+        if let Some(literal) = fold {
+            return self.beside_folded(left, right, sign, literal);
         }
         // Which zero it is beside is not followed.
         if to.sign.is_some() || (of.sign.is_some() && !is_above_zero(right, false)) {
@@ -882,6 +1041,26 @@ impl Lower<'_> {
         let holds = test(of.val.term, order(sign).op(), vec![to.val.term]);
         let of = self.answered(holds, true);
         self.of_constants(of, &[left, right], false)
+    }
+
+    /// What the query computes from numbers it writes, beside the field, as that number.
+    // unproved(no-promise): it calls `beside_value` with a literal in the place of `right`
+    #[verus_verify(external_body)]
+    fn beside_folded(&mut self, left: &Expr, right: &Expr, sign: Sign, literal: Literal) -> Cond {
+        self.beside_value(left, right, sign, Some(literal))
+    }
+
+    /// Whether a factor of `left` may be taken over to the other side: Elasticsearch
+    /// then solves for it, which a number it computes is not.
+    // unproved(no-promise): it asks `taken_over` of a literal in the place of `right`
+    #[verus_verify(external_body)]
+    fn is_product_beside(&self, left: &Expr, sign: Sign, right: &Expr) -> bool {
+        match folded(right) {
+            Some(literal) => self
+                .taken_over(unsigned(left), sign, right, Some(&literal))
+                .is_some(),
+            None => false,
+        }
     }
 }
 
@@ -1382,6 +1561,39 @@ pub(super) proof fn lemma_values_box(old: Lower, r: Cond, left: Expr, sign: Sign
         of_values(q, whole, old.asking, left, sign, right),
     ) by {
         assert(boxed_run(q, left, sign, right));
+        assert(of_values(q, whole, old.asking, left, sign, right) == Some(
+            asked(q, text_of_sign(sign), old.asking),
+        ));
+        assert(old.fits(q, w, at));
+    }
+}
+
+/// A box, of what reads a `scaled_float`.
+proof fn lemma_scaled_box(old: Lower, r: Cond, left: Expr, sign: Sign, right: Expr)
+    requires
+        !unordered(left, sign),
+        !planned_null(right),
+        forall|q: Asked, w: World, at: Scope|
+            #![trigger old.fits(q, w, at)]
+            old.fits(q, w, at) ==> anywhere(left, scaled_field(q)) && answers(
+                w,
+                r,
+                at,
+                Some(asked(q, text_of_sign(sign), old.asking)),
+            ),
+    ensures
+        compares(old, r, left, sign, right),
+{
+    assert forall|q: Asked, w: World, at: Scope, whole: Expr|
+        #![trigger answers(w, r, at, of_values(q, whole, old.asking, left, sign, right))]
+        old.fits(q, w, at) && old.merged.is_of(whole) implies answers(
+        w,
+        r,
+        at,
+        of_values(q, whole, old.asking, left, sign, right),
+    ) by {
+        reveal(meaning::conditions::scaled_beside);
+        assert(meaning::conditions::scaled_beside(q, left, right));
         assert(of_values(q, whole, old.asking, left, sign, right) == Some(
             asked(q, text_of_sign(sign), old.asking),
         ));

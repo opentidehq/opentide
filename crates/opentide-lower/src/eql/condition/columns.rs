@@ -9,7 +9,9 @@ use super::shape::any_mapped;
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning;
 #[cfg(verus_keep_ghost)]
-use crate::eql::meaning::{Asked, column_of, is_float, kind, read_as};
+use crate::eql::meaning::conditions::{anywhere, scaled_field};
+#[cfg(verus_keep_ghost)]
+use crate::eql::meaning::{Asked, column_of, is_float, is_scaled, kind, read_as};
 use crate::esql::value::{Ty, stored};
 use crate::form::{Predicate, Term, Unknown};
 #[cfg(verus_keep_ghost)]
@@ -22,6 +24,9 @@ use crate::told::{
     tells, there, true_when, worth,
 };
 use crate::words::Truth;
+use opentide_eql::reading::{Expr, Says};
+#[cfg(verus_keep_ghost)]
+use opentide_eql::reading::{lemma_parts_smaller, parts_of};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
@@ -356,6 +361,62 @@ impl Lower<'_> {
     pub(super) fn is_float(&self, name: &str) -> bool {
         let known = self.ecs.then(|| opentide_ecs::field(name)).flatten();
         known.is_some_and(|field| field.type_name == "float")
+    }
+
+    /// Whether the index holds a field as a `scaled_float`, which rounds a number beside it
+    /// to the scaling factor of the index.
+    // unproved(vendor): what ECS maps a name to is Elastic's data
+    #[verus_verify(external_body)]
+    #[verus_spec(r => ensures r == is_scaled(name@, self.of_ecs()))]
+    pub(super) fn is_scaled(&self, name: &str) -> bool {
+        let known = self.ecs.then(|| opentide_ecs::field(name)).flatten();
+        known.is_some_and(|field| field.type_name == "scaled_float")
+    }
+
+    /// Whether an expression reads a field that the index holds as a `scaled_float`.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, at: Scope|
+                #![trigger self.fits(q, w, at)]
+                self.fits(q, w, at) ==> r == anywhere(*node, scaled_field(q)),
+        decreases node,
+    )]
+    pub(super) fn reads_scaled(&self, node: &Expr) -> bool {
+        if let Says::Field { name, .. } = &node.says {
+            if self.is_scaled(self.stands_for(name)) {
+                return true;
+            }
+        }
+        let parts = node.parts();
+        proof! { lemma_parts_smaller(*node); }
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= parts@.len(),
+                parts@.len() == parts_of(*node).len(),
+                forall|i: int| 0 <= i < parts@.len() ==> *#[trigger] parts@[i] == parts_of(*node)[i],
+                forall|i: int| 0 <= i < parts_of(*node).len() ==> is_smaller_than(#[trigger] parts_of(*node)[i], *node),
+                forall|q: Asked, w: World, at: Scope|
+                    #![trigger self.fits(q, w, at)]
+                    self.fits(q, w, at) ==> forall|i: int|
+                        0 <= i < n ==> !anywhere(#[trigger] parts_of(*node)[i], scaled_field(q)),
+            decreases parts@.len() - n,
+        ))]
+        while n < parts.len() {
+            proof! { assert(is_smaller_than(parts_of(*node)[n as int], *node)); }
+            if self.reads_scaled(parts[n]) {
+                proof! {
+                    assert forall|q: Asked, w: World, at: Scope|
+                        #![trigger self.fits(q, w, at)]
+                        self.fits(q, w, at) implies anywhere(*node, scaled_field(q)) by {
+                        assert(anywhere(parts_of(*node)[n as int], scaled_field(q)));
+                    }
+                }
+                return true;
+            }
+            n += 1;
+        }
+        false
     }
 
     // unproved(vendor): what ECS maps a name to is Elastic's data
