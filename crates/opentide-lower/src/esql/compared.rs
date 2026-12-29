@@ -18,7 +18,8 @@ use super::compared_proof::{
 };
 #[cfg(verus_keep_ghost)]
 use super::compared_said::{
-    equal_made, finished, lemma_reads_proved, lemma_sides_proved, lemma_truth_equal,
+    equal_made, finished, ipv4_pair, ipv4_text, lemma_reads_proved, lemma_sides_proved,
+    lemma_truth_equal,
 };
 use super::condition::{negated_if, turned};
 use super::expr::{Lower, Stands, pure, terms};
@@ -119,7 +120,7 @@ impl Lower<'_> {
     #[inline(never)]
     #[verus_spec(r =>
         ensures
-            (operator is Eq || operator is Ne) ==> finished(a, b, operator, r),
+            (operator is Eq || operator is Ne) && !ipv4_pair(a, b) ==> finished(a, b, operator, r),
     )]
     fn sides(&self, a: Val, b: Val, operator: Compare) -> Predicate {
         let swap = (a.literal() && !b.literal()) || (a.text().is_some() && b.text().is_none());
@@ -132,26 +133,40 @@ impl Lower<'_> {
         proof_decl! { let ghost fv = first; let ghost sv = second; }
         match operator_after {
             Compare::Eq | Compare::Ne => {
-                let values = vec![second];
+                // An address that a log writes as IPv6 is the IPv4 one to the
+                // engine, which holds it so: an IPv4 text is also that address as
+                // IPv6.
+                let mapped = match second.text() {
+                    Some(text) if matches!(first.ty, Ty::Ip | Ty::Unknown) => mapped_of(text),
+                    _ => None,
+                };
+                proof_decl! { let ghost also = mapped is Some; }
+                let mut values = vec![second];
+                if let Some(mapped) = mapped {
+                    values.push(Val::one(Term::constant(Constant::Ip(mapped)), Ty::Ip));
+                }
                 proof_decl! { let ghost listed = values@; }
                 let equal_to = equal(first, values);
                 proof_decl! { let ghost made = equal_to; }
                 let r = negated_if(matches!(operator_after, Compare::Ne), equal_to);
                 proof! {
-                    assert(listed =~= seq![sv]);
-                    assert(text_of(fv) is Some ==> text_of(sv) is Some);
-                    reveal(equal_made);
-                    assert(fv == if swap {
-                        given_right
-                    } else {
-                        given_left
-                    });
-                    assert(sv == if swap {
-                        given_left
-                    } else {
-                        given_right
-                    });
-                    assert(equal_made(given_left, given_right, operator, r, made, swap, fv, sv));
+                    if !ipv4_pair(given_left, given_right) {
+                        assert(!also);
+                        assert(listed =~= seq![sv]);
+                        assert(text_of(fv) is Some ==> text_of(sv) is Some);
+                        reveal(equal_made);
+                        assert(fv == if swap {
+                            given_right
+                        } else {
+                            given_left
+                        });
+                        assert(sv == if swap {
+                            given_left
+                        } else {
+                            given_right
+                        });
+                        assert(equal_made(given_left, given_right, operator, r, made, swap, fv, sv));
+                    }
                 }
                 r
             }
@@ -288,6 +303,18 @@ fn is_ipv4_constant(of: &Val) -> bool {
 /// Whether a text is an IPv4 address.
 fn is_ipv4(text: &str) -> bool {
     text.parse::<Ipv4Addr>().is_ok()
+}
+
+/// The IPv6 address that an IPv4 one is, as a text.
+// unproved(library): std's parser and writer of addresses.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r is Some ==> ipv4_text(text@),
+)]
+fn mapped_of(text: &str) -> Option<String> {
+    let address: Ipv4Addr = text.parse().ok()?;
+    Some(address.to_ipv6_mapped().to_string())
 }
 
 /// The order of two addresses: the engine orders an IPv4 address as the IPv6
@@ -905,5 +932,30 @@ fn finer(of: &Val) -> bool {
             None => false,
         },
         None => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mapped_of;
+
+    #[test]
+    fn an_ipv4_text_is_also_the_ipv6_address_it_maps_to() {
+        assert_eq!(
+            mapped_of("10.9.9.9").as_deref(),
+            Some("::ffff:10.9.9.9"),
+            "the address"
+        );
+        for text in [
+            "::1",
+            "::ffff:10.9.9.9",
+            "10.9.9",
+            "010.0.0.1",
+            "10.0.0.0/8",
+            "a",
+            "",
+        ] {
+            assert_eq!(mapped_of(text), None, "{text:?}");
+        }
     }
 }

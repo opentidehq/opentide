@@ -153,7 +153,15 @@ pub(super) open spec fn agrees_compared(q: Asked, e: Expr) -> bool {
         &&& !bool_quirk(q, op, l, r)
         &&& plain_address(a) && plain_address(b)
         &&& at matches Some(s) ==> read_as_meant(s) && text_agrees(tb, b, s)
-        &&& bt matches Some(s) ==> read_as_meant(s) && text_agrees(ta, a, s)
+        &&& bt matches Some(s) ==> read_as_meant(s) && text_agrees(
+            ta,
+            a,
+            s,
+        )
+        // An IPv4 text beside a value that may hold addresses is also the address
+        // as IPv6, which the lowering asks for: it is left out of the proof.
+        &&& at matches Some(s) ==> ipv4_text(s) ==> !(tb is Ip || tb is Unknown)
+        &&& bt matches Some(s) ==> ipv4_text(s) ==> !(ta is Ip || ta is Unknown)
         &&& meaning::boxed(q, meaning::sign_of(meaning::turned(op)), seq![b, a]) == meaning::boxed(
             q,
             meaning::sign_of(op),
@@ -936,6 +944,20 @@ pub(super) proof fn lemma_sides_proved(e: Expr, op: Compare, left: Expr, right: 
     reveal_with_fuel(everywhere, 2);
 }
 
+/// Whether a text is an IPv4 address: one that std reads so (`ipv4_of`).
+pub(super) uninterp spec fn ipv4_text(text: Text) -> bool;
+
+/// Whether the lowering asks of an IPv4 text beside this one also the address that
+/// it maps to: a value that may hold addresses is compared with it.
+pub(super) open spec fn ipv4_alt(first: Val, second: Val) -> bool {
+    (first.ty is Ip || first.ty is Unknown) && (text_of(second) matches Some(s) && ipv4_text(s))
+}
+
+/// The same of either operand being the first.
+pub(super) open spec fn ipv4_pair(a: Val, b: Val) -> bool {
+    ipv4_alt(a, b) || ipv4_alt(b, a)
+}
+
 /// What `equal` and `negated_if` made of two operands: `r_eq` is the equality of
 /// the first beside the second, as `equal` gives it, and `r` is that or its
 /// `not`.
@@ -1006,14 +1028,11 @@ pub(super) proof fn lemma_truth_equal(
         stands.several == whole.several,
         gives_expr(l1, lv, left, stands),
         gives_expr(l2, rv, right, stands),
-        finished(lv, rv, op, r),
+        !ipv4_pair(lv, rv) ==> finished(lv, rv, op, r),
         reads_no_casing(op, left, right, whole.several, whole.under_not),
     ensures
         truth_of(before, r, expr, whole),
 {
-    let (r_eq, swap, first, second) = choose|r_eq: Predicate, swap: bool, first: Val, second: Val|
-     #[trigger]
-        equal_made(lv, rv, op, r, r_eq, swap, first, second);
     assert forall|q: Asked, w: World, at: Scope|
         fits(before, q, w, at) && covered(q, whole.choosing, expr) && steady_under(q, whole, expr)
             && !written_only(expr) implies #[trigger] stays_truth(
@@ -1027,16 +1046,12 @@ pub(super) proof fn lemma_truth_equal(
             l1,
             l2,
             r,
-            r_eq,
             expr,
             op,
             left,
             right,
             lv,
             rv,
-            first,
-            second,
-            swap,
             stands,
             whole,
             q,
@@ -1053,16 +1068,12 @@ proof fn lemma_truth_equal_at(
     l1: Lower<'_>,
     l2: Lower<'_>,
     r: Predicate,
-    r_eq: Predicate,
     expr: Expr,
     op: Compare,
     left: Expr,
     right: Expr,
     lv: Val,
     rv: Val,
-    first: Val,
-    second: Val,
-    swap: bool,
     stands: Stands,
     whole: Stands,
     q: Asked,
@@ -1079,7 +1090,7 @@ proof fn lemma_truth_equal_at(
         stands.several == whole.several,
         gives_expr(l1, lv, left, stands),
         gives_expr(l2, rv, right, stands),
-        equal_made(lv, rv, op, r, r_eq, swap, first, second),
+        !ipv4_pair(lv, rv) ==> finished(lv, rv, op, r),
         reads_no_casing(op, left, right, whole.several, whole.under_not),
         fits(before, q, w, at),
         covered(q, whole.choosing, expr),
@@ -1104,6 +1115,12 @@ proof fn lemma_truth_equal_at(
     lemma_side_worth(l2, rv, right, stands, q, w, at);
     lemma_side_shape(l1, lv, left, stands, q, w, at);
     lemma_side_shape(l2, rv, right, stands, q, w, at);
+    lemma_text_value(q, left);
+    lemma_text_value(q, right);
+    assert(!ipv4_pair(lv, rv));
+    let (r_eq, swap, first, second) = choose|r_eq: Predicate, swap: bool, first: Val, second: Val|
+     #[trigger]
+        equal_made(lv, rv, op, r, r_eq, swap, first, second);
     let (a, b) = (meaning::value(q, left), meaning::value(q, right));
     let (va, vb) = if swap {
         (b, a)
