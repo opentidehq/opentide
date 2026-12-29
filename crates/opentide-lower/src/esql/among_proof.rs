@@ -1506,7 +1506,15 @@ pub(super) proof fn lemma_truth_in_asked_not(
         }
         reveal(agrees_among);
         let v = not_ask(q, expr);
-        lemma_row_box(before, q, w, at, b, boxed, not_asked_text(meaning::source_at(q.text, expr.at)));
+        lemma_row_box(
+            before,
+            q,
+            w,
+            at,
+            b,
+            boxed,
+            not_asked_text(meaning::source_at(q.text, expr.at)),
+        );
         assert(q.text == before.text@);
         assert(stays_worth(w, boxed, at, v));
         lemma_stays_truth_of(w, inner, boxed, at, v);
