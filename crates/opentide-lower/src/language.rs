@@ -320,7 +320,14 @@ mod tests {
             assert_eq!(lowered.unread.len(), parts, "{language}: {module}");
             let own = format!("{{\"box\":\"{name}\",\"args\":[");
             assert!(module.contains(&own), "{language}: {module}");
-            assert!(!module.contains("\"dialect\":"), "{language}: {module}");
+            // A word of Lucene's asks whether its value's tokens are a module's words, by a
+            // pattern of `pcre` that is read; the pattern of the query is not.
+            let read = if language == "lucene" {
+                !module.contains("\"dialect\":\"lucene\"")
+            } else {
+                !module.contains("\"dialect\":")
+            };
+            assert!(read, "{language}: {module}");
             assert!(module.contains("{\"const\":\"k\""), "{language}: {module}");
         }
         let read = lower("kql", "T | where b matches regex 'a+'", &Given::default());
