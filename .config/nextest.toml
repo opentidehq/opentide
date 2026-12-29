@@ -54,6 +54,18 @@ threads-required = 2
 filter = 'binary_id(opentide-lower::languages) and test(=datadog::a_long_list_is_linear)'
 threads-required = "num-test-threads"
 
+# The fuzz replays of the saved inputs (opentide-fuzz's tests/replay.rs, `<target>_saved`) run a
+# corpus the nightly grows, so their time grows with it, and they are the one place the corpus
+# is replayed under `cargo llvm-cov` (`cargo xtask coverage fuzz`, the nightly's `Fuzz reach`).
+# There a debug build with coverage counters on four shared cores took 147 to 298 s for
+# `session_saved` over the last nights' corpus, and 300 s on the night of run 52406529250, where
+# it and `message_session_saved` met the five-minute kill (both pass in 112 s without the
+# counters). The replay has no waits of its own, so the kill is only for an input that never
+# returns: thirty minutes ends that too, and the nightly's job has two hours.
+[[profile.default.overrides]]
+filter = 'binary_id(opentide-fuzz::replay) and test(/_saved$/)'
+slow-timeout = { period = "60s", terminate-after = 30 }
+
 [profile.fast]
 # Leaves out what spawns a server, runs Python or walks a long corpus: the
 # language server over stdio, its randomised differential test (about half a
