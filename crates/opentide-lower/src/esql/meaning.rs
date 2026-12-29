@@ -46,9 +46,17 @@
 //! - An `unsigned_long` column, or a column the query made one, which this file
 //!   takes for a `long`: a difference below zero is not null here
 //!   (`NumericUtils.java`). And an `unsigned_long` past a `long`, which this file
-//!   has no value for.
+//!   has no value for. `CASE` makes its later values `unsigned_long` where the
+//!   first is one: measured on 9.5.6, `CASE(c, ul, -1)` is null where `c` is
+//!   false, and this file gives -1.
 //! - An `integer` column whose type the query does not say ("`integer` has 32
 //!   bits"): past a type's range.
+//! - A `CASE` whose first value that is not null is a column whose type only the
+//!   mapping says, and a later value a whole number or another such column: where
+//!   the mapping says `double`, the engine casts the whole number to a double
+//!   (`ImplicitCasting` of `Analyzer.java`), and [`case_value`] does not know the
+//!   type. Measured on 9.5.6: `CASE(c, x, 1)` of a `double` `x` is 1.0 where `c`
+//!   is false: for a whole number.
 //! - A null part of an `AND` or `OR` that a comparison or a function of a `WHERE`
 //!   holds, which the engine drops there too (`PruneFilters.java`): for a null.
 //! - `SUBSTRING` with a negative length, which fails the whole query where a row
@@ -3269,7 +3277,8 @@ pub open spec fn chain_value(q: Asked, of: Expr, n: nat) -> Value
 }
 
 /// `CASE` from the argument at `i` on: "the value of the first condition that is
-/// true ... The last argument alone is the `else`."
+/// true ... The last argument alone is the `else`." The value is in the type of
+/// the `CASE` ([`case_value`]).
 pub open spec fn case_from(q: Asked, of: Expr, i: nat) -> Value
     decreases
             of,
@@ -3283,13 +3292,44 @@ pub open spec fn case_from(q: Asked, of: Expr, i: nat) -> Value
         Says::Call(c) => if i >= c.args@.len() {
             Value::Missing
         } else if i == c.args@.len() - 1 {
-            value(q, c.args@[i as int])
+            case_value(type_of(q.cols, of), value(q, c.args@[i as int]))
         } else if as_truth(value(q, c.args@[i as int])) is True {
-            value(q, c.args@[i as int + 1])
+            case_value(type_of(q.cols, of), value(q, c.args@[i as int + 1]))
         } else {
             case_from(q, of, i + 2)
         },
         _ => Value::Missing,
+    }
+}
+
+/// A value of `CASE` whose type is `ty`, the type of its first value that is not
+/// null ([`call_of`]). "If the inputs ... are mixed numeric types, cast the rest
+/// of the numeric field or value to the first numeric data type if applicable,
+/// the same applies to Case" (`ImplicitCasting` of `Analyzer.java`): under a
+/// `double` a whole number is the double nearest to it, each one of a list
+/// (`ToDouble`). Under a `long` an `integer` is the same number. Elasticsearch
+/// refuses a later value of a wider type, and any two other types that differ
+/// (`resolveValueType` of `Case.java`; `keyword` and `text` are one). Measured on
+/// 9.5.6: `CASE(c, 1.5, 1)` is 1.0 where `c` is false, and its text "1.0";
+/// `CASE(c, 1.5, n)` of 9007199254740993 is 9007199254740992.0 and of `[1, 2]`
+/// `[1.0, 2.0]`; `CASE(c, 2147483648, 1)` is 1; `CASE(c, 1, 2147483648)` and
+/// `CASE(c, 1, 2.5)` are refused.
+pub open spec fn case_value(ty: Ty, v: Value) -> Value {
+    if ty is Double {
+        match v {
+            Value::List(items) => Value::List(items.map_values(|x: Value| as_double(x))),
+            _ => as_double(v),
+        }
+    } else {
+        v
+    }
+}
+
+/// A whole number as the double nearest to it, and any other value as it is.
+pub open spec fn as_double(v: Value) -> Value {
+    match v {
+        Value::Int(n) => opentide_semantics::number::real_value(n, 1),
+        _ => v,
     }
 }
 
@@ -4017,9 +4057,12 @@ pub proof fn lemma_case_step(q: Asked, of: Expr, args: Seq<Expr>, i: nat)
         of.says matches Says::Call(c) && c.args@ == args,
     ensures
         i >= args.len() ==> case_from(q, of, i) is Missing,
-        i + 1 == args.len() ==> case_from(q, of, i) == value(q, args[i as int]),
+        i + 1 == args.len() ==> case_from(q, of, i) == case_value(
+            type_of(q.cols, of),
+            value(q, args[i as int]),
+        ),
         i + 1 < args.len() ==> case_from(q, of, i) == if holds(q, args[i as int]) is True {
-            value(q, args[i as int + 1])
+            case_value(type_of(q.cols, of), value(q, args[i as int + 1]))
         } else {
             case_from(q, of, i + 2)
         },

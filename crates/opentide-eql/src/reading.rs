@@ -1094,10 +1094,10 @@ impl Reader<'_> {
     fn comparison(&self, node: &SyntaxNode) -> Option<Says> {
         let mut parts = node.children();
         let (left, right) = (parts.next()?, parts.next()?);
+        // `==` has no arm: a comparison with no other sign is the one it says.
         let sign = node
             .children_with_tokens()
             .find_map(|c| match c.kind() {
-                K::EQ_EQ => Some(Sign::Eq),
                 K::NOT_EQ => Some(Sign::Ne),
                 K::LT => Some(Sign::Lt),
                 K::LT_EQ => Some(Sign::Le),
@@ -1278,6 +1278,22 @@ mod tests {
         }
     }
 
+    /// A comparison has one sign, so the one with no arm of its own (`==`) is
+    /// what any other comparison reads when the sign is not found.
+    #[test]
+    fn a_comparison_of_names_and_of_parts_has_its_sign() {
+        let equal = Says::Compare(
+            Box::new(named(10, 11, "a")),
+            Sign::Eq,
+            Box::new(named(15, 16, "b")),
+        );
+        assert_eq!(condition("a == b"), at(10, 16, equal));
+        let Says::Compare(_, sign, _) = says("a + 1 != b - 2") else {
+            panic!("no comparison")
+        };
+        assert_eq!(sign, Sign::Ne);
+    }
+
     #[test]
     fn a_lookup_has_its_operator_and_its_values() {
         for (written, how, negated) in [
@@ -1362,6 +1378,61 @@ mod tests {
         assert!(matches!(first.says, Says::Math(..)));
         let calcs: Vec<Calc> = rest.iter().map(|(calc, _)| *calc).collect();
         assert_eq!(calcs, [Calc::Divide, Calc::Modulo]);
+    }
+
+    /// Each sign of a run stands for the part after it, even where an earlier
+    /// part had another: `a - b + c` is a subtraction and an addition, and
+    /// `a / b * c` a division and a multiplication.
+    #[test]
+    fn each_part_of_a_run_of_arithmetic_has_the_sign_before_it() {
+        let run = |first: &str, rest: &[(Calc, &str)]| {
+            let rest = rest
+                .iter()
+                .map(|(calc, name)| (*calc, named(0, 0, name)))
+                .collect();
+            Says::Math(Box::new(named(0, 0, first)), rest)
+        };
+        // The places do not matter here, only what each part stands for.
+        let strip = |says: Says| {
+            let Says::Math(first, rest) = says else {
+                panic!("no run")
+            };
+            let name = |expr: Expr| match expr.says {
+                Says::Field { name, .. } => name,
+                other => panic!("{other:?}"),
+            };
+            let rest: Vec<(Calc, String)> = (rest.into_iter())
+                .map(|(calc, part)| (calc, name(part)))
+                .collect();
+            (name(*first), rest)
+        };
+        for (written, expected) in [
+            (
+                "a - b + c",
+                run("a", &[(Calc::Subtract, "b"), (Calc::Add, "c")]),
+            ),
+            (
+                "a / b * c",
+                run("a", &[(Calc::Divide, "b"), (Calc::Multiply, "c")]),
+            ),
+            (
+                "a % b * c / d",
+                run(
+                    "a",
+                    &[
+                        (Calc::Modulo, "b"),
+                        (Calc::Multiply, "c"),
+                        (Calc::Divide, "d"),
+                    ],
+                ),
+            ),
+            ("a * b", run("a", &[(Calc::Multiply, "b")])),
+            ("a + b", run("a", &[(Calc::Add, "b")])),
+        ] {
+            let found = strip(says(written));
+            let wanted = strip(expected);
+            assert_eq!(found, wanted, "{written}");
+        }
     }
 
     #[test]

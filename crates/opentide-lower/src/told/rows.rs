@@ -473,7 +473,11 @@ proof fn lemma_maps_chain(a: Key, b: Key, c: Key, i: nat)
 }
 
 /// How the places of rows stand is an order, which a sort can go by.
+<<<<<<< HEAD
 pub(super) proof fn lemma_places_order(
+=======
+pub(crate) proof fn lemma_places_order(
+>>>>>>> origin/development
     order: Seq<By>,
     a: Seq<Key>,
     b: Seq<Key>,
