@@ -9,6 +9,8 @@ use opentide_core::ByteSpan;
 use vstd::prelude::*;
 
 use super::convert::{self, custom, member, on_row, unset};
+#[cfg(verus_keep_ghost)]
+use super::frame::{walks_expr, walks_scalar, walks_term, walks_test, walks_typed, walks_value_of};
 use super::searched::{self, TextOp};
 use super::texts::or_empty;
 use super::tree::{Argument, Call, Expr, Name, Of, Primary, Says, Set, Sign, Stands, Tabular};
@@ -190,13 +192,28 @@ fn membership_of(plain: &str) -> Membership {
     }
 }
 
+#[verus_verify]
 impl Kql<'_> {
     /// An expression as a term.
+    // TEMPORARY(kql-whole): proved by K6
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            walks_term(*old(self), *old(row), *final(self), *final(row), *of, r),
+        decreases *of, 4nat,
+    )]
     pub(super) fn term(&mut self, of: &Expr, row: &mut Row<'_>) -> (Term, Type) {
         self.expr(of, row).into_term()
     }
 
     /// An expression as a predicate.
+    // TEMPORARY(kql-whole): proved by K6
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            walks_test(*old(self), *old(row), *final(self), *final(row), *of, r),
+        decreases *of, 4nat,
+    )]
     pub(super) fn test(&mut self, of: &Expr, row: &mut Row<'_>) -> Predicate {
         let at = self.s.place(of.at);
         if let Some((text, exact)) = alone_in_search(of, row.search) {
@@ -213,12 +230,26 @@ impl Kql<'_> {
     }
 
     /// An expression as a term of a type.
+    // TEMPORARY(kql-whole): proved by K6
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            walks_typed(*old(self), *old(row), *final(self), *final(row), *of, to, r),
+        decreases *of, 5nat,
+    )]
     pub(super) fn typed(&mut self, of: &Expr, to: Type, row: &mut Row<'_>) -> Term {
         let (term, ty) = self.term(of, row);
         self.converted(term, ty, to)
     }
 
     /// An expression, as far as a module has room for it.
+    // TEMPORARY(kql-whole): proved by K6
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            walks_expr(*old(self), *old(row), *final(self), *final(row), *of, r),
+        decreases *of, 3nat,
+    )]
     pub(super) fn expr(&mut self, of: &Expr, row: &mut Row<'_>) -> Expressed {
         if self.is_too_much() {
             return Expressed::Value(Term::constant(Constant::Missing), Type::Unknown);
@@ -242,6 +273,62 @@ impl Kql<'_> {
         read.at(at, self.s.via())
     }
 
+    /// What the grammar reads as a table, as the value it is: a name of a `let`
+    /// that is no table, or a call that gives none.
+    // TEMPORARY(kql-whole): proved by K6
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            walks_value_of(*old(self), *old(row), *final(self), *final(row), *of, r),
+        decreases *of, 2nat,
+    )]
+    pub(super) fn value_of(&mut self, of: &Tabular, row: &mut Row<'_>) -> Option<(Term, Type)> {
+        if !of.stages.is_empty() {
+            return None;
+        }
+        match &of.source.is {
+            Primary::Named(name) => {
+                if row.find(&name.text).is_none()
+                    && (matches!(name.stands, Stands::Nothing)
+                        || self.is_table(&name.text, &name.stands))
+                {
+                    return None;
+                }
+                Some(self.name(name, row).into_term())
+            }
+            Primary::Call(of) if !self.may_be_table(of) => Some(self.term(of, row)),
+            Primary::Value(of) => {
+                if self.table_of(of).is_some() {
+                    return None;
+                }
+                Some(self.term(of, row))
+            }
+            Primary::Of(of) => self.value_of(of, row),
+            _ => None,
+        }
+    }
+
+    /// `toscalar(…)`.
+    // TEMPORARY(kql-whole): proved by K6
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            walks_scalar(*old(self), *old(row), *final(self), *final(row), *body, r),
+        decreases *body, 2nat,
+    )]
+    fn toscalar(&mut self, at: ByteSpan, body: &Tabular, row: &mut Row<'_>) -> Expressed {
+        if let Some((term, ty)) = self.value_of(body, row) {
+            return Expressed::Value(term, ty);
+        }
+        let table = self.tabular(body);
+        match self.scalar(table) {
+            Some(value) => value,
+            None => self.lost(at, "toscalar"),
+        }
+    }
+}
+
+impl Kql<'_> {
     fn read(&mut self, of: &Expr, row: &mut Row<'_>) -> Expressed {
         match &of.says {
             Says::All(parts) => Expressed::Test(Predicate::all(self.tests(parts, row))),
@@ -456,46 +543,6 @@ impl Kql<'_> {
                 self.column_as_list(table, to, name.at)
             }
             _ => self.term(one, row),
-        }
-    }
-
-    /// What the grammar reads as a table, as the value it is: a name of a `let`
-    /// that is no table, or a call that gives none.
-    pub(super) fn value_of(&mut self, of: &Tabular, row: &mut Row<'_>) -> Option<(Term, Type)> {
-        if !of.stages.is_empty() {
-            return None;
-        }
-        match &of.source.is {
-            Primary::Named(name) => {
-                if row.find(&name.text).is_none()
-                    && (matches!(name.stands, Stands::Nothing)
-                        || self.is_table(&name.text, &name.stands))
-                {
-                    return None;
-                }
-                Some(self.name(name, row).into_term())
-            }
-            Primary::Call(of) if !self.may_be_table(of) => Some(self.term(of, row)),
-            Primary::Value(of) => {
-                if self.table_of(of).is_some() {
-                    return None;
-                }
-                Some(self.term(of, row))
-            }
-            Primary::Of(of) => self.value_of(of, row),
-            _ => None,
-        }
-    }
-
-    /// `toscalar(…)`.
-    fn toscalar(&mut self, at: ByteSpan, body: &Tabular, row: &mut Row<'_>) -> Expressed {
-        if let Some((term, ty)) = self.value_of(body, row) {
-            return Expressed::Value(term, ty);
-        }
-        let table = self.tabular(body);
-        match self.scalar(table) {
-            Some(value) => value,
-            None => self.lost(at, "toscalar"),
         }
     }
 

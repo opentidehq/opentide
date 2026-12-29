@@ -5,9 +5,12 @@
 //! Verus: pending #5243
 
 use opentide_core::ByteSpan;
+use vstd::prelude::*;
 
 use super::calls::{self, Known};
 use super::convert::{self, text_of, whole_of};
+#[cfg(verus_keep_ghost)]
+use super::frame::{walks_call, walks_function};
 use super::scalar::{Expressed, Row, unlabelled};
 use super::texts;
 use super::tree::{Argument, Body, Call, Expr, Function, Parameter, Says, Stands};
@@ -96,8 +99,16 @@ enum Passed {
     Args(Vec<Given>, Vec<Type>),
 }
 
+#[verus_verify]
 impl Kql<'_> {
     /// A call: of a `let`, of something in the profile's rows, or a box.
+    // TEMPORARY(kql-whole): proved by K7
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            walks_call(*old(self), *old(row), *final(self), *final(row), *of, r),
+        decreases *of, 3nat,
+    )]
     pub(super) fn call(&mut self, of: &Call, row: &mut Row<'_>) -> Expressed {
         let name = of.name.as_str();
         if of.stands.function().is_some() {
@@ -115,6 +126,38 @@ impl Kql<'_> {
         }
     }
 
+    /// A call of a function the query defines, as a value.
+    // TEMPORARY(kql-whole): proved by K7
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            walks_function(*old(self), *row, *final(self), *row, args@, *stands, r),
+        decreases *stands, 3nat,
+    )]
+    pub(super) fn function(
+        &mut self,
+        name: &str,
+        at: ByteSpan,
+        args: &[Argument],
+        stands: &Stands,
+        row: &Row<'_>,
+    ) -> Expressed {
+        let Some(function) = self.entered(args, None, stands, row) else {
+            return self.undefined(name, at);
+        };
+        if !self.may_expand() {
+            self.s.too_large(at);
+            return self.undefined(unlabelled(name), at);
+        }
+        self.enter(name, at);
+        let made = self.body_of(name, &function.body);
+        self.s.leave();
+        self.takes_value(&made);
+        made
+    }
+}
+
+impl Kql<'_> {
     /// A call of a function that the query does not define.
     fn builtin(&mut self, name: &str, args: &[&Expr], row: &mut Row<'_>) -> Expressed {
         let own = match calls::known(name) {
@@ -754,29 +797,6 @@ impl Kql<'_> {
     /// Whether the catalogue of the language has a function.
     fn in_catalogue(&self, name: &str) -> bool {
         self.catalog.function(name).is_some()
-    }
-
-    /// A call of a function the query defines, as a value.
-    pub(super) fn function(
-        &mut self,
-        name: &str,
-        at: ByteSpan,
-        args: &[Argument],
-        stands: &Stands,
-        row: &Row<'_>,
-    ) -> Expressed {
-        let Some(function) = self.entered(args, None, stands, row) else {
-            return self.undefined(name, at);
-        };
-        if !self.may_expand() {
-            self.s.too_large(at);
-            return self.undefined(unlabelled(name), at);
-        }
-        self.enter(name, at);
-        let made = self.body_of(name, &function.body);
-        self.s.leave();
-        self.takes_value(&made);
-        made
     }
 
     /// What the body of a function gives as a value.

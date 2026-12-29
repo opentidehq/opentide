@@ -4,7 +4,11 @@
 
 use std::rc::Rc;
 
+use vstd::prelude::*;
+
 use super::convert::as_text;
+#[cfg(verus_keep_ghost)]
+use super::frame::{walks_stages, walks_tabular};
 use super::tree::{Does, Keeps, Stage, Tabular};
 use super::types::{Table, Type};
 use super::{Kql, copies};
@@ -47,14 +51,28 @@ pub(super) fn reads(term: &Term, name: &str) -> bool {
     field_of(term) == Some(name)
 }
 
+#[verus_verify]
 impl Kql<'_> {
     /// A pipeline.
+    // TEMPORARY(kql-whole): proved by K8
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            walks_tabular(*old(self), *final(self), *of, r),
+        decreases *of, 1nat,
+    )]
     pub(super) fn tabular(&mut self, of: &Tabular) -> Table {
         let table = self.source(&of.source);
         self.stages(&of.stages, table)
     }
 
     /// The stages after a table.
+    // TEMPORARY(kql-whole): proved by K8
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            walks_stages(*old(self), *final(self), of@, table, r),
+    )]
     pub(super) fn stages(&mut self, of: &[Stage], mut table: Table) -> Table {
         let wanted = Rc::new(copies::wanted(of));
         for stage in of {
@@ -80,7 +98,9 @@ impl Kql<'_> {
         }
         Self::let_go(table, true)
     }
+}
 
+impl Kql<'_> {
     pub(super) fn stage(&mut self, of: &Stage, table: Table) -> Table {
         let at = of.at;
         match &of.is {
