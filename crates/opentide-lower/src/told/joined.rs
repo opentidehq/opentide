@@ -1112,10 +1112,8 @@ pub proof fn lemma_join_pairs(
         table(w, *p->Join_right, at.part(1)) matches Ok(rows) ==> forall|i: int|
             0 <= i < rows.len() ==> good_right(#[trigger] rows[i].row),
     ensures
-        p matches means::Plan::Join { kind, left, right, clash, .. } && table(w, p, at) == match both(
-            table(w, *left, at.part(0)),
-            table(w, *right, at.part(1)),
-        ) {
+        p matches means::Plan::Join { kind, left, right, clash, .. } && table(w, p, at)
+            == match both(table(w, *left, at.part(0)), table(w, *right, at.part(1))) {
             Err(stop) => Err(stop),
             Ok((a, b)) => Ok::<Table, Stop>(
                 if kind is Inner {
