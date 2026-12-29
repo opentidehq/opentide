@@ -17778,7 +17778,7 @@
  },
  {
   "name": "a negated join after readFile keeps the rows the subquery lacks, its include disregarded",
-  "query": "readFile(\"host_names.csv\") | !join(query={groupBy(host_name)}, field=host_name, key=host_name, include=[host_name, id])",
+  "query": "readFile(\"host_names.csv\") | !join(query={groupBy(host_name)}, field=host_name, key=host_name, include=[host_name, id]) | table([host_name, host_id])",
   "covers": [
    "function::join",
    "function::readFile"
@@ -17909,7 +17909,7 @@
  },
  {
   "name": "match on two columns adds the other column of the last row that has both",
-  "query": "match(test.csv, field=[field1, field2], column=[column1, column2])",
+  "query": "match(test.csv, field=[field1, field2], column=[column1, column2]) | table([field1, field2, column3])",
   "covers": [
    "function::match"
   ],
@@ -17960,7 +17960,7 @@
  },
  {
   "name": "match with nrows=2 gives an event for each of the last two rows",
-  "query": "match(test.csv, field=field1, column=column1, nrows=2)",
+  "query": "match(test.csv, field=field1, column=column1, nrows=2) | table([field1, column2, column3])",
   "covers": [
    "function::match"
   ],
@@ -17974,6 +17974,7 @@
    }
   ],
   "environment": {
+      "pick": "last",
    "references": {
     "test.csv": [
      {
