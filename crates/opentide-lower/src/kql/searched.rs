@@ -205,7 +205,6 @@ fn negates(written: &str) -> bool {
             r,
         ),
 )]
-#[expect(clippy::too_many_lines, reason = "most of the lines are its proof")]
 pub(super) fn on_text(
     profile: &Profile,
     op: TextOp,
