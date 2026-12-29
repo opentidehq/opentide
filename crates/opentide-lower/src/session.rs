@@ -256,6 +256,7 @@ impl Session<'_> {
             final(self).alone() == old(self).alone(),
             final(self).cuts() == old(self).cuts(),
             final(self).call() == old(self).call(),
+            final(self).follows() == old(self).follows(),
     )]
     pub fn leave_out(&mut self, at: ByteSpan, because: &'static str) {
         if self.outside().is_some() {
