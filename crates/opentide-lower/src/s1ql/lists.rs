@@ -1639,6 +1639,7 @@ impl Lower<'_, '_> {
                 self.fits(q, w, here) && all_worth(w, terms@, here, vs)
                     ==> gave(w, r, here, meaning::of_array(q, Function::Get, args@, vs)),
     )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     fn got(&self, args: &[Part], terms: &[Term], at: ByteSpan) -> Option<Term> {
         if args.len() != 2 {
             return None;
