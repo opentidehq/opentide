@@ -44,11 +44,11 @@ use super::fits::{
     lemma_leading, mapping_of, named_type, negates, proved, refused, representable, said_single,
     spans, typed,
 };
+use super::lists::same_type;
 #[cfg(verus_keep_ghost)]
 use super::lists_proof::lemma_above_none;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
-use super::lists::same_type;
 use super::same::same;
 #[cfg(verus_keep_ghost)]
 use super::texts_proof::lemma_choose_one;

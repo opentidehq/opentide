@@ -1706,8 +1706,10 @@ pub(super) open spec fn meaning_boxes(q: Asked, c: Call) -> bool {
 ///   box may give a list: `EVAL a = GREATEST(source.ip, destination.ip)` over an
 ///   event without one.
 /// - Of values that are tied and not one, the sort gives the last as the
-///   greatest and `meaning` the first: `EVAL a = GREATEST(x, y)` over
-///   `"x": 1, "y": 1.0`.
+///   greatest and `meaning` the first. Elasticsearch refuses `GREATEST(x, y)`
+///   of an `integer` and a `double`, so two values of one type that tie and
+///   differ are `0.0` and `-0.0`, of which it gives `0.0` for the greatest in
+///   either order (measured).
 /// - A `null` or a list within a list, which no column has.
 pub(super) open spec fn agrees_furthest(q: Asked, c: Call) -> bool {
     let values = Seq::new(c.args@.len(), |i: int| meaning::value(q, c.args@[i]));
@@ -1734,6 +1736,12 @@ pub(super) open spec fn agrees_furthest(q: Asked, c: Call) -> bool {
 /// with the order too and only of a list that is there:
 /// `EVAL a = MV_SORT(source.ip, "ASC")`, and `EVAL a = MV_SORT(source.ip)` over
 /// an event without one.
+///
+/// A list of one value and that value are one in every test, key, aggregate
+/// and scalar function of a module (`opentide_semantics::value::one`), so the
+/// rows are the same: the case "MV_SORT and MV_SLICE give one value as it is"
+/// holds what Elasticsearch 9.5.6 gives. What is left out is that the two are
+/// two values of one term, which nothing reads.
 pub(super) open spec fn agrees_sort(q: Asked, c: Call) -> bool {
     let v = meaning::value(q, c.args@[0]);
     let t = meaning::type_of(q.cols, c.args@[0]);
@@ -1747,7 +1755,13 @@ pub(super) open spec fn agrees_sort(q: Asked, c: Call) -> bool {
 /// An `MV_SLICE` of one value is a list of one in the module, and the value
 /// itself in `meaning`: `EVAL a = MV_SLICE(x, 0, 0)` over `"x": ["one", "two"]`
 /// is `["one"]` and `"one"`. Further, a list of more values than can be counted
-/// is left out.
+/// is left out. As for [`agrees_sort`], a list of one is that value to every
+/// reader, and the same case holds the rows.
+///
+/// The lowering asks the engine for a negative place (`MV_SLICE(x, -1)`), where
+/// `meaning` and Elasticsearch 9.5.6 give the last value, and `MV_SLICE(x, 0,
+/// -1)` is refused by Elasticsearch ("Start and end offset have different
+/// signs"), which `meaning` boxes.
 pub(super) open spec fn agrees_slice(v: Value, start: Option<int>, end: Option<int>) -> bool {
     (start matches Some(s) && end matches Some(e) && there(v)) ==> {
         let n = listed(v).len() as int;
@@ -1767,6 +1781,9 @@ pub(super) open spec fn deduplicated(v: Value) -> bool {
 /// in `MV_SLICE` ([`agrees_slice`]); the cases "MV_UNION(x, y) where y is
 /// missing keeps no value twice" and "MV_UNION(null, [2, 2, 1])" hold what
 /// Elasticsearch gives.
+///
+/// The rows are the same (the cases of `MV_UNION(m,null)` and of
+/// `MV_UNION([1, 1], null)`).
 ///
 /// Further, the two differ for a list that has a `null` in it, which no column
 /// has, and for more values than a list can be counted to.

@@ -224,8 +224,8 @@ pub(super) open spec fn item_read(of: (bool, Expr), read: Option<(Constant, Ty)>
     match read {
         Some((c, ty)) => match of.1.says {
             Says::Number(s) => number_says(signed(s@, of.0), c, ty) && !refused(signed(s@, of.0)),
-            Says::Bool(b) => !of.0 && c.says() == (formal::Json::Bool(b), None::<Seq<char>>)
-                && ty == Ty::Bool,
+            Says::Bool(b) => !of.0 && c.says() == (formal::Json::Bool(b), None::<Seq<char>>) && ty
+                == Ty::Bool,
             Says::Text(Some(t)) => !of.0 && c.says() == (formal::Json::Str(t@), None::<Seq<char>>)
                 && ty == Ty::Text,
             _ => false,
@@ -236,7 +236,11 @@ pub(super) open spec fn item_read(of: (bool, Expr), read: Option<(Constant, Ty)>
 
 /// An item that is read is one that a list takes, of the type and the value that
 /// `meaning` and the module give it, where the JSON is that of its constant.
-pub(super) proof fn lemma_array_item(of: (bool, Expr), read: Option<(Constant, Ty)>, js: formal::Json)
+pub(super) proof fn lemma_array_item(
+    of: (bool, Expr),
+    read: Option<(Constant, Ty)>,
+    js: formal::Json,
+)
     requires
         item_read(of, read),
         read is Some,
@@ -352,7 +356,8 @@ pub(super) proof fn lemma_array(
     }
     assert(worth_of(l, r, expr, stands));
     reveal(bare);
-    assert forall|q: Asked| #![trigger const_agrees(r.term.formal(), meaning::value(q, expr))]
+    assert forall|q: Asked|
+        #![trigger const_agrees(r.term.formal(), meaning::value(q, expr))]
         covered(q, stands.choosing, expr) implies const_agrees(
         r.term.formal(),
         meaning::value(q, expr),
