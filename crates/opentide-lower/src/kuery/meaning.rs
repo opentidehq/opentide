@@ -624,9 +624,11 @@ pub open spec fn not_followed() -> Text {
 
 /// A word that may be longer than the 255 characters of UTF-16 at which "the standard
 /// tokenizer" cuts it into tokens, in a value of the characters above, each one of UTF-16:
-/// 255 in a row that are no white space and none of the marks of ASCII that end a word.
+/// 256 in a row that are no white space and none of the marks of ASCII that end a word. A word
+/// of those characters is such a run, so one of 255 is a token whole, and one of 256 is not
+/// (measured: 255 `x` is one token, 256 `x` two).
 pub open spec fn long_word() -> Text {
-    r"[^\t-\r !#-&(-+\-/<-@\[-^`{-~]{255}"@
+    r"[^\t-\r !#-&(-+\-/<-@\[-^`{-~]{256}"@
 }
 
 /// Whether the tokens of a value may be other than the words a module's test of words cuts

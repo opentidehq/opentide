@@ -485,7 +485,7 @@ fn tokens_unlike() -> String {
         r"[^\x{0}-\x{7f}\x{a0}\x{aa}\x{ba}\x{c0}-\x{d6}\x{d8}-\x{f6}\x{f8}-\x{12f}\x{132}-\x{17e}\x{180}-\x{2c1}\x{2c6}-\x{2d1}\x{2e0}-\x{2e4}\x{2ec}\x{2ee}\x{400}-\x{481}\x{48a}-\x{52f}\x{2010}-\x{2015}\x{201c}-\x{201d}]",
     );
     out.push('|');
-    out.push_str(r"[^\t-\r !#-&(-+\-/<-@\[-^`{-~]{255}");
+    out.push_str(r"[^\t-\r !#-&(-+\-/<-@\[-^`{-~]{256}");
     proof! {
         reveal_strlit("|");
         assert(out@ =~= not_followed() + "|"@ + long_word());
@@ -501,7 +501,7 @@ fn tokens_unlike() -> String {
 fn ascii_unlike() -> String {
     let mut out = String::new();
     out.push_str(r"[\x{80}-\x{10ffff}]|");
-    out.push_str(r"[^\t-\r !#-&(-+\-/<-@\[-^`{-~]{255}");
+    out.push_str(r"[^\t-\r !#-&(-+\-/<-@\[-^`{-~]{256}");
     out
 }
 
@@ -917,7 +917,7 @@ mod tests {
         ] {
             assert!(!guarded(c), "{c:?}");
         }
-        assert_eq!(long, r"[^\t-\r !#-&(-+\-/<-@\[-^`{-~]{255}");
+        assert_eq!(long, r"[^\t-\r !#-&(-+\-/<-@\[-^`{-~]{256}");
         assert_eq!(ascii_unlike(), format!(r"[\x{{80}}-\x{{10ffff}}]|{long}"));
     }
 

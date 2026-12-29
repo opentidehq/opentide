@@ -70,7 +70,7 @@ fn caseless(value: &str) -> String {
 
 /// Where a value has a character that the reading of a query does not follow, or a word that
 /// the analyzer cuts at 255 characters, only the index says (#5712).
-const UNLIKE: &str = r"[^\x{0}-\x{7f}\x{a0}\x{aa}\x{ba}\x{c0}-\x{d6}\x{d8}-\x{f6}\x{f8}-\x{12f}\x{132}-\x{17e}\x{180}-\x{2c1}\x{2c6}-\x{2d1}\x{2e0}-\x{2e4}\x{2ec}\x{2ee}\x{400}-\x{481}\x{48a}-\x{52f}\x{2010}-\x{2015}\x{201c}-\x{201d}]|[^\t-\r !#-&(-+\-/<-@\[-^`{-~]{255}";
+const UNLIKE: &str = r"[^\x{0}-\x{7f}\x{a0}\x{aa}\x{ba}\x{c0}-\x{d6}\x{d8}-\x{f6}\x{f8}-\x{12f}\x{132}-\x{17e}\x{180}-\x{2c1}\x{2c6}-\x{2d1}\x{2e0}-\x{2e4}\x{2ec}\x{2ee}\x{400}-\x{481}\x{48a}-\x{52f}\x{2010}-\x{2015}\x{201c}-\x{201d}]|[^\t-\r !#-&(-+\-/<-@\[-^`{-~]{256}";
 
 /// A test of words on a field, which is the index's where its tokens may be other than
 /// the module's words.
