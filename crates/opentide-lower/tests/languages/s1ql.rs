@@ -157,6 +157,11 @@ fn what_matches_nothing_is_said() {
         ["dst.port.number contains '4'"]
     );
     assert_eq!(said("a = 1 and a contains 'x'"), Vec::<String>::new());
+    // Inside the operands of arithmetic, and of the `||` that chooses a value.
+    assert_eq!(said("(c not in ('y')) + 1 = 2"), ["c not in ('y')"]);
+    assert_eq!(said("2 - (c not in ('y')) = 1"), ["c not in ('y')"]);
+    assert_eq!(said("(c not in ('y') || b) = 1"), ["c not in ('y')"]);
+    assert_eq!(said("(b || c not in ('y')) = 1"), ["c not in ('y')"]);
 }
 
 /// A filter of these forms in each other, chosen by the numbers that `next` gives.

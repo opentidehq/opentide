@@ -1592,6 +1592,61 @@ pub open spec fn aggregate_is(
 ) -> bool {
     let name = c.name@;
     let n = c.args@.len();
+    if n == 0 || (name == "count"@ && c.args@[0].says is Star) {
+        by_rows(t, cols, c, rows, v)
+    } else {
+        let x = c.args@[0];
+        let second_arg = if n > 1 {
+            constant(t, c.args@[1])
+        } else {
+            Value::Missing
+        };
+        let third_arg = if n > 2 {
+            constant(t, c.args@[2])
+        } else {
+            Value::Missing
+        };
+        let own = read_values(seq![constant(t, x)]);
+        let is_folded = if folds(t, name, c) {
+            folded(t, name, own, second_arg, third_arg, v)
+        } else {
+            // "The sum of the constant, times the number of rows."
+            v == if own.len() == 0 {
+                Value::Missing
+            } else {
+                arithmetic(Operation::Multiply, total(own), Value::Int(rows.len() as int))
+            }
+        };
+        if row_free(x) && (folds(t, name, c) || name == "sum"@) {
+            if moved_to_eval(x) {
+                is_folded || by_rows(t, cols, c, rows, v)
+            } else {
+                is_folded
+            }
+        } else {
+            by_rows(t, cols, c, rows, v)
+        }
+    }
+}
+
+/// Whether the engine may put a constant in an `EVAL` of its own before it
+/// plans the `STATS`, and then compute the aggregate over that column row by
+/// row: a constant that is neither a [`typed_constant`] nor a [`null_constant`],
+/// as a call (`ReplaceAggregateNestedExpressionWithEval.java`). Measured over no
+/// rows: `COUNT_DISTINCT(TO_LONG("5"))` is 0, `MIN`, `MEDIAN`, `AVG` and `SUM`
+/// of it null, as `TOP(TO_LONG("5"), 1)`, `PERCENTILE`, `WEIGHTED_AVG` and
+/// `MEDIAN_ABSOLUTE_DEVIATION` of it, and `COUNT_DISTINCT(TO_INTEGER("5"))`
+/// 0; `COUNT_DISTINCT(ABS(-5))` is 1 and `MIN(ABS(-5))` 5, folded. Which calls
+/// are kept in the `EVAL` is the engine's, so either is allowed.
+pub open spec fn moved_to_eval(x: Expr) -> bool {
+    !typed_constant(x) && !null_constant(x)
+}
+
+/// What an aggregate of some rows gives, read row by row: its argument on each
+/// row, also where that argument reads no row.
+pub open spec fn by_rows(t: Told, cols: Columns, c: Call, rows: Seq<Record>, v: Value) -> bool {
+    let name = c.name@;
+    let n = c.args@.len();
     if name == "count"@ && (n == 0 || c.args@[0].says is Star) {
         // `COUNT(*)` counts rows.
         v == Value::Int(rows.len() as int)
@@ -1611,17 +1666,7 @@ pub open spec fn aggregate_is(
         } else {
             Value::Missing
         };
-        if row_free(x) && folds(t, name, c) {
-            folded(t, name, read_values(seq![constant(t, x)]), second_arg, third_arg, v)
-        } else if row_free(x) && name == "sum"@ {
-            // "The sum of the constant, times the number of rows."
-            let own = read_values(seq![constant(t, x)]);
-            v == if own.len() == 0 {
-                Value::Missing
-            } else {
-                arithmetic(Operation::Multiply, total(own), Value::Int(rows.len() as int))
-            }
-        } else if name == "count"@ {
+        if name == "count"@ {
             v == Value::Int(values.len() as int)
         } else if name == "present"@ {
             v == Value::Bool(values.len() > 0)
@@ -3638,6 +3683,113 @@ proof fn case_may_be_empty(t: Told, cols: Columns, rows: Table, gives: Seq<Field
 {
     assert(within(gives[0].value, gives[0].value));
     assert(maybe_over_constant(t, gives));
+}
+
+/// Which constants empty a `STATS` beside `VALUES` of them: a cast of `null`, a
+/// comparison of two numbers and arithmetic of a null and a number do; arithmetic
+/// of nulls alone does not (measured: `VALUES(null::long)`, `VALUES(1 == 1)`
+/// and `VALUES(null + 1)` give `COUNT(*)` 0, `VALUES(null - null)` 4).
+proof fn case_typed_forms(t: Told, of: Expr, c: Call)
+    requires
+        of.says == Says::Call(c),
+        c.kind is Aggregate,
+        c.name@ == "values"@,
+        c.args@.len() == 1,
+    ensures
+        c.args@[0].says matches Says::Cast(y, _) && y.says is Null ==> empties(t, of),
+        c.args@[0].says matches Says::Compare(_, a, b) && a.says is Number && b.says is Number
+            ==> empties(t, of),
+        c.args@[0].says matches Says::Chain(first, rest) && first.says is Null && rest@.len() == 1
+            && rest@[0].1.says is Null ==> !empties(t, of) && !may_empty(t, of),
+{
+    match c.args@[0].says {
+        Says::Chain(first, rest) => if first.says is Null && rest@.len() == 1
+            && rest@[0].1.says is Null {
+            assert(!plain_literal(*first));
+            assert(!plain_literal(rest@[0].1));
+            assert(null_constant(c.args@[0]));
+            assert(!typed_constant(c.args@[0]));
+        },
+        Says::Compare(_, a, b) => {
+            assert(a.says is Number ==> plain_literal(*a));
+            assert(b.says is Number ==> plain_literal(*b));
+        },
+        _ => {},
+    }
+}
+
+/// A list of two numbers is a constant that empties a `STATS` beside `VALUES`
+/// of it (measured: `VALUES([1, 2])` gives `COUNT(*)` 0).
+proof fn case_list_empties(t: Told, of: Expr, c: Call, items: Seq<(bool, Expr)>)
+    requires
+        of.says == Says::Call(c),
+        c.kind is Aggregate,
+        c.name@ == "values"@,
+        c.args@.len() == 1,
+        c.args@[0].says matches Says::List(l) && l@ == items,
+        items.len() == 2,
+        items[0].1.says is Number,
+        items[1].1.says is Number,
+    ensures
+        empties(t, of),
+{
+    assert forall|i: int| 0 <= i < items.len() implies plain_literal(#[trigger] items[i].1) by {
+        assert(i == 0 || i == 1);
+    }
+}
+
+/// `ST_CENTROID_AGG` and `ST_EXTENT_AGG` of a constant empty their `STATS`
+/// (measured: of `TO_GEOPOINT("POINT(1 2)")` and of `"POINT(1 2)"::geo_point`,
+/// `COUNT(*)` 0).
+proof fn case_spatial_empties(t: Told, of: Expr, c: Call)
+    requires
+        of.says == Says::Call(c),
+        c.kind is Aggregate,
+        c.name@ == "st_centroid_agg"@ || c.name@ == "st_extent_agg"@,
+        c.args@.len() == 1,
+        typed_constant(c.args@[0]),
+    ensures
+        empties(t, of),
+{
+}
+
+/// `TOP(5, 1, TO_LOWER("ASC"))`: an order that is not a text as it is written
+/// is no `MIN` or `MAX`, and it empties its `STATS` (measured: `COUNT(*)` 0).
+proof fn case_top_order_written(t: Told, of: Expr, c: Call)
+    requires
+        of.says == Says::Call(c),
+        c.kind is Aggregate,
+        c.name@ == "top"@,
+        c.args@.len() == 3,
+        c.args@[0].says is Number,
+        c.args@[1].says is Number,
+        constant(t, c.args@[1]) == Value::Int(1),
+        c.args@[2].says is Call,
+    ensures
+        !top_of_one(t, c),
+        empties(t, of),
+{
+}
+
+/// An aggregate of a call of constants that the engine keeps in an `EVAL` is
+/// over the rows: over none, `COUNT_DISTINCT` of it may be 0 and `SUM` of it
+/// null; of a written number it is the folded 1 and 0.
+proof fn case_moved_to_eval(t: Told, cols: Columns, c: Call, rows: Seq<Record>)
+    requires
+        c.args@.len() == 1,
+        c.args@[0].says is Call,
+        row_free(c.args@[0]),
+        c.name@ == "count_distinct"@ || c.name@ == "sum"@,
+        rows.len() == 0,
+    ensures
+        moved_to_eval(c.args@[0]),
+        c.name@ == "sum"@ ==> aggregate_is(t, cols, c, rows, Value::Missing),
+{
+    if c.name@ == "sum"@ {
+        assert(read_values(column_of_rows(t, cols, c, 0, rows)) =~= Seq::<Value>::empty()) by {
+            assert(column_of_rows(t, cols, c, 0, rows) =~= Seq::<Value>::empty());
+        }
+    }
 }
 
 /// An aggregate of a field, or of a null as it is written, empties nothing.

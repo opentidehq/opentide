@@ -75,6 +75,29 @@ fn a_blank_index_name_is_a_box() {
     }
 }
 
+/// A field of `EVAL` whose name is a parameter has no column to set: the engine is asked of the
+/// whole command (`eval_boxed`: a box of `EVAL` with the text of each field), and no column is
+/// written under an empty name. Fields that all have a name are maps, not that box.
+#[test]
+fn a_field_named_by_a_parameter_boxes_the_command() {
+    let lowered = lower("FROM t | EVAL a = 1, ?e = 2", Context::default()).unwrap();
+    assert_eq!(lowered.gave_up, None);
+    let module = lowered.module.write();
+    assert!(module.contains(r#""box":"EVAL""#), "{module}");
+    assert!(
+        module.contains("a = 1") && module.contains("?e = 2"),
+        "{module}"
+    );
+    assert!(
+        !module.contains(r#"["","#),
+        "a column under no name: {module}"
+    );
+    let named = lower("FROM t | EVAL a = 1, b = 2", Context::default()).unwrap();
+    let module = named.module.write();
+    assert!(!module.contains(r#""box":"EVAL""#), "{module}");
+    assert!(module.contains(r#"["b","#), "{module}");
+}
+
 /// Measured on Elasticsearch 9.5.6: `FIRST(5, n)` is null, and `FIRST(x, -n)`
 /// gives what `FIRST(x, n)` does.
 #[test]
@@ -152,9 +175,15 @@ fn a_plus_before_a_condition_changes_nothing() {
 }
 
 /// The stack of the browser's WASM module. A Windows or coverage build has
-/// larger frames, as `opentide-cql`'s depth tests say.
-#[cfg(not(any(coverage, windows)))]
+/// larger frames, as `opentide-cql`'s depth tests say. So has a debug build for
+/// arm64 macOS: the tightest query here, `1 + (` 540 deep, needs about 1.06 MiB
+/// there (measured by shrinking the stack until it overflowed, #5774) and
+/// under 0.9 MiB before #5657. Twice the browser's stack still shows that the
+/// depth limits hold what is deeper than the reader follows to a box.
+#[cfg(not(any(coverage, windows, target_os = "macos")))]
 const SMALL_STACK: usize = 1 << 20;
+#[cfg(all(target_os = "macos", not(any(coverage, windows))))]
+const SMALL_STACK: usize = 2 << 20;
 #[cfg(any(coverage, windows))]
 const SMALL_STACK: usize = 8 << 20;
 
