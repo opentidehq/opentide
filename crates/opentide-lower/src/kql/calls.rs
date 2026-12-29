@@ -1968,18 +1968,19 @@ fn text_of_dynamic(profile: &Profile, of: Term, types: &[Type], number: usize) -
 
 /// `coalesce(a, b)`: an empty text is skipped too, of a string and of a dynamic
 /// value alike, and is what is left if all are.
-// unproved(pending #5243): of a choice of several values that may hold a
+// unproved(pending #5243): of a choice of two or more values that may hold a
 // `dynamic` value or a column of no known type, which is written as `coalesce`
 // of all but the last, that skips texts of nothing, and the last; what that
-// gives is shown only for the others (`coalesce_shape`), and where the type is a
-// text and one value is `dynamic` the meaning converts it to a text, which this
-// does not.
+// gives is not shown (`coalesce_shape`). Where the type is a text, a `dynamic`
+// value or a column of no known type is first its text, as the meaning has it
+// (`taken`): `tostring` of null is "", and a text is never null.
 #[verus_spec(r =>
     requires
         terms@.len() == types@.len(),
         forall|i: int| 0 <= i < terms@.len() ==> plainly((#[trigger] terms@[i]).formal()),
     ensures
         types@.len() == 0 ==> r is None,
+        types@.len() > 0 ==> r is Some,
         r matches Some((x, ty)) ==> {
             &&& ty == any_type(types@)
             &&& plainly(x.formal())
@@ -1998,7 +1999,11 @@ fn text_of_dynamic(profile: &Profile, of: Term, types: &[Type], number: usize) -
                 )
         },
 )]
-pub(super) fn coalesced(terms: Vec<Term>, types: &[Type]) -> Option<(Term, Type)> {
+pub(super) fn coalesced(
+    profile: &Profile,
+    terms: Vec<Term>,
+    types: &[Type],
+) -> Option<(Term, Type)> {
     let ty = Type::one_of(types)?;
     proof_decl! { let ghost all = terms@; }
     let dynamic = has_type(types, Type::Dyn);
@@ -2053,12 +2058,51 @@ pub(super) fn coalesced(terms: Vec<Term>, types: &[Type]) -> Option<(Term, Type)
         }
         return Some((x, ty));
     }
+    // Of a text, a `dynamic` value or a column of no known type is its text.
+    let terms = if matches!(ty, Type::Str) {
+        texts_of(profile, terms, types)
+    } else {
+        terms
+    };
     // Where all are empty or null, a dynamic value gives its last as it is. Each
     // is written once: a `coalesce` in a `coalesce` would else double at each.
     let mut first = terms;
     let last = first.pop()?;
     let first = Term::call("coalesce", first).with("empty", true);
     Some((Term::call("coalesce", vec![first, last]), ty))
+}
+
+/// The terms, those that a `dynamic` value or a column of no known type may be
+/// as texts.
+#[verus_spec(r =>
+    requires
+        terms@.len() == types@.len(),
+        forall|i: int| 0 <= i < terms@.len() ==> plainly((#[trigger] terms@[i]).formal()),
+    ensures
+        r@.len() == terms@.len(),
+        forall|i: int| 0 <= i < r@.len() ==> plainly((#[trigger] r@[i]).formal()),
+)]
+fn texts_of(profile: &Profile, terms: Vec<Term>, types: &[Type]) -> Vec<Term> {
+    let mut out: Vec<Term> = Vec::with_capacity(terms.len());
+    proof_decl! { let ghost all = terms@; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == all,
+            all.len() == types@.len(),
+            forall|i: int| 0 <= i < all.len() ==> plainly((#[trigger] all[i]).formal()),
+            out@.len() == iter.index(),
+            forall|i: int| 0 <= i < out@.len() ==> plainly((#[trigger] out@[i]).formal()),
+    ))]
+    for term in terms {
+        proof! { assert(term == all[iter.index() as int]); }
+        let ty = types[out.len()];
+        if matches!(ty, Type::Dyn | Type::Unknown) {
+            out.push(converted(profile, term, ty, Type::Str));
+        } else {
+            out.push(term);
+        }
+    }
+    out
 }
 
 /// `strcat_delim(by, a, b)`: the parts with the delimiter between each two.
@@ -2343,7 +2387,9 @@ fn length(seconds: i64) -> Term {
 }
 
 /// `datetime_add(unit, n, t)`. A number that the query writes has to fit as a
-/// length in nanoseconds, and one that it computes has to give a value.
+/// length in nanoseconds, and one that it computes has to give a value. The
+/// period is read in any letter case (Microsoft's page writes `Day`), and the
+/// contract says what it comes to as `lowered(p)`.
 #[verus_spec(r =>
     requires
         plainly(number.formal()),
@@ -2358,7 +2404,7 @@ fn length(seconds: i64) -> Term {
                     w,
                     x,
                     at,
-                    of_time(time, |t: int| moved(p, n, t)),
+                    of_time(time, |t: int| moved(lowered(p), n, t)),
                 ))
             &&& constant_int(number) is None ==> forall|w: World, at: Scope, time: Comes, by: Comes|
                 #![trigger worth_any(w, of, at, time), worth_any(w, number, at, by)]
@@ -2366,7 +2412,7 @@ fn length(seconds: i64) -> Term {
                     f: Fate<Value>,
                 | #[trigger]
                     by(f) ==> (f matches Ok(k) && (whole(k) matches Some(n) ==> fits_length(p, n))))
-                    ==> worth_any(w, x, at, added(by, time, p))
+                    ==> worth_any(w, x, at, added(by, time, lowered(p)))
         }),
 )]
 pub(super) fn date_added(unit: &Term, number: Term, of: Term) -> Option<Term> {
@@ -2415,35 +2461,25 @@ pub(super) fn date_added(unit: &Term, number: Term, of: Term) -> Option<Term> {
     proof! {
         let p = constant_text(written)->0;
         let size = one * second();
-        lemma_lowered(p);
+        let pl = lowered(p);
         assert(given =~= seq![from, moved_by]);
         lemma_made_add(x, given);
-        assert(period_size(p) == Some(size) || period_size(p) is None && period_months(p) is None) by {
-            reveal_strlit("second");
-            reveal_strlit("minute");
-            reveal_strlit("hour");
-            reveal_strlit("day");
-            reveal_strlit("week");
-            reveal_strlit("month");
-            reveal_strlit("quarter");
-            reveal_strlit("year");
-        }
+        assert(pl == lower);
+        assert(period_size(pl) == Some(size));
         assert(settled);
         if constant_int(k) is Some {
             let n = constant_int(k)->0;
             assert(fits_length(p, n)) by {
-                assert(lowered(p) == lower);
-                assert(period_size(lower) == Some(size));
             }
             assert forall|w: World, at: Scope, time: Comes|
                 #[trigger] worth_any(w, from, at, time)
-                    implies worth_any(w, x, at, of_time(time, |t: int| moved(p, n, t))) by {
+                    implies worth_any(w, x, at, of_time(time, |t: int| moved(pl, n, t))) by {
                 assert(n * size == one * n * second()) by (nonlinear_arith)
                     requires
                         size == one * second(),
                 ;
                 assert(worth_any(w, moved_by, at, just(Value::Duration(n * size))));
-                lemma_moved_by(w, x, from, moved_by, at, time, p, n, size);
+                lemma_moved_by(w, x, from, moved_by, at, time, pl, n, size);
             }
         } else {
             assert forall|w: World, at: Scope, time: Comes, by: Comes|
@@ -2452,12 +2488,12 @@ pub(super) fn date_added(unit: &Term, number: Term, of: Term) -> Option<Term> {
                     f: Fate<Value>,
                 | #[trigger]
                     by(f) ==> (f matches Ok(v) && (whole(v) matches Some(n) ==> fits_length(p, n))))
-                    implies worth_any(w, x, at, added(by, time, p)) by {
+                    implies worth_any(w, x, at, added(by, time, pl)) by {
                 let sized = factors_size;
                 assert(worth_any(w, sized, at, just(Value::Duration(size))));
                 assert forall|f: Fate<Value>| #[trigger] by(f) implies (f matches Ok(v) && (whole(v) matches Some(n) ==> fits(n * size))) by {}
                 lemma_times(w, moved_by, sized, k, at, by, size);
-                lemma_added(w, x, from, moved_by, at, time, by, p, size);
+                lemma_added(w, x, from, moved_by, at, time, by, pl, size);
             }
         }
     }

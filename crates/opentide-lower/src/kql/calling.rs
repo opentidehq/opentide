@@ -319,7 +319,7 @@ impl Kql<'_> {
             return None;
         }
         let (terms, types) = self.terms(args, row);
-        let (made, ty) = calls::coalesced(terms, &types)?;
+        let (made, ty) = calls::coalesced(self.s.profile, terms, &types)?;
         Some(Expressed::Value(made, ty))
     }
 
