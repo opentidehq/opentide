@@ -116,38 +116,38 @@ fn is_known(word: &str) -> bool {
 /// Whether a text is greater than another, by code point.
 #[verus_spec(r =>
     ensures
-        r == (texts(a@, b@) is After),
+        r == (texts(first@, second@) is After),
 )]
-fn after(a: &str, b: &str) -> bool {
-    let x = characters(a);
-    let y = characters(b);
+fn after(first: &str, second: &str) -> bool {
+    let left = characters(first);
+    let right = characters(second);
     let mut i = 0;
     proof! {
-        assert(a@.skip(0) =~= a@);
-        assert(b@.skip(0) =~= b@);
+        assert(first@.skip(0) =~= first@);
+        assert(second@.skip(0) =~= second@);
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            x@ == a@,
-            y@ == b@,
-            i <= x@.len(),
-            i <= y@.len(),
-            texts(a@, b@) == texts(a@.skip(i as int), b@.skip(i as int)),
-        decreases x@.len() - i,
+            left@ == first@,
+            right@ == second@,
+            i <= left@.len(),
+            i <= right@.len(),
+            texts(first@, second@) == texts(first@.skip(i as int), second@.skip(i as int)),
+        decreases left@.len() - i,
     ))]
-    while i < x.len() && i < y.len() {
-        proof! { lemma_texts_head(a@.skip(i as int), b@.skip(i as int)); }
-        if x[i] != y[i] {
-            return (x[i] as u32) > (y[i] as u32);
+    while i < left.len() && i < right.len() {
+        proof! { lemma_texts_head(first@.skip(i as int), second@.skip(i as int)); }
+        if left[i] != right[i] {
+            return (left[i] as u32) > (right[i] as u32);
         }
         proof! {
-            assert(a@.skip(i as int).skip(1) =~= a@.skip(i as int + 1));
-            assert(b@.skip(i as int).skip(1) =~= b@.skip(i as int + 1));
+            assert(first@.skip(i as int).skip(1) =~= first@.skip(i as int + 1));
+            assert(second@.skip(i as int).skip(1) =~= second@.skip(i as int + 1));
         }
         i += 1;
     }
-    proof! { lemma_texts_end(a@.skip(i as int), b@.skip(i as int)); }
-    x.len() > y.len()
+    proof! { lemma_texts_end(first@.skip(i as int), second@.skip(i as int)); }
+    left.len() > right.len()
 }
 
 /// The term of a word that counts: in `search` the value that is greatest as a text, in
@@ -510,6 +510,10 @@ impl Lowering<'_> {
                         terms::window_to(on, *of, tstats)->0,
                     )
             },
+    )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "most of it is the proof of each branch"
     )]
     fn window_ends(
         &mut self,
@@ -936,6 +940,7 @@ impl Lowering<'_> {
                     )
             },
     )]
+    #[expect(clippy::too_many_lines, reason = "most of it is the proof")]
     pub(super) fn window(&mut self, table: Table, of: &Search, tstats: bool) -> Table {
         proof_decl! { let ghost me = *self; }
         let mut inside: Vec<String> = Vec::new();
