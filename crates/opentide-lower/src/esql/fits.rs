@@ -825,8 +825,9 @@ pub(super) open spec fn waits(of: Expr) -> bool {
         Says::List(_) => true,
         Says::Cast(..) => true,
         Says::Chain(..) => super::arithmetic_proof::waits_chain(of) || meaning::row_free(of),
-        Says::Minus(x) => meaning::row_free(of) && !(x.says matches Says::Number(s)
-            && !refused(seq!['-'] + s@)),
+        Says::Minus(x) => meaning::row_free(of) && !(x.says matches Says::Number(s) && !refused(
+            seq!['-'] + s@,
+        )),
         _ => false,
     }
 }
