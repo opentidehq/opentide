@@ -15599,5 +15599,50 @@
    "a",
    "a"
   ]
+ },
+ {
+  "name": "an arrays function over an absent field that is not repeated has its zero value in a list of one",
+  "query": "rule r {\n  events:\n    arrays.length($e.principal.port) = 1\n  condition:\n    $e\n}",
+  "covers": [
+   "function::arrays.length"
+  ],
+  "says": "hand",
+  "source": "By hand: the whole list of a field that is no repeated one is its value, and an absent field has its type's zero value (repeated-fields, profile \"missing\"), so a list of one: 0 for a number.",
+  "events": [
+   {
+    "fields": {
+     "principal.port": 5
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "an arrays function over an absent text has the empty text in its list",
+  "query": "rule r {\n  events:\n    arrays.contains($e.principal.hostname, \"\")\n  condition:\n    $e\n}",
+  "covers": [
+   "function::arrays.contains"
+  ],
+  "says": "hand",
+  "source": "By hand: the whole list of a field that is no repeated one is its value, and an absent text is \"\" (profile \"missing\"), so a list of one with \"\".",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "x"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "b"
+  ]
  }
 ]

@@ -52,6 +52,7 @@ pub(super) fn start_at(root: Root) -> At {
 }
 
 /// A type that the catalogue does not have.
+// unproved(library): it makes the one value that says so
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures

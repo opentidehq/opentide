@@ -256,6 +256,7 @@ impl Session<'_> {
             final(self).alone() == old(self).alone(),
             final(self).cuts() == old(self).cuts(),
             final(self).call() == old(self).call(),
+            final(self).follows() == old(self).follows(),
     )]
     pub fn leave_out(&mut self, at: ByteSpan, because: &'static str) {
         if self.outside().is_some() {
@@ -306,6 +307,7 @@ impl Session<'_> {
                 old(self).alone()
             },
             refers(r.formal(), name@),
+            final(self).follows() == old(self).follows(),
             final(self).cuts() == old(self).cuts(),
             final(self).set_aside() == old(self).set_aside(),
             final(self).call() == old(self).call(),
@@ -412,6 +414,16 @@ impl<'q> Session<'q> {
             outside: Vec::new(),
             parts: 0,
         }
+    }
+
+    /// The profile it follows.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r == self.follows(),
+    )]
+    pub(crate) const fn followed(&self) -> &'static Profile {
+        self.profile
     }
 
     /// What is made from here to [`Self::leave`] is what a name stands for.
@@ -546,6 +558,11 @@ impl Session<'_> {
 impl Session<'_> {
     #[rustfmt::skip]
     verus! {
+
+/// The profile it follows, which a proof of another module cannot read off the field.
+pub closed spec fn follows(self) -> &'static Profile {
+    self.profile
+}
 
 /// What it left out so far.
 pub closed spec fn set_aside(self) -> Seq<LeftOut> {
@@ -1060,6 +1077,29 @@ fn said(broken: &Broken, query: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A module that does not hold a rule is refused with its first problem, and the name it
+    /// is about.
+    #[test]
+    fn a_module_that_does_not_hold_a_rule_says_its_first_problem() {
+        let problem = |says, name: Option<&str>| Problem {
+            at: 3,
+            says,
+            name: name.map(str::to_owned),
+        };
+        assert_eq!(unsaid(&[]), "it is not well formed");
+        assert_eq!(
+            unsaid(&[problem("a test is missing", None)]),
+            "a test is missing"
+        );
+        assert_eq!(
+            unsaid(&[
+                problem("a plan is not named", Some("main")),
+                problem("a test is missing", None),
+            ]),
+            "a plan is not named: main"
+        );
+    }
 
     /// A name is declared once, with the pattern that it was first given.
     #[test]

@@ -24,7 +24,9 @@ pub mod aggregate;
 pub mod alert;
 pub mod alerts_alike;
 pub mod alerts_near;
+pub mod algebra;
 pub mod alike;
+pub mod anchors;
 pub mod apart;
 pub mod backed;
 pub mod breaks;
@@ -77,6 +79,7 @@ pub mod quiet;
 pub mod reading;
 pub mod records;
 pub mod same;
+pub mod same_case;
 #[cfg(verus_keep_ghost)]
 pub mod same_function;
 #[cfg(verus_keep_ghost)]
@@ -88,6 +91,7 @@ pub mod same_plan;
 #[cfg(verus_keep_ghost)]
 pub mod same_term;
 pub mod sequence;
+pub mod shifted;
 pub mod smaller;
 pub mod sources;
 pub mod spelled;

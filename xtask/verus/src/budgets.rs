@@ -71,9 +71,22 @@ pub enum Verdict {
     Unbudgeted,
 }
 
+/// The budget of `name`: its own entry, or for a crate proved in parts ([`crate::parts`]) the sum
+/// of its parts' (`name:1`, `name:2`, ...), which is what a run of the whole crate is held to.
+pub fn budget_of(budgets: &Budgets, name: &str) -> Option<f64> {
+    if let Some(&budget) = budgets.budget.get(name) {
+        return Some(budget);
+    }
+    let parts: Vec<f64> = (1..)
+        .map_while(|number| budgets.budget.get(&crate::parts::unit(name, number)))
+        .copied()
+        .collect();
+    (!parts.is_empty()).then(|| parts.iter().sum())
+}
+
 /// The verdict on `work`, in millions of units, against `budgets`' entry for `name`.
 pub fn judge(budgets: &Budgets, name: &str, work: f64) -> Verdict {
-    let Some(&budget) = budgets.budget.get(name) else {
+    let Some(budget) = budget_of(budgets, name) else {
         return Verdict::Unbudgeted;
     };
     let policy = &budgets.policy;
@@ -105,6 +118,18 @@ pub struct Measured {
     pub work: BTreeMap<String, Work>,
     /// The crates' reports whose lines came out mixed ([`crate::work::split`]).
     pub mixed: usize,
+}
+
+impl Measured {
+    /// What was measured for the crate `from`, under the name `to`: a part of it.
+    pub fn rename(&mut self, from: &str, to: &str) {
+        if let Some(seconds) = self.times.remove(from) {
+            self.times.insert(to.to_owned(), seconds);
+        }
+        if let Some(work) = self.work.remove(from) {
+            self.work.insert(to.to_owned(), work);
+        }
+    }
 }
 
 /// How many of a crate's functions are named when it is over its budget.
@@ -145,7 +170,7 @@ pub fn report(
     let width = proved.iter().map(|name| name.len()).max().unwrap_or(0);
     for (name, seconds) in rows {
         let _ = write!(out, "  {name:<width$}  {seconds:>7.1} s");
-        let budget = budgets.and_then(|budgets| budgets.budget.get(name));
+        let budget = budgets.and_then(|budgets| budget_of(budgets, name));
         let Some(work) = measured.work.get(name) else {
             out.push_str(match budget {
                 None => "  no solver work\n",
@@ -185,6 +210,18 @@ pub fn report(
     Ok((out, passed))
 }
 
+/// `name` as a TOML key: a crate's as it is, a part's (`opentide-lower:1`) quoted.
+fn key(name: &str) -> String {
+    if name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        name.to_owned()
+    } else {
+        format!("\"{name}\"")
+    }
+}
+
 /// `text` (the budgets file) with its `[budget]` table, the file's last,
 /// replaced by the work of the crates `proved`, keeping the entries of the
 /// crates this run did not count, and every line above the table.
@@ -203,7 +240,7 @@ pub fn record(text: &str, work: &BTreeMap<String, Work>, proved: &[&str]) -> Res
     }
     let mut out = format!("{head}\n\n[budget]\n");
     for (name, work) in &merged {
-        let _ = writeln!(out, "{name} = {work:.1}");
+        let _ = writeln!(out, "{} = {work:.1}", key(name));
     }
     let written = Budgets::parse(&out)?;
     if written.seconds.len() != budgets.seconds.len() {
@@ -339,6 +376,61 @@ mod tests {
         assert!(record(below, &run.work, &["opentide-core"]).is_err());
     }
 
+    const SPLIT: &str = "[policy]\nfactor = 2.0\nslack = 10.0\n\n[budget]\nopentide-core = 20.0\n\
+                         \"opentide-lower:1\" = 30.0\n\"opentide-lower:2\" = 12.5\n";
+
+    #[test]
+    fn a_crate_split_in_parts_is_held_to_the_sum_of_its_parts_budgets() {
+        let split = Budgets::parse(SPLIT).unwrap();
+        assert_eq!(budget_of(&split, "opentide-lower:1"), Some(30.0));
+        assert_eq!(budget_of(&split, "opentide-lower"), Some(42.5));
+        assert_eq!(budget_of(&split, "opentide-core"), Some(20.0));
+        assert_eq!(budget_of(&split, "opentide-lowest"), None);
+        // Parts are counted from 1 without a gap: a part 3 with no part 2 is nobody's.
+        let gap = Budgets::parse(&SPLIT.replace("lower:2", "lower:3")).unwrap();
+        assert_eq!(budget_of(&gap, "opentide-lower"), Some(30.0));
+        // limit = 42.5 * 2 + 10 = 95
+        assert_eq!(judge(&split, "opentide-lower", 95.0), Verdict::Within);
+        assert_eq!(
+            judge(&split, "opentide-lower", 95.1),
+            Verdict::Over { limit: 95.0 }
+        );
+        assert_eq!(
+            judge(&split, "opentide-lower:2", 35.1),
+            Verdict::Over { limit: 35.0 }
+        );
+        assert_eq!(judge(&split, "opentide-other", 1.0), Verdict::Unbudgeted);
+    }
+
+    #[test]
+    fn a_part_is_reported_and_recorded_under_its_own_name() {
+        let split = Budgets::parse(SPLIT).unwrap();
+        let mut run = measured(&[("opentide-lower", 640.0, 36_000_000)]);
+        run.rename("opentide-lower", "opentide-lower:1");
+        assert_eq!(run.times.keys().collect::<Vec<_>>(), ["opentide-lower:1"]);
+        assert_eq!(run.work.keys().collect::<Vec<_>>(), ["opentide-lower:1"]);
+        // Absent from the run, a rename leaves it as it is.
+        run.rename("opentide-core", "opentide-core:1");
+        assert_eq!(run.times.len(), 1);
+        let (text, passed) = report(&run, &["opentide-lower:1"], Some(&split)).unwrap();
+        assert!(passed, "{text}");
+        assert!(
+            text.starts_with(
+                "  opentide-lower:1    640.0 s      36.0 M     12 proved  budget 30.0 M"
+            ),
+            "{text}"
+        );
+        // 36 M of a 30 M budget is within its limit (70 M); 71 M is not.
+        let over = measured(&[("opentide-lower:1", 1.0, 71_000_000)]);
+        let (_, passed) = report(&over, &["opentide-lower:1"], Some(&split)).unwrap();
+        assert!(!passed);
+        let recorded = record(SPLIT, &run.work, &["opentide-lower:1"]).unwrap();
+        assert!(
+            recorded.ends_with("\"opentide-lower:1\" = 36.0\n\"opentide-lower:2\" = 12.5\n"),
+            "{recorded}"
+        );
+    }
+
     #[test]
     fn bad_budgets_are_refused() {
         for (from, to) in [
@@ -368,10 +460,35 @@ mod tests {
         let budgets = Budgets::parse(&text).unwrap();
         let pin = crate::Pin::read(root).unwrap();
         for name in budgets.budget.keys().chain(budgets.seconds.keys()) {
+            // `opentide-lower:2` is the second part of a crate the pin splits.
+            let (krate, part) = name
+                .split_once(':')
+                .map_or((name.as_str(), None), |(k, p)| {
+                    (k, Some(p.parse::<usize>().unwrap()))
+                });
             assert!(
-                pin.crates.verified.contains(name),
+                pin.crates.verified.contains(&krate.to_owned()),
                 "{name} has a proof budget but xtask/verus.toml does not list it"
             );
+            let parts = crate::parts::count(&pin, krate);
+            match part {
+                Some(number) => assert!(
+                    (1..=parts).contains(&number),
+                    "{name}: xtask/verus.toml splits {krate} in {parts} parts"
+                ),
+                None => assert_eq!(
+                    parts, 1,
+                    "{name} is split in parts: its budget and time are each part's"
+                ),
+            }
+        }
+        // And every part of a split crate has both.
+        for (krate, listed) in &pin.parts {
+            for number in 1..=listed.len() + 1 {
+                let unit = crate::parts::unit(krate, number);
+                assert!(budgets.budget.contains_key(&unit), "{unit} has no budget");
+                assert!(budgets.seconds.contains_key(&unit), "{unit} has no time");
+            }
         }
     }
 }

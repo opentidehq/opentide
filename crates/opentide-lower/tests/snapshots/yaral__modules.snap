@@ -2390,3 +2390,21 @@ rule r {
     $e
 }
 {"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[48,70],"input":{"at":[23,43],"input":{"at":[0,92],"name":"events","node":"source"},"node":"filter","where":{"at":[23,43],"missing":true,"negated":true,"op":"eq","test":{"at":[23,37],"field":"$id"},"values":[{"at":[41,43],"const":""}]}},"node":"filter","where":{"at":[48,70],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"args":[{"at":[57,58],"const":0},{"at":[59,60],"const":8}],"at":[57,60],"call":"subtract"}],"call":"cast","to":"real"},{"args":[{"at":[62,65],"const":0.5,"type":"real"}],"call":"cast","to":"real"}],"call":"pow"},{"const":0}],"at":[48,66],"call":"coalesce"},"values":[{"at":[69,70],"const":0}]}}},"profile":"yaral/1"}
+
+## an arrays function over an absent field that is not repeated has its zero value in a list of one
+rule r {
+  events:
+    arrays.length($e.principal.port) = 1
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,59],"input":{"at":[0,81],"input":{"at":[0,81],"name":"events","node":"source"},"node":"map","set":[["principal.port",{"args":[{"at":[37,54],"field":"principal.port"},{"const":0}],"at":[37,54],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,59],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[37,54],"field":"principal.port"}],"at":[23,55],"call":"size"},{"at":[23,55],"const":0}],"at":[23,55],"call":"coalesce"},"values":[{"at":[58,59],"const":1}]}}},"profile":"yaral/1"}
+
+## an arrays function over an absent text has the empty text in its list
+rule r {
+  events:
+    arrays.contains($e.principal.hostname, "")
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,65],"input":{"at":[0,87],"input":{"at":[0,87],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[39,60],"field":"principal.hostname"},{"const":""}],"at":[39,60],"call":"coalesce"}]]},"node":"filter","where":{"as":"$item","at":[23,65],"some":{"at":[39,60],"field":"principal.hostname"},"where":{"case":"exact","missing":false,"op":"eq","test":{"element":"$item"},"values":[{"at":[62,64],"const":""}]}}}},"profile":"yaral/1"}

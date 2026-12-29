@@ -26,9 +26,9 @@ use super::compare::one_of_reference;
 use super::fields::{self, Raw, Source, Zero};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    carried_name, comes_from, fits, grows, has, input_from, input_grows, input_of, is_bound_of,
-    lemma_same_input, lemma_same_located, lemma_same_plain, located, names_itself, path_fits,
-    plain, read_term, stage_fits, steps_at,
+    carried_name, comes_from, fits, grows, has, here, input_from, input_grows, input_of,
+    is_bound_of, lemma_same_input, lemma_same_located, lemma_same_plain, located, names_itself,
+    path_fits, plain, read_term, stage_fits, steps_at,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::{Asked, From};
@@ -78,7 +78,7 @@ impl Lowering<'_, '_> {
             ctx != Ctx::Grouped ==> forall|q: Asked, w: World, s: Scope, table: String, name: String|
                 #![trigger fits(*final(self), ctx, q, w, s), column_value(q, table@, name@)]
                 expr.is == Kind::Column(table, name) && fits(*final(self), ctx, q, w, s)
-                    && reads_table(*old(self), table@) ==> worth(
+                    && reads_table(*old(self), table@, ctx) ==> worth(
                     w,
                     r,
                     s,
@@ -132,7 +132,7 @@ impl Lowering<'_, '_> {
                     assert forall|q: Asked, w: World, s: Scope, table: String, name: String|
                         #![trigger fits(*self, ctx, q, w, s), column_value(q, table@, name@)]
                         expr.is == Kind::Column(table, name) && fits(*self, ctx, q, w, s)
-                            && reads_table(was, table@) implies worth(
+                            && reads_table(was, table@, ctx) implies worth(
                         w,
                         r,
                         s,
@@ -568,7 +568,7 @@ pub(super) open spec fn reads_column(
     ctx: Ctx,
     q: Asked,
 ) -> bool {
-    plain(l, path) && (located(l, path) matches Some((i, steps)) && {
+    plain(l, path) && (located(l, path) matches Some((i, steps)) && here(ctx, i) && {
         let source = l.inputs@[i].source;
         let written = written_as(steps);
         if names_itself(source) && own_name(written) is Some {
@@ -590,8 +590,8 @@ pub(super) open spec fn reads_column(
 }
 
 /// Whether the input of a table is a data table.
-pub(super) open spec fn reads_table(l: Lowering, table: Text) -> bool {
-    input_of(l, "%"@ + table) matches Some(i) && l.inputs@[i].source is Table
+pub(super) open spec fn reads_table(l: Lowering, table: Text, ctx: Ctx) -> bool {
+    input_of(l, "%"@ + table) matches Some(i) && here(ctx, i) && l.inputs@[i].source is Table
 }
 
 /// The variable of the input that is found is the one asked for.
@@ -627,7 +627,7 @@ proof fn lemma_table_worth(
         all_said(typed.steps@) == seq![Said::Field(name, false)],
         grows(was, is),
         fits(is, ctx, q, w, s),
-        reads_table(was, table),
+        reads_table(was, table, ctx),
         ({
             let written = written_as(all_said(typed.steps@));
             let column = read_name(all_said(typed.steps@), whole);
