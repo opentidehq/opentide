@@ -857,9 +857,10 @@ def test_the_workspaces_proofs_are_each_in_one_job(monkeypatch: pytest.MonkeyPat
 
 
 #: What a proof job may take by the plan's reckoning: the 30-minute limit of ci.yml's `verify`,
-#: less 8 minutes. A job spends 1 to 2 minutes besides proving (checking out, restoring Verus and
-#: the build, compiling the driver and the crates' code), and a crate's time varies by a third
-#: from run to run (opentide-mir: 425 to 793 s at the same solver work).
+#: less 8 minutes. A job spends 2 to 3 minutes besides proving (checking out, restoring Verus and
+#: the build, compiling the driver and the crates' code: 146 s of the 974 s of the job that proved
+#: `opentide-lower` alone, #5776), and a crate's time varies by a third from run to run
+#: (opentide-mir: 425 to 793 s at the same solver work).
 PROOF_JOB_SECONDS = 1320.0
 
 
