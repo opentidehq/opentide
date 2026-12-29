@@ -9,5 +9,6 @@ pub mod chain;
 pub mod columns;
 pub mod fields;
 pub mod filters;
+pub mod joins;
 pub mod orders;
 pub mod saved;
