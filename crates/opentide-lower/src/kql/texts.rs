@@ -12,6 +12,8 @@
 pub(super) mod dates;
 #[cfg(verus_keep_ghost)]
 pub(super) mod reads;
+#[cfg(verus_keep_ghost)]
+pub(super) mod regexes;
 
 use opentide_core::ByteSpan;
 use opentide_mir::Kind as Is;
