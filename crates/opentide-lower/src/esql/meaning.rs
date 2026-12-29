@@ -2868,8 +2868,8 @@ pub open spec fn date_trunc(q: Asked, c: Call, args: Seq<Value>) -> Value {
     trunc_or_box(q, c, span, args[1], args)
 }
 
-/// A number as the double nearest to it.
-pub open spec fn as_double(v: Value) -> Value {
+/// A number as the double nearest to it, a fraction too.
+pub open spec fn nearest_double(v: Value) -> Value {
     let (n, d) = fraction(v);
     real_value(n, d)
 }
@@ -2882,8 +2882,8 @@ pub open spec fn as_double(v: Value) -> Value {
 /// quotient, and by 0 null (measured on 9.5.6). A zero has no sign here, where
 /// the engine gives -0.0 for a negative product ("What this leaves out").
 pub open spec fn bucket_of(v: Value, w: Value) -> Value {
-    let width = as_double(w);
-    match divide(as_double(v), width, Quotient::Real) {
+    let width = nearest_double(w);
+    match divide(nearest_double(v), width, Quotient::Real) {
         Value::Real(r) => {
             let (n, d) = fraction(Value::Real(r));
             arithmetic(Operation::Multiply, real_value(down(n, d), 1), width)
