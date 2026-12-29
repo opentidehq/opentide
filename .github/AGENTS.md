@@ -163,10 +163,16 @@ a test you made fast.
 
 A pull request proves the verified crates its change reaches. A push proves every one, and so does a
 change to the pin (`xtask/verus.toml`), the command or the budgets. `changes.py` splits the crates into
-the fewest jobs that each take about five minutes (`[seconds]` in `tests/bench/verus.toml`), at most
-five. On one machine a crate waits for the proofs of the crates below it, while a job that does not
-prove those only compiles them, so the slowest crates are kept apart. Only third-party crates are
-cached: a proof runs every time. A crate fails when the solver works more than twice its budget plus
+the fewest jobs that each take about five minutes, or what the slowest crate takes where that is more
+(`[seconds]` in `tests/bench/verus.toml`), at most five. On one machine a crate waits for the proofs
+of the crates below it, while a job that does not prove those only compiles them, so the slowest
+crates are kept apart, and a crate that takes longer than the target (`opentide-lower`, 855 s on
+28 December 2026) has a job of its own. The job's limit is 30 minutes: **refresh `[seconds]` from the
+jobs' logs (the `opentide-<crate>  <s> s` rows) whenever a crate's time has clearly changed**. A stale
+table lets a crate that grew share a job with others, and that job hits the limit.
+`tests/test_ci/test_changes.py` fails when the table leaves no plan under 22 minutes of proving
+(`PROOF_JOB_SECONDS`): split that crate's proof then. Only third-party crates are cached: a proof
+runs every time. A crate fails when the solver works more than twice its budget plus
 100 million units for it (`tests/bench/verus.toml`): a count, the same on every runner, not a time. The
 [`verus`](../.agents/skills/verus/SKILL.md) skill has the rest.
 
