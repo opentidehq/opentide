@@ -22,6 +22,8 @@ mod calls;
 mod compared;
 mod convert;
 mod copies;
+#[cfg(verus_keep_ghost)]
+mod frame;
 mod kinds;
 mod literal;
 #[cfg(verus_keep_ghost)]
@@ -41,6 +43,8 @@ mod types;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::OnceLock;
+
+use vstd::prelude::*;
 
 use opentide_core::ByteSpan;
 use opentide_kql::{Catalog, CatalogRef, Dialect};
@@ -188,7 +192,15 @@ fn reads_order(names: &BTreeSet<String>) -> bool {
     })
 }
 
+/// The catalogue that a query is read against, opaque to the proof: it only answers
+/// whether a name is a table, a function or a column, which no contract reads.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExCatalogRef(CatalogRef);
+
 /// A lowering of one query.
+#[verus_verify]
 struct Kql<'q> {
     s: Session<'q>,
     source: &'q str,
@@ -224,6 +236,7 @@ struct Kql<'q> {
 
 /// A value that an answer does not depend on. Another call of the function it
 /// is in may read it, which only the whole module says.
+#[verus_verify]
 struct Ignored {
     /// The place that its part of a module has.
     at: ByteSpan,
@@ -233,6 +246,7 @@ struct Ignored {
 }
 
 /// What a parameter of a function, or a name that `as` gives, stands for.
+#[verus_verify]
 enum Held {
     /// An argument.
     Value(Term, Type),
@@ -241,6 +255,7 @@ enum Held {
 }
 
 /// What a `let` of a table became.
+#[verus_verify]
 struct Made {
     plan: String,
     columns: Columns,

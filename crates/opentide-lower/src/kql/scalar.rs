@@ -27,6 +27,7 @@ pub(super) enum Expressed {
 }
 
 /// The rows an expression reads, and what it may use of them.
+#[verus_verify]
 pub(super) struct Row<'t> {
     pub(super) columns: &'t [(String, Type)],
     pub(super) open: bool,
