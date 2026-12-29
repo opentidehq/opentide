@@ -3,7 +3,10 @@
 //!
 //! Verus: pending #5246
 
+#[cfg(verus_keep_ghost)]
+use opentide_yaral::reading::Argument as Written;
 use opentide_yaral::reading::{Call, Kind, Part};
+use vstd::prelude::*;
 
 use super::aggs::AGGREGATES;
 use super::expr::is_literal;
@@ -11,6 +14,8 @@ use super::fields::Source;
 use super::kinds::put_case;
 use super::numbers::Half;
 use super::parts::takes_list;
+#[cfg(verus_keep_ghost)]
+use super::parts::values_of;
 use super::patterns::{groups, patterns_of, replacement};
 use super::times::zone_of;
 use super::{Ctx, Lowering, NEST};
@@ -23,31 +28,127 @@ use crate::words::Truth;
 pub(super) const ARGUMENTS: usize = 32;
 
 /// The arguments of a call that have a value, with the names of the named ones.
-// unproved(pending #5246)
+#[verus_spec(r =>
+    ensures
+        r@.len() == values_of(call.args@).len(),
+        r@.len() == names_of(call.args@).len(),
+        forall|i: int| 0 <= i < r@.len() ==> *(#[trigger] r@[i]).1 == values_of(call.args@)[i],
+        forall|i: int|
+            0 <= i < r@.len() ==> name_view((#[trigger] r@[i]).0) == names_of(call.args@)[i],
+)]
 pub(super) fn arguments(call: &Call) -> Vec<(Option<&str>, &Part)> {
-    call.args
-        .iter()
-        .filter_map(|a| Some((a.name.as_deref(), a.value.as_ref()?)))
-        .collect()
+    let mut out: Vec<(Option<&str>, &Part)> = Vec::new();
+    let mut k = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= call.args@.len(),
+            out@.len() == values_of(call.args@.take(k as int)).len(),
+            out@.len() == names_of(call.args@.take(k as int)).len(),
+            forall|i: int|
+                0 <= i < out@.len() ==> *(#[trigger] out@[i]).1 == values_of(
+                    call.args@.take(k as int),
+                )[i],
+            forall|i: int|
+                0 <= i < out@.len() ==> name_view((#[trigger] out@[i]).0) == names_of(
+                    call.args@.take(k as int),
+                )[i],
+        decreases call.args@.len() - k,
+    ))]
+    while k < call.args.len() {
+        let a = &call.args[k];
+        proof! {
+            assert(call.args@.take(k as int + 1).drop_last() =~= call.args@.take(k as int));
+            assert(call.args@.take(k as int + 1).last() == call.args@[k as int]);
+        }
+        if let Some(value) = &a.value {
+            #[cfg_attr(
+                not(verus_keep_ghost),
+                expect(clippy::manual_map, reason = "Verus takes no closure here")
+            )]
+            let name = match &a.name {
+                Some(n) => Some(n.as_str()),
+                None => None,
+            };
+            out.push((name, value));
+        }
+        k += 1;
+    }
+    proof! { assert(call.args@.take(call.args@.len() as int) =~= call.args@); }
+    out
 }
 
 /// Whether a call names an argument, which only a metric's does.
-// unproved(pending #5246)
+#[verus_spec(r =>
+    ensures
+        r == exists|i: int| 0 <= i < call.args@.len() && (#[trigger] call.args@[i]).name is Some,
+)]
 pub(super) fn names_arguments(call: &Call) -> bool {
-    call.args.iter().any(|a| a.name.is_some())
+    let mut k = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= call.args@.len(),
+            forall|i: int| 0 <= i < k ==> (#[trigger] call.args@[i]).name is None,
+        decreases call.args@.len() - k,
+    ))]
+    while k < call.args.len() {
+        if call.args[k].name.is_some() {
+            return true;
+        }
+        k += 1;
+    }
+    false
 }
 
 /// The text of a string literal, where the pages say what each escape of it is.
-// unproved(pending #5246)
+#[verus_spec(r =>
+    ensures
+        r matches Some(text) ==> part.is matches Kind::Text(readings) && readings@.len() == 1
+            && text@ == readings@[0]@,
+        r is None ==> !(part.is matches Kind::Text(readings) && readings@.len() == 1),
+)]
 pub(super) fn string_of(part: &Part) -> Option<String> {
-    let Kind::Text(readings) = &part.is else {
-        return None;
-    };
-    match readings.as_slice() {
-        [text] => Some(text.clone()),
+    match &part.is {
+        Kind::Text(readings) => {
+            if readings.len() == 1 {
+                Some(readings[0].clone())
+            } else {
+                None
+            }
+        }
         _ => None,
     }
 }
+
+verus! {
+
+/// What the view of a name is.
+pub(super) open spec fn name_view(name: Option<&str>) -> Option<Seq<char>> {
+    match name {
+        Some(n) => Some(n@),
+        None => None,
+    }
+}
+
+/// The names of the arguments that have a value, in their order.
+pub(super) open spec fn names_of(args: Seq<Written>) -> Seq<Option<Seq<char>>>
+    decreases args.len(),
+{
+    if args.len() == 0 {
+        Seq::empty()
+    } else {
+        match args.last().value {
+            Some(_) => names_of(args.drop_last()).push(
+                match args.last().name {
+                    Some(n) => Some(n@),
+                    None => None,
+                },
+            ),
+            None => names_of(args.drop_last()),
+        }
+    }
+}
+
+} // verus!
 
 impl Lowering<'_, '_> {
     /// A call as a value.
@@ -284,7 +385,7 @@ impl Lowering<'_, '_> {
                 .collect()
         };
         let text = |t: &str| Term::text(t).at(place, &[]);
-        let int = |n: i64| Term::constant(Constant::Int(n)).at(place, &[]);
+        let number = |n: i64| Term::constant(Constant::Int(n)).at(place, &[]);
         let call_of = |name: &str, args: Vec<Term>| Term::call(name, args).at(place, &[]);
         let ne_empty = |t: Term| {
             Predicate::test(t, crate::form::Op::Eq(None), vec![text("")], Truth::False)
@@ -377,7 +478,10 @@ impl Lowering<'_, '_> {
                     .map(|made| made.levels);
                 let Some(mut levels) = levels else {
                     let of = self.listed(of, ctx, depth);
-                    return Some(call_of("coalesce", vec![call_of("size", vec![of]), int(0)]));
+                    return Some(call_of(
+                        "coalesce",
+                        vec![call_of("size", vec![of]), number(0)],
+                    ));
                 };
                 let mut count = call_of("size", vec![levels.pop()?.0]);
                 while let Some((list, element)) = levels.pop() {
@@ -503,7 +607,7 @@ impl Lowering<'_, '_> {
                     let keep = Predicate::test(
                         element,
                         crate::form::Op::Eq(None),
-                        vec![int(0)],
+                        vec![number(0)],
                         Truth::False,
                     )
                     .negated()
@@ -512,8 +616,8 @@ impl Lowering<'_, '_> {
                         .with("as", "$x")
                         .with("where", keep);
                 }
-                let first = call_of("get", vec![call_of("list_sort", vec![of]), int(0)]);
-                call_of("coalesce", vec![first, int(0)])
+                let first = call_of("get", vec![call_of("list_sort", vec![of]), number(0)]);
+                call_of("coalesce", vec![first, number(0)])
             }
             "math.round" => {
                 let mut all = values(self).into_iter();
@@ -543,7 +647,7 @@ impl Lowering<'_, '_> {
                     made =
                         Term::open(&self.profile.unknown("round_digits"), made, cut).at(place, &[]);
                 }
-                call_of("coalesce", vec![made, int(0)])
+                call_of("coalesce", vec![made, number(0)])
             }
             "timestamp.get_date"
             | "timestamp.get_day_of_week"
