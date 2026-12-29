@@ -137,6 +137,15 @@ pub(super) open(super) spec fn is_runs_after_missing(terms: Seq<Written>, n: int
     0 < n < terms.len() && terms[n - 1].missing && !terms[n].missing && times(terms[n]) > 1
 }
 
+/// Whether a sequence is one that the theorem requires to be a box, by how its missing events
+/// stand (`mirrors::is_not_said`): a missing event written first, beside one written last or
+/// an `until`, or one before a step of several runs where the request names a tiebreaker. The
+/// contract of `Work::sequence` says so: the proof holds the box, not only the tests.
+pub(super) open(super) spec fn is_never_said(work: Work, q: Matched) -> bool {
+    ||| q.terms@.len() > 0 && q.terms@[0].missing && (q.terms@.last().missing || q.until is Some)
+    ||| work.context.tiebreaker is Some && exists|n: int| is_runs_after_missing(taken_stages(q), n)
+}
+
 /// Whether a draft is the box that a sequence is left as: a call by the name `sequence`.
 pub(super) open(super) spec fn is_boxed_sequence(of: Plan) -> bool {
     forall|p: means::Plan| #[trigger]
@@ -674,6 +683,7 @@ impl Work<'_, '_> {
                 r,
                 *sequence,
             ),
+            is_never_said(*old(self), *sequence) ==> is_boxed_sequence(r),
     )]
     #[expect(
         clippy::too_many_lines,
@@ -743,6 +753,7 @@ impl Work<'_, '_> {
             return self.unread_sequence(sequence, at);
         }
         proof! {
+            assert(!is_never_said(was, q));
             assert(is_regular_over(field, shared, taken, every));
             lemma_front(shared, taken, q.until);
         }
@@ -1731,6 +1742,7 @@ impl Work<'_, '_> {
             keys@.len() == terms@.len(),
         ensures
             r ==> is_left_out(*self, *sequence),
+            is_never_said(*self, *sequence) ==> r,
     )]
     #[expect(clippy::collapsible_if, reason = "Verus reads no `let` chain")]
     fn not_said(&self, sequence: &Matched, terms: &[&Written], keys: &[By]) -> bool {
@@ -1773,6 +1785,10 @@ impl Work<'_, '_> {
                 }
                 return true;
             }
+        }
+        proof! {
+            // Neither of the two cases above is so.
+            assert(!is_never_said(*self, *sequence));
         }
         // What a step that nests too deep asks of its keys is not known.
         let mut n = 0;

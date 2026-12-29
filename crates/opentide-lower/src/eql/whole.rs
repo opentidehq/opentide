@@ -1,6 +1,9 @@
 //! What is claimed of the plan of a whole `sequence`: that it gives a row for each sequence
 //! that Elasticsearch finds (`finds_sequence`), or is a box for a reason that has a name
-//! (`is_left_out`).
+//! (`is_left_out`). It also requires a box where `sequence::is_never_said` holds: the claim
+//! leaves those sequences out (`mirrors::is_not_said`), and the contract says the draft is
+//! then the box. It does not require one for a step that may lose an `or`, or that nests too
+//! deep: `is_left_out` allows a box there, tests hold that there is one.
 //!
 //! Only ghost code: a normal build has none of it.
 pub(super) mod joined;
