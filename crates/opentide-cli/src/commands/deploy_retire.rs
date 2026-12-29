@@ -1869,6 +1869,29 @@ mod tests {
     /// Only a delete of an address derived from the rule may hit what the
     /// default branch deploys: a shard's id is guarded by the shard, and a
     /// retirement that sends nothing names none.
+    /// A warning names the first five files of the paths and says there are
+    /// more from the sixth on, relative to the workspace and as it is
+    /// outside it.
+    #[test]
+    fn the_files_a_warning_names_stop_after_five() {
+        let root = Path::new("/ws");
+        let paths: Vec<std::path::PathBuf> = (1..=7)
+            .map(|n| std::path::PathBuf::from(format!("/ws/objects/rules/r{n}.yaml")))
+            .collect();
+        let shown = |many: usize| named(root, &paths[..many]);
+        assert_eq!(shown(0), "");
+        assert_eq!(shown(1), " (objects/rules/r1.yaml)");
+        assert_eq!(shown(4).matches("yaml").count(), 4);
+        let five = " (objects/rules/r1.yaml, objects/rules/r2.yaml, objects/rules/r3.yaml, \
+                    objects/rules/r4.yaml, objects/rules/r5.yaml)";
+        assert_eq!(shown(5), five);
+        let more = five.replace(')', ", ...)");
+        assert_eq!(shown(6), more);
+        assert_eq!(shown(7), more);
+        let outside = [std::path::PathBuf::from("/elsewhere/a.yaml")];
+        assert_eq!(named(root, &outside), " (/elsewhere/a.yaml)");
+    }
+
     #[test]
     fn only_a_derived_address_is_a_production_address() {
         let retirement = |request: Request| Retirement {

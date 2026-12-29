@@ -647,13 +647,15 @@ fn the_report_says_what_changed(world: &World, ran: &Ran) -> Verdict {
             });
             // Two names of one tenant each retire the rule: the second finds
             // gone what the first says it deleted, or never got to ask (#5464).
+            // The tenant may hold copies the delete does not name, the other
+            // kind's after a change of kind: the first's delete took one.
             let retired = rows.clone();
             let retired = retired.filter(|row| row.action == "delete" && row.status == "deployed");
             let gone_by: Vec<&str> = retired.map(|row| row.tenant.as_str()).collect();
             let found_gone = |row: &Row| {
                 matches!(row.status.as_str(), "skipped" | "not_attempted")
                     && gone_by.iter().any(|name| *name != row.tenant)
-                    && after.is_empty()
+                    && (after.is_empty() || after.len() < before.len())
             };
             // A delete whose first answer was lost, sent again, finds the rule
             // gone. Nobody can tell then whether the first removed it or it was

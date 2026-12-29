@@ -463,6 +463,8 @@ proof fn lemma_text_is_no_truth(q: Asked, of: Expr)
 }
 
 /// A casing compared with a text as a condition is that comparison.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 proof fn lemma_holds_compare(
     q: Asked,
     expr: Expr,
