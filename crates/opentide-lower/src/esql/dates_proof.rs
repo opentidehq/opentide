@@ -48,11 +48,11 @@ use super::expr::{Lower, Stands};
 use super::expr_proof::{lemma_blanks, lemma_digits_lead};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    agrees_date_format, agrees_date_functions, agrees_date_value, agrees_difference,
-    agrees_instant, agrees_period, agrees_truncation, calls, cols_of, column_in, const_of,
-    counts_fit, covered, everywhere, fits, fixed_span, gives_call, gives_constant, gives_converted,
-    gives_expr, has_code, instant, keeps, of_32_bits, shaped, spans, steady, typed, whole_literal,
-    written_only,
+    agrees_date_format, agrees_date_functions, agrees_date_parse, agrees_date_value,
+    agrees_difference, agrees_instant, agrees_period, agrees_truncation, calls, cols_of, column_in,
+    const_of, counts_fit, covered, everywhere, fits, fixed_span, gives_call, gives_constant,
+    gives_converted, gives_expr, has_code, instant, keeps, of_32_bits, shaped, spans, steady,
+    typed, whole_literal, written_only,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
@@ -92,6 +92,8 @@ use crate::told::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::words::Truth;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::OnFail;
 
 verus! {
 
@@ -102,6 +104,15 @@ pub open spec fn signed_count(negative: bool, count: Text) -> int {
     } else {
         digits_value(count) as int
     }
+}
+
+/// The text `yyyy` is four `y`.
+pub proof fn lemma_yyyy()
+    ensures
+        "yyyy"@ == seq!['y', 'y', 'y', 'y'],
+{
+    reveal_strlit("yyyy");
+    assert("yyyy"@ =~= seq!['y', 'y', 'y', 'y']);
 }
 
 /// Whether a format has a quote: `meaning::module_format` has no word for what
@@ -1041,6 +1052,296 @@ pub(super) proof fn lemma_date_format(
             } by {
             if fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) {
                 lemma_date_format_at(l, args, format, stands, of, read, r, e, c, q, w, at);
+            }
+        }
+    }
+}
+
+// DATE_PARSE -------------------------------------------------------------------------
+/// The arguments of a call of `DATE_PARSE`, by the format that the lowering
+/// makes of them: the year is said, and the format is `meaning`'s where it has
+/// no quote.
+pub open spec fn formats_parse(args: Seq<Expr>, format: Text) -> bool {
+    &&& args.len() == 2
+    &&& meaning::text_literal(args[0]) is Some
+    &&& meaning::says_year(meaning::text_literal(args[0])->0)
+    &&& !quoted(meaning::text_literal(args[0])->0) ==> meaning::module_format(
+        meaning::text_literal(args[0])->0,
+    ) == Some(format)
+}
+
+/// A call of `parse_time` with its format is one, by the clocks of UTC, and
+/// gives `missing` for a text it does not read.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_parse_call(first: Term, r: Term, format: Text, args: Seq<Term>)
+    requires
+        first.formal() == call_json("parse_time"@, each(args)),
+        plainly(first.formal()),
+        put_in(first.formal(), "format"@, formal::Json::Str(format), r.formal()),
+    ensures
+        plainly(r.formal()),
+        const_of(r) is None,
+        column_in(r) is None,
+        made_call(
+            r,
+            means::Function::ParseTime {
+                format,
+                zone: means::Choice::Set("UTC"@),
+                on_fail: means::Choice::Set(OnFail::Missing),
+            },
+            args,
+        ),
+{
+    function_names!();
+    reveal_strlit("format");
+    reveal_strlit("zone");
+    reveal_strlit("on_fail");
+    reveal_strlit("call");
+    reveal_strlit("args");
+    reveal_strlit("lists");
+    reveal_strlit("field");
+    reveal_strlit("const");
+    reveal_strlit("row");
+    lemma_calls("parse_time"@, each(args));
+    lemma_one_option(
+        first.formal(),
+        "parse_time"@,
+        each(args),
+        "format"@,
+        formal::Json::Str(format),
+        r.formal(),
+    );
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == (means::Function::ParseTime {
+        format,
+        zone: means::Choice::Set("UTC"@),
+        on_fail: means::Choice::Set(OnFail::Missing),
+    }) && terms_say(each(args), xs)) by {
+        let deep = lemma_called(r.formal(), "parse_time"@, each(args), x);
+        reveal(form::function_form);
+        reveal(form::parse_time_form);
+        assert(form::parse_time_form(form::readers(deep), r.formal()) is Some);
+        assert(opentide_semantics::canonical::get(r.formal(), "zone"@) is None);
+        assert(opentide_semantics::canonical::get(r.formal(), "on_fail"@) is None);
+        assert(form::a_read_format(formal::Json::Str(format)) == Some(format));
+    }
+}
+
+/// What the module's `parse_time` gives for the value of a text.
+proof fn lemma_parse_value(
+    e: Env,
+    format: Text,
+    v: Value,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
+    requires
+        one(v) is Str || one(v) is Missing || one(v) is List,
+    ensures
+        call(
+            e,
+            means::Function::ParseTime {
+                format,
+                zone: means::Choice::Set("UTC"@),
+                on_fail: means::Choice::Set(OnFail::Missing),
+            },
+            seq![v],
+            false,
+            inner,
+        ) == Ok::<Value, Stop>(
+            match one(v) {
+                Value::Str(s) => match opentide_semantics::dated::parse_time(format, "UTC"@, s) {
+                    Some(at) => opentide_semantics::number::time(at),
+                    None => Value::Missing,
+                },
+                _ => Value::Missing,
+            },
+        ),
+{
+    lemma_alone(v);
+    reveal(call);
+    reveal(function);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_date_parse_shape(cols: meaning::Columns, of: Expr, c: Call)
+    requires
+        of.says == Says::Call(c),
+        c.name@ == "date_parse"@,
+    ensures
+        meaning::type_of(cols, of) == Ty::Time,
+        meaning::single(cols, of),
+        meaning::text_literal(of) is None,
+        whole_literal(of) is None,
+{
+    function_names!();
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_date_parse_meant(q: Asked, of: Expr, c: Call, format: Text)
+    requires
+        of.says == Says::Call(c),
+        c.name@ == "date_parse"@,
+        formats_parse(c.args@, format),
+        meaning::module_format(meaning::text_literal(c.args@[0])->0) == Some(format),
+        !(c.kind is Aggregate),
+    ensures
+        meaning::value(q, of) == match one(meaning::value(q, c.args@[1])) {
+            Value::Str(s) => match opentide_semantics::dated::parse_time(format, "UTC"@, s) {
+                Some(at) => opentide_semantics::number::time(at),
+                None => Value::Missing,
+            },
+            _ => Value::Missing,
+        },
+{
+    function_names!();
+    lemma_call_value(q, of, c);
+    reveal(meaning::called);
+    assert(meaning::is_value_argument(c.args@[0]));
+    assert(meaning::written_text(c, 0) == meaning::text_literal(c.args@[0]));
+    let values = meaning::values_to(q, of, c.args@.len());
+    assert(values[1] == meaning::value(q, c.args@[1]));
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_date_parse_at(
+    l: Lower<'_>,
+    args: Seq<Expr>,
+    format: Text,
+    stands: Stands,
+    of: Val,
+    r: Val,
+    e: Expr,
+    c: Call,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        formats_parse(args, format),
+        gives_expr(l, of, args[1], stands),
+        made_call(
+            r.term,
+            means::Function::ParseTime {
+                format,
+                zone: means::Choice::Set("UTC"@),
+                on_fail: means::Choice::Set(OnFail::Missing),
+            },
+            seq![of.term],
+        ),
+        e.says == Says::Call(c),
+        calls(e, "date_parse"@, args),
+        fits(l, q, w, at),
+        covered(q, stands.choosing, e),
+        steady(q, stands, e),
+    ensures
+        stays_worth(w, r.term, at, meaning::value(q, e)),
+        !(meaning::value(q, e) is List),
+{
+    hide(meaning::value);
+    hide(meaning::type_of);
+    function_names!();
+    assert(has_code(c.name@));
+    lemma_dated_call(q, stands.choosing, e, c);
+    assert(c.args@[1] == args[1]);
+    assert(agrees_date_parse(q, c)) by {
+        reveal(agrees_date_functions);
+    }
+    let v = meaning::value(q, c.args@[1]);
+    lemma_argument(l, l, of, e, c, 1, stands, q, w, at);
+    assert(meaning::is_value_argument(c.args@[0]));
+    assert(meaning::written_text(c, 0) == meaning::text_literal(c.args@[0]));
+    lemma_date_parse_meant(q, e, c, format);
+    let got = meaning::value(q, e);
+    assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(
+        w,
+        r.term,
+        here,
+        got,
+    ) by {
+        assert(worth(w, of.term, here, v));
+        assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
+            call(
+                w.env,
+                means::Function::ParseTime {
+                    format,
+                    zone: means::Choice::Set("UTC"@),
+                    on_fail: means::Choice::Set(OnFail::Missing),
+                },
+                seq![v],
+                false,
+                inner,
+            ) == Ok::<Value, Stop>(got) by {
+            lemma_parse_value(w.env, format, v, inner);
+        }
+        lemma_call_worth(
+            w,
+            r.term,
+            means::Function::ParseTime {
+                format,
+                zone: means::Choice::Set("UTC"@),
+                on_fail: means::Choice::Set(OnFail::Missing),
+            },
+            seq![of.term],
+            here,
+            seq![v],
+            got,
+        );
+    }
+}
+
+/// `DATE_PARSE` gives what `meaning` does.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_date_parse(
+    l: Lower<'_>,
+    args: Seq<Expr>,
+    format: Text,
+    stands: Stands,
+    of: Val,
+    r: Val,
+)
+    requires
+        formats_parse(args, format),
+        gives_expr(l, of, args[1], stands),
+        r.ty == Ty::Time,
+        r.one,
+        plainly(r.term.formal()),
+        const_of(r.term) is None,
+        column_in(r.term) is None,
+        made_call(
+            r.term,
+            means::Function::ParseTime {
+                format,
+                zone: means::Choice::Set("UTC"@),
+                on_fail: means::Choice::Set(OnFail::Missing),
+            },
+            seq![of.term],
+        ),
+    ensures
+        gives_call(l, r, "date_parse"@, args, stands),
+{
+    hide(meaning::value);
+    hide(meaning::type_of);
+    let cols = cols_of(l.env);
+    assert forall|e: Expr| #[trigger] calls(e, "date_parse"@, args) implies gives_expr(
+        l,
+        r,
+        e,
+        stands,
+    ) by {
+        let c = match e.says {
+            Says::Call(c) => c,
+            _ => arbitrary(),
+        };
+        lemma_date_parse_shape(cols, e, c);
+        assert(shaped(cols, r, e));
+        assert forall|q: Asked, w: World, at: Scope|
+            #![trigger stays_worth(w, r.term, at, meaning::value(q, e))]
+            fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) ==> {
+                &&& stays_worth(w, r.term, at, meaning::value(q, e))
+                &&& r.one ==> !(meaning::value(q, e) is List)
+            } by {
+            if fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) {
+                lemma_date_parse_at(l, args, format, stands, of, r, e, c, q, w, at);
             }
         }
     }

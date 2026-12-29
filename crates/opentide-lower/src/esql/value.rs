@@ -692,7 +692,8 @@ pub fn versioned(text: &str) -> bool {
 )]
 #[expect(
     clippy::too_many_lines,
-    reason = "one loop, in the form the proof reads"
+    clippy::many_single_char_names,
+    reason = "one loop over the characters, with the names the proof reads"
 )]
 pub fn java_format(of: &str) -> Option<String> {
     let f = characters(of);
@@ -859,34 +860,6 @@ pub fn java_format(of: &str) -> Option<String> {
         assert(out@ + Seq::<char>::empty() =~= out@);
     }
     Some(out)
-}
-
-/// The texts a format of [`java_format`] reads, as a regular expression.
-pub fn digits_of(format: &str) -> String {
-    let mut out = String::new();
-    let mut rest = format.chars();
-    while let Some(c) = rest.next() {
-        if c == '%' {
-            out.push_str(match rest.next() {
-                Some('Y') => "[0-9]{4}",
-                Some('3') => {
-                    rest.next();
-                    "[0-9]{3}"
-                }
-                _ => "[0-9]{2}",
-            });
-        } else if c.is_alphanumeric() || " _\"',;:<>=@!~`&/-".contains(c) {
-            out.push(c);
-        } else {
-            out.push('[');
-            if "\\^".contains(c) {
-                out.push('\\');
-            }
-            out.push(c);
-            out.push(']');
-        }
-    }
-    out
 }
 
 /// The text of a `GROK` pattern that needs no other, from Elasticsearch's own

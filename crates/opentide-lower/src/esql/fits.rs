@@ -857,7 +857,7 @@ pub(super) open spec fn all_proved(of: Seq<Expr>) -> bool {
 /// The functions that [`Lower::coded`] hands to a function that is not proved.
 pub(super) open spec fn unproved_code(name: Text) -> bool {
     name == "match"@ || name == "match_phrase"@ || name == "kql"@ || name == "qstr"@ || name
-        == "log"@ || name == "round"@ || name == "field_extract"@ || name == "date_parse"@
+        == "log"@ || name == "round"@ || name == "field_extract"@
 }
 
 /// What the term of a constant says as a condition.
@@ -1495,6 +1495,7 @@ pub(super) open spec fn has_code(name: Text) -> bool {
         == "least"@ || name == "date_extract"@ || name == "day_name"@ || name == "month_name"@
         || name == "to_dateperiod"@ || name == "to_timeduration"@ || name == "date_diff"@ || name
         == "date_trunc"@ || name == "bucket"@ || name == "tbucket"@ || name == "date_format"@
+        || name == "date_parse"@
 }
 
 /// The functions of texts are proved for texts, whole numbers and truth values,
@@ -1871,6 +1872,16 @@ pub(super) open spec fn agrees_date_functions(q: Asked, c: Call) -> bool {
         ==> agrees_date_value(c.args@[0], meaning::value(q, c.args@[0]))
     &&& c.name@ == "date_format"@ && (c.args@.len() == 1 || c.args@.len() == 2)
         ==> agrees_date_format(q, c)
+    &&& c.name@ == "date_parse"@ && c.args@.len() == 2 ==> agrees_date_parse(q, c)
+}
+
+/// `DATE_PARSE` is proved for a text, as the engine takes (it refuses another
+/// type), and not for a format with a quote, which `meaning` has no word for
+/// and the lowering reads as the text it is.
+pub(super) open spec fn agrees_date_parse(q: Asked, c: Call) -> bool {
+    let v = one(meaning::value(q, c.args@[1]));
+    &&& v is Str || v is Missing || v is List
+    &&& meaning::written_text(c, 0) matches Some(f) ==> !quoted(f)
 }
 
 /// `DATE_FORMAT` is proved for a date that is typed as one, as the others are,
