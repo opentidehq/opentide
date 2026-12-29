@@ -943,4 +943,27 @@ mod tests {
         assert_eq!(length("1", "QUARTER", false), Some(Length::Months(3)));
         assert_eq!(length("1", "fortnight", false), None);
     }
+
+    #[test]
+    fn a_sign_before_the_number_of_a_span_in_a_text_is_its_sign() {
+        assert_eq!(length_of("-3 days"), Some(Length::Days(-3)));
+        assert_eq!(length_of("+3 days"), Some(Length::Days(3)));
+        assert_eq!(
+            length_of(" -2 hours "),
+            Some(Length::Fixed(-7_200_000_000_000))
+        );
+        assert_eq!(
+            length_of("+3 hours "),
+            Some(Length::Fixed(10_800_000_000_000))
+        );
+        assert_eq!(length_of("-1 month"), Some(Length::Months(-1)));
+        assert_eq!(length("3", "days", true), Some(Length::Days(-3)));
+        assert_eq!(length_of("-0 days"), Some(Length::Days(0)));
+        // A sign is no span without a number right after it.
+        assert_eq!(length_of("-"), None);
+        assert_eq!(length_of("- 3 days"), None);
+        assert_eq!(length_of("--3 days"), None);
+        assert_eq!(length_of("+-3 days"), None);
+        assert_eq!(length_of("-3"), None);
+    }
 }
