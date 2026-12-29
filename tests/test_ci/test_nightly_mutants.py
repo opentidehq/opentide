@@ -1604,7 +1604,10 @@ def test_a_spec_gap_mutant_costs_its_crates_proof_and_its_tests(tmp_path: Path) 
     assert nm.spec_seeds(workspace) == {"c": round(7.0 + nm.DEFAULT_SECONDS, 1)}
     # The workspace's own: every verified crate has a seed.
     assert set(nm.spec_seeds(ROOT)) == set(nm.verified_crates(ROOT))
-    assert nm.spec_seeds(ROOT)["opentide-lower"] > 1000.0
+    # `opentide-lower` is proved in parts: its seed counts all of them, never the default.
+    table = tomllib.loads((ROOT / "tests" / "bench" / "verus.toml").read_text(encoding="utf-8"))
+    parts = table["seconds"]["opentide-lower:1"] + table["seconds"]["opentide-lower:2"]
+    assert nm.spec_seeds(ROOT)["opentide-lower"] >= parts
 
 
 def test_the_spec_plan_lists_only_the_proved_mutants_from_its_own_state(
