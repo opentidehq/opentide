@@ -711,6 +711,7 @@ proof fn lemma_in_long(q: Asked, of: Expr)
 
 /// A lone value that is no casing beside a text is compared as `==` does.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(300)]
 proof fn lemma_in_lone(q: Asked, of: Expr)
     requires
         of.says matches Says::In(x, _, values) && values@.len() == 1 && !casing_branch(
@@ -1343,9 +1344,8 @@ proof fn lemma_among_cased(q: Asked, of: Expr, text: Text)
     requires
         agrees_among(q, of),
         in_casing_read(of),
-        of.says matches Says::In(x, _, values) && meaning::text_literal(
-            in_beside(*x, values@[0]),
-        ) == Some(text),
+        of.says matches Says::In(x, _, values) && meaning::text_literal(in_beside(*x, values@[0]))
+            == Some(text),
     ensures
         of.says matches Says::In(x, _, values) && ({
             let casing = in_casing_side(*x, values@[0]);
@@ -1480,7 +1480,22 @@ pub(super) proof fn lemma_truth_in_text(
         #![trigger stays_truth(w, r, at, said_of(q, expr, whole))]
         fits(before, q, w, at) && covered(q, whole.choosing, expr) && steady_under(q, whole, expr)
             && !written_only(expr) implies stays_truth(w, r, at, said_of(q, expr, whole)) by {
-        lemma_text_at(before, r, expr, x, v, read, lower, negated, text, under_not, stands, q, w, at);
+        lemma_text_at(
+            before,
+            r,
+            expr,
+            x,
+            v,
+            read,
+            lower,
+            negated,
+            text,
+            under_not,
+            stands,
+            q,
+            w,
+            at,
+        );
     }
 }
 

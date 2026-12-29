@@ -520,8 +520,9 @@ pub proof fn lemma_waits(
 }
 
 /// One stage of what waits keeps step after one place more.
+// The solver room that the global items of #5712's shared word and address meanings took.
 #[verifier::spinoff_prover]
-#[verifier::rlimit(40)]
+#[verifier::rlimit(80)]
 proof fn lemma_stage(
     log: Log,
     q: Sequence,
