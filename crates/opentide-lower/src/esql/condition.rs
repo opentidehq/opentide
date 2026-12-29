@@ -848,7 +848,6 @@ impl Lower<'_> {
     }
 
     /// Whether two parts of the query are the same but for where they are written.
-    // unproved(pending #5242)
     #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
