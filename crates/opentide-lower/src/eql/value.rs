@@ -815,8 +815,15 @@ pub open spec fn doubled(text: Seq<char>) -> Seq<char>
     }
 }
 
+/// Whether `made` is the regular expression that `expression` writes for the
+/// pattern. It is not defined: what `expression` writes is held by the unit test
+/// `a_pattern_is_written_as_the_regular_expression_of_a_script`, character by
+/// character, and by the measured cases that read it.
+pub uninterp spec fn expression_of(pattern: Seq<char>, made: Seq<char>) -> bool;
+
 /// Whether the regular expression `made`, as a script's module reads it, has the
-/// whole of the texts that a pattern of `:` and `like` has there.
+/// whole of the texts that a pattern of `:` and `like` has there. What the
+/// uninterpreted `expression_of` is to be: it is not proved of it.
 pub open spec fn expresses(made: Seq<char>, pattern: Seq<char>) -> bool {
     forall|case: Case, s: Seq<char>|
         case is Exact || case is Ascii ==> (#[trigger] regex_matches(
@@ -859,10 +866,10 @@ pub fn wild(pattern: &str) -> bool {
 
 /// A pattern as the regular expression a script makes of it. Its wildcards take
 /// no end of a line.
-// unproved(vendor): that RE2 reads what is written here as the pattern. It takes
-// RE2's parser and matcher over every pattern; a unit test holds what is written
+// unproved(vendor): that RE2 reads what is written here as the pattern (`expresses`). It
+// takes RE2's parser and matcher over every pattern; a unit test holds what is written
 #[verus_verify(external_body)]
-#[verus_spec(r => ensures expresses(r@, pattern@))]
+#[verus_spec(r => ensures expression_of(pattern@, r@))]
 pub fn expression(pattern: &str) -> String {
     const ANY: &str = "[^\\n\\r\u{85}\u{2028}\u{2029}]";
     let mut out = String::new();
@@ -1115,8 +1122,33 @@ mod tests {
         assert_eq!(literally("a.b*"), r"a\.b\*");
         assert_eq!(literally("<a>/b"), r"<a>\/b");
         assert_eq!(spelled(r#""<1"-"9>"[a-c]"#).text, r"\<1-9\>[a-c]");
-        assert!(expression("a?.").starts_with("a[^"));
-        assert!(expression("a?.").ends_with(r"]\."));
+    }
+
+    /// The regular expression that a script makes of a pattern, written out for
+    /// every character: a wildcard takes no end of a line, and a character that
+    /// is punctuation is quoted but for `<` and `>`.
+    #[test]
+    fn a_pattern_is_written_as_the_regular_expression_of_a_script() {
+        const ANY: &str = "[^\\n\\r\u{85}\u{2028}\u{2029}]";
+        assert_eq!(expression(""), "");
+        assert_eq!(expression("*"), format!("{ANY}*"));
+        assert_eq!(expression("?"), ANY);
+        assert_eq!(expression("a?."), format!("a{ANY}\\."));
+        assert_eq!(expression("a*b?c"), format!("a{ANY}*b{ANY}c"));
+        for c in (0..=0x7f_u8).map(char::from) {
+            let said = expression(&c.to_string());
+            let quoted = c.is_ascii_punctuation() && c != '<' && c != '>';
+            match c {
+                '*' => assert_eq!(said, format!("{ANY}*")),
+                '?' => assert_eq!(said, ANY),
+                c if quoted => assert_eq!(said, format!("\\{c}"), "{c:?}"),
+                c => assert_eq!(said, c.to_string(), "{c:?}"),
+            }
+        }
+        // Not ASCII is left as it is, also a character that ends a line.
+        for c in ['\u{85}', '\u{2028}', '\u{2029}', 'é', '😀'] {
+            assert_eq!(expression(&c.to_string()), c.to_string());
+        }
     }
 
     #[test]
