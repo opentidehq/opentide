@@ -3,7 +3,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use super::{test_said, truth};
+use super::{test_said, told_truth, truth};
 #[cfg(verus_keep_ghost)]
 use crate::form::{Predicate, Value as _};
 #[cfg(verus_keep_ghost)]
@@ -55,7 +55,73 @@ pub(in crate::spl) proof fn lemma_parts_not_refused(cols: Layout, of: Expr, i: i
 {
 }
 
+/// `AND`: it holds when each part does.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_truth_all(on: On, of: Expr, parts: Seq<Expr>)
+    requires
+        of.says matches Says::All(all) && all@ == parts,
+    ensures
+        told_truth(on, of) == (forall|i: int| 0 <= i < parts.len() ==> told_truth(on, parts[i])),
+{
+    reveal(told_truth);
+    assert forall|i: int| 0 <= i < parts.len() implies told_truth(on, parts[i]) == truth(
+        on,
+        parts[i],
+    ) by {
+        reveal(told_truth);
+    }
+}
+
+/// `OR`: it holds when a part does.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_truth_any(on: On, of: Expr, parts: Seq<Expr>)
+    requires
+        of.says matches Says::Any(any) && any@ == parts,
+    ensures
+        told_truth(on, of) == (exists|i: int| 0 <= i < parts.len() && told_truth(on, parts[i])),
+{
+    reveal(told_truth);
+    assert forall|i: int| 0 <= i < parts.len() implies told_truth(on, parts[i]) == truth(
+        on,
+        parts[i],
+    ) by {
+        reveal(told_truth);
+    }
+}
+
+/// `NOT`: it holds when the part does not.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_truth_not(on: On, of: Expr, part: Expr)
+    requires
+        of.says matches Says::Not(p) && *p == part,
+    ensures
+        told_truth(on, of) == !told_truth(on, part),
+{
+    reveal(told_truth);
+}
+
+/// What a part is told of is told of it at each row that fits.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_told_at(
+    me: Lowering,
+    table: Table,
+    part: Expr,
+    one: Predicate,
+    on: On,
+    w: World,
+    at: Scope,
+)
+    requires
+        test_said(me, table, part, one),
+        me.fits(table, on, w, at),
+        !refused(table.layout(me.elements()), part),
+    ensures
+        true_when(w, one, at, told_truth(on, part)),
+{
+}
+
 /// `a AND b`: each part, as it is told.
+#[verifier::spinoff_prover]
 pub(in crate::spl) proof fn lemma_all_test(
     me: Lowering,
     table: Table,
@@ -79,23 +145,18 @@ pub(in crate::spl) proof fn lemma_all_test(
         w,
         r,
         at,
-        truth(on, of),
+        told_truth(on, of),
     ) by {
-        let hold = Seq::new(parts.len(), |i: int| truth(on, parts[i]));
-        assert((forall|i: int| 0 <= i < hold.len() ==> hold[i]) == truth(on, of)) by {
-            if truth(on, of) {
-                assert forall|i: int| 0 <= i < hold.len() implies hold[i] by {
-                    assert(truth(on, parts[i]));
-                }
-            } else {
-                assert(!forall|i: int| 0 <= i < parts.len() ==> truth(on, parts[i]));
-            }
+        let hold = Seq::new(parts.len(), |i: int| told_truth(on, parts[i]));
+        lemma_truth_all(on, of, parts);
+        assert((forall|i: int| 0 <= i < hold.len() ==> hold[i]) == told_truth(on, of)) by {
+            assert(forall|i: int| 0 <= i < hold.len() ==> hold[i] == told_truth(on, parts[i]));
         }
         assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
             w,
             p,
             at,
-            truth(on, of),
+            told_truth(on, of),
         ) by {
             let ps = p->All_0;
             assert forall|i: int| 0 <= i < ps.len() implies tells(
@@ -105,8 +166,7 @@ pub(in crate::spl) proof fn lemma_all_test(
                 hold[i],
             ) by {
                 lemma_parts_not_refused(cols, of, i);
-                assert(test_said(me, table, parts[i], made[i]));
-                assert(true_when(w, made[i], at, hold[i]));
+                lemma_told_at(me, table, parts[i], made[i], on, w, at);
                 assert(says(made[i].formal(), ps[i]));
             }
             lemma_all_tells(w, ps, at, hold);
@@ -115,6 +175,7 @@ pub(in crate::spl) proof fn lemma_all_test(
 }
 
 /// `a OR b`: one part, as it is told.
+#[verifier::spinoff_prover]
 pub(in crate::spl) proof fn lemma_any_test(
     me: Lowering,
     table: Table,
@@ -138,24 +199,18 @@ pub(in crate::spl) proof fn lemma_any_test(
         w,
         r,
         at,
-        truth(on, of),
+        told_truth(on, of),
     ) by {
-        let hold = Seq::new(parts.len(), |i: int| truth(on, parts[i]));
-        assert((exists|i: int| 0 <= i < hold.len() && hold[i]) == truth(on, of)) by {
-            if exists|i: int| 0 <= i < hold.len() && hold[i] {
-                let i = choose|i: int| 0 <= i < hold.len() && hold[i];
-                assert(truth(on, parts[i]));
-            }
-            if truth(on, of) {
-                let i = choose|i: int| 0 <= i < parts.len() && #[trigger] truth(on, parts[i]);
-                assert(hold[i]);
-            }
+        let hold = Seq::new(parts.len(), |i: int| told_truth(on, parts[i]));
+        lemma_truth_any(on, of, parts);
+        assert((exists|i: int| 0 <= i < hold.len() && hold[i]) == told_truth(on, of)) by {
+            assert(forall|i: int| 0 <= i < hold.len() ==> hold[i] == told_truth(on, parts[i]));
         }
         assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
             w,
             p,
             at,
-            truth(on, of),
+            told_truth(on, of),
         ) by {
             let ps = p->Any_0;
             assert forall|i: int| 0 <= i < ps.len() implies tells(
@@ -165,8 +220,7 @@ pub(in crate::spl) proof fn lemma_any_test(
                 hold[i],
             ) by {
                 lemma_parts_not_refused(cols, of, i);
-                assert(test_said(me, table, parts[i], made[i]));
-                assert(true_when(w, made[i], at, hold[i]));
+                lemma_told_at(me, table, parts[i], made[i], on, w, at);
                 assert(says(made[i].formal(), ps[i]));
             }
             lemma_any_tells(w, ps, at, hold);
@@ -175,6 +229,7 @@ pub(in crate::spl) proof fn lemma_any_test(
 }
 
 /// `NOT a`: what is not told of the part, which is settled first.
+#[verifier::spinoff_prover]
 pub(in crate::spl) proof fn lemma_not_test(
     me: Lowering,
     table: Table,
@@ -206,28 +261,30 @@ pub(in crate::spl) proof fn lemma_not_test(
         w,
         r,
         at,
-        truth(on, of),
+        told_truth(on, of),
     ) by {
         lemma_parts_not_refused(cols, of, 0);
-        assert(true_when(w, one, at, truth(on, part)));
+        lemma_truth_not(on, of, part);
+        assert(true_when(w, one, at, told_truth(on, part)));
         assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
             w,
             p,
             at,
-            truth(on, of),
+            told_truth(on, of),
         ) by {
             let q = *p->Not_0;
             let s = *q->Settle_0;
             assert(says(settled.formal(), q));
             assert(says(one.formal(), s));
-            assert(tells(w, s, at, truth(on, part)));
-            lemma_not_tells(w, s, at, truth(on, part));
+            assert(tells(w, s, at, told_truth(on, part)));
+            lemma_not_tells(w, s, at, told_truth(on, part));
         }
     }
 }
 
 /// What is said of a part by what it is asked of is said by what stays but for what is left
 /// out.
+#[verifier::spinoff_prover]
 pub(in crate::spl) proof fn lemma_test_said_stays(
     me: Lowering,
     was: Lowering,
@@ -247,7 +304,7 @@ pub(in crate::spl) proof fn lemma_test_said_stays(
         w,
         r,
         at,
-        truth(on, of),
+        told_truth(on, of),
     ) by {
         me.lemma_aside_fits(was, table, on, w, at);
         assert(me.fits(table, on, w, at));
@@ -256,6 +313,7 @@ pub(in crate::spl) proof fn lemma_test_said_stays(
 }
 
 /// A condition at its place in the query is told as it was.
+#[verifier::spinoff_prover]
 pub(in crate::spl) proof fn lemma_test_said_at(
     me: Lowering,
     table: Table,
@@ -275,14 +333,14 @@ pub(in crate::spl) proof fn lemma_test_said_at(
         w,
         r,
         at,
-        truth(on, of),
+        told_truth(on, of),
     ) by {
-        assert(true_when(w, bare, at, truth(on, of)));
+        assert(true_when(w, bare, at, told_truth(on, of)));
         assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
             w,
             p,
             at,
-            truth(on, of),
+            told_truth(on, of),
         ) by {
             lemma_dressed(r.formal(), bare.formal(), p);
         }

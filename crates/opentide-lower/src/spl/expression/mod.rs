@@ -203,6 +203,13 @@ pub(in crate::spl) open spec fn value_said(me: Lowering, table: Table, of: Expr,
         }
 }
 
+/// Whether a condition holds: the meaning's `truth`, kept apart so that a proof that
+/// puts parts together does not unfold the meaning of each of them.
+#[verifier::opaque]
+pub(in crate::spl) open spec fn told_truth(on: meaning::On, of: Expr) -> bool {
+    truth(on, of)
+}
+
 /// What [`Lowering::test`] ensures of its condition `r`, where it cut no part.
 pub(in crate::spl) open spec fn test_said(
     me: Lowering,
@@ -216,7 +223,7 @@ pub(in crate::spl) open spec fn test_said(
             w,
             r,
             at,
-            truth(on, of),
+            told_truth(on, of),
         )
 }
 
