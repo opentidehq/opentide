@@ -37,6 +37,8 @@ use opentide_eql::reading::{
     Calc, Expr, How, Says, Sign, lemma_parts_smaller, parts_of, same_says,
 };
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::{by_units, utf16};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::module::Op;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::{
@@ -416,7 +418,24 @@ pub open spec fn same(q: Asked, a: Value, b: Value) -> bool {
         && b is Time)) && a == b
 }
 
-/// The same of an order; `false` comes before `true`.
+/// Whether two texts stand as an order says in Java's order, "by their UTF-16
+/// code units" (`String.compareTo`). A script and the planner compare texts so,
+/// and a character past U+FFFF, whose first unit is in U+D800-U+DBFF, comes
+/// before one in U+E000-U+FFFF: `"😀" < "｡"` holds, and `concat(s) < "\uE000"`
+/// finds `😀` and `𐀀` (measured). The index orders a field's values by code
+/// point instead: `s < "\uE000"` finds neither (measured; `of_index`).
+pub open spec fn units_ordered(order: Order, a: Text, b: Text) -> bool {
+    let stands = by_units(utf16(a), utf16(b));
+    match order {
+        Order::Lt => stands is Before,
+        Order::Le => !(stands is After),
+        Order::Gt => stands is After,
+        Order::Ge => !(stands is Before),
+    }
+}
+
+/// The same of an order, as a script or the planner has it: `false` comes before
+/// `true`, and texts are in UTF-16 order ([`units_ordered`]).
 pub open spec fn ordered(q: Asked, sign: Sign, a: Value, b: Value) -> bool {
     let order = order_of(sign);
     match (a, b) {
@@ -434,9 +453,10 @@ pub open spec fn ordered(q: Asked, sign: Sign, a: Value, b: Value) -> bool {
                 0int
             },
         ),
+        (Value::Str(x), Value::Str(y)) => units_ordered(order, x, y),
         _ => if is_numeric(a) && is_numeric(b) {
             places(order, as_double(a), as_double(b))
-        } else if (a is Str && b is Str) || (a is Time && b is Time) {
+        } else if a is Time && b is Time {
             compared(
                 q.env,
                 q.own,
