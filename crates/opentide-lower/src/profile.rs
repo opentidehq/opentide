@@ -1785,6 +1785,38 @@ mod tests {
     }
 
     #[test]
+    fn an_open_value_that_the_profile_does_not_name_is_found_wherever_it_is() {
+        let Ok(profile) = one(&open("known", "why")) else {
+            unreachable!("a profile")
+        };
+        let unnamed = |of: &str| {
+            let json = opentide_mir::read_text(of).ok();
+            json.and_then(|json| unnamed_open(&profile, &json))
+        };
+        let said = |id: &str| Some(id.to_owned());
+        assert_eq!(unnamed(r#"{"open": 1, "id": "toy:known"}"#), None);
+        assert_eq!(
+            unnamed(r#"{"open": 1, "id": "toy:other"}"#),
+            said("toy:other")
+        );
+        assert_eq!(
+            unnamed(r#"{"open": 1, "id": "alien:known"}"#),
+            said("alien:known")
+        );
+        assert_eq!(unnamed(r#"{"open": 1, "id": "known"}"#), said("known"));
+        assert_eq!(unnamed(r#"{"id": "toy:other"}"#), None);
+        assert_eq!(unnamed(r#"{"open": 1, "id": 5}"#), None);
+        assert_eq!(unnamed(r#"{"open": 1}"#), None);
+        assert_eq!(unnamed(r#"[1, "toy:other"]"#), None);
+        // In a list, in a member, and the first of several.
+        let list = r#"[1, {"open": 1, "id": "toy:known"}, {"open": 1, "id": "toy:b"}, {"open": 1, "id": "toy:c"}]"#;
+        assert_eq!(unnamed(list), said("toy:b"));
+        let member = r#"{"a": 2, "b": {"c": [{"open": 1, "id": "toy:d"}]}}"#;
+        assert_eq!(unnamed(member), said("toy:d"));
+        assert_eq!(unnamed(r#"{"a": {"open": 1, "id": "toy:known"}}"#), None);
+    }
+
+    #[test]
     fn a_row_keeps_what_it_writes() {
         let body = row(
             "function",
