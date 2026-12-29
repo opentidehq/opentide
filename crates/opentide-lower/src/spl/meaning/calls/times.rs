@@ -263,7 +263,8 @@ pub open spec fn modified(on: On, s: Text, at: int) -> Option<int>
 }
 
 /// `relative_time(x, modifier)`: "the time cut to a second, moved and cut down as the
-/// modifier says". A number of seconds with a sign moves by them. Nothing for a time
+/// modifier says". Its text in Splunk has six digits after the point, a known
+/// difference ([`values`](super::super::values)). A number of seconds with a sign moves by them. Nothing for a time
 /// that is 2^31 seconds or later, and for a result before 1970 or from 2^31 on.
 pub open spec fn shifted(on: On, of: Made, modifier: Text) -> Option<Made> {
     if gone(of) {

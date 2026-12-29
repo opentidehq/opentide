@@ -9,9 +9,10 @@
 //! an argument that the module needs as it is written is not written so, and where what
 //! Splunk gives is not said here.
 //!
-//! Left out of the meaning: digits after the point (doubles are exact here, and whole
-//! numbers have 64 bits); characters that `replace` cuts into bytes; a search that
-//! Splunk refuses.
+//! Left out of the meaning: the known differences that [`values`](super::values) lists
+//! (the digits of a computed number's text, a negative zero, the text of
+//! `relative_time`, characters that `replace` cuts into bytes); a search that Splunk
+//! refuses.
 //!
 //! When a time stays one: `now()` and `relative_time` give times, and `mvindex`,
 //! `mvjoin`, `mvdedup` and `mvsort` of one value give it as it is. Everything else that
