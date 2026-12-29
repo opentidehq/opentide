@@ -21,18 +21,17 @@ const URL_PARTS: [&str; 8] = [
     "scheme", "username", "password", "host", "port", "path", "fragment", "query",
 ];
 
-/// Whether an argument that names a field, or `as`, does it in backticks, which no
+/// Whether an argument that names a field (`as` is one) does it in backticks, which no
 /// field's name has: the call is the vendor's.
 pub(super) fn names_in_backticks(call: &Call) -> bool {
     let Some(function) = call.function() else {
         return false;
     };
     call.args.iter().any(|(name, value)| {
-        let names = name == "as"
-            || function
-                .parameters
-                .iter()
-                .any(|p| &p.name == name && p.ty == "field");
+        let names = function
+            .parameters
+            .iter()
+            .any(|p| &p.name == name && p.ty == "field");
         names && value.elements().iter().any(super::given::in_backticks)
     })
 }

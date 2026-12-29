@@ -28,14 +28,17 @@ const ISO: &str = "yyyy-MM-dd'T'HH:mm:ss[.SSSSSSSSS]XXXXX";
 /// The texts it reads: up to nine digits of a second, and a zone.
 const ISO_TEXT: &str = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$";
 
-/// Whether only `field` and `as` are written, each once: no page says that a
-/// parameter may be given twice, so `crypto:md5(field=a, field=b)` is the
-/// vendor's, and a list is written `field=[a, b]`.
+/// Whether only `field` and `as` are written. A parameter given twice is the vendor's
+/// before this is asked ([`gives_a_parameter_twice`]).
 fn of_fields(call: &Call) -> bool {
-    call.only(&["field", "as"])
+    call.args
+        .iter()
+        .all(|(name, _)| name == "field" || name == "as")
 }
 
-/// Whether a parameter is given twice.
+/// Whether a parameter is given twice. No page lets one repeat, so
+/// `crypto:md5(field=a, field=b)` is the vendor's, and a list is written
+/// `field=[a, b]` (review (a) of #5727, R5).
 fn gives_a_parameter_twice(call: &Call) -> bool {
     call.args
         .iter()
@@ -197,7 +200,11 @@ impl Lowerer<'_> {
     }
 
     fn coalesce(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
-        if !call.only(&["expressions", "as", "ignoreEmpty"]) {
+        if call
+            .args
+            .iter()
+            .any(|(name, _)| !matches!(name.as_str(), "expressions" | "as" | "ignoreEmpty"))
+        {
             return None;
         }
         let ignore = call.flag("ignoreEmpty", true)?;
