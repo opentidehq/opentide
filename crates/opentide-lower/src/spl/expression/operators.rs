@@ -10,7 +10,6 @@ use crate::spl::meaning;
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::values::operators::{joined_by, negated};
 #[cfg(verus_keep_ghost)]
-use crate::spl::meaning::values::typing::{column, join_column};
 use crate::spl::plain::{Expr, Join, Sign};
 use crate::spl::table::{Kind, seconds, whole};
 use crate::spl::time;
@@ -29,13 +28,14 @@ const TWICE: usize = 400;
 
 #[verus_verify]
 impl Lowering<'_> {
+    /// The value of two with a join between them. The column it has (`known`) depends on
+    /// the types that Splunk's check gives the two sides (`typing::join_column` takes them): T4a
+    /// states it by passing those as ghost arguments, which `binary` has.
     // TEMP(spl): proved by T4a
     #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             final(self).stays_but_aside(*old(self)),
-            r.kind == join_column(join, column(left.kind, left.list), column(right.kind, right.list)).kind,
-            r.list == join_column(join, column(left.kind, left.list), column(right.kind, right.list)).list,
             cut_free(*final(self), *old(self)) ==> forall|w: World, at: Scope, a: Meant, b: Meant|
                 told_val(left, w, at, a) && told_val(right, w, at, b) ==> #[trigger] told_val(
                     r,
