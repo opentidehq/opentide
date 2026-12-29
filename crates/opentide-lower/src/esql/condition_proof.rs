@@ -759,13 +759,13 @@ proof fn lemma_truth_twice_at(
 
 // A condition with no part that waits -----------------------------------------------
 /// The kinds such a condition is of: none is a comparison, a call or one of the
-/// others that [`super::fits::waits`] lists.
+/// others that [`super::fits::waits`] lists. A `:` is not one.
 proof fn lemma_proved_kind(of: Expr)
     requires
         proved(of),
     ensures
         !(of.says is Compare || of.says is In || of.says is InQuery || of.says is InTuples),
-        !(of.says is Like || of.says is Match || of.says is Call || of.says is List),
+        !(of.says is Like || of.says is Call || of.says is List),
         !(of.says is Cast || of.says is Chain),
         of.says matches Says::Minus(x) ==> x.says is Number,
 {

@@ -268,6 +268,9 @@ pub(super) proof fn lemma_kql_gives(
             lemma_as_value(w, p, r.term, at, meaning::said(b));
             assert(meaning::value(q, of) == meaning::as_value(meaning::said(b)));
         }
+        assert(plainly(r.term.formal()));
+        assert(!written_only(of));
+        assert(super::fits::worth_of(l, r, of, stands));
     }
 }
 
@@ -408,6 +411,9 @@ pub(super) proof fn lemma_qstr_gives(
             lemma_as_value(w, p, r.term, at, meaning::said(b));
             assert(meaning::value(q, of) == meaning::as_value(meaning::said(b)));
         }
+        assert(plainly(r.term.formal()));
+        assert(!written_only(of));
+        assert(super::fits::worth_of(l, r, of, stands));
     }
 }
 
