@@ -314,7 +314,7 @@ pub(super) proof fn lemma_chain_end(l: Lower<'_>, r: Val, of: Expr, stands: Stan
 }
 
 /// Where the values of a condition read the same, so do those under it.
-proof fn lemma_steady_under(q: Asked, stands: Stands, of: Expr)
+pub(super) proof fn lemma_steady_under(q: Asked, stands: Stands, of: Expr)
     requires
         steady(q, stands, of),
     ensures

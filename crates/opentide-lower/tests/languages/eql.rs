@@ -154,3 +154,72 @@ fn a_deep_query_lowers_on_a_small_stack() {
     let small = std::thread::Builder::new().stack_size(1 << 20);
     small.spawn(deep).unwrap().join().unwrap();
 }
+
+/// Elasticsearch refuses a sequence whose keys do not pair up, a key that is no field, and a
+/// category asked of a key `@timestamp` (a module reads it as the time). Each is one box named
+/// `sequence`; the same sequence made regular is none. Elasticsearch 9.5.6 answered each of the
+/// first with an error ("Inconsistent number of join keys", "Unsupported join key", "Sequence key
+/// [@timestamp] type [date] is incompatible").
+#[test]
+fn a_sequence_that_elasticsearch_refuses_as_irregular_is_one_box() {
+    let boxed = |query: &str| {
+        let lowered = lower(query, Context::default()).unwrap();
+        lowered.module.write().contains(r#""box":"sequence""#)
+    };
+    for (query, regular) in [
+        // Keys that do not pair up: one step has a key of its own, the other has none.
+        (
+            "sequence [a where true] by k [b where true]",
+            "sequence [a where true] by k [b where true] by k",
+        ),
+        // The shared key and a step's own: one step has two keys, the other one.
+        (
+            "sequence by k [a where true] by j [b where true]",
+            "sequence by k [a where true] by j [b where true] by j",
+        ),
+        // `until` has a key more than the steps.
+        (
+            "sequence by k [a where true] [b where true] until [c where true] by j",
+            "sequence by k [a where true] [b where true] until [c where true]",
+        ),
+        // A key that is no field: a call, a number.
+        (
+            "sequence [a where true] by length(k) [b where true] by k",
+            "sequence [a where true] by j [b where true] by k",
+        ),
+        (
+            "sequence [a where true] by 1 [b where true] by k",
+            "sequence [a where true] by j [b where true] by k",
+        ),
+        // The category field is one step's key, and `@timestamp` the other's at its place.
+        (
+            "sequence [a where true] by event.category [b where true] by @timestamp",
+            "sequence [a where true] by event.category [b where true] by k",
+        ),
+        (
+            "sequence [a where true] by @timestamp [b where true] by event.category",
+            "sequence [a where true] by k [b where true] by event.category",
+        ),
+    ] {
+        assert!(boxed(query), "{query}");
+        assert!(!boxed(regular), "{regular}");
+    }
+}
+
+/// A step or `until` without its brackets never reaches the sequence: the parser refuses it, so
+/// the query is an error and no module says it.
+#[test]
+fn a_step_without_brackets_is_a_parse_error() {
+    for query in [
+        "sequence [a where true] b",
+        "sequence [a where true] []",
+        "sequence [a where true] [b where true] until",
+        "sequence [a where true] [b where true] until c",
+    ] {
+        let Err(refused) = lower(query, Context::default()) else {
+            panic!("{query} lowers");
+        };
+        let refused = refused.to_string();
+        assert!(refused.contains("does not parse"), "{query}: {refused}");
+    }
+}
