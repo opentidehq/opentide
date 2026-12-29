@@ -1911,6 +1911,9 @@ impl Lower<'_, '_> {
                 self.fits(q, w, here) && all_worth(w, terms@, here, vs)
                     ==> gave(w, r, here, meaning::of_array(q, Function::Split(exact), args@, vs)),
     )]
+    // Near the solver's limit on CI's Linux runner after #5765 (ten units, the
+    // default, were not enough there; it passes in less on arm64 macOS).
+    #[cfg_attr(verus_keep_ghost, verifier::rlimit(20))]
     fn split(&self, exact: bool, args: &[Part], terms: &[Term], at: ByteSpan) -> Option<Term> {
         if args.len() != 2 && args.len() != 3 {
             return None;
