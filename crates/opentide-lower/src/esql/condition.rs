@@ -17,15 +17,15 @@ use super::condition_proof::{
     lemma_lone_left_out, lemma_part_gone, lemma_part_read, lemma_read_step, lemma_read_stops,
     lemma_stays_literal, lemma_stays_not, lemma_stays_present, lemma_stays_truth_of,
     lemma_truth_as_value, lemma_truth_dressed, lemma_truth_is_null, lemma_truth_kept,
-    lemma_truth_negated, lemma_truth_same, lemma_truth_twice, lemma_two_read, lemma_unknown,
-    lemma_within_parts, option_of, part_read,
+    lemma_truth_negated, lemma_truth_same, lemma_truth_twice, lemma_unknown, lemma_within_parts,
+    part_read,
 };
 use super::expr::{Lower, Stands, pure_of};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    cols_of, const_agrees, is_a_condition, keeps, only_read, proved, seen_constant,
-    seen_contradiction, seen_lone, seen_neutral, seen_null, seen_read, seen_settled, seen_shares,
-    seen_with_true, seen_within, truth_of,
+    can_read, cols_of, const_agrees, is_a_condition, keeps, proved, read_at, seen_constant,
+    seen_contradiction, seen_gone, seen_holds, seen_lone, seen_neutral, seen_null, seen_read,
+    seen_same, seen_settled, seen_shares, seen_simplified, seen_with_true, seen_within, truth_of,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning;
@@ -422,6 +422,76 @@ impl Lower<'_> {
         }
     }
 
+    /// Whether a condition is made `to` before a row is read by what
+    /// `BooleanSimplification.java` and `ConstantFolding.java` do alone: `true`,
+    /// `false`, the connectives and what [`Self::constant`] reads of literals. What
+    /// two parts of an `AND` say of one operand is not counted: the rule that
+    /// finds that runs after the one that rewrites a letter case
+    /// (`PropagateEquals.java`), so `TO_LOWER(s) == "A" OR (c == 1 AND c == 2)` is
+    /// still two parts when the letter case is read.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        ensures
+            r == seen_simplified(self.text@, cols_of(self.env), *of, to),
+    )]
+    fn simplified(&self, of: &Expr, to: bool) -> bool {
+        match &of.says {
+            Says::Bool(of) => *of == to,
+            Says::Not(of) => self.simplified(of, !to),
+            Says::All(parts) if to => self.all_simplified(parts, true),
+            Says::All(parts) => self.some_simplified(parts, false),
+            Says::Any(parts) if to => self.some_simplified(parts, true),
+            Says::Any(parts) => self.all_simplified(parts, false),
+            _ => self.constant_is(of, to),
+        }
+    }
+
+    /// Whether each of some parts is made `to` ([`Self::simplified`]).
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        ensures
+            r == forall|i: int| 0 <= i < parts@.len() ==> seen_simplified(self.text@, cols_of(self.env), #[trigger] parts@[i], to),
+    )]
+    fn all_simplified(&self, parts: &[Expr], to: bool) -> bool {
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= parts@.len(),
+                forall|j: int| 0 <= j < i ==> seen_simplified(self.text@, cols_of(self.env), #[trigger] parts@[j], to),
+            decreases parts@.len() - i,
+        ))]
+        while i < parts.len() {
+            if !self.simplified(&parts[i], to) {
+                return false;
+            }
+            i += 1;
+        }
+        true
+    }
+
+    /// Whether one of some parts is made `to` ([`Self::simplified`]).
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        ensures
+            r == exists|i: int| 0 <= i < parts@.len() && seen_simplified(self.text@, cols_of(self.env), #[trigger] parts@[i], to),
+    )]
+    fn some_simplified(&self, parts: &[Expr], to: bool) -> bool {
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= parts@.len(),
+                forall|j: int| 0 <= j < i ==> !seen_simplified(self.text@, cols_of(self.env), #[trigger] parts@[j], to),
+            decreases parts@.len() - i,
+        ))]
+        while i < parts.len() {
+            if self.simplified(&parts[i], to) {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
     /// Whether [`Self::constant`] reads `to`.
     // unproved(pending #5242)
     #[verus_verify(external_body)]
@@ -623,18 +693,24 @@ impl Lower<'_> {
     fn within<'e>(&self, of: &'e Expr, stands: Stands) -> Option<&'e Expr> {
         match &of.says {
             Says::All(parts) => {
-                let r = self.only_read(parts, true, stands);
+                let r = self.read_index(parts, true, stands);
                 proof! {
-                    lemma_within_parts(self.text@, cols_of(self.env), stands.choosing, *of, true, parts@, option_of(r));
+                    lemma_within_parts(self.text@, cols_of(self.env), stands.choosing, *of, true, parts@, r);
                 }
-                r
+                match r {
+                    Some(k) => Some(&parts[k]),
+                    None => None,
+                }
             }
             Says::Any(parts) => {
-                let r = self.only_read(parts, false, stands);
+                let r = self.read_index(parts, false, stands);
                 proof! {
-                    lemma_within_parts(self.text@, cols_of(self.env), stands.choosing, *of, false, parts@, option_of(r));
+                    lemma_within_parts(self.text@, cols_of(self.env), stands.choosing, *of, false, parts@, r);
                 }
-                r
+                match r {
+                    Some(k) => Some(&parts[k]),
+                    None => None,
+                }
             }
             Says::Not(part) => Some(part),
             Says::Compare(..) => compared_with_true(of),
@@ -642,46 +718,144 @@ impl Lower<'_> {
         }
     }
 
-    /// The one of some parts of an `AND` or an `OR` that is not neutral, where
-    /// every other is.
+    /// The first of some parts of an `AND` or an `OR` that is read, where every
+    /// other goes away beside it: the engine drops what is `true` in an `AND`
+    /// and `false` in an `OR`, a part written again, and what holds the one that
+    /// is read and is absorbed by it (`BooleanSimplification.java`).
     #[verus_spec(r =>
         ensures
             match r {
-                Some(x) => exists|k: int|
-                    only_read(self.text@, cols_of(self.env), stands.choosing, and, parts@, k) && *x == parts@[k],
+                Some(k) => k < parts@.len()
+                    && read_at(self.text@, cols_of(self.env), stands.choosing, and, parts@, k as int),
                 None => !exists|k: int|
-                    only_read(self.text@, cols_of(self.env), stands.choosing, and, parts@, k),
+                    read_at(self.text@, cols_of(self.env), stands.choosing, and, parts@, k),
             },
     )]
-    fn only_read<'e>(&self, parts: &'e [Expr], and: bool, stands: Stands) -> Option<&'e Expr> {
-        let mut found: Option<usize> = None;
+    fn read_index(&self, parts: &[Expr], and: bool, stands: Stands) -> Option<usize> {
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 i <= parts@.len(),
-                match found {
-                    None => forall|j: int| 0 <= j < i ==> seen_neutral(self.text@, cols_of(self.env), stands.choosing, and, #[trigger] parts@[j]),
-                    Some(k) => k < i && !seen_neutral(self.text@, cols_of(self.env), stands.choosing, and, parts@[k as int])
-                        && forall|j: int| 0 <= j < i && j != k ==> seen_neutral(self.text@, cols_of(self.env), stands.choosing, and, #[trigger] parts@[j]),
-                },
+                forall|k: int| 0 <= k < i ==> !can_read(self.text@, cols_of(self.env), stands.choosing, and, parts@, k),
             decreases parts@.len() - i,
         ))]
         while i < parts.len() {
-            if !self.neutral(&parts[i], and, stands) {
-                if let Some(first) = found {
-                    proof! {
-                        lemma_two_read(self.text@, cols_of(self.env), stands.choosing, and, parts@, first as int, i as int);
-                    }
-                    return None;
-                }
-                found = Some(i);
+            if !self.neutral(&parts[i], and, stands) && self.others_gone(parts, i, and, stands) {
+                return Some(i);
             }
             i += 1;
         }
-        match found {
-            Some(k) => Some(&parts[k]),
-            None => None,
+        None
+    }
+
+    /// Whether every part but the one at `i` goes away beside it.
+    #[verus_spec(r =>
+        requires
+            i < parts@.len(),
+        ensures
+            r == forall|j: int|
+                0 <= j < parts@.len() && j != i ==> #[trigger] seen_gone(
+                    self.text@,
+                    cols_of(self.env),
+                    stands.choosing,
+                    and,
+                    parts@[i as int],
+                    parts@[j],
+                ),
+    )]
+    fn others_gone(&self, parts: &[Expr], i: usize, and: bool, stands: Stands) -> bool {
+        let mut j = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                j <= parts@.len(),
+                i < parts@.len(),
+                forall|k: int|
+                    0 <= k < j && k != i ==> #[trigger] seen_gone(
+                        self.text@,
+                        cols_of(self.env),
+                        stands.choosing,
+                        and,
+                        parts@[i as int],
+                        parts@[k],
+                    ),
+            decreases parts@.len() - j,
+        ))]
+        while j < parts.len() {
+            if j != i && !self.gone(&parts[j], &parts[i], and, stands) {
+                return false;
+            }
+            j += 1;
         }
+        true
+    }
+
+    /// Whether a part of an `AND` or an `OR` goes away beside the one that is read.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        ensures
+            r == seen_gone(self.text@, cols_of(self.env), stands.choosing, and, *read, *part),
+    )]
+    fn gone(&self, part: &Expr, read: &Expr, and: bool, stands: Stands) -> bool {
+        if self.neutral(part, and, stands) || self.the_same(part, read) {
+            return true;
+        }
+        match &part.says {
+            Says::All(parts) if !and => self.some_hold(parts, read, true),
+            Says::Any(parts) if and => self.some_hold(parts, read, false),
+            _ => false,
+        }
+    }
+
+    /// Whether a part, or one that it joins as `and` says, is the one that is read
+    /// written again.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        ensures
+            r == seen_holds(self.text@, *of, *read, and),
+    )]
+    fn holds(&self, of: &Expr, read: &Expr, and: bool) -> bool {
+        if self.the_same(of, read) {
+            return true;
+        }
+        match &of.says {
+            Says::All(parts) if and => self.some_hold(parts, read, and),
+            Says::Any(parts) if !and => self.some_hold(parts, read, and),
+            _ => false,
+        }
+    }
+
+    /// Whether one of some parts holds the one that is read ([`Self::holds`]).
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        ensures
+            r == exists|k: int| 0 <= k < parts@.len() && seen_holds(self.text@, #[trigger] parts@[k], *read, and),
+    )]
+    fn some_hold(&self, parts: &[Expr], read: &Expr, and: bool) -> bool {
+        let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                k <= parts@.len(),
+                forall|j: int| 0 <= j < k ==> !seen_holds(self.text@, #[trigger] parts@[j], *read, and),
+            decreases parts@.len() - k,
+        ))]
+        while k < parts.len() {
+            if self.holds(&parts[k], read, and) {
+                return true;
+            }
+            k += 1;
+        }
+        false
+    }
+
+    /// Whether two parts of the query are the same but for where they are written.
+    // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r == seen_same(self.text@, *a, *b),
+    )]
+    fn the_same(&self, a: &Expr, b: &Expr) -> bool {
+        same(self.text, a, b)
     }
 
     /// Whether a part changes nothing of the chain it is in.
@@ -691,9 +865,9 @@ impl Lower<'_> {
     )]
     fn neutral(&self, part: &Expr, and: bool, stands: Stands) -> bool {
         if and {
-            self.settled(part, true)
+            self.simplified(part, true)
         } else {
-            self.settled(part, false) || (stands.choosing && self.always_null(part))
+            self.simplified(part, false) || (stands.choosing && self.always_null(part))
         }
     }
 
@@ -704,6 +878,7 @@ impl Lower<'_> {
         ensures
             r == seen_lone(self.text@, cols_of(self.env), stands.choosing, *of),
     )]
+    #[expect(clippy::while_let_loop, reason = "the proof takes what ends the loop")]
     fn lone(&self, of: &Expr, stands: Stands) -> bool {
         // `NOT` of `NOT NOT` is read where the two `NOT`s are.
         if matches!(of.says, Says::Not(_)) {
@@ -1047,6 +1222,7 @@ fn reads_as_condition(of: &Expr) -> bool {
             None => seen_with_true(*of) is None,
         },
 )]
+#[expect(clippy::collapsible_if, reason = "the proof reads no let chains")]
 fn compared_with_true(of: &Expr) -> Option<&Expr> {
     let Says::Compare(operator, left, right) = &of.says else {
         return None;

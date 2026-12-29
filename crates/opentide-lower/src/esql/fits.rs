@@ -650,6 +650,39 @@ pub(super) open spec fn seen_settled(text: Text, cols: meaning::Columns, of: Exp
     }
 }
 
+/// Whether the lowering sees of a condition that it is made `to` before a row
+/// is read by constant folding and `BooleanSimplification.java` alone
+/// (`simplified`): [`seen_settled`] but for what two parts of an `AND` say of one
+/// operand.
+pub(super) open spec fn seen_simplified(
+    text: Text,
+    cols: meaning::Columns,
+    of: Expr,
+    to: bool,
+) -> bool
+    decreases of,
+{
+    match of.says {
+        Says::Bool(b) => b == to,
+        Says::Not(x) => seen_simplified(text, cols, *x, !to),
+        Says::All(parts) => if to {
+            forall|i: int|
+                0 <= i < parts@.len() ==> seen_simplified(text, cols, #[trigger] parts@[i], true)
+        } else {
+            exists|i: int|
+                0 <= i < parts@.len() && seen_simplified(text, cols, #[trigger] parts@[i], false)
+        },
+        Says::Any(parts) => if to {
+            exists|i: int|
+                0 <= i < parts@.len() && seen_simplified(text, cols, #[trigger] parts@[i], true)
+        } else {
+            forall|i: int|
+                0 <= i < parts@.len() ==> seen_simplified(text, cols, #[trigger] parts@[i], false)
+        },
+        _ => seen_constant(text, cols, of, to),
+    }
+}
+
 /// Whether the lowering sees of a condition that it is null before a row is
 /// read (`always_null`).
 pub(super) open spec fn seen_null(text: Text, cols: meaning::Columns, of: Expr) -> bool
@@ -698,9 +731,9 @@ pub(super) open spec fn seen_neutral(
     part: Expr,
 ) -> bool {
     if and {
-        seen_settled(text, cols, part, true)
+        seen_simplified(text, cols, part, true)
     } else {
-        seen_settled(text, cols, part, false) || (choosing && seen_null(text, cols, part))
+        seen_simplified(text, cols, part, false) || (choosing && seen_null(text, cols, part))
     }
 }
 
@@ -746,9 +779,48 @@ pub(super) open spec fn seen_with_true(of: Expr) -> Option<Expr> {
     }
 }
 
-/// Whether the part `i` of an `AND` or `OR` is the one that is not neutral and
-/// every other is.
-pub(super) open spec fn only_read(
+/// Whether two parts of one query are one expression written twice: the same but
+/// for where they are written (`same`). A function of the text and the parts.
+pub(super) uninterp spec fn seen_same(text: Text, a: Expr, b: Expr) -> bool;
+
+/// Whether `of`, or one of the parts that it joins as `and` says (`AND`s of `AND`s,
+/// `OR`s of `OR`s), is the part `x` written again.
+pub(super) open spec fn seen_holds(text: Text, of: Expr, x: Expr, and: bool) -> bool
+    decreases of,
+{
+    seen_same(text, of, x) || match of.says {
+        Says::All(parts) => and && exists|k: int|
+            0 <= k < parts@.len() && seen_holds(text, #[trigger] parts@[k], x, and),
+        Says::Any(parts) => !and && exists|k: int|
+            0 <= k < parts@.len() && seen_holds(text, #[trigger] parts@[k], x, and),
+        _ => false,
+    }
+}
+
+/// Whether a part of an `AND` (`and`) or an `OR` goes away beside the part `read`:
+/// it is neutral, it is that part written again, or it holds that part and is
+/// absorbed (`x OR (x AND y)`, `x AND (x OR y)`).
+pub(super) open spec fn seen_gone(
+    text: Text,
+    cols: meaning::Columns,
+    choosing: bool,
+    and: bool,
+    read: Expr,
+    part: Expr,
+) -> bool {
+    seen_neutral(text, cols, choosing, and, part) || seen_same(text, part, read)
+        || match part.says {
+        Says::All(parts) => !and && exists|k: int|
+            0 <= k < parts@.len() && seen_holds(text, #[trigger] parts@[k], read, true),
+        Says::Any(parts) => and && exists|k: int|
+            0 <= k < parts@.len() && seen_holds(text, #[trigger] parts@[k], read, false),
+        _ => false,
+    }
+}
+
+/// Whether the part `i` of an `AND` or `OR` can be the one that is read: it is not
+/// neutral and every other goes away beside it.
+pub(super) open spec fn can_read(
     text: Text,
     cols: meaning::Columns,
     choosing: bool,
@@ -757,13 +829,27 @@ pub(super) open spec fn only_read(
     i: int,
 ) -> bool {
     0 <= i < parts.len() && !seen_neutral(text, cols, choosing, and, parts[i]) && forall|j: int|
-        0 <= j < parts.len() && j != i ==> #[trigger] seen_neutral(
+        0 <= j < parts.len() && j != i ==> #[trigger] seen_gone(
             text,
             cols,
             choosing,
             and,
+            parts[i],
             parts[j],
         )
+}
+
+/// Whether the part `i` is the first that can be read.
+pub(super) open spec fn read_at(
+    text: Text,
+    cols: meaning::Columns,
+    choosing: bool,
+    and: bool,
+    parts: Seq<Expr>,
+    i: int,
+) -> bool {
+    can_read(text, cols, choosing, and, parts, i) && forall|k: int|
+        0 <= k < i ==> !#[trigger] can_read(text, cols, choosing, and, parts, k)
 }
 
 /// The one part of a condition that `within` reads.
@@ -774,13 +860,13 @@ pub(super) open spec fn seen_within(
     of: Expr,
 ) -> Option<Expr> {
     match of.says {
-        Says::All(parts) => if exists|i: int| only_read(text, cols, choosing, true, parts@, i) {
-            Some(parts@[choose|i: int| only_read(text, cols, choosing, true, parts@, i)])
+        Says::All(parts) => if exists|i: int| read_at(text, cols, choosing, true, parts@, i) {
+            Some(parts@[choose|i: int| read_at(text, cols, choosing, true, parts@, i)])
         } else {
             None
         },
-        Says::Any(parts) => if exists|i: int| only_read(text, cols, choosing, false, parts@, i) {
-            Some(parts@[choose|i: int| only_read(text, cols, choosing, false, parts@, i)])
+        Says::Any(parts) => if exists|i: int| read_at(text, cols, choosing, false, parts@, i) {
+            Some(parts@[choose|i: int| read_at(text, cols, choosing, false, parts@, i)])
         } else {
             None
         },
@@ -801,22 +887,22 @@ pub(super) open spec fn seen_read(
     decreases of,
 {
     match of.says {
-        Says::All(parts) => if exists|i: int| only_read(text, cols, choosing, true, parts@, i) {
+        Says::All(parts) => if exists|i: int| read_at(text, cols, choosing, true, parts@, i) {
             seen_read(
                 text,
                 cols,
                 choosing,
-                parts@[choose|i: int| only_read(text, cols, choosing, true, parts@, i)],
+                parts@[choose|i: int| read_at(text, cols, choosing, true, parts@, i)],
             )
         } else {
             of
         },
-        Says::Any(parts) => if exists|i: int| only_read(text, cols, choosing, false, parts@, i) {
+        Says::Any(parts) => if exists|i: int| read_at(text, cols, choosing, false, parts@, i) {
             seen_read(
                 text,
                 cols,
                 choosing,
-                parts@[choose|i: int| only_read(text, cols, choosing, false, parts@, i)],
+                parts@[choose|i: int| read_at(text, cols, choosing, false, parts@, i)],
             )
         } else {
             of
