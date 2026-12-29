@@ -4,9 +4,7 @@
 //! its arguments, and what `other`, the box of the call, is worth where
 //! `meaning` says nothing. The others are proved over terms that have values.
 use opentide_core::ByteSpan;
-#[cfg(verus_keep_ghost)]
-use opentide_cql::reading::Arg;
-use opentide_cql::reading::{Call, Given, Kind};
+use opentide_cql::reading::{Arg, Call, Given, Kind};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::digest::hash;
 #[cfg(verus_keep_ghost)]
@@ -57,16 +55,18 @@ use super::given::{Named, listed, named, places};
 #[cfg(verus_keep_ghost)]
 use super::given::{lemma_argument, lemma_items};
 #[cfg(verus_keep_ghost)]
-use super::meaning::texts::{cased_of, digest_of, hash_given, lower_given};
+use super::meaning::texts::{cased_of, digest_of, hash_given, java_cased, lower_given};
 #[cfg(verus_keep_ghost)]
 use super::meaning::values::{
-    concat_given, concat_of, first_of, get_field_given, text_or_empty, texts_of,
+    all_items, concat_given, concat_of, first_of, get_field_given, has_alnum, separator,
+    text_or_empty, texts_of,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Asked, args_of, argument, field, open_name, other};
 #[cfg(verus_keep_ghost)]
 use super::seen::{lemma_field_seen, lemma_seen, one_string};
 use super::{Columns, Lowerer};
+use opentide_mir::spelled::characters;
 
 #[cfg(verus_keep_ghost)]
 use first::{lemma_coalesce_worth, lemma_first_string};
@@ -77,6 +77,7 @@ use made::{
 };
 
 mod first;
+mod java;
 mod made;
 
 /// Says the letters of some words.
@@ -160,6 +161,84 @@ pub(super) fn coalesced(terms: Vec<Term>, skip: bool) -> Term {
         }
     }
     r
+}
+
+/// Whether a text has a letter of A to Z or a digit.
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus has no specification of `RangeInclusive::contains`"
+)]
+#[verus_spec(r => ensures r == has_alnum(text@))]
+fn has_letter_or_digit(text: &str) -> bool {
+    let letters = characters(text);
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= letters@.len(),
+            letters@ == text@,
+            forall|j: int| 0 <= j < i ==> !(('a' <= #[trigger] letters@[j] <= 'z') || ('A' <= letters@[j] <= 'Z') || ('0' <= letters@[j] <= '9')),
+        decreases letters@.len() - i,
+    ))]
+    while i < letters.len() {
+        let c = letters[i];
+        if ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') || ('0' <= c && c <= '9') {
+            proof! { reveal(has_alnum); }
+            return true;
+        }
+        i += 1;
+    }
+    proof! { reveal(has_alnum); }
+    false
+}
+
+/// Whether an argument is a quoted text with no letter and no digit, as `"/"`.
+#[verus_spec(r => ensures r == separator(*arg))]
+fn is_separator(arg: &Arg) -> bool {
+    match &arg.is {
+        Given::Expr(expr) => match &expr.is {
+            Kind::Text(text) => !has_letter_or_digit(text),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// Whether an item of the `field` parameter is such a text.
+#[verus_spec(r =>
+    ensures
+        r == exists|i: int| 0 <= i < all_items(args_of(*call), "field"@).len() && separator(#[trigger] all_items(args_of(*call), "field"@)[i]),
+)]
+fn has_separator(call: &Call) -> bool {
+    let items = call.every("field");
+    proof! { lemma_items(call.args@, "field"@); }
+    proof_decl! { let ghost of = all_items(args_of(*call), "field"@); }
+    proof! {
+        assert(items@.map_values(|a: &Arg| *a) == of);
+        assert(items@.len() == of.len());
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            of == all_items(args_of(*call), "field"@),
+            i <= items@.len(),
+            items@.map_values(|a: &Arg| *a) == of,
+            items@.len() == of.len(),
+            forall|j: int| 0 <= j < i ==> !separator(#[trigger] of[j]),
+        decreases items@.len() - i,
+    ))]
+    while i < items.len() {
+        proof! { assert(of[i as int] == *items@[i as int]); }
+        let hit = is_separator(items[i]);
+        if hit {
+            proof! {
+                assert(separator(of[i as int]));
+                assert(all_items(args_of(*call), "field"@)[i as int] == of[i as int]);
+            }
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 #[verus_verify]
@@ -287,7 +366,13 @@ impl Lowerer<'_> {
         };
         let read = self.read(&name, cols, written).0;
         proof_decl! { let ghost tested = read; }
+        // A text that Java cases otherwise is the vendor's.
+        let java = self.cased_otherwise(&read, up, call.at);
+        let missed = boxed.again();
         let made = self.cased_term(read, up);
+        let made = term(&self.s, made, call.at);
+        proof_decl! { let ghost (when, so, no) = (java, missed, made); }
+        let made = chosen_if(java, missed, made);
         let made = term(&self.s, made, call.at);
         proof_decl! { let ghost (built, other_box) = (made, boxed); }
         let r = self.hedged(made, hedged, boxed, cols, call.at);
@@ -299,27 +384,30 @@ impl Lowerer<'_> {
                 if !(hedged && other(q, "parameter_default"@)) {
                     lemma_seen(self.place(*cols), q, w, s);
                     lemma_field_seen(self.place(*cols), q, w, s, name@);
-                    let v = cased_of(q, up, field(q, name@));
-                    assert(worth(w, tested, s, field(q, name@)));
-                    assert(worth(w, built, s, v));
+                    let f = field(q, name@);
+                    let v = cased_of(q, up, f);
+                    assert(worth(w, tested, s, f));
+                    assert(worth(w, no, s, v));
+                    assert(worth(w, so, s, v0));
+                    assert(true_when(w, when, s, as_text(f) matches Some(t) && !java_cased(up, t)));
+                    assert(worth(w, built, s, if (as_text(f) matches Some(t) && !java_cased(up, t)) { v0 } else { v }));
                 }
             }
         }
         r
     }
 
-    /// `getField()`: the column that a quoted text names, and whether it holds a
-    /// number.
+    /// `getField()`: the column that a quoted text names.
     #[verus_spec(r =>
         ensures
             forall|q: Asked, w: World, s: Scope, v0: Value|
                 #![trigger self.place(*cols).sees(q, w, s), worth(w, boxed, s, v0)]
-                self.place(*cols).sees(q, w, s) && worth(w, boxed, s, v0) ==> worth(w, r.0, s,
+                self.place(*cols).sees(q, w, s) && worth(w, boxed, s, v0) ==> worth(w, r, s,
                     match get_field_given(q, args_of(*call)) { Some(v) => v, None => v0 }),
             forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==>
                 (get_field_given(q, args_of(*call)) matches Some(v) ==> one_string(v)),
     )]
-    pub(super) fn get_field(&self, call: &Call, cols: &Columns, boxed: Term) -> (Term, bool) {
+    pub(super) fn get_field(&self, call: &Call, cols: &Columns, boxed: Term) -> Term {
         proof! { lemma_argument(call.args@, "source"@); }
         let written = match call.get("source") {
             Some(source) => match &source.is {
@@ -332,9 +420,9 @@ impl Lowerer<'_> {
             None => None,
         };
         let Some(name) = written else {
-            return (boxed, false);
+            return boxed;
         };
-        let r = self.read(name, cols, call.at);
+        let r = self.read(name, cols, call.at).0;
         proof! {
             assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) implies
                 (get_field_given(q, args_of(*call)) matches Some(v) ==> one_string(v)) by {
@@ -415,7 +503,22 @@ impl Lowerer<'_> {
         let made = first.with("algorithm", algorithm);
         proof_decl! { let ghost hashed = made; }
         let made = term(&self.s, made, call.at);
-        proof_decl! { let ghost (built, other_box) = (made, boxed); }
+        proof_decl! { let ghost digested = made; }
+        // The digest of one field that is missing is the vendor's: the pages say what a
+        // missing field is only "when providing more than one field".
+        proof_decl! { let ghost other_box = boxed; }
+        let made = if names.len() == 1 {
+            let at_places = places(call, "field");
+            let place = if at_places.is_empty() {
+                call.at
+            } else {
+                at_places[0]
+            };
+            self.one_missing(&names[0], place, cols, made, &boxed, call.at)
+        } else {
+            made
+        };
+        proof_decl! { let ghost built = made; }
         let r = self.hedged(made, hedged, boxed, cols, call.at);
         proof! {
             assert forall|q: Asked, w: World, s: Scope, v0: Value|
@@ -426,10 +529,50 @@ impl Lowerer<'_> {
                     let text = run(fields_of(q, names@));
                     let v = Value::Str(hash(of, text));
                     lemma_hash_worth(before, hashed, given, algorithm@, of, w, s, text);
-                    assert(worth(w, built, s, v));
+                    assert(worth(w, digested, s, v));
                     assert(names@.map_values(|n: String| field(q, n@)) == fields_of(q, names@));
-                    assert(hash_given(q, call.name@, args_of(*call)) == Some(v));
+                    if names@.len() == 1 {
+                        assert(fields_of(q, names@)[0] == field(q, names@[0]@));
+                    }
+                    assert(hash_given(q, call.name@, args_of(*call)) == if names@.len() == 1 && !there(fields_of(q, names@)[0]) { None } else { Some(v) });
                 }
+            }
+        }
+        r
+    }
+
+    /// The digest, or the vendor's value where the one field is missing.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope, v: Value, v0: Value|
+                #![trigger self.place(*cols).sees(q, w, s), worth(w, digest, s, v), worth(w, *boxed, s, v0)]
+                self.place(*cols).sees(q, w, s) && worth(w, digest, s, v) && worth(w, *boxed, s, v0) ==> worth(w, r, s,
+                    if there(field(q, name@)) { v } else { v0 }),
+    )]
+    fn one_missing(
+        &self,
+        name: &str,
+        place: ByteSpan,
+        cols: &Columns,
+        digest: Term,
+        boxed: &Term,
+        at: ByteSpan,
+    ) -> Term {
+        let read = self.read(name, cols, place).0;
+        proof_decl! { let ghost tested = read; }
+        let test = present(&self.s, read, at);
+        let missed = boxed.again();
+        proof_decl! { let ghost (when, so, no) = (test, digest, missed); }
+        let chosen = chosen_if(test, digest, missed);
+        let r = term(&self.s, chosen, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope, v: Value, v0: Value|
+                #![trigger self.place(*cols).sees(q, w, s), worth(w, so, s, v), worth(w, *boxed, s, v0)]
+                self.place(*cols).sees(q, w, s) && worth(w, so, s, v) && worth(w, *boxed, s, v0) implies worth(w, r, s,
+                    if there(field(q, name@)) { v } else { v0 }) by {
+                assert(worth(w, tested, s, field(q, name@)));
+                assert(true_when(w, when, s, there(field(q, name@))));
+                assert(worth(w, no, s, v0));
             }
         }
         r
@@ -446,6 +589,11 @@ impl Lowerer<'_> {
             forall|q: Asked| #[trigger] concat_given(q, args_of(*call)) matches Some(v) ==> v is Str || v is Missing,
     )]
     pub(super) fn concatenated(&self, call: &Call, cols: &Columns, boxed: Term) -> Term {
+        // `concat([field1,"/",field2])` "will raise an error": an item with no letter and no
+        // digit is the vendor's, as no page tells it from a field.
+        if has_separator(call) {
+            return boxed;
+        }
         let Some((names, hedged)) = listed(call, "field") else {
             return boxed;
         };
