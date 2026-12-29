@@ -174,6 +174,16 @@ pub(super) open spec fn is_bound_of(l: Lowering, source: Source, written: Text) 
         && stage.window is Some
 }
 
+/// Whether an input is one that a row of `ctx` reads: under `Below(one)` the row
+/// is that of the one input, whose columns have no prefix, so no other input has
+/// a column in it.
+pub(super) open spec fn here(ctx: Ctx, input: int) -> bool {
+    match ctx {
+        Ctx::Below(one) => input == one as int,
+        _ => true,
+    }
+}
+
 /// What a path is worth in a column that is read as `steps` say: the list of
 /// its repeated field where the column is the whole list, else its value.
 pub(super) open spec fn path_value(q: Asked, path: Path, all: bool, steps: Seq<Said>) -> Value {
@@ -237,8 +247,9 @@ pub(super) open spec fn path_fits(
         Some((i, steps)) => {
             let source = l.inputs@[i].source;
             let name = read_name(steps, all);
-            !(source is Stage) && !(names_itself(source) && own_name(written_as(steps)) is Some)
-                && has(l.inputs@[i], name) ==> gives(
+            here(ctx, i) && !(source is Stage) && !(names_itself(source) && own_name(
+                written_as(steps),
+            ) is Some) && has(l.inputs@[i], name) ==> gives(
                 w,
                 read_term(l, i, name, ctx),
                 at,
@@ -263,7 +274,11 @@ pub(super) open spec fn stage_fits(
         Some((i, steps)) => {
             let source = l.inputs@[i].source;
             let name = written_as(steps);
-            source is Stage && has(l.inputs@[i], name) ==> if is_bound_of(l, source, name) {
+            here(ctx, i) && source is Stage && has(l.inputs@[i], name) ==> if is_bound_of(
+                l,
+                source,
+                name,
+            ) {
                 exists|time: int| #[trigger]
                     gives(w, read_term(l, i, name, ctx), at, Value::Time(time)) && field_value(
                         q,
@@ -292,12 +307,8 @@ pub(super) open spec fn fits_stages(l: Lowering, ctx: Ctx, q: Asked, w: World, a
 pub(super) open spec fn fits_tables(l: Lowering, ctx: Ctx, q: Asked, w: World, at: Scope) -> bool {
     forall|table: Text, name: Text|
         #![trigger column_value(q, table, name)]
-        input_of(l, "%"@ + table) matches Some(i) ==> has(l.inputs@[i], name) ==> gives(
-            w,
-            read_term(l, i, name, ctx),
-            at,
-            column_value(q, table, name),
-        )
+        input_of(l, "%"@ + table) matches Some(i) ==> here(ctx, i) ==> has(l.inputs@[i], name)
+            ==> gives(w, read_term(l, i, name, ctx), at, column_value(q, table, name))
 }
 
 /// Whether a source's rows have the module's `$id` and `$time`.
@@ -310,8 +321,8 @@ pub(super) open spec fn has_own(source: Source) -> bool {
 pub(super) open spec fn fits_own(l: Lowering, ctx: Ctx, q: Asked, w: World, at: Scope) -> bool {
     forall|i: int, name: Text|
         #![trigger read_term(l, i, name, ctx)]
-        0 <= i < l.inputs@.len() && has_own(l.inputs@[i].source) && (name == "$id"@ || name
-            == "$time"@) ==> gives(
+        0 <= i < l.inputs@.len() && here(ctx, i) && has_own(l.inputs@[i].source) && (name == "$id"@
+            || name == "$time"@) ==> gives(
             w,
             read_term(l, i, name, ctx),
             at,
@@ -511,7 +522,7 @@ pub(super) proof fn lemma_fits_fewer(
     assert(fits_tables(was, ctx, q, w, at)) by {
         assert forall|table: Text, name: Text|
             #![trigger column_value(q, table, name)]
-            input_of(was, "%"@ + table) is Some && has(
+            input_of(was, "%"@ + table) is Some && here(ctx, input_of(was, "%"@ + table)->0) && has(
                 was.inputs@[input_of(was, "%"@ + table)->0],
                 name,
             ) implies gives(
@@ -529,8 +540,8 @@ pub(super) proof fn lemma_fits_fewer(
     assert(fits_own(was, ctx, q, w, at)) by {
         assert forall|i: int, name: Text|
             #![trigger read_term(was, i, name, ctx)]
-            0 <= i < was.inputs@.len() && has_own(was.inputs@[i].source) && (name == "$id"@ || name
-                == "$time"@) implies gives(
+            0 <= i < was.inputs@.len() && here(ctx, i) && has_own(was.inputs@[i].source) && (name
+                == "$id"@ || name == "$time"@) implies gives(
             w,
             read_term(was, i, name, ctx),
             at,
@@ -841,6 +852,66 @@ pub(super) proof fn lemma_one_column_one_value(
     assert(root_of(of.from, rs) == d);
     lemma_value_under(q, p);
     lemma_value_under(q, r);
+}
+
+/// Whether each input is shown under a name of its own and with no dot, which is
+/// how a column of one input is told from that of another above a join.
+pub(super) open spec fn shown_apart(l: Lowering) -> bool {
+    &&& forall|i: int, j: int|
+        0 <= i < l.inputs@.len() && 0 <= j < l.inputs@.len() && i != j ==> (
+        #[trigger] l.inputs@[i]).shown@ != (#[trigger] l.inputs@[j]).shown@
+    &&& forall|i: int, k: int|
+        0 <= i < l.inputs@.len() && 0 <= k < l.inputs@[i].shown@.len() ==> (
+        #[trigger] l.inputs@[i].shown@[k]) != '.'
+}
+
+/// Two columns that the row of one place reads, of inputs it reads and by names
+/// that are none of a placeholder's, are one only where they are of one input
+/// and one name: under `Below` there is one input, and elsewhere the name of an
+/// input before the first dot is its own. So the values that `fits` asks of two
+/// columns never ask two of one.
+pub(super) proof fn lemma_read_terms_apart(l: Lowering, ctx: Ctx, i: int, j: int, n: Text, m: Text)
+    requires
+        shown_apart(l),
+        0 <= i < l.inputs@.len(),
+        0 <= j < l.inputs@.len(),
+        here(ctx, i),
+        here(ctx, j),
+        !"$ph."@.is_prefix_of(n),
+        !"$ph."@.is_prefix_of(m),
+        read_term(l, i, n, ctx) == read_term(l, j, m, ctx),
+    ensures
+        i == j,
+        n == m,
+{
+    if !(ctx is Below) && l.inputs@.len() > 1 {
+        let si = l.inputs@[i].shown@;
+        let sj = l.inputs@[j].shown@;
+        reveal_strlit(".");
+        let dot = "."@;
+        assert(dot.len() == 1 && dot[0] == '.');
+        let a = si + dot + n;
+        let b = sj + dot + m;
+        assert(a == b);
+        assert(a =~= si + (dot + n));
+        assert(b =~= sj + (dot + m));
+        if si.len() < sj.len() {
+            assert(a[si.len() as int] == dot[0]);
+            assert(b[si.len() as int] == sj[si.len() as int]);
+            assert(sj[si.len() as int] != '.');
+        }
+        if sj.len() < si.len() {
+            assert(b[sj.len() as int] == dot[0]);
+            assert(a[sj.len() as int] == si[sj.len() as int]);
+            assert(si[sj.len() as int] != '.');
+        }
+        assert(si.len() == sj.len());
+        assert(si =~= a.subrange(0, si.len() as int));
+        assert(sj =~= b.subrange(0, sj.len() as int));
+        assert(si == sj);
+        assert(n =~= a.skip((si.len() + 1) as int));
+        assert(m =~= b.skip((sj.len() + 1) as int));
+    }
 }
 
 } // verus!

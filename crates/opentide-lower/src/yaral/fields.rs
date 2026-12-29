@@ -183,6 +183,7 @@ pub(super) fn root_in<'r>(source: &Source, raw: &'r [Raw]) -> (Root, &'r [Raw]) 
     ensures
         all_said(r.steps@) == walked(meant(root), raw@).steps,
         r.list == ends_repeated(all_said(r.steps@)),
+        r.open@.len() == r.steps@.len(),
 )]
 pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
     let mut current = start_at(root);
@@ -197,11 +198,15 @@ pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
             i <= raw@.len(),
             message_of(current) == walked(meant(root), raw@.take(i as int)).at,
             all_said(steps@) == walked(meant(root), raw@.take(i as int)).steps,
+            open@.len() == steps@.len(),
         decreases raw@.len() - i,
     ))]
     while i < raw.len() {
         proof_decl! { let ghost before = all_said(steps@); }
-        proof! { assert(raw@.take(i + 1).drop_last() =~= raw@.take(i as int)); }
+        proof! {
+            assert(raw@.take(i + 1).drop_last() =~= raw@.take(i as int));
+            assert(all_said(steps@).len() == steps@.len());
+        }
         match &raw[i] {
             Raw::Name(name) => {
                 mapped = false;
@@ -243,6 +248,7 @@ pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
                 open.push(false);
             }
         }
+        proof! { assert(all_said(steps@).len() == steps@.len()); }
         i += 1;
     }
     proof! { assert(raw@.take(i as int) =~= raw@); }
@@ -1097,5 +1103,53 @@ impl Input {
     /// several rows.
     pub(super) fn unnests(&self) -> bool {
         self.depths.iter().any(|(_, lists)| !lists.is_empty())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use opentide_core::ByteSpan;
+
+    use super::{Input, Raw, Root, Source, walk};
+    use crate::yaral::profile;
+
+    /// What `Input::read` makes of a path of the event's fields, read whole.
+    fn read_whole(names: &[&str]) -> (Input, String) {
+        let raw: Vec<Raw> = names.iter().map(|n| Raw::Name((*n).to_owned())).collect();
+        let path = walk(Root::Event, &raw);
+        let at = ByteSpan::new(0, 0);
+        let mut input = Input::new("e", Source::Events, at);
+        let name = input.read(profile().unwrap(), &path, true, at);
+        (input, name)
+    }
+
+    /// Read whole, a repeated field with a field behind it is still unnested, as
+    /// it is where it is read as one of its elements: only the last field of a
+    /// path is kept as the list it is. (`about` is repeated, `hostname` is not.)
+    #[test]
+    fn a_repeated_field_behind_which_a_path_goes_on_is_unnested_when_read_whole() {
+        let (input, name) = read_whole(&["about", "hostname"]);
+        assert!(input.unnests());
+        assert_eq!(name, "about.hostname");
+        assert_eq!(input.depths.len(), 2);
+        assert_eq!(input.depths[0].1.len(), 1);
+        assert_eq!(input.depths[0].1[0].0, "about");
+    }
+
+    /// The last repeated field is the list read whole: it is not unnested, and
+    /// the one above it is. (`intermediary` and its `ip` are both repeated.)
+    #[test]
+    fn the_last_field_of_a_path_that_is_repeated_is_kept_as_a_list() {
+        let (input, name) = read_whole(&["principal", "ip"]);
+        assert!(!input.unnests());
+        assert_eq!(name, "principal.ip");
+        let (input, name) = read_whole(&["intermediary", "ip"]);
+        let unnested: Vec<&str> = input
+            .depths
+            .iter()
+            .flat_map(|(_, lists)| lists.iter().map(|(list, _)| list.as_str()))
+            .collect();
+        assert_eq!(unnested, ["intermediary"]);
+        assert_eq!(name, "intermediary.ip");
     }
 }
