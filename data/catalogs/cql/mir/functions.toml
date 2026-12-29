@@ -250,7 +250,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-communi
 [[row]]
 of = "function"
 names = ["concat"]
-code = "the fields joined: a missing one adds nothing, and with none there is no value; a box where one is no field, or a quoted item has no letter and no digit (the page says `concat([field1,\"/\",field2])` raises an error)"
+code = "the fields joined: a missing one adds nothing, and with none there is no value; a box where one is no field, or a quoted item is no path of syntax-array's grammar (identifiers joined by `.` and `[n]`): the page says `concat([field1,\"/\",field2])` \"will not work\" and `concat([dirname,\"/\",filename])` \"will raise an error\""
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-concat.html"
 
