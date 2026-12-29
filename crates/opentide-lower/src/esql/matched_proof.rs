@@ -3,13 +3,13 @@
 #[cfg(verus_keep_ghost)]
 use super::coded::{lemma_full_text, lemma_match_shape};
 #[cfg(verus_keep_ghost)]
-use super::fits::{
-    calls, cols_of, covered, everywhere, fits, gives_call, gives_expr, steady, typed,
-};
-#[cfg(verus_keep_ghost)]
 use super::expr::{Lower, Stands};
 #[cfg(verus_keep_ghost)]
 use super::expr_proof::lemma_as_value;
+#[cfg(verus_keep_ghost)]
+use super::fits::{
+    calls, cols_of, covered, everywhere, fits, gives_call, gives_expr, steady, typed,
+};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
 #[cfg(verus_keep_ghost)]
