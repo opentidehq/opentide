@@ -15,7 +15,7 @@
 //! holds a proof is in the part of its top-level module.
 //!
 //! A part's work and time are those of its modules, and its budget (`tests/bench/verus.toml`) is
-//! under the name [`unit`] gives: `opentide-lower:1`. A run of the whole crate is held to the sum of
+//! under the name [`unit()`] gives: `opentide-lower:1`. A run of the whole crate is held to the sum of
 //! its parts' budgets ([`crate::budgets::budget_of`]).
 
 use crate::Pin;
