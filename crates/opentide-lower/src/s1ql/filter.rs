@@ -79,6 +79,7 @@ proof fn lemma_fits_element(
 }
 
 /// The first elements, as the function makes each.
+#[verifier::spinoff_prover]
 proof fn lemma_made_of_each(
     q: Asked,
     all: Seq<Value>,
@@ -121,6 +122,7 @@ proof fn lemma_made_of_each(
 }
 
 /// The first elements, as the condition holds for each.
+#[verifier::spinoff_prover]
 proof fn lemma_said_of_each(
     q: Asked,
     all: Seq<Value>,
