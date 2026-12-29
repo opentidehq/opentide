@@ -90,7 +90,7 @@ fn unit(of: &str) -> Option<Unit> {
     ensures
         r@ == of@,
 )]
-fn characters(of: &str) -> Vec<char> {
+pub(super) fn characters(of: &str) -> Vec<char> {
     let mut out = Vec::new();
     #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
         invariant
@@ -640,7 +640,7 @@ impl Lowering<'_> {
         r <==> forall|i: int|
             from <= i < of@.len() ==> vstd::std_specs::char::is_ascii_digit(#[trigger] of@[i]),
 )]
-fn digits_from(of: &[char], from: usize) -> bool {
+pub(super) fn digits_from(of: &[char], from: usize) -> bool {
     let mut i = from;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant

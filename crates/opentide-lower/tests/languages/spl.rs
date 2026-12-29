@@ -398,8 +398,8 @@ fn a_window_within_a_condition_is_of_that_search_alone() {
     assert_eq!(text.matches("\"box\":\"latest\"").count(), 1, "{text}");
 }
 
-/// A subsearch whose columns are not all known may set the window too (measured), so one that is
-/// written beside it is a box. One that returns other fields leaves it.
+/// A subsearch whose columns are not all known may set the window too (measured, also with no
+/// term written beside it), so the window is a box. One that returns other fields leaves it.
 #[test]
 fn a_window_that_a_subsearch_may_replace_is_a_box() {
     let boxed = |query: &str| {
@@ -417,14 +417,53 @@ fn a_window_that_a_subsearch_may_replace_is_a_box() {
     ] {
         let query = format!("index=a earliest=-1h [ {inner} ]");
         assert!(boxed(&query), "{query}");
+        let alone = format!("index=a [ {inner} ]");
+        assert!(boxed(&alone), "{alone}");
     }
+    assert!(boxed("index=a [ search index=b | return $x ]"));
     for query in [
         "index=a earliest=-1h [ search index=b | return 5 src ]",
         "index=a earliest=-1h [ search index=b | return src, dest ]",
         "index=a earliest=-1h [ search index=b | table src ]",
-        "index=a [ search index=b | return $x ]",
+        "index=a [ search index=b | return 5 src ]",
     ] {
         assert!(!boxed(query), "{query}");
+    }
+}
+
+/// Splunk refuses a whole number with white space behind it (`Invalid value "1 " for time term
+/// 'earliest'`), and reads other values with white space behind as they are without (measured). So
+/// the first is asked of Splunk, and the others are read.
+#[test]
+fn a_whole_number_with_white_space_behind_is_no_time() {
+    let window = |query: &str| {
+        let lowered = lower(query, &Context::default()).unwrap();
+        assert!(lowered.gave_up.is_none(), "{query}");
+        let module: serde_json::Value = serde_json::from_str(&lowered.module.write()).unwrap();
+        let mut node = &module["plans"]["main"];
+        while node["node"] != "source" {
+            node = &node["input"];
+        }
+        node["window"].to_string()
+    };
+    for query in [
+        "index=a earliest=\"1 \"",
+        "index=a earliest=\"7 \"",
+        "index=a earliest=\"0 \"",
+        "index=a latest=\"0 \"",
+        "| tstats count where index=a earliest=\"1 \"",
+    ] {
+        let said = window(query);
+        assert!(said.contains("\"box\""), "{query}: {said}");
+    }
+    for query in [
+        "index=a earliest=\"1\"",
+        "index=a earliest=\"-1h \"",
+        "index=a earliest=\"-3600 \"",
+        "index=a latest=\"now \"",
+    ] {
+        let said = window(query);
+        assert!(!said.contains("\"box\""), "{query}: {said}");
     }
 }
 

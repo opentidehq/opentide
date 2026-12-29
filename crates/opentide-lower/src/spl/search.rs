@@ -31,7 +31,7 @@ use super::words::within;
 use super::words::{lemma_macro_tells, macro_so};
 use super::words::{spoken, unquote};
 use crate::form::{
-    Agg, Aggregate, Argument, Boxed, Choice, From as Who, Keys, Limit, Op, Order, Predicate, Reach,
+    Agg, Aggregate, Argument, Boxed, Choice, From as Who, Keys, Limit, Op, Order, Predicate,
     Term, Why,
 };
 #[cfg(verus_keep_ghost)]
@@ -49,14 +49,21 @@ use opentide_semantics::meaning::World;
 use opentide_semantics::value::Value as Held;
 use vstd::prelude::*;
 
-/// Whether a term of the window says from when events were indexed, or until when. `None` for
-/// another one.
-// unproved(pending #5244)
-fn arrival(of: &When) -> Option<bool> {
-    match of.word.as_str() {
-        "_index_earliest" => Some(true),
-        "_index_latest" => Some(false),
-        _ => None,
+/// Whether a term of the window says from when events were indexed (`Some(true)`), or until
+/// when (`Some(false)`): `_index_earliest` and `_index_latest`, which set no window of `_time`.
+/// `None` for another one.
+#[verus_spec(r =>
+    ensures
+        r is Some <==> terms::by_index(of.word@),
+        r == Some(true) <==> of.word@ == "_index_earliest"@,
+)]
+pub(super) fn arrival(of: &When) -> Option<bool> {
+    if of.word.as_str() == "_index_earliest" {
+        Some(true)
+    } else if of.word.as_str() == "_index_latest" {
+        Some(false)
+    } else {
+        None
     }
 }
 
@@ -77,79 +84,6 @@ fn returns_fields(of: &Pipeline) -> bool {
     })
 }
 
-impl Lowering<'_> {
-    /// The events in the window that `earliest=` and `latest=` set, for `search` or `tstats`, once
-    /// the other terms are read.
-    // unproved(pending #5244)
-    pub(super) fn window(&mut self, table: Table, times: &[When], tstats: bool) -> Table {
-        let inside: Vec<String> = std::mem::take(&mut self.timed)
-            .into_iter()
-            .filter(|(_, sure)| *sure || !times.is_empty())
-            .map(|(text, _)| text)
-            .collect();
-        let (indexed, times): (Vec<&When>, Vec<&When>) =
-            times.iter().partition(|t| t.word.starts_with("_index_"));
-        // Of several with one word, the value that is greatest as a text counts, and for `tstats`
-        // the last one (measured).
-        let counts = |word: &str| {
-            if tstats {
-                return times.iter().rfind(|t| t.word == word).copied();
-            }
-            let same = times.iter().filter(|t| t.word == word);
-            same.max_by(|a, b| a.value.cmp(&b.value)).copied()
-        };
-        let known = |t: &&When| matches!(t.word.as_str(), "earliest" | "latest");
-        let (from, to) = if inside.is_empty() && times.iter().all(known) {
-            let mut end = |word| counts(word).map(|t| self.end(t));
-            (end("earliest"), end("latest"))
-        } else {
-            // What the others set, and those within the condition, and what they leave of these two,
-            // only Splunk can say.
-            let end = |name| Some(Self::unsaid(name, &times, &inside));
-            (end("earliest"), end("latest"))
-        };
-        let between = |from: Option<Term>, to: Option<Term>| {
-            let from = from.unwrap_or_else(|| Term::edge(true));
-            Reach::Between(from, to.unwrap_or_else(Term::now))
-        };
-        if let [one] = indexed.as_slice()
-            && times.is_empty()
-            && inside.is_empty()
-            && let Some(starts) = arrival(one)
-        {
-            let at = Some(self.end(one));
-            let reach = if starts {
-                between(at, None)
-            } else {
-                between(None, at)
-            };
-            let by = crate::words::Clock::Arrived;
-            return table.with(|plan| plan.window_of(reach).clock(by));
-        }
-        let table = if from.is_some() || to.is_some() {
-            table.with(|plan| plan.window_of(between(from, to)))
-        } else {
-            table
-        };
-        // Those of the time an event was indexed hold beside it, each of them (measured).
-        let mut all = Vec::new();
-        for one in indexed {
-            let test = match arrival(one) {
-                Some(starts) => {
-                    let op = if starts { Op::Ge } else { Op::Lt };
-                    is(table.read("_indextime"), op, self.end(one))
-                }
-                None => self.unread(&format!("{}{}", one.word, one.value), &one.at),
-            };
-            all.push(test.at(one.at.span, &one.at.via));
-        }
-        if all.is_empty() {
-            return table;
-        }
-        table.with(|plan| plan.filter(Predicate::all(all)))
-    }
-}
-
 #[verus_verify]
 impl Lowering<'_> {
     /// The time that a term of the window gives, or the box that asks Splunk for it.
@@ -164,7 +98,7 @@ impl Lowering<'_> {
                     terms::end_of(on, of.word@, of.value@),
                 ),
     )]
-    fn end(&mut self, of: &When) -> Term {
+    pub(super) fn end(&mut self, of: &When) -> Term {
         proof_decl! { let ghost me = *self; }
         let read = self.moment(&of.value);
         proof_decl! { let ghost moved = read; }
@@ -211,7 +145,7 @@ impl Lowering<'_> {
                     asked_word(w, name@, by@[0].value@),
                 ),
     )]
-    fn unsaid(name: &str, by: &[&When], inside: &[String]) -> Term {
+    pub(super) fn unsaid(name: &str, by: &[&When], inside: &[String]) -> Term {
         let mut args: Vec<Argument> = Vec::new();
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
