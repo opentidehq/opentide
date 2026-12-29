@@ -4,9 +4,12 @@
 //! The rows are `data/catalogs/cql/mir/functions.toml`; a page is
 //! `functions-<name>.html` of LogScale's. Each function `x` has `x_given`, which
 //! binds its arguments and is `None` where they have no meaning of their own:
-//! then the call is a box, the vendor's answer, "asked by its name and the
-//! values of its arguments" ([`vendors_value`]). What `x_given` computes from
-//! the values is `x_of`, or stands in `x_given` where it is one expression.
+//! then the call is a box, the vendor's answer, asked by its name, of the event
+//! and of the values of its arguments ([`vendors_value`]). What `x_given`
+//! computes from the values is `x_of`, or stands in `x_given` where it is one
+//! expression.
+#[cfg(verus_keep_ghost)]
+use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::{Arg, Call, Expr, Given, Kind};
 #[cfg(verus_keep_ghost)]
@@ -38,8 +41,8 @@ use super::times::{format_time_given, parse_timestamp_given, time_given, time_pa
 #[cfg(verus_keep_ghost)]
 use super::{
     Asked, DEPTH, ELEMENTS, Ty, arg_truth, arg_value, args_of, argument, array_name, column_of,
-    dialect, element, element_field, expr_arg, field, field_named, field_of, flag, items_of,
-    literal, literal_of, millis, module_flags, open_name, room, unsaid_value,
+    dialect, element, element_field, expr_arg, field, field_named, field_of, flag, form_args,
+    items_of, literal, literal_of, millis, module_flags, open_name, room, ticked, unsaid_value,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::{answer, there};
@@ -64,7 +67,7 @@ pub open spec fn call_value(q: Asked, call: Call, depth: nat) -> Value
         };
         match of {
             Some(v) => v,
-            None => vendors_value(q, name, args, depth),
+            None => vendors_value(q, name, args, call.at, depth),
         }
     }
 }
@@ -258,25 +261,15 @@ pub open spec fn has_parameter(name: Text, of: Text) -> bool {
     }
 }
 
-/// The parameters that may be given several times.
-pub open spec fn repeats(name: Text, of: Text) -> bool {
-    ||| name == "coalesce"@ && of == "expressions"@
-    ||| (name == "concat"@ || name == "format"@ || name == "crypto:md5"@ || name == "crypto:sha1"@
-        || name == "crypto:sha256"@) && of == "field"@
-    ||| (name == "bitfield:extractFlagsAsString"@ || name == "bitfield:extractFlagsAsArray"@) && of
-        == "flagNames"@
-}
-
-/// Whether each argument is of a parameter the function has, and none twice that
-/// is not a list.
+/// Whether each argument is of a parameter the function has, and none twice. No
+/// page says that a parameter may be given twice (function-operation-parameters
+/// is silent), so `crypto:md5(field=a, field=b)` is the vendor's, as `as` twice
+/// is; a list is written `field=[a, b]`.
 pub open spec fn takes(name: Text, args: Seq<(Text, Arg)>) -> bool {
     &&& forall|i: int|
         0 <= i < args.len() ==> (#[trigger] args[i]).0 == "as"@ || has_parameter(name, args[i].0)
     &&& forall|i: int, j: int|
-        0 <= i < j < args.len() && (#[trigger] args[i]).0 == (#[trigger] args[j]).0 ==> repeats(
-            name,
-            args[i].0,
-        )
+        0 <= i < j < args.len() ==> (#[trigger] args[i]).0 != (#[trigger] args[j]).0
 }
 
 /// Whether `as`, where there is one, is a name.
@@ -285,8 +278,8 @@ pub open spec fn named_as(q: Asked, args: Seq<(Text, Arg)>) -> bool {
 }
 
 /// The values of the arguments in the order written: what a box of a call is
-/// told, of a filter ([`super::boxed_call`]) and of a value
-/// ([`vendors_value`]).
+/// told beside what [`super::form_args`] tells it of the event and the call's
+/// text, of a filter ([`super::boxed_call`]) and of a value ([`vendors_value`]).
 ///
 /// An argument that is no value of its own is worth what [`arg_value`] says:
 /// `[…]` the list of its items' values; a bare word behind `name=` its own
@@ -312,12 +305,23 @@ pub open spec fn arg_values(q: Asked, args: Seq<(Text, Arg)>, depth: nat) -> Seq
     }
 }
 
-/// The vendor's answer for a call: asked by the function's name and the values
-/// of its arguments, as a filter's box is. One that fails gives none.
-pub open spec fn vendors_value(q: Asked, name: Text, args: Seq<(Text, Arg)>, depth: nat) -> Value
+/// The vendor's answer for a call: asked by the function's name, told the event
+/// and the call's text as a box of a form is ([`super::form_args`]), and the
+/// values of its arguments, as a filter's box is. An answer may so differ from
+/// one event to the next though the arguments' values do not: `getField(foo)`
+/// reads the field whose name `foo` holds, and `lower(field=x, locale="tr")`
+/// the field `x` (functions-getfield, functions-lower). One that fails gives
+/// none.
+pub open spec fn vendors_value(
+    q: Asked,
+    name: Text,
+    args: Seq<(Text, Arg)>,
+    at: ByteSpan,
+    depth: nat,
+) -> Value
     decreases room(depth), 1nat, 0nat,
 {
-    one(answer(q.env, name, arg_values(q, args, depth)))
+    one(answer(q.env, name, form_args(q, at) + arg_values(q, args, depth)))
 }
 
 /// The value of an argument that is an expression; none where the parameter is
@@ -528,11 +532,89 @@ pub open spec fn concat_of(values: Seq<Value>) -> Value {
     }
 }
 
-/// `concat()` (functions-concat): of fields.
+/// A character that may begin an identifier: "a sequence of alphanumerical
+/// characters that starts with a letter, an underscore (_), @, or #"
+/// (syntax-array). The letters are those of A to Z.
+pub open spec fn begins_name(c: char) -> bool {
+    ('a' <= c <= 'z') || ('A' <= c <= 'Z') || c == '_' || c == '@' || c == '#'
+}
+
+/// A character that may follow in an identifier: a letter, a digit or an
+/// underscore, which field names "can be unquoted if they contain only"
+/// (syntax-datatypes-detail-fieldname).
+pub open spec fn in_name(c: char) -> bool {
+    ('a' <= c <= 'z') || ('A' <= c <= 'Z') || ('0' <= c <= '9') || c == '_'
+}
+
+/// Whether the rest of a text, from `i` on, ends a path of syntax-array's
+/// grammar: "a valid array-prefix followed by a member operator and an
+/// identifier", or "followed by an array entry … an index surrounded by square
+/// brackets". `state` is what has just been read: 0 a `.` or nothing, so that an
+/// identifier is due; 1 a character of an identifier; 2 a `[`; 3 a digit of an
+/// index; 4 a `]`.
+pub open spec fn path_from(s: Text, i: nat, state: nat) -> bool
+    decreases s.len() - i,
+{
+    if i >= s.len() {
+        state == 1 || state == 4
+    } else {
+        let c = s[i as int];
+        let next: Option<nat> = if state == 0 {
+            if begins_name(c) {
+                Some(1)
+            } else {
+                None
+            }
+        } else if state == 1 && in_name(c) {
+            Some(1)
+        } else if (state == 1 || state == 4) && c == '.' {
+            Some(0)
+        } else if (state == 1 || state == 4) && c == '[' {
+            Some(2)
+        } else if (state == 2 || state == 3) && '0' <= c <= '9' {
+            Some(3)
+        } else if state == 3 && c == ']' {
+            Some(4)
+        } else {
+            None
+        };
+        match next {
+            Some(n) => path_from(s, i + 1, n),
+            None => false,
+        }
+    }
+}
+
+/// Whether a text is a field's path: identifiers joined by `.` and indices in
+/// brackets, as `in.others[1].d`.
+#[verifier::opaque]
+pub open spec fn field_path(s: Text) -> bool {
+    path_from(s, 0, 0)
+}
+
+/// Whether an item is a quoted text that is no field's path, such as `"/"`,
+/// `"http://"`, `" at "` or `"user name"`.
+pub open spec fn no_path(arg: Arg) -> bool {
+    arg.is matches Given::Expr(x) && (x.is matches Kind::Text(s) && !field_path(s@))
+}
+
+/// `concat()` (functions-concat): of fields. "The function is not capable of
+/// combining arbitrary strings, or concatenating strings and fields together":
+/// of `concat([field1,"/",field2], as=combined)` the page says "The following
+/// will not work", and of `concat([dirname,"/",filename],as=pathname)` "This
+/// will raise an error". Yet a quoted item of its worked examples is a field:
+/// `"in.a"`, `"in.b.c"`, `"in.others[1].d"`, `"x.key.others[0]"`, each a path
+/// of syntax-array's grammar. A quoted item is so read as a field where it is
+/// such a path ([`field_path`]), and is the vendor's where it is not.
 pub open spec fn concat_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<Value> {
-    match listed_fields(q, args, "field"@) {
-        Some(values) => Some(concat_of(values)),
-        None => None,
+    let of = all_items(args, "field"@);
+    if exists|i: int| 0 <= i < of.len() && no_path(#[trigger] of[i]) {
+        None
+    } else {
+        match listed_fields(q, args, "field"@) {
+            Some(values) => Some(concat_of(values)),
+            None => None,
+        }
     }
 }
 
@@ -726,12 +808,19 @@ pub open spec fn split_string_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<
 /// `getField()` (functions-getfield): "the column a literal names". "It takes
 /// expressions as input", so a bare `getField(a)` reads the field whose name
 /// `a` holds, not `a`; that and every other computed name has a box by the row,
-/// the vendor's answer here.
+/// the vendor's answer here. The page names fields as `"foo"`, `"time-in-ms"` and
+/// `"foo[3]"`, and says nothing of backticks: a name in backticks is the
+/// vendor's, as it is of every function that takes a field
+/// ([`super::plain_name`]).
 pub open spec fn get_field_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<Value> {
     match argument(args, "source"@) {
         Some(arg) => match arg.is {
             Given::Expr(x) => match x.is {
-                Kind::Text(s) => Some(field(q, s@)),
+                Kind::Text(s) => if ticked(s@) {
+                    None
+                } else {
+                    Some(field(q, s@))
+                },
                 _ => None,
             },
             _ => None,
@@ -889,6 +978,34 @@ proof fn fact_a_match_splits()
     assert(s.subrange(0, 1) =~= seq!['c']);
     assert(s.skip(2) =~= seq!['d']);
     assert(segments(s, found, 0) =~= seq![seq!['c'], seq!['d']]);
+}
+
+/// "concat of a text that is no path is the vendor's": `in.a`, `x.k[0]` and
+/// `@e[0]` are paths; `/`, `a/b`, ` at `, `a[]`, `1a` and nothing are not.
+proof fn fact_a_path_names_a_field()
+    ensures
+        field_path(seq!['i', 'n', '.', 'a']),
+        field_path(seq!['x', '.', 'k', '[', '0', ']']),
+        field_path(seq!['@', 'e', '[', '1', '2', ']']),
+        !field_path(seq!['/']),
+        !field_path(seq!['a', '/', 'b']),
+        !field_path(seq![' ', 'a', 't', ' ']),
+        !field_path(seq!['a', '[', ']']),
+        !field_path(seq!['1', 'a']),
+        !field_path(seq!['a', '.']),
+        !field_path(Seq::empty()),
+{
+    reveal(field_path);
+    reveal_with_fuel(path_from, 8);
+}
+
+/// "a parameter twice is the vendor's": `field=a, field=b` is no list.
+proof fn fact_a_parameter_twice_is_no_list(a: Arg, b: Arg)
+    ensures
+        !takes("crypto:md5"@, seq![("field"@, a), ("field"@, b)]),
+{
+    let args = seq![("field"@, a), ("field"@, b)];
+    assert(args[0].0 == args[1].0);
 }
 
 /// "getField": a bare name is not the name of the column, so the call is the
