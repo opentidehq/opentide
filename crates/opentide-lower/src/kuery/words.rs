@@ -24,9 +24,9 @@ use vstd::prelude::*;
 use super::boxed;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
-    self, a_word, beyond_ascii_alone, exactly, in_a_row, like_word, long_word, lowered_apart,
-    matched, middle, never_in_a_word, unlike_ascii_tokens, unlike_tokens, whole_word, worded,
-    words_of,
+    self, a_word, beyond_ascii_alone, exactly, in_a_row, like_word, long_word, matched, middle,
+    never_in_a_word, not_followed, too_long, unlike_ascii_tokens, unlike_tokens, whole_word,
+    worded, words_of,
 };
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -45,6 +45,7 @@ use crate::told::{
     lemma_word_op, one_meets, says_so, tells, true_when, worth,
 };
 use crate::words::{Case, Dialect, Span, Truth, WordPart};
+use opentide_mir::spelled;
 
 /// Whether a letter is another's in some case that the index keeps apart: it lowers
 /// a text letter by letter, which makes `ς` and `σ`, or `µ` and `μ`, two.
@@ -307,7 +308,21 @@ proof fn lemma_choose_two(
             admits(w.module, w.env) && #[trigger] worth(w, *of, at, v) ==> true_when(w, r, at, worded(w.env, w.module.tokenizers, v, text@, row)),
 )]
 pub fn found(of: &Term, text: &str, row: bool) -> Predicate {
-    let Some(words) = each_word(text) else {
+    let cut = each_word(text);
+    // A word longer than a token is cut into several by the analyzer.
+    let long = match &cut {
+        Some(all) => longer(all.as_slice()),
+        None => false,
+    };
+    proof! {
+        if long {
+            let all = cut->Some_0;
+            assert(views(all@) =~= all@.map_values(|word: String| word@));
+            assert(words_of(text@) matches Some(ws) && too_long(ws) && ws.len() > 0);
+        }
+    }
+    let words = if long { None } else { cut };
+    let Some(words) = words else {
         let name = if row { "match_phrase" } else { "match" };
         let (own, asked) = (of.again(), Term::text(text));
         proof_decl! { let ghost args = seq![own, asked]; }
@@ -325,6 +340,7 @@ pub fn found(of: &Term, text: &str, row: bool) -> Predicate {
         return r;
     };
     proof_decl! { let ghost all = words@.map_values(|word: String| word@); }
+    proof! { assert(!too_long(all)); }
     if words.is_empty() {
         let r = Predicate::literal(Truth::False);
         proof! {
@@ -392,6 +408,33 @@ pub fn found(of: &Term, text: &str, row: bool) -> Predicate {
     r
 }
 
+/// Whether one of some texts is longer than a token.
+#[verus_spec(r =>
+    ensures
+        r == too_long(views(of@)),
+)]
+fn longer(of: &[String]) -> bool {
+    let mut i = 0;
+    proof_decl! { let ghost all = views(of@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            all == views(of@),
+            forall|k: int| 0 <= k < i ==> (#[trigger] all[k]).len() <= 255,
+        decreases of.len() - i
+    ))]
+    while i < of.len() {
+        let s = spelled::characters(&of[i]);
+        proof! { assert(all[i as int] == of@[i as int]@); }
+        if s.len() > 255 {
+            proof! { assert(all[i as int].len() > 255); }
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 /// The texts of a pattern with a `*` between each two.
 #[verus_spec(r =>
     ensures
@@ -434,20 +477,18 @@ fn starred(pieces: &[String]) -> String {
 /// What `unlike_tokens` looks for.
 #[verus_spec(r =>
     ensures
-        r@ == lowered_apart() + "|"@ + long_word(),
+        r@ == not_followed() + "|"@ + long_word(),
 )]
 fn tokens_unlike() -> String {
     let mut out = String::new();
     out.push_str(
-        r"[\x{b5}\x{130}\x{17f}\x{345}\x{3c2}\x{3d0}-\x{3d1}\x{3d5}-\x{3d6}\x{3f0}-\x{3f1}\x{3f5}\x{13a0}-\x{13f5}\x{13f8}-\x{13fd}\x{1c80}-\x{1c89}\x{1e9b}\x{1fbe}\x{1fd3}\x{1fe3}\x{24c2}\x{a7cb}-\x{a7cc}\x{a7ce}\x{a7d2}\x{a7d4}\x{a7da}\x{a7dc}\x{ab70}-\x{abbf}\x{fb05}\x{10d50}-\x{10d65}\x{16ea0}-\x{16eb8}]",
+        r"[^\x{0}-\x{7f}\x{a0}\x{aa}\x{ba}\x{c0}-\x{d6}\x{d8}-\x{f6}\x{f8}-\x{12f}\x{132}-\x{17e}\x{180}-\x{2c1}\x{2c6}-\x{2d1}\x{2e0}-\x{2e4}\x{2ec}\x{2ee}\x{400}-\x{481}\x{48a}-\x{52f}\x{2010}-\x{2015}\x{201c}-\x{201d}]",
     );
     out.push('|');
-    out.push_str(
-        r"[^\t-\r !#-&(-+\-/<-@\[-^`{-~]{255}|(?=[^\t-\r !#-&(-+\-/<-@\[-^`{-~]{128})[^\t-\r !#-&(-+\-/<-@\[-^`{-~]*[\x{10000}-\x{10ffff}]",
-    );
+    out.push_str(r"[^\t-\r !#-&(-+\-/<-@\[-^`{-~]{255}");
     proof! {
         reveal_strlit("|");
-        assert(out@ =~= lowered_apart() + "|"@ + long_word());
+        assert(out@ =~= not_followed() + "|"@ + long_word());
     }
     out
 }
@@ -460,9 +501,7 @@ fn tokens_unlike() -> String {
 fn ascii_unlike() -> String {
     let mut out = String::new();
     out.push_str(r"[\x{80}-\x{10ffff}]|");
-    out.push_str(
-        r"[^\t-\r !#-&(-+\-/<-@\[-^`{-~]{255}|(?=[^\t-\r !#-&(-+\-/<-@\[-^`{-~]{128})[^\t-\r !#-&(-+\-/<-@\[-^`{-~]*[\x{10000}-\x{10ffff}]",
-    );
+    out.push_str(r"[^\t-\r !#-&(-+\-/<-@\[-^`{-~]{255}");
     out
 }
 
@@ -725,6 +764,25 @@ pub(super) proof fn lemma_filter_push<T>(of: Seq<T>, one: T, keep: spec_fn(T) ->
 )]
 pub fn like(of: &Term, pieces: &[String]) -> Option<Predicate> {
     let never = never(pieces)?;
+    if longer(pieces) {
+        let (own, asked) = (of.again(), Term::text(&starred(pieces)));
+        proof_decl! {
+            let ghost args = seq![own, asked];
+            let ghost text = joined(views(pieces@), seq!['*']);
+        }
+        let r = boxed("word_like", vec![own, asked]);
+        proof! {
+            assert forall|w: World, at: Scope, v: Value|
+                admits(w.module, w.env) && #[trigger] worth(w, *of, at, v) implies true_when(w, r, at, like_word(w.env, w.module.tokenizers, v, views(pieces@))) by {
+                assert(worth(w, own, at, v));
+                lemma_text_worth(w, asked, at, text);
+                assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, at, says_so(w.env, "word_like"@, seq![v, Value::Str(text)])) by {
+                    lemma_box_of(w, at, p, "word_like"@, args, seq![v, Value::Str(text)]);
+                }
+            }
+        }
+        return Some(r);
+    }
     if never {
         let r = Predicate::literal(Truth::False);
         proof! {
@@ -807,33 +865,59 @@ mod tests {
         (0x16ea0, 0x16eb8),
     ];
 
+    /// The characters that the guard leaves to the index are those that the reading of a
+    /// query does not follow, and among them every one that the analyzer lowers otherwise than
+    /// a module folds it, and those measured to be cut otherwise on Elasticsearch 9.5.6.
     #[test]
-    fn the_index_lowers_apart_where_the_lower_case_is_not_the_folding() {
+    fn a_value_with_a_character_not_followed_is_the_index_s() {
         let pattern = tokens_unlike();
         let (apart, long) = pattern.split_once('|').unwrap();
-        let named = spans(apart);
-        let mut expected: Vec<char> = (0..=0x10_ffff_u32)
+        let followed = spans(&apart.replacen("[^", "[", 1));
+        let guarded = |c: char| followed.binary_search(&c).is_err();
+        for c in (0..=0x10_ffff_u32).filter_map(char::from_u32) {
+            assert_eq!(guarded(c), is(c).is_none(), "{c:?}");
+        }
+        // The analyzer lowers each character by itself, as Java's `Character.toLowerCase`.
+        let mut lowered: Vec<char> = (0..=0x10_ffff_u32)
             .filter_map(char::from_u32)
             .filter(|&c| mapped(Mapping::Fold, c) != mapped(Mapping::Lower, c))
             .collect();
         // `Ⓜ` is a pictograph, and `ⓜ`, which it lowers and folds to, is none.
-        expected.push('\u{24c2}');
+        lowered.push('\u{24c2}');
         for &(from, to) in JAVA_21 {
-            expected.extend((from..=to).filter_map(char::from_u32));
+            lowered.extend((from..=to).filter_map(char::from_u32));
         }
-        expected.sort_unstable();
-        expected.dedup();
-        assert_eq!(named, expected);
-        for c in ['İ', 'ſ', 'ς', 'µ', 'ϐ', '\u{13a0}', '\u{ab70}'] {
-            assert!(named.contains(&c), "{c}");
+        for c in lowered {
+            assert!(guarded(c), "{c:?}");
         }
-        for c in ['I', 'i', 's', 'σ', 'Σ', 'ß', 'ẞ', 'K', '\u{212a}', 'É'] {
-            assert!(!named.contains(&c), "{c}");
+        // Letters new since Unicode 12, whose word tables Lucene 10.5.2 has, and symbols that
+        // are tokens of their own: measured to part a word, or a phrase.
+        for c in [
+            '\u{10570}',
+            '\u{10e80}',
+            '\u{1e290}',
+            '\u{a7c0}',
+            '\u{870}',
+            '\u{11f04}',
+            '\u{1e4d0}',
+            '\u{31350}',
+            '\u{10d50}',
+            '©',
+            '®',
+            '™',
+            '❤',
+            '⭐',
+            '😀',
+            '🫨',
+        ] {
+            assert!(guarded(c), "{c:?}");
         }
-        assert!(
-            long.starts_with(r"[^\t-\r !#-&(-+\-/<-@\[-^`{-~]{255}|"),
-            "{long}"
-        );
+        for c in [
+            'a', 'Z', '0', '_', ' ', '-', 'é', 'Ж', 'ß', '\u{a0}', '–', '“',
+        ] {
+            assert!(!guarded(c), "{c:?}");
+        }
+        assert_eq!(long, r"[^\t-\r !#-&(-+\-/<-@\[-^`{-~]{255}");
         assert_eq!(ascii_unlike(), format!(r"[\x{{80}}-\x{{10ffff}}]|{long}"));
     }
 

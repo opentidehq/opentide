@@ -68,9 +68,9 @@ fn caseless(value: &str) -> String {
     format!(r#""value":"{value}","case_insensitive":true"#)
 }
 
-/// Where a value has a character that the analyzer lowers otherwise than a module folds
-/// it, or a word that it cuts at 255 characters, only the index says (#5712).
-const UNLIKE: &str = r"[\x{b5}\x{130}\x{17f}\x{345}\x{3c2}\x{3d0}-\x{3d1}\x{3d5}-\x{3d6}\x{3f0}-\x{3f1}\x{3f5}\x{13a0}-\x{13f5}\x{13f8}-\x{13fd}\x{1c80}-\x{1c89}\x{1e9b}\x{1fbe}\x{1fd3}\x{1fe3}\x{24c2}\x{a7cb}-\x{a7cc}\x{a7ce}\x{a7d2}\x{a7d4}\x{a7da}\x{a7dc}\x{ab70}-\x{abbf}\x{fb05}\x{10d50}-\x{10d65}\x{16ea0}-\x{16eb8}]|[^\t-\r !#-&(-+\-/<-@\[-^`{-~]{255}|(?=[^\t-\r !#-&(-+\-/<-@\[-^`{-~]{128})[^\t-\r !#-&(-+\-/<-@\[-^`{-~]*[\x{10000}-\x{10ffff}]";
+/// Where a value has a character that the reading of a query does not follow, or a word that
+/// the analyzer cuts at 255 characters, only the index says (#5712).
+const UNLIKE: &str = r"[^\x{0}-\x{7f}\x{a0}\x{aa}\x{ba}\x{c0}-\x{d6}\x{d8}-\x{f6}\x{f8}-\x{12f}\x{132}-\x{17e}\x{180}-\x{2c1}\x{2c6}-\x{2d1}\x{2e0}-\x{2e4}\x{2ec}\x{2ee}\x{400}-\x{481}\x{48a}-\x{52f}\x{2010}-\x{2015}\x{201c}-\x{201d}]|[^\t-\r !#-&(-+\-/<-@\[-^`{-~]{255}";
 
 /// A test of words on a field, which is the index's where its tokens may be other than
 /// the module's words.

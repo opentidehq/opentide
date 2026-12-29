@@ -33,9 +33,10 @@
 //!
 //! - the analyzer lowers a token letter by letter, and a module's test of words
 //!   folds case: `İstanbul` has the token `istanbul`, and `ſam` the token `ſam`.
-//!   Where a value has a character that lowers otherwise than it folds, or a word
-//!   of more than 255 characters, which the index cuts into several tokens, only
-//!   the index says what a test of words finds;
+//!   It cuts by the word tables of Unicode 12, and makes a token of a symbol such
+//!   as `©`. Where a value has a character beyond those that the words of a module
+//!   were measured to follow, or a word of more than 255 characters, which the
+//!   index cuts into several tokens, only the index says what a test of words finds;
 //! - a module's regular expression takes only ASCII letters and digits for those
 //!   of a word, so a value beyond ASCII is the index's there too: `stra*e` and
 //!   `Straße`;

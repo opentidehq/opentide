@@ -609,29 +609,36 @@ pub open spec fn exactly(e: Env, own: Map<Text, Text>, v: Value, pattern: Text) 
     )
 }
 
-/// The characters whose lower case is not their simple case folding, and `Ⓜ`, which
-/// lowered is a pictograph no longer, which moves where words end. The analyzer "lowercases
-/// the tokens" one character at a time, as Java's `Character.toLowerCase`: `İ` is `i` and
-/// `ſ` stays, where a module's test of words folds `ſ` to `s` and keeps `İ`. Measured on the
-/// Java of Elasticsearch 9.5.6 (27) and on Java 21, which has older tables: every other
-/// character lowers as it folds.
-pub open spec fn lowered_apart() -> Text {
-    r"[\x{b5}\x{130}\x{17f}\x{345}\x{3c2}\x{3d0}-\x{3d1}\x{3d5}-\x{3d6}\x{3f0}-\x{3f1}\x{3f5}\x{13a0}-\x{13f5}\x{13f8}-\x{13fd}\x{1c80}-\x{1c89}\x{1e9b}\x{1fbe}\x{1fd3}\x{1fe3}\x{24c2}\x{a7cb}-\x{a7cc}\x{a7ce}\x{a7d2}\x{a7d4}\x{a7da}\x{a7dc}\x{ab70}-\x{abbf}\x{fb05}\x{10d50}-\x{10d65}\x{16ea0}-\x{16eb8}]"@
+/// A character beyond those of whose values the analyzer's tokens are a module's words,
+/// folded: ASCII, a no-break space, the dashes from U+2010 to U+2015, the curly double
+/// quotes, and the letters before U+0530 (Latin and Cyrillic) but for `İ`, `ı`, `ſ`, `µ`
+/// and those of Greek. Every other character may be cut otherwise: the analyzer "lowercases the tokens"
+/// one character at a time, as Java's `Character.toLowerCase` (`İ` is `i`, `ſ` stays, where
+/// a module folds `ſ` to `s`), it cuts by the word tables of Unicode 12 (a letter added since,
+/// such as U+10570, parts a word or is none), and it makes a token of a symbol such as `©`
+/// or an emoji, which parts a phrase. Measured on Elasticsearch 9.5.6: the analyzer cuts each
+/// of these characters, between and beside the others, into the words that a module cuts.
+pub open spec fn not_followed() -> Text {
+    r"[^\x{0}-\x{7f}\x{a0}\x{aa}\x{ba}\x{c0}-\x{d6}\x{d8}-\x{f6}\x{f8}-\x{12f}\x{132}-\x{17e}\x{180}-\x{2c1}\x{2c6}-\x{2d1}\x{2e0}-\x{2e4}\x{2ec}\x{2ee}\x{400}-\x{481}\x{48a}-\x{52f}\x{2010}-\x{2015}\x{201c}-\x{201d}]"@
 }
 
 /// A word that may be longer than the 255 characters of UTF-16 at which "the standard
-/// tokenizer" cuts it into tokens: 255 characters that a word may have in a row, or 128 with
-/// one past U+FFFF, which is two of UTF-16. Only white space and the marks of ASCII that end
-/// a word part them; such a character can only begin a word, before the marks that follow it,
-/// so the rest of a word longer than 255 is at least 255 long.
+/// tokenizer" cuts it into tokens, in a value of the characters above, each one of UTF-16:
+/// 255 in a row that are no white space and none of the marks of ASCII that end a word.
 pub open spec fn long_word() -> Text {
-    r"[^\t-\r !#-&(-+\-/<-@\[-^`{-~]{255}|(?=[^\t-\r !#-&(-+\-/<-@\[-^`{-~]{128})[^\t-\r !#-&(-+\-/<-@\[-^`{-~]*[\x{10000}-\x{10ffff}]"@
+    r"[^\t-\r !#-&(-+\-/<-@\[-^`{-~]{255}"@
 }
 
 /// Whether the tokens of a value may be other than the words a module's test of words cuts
 /// it into, folded: then only the index says what it finds.
 pub open spec fn unlike_tokens(e: Env, own: Map<Text, Text>, v: Value) -> bool {
-    exactly(e, own, v, lowered_apart() + "|"@ + long_word())
+    exactly(e, own, v, not_followed() + "|"@ + long_word())
+}
+
+/// Whether a word of a query is longer than 255 characters, which the analyzer cuts into
+/// several tokens, any of which an unquoted value finds.
+pub open spec fn too_long(words: Seq<Text>) -> bool {
+    exists|i: int| 0 <= i < words.len() && (#[trigger] words[i]).len() > 255
 }
 
 /// The same for a module's regular expression of a word, whose `\w` is of ASCII: a value
@@ -675,7 +682,7 @@ pub open spec fn worded(e: Env, own: Map<Text, Text>, v: Value, text: Text, quot
         None => says_so(e, name, seq![v, Value::Str(text)]),
         Some(words) => if words.len() == 0 {
             false
-        } else if unlike_tokens(e, own, v) {
+        } else if too_long(words) || unlike_tokens(e, own, v) {
             says_so(e, name, seq![v, Value::Str(text)])
         } else if quoted {
             one_meets(
@@ -886,16 +893,18 @@ pub open spec fn word_like(e: Env, own: Map<Text, Text>, v: Value, word: Seq<Tex
     }
 }
 
-/// The same of one with a wildcard. Where the value's tokens may be other than a module's
-/// words, or where a regular expression of a word, whose `\w` is of ASCII, is asked of a
-/// value beyond ASCII, only the index says.
+/// The same of one with a wildcard. Where a text of it is longer than a token, where the
+/// value's tokens may be other than a module's words, or where a regular expression of a
+/// word, whose `\w` is of ASCII, is asked of a value beyond ASCII, only the index says.
 pub open spec fn like_word(e: Env, own: Map<Text, Text>, v: Value, word: Seq<Text>) -> bool {
     let (first, last, between) = (word[0], word.last(), middle(word));
     let begins = Op::Word(Choice::Set("uax29"@), Choice::Set(WordPart::Prefix));
     let ends = Op::Word(Choice::Set("uax29"@), Choice::Set(WordPart::Suffix));
     let has = |op: Op, text: Text| one_meets(e, own, op, Case::Simple, v, seq![Value::Str(text)]);
     let asked = says_so(e, "word_like"@, seq![v, Value::Str(joined(word, seq!['*']))]);
-    if never_in_a_word(word) == Some(true) {
+    if too_long(word) {
+        asked
+    } else if never_in_a_word(word) == Some(true) {
         false
     } else if first.len() == 0 && between.len() == 0 && last.len() == 0 {
         a_word(e, own, v)

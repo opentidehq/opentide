@@ -353,6 +353,6 @@ fn a_certain_answer_is_the_measured_one() {
     assert_eq!(differ, known);
     assert_eq!(
         (certain, partly, boxed, open, compared),
-        (1858, 144, 772, 602, 35741)
+        (1858, 144, 772, 602, 34925)
     );
 }
