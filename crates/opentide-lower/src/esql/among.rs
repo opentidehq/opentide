@@ -7,19 +7,20 @@ use opentide_esql::reading::{Expr, Pipeline, Says};
 
 #[cfg(verus_keep_ghost)]
 use super::among_proof::{
-    among_stands, in_handled, lemma_proved_among, lemma_truth_in_asked, lemma_truth_in_text,
-    lemma_truth_listed_plain, lemma_truth_tupled, operands_proved,
+    among_stands, in_handled, lemma_proved_among, lemma_truth_in_asked, lemma_truth_in_asked_not,
+    lemma_truth_in_text, lemma_truth_listed_plain, lemma_truth_tupled, not_asked_text,
+    operands_proved,
 };
 use super::compared::equal;
 #[cfg(verus_keep_ghost)]
 use super::compared_proof::lemma_box_asks;
 use super::condition::{as_condition, negated_if};
-use super::expr::{Lower, Stands, pure, terms};
+use super::expr::{Lower, Stands, pure, pure_of, terms};
 #[cfg(verus_keep_ghost)]
 use super::fits::{all_proved, keeps, truth_of};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Predicate, Term};
+use crate::form::{Argument, Predicate, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::{lemma_dressed_term, says_term};
 #[cfg(verus_keep_ghost)]
@@ -27,6 +28,23 @@ use crate::told::asks;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 use vstd::prelude::*;
+
+/// The text of the condition `NOT (…)` over a part, which the engine is asked where
+/// an `IN` stands right under a `NOT`.
+#[verus_spec(r =>
+    ensures
+        r@ == not_asked_text(of@),
+)]
+fn not_text(of: &str) -> String {
+    let mut name = "NOT (".to_owned();
+    name.push_str(of);
+    name.push(')');
+    proof! {
+        reveal_strlit("NOT (");
+        assert(name@ =~= "NOT ("@ + of@.push(')'));
+    }
+    name
+}
 
 #[verus_verify]
 impl Lower<'_> {
@@ -229,6 +247,34 @@ impl Lower<'_> {
                 Some(r)
             }
             None if !matches!(says.says, Says::Null) && !says.has_name => {
+                if under_not {
+                    // Right under a `NOT` the engine rewrites the test (`NOT
+                    // TO_LOWER(s) == "K"` asks whether `s` has a value), which is
+                    // not the `not` of what it answers to the `IN`: it is asked
+                    // the `NOT` too.
+                    let name = not_text(&self.of(expr.at));
+                    let row = vec![Argument::Row];
+                    proof! { assert(row@ =~= seq![Argument::Row]); }
+                    let asked = pure_of(&name, row);
+                    proof_decl! { let ghost call_of = asked; }
+                    let boxed = Term::boxed(asked);
+                    proof_decl! { let ghost boxed_of = boxed; }
+                    let term = boxed.at(self.s.place(expr.at), self.s.via());
+                    proof_decl! { let ghost placed = term; }
+                    let inner = Predicate::truth(term);
+                    proof_decl! { let ghost made = inner; }
+                    let of = Predicate::not(inner);
+                    proof! {
+                        assert forall|p: means::Predicate| #[trigger] crate::made::says(made.formal(), p) implies (p matches means::Predicate::Truth(x)
+                            && says_term(boxed_of.formal(), x)) by {
+                            if let means::Predicate::Truth(x) = p {
+                                lemma_dressed_term(placed.formal(), boxed_of.formal(), x);
+                            }
+                        }
+                        lemma_truth_in_asked_not(before, made, of, boxed_of, call_of, *expr, stands);
+                    }
+                    return Some(of);
+                }
                 let asked = self.opaque(expr);
                 proof_decl! { let ghost boxed = asked.term; }
                 let term = asked.term.at(self.s.place(expr.at), self.s.via());
