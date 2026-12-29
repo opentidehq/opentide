@@ -32,6 +32,8 @@ mod time;
 #[cfg(verus_keep_ghost)]
 mod times;
 mod window;
+#[cfg(verus_keep_ghost)]
+mod windowed;
 mod words;
 
 use std::sync::LazyLock;
@@ -242,6 +244,7 @@ impl Lowering<'_> {
             self.elements() == of.elements(),
             self.negated == of.negated,
             self.loose == of.loose,
+            self.timed == of.timed,
             forall|table: Table, on: meaning::On, w: World, at: Scope| #[trigger]
                 self.fits(table, on, w, at) == of.fits(table, on, w, at),
     {
@@ -415,6 +418,7 @@ impl Lowering<'_> {
             final(self).stays(*old(self)),
             final(self).negated == old(self).negated,
             final(self).loose == old(self).loose,
+            final(self).timed@ == old(self).timed@.push((written, surely)),
             forall|table: Table, on: meaning::On, w: World, at: Scope| #[trigger]
                 final(self).fits(table, on, w, at) == old(self).fits(table, on, w, at),
     )]

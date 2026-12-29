@@ -23,7 +23,9 @@ use crate::esql::value::stored;
 use crate::form::Value as _;
 use crate::form::{Choice, Constant, Order, Plan, Term};
 #[cfg(verus_keep_ghost)]
-use crate::made::{plainly, says_term};
+use crate::made::{plainly, says, says_plan, says_term};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
 use crate::profile::Profile;
 #[cfg(verus_keep_ghost)]
 use crate::told::{gives, lemma_constant_worth, lemma_plain_gives, worth};
@@ -241,6 +243,21 @@ impl Table {
     pub(super) fn with(self, make: impl FnOnce(Plan) -> Plan) -> Self {
         Self {
             plan: make(self.plan),
+            ..self
+        }
+    }
+
+    /// The rows that a predicate keeps, with the columns as they were.
+    #[verus_spec(r =>
+        ensures
+            r.columns == self.columns && r.closed == self.closed && r.clock == self.clock && r.arrival == self.arrival && r.order == self.order,
+            forall|p: means::Plan| #[trigger] says_plan(r.plan.formal(), p) ==> (
+                p matches means::Plan::Filter { input, condition }
+                    && says_plan(self.plan.formal(), *input) && says(meets.formal(), condition)),
+    )]
+    pub(super) fn filtered(self, meets: crate::form::Predicate) -> Self {
+        Self {
+            plan: self.plan.filter(meets),
             ..self
         }
     }

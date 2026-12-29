@@ -222,7 +222,7 @@ pub(super) enum Step {
     ensures
         r@ == of@.subrange(from as int, to as int),
 )]
-fn between(of: &[char], from: usize, to: usize) -> String {
+pub(super) fn between(of: &[char], from: usize, to: usize) -> String {
     let mut out = String::new();
     let mut i = from;
     #[cfg_attr(verus_keep_ghost, verus_spec(
