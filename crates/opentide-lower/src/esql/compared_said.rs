@@ -939,6 +939,7 @@ pub(super) proof fn lemma_sides_proved(e: Expr, op: Compare, left: Expr, right: 
 /// What `equal` and `negated_if` made of two operands: `r_eq` is the equality of
 /// the first beside the second, as `equal` gives it, and `r` is that or its
 /// `not`.
+#[verifier::opaque]
 pub(super) open spec fn equal_made(
     lv: Val,
     rv: Val,
@@ -946,17 +947,19 @@ pub(super) open spec fn equal_made(
     r: Predicate,
     r_eq: Predicate,
     swap: bool,
+    first: Val,
+    second: Val,
 ) -> bool {
-    let first = if swap {
+    &&& first == if swap {
         rv
     } else {
         lv
-    };
-    let second = if swap {
+    }
+    &&& second == if swap {
         lv
     } else {
         rv
-    };
+    }
     &&& text_of(first) is Some ==> text_of(second) is Some
     &&& forall|q: Asked, w: World, at: Scope, v: Value, vs: Seq<Value>|
         #![trigger stays_truth(w, r_eq, at, equal_truth(q, first, seq![second], v, vs))]
@@ -973,7 +976,8 @@ pub(super) open spec fn equal_made(
 
 /// Whether some equality of the two operands, either way round, is what `r` is.
 pub(super) open spec fn finished(lv: Val, rv: Val, op: Compare, r: Predicate) -> bool {
-    exists|r_eq: Predicate, swap: bool| #[trigger] equal_made(lv, rv, op, r, r_eq, swap)
+    exists|r_eq: Predicate, swap: bool, first: Val, second: Val| #[trigger]
+        equal_made(lv, rv, op, r, r_eq, swap, first, second)
 }
 
 /// An equality of two operands is what `meaning` says of the comparison.
@@ -1007,18 +1011,9 @@ pub(super) proof fn lemma_truth_equal(
     ensures
         truth_of(before, r, expr, whole),
 {
-    let (r_eq, swap) = choose|r_eq: Predicate, swap: bool| #[trigger]
-        equal_made(lv, rv, op, r, r_eq, swap);
-    let first = if swap {
-        rv
-    } else {
-        lv
-    };
-    let second = if swap {
-        lv
-    } else {
-        rv
-    };
+    let (r_eq, swap, first, second) = choose|r_eq: Predicate, swap: bool, first: Val, second: Val|
+     #[trigger]
+        equal_made(lv, rv, op, r, r_eq, swap, first, second);
     assert forall|q: Asked, w: World, at: Scope|
         fits(before, q, w, at) && covered(q, whole.choosing, expr) && steady_under(q, whole, expr)
             && !written_only(expr) implies #[trigger] stays_truth(
@@ -1084,28 +1079,7 @@ proof fn lemma_truth_equal_at(
         stands.several == whole.several,
         gives_expr(l1, lv, left, stands),
         gives_expr(l2, rv, right, stands),
-        first == if swap {
-            rv
-        } else {
-            lv
-        },
-        second == if swap {
-            lv
-        } else {
-            rv
-        },
-        text_of(first) is Some ==> text_of(second) is Some,
-        forall|q: Asked, w: World, at: Scope, v: Value, vs: Seq<Value>|
-            #![trigger stays_truth(w, r_eq, at, equal_truth(q, first, seq![second], v, vs))]
-            asked(q, w) && held(w, at, first, v) && held_each(w, at, seq![second], vs)
-                && equal_premise(q, first, seq![second], v, vs) ==> stays_truth(
-                w,
-                r_eq,
-                at,
-                equal_truth(q, first, seq![second], v, vs),
-            ),
-        forall|w: World, at: Scope, t: Truth| #[trigger]
-            stays_truth(w, r_eq, at, t) ==> stays_truth(w, r, at, meaning::negate_if(op is Ne, t)),
+        equal_made(lv, rv, op, r, r_eq, swap, first, second),
         reads_no_casing(op, left, right, whole.several, whole.under_not),
         fits(before, q, w, at),
         covered(q, whole.choosing, expr),
@@ -1116,6 +1090,7 @@ proof fn lemma_truth_equal_at(
     lemma_kept(before, l1, q, w, at);
     lemma_kept(l1, l2, q, w, at);
     reveal(reads_no_casing);
+    reveal(equal_made);
     reveal_with_fuel(everywhere, 2);
     assert(covered(q, whole.choosing, left));
     assert(covered(q, whole.choosing, right));

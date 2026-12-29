@@ -140,7 +140,18 @@ impl Lower<'_> {
                 proof! {
                     assert(listed =~= seq![sv]);
                     assert(text_of(fv) is Some ==> text_of(sv) is Some);
-                    assert(equal_made(given_left, given_right, operator, r, made, swap));
+                    reveal(equal_made);
+                    assert(fv == if swap {
+                        given_right
+                    } else {
+                        given_left
+                    });
+                    assert(sv == if swap {
+                        given_left
+                    } else {
+                        given_right
+                    });
+                    assert(equal_made(given_left, given_right, operator, r, made, swap, fv, sv));
                 }
                 r
             }
