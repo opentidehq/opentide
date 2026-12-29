@@ -19,12 +19,16 @@ use crate::words::{BoxRows, Dir, Place, Truth};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+mod chain;
+#[cfg(verus_keep_ghost)]
 mod kept;
 #[cfg(verus_keep_ghost)]
 mod model;
 #[cfg(verus_keep_ghost)]
 mod order;
 mod said;
+#[cfg(verus_keep_ghost)]
+mod segment;
 #[cfg(verus_keep_ghost)]
 use self::model::{applied, cut, from_latest, lemma_decided, states};
 #[cfg(verus_keep_ghost)]
