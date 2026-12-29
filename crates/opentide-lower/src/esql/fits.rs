@@ -7,10 +7,12 @@
 //! scope that [`fits`] the state, and for an expression that is [`covered`].
 //!
 //! The theorem holds of an expression that is `proved` (no part [`waits`]) and
-//! [`covered`]. Waiting are calls, comparisons, `LIKE` and `RLIKE`, `:`, the
-//! three `IN`s, lists, casts, chains of operators, and `-x` but before a number
-//! that the lowering reads. An expression beside the aggregates of a `STATS` is
-//! not covered, nor is `*` or a map of options.
+//! [`covered`]. Waiting are calls, comparisons, `LIKE` and `RLIKE`, the three
+//! `IN`s, lists, casts, chains of operators, and `-x` but before a number that the
+//! lowering reads. `:`, `MATCH`, `MATCH_PHRASE`, `KQL` and `QSTR` are proved but
+//! beside a column of a type that the lowering reads the text as, which
+//! `matched_proof::agrees_matched` leaves out. An expression beside the
+//! aggregates of a `STATS` is not covered, nor is `*` or a map of options.
 //!
 //! [`covered`] leaves out each part where the meaning and the lowering are known
 //! to differ. Each `agrees_…` here is one of those, and a proof that finds

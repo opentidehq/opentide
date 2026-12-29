@@ -1,7 +1,8 @@
 //! The operator `:`, `MATCH` and `MATCH_PHRASE`, and `KQL` and `QSTR`, whose
 //! query a string holds.
 //!
-//! Verus: pending #5242
+//! Verus: `matches` and `held` are proved, but `:` beside a column of a type that
+//! the lowering reads the text as (`direct`).
 
 use opentide_core::ByteSpan;
 use opentide_esql::reading::{Expr, Says};
@@ -61,6 +62,10 @@ impl Lower<'_> {
         ensures
             keeps(*old(self), *final(self)),
             proved(*field) && proved(*query) ==> truth_matched(*old(self), r, *field, *query, phrase, stands),
+    )]
+    #[expect(
+        clippy::let_and_return,
+        reason = "a proof stands between the test and the return"
     )]
     pub(super) fn matches(
         &mut self,
@@ -199,6 +204,10 @@ impl Lower<'_> {
         ensures
             keeps(*old(self), *final(self)),
             r matches Some(v) ==> gives_call(*old(self), v, function@, args@, stands),
+    )]
+    #[expect(
+        clippy::question_mark,
+        reason = "a proof stands between the test and the return"
     )]
     pub(super) fn held(
         &mut self,

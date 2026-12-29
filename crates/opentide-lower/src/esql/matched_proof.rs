@@ -152,7 +152,6 @@ pub(super) open spec fn agrees_held(q: Asked, c: Call) -> bool {
     }
 }
 
-
 /// `KQL` of a text that stands by itself, where the columns are open, is the
 /// predicate that Kibana's KQL says for the text.
 pub(super) proof fn lemma_kql_gives(
@@ -191,14 +190,17 @@ pub(super) proof fn lemma_kql_gives(
         plainly(r.term.formal()),
         opentide_semantics::canonical::get(r.term.formal(), "const"@) is None,
         forall|x: opentide_semantics::module::Term| #[trigger]
-            says_term(r.term.formal(), x) ==> (x matches opentide_semantics::module::Term::Bool(q) && says(
-                p.formal(),
-                *q,
-            )),
+            says_term(r.term.formal(), x) ==> (x matches opentide_semantics::module::Term::Bool(q)
+                && says(p.formal(), *q)),
     ensures
         gives_call(l, r, "kql"@, args, stands),
 {
-    assert forall|of: Expr| #[trigger] calls(of, "kql"@, args) implies gives_expr(l, r, of, stands) by {
+    assert forall|of: Expr| #[trigger] calls(of, "kql"@, args) implies gives_expr(
+        l,
+        r,
+        of,
+        stands,
+    ) by {
         let c = match of.says {
             Says::Call(c) => c,
             _ => arbitrary(),
@@ -296,8 +298,16 @@ pub(super) proof fn lemma_qstr_gives(
                 only(
                     as_known(
                         crate::lucene::found_by(
-                            crate::lucene::asked_of(w, opentide_lucene::Dialect::Esql { lenient: true }, ecs, at.row),
-                            crate::lucene::tree_of(text, opentide_lucene::Dialect::Esql { lenient: true })->0,
+                            crate::lucene::asked_of(
+                                w,
+                                opentide_lucene::Dialect::Esql { lenient: true },
+                                ecs,
+                                at.row,
+                            ),
+                            crate::lucene::tree_of(
+                                text,
+                                opentide_lucene::Dialect::Esql { lenient: true },
+                            )->0,
                         ),
                     ),
                 ),
@@ -307,14 +317,17 @@ pub(super) proof fn lemma_qstr_gives(
         plainly(r.term.formal()),
         opentide_semantics::canonical::get(r.term.formal(), "const"@) is None,
         forall|x: opentide_semantics::module::Term| #[trigger]
-            says_term(r.term.formal(), x) ==> (x matches opentide_semantics::module::Term::Bool(q) && says(
-                p.formal(),
-                *q,
-            )),
+            says_term(r.term.formal(), x) ==> (x matches opentide_semantics::module::Term::Bool(q)
+                && says(p.formal(), *q)),
     ensures
         gives_call(l, r, "qstr"@, args, stands),
 {
-    assert forall|of: Expr| #[trigger] calls(of, "qstr"@, args) implies gives_expr(l, r, of, stands) by {
+    assert forall|of: Expr| #[trigger] calls(of, "qstr"@, args) implies gives_expr(
+        l,
+        r,
+        of,
+        stands,
+    ) by {
         let c = match of.says {
             Says::Call(c) => c,
             _ => arbitrary(),
@@ -352,7 +365,12 @@ pub(super) proof fn lemma_qstr_gives(
             assert(one_run(q, w));
             let b = meaning::lucene_holds(q.env, q.row, text);
             assert(b == crate::lucene::found_by(
-                crate::lucene::asked_of(w, opentide_lucene::Dialect::Esql { lenient: true }, ecs, q.row),
+                crate::lucene::asked_of(
+                    w,
+                    opentide_lucene::Dialect::Esql { lenient: true },
+                    ecs,
+                    q.row,
+                ),
                 crate::lucene::tree_of(text, opentide_lucene::Dialect::Esql { lenient: true })->0,
             ));
             assert forall|here: Scope| #[trigger] elsewhere(here, at) implies may_be(
@@ -370,8 +388,16 @@ pub(super) proof fn lemma_qstr_gives(
                     only(
                         as_known(
                             crate::lucene::found_by(
-                                crate::lucene::asked_of(w, opentide_lucene::Dialect::Esql { lenient: true }, ecs, here.row),
-                                crate::lucene::tree_of(text, opentide_lucene::Dialect::Esql { lenient: true })->0,
+                                crate::lucene::asked_of(
+                                    w,
+                                    opentide_lucene::Dialect::Esql { lenient: true },
+                                    ecs,
+                                    here.row,
+                                ),
+                                crate::lucene::tree_of(
+                                    text,
+                                    opentide_lucene::Dialect::Esql { lenient: true },
+                                )->0,
                             ),
                         ),
                     ),
@@ -384,7 +410,6 @@ pub(super) proof fn lemma_qstr_gives(
         }
     }
 }
-
 
 // `:`, `MATCH` and `MATCH_PHRASE` ---------------------------------------------------
 /// Whether ECS maps a field as text, whose values are read as words.
@@ -406,7 +431,9 @@ pub(super) open spec fn flat(raw: Value) -> bool {
 /// Every value of a column is a text or null.
 pub(super) open spec fn only_texts(raw: Value) -> bool {
     forall|i: int|
-        0 <= i < listed(raw).len() ==> (#[trigger] listed(raw)[i]) is Str || listed(raw)[i] is Missing
+        0 <= i < listed(raw).len() ==> (#[trigger] listed(raw)[i]) is Str || listed(
+            raw,
+        )[i] is Missing
 }
 
 /// No value of a column is an address.
@@ -665,7 +692,6 @@ pub(super) proof fn lemma_branch_left(
         assert(false);
     }
 }
-
 
 /// What a usual test of `==` with values that are worth some says.
 pub(super) proof fn lemma_any_says(
@@ -1077,6 +1103,5 @@ proof fn lemma_worth_at(
         r.one ==> !(meaning::value(q, of) is List),
 {
 }
-
 
 } // verus!
