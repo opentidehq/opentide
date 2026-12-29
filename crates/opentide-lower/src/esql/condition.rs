@@ -880,6 +880,7 @@ impl Lower<'_> {
     )]
     #[expect(clippy::while_let_loop, reason = "the proof takes what ends the loop")]
     fn lone(&self, of: &Expr, stands: Stands) -> bool {
+        proof! { reveal(seen_lone); }
         // `NOT` of `NOT NOT` is read where the two `NOT`s are.
         if matches!(of.says, Says::Not(_)) {
             return false;

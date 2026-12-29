@@ -921,7 +921,10 @@ pub(super) open spec fn seen_read(
 
 /// What `lone` finds in what a `NOT` stands over: a comparison for equality, an
 /// `IN` of one value or a `LIKE` of a casing, once what the engine drops of what
-/// stands around it is taken away. A `NOT` is read where it stands.
+/// stands around it is taken away. A `NOT` is read where it stands. Opaque: of
+/// every proof but `lone`'s it is a fact about the query, and its parts would
+/// grow what [`covered`] unfolds to.
+#[verifier::opaque]
 pub(super) open spec fn seen_lone(
     text: Text,
     cols: meaning::Columns,
