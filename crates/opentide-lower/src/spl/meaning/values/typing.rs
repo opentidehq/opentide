@@ -15,12 +15,15 @@ use super::super::{Layout, known_of};
 #[cfg(verus_keep_ghost)]
 use super::operators::{binds, chained};
 #[cfg(verus_keep_ghost)]
-use super::{is_condition, named, one_field, too_large, written_text, written_whole};
+use super::{is_condition, named, one_field, written_text, written_whole};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{read_number, split};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+pub(in crate::spl) use super::known::{answers_as_splunk, elements_held, lemma_known_holds};
 
 verus! {
 
@@ -566,9 +569,24 @@ pub open spec fn picked(columns: Seq<Column>, types: Seq<Checked>, from: int, st
     }
 }
 
-/// What is known of two columns with a join between them. A time plus or minus a
-/// number is a time; two times give a number.
-pub(in crate::spl) open spec fn join_column(join: plain::Join, a: Column, b: Column) -> Column {
+/// Whether a part of this type may be a text that is written or made when it runs,
+/// which `+` puts together with the other side: `mvindex(m,0)` of several values,
+/// what `if` or `coalesce` picks.
+pub open spec fn may_be_text(t: Checked) -> bool {
+    t is Str || t is Several || t is Any
+}
+
+/// What is known of two columns with a join between them, by what is known of each and
+/// its type. A time plus or minus a number is a time; two times give a number. `+` of
+/// a part that may be a text is a text or nothing (Splunk: `s+mvindex(m,0)` is aBc1,
+/// `_time+"a"` is 1767225600a).
+pub(in crate::spl) open spec fn join_column(
+    join: plain::Join,
+    a: Column,
+    b: Column,
+    s: Checked,
+    t: Checked,
+) -> Column {
     let (x, y) = (a.kind, b.kind);
     if join is Point {
         column(Kind::Str, false)
@@ -583,6 +601,8 @@ pub(in crate::spl) open spec fn join_column(join: plain::Join, a: Column, b: Col
             },
             false,
         )
+    } else if may_be_text(s) || may_be_text(t) {
+        column(Kind::Text, false)
     } else if (x is Time && y is Time) || (x is Num && y is Num) {
         column(Kind::Num, false)
     } else if (x is Time && y is Num) || (x is Num && y is Time) {
@@ -590,6 +610,15 @@ pub(in crate::spl) open spec fn join_column(join: plain::Join, a: Column, b: Col
     } else {
         column(Kind::Text, false)
     }
+}
+
+/// What is known of two parts with a join between them, with their types.
+pub(in crate::spl) open spec fn join_known(
+    join: plain::Join,
+    a: (Column, Checked),
+    b: (Column, Checked),
+) -> (Column, Checked) {
+    (join_column(join, a.0, b.0, a.1, b.1), join_type(join, (a.1, false), (b.1, false)).0)
 }
 
 /// The kind of a value that is a text, or a number where `sure` is false.
@@ -677,7 +706,17 @@ pub(in crate::spl) open spec fn function_column(
     } else if name == "mvindex"@ && written_places(written) {
         column(first.kind, n == 3 && first.list)
     } else if (name == "min"@ || name == "max"@) && n >= 1 {
-        column(picked(columns, types, 0, 1).kind, false)
+        // What they pick is a number where it is a time: Splunk: `typeof(min(_time))`
+        // is `Number`, `min(_time)` is 1767225600, `min(_time,5)` 5 and `max(_time,"a")` a.
+        let kind = picked(columns, types, 0, 1).kind;
+        column(
+            if kind is Time {
+                Kind::Num
+            } else {
+                kind
+            },
+            false,
+        )
     } else {
         anything()
     }
@@ -697,30 +736,24 @@ pub(in crate::spl) open spec fn known(cols: Layout, of: plain::Expr) -> Column
         | plain::Says::Among(..)
         | plain::Says::AmongMacro(..)
         | plain::Says::Like(..) => column(Kind::Text, false),
-        plain::Says::Chain(first, rest) => if too_large(cols, of) {
-            anything()
-        } else {
-            chained(
-                known(cols, *first),
-                Seq::new(
-                    rest@.len(),
-                    |i: int|
-                        if 0 <= i < rest@.len() {
-                            (rest@[i].0, known(cols, rest@[i].1))
-                        } else {
-                            (plain::Join::Point, anything())
-                        },
-                ),
-                |join: plain::Join, a: Column, b: Column| join_column(join, a, b),
-            )
-        },
+        plain::Says::Chain(first, rest) => chained(
+            (known(cols, *first), checked(*first).0),
+            Seq::new(
+                rest@.len(),
+                |i: int|
+                    if 0 <= i < rest@.len() {
+                        (rest@[i].0, (known(cols, rest@[i].1), checked(rest@[i].1).0))
+                    } else {
+                        (plain::Join::Point, (anything(), Checked::Any))
+                    },
+            ),
+            |join: plain::Join, a: (Column, Checked), b: (Column, Checked)| join_known(join, a, b),
+        ).0,
         plain::Says::Minus(_) => column(Kind::Num, false),
         plain::Says::Plus(a) => known(cols, *a),
         plain::Says::Call(name, parts) => {
             let n = parts@.len();
-            if too_large(cols, of) {
-                anything()
-            } else if name@ == "mvfilter"@ && n == 1 && one_field(parts@[0]) is Some {
+            if name@ == "mvfilter"@ && n == 1 && one_field(parts@[0]) is Some {
                 let list = known_of(cols, one_field(parts@[0])->0);
                 column(list.kind, list.list)
             } else if name@ == "mvmap"@ && n == 2 && named(parts@[0]) is Some {

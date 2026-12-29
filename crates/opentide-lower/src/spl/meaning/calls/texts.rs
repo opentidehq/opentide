@@ -208,6 +208,14 @@ pub open spec fn holds_text(s: Text, part: Text) -> bool {
 /// boundary reads it anew (`replace("aaa", "(?<=a)a", "_")` is `a_a`); and after a
 /// match that is empty it goes on at the next character (`replace("abc", "|b", "_")`
 /// is `_a_b_c`), where the pattern may first match nothing. Such a call is a box.
+///
+/// `(?!$)` takes the next character there, as `.` would (Splunk: `replace("aba",
+/// "a(?!$)", "_")` is `_a`, `replace("ab", "(?!$)", "_")` is `__`), so it is a box too.
+/// Every other look ahead is found as the module finds it (Splunk: `replace("abab",
+/// "a(?=b)", "_")` is `_b_b`, `replace("aba", "a(?!b)", "_")` is `ab_`, `replace("aba",
+/// "(?!a)", "_")` is `a_ba_`, `replace("aba", "a(?=$)", "_")` is `ab_`), and so are
+/// POSIX classes, `\p{L}`, `(?m)` and a `$` that ends the pattern (`replace("ab",
+/// "[[:alpha:]]", "_")` is `__`, `replace("a\nb", "^b", "_")` keeps it).
 pub open spec fn read_anew(pattern: Text) -> bool {
     ||| holds_text(pattern, "(?<="@)
     ||| holds_text(pattern, "(?<!"@)
@@ -219,6 +227,7 @@ pub open spec fn read_anew(pattern: Text) -> bool {
     ||| holds_text(pattern, "*?"@)
     ||| holds_text(pattern, "??"@)
     ||| holds_text(pattern, "}?"@)
+    ||| holds_text(pattern, "(?!$"@)
     ||| holds_text(pattern, "(|"@)
     ||| holds_text(pattern, "(?:|"@)
     ||| holds_text(pattern, "||"@)

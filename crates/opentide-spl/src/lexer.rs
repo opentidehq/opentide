@@ -1727,7 +1727,7 @@ fn search_kind(token: Search, text: &str) -> K {
     }
 }
 
-// unproved(pending #5186)
+// unproved(pending #5394)
 fn expr_kind(token: Expr) -> K {
     match token {
         Expr::Whitespace => K::WHITESPACE,

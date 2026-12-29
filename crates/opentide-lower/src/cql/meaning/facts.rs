@@ -31,10 +31,11 @@ proof fn fact_an_event_without_the_field(q: Asked)
 }
 
 /// No pattern equals a field that is not there.
-proof fn fact_nothing_equals_a_missing_value(q: Asked, p: Text)
+proof fn fact_nothing_equals_a_missing_value(q: Asked, p: Text, numeric: bool)
     ensures
-        !equals(q, Value::Missing, p),
+        !equals(q, Value::Missing, p, numeric),
 {
+    reveal(counted);
 }
 
 /// "not equals keeps events without the field", "not before a filter keeps
@@ -60,6 +61,7 @@ proof fn fact_not_equals_holds_without_the_field(
         holds(q, Filter { at, is: Asks::Not(inner) }, 0),
         !holds(q, Filter { at, is: Asks::Field(equal) }, 0),
 {
+    reveal(counted);
     reveal_with_fuel(holds, 2);
 }
 
@@ -281,6 +283,7 @@ proof fn fact_a_text_is_below_nothing(q: Asked, at: ByteSpan, of: Compared, inne
         !holds(q, Filter { at, is: Asks::Field(of) }, 0),
         holds(q, Filter { at, is: Asks::Not(inner) }, 0),
 {
+    reveal(counted);
     reveal_strlit("abc");
     reveal_with_fuel(holds, 2);
     assert("abc"@.skip(0) =~= "abc"@);
