@@ -23,6 +23,8 @@ use opentide_semantics::text::{contains, ends as ends_in, fold, has_word, starts
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::{Truth as Said, not};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::unicode::unicode_lower;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, one};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Case as MeansCase, Word as _};
@@ -37,16 +39,19 @@ use super::convert::{begins, converted, ends, on_row, text_of, texts_of, without
 use super::literal;
 #[cfg(verus_keep_ghost)]
 use super::meaning::texts::{
-    Looked, cased, of_texts, on_text as on_text_may, text_of as text_in, text_operator,
+    Looked, ascii_text, cased, of_texts, on_text as on_text_may, text_of as text_in, text_operator,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::values::{as_written, asks, converted as value_converted, read_constant};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Asked, loose};
 #[cfg(verus_keep_ghost)]
-use super::own::constant_in;
+use super::own::{constant_in, constant_text};
 use super::rows::{given, made};
 use super::types::Type;
+use crate::called::in_simple_lower_case;
+#[cfg(verus_keep_ghost)]
+use crate::called::{lemma_has_text, lemma_simple, lowered_comes, simple_lower};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Choice, Op, Predicate, Term, Why};
@@ -62,7 +67,7 @@ use crate::told::exact::{May, may_be, not_of};
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::drafts::{lemma_test_may_be, lemma_wider_may_be};
 #[cfg(verus_keep_ghost)]
-use crate::told::outcomes::{Comes, just, tried, worth_any};
+use crate::told::outcomes::{Comes, just, nothing_own, tried, worth_any};
 use crate::words::{As, Case, Dialect, Elements, Quantor, Span as Whole, Truth, WordPart};
 
 /// A string operator, without the `!` or `not` that negates it.
@@ -182,6 +187,10 @@ fn negates(written: &str) -> bool {
 ///
 /// What it gives is said of one needle that the query writes, beside a text:
 /// [`said_of_text`] has where.
+#[expect(
+    clippy::too_many_lines,
+    reason = "each way out of the function has its proof beside it"
+)]
 #[verus_spec(r =>
     requires
         plainly(tested.0.formal()),
@@ -238,6 +247,70 @@ pub(super) fn on_text(
         proof! { lemma_row_unsaid(profile.says().rows, op, written@, (x, tl), input, matching, r); }
         return r;
     }
+    // A needle that the query writes and that is not of ASCII: Kusto makes both texts
+    // small, each letter by its simple lower case, and compares them as they are.
+    if let Some(exact) = lowered_operator(op, &values) {
+        proof_decl! { let ghost exact_op = exact; }
+        proof_decl! { let ghost here = present; }
+        let term = tested_text(profile, tested, searched, &values);
+        proof_decl! { let ghost read = term; }
+        let small = in_simple_lower_case(term);
+        proof_decl! { let ghost small_read = small; }
+        let wanted = in_simple_lower_case(only_term(values));
+        proof_decl! { let ghost small_wanted = wanted; }
+        let first = Predicate::test(small, exact, one_term(wanted), missing);
+        proof_decl! { let ghost a1 = first.formal(); }
+        let second = first.matching(matching);
+        proof_decl! { let ghost a2 = second.formal(); }
+        let test = second.written(written);
+        proof_decl! { let ghost a3 = test.formal(); }
+        let r = with_present(present, negated, joined(negated, test, None));
+        proof! {
+            reveal(text_says);
+            if values_len_one(input, matching) {
+                assert forall|q: Asked, w: World, at: Scope, a: Comes, s: Text|
+                    #![trigger asks(q, w, at), worth_any(w, x, at, a), needle(w, input[0].0, at, s)]
+                    q.rows == profile.says().rows && asks(q, w, at) && worth_any(w, x, at, a) && needle(w, input[0].0, at, s)
+                        && said_of_text(q, op, written@, a, (x, tl), input[0], s)
+                    implies may_be(w, r, at, on_text_may(q, written@, a, tl, just(Value::Str(s)), input[0].1, Some(Value::Str(s)))) by {
+                    let (looked, cs, neg) = text_operator(written@)->0;
+                    assert(texts[0] == input[0].0);
+                    assert(texts =~= seq![input[0].0]);
+                    assert(one_text(texts, s));
+                    assert(here is None);
+                    assert(!is_ascii_chars(s));
+                    let c = constant_in(x);
+                    let b1 = value_converted(q, a, tl, Type::Str);
+                    assert(as_written(b1, tl, Type::Str, c) == b1);
+                    assert(worth_any(w, read, at, b1));
+                    assert(worth_any(w, small_read, at, lowered_comes(w.env, b1)));
+                    assert(worth_any(w, small_wanted, at, lowered_comes(w.env, just(Value::Str(s)))));
+                    let miss = if neg { Truth::True } else { Truth::False };
+                    assert(!cs);
+                    let means_how = means_of(exact);
+                    lemma_exact_looks(op, exact, looked);
+                    assert(!ascii_text(s)) by {
+                        assert(!is_ascii_chars(s));
+                    }
+                    let tested_may = lowered_comes(w.env, b1);
+                    let wanted_may = lowered_comes(w.env, just(Value::Str(s)));
+                    lemma_text_sides(w, r, small_read, small_wanted, a1, a2, a3, exact, means_how, MeansCase::Exact, miss, neg, at, tested_may, wanted_may);
+                    lemma_lowered_close(q, written@, a, tl, s, looked, neg, means_how, miss);
+                    lemma_wider_may_be(
+                        w,
+                        r,
+                        at,
+                        tried(w.env, w.module.tokenizers, text_shape(means_how, MeansCase::Exact, miss, neg), tested_may, seq![wanted_may]),
+                        on_text_may(q, written@, a, tl, just(Value::Str(s)), input[0].1, Some(Value::Str(s))),
+                    );
+                }
+            }
+        }
+        return r;
+    }
+    proof! {
+        assert(values@ == texts);
+    }
     proof_decl! { let ghost how = operator; }
     let emptied = if matches!(operator, Op::Word(..)) {
         emptied(values, matching, missing)
@@ -279,6 +352,10 @@ pub(super) fn on_text(
                 assert(texts[0] == input[0].0);
                 assert(texts =~= seq![input[0].0]);
                 assert(one_text(texts, s));
+                if !cs {
+                    assert(is_inexact(op));
+                    assert(is_ascii_chars(s));
+                }
                 assert(needles =~= seq![input[0].0]);
                 assert(here is None && open is None);
                 let c = constant_in(x);
@@ -358,6 +435,82 @@ fn operator(profile: &Profile, op: TextOp, values: &[Term]) -> Option<(Op, bool)
         }
         TextOp::Regex => return None,
     })
+}
+
+/// The only value of a list of one.
+#[verus_spec(r =>
+    requires
+        values@.len() == 1,
+    ensures
+        r == values@[0],
+)]
+fn only_term(mut values: Vec<Term>) -> Term {
+    values.remove(0)
+}
+
+/// A list of one value.
+#[verus_spec(r =>
+    ensures
+        r@ == seq![of],
+)]
+#[expect(clippy::vec_init_then_push, reason = "`vec!` has no specification")]
+fn one_term(of: Term) -> Vec<Term> {
+    let mut all = Vec::new();
+    all.push(of);
+    all
+}
+
+/// The operator that compares two texts made small, where the needle that the
+/// query writes is not of ASCII and the operator ignores letter case.
+#[verus_spec(r =>
+    ensures
+        r is Some ==> values@.len() == 1 && is_inexact(op) && forall|s: Text| #[trigger]
+            one_text(values@, s) ==> !is_ascii_chars(s),
+        r is None ==> (values@.len() == 1 && is_inexact(op) ==> forall|s: Text| #[trigger]
+            one_text(values@, s) ==> is_ascii_chars(s)),
+        r matches Some(of) ==> exact_as(op, of),
+)]
+#[expect(
+    clippy::question_mark,
+    reason = "a proof stands in the branch that returns"
+)]
+fn lowered_operator(op: TextOp, values: &[Term]) -> Option<Op> {
+    if values.len() != 1 {
+        return None;
+    }
+    let Some(text) = text_of(&values[0]) else {
+        proof! {
+            assert forall|s: Text| #[trigger] one_text(values@, s) implies is_ascii_chars(s) by {
+                lemma_text_constant(values@[0], s);
+            }
+        }
+        return None;
+    };
+    if text.is_ascii() {
+        proof! {
+            assert forall|s: Text| #[trigger] one_text(values@, s) implies is_ascii_chars(s) by {
+                lemma_text_constant(values@[0], s);
+                assert(s == text@);
+            }
+        }
+        return None;
+    }
+    let exact = Choice::of(Case::Exact);
+    let made = match op {
+        TextOp::Caseless => Op::Eq(Some(exact)),
+        TextOp::Contains(false) => Op::Contains(exact),
+        TextOp::Prefix(false) => Op::Prefix(exact),
+        TextOp::Suffix(false) => Op::Suffix(exact),
+        TextOp::Word(part, false) => by_words(exact, part),
+        _ => return None,
+    };
+    proof! {
+        assert forall|s: Text| #[trigger] one_text(values@, s) implies !is_ascii_chars(s) by {
+            lemma_text_constant(values@[0], s);
+            assert(s == text@);
+        }
+    }
+    Some(made)
 }
 
 /// The letter case of a test.
@@ -985,8 +1138,7 @@ pub(super) open spec fn needle(w: World, of: Term, at: Scope, s: Text) -> bool {
 }
 
 /// Where a test by a string operator is said of: of a tested value of one type
-/// that is no row, and a text that the query writes beside it, of ASCII where
-/// case is ignored. A loose value is searched by other rows than KQL's meaning
+/// that is no row, and a text that the query writes beside it. A loose value is searched by other rows than KQL's meaning
 /// reads it by, and an empty text is found without reading.
 pub(super) open spec fn said_of_text(
     q: Asked,
@@ -998,7 +1150,7 @@ pub(super) open spec fn said_of_text(
     s: Text,
 ) -> bool {
     &&& text_operator(written) matches Some((looked, cs, negated)) && looks(op, looked, cs)
-        && negated == negated_as(written) && (!cs ==> is_ascii_chars(s))
+        && negated == negated_as(written)
     &&& !loose(tested.1)
     &&& value.1 == Type::Str
     &&& get(tested.0.formal(), "row"@) is None
@@ -1447,6 +1599,253 @@ proof fn lemma_text_value(
     assert(c == said(super::meaning::texts::held(q, looked, case, text_in(u), s)));
     assert(opentide_semantics::truth::any(seq![c]) == c) by {
         assert(seq![c][0] == c);
+    }
+}
+
+/// Whether an operator ignores letter case.
+pub(super) open spec fn is_inexact(op: TextOp) -> bool {
+    match op {
+        TextOp::Caseless => true,
+        TextOp::Contains(exact) | TextOp::Prefix(exact) | TextOp::Suffix(exact) => !exact,
+        TextOp::Word(_, exact) => !exact,
+        _ => false,
+    }
+}
+
+/// A text that a term is read as is the one it writes with no type beside it.
+proof fn lemma_text_constant(term: Term, s: Text)
+    requires
+        constant_in(term) == Some(Value::Str(s)),
+    ensures
+        constant_text(term) == Some(s),
+{
+    reveal(form::constant);
+}
+
+/// Whether a module's operator is the one of this string operator, with letter case counting.
+pub(super) open spec fn exact_as(op: TextOp, of: Op) -> bool {
+    let exact = MeansCase::Exact.formal();
+    match op {
+        TextOp::Caseless => of matches Op::Eq(Some(case)) && case.formal() == exact,
+        TextOp::Contains(_) => of matches Op::Contains(case) && case.formal() == exact,
+        TextOp::Prefix(_) => of matches Op::Prefix(case) && case.formal() == exact,
+        TextOp::Suffix(_) => of matches Op::Suffix(case) && case.formal() == exact,
+        TextOp::Word(part, _) => of matches Op::Word(case, tokenizer, in_it) && case.formal()
+            == exact && in_it == part && tokenizer.formal() == formal::Json::Str("letters_digits"@),
+        _ => false,
+    }
+}
+
+/// The operator of a string operator that ignores letter case, made to count it, is read as
+/// the one it looks for.
+proof fn lemma_exact_looks(op: TextOp, of: Op, looked: Looked)
+    requires
+        is_inexact(op),
+        exact_as(op, of),
+        looks(op, looked, false),
+    ensures
+        match looked {
+            Looked::Equal => means_of(of) is Eq,
+            Looked::Contains => means_of(of) is Contains,
+            Looked::Starts => means_of(of) is Prefix,
+            Looked::Ends => means_of(of) is Suffix,
+            Looked::Word(part) => means_of(of) == means::Op::Word(
+                means::Choice::Set("letters_digits"@),
+                means::Choice::Set(part),
+            ),
+        },
+{
+}
+
+/// What the test of two texts made small comes to is what KQL's operator does of a needle
+/// that is not of ASCII: both texts are made small.
+proof fn lemma_lowered_close(
+    q: Asked,
+    written: Text,
+    a: Comes,
+    tl: Type,
+    s: Text,
+    looked: Looked,
+    negated: bool,
+    how: means::Op,
+    missing: Truth,
+)
+    requires
+        text_operator(written) == Some((looked, false, negated)),
+        !loose(tl),
+        match looked {
+            Looked::Equal => how is Eq,
+            Looked::Contains => how is Contains,
+            Looked::Starts => how is Prefix,
+            Looked::Ends => how is Suffix,
+            Looked::Word(part) => how == means::Op::Word(
+                means::Choice::Set("letters_digits"@),
+                means::Choice::Set(part),
+            ),
+        },
+        s.len() > 0,
+        !ascii_text(s),
+        missing == (if negated {
+            Truth::True
+        } else {
+            Truth::False
+        }),
+        texts_only(value_converted(q, a, tl, Type::Str)),
+    ensures
+        forall|t: Fate<Said>| #[trigger]
+            tried(
+                q.env,
+                q.own,
+                text_shape(how, MeansCase::Exact, missing, negated),
+                lowered_comes(q.env, value_converted(q, a, tl, Type::Str)),
+                seq![lowered_comes(q.env, just(Value::Str(s)))],
+            )(t) ==> on_text_may(
+                q,
+                written,
+                a,
+                tl,
+                just(Value::Str(s)),
+                Type::Str,
+                Some(Value::Str(s)),
+            )(t),
+{
+    reveal(opentide_semantics::unicode::unicode_lower);
+    let shaped = text_shape(how, MeansCase::Exact, missing, negated);
+    let x = value_converted(q, a, tl, Type::Str);
+    let b = just(Value::Str(s));
+    let lo = unicode_lower(s, false);
+    assert(lo.len() == s.len());
+    assert(value_converted(q, b, Type::Str, Type::Str) == b);
+    let positive = of_texts(q, looked, false, x, b);
+    assert forall|t: Fate<Said>| #[trigger]
+        tried(q.env, q.own, shaped, lowered_comes(q.env, x), seq![lowered_comes(q.env, b)])(
+            t,
+        ) implies on_text_may(q, written, a, tl, b, Type::Str, Some(Value::Str(s)))(t) by {
+        let (fa, fates) = choose|f: Fate<Value>, fates: Seq<Fate<Value>>|
+            #![trigger lowered_comes(q.env, x)(f), crate::told::outcomes::drawn(seq![lowered_comes(q.env, b)], fates)]
+            lowered_comes(q.env, x)(f) && crate::told::outcomes::drawn(
+                seq![lowered_comes(q.env, b)],
+                fates,
+            ) && t == crate::told::outcomes::compared(
+                q.env,
+                q.own,
+                shaped,
+                f,
+                crate::told::outcomes::in_order(fates),
+            );
+        let fb = fates[0];
+        assert(seq![lowered_comes(q.env, b)][0](fates[0]));
+        // The needle made small.
+        let fates_b = choose|fs: Seq<Fate<Value>>|
+            #![trigger crate::told::outcomes::drawn(seq![b], fs)]
+            crate::told::outcomes::drawn(seq![b], fs) && fb
+                == match crate::told::outcomes::in_order(fs) {
+                Ok(values) => crate::told::outcomes::called(q.env, simple_lower(), false)(values),
+                Err(stop) => Err(stop),
+            };
+        assert(seq![b][0](fates_b[0]));
+        assert(fates_b[0] == Ok::<Value, Stop>(Value::Str(s)));
+        lemma_drawn_one(fates_b);
+        lemma_simple(q.env, Value::Str(s), nothing_own());
+        lemma_has_text(Value::Str(s));
+        assert(fb == Ok::<Value, Stop>(Value::Str(lo)));
+        lemma_drawn_one_of(fates);
+        // The text made small.
+        let fates_a = choose|fs: Seq<Fate<Value>>|
+            #![trigger crate::told::outcomes::drawn(seq![x], fs)]
+            crate::told::outcomes::drawn(seq![x], fs) && fa
+                == match crate::told::outcomes::in_order(fs) {
+                Ok(values) => crate::told::outcomes::called(q.env, simple_lower(), false)(values),
+                Err(stop) => Err(stop),
+            };
+        assert(seq![x][0](fates_a[0]));
+        let f0 = fates_a[0];
+        match f0 {
+            Ok(u) => {
+                lemma_drawn_one(fates_a);
+                lemma_simple(q.env, u, nothing_own());
+                lemma_has_text(u);
+                assert(x(Ok(u)));
+                assert(one(u) is Str);
+                let small = Value::Str(unicode_lower(text_in(u), false));
+                assert(fa == Ok::<Value, Stop>(small));
+                assert(one(small) is Str);
+                lemma_drawn_one(fates);
+                lemma_text_value(q, small, lo, looked, how, MeansCase::Exact, missing, negated);
+                let g: Fate<Said> = Ok(
+                    said(
+                        super::meaning::texts::held(
+                            q,
+                            looked,
+                            MeansCase::Exact,
+                            text_in(small),
+                            lo,
+                        ),
+                    ),
+                );
+                assert(text_in(small) == unicode_lower(text_in(u), false));
+                assert(positive(g)) by {
+                    assert(x(Ok(u)));
+                    assert(b(Ok::<Value, Stop>(Value::Str(s))));
+                    assert(super::meaning::values::pair(
+                        x,
+                        b,
+                        Ok(u),
+                        Ok::<Value, Stop>(Value::Str(s)),
+                    ));
+                    assert(text_in(Value::Str(s)) == s);
+                }
+                if negated {
+                    assert(t == crate::told::exact::turned(g));
+                } else {
+                    assert(t == g);
+                }
+            },
+            Err(stop) => {
+                lemma_in_order_err(fates_a);
+                assert(fa == Err::<Value, Stop>(stop));
+                lemma_drawn_one_of(fates);
+                let g: Fate<Said> = Err(stop);
+                assert(positive(g)) by {
+                    assert(x(Err::<Value, Stop>(stop)));
+                    assert(super::meaning::values::pair(
+                        x,
+                        b,
+                        Err(stop),
+                        Ok::<Value, Stop>(Value::Str(s)),
+                    ));
+                }
+                assert(t == g);
+                if negated {
+                    assert(t == crate::told::exact::turned(g));
+                }
+            },
+        }
+    }
+}
+
+/// The one of a list of one that stops stops it.
+proof fn lemma_in_order_err(fates: Seq<Fate<Value>>)
+    requires
+        fates.len() == 1,
+        fates[0] is Err,
+    ensures
+        crate::told::outcomes::in_order(fates) == Err::<Seq<Value>, Stop>(fates[0]->Err_0),
+{
+    reveal_with_fuel(opentide_semantics::env::each, 3);
+}
+
+/// An outcome of one value that comes of one that is an outcome.
+proof fn lemma_drawn_one_of(fates: Seq<Fate<Value>>)
+    requires
+        fates.len() == 1,
+    ensures
+        fates[0] is Ok ==> crate::told::outcomes::in_order(fates) == Ok::<Seq<Value>, Stop>(
+            seq![fates[0]->Ok_0],
+        ),
+{
+    if fates[0] is Ok {
+        lemma_drawn_one(fates);
     }
 }
 
