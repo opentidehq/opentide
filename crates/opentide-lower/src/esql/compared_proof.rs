@@ -1476,12 +1476,8 @@ pub(super) proof fn lemma_tests_say_here(
     let t = compared_any(w.env, w.module.tokenizers, m, v, vs);
     let listed = each(values);
     let missing = Word::Unknown.formal();
-    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies crate::told::exact::comes_to(
-        w,
-        p,
-        here,
-        only(t),
-    ) by {
+    assert forall|p: means::Predicate| #[trigger]
+        says(r.formal(), p) implies crate::told::exact::comes_to(w, p, here, only(t)) by {
         lemma_plain_options(first.formal(), of.formal(), op, listed, missing);
         if single {
             lemma_test(first.formal(), r.formal(), of.formal(), op, listed, missing, p);
