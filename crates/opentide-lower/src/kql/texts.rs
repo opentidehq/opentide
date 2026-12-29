@@ -9,6 +9,8 @@
 //! Verus: pending #5243
 
 #[cfg(verus_keep_ghost)]
+pub(super) mod dates;
+#[cfg(verus_keep_ghost)]
 pub(super) mod reads;
 
 use opentide_core::ByteSpan;
