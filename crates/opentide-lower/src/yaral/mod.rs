@@ -26,6 +26,7 @@ mod fits;
 mod funcs;
 mod kinds;
 mod lists;
+mod math;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
 mod named;
@@ -64,9 +65,13 @@ use crate::profile::{Profile, Wrong};
 use crate::session::{Lowered, Refused, Session};
 use crate::words::BoxRows;
 
+verus! {
+
 /// How deep in an expression a lowering goes. A module may nest 400 deep, and
 /// past this a part is a box.
 pub(super) const NEST: u32 = 10;
+
+} // verus!
 
 /// The profile, read once.
 ///
