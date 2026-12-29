@@ -423,7 +423,9 @@ pub open spec fn same(q: Asked, a: Value, b: Value) -> bool {
 /// and a character past U+FFFF, whose first unit is in U+D800-U+DBFF, comes
 /// before one in U+E000-U+FFFF: `"😀" < "｡"` holds, and `concat(s) < "\uE000"`
 /// finds `😀` and `𐀀` (measured). The index orders a field's values by code
-/// point instead: `s < "\uE000"` finds neither (measured; `of_index`).
+/// point instead: `s < "\uE000"` finds neither (measured; `of_index`). Opaque:
+/// a proof that orders texts reveals it, and no other proof pays for `utf16`.
+#[verifier::opaque]
 pub open spec fn units_ordered(order: Order, a: Text, b: Text) -> bool {
     let stands = by_units(utf16(a), utf16(b));
     match order {
