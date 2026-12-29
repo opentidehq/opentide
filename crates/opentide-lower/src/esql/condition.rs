@@ -10,8 +10,6 @@ use opentide_esql::reading::{Compare, Expr, Says, Sign};
 use opentide_mir::Kind as Is;
 
 use super::cased::is_plain;
-#[cfg(verus_keep_ghost)]
-use super::cased_proof::lemma_in_waits;
 use super::compared::{boolean_written, equal};
 #[cfg(verus_keep_ghost)]
 use super::condition_proof::{

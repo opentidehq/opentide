@@ -181,7 +181,7 @@ impl Lowerer<'_> {
                 #![trigger worth(w, read, s, v)]
                 worth(w, read, s, v) && one_string(v) ==> true_when(w, r, s, text_is(v, meant(op), written@) != negated),
     )]
-    fn against_text(
+    pub(super) fn against_text(
         &self,
         read: Term,
         op: Op,

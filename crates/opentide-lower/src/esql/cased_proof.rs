@@ -913,24 +913,4 @@ pub(super) proof fn lemma_recased_dressed(
     }
 }
 
-/// An `IN` is not among the parts of an `AND` or `OR` that is proved: it waits
-/// (`fits::waits`), so what the lowering gives it, in the part of an `OR`, is
-/// not claimed.
-pub(super) proof fn lemma_in_waits(of: Expr, parts: Seq<Expr>, i: int)
-    requires
-        of.says matches Says::Any(list) && list@ == parts,
-        0 <= i < parts.len(),
-        proved(of),
-        parts[i].says is In,
-    ensures
-        false,
-{
-    reveal_with_fuel(everywhere, 2);
-    if let Says::Any(list) = of.says {
-        assert(list@[i] == parts[i]);
-    }
-    assert(everywhere(parts[i], |e: Expr| !waits(e)));
-    assert(waits(parts[i]));
-}
-
 } // verus!
