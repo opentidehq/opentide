@@ -1904,6 +1904,9 @@ impl Lower<'_, '_> {
 
     /// `split(x, between)`, and with the most it gives: at a text with no sign of a
     /// regular expression, and none whose letters may be of either case.
+    // At the solver's limit: a new module of the crate (`cql::texts::java`) moves it either side of it, and
+    // Linux and macOS differ.
+    #[cfg_attr(verus_keep_ghost, verifier::rlimit(40))]
     #[verus_spec(r =>
         requires
             terms@.len() == args@.len(),
