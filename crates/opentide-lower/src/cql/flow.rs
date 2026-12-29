@@ -48,6 +48,8 @@ use super::held::{laid_out, numeral};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Asked, Layout, field};
 #[cfg(verus_keep_ghost)]
+use super::seen::one_string;
+#[cfg(verus_keep_ghost)]
 use super::stages::{Event, Events};
 
 #[cfg(verus_keep_ghost)]
@@ -194,9 +196,17 @@ pub open spec fn sound(g: Ground, query: Text, cols: Layout, row: Record) -> boo
     &&& laid_out(asked(g, query, cols, row))
     &&& forall|name: Text| #[trigger] cols.numbers.contains(name) ==> !own(name)
     &&& forall|name: Text| !own(name) ==> flat(#[trigger] value_at(row, name))
-    &&& !cols.changed ==> flat(value_at(row, "$id"@))
+    &&& one_strings(cols, row)
     &&& a_time(value_at(row, "$time"@))
     &&& a_time(value_at(row, "$arrived"@))
+}
+
+/// What a field holds that is no array: one string, and so does the id of an event that no
+/// stage has changed. A column of an array holds its elements ([`flat`]).
+pub open spec fn one_strings(cols: Layout, row: Record) -> bool {
+    &&& forall|name: Text|
+        !own(name) && !cols.lists.contains(name) ==> one_string(#[trigger] value_at(row, name))
+    &&& !cols.changed ==> one_string(value_at(row, "$id"@))
 }
 
 /// Whether a value is a time, or nothing.
@@ -278,7 +288,7 @@ pub open spec fn behind(may: May, stage: Stage) -> May {
 /// Whether a record is one that a row of LogScale's may be: fields that hold what a
 /// field may hold, none under a name of the module's own.
 pub open spec fn a_row(r: Record) -> bool {
-    forall|i: int| 0 <= i < r.len() ==> !own((#[trigger] r[i]).0) && flat(r[i].1)
+    forall|i: int| 0 <= i < r.len() ==> !own((#[trigger] r[i]).0) && one_string(r[i].1)
 }
 
 /// Whether what is answered for rows holds rows of LogScale's where it holds records.
@@ -384,7 +394,7 @@ pub open spec fn holds_field(
         #![trigger has_plans(w, names), sound(ground(w), query, cols, row)]
         has_plans(w, names) && sound(ground(w), query, cols, row) ==> {
             let v = value(asked(ground(w), query, cols, row));
-            settled(v) && (number ==> numeral(v) || v is Missing)
+            settled(v) && one_string(v) && (number ==> numeral(v) || v is Missing)
         }
 }
 

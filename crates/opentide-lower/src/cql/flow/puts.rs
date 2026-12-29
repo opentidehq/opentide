@@ -13,6 +13,9 @@ use opentide_semantics::value::{Record, Text, Value, own, value_at};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::super::seen::one_string;
+
+#[cfg(verus_keep_ghost)]
 use crate::form::{Term, Value as Part};
 #[cfg(verus_keep_ghost)]
 use crate::made::{says_plan, says_term};
@@ -203,11 +206,13 @@ pub proof fn lemma_puts_flows(
             let q = asked(g, s.query, s.cols, row);
             let given = values(q).take(to.len() as int);
             assert forall|i: int| 0 <= i < to.len() implies can_set(s.cols, (#[trigger] to[i]).0)
-                && settled(given[i]) && (to[i].1 ==> numeral(given[i]) || given[i] is Missing) by {
+                && settled(given[i]) && one_string(given[i]) && (to[i].1 ==> numeral(given[i])
+                || given[i] is Missing) by {
                 let is = super::fields::nth(values, i);
                 assert(says_term(of[i].1.formal(), p->Map_set[i].1));
                 assert(holds_field(names, s.query, s.cols, is, to[i].1));
                 assert(settled(is(q)));
+                assert(one_string(is(q)));
             }
             assert(sets(row, new, to, given)) by {
                 assert forall|c: Text| !own(c) || of_the_event(c) implies #[trigger] value_at(

@@ -9,6 +9,9 @@ use opentide_semantics::meaning::World;
 use opentide_semantics::value::{Record, Text, Value};
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use super::super::seen::one_string;
+
 use crate::form::Term;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -510,7 +513,7 @@ proof fn lemma_holds(
         #![trigger has_plans(w, names), sound(ground(w), query, cols, row)]
         has_plans(w, names) && sound(ground(w), query, cols, row) implies {
         let v = says(asked(ground(w), query, cols, row));
-        settled(v) && (number ==> numeral(v) || v is Missing)
+        settled(v) && one_string(v) && (number ==> numeral(v) || v is Missing)
     } by {
         lemma_field_settled(ground(w), query, cols, row, name);
         let q = asked(ground(w), query, cols, row);

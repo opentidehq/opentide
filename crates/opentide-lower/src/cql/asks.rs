@@ -19,7 +19,11 @@ use crate::told::true_when;
 use super::expr::Ty;
 use super::filter::Cond;
 #[cfg(verus_keep_ghost)]
+use super::flow::bridge::{lemma_true_there, lemma_worth_there};
+#[cfg(verus_keep_ghost)]
 use super::flow::{asked, holds_field, sound, worth_there};
+#[cfg(verus_keep_ghost)]
+use super::lemma_plans_vendors;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Asked, Layout, arg_value, field, holds, is_number, value};
 use super::{Columns, Lowerer};
@@ -49,14 +53,18 @@ pub open spec fn is_list(arg: Arg) -> bool {
 #[verus_verify]
 impl Lowerer<'_> {
     /// The column that holds a field, and whether it is a number.
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             worth_there(self.plans(), self.query@, cols.layout(), r.0, |q: Asked| field(q, name@)),
             forall|q: Asked| q.cols == cols.layout() && r.1 ==> #[trigger] is_number(q, name@),
     )]
     pub(super) fn field(&self, name: &str, cols: &Columns, at: ByteSpan) -> (Term, bool) {
-        self.read(name, cols, at)
+        let r = self.read(name, cols, at);
+        proof! {
+            lemma_plans_vendors(*self);
+            lemma_worth_there(self.plans(), self.query@, cols.layout(), r.0, |q: Asked| field(q, name@));
+        }
+        r
     }
 
     /// The value of an expression, and whether it is a number.
@@ -91,7 +99,6 @@ impl Lowerer<'_> {
 
     /// A condition. What its named groups add to a row stands beside it, and nothing is
     /// said of that here.
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             final(self).plans() == old(self).plans(),
@@ -100,6 +107,12 @@ impl Lowerer<'_> {
             true_there(old(self).plans(), old(self).query@, cols.layout(), r.test, |q: Asked| holds(q, *of, old(self).depth as nat)),
     )]
     pub(super) fn tested(&mut self, of: &Filter, cols: &Columns) -> Cond {
-        self.condition(of, cols)
+        proof_decl! { let ghost was = *self; }
+        let r = self.condition(of, cols);
+        proof! {
+            lemma_plans_vendors(was);
+            lemma_true_there(was.plans(), was.query@, cols.layout(), r.test, |q: Asked| holds(q, *of, was.depth as nat));
+        }
+        r
     }
 }

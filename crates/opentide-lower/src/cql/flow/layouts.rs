@@ -13,6 +13,9 @@ use opentide_semantics::value::{Record, Text, Value, one, own, value_at};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::super::seen::one_string;
+
+#[cfg(verus_keep_ghost)]
 use crate::told::plans::Ground;
 
 #[cfg(verus_keep_ghost)]
@@ -77,7 +80,7 @@ pub open spec fn seems(cols: Layout, row: Record) -> bool {
         cols.numbers.contains(c) ==> !own(c) && cols.made.contains(c) && !cols.lists.contains(c)
             && (numeral(one(value_at(row, c))) || one(value_at(row, c)) is Missing)
     &&& forall|c: Text| !own(c) ==> flat(#[trigger] value_at(row, c))
-    &&& !cols.changed ==> flat(value_at(row, "$id"@))
+    &&& super::one_strings(cols, row)
     &&& a_time(value_at(row, "$time"@))
     &&& a_time(value_at(row, "$arrived"@))
 }
@@ -271,8 +274,9 @@ pub proof fn lemma_fields_set(
         sets(row, new, to, values),
         to.len() == values.len(),
         forall|i: int|
-            0 <= i < to.len() ==> can_set(cols, (#[trigger] to[i]).0) && settled(values[i]) && (
-            to[i].1 ==> numeral(values[i]) || values[i] is Missing),
+            0 <= i < to.len() ==> can_set(cols, (#[trigger] to[i]).0) && settled(values[i])
+                && one_string(values[i]) && (to[i].1 ==> numeral(values[i])
+                || values[i] is Missing),
     ensures
         sound(g, query, sets_in(cols, to), new),
         alike(
@@ -306,6 +310,19 @@ pub proof fn lemma_fields_set(
             if i >= 0 {
                 assert(settled(values[i]));
             }
+        }
+        assert forall|c: Text| !own(c) && !after.lists.contains(c) implies one_string(
+            #[trigger] value_at(new, c),
+        ) by {
+            let i = last_of(set, c);
+            if i >= 0 {
+                assert(one_string(values[i]));
+            } else {
+                assert(!cols.lists.contains(c));
+            }
+        }
+        assert(!after.changed ==> one_string(value_at(new, "$id"@))) by {
+            reveal_strlit("$id");
         }
     }
     lemma_seen(g, query, after, new);

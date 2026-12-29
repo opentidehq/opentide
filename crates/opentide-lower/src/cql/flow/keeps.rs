@@ -12,6 +12,9 @@ use opentide_semantics::value::{Record, Text, Value, own, value_at};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::super::seen::one_string;
+
+#[cfg(verus_keep_ghost)]
 use super::super::held::numeral;
 #[cfg(verus_keep_ghost)]
 use super::puts::heeds;
@@ -147,7 +150,9 @@ pub proof fn lemma_selected(
     lemma_own_columns();
     // What is set is a field of the query's, with what it held.
     assert forall|c: Text| #[trigger] column_in(made, c) implies !own(c) && flat(value_at(new, c))
-        && value_at(new, c) == opentide_semantics::value::one(value_at(new, c)) by {
+        && value_at(new, c) == opentide_semantics::value::one(value_at(new, c)) && one_string(
+        value_at(new, c),
+    ) by {
         let i = choose|i: int| 0 <= i < made.len() && column_of(#[trigger] made[i]) == c;
         assert(made.contains(made[i]));
         assert(names.contains(made[i]));
@@ -180,6 +185,18 @@ pub proof fn lemma_selected(
         }
         assert forall|c: Text| !own(c) implies flat(#[trigger] value_at(new, c)) by {
             if !column_in(made, c) && !(of_the_event(c) || column_in(left, c)) {
+                assert(value_at(new, c) is Missing);
+            }
+        }
+        assert forall|c: Text| !own(c) implies one_string(#[trigger] value_at(new, c)) by {
+            if column_in(made, c) {
+            } else if column_in(left, c) {
+                let i = choose|i: int| 0 <= i < left.len() && column_of(#[trigger] left[i]) == c;
+                assert(left.contains(left[i]));
+                assert(stays(cols, left[i]));
+                assert(!cols.lists.contains(c));
+                assert(value_at(new, c) == value_at(row, c));
+            } else {
                 assert(value_at(new, c) is Missing);
             }
         }

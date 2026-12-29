@@ -53,6 +53,8 @@ use super::super::Kept;
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::{Asked, Layout, column_of};
 #[cfg(verus_keep_ghost)]
+use super::super::seen::one_string;
+#[cfg(verus_keep_ghost)]
 use super::super::stages::read::boxes::*;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::{Event, Events};
@@ -589,8 +591,9 @@ proof fn lemma_added(v: Value, names: Option<Seq<Text>>, c: Text)
         answers_rows(v),
         names matches Some(of) ==> forall|i: int| 0 <= i < of.len() ==> !own(#[trigger] of[i]),
     ensures
-        holds(added(v, names), c) ==> !own(c) && flat(value_at(added(v, names), c)) && (
-        names matches Some(of) ==> of.contains(c)),
+        holds(added(v, names), c) ==> !own(c) && flat(value_at(added(v, names), c)) && one_string(
+            value_at(added(v, names), c),
+        ) && (names matches Some(of) ==> of.contains(c)),
 {
     let found = added(v, names);
     if holds(found, c) {
@@ -609,7 +612,7 @@ proof fn lemma_added(v: Value, names: Option<Seq<Text>>, c: Text)
                 if let Value::Map(r) = one(v) {
                     assert(r.contains(x));
                     let i = choose|i: int| 0 <= i < r.len() && r[i] == x;
-                    assert(!own(r[i].0) && flat(r[i].1));
+                    assert(!own(r[i].0) && one_string(r[i].1));
                 }
             },
         }
@@ -622,12 +625,13 @@ proof fn lemma_value_flat(v: Value, name: Text)
         answers_rows(v),
     ensures
         flat(value_at(columns_of(v), name)),
+        one_string(value_at(columns_of(v), name)),
 {
     if let Value::Map(r) = one(v) {
         if holds(r, name) {
             lemma_place_of(r, name);
             let k = place(r, name);
-            assert(flat(r[k].1));
+            assert(one_string(r[k].1));
         }
     }
 }
@@ -768,6 +772,12 @@ pub proof fn lemma_answered_row(
             assert(cols.numbers.contains(c));
             assert(value_at(new, c) == value_at(row, c));
         }
+        assert forall|c: Text| !own(c) && !after.lists.contains(c) implies one_string(
+            #[trigger] value_at(new, c),
+        ) by {
+            lemma_over(row, added(v, names), c);
+            lemma_added(v, names, c);
+        }
         reveal_strlit("$id");
         assert(own("$id"@));
         assert(value_at(new, "$id"@) == value_at(row, "$id"@));
@@ -808,9 +818,11 @@ pub proof fn lemma_answered_row(
     }
 }
 
-/// The columns left where nothing says which a box writes.
+/// The columns left where nothing says which a box writes: no column is known to hold a
+/// number. An array stays one: a box that writes its name leaves one string where a list was,
+/// and a column of an array holds that too.
 pub open spec fn unknown_of(cols: Layout) -> Layout {
-    Layout { numbers: Set::empty(), lists: Set::empty(), ..cols }
+    Layout { numbers: Set::empty(), ..cols }
 }
 
 /// The same of a box that may write any column of LogScale's.
@@ -840,6 +852,12 @@ pub proof fn lemma_answered_any(g: Ground, query: Text, cols: Layout, row: Recor
     assert(seems(cols, row));
     assert(seems(after, new)) by {
         lemma_own_columns();
+        assert forall|c: Text| !own(c) && !after.lists.contains(c) implies one_string(
+            #[trigger] value_at(new, c),
+        ) by {
+            lemma_over(row, added(v, None), c);
+            lemma_added(v, None, c);
+        }
         assert(value_at(new, "$id"@) == value_at(row, "$id"@));
         assert(value_at(new, "$time"@) == value_at(row, "$time"@));
         assert(value_at(new, "$arrived"@) == value_at(row, "$arrived"@));
@@ -973,12 +991,14 @@ proof fn lemma_a_row_filter(r: Record, p: spec_fn((Text, Value)) -> bool)
         a_row(r.filter(p)),
 {
     let f = r.filter(p);
-    assert forall|i: int| 0 <= i < f.len() implies !own((#[trigger] f[i]).0) && flat(f[i].1) by {
+    assert forall|i: int| 0 <= i < f.len() implies !own((#[trigger] f[i]).0) && one_string(
+        f[i].1,
+    ) by {
         r.lemma_filter_pred(p, i);
         assert(f.contains(f[i]));
         r.lemma_filter_contains_rev(p, f[i]);
         let k = choose|k: int| 0 <= k < r.len() && r[k] == f[i];
-        assert(!own(r[k].0) && flat(r[k].1));
+        assert(!own(r[k].0) && one_string(r[k].1));
     }
 }
 
@@ -1428,10 +1448,13 @@ pub proof fn lemma_fields_alone(g: Ground, query: Text, cols: Layout, row: Recor
         sound(g, query, cols, row),
 {
     assert forall|c: Text|
-        flat(#[trigger] value_at(row, c)) && (own(c) ==> value_at(row, c) is Missing) by {
+        flat(#[trigger] value_at(row, c)) && one_string(value_at(row, c)) && (own(c) ==> value_at(
+            row,
+            c,
+        ) is Missing) by {
         if holds(row, c) {
             lemma_place_of(row, c);
-            assert(!own(row[place(row, c)].0) && flat(row[place(row, c)].1));
+            assert(!own(row[place(row, c)].0) && one_string(row[place(row, c)].1));
         }
     }
     lemma_seen(g, query, cols, row);

@@ -20,6 +20,9 @@ use opentide_semantics::value::{Record, Text, Value, over};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::super::seen::one_string;
+
+#[cfg(verus_keep_ghost)]
 use crate::form::{Term, Value as Part};
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::{is_node, lemma_map_says};
@@ -204,11 +207,13 @@ pub proof fn lemma_or_else(
         #![trigger has_plans(w, names), sound(ground(w), query, cols, row)]
         has_plans(w, names) && sound(ground(w), query, cols, row) implies {
         let v = is(asked(ground(w), query, cols, row));
-        settled(v) && (number ==> numeral(v) || v is Missing)
+        settled(v) && one_string(v) && (number ==> numeral(v) || v is Missing)
     } by {
         lemma_field_settled(ground(w), query, cols, row, name);
         let q = asked(ground(w), query, cols, row);
         assert(settled(says(q)));
+        assert(one_string(says(q)));
+
         if constant {
             let x = choose|x: means::Term| #[trigger] says_term(value.formal(), x);
             let site = opentide_semantics::env::Site {

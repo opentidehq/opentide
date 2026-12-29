@@ -14,6 +14,9 @@ use opentide_semantics::value::{
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::super::seen::one_string;
+
+#[cfg(verus_keep_ghost)]
 use crate::told::plans::Ground;
 
 #[cfg(verus_keep_ghost)]
@@ -205,13 +208,13 @@ pub proof fn lemma_field_settled(g: Ground, query: Text, cols: Layout, row: Reco
     ensures
         ({
             let q = asked(g, query, cols, row);
-            settled(field(q, name)) && (is_number(q, name) ==> numeral(field(q, name)) || field(
-                q,
-                name,
-            ) is Missing)
+            settled(field(q, name)) && one_string(field(q, name)) && (is_number(q, name)
+                ==> numeral(field(q, name)) || field(q, name) is Missing)
         }),
 {
     let q = asked(g, query, cols, row);
+    assert(super::super::seen::sound(q));
+    super::super::columns::lemma_field_one_string(q, name);
     lemma_own_columns();
     lemma_columns_apart(name, name);
     if list_of(q, name) is Some {

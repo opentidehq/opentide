@@ -884,7 +884,7 @@ impl Columns {
         proof! { assert(self.kept().1 =~= Seq::empty()); }
     }
 
-    /// Any column may hold anything from here on.
+    /// No column is known to hold a number from here on.
     #[verus_spec(
         ensures
             final(self).layout() == flow::boxes::unknown_of(old(self).layout()),
@@ -896,7 +896,6 @@ impl Columns {
     )]
     fn unknown(&mut self) {
         self.numbers = Names::new();
-        self.lists = Names::new();
         self.present = Names::new();
         proof! { assert(columns_of(Set::<Seq<char>>::empty()) =~= Set::empty()); }
     }
@@ -970,6 +969,13 @@ impl Lowerer<'_> {
     pub closed spec fn plans(self) -> plans::Names {
         flow::names_of(self.s.named(), self.s.alone())
     }
+}
+
+/// What the lowering's plans are told in is what the flows take for granted of the vendor.
+proof fn lemma_plans_vendors(l: Lowerer<'_>)
+    ensures
+        forall|g: crate::told::plans::Ground| #[trigger] (l.plans().given)(g) ==> flow::vendors(g),
+{
 }
 
 } // verus!

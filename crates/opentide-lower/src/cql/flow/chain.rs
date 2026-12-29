@@ -24,6 +24,9 @@ use opentide_semantics::words::Clock;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::super::seen::one_string;
+
+#[cfg(verus_keep_ghost)]
 use crate::form::{Term, Value as _};
 #[cfg(verus_keep_ghost)]
 use crate::made::{says_plan, says_term};
@@ -107,7 +110,9 @@ proof fn lemma_event_row(g: Ground, query: Text, v: opentide_semantics::env::Eve
     let row = event_row(v);
     let fields = stored(v.fields);
     lemma_own_names();
-    assert forall|c: Text| !own(c) implies flat(#[trigger] value_at(row, c)) by {
+    assert forall|c: Text| !own(c) implies flat(#[trigger] value_at(row, c)) && one_string(
+        value_at(row, c),
+    ) by {
         let a = with(fields, "$time"@, Value::Time(v.time));
         let b = with(a, "$arrived"@, Value::Time(v.arrived));
         let d = with(b, "$id"@, Value::Str(v.id));
@@ -123,9 +128,12 @@ proof fn lemma_event_row(g: Ground, query: Text, v: opentide_semantics::env::Eve
             let is = |c: (Text, Value)| !(c.1 is Missing);
             v.fields.lemma_filter_contains_rev(is, fields[at]);
             let i = choose|i: int| 0 <= i < v.fields.len() && v.fields[i] == fields[at];
-            assert(flat(v.fields[i].1));
+            assert(flat(v.fields[i].1) && one_string(v.fields[i].1));
         }
     }
+    assert forall|c: Text| !own(c) && !first_layout().lists.contains(c) implies one_string(
+        #[trigger] value_at(row, c),
+    ) by {}
     let a = with(fields, "$time"@, Value::Time(v.time));
     let b = with(a, "$arrived"@, Value::Time(v.arrived));
     let d = with(b, "$id"@, Value::Str(v.id));

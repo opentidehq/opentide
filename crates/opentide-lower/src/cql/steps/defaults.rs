@@ -10,6 +10,9 @@ use opentide_semantics::value::{Record, Text, Value, one};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::super::seen::one_string;
+
+#[cfg(verus_keep_ghost)]
 use crate::form::Constant;
 use crate::form::Term;
 #[cfg(verus_keep_ghost)]
@@ -317,11 +320,13 @@ proof fn lemma_filled_holds(
         #![trigger has_plans(w, names), sound(ground(w), query, cols, row)]
         has_plans(w, names) && sound(ground(w), query, cols, row) implies {
         let v = is(asked(ground(w), query, cols, row));
-        settled(v) && (numeric && number ==> numeral(v) || v is Missing)
+        settled(v) && one_string(v) && (numeric && number ==> numeral(v) || v is Missing)
     } by {
         let q = asked(ground(w), query, cols, row);
         lemma_field_settled(ground(w), query, cols, row, name);
         assert(settled(says(q)) && (number ==> numeral(says(q)) || says(q) is Missing));
+        assert(one_string(says(q)));
+
         if numeric {
             assert(is_number(q, name));
         }

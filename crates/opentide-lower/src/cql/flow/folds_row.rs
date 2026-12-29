@@ -32,6 +32,9 @@ use crate::told::plans::{Ground, Names};
 #[cfg(verus_keep_ghost)]
 use crate::told::there;
 
+#[cfg(verus_keep_ghost)]
+use super::super::seen::one_string;
+
 verus! {
 
 /// The columns after a grouping that gives one.
@@ -79,6 +82,7 @@ pub proof fn lemma_one_sound(g: Ground, t: Shape, name: Text, number: bool, v: V
         flat(v),
         number ==> v is Int || v is Real || v is Missing,
         settled(v),
+        one_string(v),
     ensures
         sound(g, t.query, t.cols, row_of(seq![column_of(name)], seq![v])),
         value_at(row_of(seq![column_of(name)], seq![v]), column_of(name)) == v,
@@ -92,6 +96,9 @@ pub proof fn lemma_one_sound(g: Ground, t: Shape, name: Text, number: bool, v: V
     assert(own("$time"@) && own("$arrived"@));
     assert(value_at(row, "$time"@) is Missing && value_at(row, "$arrived"@) is Missing);
     assert forall|n: Text| !own(n) implies flat(#[trigger] value_at(row, n)) by {}
+    assert forall|n: Text| !own(n) && !t.cols.lists.contains(n) implies one_string(
+        #[trigger] value_at(row, n),
+    ) by {}
     lemma_reads(g, t.query, t.cols, row, c);
     assert(t.cols.numbers =~= if number {
         Set::empty().insert(c)
@@ -178,6 +185,7 @@ pub(in crate::cql) proof fn lemma_value_flows(
             (read.len() > 0 || of_none(g.env)) && read_from(g, s, read) && said(g.env, read, v)
                 ==> {
                 &&& settled(v)
+                &&& one_string(v)
                 &&& number ==> v is Int || v is Real || v is Missing
                 &&& always ==> !(v is Missing)
                 &&& forall|e: Event| #[trigger]
@@ -215,6 +223,7 @@ pub(in crate::cql) proof fn lemma_value_flows(
         assert(values =~= seq![v]);
         assert(seq![said][0] == said);
         assert(said(g.env, read, v));
+        assert(one_string(v));
         lemma_one_sound(g, t, name, number, v);
         lemma_one_shows(g, t, name, number, v);
         assert((t.also)(g, row));
