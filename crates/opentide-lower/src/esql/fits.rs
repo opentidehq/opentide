@@ -609,7 +609,12 @@ pub(super) open spec fn agrees_call(q: Asked, of: Expr) -> bool {
 /// they are written `==`, whatever their texts, and no `IN` and no pattern. An
 /// `IN` of a casing that says one text twice is a box that asks the engine
 /// (`open_in` of `meaning`), which the theorem leaves out: `WHERE TO_LOWER(s) IN
-/// ("k", "k") OR c == 1`.
+/// ("k", "k") OR c == 1` (cases "an IN of one text said twice beside false, over the
+/// Kelvin sign", "… beside two parts that contradict …", "… beside itself and
+/// another part …", "an IN of one text said twice in an OR, and NOT of it"). Two
+/// tests of one casing for two texts are made one `IN` by the engine, whose casing
+/// is computed (cases "TO_LOWER(s) == \"k\" OR TO_LOWER(s) == \"foo\"" and the
+/// ones of `LIKE` and `IN` of one text in an `OR`).
 pub(super) open spec fn agrees_any(of: Expr) -> bool {
     &&& of.says matches Says::Any(parts) ==> forall|i: int|
         0 <= i < parts@.len() ==> !meaning::lone_in(#[trigger] parts@[i])
@@ -1185,9 +1190,18 @@ pub(super) open spec fn parts_of(of: Expr) -> Seq<Expr> {
 }
 
 /// What `contradict` and `shares` find is what `meaning` does. `contradict`
-/// compares numbers and texts itself, and nothing of `!=`:
-/// `WHERE NOT (c == 1 AND c != 1)`. Where `shares` has a part computed, the
-/// comparisons in its operands read as they do elsewhere.
+/// compares numbers and texts itself, and nothing of `!=`: the engine sees no
+/// contradiction in `c == 1 AND c != 1` either (case "NOT of an AND of == and !=
+/// of one column, which the engine does not see to contradict") and sees one in
+/// `c == 1 AND c == 2` (case "NOT of an AND of two values of one column, which the
+/// engine sees to contradict"); two writings of one address are no contradiction
+/// where the column's type is not known (case "two writings of one address may be
+/// one value …"). Where `shares` has a part computed, the comparisons in its
+/// operands read as they do elsewhere. Both are the definitions `seen_contradiction`
+/// and `seen_shares` (of the leaves `seen_asks`, `seen_ruled_out`, `seen_tested`
+/// and `seen_same`, which this clause holds to the meaning): cases "one text said
+/// twice in an OR is one ==", "a LIKE of one text is part of the IN of an OR" and
+/// "an IN of one text is part of the IN of an OR".
 pub(super) open spec fn agrees_joined(q: Asked, of: Expr) -> bool {
     &&& of.says matches Says::All(parts) ==> seen_contradiction(q.text, q.cols, parts@)
         == meaning::contradicted(q, meaning::facts(q, of))
@@ -1210,8 +1224,15 @@ pub(super) open spec fn agrees_joined(q: Asked, of: Expr) -> bool {
 /// Where rows are chosen: the lowering sees less than `meaning` of what is null
 /// or settled before a row is read, nothing of a call or a cast that reads no
 /// row. `WHERE NOT (TO_BOOLEAN(null) AND c == 1)` and
-/// `WHERE NOT (TO_BOOLEAN("false") OR null)` differ. Neither is a part both
-/// null and settled.
+/// `WHERE NOT (TO_BOOLEAN("false") OR null)` differ: Elasticsearch 9.5.6 gives no
+/// row for either (the module gives rows 3, 5 and 6 of the first, and every row of
+/// the second; no case holds them, a case that fails cannot be kept; the same
+/// shapes as `EVAL` values are right, case "NOT of an AND with a null boolean, an
+/// OR with null and of == beside !=, as values"). Where the part is a column that
+/// is nothing but null, a literal null or a comparison with null, the two agree
+/// (cases "a column that is nothing but null makes an AND null", "a comparison
+/// with null makes an AND null", "a null part of an OR is dropped under NOT").
+/// Neither is a part both null and settled.
 pub(super) open spec fn agrees_choosing(q: Asked, of: Expr) -> bool {
     let parts = parts_of(of);
     &&& forall|i: int|
@@ -2089,7 +2110,12 @@ pub(super) open spec fn agrees_lone(q: Asked, of: Expr) -> bool {
 }
 
 /// The same of what a `NOT` stands over. A condition that `lone` finds is read
-/// by `beneath`, of which nothing is said.
+/// by `beneath`, of which nothing is said: cases "NOT of a casing beside false is
+/// !=", "NOT of a casing beside a null in an OR is !=", "NOT of a casing that is
+/// compared with true is !=" and "NOT NOT is gone before the letter case is looked
+/// at" are read there, and "NOT of an OR of a casing and two parts that
+/// contradict" and "NOT of a casing beside itself and a part, as a value" are not
+/// (`seen_lone` sees only what `PropagateEquals.java` has not folded).
 pub(super) open spec fn agrees_left(q: Asked, choosing: bool, of: Expr) -> bool {
     of.says matches Says::Not(x) ==> !seen_lone(q.text, q.cols, choosing, *x) && agrees_lone(q, *x)
 }
