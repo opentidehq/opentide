@@ -11,6 +11,10 @@ use super::super::values::{Made, Ty, as_number, written_whole};
 #[cfg(verus_keep_ghost)]
 use super::{gone, items, made_number, nothing, several, text_given, text_in};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::function::{trimmed_end, trimmed_start};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json::real_halves;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::number::{
     RealFunction, absolute, cut_ratio, down, fraction, int_value, real_call, real_value, round,
     whole,
@@ -18,7 +22,7 @@ use opentide_semantics::number::{
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::read_number;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Order, Text, Value, numbers, texts};
+use opentide_semantics::value::{Order, Text, Value, numbers, one, texts};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Fraction, Half};
 use vstd::prelude::*;
@@ -118,11 +122,11 @@ pub(in crate::spl) open spec fn given(
     } else if name == "max"@ && n >= 1 {
         Some(extreme_of(candidates(args), true))
     } else if name == "bit_and"@ && n == 2 {
-        Some(bitwise(args[0], args[1], |x: i64, y: i64| x & y))
+        bitwise(args[0], args[1], |x: i64, y: i64| x & y)
     } else if name == "bit_or"@ && n == 2 {
-        Some(bitwise(args[0], args[1], |x: i64, y: i64| x | y))
+        bitwise(args[0], args[1], |x: i64, y: i64| x | y)
     } else if name == "bit_xor"@ && n == 2 {
-        Some(bitwise(args[0], args[1], |x: i64, y: i64| x ^ y))
+        bitwise(args[0], args[1], |x: i64, y: i64| x ^ y)
     } else {
         None
     }
@@ -158,9 +162,29 @@ pub open spec fn kept(of: Made, f: spec_fn(Value) -> Value) -> Option<Made> {
     }
 }
 
-/// `round(x, digits)`: "a half up" (Splunk: `round(-2.5)` is -2).
+/// Whether the shortest decimal of a double ends in a 5 just past the place it is
+/// rounded to. Splunk does not round the double there, nor its decimal by one rule:
+/// `round(1.45,1)` is 1.5, `round(1.15,1)` 1.2, `round(2.675,2)` 2.68 and
+/// `round(8.345,2)` 8.35, where the double is below the half, but `round(1.005,2)` is
+/// 1.00 and `round(0.285,2)` 0.28. Such a call is a box.
+pub open spec fn half_written(x: Value, digits: int) -> bool {
+    digits > 0 && match x {
+        Value::Real(bits) => {
+            let after = real_halves(bits).1;
+            after.len() == digits + 1 && after.last() == '5'
+        },
+        _ => false,
+    }
+}
+
+/// `round(x, digits)`: "a half up" (Splunk: `round(-2.5)` is -2, `round(0.125,2)` 0.13,
+/// `round(25,-1)` 30); a box where the decimal ends in a 5 just past the place
+/// ([`half_written`]).
 pub open spec fn rounded_to(of: Made, digits: int) -> Option<Made> {
-    kept(of, |x: Value| round(x, Half::Up, digits))
+    match as_number(of) {
+        Some(x) if half_written(x, digits) => None,
+        _ => kept(of, |x: Value| round(x, Half::Up, digits)),
+    }
 }
 
 /// The greatest whole number at most a number.
@@ -257,23 +281,64 @@ pub open spec fn extreme_of(of: Seq<Made>, greatest: bool) -> Made {
 }
 
 // ---- Bits
-/// The whole number from 0 below 2 to the 53rd that a bit function takes.
-pub open spec fn bit_operand(of: Made) -> Option<i64> {
-    match as_number(of) {
-        Some(x) => match whole(x) {
-            Some(n) if 0 <= n < 0x20_0000_0000_0000 => Some(n as i64),
-            _ => None,
+/// White space of ASCII.
+pub open spec fn blank(c: char) -> bool {
+    c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\x0b' || c == '\x0c'
+}
+
+/// Whether a text holds white space.
+pub open spec fn has_blank(s: Text) -> bool {
+    exists|i: int| 0 <= i < s.len() && blank(#[trigger] s[i])
+}
+
+/// A text without the spaces at its ends, where it has no other white space; none
+/// where it has, which Splunk was not asked.
+pub open spec fn unspaced(s: Text) -> Option<Text> {
+    let t = trimmed_end(trimmed_start(s, |c: char| c == ' '), |c: char| c == ' ');
+    if has_blank(t) {
+        None
+    } else {
+        Some(t)
+    }
+}
+
+/// The number a bit function reads of a value; inside it, none for what is no number.
+/// It reads a field's text without the spaces at its ends, which no other function
+/// does (Splunk: with `n` of " 7 ", `bit_and(n,3)` is 3 and `bit_or(n,0)` 7, where
+/// `abs(n)`, `n+0` and `isnum(n)` read no number). Other white space in a field is a
+/// box.
+pub open spec fn bit_number(of: Made) -> Option<Option<Value>> {
+    match one(plain(of.v)) {
+        Value::Str(s) if of.ty is Field && has_blank(s) => match unspaced(s) {
+            Some(t) => Some(read_number(t)),
+            None => None,
         },
+        _ => Some(as_number(of)),
+    }
+}
+
+/// The whole number from 0 below 2 to the 53rd that a bit function takes; inside it,
+/// none for what is no such number. None where it is a box.
+pub open spec fn bit_operand(of: Made) -> Option<Option<i64>> {
+    match bit_number(of) {
+        Some(Some(x)) => Some(
+            match whole(x) {
+                Some(n) if 0 <= n < 0x20_0000_0000_0000 => Some(n as i64),
+                _ => None,
+            },
+        ),
+        Some(None) => Some(None),
         None => None,
     }
 }
 
 /// `bit_and`, `bit_or`, `bit_xor` of two: nothing where one is not such a number
 /// (Splunk: of 2.5, of -1 and of 2^53).
-pub open spec fn bitwise(a: Made, b: Made, f: spec_fn(i64, i64) -> i64) -> Made {
+pub open spec fn bitwise(a: Made, b: Made, f: spec_fn(i64, i64) -> i64) -> Option<Made> {
     match (bit_operand(a), bit_operand(b)) {
-        (Some(x), Some(y)) => made_number(Value::Int(f(x, y) as int)),
-        _ => nothing(Ty::Num),
+        (Some(Some(x)), Some(Some(y))) => Some(made_number(Value::Int(f(x, y) as int))),
+        (Some(_), Some(_)) => Some(nothing(Ty::Num)),
+        _ => None,
     }
 }
 

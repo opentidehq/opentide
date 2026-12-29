@@ -1986,6 +1986,142 @@ proof fn plus_then_point(on: On, e: Expr, one: Expr, two: Expr, three: Expr)
     lemma_settled(on.cols, e, Made { v: Value::Str("33"@), ty: Ty::Str });
 }
 
+// ---- The review of #5728 (review 1, F1 and F2)
+/// F1 of the review: `round(1.45,1)` is 1.5 in Splunk, where the double 1.45 is below
+/// the half, so rounding it gives 1.4. The meaning claims neither: it is a box. The
+/// double's shortest decimal is taken as given.
+proof fn round_of_a_written_half(x: Made, bits: u64)
+    requires
+        x == (Made { v: Value::Real(bits), ty: Ty::Num }),
+        opentide_semantics::json::shortest_digits(bits) == seq!['1', '4', '5'],
+        opentide_semantics::json::shortest_point(bits) == 1,
+    ensures
+        super::super::calls::numbers::rounded_to(x, 1) is None,
+        super::super::calls::numbers::half_written(Value::Real(bits), 1),
+{
+    hide(super::super::calls::numbers::kept);
+    let digits = seq!['1', '4', '5'];
+    assert(digits.skip(1) =~= seq!['4', '5']);
+}
+
+/// Past the digits that are written, or to a whole number, 1.45 is rounded, not a box.
+proof fn round_past_the_written_digits(bits: u64)
+    requires
+        opentide_semantics::json::shortest_digits(bits) == seq!['1', '4', '5'],
+        opentide_semantics::json::shortest_point(bits) == 1,
+    ensures
+        !super::super::calls::numbers::half_written(Value::Real(bits), 2),
+        !super::super::calls::numbers::half_written(Value::Real(bits), 0),
+{
+    let digits = seq!['1', '4', '5'];
+    assert(digits.skip(1) =~= seq!['4', '5']);
+}
+
+/// `round` of two is `rounded_to`, where the place is written.
+proof fn lemma_round_two(args: Seq<Made>, written: Seq<Expr>)
+    requires
+        args.len() == 2,
+        written.len() == 2,
+        numbers(written[1], "1"@),
+    ensures
+        super::super::calls::numbers::given("round"@, args, written)
+            == super::super::calls::numbers::rounded_to(args[0], 1),
+{
+    hide(super::super::calls::numbers::rounded_to);
+    hide(super::super::calls::numbers::to_number);
+    hide(super::super::calls::numbers::kept);
+    hide(super::super::calls::numbers::of_doubles);
+    hide(super::super::calls::numbers::extreme_of);
+    hide(super::super::calls::numbers::bitwise);
+    reveal_strlit("tonumber");
+    reveal_strlit("round");
+    lemma_one();
+}
+
+/// " 7 " without the spaces at its ends is 7.
+proof fn lemma_unspaced_seven()
+    ensures
+        super::super::calls::numbers::unspaced(seq![' ', '7', ' ']) == Some(seq!['7']),
+        super::super::calls::numbers::has_blank(seq![' ', '7', ' ']),
+{
+    let s = seq![' ', '7', ' '];
+    let is_space = |c: char| c == ' ';
+    reveal_with_fuel(opentide_semantics::function::trimmed_start, 3);
+    reveal_with_fuel(opentide_semantics::function::trimmed_end, 3);
+    assert(s.skip(1) =~= seq!['7', ' ']);
+    let a = opentide_semantics::function::trimmed_start(s, is_space);
+    assert(a =~= seq!['7', ' ']);
+    assert(a.drop_last() =~= seq!['7']);
+    let t = opentide_semantics::function::trimmed_end(a, is_space);
+    assert(t =~= seq!['7']);
+    assert(super::super::calls::numbers::blank(s[0]));
+    assert(!super::super::calls::numbers::has_blank(t));
+}
+
+/// A bit function reads a field of " 7 " as 7.
+proof fn lemma_bit_seven()
+    ensures
+        super::super::calls::numbers::bit_operand(
+            Made { v: Value::Str(seq![' ', '7', ' ']), ty: Ty::Field },
+        ) == Some(Some(7i64)),
+{
+    hide(super::super::calls::numbers::unspaced);
+    hide(super::super::calls::numbers::has_blank);
+    lemma_unspaced_seven();
+    lemma_digit('7');
+    assert(super::super::plain(Value::Str(seq![' ', '7', ' '])) == Value::Str(seq![' ', '7', ' ']));
+}
+
+/// A bit function reads the number 3 as 3.
+proof fn lemma_bit_three()
+    ensures
+        super::super::calls::numbers::bit_operand(Made { v: Value::Int(3), ty: Ty::Num }) == Some(
+            Some(3i64),
+        ),
+{
+}
+
+/// F2 of the review: a field of " 7 " is 7 to a bit function (Splunk: `bit_and(n,3)` is
+/// 3), though no other function reads it as a number.
+proof fn bits_of_a_field_with_spaces()
+    ensures
+        super::super::calls::numbers::bitwise(
+            Made { v: Value::Str(seq![' ', '7', ' ']), ty: Ty::Field },
+            Made { v: Value::Int(3), ty: Ty::Num },
+            |x: i64, y: i64| x & y,
+        ) == Some(Made { v: Value::Int(3), ty: Ty::Num }),
+        super::as_number(Made { v: Value::Str(seq![' ', '7', ' ']), ty: Ty::Field }) is None,
+{
+    hide(super::super::calls::numbers::bit_operand);
+    lemma_bit_seven();
+    lemma_bit_three();
+    assert((7i64 & 3i64) == 3i64) by (bit_vector);
+    lemma_no_number(seq![' ', '7', ' ']);
+}
+
+/// A field with a tab at its end is a box to a bit function: Splunk was asked of
+/// spaces only.
+proof fn bits_of_a_field_with_a_tab()
+    ensures
+        super::super::calls::numbers::bitwise(
+            Made { v: Value::Str(seq!['7', '\t']), ty: Ty::Field },
+            Made { v: Value::Int(3), ty: Ty::Num },
+            |x: i64, y: i64| x & y,
+        ) is None,
+{
+    let s = seq!['7', '\t'];
+    let is_space = |c: char| c == ' ';
+    reveal_with_fuel(opentide_semantics::function::trimmed_start, 2);
+    reveal_with_fuel(opentide_semantics::function::trimmed_end, 2);
+    let a = opentide_semantics::function::trimmed_start(s, is_space);
+    assert(a == s);
+    let t = opentide_semantics::function::trimmed_end(a, is_space);
+    assert(t == s);
+    assert(super::super::calls::numbers::blank(s[1]));
+    assert(super::super::calls::numbers::has_blank(s));
+    assert(super::super::plain(Value::Str(s)) == Value::Str(s));
+}
+
 // ---- Names with points
 /// The parts of `n.2.5`.
 #[verifier::spinoff_prover]

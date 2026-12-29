@@ -666,6 +666,29 @@ fn an_eql_box_of_an_event_is_told_its_time_and_goes_by_it_alone() {
     }
 }
 
+/// Elasticsearch refuses an index into an array ("Array indexes are not supported"), so the
+/// function of one is a box named for the function: the field it reads is not one that a
+/// script or an index can be asked for.
+#[test]
+fn an_eql_function_of_an_indexed_field_is_a_box_of_its_name() {
+    for name in ["startsWith", "endsWith", "stringContains"] {
+        for place in ["process.args[0]", "args[0]"] {
+            let query = format!("any where {name}({place}, \"a\")");
+            let module = lower("eql", &query).module.write();
+            assert_eq!(module.matches(r#""box":""#).count(), 1, "{query}: {module}");
+            assert!(
+                module.contains(&format!(r#""box":"{name}""#)),
+                "{query}: {module}"
+            );
+            assert!(
+                module.contains(&format!("{name}({place}, \\\"a\\\")")),
+                "{query}: {module}"
+            );
+            assert!(!module.contains("script"), "{query}: {module}");
+        }
+    }
+}
+
 /// Whether an index has a key is asked of the field that is read, not of the one it stands
 /// in the place of.
 #[test]

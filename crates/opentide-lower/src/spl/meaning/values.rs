@@ -9,13 +9,23 @@
 //! what Splunk's type check refuses, in [`typing`].
 //!
 //! Known differences, which the meaning leaves out:
-//! - digits after the point: a number is a double here, and Splunk keeps the digits that
-//!   are written (`2.5*2` is 5.0 there). It also rounds whole numbers beyond 2^53, and a
-//!   result beyond the greatest double is `Infinity` there and nothing here;
+//! - the digits of the text of a computed number: a number is a double here, and
+//!   Splunk's text of it keeps the digits that are written (`2.5*2 . ""` is 5.0 there,
+//!   `2.5*2.5 . ""` 6.3, `10.0/3` 3.33). Its value is the double in both: Splunk
+//!   compares that (`2.5*2.5=6.25` is true, and after `eval x=2.5*2.5`, `where x=6.25`
+//!   keeps the row). Splunk also rounds whole numbers beyond 2^53, and a result beyond
+//!   the greatest double is `Infinity` there and nothing here;
+//! - a negative zero: Splunk keeps it, and its text is `-0` (`tonumber("-0") . ""`,
+//!   `(0*-1) . ""`, `z*1` with `z` of -0); here it is 0. As a number they agree;
+//! - the text of what `relative_time` gives: six digits after the point in Splunk
+//!   (`relative_time(-5,"+10s")` is 5.000000), the whole seconds here. As a number
+//!   they agree;
 //! - `replace` cuts characters beyond ASCII into bytes;
 //! - a field that holds `Infinity`, `-Infinity` or `NaN` is a number to Splunk in
 //!   arithmetic and comparisons, and a text here;
 //! - a search that Splunk refuses ([`typing::refused`]): nothing is said of it.
+//!
+//! Each difference but the last is also listed in #5632 and in `docs/internal/proofs.md`.
 //!
 //! A part too large for a module is not in the meaning. Splunk computes it as it
 //! computes any other; how large a module may be is the lowering's limit, not
