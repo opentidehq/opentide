@@ -22,7 +22,7 @@ use super::fits::{
 use super::meaning::{Columns, type_of, value};
 use super::staged::{How, gives, is_read, singles};
 use super::stages::Flow;
-use super::stages::{Told, asked, title};
+use super::stages::{Told, all_titled, asked, title};
 use super::value::Val;
 use super::value::doubled;
 use crate::esql::staged::then;
@@ -1249,6 +1249,86 @@ pub(super) proof fn lemma_field(
         );
         let (v, p_in, at2, rows0) = found;
         assert(table(w, p, at) == chain_of(h0.t, cols, fields, flags, k + 1, table(v, p_in, at2)));
+    }
+}
+
+// The loop of EVAL ------------------------------------------------------------------
+/// What the premises of the contract of `eval` say of how it is read.
+pub(super) open spec fn eval_given(h: How, start: Lower<'_>, fields: Seq<Field>) -> bool {
+    &&& h.t.text == start.text@
+    &&& h.named == start.s.named()
+    &&& start.aggs is None
+    &&& all_titled(h.t, fields)
+    &&& forall|k: int| 0 <= k < fields.len() ==> proved((#[trigger] fields[k]).value)
+}
+
+/// The columns of the lowering after `i` fields, whatever the fields after set.
+pub(super) open spec fn inv_cols(
+    start: Lower<'_>,
+    cur: Lower<'_>,
+    fields: Seq<Field>,
+    flags: Seq<bool>,
+    i: nat,
+) -> bool {
+    forall|f: Seq<bool>, t: Told|
+        #![trigger cols_at(t, cols_of(start.env), fields, f, i)]
+        f.len() == fields.len() && f.take(i as int) == flags && t.text == start.text@
+            ==> cols_of(cur.env) == cols_at(t, cols_of(start.env), fields, f, i)
+}
+
+/// What the plan after `i` fields gives, and how it reads the table of the input.
+pub(super) open spec fn inv_gives(
+    start: Lower<'_>,
+    cur: Lower<'_>,
+    input: Json,
+    plan: Json,
+    fields: Seq<Field>,
+    flags: Seq<bool>,
+    i: nat,
+) -> bool {
+    forall|f: Seq<bool>, h: How, series: bool, may: spec_fn(Flow) -> bool|
+        #![trigger gives(input, h, cols_of(start.env), series, may), eval_static(h.t, cols_of(start.env), fields, f)]
+        f.len() == fields.len() && f.take(i as int) == flags && eval_given(h, start, fields)
+            && gives(input, h, cols_of(start.env), series, may) && eval_static(
+            h.t,
+            cols_of(start.env),
+            fields,
+            f,
+        ) && covers_eval(input, h, cols_of(start.env), fields, f) ==> {
+            let h2 = How { t: h.t, named: cur.s.named() };
+            &&& gives(plan, h2, cols_of(cur.env), series, chained(may, h.t, fields, f, i))
+            &&& evals_to(input, plan, h, h2, cols_of(start.env), fields, f, i)
+        }
+}
+
+/// Before any field, the plan is the input.
+pub(super) proof fn lemma_eval_start(start: Lower<'_>, input: Json, fields: Seq<Field>)
+    ensures
+        inv_cols(start, start, fields, Seq::empty(), 0),
+        inv_gives(start, start, input, input, fields, Seq::empty(), 0),
+{
+    assert forall|f: Seq<bool>, t: Told|
+        f.len() == fields.len() && f.take(0) == Seq::<bool>::empty() && t.text == start.text@
+            implies cols_of(start.env) == #[trigger] cols_at(t, cols_of(start.env), fields, f, 0) by {}
+    assert forall|f: Seq<bool>, h: How, series: bool, may: spec_fn(Flow) -> bool|
+        #![trigger gives(input, h, cols_of(start.env), series, may), eval_static(h.t, cols_of(start.env), fields, f)]
+        f.len() == fields.len() && f.take(0) == Seq::<bool>::empty() && eval_given(
+            h,
+            start,
+            fields,
+        ) && gives(input, h, cols_of(start.env), series, may) && eval_static(
+            h.t,
+            cols_of(start.env),
+            fields,
+            f,
+        ) && covers_eval(input, h, cols_of(start.env), fields, f) implies {
+        let h2 = How { t: h.t, named: start.s.named() };
+        &&& gives(input, h2, cols_of(start.env), series, chained(may, h.t, fields, f, 0))
+        &&& evals_to(input, input, h, h2, cols_of(start.env), fields, f, 0)
+    } by {
+        let h2 = How { t: h.t, named: start.s.named() };
+        assert(h2 == h);
+        lemma_evals_base(input, h, cols_of(start.env), fields, f);
     }
 }
 
