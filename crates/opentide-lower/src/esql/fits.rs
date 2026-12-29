@@ -1628,8 +1628,12 @@ pub(super) open spec fn agrees_left(q: Asked, choosing: bool, of: Expr) -> bool 
 ///   list: `EVAL a = MV_SORT(@timestamp)`.
 /// - `GREATEST` and `LEAST` take arguments of one type, which Elasticsearch
 ///   refuses to do without: `EVAL a = GREATEST(1, x)` ("second argument of
-///   [GREATEST(1, x)] must be [integer]", measured on 9.5.6), also of `1` and
-///   `1.0`.
+///   [GREATEST(1, x)] must be [integer]", measured on 9.5.6). Of numbers it
+///   casts the later ones up to the type of the first and refuses a wider one:
+///   `GREATEST(l, x)` of a `long` and an `integer` is a `long`, `GREATEST(y, l)`
+///   of a `double` and a `long` is `3.0`, and `GREATEST(1, 1.0)` is refused.
+///   `meaning` and the lowering keep the type of each value, so numbers of two
+///   types are left out.
 /// - A list the query writes out: [`agrees_array`].
 pub(super) open spec fn agrees_list_types(cols: meaning::Columns, of: Expr) -> bool {
     &&& of.says is List ==> agrees_array(cols, of)
