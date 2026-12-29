@@ -487,7 +487,7 @@ fn a_name_that_holds_no_number_any_more_is_a_key_as_text() {
         ("n := 1 | select([a]) | groupBy(n)", "n"),
         (
             r#""$run0" := 1 | session(count()) | groupBy("$run0")"#,
-            "$run0",
+            "$$run0",
         ),
         // One branch of two makes a number of it, the other a text.
         (
@@ -636,10 +636,6 @@ fn an_order_is_kept_where_it_is_read() {
         ("sort(n) | accumulate(count())", true),
         ("sort(n) | ACCUMULATE(count())", true),
         ("sort(@timestamp) | accumulate(count())", false),
-        (
-            "groupBy(a, function={count() | sort(_count) | head(1)})",
-            true,
-        ),
     ] {
         assert_eq!(module(query).contains("$order"), kept, "{query}");
     }
@@ -673,16 +669,25 @@ fn append_aggregation_is_a_box_where_the_two_sides_cannot_be_one() {
     );
 }
 
+/// A pipeline where a function goes has no reading, so it is a box at every depth; a call
+/// is read to the depth a call is.
 #[test]
-fn append_aggregation_nests_to_the_depth_read_and_no_deeper() {
-    let nested = |n| {
+fn append_aggregation_of_a_pipeline_is_a_box_and_of_a_call_is_read_to_a_depth() {
+    let pipelines = |n| {
         let open = "appendAggregation({ ".repeat(n);
         format!("{open}count(){}", " })".repeat(n))
     };
+    let calls = |n: usize| format!("{}count(){}", "appendAggregation(".repeat(n), ")".repeat(n));
     let chain = vec!["appendAggregation(count())"; 20].join(" | ");
     boxes(
         "appendAggregation",
-        &[(&nested(16), false), (&nested(17), true), (&chain, false)],
+        &[
+            (&pipelines(1), true),
+            (&pipelines(17), true),
+            (&calls(16), false),
+            (&calls(17), true),
+            (&chain, false),
+        ],
     );
 }
 
@@ -713,9 +718,9 @@ fn top_gives_no_row_for_the_rest_where_no_page_says_what_it_holds() {
 #[test]
 fn group_by_beside_an_aggregate_is_read_to_a_depth() {
     let beside = "groupBy(o, function=[count(), groupBy(f)])";
-    let nested = |n| {
-        let open = "appendAggregation({ ".repeat(n);
-        format!("{open}{beside}{}", " })".repeat(n))
+    let nested = |n: usize| {
+        let open = "appendAggregation(".repeat(n);
+        format!("{open}{beside}{}", ")".repeat(n))
     };
     let chain = [beside; 9].join(" | ");
     boxes(
@@ -741,22 +746,32 @@ fn group_by_beside_an_aggregate_is_read_to_a_depth() {
     );
 }
 
+/// No page says what `sankey()` and `percentage()` give as rows, so each is a box, and so is
+/// a pipeline where a function goes.
 #[test]
-fn after_sankey_the_rows_are_no_longer_events() {
-    let after = |stage: &str| module(&format!("sankey(source=m, target=p) | {stage}"));
-    // Neither the event's id nor its time is left to read.
-    assert!(!after("x := @id").contains("\"$id\""));
-    assert!(!after("x := @timestamp").contains("\"$time\""));
+fn what_no_reading_has_is_a_box() {
     boxes(
-        "free text",
-        &[("sankey(source=m, target=p) | \"foo\"", true)],
+        "sankey",
+        &[
+            ("sankey(source=m, target=p)", true),
+            ("sankey(source=m, target=p, weight=(sum(cnt)))", true),
+        ],
+    );
+    boxes("percentage", &[("percentage({status=2*})", true)]);
+    boxes(
+        "stats",
+        &[("[percentage({status=4*}, as=c), count()]", true)],
     );
     boxes(
-        "appendAggregation",
-        &[(
-            "sankey(source=m, target=p) | appendAggregation(count()) | @id=*",
-            false,
-        )],
+        "groupBy",
+        &[
+            ("groupBy(u, function={s := sum(n) | t := s * 2})", true),
+            (
+                "groupBy(u, function=[count(as=all), {n>1 | count(as=big)}])",
+                true,
+            ),
+            ("groupBy(u, function=count())", false),
+        ],
     );
 }
 

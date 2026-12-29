@@ -1,4 +1,7 @@
 ---
 source: crates/opentide-lower/tests/common/mod.rs
 ---
-
+function::appendAggregation
+function::percentage
+function::sankey
+operator::|

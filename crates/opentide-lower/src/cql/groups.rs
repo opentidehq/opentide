@@ -9,8 +9,10 @@ use opentide_core::ByteSpan;
 use crate::form::{Agg, Aggregate, Constant, Frame, Keys, Op, Order, Plan, Predicate, Term};
 use crate::words::{Clash, Dir, JoinKind, MissingKey, OnEmpty, Place, Truth};
 
+use crate::esql::value::stored;
+
 use super::stats::Folds;
-use super::{Columns, DEPTH, Flow, Lowerer};
+use super::{DEPTH, Flow, Lowerer};
 use opentide_cql::reading::{Arg, Call, Kind};
 
 /// The column that holds the place of a group, while `top()` tells the rest.
@@ -122,7 +124,7 @@ impl Lowerer<'_> {
         let on = keys
             .iter()
             .map(|name| {
-                let of = self.at(Term::field(name, None), at);
+                let of = self.at(Term::field(&stored(name), None), at);
                 (of.again(), of)
             })
             .collect();
@@ -179,6 +181,8 @@ impl Lowerer<'_> {
         (column, most): (&str, u32),
         label: &str,
     ) {
+        let column = stored(column);
+        let column = column.as_str();
         let greatest = self.at(Term::field(column, None), at);
         let order = Order(vec![(greatest, Dir::Desc.into(), Place::Last.into())]);
         let number = self.at(Aggregate::new(PLACE, Agg::RowNumber), at);
@@ -214,69 +218,10 @@ impl Lowerer<'_> {
                 } else {
                     Term::any(&self.profile.unknown("top_rest_key"))
                 };
-                (name.clone(), self.at(value, at))
+                (stored(name), self.at(value, at))
             })
             .collect();
         self.node(&mut rest, at, |plan| plan.map(labels));
         flow.plan = self.at(Plan::union(vec![top.plan, rest.plan]), at);
-    }
-
-    /// `sankey()`: a count, or another aggregate, for each pair of a source
-    /// and a target.
-    pub(super) fn sankey(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        let source = call.literal("source");
-        let target = call.literal("target");
-        let (Some(source), Some(target), true) =
-            (source, target, call.only(&["source", "target", "weight"]))
-        else {
-            return self.box_call(call, flow, at);
-        };
-        let mut folds = Folds::default();
-        match call.get("weight") {
-            None => {
-                let count = self.at(Aggregate::new("_count", Agg::Rows), call.at);
-                folds.counted("_count", count);
-            }
-            Some(weight) => {
-                if self.folded(weight, &flow.cols, &mut folds).is_none() {
-                    return self.box_call(call, flow, at);
-                }
-            }
-        }
-        let column = folds.one_column().map(str::to_owned);
-        let (Some(column), true) = (column, source != target) else {
-            return self.box_call(call, flow, at);
-        };
-        let there = [&source, &target]
-            .map(|name| {
-                let value = self.read(name, &flow.cols, at).0;
-                self.at(Predicate::present(value), at)
-            })
-            .into_iter()
-            .collect();
-        let there = self.at(Predicate::all(there), at);
-        let any = self.at(Predicate::literal(Truth::True), at);
-        let passes = Predicate::open(&self.profile.unknown("sankey_missing"), there, any);
-        let passes = self.at(passes, at);
-        self.node(flow, at, |plan| plan.filter(passes));
-        let keys = vec![source.clone(), target.clone()];
-        self.grouped(flow, at, keys, None, folds);
-        let set = [
-            ("source", source.as_str()),
-            ("target", target.as_str()),
-            ("weight", column.as_str()),
-        ]
-        .map(|(new, old)| (new.to_owned(), self.at(Term::field(old, None), at)))
-        .into_iter()
-        .collect();
-        self.node(flow, at, |plan| plan.project(set, Vec::new()));
-        flow.cols = Columns {
-            changed: true,
-            no_time: true,
-            ..Columns::default()
-        };
-        flow.cols.set("source", false);
-        flow.cols.set("target", false);
-        flow.cols.set("weight", true);
     }
 }

@@ -4,7 +4,7 @@
 //! Verus: pending #5245
 
 use opentide_core::ByteSpan;
-use opentide_cql::reading::{Arg, Assignment, Call, Given, Kind, Pipeline, Stage, Step};
+use opentide_cql::reading::{Arg, Assignment, Call, Given, Kind};
 use opentide_mir::Kind as Is;
 
 use crate::form::{
@@ -14,6 +14,8 @@ use crate::form::{
 use crate::words::{
     Clash, Dir, JoinKind, Method, MissingKey, OfOne, OnEmpty, Over, PastGroups, Place,
 };
+
+use crate::esql::value::stored;
 
 use super::names::Names;
 use super::transform::By;
@@ -63,10 +65,6 @@ pub(super) struct Folds {
     pub(super) lists: Vec<String>,
     /// The spans of time a `bucket()` groups by.
     pub(super) spans: Option<super::buckets::Spans>,
-    /// The stages that follow inside a `{}` that is the whole function.
-    then: Vec<Step>,
-    /// The span of the stage the next aggregate stands for.
-    stage: Option<ByteSpan>,
     /// The keys that a parameter names, by its default.
     named_by_default: Vec<String>,
     /// Whether no rows still give one.
@@ -94,14 +92,6 @@ impl Folds {
 
     fn column(&mut self, name: &str, number: bool) {
         self.columns.push((name.to_owned(), number));
-    }
-
-    /// The column of a grouping that gives one, with no stage after it.
-    pub(super) fn one_column(&self) -> Option<&str> {
-        match self.columns.as_slice() {
-            [(name, _)] if self.then.is_empty() => Some(name),
-            _ => None,
-        }
     }
 }
 
@@ -135,7 +125,7 @@ impl Lowerer<'_> {
         let done = if call.name == "stats" {
             match call.get("function") {
                 Some(function) if call.only(&["function"]) => {
-                    self.items(function, &from, &mut folds, false)
+                    self.items(function, &from, &mut folds)
                 }
                 _ => None,
             }
@@ -160,7 +150,7 @@ impl Lowerer<'_> {
         };
         let done = functions
             .iter()
-            .try_for_each(|of| self.items(of, &from, &mut folds, false).ok_or(()));
+            .try_for_each(|of| self.items(of, &from, &mut folds).ok_or(()));
         match done {
             Ok(()) => self.grouped(flow, at, Vec::new(), None, folds),
             Err(()) => self.opaque(flow, at, "stats", crate::form::Why::Unsupported),
@@ -188,7 +178,7 @@ impl Lowerer<'_> {
                 cols: &flow.cols,
                 only: None,
             };
-            if self.items(of, &from, &mut folds, false).is_none() {
+            if self.items(of, &from, &mut folds).is_none() {
                 return false;
             }
         }
@@ -286,13 +276,13 @@ impl Lowerer<'_> {
             self.depth -= 1;
             return inner.map(|_| limit);
         }
-        self.items(function, &from, folds, true)?;
+        self.items(function, &from, folds)?;
         Some(limit)
     }
 
     /// The aggregates a `function=` asks for, over rows with these columns.
     pub(super) fn folded(&mut self, of: &Arg, cols: &Columns, folds: &mut Folds) -> Option<()> {
-        self.items(of, &Source { cols, only: None }, folds, false)
+        self.items(of, &Source { cols, only: None }, folds)
     }
 
     /// The aggregates of one call.
@@ -305,28 +295,18 @@ impl Lowerer<'_> {
         self.fold(call, &Source { cols, only: None }, folds)
     }
 
-    /// The same, where stages may follow the aggregate in a `{}`.
-    pub(super) fn folded_alone(
-        &mut self,
-        of: &Arg,
-        cols: &Columns,
-        folds: &mut Folds,
-    ) -> Option<()> {
-        self.items(of, &Source { cols, only: None }, folds, true)
-    }
-
     /// The aggregates a `function=` asks for.
-    fn items(&mut self, of: &Arg, from: &Source<'_>, folds: &mut Folds, alone: bool) -> Option<()> {
+    fn items(&mut self, of: &Arg, from: &Source<'_>, folds: &mut Folds) -> Option<()> {
         if self.depth >= DEPTH {
             return None;
         }
         self.depth += 1;
-        let done = self.item(of, from, folds, alone);
+        let done = self.item(of, from, folds);
         self.depth -= 1;
         done
     }
 
-    fn item(&mut self, of: &Arg, from: &Source<'_>, folds: &mut Folds, alone: bool) -> Option<()> {
+    fn item(&mut self, of: &Arg, from: &Source<'_>, folds: &mut Folds) -> Option<()> {
         if of.literal().is_some_and(|name| name == "count") {
             return self.fold(&Call::bare("count", of.at), from, folds);
         }
@@ -334,10 +314,9 @@ impl Lowerer<'_> {
             Some(Kind::Array(_)) => of
                 .elements()
                 .iter()
-                .try_for_each(|e| self.items(e, from, folds, false)),
-            Some(Kind::Paren(inner)) => self.items(inner, from, folds, alone),
+                .try_for_each(|e| self.items(e, from, folds)),
+            Some(Kind::Paren(inner)) => self.items(inner, from, folds),
             Some(Kind::Call(call)) => self.fold(call, from, folds),
-            Some(Kind::Subquery(sub)) => self.subquery(sub.as_ref()?, from, folds, alone),
             _ => match &of.is {
                 Given::Assign(assignment) => {
                     let call = self.assigned(assignment)?;
@@ -362,70 +341,6 @@ impl Lowerer<'_> {
         Some(call)
     }
 
-    /// `{ filters | aggregate | ... }`.
-    fn subquery(
-        &mut self,
-        pipeline: &Pipeline,
-        from: &Source<'_>,
-        folds: &mut Folds,
-        alone: bool,
-    ) -> Option<()> {
-        let mut conditions = Vec::new();
-        let mut steps = pipeline.steps.iter();
-        let first = loop {
-            let step = steps.next()?;
-            match &step.is {
-                Stage::Filter(filter) => {
-                    let cond = self.condition(filter, from.cols);
-                    if !cond.extracts.is_empty() {
-                        return None;
-                    }
-                    conditions.push(cond.test);
-                }
-                _ => break step,
-            }
-        };
-        if let Some(only) = from.only {
-            conditions.push(only.again());
-        }
-        let only = match conditions.len() {
-            0 => None,
-            1 => conditions.pop(),
-            _ => Some(self.at(Predicate::all(conditions), pipeline.at)),
-        };
-        let inner = Source {
-            cols: from.cols,
-            only: only.as_ref(),
-        };
-        folds.stage = Some(first.at);
-        match &first.is {
-            Stage::Call(call) => {
-                self.fold(call, &inner, folds)?;
-            }
-            Stage::Stats(elements) => {
-                for element in elements {
-                    self.items(element, &inner, folds, false)?;
-                }
-            }
-            Stage::Assign(assignment) => {
-                let call = self.assigned(assignment)?;
-                self.fold(&call, &inner, folds)?;
-            }
-            _ => return None,
-        }
-        folds.stage = None;
-        let rest: Vec<Step> = steps.cloned().collect();
-        if rest.is_empty() {
-            return Some(());
-        }
-        // Stages after the aggregate work on the grouping's rows.
-        if !alone {
-            return None;
-        }
-        folds.then = rest;
-        Some(())
-    }
-
     /// One aggregate, at its place.
     pub(super) fn push(
         &mut self,
@@ -438,7 +353,6 @@ impl Lowerer<'_> {
             Some(only) => aggregate.only(only.again()),
             None => aggregate,
         };
-        let at = folds.stage.take().unwrap_or(at);
         folds.aggs.push(self.at(aggregate, at));
     }
 
@@ -450,7 +364,7 @@ impl Lowerer<'_> {
         match call.name.as_str() {
             "stats" => {
                 let function = call.get("function").filter(|_| call.only(&["function"]))?;
-                self.items(&function.clone(), from, folds, false)
+                self.items(&function.clone(), from, folds)
             }
             "count" => self.count(call, from, folds),
             "sum" | "avg" | "min" | "max" | "range" | "stdDev" => self.numbers(call, from, folds),
@@ -458,7 +372,6 @@ impl Lowerer<'_> {
             "collect" => self.collect(call, from, folds),
             "selectLast" => self.select_last(call, from, folds),
             "selectFromMax" | "selectFromMin" => self.extreme(call, from, folds),
-            "percentage" => self.percentage(call, from, folds),
             "array:union" => self.array_union(call, from, folds),
             _ => None,
         }
@@ -471,17 +384,18 @@ impl Lowerer<'_> {
         let name = call.output()?;
         let distinct = call.flag("distinct", false)?;
         let aggregate = match call.get("field") {
-            None if !distinct => Aggregate::new(&name, Agg::Rows),
+            None if !distinct => Aggregate::new(&stored(&name), Agg::Rows),
             None => return None,
             Some(field) => {
                 let field = field.literal()?;
                 if distinct {
                     let of = self.key(&field, from.cols, call.at);
                     // An estimate, within a small relative error.
-                    Aggregate::new(&name, Agg::Distinct(of)).estimate(Some(("typical", int(2))))
+                    Aggregate::new(&stored(&name), Agg::Distinct(of))
+                        .estimate(Some(("typical", int(2))))
                 } else {
                     let of = self.read(&field, from.cols, call.at).0;
-                    Aggregate::new(&name, Agg::Count(of))
+                    Aggregate::new(&stored(&name), Agg::Count(of))
                 }
             }
         };
@@ -533,7 +447,7 @@ impl Lowerer<'_> {
                 let low_of = self.at(Term::field(&low, None), call.at);
                 let high_of = self.at(Term::field(&high, None), call.at);
                 let width = self.at(Term::call("subtract", vec![high_of, low_of]), call.at);
-                folds.after.push((name.clone(), width));
+                folds.after.push((stored(&name), width));
                 folds.scratch.extend([low, high]);
             }
             kind => {
@@ -541,7 +455,7 @@ impl Lowerer<'_> {
                     // In an aggregation of `correlate()` a sum of nothing
                     // is 0.
                     "sum" if folds.a_row => {
-                        Aggregate::new(&name, Agg::Sum(of)).with("empty", int(0))
+                        Aggregate::new(&stored(&name), Agg::Sum(of)).with("empty", int(0))
                     }
                     // What a sum of nothing is, is open. The `empty` of an
                     // aggregate holds a plain value only, so the sum says that
@@ -550,15 +464,15 @@ impl Lowerer<'_> {
                     "sum" => {
                         let sum = self.name("sum");
                         let of_nothing = self.of_nothing(&sum, call.at);
-                        folds.after.push((name.clone(), of_nothing));
+                        folds.after.push((stored(&name), of_nothing));
                         folds.scratch.push(sum.clone());
                         folds.nothings.push(sum.clone());
                         Aggregate::new(&sum, Agg::Sum(of)).with("empty", NOTHING)
                     }
-                    "avg" => Aggregate::new(&name, Agg::Avg(of)),
-                    "min" => Aggregate::new(&name, Agg::Min(of)),
-                    "max" => Aggregate::new(&name, Agg::Max(of)),
-                    _ => Aggregate::new(&name, Agg::Stdev(of, Over::Sample, OfOne::Zero))
+                    "avg" => Aggregate::new(&stored(&name), Agg::Avg(of)),
+                    "min" => Aggregate::new(&stored(&name), Agg::Min(of)),
+                    "max" => Aggregate::new(&stored(&name), Agg::Max(of)),
+                    _ => Aggregate::new(&stored(&name), Agg::Stdev(of, Over::Sample, OfOne::Zero))
                         .with(
                             "over",
                             Choice::open(
@@ -618,8 +532,8 @@ impl Lowerer<'_> {
                 Method::Nearest,
                 Method::Linear,
             );
-            let aggregate =
-                Aggregate::new(&column, Agg::Percentile(of, number, method)).estimate(None);
+            let aggregate = Aggregate::new(&stored(&column), Agg::Percentile(of, number, method))
+                .estimate(None);
             self.push(folds, aggregate, from.only, call.at);
             folds.column(&column, true);
         }
@@ -657,7 +571,7 @@ impl Lowerer<'_> {
             let list = self.at(Term::field(&values, None), call.at);
             let by = self.at(Term::text(&separator), call.at);
             let joined = self.at(Term::call("join", vec![list, by]), call.at);
-            folds.after.push((field.clone(), joined));
+            folds.after.push((stored(&field), joined));
             folds.scratch.push(values);
             folds.column(&field, false);
         }
@@ -665,9 +579,19 @@ impl Lowerer<'_> {
         Some(())
     }
 
-    /// The events' own order, oldest first.
-    fn by_time(&self, at: ByteSpan) -> Order {
-        let time = self.at(Term::field("$time", None), at);
+    /// The events' own order, oldest first, or by the `@timestamp` that an
+    /// earlier stage of the query set.
+    fn by_time(&self, cols: &Columns, at: ByteSpan) -> Order {
+        let time = if cols.made.contains("@timestamp") {
+            let (read, numeric) = self.read("@timestamp", cols, at);
+            if numeric {
+                read
+            } else {
+                self.at(Term::call("cast", vec![read]).with("to", "real"), at)
+            }
+        } else {
+            self.at(Term::field("$time", None), at)
+        };
         Order(vec![(time, Dir::Asc.into(), Place::Last.into())])
     }
 
@@ -682,8 +606,8 @@ impl Lowerer<'_> {
         for field in fields {
             let field = field.literal()?;
             let (of, numeric) = self.read(&field, from.cols, call.at);
-            let order = self.by_time(call.at);
-            let aggregate = Aggregate::new(&field, Agg::Last(of, order.into()));
+            let order = self.by_time(from.cols, call.at);
+            let aggregate = Aggregate::new(&stored(&field), Agg::Last(of, order.into()));
             self.push(folds, aggregate, from.only, call.at);
             folds.column(&field, numeric);
         }
@@ -729,8 +653,8 @@ impl Lowerer<'_> {
                 None => there,
             };
             let (of, numeric) = self.read(&field, from.cols, call.at);
-            let aggregate =
-                Aggregate::new(&field, Agg::Last(of, order.into())).with("skip_missing", false);
+            let aggregate = Aggregate::new(&stored(&field), Agg::Last(of, order.into()))
+                .with("skip_missing", false);
             self.push(folds, aggregate, Some(&only), call.at);
             folds.column(&field, numeric);
         }
@@ -772,7 +696,7 @@ impl Lowerer<'_> {
                     let unknown = self.profile.unknown("parameter_default");
                     value = self.at(Term::open(&unknown, value, other), at);
                 }
-                (name.clone(), value)
+                (stored(name), value)
             })
             .collect();
         let numbers: Vec<bool> = keys
@@ -826,12 +750,6 @@ impl Lowerer<'_> {
         }
         flow.cols.lists.extend(&folds.lists);
         flow.cols.present = Names::of_all(&folds.always);
-        let ahead = self.ahead;
-        let written = self.as_written();
-        self.ahead |= folds
-            .then
-            .iter()
-            .any(|s| written.reads_order(self.query, s));
         if spans {
             // The spans come in the order of time.
             let by = By {
@@ -842,8 +760,6 @@ impl Lowerer<'_> {
             self.order_by(flow, at, vec![by], false);
         }
         flow.aggregated = true;
-        self.stages(&folds.then, flow);
-        self.ahead = ahead;
     }
 
     /// `top()`: the values that occur most.

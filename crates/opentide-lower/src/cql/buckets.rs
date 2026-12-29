@@ -4,6 +4,7 @@
 
 use opentide_core::ByteSpan;
 
+use crate::esql::value::stored;
 use crate::form::{
     Agg, Aggregate, Constant, Duration, Fill, From, Limit, Plan, Predicate, Term, Unknown,
     Value as _,
@@ -135,10 +136,7 @@ impl Lowerer<'_> {
         match call.get("function") {
             Some(function) => {
                 let function = function.clone();
-                if self
-                    .folded_alone(&function, &flow.cols, &mut folds)
-                    .is_none()
-                {
+                if self.folded(&function, &flow.cols, &mut folds).is_none() {
                     return false;
                 }
             }
@@ -194,7 +192,7 @@ impl Lowerer<'_> {
         let mut set: Vec<(String, Term)> = vec![("$empty".to_owned(), yes(self))];
         for name in zeros {
             let zero = self.at(Term::constant(Constant::Int(0)), at);
-            set.push((name.clone(), zero));
+            set.push((stored(name), zero));
         }
         for name in nothings {
             let none = self.at(Term::text(super::stats::NOTHING), at);
@@ -209,7 +207,11 @@ impl Lowerer<'_> {
         let end = self.at(Term::call("coalesce", vec![end, now.again()]), at);
         let first = Term::call("coalesce", vec![first, now]);
         let fill = Fill {
-            keys: keys.iter().filter(|k| *k != "_bucket").cloned().collect(),
+            keys: keys
+                .iter()
+                .filter(|k| *k != "_bucket")
+                .map(|k| stored(k))
+                .collect(),
             axis: "_bucket".to_owned(),
             from: self.at(first, at),
             to: end,

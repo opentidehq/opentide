@@ -983,7 +983,8 @@ fn a_deep_cql_query_is_lowered_as_drafted() {
     let query = format!("groupBy(x, function={})", nested(&stages));
     let lowered = lower("cql", &query);
     assert!(lowered.as_drafted, "{:?}", lowered.mended);
-    assert!(!lowered.module.write().contains("\"box\""));
+    // A pipeline where a function goes has no reading: it is the box, whatever its depth.
+    assert!(lowered.module.write().contains("\"box\":\"groupBy\""));
 
     for depth in [30, 31, 32, 33] {
         let query = |inner: &str| {

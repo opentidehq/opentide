@@ -26,7 +26,7 @@ impl Lowerer<'_> {
         match call.name.as_str() {
             "groupBy" => self.group_by(call, flow, at),
             "top" => self.top(call, flow, at),
-            "sankey" => self.sankey(call, flow, at),
+            "sankey" | "percentage" => self.box_call(call, flow, at),
             "bucket" | "timeChart" => self.bucket(call, flow, at),
             "array:intersection" => self.array_intersection(call, flow, at),
             "appendAggregation" => self.append_aggregation(call, flow, at),

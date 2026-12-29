@@ -41,46 +41,6 @@ impl Lowerer<'_> {
         folds.counts = true;
     }
 
-    /// `percentage()`: how many of so many events pass the condition.
-    pub(super) fn percentage(
-        &mut self,
-        call: &Call,
-        from: &Source<'_>,
-        folds: &mut Folds,
-    ) -> Option<()> {
-        if !call.only(&["condition", "as"]) {
-            return None;
-        }
-        let name = call.output()?;
-        let condition = call.get("condition")?.clone();
-        let condition = self.passes(&condition, from.cols)?;
-        let (total, hit) = (self.name("total"), self.name("hit"));
-        let at = call.at;
-        let all = Aggregate::new(&total, Agg::Rows);
-        self.push(folds, all, from.only, at);
-        let met = match from.only {
-            Some(only) => self.at(Predicate::all(vec![only.again(), condition]), at),
-            None => condition,
-        };
-        let passed = Aggregate::new(&hit, Agg::Rows);
-        self.push(folds, passed, Some(&met), at);
-        let read = |of: &Self, column: &str| of.at(Term::field(column, None), at);
-        let zero = self.whole(0, at);
-        let none = self.holds(read(self, &total), Op::Eq(None), zero, at);
-        let unknown = Term::any(&self.profile.unknown("percentage_of_none"));
-        let unknown = self.at(unknown, at);
-        let part = Term::call("divide", vec![read(self, &hit), read(self, &total)]);
-        let part = self.at(part.with("result", "real"), at);
-        let hundred = self.whole(100, at);
-        let percent = self.two("multiply", part, hundred, at);
-        let value = Term::choose(vec![(none, unknown)], Some(percent));
-        folds.after.push((name.clone(), self.at(value, at)));
-        folds.scratch.extend([total, hit]);
-        folds.columns.push((name, true));
-        folds.counts = true;
-        Some(())
-    }
-
     /// The elements of a list as texts: 5 and "5" are one value.
     fn texts_of(&self, list: Term, at: ByteSpan) -> Term {
         let element = self.at(Term::element("value"), at);
@@ -222,7 +182,6 @@ impl Lowerer<'_> {
     fn aggregation(&mut self, function: &Arg, flow: &mut Flow) -> Option<()> {
         let at = function.at;
         match &function.expr()?.is {
-            Kind::Subquery(sub) => self.pipeline(sub.as_ref()?, flow),
             Kind::Call(call) => self.run(call, flow, call.at),
             Kind::Array(_) => {
                 let mut folds = Folds::default();
