@@ -154,3 +154,70 @@ fn a_row_written_with_no_column_is_written_as_it_is() {
     assert!(with.contains("\"node\":\"write\""), "{with}");
     assert!(with.contains("\"drop\":[\"%out.user\"]"), "{with}");
 }
+
+/// Each grouped field of a search is that many fields, as the search syntax reference lists them.
+#[test]
+fn a_grouped_field_of_a_search_is_every_field_the_reference_lists() {
+    let words = [
+        ("domain", 10),
+        ("email", 6),
+        ("file_path", 6),
+        ("hash", 13),
+        ("hostname", 8),
+        ("ip", 11),
+        ("namespace", 3),
+        ("process_id", 8),
+        ("user", 9),
+    ];
+    for (word, fields) in words {
+        let made = module(&format!("{word} = \"x\""));
+        assert!(!made.contains("\"box\":\""), "{word}: {made}");
+        assert_eq!(
+            made.matches("\"values\":[{\"const\":\"x\"").count(),
+            fields,
+            "{word}"
+        );
+    }
+}
+
+/// What a condition says of a variable that is no definition of it: an event variable, an
+/// outcome, a text, or the variable itself in what it is set to. None of them gives the variable a
+/// value of a column.
+#[test]
+fn a_condition_that_names_a_variable_is_no_definition_unless_it_gives_a_value() {
+    let rule = |events: &str, rest: &str| {
+        format!(
+            "rule r {{ events: $e.metadata.event_type = \"X\"\n{events} {rest} condition: $e }}"
+        )
+    };
+    for (events, rest) in [
+        ("$e = $e.principal.hostname", ""),
+        (
+            "$o = $e.principal.hostname",
+            "match: $o by 5m outcome: $o = count($e.metadata.id)",
+        ),
+        ("$h = \"x\"", "match: $h by 5m"),
+        ("$h = strings.to_lower($h)", "match: $h by 5m"),
+    ] {
+        let made = module(&rule(events, rest));
+        assert!(!made.contains("$ph."), "{events}: {made}");
+    }
+}
+
+/// A condition of two variables that two events define is a key of the join of those events, and so
+/// is one of a variable and a field of the other.
+#[test]
+fn a_condition_that_reads_a_variable_of_each_event_is_a_join() {
+    let rule = |condition: &str| {
+        format!(
+            "rule r {{ events: $a.metadata.event_type = \"A\"\n$b.metadata.event_type = \"B\"\n$x = $a.principal.hostname\n$y = $b.principal.hostname\n{condition}\n match: $x by 5m condition: $a and $b }}"
+        )
+    };
+    for condition in [
+        "strings.to_lower($x) = strings.to_lower($y)",
+        "strings.to_lower($a.target.hostname) = strings.to_lower($y)",
+    ] {
+        let made = module(&rule(condition));
+        assert!(made.contains("\"on\":[[{\"call\":\"lower\""), "{condition}: {made}");
+    }
+}
