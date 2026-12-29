@@ -11,23 +11,31 @@ use super::compared::{boolean_written, converted, readings};
 use super::compared_proof::{held, lemma_ordered_boxed};
 use super::expr::{Lower, Stands, ecs_type, is_bare, pure};
 #[cfg(verus_keep_ghost)]
-use super::fits::{all_proved, gives_call, keeps, truth_match};
+use super::fits::{all_proved, gives_call, keeps, proved};
 #[cfg(verus_keep_ghost)]
 use super::matched_proof::{
-    lemma_fraction_push, lemma_kql_gives, lemma_qstr_gives, match_box, match_name,
+    ecs_text, lemma_branch_box, lemma_branch_left, lemma_branch_plain, lemma_branch_text,
+    lemma_branch_words, lemma_fraction_push, lemma_kql_gives, lemma_qstr_gives, match_box,
+    match_name, truth_matched,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning;
 use super::value::{Ty, Val, address, network, number};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Choice, Op, Predicate, Term};
+use crate::form::{Op, Predicate, Term};
+use crate::index::test as index_test;
 #[cfg(verus_keep_ghost)]
-use crate::made::{compares, each};
+use crate::kuery::meaning::worded;
+#[cfg(verus_keep_ghost)]
+use crate::made::{plainly, says};
 use crate::texts::time::instant;
 #[cfg(verus_keep_ghost)]
+use crate::told::exact::{as_known, comes_to, lemma_settle_exact, may_be, only};
+#[cfg(verus_keep_ghost)]
 use crate::told::filled::stays_truth;
-use crate::words::{Case, Truth, WordPart};
+#[cfg(verus_keep_ghost)]
+use crate::told::{tells, tests, worth};
 use crate::{kuery, lucene};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
@@ -36,6 +44,8 @@ use opentide_semantics::formed::admits;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Value;
 use vstd::prelude::*;
 
@@ -43,11 +53,14 @@ use vstd::prelude::*;
 impl Lower<'_> {
     /// The operator `:`, `MATCH` and `MATCH_PHRASE`: whether any value of a field
     /// matches, by the field's mapping.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    ///
+    /// A field the engine converts (`field::type`) is matched as its value, which
+    /// is what the engine does: `title::keyword : "a b"` finds the text whole.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
+            proved(*field) && proved(*query) ==> truth_matched(*old(self), r, *field, *query, phrase, stands),
     )]
     pub(super) fn matches(
         &mut self,
@@ -56,44 +69,104 @@ impl Lower<'_> {
         phrase: bool,
         stands: Stands,
     ) -> Predicate {
-        // `field::type` reads the same field.
-        let (field, direct) = match &field.says {
-            Says::Cast(of, _) => (&**of, is_bare(of)),
-            _ => (field, true),
+        proof_decl! { let ghost before = *self; }
+        // The field of the index that ECS maps as text, whose values are read as words.
+        let analyzed = match &field.says {
+            Says::Name(Some(name)) => self.env.open && self.env.ecs && ecs_is_text(name),
+            _ => false,
         };
-        let mapped = match &field.says {
-            Says::Name(Some(name)) if direct && self.env.open && self.env.ecs => ecs_type(name),
-            _ => None,
-        };
+        proof! {
+            assert(analyzed == (before.env.open && before.env.ecs && (field.says matches Says::Name(Some(n)) && ecs_text(n@))));
+        }
         let of = self.value(field, stands);
-        let query = self.value(query, stands);
-        if !query.literal() {
-            return boxed_match(&of, &query, phrase);
-        }
-        let Some(says) = query.text() else {
-            return any(&of, Op::Eq(None), vec![query.term.again()]);
+        proof_decl! { let ghost between = *self; }
+        let asked = self.value(query, stands);
+        let r = if !asked.literal() {
+            let r = boxed_match(&of, &asked, phrase);
+            proof! {
+                if proved(*field) && proved(*query) {
+                    lemma_branch_box(before, between, r, of, asked, *field, *query, stands, phrase);
+                }
+            }
+            r
+        } else if let Some(says) = asked.text() {
+            if analyzed && matches!(of.ty, Ty::Text) {
+                let r = words(&of, says, phrase);
+                proof! {
+                    if proved(*field) && proved(*query) {
+                        lemma_branch_words(before, between, r, of, asked, *field, *query, stands, phrase, says@);
+                    }
+                }
+                r
+            } else {
+                match of.ty {
+                    Ty::Text => {
+                        let vals = vec![asked.term.again()];
+                        proof_decl! { let ghost vs = vals@; }
+                        let r = any(&of, Op::Eq(None), vals);
+                        proof! {
+                            if proved(*field) && proved(*query) {
+                                lemma_branch_text(before, between, r, of, asked, *field, *query, stands, phrase, vs);
+                            }
+                        }
+                        r
+                    }
+                    Ty::Ip | Ty::Time | Ty::Int | Ty::Long | Ty::Double | Ty::Unknown => {
+                        let r = self.direct(&of, &asked, says, phrase);
+                        proof! {
+                            if proved(*field) && proved(*query) {
+                                lemma_branch_left(before, between, r, of, asked, *field, *query, stands, phrase);
+                            }
+                        }
+                        r
+                    }
+                    _ => {
+                        let r = boxed_match(&of, &asked, phrase);
+                        proof! {
+                            if proved(*field) && proved(*query) {
+                                lemma_branch_box(before, between, r, of, asked, *field, *query, stands, phrase);
+                            }
+                        }
+                        r
+                    }
+                }
+            }
+        } else {
+            let vals = vec![asked.term.again()];
+            proof_decl! { let ghost vs = vals@; }
+            let r = any(&of, Op::Eq(None), vals);
+            proof! {
+                if proved(*field) && proved(*query) {
+                    lemma_branch_plain(before, between, r, of, asked, *field, *query, stands, phrase, vs);
+                }
+            }
+            r
         };
-        if is_text_mapping(mapped) {
-            return words(&of, &query, says, phrase);
-        }
+        r
+    }
+
+    /// A match of a field with a type that the lowering reads its text as. Not
+    /// proved yet (#5242): `agrees_matched` leaves these types out.
+    // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    fn direct(&self, of: &Val, query: &Val, says: &str, phrase: bool) -> Predicate {
         match of.ty {
-            Ty::Text => any(&of, Op::Eq(None), vec![query.term.again()]),
-            Ty::Ip if network(says) => any(&of, Op::Cidr, vec![query.term.again()]),
+            Ty::Ip if network(says) => any(of, Op::Cidr, vec![query.term.again()]),
             Ty::Ip if address(says).is_some() => {
-                any(&of, Op::Eq(None), vec![converted(&query, Ty::Ip).term])
+                any(of, Op::Eq(None), vec![converted(query, Ty::Ip).term])
             }
             // The engine finds the whole second, minute or day it names.
             Ty::Time if has_fraction(says) && instant(says).is_some() => {
-                any(&of, Op::Eq(None), vec![converted(&query, Ty::Time).term])
+                any(of, Op::Eq(None), vec![converted(query, Ty::Time).term])
             }
             Ty::Int | Ty::Long | Ty::Double => match number(says) {
-                Some((n, _)) => any(&of, Op::Eq(None), vec![Term::constant(n)]),
-                None => boxed_match(&of, &query, phrase),
+                Some((n, _)) => any(of, Op::Eq(None), vec![Term::constant(n)]),
+                None => boxed_match(of, query, phrase),
             },
             Ty::Unknown if !network(says) && instant(says).is_none() => {
-                self.either(&of, &query, says, phrase)
+                self.either(of, query, says, phrase)
             }
-            _ => boxed_match(&of, &query, phrase),
+            _ => boxed_match(of, query, phrase),
         }
     }
 
@@ -114,7 +187,7 @@ impl Lower<'_> {
         }
         let why = self.unknown("mapping", of.column());
         let equal = any(of, Op::Eq(None), values);
-        Predicate::open(&why, equal, words(of, query, says, phrase))
+        Predicate::open(&why, equal, words(of, says, phrase))
     }
 
     /// `KQL("…")` and `QSTR("…")`, whose query reads the fields of the index. The
@@ -134,6 +207,8 @@ impl Lower<'_> {
         at: ByteSpan,
         stands: Stands,
     ) -> Option<Val> {
+        // The contract names the place the call stands in.
+        let _ = stands;
         if args.len() != 1 {
             return None;
         }
@@ -176,10 +251,15 @@ impl Lower<'_> {
 #[verus_verify]
 #[verus_spec(r =>
     ensures
-        compares(r.formal(), of.term.formal(), op, each(values@), Truth::False.formal()),
+        forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> (p matches means::Predicate::Settle(q) && tests(*q, of.term, op, values@)),
 )]
 fn any(of: &Val, op: Op, values: Vec<Term>) -> Predicate {
-    Predicate::test(of.term.again(), op, values, Truth::False)
+    proof_decl! { let ghost given = values@; }
+    let r = Predicate::settle(index_test(of.term.again(), op, values));
+    proof! {
+        assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies (p matches means::Predicate::Settle(q) && tests(*q, of.term, op, given)) by {}
+    }
+    r
 }
 
 /// A match no node says, as a box.
@@ -218,55 +298,43 @@ fn boxed_match(of: &Val, query: &Val, phrase: bool) -> Predicate {
     r
 }
 
-/// Whether a text field holds the words of a query, where those are plain
-/// words.
-// unproved(pending #5242)
-fn words(of: &Val, query: &Val, says: &str, phrase: bool) -> Predicate {
-    if !is_plain_words(says) {
-        return boxed_match(of, query, phrase);
-    }
-    let (part, values) = if phrase {
-        (WordPart::Phrase, vec![Term::text(says)])
-    } else {
-        let each = words_of(says);
-        let mut values = Vec::new();
-        let mut i = 0;
-        while i < each.len() {
-            values.push(Term::text(&each[i]));
-            i += 1;
-        }
-        (WordPart::Whole, values)
-    };
-    let op = Op::Word(Choice::of(Case::Simple), Choice::of("uax29"), part);
-    any(of, op, values)
-}
-
-/// Whether a mapping is one whose values are read as words.
+/// Whether a text field holds the words of a query: the words Kibana's KQL asks
+/// of a text field (`kuery::words::found`), exactly.
 #[verus_verify]
 #[verus_spec(r =>
+    requires
+        plainly(of.term.formal()),
     ensures
-        r == (mapped matches Some(m) && (m@ == "text"@ || m@ == "match_only_text"@)),
+        forall|w: World, at: Scope, v: Value|
+            admits(w.module, w.env) && #[trigger] worth(w, of.term, at, v) ==> may_be(w, r, at, only(as_known(worded(w.env, w.module.tokenizers, v, text@, phrase)))),
 )]
-fn is_text_mapping(mapped: Option<&str>) -> bool {
-    match mapped {
-        Some(mapped) => mapped == "text" || mapped == "match_only_text",
-        None => false,
+fn words(of: &Val, text: &str, phrase: bool) -> Predicate {
+    let found = kuery::words::found(&of.term, text, phrase);
+    proof_decl! { let ghost inner = found; }
+    let r = Predicate::settle(found);
+    proof! {
+        assert forall|w: World, at: Scope, v: Value|
+            admits(w.module, w.env) && #[trigger] worth(w, of.term, at, v) implies may_be(w, r, at, only(as_known(worded(w.env, w.module.tokenizers, v, text@, phrase)))) by {
+            assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies comes_to(w, p, at, only(as_known(worded(w.env, w.module.tokenizers, v, text@, phrase)))) by {
+                let q = p->Settle_0;
+                assert(says(inner.formal(), *q));
+                assert(tells(w, *q, at, worded(w.env, w.module.tokenizers, v, text@, phrase)));
+                lemma_settle_exact(w, *q, at, worded(w.env, w.module.tokenizers, v, text@, phrase));
+            }
+        }
     }
+    r
 }
 
-/// Whether a text is words of ASCII letters and digits, with `_` in them and
-/// spaces between.
-// unproved(pending #5242)
-fn is_plain_words(says: &str) -> bool {
-    let plain = says
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b" _".contains(&b));
-    plain && !says.trim().is_empty()
-}
-
-/// The words of a text, between its spaces.
-fn words_of(says: &str) -> Vec<String> {
-    says.split_ascii_whitespace().map(str::to_owned).collect()
+/// Whether ECS maps a field as text, whose values are read as words.
+// unproved(vendor): the fields that ECS has.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == ecs_text(name@),
+)]
+fn ecs_is_text(name: &str) -> bool {
+    matches!(ecs_type(name), Some("text" | "match_only_text"))
 }
 
 /// Whether a text writes a part of a second.

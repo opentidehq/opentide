@@ -16,8 +16,8 @@ use super::condition_proof::{
     joins, lemma_core, lemma_core_dressed, lemma_false_beside, lemma_joined_core,
     lemma_lone_left_out, lemma_part_gone, lemma_part_read, lemma_stays_literal, lemma_stays_not,
     lemma_stays_present, lemma_stays_truth_of, lemma_truth_as_value, lemma_truth_dressed,
-    lemma_truth_is_null, lemma_truth_kept, lemma_truth_negated, lemma_truth_same,
-    lemma_truth_twice, lemma_unknown, part_read,
+    lemma_truth_is_null, lemma_truth_kept, lemma_truth_matched, lemma_truth_negated,
+    lemma_truth_same, lemma_truth_twice, lemma_unknown, part_read,
 };
 use super::expr::{Lower, Stands};
 #[cfg(verus_keep_ghost)]
@@ -127,7 +127,16 @@ impl Lower<'_> {
                 of
             }
             Says::Like(like) => self.like(expr, like, under_not, stands),
-            Says::Match(field, query) => self.matches(field, query, false, stands),
+            Says::Match(field, query) => {
+                let of = self.matches(field, query, false, stands);
+                proof! {
+                    if proved(*expr) {
+                        reveal_with_fuel(super::fits::everywhere, 2);
+                        lemma_truth_matched(before, of, *expr, **field, **query, stands, whole);
+                    }
+                }
+                of
+            }
             _ => {
                 let of = self.value(expr, stands);
                 proof_decl! { let ghost asked = of; }

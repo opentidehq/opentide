@@ -16,7 +16,7 @@ use vstd::prelude::*;
 use super::expr::{Lower, Stands};
 use super::fits::{
     bare, cols_of, const_agrees, covered, fits, gives_expr, keeps, proved, said_of, steady,
-    steady_under, truth_match, truth_of,
+    steady_under, truth_of,
 };
 use super::meaning::{self, Asked};
 use super::value::{Ty, Val};
@@ -1847,7 +1847,7 @@ pub(super) proof fn lemma_truth_matched(
         stands.choosing == whole.choosing,
         stands.several == whole.several,
         !stands.under_not,
-        truth_match(l, r, field, asked, false, stands),
+        super::matched_proof::truth_matched(l, r, field, asked, false, stands),
     ensures
         truth_of(l, r, expr, whole),
 {
@@ -1865,6 +1865,7 @@ pub(super) proof fn lemma_truth_matched(
         assert(covered(q, whole.choosing, asked));
         lemma_steady(q, whole, stands, field);
         lemma_steady(q, whole, stands, asked);
+        assert(super::matched_proof::agrees_matches(q, expr));
         let t = meaning::said(meaning::matched(q, field, meaning::value(q, asked), false));
         assert(stays_truth(w, r, at, t));
         lemma_said_match(q, expr, field, asked, whole);

@@ -563,6 +563,13 @@ pub(super) open spec fn agrees_call(q: Asked, of: Expr) -> bool {
     of.says matches Says::Call(c) ==> {
         &&& agrees_match(c)
         &&& super::matched_proof::agrees_held(q, c)
+        &&& (c.name@ == "match"@ || c.name@ == "match_phrase"@) && c.args@.len() == 2
+            ==> super::matched_proof::agrees_matched(
+            q,
+            c.args@[0],
+            c.args@[1],
+            c.name@ == "match_phrase"@,
+        )
         &&& (c.name@ == "mv_min"@ || c.name@ == "mv_max"@) && c.args@.len() == 1 ==> {
             let t = meaning::type_of(q.cols, c.args@[0]);
             &&& !(t is Ip) && !(t is Version)
@@ -758,6 +765,7 @@ pub(super) open spec fn covered(q: Asked, choosing: bool, of: Expr) -> bool {
                 &&& agrees_functions(q, e)
                 &&& agrees_left(q, choosing, e)
                 &&& agrees_casing(q, e)
+                &&& super::matched_proof::agrees_matches(q, e)
                 &&& choosing ==> agrees_choosing(q, e)
             },
     )
@@ -805,7 +813,6 @@ pub(super) open spec fn agrees_compared_casing(
 /// - A call: `call`, `function`, `filled` and `boxed` are not proved.
 /// - A comparison: `comparison` is not proved.
 /// - `LIKE` and `RLIKE`: `like` is not proved.
-/// - `:`: `matches` is not proved.
 /// - `IN`, with values, a query or tuples: `one_of` is not proved.
 /// - A list: `array` is not proved.
 /// - A cast: it is lowered by `function`. One to a name that is no type is left
@@ -818,7 +825,6 @@ pub(super) open spec fn waits(of: Expr) -> bool {
         Says::Call(_) => true,
         Says::Compare(..) => true,
         Says::Like(_) => true,
-        Says::Match(..) => true,
         Says::In(..) | Says::InQuery(..) | Says::InTuples(..) => true,
         Says::List(_) => true,
         Says::Cast(..) => true,
@@ -840,8 +846,7 @@ pub(super) open spec fn all_proved(of: Seq<Expr>) -> bool {
 
 /// The functions that [`Lower::coded`] hands to a function that is not proved.
 pub(super) open spec fn unproved_code(name: Text) -> bool {
-    name == "case"@ || name == "match"@ || name == "match_phrase"@ || name == "kql"@ || name
-        == "qstr"@ || name == "log"@ || name == "round"@ || name == "field_extract"@ || name
+    name == "case"@ || name == "log"@ || name == "round"@ || name == "field_extract"@ || name
         == "date_format"@ || name == "date_parse"@
 }
 
@@ -1255,29 +1260,6 @@ pub(super) open spec fn gives_column(r: Val, c: expr::Column) -> bool {
     &&& forall|w: World, at: Scope|
         #![trigger stays_worth(w, r.term, at, one(column(Value::Map(at.row), c.stored@)))]
         stays_worth(w, r.term, at, one(column(Value::Map(at.row), c.stored@)))
-}
-
-/// Whether a call of a function says `MATCH` or `MATCH_PHRASE` of these two.
-pub(super) open spec fn truth_match(
-    l: Lower<'_>,
-    r: Predicate,
-    field: Expr,
-    asked: Expr,
-    phrase: bool,
-    stands: Stands,
-) -> bool {
-    forall|q: Asked, w: World, at: Scope|
-        #![trigger stays_truth(w, r, at, meaning::said(meaning::matched(q, field, meaning::value(q, asked), phrase)))]
-        fits(l, q, w, at) && covered(q, stands.choosing, field) && covered(
-            q,
-            stands.choosing,
-            asked,
-        ) && steady(q, stands, field) && steady(q, stands, asked) ==> stays_truth(
-            w,
-            r,
-            at,
-            meaning::said(meaning::matched(q, field, meaning::value(q, asked), phrase)),
-        )
 }
 
 /// Whether an expression is `left op right` of these.
