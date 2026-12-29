@@ -10,5 +10,9 @@
 //! | Module | Holds |
 //! | --- | --- |
 //! | `kleene` | Kleene's tables (`all`, `any`, `not`, `settle`) as an algebra: of none, one, two, a part more, lists joined or flattened or reordered, De Morgan, a part that settles or decides |
+//! | `seqs` | filters, takes, flattens and counts of any `Seq<A>`: all or none kept, a part more, mapped, flattened, reordered, the first `n`, `each_row` of rows of one item |
+//! | `values` | `one`, `listed`, `key`, `as_keys`, `two_to` and `as_text` of a list of one |
 
 pub mod kleene;
+pub mod seqs;
+pub mod values;
