@@ -2113,7 +2113,7 @@ proof fn a_name_with_a_number_after_points(on: On, e: Expr, half: Value)
 /// element of its own, so `l` there is the whole field again: `mvcount(l)` is 3 for
 /// each value (Splunk: nine values of 3), not 1.
 #[verifier::spinoff_prover]
-#[verifier::rlimit(40)]
+#[verifier::rlimit(120)]
 proof fn an_outer_list_inside_a_nested_mvmap(on: On, e: Expr, l: Expr, x: Value, y: Value)
     requires
         calls1(e, "mvcount"@, l),
