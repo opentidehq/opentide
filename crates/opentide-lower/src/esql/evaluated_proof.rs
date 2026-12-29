@@ -139,7 +139,15 @@ pub(super) proof fn lemma_gives_named(
             assert(named[i] == h.named[i]);
         }
         assert(is_read(h, w.deeper()));
-        assert(super::staged::gives_so(w.module.plans[name], h, w.deeper(), below, cols, series, may));
+        assert(super::staged::gives_so(
+            w.module.plans[name],
+            h,
+            w.deeper(),
+            below,
+            cols,
+            series,
+            may,
+        ));
     }
 }
 
@@ -175,12 +183,7 @@ pub(super) proof fn lemma_gives_dressed(
 }
 
 /// What a `map` that only sets one column is read as.
-pub(super) proof fn lemma_map_names(
-    input: Json,
-    set: Json,
-    j: Json,
-    p: means::Plan,
-)
+pub(super) proof fn lemma_map_names(input: Json, set: Json, j: Json, p: means::Plan)
     requires
         says_plan(j, p),
         is_node(j, "map"@, seq![("input"@, input), ("set"@, set)]),
@@ -188,8 +191,8 @@ pub(super) proof fn lemma_map_names(
         p matches means::Plan::Map { input: q, set: made, keep, drop } && says_plan(input, *q) && (
         set matches Json::List(all) && all.len() == made.len() && forall|i: int|
             0 <= i < all.len() ==> (#[trigger] all[i] matches Json::List(two) && two.len() == 2
-                && two[0] == Json::Str(made[i].0) && says_term(two[1], made[i].1)))
-            && keep is None && drop.names.len() == 0 && drop.like.len() == 0,
+                && two[0] == Json::Str(made[i].0) && says_term(two[1], made[i].1))) && keep is None
+            && drop.names.len() == 0 && drop.like.len() == 0,
 {
     letters!["node" "input" "set" "keep" "keep_like" "drop" "drop_like" "map"];
     assert("node"@ != "keep"@ && "node"@ != "drop"@) by {
@@ -213,11 +216,7 @@ pub(super) proof fn lemma_map_names(
 }
 
 /// What stays of a row, where nothing is kept to and nothing dropped, is the row.
-pub(super) proof fn lemma_stays(
-    row: Record,
-    keep: Option<means::Naming>,
-    drop: means::Naming,
-)
+pub(super) proof fn lemma_stays(row: Record, keep: Option<means::Naming>, drop: means::Naming)
     requires
         keep is None,
         drop.names.len() == 0,
@@ -289,8 +288,11 @@ pub(super) proof fn lemma_map_rows(
 )
     requires
         p matches means::Plan::Map { input, set, keep, drop } && set.len() == 1 && keep is None
-            && drop.names.len() == 0 && drop.like.len() == 0 && (table(w, *input, at.part(0))
-            matches Ok(rows) ==> forall|k: int|
+            && drop.names.len() == 0 && drop.like.len() == 0 && (table(
+            w,
+            *input,
+            at.part(0),
+        ) matches Ok(rows) ==> forall|k: int|
             0 <= k < rows.len() ==> #[trigger] term_gives(
                 w,
                 set[0].1,
@@ -415,22 +417,17 @@ pub(super) open spec fn field_cols(cols: Columns, name: Text, e: Expr, single: b
 }
 
 /// What one field makes of a row of a table, whatever it comes behind.
-pub(super) open spec fn field_tuple(
-    t: Told,
-    cols: Columns,
-    name: Text,
-    e: Expr,
-) -> spec_fn(Tuple) -> Tuple {
+pub(super) open spec fn field_tuple(t: Told, cols: Columns, name: Text, e: Expr) -> spec_fn(
+    Tuple,
+) -> Tuple {
     |r: Tuple| Tuple { row: field_row(t, cols, name, e, r.row), ..r }
 }
 
 /// One field of `EVAL`: each row with the column set, the same rows in the same order.
-pub(super) open spec fn field_step(
-    t: Told,
-    name: Text,
-    e: Expr,
-    single: bool,
-) -> spec_fn(Flow, Flow) -> bool {
+pub(super) open spec fn field_step(t: Told, name: Text, e: Expr, single: bool) -> spec_fn(
+    Flow,
+    Flow,
+) -> bool {
     |before: Flow, after: Flow|
         {
             &&& after.cols == field_cols(before.cols, name, e, single)
@@ -596,8 +593,13 @@ pub(super) open spec fn covers_eval(
 ) -> bool {
     forall|p: means::Plan, w: World, at: Scope|
         #![trigger table(w, p, at)]
-        says_plan(j, p) && is_read(h, w) ==> (table(w, p, at) matches Ok(rows)
-            ==> eval_ok(h.t, cols, fields, flags, rows))
+        says_plan(j, p) && is_read(h, w) ==> (table(w, p, at) matches Ok(rows) ==> eval_ok(
+            h.t,
+            cols,
+            fields,
+            flags,
+            rows,
+        ))
 }
 
 // How a plan reads the rows of another ----------------------------------------------
@@ -980,8 +982,10 @@ proof fn lemma_field_worth(
                 value(asked(h.t, c_k, rows[j].row), e),
             ),
         forall|j: int|
-            0 <= j < rows.len() ==> (flag ==> !(value(asked(h.t, c_k, #[trigger] rows[j].row), e)
-                is List)),
+            0 <= j < rows.len() ==> (flag ==> !(value(
+                asked(h.t, c_k, #[trigger] rows[j].row),
+                e,
+            ) is List)),
 {
     assert forall|j: int| 0 <= j < rows.len() implies #[trigger] term_gives(
         w,
@@ -1041,11 +1045,7 @@ pub(super) proof fn lemma_field_rows(
         r.one == flags[k as int],
         r.term == term,
         own@ == doubled(named_by(h.t, fields[k as int])),
-        is_node(
-            node,
-            "map"@,
-            seq![("input"@, input), ("set"@, each_pair(seq![(own, term)]))],
-        ),
+        is_node(node, "map"@, seq![("input"@, input), ("set"@, each_pair(seq![(own, term)]))]),
         says_plan(node, p),
         is_read(h, w),
     ensures
@@ -1111,8 +1111,9 @@ pub(super) proof fn lemma_field_rows(
     }
     let set_json = each_pair(seq![(own, term)]);
     assert(set_json == Json::List(seq![pair((own, term))])) by {
-        assert(seq![(own, term)].map_values(|one: (String, crate::form::Term)| pair(one))
-            =~= seq![pair((own, term))]);
+        assert(seq![(own, term)].map_values(|one: (String, crate::form::Term)| pair(one)) =~= seq![
+            pair((own, term)),
+        ]);
     }
     assert(made.len() == 1);
     let all0 = pair((own, term));
@@ -1186,11 +1187,7 @@ pub(super) proof fn lemma_field(
         r.one == flags[k as int],
         r.term == term,
         own@ == doubled(named_by(h.t, fields[k as int])),
-        is_node(
-            node,
-            "map"@,
-            seq![("input"@, input), ("set"@, each_pair(seq![(own, term)]))],
-        ),
+        is_node(node, "map"@, seq![("input"@, input), ("set"@, each_pair(seq![(own, term)]))]),
     ensures
         gives(
             node,
@@ -1228,7 +1225,23 @@ pub(super) proof fn lemma_field(
         step,
     ) by {
         let found = lemma_field_rows(
-            l, r, own, term, j_in, input, node, h0, h, cols, fields, flags, k, series, may, p, w,
+            l,
+            r,
+            own,
+            term,
+            j_in,
+            input,
+            node,
+            h0,
+            h,
+            cols,
+            fields,
+            flags,
+            k,
+            series,
+            may,
+            p,
+            w,
             at,
         );
     }
@@ -1245,7 +1258,23 @@ pub(super) proof fn lemma_field(
         at,
     ) by {
         let found = lemma_field_rows(
-            l, r, own, term, j_in, input, node, h0, h, cols, fields, flags, k, series, may, p, w,
+            l,
+            r,
+            own,
+            term,
+            j_in,
+            input,
+            node,
+            h0,
+            h,
+            cols,
+            fields,
+            flags,
+            k,
+            series,
+            may,
+            p,
+            w,
             at,
         );
         let (v, p_in, at2, rows0) = found;
@@ -1274,9 +1303,14 @@ pub(super) open spec fn inv_cols(
     forall|f: Seq<bool>, t: Told|
         #![trigger cols_at(t, cols_of(start.env), fields, f, i)]
         f.len() == fields.len() && f.take(i as int) == flags && t.text == start.text@
-            && start.aggs is None && eval_static(t, cols_of(start.env), fields, f) && all_values_proved(
+            && start.aggs is None && eval_static(t, cols_of(start.env), fields, f)
+            && all_values_proved(fields) ==> cols_of(cur.env) == cols_at(
+            t,
+            cols_of(start.env),
             fields,
-        ) ==> cols_of(cur.env) == cols_at(t, cols_of(start.env), fields, f, i)
+            f,
+            i,
+        )
 }
 
 /// Whether no part of any field's value waits.
@@ -1327,11 +1361,8 @@ pub(super) proof fn lemma_eval_start(start: Lower<'_>, input: Json, fields: Seq<
     ) by {}
     assert forall|f: Seq<bool>, h: How, series: bool, may: spec_fn(Flow) -> bool|
         #![trigger gives(input, h, cols_of(start.env), series, may), eval_static(h.t, cols_of(start.env), fields, f)]
-        f.len() == fields.len() && f.take(0) == Seq::<bool>::empty() && eval_given(
-            h,
-            start,
-            fields,
-        ) && gives(input, h, cols_of(start.env), series, may) && eval_static(
+        f.len() == fields.len() && f.take(0) == Seq::<bool>::empty() && eval_given(h, start, fields)
+            && gives(input, h, cols_of(start.env), series, may) && eval_static(
             h.t,
             cols_of(start.env),
             fields,
@@ -1449,8 +1480,9 @@ pub(super) proof fn lemma_eval_step(
     // the columns
     assert forall|f: Seq<bool>, t: Told|
         f.len() == n && f.take((i + 1) as int) == flags2 && t.text == start.text@
-            && start.aggs is None && eval_static(t, cols0, fields, f) && all_values_proved(fields)
-            implies cols_of(after.env) == #[trigger] cols_at(t, cols0, fields, f, i + 1) by {
+            && start.aggs is None && eval_static(t, cols0, fields, f) && all_values_proved(
+            fields,
+        ) implies cols_of(after.env) == #[trigger] cols_at(t, cols0, fields, f, i + 1) by {
         lemma_take_push(f, flags, flag, i);
         assert(cols_of(before.env) == cols_at(t, cols0, fields, f, i));
         assert(field_static(cols_at(t, cols0, fields, f, i), e));
@@ -1464,9 +1496,13 @@ pub(super) proof fn lemma_eval_step(
     // what the plan gives
     assert forall|f: Seq<bool>, h: How, series: bool, may: spec_fn(Flow) -> bool|
         #![trigger gives(input, h, cols0, series, may), eval_static(h.t, cols0, fields, f)]
-        f.len() == n && f.take((i + 1) as int) == flags2 && eval_given(h, start, fields)
-            && gives(input, h, cols0, series, may) && eval_static(h.t, cols0, fields, f)
-            && covers_eval(input, h, cols0, fields, f) implies {
+        f.len() == n && f.take((i + 1) as int) == flags2 && eval_given(h, start, fields) && gives(
+            input,
+            h,
+            cols0,
+            series,
+            may,
+        ) && eval_static(h.t, cols0, fields, f) && covers_eval(input, h, cols0, fields, f) implies {
         let h2 = How { t: h.t, named: after.s.named() };
         &&& gives(next, h2, cols_of(after.env), series, chained(may, h.t, fields, f, i + 1))
         &&& evals_to(input, next, h, h2, cols0, fields, f, i + 1)
@@ -1478,13 +1514,33 @@ pub(super) proof fn lemma_eval_step(
         // what held before
         assert(gives(current, h_i, cols_of(before.env), series, chained(may, t, fields, f, i)));
         assert(evals_to(input, current, h, h_i, cols0, fields, f, i));
-        lemma_gives_more(current, h_i, h_m, cols_of(before.env), series, chained(may, t, fields, f, i));
+        lemma_gives_more(
+            current,
+            h_i,
+            h_m,
+            cols_of(before.env),
+            series,
+            chained(may, t, fields, f, i),
+        );
         lemma_evals_more(input, current, h, h_i, h_m, cols0, fields, f, i);
         assert(cols_of(before.env) == cols_at(t, cols0, fields, f, i));
         assert(proved(e));
         lemma_field(
-            before, r, own, term, input, current, node, h, h_m, cols0, fields, f, i, series, may2(
-                may, t, fields, f, i),
+            before,
+            r,
+            own,
+            term,
+            input,
+            current,
+            node,
+            h,
+            h_m,
+            cols0,
+            fields,
+            f,
+            i,
+            series,
+            may2(may, t, fields, f, i),
         );
         let c_next = cols_at(t, cols0, fields, f, i + 1);
         assert(cols_of(after.env) == c_next);
