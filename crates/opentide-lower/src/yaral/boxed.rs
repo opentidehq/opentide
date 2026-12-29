@@ -367,7 +367,7 @@ pub(super) proof fn lemma_within(part: Part)
         preorder(part).len() > 0,
         preorder(part)[0] == part,
         forall|k: int|
-            0 < k < preorder(part).len() ==> decreases_to!(part => #[trigger] preorder(part)[k]),
+            0 < k < preorder(part).len() ==> is_smaller_than(#[trigger] preorder(part)[k], part),
         simple(part) ==> forall|k: int|
             0 <= k < preorder(part).len() ==> simple_one(#[trigger] preorder(part)[k]),
     decreases part, 1nat, 0nat,
@@ -376,11 +376,10 @@ pub(super) proof fn lemma_within(part: Part)
     lemma_within_under(part, n);
     let under = preorders_under(part, n);
     assert(preorder(part) =~= seq![part] + under);
-    assert forall|k: int|
-        0 < k < preorder(
-            part,
-        ).len() implies decreases_to!(part
-        => #[trigger] preorder(part)[k]) by {
+    assert forall|k: int| 0 < k < preorder(part).len() implies is_smaller_than(
+        #[trigger] preorder(part)[k],
+        part,
+    ) by {
         assert(preorder(part)[k] == under[k - 1]);
     }
     if simple(part) {
@@ -399,9 +398,10 @@ proof fn lemma_within_under(part: Part, n: nat)
         n <= children(part).len(),
     ensures
         forall|k: int|
-            0 <= k < preorders_under(part, n).len()
-                ==> decreases_to!(part
-                => #[trigger] preorders_under(part, n)[k]),
+            0 <= k < preorders_under(part, n).len() ==> is_smaller_than(
+                #[trigger] preorders_under(part, n)[k],
+                part,
+            ),
         simple(part) ==> forall|k: int|
             0 <= k < preorders_under(part, n).len() ==> simple_one(
                 #[trigger] preorders_under(part, n)[k],
@@ -416,13 +416,15 @@ proof fn lemma_within_under(part: Part, n: nat)
         let before = preorders_under(part, (n - 1) as nat);
         let all = preorders_under(part, n);
         assert(all =~= before + preorder(one));
-        assert forall|k: int|
-            0 <= k < all.len() implies decreases_to!(part => #[trigger] all[k]) by {
+        assert forall|k: int| 0 <= k < all.len() implies is_smaller_than(
+            #[trigger] all[k],
+            part,
+        ) by {
             if k >= before.len() {
                 let j = k - before.len();
                 assert(all[k] == preorder(one)[j]);
                 if j > 0 {
-                    assert(decreases_to!(one => preorder(one)[j]));
+                    assert(is_smaller_than(preorder(one)[j], one));
                 }
             } else {
                 assert(all[k] == before[k]);

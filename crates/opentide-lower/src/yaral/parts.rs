@@ -1,5 +1,4 @@
 //! The parts inside a part, each before what is in it, in the query's order.
-
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 #[cfg(verus_keep_ghost)]
@@ -72,7 +71,7 @@ pub(super) open spec fn preorders_under(part: Part, n: nat) -> Seq<Part>
     decreases part, 0nat, n,
 {
     if 0 < n <= children(part).len() {
-        preorders_under(part, (n - 1) as nat) + if decreases_to!(part => children(part)[n - 1]) {
+        preorders_under(part, (n - 1) as nat) + if is_smaller_than(children(part)[n - 1], part) {
             preorder(children(part)[n - 1])
         } else {
             Seq::empty()
@@ -98,14 +97,14 @@ proof fn lemma_value_below(args: Vec<Argument>, i: int)
     requires
         0 <= i < values_of(args@).len(),
     ensures
-        decreases_to!(args => values_of(args@)[i]),
+        is_smaller_than(values_of(args@)[i], args),
 {
     lemma_value_of_one(args@, i);
     let k = choose|k: int|
         0 <= k < args@.len() && (#[trigger] args@[k]).value == Some(values_of(args@)[i]);
-    assert(decreases_to!(args => args@[k]));
-    assert(decreases_to!(args@[k] => args@[k].value));
-    assert(decreases_to!(args@[k].value => args@[k].value->0));
+    assert(is_smaller_than(args@[k], args));
+    assert(is_smaller_than(args@[k].value, args@[k]));
+    assert(is_smaller_than(args@[k].value->0, args@[k].value));
 }
 
 proof fn lemma_value_of_one(args: Seq<Argument>, i: int)
@@ -132,22 +131,22 @@ pub(super) proof fn lemma_child_below(part: Part, i: int)
     requires
         0 <= i < children(part).len(),
     ensures
-        decreases_to!(part => children(part)[i]),
+        is_smaller_than(children(part)[i], part),
 {
     let c = children(part)[i];
     match part.is {
-        Kind::And(of) => assert(decreases_to!(of => of@[i])),
-        Kind::Or(of) => assert(decreases_to!(of => of@[i])),
-        Kind::If(of) => assert(decreases_to!(of => of@[i])),
-        Kind::Of(_, of) => assert(decreases_to!(of => of@[i])),
-        Kind::Array(of) => assert(decreases_to!(of => of@[i])),
-        Kind::Broken(of) => assert(decreases_to!(of => of@[i])),
-        Kind::Deep(of, _) => assert(decreases_to!(of => of@[i])),
+        Kind::And(of) => assert(is_smaller_than(of@[i], of)),
+        Kind::Or(of) => assert(is_smaller_than(of@[i], of)),
+        Kind::If(of) => assert(is_smaller_than(of@[i], of)),
+        Kind::Of(_, of) => assert(is_smaller_than(of@[i], of)),
+        Kind::Array(of) => assert(is_smaller_than(of@[i], of)),
+        Kind::Broken(of) => assert(is_smaller_than(of@[i], of)),
+        Kind::Deep(of, _) => assert(is_smaller_than(of@[i], of)),
         Kind::Math(first, rest) => {
             if i > 0 {
                 assert(c == rest@[i - 1].1);
-                assert(decreases_to!(rest => rest@[i - 1]));
-                assert(decreases_to!(rest@[i - 1] => rest@[i - 1].1));
+                assert(is_smaller_than(rest@[i - 1], rest));
+                assert(is_smaller_than(rest@[i - 1].1, rest@[i - 1]));
             }
         },
         Kind::Call(call) => lemma_value_below(call.args, i),
@@ -190,7 +189,6 @@ pub(super) broadcast proof fn lemma_pointed_push(parts: Seq<&Part>, part: &Part)
 }
 
 } // verus!
-
 verus! {
 
 /// What each reference of a list points to.

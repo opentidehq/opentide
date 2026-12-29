@@ -10,7 +10,6 @@
 //! the part, where the host answers boxes so (`fits`): for a part without
 //! `any`, `all`, `group` or a list that a function reads whole, and whose reads
 //! are those that `yaral::columns` and `yaral::expr` say the value of.
-
 #[cfg(verus_keep_ghost)]
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
@@ -115,7 +114,7 @@ pub(super) open spec fn simple(part: Part) -> bool
     decreases part,
 {
     simple_one(part) && forall|i: int|
-        0 <= i < children(part).len() && decreases_to!(part => children(part)[i]) ==> simple(
+        0 <= i < children(part).len() && is_smaller_than(children(part)[i], part) ==> simple(
             #[trigger] children(part)[i],
         )
 }
@@ -325,7 +324,6 @@ proof fn lemma_boxed_worth(w: World, q: Asked, at: Scope, of: Boxed, made: Term,
 }
 
 } // verus!
-
 /// The functions whose value is the time of the run, which no argument holds.
 const OF_THE_RUN: &[&str] = &["timestamp.current_seconds", "timestamp.now"];
 
