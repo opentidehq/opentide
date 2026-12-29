@@ -2109,11 +2109,57 @@ proof fn a_name_with_a_number_after_points(on: On, e: Expr, half: Value)
     lemma_five_then_half(on, half);
 }
 
+/// `l` inside two `mvmap`s is the whole field again.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
+proof fn lemma_l_inside_two_mvmaps(on: On, l: Expr, x: Value, y: Value)
+    requires
+        names(l, "l"@),
+        holding(on, "l"@, Value::List(b_a_b())),
+        !(x is List),
+        on.cols.elements == Map::<Text, Text>::empty(),
+    ensures
+        made(super::inside(super::inside(on, "l"@, x), "m"@, y), l) == (Made {
+            v: Value::List(b_a_b()),
+            ty: Ty::Field,
+        }),
+{
+    hide(settled);
+    reveal_strlit("l");
+    reveal_strlit("m");
+    let inner = super::inside(super::inside(on, "l"@, x), "m"@, y);
+    assert(inner.cols.elements.dom() =~= set!["m"@]);
+    assert(!inner.cols.elements.contains_key("l"@));
+    assert(place_of(inner.cols, "l"@) == place_of(on.cols, "l"@));
+    assert(read(inner, place_of(inner.cols, "l"@)) == Value::List(b_a_b()));
+    lemma_name(inner, l, "l"@, Value::List(b_a_b()));
+}
+
+/// `mvcount` of a list of three is 3.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
+proof fn lemma_mvcount_of_the_list(on: On, l: Expr)
+    requires
+        made(on, l) == (Made { v: Value::List(b_a_b()), ty: Ty::Field }),
+    ensures
+        super::call_made(on, "mvcount"@, seq![made(on, l)], seq![l]) == (Made {
+            v: Value::Int(3),
+            ty: Ty::Num,
+        }),
+{
+    hide(made);
+    hide(settled);
+    lemma_mvcount();
+    lemma_dispatch(on, "mvcount"@, seq![made(on, l)], seq![l]);
+    reveal_strlit("mvindex");
+    reveal_strlit("mvcount");
+}
+
 /// Fault 10 of #5244: in `mvmap(l, mvmap(m, mvcount(l)))` the inner `mvmap` has an
 /// element of its own, so `l` there is the whole field again: `mvcount(l)` is 3 for
 /// each value (Splunk: nine values of 3), not 1.
 #[verifier::spinoff_prover]
-#[verifier::rlimit(120)]
+#[verifier::rlimit(30)]
 proof fn an_outer_list_inside_a_nested_mvmap(on: On, e: Expr, l: Expr, x: Value, y: Value)
     requires
         calls1(e, "mvcount"@, l),
@@ -2127,19 +2173,10 @@ proof fn an_outer_list_inside_a_nested_mvmap(on: On, e: Expr, l: Expr, x: Value,
 {
     hide(made);
     hide(settled);
-    reveal_strlit("l");
-    reveal_strlit("m");
+    lemma_l_inside_two_mvmaps(on, l, x, y);
     let inner = super::inside(super::inside(on, "l"@, x), "m"@, y);
-    assert(inner.cols.elements.dom() =~= set!["m"@]);
-    assert(!inner.cols.elements.contains_key("l"@));
-    assert(place_of(inner.cols, "l"@) == place_of(on.cols, "l"@));
-    assert(read(inner, place_of(inner.cols, "l"@)) == Value::List(b_a_b()));
-    lemma_name(inner, l, "l"@, Value::List(b_a_b()));
-    lemma_mvcount();
+    lemma_mvcount_of_the_list(inner, l);
     lemma_call1(inner, e, "mvcount"@, l);
-    lemma_dispatch(inner, "mvcount"@, seq![made(inner, l)], seq![l]);
-    reveal_strlit("mvindex");
-    reveal_strlit("mvcount");
     lemma_settled(inner.cols, e, Made { v: Value::Int(3), ty: Ty::Num });
 }
 
