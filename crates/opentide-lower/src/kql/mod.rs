@@ -762,9 +762,13 @@ mod tests {
         assert!(!said(&wide(LARGEST + 1)).is_empty());
         // Names that stand in too many expansions.
         let names = |n: usize| {
-            let chain: String = (1..n)
-                .map(|k| format!("let a{k} = a{} + 1;\n", k - 1))
-                .collect();
+            let chain = (1..n).fold(String::new(), |text, k| {
+                text + &format!(
+                    "let a{k} = a{} + 1;
+",
+                    k - 1
+                )
+            });
             format!("let a0 = 1;\n{chain}print x = a{}", n - 1)
         };
         assert_eq!(said(&names(10)), vec![]);
@@ -781,7 +785,7 @@ mod tests {
             lowered
                 .large
                 .iter()
-                .any(|at| &query[at.start..at.end] == each)
+                .any(|at| query.get(at.start..at.end) == Some(each))
         };
         assert!(at_use(&format!("let a = 1;\nprint x = {}", uses("a")), "a"));
         assert!(at_use(
@@ -790,9 +794,12 @@ mod tests {
         ));
         let g = format!("let f = () {{ T }};\n{}", tables("f()"));
         assert!(!said(&g).is_empty());
-        let lets: String = (0..many)
-            .map(|n| format!("let t{n} = T | where a == {n};\n"))
-            .collect();
+        let lets = (0..many).fold(String::new(), |text, n| {
+            text + &format!(
+                "let t{n} = T | where a == {n};
+"
+            )
+        });
         let names: Vec<String> = (0..many).map(|n| format!("t{n}")).collect();
         assert!(!said(&format!("{lets}union {}", names.join(", "))).is_empty());
         // Tables inside tables.
