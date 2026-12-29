@@ -922,6 +922,7 @@ impl Lower<'_> {
                 ty.with(of_ty)
             };
             proof! {
+                reveal(agrees_array);
                 if agrees_array(cols_of(self.env), *expr) {
                     let all = list_items(*expr);
                     assert(all == parts@);

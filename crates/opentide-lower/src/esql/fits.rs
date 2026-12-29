@@ -64,7 +64,7 @@ use opentide_semantics::value::{Text, Value, column, key, listed, one};
 use opentide_semantics::words::{Case, DateCount, DateUnit, Dialect};
 use vstd::prelude::*;
 
-use super::array_proof::agrees_array;
+use super::array_proof::{agrees_array, plain_list};
 use super::cased_proof::{agrees_cased, casing_of};
 use super::compared_proof::plain_address;
 use super::expr;
@@ -815,6 +815,9 @@ pub(super) open spec fn agrees_compared_casing(
 /// - `LIKE` and `RLIKE`: `like` is not proved.
 /// - `:`: `matches` is not proved.
 /// - `IN`, with values, a query or tuples: `one_of` is not proved.
+/// - A list that holds more than numbers, truth values and texts that the query
+///   writes out: Elasticsearch's grammar takes no other, and `array` does not
+///   prove one.
 /// - A cast: it is lowered by `function`. One to a name that is no type is left
 ///   out already ([`agrees_cast`]).
 /// - A chain of operators: `computed` is not proved.
@@ -827,6 +830,7 @@ pub(super) open spec fn waits(of: Expr) -> bool {
         Says::Like(_) => true,
         Says::Match(..) => true,
         Says::In(..) | Says::InQuery(..) | Says::InTuples(..) => true,
+        Says::List(items) => !plain_list(items@),
         Says::Cast(..) => true,
         Says::Chain(..) => true,
         Says::Minus(x) => !(x.says matches Says::Number(s) && !refused(seq!['-'] + s@)),
@@ -1628,7 +1632,7 @@ pub(super) open spec fn agrees_left(q: Asked, choosing: bool, of: Expr) -> bool 
 ///   `1.0`.
 /// - A list the query writes out: [`agrees_array`].
 pub(super) open spec fn agrees_list_types(cols: meaning::Columns, of: Expr) -> bool {
-    &&& agrees_array(cols, of)
+    &&& of.says is List ==> agrees_array(cols, of)
     &&& of.says matches Says::Call(c) ==> {
         &&& c.name@ == "mv_union"@ ==> {
             &&& c.args@.len() == 2

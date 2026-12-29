@@ -765,7 +765,7 @@ proof fn lemma_proved_kind(of: Expr)
         proved(of),
     ensures
         !(of.says is Compare || of.says is In || of.says is InQuery || of.says is InTuples),
-        !(of.says is Like || of.says is Match || of.says is Call || of.says is List),
+        !(of.says is Like || of.says is Match || of.says is Call),
         !(of.says is Cast || of.says is Chain),
         of.says matches Says::Minus(x) ==> x.says is Number,
 {
@@ -1187,6 +1187,16 @@ proof fn lemma_constant(q: Asked, of: Expr)
         Says::Null => {},
         Says::IsNull(x, not) => {
             assert(meaning::value(q, of) is Bool);
+        },
+        Says::List(items) => {
+            reveal_with_fuel(super::fits::everywhere, 1);
+            reveal(super::array_proof::plain_list);
+            if items@.len() > 0 {
+                let first = items@[0].1;
+                assert(first.says is Number || first.says is Bool || first.says is Text);
+                assert(!(meaning::type_of(q.cols, first) is Null));
+            }
+            assert(!(meaning::type_of(q.cols, of) is Null));
         },
         _ => {
             assert(!(meaning::type_of(q.cols, of) is Null));

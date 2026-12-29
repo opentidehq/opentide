@@ -95,6 +95,7 @@ pub(super) open spec fn item_value(of: (bool, Expr)) -> Value {
 ///   `integer` where `meaning` has a `long`, for the digits alone.
 /// - A list of one truth value is that value as a condition for `meaning`
 ///   (`WHERE [true]`), and nothing for the module's constant.
+#[verifier::opaque]
 pub(super) open spec fn agrees_array(cols: meaning::Columns, of: Expr) -> bool {
     of.says matches Says::List(items) ==> {
         &&& forall|i: int| 0 <= i < items@.len() ==> array_item(#[trigger] items@[i])
@@ -103,6 +104,18 @@ pub(super) open spec fn agrees_array(cols: meaning::Columns, of: Expr) -> bool {
         &&& items@.len() > 0 ==> item_type(items@[0]) == meaning::type_of(cols, items@[0].1)
         &&& items@.len() == 1 ==> !(items@[0].1.says is Bool)
     }
+}
+
+/// Whether the items of a list are all numbers, truth values or texts that the
+/// query writes out: the lists that [`Lower::value`] proves. The grammar takes no
+/// other, and one that holds another part is left to the engine and not proved.
+#[verifier::opaque]
+pub(super) open spec fn plain_list(items: Seq<(bool, Expr)>) -> bool {
+    forall|i: int|
+        0 <= i < items.len() ==> {
+            let e = (#[trigger] items[i]).1;
+            e.says is Number || e.says is Bool || e.says matches Says::Text(Some(_))
+        }
 }
 
 /// The items of a list.
@@ -286,6 +299,7 @@ pub(super) proof fn lemma_array_refused(
         !typed(cols, of),
 {
     reveal_with_fuel(everywhere, 1);
+    reveal(agrees_array);
 }
 
 /// A list of one truth value is left out ([`agrees_array`]), so a constant of
@@ -300,6 +314,7 @@ pub(super) proof fn lemma_array_alone(l: Lower<'_>, r: Val, expr: Expr, stands: 
         bare(l, r, expr, stands),
 {
     reveal_with_fuel(everywhere, 1);
+    reveal(agrees_array);
     reveal(bare);
 }
 
@@ -340,6 +355,7 @@ pub(super) proof fn lemma_array(
     lemma_json_value(items, js);
     if l.aggs is None && !written_only(expr) && typed(cols, expr) {
         reveal_with_fuel(everywhere, 1);
+        reveal(agrees_array);
         assert(agrees_array(cols, expr));
         assert(shaped(cols, r, expr));
     }
@@ -363,6 +379,7 @@ pub(super) proof fn lemma_array(
         meaning::value(q, expr),
     ) by {
         reveal_with_fuel(everywhere, 1);
+        reveal(agrees_array);
         lemma_array_value(q, expr, items);
         assert(agrees_array(q.cols, expr));
         let v = array_value(items);

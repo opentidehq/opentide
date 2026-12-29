@@ -1944,6 +1944,7 @@ proof fn lemma_some_unknown(types: Seq<Ty>, i: int) -> (k: int)
 
 /// [`lemma_extreme`] where the call is asked.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 proof fn lemma_extreme_at(
     l: Lower<'_>,
     name: Text,
