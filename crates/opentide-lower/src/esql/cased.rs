@@ -56,6 +56,12 @@ use vstd::prelude::*;
 #[verus_verify]
 const IN_THE_OTHER_CASE: &str = "no text in one letter case is equal to one in the other";
 
+verus! {
+
+broadcast use super::fits::lemma_extends_refl, super::fits::lemma_extends_trans;
+
+} // verus!
+
 #[verus_verify]
 impl Lower<'_> {
     /// What a call of `TO_LOWER` or `TO_UPPER` reads under every such call, and
@@ -157,7 +163,7 @@ impl Lower<'_> {
     /// `x` and ignores the letter case of ASCII, and where the text is in the
     /// other case it answers without a comparison: `==` is false, and `!=`, which
     /// it makes of a `NOT` before that, asks whether `x` has a value.
-    #[verus_verify(spinoff_prover, rlimit(40))]
+    #[verus_verify(spinoff_prover, rlimit(60))]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
