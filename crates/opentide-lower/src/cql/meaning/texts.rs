@@ -32,13 +32,17 @@ use super::numbers::unprefixed;
 use super::values::{field_value, listed_fields, literal_or, named_value, of_arg, text_or_empty};
 #[cfg(verus_keep_ghost)]
 use super::{Asked, argument, dialect, literal_of, module_flags, other, regex_case, room};
+#[cfg(verus_keep_ghost)]
+use crate::told::there;
 
 verus! {
 
 // ---- lower, upper
 /// Each character in the other case: "No page says which Unicode case mapping
-/// lower() and upper() use" (profile, `unicode_case`). The candidates are the
-/// term's, `simple` then `ascii`: Unicode's simple mapping, or A to Z alone.
+/// lower() and upper() use" (profile, `unicode_case`). The candidates stand in
+/// the order the profile's reason names them: `simple`, Unicode's simple
+/// mapping, then `ascii`, A to Z alone. A text that Java maps otherwise than
+/// Unicode's simple mapping does is the vendor's ([`java_cased`]).
 pub open spec fn cased(q: Asked, up: bool, s: Text) -> Text {
     if other(q, "unicode_case"@) {
         s.map_values(
@@ -64,14 +68,78 @@ pub open spec fn cased_of(q: Asked, up: bool, v: Value) -> Value {
     }
 }
 
+/// Whether a character is one whose upper case Java writes in several
+/// characters: an unconditional row of Unicode's `SpecialCasing.txt`, as
+/// `ß` to `SS`, `ŉ` to `ʼN`, `ǰ` to `J̌`, `ﬁ` to `FI`, and the Greek with an
+/// iota below. A few spans are whole where most of their characters are such.
+pub open spec fn upper_special(c: char) -> bool {
+    ||| c == '\u{df}' || c == '\u{149}' || c == '\u{1f0}' || c == '\u{390}' || c == '\u{3b0}' || c
+        == '\u{587}'
+    ||| '\u{1e96}' <= c <= '\u{1e9a}'
+    ||| '\u{1f50}' <= c <= '\u{1f56}'
+    ||| '\u{1f80}' <= c <= '\u{1ffc}'
+    ||| '\u{fb00}' <= c <= '\u{fb17}'
+}
+
+/// Whether a character's lower case is not Unicode's simple one in Java: `İ`
+/// becomes `i̇` (`SpecialCasing.txt`), and `Σ` becomes `ς` where Java takes it
+/// to end a word, which it decides by its own word boundaries and not by
+/// Unicode's `Final_Sigma` (`A1Σ` gives `a1ς`).
+pub open spec fn lower_special(c: char) -> bool {
+    c == '\u{130}' || c == '\u{3a3}'
+}
+
+/// Whether a character was given its other case after Unicode 13.0, the
+/// version of Java 17, or had it changed since: Java 17 to 21 map it otherwise
+/// than Unicode 17.0, which a module's tables are (`ƛ` has the upper case `Ƛ`
+/// only from Unicode 16.0).
+pub open spec fn newer_case(c: char) -> bool {
+    ||| c == '\u{19b}' || c == '\u{264}' || c == '\u{2c2f}' || c == '\u{2c5f}'
+    ||| '\u{1c89}' <= c <= '\u{1c8a}'
+    ||| '\u{a7c0}' <= c <= '\u{a7c1}'
+    ||| '\u{a7cb}' <= c <= '\u{a7dc}'
+    ||| '\u{10570}' <= c <= '\u{105bc}'
+    ||| '\u{10d50}' <= c <= '\u{10d85}'
+    ||| '\u{16ea0}' <= c <= '\u{16ed3}'
+}
+
+/// Whether Java's case of a text is Unicode's simple mapping of each of its
+/// characters. LogScale "is a Scala-based application that requires a JVM
+/// (Java Virtual Machine), version 17 or higher" (installation-jvm), and the
+/// `locale` that its `lower()` and `upper()` take, "as ISO-639 language and an
+/// optional ISO-3166 country (for example, en or en_US)", is Java's. Java's
+/// `String.toUpperCase` and `toLowerCase` of a text, measured on OpenJDK 21 for
+/// every character, are Unicode's full mapping of the characters of its
+/// version, and `Σ` as [`lower_special`] says. They are its simple mapping but
+/// for the characters of [`upper_special`] or [`lower_special`], and those of
+/// [`newer_case`]. The system's locale is taken to be none of Turkish, Azeri and
+/// Lithuanian, the three whose rows of `SpecialCasing.txt` Java reads.
+pub open spec fn java_cased(up: bool, s: Text) -> bool {
+    forall|i: int|
+        0 <= i < s.len() ==> !newer_case(#[trigger] s[i]) && if up {
+            !upper_special(s[i])
+        } else {
+            !lower_special(s[i])
+        }
+}
+
 /// `lower()` and `upper()` (functions-lower, functions-upper). A `locale` or a
-/// `type`, the system's when left out, has no meaning here.
+/// `type`, the system's when left out, has no meaning here, and neither has a
+/// text that Java does not case as Unicode's simple mapping does
+/// ([`java_cased`]): `upper("straße")` is `STRASSE` in Java.
 pub open spec fn lower_given(q: Asked, up: bool, args: Seq<(Text, Arg)>) -> Option<Value> {
     if argument(args, "locale"@) is Some || argument(args, "type"@) is Some {
         None
     } else {
         match named_value(q, args, "field"@) {
-            Some(v) => Some(cased_of(q, up, v)),
+            Some(v) => match as_text(v) {
+                Some(s) => if java_cased(up, s) {
+                    Some(cased_of(q, up, v))
+                } else {
+                    None
+                },
+                None => Some(cased_of(q, up, v)),
+            },
             None => None,
         }
     }
@@ -260,7 +328,9 @@ pub open spec fn url_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<Value> {
 }
 
 /// The digest of the texts one after another, a missing one being the empty
-/// text (the case "hashes read a missing field as an empty text").
+/// text: "When providing more than one field: … If a given field is missing from
+/// an event — or if it has an empty value — it is treated as the empty string"
+/// (functions-crypto-md5).
 pub open spec fn digest_of(algorithm: Algorithm, values: Seq<Value>) -> Value {
     Value::Str(
         hash(algorithm, joined(values.map_values(|v: Value| text_or_empty(v)), Seq::empty())),
@@ -268,7 +338,9 @@ pub open spec fn digest_of(algorithm: Algorithm, values: Seq<Value>) -> Value {
 }
 
 /// `crypto:md5()`, `crypto:sha1()` and `crypto:sha256()` (functions-crypto-md5
-/// and the like): of fields.
+/// and the like): of fields. The pages say what a missing field is only "when
+/// providing more than one field", so one field that is missing is the
+/// vendor's.
 pub open spec fn hash_given(q: Asked, name: Text, args: Seq<(Text, Arg)>) -> Option<Value> {
     let algorithm = if name == "crypto:md5"@ {
         Algorithm::Md5
@@ -278,7 +350,11 @@ pub open spec fn hash_given(q: Asked, name: Text, args: Seq<(Text, Arg)>) -> Opt
         Algorithm::Sha256
     };
     match listed_fields(q, args, "field"@) {
-        Some(values) => Some(digest_of(algorithm, values)),
+        Some(values) => if values.len() == 1 && !there(values[0]) {
+            None
+        } else {
+            Some(digest_of(algorithm, values))
+        },
         None => None,
     }
 }
@@ -510,6 +586,41 @@ proof fn fact_case_of_letters(q: Asked)
         assert(cased(q, false, s) =~= seq!['a', 'b', 'c']);
         assert(cased(q, true, t) =~= seq!['A', 'B', 'C']);
     }
+}
+
+/// "Java cases these otherwise" (OpenJDK 21): `straße` in upper case is
+/// `STRASSE` and is the vendor's, in lower case it is Unicode's simple mapping;
+/// `ΟΔΟΣ` ends in `ς` and `İ` becomes two characters in lower case; `ﬁ` is
+/// `FI`; `ƛ` and `Ƛ` are cases of each other only from Unicode 16.0. Letters of
+/// A to Z are cased as Unicode's simple mapping has them.
+proof fn fact_java_cases_these_otherwise()
+    ensures
+        !java_cased(true, seq!['s', 't', 'r', 'a', '\u{df}', 'e']),
+        java_cased(false, seq!['s', 't', 'r', 'a', '\u{df}', 'e']),
+        java_cased(true, seq!['a', 'B', 'c']),
+        java_cased(false, seq!['A', 'b', 'C']),
+        !java_cased(false, seq!['\u{39f}', '\u{394}', '\u{39f}', '\u{3a3}']),
+        !java_cased(false, seq!['\u{130}']),
+        !java_cased(true, seq!['\u{fb01}']),
+        !java_cased(true, seq!['\u{19b}']),
+        !java_cased(false, seq!['\u{a7dc}']),
+{
+    assert(seq!['s', 't', 'r', 'a', '\u{df}', 'e'][4] == '\u{df}');
+    assert(seq!['\u{39f}', '\u{394}', '\u{39f}', '\u{3a3}'][3] == '\u{3a3}');
+    assert(seq!['\u{130}'][0] == '\u{130}');
+    assert(seq!['\u{fb01}'][0] == '\u{fb01}');
+    assert(seq!['\u{19b}'][0] == '\u{19b}');
+    assert(seq!['\u{a7dc}'][0] == '\u{a7dc}');
+}
+
+/// "a digest of one missing field is the vendor's": the pages say what a
+/// missing field is only of more than one.
+proof fn fact_one_missing_field_is_the_vendors(q: Asked, name: Text, args: Seq<(Text, Arg)>)
+    requires
+        listed_fields(q, args, "field"@) == Some(seq![Value::Missing]),
+    ensures
+        hash_given(q, name, args) is None,
+{
 }
 
 /// "length into its default column" and "length of a text": `abc` is 3 long,
