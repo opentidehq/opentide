@@ -17704,5 +17704,660 @@
   "ids": [
    "a"
   ]
+ },
+ {
+  "name": "two functions that give no row are one empty row",
+  "query": "[min(n), max(n)]",
+  "covers": [
+   "statement::stats_shorthand",
+   "function::min",
+   "function::max"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-stats.html: \"if any of the subaggregators outputs zero rows, it is taken as it is outputting a single empty row\"",
+  "events": [
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "b"
+    }
+   }
+  ],
+  "rows": [
+   {}
+  ]
+ },
+ {
+  "name": "a list of functions in square brackets names its results by assignment",
+  "query": "[min_response := min(responsetime), max_response := max(responsetime)]",
+  "covers": [
+   "statement::stats_shorthand",
+   "function::min",
+   "function::max"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-stats.html (Calculate Minimum and Maximum Response Times)",
+  "events": [
+   {
+    "fields": {
+     "responsetime": "145"
+    }
+   },
+   {
+    "fields": {
+     "responsetime": "892"
+    }
+   },
+   {
+    "fields": {
+     "responsetime": "167"
+    }
+   },
+   {
+    "fields": {
+     "responsetime": "1290"
+    }
+   },
+   {
+    "fields": {
+     "responsetime": "156"
+    }
+   },
+   {
+    "fields": {
+     "responsetime": "78"
+    }
+   },
+   {
+    "fields": {
+     "responsetime": "934"
+    }
+   },
+   {
+    "fields": {
+     "responsetime": "923"
+    }
+   },
+   {
+    "fields": {
+     "responsetime": "134"
+    }
+   },
+   {
+    "fields": {
+     "responsetime": "445"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "min_response": 78.0,
+    "max_response": 1290.0
+   }
+  ]
+ },
+ {
+  "name": "stats gives the average beside each row of a table",
+  "query": "stats([avg(x), table([x])])",
+  "covers": [
+   "function::stats",
+   "function::avg",
+   "function::table"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-stats.html (Annotate Events With Aggregation - Example 1)",
+  "events": [
+   {
+    "fields": {
+     "x": "1"
+    }
+   },
+   {
+    "fields": {
+     "x": "2"
+    }
+   },
+   {
+    "fields": {
+     "x": "9"
+    }
+   },
+   {
+    "fields": {
+     "x": "10"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_avg": 5.5,
+    "x": "1"
+   },
+   {
+    "_avg": 5.5,
+    "x": "2"
+   },
+   {
+    "_avg": 5.5,
+    "x": "9"
+   },
+   {
+    "_avg": 5.5,
+    "x": "10"
+   }
+  ]
+ },
+ {
+  "name": "stats takes a function without rows as one empty row",
+  "query": "stats([sum(x, as=sumX), avg(y, as=avgY), table([x, y])])",
+  "covers": [
+   "function::stats",
+   "function::sum",
+   "function::avg",
+   "function::table"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-stats.html (Annotate Events With Aggregation - Example 2)",
+  "events": [
+   {
+    "fields": {
+     "x": "1",
+     "y": "N/A"
+    }
+   },
+   {
+    "fields": {
+     "x": "2",
+     "y": "N/A"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "sumX": 3.0,
+    "x": "1",
+    "y": "N/A"
+   },
+   {
+    "sumX": 3.0,
+    "x": "2",
+    "y": "N/A"
+   }
+  ]
+ },
+ {
+  "name": "groupBy with no function gives the different values",
+  "query": "groupBy(status_code, function=[])",
+  "covers": [
+   "function::groupBy"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
+  "events": [
+   {
+    "fields": {
+     "status_code": "440",
+     "ip": "1.111.111.111"
+    }
+   },
+   {
+    "fields": {
+     "status_code": "500",
+     "ip": "1.111.111.111"
+    }
+   },
+   {
+    "fields": {
+     "status_code": "440",
+     "ip": "1.111.111.111"
+    }
+   },
+   {
+    "fields": {
+     "status_code": "440",
+     "ip": "2.222.222.222"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "status_code": "440"
+   },
+   {
+    "status_code": "500"
+   }
+  ]
+ },
+ {
+  "name": "groupBy with no function gives the different combinations",
+  "query": "groupBy([status_code, ip], function=[])",
+  "covers": [
+   "function::groupBy"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
+  "events": [
+   {
+    "fields": {
+     "status_code": "440",
+     "ip": "1.111.111.111"
+    }
+   },
+   {
+    "fields": {
+     "status_code": "500",
+     "ip": "1.111.111.111"
+    }
+   },
+   {
+    "fields": {
+     "status_code": "440",
+     "ip": "1.111.111.111"
+    }
+   },
+   {
+    "fields": {
+     "status_code": "440",
+     "ip": "2.222.222.222"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "status_code": "440",
+    "ip": "1.111.111.111"
+   },
+   {
+    "status_code": "500",
+    "ip": "1.111.111.111"
+   },
+   {
+    "status_code": "440",
+    "ip": "2.222.222.222"
+   }
+  ]
+ },
+ {
+  "name": "a groupBy inside a groupBy",
+  "query": "groupBy(method, function=[count(as=method_total), groupBy(statuscode, function=count(as=method_status_count))])",
+  "covers": [
+   "function::groupBy",
+   "function::count"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html (Group HTTP Methods and Status Codes Using Nested groupBy())",
+  "events": [
+   {
+    "fields": {
+     "method": "GET",
+     "statuscode": "200"
+    }
+   },
+   {
+    "fields": {
+     "method": "POST",
+     "statuscode": "201"
+    }
+   },
+   {
+    "fields": {
+     "method": "GET",
+     "statuscode": "404"
+    }
+   },
+   {
+    "fields": {
+     "method": "GET",
+     "statuscode": "200"
+    }
+   },
+   {
+    "fields": {
+     "method": "POST",
+     "statuscode": "400"
+    }
+   },
+   {
+    "fields": {
+     "method": "PUT",
+     "statuscode": "200"
+    }
+   },
+   {
+    "fields": {
+     "method": "GET",
+     "statuscode": "200"
+    }
+   },
+   {
+    "fields": {
+     "method": "DELETE",
+     "statuscode": "204"
+    }
+   },
+   {
+    "fields": {
+     "method": "GET",
+     "statuscode": "500"
+    }
+   },
+   {
+    "fields": {
+     "method": "POST",
+     "statuscode": "201"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "method": "GET",
+    "method_total": 5,
+    "statuscode": "200",
+    "method_status_count": 3
+   },
+   {
+    "method": "GET",
+    "method_total": 5,
+    "statuscode": "404",
+    "method_status_count": 1
+   },
+   {
+    "method": "GET",
+    "method_total": 5,
+    "statuscode": "500",
+    "method_status_count": 1
+   },
+   {
+    "method": "POST",
+    "method_total": 3,
+    "statuscode": "201",
+    "method_status_count": 2
+   },
+   {
+    "method": "POST",
+    "method_total": 3,
+    "statuscode": "400",
+    "method_status_count": 1
+   },
+   {
+    "method": "PUT",
+    "method_total": 1,
+    "statuscode": "200",
+    "method_status_count": 1
+   },
+   {
+    "method": "DELETE",
+    "method_total": 1,
+    "statuscode": "204",
+    "method_status_count": 1
+   }
+  ]
+ },
+ {
+  "name": "the sum of each group, under its own name",
+  "query": "event_type=\"log_event\" | groupBy([service], function=sum(field=\"bytes\", as=TotalBytes))",
+  "covers": [
+   "function::groupBy",
+   "function::sum"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-sum.html (Calculate Total Log Volume Per Service)",
+  "events": [
+   {
+    "fields": {
+     "event_type": "log_event",
+     "service": "auth-service",
+     "bytes": "4200"
+    }
+   },
+   {
+    "fields": {
+     "event_type": "log_event",
+     "service": "api-gateway",
+     "bytes": "15800"
+    }
+   },
+   {
+    "fields": {
+     "event_type": "log_event",
+     "service": "auth-service",
+     "bytes": "3100"
+    }
+   },
+   {
+    "fields": {
+     "event_type": "log_event",
+     "service": "billing-service",
+     "bytes": "9200"
+    }
+   },
+   {
+    "fields": {
+     "event_type": "log_event",
+     "service": "api-gateway",
+     "bytes": "22400"
+    }
+   },
+   {
+    "fields": {
+     "event_type": "log_event",
+     "service": "auth-service",
+     "bytes": "5600"
+    }
+   },
+   {
+    "fields": {
+     "event_type": "log_event",
+     "service": "payment-service",
+     "bytes": "18300"
+    }
+   },
+   {
+    "fields": {
+     "event_type": "log_event",
+     "service": "billing-service",
+     "bytes": "7800"
+    }
+   },
+   {
+    "fields": {
+     "event_type": "log_event",
+     "service": "api-gateway",
+     "bytes": "19200"
+    }
+   },
+   {
+    "fields": {
+     "event_type": "log_event",
+     "service": "payment-service",
+     "bytes": "21000"
+    }
+   },
+   {
+    "fields": {
+     "event_type": "log_event",
+     "service": "billing-service",
+     "bytes": "6400"
+    }
+   },
+   {
+    "fields": {
+     "event_type": "log_event",
+     "service": "auth-service",
+     "bytes": "4800"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "service": "api-gateway",
+    "TotalBytes": 57400.0
+   },
+   {
+    "service": "payment-service",
+    "TotalBytes": 39300.0
+   },
+   {
+    "service": "billing-service",
+    "TotalBytes": 23400.0
+   },
+   {
+    "service": "auth-service",
+    "TotalBytes": 17700.0
+   }
+  ]
+ },
+ {
+  "name": "selectLast in each group takes each field from the last event that has it",
+  "query": "groupBy(id, function=selectLast([from, to]))",
+  "covers": [
+   "function::groupBy",
+   "function::selectLast"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selectlast.html",
+  "events": [
+   {
+    "fields": {
+     "id": "a",
+     "from": "x"
+    }
+   },
+   {
+    "fields": {
+     "id": "a",
+     "to": "x"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "id": "a",
+    "from": "x",
+    "to": "x"
+   }
+  ]
+ },
+ {
+  "name": "selectLast goes by the time the query set",
+  "query": "@timestamp := n | selectLast([h])",
+  "covers": [
+   "function::selectLast"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selectlast.html: \"selectLast([@timestamp])\" \"is equivalent to using max(@timestamp)\": the most recent event is that of the greatest @timestamp, which the query may set",
+  "events": [
+   {
+    "time": "2026-01-01T00:00:03Z",
+    "fields": {
+     "n": "1",
+     "h": "old"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "n": "2",
+     "h": "new"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "new"
+   }
+  ]
+ },
+ {
+  "name": "a key with a dollar is read by it",
+  "query": "\"$k\" := u | groupBy([\"$k\"], function=count(as=c))",
+  "covers": [
+   "function::groupBy"
+  ],
+  "says": "hand",
+  "source": "`field` names the fields of the key, whatever they start with, and they are fields of the rows; a module writes a `$` that starts a field twice; https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "$$k": "a",
+    "c": 2
+   },
+   {
+    "$$k": "b",
+    "c": 1
+   }
+  ]
+ },
+ {
+  "name": "a sum under a name with a dollar is read by it",
+  "query": "sum(n, as=\"$s\") | \"$s\">1",
+  "covers": [
+   "function::sum"
+  ],
+  "says": "hand",
+  "source": "`as` names the field of the result, whatever it starts with; a module writes a `$` that starts a field twice; https://library.humio.com/crowdstrike-query-language/functions-sum.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "n": "2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "$$s": 3.0
+   }
+  ]
+ },
+ {
+  "name": "groupBy without fields is one group of all events",
+  "query": "groupBy([], function=count(as=c))",
+  "covers": [
+   "function::groupBy"
+  ],
+  "says": "hand",
+  "source": "`field` lists the fields that tell groups apart (https://library.humio.com/crowdstrike-query-language/functions-groupby.html): with none, nothing tells two events apart",
+  "events": [
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "c": 2
+   }
+  ]
  }
 ]

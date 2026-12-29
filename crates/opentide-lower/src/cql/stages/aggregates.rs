@@ -212,30 +212,66 @@ pub open spec fn estimated(q: Asked, n: nat, x: Value) -> bool {
         (q.env.estimates)(site, Value::Int(n as int)) == x
 }
 
-/// "Calculates the sum for a field" (functions-sum). "The page
+/// 2^53: a double holds every whole number no larger than this, in size.
+pub open spec fn exact_limit() -> int {
+    9007199254740992
+}
+
+/// The whole numbers above zero among some values.
+pub open spec fn above_zero(xs: Seq<Value>) -> Seq<Value> {
+    xs.filter(|v: Value| v matches Value::Int(n) && n > 0)
+}
+
+/// The whole numbers below zero among some values.
+pub open spec fn below_zero(xs: Seq<Value>) -> Seq<Value> {
+    xs.filter(|v: Value| v matches Value::Int(n) && n < 0)
+}
+
+/// Whether every value is a whole number and every sum of some of them, added in any
+/// order, stays within ±2^53: the sums of those above and below zero bound each one.
+/// A double adds such numbers exactly.
+pub open spec fn exact_sums(xs: Seq<Value>) -> bool {
+    &&& forall|i: int| 0 <= i < xs.len() ==> #[trigger] xs[i] is Int
+    &&& opentide_semantics::aggregate::sum(above_zero(xs)).0 <= exact_limit()
+    &&& opentide_semantics::aggregate::sum(below_zero(xs)).0 >= -exact_limit()
+}
+
+/// What a sum of numbers may be. No page says how LogScale adds them, nor how it rounds
+/// (decision 6 of #5245): where all are whole and every sum of them stays within ±2^53,
+/// any way of adding them gives the exact sum, the one answer. Elsewhere the exact sum
+/// rounded once, or another double that adding them one by one in some order makes.
+pub open spec fn summed(xs: Seq<Value>, x: Value) -> bool {
+    x == total(xs) || (!exact_sums(xs) && x is Real)
+}
+
+/// What a mean of numbers may be: the exact sum divided once is the one answer where the
+/// sum is exact ([`summed`]); elsewhere it, or another double.
+pub open spec fn averaged(xs: Seq<Value>, x: Value) -> bool {
+    x == mean(xs) || (!exact_sums(xs) && x is Real)
+}
+
+/// "Calculates the sum for a field" (functions-sum), as [`summed`] says. "The page
 /// of sum() says nothing of events that all lack the field" (profile, `sum_empty`:
 /// 0, or no value).
 pub open spec fn sum(q: Asked, before: Events, field: Text, name: Text, after: Events) -> bool {
     let xs = numbers_of(before, field);
-    let x = if xs.len() > 0 {
-        total(xs)
+    if xs.len() > 0 {
+        exists|x: Value| #[trigger] summed(xs, x) && gives_one(q, before, name, x, after)
     } else if second(q.env, "cql:sum_empty"@) {
-        Value::Missing
+        gives_one(q, before, name, Value::Missing, after)
     } else {
-        Value::Int(0)
-    };
-    gives_one(q, before, name, x, after)
+        gives_one(q, before, name, Value::Int(0), after)
+    }
 }
 
-/// "Calculates the average for a field" (functions-avg).
+/// "Calculates the average for a field" (functions-avg), as [`averaged`] says.
 pub open spec fn avg(q: Asked, before: Events, field: Text, name: Text, after: Events) -> bool {
     let xs = numbers_of(before, field);
-    let x = if xs.len() > 0 {
-        mean(xs)
+    if xs.len() > 0 {
+        exists|x: Value| #[trigger] averaged(xs, x) && gives_one(q, before, name, x, after)
     } else {
-        Value::Missing
-    };
-    gives_one(q, before, name, x, after)
+        gives_one(q, before, name, Value::Missing, after)
+    }
 }
 
 /// "Finds the smallest number for the specified field" (functions-min).
@@ -825,10 +861,13 @@ pub open spec fn product(results: Seq<Events>, choices: Seq<Seq<int>>, after: Ev
 }
 
 /// `stats()` and `[f, g]`: "the total output is the Cartesian product of all of
-/// the subaggregators' outputs" (functions-stats).
+/// the subaggregators' outputs" (functions-stats). Of one function the page also says
+/// that "stats(function=count())" "is equivalent to just count()", which differs from
+/// the product only where the function gives no row: both are allowed.
 pub open spec fn stats(q: Asked, before: Events, of: Seq<Function>, after: Events) -> bool {
-    exists|results: Seq<Events>, choices: Seq<Seq<int>>| #[trigger]
+    ||| exists|results: Seq<Events>, choices: Seq<Seq<int>>| #[trigger]
         answered(before, of, results) && #[trigger] product(results, choices, after)
+    ||| of.len() == 1 && gives(of[0], before, after)
 }
 
 /// What each function gave.
@@ -986,7 +1025,9 @@ pub open spec fn grouped(
 }
 
 /// "Group together events by one or more specified fields", the function within
-/// each group (functions-groupby).
+/// each group (functions-groupby). With no field, all events are one group; whether
+/// there is that group where there is no event no page says: none, or one whose
+/// function sees no events ([`no_group_of_none`]).
 pub open spec fn group_by(
     q: Asked,
     before: Events,
@@ -995,13 +1036,27 @@ pub open spec fn group_by(
     limit: nat,
     after: Events,
 ) -> bool {
-    exists|groups: Seq<Seq<int>>, labels: Seq<Event>| #[trigger]
+    ||| exists|groups: Seq<Seq<int>>, labels: Seq<Event>| #[trigger]
         grouped(before, fields, limit, groups, labels) && per_group(
             groups.map_values(|s: Seq<int>| at_places(before, s)),
             labels,
             of,
             after,
         )
+    ||| no_group_of_none(before, fields, of, after)
+}
+
+/// `groupBy([], …)` of no events as one group without a key: the function's rows for no
+/// events, or one empty row where it gives none. The stats page says of a list of
+/// functions that "the result will be one combined row"; groupBy's says nothing of an
+/// empty `field`.
+pub open spec fn no_group_of_none(
+    before: Events,
+    fields: Seq<Text>,
+    of: Function,
+    after: Events,
+) -> bool {
+    fields.len() == 0 && before.len() == 0 && per_group(seq![before], seq![nothing()], of, after)
 }
 
 /// "limit … Sets the number of results to find", 10 (functions-top).
@@ -1918,6 +1973,50 @@ mod sane {
         assert(numbers_of(before, n) =~= seq![Value::Int(1), Value::Int(3)]);
     }
 
+    /// 1 and 3 are whole and small: every way of adding them is exact.
+    proof fn small_sums_exact()
+        ensures
+            exact_sums(seq![Value::Int(1), Value::Int(3)]),
+    {
+        let xs = seq![Value::Int(1), Value::Int(3)];
+        reveal_with_fuel(Seq::filter, 3);
+        reveal_with_fuel(opentide_semantics::aggregate::sum, 3);
+        assert(xs.drop_last() =~= seq![Value::Int(1)]);
+        assert(xs.drop_last().drop_last() =~= Seq::<Value>::empty());
+        assert(above_zero(xs) =~= xs);
+        assert(below_zero(xs) =~= Seq::<Value>::empty());
+        assert(fraction(Value::Int(3)) == (3int, 1int));
+        assert(fraction(Value::Int(1)) == (1int, 1int));
+        assert(0int * 1 == 0 && 1int * 1 == 1 && 3int * 1 == 3) by (nonlinear_arith);
+        assert(opentide_semantics::aggregate::sum(xs.drop_last()) == (1int, 1int));
+        assert(opentide_semantics::aggregate::sum(xs) == (4int, 1int));
+        assert(opentide_semantics::aggregate::sum(Seq::<Value>::empty()) == (0int, 1int));
+    }
+
+    /// 2^53 and 1 do not add exactly in a double: the sum may be another double, which
+    /// adding them one by one gives (decision 6 of #5245).
+    proof fn example_rounded_sum(x: Value)
+        requires
+            x is Real,
+    {
+        let xs = seq![Value::Int(exact_limit()), Value::Int(1)];
+        reveal_with_fuel(Seq::filter, 3);
+        reveal_with_fuel(opentide_semantics::aggregate::sum, 3);
+        assert(xs.drop_last() =~= seq![Value::Int(exact_limit())]);
+        assert(xs.drop_last().drop_last() =~= Seq::<Value>::empty());
+        assert(above_zero(xs) =~= xs);
+        assert(fraction(Value::Int(1)) == (1int, 1int));
+        assert(fraction(Value::Int(exact_limit())) == (exact_limit(), 1int));
+        assert(opentide_semantics::aggregate::sum(Seq::<Value>::empty()) == (0int, 1int));
+        assert(0int * 1 + exact_limit() * 1 == exact_limit() && 1int * 1 == 1) by (nonlinear_arith);
+        assert(opentide_semantics::aggregate::sum(xs.drop_last()).0 == exact_limit());
+        assert(opentide_semantics::aggregate::sum(xs.drop_last()).1 == 1);
+        assert(exact_limit() * 1 + 1int * 1 == exact_limit() + 1) by (nonlinear_arith);
+        assert(opentide_semantics::aggregate::sum(xs).0 == exact_limit() + 1);
+        assert(!exact_sums(xs));
+        assert(summed(xs, x));
+    }
+
     proof fn example_numbers(q: Asked, n: Text, c: Text)
         requires
             read(),
@@ -1938,6 +2037,9 @@ mod sane {
         assert(opentide_semantics::aggregate::sum(xs.drop_last()) == (1int, 1int));
         assert(opentide_semantics::aggregate::sum(xs) == (4int, 1int));
         assert(total(xs) == Value::Int(4));
+        // 1 and 3 add exactly: the sum is 4 and nothing else
+        small_sums_exact();
+        assert(summed(xs, Value::Int(4)));
         assert(sum(q, before, n, c, seq![int(c, 4)])) by {
             assert(shows(int(c, 4), c, Value::Int(4)));
         }
@@ -1973,6 +2075,7 @@ mod sane {
             assert(seq![int(c, 3)][0](c) == Value::Int(3));
         }
         // avg: the mean, and never a text
+        assert(averaged(xs, mean(xs)));
         assert(avg(q, before, n, c, seq![field(c, mean(xs))])) by {
             assert(shows(field(c, mean(xs)), c, mean(xs)));
         }
@@ -2193,6 +2296,7 @@ mod sane {
 
     /// The event of the greatest number (the case "selectFromMax takes the fields
     /// of one event").
+    #[verifier::spinoff_prover]
     proof fn example_select_from_max(q: Asked, n: Text, u: Text)
         requires
             read(),
@@ -2817,6 +2921,113 @@ mod sane {
         }
     }
 
+    /// "If any of the subaggregators outputs zero rows, it is taken as it is outputting
+    /// a single empty row" (functions-stats): `[min(n), max(n)]` of an event without `n`
+    /// is one empty row, never none.
+    proof fn example_stats_of_none(q: Asked, n: Text, a: Text, b: Text)
+        requires
+            read(),
+    {
+        let before = seq![nothing()];
+        let low: Function = |events: Events, rows: Events| min(q, events, n, a, rows);
+        let high: Function = |events: Events, rows: Events| max(q, events, n, b, rows);
+        let of = seq![low, high];
+        reveal_with_fuel(Seq::filter, 2);
+        let mapped = before.map_values(|e: Event| number_of(e(n)));
+        assert(number_of(before[0](n)) == number_of(Value::Missing));
+        assert(mapped.drop_last() =~= Seq::<Value>::empty());
+        assert(numbers_of(before, n) =~= Seq::<Value>::empty());
+        assert(extreme(Seq::<Value>::empty(), false) == Value::Missing);
+        assert(extreme(Seq::<Value>::empty(), true) == Value::Missing);
+        let none = Seq::<Event>::empty();
+        let results = seq![none, none];
+        assert(of[0] == low && of[1] == high);
+        assert(min(q, before, n, a, none));
+        assert(max(q, before, n, b, none));
+        assert(answered(before, of, results));
+        let row = nothing();
+        let choices = seq![seq![0int, 0int]];
+        assert(chosen(results, choices[0]) =~= seq![nothing(), nothing()]);
+        assert(combined(chosen(results, choices[0]), row));
+        assert forall|p: Seq<int>| #[trigger] choice(results, p) implies choices.contains(p) by {
+            assert(p =~= choices[0]);
+        }
+        assert(choice(results, choices[0]));
+        assert(product(results, choices, seq![row]));
+        assert(stats(q, before, of, seq![row]));
+        // never no row: each function stands for one row at least
+        assert(!stats(q, before, of, none)) by {
+            assert forall|r: Seq<Events>, c: Seq<Seq<int>>| #[trigger]
+                answered(before, of, r) && #[trigger] product(r, c, none) implies false by {
+                assert(filled(r[0]).len() >= 1 && filled(r[1]).len() >= 1);
+                assert(choice(r, seq![0int, 0int]));
+            }
+        }
+    }
+
+    /// `groupBy([], …)` of no events: no row, or the function's row for no events, as no
+    /// page says which; with a field, no row.
+    proof fn example_group_by_none(q: Asked, u: Text, c: Text)
+        requires
+            read(),
+    {
+        let before = Seq::<Event>::empty();
+        let of: Function = |events: Events, rows: Events| rows == seq![int(c, events.len() as int)];
+        let none = Seq::<Event>::empty();
+        let groups = Seq::<Seq<int>>::empty();
+        let labels = Seq::<Event>::empty();
+        assert(fits(before, Seq::empty(), 20000)) by {
+            assert(all_of_kinds(before, Seq::empty(), Seq::<Event>::empty()));
+        }
+        assert(grouped(before, Seq::empty(), 20000, groups, labels));
+        let inputs = groups.map_values(|s: Seq<int>| at_places(before, s));
+        assert(inputs =~= Seq::<Events>::empty());
+        assert(group_rows(inputs, labels, of, Seq::empty(), Seq::empty()));
+        assert(Seq::<Events>::empty().flatten() =~= none) by {
+            reveal_with_fuel(Seq::flatten, 1);
+        }
+        assert(per_group(inputs, labels, of, none));
+        assert(group_by(q, before, Seq::empty(), of, 20000, none));
+        // one group of no events
+        let row = int(c, 0);
+        let given = seq![seq![row]];
+        let parts = seq![seq![row]];
+        assert(labelled(nothing(), given[0], parts[0])) by {
+            let two = seq![nothing(), filled(given[0])[0]];
+            assert(combined(two, row)) by {
+                assert forall|m: Text| #[trigger] there(row(m)) implies exists|i: int|
+                    0 <= i < two.len() && row(m) == (#[trigger] two[i])(m) by {
+                    assert(row(m) == two[1](m));
+                }
+            }
+        }
+        assert(group_rows(seq![before], seq![nothing()], of, given, parts));
+        flatten_one(parts[0]);
+        assert(per_group(seq![before], seq![nothing()], of, seq![row]));
+        assert(group_by(q, before, Seq::empty(), of, 20000, seq![row]));
+        // by a field, no group of no events
+        assert(!group_by(q, before, seq![u], of, 20000, seq![row])) by {
+            assert forall|gs: Seq<Seq<int>>, ls: Seq<Event>| #[trigger]
+                grouped(before, seq![u], 20000, gs, ls) && per_group(
+                    gs.map_values(|s: Seq<int>| at_places(before, s)),
+                    ls,
+                    of,
+                    seq![row],
+                ) implies false by {
+                if gs.len() > 0 {
+                    let first = gs[0];
+                    assert(first.len() > 0 && places(first, before.len()));
+                    assert(0 <= first[0] < before.len());
+                }
+                let ins = gs.map_values(|s: Seq<int>| at_places(before, s));
+                let (given, parts) = choose|given: Seq<Events>, parts: Seq<Events>| #[trigger]
+                    group_rows(ins, ls, of, given, parts) && seq![row] == parts.flatten();
+                assert(parts =~= Seq::<Events>::empty());
+                reveal_with_fuel(Seq::flatten, 1);
+            }
+        }
+    }
+
     /// `top(u, limit=1)` keeps the value of two events, not that of one.
     #[verifier::spinoff_prover]
     proof fn example_top(q: Asked, u: Text, c: Text, a: Text, b: Text)
@@ -3101,6 +3312,28 @@ mod sane {
         ));
         assert(bucket(q, before, Some(10), Some(0), fields, of, 10, rows));
         assert(time_chart(q, before, None, Some(10), Some(0), of, 10, rows));
+        example_bucket_refused(q, c);
+    }
+
+    /// The same events are never one span for all three.
+    #[verifier::spinoff_prover]
+    proof fn example_bucket_refused(q: Asked, c: Text)
+        requires
+            read(),
+            c != "_bucket"@,
+            !second(q.env, "cql:empty_bucket"@),
+    {
+        let time = "@timestamp"@;
+        let before = seq![at_time(1), at_time(2), at_time(11)];
+        let fields = Seq::<Text>::empty();
+        let of: Function = |events: Events, rows: Events| rows == seq![int(c, events.len() as int)];
+        assert forall|k: int| 0 <= k < before.len() implies timed(#[trigger] before[k], time) by {}
+        let kinds = seq![before[0]];
+        assert forall|e: Event| of_a_kind(e, fields, kinds) by {
+            assert(same_keys(e, kinds[0], fields));
+        }
+        assert(millis(before[0], time) == 1 && millis(before[1], time) == 2);
+        assert(millis(before[2], time) == 11);
         // never one span for all three
         let wrong = seq![set(int("_bucket"@, 0), c, Value::Int(3))];
         assert(!bucket(q, before, Some(10), Some(0), fields, of, 10, wrong)) by {
