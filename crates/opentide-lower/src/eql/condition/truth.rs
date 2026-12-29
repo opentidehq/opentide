@@ -151,6 +151,8 @@ impl Lower<'_> {
         decreases node, 5nat,
     )]
     #[expect(clippy::too_many_lines, reason = "most of it is the proof")]
+    #[verifier::spinoff_prover]
+    #[verifier::rlimit(30)]
     fn against_bool(&mut self, node: &Expr, whether: bool, negate: bool) -> Cond {
         let asking = self.asking;
         let of = self.condition(node);
