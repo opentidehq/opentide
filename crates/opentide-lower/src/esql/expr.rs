@@ -67,6 +67,12 @@ use crate::told::filled::{elsewhere, stays_worth};
 use crate::told::{gives, lemma_constant_worth, lemma_plain_gives, tells, value_in, worth};
 use crate::words::{Depends, OnFailure, Repeats, Truth};
 
+verus! {
+
+broadcast use super::fits::lemma_extends_refl, super::fits::lemma_extends_trans;
+
+} // verus!
+
 /// A column of the query: the module's name for it, and what is known of it.
 #[verus_verify]
 #[cfg_attr(verus_keep_ghost, verifier::external_derive)]

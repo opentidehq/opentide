@@ -54,6 +54,12 @@ use crate::words::{Case, Dialect, Kind, Truth};
 use opentide_semantics::value::listed;
 use vstd::prelude::*;
 
+verus! {
+
+broadcast use super::fits::lemma_extends_refl, super::fits::lemma_extends_trans;
+
+} // verus!
+
 #[verus_verify]
 impl Lower<'_> {
     /// `SUBSTRING`.
