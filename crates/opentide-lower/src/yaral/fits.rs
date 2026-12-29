@@ -914,4 +914,93 @@ pub(super) proof fn lemma_read_terms_apart(l: Lowering, ctx: Ctx, i: int, j: int
     }
 }
 
+/// The row of one input alone, under `Below(one)`, written without `here`: what a
+/// path of that input has, what a stage's column, a data table's column and the
+/// event's own id and time of it have, and the variables' columns. Nothing is
+/// asked of another input's columns.
+pub(super) open spec fn fits_one(l: Lowering, one: usize, q: Asked, w: World, at: Scope) -> bool {
+    &&& q.env == w.env
+    &&& q.own == w.module.tokenizers
+    &&& q.now == w.run.now
+    &&& q.search == l.search
+    &&& !q.grouped
+    &&& l.profile.says().language == "yaral"@
+    &&& forall|i: int|
+        0 <= i < l.inputs@.len() ==> comes_from(
+            (#[trigger] l.inputs@[i]).source,
+            seen(q, l.inputs@[i].var@).from,
+        )
+    &&& forall|path: Path, all: bool|
+        #![trigger path_fits(l, Ctx::Below(one), q, w, at, path, all)]
+        plain(l, path) ==> (match located(l, path) {
+            Some((i, steps)) => {
+                let source = l.inputs@[i].source;
+                let name = read_name(steps, all);
+                i == one as int && !(source is Stage) && !(names_itself(source) && own_name(
+                    written_as(steps),
+                ) is Some) && has(l.inputs@[i], name) ==> gives(
+                    w,
+                    read_term(l, i, name, Ctx::Below(one)),
+                    at,
+                    path_value(q, path, all, steps),
+                )
+            },
+            None => true,
+        })
+    &&& forall|path: Path|
+        #![trigger stage_fits(l, Ctx::Below(one), q, w, at, path)]
+        plain(l, path) ==> (match located(l, path) {
+            Some((i, steps)) => {
+                let source = l.inputs@[i].source;
+                let name = written_as(steps);
+                i == one as int && source is Stage && has(l.inputs@[i], name) ==> if is_bound_of(
+                    l,
+                    source,
+                    name,
+                ) {
+                    exists|time: int| #[trigger]
+                        gives(w, read_term(l, i, name, Ctx::Below(one)), at, Value::Time(time))
+                            && field_value(q, path) == Value::Int(time / second())
+                } else {
+                    gives(w, read_term(l, i, name, Ctx::Below(one)), at, field_value(q, path))
+                }
+            },
+            None => true,
+        })
+    &&& forall|table: Text, name: Text|
+        #![trigger column_value(q, table, name)]
+        input_of(l, "%"@ + table) matches Some(i) ==> i == one as int ==> has(l.inputs@[i], name)
+            ==> gives(w, read_term(l, i, name, Ctx::Below(one)), at, column_value(q, table, name))
+    &&& forall|i: int, name: Text|
+        #![trigger read_term(l, i, name, Ctx::Below(one))]
+        0 <= i < l.inputs@.len() && i == one as int && has_own(l.inputs@[i].source) && (name
+            == "$id"@ || name == "$time"@) ==> gives(
+            w,
+            read_term(l, i, name, Ctx::Below(one)),
+            at,
+            looked(record(seen(q, l.inputs@[i].var@)), name),
+        )
+    &&& fits_variables(l, Ctx::Below(one), q, w, at)
+}
+
+/// What the row of one input alone has is all that `fits` asks under `Below`:
+/// the other inputs' columns are not read there (`read_term` has no prefix), so
+/// asking them would ask one column for the value of each event.
+pub(super) proof fn lemma_below_fits(l: Lowering, one: usize, q: Asked, w: World, at: Scope)
+    requires
+        fits_one(l, one, q, w, at),
+    ensures
+        fits(l, Ctx::Below(one), q, w, at),
+{
+    let ctx = Ctx::Below(one);
+    assert(fits_paths(l, ctx, q, w, at)) by {
+        assert forall|path: Path, all: bool| #[trigger] path_fits(l, ctx, q, w, at, path, all) by {}
+    }
+    assert(fits_stages(l, ctx, q, w, at)) by {
+        assert forall|path: Path| #[trigger] stage_fits(l, ctx, q, w, at, path) by {}
+    }
+    assert(fits_tables(l, ctx, q, w, at));
+    assert(fits_own(l, ctx, q, w, at));
+}
+
 } // verus!
