@@ -465,6 +465,9 @@ impl Lowering<'_, '_> {
                 let mut all = values(self).into_iter();
                 let of = all.next()?;
                 let default = all.next().unwrap_or_else(|| text(""));
+                if all.next().is_some() {
+                    return None;
+                }
                 call_of(
                     "coalesce",
                     vec![call_of("cast", vec![of]).with("to", "string"), default],
@@ -516,6 +519,9 @@ impl Lowering<'_, '_> {
                 let mut all = values(self).into_iter();
                 let of = all.next()?;
                 let digits = all.next();
+                if all.next().is_some() {
+                    return None;
+                }
                 let mut made = call_of("round", vec![of.again()]).with(
                     "half",
                     Choice::open(&self.profile.unknown("round_half"), Half::Away, Half::Even),

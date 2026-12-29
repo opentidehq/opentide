@@ -36,6 +36,10 @@ impl Lowering<'_, '_> {
             Some(zone) => zone_of(&zone?)?,
             None => "UTC".to_owned(),
         };
+        // An argument more than the page's is a box with all of them.
+        if rest.next().is_some() {
+            return None;
+        }
         let of = self.value(of.1, ctx, depth + 1);
         let time = call_of("cast", vec![of])
             .with("to", "time")

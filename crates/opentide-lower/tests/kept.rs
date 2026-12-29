@@ -119,6 +119,48 @@ fn what_a_call_or_a_stage_does_not_read_is_in_its_box() {
     }
 }
 
+/// A call with more arguments than its page has is a box with all of them: the
+/// extra one is a field of the event that the module would else not read, and
+/// the call would be a call of the others (#5453).
+#[test]
+fn a_yaral_call_with_an_argument_more_than_its_page_has_is_a_box_with_all_of_them() {
+    let ts = "$e.metadata.event_timestamp.seconds";
+    // The page's arguments of each, then one more that reads a field.
+    let calls = [
+        format!(r#"timestamp.get_hour({ts}, "UTC", $e.target.hostname) = 1"#),
+        format!(r#"timestamp.get_minute({ts}, "UTC", $e.target.hostname) = 1"#),
+        format!(r#"timestamp.get_date({ts}, "UTC", $e.target.hostname) = "x""#),
+        format!(r#"timestamp.get_day_of_week({ts}, "UTC", $e.target.hostname) = 1"#),
+        format!(r#"timestamp.get_week({ts}, "UTC", $e.target.hostname) = 1"#),
+        format!(r#"timestamp.get_timestamp({ts}, "DATE", "UTC", $e.target.hostname) = "x""#),
+        format!(r#"timestamp.as_unix_seconds({ts}, "UTC", $e.target.hostname) = 1"#),
+        r#"math.round($e.network.sent_bytes, 2, $e.target.port) = 1"#.to_owned(),
+        r#"cast.as_string($e.network.sent_bytes, "d", $e.target.hostname) = "x""#.to_owned(),
+        r#"math.abs($e.network.sent_bytes, $e.target.port) = 1"#.to_owned(),
+        r#"math.pow($e.network.sent_bytes, 2, $e.target.port) = 1"#.to_owned(),
+        r#"strings.to_lower($e.principal.hostname, $e.target.hostname) = "x""#.to_owned(),
+        r#"strings.trim($e.principal.hostname, " ", $e.target.hostname) = "x""#.to_owned(),
+    ];
+    for call in &calls {
+        let query =
+            format!(r#"rule r {{ events: $e.metadata.event_type = "X" {call} condition: $e }}"#);
+        let lowered = lower("yaral", &query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        assert!(lowered.mended.is_empty(), "{query}: {:?}", lowered.mended);
+        let module = lowered.module.write();
+        let name = call.split('(').next().unwrap_or_default();
+        assert!(
+            module.contains(&format!(r#""box":"{name}""#)),
+            "{query}: no box of {name} in {module}"
+        );
+        assert!(
+            module.contains(r#""field":"target.hostname""#)
+                || module.contains(r#""field":"target.port""#),
+            "{query}: the extra argument is not read in {module}"
+        );
+    }
+}
+
 /// A YARA-L part that a module would say wrongly is a box with its text.
 #[test]
 fn what_yaral_would_say_wrongly_is_in_its_box() {
