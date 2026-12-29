@@ -1911,7 +1911,15 @@ impl Lower<'_, '_> {
                 self.fits(q, w, here) && all_worth(w, terms@, here, vs)
                     ==> gave(w, r, here, meaning::of_array(q, Function::Split(exact), args@, vs)),
     )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     fn split(&self, exact: bool, args: &[Part], terms: &[Term], at: ByteSpan) -> Option<Term> {
+        // `of_array` of a split, once: its match over every function weighs on each
+        // return (CI's solver ran over the limit, #5778).
+        proof! {
+            assert forall|q: Asked, vs: Seq<Value>|
+                #[trigger] meaning::of_array(q, Function::Split(exact), args@, vs)
+                    == meaning::parted(q, exact, args@, vs[0]) by {}
+        }
         if args.len() != 2 && args.len() != 3 {
             return None;
         }
