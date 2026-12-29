@@ -14,7 +14,8 @@ use super::expr::{Lower, Stands, ecs_type, is_bare, pure};
 use super::fits::{all_proved, gives_call, keeps, proved};
 #[cfg(verus_keep_ghost)]
 use super::matched_proof::{
-    ecs_text, lemma_branch_box, lemma_branch_left, lemma_branch_plain, lemma_branch_text,
+    ecs_text, lemma_branch_address, lemma_branch_box, lemma_branch_cidr, lemma_branch_left,
+    lemma_branch_number, lemma_branch_plain, lemma_branch_text, lemma_branch_time,
     lemma_branch_words, lemma_fraction_push, lemma_kql_gives, lemma_qstr_gives, match_box,
     match_name, truth_matched,
 };
@@ -66,6 +67,7 @@ impl Lower<'_> {
         clippy::let_and_return,
         reason = "a proof stands between the test and the return"
     )]
+    #[expect(clippy::too_many_lines, reason = "the proof stands between the lines")]
     pub(super) fn matches(
         &mut self,
         field: &Expr,
@@ -115,7 +117,88 @@ impl Lower<'_> {
                         }
                         r
                     }
-                    Ty::Ip | Ty::Time | Ty::Int | Ty::Long | Ty::Double | Ty::Unknown => {
+                    Ty::Int | Ty::Long | Ty::Double => match number(says) {
+                        Some((n, ty)) => {
+                            // The type is named in the proof alone.
+                            let _ = ty;
+                            let vals = vec![Term::constant(n)];
+                            proof_decl! { let ghost (vs, c, kind) = (vals@, n, ty); }
+                            let r = any(&of, Op::Eq(None), vals);
+                            proof! {
+                                if proved(*field) && proved(*query) {
+                                    lemma_branch_number(before, between, r, of, asked, *field, *query, stands, phrase, vs, c, kind, says@);
+                                }
+                            }
+                            r
+                        }
+                        None => {
+                            let r = boxed_match(&of, &asked, phrase);
+                            proof! {
+                                if proved(*field) && proved(*query) {
+                                    lemma_branch_box(before, between, r, of, asked, *field, *query, stands, phrase);
+                                }
+                            }
+                            r
+                        }
+                    },
+                    Ty::Ip => {
+                        if is_network(says) {
+                            let vals = vec![asked.term.again()];
+                            proof_decl! { let ghost vs = vals@; }
+                            let r = any(&of, Op::Cidr, vals);
+                            proof! {
+                                if proved(*field) && proved(*query) {
+                                    lemma_branch_cidr(before, between, r, of, asked, *field, *query, stands, phrase, vs);
+                                }
+                            }
+                            r
+                        } else if address(says).is_some() {
+                            let conv = converted(&asked, Ty::Ip);
+                            proof_decl! { let ghost cv = conv; }
+                            let vals = vec![conv.term.again()];
+                            proof_decl! { let ghost vs = vals@; }
+                            let r = any(&of, Op::Eq(None), vals);
+                            proof! {
+                                if proved(*field) && proved(*query) {
+                                    lemma_branch_address(before, between, r, of, asked, cv, *field, *query, stands, phrase, vs);
+                                }
+                            }
+                            r
+                        } else {
+                            let r = boxed_match(&of, &asked, phrase);
+                            proof! {
+                                if proved(*field) && proved(*query) {
+                                    lemma_branch_box(before, between, r, of, asked, *field, *query, stands, phrase);
+                                }
+                            }
+                            r
+                        }
+                    }
+                    Ty::Time => {
+                        // The engine finds the whole second, minute or day it names.
+                        if has_fraction(says) && instant(says).is_some() {
+                            let conv = converted(&asked, Ty::Time);
+                            proof_decl! { let ghost cv = conv; }
+                            let vals = vec![conv.term.again()];
+                            proof_decl! { let ghost vs = vals@; }
+                            let r = any(&of, Op::Eq(None), vals);
+                            proof! {
+                                if proved(*field) && proved(*query) {
+                                    lemma_branch_time(before, between, r, of, asked, cv, *field, *query, stands, phrase, vs);
+                                }
+                            }
+                            r
+                        } else {
+                            let r = boxed_match(&of, &asked, phrase);
+                            proof! {
+                                if proved(*field) && proved(*query) {
+                                    lemma_branch_box(before, between, r, of, asked, *field, *query, stands, phrase);
+                                }
+                            }
+                            r
+                        }
+                    }
+                    Ty::Unknown => {
                         let r = self.direct(&of, &asked, says, phrase);
                         proof! {
                             if proved(*field) && proved(*query) {
@@ -149,28 +232,15 @@ impl Lower<'_> {
         r
     }
 
-    /// A match of a field with a type that the lowering reads its text as. Not
-    /// proved yet (#5242): `agrees_matched` leaves these types out.
+    /// A match of a field whose type only the mapping says. Not proved yet
+    /// (#5242): `agrees_matched` leaves these out.
     // unproved(pending #5242)
     #[verus_verify(external_body)]
     fn direct(&self, of: &Val, query: &Val, says: &str, phrase: bool) -> Predicate {
-        match of.ty {
-            Ty::Ip if network(says) => any(of, Op::Cidr, vec![query.term.again()]),
-            Ty::Ip if address(says).is_some() => {
-                any(of, Op::Eq(None), vec![converted(query, Ty::Ip).term])
-            }
-            // The engine finds the whole second, minute or day it names.
-            Ty::Time if has_fraction(says) && instant(says).is_some() => {
-                any(of, Op::Eq(None), vec![converted(query, Ty::Time).term])
-            }
-            Ty::Int | Ty::Long | Ty::Double => match number(says) {
-                Some((n, _)) => any(of, Op::Eq(None), vec![Term::constant(n)]),
-                None => boxed_match(of, query, phrase),
-            },
-            Ty::Unknown if !network(says) && instant(says).is_none() => {
-                self.either(of, query, says, phrase)
-            }
-            _ => boxed_match(of, query, phrase),
+        if !network(says) && instant(says).is_none() {
+            self.either(of, query, says, phrase)
+        } else {
+            boxed_match(of, query, phrase)
         }
     }
 
@@ -332,6 +402,14 @@ fn words(of: &Val, text: &str, phrase: bool) -> Predicate {
         }
     }
     r
+}
+
+/// Whether a text is a network, `10.0.0.0/8`. Both tests of an address by a text give the
+/// same answer where it is not one, and the proof does not rest on this one.
+// unproved(no-promise): it claims nothing.
+#[verus_verify(external_body)]
+fn is_network(says: &str) -> bool {
+    network(says)
 }
 
 /// Whether ECS maps a field as text, whose values are read as words.

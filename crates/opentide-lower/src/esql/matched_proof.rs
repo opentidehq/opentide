@@ -3,28 +3,32 @@
 #[cfg(verus_keep_ghost)]
 use super::coded::{lemma_full_text, lemma_match_shape};
 #[cfg(verus_keep_ghost)]
-use super::compared_proof::{held, lemma_one_twice, lemma_text_value};
+use super::compared_proof::{
+    held, lemma_one_twice, lemma_read_constant, lemma_same_worth, lemma_text_value,
+};
 #[cfg(verus_keep_ghost)]
 use super::expr::{Lower, Stands};
 #[cfg(verus_keep_ghost)]
 use super::expr_proof::lemma_as_value;
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    calls, cols_of, covered, everywhere, fits, gives_call, gives_expr, keeps, steady, text_of,
-    typed, written_only,
+    calls, cols_of, covered, everywhere, fits, gives_call, gives_converted, gives_expr, keeps,
+    number_says, read_as_meant, steady, text_of, typed, written_only,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
 #[cfg(verus_keep_ghost)]
 use super::value::{Ty, Val};
 #[cfg(verus_keep_ghost)]
-use crate::form::Op;
-#[cfg(verus_keep_ghost)]
 use crate::form::Term;
+#[cfg(verus_keep_ghost)]
+use crate::form::{Constant, Op};
 #[cfg(verus_keep_ghost)]
 use crate::form::{Predicate, Value as _};
 #[cfg(verus_keep_ghost)]
 use crate::kuery::meaning::worded;
+#[cfg(verus_keep_ghost)]
+use crate::made::constant_says;
 #[cfg(verus_keep_ghost)]
 use crate::made::{plainly, says, says_term};
 #[cfg(verus_keep_ghost)]
@@ -35,6 +39,8 @@ use crate::told::exact::lemma_settle_exact;
 use crate::told::exact::{as_known, may_be, only};
 #[cfg(verus_keep_ghost)]
 use crate::told::filled::{elsewhere, stays_truth, stays_worth};
+#[cfg(verus_keep_ghost)]
+use crate::told::value_in;
 #[cfg(verus_keep_ghost)]
 use crate::told::{answer, lemma_tests_tell, one_meets, plain, second, tells, tests, worth};
 #[cfg(verus_keep_ghost)]
@@ -50,7 +56,9 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::test::compare;
+use opentide_semantics::test::{compare, in_network};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::read_number;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
@@ -442,6 +450,26 @@ pub(super) open spec fn only_texts(raw: Value) -> bool {
         )[i] is Missing
 }
 
+/// Every value of a column is a number or null.
+pub(super) open spec fn only_numbers(raw: Value) -> bool {
+    forall|i: int|
+        0 <= i < listed(raw).len() ==> ((#[trigger] listed(raw)[i]) is Int || listed(raw)[i] is Real
+            || listed(raw)[i] is Missing)
+}
+
+/// Every value of a column is an address or null.
+pub(super) open spec fn only_ips(raw: Value) -> bool {
+    forall|i: int|
+        0 <= i < listed(raw).len() ==> (#[trigger] listed(raw)[i]) is Ip || listed(raw)[i] is Missing
+}
+
+/// Every value of a column is a time or null.
+pub(super) open spec fn only_times(raw: Value) -> bool {
+    forall|i: int|
+        0 <= i < listed(raw).len() ==> (#[trigger] listed(raw)[i]) is Time
+            || listed(raw)[i] is Missing
+}
+
 /// No value of a column is an address.
 pub(super) open spec fn no_ip(raw: Value) -> bool {
     forall|i: int| 0 <= i < listed(raw).len() ==> !((#[trigger] listed(raw)[i]) is Ip)
@@ -449,7 +477,7 @@ pub(super) open spec fn no_ip(raw: Value) -> bool {
 
 /// A type whose match of a text the lowering reads as that type: left out.
 pub(super) open spec fn read_as_type(t: Ty) -> bool {
-    t is Ip || t is Time || t is Int || t is Long || t is Double || t is Unknown
+    t is Unknown
 }
 
 /// What the lowering of `:`, `MATCH` and `MATCH_PHRASE` is told of the column, the
@@ -486,6 +514,10 @@ pub(super) open spec fn agrees_matched(q: Asked, field: Expr, asked: Expr, phras
     &&& a is Str ==> !read_as_type(t)
     &&& !(a is Str) ==> !(a is Ip) && !(t is Ip) && no_ip(raw)
     &&& t is Text ==> only_texts(raw)
+    &&& (t is Int || t is Long || t is Double) ==> only_numbers(raw)
+    &&& t is Ip ==> only_ips(raw)
+    &&& t is Time ==> only_times(raw)
+    &&& a matches Value::Str(s) ==> ((t is Ip || t is Time) ==> read_as_meant(s))
     &&& t is Text ==> (second(q.env, id) <==> (q.cols.ecs && (field.says matches Says::Name(Some(n))
         && ecs_text(n@))))
     &&& (t is Text && second(q.env, id)) ==> (a matches Value::Str(s) ==> worded(
@@ -705,13 +737,14 @@ pub(super) proof fn lemma_any_says(
     r: Predicate,
     of: Term,
     op: Op,
+    m: means::Op,
     values: Seq<Term>,
     at: Scope,
     v: Value,
     vs: Seq<Value>,
 )
     requires
-        op == Op::Eq(None),
+        (op == Op::Eq(None) && m == means::Op::Eq) || (op == Op::Cidr && m == means::Op::Cidr),
         forall|p: means::Predicate| #[trigger]
             says(r.formal(), p) ==> (p matches means::Predicate::Settle(q) && tests(
                 *q,
@@ -728,10 +761,10 @@ pub(super) proof fn lemma_any_says(
             w,
             r,
             at,
-            meaning::said(one_meets(w.env, w.module.tokenizers, means::Op::Eq, Case::Exact, v, vs)),
+            meaning::said(one_meets(w.env, w.module.tokenizers, m, Case::Exact, v, vs)),
         ),
 {
-    let h = one_meets(w.env, w.module.tokenizers, means::Op::Eq, Case::Exact, v, vs);
+    let h = one_meets(w.env, w.module.tokenizers, m, Case::Exact, v, vs);
     assert forall|here: Scope| #[trigger] elsewhere(here, at) implies may_be(
         w,
         r,
@@ -757,7 +790,7 @@ pub(super) proof fn lemma_any_says(
             }
             lemma_tests_tell(w, *q, of, op, values, here, v, vs);
             let t = q->Test_0;
-            assert(t.op == means::Op::Eq);
+            assert(t.op == m);
             assert(t.case == means::Choice::Set(Case::Exact));
             assert(taken(w.env, t.case) == Case::Exact);
             assert(tells(w, *q, here, h));
@@ -1023,7 +1056,17 @@ pub(super) proof fn lemma_branch_text(
         lemma_found_text(q, raw, id, s, phrase);
         assert(meaning::matched(q, field, a, phrase) == meaning::found(q, raw, t, id, a, phrase));
         crate::esql::compared_proof::lemma_same_worth(w, av.term, vals[0], at, a);
-        lemma_any_says(w, r, of.term, Op::Eq(None), vals, at, meaning::value(q, field), seq![a]);
+        lemma_any_says(
+            w,
+            r,
+            of.term,
+            Op::Eq(None),
+            means::Op::Eq,
+            vals,
+            at,
+            meaning::value(q, field),
+            seq![a],
+        );
     }
 }
 
@@ -1084,7 +1127,17 @@ pub(super) proof fn lemma_branch_plain(
         lemma_found_plain(q, raw, t, id, a, phrase);
         assert(meaning::matched(q, field, a, phrase) == meaning::found(q, raw, t, id, a, phrase));
         crate::esql::compared_proof::lemma_same_worth(w, av.term, vals[0], at, a);
-        lemma_any_says(w, r, of.term, Op::Eq(None), vals, at, meaning::value(q, field), seq![a]);
+        lemma_any_says(
+            w,
+            r,
+            of.term,
+            Op::Eq(None),
+            means::Op::Eq,
+            vals,
+            at,
+            meaning::value(q, field),
+            seq![a],
+        );
     }
 }
 
@@ -1108,6 +1161,564 @@ proof fn lemma_worth_at(
         stays_worth(w, r.term, at, meaning::value(q, of)),
         r.one ==> !(meaning::value(q, of) is List),
 {
+}
+
+
+// Columns of numbers, addresses and times ------------------------------------------
+/// A match of a number beside a column of numbers.
+proof fn lemma_found_number(q: Asked, raw: Value, t: Ty, id: Text, s: Text, n: Value, phrase: bool)
+    requires
+        flat(raw),
+        only_numbers(raw),
+        t is Int || t is Long || t is Double,
+        read_number(s) == Some(n),
+        n is Int || n is Real,
+    ensures
+        meaning::found(q, raw, t, id, Value::Str(s), phrase) == one_meets(
+            q.env,
+            q.own,
+            means::Op::Eq,
+            Case::Exact,
+            one(raw),
+            seq![n],
+        ),
+{
+    lemma_listed_one(raw);
+    let items = listed(raw);
+    let a = Value::Str(s);
+    let found = meaning::found(q, raw, t, id, a, phrase);
+    let met = one_meets(q.env, q.own, means::Op::Eq, Case::Exact, one(raw), seq![n]);
+    if found {
+        let i = choose|i: int|
+            0 <= i < items.len() && !((#[trigger] items[i]) is Missing) && meaning::equals_one(
+                q,
+                items[i],
+                a,
+            );
+        assert(items[i] is Int || items[i] is Real);
+        assert(meaning::meet(q, Compare::Eq, items[i], n) is True);
+        assert(compare(
+            q.env,
+            q.own,
+            plain(means::Op::Eq, Case::Exact),
+            listed(one(one(raw)))[i],
+            seq![n][0],
+        ) is True);
+        assert(met);
+    }
+    if met {
+        let (i, j) = choose|i: int, j: int|
+            0 <= i < listed(one(one(raw))).len() && 0 <= j < seq![n].len() && #[trigger] compare(
+                q.env,
+                q.own,
+                plain(means::Op::Eq, Case::Exact),
+                listed(one(one(raw)))[i],
+                seq![n][j],
+            ) is True;
+        assert(j == 0);
+        assert(!(items[i] is Missing));
+        assert(meaning::meet(q, Compare::Eq, items[i], n) is True);
+        assert(meaning::equals_one(q, items[i], a));
+        assert(found);
+    }
+}
+
+/// A match of a text beside a column of addresses, by the network it names.
+proof fn lemma_found_cidr(q: Asked, raw: Value, id: Text, s: Text, phrase: bool)
+    requires
+        flat(raw),
+    ensures
+        meaning::found(q, raw, Ty::Ip, id, Value::Str(s), phrase) == one_meets(
+            q.env,
+            q.own,
+            means::Op::Cidr,
+            Case::Exact,
+            one(raw),
+            seq![Value::Str(s)],
+        ),
+{
+    lemma_listed_one(raw);
+    let items = listed(raw);
+    let a = Value::Str(s);
+    let found = meaning::found(q, raw, Ty::Ip, id, a, phrase);
+    let met = one_meets(q.env, q.own, means::Op::Cidr, Case::Exact, one(raw), seq![a]);
+    if found {
+        let i = choose|i: int|
+            0 <= i < items.len() && !((#[trigger] items[i]) is Missing)
+                && in_network(items[i], a) is True;
+        assert(compare(
+            q.env,
+            q.own,
+            plain(means::Op::Cidr, Case::Exact),
+            listed(one(one(raw)))[i],
+            seq![a][0],
+        ) is True);
+        assert(met);
+    }
+    if met {
+        let (i, j) = choose|i: int, j: int|
+            0 <= i < listed(one(one(raw))).len() && 0 <= j < seq![a].len() && #[trigger] compare(
+                q.env,
+                q.own,
+                plain(means::Op::Cidr, Case::Exact),
+                listed(one(one(raw)))[i],
+                seq![a][j],
+            ) is True;
+        assert(j == 0);
+        assert(!(items[i] is Missing));
+        assert(in_network(items[i], a) is True);
+        assert(found);
+    }
+}
+
+/// A match of the text of an address beside a column of addresses.
+proof fn lemma_found_address(q: Asked, raw: Value, id: Text, s: Text, n: Value, phrase: bool)
+    requires
+        flat(raw),
+        only_ips(raw),
+        meaning::addressed(s) == Some(n),
+        n is Ip,
+    ensures
+        meaning::found(q, raw, Ty::Ip, id, Value::Str(s), phrase) == one_meets(
+            q.env,
+            q.own,
+            means::Op::Eq,
+            Case::Exact,
+            one(raw),
+            seq![n],
+        ),
+{
+    lemma_listed_one(raw);
+    let items = listed(raw);
+    let a = Value::Str(s);
+    let found = meaning::found(q, raw, Ty::Ip, id, a, phrase);
+    let met = one_meets(q.env, q.own, means::Op::Eq, Case::Exact, one(raw), seq![n]);
+    reveal_with_fuel(opentide_semantics::value::two_to, 1);
+    if found {
+        let i = choose|i: int|
+            0 <= i < items.len() && !((#[trigger] items[i]) is Missing)
+                && in_network(items[i], a) is True;
+        assert(items[i] is Ip);
+        assert(compare(
+            q.env,
+            q.own,
+            plain(means::Op::Eq, Case::Exact),
+            listed(one(one(raw)))[i],
+            seq![n][0],
+        ) is True);
+        assert(met);
+    }
+    if met {
+        let (i, j) = choose|i: int, j: int|
+            0 <= i < listed(one(one(raw))).len() && 0 <= j < seq![n].len() && #[trigger] compare(
+                q.env,
+                q.own,
+                plain(means::Op::Eq, Case::Exact),
+                listed(one(one(raw)))[i],
+                seq![n][j],
+            ) is True;
+        assert(j == 0);
+        assert(!(items[i] is Missing));
+        assert(items[i] is Ip);
+        assert(in_network(items[i], a) is True);
+        assert(found);
+    }
+}
+
+/// A match of a text with a part of a second beside a column of times.
+proof fn lemma_found_time(q: Asked, raw: Value, id: Text, s: Text, phrase: bool)
+    requires
+        flat(raw),
+        only_times(raw),
+        meaning::has_fraction(s),
+        meaning::dated(s) is Some,
+    ensures
+        meaning::found(q, raw, Ty::Time, id, Value::Str(s), phrase) == one_meets(
+            q.env,
+            q.own,
+            means::Op::Eq,
+            Case::Exact,
+            one(raw),
+            seq![Value::Time(meaning::millis(meaning::dated(s)->0))],
+        ),
+{
+    lemma_listed_one(raw);
+    let items = listed(raw);
+    let a = Value::Str(s);
+    let n = Value::Time(meaning::millis(meaning::dated(s)->0));
+    let found = meaning::found(q, raw, Ty::Time, id, a, phrase);
+    let met = one_meets(q.env, q.own, means::Op::Eq, Case::Exact, one(raw), seq![n]);
+    if found {
+        let i = choose|i: int|
+            0 <= i < items.len() && !((#[trigger] items[i]) is Missing) && meaning::equals_one(
+                q,
+                items[i],
+                a,
+            );
+        assert(items[i] is Time);
+        assert(meaning::meet(q, Compare::Eq, items[i], n) is True);
+        assert(compare(
+            q.env,
+            q.own,
+            plain(means::Op::Eq, Case::Exact),
+            listed(one(one(raw)))[i],
+            seq![n][0],
+        ) is True);
+        assert(met);
+    }
+    if met {
+        let (i, j) = choose|i: int, j: int|
+            0 <= i < listed(one(one(raw))).len() && 0 <= j < seq![n].len() && #[trigger] compare(
+                q.env,
+                q.own,
+                plain(means::Op::Eq, Case::Exact),
+                listed(one(one(raw)))[i],
+                seq![n][j],
+            ) is True;
+        assert(j == 0);
+        assert(!(items[i] is Missing));
+        assert(meaning::meet(q, Compare::Eq, items[i], n) is True);
+        assert(meaning::equals_one(q, items[i], a));
+        assert(found);
+    }
+}
+
+/// What a column typed as numbers, addresses or times reads of a text, in the
+/// places that `matches` has for each.
+proof fn lemma_matched_found(q: Asked, field: Expr, a: Value, phrase: bool)
+    requires
+        field.says matches Says::Name(Some(_)),
+    ensures
+        meaning::matched(q, field, a, phrase) == meaning::found(
+            q,
+            raw_of(q, field),
+            meaning::type_of(q.cols, field),
+            meaning::mapping_id(q, field),
+            a,
+            phrase,
+        ),
+{
+    reveal(meaning::matched);
+}
+
+/// A match of a number beside a column of numbers.
+pub(super) proof fn lemma_branch_number(
+    l: Lower<'_>,
+    l2: Lower<'_>,
+    r: Predicate,
+    of: Val,
+    av: Val,
+    field: Expr,
+    query: Expr,
+    stands: Stands,
+    phrase: bool,
+    vals: Seq<Term>,
+    c: Constant,
+    ty: Ty,
+    text: Text,
+)
+    requires
+        gives_expr(l, of, field, stands),
+        keeps(l, l2),
+        gives_expr(l2, av, query, stands),
+        of.ty is Int || of.ty is Long || of.ty is Double,
+        text_of(av) == Some(text),
+        number_says(text, c, ty),
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> (p matches means::Predicate::Settle(q) && tests(
+                *q,
+                of.term,
+                Op::Eq(None),
+                vals,
+            )),
+        vals.len() == 1,
+        forall|x: means::Term| #[trigger]
+            says_term(vals[0].formal(), x) ==> (x matches means::Term::Const(v) && constant_says(
+                c.says(),
+                v,
+            )),
+    ensures
+        truth_matched(l, r, field, query, phrase, stands),
+{
+    assert forall|q: Asked, w: World, at: Scope|
+        fits(l, q, w, at) && covered(q, stands.choosing, field) && covered(
+            q,
+            stands.choosing,
+            query,
+        ) && steady(q, stands, field) && steady(q, stands, query) && agrees_matched(
+            q,
+            field,
+            query,
+            phrase,
+        ) implies #[trigger] stays_truth(
+        w,
+        r,
+        at,
+        meaning::said(meaning::matched(q, field, meaning::value(q, query), phrase)),
+    ) by {
+        lemma_context(l, l2, of, av, field, query, stands, phrase, q, w, at);
+        lemma_text_value(q, query);
+        let a = meaning::value(q, query);
+        let t = meaning::type_of(q.cols, field);
+        let id = meaning::mapping_id(q, field);
+        let raw = raw_of(q, field);
+        let n = value_in(c)->0;
+        assert(read_number(text) == value_in(c));
+        assert(n is Int || n is Real) by {
+            match c {
+                Constant::Int(_) => {},
+                Constant::Real(_) => {},
+                _ => {},
+            }
+        }
+        assert(a == Value::Str(text));
+        lemma_matched_found(q, field, a, phrase);
+        lemma_found_number(q, raw, t, id, text, n, phrase);
+        lemma_read_constant(w, c, vals[0], at);
+        lemma_any_says(
+            w,
+            r,
+            of.term,
+            Op::Eq(None),
+            means::Op::Eq,
+            vals,
+            at,
+            meaning::value(q, field),
+            seq![n],
+        );
+    }
+}
+
+/// A match of a text beside a column of addresses, by its network.
+pub(super) proof fn lemma_branch_cidr(
+    l: Lower<'_>,
+    l2: Lower<'_>,
+    r: Predicate,
+    of: Val,
+    av: Val,
+    field: Expr,
+    query: Expr,
+    stands: Stands,
+    phrase: bool,
+    vals: Seq<Term>,
+)
+    requires
+        gives_expr(l, of, field, stands),
+        keeps(l, l2),
+        gives_expr(l2, av, query, stands),
+        of.ty is Ip,
+        text_of(av) is Some,
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> (p matches means::Predicate::Settle(q) && tests(
+                *q,
+                of.term,
+                Op::Cidr,
+                vals,
+            )),
+        vals.len() == 1,
+        vals[0].formal() == av.term.formal(),
+    ensures
+        truth_matched(l, r, field, query, phrase, stands),
+{
+    assert forall|q: Asked, w: World, at: Scope|
+        fits(l, q, w, at) && covered(q, stands.choosing, field) && covered(
+            q,
+            stands.choosing,
+            query,
+        ) && steady(q, stands, field) && steady(q, stands, query) && agrees_matched(
+            q,
+            field,
+            query,
+            phrase,
+        ) implies #[trigger] stays_truth(
+        w,
+        r,
+        at,
+        meaning::said(meaning::matched(q, field, meaning::value(q, query), phrase)),
+    ) by {
+        lemma_context(l, l2, of, av, field, query, stands, phrase, q, w, at);
+        lemma_text_value(q, query);
+        let a = meaning::value(q, query);
+        let t = meaning::type_of(q.cols, field);
+        let id = meaning::mapping_id(q, field);
+        let raw = raw_of(q, field);
+        let s = text_of(av)->0;
+        assert(a == Value::Str(s));
+        lemma_matched_found(q, field, a, phrase);
+        lemma_found_cidr(q, raw, id, s, phrase);
+        lemma_same_worth(w, av.term, vals[0], at, a);
+        lemma_any_says(
+            w,
+            r,
+            of.term,
+            Op::Cidr,
+            means::Op::Cidr,
+            vals,
+            at,
+            meaning::value(q, field),
+            seq![a],
+        );
+    }
+}
+
+/// A match of the text of an address beside a column of addresses.
+pub(super) proof fn lemma_branch_address(
+    l: Lower<'_>,
+    l2: Lower<'_>,
+    r: Predicate,
+    of: Val,
+    av: Val,
+    conv: Val,
+    field: Expr,
+    query: Expr,
+    stands: Stands,
+    phrase: bool,
+    vals: Seq<Term>,
+)
+    requires
+        gives_expr(l, of, field, stands),
+        keeps(l, l2),
+        gives_expr(l2, av, query, stands),
+        of.ty is Ip,
+        text_of(av) is Some,
+        gives_converted(av, Ty::Ip, conv),
+        crate::esql::value::address_of(text_of(av)->0) is Some,
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> (p matches means::Predicate::Settle(q) && tests(
+                *q,
+                of.term,
+                Op::Eq(None),
+                vals,
+            )),
+        vals.len() == 1,
+        vals[0].formal() == conv.term.formal(),
+    ensures
+        truth_matched(l, r, field, query, phrase, stands),
+{
+    assert forall|q: Asked, w: World, at: Scope|
+        fits(l, q, w, at) && covered(q, stands.choosing, field) && covered(
+            q,
+            stands.choosing,
+            query,
+        ) && steady(q, stands, field) && steady(q, stands, query) && agrees_matched(
+            q,
+            field,
+            query,
+            phrase,
+        ) implies #[trigger] stays_truth(
+        w,
+        r,
+        at,
+        meaning::said(meaning::matched(q, field, meaning::value(q, query), phrase)),
+    ) by {
+        lemma_context(l, l2, of, av, field, query, stands, phrase, q, w, at);
+        lemma_text_value(q, query);
+        let a = meaning::value(q, query);
+        let t = meaning::type_of(q.cols, field);
+        let id = meaning::mapping_id(q, field);
+        let raw = raw_of(q, field);
+        let s = text_of(av)->0;
+        assert(a == Value::Str(s));
+        assert(read_as_meant(s));
+        assert(meaning::addressed(s) is Some);
+        let n = meaning::addressed(s)->0;
+        assert(n is Ip);
+        assert(meaning::converted(Ty::Ip, a) == n);
+        lemma_matched_found(q, field, a, phrase);
+        lemma_found_address(q, raw, id, s, n, phrase);
+        lemma_same_worth(w, conv.term, vals[0], at, n);
+        lemma_any_says(
+            w,
+            r,
+            of.term,
+            Op::Eq(None),
+            means::Op::Eq,
+            vals,
+            at,
+            meaning::value(q, field),
+            seq![n],
+        );
+    }
+}
+
+/// A match of a text with a part of a second beside a column of times.
+pub(super) proof fn lemma_branch_time(
+    l: Lower<'_>,
+    l2: Lower<'_>,
+    r: Predicate,
+    of: Val,
+    av: Val,
+    conv: Val,
+    field: Expr,
+    query: Expr,
+    stands: Stands,
+    phrase: bool,
+    vals: Seq<Term>,
+)
+    requires
+        gives_expr(l, of, field, stands),
+        keeps(l, l2),
+        gives_expr(l2, av, query, stands),
+        of.ty is Time,
+        text_of(av) is Some,
+        meaning::has_fraction(text_of(av)->0),
+        crate::texts::time::instant_in(text_of(av)->0) is Some,
+        gives_converted(av, Ty::Time, conv),
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> (p matches means::Predicate::Settle(q) && tests(
+                *q,
+                of.term,
+                Op::Eq(None),
+                vals,
+            )),
+        vals.len() == 1,
+        vals[0].formal() == conv.term.formal(),
+    ensures
+        truth_matched(l, r, field, query, phrase, stands),
+{
+    assert forall|q: Asked, w: World, at: Scope|
+        fits(l, q, w, at) && covered(q, stands.choosing, field) && covered(
+            q,
+            stands.choosing,
+            query,
+        ) && steady(q, stands, field) && steady(q, stands, query) && agrees_matched(
+            q,
+            field,
+            query,
+            phrase,
+        ) implies #[trigger] stays_truth(
+        w,
+        r,
+        at,
+        meaning::said(meaning::matched(q, field, meaning::value(q, query), phrase)),
+    ) by {
+        lemma_context(l, l2, of, av, field, query, stands, phrase, q, w, at);
+        lemma_text_value(q, query);
+        let a = meaning::value(q, query);
+        let t = meaning::type_of(q.cols, field);
+        let id = meaning::mapping_id(q, field);
+        let raw = raw_of(q, field);
+        let s = text_of(av)->0;
+        assert(a == Value::Str(s));
+        assert(read_as_meant(s));
+        assert(meaning::dated(s) is Some);
+        let n = Value::Time(meaning::millis(meaning::dated(s)->0));
+        assert(meaning::converted(Ty::Time, a) == n);
+        lemma_matched_found(q, field, a, phrase);
+        lemma_found_time(q, raw, id, s, phrase);
+        lemma_same_worth(w, conv.term, vals[0], at, n);
+        lemma_any_says(
+            w,
+            r,
+            of.term,
+            Op::Eq(None),
+            means::Op::Eq,
+            vals,
+            at,
+            meaning::value(q, field),
+            seq![n],
+        );
+    }
 }
 
 } // verus!
