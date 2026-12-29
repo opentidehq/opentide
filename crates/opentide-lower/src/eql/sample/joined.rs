@@ -351,7 +351,12 @@ proof fn lemma_rows_read(
         admits(w.module, w.env),
         is_regular_sample(work, q),
         !optional ==> none_optional(q.by@, q.terms@),
-        is_claimed_sample(work.log_of(w), q),
+        !crate::eql::meaning::samples::is_optimized(q),
+        forall|n: int|
+            0 <= n < q.terms@.len() ==> are_all_taken_apart(
+                work.log_of(w),
+                keys_at(q.by@, #[trigger] q.terms@[n]),
+            ),
         keys.len() == q.terms@.len(),
         asks.len() == q.terms@.len(),
         inputs.len() == q.terms@.len(),

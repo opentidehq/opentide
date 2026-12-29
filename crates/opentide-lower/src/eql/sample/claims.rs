@@ -15,7 +15,10 @@ use vstd::prelude::*;
 use super::{all_alike, none_alike};
 use crate::eql::Work;
 use crate::eql::category_field;
-use crate::eql::meaning::samples::{finds, is_optimized, is_paged, is_refused, is_refused_keys};
+use crate::eql::meaning::samples::{
+    finds, is_optimized, is_paged, is_refused, is_refused_keys, is_retyped, is_signed_zero,
+    is_untyped,
+};
 use crate::eql::meaning::sequences::Occurrence;
 use crate::eql::meaning::steps::{Log, keys_at, names_of, parts_of, reads_only};
 use crate::eql::mirrors::{are_apart, are_occurrences};
@@ -31,13 +34,18 @@ use crate::made::says_plan;
 verus! {
 
 /// Whether something is claimed of what a sample finds in a log: events of an identity of
-/// their own, none of the names of `meaning::samples`, and keys taken apart as an index does.
+/// their own, none of the names of `meaning::samples` (a sample Elasticsearch refuses or may
+/// rewrite, more keys than a page, keys of a mapping that is not spoken of, of fields of
+/// unlike types, or a negative zero), and keys taken apart as an index does.
 pub(in crate::eql) open(in crate::eql) spec fn is_claimed_sample(log: Log, q: Sample) -> bool {
     &&& are_apart(log)
     &&& !is_refused(q)
     &&& !is_refused_keys(log, q)
     &&& !is_optimized(q)
     &&& !is_paged(log, q)
+    &&& !is_untyped(log, q)
+    &&& !is_retyped(log, q)
+    &&& !is_signed_zero(log, q)
     &&& forall|n: int|
         0 <= n < q.terms@.len() ==> are_all_taken_apart(log, keys_at(q.by@, #[trigger] q.terms@[n]))
 }
