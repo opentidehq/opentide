@@ -20,6 +20,10 @@ pub struct Pin {
     pub verus: Verus,
     /// The crates it proves, and the ones it does not.
     pub crates: Crates,
+    /// The crates whose proof is split in parts, each of them a job of CI ([`crate::parts`]):
+    /// for each crate, the top-level modules of every part but the last, which proves the rest.
+    #[serde(default)]
+    pub parts: BTreeMap<String, Vec<Vec<String>>>,
     /// The proof question of each function.
     #[serde(default)]
     pub functions: Functions,

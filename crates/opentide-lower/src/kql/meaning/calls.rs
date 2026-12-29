@@ -8,11 +8,11 @@ use super::super::types::Type;
 #[cfg(verus_keep_ghost)]
 use super::texts::text_of;
 #[cfg(verus_keep_ghost)]
-use super::times::{moved, of_time, part_of, period_of, stamp};
+use super::times::{moved, of_time, part_of, period_of, period_size, stamp};
 #[cfg(verus_keep_ghost)]
 use super::values::{
-    Rowed, anything, as_written, bind, by_box, by_row, converted, either, either_revived, indexed,
-    mapped, of_all, readings, real_of, row_for, text_box,
+    Rowed, anything, as_written, bind, bind_both, by_box, by_row, converted, either,
+    either_revived, indexed, mapped, of_all, readings, real_of, row_for, text_box,
 };
 #[cfg(verus_keep_ghost)]
 use super::{Asked, either_type, found, loose, number_type, read, type_named, whole_type};
@@ -29,7 +29,9 @@ use opentide_semantics::json::{Json, json_text, shown, value_of};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module::CaptureGroup;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::number::{Operation, arithmetic, whole};
+use opentide_semantics::number::{Operation, arithmetic, fraction, whole};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::fits;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{
     Asks, digits_value, find, fold, joined, read_pattern, regex_matches, second, split,
@@ -176,6 +178,10 @@ pub(in crate::kql) open spec fn builtin_type(
     } else if name == "abs"@ && types.len() == 1 && first == Type::Int {
         // As measured, `abs` of an `int` is a `long`.
         Type::Long
+    } else if name == "round"@ && whole_type(first) {
+        // Kusto's analyser 12.4.1: `round(i)` is an `int`, `round(l)`,
+        // `round(l, 2)` and `round(5)` a `long`.
+        first
     } else if is_parse_json(name) || name == "split"@ || name == "extract_all"@ || name
         == "extractall"@ || name == "bag_pack"@ || name == "pack"@ || name == "pack_dictionary"@
         || name == "pack_array"@ || name == "range"@ || name == "array_slice"@ {
@@ -945,6 +951,45 @@ pub(in crate::kql) open spec fn not_positive(w: Value) -> bool {
     }
 }
 
+/// Whether a width is a `real` that is not above 0.
+pub(in crate::kql) open spec fn real_not_positive(w: Value) -> bool {
+    w is Real && fraction(w).0 <= 0
+}
+
+/// Whether a whole number of a period is a length that 64 bits of
+/// nanoseconds hold; a period of months always is.
+pub(in crate::kql) open spec fn length_fits(period: Text, n: int) -> bool {
+    match period_size(period) {
+        Some(size) => fits(n * size),
+        None => true,
+    }
+}
+
+/// `round(x)` and `round(x, digits)` of a whole number. With no digits or with
+/// at least 0, the number itself, of its type: "the rounded number to the
+/// specified precision", and Kusto's analyser types it as the number. With
+/// fewer than 0 the answer is open: Microsoft's page shows only `real`s there
+/// (`round(21.5, -1)` is 20), so the row's rounding of the number as it is,
+/// or the box. Digits that are no constant Kusto's analyser refuses (KS129).
+pub(in crate::kql) open spec fn rounded_whole(
+    q: Asked,
+    args: Seq<Comes>,
+    consts: Seq<Option<Value>>,
+) -> Comes {
+    if args.len() == 1 {
+        args[0]
+    } else {
+        match consts[1] {
+            Some(Value::Int(k)) => if k >= 0 {
+                args[0]
+            } else {
+                either(by_row(q, "function"@, "round"@, args), by_box(q, "round"@, args))
+            },
+            _ => anything(),
+        }
+    }
+}
+
 /// `bin(v, w)` of such a width, as measured: of a whole number or a span by a
 /// negative one the width times the rounded-down quotient; of 0, and of a
 /// `datetime`, null.
@@ -1090,11 +1135,19 @@ pub(in crate::kql) open spec fn builtin(
         };
         let width = consts[1]->0;
         let back = either(mapped(args[0], |v: Value| binned_back(v, width)), by_box(q, name, args));
-        if not_positive(width) && (whole_type(types[0]) || types[0] == Type::Time || types[0]
+        if types[0] == Type::Dyn {
+            // Kusto's analyser 12.4.1 refuses a `dynamic` value: KS127 of
+            // `bin(d, 1h)`, KS137 of `bin(d, 2)` and `bin(d, 1.5)`.
+            anything()
+        } else if not_positive(width) && (whole_type(types[0]) || types[0] == Type::Time || types[0]
             == Type::Span) {
             back
         } else if not_positive(width) && loose(types[0]) {
             either(rows, back)
+        } else if real_not_positive(width) {
+            // Open: of a `real` width below 0, or 0, no answer of Kusto is
+            // recorded, so the box of the call is meant too.
+            either(rows, by_box(q, name, args))
         } else {
             rows
         }
@@ -1228,31 +1281,50 @@ pub(in crate::kql) open spec fn builtin(
             _ => anything(),
         }
     } else if name == "datetime_add"@ && n == 3 {
+        // As measured, a length past 292 years still moves the time:
+        // `datetime_add('second', 10000000000, datetime(1700-01-01))` is
+        // 2016-11-20T17:46:40Z, not null. A length that 64 bits of
+        // nanoseconds do not hold may be left to KQL, by the box of the call.
+        // Of two stops, the one `both` reports.
         match consts[0] {
-            Some(Value::Str(period)) => bind(
+            Some(Value::Str(period)) => bind_both(
                 args[1],
-                |k: Value|
+                time(2),
+                |k: Value, t: Value|
                     match whole(k) {
-                        Some(k) => of_time(time(2), |at: int| moved(period, k, at)),
+                        Some(k) => {
+                            let at = of_time(just(t), |at: int| moved(period, k, at));
+                            if length_fits(period, k) {
+                                at
+                            } else {
+                                either(at, by_box(q, name, args))
+                            }
+                        },
                         None => anything(),
                     },
             ),
             _ => anything(),
         }
     } else if name == "datetime_diff"@ && n == 3 {
-        // The first less the second, by the boundaries between them.
+        // The first less the second, by the boundaries between them. Of two
+        // stops, the one `both` reports.
         match consts[0] {
-            Some(Value::Str(period)) => bind(
+            Some(Value::Str(period)) => bind_both(
                 time(1),
-                |a: Value|
+                time(2),
+                |a: Value, t: Value|
                     match one(a) {
                         Value::Time(a) => of_time(
-                            time(2),
+                            just(t),
                             |b: int|
                                 {
                                     let unit = fold(Case::Ascii, period);
                                     match (period_of(unit, a), period_of(unit, b)) {
-                                        // Of weeks a `real`.
+                                        // Of weeks a `real`, as measured:
+                                        // `tostring` of 2 weeks is "2.0" and a
+                                        // quarter of them 0.5 (`kql.json`).
+                                        // Kusto's analyser 12.4.1 types it as a
+                                        // `long`; the engine's answer wins.
                                         (Some(x), Some(y)) => Some(
                                             if unit == "week"@ {
                                                 real_of(Value::Int(x - y))
@@ -1316,6 +1388,8 @@ pub(in crate::kql) open spec fn builtin(
     } else if is_window(name) {
         // later
         anything()
+    } else if name == "round"@ && (n == 1 || n == 2) && whole_type(types[0]) {
+        rounded_whole(q, args, consts)
     } else {
         by_its_row(q, name, args, types)
     }
