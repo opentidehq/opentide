@@ -12,11 +12,15 @@ use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
 use opentide_semantics::number::{Operation, RealFunction, arithmetic, divide, real_call};
 use opentide_semantics::words::{Quotient, Word};
-use opentide_semantics::value::{Text, Value, one};
+use opentide_semantics::meaning::{pred, term};
+use opentide_semantics::test::compare;
+use opentide_semantics::truth::{Truth, all};
+use opentide_semantics::value::{Key, Text, Value, key, one, two_to};
+use opentide_semantics::words::Case;
 use vstd::prelude::*;
 
 use super::arithmetic::narrowed;
-use super::compared_proof::lemma_same_worth;
+use super::compared_proof::{compared_any, compared_to, lemma_any_one, lemma_same_worth, unlisted};
 use super::dates_proof::{lemma_divide_call, lemma_subtract_call};
 use super::expr::{Lower, Stands};
 use super::expr_proof::{chain_so_far, lemma_same_chain};
@@ -35,11 +39,14 @@ use super::value::Length;
 use super::value::{Ty, Val};
 use crate::called::{comes_out, lemma_call_worth, made_call};
 use crate::called::{lemma_called, lemma_calls};
-use crate::form::{Boxed, Constant, Term, Value as _};
+use crate::form::{Boxed, Constant, Predicate, Term, Value as _};
 use crate::made::{
     call_json, each, lemma_under, plainly, put_in, says_function, says_term, terms_say,
 };
+use crate::made::{cases_say, each_says, says};
 use crate::told::filled::{elsewhere, stays_worth};
+use crate::told::exact::{comes_to, lemma_all_only, lemma_only_tells, only};
+use crate::told::{alike, gives, plain, tells};
 use crate::told::value_in;
 use crate::told::worth;
 
@@ -2119,6 +2126,16 @@ pub(super) proof fn lemma_divide_truncate_bare(first: Term, r: Term, args: Seq<T
     lemma_divide_call(first, r, args);
 }
 
+/// A term that reads as another is worth what it is, at one place.
+proof fn lemma_same_worth_here(w: World, of: Term, r: Term, here: Scope, v: Value)
+    requires
+        worth(w, of, here, v),
+        r.formal() == of.formal(),
+    ensures
+        worth(w, r, here, v),
+{
+}
+
 /// The two terms of a quotient, each worth its value, make a term worth the quotient.
 pub(super) proof fn lemma_divided_term(
     first: Term,
@@ -2143,7 +2160,35 @@ pub(super) proof fn lemma_divided_term(
                 at,
                 divide(one(a), one(b), how),
             ),
+        forall|w: World, here: Scope, a: Value, b: Value|
+            #![trigger worth(w, left.term, here, a), worth(w, right.term, here, b)]
+            worth(w, left.term, here, a) && worth(w, right.term, here, b) ==> worth(
+                w,
+                term,
+                here,
+                divide(one(a), one(b), how),
+            ),
 {
+    assert forall|w: World, here: Scope, a: Value, b: Value|
+        worth(w, left.term, here, a) && worth(w, right.term, here, b) implies #[trigger] worth(
+        w,
+        term,
+        here,
+        divide(one(a), one(b), how),
+    ) by {
+        lemma_same_worth_here(w, left.term, l, here, a);
+        lemma_same_worth_here(w, right.term, r, here, b);
+        lemma_divided_call(w.env, how, a, b);
+        lemma_call_worth(
+            w,
+            term,
+            means::Function::Divide { result: means::Choice::Set(how) },
+            seq![l, r],
+            here,
+            seq![a, b],
+            divide(one(a), one(b), how),
+        );
+    }
     assert forall|w: World, at: Scope, a: Value, b: Value|
         stays_worth(w, left.term, at, a) && stays_worth(w, right.term, at, b) implies #[trigger]
     stays_worth(w, term, at, divide(one(a), one(b), how)) by {
@@ -2154,6 +2199,294 @@ pub(super) proof fn lemma_divided_term(
             w, term, means::Function::Divide { result: means::Choice::Set(how) }, l, r, at, a, b,
             divide(one(a), one(b), how),
         );
+    }
+}
+
+/// Whether a value is a whole number, or none.
+pub(super) open spec fn whole_one(v: Value) -> bool {
+    one(v) is Int || one(v) is Missing || one(v) is List
+}
+
+/// What the test of a value against a whole number says.
+pub(super) open spec fn eq_truth(v: Value, n: int) -> Truth {
+    match one(v) {
+        Value::Int(m) => if m == n {
+            Truth::True
+        } else {
+            Truth::False
+        },
+        _ => Truth::Unknown,
+    }
+}
+
+/// The quotient of two values that are whole numbers, or none: the smallest number of
+/// its type by -1 is itself.
+pub(super) open spec fn whole_value(least: int, a: Value, b: Value) -> Value {
+    let (x, y) = (one(a), one(b));
+    if y == Value::Int(-1) && x == Value::Int(least) {
+        x
+    } else {
+        divide(x, y, Quotient::Truncate)
+    }
+}
+
+/// What a test of a value against a whole number says, as `meaning` reads it.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_eq_truth(w: World, v: Value, n: int)
+    requires
+        whole_one(v),
+    ensures
+        compared_any(w.env, w.module.tokenizers, means::Op::Eq, v, seq![Value::Int(n)])
+            == eq_truth(v, n),
+{
+    let vs = seq![Value::Int(n)];
+    let t = compare(
+        w.env,
+        w.module.tokenizers,
+        plain(means::Op::Eq, Case::Exact),
+        unlisted(v),
+        unlisted(Value::Int(n)),
+    );
+    assert(vs.map_values(compared_to(w.env, w.module.tokenizers, means::Op::Eq, v)) =~= seq![t]);
+    lemma_any_one(t);
+    assert(one(unlisted(Value::Int(n))) == Value::Int(n));
+    if one(v) is Int {
+        let m = one(v)->Int_0;
+        lemma_one_idempotent(v);
+        assert(unlisted(v) == v);
+        assert(one(unlisted(v)) == one(v));
+        assert(key(Value::Int(m)) == Key::Number(m * two_to(1074)));
+        assert(key(Value::Int(n)) == Key::Number(n * two_to(1074)));
+        assert(two_to(1074) > 0) by {
+            lemma_two_to_positive(1074);
+        }
+        if m != n {
+            assert(m * two_to(1074) != n * two_to(1074)) by (nonlinear_arith)
+                requires
+                    m != n,
+                    two_to(1074) > 0,
+            ;
+        }
+    } else if one(v) is List {
+        assert(unlisted(v) == Value::Missing);
+    }
+}
+
+/// Two to a power is above 0.
+proof fn lemma_two_to_positive(n: nat)
+    ensures
+        two_to(n) > 0,
+    decreases n,
+{
+    if n > 0 {
+        lemma_two_to_positive((n - 1) as nat);
+    }
+}
+
+/// A choice of two terms is worth the first where its case holds, and the second
+/// where it does not.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_choose_else_one(
+    w: World,
+    r: Term,
+    there: Predicate,
+    found: Term,
+    other: Term,
+    here: Scope,
+    holds: bool,
+    v: Value,
+    u: Value,
+)
+    requires
+        forall|x: means::Term| #[trigger]
+            says_term(r.formal(), x) ==> (x matches means::Term::Choose(ps, otherwise)
+                && cases_say(seq![(there, found)], ps) && match otherwise {
+                Some(y) => says_term(other.formal(), *y),
+                None => false,
+            }),
+        forall|p: means::Predicate| #[trigger] says(there.formal(), p) ==> tells(w, p, here, holds),
+        holds ==> worth(w, found, here, v),
+        !holds ==> worth(w, other, here, u),
+    ensures
+        worth(
+            w,
+            r,
+            here,
+            if holds {
+                v
+            } else {
+                u
+            },
+        ),
+{
+    let out = if holds {
+        v
+    } else {
+        u
+    };
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+        w,
+        x,
+        here,
+        out,
+    ) by {
+        let ps = x->Choose_0;
+        let y = x->Choose_1->Some_0;
+        assert(seq![(there, found)][0] == (there, found));
+        assert(says(there.formal(), ps[0].0));
+        assert(says_term(found.formal(), ps[0].1));
+        assert(tells(w, ps[0].0, here, holds));
+        if holds {
+            assert(gives(w, ps[0].1, here, v));
+        } else {
+            assert(gives(w, *y, here, u));
+        }
+        reveal(tells);
+        reveal(gives);
+        assert forall|h: Scope| #[trigger] alike(h, here) implies (term(w, x, h) matches Ok(z)
+            && z == out) by {
+            let first = h.part(0);
+            assert(alike(first, here));
+            assert(pred(w, ps[0].0, first) matches Ok(t) && (t is True <==> holds));
+            assert(ps.len() == 1);
+            opentide_semantics::spelled::lemma_case(w, ps, h, 1);
+            opentide_semantics::spelled::lemma_case(w, ps, h, 0);
+            opentide_semantics::spelled::lemma_choose(w, ps, x->Choose_1, h);
+            assert(alike(h.part(1), here));
+        }
+    }
+}
+
+/// What a choice between the smallest number and a quotient is worth.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_wrap_choice(
+    left: Val,
+    right: Val,
+    least: i64,
+    other: Term,
+    asked: Predicate,
+    least_term: Term,
+    both: Seq<Predicate>,
+    r: Term,
+)
+    requires
+        both.len() == 2,
+        forall|p: means::Predicate| #[trigger]
+            says(asked.formal(), p) ==> (p matches means::Predicate::All(ps) && each_says(
+                both,
+                ps,
+            )),
+        forall|x: means::Term| #[trigger]
+            says_term(r.formal(), x) ==> (x matches means::Term::Choose(ps, otherwise)
+                && cases_say(seq![(asked, least_term)], ps) && match otherwise {
+                Some(y) => says_term(other.formal(), *y),
+                None => false,
+            }),
+        plainly(r.formal()),
+        get(r.formal(), "const"@) is None,
+        get(r.formal(), "field"@) is None,
+        get(r.formal(), "bool"@) is None,
+        forall|w: World, at: Scope| #[trigger] worth(w, least_term, at, Value::Int(least as int)),
+        forall|w: World, here: Scope, a: Value, b: Value|
+            #![trigger worth(w, left.term, here, a), worth(w, right.term, here, b)]
+            worth(w, left.term, here, a) && worth(w, right.term, here, b) ==> worth(
+                w,
+                other,
+                here,
+                divide(one(a), one(b), Quotient::Truncate),
+            ),
+        forall|w: World, here: Scope, v: Value|
+            #![trigger worth(w, left.term, here, v)]
+            worth(w, left.term, here, v) && whole_one(v) ==> forall|p: means::Predicate| #[trigger]
+                says(both[0].formal(), p) ==> comes_to(
+                    w,
+                    p,
+                    here,
+                    only(eq_truth(v, least as int)),
+                ),
+        forall|w: World, here: Scope, v: Value|
+            #![trigger worth(w, right.term, here, v)]
+            worth(w, right.term, here, v) && whole_one(v) ==> forall|p: means::Predicate| #[trigger]
+                says(both[1].formal(), p) ==> comes_to(w, p, here, only(eq_truth(v, -1int))),
+    ensures
+        bare_term(r),
+        forall|w: World, here: Scope, a: Value, b: Value|
+            #![trigger worth(w, left.term, here, a), worth(w, right.term, here, b)]
+            worth(w, left.term, here, a) && worth(w, right.term, here, b) && whole_one(a)
+                && whole_one(b) ==> worth(w, r, here, whole_value(least as int, a, b)),
+{
+    assert forall|w: World, here: Scope, a: Value, b: Value|
+        worth(w, left.term, here, a) && worth(w, right.term, here, b) && whole_one(a) && whole_one(
+            b,
+        ) implies #[trigger] worth(w, r, here, whole_value(least as int, a, b)) by {
+        let t0 = eq_truth(a, least as int);
+        let t1 = eq_truth(b, -1int);
+        let holds = all(seq![t0, t1]) is True;
+        assert forall|p: means::Predicate| #[trigger] says(asked.formal(), p) implies tells(
+            w,
+            p,
+            here,
+            holds,
+        ) by {
+            let ps = p->All_0;
+            assert(says(both[0].formal(), ps[0]));
+            assert(says(both[1].formal(), ps[1]));
+            assert forall|i: int| 0 <= i < ps.len() implies comes_to(
+                w,
+                #[trigger] ps[i],
+                here,
+                only(seq![t0, t1][i]),
+            ) by {
+                if i == 0 {
+                } else {
+                }
+            }
+            lemma_all_only(w, ps, here, seq![t0, t1]);
+            lemma_only_tells(w, p, here, all(seq![t0, t1]));
+        }
+        lemma_wrap_value(a, b, least as int);
+        lemma_choose_else_one(
+            w,
+            r,
+            asked,
+            least_term,
+            other,
+            here,
+            holds,
+            Value::Int(least as int),
+            divide(one(a), one(b), Quotient::Truncate),
+        );
+    }
+}
+
+/// The quotient is the smallest number exactly where both sides are the numbers.
+proof fn lemma_wrap_value(a: Value, b: Value, least: int)
+    requires
+        whole_one(a),
+        whole_one(b),
+    ensures
+        (all(seq![eq_truth(a, least), eq_truth(b, -1int)]) is True) == (one(b) == Value::Int(-1)
+            && one(a) == Value::Int(least)),
+        all(seq![eq_truth(a, least), eq_truth(b, -1int)]) is True ==> whole_value(least, a, b)
+            == Value::Int(least),
+        !(all(seq![eq_truth(a, least), eq_truth(b, -1int)]) is True) ==> whole_value(least, a, b)
+            == divide(one(a), one(b), Quotient::Truncate),
+{
+    let s = seq![eq_truth(a, least), eq_truth(b, -1int)];
+    assert(s[0] == eq_truth(a, least) && s[1] == eq_truth(b, -1int));
+    if all(s) is True {
+        assert(!s.contains(Truth::False) && !s.contains(Truth::Unknown));
+        assert(s[0] is True && s[1] is True);
+    }
+    if one(b) == Value::Int(-1) && one(a) == Value::Int(least) {
+        assert(s[0] is True && s[1] is True);
+        assert(!s.contains(Truth::False) && !s.contains(Truth::Unknown)) by {
+            assert forall|i: int| 0 <= i < s.len() implies s[i] is True by {
+                if i == 0 {
+                } else {
+                }
+            }
+        }
     }
 }
 

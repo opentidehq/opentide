@@ -31,7 +31,10 @@ use opentide_semantics::value::{Value, one};
 use opentide_semantics::words::Quotient;
 
 #[cfg(verus_keep_ghost)]
+use super::compared_proof::{lemma_tests_say_here, tests_these};
+#[cfg(verus_keep_ghost)]
 use super::arithmetic_proof::{
+    eq_truth, lemma_eq_truth, lemma_wrap_choice, whole_one, whole_value,
     lemma_divide_real_call, lemma_divide_truncate_bare, lemma_divided_term,
     bare_term, chain_of, is_plain, kept, lemma_boxed_bare, lemma_calendar_steps,
     lemma_chain_next_proved, lemma_chain_step_at, lemma_chain_unread, lemma_log_base_made_of,
@@ -69,14 +72,16 @@ use crate::called::{comes_out, lemma_call_worth, lemma_called, lemma_calls, made
 use crate::form::Value as _;
 use crate::form::{Constant, Duration, Op, Predicate, Term, copy};
 #[cfg(verus_keep_ghost)]
-use crate::made::{call_json, each, plainly, put_in, says_function, says_term, terms_say};
+use crate::made::{call_json, each, plainly, put_in, says, says_function, says_term, terms_say};
 #[cfg(verus_keep_ghost)]
 use crate::told::filled::{elsewhere, stays_worth};
 #[cfg(verus_keep_ghost)]
 use crate::told::value_in;
 #[cfg(verus_keep_ghost)]
 use crate::told::worth;
-use crate::words::Truth;
+#[cfg(verus_keep_ghost)]
+use crate::told::exact::{comes_to, only};
+use crate::words::{Elements, Truth};
 use vstd::prelude::*;
 
 #[verus_verify]
@@ -1292,25 +1297,76 @@ fn told_apart(left: &Val, right: &Val, least: i64) -> bool {
     matches!(left.int(), Some(n) if n != least) || matches!(right.int(), Some(n) if n != -1)
 }
 
-/// The same of two sides that a module writes as they are.
-// unproved(pending #5242)
+/// The same of two sides that a module writes as they are: the smallest number of
+/// the type by -1 is itself, and any other pair is divided.
+#[verus_spec(r =>
+    ensures
+        bare_term(r),
+        forall|w: World, here: Scope, a: Value, b: Value|
+            #![trigger worth(w, left.term, here, a), worth(w, right.term, here, b)]
+            worth(w, left.term, here, a) && worth(w, right.term, here, b) && whole_one(a)
+                && whole_one(b) ==> worth(w, r, here, whole_value(least as int, a, b)),
+)]
 fn truncated_quotient(left: &Val, right: &Val, least: i64) -> Term {
     let quotient = divided(left, right, false);
-    if told_apart(left, right, least) {
-        return quotient;
+    proof_decl! { let ghost other = quotient; }
+    let first = is_one_number(&left.term, least);
+    let second = is_one_number(&right.term, -1);
+    proof_decl! {
+        let ghost one_of = first;
+        let ghost two_of = second;
     }
-    let wraps = Predicate::all(vec![
-        is_one_number(&left.term, least),
-        is_one_number(&right.term, -1),
-    ]);
-    Term::choose(vec![(wraps, whole(least))], Some(quotient))
+    let parts = vec![first, second];
+    proof_decl! { let ghost both = parts@; }
+    let wraps = Predicate::all(parts);
+    proof_decl! { let ghost asked = wraps; }
+    let found = whole(least);
+    proof_decl! { let ghost least_term = found; }
+    let cases = vec![(wraps, found)];
+    proof_decl! { let ghost all_cases = cases@; }
+    let r = Term::choose(cases, Some(quotient));
+    proof! {
+        assert(all_cases =~= seq![(asked, least_term)]);
+        assert(both =~= seq![one_of, two_of]);
+        lemma_wrap_choice(*left, *right, least, other, asked, least_term, both, r);
+    }
+    r
 }
 
 /// Whether a value is this number. A list of several is none.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        forall|w: World, here: Scope, v: Value|
+            #![trigger worth(w, *of, here, v)]
+            worth(w, *of, here, v) && whole_one(v) ==> forall|p: means::Predicate| #[trigger]
+                says(r.formal(), p) ==> comes_to(
+                    w,
+                    p,
+                    here,
+                    only(eq_truth(v, number as int)),
+                ),
+)]
 fn is_one_number(of: &Term, number: i64) -> Predicate {
     let numbers = vec![whole(number)];
-    Predicate::test(of.again(), Op::Eq(None), numbers, Truth::False).with("elements", "single")
+    proof_decl! { let ghost written = numbers@; }
+    let first = Predicate::test(of.again(), Op::Eq(None), numbers, Truth::Unknown);
+    proof_decl! { let ghost made = first; }
+    let r = first.elements(Elements::Single);
+    proof! {
+        assert(tests_these(r, made, *of, Op::Eq(None), written, true));
+        assert forall|w: World, here: Scope, v: Value|
+            worth(w, *of, here, v) && whole_one(v) implies forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> comes_to(w, p, here, only(eq_truth(v, number as int))) by {
+            assert(worth(w, written[0], here, Value::Int(number as int)));
+            let vs = seq![Value::Int(number as int)];
+            assert(forall|i: int| 0 <= i < written.len() ==> worth(w, #[trigger] written[i], here, vs[i]));
+            lemma_tests_say_here(
+                w, r, made, *of, Op::Eq(None), means::Op::Eq, written, true, here, v, vs,
+            );
+            lemma_eq_truth(w, v, number as int);
+        }
+    }
+    r
 }
 
 /// One side by the other, as a real or cut toward zero.
@@ -1323,6 +1379,22 @@ fn is_one_number(of: &Term, number: i64) -> Predicate {
                 w,
                 r,
                 at,
+                divide(
+                    one(a),
+                    one(b),
+                    if fractional {
+                        Quotient::Real
+                    } else {
+                        Quotient::Truncate
+                    },
+                ),
+            ),
+        forall|w: World, here: Scope, a: Value, b: Value|
+            #![trigger worth(w, left.term, here, a), worth(w, right.term, here, b)]
+            worth(w, left.term, here, a) && worth(w, right.term, here, b) ==> worth(
+                w,
+                r,
+                here,
                 divide(
                     one(a),
                     one(b),

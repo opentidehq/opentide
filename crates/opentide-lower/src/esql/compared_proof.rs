@@ -1437,6 +1437,77 @@ pub(super) proof fn lemma_tests_say(
     }
 }
 
+/// What a test says of the values that its terms are worth, at one place.
+pub(super) proof fn lemma_tests_say_here(
+    w: World,
+    r: Predicate,
+    first: Predicate,
+    of: Term,
+    op: Op,
+    m: means::Op,
+    values: Seq<Term>,
+    single: bool,
+    here: Scope,
+    v: Value,
+    vs: Seq<Value>,
+)
+    requires
+        tests_these(r, first, of, op, values, single),
+        usual_op(op, m),
+        worth(w, of, here, v),
+        vs.len() == values.len(),
+        forall|i: int| 0 <= i < values.len() ==> worth(w, #[trigger] values[i], here, vs[i]),
+        !single ==> !(one(v) is List) && forall|i: int|
+            0 <= i < vs.len() ==> !(one(#[trigger] vs[i]) is List),
+    ensures
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> crate::told::exact::comes_to(
+                w,
+                p,
+                here,
+                only(compared_any(w.env, w.module.tokenizers, m, v, vs)),
+            ),
+{
+    reveal_strlit("elements");
+    reveal_strlit("match");
+    reveal_strlit("negated");
+    reveal_strlit("both_missing");
+    reveal_strlit("as");
+    let t = compared_any(w.env, w.module.tokenizers, m, v, vs);
+    let listed = each(values);
+    let missing = Word::Unknown.formal();
+    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies crate::told::exact::comes_to(
+        w,
+        p,
+        here,
+        only(t),
+    ) by {
+        lemma_plain_options(first.formal(), of.formal(), op, listed, missing);
+        if single {
+            lemma_test(first.formal(), r.formal(), of.formal(), op, listed, missing, p);
+            Elements::Single.lemma_reads();
+        } else {
+            lemma_usual(r.formal(), of.formal(), op, listed, missing, p);
+        }
+        Word::Unknown.lemma_reads();
+        let test = p->Test_0;
+        assert(says_term(of.formal(), test.test));
+        assert(test.values.len() == values.len());
+        assert forall|i: int| 0 <= i < vs.len() implies crate::told::gives(
+            w,
+            #[trigger] test.values[i],
+            here,
+            vs[i],
+        ) by {
+            assert(worth(w, values[i], here, vs[i]));
+            assert(listed->List_0[i] == values[i].formal());
+            assert(says_term(listed->List_0[i], test.values[i]));
+        }
+        crate::told::exact::lemma_test_comes(w, test, here, v, vs);
+        lemma_test_says(w, test, single, v, vs);
+    }
+}
+
 // Constants ------------------------------------------------------------------------
 /// A constant that has a value of its own is worth it.
 pub(super) proof fn lemma_read_constant(w: World, of: Constant, term: Term, at: Scope)
