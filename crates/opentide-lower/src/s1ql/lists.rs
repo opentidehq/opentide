@@ -1912,7 +1912,8 @@ impl Lower<'_, '_> {
                     ==> gave(w, r, here, meaning::of_array(q, Function::Split(exact), args@, vs)),
     )]
     // Near the solver's limit on CI's Linux runner after #5765 (twenty units
-    // were not enough there; it passes in ten on arm64 macOS).
+    // were not enough there; it passed at the default in a whole-crate run on
+    // arm64 macOS).
     #[cfg_attr(verus_keep_ghost, verifier::rlimit(60))]
     fn split(&self, exact: bool, args: &[Part], terms: &[Term], at: ByteSpan) -> Option<Term> {
         if args.len() != 2 && args.len() != 3 {
