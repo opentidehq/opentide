@@ -96,9 +96,11 @@ pub proof fn lemma_filter_within(
 /// gives, and of no other: those are all that it is read of.
 pub proof fn lemma_filter_rows(w: World, p: means::Plan, at: Scope, holds: spec_fn(Record) -> bool)
     requires
-        p matches means::Plan::Filter { input, condition } && (table(w, *input, at.part(0)) matches Ok(
-            rows,
-        ) ==> forall|k: int|
+        p matches means::Plan::Filter { input, condition } && (table(
+            w,
+            *input,
+            at.part(0),
+        ) matches Ok(rows) ==> forall|k: int|
             0 <= k < rows.len() ==> #[trigger] tells(
                 w,
                 condition,

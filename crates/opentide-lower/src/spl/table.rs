@@ -16,6 +16,8 @@ use super::columns::Columns;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Layout};
 #[cfg(verus_keep_ghost)]
+use super::windowed::{plain_source, source_alike};
+#[cfg(verus_keep_ghost)]
 use crate::cast::as_kind;
 pub(super) use crate::cast::{moment, number, seconds};
 use crate::esql::value::stored;
@@ -25,15 +27,13 @@ use crate::form::{Choice, Constant, Order, Plan, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::{is_node, lemma_reach, lemma_source_plain, lemma_source_windowed};
 #[cfg(verus_keep_ghost)]
-use super::windowed::{plain_source, source_alike};
-#[cfg(verus_keep_ghost)]
 use crate::made::{plainly, says, says_plan, says_term};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::module as means;
 use crate::profile::Profile;
 #[cfg(verus_keep_ghost)]
 use crate::told::{gives, lemma_constant_worth, lemma_plain_gives, worth};
 use crate::words::{Dir, Place};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
 
 /// What a value is, as far as the search's text says.
 #[verus_verify]

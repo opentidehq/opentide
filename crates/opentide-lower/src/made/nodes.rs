@@ -661,17 +661,10 @@ pub proof fn lemma_source_windowed(
         says_plan(j, p),
     ensures
         p matches means::Plan::Source { names, clock, window } && form::one_or_more_names(name)
-            == Some(names) && clock == means::Choice::Set(Clock::Time) && says_reach(
-            reach,
-            window,
-        ),
+            == Some(names) && clock == means::Choice::Set(Clock::Time) && says_reach(reach, window),
 {
     letters!["node" "name" "clock" "window" "source"];
-    let all = seq![
-        ("node"@, formal::Json::Str("source"@)),
-        ("name"@, name),
-        ("window"@, reach),
-    ];
+    let all = seq![("node"@, formal::Json::Str("source"@)), ("name"@, name), ("window"@, reach)];
     assert(seq![("node"@, formal::Json::Str("source"@))] + seq![("name"@, name), ("window"@, reach)]
         =~= all);
     lemma_absent(all);

@@ -2,77 +2,78 @@
 //! `_index_earliest` and `_index_latest` hold beside it.
 
 use super::Lowering;
+#[cfg(verus_keep_ghost)]
+use super::held::laid_out;
+#[cfg(verus_keep_ghost)]
+use super::meaning::On;
+#[cfg(verus_keep_ghost)]
+use super::meaning::is_time;
+#[cfg(verus_keep_ghost)]
+use super::meaning::terms::{self, counting};
+#[cfg(verus_keep_ghost)]
+use super::meaning::{self, field};
 use super::plain::{Search, When};
 use super::search::arrival;
 use super::table::Table;
 use super::time::characters;
-use crate::form::{Constant, Op, Predicate, Term};
 #[cfg(verus_keep_ghost)]
-use super::meaning::terms::{self, counting};
+use super::times::lemma_now_worth;
 #[cfg(verus_keep_ghost)]
 use super::times::{asked_time, reachable};
 #[cfg(verus_keep_ghost)]
 use super::windowed::{
     by_held, inside_held, inside_values, lemma_args_held, lemma_from_is, lemma_not_zero,
-    lemma_replaced, lemma_to_is,
-    lemma_texts_end, lemma_texts_head, lemma_zeros, window_asked,
+    lemma_replaced, lemma_texts_end, lemma_texts_head, lemma_to_is, lemma_zeros, window_asked,
 };
 #[cfg(verus_keep_ghost)]
-use super::meaning::On;
-#[cfg(verus_keep_ghost)]
-use super::times::lemma_now_worth;
-#[cfg(verus_keep_ghost)]
-use crate::told::{lemma_constant_worth, worth};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::env::Scope;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::meaning::World;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Value as Held;
+use super::windowed::{
+    ends_say, has_index, index_bounds, indexed_one, is_bound, lemma_condition_tells,
+    lemma_indexed_hold, lemma_indexed_tells, lemma_indexed_within, lemma_tested_from,
+    lemma_window_is, noted, plain_source, source_alike, source_in, tested_by, window_is,
+};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
+use crate::form::{Constant, Op, Predicate, Term};
+use crate::index::beside;
+#[cfg(verus_keep_ghost)]
+use crate::indexed::compared;
+#[cfg(verus_keep_ghost)]
+use crate::made::lemma_dressed;
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::{is_node, lemma_source_plain};
+#[cfg(verus_keep_ghost)]
+use crate::made::{each_says, says};
 #[cfg(verus_keep_ghost)]
 use crate::made::{says_plan, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::told::gives;
 #[cfg(verus_keep_ghost)]
+use crate::told::{
+    lemma_all_tells, lemma_any_tells, lemma_not_present_tells, tells, there, true_when,
+};
+#[cfg(verus_keep_ghost)]
+use crate::told::{lemma_constant_worth, worth};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::keys::last_in;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::time_or_missing;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::words::Clock;
-#[cfg(verus_keep_ghost)]
-use crate::indexed::compared;
-#[cfg(verus_keep_ghost)]
-use super::windowed::{
-    ends_say, has_index, index_bounds, indexed_one, is_bound, lemma_indexed_hold, lemma_indexed_within,
-    lemma_condition_tells, lemma_indexed_tells, lemma_tested_from, lemma_window_is, noted, plain_source, source_alike, source_in, tested_by, window_is,
-};
-#[cfg(verus_keep_ghost)]
-use super::meaning::{self, field};
-#[cfg(verus_keep_ghost)]
-use super::held::laid_out;
-use crate::index::beside;
-#[cfg(verus_keep_ghost)]
-use crate::made::{each_says, says};
-#[cfg(verus_keep_ghost)]
-use crate::told::{lemma_all_tells, lemma_any_tells, lemma_not_present_tells, tells, there, true_when};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::keys::last_in;
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 #[cfg(verus_keep_ghost)]
-use super::meaning::is_time;
-#[cfg(verus_keep_ghost)]
-use crate::made::lemma_dressed;
+use opentide_semantics::value::Value as Held;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::texts;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::Clock;
 use vstd::prelude::*;
-
 
 /// Whether a text is `0`, `00` and so on, which "indicates that time is not used".
 #[verus_spec(r =>
@@ -317,7 +318,7 @@ fn reach_of(table: Table, from: Option<Term>, to: Option<Term>) -> Table {
                 }
             }
             table
-        },
+        }
         (Some(from), None) => {
             let end = run_end();
             proof_decl! { let ghost (f, e) = (from, end); }
@@ -342,7 +343,7 @@ fn reach_of(table: Table, from: Option<Term>, to: Option<Term>) -> Table {
                 }
             }
             r
-        },
+        }
         (None, Some(to)) => {
             let start = no_time();
             proof_decl! { let ghost (s, t) = (start, to); }
@@ -367,7 +368,7 @@ fn reach_of(table: Table, from: Option<Term>, to: Option<Term>) -> Table {
                 }
             }
             r
-        },
+        }
         (Some(from), Some(to)) => {
             proof_decl! { let ghost (f, t) = (from, to); }
             let r = table.reached(from, to);
@@ -387,7 +388,7 @@ fn reach_of(table: Table, from: Option<Term>, to: Option<Term>) -> Table {
                 }
             }
             r
-        },
+        }
     }
 }
 
@@ -418,15 +419,13 @@ impl Lowering<'_> {
     fn start_of(&mut self, earliest: Option<&When>, tstats: bool) -> Option<Term> {
         match earliest {
             None => None,
-            Some(t) => if all_time(&t.value) {
-                if tstats {
-                    None
+            Some(t) => {
+                if all_time(&t.value) {
+                    if tstats { None } else { Some(no_time()) }
                 } else {
-                    Some(no_time())
+                    Some(self.end(t))
                 }
-            } else {
-                Some(self.end(t))
-            },
+            }
         }
     }
 
@@ -465,19 +464,23 @@ impl Lowering<'_> {
         tstats: bool,
     ) -> Option<Term> {
         match latest {
-            Some(t) => if tstats && all_time(&t.value) {
-                Some(no_time())
-            } else {
-                Some(self.end(t))
-            },
-            None => match earliest {
-                Some(t) => if all_time(&t.value) {
-                    None
-                } else if tstats {
+            Some(t) => {
+                if tstats && all_time(&t.value) {
                     Some(no_time())
                 } else {
-                    Some(run_now())
-                },
+                    Some(self.end(t))
+                }
+            }
+            None => match earliest {
+                Some(t) => {
+                    if all_time(&t.value) {
+                        None
+                    } else if tstats {
+                        Some(no_time())
+                    } else {
+                        Some(run_now())
+                    }
+                }
                 None => None,
             },
         }
@@ -524,10 +527,11 @@ impl Lowering<'_> {
         let latest = counted(times, "latest", tstats);
         let earliest = counted(times, "earliest", tstats);
         let replaced = unknown || !inside.is_empty();
-        let unmeasured = tstats && match (earliest, latest) {
-            (Some(_), Some(t)) => all_time(&t.value),
-            _ => false,
-        };
+        let unmeasured = tstats
+            && match (earliest, latest) {
+                (Some(_), Some(t)) => all_time(&t.value),
+                _ => false,
+            };
         if replaced || unmeasured {
             // What the others set, and those within the condition, and what they leave of these
             // two, only Splunk can say.

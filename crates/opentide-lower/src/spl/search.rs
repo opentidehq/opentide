@@ -21,35 +21,38 @@ use super::read::is_when;
 use super::settled;
 use super::stages::MOST_OF_A_SUBSEARCH;
 use super::table::{Kind, Table, own, whole};
-#[cfg(verus_keep_ghost)]
-use super::windowed::{
-    args_of, lemma_inside_group, lemma_inside_leaf, lemma_inside_more, noted, reader_marks, is_marker, is_sep, keeps, lemma_last_piece, lemma_piece, on_row, plain_field, plain_fields,
-    returns_fields_of, row_holds, rows_read,
-};
 use super::time::{between, characters};
 #[cfg(verus_keep_ghost)]
 use super::times::{
     asked_time, asked_word, held_args, is_valued, lemma_asked_args, lemma_dressed_worth,
 };
 #[cfg(verus_keep_ghost)]
+use super::windowed::{
+    args_of, is_marker, is_sep, keeps, lemma_inside_group, lemma_inside_leaf, lemma_inside_more,
+    lemma_last_piece, lemma_piece, noted, on_row, plain_field, plain_fields, reader_marks,
+    returns_fields_of, row_holds, rows_read,
+};
+#[cfg(verus_keep_ghost)]
 use super::words::within;
 #[cfg(verus_keep_ghost)]
 use super::words::{lemma_macro_tells, macro_so};
 use super::words::{spoken, unquote};
-use crate::form::{
-    Agg, Aggregate, Argument, Boxed, Choice, From as Who, Keys, Limit, Op, Order, Predicate,
-    Term, Why,
-};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
+use crate::form::{
+    Agg, Aggregate, Argument, Boxed, Choice, From as Who, Keys, Limit, Op, Order, Predicate, Term,
+    Why,
+};
 #[cfg(verus_keep_ghost)]
 use crate::made::{says, says_plan};
 #[cfg(verus_keep_ghost)]
+use crate::told::answer;
+#[cfg(verus_keep_ghost)]
 use crate::told::rows::lemma_filter_rows;
 #[cfg(verus_keep_ghost)]
-use crate::told::{tells, true_when};
-#[cfg(verus_keep_ghost)]
 use crate::told::worth;
+#[cfg(verus_keep_ghost)]
+use crate::told::{tells, true_when};
 use crate::words::{Case, Depends, OnEmpty, OnFailure, Repeats, Truth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
@@ -61,8 +64,6 @@ use opentide_semantics::meaning::{World, table as plan_table};
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
-#[cfg(verus_keep_ghost)]
-use crate::told::answer;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Value as Held;
 use vstd::prelude::*;

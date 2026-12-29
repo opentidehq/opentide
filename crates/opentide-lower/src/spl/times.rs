@@ -2288,10 +2288,7 @@ pub(super) proof fn lemma_cut_moment(on: On, raw: Text)
             on,
             terms::without_white_behind(raw),
         ),
-        !digits_cut(raw) ==> reachable(on, raw) == reachable(
-            on,
-            terms::without_white_behind(raw),
-        ),
+        !digits_cut(raw) ==> reachable(on, raw) == reachable(on, terms::without_white_behind(raw)),
 {
     reveal_strlit("now");
     reveal_strlit("now()");
@@ -2566,13 +2563,7 @@ pub(super) open spec fn held_args(values: Seq<Text>, now: int) -> Seq<Held> {
 }
 
 /// The box of some values and the start of the run has Splunk's answer for them.
-pub(super) proof fn lemma_asked_args(
-    w: World,
-    r: Term,
-    of: Boxed,
-    sc: Scope,
-    values: Seq<Text>,
-)
+pub(super) proof fn lemma_asked_args(w: World, r: Term, of: Boxed, sc: Scope, values: Seq<Text>)
     requires
         admits(w.module, w.env),
         of.args@.len() == values.len() + 1,
@@ -2587,12 +2578,7 @@ pub(super) proof fn lemma_asked_args(
                 call,
             )),
     ensures
-        worth(
-            w,
-            r,
-            sc,
-            answer(w.env, of.name@, held_args(values, w.run.now)),
-        ),
+        worth(w, r, sc, answer(w.env, of.name@, held_args(values, w.run.now))),
 {
     let args = held_args(values, w.run.now);
     assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
