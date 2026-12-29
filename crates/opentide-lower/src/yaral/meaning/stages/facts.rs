@@ -22,7 +22,7 @@ use super::copies::{Copy, along};
 #[cfg(verus_keep_ghost)]
 use super::data::is_zero;
 #[cfg(verus_keep_ghost)]
-use super::groups::{Span, anchored_at, block, day, nanos, tumbling_origin, within};
+use super::groups::{Span, anchored_at, block, day, meets, nanos, tumbling_origin, within};
 #[cfg(verus_keep_ghost)]
 use super::reads::{assigned_from, is_table, table_var};
 #[cfg(verus_keep_ghost)]
@@ -119,6 +119,36 @@ pub proof fn fact_hour_blocks(env: Env)
     assert(nanos(1800) / nanos(3600) == 0) by (compute);
     assert(nanos(2400) / nanos(3600) == 0) by (compute);
     assert(nanos(4800) / nanos(3600) * nanos(3600) == nanos(3600)) by (compute);
+}
+
+/// "Hop 1 (18:58 - 19:58) and Hop 2 (19:58 - 20:58)"; "An upstream producer detection has a
+/// window of 19:57:54 - 20:56:54 ... it overlaps with both hop windows. This triggers two
+/// composite detections" (composite detection rules), whichever ends of the windows are in them.
+pub proof fn fact_a_detection_meets_two_hops(with_start: bool, with_end: bool)
+    ensures
+        meets(
+            Span { start: nanos(68280), end: nanos(71880), with_start, with_end },
+            nanos(71874),
+            nanos(75414),
+        ),
+        meets(
+            Span { start: nanos(71880), end: nanos(75480), with_start, with_end },
+            nanos(71874),
+            nanos(75414),
+        ),
+        !meets(
+            Span { start: nanos(64680), end: nanos(68280), with_start, with_end },
+            nanos(71874),
+            nanos(75414),
+        ),
+{
+}
+
+/// A UDM event is at one time: a window meets it exactly where the time is in the window.
+pub proof fn fact_a_point_meets_where_it_is_within(of: Span, at: int)
+    ensures
+        meets(of, at, at) == within(of, at),
+{
 }
 
 /// "`$host over 1m after $proc`: `$proc` is the pivot; the 1-minute window starts at the `$proc`

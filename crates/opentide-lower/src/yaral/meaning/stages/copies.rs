@@ -138,17 +138,23 @@ pub open spec fn path_copies(from: From, event: Record, path: Path, copy: Copy) 
     }
 }
 
-/// The copies of an event for some reads, one after the other.
-pub open spec fn copies_of(from: From, event: Record, read: Seq<Path>) -> Seq<Copy>
+/// The copies of an event for some reads, one after the other, from a copy that has some
+/// elements already.
+pub open spec fn copies_from(from: From, event: Record, read: Seq<Path>, start: Copy) -> Seq<Copy>
     decreases read.len(),
 {
     if read.len() == 0 {
-        seq![Map::empty()]
+        seq![start]
     } else {
-        copies_of(from, event, read.drop_last()).map_values(
+        copies_from(from, event, read.drop_last(), start).map_values(
             |c: Copy| path_copies(from, event, read.last(), c),
         ).flatten()
     }
+}
+
+/// The copies of an event for some reads.
+pub open spec fn copies_of(from: From, event: Record, read: Seq<Path>) -> Seq<Copy> {
+    copies_from(from, event, read, Map::empty())
 }
 
 /// The paths of a variable that are read on one copy.

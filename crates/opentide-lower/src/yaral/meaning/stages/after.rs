@@ -23,8 +23,9 @@
 //!
 //! What is the vendor's, and so any rows ([`is_vendors`]): a `left join` or `right join`,
 //! `graph_append` and `graph_override` (profile, "section" and "setup"), `suppression_window`
-//! (profile, "option"), a window that no page has, and a window over the rows of a stage, whose
-//! time no page gives.
+//! (profile, "option"), a window that no page has, a window over the rows of a stage, whose
+//! time no page gives, a search that windows the entity graph (the tree does not keep `first`),
+//! and a window anchored to a detection.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
@@ -38,7 +39,9 @@ use opentide_semantics::text::{joined, starts};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Key, Order, Record, Text, Value, keys, with};
 #[cfg(verus_keep_ghost)]
-use opentide_yaral::reading::{Argument, Kind, Line, Listed, Part, Path, Query, Sorted, Write};
+use opentide_yaral::reading::{
+    Argument, Kind, Line, Listed, Part, Path, Query, Sorted, WindowKind, Write,
+};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -48,11 +51,13 @@ use super::data::{Data, Source, data_of};
 #[cfg(verus_keep_ghost)]
 use super::events::{Ctx, Member, events_of, none_held, rows_of, source_of, with_groups};
 #[cfg(verus_keep_ghost)]
-use super::groups::{Group, GroupKey, groups_of, is_empty_block, window_of};
+use super::groups::{Group, GroupKey, Span, groups_of, is_empty_block, window_of};
 #[cfg(verus_keep_ghost)]
 use super::outcomes::{assign_all, assignment, is_aggregated, totals_fit};
 #[cfg(verus_keep_ghost)]
 use super::reads::{is_table, match_by, variables};
+#[cfg(verus_keep_ghost)]
+use crate::told::second;
 #[cfg(verus_keep_ghost)]
 use crate::yaral::meaning::asked::{Asked, From, Step};
 #[cfg(verus_keep_ghost)]
@@ -184,10 +189,22 @@ pub open spec fn group_asked(ctx: Ctx, g: Group, totals: Map<ByteSpan, Value>) -
         grouped: of_groups(ctx),
         fields: match_fields(by, g.values),
         bounds: match g.key.span {
-            Some(s) => Some((Value::Time(s.start), Value::Time(s.end))),
+            Some(s) => Some((Value::Time(s.start), Value::Time(end_shown(ctx.base.env, s)))),
             None => None,
         },
         ..ctx.base
+    }
+}
+
+/// The value of `window_end`: "`window_end`: The closing boundary of the time bucket", and the
+/// page draws a block as "`[00:00:00-00:59:59]`" (windowing logic), so whether it is the end of
+/// the window or the last second in it no page says (open `window_end`: the end, or a second
+/// before it).
+pub open spec fn end_shown(env: Env, s: Span) -> int {
+    if second(env, "yaral:window_end"@) {
+        s.end - 1_000_000_000
+    } else {
+        s.end
     }
 }
 
@@ -267,7 +284,7 @@ pub open spec fn found_of(ctx: Ctx, g: Group, totals: Map<ByteSpan, Value>) -> F
         Some(s) => with(
             with(grouped, "window_start"@, Value::Time(s.start)),
             "window_end"@,
-            Value::Time(s.end),
+            Value::Time(end_shown(ctx.base.env, s)),
         ),
         None => grouped,
     };
@@ -437,15 +454,43 @@ pub open spec fn limited<T>(rows: Seq<T>, limits: Seq<opentide_yaral::reading::L
     }
 }
 
+/// Whether a variable of a query is read from the rows of a source.
+pub open spec fn reads_from(ctx: Ctx, kind: spec_fn(From) -> bool) -> bool {
+    let vars = variables(ctx.query);
+    exists|i: int| 0 <= i < vars.len() && kind(source_of(ctx, #[trigger] vars[i]))
+}
+
 /// Whether a variable of a query is read from the rows of a stage.
 pub open spec fn reads_a_stage(ctx: Ctx) -> bool {
-    let vars = variables(ctx.query);
-    exists|i: int| 0 <= i < vars.len() && source_of(ctx, #[trigger] vars[i]) is Stage
+    reads_from(ctx, |f: From| f is Stage)
+}
+
+/// Whether a search windows the entity graph. "By default, if you omit the `first` keyword, the
+/// query evaluates the entire time range of the record", and with `first` over its start
+/// (statistics in search, "Group data sources over time ranges"); the query's tree does not keep
+/// `first`.
+pub open spec fn windows_the_graph(ctx: Ctx) -> bool {
+    ctx.base.search && window_of(ctx.query) is Some && reads_from(ctx, |f: From| f is Graph)
+}
+
+/// Whether a window is anchored to a detection, which is over a time window and not at one time.
+pub open spec fn pivots_on_a_detection(ctx: Ctx) -> bool {
+    match window_of(ctx.query) {
+        Some(w) => match w.kind {
+            WindowKind::After(pivot) | WindowKind::Before(pivot) => source_of(
+                ctx,
+                pivot@,
+            ) is Detections,
+            _ => false,
+        },
+        None => false,
+    }
 }
 
 /// Whether a query has what is not translated, whose rows are the vendor's: a `left join` or
 /// `right join`, `graph_append` or `graph_override`, `suppression_window`, a window that no page
-/// has, or a window over the rows of a stage, which have no time a page gives.
+/// has, a window over the rows of a stage, which have no time a page gives, a search that windows
+/// the entity graph, and a window anchored to a detection.
 pub open spec fn is_vendors(ctx: Ctx) -> bool {
     let query = ctx.query;
     ||| exists|i: int| 0 <= i < query.events@.len() && (#[trigger] query.events@[i]).says is Outer
@@ -457,6 +502,8 @@ pub open spec fn is_vendors(ctx: Ctx) -> bool {
             == "suppression_window"@
     ||| window_of(query) matches Some(w) && (w.kind is Other || (!(w.kind is Tumbling)
         && w.seconds is None) || reads_a_stage(ctx))
+    ||| windows_the_graph(ctx)
+    ||| pivots_on_a_detection(ctx)
 }
 
 /// Whether these may be the rows of a rule, search or stage before `select` and `unselect`.
@@ -555,9 +602,14 @@ pub open spec fn event_fields(ctx: Ctx, f: Found, vars: Seq<Text>, many: bool) -
 }
 
 /// Whether the rows are those of events: a search with no `match` and no aggregate, "single
-/// event searches" (select and unselect).
+/// event searches" (select and unselect), that is not the root of a multi-stage query: "All
+/// multi-stage queries behave like statistics Search queries (the output consists of aggregated
+/// statistics rather than unaggregated events or data table rows)" (multi-stage queries).
 pub open spec fn is_of_events(ctx: Ctx) -> bool {
-    ctx.base.search && match_by(ctx.query).len() == 0 && !is_aggregated(ctx.query)
+    &&& ctx.base.search
+    &&& match_by(ctx.query).len() == 0
+    &&& !is_aggregated(ctx.query)
+    &&& ctx.data.stages == Map::<Text, Seq<Source>>::empty()
 }
 
 /// Whether some listed thing has this column.

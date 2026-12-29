@@ -217,10 +217,16 @@ pub open spec fn deviation(values: Seq<Value>, over: Over, one: OfOne) -> Value 
     }
 }
 
-/// A time cut to whole microseconds: `earliest` and `latest` have "microsecond resolution".
-pub open spec fn to_microseconds(v: Value) -> Value {
+/// A time to whole microseconds: `earliest` and `latest` have "microsecond resolution"
+/// (statistics in search), which does not say whether it cuts or rounds (open
+/// `microsecond_round`: it cuts, or it rounds to the nearest, half up).
+pub open spec fn to_microseconds(env: Env, v: Value) -> Value {
     match v {
-        Value::Time(n) => Value::Time(n / 1_000 * 1_000),
+        Value::Time(n) => if second(env, "yaral:microsecond_round"@) {
+            Value::Time((n + 500) / 1_000 * 1_000)
+        } else {
+            Value::Time(n / 1_000 * 1_000)
+        },
         _ => v,
     }
 }
@@ -245,7 +251,10 @@ pub open spec fn smaller(a: nat, b: nat) -> nat {
     }
 }
 
-/// How many elements an array keeps.
+/// How many elements an array keeps: "In Search, the list is truncated to a maximum of 1,000
+/// random elements. In Dashboards and Rules, the list is truncated to a maximum of 25 random
+/// elements" (outcome syntax). The multi-stage page's "A maximum of 10,000 elements are allowed
+/// in an array-valued outcome variable" bounds what a stage may hold, which these are below.
 pub open spec fn cap(search: bool) -> nat {
     if search {
         1_000
@@ -259,18 +268,14 @@ pub open spec fn ascending(values: Seq<Value>) -> Seq<Value> {
     sorted(values, |a: Value, b: Value| keys(key(a), key(b)))
 }
 
-/// Whether `v` is a middle value: "If there are 2 median values, only 1 will be
-/// non-deterministically chosen" (`window.median`), and 0 where none is left.
+/// Whether `v` is a middle value of an odd count. Of an even count the page's description and
+/// its example disagree: "If there are 2 median values, only 1 will be non-deterministically
+/// chosen", and "returns 1 if the file sizes in the match window are [1, 2, 3, 4]" (functions,
+/// `window.median`), where 1 is no middle value; so it is the vendor's, any value.
 pub open spec fn is_median(v: Value, values: Seq<Value>) -> bool {
     let n = values.len();
     let order = ascending(values);
-    if n == 0 {
-        v == Value::Int(0)
-    } else if n % 2 == 1 {
-        v == as_float(order[n as int / 2])
-    } else {
-        v == as_float(order[n as int / 2 - 1]) || v == as_float(order[n as int / 2])
-    }
+    n % 2 == 1 ==> v == as_float(order[n as int / 2])
 }
 
 /// Whether `v` is the value of a row whose sort value is the least, or the greatest: "a string
@@ -288,8 +293,20 @@ pub open spec fn is_end(v: Value, rows: Seq<(Value, Value)>, greatest: bool) -> 
             }
 }
 
-/// Whether `v` may be what an aggregate of the values gives. With no value a count, a sum and a
-/// number are 0 and an array is empty.
+/// What an aggregate of no values gives where it is not a count or a list: "`count()` ...
+/// returns a non-distinct count" is 0 of no values (the missing-heartbeat example,
+/// `$event_count = 0`), and no page says what the others give (open `empty_aggregate`: the zero
+/// of their kind, or no value).
+pub open spec fn of_nothing(env: Env, zero: Value) -> Value {
+    if second(env, "yaral:empty_aggregate"@) {
+        Value::Missing
+    } else {
+        zero
+    }
+}
+
+/// Whether `v` may be what an aggregate of the values gives. With no value a count is 0 and an
+/// array is empty; the others are [`of_nothing`].
 pub open spec fn is_of(
     env: Env,
     search: bool,
@@ -306,31 +323,31 @@ pub open spec fn is_of(
         v == Value::Int(different(values).len() as int)
     } else if name == "sum"@ {
         v == if none {
-            Value::Int(0)
+            of_nothing(env, Value::Int(0))
         } else {
             total(values)
         }
     } else if name == "avg"@ {
         v == if none {
-            Value::Int(0)
+            of_nothing(env, as_float(Value::Int(0)))
         } else {
             mean(values)
         }
     } else if name == "min"@ || name == "max"@ {
         v == if none {
-            Value::Int(0)
+            of_nothing(env, Value::Int(0))
         } else {
             extreme(values, name == "max"@)
         }
     } else if name == "earliest"@ || name == "latest"@ {
         v == if none {
-            Value::Time(0)
+            of_nothing(env, Value::Time(0))
         } else {
-            to_microseconds(extreme(values, name == "latest"@))
+            to_microseconds(env, extreme(values, name == "latest"@))
         }
     } else if name == "stddev"@ {
         v == if none {
-            Value::Int(0)
+            of_nothing(env, as_float(Value::Int(0)))
         } else {
             deviation(
                 values,
@@ -348,30 +365,32 @@ pub open spec fn is_of(
         is_picked(v, different(values), smaller(different(values).len(), cap(search)))
     } else if name == "window.avg"@ {
         v == if left.len() == 0 {
-            Value::Int(0)
+            of_nothing(env, as_float(Value::Int(0)))
         } else {
             mean(left)
         }
     } else if name == "window.median"@ {
-        is_median(v, left)
+        if left.len() == 0 {
+            v == of_nothing(env, as_float(Value::Int(0)))
+        } else {
+            is_median(v, left)
+        }
     } else if name == "window.range"@ {
-        v == Value::List(
-            if left.len() == 0 {
-                seq![Value::Int(0), Value::Int(0)]
-            } else {
-                seq![as_float(extreme(left, false)), as_float(extreme(left, true))]
-            },
-        )
+        v == if left.len() == 0 {
+            of_nothing(env, Value::List(seq![as_float(Value::Int(0)), as_float(Value::Int(0))]))
+        } else {
+            Value::List(seq![as_float(extreme(left, false)), as_float(extreme(left, true))])
+        }
     } else if name == "window.stddev"@ {
         v == if none {
-            Value::Int(0)
+            of_nothing(env, as_float(Value::Int(0)))
         } else {
             // "The examples of `window.stddev` are a sample's" (profile).
             deviation(values, Over::Sample, of_one(env))
         }
     } else if name == "window.variance"@ {
         v == if none {
-            Value::Int(0)
+            of_nothing(env, as_float(Value::Int(0)))
         } else {
             variance(values, Over::Sample, of_one(env))
         }

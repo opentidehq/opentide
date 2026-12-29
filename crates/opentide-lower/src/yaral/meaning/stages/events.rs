@@ -39,7 +39,9 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::conditions::may_lack;
 #[cfg(verus_keep_ghost)]
-use super::copies::{Copy, copies_of, group_copies, groups_read, unnested, unnested_of};
+use super::copies::{
+    Copy, copies_from, copies_of, group_copies, groups_read, unnested, unnested_of,
+};
 #[cfg(verus_keep_ghost)]
 use super::data::{Data, Source, time_in};
 #[cfg(verus_keep_ghost)]
@@ -204,7 +206,10 @@ pub open spec fn known(held: Held, names: Seq<Text>) -> bool {
 }
 
 /// Whether what a placeholder is assigned can be computed: "You must assign every placeholder to
-/// an expression that contains an event field" (expressions), through other placeholders too.
+/// an expression that contains an event field" (expressions). Here a placeholder may also be
+/// assigned from another one; the expressions page refuses a function of a placeholder that a
+/// function assigned (`$ph2 = strings.concat($ph1, "bar")`), so this is wider than the vendor
+/// only on queries that the vendor does not take.
 pub open spec fn ready(picks: Picks, held: Held, other: Part) -> bool {
     let read = uses(other, false);
     let names = named(other);
@@ -351,12 +356,14 @@ pub open spec fn table_read(part: Part) -> Option<Text> {
     }
 }
 
-/// Whether a `graph_exclude` with this condition removes a row of the graph: some copy of it and
-/// some row of the table meet the condition.
-pub open spec fn excluded_by(ctx: Ctx, var: Text, row: Record, part: Part) -> bool {
+/// Whether a `graph_exclude` with this condition removes a copy of a row of the graph, as the row
+/// meets the condition on some copy that reads the condition's fields from `copy` on, and on some
+/// row of the table: "rows in the entity graph that match the join condition are removed" (data
+/// tables).
+pub open spec fn excluded_by(ctx: Ctx, var: Text, row: Record, copy: Copy, part: Part) -> bool {
     match table_read(part) {
         Some(table) => {
-            let copies = copies_of(From::Graph, row, unnested_of(uses(part, false), var));
+            let copies = copies_from(From::Graph, row, unnested_of(uses(part, false), var), copy);
             let rows = (ctx.data.tables)(table);
             exists|c: int, t: int|
                 0 <= c < copies.len() && 0 <= t < rows.len() && holds(
@@ -386,26 +393,34 @@ pub open spec fn excluded_by(ctx: Ctx, var: Text, row: Record, part: Part) -> bo
     }
 }
 
-/// Whether `setup` removes a row of the source of a variable.
-pub open spec fn excluded(ctx: Ctx, var: Text, row: Record) -> bool {
+/// Whether `setup` removes a copy of a row of the source of a variable. The page's examples have
+/// one IP to each entity, and whether an entity with several loses all of itself where one of
+/// them meets the condition, or only the copies that do, no page says (open `exclude_copies`:
+/// the whole entity, or the copies).
+pub open spec fn excluded(ctx: Ctx, var: Text, row: Record, copy: Copy) -> bool {
+    let from = if second(ctx.base.env, "yaral:exclude_copies"@) {
+        copy
+    } else {
+        Map::empty()
+    };
     exists|i: int|
         0 <= i < ctx.query.setup@.len() && match (#[trigger] ctx.query.setup@[i]).does {
             Does::Exclude(Some(part)) => ctx.query.setup@[i].variable matches Some(v) && v@ == var
-                && excluded_by(ctx, var, row, part),
+                && excluded_by(ctx, var, row, from, part),
             _ => false,
         }
 }
 
 /// Every row and copy that a variable may be, among the rows that `keep` keeps.
-pub open spec fn options(ctx: Ctx, var: Text, keep: spec_fn(Source) -> bool) -> Seq<Bound> {
+pub open spec fn options(ctx: Ctx, var: Text, keep: spec_fn(Text, Source) -> bool) -> Seq<Bound> {
     let rows = rows_of(ctx, var);
     Seq::new(
         rows.len(),
         |i: int|
-            if keep(rows[i]) && !excluded(ctx, var, rows[i].record) {
-                copies_of(source_of(ctx, var), rows[i].record, unnested(ctx.query, var)).map_values(
-                    |c: Copy| Bound { row: i as nat, copy: c },
-                )
+            if keep(var, rows[i]) {
+                copies_of(source_of(ctx, var), rows[i].record, unnested(ctx.query, var)).filter(
+                    |c: Copy| !excluded(ctx, var, rows[i].record, c),
+                ).map_values(|c: Copy| Bound { row: i as nat, copy: c })
             } else {
                 Seq::empty()
             },
@@ -488,7 +503,7 @@ pub open spec fn unextended(all: Seq<Member>) -> Seq<Member> {
 }
 
 /// The rows that meet the `events` section together, among those that `keep` keeps.
-pub open spec fn joined(ctx: Ctx, keep: spec_fn(Source) -> bool) -> Seq<Member> {
+pub open spec fn joined(ctx: Ctx, keep: spec_fn(Text, Source) -> bool) -> Seq<Member> {
     unextended(
         meeting(
             ctx,

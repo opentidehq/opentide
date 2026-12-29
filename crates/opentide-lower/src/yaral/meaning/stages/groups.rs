@@ -15,6 +15,13 @@
 //!   `allow_zero_values` (match syntax). A search does not (profile, "missing").
 //! - In Search, string variables of `match` are lowercased where case is ignored (known issues).
 //!
+//! A tumbling window gives one group of all the events of its block for each value of `match`.
+//! The page's "First arrival wins: The first events ingested that satisfy the rule conditions
+//! for that set of match variables within a specific window triggers the detection" is about
+//! when a detection is raised as events arrive, and the same page says that such rules "only
+//! trigger at the end of the fixed time block": here a rule is run once over the events of its
+//! run, and its outcomes are over every event of the block.
+//!
 //! A rule without `match` gives a row for each event that meets the condition (profile, "empty
 //! input"), so its group is the events of a row. "Aggregate searches specify the match keyword or
 //! use aggregate functions in the output" (select and unselect): a search with an aggregate and no
@@ -26,27 +33,29 @@ use opentide_semantics::env::Env;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::as_keys;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{date, day_number, fold};
+use opentide_semantics::text::{date, day_number};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Key, Text, Value, key};
+use opentide_semantics::value::{Key, Text, Value, key, value_at};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::words::Case;
-#[cfg(verus_keep_ghost)]
-use opentide_yaral::reading::{Kind, Part, Query, Window, WindowKind};
+use opentide_yaral::reading::{Kind, Line, Part, Query, Window, WindowKind};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::data::{Source, is_zero};
+use super::data::{Source, is_zero, time_in};
 #[cfg(verus_keep_ghost)]
-use super::events::{Ctx, Held, Member, asked_of, joined, rows_of};
+use super::events::{Ctx, Held, Member, asked_of, joined, rows_of, source_of};
 #[cfg(verus_keep_ghost)]
-use super::outcomes::is_aggregated;
+use super::outcomes::{assign_all, assignment, is_aggregated};
 #[cfg(verus_keep_ghost)]
 use super::reads::{is_table, match_by, once, parts_of, placeholders, sides, variables};
 #[cfg(verus_keep_ghost)]
+use crate::told::filled::row_value;
+#[cfg(verus_keep_ghost)]
 use crate::told::second;
 #[cfg(verus_keep_ghost)]
-use crate::yaral::meaning::asked::{Asked, Typing};
+use crate::yaral::meaning::asked::{Asked, Defined, From, Typing, defined};
+#[cfg(verus_keep_ghost)]
+use crate::yaral::meaning::fields::looked;
 #[cfg(verus_keep_ghost)]
 use crate::yaral::meaning::functions::search_ignores;
 #[cfg(verus_keep_ghost)]
@@ -94,10 +103,31 @@ pub open spec fn tumbling_origin(env: Env, size: int) -> int {
     }
 }
 
-/// The block that has a time: each has its start and not its end.
+/// The block that has a time: each has its start and not its end, as "`[00:00:00-00:59:59]`,
+/// `[01:00:00-01:59:59]`" (windowing logic) draws them.
 pub open spec fn block(at: int, size: int, origin: int) -> Span {
     let start = origin + (at - origin) / size * size;
     Span { start, end: start + size, with_start: true, with_end: false }
+}
+
+/// The blocks that some time from `from` to `to`, both in it, meets.
+pub open spec fn blocks(from: int, to: int, size: int, origin: int) -> Seq<Span> {
+    let first = block(from, size, origin).start;
+    let last = block(to, size, origin).start;
+    Seq::new(
+        if to < from || last < first {
+            0
+        } else {
+            ((last - first) / size + 1) as nat
+        },
+        |k: int|
+            Span {
+                start: first + k * size,
+                end: first + k * size + size,
+                with_start: true,
+                with_end: false,
+            },
+    )
 }
 
 /// How far apart hop windows start: what the environment says, above nothing and not above the
@@ -121,12 +151,34 @@ pub open spec fn hop_origin(env: Env) -> int {
     }
 }
 
-/// The hop windows that have a time.
-pub open spec fn hops(at: int, size: int, step: int, origin: int) -> Seq<Span> {
-    let low = (at - size - origin) / step + 1;
-    let high = (at - origin) / step;
+/// Which ends of a hop window are in it: "Which of a window's ends is included ... is open"
+/// (profile, "time"), and the windowing page writes hops as "`[1:00, 1:30]`, `[1:03, 1:33]`"
+/// without saying (open `hop_edges`: the start and not the end, both, the end and not the
+/// start, or neither).
+pub open spec fn hop_edges(env: Env) -> (bool, bool) {
+    let nth = (env.opened)("yaral:hop_edges"@).nth;
+    if nth == 1 {
+        (true, true)
+    } else if nth == 2 {
+        (false, true)
+    } else if nth == 3 {
+        (false, false)
+    } else {
+        (true, false)
+    }
+}
+
+/// The hop windows of the grid that may meet some time from `from` to `to`: every one that
+/// starts at or before `to` and ends at or after `from`, and perhaps one more of the grid
+/// before them, which meets nothing.
+pub open spec fn hops(env: Env, from: int, to: int, size: int, step: int, origin: int) -> Seq<
+    Span,
+> {
+    let low = (from - size - origin) / step;
+    let high = (to - origin) / step;
+    let (with_start, with_end) = hop_edges(env);
     Seq::new(
-        if high < low {
+        if to < from || high < low {
             0
         } else {
             (high - low + 1) as nat
@@ -135,13 +187,14 @@ pub open spec fn hops(at: int, size: int, step: int, origin: int) -> Seq<Span> {
             Span {
                 start: origin + (low + k) * step,
                 end: origin + (low + k) * step + size,
-                with_start: true,
-                with_end: false,
+                with_start,
+                with_end,
             },
     )
 }
 
-/// The window before or after the time of a pivot event: the pivot's end of it is in it.
+/// The window before or after the time of a pivot event: "`$proc` is the pivot; the 1-minute
+/// window starts at the `$proc` timestamp" (windowing logic), so the pivot's end of it is in it.
 pub open spec fn anchored_at(env: Env, at: int, size: int, before: bool) -> Span {
     let far = !second(env, "yaral:window_edges"@);
     if before {
@@ -163,6 +216,22 @@ pub open spec fn month_of(at: int) -> Span {
     Span { start, end, with_start: true, with_end: false }
 }
 
+/// The months that some time from `from` to `to` meets, at most `fuel` of them.
+pub open spec fn months(from: int, to: int, fuel: nat) -> Seq<Span>
+    decreases fuel,
+{
+    if fuel == 0 || to < from {
+        Seq::empty()
+    } else {
+        let m = month_of(from);
+        if from < m.end && m.end <= to {
+            seq![m] + months(m.end, to, (fuel - 1) as nat)
+        } else {
+            seq![m]
+        }
+    }
+}
+
 /// The window of `match`.
 pub open spec fn window_of(query: Query) -> Option<Window> {
     if query.matched@.len() > 0 {
@@ -170,6 +239,93 @@ pub open spec fn window_of(query: Query) -> Option<Window> {
     } else {
         None
     }
+}
+
+/// The instant that a value of a time field says: a time, the text of one, or a message of
+/// `seconds` and `nanos`.
+pub open spec fn instant_of(v: Value) -> Option<int> {
+    match v {
+        Value::Map(entries) => match (value_at(entries, "seconds"@), value_at(entries, "nanos"@)) {
+            (Value::Int(s), Value::Int(n)) => Some(nanos(s) + n),
+            (Value::Int(s), _) => Some(nanos(s)),
+            _ => None,
+        },
+        _ => time_in(v),
+    }
+}
+
+/// When a row is, as the first and last instant of it, both in it; none where it has no time,
+/// and is then in every window.
+///
+/// - A UDM event is at its time.
+/// - A detection is over its time window: "Composite rules match detections and events against a
+///   time interval rather than a single point in time. They match a composite hop window if the
+///   input detection time window overlaps with that hop window"; "`detection.time_window.
+///   start_time.seconds` to access the detection's start timestamp" (composite detection rules).
+///   Whether the ends of the detection's window are in it no page says (open
+///   `detection_edges`: they are, or they are not). A detection without a time window is at its
+///   time.
+/// - The entity graph, a data table and a stage have no time here. The graph's rows are held to
+///   the times of the events they join ([`super::events::times_fit`]); a search that windows them
+///   is the vendor's ([`super::after::is_vendors`]).
+pub open spec fn during(ctx: Ctx, var: Text, row: Source) -> Option<(int, int)> {
+    let point = match row.time {
+        Some(at) => Some((at, at)),
+        None => None,
+    };
+    match source_of(ctx, var) {
+        From::Events => point,
+        From::Detections => {
+            let record = Value::Map(row.record);
+            match (
+                instant_of(looked(record, "time_window.start_time"@)),
+                instant_of(looked(record, "time_window.end_time"@)),
+            ) {
+                (Some(from), Some(to)) => if second(ctx.base.env, "yaral:detection_edges"@) {
+                    Some((from + 1, to - 1))
+                } else {
+                    Some((from, to))
+                },
+                _ => point,
+            }
+        },
+        _ => None,
+    }
+}
+
+/// Whether a window and the instants from `from` to `to` have one in common.
+pub open spec fn meets(of: Span, from: int, to: int) -> bool {
+    let low = if of.with_start {
+        of.start
+    } else {
+        of.start + 1
+    };
+    let high = if of.with_end {
+        of.end
+    } else {
+        of.end - 1
+    };
+    from <= to && low <= high && from <= high && low <= to
+}
+
+/// When the rows of a variable are.
+pub open spec fn intervals(ctx: Ctx, var: Text, rows: Seq<Source>) -> Seq<(int, int)>
+    decreases rows.len(),
+{
+    if rows.len() == 0 {
+        Seq::empty()
+    } else {
+        let before = intervals(ctx, var, rows.drop_last());
+        match during(ctx, var, rows.last()) {
+            Some(at) => before.push(at),
+            None => before,
+        }
+    }
+}
+
+/// When the rows of every variable are.
+pub open spec fn all_intervals(ctx: Ctx) -> Seq<(int, int)> {
+    variables(ctx.query).map_values(|v: Text| intervals(ctx, v, rows_of(ctx, v))).flatten()
 }
 
 /// The times of some rows.
@@ -187,26 +343,31 @@ pub open spec fn times(rows: Seq<Source>) -> Seq<int>
     }
 }
 
-/// The times of the rows of every variable.
-pub open spec fn all_times(ctx: Ctx) -> Seq<int> {
-    variables(ctx.query).map_values(|v: Text| times(rows_of(ctx, v))).flatten()
-}
-
-/// The windows of a window of `match` for these events, each once.
+/// The windows of a window of `match` that the rows meet, each once.
 pub open spec fn spans_of(ctx: Ctx, window: Window) -> Seq<Span> {
     let env = ctx.base.env;
+    let all = all_intervals(ctx);
     match (window.kind, window.seconds) {
         (WindowKind::Tumbling, Some(s)) => {
             let size = nanos(s as int);
-            once(all_times(ctx).map_values(|at: int| block(at, size, tumbling_origin(env, size))))
+            once(
+                all.map_values(
+                    |at: (int, int)| blocks(at.0, at.1, size, tumbling_origin(env, size)),
+                ).flatten(),
+            )
         },
         // A month is the one word with no length.
-        (WindowKind::Tumbling, None) => once(all_times(ctx).map_values(|at: int| month_of(at))),
+        (WindowKind::Tumbling, None) => once(
+            all.map_values(
+                |at: (int, int)| months(at.0, at.1, ((at.1 - at.0) / day() + 2) as nat),
+            ).flatten(),
+        ),
         (WindowKind::Hop, Some(s)) => {
             let size = nanos(s as int);
             once(
-                all_times(ctx).map_values(
-                    |at: int| hops(at, size, hop_step(env, size), hop_origin(env)),
+                all.map_values(
+                    |at: (int, int)|
+                        hops(env, at.0, at.1, size, hop_step(env, size), hop_origin(env)),
                 ).flatten(),
             )
         },
@@ -232,11 +393,11 @@ pub open spec fn spans(ctx: Ctx) -> Seq<Option<Span>> {
     }
 }
 
-/// The rows that a window keeps: those without a time are in every one.
-pub open spec fn keeps(span: Option<Span>) -> spec_fn(Source) -> bool {
-    |row: Source|
-        match (span, row.time) {
-            (Some(s), Some(at)) => within(s, at),
+/// The rows of a variable that a window keeps: those that meet it, and those without a time.
+pub open spec fn keeps(ctx: Ctx, span: Option<Span>) -> spec_fn(Text, Source) -> bool {
+    |var: Text, row: Source|
+        match (span, during(ctx, var, row)) {
+            (Some(s), Some(at)) => meets(s, at.0, at.1),
             _ => true,
         }
 }
@@ -286,9 +447,15 @@ pub open spec fn from_function(query: Query, x: Text) -> bool {
             == x && sides(parts[i])[j].1.is is Call
 }
 
-/// Whether a `match` variable's zero values are filtered out.
+/// Whether a `match` variable's zero values are filtered out: "Google SecOps implicitly filters
+/// out zero values for all placeholders that are used in the `match` section", "if a placeholder
+/// is assigned to a function, queries don't", and "The `allow_zero_values` option is only
+/// available in Rules" (match syntax). Whether a search filters them no page says (open
+/// `search_zero_values`: it does not, or it does).
 pub open spec fn filters_zero(ctx: Ctx, x: Text) -> bool {
-    !ctx.base.search && !allows_zero(ctx.query) && !from_function(ctx.query, x)
+    &&& !ctx.base.search || second(ctx.base.env, "yaral:search_zero_values"@)
+    &&& ctx.base.search || !allows_zero(ctx.query)
+    &&& !from_function(ctx.query, x)
 }
 
 /// Whether no `match` variable that is filtered holds a zero value.
@@ -311,12 +478,12 @@ pub open spec fn passes_zero(ctx: Ctx, held: Held) -> bool {
 /// A text in lower case where Search ignores case: "When you run a statistical query (using
 /// `match:` and `outcome:`) with case-insensitive search enabled, string variables in the
 /// `match:` section are automatically lowercased (`strings.to_lower()`)" (known issues). That is
-/// where the search's own setting ignores case (open `search_case`), and then in all of Unicode,
-/// as `functions::letter_case` has it.
+/// where the search's own setting ignores case (open `search_case`), and the text is what the
+/// profile's row of `strings.to_lower` makes of it.
 pub open spec fn cased(base: Asked, v: Value) -> Value {
-    if search_ignores(base) {
-        match v {
-            Value::Str(s) => Value::Str(fold(Case::Simple, s)),
+    if search_ignores(base) && v is Str {
+        match defined("strings.to_lower"@) {
+            Some(Defined::Value(row)) => row_value(base.env, base.own, base.now, row, seq![v]),
             _ => v,
         }
     } else {
@@ -361,8 +528,9 @@ pub ghost struct GroupKey {
     pub values: Seq<Key>,
     /// The events of a row that no `match` or aggregate groups.
     pub rows: Map<Text, nat>,
-    /// Of a search of events, the placeholders: "A search that shows a variable or an outcome
-    /// of a repeated field has a row for each of its values" (profile, "lists").
+    /// Of a search of events, its placeholders and outcome variables: "A search that shows a
+    /// variable or an outcome of a repeated field has a row for each of its values" (profile,
+    /// "lists").
     pub held: Map<Text, Key>,
 }
 
@@ -376,17 +544,18 @@ pub ghost struct Group {
     pub members: Seq<Member>,
 }
 
-/// The events of some rows: a data table's row is none, as "an event that two rows of a data
-/// table match" is one detection.
-pub open spec fn events_picked(vars: Seq<Text>, m: Member) -> Map<Text, nat>
+/// The rows of some variables that a row of a rule without `match` is of. Whether two rows of a
+/// data table that one event meets give one detection or two, no page says (open `table_rows`:
+/// one, or one for each row of the table).
+pub open spec fn events_picked(env: Env, vars: Seq<Text>, m: Member) -> Map<Text, nat>
     decreases vars.len(),
 {
     if vars.len() == 0 {
         Map::empty()
     } else {
-        let before = events_picked(vars.drop_last(), m);
+        let before = events_picked(env, vars.drop_last(), m);
         let v = vars.last();
-        if m.picks.contains_key(v) && !is_table(v) {
+        if m.picks.contains_key(v) && (!is_table(v) || second(env, "yaral:table_rows"@)) {
             before.insert(v, m.picks[v].row)
         } else {
             before
@@ -394,12 +563,27 @@ pub open spec fn events_picked(vars: Seq<Text>, m: Member) -> Map<Text, nat>
     }
 }
 
-/// What a search of events keeps apart of the placeholders of a row.
-pub open spec fn held_keys(query: Query, held: Held) -> Map<Text, Key> {
-    Map::new(
-        placeholders(query).to_set().filter(|x: Text| held.values.contains_key(x)),
-        |x: Text| key(held.values[x]),
-    )
+/// The names that a line of `outcome` assigns, in their order.
+pub open spec fn outcome_names(lines: Seq<Line>) -> Seq<Text>
+    decreases lines.len(),
+{
+    if lines.len() == 0 {
+        Seq::empty()
+    } else {
+        let before = outcome_names(lines.drop_last());
+        match assignment(lines.last()) {
+            Some((x, _)) => before.push(x),
+            None => before,
+        }
+    }
+}
+
+/// What a search of events keeps apart of a row: the value of each placeholder and of each
+/// outcome variable there, the outcomes read on the row's copy.
+pub open spec fn held_keys(ctx: Ctx, m: Member) -> Map<Text, Key> {
+    let held = assign_all(asked_of(ctx, m), ctx.query.outcome@);
+    let names = placeholders(ctx.query) + outcome_names(ctx.query.outcome@);
+    Map::new(names.to_set().filter(|x: Text| held.contains_key(x)), |x: Text| key(held[x]))
 }
 
 /// The group that rows are in, and the values of `match` they have; none where they lack one.
@@ -407,7 +591,7 @@ pub open spec fn held_keys(query: Query, held: Held) -> Map<Text, Key> {
 /// "empty input"): one for each set of events, whatever their copies. "Aggregate searches
 /// specify the match keyword or use aggregate functions in the output" (select and unselect):
 /// a search with an aggregate and no `match` has one group. A search of events has a row for
-/// each set of events and each value of its placeholders.
+/// each set of events and each value of its placeholders and outcomes.
 pub open spec fn key_of(ctx: Ctx, span: Option<Span>, m: Member) -> Option<(GroupKey, Seq<Value>)> {
     if match_by(ctx.query).len() > 0 {
         match match_values(ctx, m) {
@@ -437,9 +621,9 @@ pub open spec fn key_of(ctx: Ctx, span: Option<Span>, m: Member) -> Option<(Grou
                 GroupKey {
                     span,
                     values: Seq::empty(),
-                    rows: events_picked(variables(ctx.query), m),
+                    rows: events_picked(ctx.base.env, variables(ctx.query), m),
                     held: if ctx.base.search {
-                        held_keys(ctx.query, m.held)
+                        held_keys(ctx, m)
                     } else {
                         Map::empty()
                     },
@@ -486,7 +670,7 @@ pub open spec fn grouped(ctx: Ctx, span: Option<Span>, members: Seq<Member>) -> 
 
 /// The groups of one window.
 pub open spec fn groups_in(ctx: Ctx, span: Option<Span>) -> Seq<Group> {
-    grouped(ctx, span, joined(ctx, keeps(span))).filter(|g: Group| has_pivot(ctx, g))
+    grouped(ctx, span, joined(ctx, keeps(ctx, span))).filter(|g: Group| has_pivot(ctx, g))
 }
 
 /// The groups that the events make. A search that aggregates without `match` has a group also
