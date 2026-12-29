@@ -1987,34 +1987,126 @@ proof fn plus_then_point(on: On, e: Expr, one: Expr, two: Expr, three: Expr)
 }
 
 // ---- The review of #5728 (review 1, F1 and F2)
-/// F1 of the review: `round(1.45,1)` is 1.5 in Splunk, where the double 1.45 is below
-/// the half, so rounding it gives 1.4. The meaning claims neither: it is a box. The
-/// double's shortest decimal is taken as given.
-proof fn round_of_a_written_half(x: Made, bits: u64)
+/// `(k * d) / d` is `k`.
+proof fn lemma_whole_part(k: int, d: int)
     requires
-        x == (Made { v: Value::Real(bits), ty: Ty::Num }),
-        opentide_semantics::json::shortest_digits(bits) == seq!['1', '4', '5'],
-        opentide_semantics::json::shortest_point(bits) == 1,
+        d > 0,
     ensures
-        super::super::calls::numbers::rounded_to(x, 1) is None,
-        super::super::calls::numbers::half_written(Value::Real(bits), 1),
+        opentide_semantics::number::down(k * d, d) == k,
 {
-    hide(super::super::calls::numbers::kept);
-    let digits = seq!['1', '4', '5'];
-    assert(digits.skip(1) =~= seq!['4', '5']);
+    vstd::arithmetic::div_mod::lemma_div_multiples_vanish(k, d);
+    assert(k * d == d * k) by (nonlinear_arith);
 }
 
-/// Past the digits that are written, or to a whole number, 1.45 is rounded, not a box.
-proof fn round_past_the_written_digits(bits: u64)
+/// R1 of the review (and F1 before it): `round(0.44999999999999996,1)` is 0.5 in
+/// Splunk, which computes in doubles. The product by 10 is the double 4.5 and 4.5 + 0.5
+/// is 5, though the exact `x` is below 0.45, so that rounding `x` exactly gives 0.4. The
+/// IEEE steps are taken as given, as Splunk's `printf("%.17g")` shows them: `x` is a
+/// double (its own nearest), the product by 10 is exactly 4.5, and the sum exactly 5.
+proof fn round_by_the_doubles_up(x: Value, n: int, d: int, n1: int, d1: int, n2: int, d2: int)
     requires
-        opentide_semantics::json::shortest_digits(bits) == seq!['1', '4', '5'],
-        opentide_semantics::json::shortest_point(bits) == 1,
+        x is Real,
+        opentide_semantics::number::fraction(x) == (n, d),
+        super::super::calls::numbers::double_of(n, d) == Some((n, d)),
+        super::super::calls::numbers::double_of(n * 10, d) == Some((n1, d1)),
+        2 * n1 == 9 * d1,
+        super::super::calls::numbers::double_of(2 * n1 + d1, 2 * d1) == Some((n2, d2)),
+        n2 == 5 * d2,
+        d2 > 0,
     ensures
-        !super::super::calls::numbers::half_written(Value::Real(bits), 2),
-        !super::super::calls::numbers::half_written(Value::Real(bits), 0),
+        super::super::calls::numbers::rounded_count(x, 1) == Some(5int),
+        super::super::calls::numbers::rounded_count(x, 1) != Some(4int),
 {
-    let digits = seq!['1', '4', '5'];
-    assert(digits.skip(1) =~= seq!['4', '5']);
+    hide(super::super::calls::numbers::double_of);
+    assert(opentide_semantics::number::ten_to(1) == 10) by {
+        reveal_with_fuel(opentide_semantics::number::ten_to, 2);
+    }
+    lemma_whole_part(5, d2);
+}
+
+/// R1 of the review: `round(0.49999999999999994)` is 1 in Splunk: 0.49999999999999994
+/// + 0.5 is the double 1, where the exact sum is below 1, so rounding exactly gives 0.
+proof fn round_by_the_doubles_to_one(x: Value, n: int, d: int, n2: int, d2: int)
+    requires
+        x is Real,
+        opentide_semantics::number::fraction(x) == (n, d),
+        super::super::calls::numbers::double_of(n, d) == Some((n, d)),
+        super::super::calls::numbers::double_of(2 * n + d, 2 * d) == Some((n2, d2)),
+        n2 == d2,
+        d2 > 0,
+    ensures
+        super::super::calls::numbers::rounded_count(x, 0) == Some(1int),
+        super::super::calls::numbers::rounded_to(Made { v: x, ty: Ty::Num }, 0) == Some(
+            Made { v: Value::Int(1), ty: Ty::Num },
+        ),
+        super::super::calls::numbers::rounded_to(Made { v: x, ty: Ty::Num }, 0) != Some(
+            Made { v: Value::Int(0), ty: Ty::Num },
+        ),
+{
+    hide(super::super::calls::numbers::double_of);
+    assert(opentide_semantics::number::ten_to(0) == 1) by {
+        reveal_with_fuel(opentide_semantics::number::ten_to, 1);
+    }
+    assert(n * 1 == n);
+    lemma_whole_part(1, d2);
+}
+
+/// R1 of the review: `round(4503599627370497)` is 4503599627370498 in Splunk: the whole
+/// number is a double, and it plus 0.5 lies halfway between two doubles, so it goes to
+/// the even one. The two steps are taken as given.
+proof fn round_by_the_doubles_to_even(n2: int, d2: int)
+    requires
+        super::super::calls::numbers::double_of(4503599627370497int, 1int) == Some(
+            (4503599627370497int, 1int),
+        ),
+        super::super::calls::numbers::double_of(9007199254740995int, 2int) == Some((n2, d2)),
+        n2 == 4503599627370498 * d2,
+        d2 > 0,
+    ensures
+        super::super::calls::numbers::rounded_to(
+            Made { v: Value::Int(4503599627370497), ty: Ty::Num },
+            0,
+        ) == Some(Made { v: Value::Int(4503599627370498), ty: Ty::Num }),
+{
+    hide(super::super::calls::numbers::double_of);
+    assert(opentide_semantics::number::ten_to(0) == 1) by {
+        reveal_with_fuel(opentide_semantics::number::ten_to, 1);
+    }
+    lemma_whole_part(4503599627370498, d2);
+}
+
+/// F1 of the review: `round(1.005,2)` is 1.00 in Splunk, not 1.01: the product by 100
+/// is the double 100.49999999999999, and that plus 0.5 is below 101.
+proof fn round_by_the_doubles_down(x: Value, n: int, d: int, n1: int, d1: int, n2: int, d2: int)
+    requires
+        x is Real,
+        opentide_semantics::number::fraction(x) == (n, d),
+        super::super::calls::numbers::double_of(n, d) == Some((n, d)),
+        super::super::calls::numbers::double_of(n * 100, d) == Some((n1, d1)),
+        super::super::calls::numbers::double_of(2 * n1 + d1, 2 * d1) == Some((n2, d2)),
+        100 * d2 <= n2 < 101 * d2,
+        d2 > 0,
+    ensures
+        super::super::calls::numbers::rounded_count(x, 2) == Some(100int),
+        super::super::calls::numbers::rounded_count(x, 2) != Some(101int),
+{
+    hide(super::super::calls::numbers::double_of);
+    assert(opentide_semantics::number::ten_to(2) == 100) by {
+        reveal_with_fuel(opentide_semantics::number::ten_to, 3);
+    }
+    assert(n2 / d2 == 100) by (nonlinear_arith)
+        requires
+            100 * d2 <= n2 < 101 * d2,
+            d2 > 0,
+    ;
+}
+
+/// What a box of `round` is: fewer than no digits, or more than 22.
+proof fn round_past_its_places(x: Made)
+    ensures
+        super::super::calls::numbers::rounded_to(x, -1) is None,
+        super::super::calls::numbers::rounded_to(x, 23) is None,
+{
 }
 
 /// `round` of two is `rounded_to`, where the place is written.
@@ -2069,7 +2161,14 @@ proof fn lemma_bit_seven()
     hide(super::super::calls::numbers::has_blank);
     lemma_unspaced_seven();
     lemma_digit('7');
-    assert(super::super::plain(Value::Str(seq![' ', '7', ' '])) == Value::Str(seq![' ', '7', ' ']));
+    let m = Made { v: Value::Str(seq![' ', '7', ' ']), ty: Ty::Field };
+    assert(super::super::plain(m.v) == m.v);
+    assert(opentide_semantics::value::one(m.v) == m.v);
+    assert(super::super::calls::numbers::bit_number(m) == Some(read_number(seq!['7'])));
+    assert(super::super::calls::numbers::bit_number(m) == Some(Some(Value::Int(7))));
+    assert(opentide_semantics::number::number(Value::Int(7)) == Some(Value::Int(7)));
+    assert(opentide_semantics::number::fraction(Value::Int(7)) == (7int, 1int));
+    assert(opentide_semantics::number::whole(Value::Int(7)) == Some(7int));
 }
 
 /// A bit function reads the number 3 as 3.
