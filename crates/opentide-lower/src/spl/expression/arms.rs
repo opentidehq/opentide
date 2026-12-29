@@ -3,13 +3,23 @@
 //!
 //! Each is a stub, `// TEMP(spl): proved by T3`, until its proof is in.
 
+#[cfg(verus_keep_ghost)]
+use super::connected::{lemma_field_known, lemma_field_made, lemma_text_known, lemma_text_made};
 use super::{Made, Val, constant, macro_box};
 #[cfg(verus_keep_ghost)]
-use super::{cut_free, made_said};
+use super::{cut_free, has, made_said, meant, refused};
 use crate::form::{Argument, Term};
 use crate::spl::Lowering;
+#[cfg(verus_keep_ghost)]
+use crate::spl::meaning;
 use crate::spl::plain::{Expr, Says};
 use crate::spl::table::{Kind, Table, whole};
+#[cfg(verus_keep_ghost)]
+use crate::told::{lemma_text_worth, worth};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
 use vstd::prelude::*;
 
 #[verus_verify]
@@ -77,8 +87,6 @@ impl Lowering<'_> {
     }
 
     /// A name in quotes.
-    // TEMP(spl): proved by T3
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         requires
             of.says matches Says::Field(_),
@@ -86,26 +94,60 @@ impl Lowering<'_> {
             made_said(*self, *table, *of, Made::Value(r)),
     )]
     pub(super) fn field_arm(&self, of: &Expr, table: &Table) -> Val {
-        let Says::Field(name) = &of.says else {
-            return self.unknown(of, table);
-        };
-        self.field(name, table)
+        match &of.says {
+            Says::Field(name) => {
+                let r = self.field(name.as_str(), table);
+                proof! {
+                    let cols = table.layout(self.elements());
+                    assert forall|on: meaning::On, w: World, at: Scope|
+                        self.fits(*table, on, w, at) && !refused(cols, *of) implies !(meant(on, *of).ty is Bool)
+                        && #[trigger] worth(w, r.term, at, meant(on, *of).v) && has(r.types, meant(on, *of).ty) by {
+                        lemma_field_made(on, *of, name@);
+                    }
+                    lemma_field_known(cols, *of, name@);
+                }
+                r
+            }
+            _ => {
+                proof! { assert(false); }
+                self.field("", table)
+            }
+        }
     }
 
     /// A text the search writes.
-    // TEMP(spl): proved by T3
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         requires
             of.says matches Says::Text(_),
         ensures
             made_said(*self, *table, *of, Made::Value(r)),
     )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "the contract names the table")
+    )]
     pub(super) fn text_arm(&self, of: &Expr, table: &Table) -> Val {
-        let Says::Text(text) = &of.says else {
-            return self.unknown(of, table);
-        };
-        Val::made(Term::text(text), Kind::Str)
+        match &of.says {
+            Says::Text(text) => {
+                let term = Term::text(text.as_str());
+                let r = Val::made(term, Kind::Str);
+                proof! {
+                    let cols = table.layout(self.elements());
+                    assert forall|on: meaning::On, w: World, at: Scope|
+                        self.fits(*table, on, w, at) && !refused(cols, *of) implies !(meant(on, *of).ty is Bool)
+                        && #[trigger] worth(w, r.term, at, meant(on, *of).v) && has(r.types, meant(on, *of).ty) by {
+                        lemma_text_made(on, *of, text@);
+                        lemma_text_worth(w, term, at, text@);
+                    }
+                    lemma_text_known(cols, *of);
+                }
+                r
+            }
+            _ => {
+                proof! { assert(false); }
+                Val::made(Term::text(""), Kind::Str)
+            }
+        }
     }
 
     /// A macro nobody gave.

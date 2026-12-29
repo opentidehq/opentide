@@ -3,7 +3,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use super::{Made, made_said, test_said, told_truth, truth};
+use super::{Made, Meant, made_said, test_said, told_truth, truth};
 #[cfg(verus_keep_ghost)]
 use crate::form::{Predicate, Value as _};
 #[cfg(verus_keep_ghost)]
@@ -11,13 +11,15 @@ use crate::made::{dressed, each_says, lemma_dressed, says};
 #[cfg(verus_keep_ghost)]
 use crate::spl::Lowering;
 #[cfg(verus_keep_ghost)]
+use crate::spl::meaning::values::Ty;
+#[cfg(verus_keep_ghost)]
 use crate::spl::meaning::values::operators::holds;
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::values::typing::refused;
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::values::{known, made as meant};
 #[cfg(verus_keep_ghost)]
-use crate::spl::meaning::{Layout, On};
+use crate::spl::meaning::{Layout, On, field, known_of};
 #[cfg(verus_keep_ghost)]
 use crate::spl::plain::{Expr, Says};
 #[cfg(verus_keep_ghost)]
@@ -30,6 +32,8 @@ use opentide_semantics::env::Scope;
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Value;
 use vstd::prelude::*;
 
 verus! {
@@ -399,13 +403,19 @@ pub(in crate::spl) proof fn lemma_test_said_at(
     }
 }
 
+/// Whether an expression is `AND`, `OR`, `XOR` or `NOT`.
+pub(in crate::spl) open spec fn is_connective(of: Expr) -> bool {
+    match of.says {
+        Says::All(_) | Says::Any(_) | Says::Xor(..) | Says::Not(_) => true,
+        _ => false,
+    }
+}
+
 /// A connective as what is made: a condition, told as `test_said` says.
 #[verifier::spinoff_prover]
 pub(in crate::spl) proof fn lemma_made_test(me: Lowering, table: Table, of: Expr, r: Predicate)
     requires
-        of.says matches Says::All(_)
-        |  | of.says matches Says::Any(_)
-        |  | of.says matches Says::Xor(..) || of.says matches Says::Not(_),
+        is_connective(of),
         test_said(me, table, of, r),
     ensures
         made_said(me, table, of, Made::Test(r)),
@@ -418,6 +428,48 @@ pub(in crate::spl) proof fn lemma_made_test(me: Lowering, table: Table, of: Expr
         assert(true_when(w, r, at, told_truth(on, of)));
         reveal(told_truth);
     }
+}
+
+/// A text the search writes: what it gives.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_text_made(on: On, of: Expr, text: Seq<char>)
+    requires
+        of.says matches Says::Text(t) && t@ == text,
+    ensures
+        meant(on, of) == (Meant { v: Value::Str(text), ty: Ty::Str }),
+{
+}
+
+/// A text the search writes: what is known of it.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_text_known(cols: Layout, of: Expr)
+    requires
+        of.says matches Says::Text(_),
+    ensures
+        known(cols, of).kind is Str,
+        !known(cols, of).list,
+{
+}
+
+/// A name in quotes: what it gives.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_field_made(on: On, of: Expr, name: Seq<char>)
+    requires
+        of.says matches Says::Field(n) && n@ == name,
+    ensures
+        meant(on, of) == (Meant { v: field(on, name), ty: Ty::Field }),
+{
+}
+
+/// A name in quotes: what is known of it.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_field_known(cols: Layout, of: Expr, name: Seq<char>)
+    requires
+        of.says matches Says::Field(n) && n@ == name,
+    ensures
+        known(cols, of).kind == known_of(cols, name).kind,
+        known(cols, of).list == known_of(cols, name).list,
+{
 }
 
 } // verus!
