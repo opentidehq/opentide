@@ -379,3 +379,38 @@ fn quotes(raw: &str) -> usize {
 fn stands_at(text: &str, from: usize, says: &str) -> bool {
     text.get(from..from.saturating_add(says.len())) == Some(says)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{ecs_is_text, quotes, stands_at};
+
+    /// What `quotes` is taken to say of a string's opening.
+    #[test]
+    fn a_string_opens_with_one_quote_or_three() {
+        assert_eq!(quotes("\"s:foo\""), 1);
+        assert_eq!(quotes("\"\"\"s:foo\"\"\""), 3);
+        assert_eq!(quotes(""), 1);
+    }
+
+    /// What `stands_at` is taken to say of the query's text.
+    #[test]
+    fn a_string_stands_where_the_query_has_its_text() {
+        assert!(stands_at("abc def", 4, "def"));
+        assert!(!stands_at("abc def", 4, "dex"));
+        assert!(!stands_at("abc def", 5, "def"));
+        assert!(!stands_at("abc", 4, "d"));
+        // Not at the edge of a character, and past the end: no answer, no panic.
+        assert!(!stands_at("é", 1, "x"));
+        assert!(!stands_at("abc", usize::MAX, "abc"));
+    }
+
+    /// What `ecs_is_text` is taken to say of a name: `text` and `match_only_text`
+    /// fields of ECS are read as words, the others are not.
+    #[test]
+    fn ecs_reads_a_text_field_as_words_and_a_keyword_field_as_one_text() {
+        assert!(ecs_is_text("message"));
+        assert!(!ecs_is_text("event.action"));
+        assert!(!ecs_is_text("process.pid"));
+        assert!(!ecs_is_text("no.such.field"));
+    }
+}
