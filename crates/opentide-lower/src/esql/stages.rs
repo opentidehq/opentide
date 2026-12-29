@@ -3611,6 +3611,35 @@ proof fn case_may_empty(t: Told, cols: Columns, rows: Table, gives: Seq<Field>, 
     assert(maybe_over_constant(t, gives));
 }
 
+/// Beside an aggregate that may empty it, a `STATS` without `BY` may have no
+/// row, and may have all of them.
+proof fn case_may_be_empty(t: Told, cols: Columns, rows: Table, gives: Seq<Field>)
+    requires
+        gives.len() == 1,
+        may_empty(t, gives[0].value),
+        !over_constant(t, gives),
+    ensures
+        stats_groups(
+            t,
+            cols,
+            rows,
+            Seq::empty(),
+            gives,
+            seq![Group { values: Seq::empty(), rows: Seq::empty() }],
+        ),
+        stats_groups(
+            t,
+            cols,
+            rows,
+            Seq::empty(),
+            gives,
+            seq![Group { values: Seq::empty(), rows: Seq::new(rows.len(), |i: int| i) }],
+        ),
+{
+    assert(within(gives[0].value, gives[0].value));
+    assert(maybe_over_constant(t, gives));
+}
+
 /// An aggregate of a field, or of a null as it is written, empties nothing.
 proof fn case_nothing_empties(t: Told, of: Expr, c: Call)
     requires
@@ -3707,19 +3736,14 @@ proof fn case_sum_past_long(values: Seq<Value>)
 {
 }
 
-/// The greatest `long` is a sum; one more is null.
-proof fn case_sum_at_long()
+/// The greatest `long` is a sum (one more is null: [`case_sum_past_long`]).
+proof fn case_sum_at_long(values: Seq<Value>)
+    requires
+        values.len() > 0,
+        total(values) == Value::Int(0x7fff_ffff_ffff_ffff),
     ensures
-        sum_of(seq![Value::Int(0x7fff_ffff_ffff_ffff)], true) == Value::Int(0x7fff_ffff_ffff_ffff),
-        sum_of(seq![Value::Int(0x7fff_ffff_ffff_ffff), Value::Int(1)], true) is Missing,
+        sum_of(values, true) == Value::Int(0x7fff_ffff_ffff_ffff),
 {
-    reveal_with_fuel(opentide_semantics::aggregate::sum, 3);
-    let one = seq![Value::Int(0x7fff_ffff_ffff_ffff)];
-    let two = seq![Value::Int(0x7fff_ffff_ffff_ffff), Value::Int(1)];
-    assert(one.drop_last() =~= Seq::<Value>::empty());
-    assert(two.drop_last() =~= one);
-    assert(opentide_semantics::aggregate::sort_of(one) is Ints);
-    assert(opentide_semantics::aggregate::sort_of(two) is Ints);
 }
 
 /// `SUM` of the greatest `long`, 1 and -1 may be null: a partial sum passes it.
