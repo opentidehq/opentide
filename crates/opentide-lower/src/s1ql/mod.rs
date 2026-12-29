@@ -339,6 +339,36 @@ mod tests {
         }
     }
 
+    /// An `or` that chooses a value is no connective; one of predicates is, wherever it stands.
+    #[test]
+    fn an_or_that_chooses_a_value_is_no_connective() {
+        for (query, connective) in [
+            // A filter's `or` over what is no predicate is a connective.
+            ("a = 1 or b", Some("a = 1 or b")),
+            ("a or b", Some("a or b")),
+            // Where a value is asked, it chooses one.
+            ("x = (a or b)", None),
+            ("x = (a = 1 or b)", None),
+            ("x = (-a or b = 1)", None),
+            ("f(a or b) = 1", None),
+            // Where a value is asked, and every part holds or not, it is one.
+            ("x = (a = 1 or b = 2)", Some("a = 1 or b = 2")),
+            (
+                "x = (a = 1 or (b = 2 and c = 3))",
+                Some("a = 1 or (b = 2 and c = 3)"),
+            ),
+            ("x = (!a or b = 1)", Some("!a or b = 1")),
+            ("x = (not a or b = 1)", Some("not a or b = 1")),
+            ("x = ($\"a\" or b = 1)", Some("$\"a\" or b = 1")),
+            // An `and` is one wherever it stands.
+            ("x = (a and b)", Some("a and b")),
+            ("x = (a = 1 and b)", Some("a = 1 and b")),
+        ] {
+            let says = connective.map(|at| format!("the draft does not keep `{at}`"));
+            assert_eq!(lost(query), says, "{query}");
+        }
+    }
+
     /// The module keeps every connective of the query: a chain of one is one,
     /// whatever its parentheses, and two are two.
     #[test]
