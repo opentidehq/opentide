@@ -41,6 +41,9 @@ use opentide_semantics::text::{decimal, joined, read_number, split};
 use opentide_semantics::value::{Text, Value, listed, one};
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+mod checks;
+pub mod known;
 pub mod operators;
 pub mod typing;
 
@@ -510,7 +513,7 @@ pub(in crate::spl) open spec fn settled(cols: Layout, of: plain::Expr, made: Mad
 #[verifier::spinoff_prover]
 #[verifier::rlimit(30)]
 pub(in crate::spl) open spec fn made(on: On, of: plain::Expr) -> Made
-    decreases of,
+    decreases of, 2nat,
 {
     match of.says {
         plain::Says::All(parts) => decided(
@@ -526,19 +529,8 @@ pub(in crate::spl) open spec fn made(on: On, of: plain::Expr) -> Made
             v: compared(sign, made(on, *a), made(on, *b)),
             ty: Ty::Bool,
         },
-        plain::Says::Among(x, items) => Made {
-            v: among(
-                made(on, *x),
-                Seq::new(
-                    items@.len(),
-                    |i: int|
-                        if 0 <= i < items@.len() {
-                            made(on, items@[i])
-                        } else {
-                            nothing()
-                        },
-                ),
-            ),
+        plain::Says::Among(x, _) => Made {
+            v: among(made(on, *x), parts_made(on, of)),
             ty: Ty::Bool,
         },
         plain::Says::AmongMacro(x, called) => boxed(
@@ -575,45 +567,7 @@ pub(in crate::spl) open spec fn made(on: On, of: plain::Expr) -> Made
         plain::Says::Minus(a) => negated(made(on, *a)),
         // Splunk: `+lower(n)` is the text itself, `+l` the list.
         plain::Says::Plus(a) => made(on, *a),
-        plain::Says::Call(name, parts) => settled(
-            on.cols,
-            of,
-            if name@ == "mvfilter"@ && parts@.len() == 1 && one_field(parts@[0]) is Some {
-                let list = one_field(parts@[0])->0;
-                let kept = values_of(on, list).filter(
-                    |x: Value| holds(made(inside(on, list, as_splunk_has(x)), parts@[0])),
-                );
-                Made { v: gathered(kept), ty: Ty::Field }
-            } else if name@ == "mvmap"@ && parts@.len() == 2 && named(parts@[0]) is Some {
-                let list = named(parts@[0])->0;
-                let items = values_of(on, list);
-                let answers = Seq::new(
-                    items.len(),
-                    |i: int|
-                        if 0 <= i < items.len() && parts@.len() == 2 {
-                            made(inside(on, list, as_splunk_has(items[i])), parts@[1])
-                        } else {
-                            nothing()
-                        },
-                );
-                Made { v: gathered(flattened(answers)), ty: first_type(answers) }
-            } else {
-                call_made(
-                    on,
-                    name@,
-                    Seq::new(
-                        parts@.len(),
-                        |i: int|
-                            if 0 <= i < parts@.len() {
-                                made(on, parts@[i])
-                            } else {
-                                nothing()
-                            },
-                    ),
-                    parts@,
-                )
-            },
-        ),
+        plain::Says::Call(..) => settled(on.cols, of, call_of(on, of)),
         plain::Says::Name(name) => name_made(on, name@),
         plain::Says::Field(name) => Made { v: field(on, name@), ty: Ty::Field },
         // A number too large for a double is nothing.
@@ -627,6 +581,81 @@ pub(in crate::spl) open spec fn made(on: On, of: plain::Expr) -> Made
         plain::Says::Text(text) => Made { v: Value::Str(text@), ty: Ty::Str },
         plain::Says::Macro(called) => boxed(on, macro_name(called), macro_args(on, called), false),
         plain::Says::Unread(name, parts) => unread_box(on, name@, parts@),
+    }
+}
+
+/// What a call gives, before [`settled`]: `mvfilter` and `mvmap` look into a list,
+/// every other function is given the values of its arguments.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
+pub(in crate::spl) open spec fn call_of(on: On, of: plain::Expr) -> Made
+    decreases of, 1nat,
+{
+    match of.says {
+        plain::Says::Call(name, parts) => {
+            if name@ == "mvfilter"@ && parts@.len() == 1 && one_field(parts@[0]) is Some {
+                let list = one_field(parts@[0])->0;
+                let kept = values_of(on, list).filter(
+                    |x: Value| holds(made(inside(on, list, as_splunk_has(x)), parts@[0])),
+                );
+                Made { v: gathered(kept), ty: Ty::Field }
+            } else if name@ == "mvmap"@ && parts@.len() == 2 && named(parts@[0]) is Some {
+                let list = named(parts@[0])->0;
+                let answers = mapped(on, of, list);
+                Made { v: gathered(flattened(answers)), ty: first_type(answers) }
+            } else {
+                call_made(on, name@, parts_made(on, of), parts@)
+            }
+        },
+        _ => nothing(),
+    }
+}
+
+/// What the body of `mvmap` gives for each value of the list it goes through.
+pub(in crate::spl) open spec fn mapped(on: On, of: plain::Expr, list: Text) -> Seq<Made>
+    decreases of, 0nat,
+{
+    match of.says {
+        plain::Says::Call(_, parts) => {
+            let items = values_of(on, list);
+            Seq::new(
+                items.len(),
+                |i: int|
+                    if 0 <= i < items.len() && parts@.len() == 2 {
+                        made(inside(on, list, as_splunk_has(items[i])), parts@[1])
+                    } else {
+                        nothing()
+                    },
+            )
+        },
+        _ => Seq::empty(),
+    }
+}
+
+/// What the parts of a call, or the values of `IN`, give, one after the other.
+pub(in crate::spl) open spec fn parts_made(on: On, of: plain::Expr) -> Seq<Made>
+    decreases of, 0nat,
+{
+    match of.says {
+        plain::Says::Call(_, parts) => Seq::new(
+            parts@.len(),
+            |i: int|
+                if 0 <= i < parts@.len() {
+                    made(on, parts@[i])
+                } else {
+                    nothing()
+                },
+        ),
+        plain::Says::Among(_, items) => Seq::new(
+            items@.len(),
+            |i: int|
+                if 0 <= i < items@.len() {
+                    made(on, items@[i])
+                } else {
+                    nothing()
+                },
+        ),
+        _ => Seq::empty(),
     }
 }
 

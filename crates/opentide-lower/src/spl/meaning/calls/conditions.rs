@@ -154,7 +154,9 @@ pub open spec fn matched(of: Made, pattern: Text) -> Option<Made> {
 }
 
 /// The pieces of `like`'s pattern: `%` is any run, `_` one character, and every other
-/// character, a backslash too, is itself.
+/// character, a backslash too, is itself. Splunk: `like("a_b","a\_b")` and
+/// `like("a%b","a\%b")` are false, `like("aéc","a_c")` and `like("a\nc","a_c")` true.
+/// So no pattern of `like` is left to a box.
 pub open spec fn like_pieces(pattern: Text) -> Seq<Piece> {
     pattern.map_values(
         |c: char|
@@ -287,6 +289,12 @@ pub open spec fn is_value(x: Made, v: Made) -> Option<bool> {
 
 /// `in(x, v, ...)`: true where `x` is one of the values, undecided where it is none of
 /// them and one comparison is undecided, else false.
+///
+/// Where a list is tested it answers as `x IN (v, ...)` does
+/// ([`among`](super::super::values::operators::among)). Splunk, with `l` of b, a, b and
+/// `m` of 1, 2, 3: `in(l,"b")` and `l IN ("b")` are true, `in(m,1)` and `m IN (1)` false,
+/// `in(m,"1")` and `m IN ("1")` true, `in(l,l)` and `l IN (l)` true, `in(1,m)` and
+/// `1 IN (m)` false, `in(l,"x",gone)` and `l IN ("x",gone)` undecided.
 pub(in crate::spl) open spec fn one_of(x: Made, values: Seq<Made>) -> Made {
     if exists|i: int| 0 <= i < values.len() && is_value(x, #[trigger] values[i]) == Some(true) {
         outcome(true)
