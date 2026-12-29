@@ -960,10 +960,11 @@ proof fn lemma_other_test(q: Asked, of: Expr)
     reveal(meaning::one_test);
 }
 
-/// An `IN` waits: a part that is one is no part with none that waits.
+/// An `IN` and a comparison wait: a part that is one is no part with none that
+/// waits.
 pub(super) proof fn lemma_in_waits(of: Expr)
     requires
-        of.says is In,
+        of.says is In || of.says is Compare,
     ensures
         !proved(of),
 {
@@ -2985,6 +2986,81 @@ proof fn lemma_and_constant(q: Asked, of: Expr, parts: Seq<Expr>)
     }
 }
 
+/// What the lowering reads of the part at `i`.
+#[verifier::spinoff_prover]
+proof fn lemma_part_truths_at(q: Asked, of: Expr, and: bool, choosing: bool, i: int)
+    requires
+        0 <= i < super::fits::parts_of(of).len(),
+    ensures
+        part_truths(q, of, and, choosing)[i] == part_truth(q, of, i, and, choosing),
+{
+}
+
+/// What the part at `i` holds.
+#[verifier::spinoff_prover]
+proof fn lemma_held_truths_at(q: Asked, parts: Seq<Expr>, i: int)
+    requires
+        0 <= i < parts.len(),
+    ensures
+        held_truths(q, parts)[i] == meaning::holds(q, parts[i]),
+{
+}
+
+/// What a part of an `OR` that is no one of several and no `IN` of a casing is
+/// to it in a `WHERE`: what it is there, or `false` where it is null.
+#[verifier::spinoff_prover]
+proof fn lemma_or_part_filtered(q: Asked, of: Expr, parts: Seq<Expr>, i: int)
+    requires
+        of.says matches Says::Any(list) && list@ == parts,
+        0 <= i < parts.len(),
+        !meaning::one_of_several(parts, i),
+        !meaning::one_of_several_others(q, parts, i),
+        !meaning::lone_in(parts[i]),
+    ensures
+        meaning::filtered_any_part(q, of, i) == if meaning::null_for_all(q, parts[i]) {
+            Truth::False
+        } else {
+            meaning::filtered(q, parts[i])
+        },
+{
+}
+
+/// What the lowering reads of each part of an `OR` that is worked out, in a
+/// `WHERE`: what the part holds, or `false` where it is null.
+#[verifier::spinoff_prover]
+proof fn lemma_or_parts_constant(q: Asked, of: Expr, parts: Seq<Expr>)
+    requires
+        of.says matches Says::Any(list) && list@ == parts,
+        proved(of),
+        meaning::row_free(of),
+    ensures
+        forall|i: int|
+            0 <= i < parts.len() ==> #[trigger] part_truths(q, of, false, true)[i]
+                == if meaning::null_for_all(q, parts[i]) {
+                Truth::False
+            } else {
+                held_truths(q, parts)[i]
+            },
+{
+    hide(meaning::value);
+    assert(super::fits::parts_of(of) == parts);
+    lemma_constant_parts(q, of, parts);
+    assert forall|i: int| 0 <= i < parts.len() implies #[trigger] part_truths(q, of, false, true)[i]
+        == if meaning::null_for_all(q, parts[i]) {
+        Truth::False
+    } else {
+        held_truths(q, parts)[i]
+    } by {
+        assert(meaning::filtered(q, parts[i]) == meaning::holds(q, parts[i]));
+        lemma_proved_part(of, parts, i);
+        lemma_plain_part(q, parts, i);
+        lemma_or_part_filtered(q, of, parts, i);
+        lemma_part_truths_at(q, of, false, true, i);
+        lemma_held_truths_at(q, parts, i);
+        assert(part_truth(q, of, i, false, true) == meaning::filtered_any_part(q, of, i));
+    }
+}
+
 /// The same of an `OR`.
 #[verifier::spinoff_prover]
 proof fn lemma_or_constant(q: Asked, of: Expr, parts: Seq<Expr>)
@@ -3006,18 +3082,7 @@ proof fn lemma_or_constant(q: Asked, of: Expr, parts: Seq<Expr>)
     let n = parts.len();
     let hs = held_truths(q, parts);
     let ts = part_truths(q, of, false, true);
-    assert forall|i: int| 0 <= i < n implies #[trigger] ts[i] == if meaning::null_for_all(
-        q,
-        parts[i],
-    ) {
-        Truth::False
-    } else {
-        hs[i]
-    } by {
-        lemma_plain_part(q, parts, i);
-        assert(ts[i] == meaning::filtered_any_part(q, of, i));
-        assert(meaning::filtered(q, parts[i]) == meaning::holds(q, parts[i]));
-    }
+    lemma_or_parts_constant(q, of, parts);
     if exists|i: int|
         0 <= i < parts.len() && super::fits::seen_null(q.text, q.cols, #[trigger] parts[i]) {
         let u = choose|i: int|

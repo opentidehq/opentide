@@ -881,7 +881,8 @@ impl Lower<'_> {
     }
 
     /// A part of an `AND`, `OR` or `NOT`: a condition, and an `IN` of a casing
-    /// that says one text twice is the box [`Self::open_in`].
+    /// that says one text twice (or one compared with `true`) is the box
+    /// [`Self::open_in`].
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
@@ -890,7 +891,7 @@ impl Lower<'_> {
     )]
     #[expect(clippy::collapsible_if, reason = "the form the proof reads")]
     fn part(&mut self, expr: &Expr, stands: Stands) -> Predicate {
-        if matches!(expr.says, Says::In(..)) && !stands.several {
+        if matches!(expr.says, Says::In(..) | Says::Compare(..)) && !stands.several {
             if let Some(of) = self.open_in(expr, stands) {
                 proof! { lemma_in_waits(*expr); }
                 return of;
@@ -899,12 +900,15 @@ impl Lower<'_> {
         self.condition(expr, stands)
     }
 
-    /// An `IN` or `NOT IN` of a casing that says one text twice or more, where it
-    /// stands under `AND`, `OR` or `NOT`. The engine may take away what stands
-    /// around it and make `==` of it (`CombineDisjunctions.java`), which ignores
-    /// the case of ASCII, or compute it, and the module does not follow which: it
-    /// asks the engine `"IN in any case"` of the value the casing is of and the
-    /// text (`open_in` of `meaning`). `None` where it is not one.
+    /// An `IN` or `NOT IN` of a casing that says one text twice or more, or one
+    /// compared with `true` or `false` by `==` or `!=` (the `IN` or its `NOT`:
+    /// `BooleanFunctionEqualsElimination.java`), where it stands under `AND`, `OR`
+    /// or `NOT`. The engine may take away what stands around it and make `==` of
+    /// it (`CombineDisjunctions.java`), which ignores the case of ASCII, or
+    /// compute it, and the module does not follow which: it asks the engine `"IN
+    /// in any case"`, or `"NOT IN in any case"` for a `NOT IN`, of the value the
+    /// casing is of and the text (`open_in` of `meaning`). `None` where it is not
+    /// one.
     // unproved(pending #5242)
     #[verus_verify(external_body)]
     #[verus_spec(r =>
@@ -912,7 +916,19 @@ impl Lower<'_> {
             keeps(*old(self), *final(self)),
     )]
     fn open_in(&mut self, expr: &Expr, stands: Stands) -> Option<Predicate> {
-        let Says::In(left, negated, values) = &expr.says else {
+        let (inner, negated) = match &expr.says {
+            Says::In(..) => (expr, false),
+            Says::Compare(operator @ (Compare::Eq | Compare::Ne), left, right) => {
+                let (inner, said) = match (&left.says, &right.says) {
+                    (Says::In(..), Says::Bool(said)) => (&**left, *said),
+                    (Says::Bool(said), Says::In(..)) => (&**right, *said),
+                    _ => return None,
+                };
+                (inner, matches!(operator, Compare::Eq) != said)
+            }
+            _ => return None,
+        };
+        let Says::In(left, is_not, values) = &inner.says else {
             return None;
         };
         if values.len() < 2 {
@@ -925,8 +941,13 @@ impl Lower<'_> {
         }
         let read = self.value(read, stands);
         let args = vec![Argument::Of(read.term), Argument::Of(Term::text(&texts[0]))];
-        let of = Predicate::truth(Term::boxed(pure_of("IN in any case", args)));
-        let of = negated_if(*negated, of);
+        let is_not = *is_not != negated;
+        let name = if is_not {
+            "NOT IN in any case"
+        } else {
+            "IN in any case"
+        };
+        let of = Predicate::truth(Term::boxed(pure_of(name, args)));
         Some(of.at(self.s.place(expr.at), self.s.via()))
     }
 
