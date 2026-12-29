@@ -15442,5 +15442,72 @@
   "ids": [
    "a"
   ]
+ },
+ {
+  "name": "pow takes the base first and the exponent second",
+  "query": "rule r {\n  events:\n    math.pow($e.network.sent_bytes, 3) = 8\n  condition:\n    $e\n}",
+  "covers": [
+   "function::math.pow"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "network.sent_bytes": 2
+    }
+   },
+   {
+    "fields": {
+     "network.sent_bytes": 3
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "pow of a base whose square is past the whole numbers is a float",
+  "query": "rule r {\n  events:\n    math.pow($e.network.sent_bytes, 2) > 1\n  condition:\n    $e\n}",
+  "covers": [
+   "function::math.pow"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "network.sent_bytes": 3037000500
+    }
+   },
+   {
+    "fields": {
+     "network.sent_bytes": 1
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "pow of a negative base by a fraction is 0",
+  "query": "rule r {\n  events:\n    $e.metadata.id != \"\"\n    math.pow(0-8, 0.5) = 0\n  condition:\n    $e\n}",
+  "covers": [
+   "function::math.pow"
+  ],
+  "says": "hand",
+  "source": "By hand: no page says what a power that is not a number is; the row gives 0, as for a function with no value.",
+  "events": [
+   {
+    "fields": {
+     "metadata.id": "x"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
  }
 ]

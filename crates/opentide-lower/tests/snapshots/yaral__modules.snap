@@ -2362,3 +2362,31 @@ rule r {
     $e
 }
 {"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,62],"input":{"at":[0,84],"input":{"at":[0,84],"name":"events","node":"source"},"node":"map","set":[["$values.about.labels[\"k\"]",{"args":[{"args":[{"at":[37,57],"field":"about"},{"args":[],"call":"list"}],"at":[37,57],"call":"coalesce"}],"as":"$value","at":[37,57],"call":"list_map","do":{"args":[{"args":[{"args":[{"args":[{"args":[{"at":[37,57],"element":"$value"},{"const":"labels"}],"at":[37,57],"call":"get"}],"as":"$label","at":[37,57],"call":"list_filter","where":{"at":[37,57],"missing":false,"op":"eq","test":{"args":[{"element":"$label"},{"const":"key"}],"at":[37,57],"call":"get"},"values":[{"const":"k"}]}},{"const":"value"}],"at":[37,57],"call":"get"},{"const":0}],"at":[37,57],"call":"get"},{"const":""}],"at":[37,57],"call":"coalesce"}}]]},"node":"filter","where":{"at":[23,62],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[37,57],"field":"$values.about.labels[\"k\"]"}],"at":[23,58],"call":"size"},{"at":[23,58],"const":0}],"at":[23,58],"call":"coalesce"},"values":[{"at":[61,62],"const":2}]}}},"profile":"yaral/1"}
+
+## pow takes the base first and the exponent second
+rule r {
+  events:
+    math.pow($e.network.sent_bytes, 3) = 8
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,61],"input":{"at":[0,83],"input":{"at":[0,83],"name":"events","node":"source"},"node":"map","set":[["network.sent_bytes",{"args":[{"at":[32,53],"field":"network.sent_bytes"},{"const":0}],"at":[32,53],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,61],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[32,53],"field":"network.sent_bytes"}],"call":"cast","to":"real"},{"args":[{"at":[55,56],"const":3}],"call":"cast","to":"real"}],"call":"pow"},{"const":0}],"at":[23,57],"call":"coalesce"},"values":[{"at":[60,61],"const":8}]}}},"profile":"yaral/1"}
+
+## pow of a base whose square is past the whole numbers is a float
+rule r {
+  events:
+    math.pow($e.network.sent_bytes, 2) > 1
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,61],"input":{"at":[0,83],"input":{"at":[0,83],"name":"events","node":"source"},"node":"map","set":[["network.sent_bytes",{"args":[{"at":[32,53],"field":"network.sent_bytes"},{"const":0}],"at":[32,53],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,61],"missing":false,"op":"gt","test":{"args":[{"args":[{"args":[{"at":[32,53],"field":"network.sent_bytes"}],"call":"cast","to":"real"},{"args":[{"at":[55,56],"const":2}],"call":"cast","to":"real"}],"call":"pow"},{"const":0}],"at":[23,57],"call":"coalesce"},"values":[{"at":[60,61],"const":1}]}}},"profile":"yaral/1"}
+
+## pow of a negative base by a fraction is 0
+rule r {
+  events:
+    $e.metadata.id != ""
+    math.pow(0-8, 0.5) = 0
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[48,70],"input":{"at":[23,43],"input":{"at":[0,92],"name":"events","node":"source"},"node":"filter","where":{"at":[23,43],"missing":true,"negated":true,"op":"eq","test":{"at":[23,37],"field":"$id"},"values":[{"at":[41,43],"const":""}]}},"node":"filter","where":{"at":[48,70],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"args":[{"at":[57,58],"const":0},{"at":[59,60],"const":8}],"at":[57,60],"call":"subtract"}],"call":"cast","to":"real"},{"args":[{"at":[62,65],"const":0.5,"type":"real"}],"call":"cast","to":"real"}],"call":"pow"},{"const":0}],"at":[48,66],"call":"coalesce"},"values":[{"at":[69,70],"const":0}]}}},"profile":"yaral/1"}

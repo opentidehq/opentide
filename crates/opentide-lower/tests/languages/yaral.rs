@@ -1619,3 +1619,76 @@ fn unselect_of_many_keys_names_each_column_once() {
     let dropped = module["plans"]["main"]["drop"].as_array().unwrap();
     assert_eq!(dropped.len(), 51, "{dropped:?}");
 }
+
+/// The calls of `coalesce` in a module whose first argument has the column
+/// `field`, or a cast of it, with the second argument.
+fn coalesced<'m>(of: &'m Value, field: &str) -> Vec<&'m Value> {
+    having(of, "call")
+        .into_iter()
+        .filter(|o| o["call"] == "coalesce")
+        .filter(|o| {
+            let first = &o["args"][0];
+            first["field"] == field || first["args"][0]["field"] == field
+        })
+        .map(|o| &o["args"][1])
+        .collect()
+}
+
+/// An event that a detection may have none of reads its id and its time in whole
+/// seconds as their zero values where its rows are above the join, and as they
+/// are where the join tests them: there the row of the other side is there.
+#[test]
+fn the_id_and_time_of_an_absent_event_have_zero_values_only_above_the_join() {
+    let above = module_of(
+        "rule r { events: $x = $a.principal.hostname $x = $c.principal.hostname \
+         match: $x by 5m outcome: $o = max($c.metadata.event_timestamp.seconds) \
+         condition: $a and !$c }",
+    );
+    let zeros = coalesced(&above, "c.$time");
+    assert_eq!(zeros.len(), 1, "{above}");
+    assert_eq!(zeros[0]["const"], 0, "{above}");
+    for join in [
+        "$a.metadata.id != $c.metadata.id",
+        "$a.metadata.event_timestamp.seconds > $c.metadata.event_timestamp.seconds",
+    ] {
+        let module = module_of(&format!(
+            "rule r {{ events: $x = $a.principal.hostname $x = $c.principal.hostname {join} \
+             match: $x by 5m condition: $a and !$c }}"
+        ));
+        for column in ["a.$id", "c.$id", "a.$time", "c.$time"] {
+            assert_eq!(coalesced(&module, column).len(), 0, "{join}: {module}");
+        }
+    }
+}
+
+/// A list that a function of arrays takes counts as a level of the ten that are
+/// lowered, as any other argument does.
+#[test]
+fn the_lists_of_a_function_of_arrays_count_as_levels() {
+    let nested = |levels: usize| {
+        format!(
+            "arrays.length({}[1]{}) = 1",
+            "arrays.concat(".repeat(levels),
+            ", [2])".repeat(levels)
+        )
+    };
+    assert_eq!(boxes(&module_of(&nested(3))), [""; 0]);
+    let module = module_of(&nested(12));
+    // The three calls past the tenth level are boxes, each of its own text.
+    assert_eq!(boxes(&module), ["yaral"; 3], "{module}");
+}
+
+/// A placeholder alone in a condition says that a group has a value for it: the
+/// count of its values is more than none.
+#[test]
+fn a_placeholder_alone_in_a_condition_has_a_value_in_the_group() {
+    let module =
+        module_of("rule r { events: $p = $e.principal.hostname match: $p over 5m condition: $p }");
+    let counts: Vec<&Map<String, Value>> = having(&module, "op")
+        .into_iter()
+        .filter(|test| test["test"]["field"] == "$count.p")
+        .collect();
+    assert_eq!(counts.len(), 1, "{module}");
+    assert_eq!(counts[0]["op"], "gt", "{module}");
+    assert_eq!(counts[0]["values"][0]["const"], 0, "{module}");
+}
