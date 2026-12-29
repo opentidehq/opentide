@@ -32,8 +32,8 @@ use super::fits::{said_of, steady_under};
 use super::like_proof::{
     asks_a_value, each_ascii, every_of, in_the_case_of, lemma_every_none, lemma_filter_push,
     lemma_like_cased_one, lemma_like_present_all, lemma_like_proved, lemma_like_tested_all,
-    lemma_plain_push, lemma_read_as, lemma_stars_push, plain_like, plain_text, read_as, regex_all,
-    special, stars_only, views,
+    lemma_plain_push, lemma_read_as, lemma_stars_push, like_ready, plain_like, plain_text, read_as,
+    regex_all, special, stars_only, views,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
@@ -473,7 +473,7 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            (expr.says == Says::Like(*like)) && proved(*expr)
+            (expr.says == Says::Like(*like)) && like_ready(*expr)
                 ==> truth_of(*old(self), r, *expr, Stands { under_not, ..stands }),
     )]
     #[expect(clippy::manual_let_else, reason = "Verus reads no `let … else`")]
@@ -487,7 +487,7 @@ impl Lower<'_> {
         proof_decl! {
             let ghost before = *self;
             let ghost whole = Stands { under_not, ..stands };
-            let ghost mine = expr.says == Says::Like(*like) && proved(*expr);
+            let ghost mine = expr.says == Says::Like(*like) && like_ready(*expr);
         }
         let patterns = self.strings(like.patterns.as_slice());
         proof! {
@@ -646,7 +646,7 @@ impl Lower<'_> {
         ensures
             keeps(*old(self), *final(self)),
             r is Some ==> meaning::is_casing(*like.of),
-            (expr.says == Says::Like(*like) && proved(*expr)) ==> (r matches Some(p)
+            (expr.says == Says::Like(*like) && like_ready(*expr)) ==> (r matches Some(p)
                 ==> truth_of(*old(self), p, *expr, Stands { under_not, ..stands })),
             r is None && meaning::is_casing(*like.of) && plain_like(*like)
                 ==> stands.several && !under_not,
@@ -667,7 +667,7 @@ impl Lower<'_> {
         proof_decl! {
             let ghost before = *self;
             let ghost whole = Stands { under_not, ..stands };
-            let ghost mine = expr.says == Says::Like(*like) && proved(*expr);
+            let ghost mine = expr.says == Says::Like(*like) && like_ready(*expr);
         }
         let _ = expr;
         let patterns = match patterns {

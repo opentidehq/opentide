@@ -898,6 +898,7 @@ pub(super) open spec fn steady(q: Asked, stands: Stands, of: Expr) -> bool {
                 &&& stands.several && (e.says is In || e.says is Like) && meaning::cased_test(
                     e,
                 ) is Some ==> meaning::computed_equals(q, e) == meaning::holds(q, e)
+                &&& stands.several && e.says is Like ==> meaning::cased_test(e) is Some
             },
     )
 }

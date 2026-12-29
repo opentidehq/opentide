@@ -256,22 +256,58 @@ pub(super) open spec fn agrees_like(q: Asked, of: Expr) -> bool {
     }
 }
 
-/// Whether a `LIKE` waits: the engine is asked of a casing that has patterns
-/// beyond one plain text, of patterns that are no texts, and of a regular
-/// expression that its automaton does not tell.
-pub(super) open spec fn like_waits(l: Like) -> bool {
-    (meaning::is_casing(*l.of) && !plain_like(l)) || !meaning::patterns_read(l) || (l.is_regex
-        && exists|i: int|
+/// Whether the engine is asked of a `LIKE`, of patterns that are no texts and of
+/// a regular expression that its automaton does not tell.
+pub(super) open spec fn like_open(l: Like) -> bool {
+    !meaning::patterns_read(l) || (l.is_regex && exists|i: int|
         0 <= i < l.patterns@.len() && regex_all(
-            meaning::text_literal(#[trigger] l.patterns@[i])->0,
-        ) is None)
+        meaning::text_literal(#[trigger] l.patterns@[i])->0,
+    ) is None)
+}
+
+/// What the connectives of `condition` read as more than a value, which their
+/// proofs leave out of a `LIKE` for now: it reads nothing of the row, a pattern
+/// matches every text, or a pattern spells one text (`meaning::facts` makes `==`
+/// of that, as `x == "a"`).
+pub(super) open spec fn like_edge(l: Like) -> bool {
+    meaning::row_free(*l.of) || exists|i: int|
+        0 <= i < l.patterns@.len() && (meaning::matches_all(
+            #[trigger] meaning::pattern_texts(l)[i],
+            l.is_regex,
+        ) || meaning::only_text(meaning::pattern_texts(l)[i], l.is_regex) is Some)
+}
+
+/// Whether a `LIKE` waits: those above, a casing, and `like_edge`. A casing is
+/// proved here (`like_ready`) for patterns that are one plain text, but the
+/// connectives do not yet: a test of a casing is one that `NOT` and `AND` of
+/// `condition` read as a whole (`meaning::one_test`), which `lemma_proved_kind`
+/// leaves out.
+pub(super) open spec fn like_waits(l: Like) -> bool {
+    meaning::is_casing(*l.of) || like_open(l) || like_edge(l)
+}
+
+/// A `LIKE` that `like` gives a predicate that says what `meaning` does: it waits for
+/// nothing but a casing with one plain text.
+pub(super) open spec fn like_ready(expr: Expr) -> bool {
+    expr.says matches Says::Like(l) && !like_open(l) && (meaning::is_casing(*l.of)
+        ==> plain_like(l)) && proved(*l.of)
+}
+
+/// A `LIKE` that waits for nothing is ready.
+pub(super) proof fn lemma_like_ready(expr: Expr, l: Like)
+    requires
+        expr.says == Says::Like(l),
+        proved(expr),
+    ensures
+        like_ready(expr),
+{
 }
 
 /// What a `LIKE` that does not wait is.
 pub(super) proof fn lemma_like_proved(expr: Expr, l: Like)
     requires
         expr.says == Says::Like(l),
-        proved(expr),
+        like_ready(expr),
     ensures
         meaning::is_casing(*l.of) ==> plain_like(l),
         meaning::patterns_read(l),
@@ -756,7 +792,7 @@ proof fn lemma_like_held(
     requires
         keeps(before, held),
         expr.says == Says::Like(l),
-        proved(expr),
+        like_ready(expr),
         whole.choosing == stands.choosing,
         whole.several == stands.several,
         gives_expr(held, given, *l.of, stands),
@@ -869,7 +905,7 @@ pub(super) proof fn lemma_like_value(
     requires
         keeps(before, held),
         expr.says == Says::Like(l),
-        proved(expr),
+        like_ready(expr),
         read_as(l, pats),
         whole.choosing == stands.choosing,
         whole.several == stands.several,
@@ -920,7 +956,7 @@ pub(super) proof fn lemma_like_present(
         !meaning::is_casing(*l.of) || (whole.several && !whole.under_not),
         keeps(before, held),
         expr.says == Says::Like(l),
-        proved(expr),
+        like_ready(expr),
         read_as(l, pats),
         whole.choosing == stands.choosing,
         whole.several == stands.several,
@@ -977,7 +1013,7 @@ pub(super) proof fn lemma_like_tested(
         !meaning::is_casing(*l.of) || (whole.several && !whole.under_not),
         keeps(before, held),
         expr.says == Says::Like(l),
-        proved(expr),
+        like_ready(expr),
         read_as(l, views(patterns)),
         whole.choosing == stands.choosing,
         whole.several == stands.several,
@@ -1074,7 +1110,7 @@ pub(super) proof fn lemma_like_present_all(
         !meaning::is_casing(*l.of) || (whole.several && !whole.under_not),
         keeps(before, held),
         expr.says == Says::Like(l),
-        proved(expr),
+        like_ready(expr),
         read_as(l, pats),
         whole.choosing == stands.choosing,
         whole.several == stands.several,
@@ -1137,7 +1173,7 @@ pub(super) proof fn lemma_like_tested_all(
         !meaning::is_casing(*l.of) || (whole.several && !whole.under_not),
         keeps(before, held),
         expr.says == Says::Like(l),
-        proved(expr),
+        like_ready(expr),
         read_as(l, views(patterns)),
         whole.choosing == stands.choosing,
         whole.several == stands.several,
@@ -1450,7 +1486,7 @@ pub(super) proof fn lemma_like_cased_one(
 )
     requires
         expr.says == Says::Like(l),
-        proved(expr),
+        like_ready(expr),
         whole.choosing == stands.choosing,
         whole.several == stands.several,
         whole.under_not || !whole.several,
