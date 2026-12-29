@@ -23,7 +23,9 @@ mod shape;
 
 #[cfg(test)]
 use self::merged::copy_of;
-pub(super) use self::planned::{Settled, settled};
+#[cfg(verus_keep_ghost)]
+pub(super) use self::planned::lemma_literal_shape;
+pub(super) use self::planned::{Settled, compared_literals, settled};
 pub(super) use self::shape::{fields_in, literal_of};
 #[cfg(test)]
 use crate::esql::value::Ty;

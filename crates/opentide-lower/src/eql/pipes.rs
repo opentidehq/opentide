@@ -6,9 +6,11 @@
 use opentide_eql::reading::{Events, Pipe};
 
 use super::Work;
-use super::condition::{Settled, settled};
+use super::condition::Settled;
 #[cfg(verus_keep_ghost)]
-use super::meaning::pipes::{Found, computed, counted as is_counted, run, run_after, turns};
+use super::meaning::pipes::{
+    Found, computed, counted as is_counted, found as found_of, run, run_after, turns,
+};
 use crate::form::{
     Agg, Aggregate, Argument, Boxed, Choice, Constant, Frame, Keys, Limit, Op, Order, Plan,
     Predicate, Term, Why,
@@ -20,14 +22,18 @@ use vstd::prelude::*;
 mod model;
 #[cfg(verus_keep_ghost)]
 mod order;
+mod said;
 #[cfg(verus_keep_ghost)]
 use self::model::{applied, cut, from_latest, lemma_decided, states};
 #[cfg(verus_keep_ghost)]
 use self::order::order_toward;
+use self::said::settled_here;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::says_order;
+#[cfg(verus_keep_ghost)]
+use opentide_eql::reading::Asks;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Table;
 #[cfg(verus_keep_ghost)]
@@ -61,13 +67,26 @@ impl Rows {
 
 } // verus!
 
-/// Whether an event query asks for anything: `any where true` does not.
-// unproved(pending #5241)
+/// Whether an event query asks for anything: `any where true` does not. A mark that says it does
+/// (`No`, `Is(false)`) or does not (`Is(true)`) is what the meaning says of the query, as far as
+/// the pipes can tell; `Unsure` claims nothing, and then every pipe is asked.
+#[verus_spec(r =>
+    ensures
+        r matches Settled::Is(b) ==> if b {
+            found_of(Asks::Events(*events)) is Everything
+        } else {
+            found_of(Asks::Events(*events)) is Events
+        },
+        r is No ==> found_of(Asks::Events(*events)) is Events,
+)]
 pub(super) fn asks(events: &Events) -> Settled {
     if events.category.is_some() {
         return Settled::No;
     }
-    events.condition.as_ref().map_or(Settled::Unsure, settled)
+    match &events.condition {
+        Some(condition) => settled_here(condition),
+        None => Settled::Unsure,
+    }
 }
 
 /// What the pipes before one leave to it.

@@ -150,3 +150,29 @@ fn a_comparison_of_literals_that_is_not_settled_asks_every_pipe() {
         assert_eq!(boxes(&query), Vec::<String>::new(), "{query}");
     }
 }
+
+/// Elasticsearch settles a condition beside a value, and the values of a list, before it reads an
+/// event, so a field in them says nothing of the events (measured on 9.5.6: `head 1` of
+/// `(n > 0 or true) == true` keeps the latest event, of `n > 0` the earliest). The meaning
+/// (`meaning::pipes::reads`) does not look into them, and every pipe is asked.
+#[test]
+fn a_field_that_elasticsearch_may_settle_before_reading_asks_every_pipe() {
+    for condition in [
+        "(n > 0 or true) == true",
+        "(n > 0 and false) == false",
+        "(n > 0 or true) != false",
+        // Elasticsearch keeps the earliest of these, but the meaning does not look into them.
+        "(n > 0 and true) == true",
+        "(not n > 0) == false",
+        r#""a" in~ ("b", s)"#,
+        r#""a" in~ ("A", s)"#,
+        r#""a" in~ (s, "a")"#,
+    ] {
+        let query = format!("any where {condition} | head 1");
+        assert!(boxes(&query).contains(&asked("head", &["1"])), "{query}");
+    }
+    for condition in ["n > 0", "n * 0 == 0", r#"s like "*""#] {
+        let query = format!("any where {condition} | head 1");
+        assert!(!boxes(&query).contains(&asked("head", &["1"])), "{query}");
+    }
+}
