@@ -52,9 +52,12 @@ use super::fits::{
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::Asked;
 #[cfg(verus_keep_ghost)]
-use super::meaning::fields::{column_value, field_value};
+use super::meaning::fields::{column_value, field_key, field_value};
 #[cfg(verus_keep_ghost)]
-use super::meaning::{boxed_as, counted, held, source_at, told, told_list};
+use super::meaning::{
+    bare_beside_events, boxed_as, counted, grouped_side, held, source_at, told, told_argument,
+    told_besides, told_list,
+};
 #[cfg(verus_keep_ghost)]
 use super::parts::takes_list_of;
 #[cfg(verus_keep_ghost)]
@@ -119,6 +122,50 @@ pub(super) open spec fn simple(part: Part) -> bool
         )
 }
 
+/// Whether what a part itself tells a box in the meaning (`told`) is what the
+/// box of the lowering is asked of it ([`own_told`]), then of the parts in it.
+/// It is not where the meaning tells a box more than the lowering asks:
+/// - a part that the query's `outcome` aggregates (`q.totals`: the group's
+///   value);
+/// - a field with an escape that no page has, a field of a group that `match`
+///   names, a field with no variable beside event variables (the events are
+///   told too; the profile boxes a query that has both, `yaral.bare_field`, so
+///   no part of one is lowered);
+/// - `$name`, `#name` (told what each of them reads: the value, the count, and
+///   whether the event is there), `window_start` and `window_end`, and a lone
+///   word that is a grouped field of a search;
+/// - a call with an argument that a function of arrays takes as a list, and a
+///   field in a deep expression that has a list (told its outermost list too).
+/// Where the lowering asks less, the box declares nothing ([`Lowering::reads_more`]).
+pub(super) open spec fn plain_one(q: Asked, part: Part) -> bool {
+    &&& !q.totals.dom().contains(part.at)
+    &&& match part.is {
+        Kind::Field(path) => path.known && !bare_beside_events(q, path) && !(q.grouped
+            && q.fields.dom().contains(field_key(path))),
+        Kind::Variable(_) | Kind::Count(_) | Kind::Bound(_) => false,
+        Kind::Word(_) => grouped_side(q, part) is None,
+        Kind::Call(call) => forall|i: int|
+            0 <= i < call.args@.len() ==> match #[trigger] call.args@[i].value {
+                Some(of) => told_argument(q, call, of) == told(q, of),
+                None => true,
+            },
+        Kind::Deep(parts, _) => forall|i: int|
+            0 <= i < parts@.len() ==> #[trigger] told_besides(q, parts@[i]).len() == 0,
+        _ => true,
+    }
+}
+
+/// The same of a part and all in it.
+pub(super) open spec fn plain(q: Asked, part: Part) -> bool
+    decreases part,
+{
+    plain_one(q, part) && forall|i: int|
+        0 <= i < children(part).len() && is_smaller_than(children(part)[i], part) ==> plain(
+            q,
+            #[trigger] children(part)[i],
+        )
+}
+
 /// Whether a read has a term that is worth what the meaning says of it: what
 /// `field`, `variable` and `count_of` say the value of.
 pub(super) open spec fn readable_one(l: Lowering, ctx: Ctx, q: Asked, part: Part) -> bool {
@@ -141,9 +188,11 @@ pub(super) open spec fn first_read(own: bool) -> int {
     }
 }
 
-/// The same of every read that the box of a part is asked of.
+/// The same of every read that the box of a part is asked of, and that what
+/// the meaning tells the box is what the parts tell ([`plain`]).
 pub(super) open spec fn readable(l: Lowering, ctx: Ctx, q: Asked, expr: Part, own: bool) -> bool {
-    forall|k: int|
+    &&& plain(q, expr)
+    &&& forall|k: int|
         first_read(own) <= k < preorder(expr).len() ==> readable_one(
             l,
             ctx,
@@ -697,15 +746,18 @@ impl Lowering<'_, '_> {
 
     /// Whether what a part itself says depends on more than the fields, the
     /// columns, the variables and the counts in it: a word that stands alone, a
-    /// list, `any` and `all`, a window's bounds, the count of a table's rows, a
-    /// part that the reader does not know, and a call that reads more than its
-    /// arguments.
+    /// list, `any` and `all`, a window's bounds, a variable or a count (which the
+    /// meaning tells also what `$name` reads: its count, and whether its event
+    /// is there), a part that the reader does not know, and a call that reads
+    /// more than its arguments.
     // unproved(library): it claims nothing; it only says whether the box names
     // what its answer depends on, and no proof rests on that
     #[verus_verify(external_body)]
     fn reads_more(&self, part: &Part) -> bool {
         match &part.is {
             Kind::Word(_)
+            | Kind::Variable(_)
+            | Kind::Count(_)
             | Kind::List(_)
             | Kind::In(..)
             | Kind::Each(..)
@@ -715,11 +767,6 @@ impl Lowering<'_, '_> {
             | Kind::Broken(_) => true,
             // In a rule, a field without an event variable is of no event.
             Kind::Field(path) => !path.known || (path.of.is_empty() && !self.search),
-            // How many rows a table has is not in its count: rows without an
-            // id are only known as none or some.
-            Kind::Count(name) => self
-                .input_counted(name)
-                .is_some_and(|input| self.has_no_id(input)),
             Kind::Call(call) => call_reads_more(self.profile, call),
             _ => false,
         }
@@ -851,20 +898,29 @@ fn str_is(a: &str, b: &str) -> bool {
 mod tests {
     use serde_json::Value;
 
+    fn gather(of: &Value, out: &mut Vec<Value>) {
+        match of {
+            Value::Object(members) => {
+                if members.contains_key("box") {
+                    out.push(of.clone());
+                }
+                members.values().for_each(|v| gather(v, out));
+            }
+            Value::Array(items) => items.iter().for_each(|v| gather(v, out)),
+            _ => {}
+        }
+    }
+
+    /// The box of the whole part of a rule.
+    fn whole_of(rule: &str) -> Value {
+        boxes(rule)
+            .into_iter()
+            .find(|b| b["box"] == "yaral")
+            .unwrap_or_else(|| panic!("a box in {rule}"))
+    }
+
     /// Every box of the module of a rule.
     fn boxes(rule: &str) -> Vec<Value> {
-        fn gather(of: &Value, out: &mut Vec<Value>) {
-            match of {
-                Value::Object(members) => {
-                    if members.contains_key("box") {
-                        out.push(of.clone());
-                    }
-                    members.values().for_each(|v| gather(v, out));
-                }
-                Value::Array(items) => items.iter().for_each(|v| gather(v, out)),
-                _ => {}
-            }
-        }
         let made = super::super::lower(rule).expect("lowered");
         let module = serde_json::from_str(&made.module.write()).expect("JSON");
         let mut out = Vec::new();
@@ -912,6 +968,31 @@ mod tests {
         // How a call may fail is what its row says, and this row says nothing.
         let fails = whole(&long("net.lookup($e.principal.ip)"));
         assert_eq!(fails.get("on_failure"), None, "{fails}");
+    }
+
+    #[test]
+    fn a_box_over_a_variable_declares_nothing_of_its_answer() {
+        // The meaning tells such a box what `$h` reads besides its value: its
+        // count, and whether its event is there. The box is told its value only.
+        let rule = format!(
+            "rule r {{ events: $e.principal.hostname = $h {} match: $h over 5m \
+             condition: $e }}",
+            long("$h")
+        );
+        let made = whole_of(&rule);
+        assert_eq!(made.get("reads"), None, "{made}");
+        assert_eq!(made.get("same_answer"), None, "{made}");
+    }
+
+    #[test]
+    fn a_box_over_a_count_declares_nothing_of_its_answer() {
+        let rule = format!(
+            "rule r {{ events: $e.principal.hostname = $h match: $h over 5m \
+             condition: {} }}",
+            long("#e")
+        );
+        let made = whole_of(&rule);
+        assert_eq!(made.get("reads"), None, "{made}");
     }
 
     #[test]

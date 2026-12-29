@@ -9,13 +9,15 @@ use opentide_yaral::reading::{self, Kind, Operator, Part};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::boxes::{asked, first_read, is_read_of, own_told, said_of, simple, simple_one};
+use super::boxes::{
+    asked, first_read, is_read_of, own_told, plain, plain_one, said_of, simple, simple_one,
+};
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::Asked;
 #[cfg(verus_keep_ghost)]
 use super::meaning::fields::{column_value, field_value};
 #[cfg(verus_keep_ghost)]
-use super::meaning::{told, told_list};
+use super::meaning::{told, told_argument, told_arguments, told_besides, told_deep, told_list};
 #[cfg(verus_keep_ghost)]
 use super::parts::{
     children, lemma_child_below, lemma_preorder, preorder, preorders, preorders_under, values_of,
@@ -140,6 +142,7 @@ proof fn lemma_told_of_list(q: Asked, part: Part)
     requires
         part.is is And || part.is is Or || part.is is Of || part.is is If || part.is is Array
             || part.is is Broken || part.is is Deep,
+        plain_one(q, part),
     ensures
         told(q, part) == own_told(q, part) + told_each(q, children(part)),
 {
@@ -151,13 +154,25 @@ proof fn lemma_told_of_list(q: Asked, part: Part)
         | Kind::Of(_, parts)
         | Kind::If(parts)
         | Kind::Array(parts)
-        | Kind::Broken(parts)
-        | Kind::Deep(parts, _) => {
+        | Kind::Broken(parts) => {
             broadcast use lemma_flat;
 
             let all = told_each(q, parts@);
             assert(told(q, part) =~= told_list(q, parts@));
             assert(told_list(q, parts@) =~= all);
+            assert(children(part) =~= parts@);
+        },
+        Kind::Deep(parts, _) => {
+            broadcast use lemma_flat;
+
+            let all = told_each(q, parts@);
+            assert forall|i: int| 0 <= i < parts@.len() implies #[trigger] (told(q, parts@[i])
+                + told_besides(q, parts@[i])) == told(q, parts@[i]) by {
+                assert(told_besides(q, parts@[i]) =~= Seq::<Value>::empty());
+                assert(told(q, parts@[i]) + Seq::<Value>::empty() =~= told(q, parts@[i]));
+            }
+            assert(told(q, part) =~= told_deep(q, parts@));
+            assert(told_deep(q, parts@) =~= all);
             assert(children(part) =~= parts@);
         },
         _ => {},
@@ -171,11 +186,13 @@ proof fn lemma_told_of_pair(q: Asked, part: Part)
     requires
         part.is is Not || part.is is Minus || part.is is Compare || part.is is In,
         simple_one(part),
+        plain(q, part),
     ensures
         told(q, part) == own_told(q, part) + told_each(q, children(part)),
 {
     hide(field_value);
     hide(column_value);
+    assert(plain_one(q, part));
     match part.is {
         Kind::Not(of) => {
             lemma_told_one(q, *of);
@@ -200,6 +217,9 @@ proof fn lemma_told_of_pair(q: Asked, part: Part)
         Kind::In(a, _, b, _) => {
             lemma_told_one(q, *a);
             if b.is is List {
+                lemma_child_below(part, 1);
+                assert(children(part)[1] == *b);
+                assert(plain(q, *b));
                 lemma_told_add(q, seq![*a], seq![*b]);
                 lemma_told_one(q, *b);
                 assert(children(part) =~= seq![*a] + seq![*b]);
@@ -221,6 +241,7 @@ proof fn lemma_told_of_pair(q: Asked, part: Part)
 proof fn lemma_told_of_math(q: Asked, part: Part)
     requires
         part.is is Math,
+        plain_one(q, part),
     ensures
         told(q, part) == own_told(q, part) + told_each(q, children(part)),
 {
@@ -246,6 +267,8 @@ proof fn lemma_told_of_math(q: Asked, part: Part)
 proof fn lemma_told_of_call(q: Asked, part: Part)
     requires
         part.is is Call || part.is is Write,
+        simple_one(part),
+        plain_one(q, part),
     ensures
         told(q, part) == own_told(q, part) + told_each(q, children(part)),
 {
@@ -253,10 +276,22 @@ proof fn lemma_told_of_call(q: Asked, part: Part)
     hide(column_value);
     match part.is {
         Kind::Call(call) => {
-            broadcast use lemma_flat_values;
-
-            let all = told_each(q, values_of(call.args@));
-            assert(told(q, part) =~= all);
+            let each = told_arguments(q, call);
+            assert(call.name@ != "group"@);
+            assert forall|i: int| 0 <= i < call.args@.len() implies #[trigger] each[i]
+                == match call.args@[i].value {
+                Some(of) => told(q, of),
+                None => Seq::<Value>::empty(),
+            } by {
+                match call.args@[i].value {
+                    Some(of) => {
+                        assert(told_argument(q, call, of) == told(q, of));
+                    },
+                    None => {},
+                }
+            }
+            lemma_flat_values(q, call.args@, each);
+            assert(told(q, part) =~= each.flatten());
         },
         Kind::Write(write) => {
             broadcast use lemma_flat_values;
@@ -274,12 +309,14 @@ proof fn lemma_told_of_call(q: Asked, part: Part)
 proof fn lemma_told_here(q: Asked, part: Part)
     requires
         simple_one(part),
+        plain(q, part),
     ensures
         told(q, part) == own_told(q, part) + told_each(q, children(part)),
 {
     hide(told);
     hide(own_told);
     hide(children);
+    assert(plain_one(q, part));
     match part.is {
         Kind::And(_)
         | Kind::Or(_)
@@ -310,6 +347,7 @@ proof fn lemma_told_here(q: Asked, part: Part)
 pub(super) proof fn lemma_said_preorder(q: Asked, part: Part)
     requires
         simple(part),
+        plain(q, part),
     ensures
         said_of(q, preorder(part)) == told(q, part),
     decreases part, 1nat, 0nat,
@@ -340,6 +378,7 @@ proof fn lemma_preorders_all(part: Part)
 proof fn lemma_said_under(q: Asked, part: Part, n: nat)
     requires
         simple(part),
+        plain(q, part),
         n <= children(part).len(),
     ensures
         said_of(q, preorders_under(part, n)) == told_each(q, children(part).take(n as int)),
@@ -484,6 +523,7 @@ pub(super) proof fn lemma_so_far(q: Asked, expr: Part, own: bool, n: int)
 pub(super) proof fn lemma_all_said(q: Asked, expr: Part, own: bool)
     requires
         simple(expr),
+        plain(q, expr),
     ensures
         said_of(q, so_far(expr, own, preorder(expr).len() as int)) == asked(q, expr, own),
 {
