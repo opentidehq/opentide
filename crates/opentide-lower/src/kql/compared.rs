@@ -443,8 +443,8 @@ fn compared(
 }
 
 /// A real at the right of `==` or `!=` is read as a whole number or a `bool` at
-/// the left is: `5 == 5.5` and `true == 0.5` hold, `5.5 == 5` does not. A
-/// constant with no whole number stays, and equals none.
+/// the left is: `5 == 5.5` and `true == 0.5` hold, `5.5 == 5` does not. A real
+/// constant is read by the same conversion as any other real.
 #[verus_spec(r =>
     requires
         plainly(right.0.formal()),
@@ -452,12 +452,11 @@ fn compared(
         plainly(r.0.formal()),
         right.1 != Type::Real || !(left == Type::Bool || whole_type(left)) ==> r == right,
         right.1 == Type::Real && left == Type::Bool ==> r.1 == Type::Bool,
-        right.1 == Type::Real && whole_type(left) && (has_const(right.0) ==> written_real(right.0) && real_whole(constant_in(right.0))) ==> r.1 == Type::Long,
+        right.1 == Type::Real && whole_type(left) ==> r.1 == Type::Long,
         forall|q: Asked, w: World, at: Scope, b: Comes|
             q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] worth_any(w, right.0, at, b) ==> {
                 &&& right.1 == Type::Real && left == Type::Bool ==> worth_any(w, r.0, at, conv(q, b, Type::Real, Type::Bool, constant_in(right.0)))
-                &&& right.1 == Type::Real && whole_type(left) && !has_const(right.0) ==> worth_any(w, r.0, at, conv(q, b, Type::Real, Type::Long, constant_in(right.0)))
-                &&& right.1 == Type::Real && whole_type(left) && written_real(right.0) && real_whole(constant_in(right.0)) ==> worth_any(w, r.0, at, just(cut(constant_in(right.0)->0)))
+                &&& right.1 == Type::Real && whole_type(left) ==> worth_any(w, r.0, at, conv(q, b, Type::Real, Type::Long, constant_in(right.0)))
             },
 )]
 fn real_read_as(profile: &Profile, left: Type, right: (Term, Type)) -> (Term, Type) {
@@ -471,25 +470,7 @@ fn real_read_as(profile: &Profile, left: Type, right: (Term, Type)) -> (Term, Ty
     if !left.is_whole() {
         return (right, rt);
     }
-    if right.as_constant().is_none() {
-        return (converted(profile, right, rt, Type::Long), Type::Long);
-    }
-    match cast_constant(&right, Type::Long) {
-        Some(whole) => {
-            proof_decl! { let ghost made = whole; }
-            let term = Term::constant(whole);
-            proof! {
-                assert forall|q: Asked, w: World, at: Scope, b: Comes|
-                    q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] worth_any(w, right, at, b) && written_real(right) && real_whole(constant_in(right))
-                        implies worth_any(w, term, at, just(cut(constant_in(right)->0))) by {
-                    assert(value_in(made) == Some(cut(constant_in(right)->0)));
-                    lemma_constant_worth_any(w, made, term, at);
-                }
-            }
-            (term, Type::Long)
-        }
-        None => (right, rt),
-    }
+    (converted(profile, right, rt, Type::Long), Type::Long)
 }
 
 /// A bool beside a number is 1 or 0.
@@ -1670,10 +1651,7 @@ spec fn right_out(
     if eq && tb == Type::Real && ta == Type::Bool {
         conv(q, b, Type::Real, Type::Bool, cb)
     } else if eq && tb == Type::Real && whole_type(ta) {
-        match cb {
-            Some(c) => just(cut(c)),
-            None => conv(q, b, Type::Real, Type::Long, cb),
-        }
+        conv(q, b, Type::Real, Type::Long, cb)
     } else if tb == Type::Bool && number_type(ta) {
         conv(q, b, Type::Bool, Type::Long, cb)
     } else if loose(tb) && !loose(ta) {
@@ -1779,8 +1757,6 @@ pub(super) open spec fn said_of(
         cb->0,
     ) is None
     &&& !loose(ta) && loose(tb) && !eq && cb is Some ==> read_constant(tb, met(ta), cb->0) is None
-    &&& eq && tb == Type::Real && whole_type(ta) && has_const(right) ==> written_real(right)
-        && real_whole(cb)
     &&& eq && ta == Type::Str && !loose(tb) && tb != Type::Str && !(tb == Type::Guid && (
     constant_text(right) is Some)) ==> !real_constant(right, tb)
     &&& eq && ta == Type::Str && tb == Type::Guid && (constant_text(right) is Some) ==> !may_miss(
@@ -2319,9 +2295,6 @@ proof fn lemma_covered_right(
             met(ta),
             cb->0,
         ) is None,
-        equality(written) && tb == Type::Real && whole_type(ta) && has_const(y0) ==> written_real(
-            y0,
-        ) && real_whole(cb),
         equality(written) && ta == Type::Str && tb == Type::Guid && text ==> !may_miss(b),
         brought_of(q, written, a, ta, b, tb) is Some,
         right_out(q, b, ta, tb, equality(written), cb, text)(fb),
@@ -2343,16 +2316,7 @@ proof fn lemma_covered_right(
         assert(g);
     } else if eq && tb == Type::Real && whole_type(ta) {
         assert(met(ta) == Type::Long);
-        match cb {
-            Some(c) => {
-                assert(read_constant(Type::Real, Type::Long, c) == Some(cut(c))) by {
-                    reveal(read_constant);
-                }
-            },
-            None => {
-                lemma_conv(q, b, Type::Real, Type::Long, cb, fb);
-            },
-        }
+        lemma_conv(q, b, Type::Real, Type::Long, cb, fb);
         assert(g);
     } else if tb == Type::Bool && number_type(ta) {
         lemma_conv(q, b, Type::Bool, Type::Long, cb, fb);
