@@ -39,6 +39,7 @@ with it.
 | `defaults`, `address`, `explained` | defaults that are words, addresses as text, and whether a module says why its values are open |
 | `written`, `kept`, `still`, `alike`, `records`, `same` and the `same_*` modules | the theorems of the JSON form: what is written reads back (M2), a canonical form is its own and means the same module (M4) |
 | `spelled`, `stood` | what an evaluator is proved with: a term made of several parts as an equation over them, and that tied keys are one |
+| `algebra` | the facts every proof shares, cited by path (`kleene::lemma_push(..)`), never glob-imported: Kleene's tables (`algebra::kleene`: of none, one, two, a part more, lists joined, flattened or reordered, De Morgan, `settle`, `decided`, and the `Option<bool>` copy `answer`); what a test gives (`algebra::tests`: a negated test, a test of n values as `any` or `all` of n one-value tests, a comparison with its sides swapped); predicates that give the same at every place (`algebra::preds`: `equal_pred`, congruence, De Morgan, `not` twice, a negated or settled test); `algebra::seqs`: filters, takes, flattens, counts and `each_row` of any `Seq<A>`; `algebra::values`: `one`, `listed`, `as_keys`, `two_to`, `as_text`; later orders and stage composition; the rewrite rules of RFC 0040's e-graph. Ghost code only, nothing trusted |
 
 ## Invariants
 

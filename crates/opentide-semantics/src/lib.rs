@@ -24,6 +24,7 @@ pub mod aggregate;
 pub mod alert;
 pub mod alerts_alike;
 pub mod alerts_near;
+pub mod algebra;
 pub mod alike;
 pub mod apart;
 pub mod backed;
