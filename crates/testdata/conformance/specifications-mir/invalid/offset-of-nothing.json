@@ -1,0 +1,20 @@
+{
+  "about": "`lag` looks at least one row back",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "window",
+        "input": {"node": "source", "name": "events"},
+        "partition": [],
+        "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+        "frame": "all",
+        "aggs": [{"name": "n", "agg": "lag", "of": {"field": "x"}, "offset": 0}]
+      }
+    },
+    "alert": null
+  },
+  "says": "offset"
+}

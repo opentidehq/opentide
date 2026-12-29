@@ -4,20 +4,67 @@
 
 use opentide_core::ByteSpan;
 use opentide_esql::Catalog;
-use opentide_esql::reading::{Expr, Says};
+use opentide_esql::reading::{Expr, Says, Sign};
 use opentide_mir::Kind as Is;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::get;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::leading;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Text, Value, column, listed, one};
+use vstd::prelude::*;
 
 use super::arithmetic::negated_number;
+#[cfg(verus_keep_ghost)]
+use super::expr_proof::{
+    lemma_bare_plain, lemma_beside_aggregates, lemma_condition_value, lemma_constant_truth,
+    lemma_opaque, lemma_opaque_box, lemma_placed, lemma_same_state, lemma_span, lemma_unread,
+    lemma_untyped,
+};
+#[cfg(verus_keep_ghost)]
+use super::fits::{
+    agrees_interval, all_proved, bare, calendar, cast_named, chain_step, cols_of, column_in,
+    column_of, everywhere, fits, fits_64, gives_chain, gives_column, gives_constant, gives_each,
+    gives_expr, gives_opaque, gives_some, keeps, known_of, lemma_absent, lemma_first,
+    lemma_leading, mapping_of, named_type, negates, proved, refused, representable, said_single,
+    spans, typed,
+};
+#[cfg(verus_keep_ghost)]
+use super::lists_proof::lemma_above_none;
+#[cfg(verus_keep_ghost)]
+use super::meaning::{self, Asked};
 use super::same::same;
+#[cfg(verus_keep_ghost)]
+use super::texts_proof::lemma_choose_one;
+#[cfg(verus_keep_ghost)]
+use super::value::doubled;
 use super::value::{Length, Ty, Val, length, length_of, number, stored};
+#[cfg(verus_keep_ghost)]
+use crate::called::how_many;
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{
     Aggregate, Argument, Boxed, Constant, Duration, Json, Op, Predicate, Term, Unknown, Why, copy,
     list,
 };
+#[cfg(verus_keep_ghost)]
+use crate::made::{plainly, says, says_term};
 use crate::session::Session;
+#[cfg(verus_keep_ghost)]
+use crate::told::filled::{elsewhere, stays_worth};
+#[cfg(verus_keep_ghost)]
+use crate::told::{gives, lemma_constant_worth, lemma_plain_gives, tells, value_in, worth};
 use crate::words::{Depends, OnFailure, Repeats, Truth};
 
 /// A column of the query: the module's name for it, and what is known of it.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Column {
     /// Its name in the module's rows.
@@ -28,8 +75,15 @@ pub struct Column {
     pub one: bool,
 }
 
+#[verus_verify]
 impl Column {
     /// One that the query made, under its own name.
+    #[verus_spec(r =>
+        ensures
+            r.stored@ == doubled(name@),
+            r.ty == ty,
+            r.one == one,
+    )]
     pub fn made(name: &str, ty: Ty, one: bool) -> Self {
         Self {
             stored: stored(name),
@@ -40,6 +94,8 @@ impl Column {
 }
 
 /// The columns at one point of a pipeline.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Default)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -59,14 +115,31 @@ pub struct Env {
 }
 
 /// The columns the query has named, each name once.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Default)]
-pub struct Columns(Vec<(String, Column)>);
+pub struct Columns(pub(super) Vec<(String, Column)>);
 
+#[verus_verify]
 impl Columns {
     /// Where a name is.
-    // unproved(pending #5242)
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Some(i) => i < self.0@.len() && self.0@[i as int].0@ == name@ && forall|j: int|
+                    0 <= j < i ==> (#[trigger] self.0@[j]).0@ != name@,
+                None => forall|j: int|
+                    0 <= j < self.0@.len() ==> (#[trigger] self.0@[j]).0@ != name@,
+            },
+    )]
     fn find(&self, name: &str) -> Option<usize> {
         let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.0@.len(),
+                forall|j: int| 0 <= j < i ==> (#[trigger] self.0@[j]).0@ != name@,
+            decreases self.0@.len() - i,
+        ))]
         while i < self.0.len() {
             if self.0[i].0.as_str() == name {
                 return Some(i);
@@ -77,11 +150,24 @@ impl Columns {
     }
 
     /// The column of a name.
-    // unproved(pending #5242)
-    pub fn get(&self, name: &str) -> Option<&Column> {
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Some(of) => known_of(self.0@).contains_key(name@) && known_of(self.0@)[name@]
+                    == column_of(*of),
+                None => !known_of(self.0@).contains_key(name@),
+            },
+    )]
+    pub(super) fn get(&self, name: &str) -> Option<&Column> {
         match self.find(name) {
-            Some(i) => Some(&self.0[i].1),
-            None => None,
+            Some(i) => {
+                proof! { lemma_first(self.0@, name@, i as int); }
+                Some(&self.0[i].1)
+            }
+            None => {
+                proof! { lemma_absent(self.0@, name@); }
+                None
+            }
         }
     }
 
@@ -92,6 +178,7 @@ impl Columns {
 
     /// Sets the column of a name.
     // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn insert(&mut self, name: String, column: Column) {
         match self.find(&name) {
             Some(i) => self.0[i].1 = column,
@@ -101,6 +188,7 @@ impl Columns {
 
     /// Takes a name away.
     // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn remove(&mut self, name: &str) {
         if let Some(i) = self.find(name) {
             self.0.remove(i);
@@ -108,12 +196,14 @@ impl Columns {
     }
 
     /// Every name with its column, in no order that means anything.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn list(&self) -> &[(String, Column)] {
         &self.0
     }
 
     /// Leaves every name and nothing else that is known of its column.
     // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn forget(&mut self) {
         let mut i = 0;
         while i < self.0.len() {
@@ -124,11 +214,23 @@ impl Columns {
     }
 }
 
+#[verus_verify]
 impl Env {
     /// A column.
-    pub fn column(&self, name: &str) -> Column {
+    #[verus_spec(r =>
+        ensures
+            r.stored@ == meaning::stored(cols_of(*self), name@),
+            r.ty == named_type(cols_of(*self), name@),
+            r.one == said_single(cols_of(*self), name@),
+    )]
+    pub(super) fn column(&self, name: &str) -> Column {
+        proof! { reveal_strlit("@timestamp"); reveal_strlit("$time"); }
         if let Some(column) = self.columns.get(name) {
-            return column.clone();
+            return Column {
+                stored: column.stored.clone(),
+                ty: column.ty,
+                one: column.one,
+            };
         }
         if self.clock && name == "@timestamp" {
             return Column {
@@ -137,15 +239,18 @@ impl Env {
                 one: true,
             };
         }
-        let ty = match ecs_type(name) {
-            Some(type_name) if self.open && self.ecs => Ty::mapped(type_name),
-            _ => Ty::Unknown,
+        let ty = if self.open && self.ecs {
+            ecs_ty(name)
+        } else {
+            Ty::Unknown
         };
         Column::made(name, ty, false)
     }
 }
 
 /// How the values of a column are ranked.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub enum Rank {
     /// By their own order.
     Own,
@@ -167,6 +272,8 @@ impl Rank {
 }
 
 /// The aggregates of one `STATS`, while its expressions are read.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub struct Aggs {
     /// Those found so far.
     pub made: Vec<Aggregate>,
@@ -179,6 +286,8 @@ pub struct Aggs {
 }
 
 /// One lowering of an ES|QL query.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub struct Lower<'q> {
     /// The draft.
     pub s: Session<'q>,
@@ -201,6 +310,8 @@ pub struct Lower<'q> {
 }
 
 /// Where a part stands, as far as the engine reads it by that.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Stands {
     /// Whether it is in a condition that chooses rows.
@@ -213,27 +324,115 @@ pub struct Stands {
 }
 
 /// A literal as a value.
-pub fn constant(of: Constant, ty: Ty) -> Val {
-    Val::one(Term::constant(of), ty)
+#[verus_spec(r =>
+    ensures
+        gives_constant(r, of, ty),
+)]
+pub(super) fn constant(of: Constant, ty: Ty) -> Val {
+    proof_decl! { let ghost given = of; }
+    let r = Val::one(Term::constant(of), ty);
+    proof! {
+        if let Some(v) = value_in(given) {
+            lemma_constant_truth(given);
+            assert forall|w: World, at: Scope|
+                #![trigger stays_worth(w, r.term, at, v)]
+                stays_worth(w, r.term, at, v) by {
+                assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(
+                    w,
+                    r.term,
+                    here,
+                    v,
+                ) by {
+                    lemma_constant_worth(w, given, r.term, here);
+                }
+            }
+        }
+    }
+    r
+}
+
+/// The value of a literal that the query writes out, where the lowering has
+/// one.
+#[verus_spec(r =>
+    ensures
+        r matches Some(v) ==> forall|l: Lower<'_>, stands: Stands|
+            #[trigger] gives_expr(l, v, *expr, stands),
+        r matches Some(v) ==> forall|l: Lower<'_>, stands: Stands|
+            #[trigger] bare(l, v, *expr, stands),
+        r is None && (expr.says is Number || expr.says is Null || expr.says is Bool
+            || expr.says matches Says::Text(Some(_))) ==> (expr.says matches Says::Number(s)
+            && refused(s@)),
+)]
+fn literal(expr: &Expr) -> Option<Val> {
+    proof! { reveal(bare); }
+    match &expr.says {
+        Says::Null => Some(constant(Constant::Missing, Ty::Null)),
+        Says::Bool(of) => Some(constant(Constant::Bool(*of), Ty::Bool)),
+        Says::Number(written) => {
+            let (of, ty) = number(written)?;
+            proof! {
+                let s = written@;
+                if of is Real && leading(s) == s.len() {
+                    lemma_leading(s);
+                }
+            }
+            Some(constant(of, ty))
+        }
+        Says::Text(Some(of)) => Some(constant(Constant::Text(of.clone()), Ty::Text)),
+        _ => None,
+    }
 }
 
 /// A whole number as a term.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope| #[trigger] worth(w, r, at, Value::Int(n as int)),
+)]
 pub fn whole(n: i64) -> Term {
-    Term::constant(Constant::Int(n))
+    let r = Term::constant(Constant::Int(n));
+    proof! {
+        assert forall|w: World, at: Scope| #[trigger] worth(w, r, at, Value::Int(n as int)) by {
+            lemma_constant_worth(w, Constant::Int(n), r, at);
+        }
+    }
+    r
 }
 
 /// A box of a call that nothing but its arguments decides.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        r.name@ == name@,
+        r.args@ == args@.map_values(|x: Term| Argument::Of(x)),
+        r.why is Unsupported,
+        r.reads == Some(Depends::Args),
+        r.same_answer == Some(Repeats::Always),
+        r.on_failure == Some(OnFailure::Missing),
+)]
 pub fn pure(name: &str, args: Vec<Term>) -> Boxed {
     let mut given = Vec::with_capacity(args.len());
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == args@,
+            given@ =~= args@.take(iter.index() as int).map_values(|x: Term| Argument::Of(x)),
+    ))]
     for arg in args {
         given.push(Argument::Of(arg));
+        proof! { assert(args@.take(iter.index() as int + 1) =~= args@.take(iter.index() as int).push(arg)); }
     }
+    proof! { assert(args@.take(args@.len() as int) =~= args@); }
     pure_of(name, given)
 }
 
 /// A box of a call that nothing but its arguments decides, each already said.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        r.name@ == name@,
+        r.args == args,
+        r.why is Unsupported,
+        r.reads == Some(Depends::Args),
+        r.same_answer == Some(Repeats::Always),
+        r.on_failure == Some(OnFailure::Missing),
+)]
 pub fn pure_of(name: &str, args: Vec<Argument>) -> Boxed {
     let mut of = Boxed::new(name, Why::Unsupported, args);
     of.reads = Some(Depends::Args);
@@ -243,18 +442,23 @@ pub fn pure_of(name: &str, args: Vec<Argument>) -> Boxed {
 }
 
 /// The values of some expressions, each in turn.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        r@ == of@.map_values(|x: Val| x.term),
+)]
 pub fn terms(of: Vec<Val>) -> Vec<Term> {
     let mut terms = Vec::with_capacity(of.len());
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == of@,
+            terms@ =~= of@.take(iter.index() as int).map_values(|x: Val| x.term),
+    ))]
     for one in of {
         terms.push(one.term);
+        proof! { assert(of@.take(iter.index() as int + 1) =~= of@.take(iter.index() as int).push(one)); }
     }
+    proof! { assert(of@.take(of@.len() as int) =~= of@); }
     terms
-}
-
-/// A text with its ASCII letters in lower case.
-pub fn lowercase(of: &str) -> String {
-    of.to_ascii_lowercase()
 }
 
 /// A text with its ASCII letters in upper case, as a box is called.
@@ -268,9 +472,26 @@ pub fn ecs_type(name: &str) -> Option<&'static str> {
     opentide_ecs::field(name).map(|field| field.type_name.as_str())
 }
 
+/// The type that ECS gives a field, unknown where it has none.
+// unproved(library): the fields that ECS has.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == meaning::ecs_type(name@),
+)]
+pub(super) fn ecs_ty(name: &str) -> Ty {
+    match ecs_type(name) {
+        Some(type_name) => Ty::mapped(type_name),
+        None => Ty::Unknown,
+    }
+}
+
 /// Whether an expression stands by itself, with no parentheses and no `+`
 /// around it.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        r == (expr.at.start == expr.outer.start && expr.at.end == expr.outer.end),
+)]
 pub fn is_bare(expr: &Expr) -> bool {
     expr.at.start == expr.outer.start && expr.at.end == expr.outer.end
 }
@@ -284,8 +505,15 @@ pub fn in_32_bits(of: &Term) -> Predicate {
     Predicate::all(vec![least, most])
 }
 
+#[verus_verify]
 impl Lower<'_> {
     /// The text of a part of the query.
+    // unproved(library): `str::get`.
+    #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures
+            r@ == meaning::source_at(self.text@, at),
+    ))]
     pub fn of(&self, at: ByteSpan) -> String {
         self.text
             .get(at.start..at.end)
@@ -293,20 +521,35 @@ impl Lower<'_> {
             .to_owned()
     }
 
-    /// Why a value is open, for one field where the answer goes by it.
-    // unproved(pending #5242)
+    /// Why a value is open, for one field where the answer goes by it. Its name
+    /// is the profile's: the language, the open value's and the field's.
+    #[verus_spec(r =>
+        ensures
+            r.name() == open_name(name@, match field {
+                Some(of) => Some(of@),
+                None => None,
+            }),
+    )]
     pub fn unknown(&self, name: &str, field: Option<&str>) -> Unknown {
-        let mut of = self.s.profile.unknown(name);
+        let mut of = self.s.profile().unknown(name);
+        let mut id = joined("esql", ':', name);
         if let Some(field) = field {
-            of.id = joined(&of.id, ':', field);
+            id = joined(&id, ':', field);
         }
+        of.id = id;
         of
     }
 
     /// The value of a string.
-    // unproved(pending #5242)
     #[expect(clippy::unused_self, reason = "one of the readers of an expression")]
-    pub fn string(&self, expr: &Expr) -> Option<String> {
+    #[verus_spec(r =>
+        ensures
+            match r {
+                    Some(s) => meaning::text_literal(*expr) == Some(s@),
+                    None => meaning::text_literal(*expr) is None,
+                },
+    )]
+    pub(super) fn string(&self, expr: &Expr) -> Option<String> {
         match &expr.says {
             Says::Text(of) => of.clone(),
             _ => None,
@@ -314,37 +557,92 @@ impl Lower<'_> {
     }
 
     /// The values of some expressions, in order.
-    // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            all_proved(of@) ==> gives_each(*old(self), r@, of@, stands),
+    )]
     pub(super) fn values(&mut self, of: &[Expr], stands: Stands) -> Vec<Val> {
-        let mut values = Vec::with_capacity(of.len());
+        let mut values: Vec<Val> = Vec::with_capacity(of.len());
         let mut i = 0;
+        #[cfg_attr(
+            verus_keep_ghost,
+            verus_spec(
+                invariant
+                    i <= of@.len(),
+                    keeps(*old(self), *self),
+                    all_proved(of@) ==> gives_each(*old(self), values@, of@.take(i as int), stands),
+                decreases of@.len() - i,
+            )
+        )]
         while i < of.len() {
-            values.push(self.value(&of[i], stands));
+            proof_decl! { let ghost before = *self; }
+            let value = self.value(&of[i], stands);
+            proof! {
+                if all_proved(of@) {
+                    lemma_same_state(*old(self), before, value, of@[i as int], stands);
+                }
+            }
+            values.push(value);
             i += 1;
         }
+        proof! { assert(of@.take(of@.len() as int) =~= of@); }
         values
     }
 
     /// An expression as a value.
-    // unproved(pending #5242)
-    pub fn value(&mut self, expr: &Expr, stands: Stands) -> Val {
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            proved(*expr) ==> gives_expr(*old(self), r, *expr, stands) && bare(*old(self), r, *expr, stands),
+    )]
+    pub(super) fn value(&mut self, expr: &Expr, stands: Stands) -> Val {
         let key = self.key(expr);
-        let mut of = match key {
-            Some(key) => key,
+        let of = match key {
+            Some(key) => {
+                proof! {
+                    lemma_beside_aggregates(*old(self), key, *expr, stands);
+                    lemma_bare_plain(*old(self), key, *expr, stands);
+                }
+                key
+            }
             None => self.value_of(expr, stands),
         };
+        proof_decl! { let ghost before = of; }
+        let mut of = of;
         of.term = of.term.at(self.s.place(expr.at), self.s.via());
+        proof! {
+            if proved(*expr) {
+                lemma_placed(*old(self), before, of, *expr, stands);
+            }
+        }
         of
     }
 
     /// The key of a `STATS` that an expression beside its aggregates repeats.
-    // unproved(pending #5242)
+    #[verus_spec(r =>
+        ensures
+            self.aggs is None ==> r is None,
+            r matches Some(v) ==> plainly(v.term.formal()) && get(v.term.formal(), "bool"@) is None
+                && get(v.term.formal(), "const"@) is None,
+    )]
     fn key(&self, expr: &Expr) -> Option<Val> {
         let aggs = self.aggs.as_ref()?;
         if matches!(expr.says, Says::Name(_)) {
             return None;
         }
         let mut i = 0;
+        #[cfg_attr(
+            verus_keep_ghost,
+            verus_spec(
+                invariant
+                    i <= aggs.keys@.len(),
+                    self.aggs is Some,
+                decreases aggs.keys@.len() - i,
+            )
+        )]
         while i < aggs.keys.len() {
             let (asked, key) = &aggs.keys[i];
             if same(self.text, asked, expr) {
@@ -355,36 +653,62 @@ impl Lower<'_> {
         None
     }
 
-    // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_verify(spinoff_prover, rlimit(40))]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            proved(*expr) ==> gives_expr(*old(self), r, *expr, stands) && bare(*old(self), r, *expr, stands),
+    )]
     fn value_of(&mut self, expr: &Expr, stands: Stands) -> Val {
         match &expr.says {
-            Says::Null => constant(Constant::Missing, Ty::Null),
-            Says::Bool(of) => constant(Constant::Bool(*of), Ty::Bool),
-            Says::Number(written) => match number(written) {
-                Some((of, ty)) => constant(of, ty),
-                None => self.opaque(expr),
-            },
-            Says::Text(Some(of)) => constant(Constant::Text(of.clone()), Ty::Text),
+            Says::Null | Says::Bool(_) | Says::Number(_) | Says::Text(Some(_)) => {
+                match literal(expr) {
+                    Some(value) => value,
+                    None => {
+                        let r = self.opaque(expr);
+                        proof! {
+                            lemma_untyped(cols_of(old(self).env), *expr);
+                            lemma_opaque(*old(self), r, *expr, stands);
+                            lemma_bare_plain(*old(self), r, *expr, stands);
+                        }
+                        r
+                    }
+                }
+            }
             Says::Interval(..) => match self.fixed_span(expr) {
-                Some(of) => constant(Constant::Duration(Duration(of)), Ty::Span),
-                None => self.opaque(expr),
+                Some(of) => {
+                    let r = constant(Constant::Duration(Duration(of)), Ty::Span);
+                    proof! { lemma_span(*old(self), r, of, *expr, stands); }
+                    r
+                }
+                None => {
+                    let r = self.opaque(expr);
+                    proof! {
+                        lemma_untyped(cols_of(old(self).env), *expr);
+                        lemma_opaque(*old(self), r, *expr, stands);
+                        lemma_bare_plain(*old(self), r, *expr, stands);
+                    }
+                    r
+                }
             },
             Says::List(items) => self.array(expr, items, stands),
             // Beside aggregates only the keys are columns.
             Says::Name(Some(name)) if self.aggs.is_some() && !self.env.columns.has(name) => {
-                self.opaque(expr)
-            }
-            Says::Name(Some(name)) => column_value(&self.env.column(name)),
-            Says::Minus(of) => self.negative(of, stands),
-            Says::Chain(first, rest) => {
-                let mut left = self.value(first, stands);
-                let mut i = 0;
-                while i < rest.len() {
-                    left = self.computed(left, rest[i].0, &rest[i].1, stands);
-                    i += 1;
+                let r = self.opaque(expr);
+                proof! {
+                    lemma_opaque(*old(self), r, *expr, stands);
+                    lemma_bare_plain(*old(self), r, *expr, stands);
                 }
-                left
+                r
             }
+            Says::Name(Some(name)) => named(&self.env, name),
+            Says::Minus(of) => {
+                let r = self.negative(of, stands);
+                proof! { assert(negates(*expr, **of)); }
+                r
+            }
+            Says::Chain(first, rest) => self.chained(expr, first, rest, stands),
             Says::Cast(of, to) => self.cast(expr, of, to, stands),
             Says::Call(call) => self.call(call, expr.at, stands),
             Says::Compare(..)
@@ -396,30 +720,92 @@ impl Lower<'_> {
             | Says::InTuples(..)
             | Says::IsNull(..)
             | Says::Like(_)
-            | Says::Match(..) => Val::one(Term::bool(self.condition(expr, stands)), Ty::Bool),
+            | Says::Match(..) => {
+                // What a `NOT` right over it is told stays with the condition.
+                let cleared = Stands {
+                    choosing: stands.choosing,
+                    several: stands.several,
+                    under_not: false,
+                };
+                let of = self.condition(expr, cleared);
+                proof_decl! { let ghost condition = of; }
+                let r = Val::one(Term::bool(of), Ty::Bool);
+                proof! {
+                    if proved(*expr) {
+                        lemma_condition_value(*old(self), condition, r, *expr, stands);
+                    }
+                }
+                r
+            }
             Says::Text(None)
             | Says::Name(None)
             | Says::Parameter
             | Says::Star
             | Says::Options
             | Says::Deep
-            | Says::Broken => self.opaque(expr),
+            | Says::Broken => {
+                let r = self.opaque(expr);
+                proof! {
+                    if expr.says is Broken || expr.says matches Says::Text(None) {
+                        lemma_unread(cols_of(old(self).env), *expr);
+                    }
+                    lemma_opaque(*old(self), r, *expr, stands);
+                    lemma_bare_plain(*old(self), r, *expr, stands);
+                }
+                r
+            }
         }
     }
 
+    /// A chain of one level's operators, from the left.
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "the contract is of the whole chain")
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+    )]
+    fn chained(&mut self, expr: &Expr, first: &Expr, rest: &[(Sign, Expr)], stands: Stands) -> Val {
+        let mut left = self.value(first, stands);
+        let mut i = 0;
+        #[cfg_attr(
+            verus_keep_ghost,
+            verus_spec(
+                invariant
+                    i <= rest@.len(),
+                    keeps(*old(self), *self),
+                decreases rest@.len() - i,
+            )
+        )]
+        while i < rest.len() {
+            left = self.computed(left, first, rest[i].0, &rest[i].1, stands);
+            i += 1;
+        }
+        left
+    }
+
     /// `::` and the conversions it stands for.
-    // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+    )]
     pub(super) fn cast(&mut self, expr: &Expr, of: &Expr, to: &str, stands: Stands) -> Val {
         let Some(function) = cast_function(to) else {
             return self.opaque(expr);
         };
-        self.function(&function, alone(of), expr.at, stands)
+        self.function(&function, std::slice::from_ref(of), expr.at, stands)
     }
 
     /// Something whose value the query's text does not give: a parameter, a
     /// part that is too deep, a name or a text that does not read. A box of its
     /// text, which takes the event's row where it may read a column.
-    // unproved(pending #5242)
+    #[verus_spec(r =>
+        ensures
+            gives_opaque(*self, r, *expr),
+    )]
     pub(super) fn opaque(&self, expr: &Expr) -> Val {
         let mut args = Vec::new();
         if expr.has_name || matches!(expr.says, Says::Name(_) | Says::Deep) {
@@ -429,14 +815,22 @@ impl Lower<'_> {
         if expr.has_parameter {
             of.why = Why::Unresolved;
         }
+        proof_decl! { let ghost boxed = of; }
+        let term = Term::boxed(of);
+        proof! { lemma_opaque_box(*self, *expr, boxed, term); }
         Val {
-            term: Term::boxed(of),
+            term,
             ty: Ty::Unknown,
             one: false,
         }
     }
 
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+    )]
     fn array(&mut self, expr: &Expr, parts: &[(bool, Expr)], stands: Stands) -> Val {
         let (mut items, mut ty) = (Vec::new(), Ty::Unknown);
         let mut i = 0;
@@ -477,7 +871,15 @@ impl Lower<'_> {
     }
 
     /// The nanoseconds of a span a query writes, where it always has as many.
-    // unproved(pending #5242)
+    #[verus_spec(r =>
+        ensures
+            r matches Some(n) ==> expr.says is Interval || expr.says is Text,
+            r matches Some(n) ==> (expr.says is Interval ==> meaning::interval_value(*expr)
+                    == Value::Duration(n as int)),
+            r is None && expr.says is Interval && agrees_interval(*expr) && representable(
+                meaning::span_of(*expr),
+            ) ==> meaning::span_of(*expr) is None || calendar(meaning::span_of(*expr)),
+    )]
     pub(super) fn fixed_span(&self, expr: &Expr) -> Option<i64> {
         match self.span(expr) {
             Some(of) => of.fixed(),
@@ -486,8 +888,11 @@ impl Lower<'_> {
     }
 
     /// The span a query writes, as an interval or in a text.
-    // unproved(pending #5242)
-    pub fn span(&self, expr: &Expr) -> Option<Length> {
+    #[verus_spec(r =>
+        ensures
+            spans(*expr, r),
+    )]
+    pub(super) fn span(&self, expr: &Expr) -> Option<Length> {
         match &expr.says {
             Says::Interval(count, unit) => length(count, unit),
             Says::Text(_) => length_of(&self.string(expr)?),
@@ -496,35 +901,165 @@ impl Lower<'_> {
     }
 
     /// How the values of a column are ranked.
-    // unproved(pending #5242)
-    pub fn rank(&self, of: &Val) -> Rank {
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Rank::Own => !(of.ty is Ip) && !(of.ty is Version) && !(of.ty is Unknown),
+                Rank::Other => of.ty is Ip || of.ty is Version,
+                Rank::Open(why) => of.ty is Unknown && why.name() == mapping_of(*of),
+            },
+    )]
+    pub(super) fn rank(&self, of: &Val) -> Rank {
         match of.ty {
             Ty::Ip | Ty::Version => Rank::Other,
-            Ty::Unknown => Rank::Open(self.unknown("mapping", of.column())),
+            Ty::Unknown => {
+                let why = self.unknown("mapping", of.column());
+                proof! {
+                    reveal_strlit("esql");
+                    reveal_strlit("mapping");
+                    reveal_strlit("esql:mapping:");
+                    reveal_strlit("esql:mapping");
+                    assert("esql:mapping"@ =~= "esql"@.push(':') + "mapping"@);
+                    if column_in(of.term) is Some {
+                        assert("esql:mapping:"@ =~= "esql:mapping"@.push(':'));
+                    }
+                }
+                Rank::Open(why)
+            }
             _ => Rank::Own,
         }
     }
 }
 
-/// The function that a conversion's type stands for.
-// unproved(pending #5242)
-fn cast_function(to: &str) -> Option<String> {
-    Catalog::cached()
-        .cast_type(to)
-        .map(|row| row.function.clone())
+verus! {
+
+/// The name of an open value of ES|QL, for one field where it has one.
+pub open spec fn open_name(name: Text, field: Option<Text>) -> Text {
+    let of = "esql"@.push(':') + name;
+    match field {
+        Some(field) => of.push(':') + field,
+        None => of,
+    }
 }
 
-/// One expression as a call's arguments.
-fn alone(of: &Expr) -> &[Expr] {
-    std::slice::from_ref(of)
+} // verus!
+/// Whether a name after `::` is one of the conversions' types.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == cast_named(to@),
+)]
+fn is_cast_type(to: &str) -> bool {
+    Catalog::cached().cast_type(to).is_some()
+}
+
+/// The function that a conversion's type stands for, the name being in lower
+/// case as a query's is read.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(f) => f@ == meaning::cast_function(to@),
+            None => !cast_named(to@),
+        },
+)]
+fn cast_function(to: &str) -> Option<String> {
+    if !is_cast_type(to) {
+        return None;
+    }
+    let name = if to == "bool" || to == "boolean" {
+        "to_boolean"
+    } else if to == "int" || to == "integer" {
+        "to_integer"
+    } else if to == "keyword" || to == "string" {
+        "to_string"
+    } else if to == "date" || to == "datetime" {
+        "to_datetime"
+    } else if to == "date_period" {
+        "to_dateperiod"
+    } else if to == "time_duration" {
+        "to_timeduration"
+    } else if to == "geo_point" {
+        "to_geopoint"
+    } else if to == "geo_shape" {
+        "to_geoshape"
+    } else if to == "cartesian_point" {
+        "to_cartesianpoint"
+    } else if to == "cartesian_shape" {
+        "to_cartesianshape"
+    } else {
+        let mut name = "to_".to_owned();
+        name.push_str(to);
+        return Some(name);
+    };
+    Some(name.to_owned())
 }
 
 /// A list, or nothing where it is empty.
-pub fn some_of_it(of: Term, ty: Ty) -> Val {
-    let size = Term::call("size", vec![of.again()]);
-    let there = Predicate::test(size, Op::Gt, vec![whole(0)], Truth::False);
+#[verus_spec(r =>
+    ensures
+        r.ty == ty && !r.one,
+        plainly(r.term.formal()),
+        gives_some(of, r),
+)]
+pub(super) fn some_of_it(of: Term, ty: Ty) -> Val {
+    proof_decl! { let ghost list = of; }
+    let same = of.again();
+    proof_decl! { let ghost read = same; }
+    let size = crate::called::size(same);
+    proof_decl! { let ghost counted = size; }
+    let zero = whole(0);
+    proof_decl! { let ghost none = zero; }
+    let zeros = vec![zero];
+    proof! { assert(zeros@ =~= seq![none]); }
+    let there = Predicate::test(size, Op::Gt, zeros, Truth::False);
+    proof_decl! { let ghost test = there; }
+    let cases = vec![(there, of)];
+    proof! { assert(cases@ =~= seq![(test, list)]); }
+    let term = Term::choose(cases, None);
+    proof! {
+        assert forall|w: World, at: Scope, items: Seq<Value>|
+            #![trigger stays_worth(w, list, at, Value::List(items))]
+            plainly(list.formal()) && stays_worth(w, list, at, Value::List(items)) && fits_64(
+                items.len() as int,
+            ) implies stays_worth(
+            w,
+            term,
+            at,
+            if items.len() == 0 {
+                Value::Missing
+            } else {
+                Value::List(items)
+            },
+        ) by {
+            let v = Value::List(items);
+            assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(
+                w,
+                term,
+                here,
+                if items.len() == 0 {
+                    Value::Missing
+                } else {
+                    v
+                },
+            ) by {
+                assert(worth(w, list, here, v));
+                assert(worth(w, read, here, v));
+                assert(listed(v) == items);
+                assert(worth(w, counted, here, how_many(v)));
+                assert forall|p: means::Predicate| #[trigger] says(test.formal(), p) implies tells(
+                    w,
+                    p,
+                    here,
+                    items.len() > 0,
+                ) by {
+                    lemma_above_none(w, here, test, counted, none, items.len(), p);
+                }
+                lemma_choose_one(w, term, test, list, here, items.len() > 0, v);
+            }
+        }
+    }
     Val {
-        term: Term::choose(vec![(there, of)], None),
+        term,
         ty,
         one: false,
     }
@@ -560,21 +1095,83 @@ pub fn read_by(of: &Json, out: &mut Vec<String>) {
 }
 
 /// Two texts with a mark between them.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        r@ == of@.push(by) + more@,
+)]
 pub fn joined(of: &str, by: char, more: &str) -> String {
-    let mut joined = String::from(of);
+    let mut joined = String::new();
+    joined.push_str(of);
     joined.push(by);
     joined.push_str(more);
+    proof! { assert(joined@ =~= of@.push(by) + more@); }
     joined
 }
 
 /// A column as a value.
+#[verus_spec(r =>
+    ensures
+        gives_column(r, *of),
+)]
 fn column_value(of: &Column) -> Val {
-    Val {
+    let r = Val {
         term: Term::field(&of.stored, None),
         ty: of.ty,
         one: of.one,
+    };
+    proof! {
+        let ghost name = of.stored@;
+        assert forall|w: World, at: Scope|
+            #![trigger stays_worth(w, r.term, at, one(column(Value::Map(at.row), name)))]
+            stays_worth(w, r.term, at, one(column(Value::Map(at.row), name))) by {
+            let v = one(column(Value::Map(at.row), name));
+            assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(
+                w,
+                r.term,
+                here,
+                v,
+            ) by {
+                assert forall|x: means::Term| #[trigger] says_term(r.term.formal(), x) implies gives(
+                    w,
+                    x,
+                    here,
+                    v,
+                ) by {
+                    lemma_plain_gives(w, x, here, v);
+                }
+            }
+        }
     }
+    r
+}
+
+/// The column of a name as a value.
+#[verus_spec(r =>
+    ensures
+        forall|l: Lower<'_>, of: Expr, stands: Stands|
+            l.env == *env && (of.says matches Says::Name(Some(n)) && n@ == name@)
+                ==> #[trigger] gives_expr(l, r, of, stands),
+        forall|l: Lower<'_>, of: Expr, stands: Stands|
+            l.env == *env && (of.says matches Says::Name(Some(n)) && n@ == name@)
+                ==> #[trigger] bare(l, r, of, stands),
+)]
+fn named(env: &Env, name: &str) -> Val {
+    let found = env.column(name);
+    let r = column_value(&found);
+    proof! {
+        reveal(bare);
+        assert forall|l: Lower<'_>, of: Expr, stands: Stands|
+            l.env == *env && (of.says matches Says::Name(Some(n)) && n@ == name@) implies
+            #[trigger] gives_expr(l, r, of, stands) by {
+            assert forall|q: Asked, w: World, at: Scope|
+                fits(l, q, w, at) implies #[trigger] stays_worth(w, r.term, at, meaning::value(q, of))
+                && (r.one ==> !(meaning::value(q, of) is List)) by {
+                assert(meaning::value(q, of) == meaning::read(q, name@));
+                assert(r.one ==> said_single(q.cols, name@));
+            }
+        }
+    }
+    r
 }
 
 /// The type of a list's elements: that of a text or a truth value where the
@@ -588,5 +1185,24 @@ fn type_of_items(items: &[Json], ty: Ty) -> Ty {
         Is::Str(_) => Ty::Text,
         Is::Bool(_) => Ty::Bool,
         _ => ty,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cast_function;
+    use opentide_esql::Catalog;
+
+    #[test]
+    fn every_type_of_the_catalog_casts_by_its_function() {
+        for row in &Catalog::cached().types {
+            assert_eq!(
+                cast_function(&row.name).as_deref(),
+                Some(row.function.as_str()),
+                "{}",
+                row.name
+            );
+        }
+        assert_eq!(cast_function("nothing"), None);
     }
 }

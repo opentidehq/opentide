@@ -180,6 +180,11 @@ pub open spec fn keys_agree(steps: Seq<Step>) -> bool {
         #[trigger] steps[j]).by.len()
 }
 
+/// "`until`: […] its `by` with as many terms as a step's."
+pub open spec fn until_agrees(steps: Seq<Step>, until: Option<Until>) -> bool {
+    until matches Some(of) ==> steps.len() > 0 && of.by.len() == steps[0].by.len()
+}
+
 /// "An `any` MUST NOT stand for a `list_key`, whose values depend on the node:
 /// its candidates are listed."
 pub open spec fn is_listed(list: Choice<ListKey>) -> bool {
@@ -312,6 +317,7 @@ pub open spec fn plan_well(m: Module, p: Plan) -> bool {
             pick,
             missing,
             list,
+            until,
             ..
         } => {
             &&& some_wanted(steps)
@@ -322,6 +328,7 @@ pub open spec fn plan_well(m: Module, p: Plan) -> bool {
             &&& never_every(list)
             &&& is_listed(list)
             &&& keys_agree(steps)
+            &&& until_agrees(steps, until)
             &&& settled_well(
                 steps,
                 settled,
@@ -362,6 +369,14 @@ pub open spec fn is_base(base: nat) -> bool {
     base == 2 || base == 8 || base == 10 || base == 16
 }
 
+/// Whether a logarithm can be taken to this base: "one that is not above 0, or
+/// is 1, is refused".
+#[verifier::opaque]
+pub open spec fn is_log_base(base: Value) -> bool {
+    let (n, d) = fraction(base);
+    n > 0 && n != d
+}
+
 /// "Refused: `width` beside `separator`, and a complement in base 10", which is
 /// the base where none is written.
 pub open spec fn number_well(
@@ -387,6 +402,7 @@ pub open spec fn term_well(x: Term) -> bool {
             // "`base`: 2, 8, 10, 16."
             &&& f matches Function::FormatNumber { base, width, separator, negative, .. }
                 ==> number_well(base, width, separator, negative)
+            &&& f matches Function::Log { base: Some(base) } ==> is_log_base(base)
         },
         Term::Scalar(_, _, params) => each_once(set_names(params)),
         _ => true,
@@ -608,10 +624,12 @@ pub open spec fn lengths_well(rule: Alert) -> bool {
         0 <= i < rule.guardrails.len() ==> positive((#[trigger] rule.guardrails[i]).1)
 }
 
-/// The rules of the alert level.
+/// The rules of the alert level. Of a `suppression`, "`missing_key` is required
+/// where `by` has a term."
 pub open spec fn alert_well(m: Module, rule: Alert) -> bool {
     &&& rule.unit is Group <==> rule.group_by.len() > 0
     &&& lengths_well(rule)
+    &&& rule.suppression matches Some(of) ==> keyed_well(of.1)
     &&& !(rule.schedule.timing is Stream) ==> rule.schedule.lookback is Some
     &&& rule.active matches Some(hours) ==> hours_well(hours)
     &&& forall|i: int|

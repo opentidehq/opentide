@@ -97,6 +97,11 @@ pub(super) struct Path {
     pub zero: Zero,
     /// Whether the last field is a repeated one, not yet indexed.
     pub list: bool,
+    /// For each step, whether it is a repeated field of which no element is
+    /// picked by a place or by the key of a list of labels. A key of a map
+    /// leaves each as it was: `steps` does not, as a column read in a copy of
+    /// the event unnests nothing above a key.
+    pub open: Vec<bool>,
 }
 
 impl Path {
@@ -182,6 +187,7 @@ pub(super) fn root_in<'r>(source: &Source, raw: &'r [Raw]) -> (Root, &'r [Raw]) 
 pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
     let mut current = start_at(root);
     let mut steps: Vec<Step> = Vec::new();
+    let mut open: Vec<bool> = Vec::new();
     // Whether the value read is free text: a key of a map or of a label.
     let mut mapped = false;
     let mut i = 0;
@@ -200,6 +206,7 @@ pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
             Raw::Name(name) => {
                 mapped = false;
                 let (repeated, next) = field_of(current, name.as_str());
+                open.push(repeated);
                 push_step(
                     &mut steps,
                     Step::Field {
@@ -216,12 +223,14 @@ pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
                 if label {
                     let (_, value) = field_of(current, "value");
                     consume(&mut steps);
+                    picked(&mut open);
                     push_step(&mut steps, Step::Label(key.clone()));
                     current = value;
                 } else {
                     push_step(&mut steps, Step::Key(key.clone()));
                     current = nowhere();
                 }
+                open.push(false);
                 // A map access gives the first value of its key in all the
                 // entries, so no list above it is unnested.
                 unrepeat(&mut steps);
@@ -229,7 +238,9 @@ pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
             }
             Raw::Number(n) => {
                 consume(&mut steps);
+                picked(&mut open);
                 push_step(&mut steps, Step::Index(*n));
+                open.push(false);
             }
         }
         i += 1;
@@ -237,7 +248,25 @@ pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
     proof! { assert(raw@.take(i as int) =~= raw@); }
     let list = repeats_last(steps.as_slice());
     let zero = zero_at(current, mapped);
-    Path { steps, zero, list }
+    Path {
+        steps,
+        zero,
+        list,
+        open,
+    }
+}
+
+/// The last field's elements are picked one of.
+#[verus_spec(
+    ensures
+        old(open)@.len() == 0 ==> final(open)@ == old(open)@,
+        old(open)@.len() > 0 ==> final(open)@ == old(open)@.update(old(open)@.len() - 1, false),
+)]
+fn picked(open: &mut Vec<bool>) {
+    let n = open.len();
+    if n > 0 {
+        open.set(n - 1, false);
+    }
 }
 
 /// One more step.
@@ -872,25 +901,42 @@ impl Input {
         name
     }
 
+    /// The entity graph is asked for the column that `steps` read from it, which
+    /// is the one of the fields before the first step that is no field: a
+    /// repeated field's elements and what is below them are read from it.
+    // unproved(pending #5246)
+    fn ask_graph(&mut self, steps: &[Step]) {
+        if matches!(self.source, Source::Graph) {
+            let plain = steps
+                .iter()
+                .take_while(|s| matches!(s, Step::Field { .. }))
+                .count();
+            self.table
+                .insert(written(steps.get(..plain).unwrap_or_default()));
+        }
+    }
+
     /// The column of the list that a function of arrays takes for a field below
     /// a repeated one: one value for each element of the event's own lists, with
-    /// the zero value where an element lacks the field. Nothing where no
-    /// repeated field stands above the last one, or where a key or a place
-    /// below a repeated field picks one value.
+    /// the zero value where an element lacks the field. A place or a key below
+    /// the last repeated field picks within each element. Nothing where no
+    /// repeated field stands above the last one, or where a place or a key sits
+    /// between two repeated fields.
+    // unproved(pending #5246)
     pub(super) fn values_below(
         &mut self,
         profile: &Profile,
         path: &Path,
         at: ByteSpan,
     ) -> Option<String> {
-        let repeated = |s: &Step| matches!(s, Step::Field { repeated: true, .. });
-        let first = path.steps.iter().position(repeated)?;
-        let innermost = path.steps.iter().rposition(repeated)?;
+        let first = path.open.iter().position(|open| *open)?;
+        let innermost = path.open.iter().rposition(|open| *open)?;
         let (above, below) = path.steps.split_at_checked(first + 1)?;
-        if below.is_empty() || !below.iter().all(|s| matches!(s, Step::Field { .. })) {
+        let (levels, rest) = below.split_at_checked(innermost - first)?;
+        if below.is_empty() || !levels.iter().all(|s| matches!(s, Step::Field { .. })) {
             return None;
         }
-        let (levels, rest) = below.split_at_checked(innermost - first)?;
+        self.ask_graph(above);
         let mut list = call("coalesce", vec![value_of(None, above, at), empty_list()]).at(at, &[]);
         // `get` of a list reads each element, and gives one list.
         for step in levels {
@@ -969,6 +1015,10 @@ impl Input {
             }
         }
         let rest = path.steps.get(from..).unwrap_or_default();
+        match parts.first() {
+            Some(first) => self.ask_graph(first),
+            None => self.ask_graph(&path.steps),
+        }
         let mut levels: Vec<(Term, String)> = Vec::new();
         for (n, part) in parts.iter().enumerate() {
             let list = if n == 0 {

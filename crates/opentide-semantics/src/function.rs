@@ -11,6 +11,8 @@ use crate::dated::{format_time, parse_time};
 use crate::digest::hash;
 use crate::env::*;
 #[cfg(verus_keep_ghost)]
+use crate::exact::RealFunction;
+#[cfg(verus_keep_ghost)]
 use crate::grammar::read_json;
 use crate::json::*;
 use crate::module::{CaptureGroup, Function};
@@ -951,7 +953,7 @@ pub open spec fn function(
         // With `empty` and without `all`, no match is a map of empty texts."
         Function::Capture { pattern, dialect, case, flags, group, no_match, all, max } => {
             let empty = taken(e, no_match) is Empty;
-            let asks = if taken(e, all) && !(group matches Some(CaptureGroup::Named)) {
+            let asks = if taken(e, all) {
                 Asks::Groups
             } else {
                 Asks::First

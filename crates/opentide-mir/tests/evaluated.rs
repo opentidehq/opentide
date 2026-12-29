@@ -15,8 +15,8 @@ use std::fs;
 use std::path::Path;
 
 use opentide_mir::{
-    Answer, Answers, Environment, Kernel, Lacks, Picks, RaisedAlert, Row, Trace, Value, as_text,
-    evaluate, read, time, to_json,
+    Answer, Answers, Environment, Lacks, Picks, RaisedAlert, Row, Trace, Value, as_text, evaluate,
+    read, time, to_json,
 };
 use serde_json::{Value as Json, json};
 
@@ -135,7 +135,6 @@ fn lacks(of: &Lacks) -> String {
         Lacks::Estimate => "estimate".to_owned(),
         Lacks::Order(id) => format!("order {id}"),
         Lacks::Zone(zone) => format!("zone {zone}"),
-        Lacks::Function(Kernel::RealFunction) => "RealFunction".to_owned(),
         Lacks::Pattern(p) => format!("pattern {p}"),
         Lacks::Depth => "depth".to_owned(),
         Lacks::Budget => "budget".to_owned(),
@@ -444,7 +443,16 @@ fn a_pattern_that_is_not_read_is_refused_where_no_row_reaches_it() {
         ("no comment", flagged("rust", "", "a # ("), Some("a # (")),
         ("every match", found(true, json!(1)), Some("(a)")),
         ("the first match", found(false, json!(1)), None),
-        ("every match by name", found(true, json!("named")), None),
+        (
+            "every match by name",
+            found(true, json!("named")),
+            Some("(a)"),
+        ),
+        (
+            "the first match by name",
+            found(false, json!("named")),
+            None,
+        ),
         ("each replaced", oniguruma(false), Some("a")),
         ("one replaced", oniguruma(true), None),
         ("a list of several, which is no pattern", several, None),

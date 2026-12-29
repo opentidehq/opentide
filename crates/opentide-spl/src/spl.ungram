@@ -48,12 +48,17 @@ Stage =
 | OutputlookupCommand
 | CatalogCommand
 | UnknownCommand
+| MacroStage
 | MacroCall
 
 // ---- Search terms --------------------------------------------------------
 
 // Terms with no `search` keyword: `index=main sourcetype=foo`.
 BareSearch = (SearchItem | ',')*
+
+// A macro after a pipe, with more after it: `m` by host. What the rest is, only the macro's
+// expansion says, so it is read as terms.
+MacroStage = (SearchItem | ',')*
 
 SearchCommand = 'search' SearchExpression?
 

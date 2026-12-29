@@ -173,6 +173,9 @@ arguments-converted
 bin-of-the-other-kind
   reads events: no column
   decides events: no column
+bin-origin-with-lists
+  reads events: l nope o os
+  decides events: l nope o os
 bin-reads-its-origin
   reads events: every column
   decides events: n nope
@@ -218,6 +221,9 @@ box-some-rows
 box-table-answer-columns
   reads something outside
   decides something outside
+box-table-answer-missing-column
+  reads something outside
+  decides something outside
 box-table-answers-null
   reads something outside
   decides something outside
@@ -227,7 +233,13 @@ box-unresolved-rule
 capture-all
   reads events: l p
   decides events: l p
+capture-at-most-none
+  reads events: no column
+  decides events: no column
 capture-named-all
+  reads events: no column
+  decides events: no column
+capture-named-without-names
   reads events: no column
   decides events: no column
 case-and-glob
@@ -548,6 +560,9 @@ own-columns
 parse-json-fails
   reads events: every column
   decides events: t
+parse-json-names-and-halves
+  reads events: escaped high in_a_key low nested pair swapped
+  decides events: escaped high in_a_key low nested pair swapped
 path
   reads events: every column, the whole row
   decides events: every column, the whole row

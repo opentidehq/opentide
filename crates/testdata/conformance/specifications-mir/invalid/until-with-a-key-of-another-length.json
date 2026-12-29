@@ -1,0 +1,25 @@
+{
+  "about": "an `until` whose key has another number of terms than the steps' would never end anything",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "sequence",
+        "steps": [
+          {"name": "a", "input": {"node": "source", "name": "events"}, "by": [{"field": "u"}]},
+          {"name": "b", "input": {"node": "source", "name": "events"}, "by": [{"field": "u"}]}
+        ],
+        "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+        "ties": "pick",
+        "within": null,
+        "pick": "every",
+        "missing_key": "drop",
+        "until": {"input": {"node": "source", "name": "events"}, "by": [], "edges": "()"}
+      }
+    },
+    "alert": null
+  },
+  "says": "keys of different lengths in by"
+}
