@@ -35,7 +35,9 @@ whenever it, or a crate below it, changes (`scripts/ci/changes.py` selects it), 
 report gives each crate's proving time and Verus's own the solver's work for it, printed slowest
 first; CI holds the work to its budget in [`tests/bench/verus.toml`](../../tests/bench/verus.toml)
 (#2718). The work is Z3's count of what it did, the same on every run for one
-release of Verus. A time is not: it doubles when other crates prove beside it. The driver is the package
+release of Verus. A time is not: it doubles when other crates prove beside it. A crate that does not fit one
+job is proved in parts (`[parts]` of `xtask/verus.toml`, `--part N`), each with its budget and time under
+`<crate>:N`. The driver is the package
 `xtask-verus` (`xtask/verus/`), which CI builds alone (#2716).
 
 Proved functions (`#[verus_spec]` in a listed crate) are left out of
