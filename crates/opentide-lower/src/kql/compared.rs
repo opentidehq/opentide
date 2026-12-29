@@ -31,8 +31,8 @@ use super::meaning::texts::{
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::values::{
-    as_written, asks, both_of, compared as compared_values, compared_to,
-    converted as value_converted, equality, met, order_op, pair, read_constant,
+    as_written, asks, both_of, compared as compared_values, compared_sides, compared_to,
+    converted as value_converted, equality, left_as, met, order_op, pair, read_constant, read_side,
     related as related_values,
 };
 #[cfg(verus_keep_ghost)]
@@ -131,11 +131,11 @@ pub(super) fn relation(written: &str, on_row: bool) -> Option<Relation> {
         forall|q: Asked, w: World, at: Scope, a: Comes, b: Comes|
             #![trigger asks(q, w, at), worth_any(w, left.0, at, a), worth_any(w, right.0, at, b)]
             q.rows == profile.says().rows && asks(q, w, at) && worth_any(w, left.0, at, a) && worth_any(w, right.0, at, b)
-                && said_of(q, written@, a, left.1, b, right.1, left.0, right.0) ==> may_be(
+                && said_of2(q, written@, a, left.1, b, right.1, left.0, right.0) ==> may_be(
                 w,
                 r,
                 at,
-                compared_to(q, written@, a, left.1, b, right.1, constant_in(right.0)),
+                compared_sides(q, written@, a, left.1, constant_in(left.0), b, right.1, constant_in(right.0)),
             ),
 )]
 pub(super) fn related(
@@ -172,11 +172,11 @@ pub(super) fn related(
         assert forall|q: Asked, w: World, at: Scope, a: Comes, b: Comes|
             #![trigger asks(q, w, at), worth_any(w, given.0.0, at, a), worth_any(w, given.1.0, at, b)]
             q.rows == profile.says().rows && asks(q, w, at) && worth_any(w, given.0.0, at, a) && worth_any(w, given.1.0, at, b)
-                && said_of(q, written@, a, given.0.1, b, given.1.1, given.0.0, given.1.0) implies may_be(
+                && said_of2(q, written@, a, given.0.1, b, given.1.1, given.0.0, given.1.0) implies may_be(
                 w,
                 r,
                 at,
-                compared_to(q, written@, a, given.0.1, b, given.1.1, constant_in(given.1.0)),
+                compared_sides(q, written@, a, given.0.1, constant_in(given.0.0), b, given.1.1, constant_in(given.1.0)),
             ) by {
             assert(read == given);
             lemma_compared(q, w, at, written@, read.0, read.1, made, r, a, b);
@@ -411,11 +411,11 @@ fn compared(
                 written@,
                 r,
                 r2,
-            ) && said_of(q, written@, a, ta, b, tb, x0, y0) implies may_be(
+            ) && said_of2(q, written@, a, ta, b, tb, x0, y0) implies may_be(
                 w,
                 r2,
                 at,
-                compared_to(q, written@, a, ta, b, tb, constant_in(y0)),
+                compared_sides(q, written@, a, ta, constant_in(x0), b, tb, constant_in(y0)),
             ) by {
             lemma_eq_of_written(op, written@);
             let negated = unequal(written@);
@@ -426,7 +426,7 @@ fn compared(
             let b4 = right_out(q, b, ta, tb, eq, cb, (constant_text(y0) is Some));
             lemma_no_brought(q, written@, a, ta, b, tb);
             if brought_of(q, written@, a, ta, b, tb) is None {
-                lemma_anything(w, r2, at, compared_to(q, written@, a, ta, b, tb, cb), written@, q, a, ta, b, tb, cb);
+                lemma_anything(w, r2, at, compared_sides(q, written@, a, ta, ca, b, tb, cb), written@, q, a, ta, b, tb, ca, cb);
             } else {
                 lemma_spans_none(q, written@, a, ta, b, tb);
                 assert(x3 == x2 && y3 == y2);
@@ -434,8 +434,8 @@ fn compared(
                 let shaped = shape(how, miss, both, whole, negated);
                 lemma_dressed_keys(r.formal(), third);
                 lemma_sides(w, r2, x4, y4, first, second, third, r.formal(), op, how, miss, both, whole, negated, at, a4, b4);
-                lemma_close(q, written@, a, ta, b, tb, cb, a4, b4, shaped, how, miss, both, whole, negated, x0, y0, ca, (constant_text(y0) is Some));
-                lemma_wider_may_be(w, r2, at, tried(w.env, w.module.tokenizers, shaped, a4, seq![b4]), compared_to(q, written@, a, ta, b, tb, cb));
+                lemma_close_sides(q, written@, a, ta, b, tb, a4, b4, shaped, how, miss, both, whole, negated, x0, y0, (constant_text(y0) is Some));
+                lemma_wider_may_be(w, r2, at, tried(w.env, w.module.tokenizers, shaped, a4, seq![b4]), compared_sides(q, written@, a, ta, ca, b, tb, cb));
             }
         }
     }
@@ -640,9 +640,14 @@ fn read_beside(ty: Type) -> Type {
             #![trigger asks(q, w, at), worth_any(w, value.0, at, a), worth_any(w, from.0, at, lo), worth_any(w, to.0, at, hi)]
             q.rows == profile.says().rows && asks(q, w, at) && worth_any(w, value.0, at, a) && worth_any(w, from.0, at, lo) && worth_any(w, to.0, at, hi)
                 && !(to.1 == Type::Span && (value.1 == Type::Time || from.1 == Type::Time))
-                && said_of(q, ">="@, a, value.1, lo, from.1, value.0, from.0)
-                && said_of(q, "<="@, a, value.1, hi, to.1, value.0, to.0)
-                ==> may_be(w, r, at, between_may(q, written@, a, value.1, lo, from.1, hi, to.1)),
+                && said_of2(q, ">="@, a, value.1, lo, from.1, value.0, from.0)
+                && said_of2(q, "<="@, a, value.1, hi, to.1, value.0, to.0)
+                ==> may_be(
+                w,
+                r,
+                at,
+                between_may(q, written@, a, value.1, constant_in(value.0), lo, from.1, constant_in(from.0), hi, to.1, constant_in(to.0)),
+            ),
 )]
 #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
 pub(super) fn between(
@@ -721,12 +726,12 @@ pub(super) fn between(
             #![trigger asks(q, w, at), worth_any(w, x, at, a), worth_any(w, y, at, lo), worth_any(w, z, at, hi)]
             q.rows == profile.says().rows && asks(q, w, at) && worth_any(w, x, at, a) && worth_any(w, y, at, lo) && worth_any(w, z, at, hi)
                 && !(thi == Type::Span && (ty == Type::Time || tlo == Type::Time))
-                && said_of(q, ">="@, a, ty, lo, tlo, x, y)
-                && said_of(q, "<="@, a, ty, hi, thi, x, z)
-            implies may_be(w, r, at, between_may(q, written@, a, ty, lo, tlo, hi, thi)) by {
+                && said_of2(q, ">="@, a, ty, lo, tlo, x, y)
+                && said_of2(q, "<="@, a, ty, hi, thi, x, z)
+            implies may_be(w, r, at, between_may(q, written@, a, ty, constant_in(x), lo, tlo, constant_in(y), hi, thi, constant_in(z))) by {
             assert(z2 == z && thi2 == thi);
-            let first = compared_values(q, ">="@, a, ty, lo, tlo);
-            let second = compared_values(q, "<="@, a, ty, hi, thi);
+            let first = compared_sides(q, ">="@, a, ty, constant_in(x), lo, tlo, constant_in(y));
+            let second = compared_sides(q, "<="@, a, ty, constant_in(x), hi, thi, constant_in(z));
             assert(worth_any(w, x2, at, a));
             assert(turned(">="@, lowest, lowest));
             assert(turned("<="@, highest, highest));
@@ -1263,19 +1268,18 @@ proof fn lemma_among_one(
         b,
     );
     assert(equality("=="@) && !unequal("=="@));
-    assert(said_of(q, "=="@, a, Type::Str, b, Type::Str, x, needle)) by {
+    assert(said_of2(q, "=="@, a, Type::Str, b, Type::Str, x, needle)) by {
         reveal_with_fuel(one, 3);
         assert(no_list(b, false));
         assert(!may_miss(b));
     }
-    lemma_close(
+    lemma_close_sides(
         q,
         "=="@,
         a,
         Type::Str,
         b,
         Type::Str,
-        Some(Value::Str(s)),
         a,
         b,
         shaped,
@@ -1286,7 +1290,6 @@ proof fn lemma_among_one(
         false,
         x,
         needle,
-        constant_in(x),
         (constant_text(needle) is Some),
     );
     assert forall|t: Fate<Said>| #[trigger]
@@ -1296,6 +1299,18 @@ proof fn lemma_among_one(
         constant_in(x),
         s,
     )(t) by {
+        reveal_strlit("==");
+        assert(compared_sides(
+            q,
+            "=="@,
+            a,
+            Type::Str,
+            constant_in(x),
+            b,
+            Type::Str,
+            Some(Value::Str(s)),
+        )(t));
+        assert(compared_to(q, "=="@, a, Type::Str, b, Type::Str, Some(Value::Str(s)))(t));
         lemma_among_member(q, a, constant_in(x), s, t);
     }
     lemma_wider_may_be(
@@ -1400,12 +1415,21 @@ pub(super) closed spec fn compared_says(
             right.0,
             at,
             b,
-        ) && turned(written, r, r2) && said_of(q, written, a, left.1, b, right.1, left.0, right.0)
+        ) && turned(written, r, r2) && said_of2(q, written, a, left.1, b, right.1, left.0, right.0)
             ==> may_be(
             w,
             r2,
             at,
-            compared_to(q, written, a, left.1, b, right.1, constant_in(right.0)),
+            compared_sides(
+                q,
+                written,
+                a,
+                left.1,
+                constant_in(left.0),
+                b,
+                right.1,
+                constant_in(right.0),
+            ),
         )
 }
 
@@ -1428,9 +1452,23 @@ proof fn lemma_compared(
         worth_any(w, left.0, at, a),
         worth_any(w, right.0, at, b),
         turned(written, r, r2),
-        said_of(q, written, a, left.1, b, right.1, left.0, right.0),
+        said_of2(q, written, a, left.1, b, right.1, left.0, right.0),
     ensures
-        may_be(w, r2, at, compared_to(q, written, a, left.1, b, right.1, constant_in(right.0))),
+        may_be(
+            w,
+            r2,
+            at,
+            compared_sides(
+                q,
+                written,
+                a,
+                left.1,
+                constant_in(left.0),
+                b,
+                right.1,
+                constant_in(right.0),
+            ),
+        ),
 {
     reveal(compared_says);
 }
@@ -1441,13 +1479,19 @@ pub(super) open spec fn between_may(
     written: Text,
     a: Comes,
     ta: Type,
+    ca: Option<Value>,
     lo: Comes,
     tlo: Type,
+    clo: Option<Value>,
     hi: Comes,
     thi: Type,
+    chi: Option<Value>,
 ) -> May {
     let within = all_of(
-        seq![compared_values(q, ">="@, a, ta, lo, tlo), compared_values(q, "<="@, a, ta, hi, thi)],
+        seq![
+            compared_sides(q, ">="@, a, ta, ca, lo, tlo, clo),
+            compared_sides(q, "<="@, a, ta, ca, hi, thi, chi),
+        ],
     );
     if written == "!between"@ {
         not_of(within)
@@ -1708,69 +1752,10 @@ pub(super) open spec fn brought_of(
     super::meaning::values::brought(q, equality(written), a, ta, b, tb)
 }
 
-/// What a constant at the right may also be read as, for `==` and `!=`.
-pub(super) open spec fn also(written: Text, ta: Type, tb: Type, cb: Option<Value>) -> Option<
-    Value,
-> {
-    match cb {
-        Some(v) if equality(written) && !loose(ta) && ta != tb => read_constant(tb, met(ta), v),
-        _ => None,
-    }
-}
-
 /// Whether one side is a time or a timespan and the other a number.
 pub(super) open spec fn counts_ticks(ta: Type, tb: Type) -> bool {
     ||| (ta == Type::Time || ta == Type::Span) && number_type(tb)
     ||| (tb == Type::Time || tb == Type::Span) && number_type(ta)
-}
-
-/// Where a comparison is said of. It leaves out where the code is known to
-/// differ: `==` of a time or a timespan with a number; a constant that the
-/// conversion of a side may read as KQL does not; a list; and two missing sides
-/// of a test of texts.
-pub(super) open spec fn said_of(
-    q: Asked,
-    written: Text,
-    a: Comes,
-    ta: Type,
-    b: Comes,
-    tb: Type,
-    left: Term,
-    right: Term,
-) -> bool {
-    let eq = equality(written);
-    let ca = constant_in(left);
-    let cb = constant_in(right);
-    // Where the types differ from KQL's.
-    &&& !(eq && counts_ticks(ta, tb))
-    // Constants.
-    &&& loose(ta) && !loose(tb) && ca is Some ==> read_constant(ta, met(tb), ca->0) is None
-    &&& ta == Type::Bool && number_type(tb) && ca is Some ==> read_constant(
-        Type::Bool,
-        Type::Long,
-        ca->0,
-    ) is None
-    &&& tb == Type::Bool && number_type(ta) ==> !(cb matches Some(Value::Real(_)))
-    &&& !eq && tb == Type::Bool && number_type(ta) && cb is Some ==> read_constant(
-        Type::Bool,
-        Type::Long,
-        cb->0,
-    ) is None
-    &&& !loose(ta) && loose(tb) && !eq && cb is Some ==> read_constant(tb, met(ta), cb->0) is None
-    &&& eq && ta == Type::Str && !loose(tb) && tb != Type::Str && !(tb == Type::Guid && (
-    constant_text(right) is Some)) ==> !real_constant(right, tb)
-    &&& eq && ta == Type::Str && tb == Type::Guid && (constant_text(right) is Some) ==> !may_miss(
-        b,
-    )
-    // What the sides come to.
-    &&& brought_of(q, written, a, ta, b, tb) matches Some((x, y)) ==> fits(x, y, ta, tb, eq)
-    &&& also(written, ta, tb, cb) matches Some(v) ==> fits(a, just(v), ta, ta, eq) && fits(
-        a,
-        just(v),
-        ta,
-        tb,
-        eq,
-    )
 }
 
 /// Where the two sides come from no conversion that KQL has, anything may be.
@@ -1798,16 +1783,18 @@ proof fn lemma_anything(
     ta: Type,
     b: Comes,
     tb: Type,
+    ca: Option<Value>,
     cb: Option<Value>,
 )
     requires
         brought_of(q, written, a, ta, b, tb) is None,
-        may == compared_to(q, written, a, ta, b, tb, cb),
+        may == compared_sides(q, written, a, ta, ca, b, tb, cb),
     ensures
         may_be(w, r, at, may),
 {
     assert forall|t: Fate<Said>| #[trigger] may(t) by {
         assert(compared_values(q, written, a, ta, b, tb)(t));
+        lemma_sides_contains(q, written, a, ta, ca, b, tb, cb, t);
     }
     assert forall|p: means::Predicate| #[trigger]
         says(r.formal(), p) implies crate::told::exact::comes_to(w, p, at, may) by {
@@ -2062,8 +2049,227 @@ proof fn lemma_any_one(c: Said)
     assert(s.drop_first() =~= Seq::<Said>::empty());
 }
 
-/// What the test comes to is what KQL says of the two comparisons.
-proof fn lemma_close(
+/// What a constant at the left is read as while translating, and its type.
+pub(super) open spec fn left_read(written: Text, ta: Type, tb: Type, ca: Option<Value>) -> Option<
+    (Type, Value),
+> {
+    match (ca, left_as(equality(written), ta, tb)) {
+        (Some(v), Some(to)) => match read_side(ta, to, v) {
+            Some(w) => Some((to, w)),
+            None => None,
+        },
+        _ => None,
+    }
+}
+
+/// The type that a constant at the right is read as while translating.
+pub(super) open spec fn right_to(written: Text, ta: Type, tb: Type) -> Type {
+    if !equality(written) && !loose(tb) {
+        Type::Long
+    } else {
+        met(ta)
+    }
+}
+
+/// What a constant at the right is read as while translating: for `==` and
+/// `!=` as the left's type, for `<` and its like where a loose value or a
+/// `bool` is converted.
+pub(super) open spec fn right_read(written: Text, ta: Type, tb: Type, cb: Option<Value>) -> Option<
+    Value,
+> {
+    match cb {
+        Some(v) => if !equality(written) {
+            if (!loose(ta) && loose(tb)) || (number_type(ta) && tb == Type::Bool) {
+                read_side(tb, right_to(written, ta, tb), v)
+            } else {
+                None
+            }
+        } else if !(ta == Type::Bool && whole_type(tb)) && !loose(ta) && ta != tb {
+            read_constant(tb, met(ta), v)
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+/// Where a comparison is said of, once the constants that either side reads are
+/// told by [`compared_sides`]. It leaves out where the code is known to differ:
+/// `==` of a time or a timespan with a number; a constant that has a type that
+/// its value does not; a list; and two missing sides of a test of texts.
+pub(super) open spec fn said_of2(
+    q: Asked,
+    written: Text,
+    a: Comes,
+    ta: Type,
+    b: Comes,
+    tb: Type,
+    left: Term,
+    right: Term,
+) -> bool {
+    let eq = equality(written);
+    let ca = constant_in(left);
+    let cb = constant_in(right);
+    &&& !(eq && counts_ticks(ta, tb))
+    &&& tb == Type::Bool && number_type(ta) ==> !(cb matches Some(Value::Real(_)))
+    &&& eq && ta == Type::Str && !loose(tb) && tb != Type::Str && !(tb == Type::Guid && (
+    constant_text(right) is Some)) ==> !real_constant(right, tb)
+    &&& eq && ta == Type::Str && tb == Type::Guid && (constant_text(right) is Some) ==> !may_miss(b)
+    &&& brought_of(q, written, a, ta, b, tb) matches Some((x, y)) ==> fits(x, y, ta, tb, eq)
+    &&& left_read(written, ta, tb, ca) matches Some((to, w)) ==> fits(just(w), b, ta, tb, eq)
+    &&& right_read(written, ta, tb, cb) matches Some(v) ==> fits(a, just(v), ta, tb, eq)
+}
+
+/// A comparison KQL makes is said by [`compared_sides`] too.
+proof fn lemma_sides_contains(
+    q: Asked,
+    written: Text,
+    a: Comes,
+    ta: Type,
+    ca: Option<Value>,
+    b: Comes,
+    tb: Type,
+    cb: Option<Value>,
+    t: Fate<Said>,
+)
+    requires
+        compared_values(q, written, a, ta, b, tb)(t),
+    ensures
+        compared_sides(q, written, a, ta, ca, b, tb, cb)(t),
+{
+    if equality(written) {
+        if !(ta == Type::Bool && whole_type(tb)) {
+            assert(compared_to(q, written, a, ta, b, tb, cb)(t));
+        }
+    }
+}
+
+/// What a constant read as `to` is, as the pair `(just(w), b)` that the sides
+/// of a comparison are brought to.
+proof fn lemma_left_sides(
+    q: Asked,
+    eq: bool,
+    ta: Type,
+    tb: Type,
+    to: Type,
+    w: Value,
+    a: Comes,
+    b: Comes,
+)
+    requires
+        left_as(eq, ta, tb) == Some(to),
+        !(eq && counts_ticks(ta, tb)),
+    ensures
+        super::meaning::values::brought(q, eq, a, ta, b, tb) matches Some((_, y)) && y == b,
+        super::meaning::values::brought(q, eq, just(w), to, b, tb) == Some((just(w), b)),
+{
+}
+
+/// What a constant read as a type is, beside the left side.
+proof fn lemma_right_sides(
+    q: Asked,
+    eq: bool,
+    ta: Type,
+    tb: Type,
+    to: Type,
+    v: Value,
+    a: Comes,
+    b: Comes,
+)
+    requires
+        !loose(ta),
+        to == (if !eq && !loose(tb) {
+            Type::Long
+        } else {
+            met(ta)
+        }),
+        (!eq && ((!loose(ta) && loose(tb)) || (number_type(ta) && tb == Type::Bool))) || (eq && !(ta
+            == Type::Bool && whole_type(tb)) && ta != tb),
+    ensures
+        super::meaning::values::brought(q, eq, a, ta, just(v), to) == Some((a, just(v))),
+{
+}
+
+/// A constant read as a type beside a typed left side is compared as it is.
+proof fn lemma_holds_right(
+    q: Asked,
+    written: Text,
+    a: Comes,
+    ta: Type,
+    to: Type,
+    v: Value,
+    t: Fate<Said>,
+)
+    requires
+        !loose(ta),
+        super::meaning::values::brought(q, equality(written), a, ta, just(v), to) == Some(
+            (a, just(v)),
+        ),
+        both_of(a, just(v), |u: Value, v: Value| related_values(q, written, one(u), one(v)))(t),
+    ensures
+        compared_values(q, written, a, ta, just(v), to)(t),
+{
+}
+
+/// A constant read as another type is read so by [`read_side`] too.
+proof fn lemma_read_side(from: Type, to: Type, v: Value, w: Value)
+    requires
+        read_constant(from, to, v) == Some(w),
+    ensures
+        read_side(from, to, v) == Some(w),
+{
+}
+
+/// What the test reads of the left side is what KQL compares, or the constant
+/// as it is read while translating.
+#[verifier::spinoff_prover]
+proof fn lemma_covered_left2(
+    q: Asked,
+    written: Text,
+    a: Comes,
+    ta: Type,
+    b: Comes,
+    tb: Type,
+    ca: Option<Value>,
+    fa: Fate<Value>,
+)
+    requires
+        !(equality(written) && counts_ticks(ta, tb)),
+        brought_of(q, written, a, ta, b, tb) is Some,
+        left_out(q, a, ta, tb, equality(written), ca)(fa),
+    ensures
+        ({
+            let (x, _) = brought_of(q, written, a, ta, b, tb)->0;
+            x(fa) || (left_read(written, ta, tb, ca) matches Some((to, w)) && fa == Ok::<
+                Value,
+                Stop,
+            >(w))
+        }),
+{
+    hide(value_converted);
+    hide(read_constant);
+    if loose(ta) && !loose(tb) {
+        assert(read_beside_of(tb) == met(tb));
+        lemma_conv(q, a, ta, met(tb), ca, fa);
+        if let Some(k) = ca {
+            if let Some(w) = read_constant(ta, met(tb), k) {
+                lemma_read_side(ta, met(tb), k, w);
+            }
+        }
+    } else if ta == Type::Bool && number_type(tb) && !(equality(written) && tb == Type::Real) {
+        lemma_conv(q, a, Type::Bool, Type::Long, ca, fa);
+        if let Some(k) = ca {
+            if let Some(w) = read_constant(Type::Bool, Type::Long, k) {
+                lemma_read_side(Type::Bool, Type::Long, k, w);
+            }
+        }
+    }
+}
+
+/// What it reads of the right side is what KQL compares, or the constant as it
+/// is read while translating.
+#[verifier::spinoff_prover]
+proof fn lemma_covered_right2(
     q: Asked,
     written: Text,
     a: Comes,
@@ -2071,6 +2277,141 @@ proof fn lemma_close(
     b: Comes,
     tb: Type,
     cb: Option<Value>,
+    text: bool,
+    y0: Term,
+    fb: Fate<Value>,
+)
+    requires
+        cb == constant_in(y0),
+        !(equality(written) && counts_ticks(ta, tb)),
+        tb == Type::Bool && number_type(ta) ==> !(cb matches Some(Value::Real(_))),
+        equality(written) && ta == Type::Str && tb == Type::Guid && text ==> !may_miss(b),
+        brought_of(q, written, a, ta, b, tb) is Some,
+        right_out(q, b, ta, tb, equality(written), cb, text)(fb),
+    ensures
+        ({
+            let (_, y) = brought_of(q, written, a, ta, b, tb)->0;
+            y(fb) || (right_read(written, ta, tb, cb) matches Some(v) && fb == Ok::<Value, Stop>(v))
+        }),
+{
+    hide(value_converted);
+    hide(read_constant);
+    let eq = equality(written);
+    let g = ({
+        let (_, y) = brought_of(q, written, a, ta, b, tb)->0;
+        y(fb) || (right_read(written, ta, tb, cb) matches Some(v) && fb == Ok::<Value, Stop>(v))
+    });
+    if eq && tb == Type::Real && ta == Type::Bool {
+        lemma_conv(q, b, Type::Real, Type::Bool, cb, fb);
+        assert(g);
+    } else if eq && tb == Type::Real && whole_type(ta) {
+        assert(met(ta) == Type::Long);
+        lemma_conv(q, b, Type::Real, Type::Long, cb, fb);
+        assert(g);
+    } else if tb == Type::Bool && number_type(ta) {
+        lemma_conv(q, b, Type::Bool, Type::Long, cb, fb);
+        if let Some(c) = cb {
+            if let Some(w) = read_constant(Type::Bool, Type::Long, c) {
+                reveal(read_constant);
+                assert(c is Missing && w == Value::Missing);
+                assert(read_constant(Type::Bool, met(ta), c) == Some(w)) by {
+                    assert(met(ta) == Type::Long || met(ta) == Type::Real);
+                }
+                lemma_read_side(Type::Bool, met(ta), c, w);
+                lemma_read_side(Type::Bool, Type::Long, c, w);
+            }
+        }
+        assert(g);
+    } else if loose(tb) && !loose(ta) {
+        assert(read_beside_of(ta) == met(ta));
+        lemma_conv(q, b, tb, met(ta), cb, fb);
+        if let Some(c) = cb {
+            if let Some(w) = read_constant(tb, met(ta), c) {
+                lemma_read_side(tb, met(ta), c, w);
+            }
+        }
+        assert(g);
+    } else if loose(tb) || loose(ta) || ta == tb || (number_type(ta) && number_type(tb)) {
+        assert(g);
+    } else if ta == Type::Str {
+        if !eq {
+        } else if tb == Type::Guid && text {
+            if let Ok(v) = fb {
+                assert(!(one(v) is Missing)) by {
+                    assert(!may_miss(b));
+                }
+            }
+            assert(value_converted(q, b, Type::Guid, Type::Str)(fb)) by {
+                reveal(value_converted);
+            }
+        } else {
+            lemma_conv(q, b, tb, Type::Str, cb, fb);
+        }
+        assert(g);
+    } else if tb == Type::Str {
+        assert(read_beside_of(ta) == met(ta));
+        lemma_conv(q, b, tb, met(ta), cb, fb);
+        assert(g);
+    }
+}
+
+/// What the pair of outcomes that the test reads is among those KQL compares.
+proof fn lemma_covered_sides(
+    q: Asked,
+    written: Text,
+    a: Comes,
+    ta: Type,
+    b: Comes,
+    tb: Type,
+    cb: Option<Value>,
+    ca: Option<Value>,
+    text: bool,
+    x0: Term,
+    y0: Term,
+    fa: Fate<Value>,
+    fb: Fate<Value>,
+)
+    requires
+        ca == constant_in(x0),
+        cb == constant_in(y0),
+        text == (constant_text(y0) is Some),
+        said_of2(q, written, a, ta, b, tb, x0, y0),
+        brought_of(q, written, a, ta, b, tb) is Some,
+        left_out(q, a, ta, tb, equality(written), ca)(fa),
+        right_out(q, b, ta, tb, equality(written), cb, text)(fb),
+    ensures
+        ({
+            let (x, y) = brought_of(q, written, a, ta, b, tb)->0;
+            (x(fa) && y(fb)) || (left_read(written, ta, tb, ca) matches Some((to, w)) && fa == Ok::<
+                Value,
+                Stop,
+            >(w) && b(fb)) || (right_read(written, ta, tb, cb) matches Some(v) && a(fa) && fb
+                == Ok::<Value, Stop>(v))
+        }),
+{
+    lemma_covered_left2(q, written, a, ta, b, tb, ca, fa);
+    lemma_covered_right2(q, written, a, ta, b, tb, cb, text, y0, fb);
+    let eq = equality(written);
+    if left_read(written, ta, tb, ca) is Some {
+        let (to, w) = left_read(written, ta, tb, ca)->0;
+        assert(left_as(eq, ta, tb) == Some(to));
+        lemma_left_sides(q, eq, ta, tb, to, w, a, b);
+        assert(right_read(written, ta, tb, cb) is None);
+    }
+    if right_read(written, ta, tb, cb) is Some {
+        assert(left_out(q, a, ta, tb, eq, ca) == a);
+    }
+}
+
+/// What the test comes to is what KQL says of the two comparisons, the
+/// constants that a side reads included.
+proof fn lemma_close_sides(
+    q: Asked,
+    written: Text,
+    a: Comes,
+    ta: Type,
+    b: Comes,
+    tb: Type,
     a4: Comes,
     b4: Comes,
     shaped: means::Test,
@@ -2081,12 +2422,9 @@ proof fn lemma_close(
     negated: bool,
     x0: Term,
     y0: Term,
-    ca: Option<Value>,
     text: bool,
 )
     requires
-        ca == constant_in(x0),
-        cb == constant_in(y0),
         text == (constant_text(y0) is Some),
         equality(written) <==> how is Eq,
         equality(written) || order_op(written) == Some(how),
@@ -2106,31 +2444,34 @@ proof fn lemma_close(
         }),
         whole == (loose(ta) || loose(tb)),
         shaped == shape(how, missing, both, whole, negated),
-        said_of(q, written, a, ta, b, tb, x0, y0),
+        said_of2(q, written, a, ta, b, tb, x0, y0),
         brought_of(q, written, a, ta, b, tb) is Some,
-        a4 == left_out(q, a, ta, tb, equality(written), ca),
-        b4 == right_out(q, b, ta, tb, equality(written), cb, text),
+        a4 == left_out(q, a, ta, tb, equality(written), constant_in(x0)),
+        b4 == right_out(q, b, ta, tb, equality(written), constant_in(y0), text),
     ensures
         forall|t: Fate<Said>| #[trigger]
-            tried(q.env, q.own, shaped, a4, seq![b4])(t) ==> compared_to(
+            tried(q.env, q.own, shaped, a4, seq![b4])(t) ==> compared_sides(
                 q,
                 written,
                 a,
                 ta,
+                constant_in(x0),
                 b,
                 tb,
-                cb,
+                constant_in(y0),
             )(t),
 {
     let eq = equality(written);
+    let ca = constant_in(x0);
+    let cb = constant_in(y0);
     let (x, y) = brought_of(q, written, a, ta, b, tb)->0;
-    let extra = also(written, ta, tb, cb);
     assert forall|t: Fate<Said>| #[trigger]
-        tried(q.env, q.own, shaped, a4, seq![b4])(t) implies compared_to(
+        tried(q.env, q.own, shaped, a4, seq![b4])(t) implies compared_sides(
         q,
         written,
         a,
         ta,
+        ca,
         b,
         tb,
         cb,
@@ -2148,7 +2489,7 @@ proof fn lemma_close(
         let fb = fates[0];
         assert(seq![b4][0](fates[0]));
         lemma_one_drawn(fates);
-        lemma_covered(q, written, a, ta, b, tb, cb, ca, text, x0, y0, fa, fb);
+        lemma_covered_sides(q, written, a, ta, b, tb, cb, ca, text, x0, y0, fa, fb);
         if x(fa) && y(fb) {
             lemma_holds(
                 q,
@@ -2168,12 +2509,35 @@ proof fn lemma_close(
                 t,
             );
             assert(compared_values(q, written, a, ta, b, tb)(t));
+            lemma_sides_contains(q, written, a, ta, ca, b, tb, cb, t);
+        } else if left_read(written, ta, tb, ca) is Some && fa == Ok::<Value, Stop>(
+            (left_read(written, ta, tb, ca)->0).1,
+        ) && b(fb) {
+            let (to, w) = left_read(written, ta, tb, ca)->0;
+            lemma_left_sides(q, eq, ta, tb, to, w, a, b);
+            lemma_holds(
+                q,
+                written,
+                just(w),
+                b,
+                ta,
+                tb,
+                shaped,
+                how,
+                missing,
+                both,
+                whole,
+                negated,
+                fa,
+                fb,
+                t,
+            );
+            assert(compared_values(q, written, just(w), to, b, tb)(t));
         } else {
-            let v = extra->0;
+            let v = right_read(written, ta, tb, cb)->0;
             assert(a(fa) && fb == Ok::<Value, Stop>(v));
             assert(just(v)(fb));
-            assert(brought_of(q, written, a, ta, just(v), met(ta)) == Some((a, just(v))));
-            let both2: Truth = both;
+            lemma_right_sides(q, eq, ta, tb, right_to(written, ta, tb), v, a, b);
             lemma_holds(
                 q,
                 written,
@@ -2191,7 +2555,7 @@ proof fn lemma_close(
                 fb,
                 t,
             );
-            lemma_holds_same(q, written, a, ta, v, t);
+            lemma_holds_right(q, written, a, ta, right_to(written, ta, tb), v, t);
         }
     }
 }
@@ -2226,178 +2590,6 @@ proof fn lemma_conv(q: Asked, v: Comes, from: Type, to: Type, c: Option<Value>, 
 {
     hide(value_converted);
     hide(read_constant);
-}
-
-/// What the test reads of the left side is what KQL compares.
-#[verifier::spinoff_prover]
-proof fn lemma_covered_left(
-    q: Asked,
-    written: Text,
-    a: Comes,
-    ta: Type,
-    b: Comes,
-    tb: Type,
-    ca: Option<Value>,
-    fa: Fate<Value>,
-)
-    requires
-        !(equality(written) && counts_ticks(ta, tb)),
-        loose(ta) && !loose(tb) && ca is Some ==> read_constant(ta, met(tb), ca->0) is None,
-        ta == Type::Bool && number_type(tb) && ca is Some ==> read_constant(
-            Type::Bool,
-            Type::Long,
-            ca->0,
-        ) is None,
-        brought_of(q, written, a, ta, b, tb) is Some,
-        left_out(q, a, ta, tb, equality(written), ca)(fa),
-    ensures
-        ({
-            let (x, _) = brought_of(q, written, a, ta, b, tb)->0;
-            x(fa)
-        }),
-{
-    hide(value_converted);
-    hide(read_constant);
-    if loose(ta) && !loose(tb) {
-        assert(read_beside_of(tb) == met(tb));
-        lemma_conv(q, a, ta, met(tb), ca, fa);
-    } else if ta == Type::Bool && number_type(tb) && !(equality(written) && tb == Type::Real) {
-        lemma_conv(q, a, Type::Bool, Type::Long, ca, fa);
-    }
-}
-
-/// What it reads of the right side is what KQL compares, or the constant as KQL
-/// also reads it.
-#[verifier::spinoff_prover]
-proof fn lemma_covered_right(
-    q: Asked,
-    written: Text,
-    a: Comes,
-    ta: Type,
-    b: Comes,
-    tb: Type,
-    cb: Option<Value>,
-    text: bool,
-    y0: Term,
-    fb: Fate<Value>,
-)
-    requires
-        cb == constant_in(y0),
-        !(equality(written) && counts_ticks(ta, tb)),
-        tb == Type::Bool && number_type(ta) ==> !(cb matches Some(Value::Real(_))),
-        !equality(written) && tb == Type::Bool && number_type(ta) && cb is Some ==> read_constant(
-            Type::Bool,
-            Type::Long,
-            cb->0,
-        ) is None,
-        !loose(ta) && loose(tb) && !equality(written) && cb is Some ==> read_constant(
-            tb,
-            met(ta),
-            cb->0,
-        ) is None,
-        equality(written) && ta == Type::Str && tb == Type::Guid && text ==> !may_miss(b),
-        brought_of(q, written, a, ta, b, tb) is Some,
-        right_out(q, b, ta, tb, equality(written), cb, text)(fb),
-    ensures
-        ({
-            let (_, y) = brought_of(q, written, a, ta, b, tb)->0;
-            y(fb) || (also(written, ta, tb, cb) matches Some(v) && fb == Ok::<Value, Stop>(v))
-        }),
-{
-    hide(value_converted);
-    hide(read_constant);
-    let eq = equality(written);
-    let g = ({
-        let (_, y) = brought_of(q, written, a, ta, b, tb)->0;
-        y(fb) || (also(written, ta, tb, cb) matches Some(v) && fb == Ok::<Value, Stop>(v))
-    });
-    if eq && tb == Type::Real && ta == Type::Bool {
-        lemma_conv(q, b, Type::Real, Type::Bool, cb, fb);
-        assert(g);
-    } else if eq && tb == Type::Real && whole_type(ta) {
-        assert(met(ta) == Type::Long);
-        lemma_conv(q, b, Type::Real, Type::Long, cb, fb);
-        assert(g);
-    } else if tb == Type::Bool && number_type(ta) {
-        lemma_conv(q, b, Type::Bool, Type::Long, cb, fb);
-        if let Some(c) = cb {
-            assert(read_constant(Type::Bool, Type::Long, c) == read_constant(
-                Type::Bool,
-                met(ta),
-                c,
-            )) by {
-                reveal(read_constant);
-            }
-        }
-        assert(g);
-    } else if loose(tb) && !loose(ta) {
-        assert(read_beside_of(ta) == met(ta));
-        lemma_conv(q, b, tb, met(ta), cb, fb);
-        assert(g);
-    } else if loose(tb) || loose(ta) || ta == tb || (number_type(ta) && number_type(tb)) {
-        assert(g);
-    } else if ta == Type::Str {
-        if !eq {
-        } else if tb == Type::Guid && text {
-            if let Ok(v) = fb {
-                assert(!(one(v) is Missing)) by {
-                    assert(!may_miss(b));
-                }
-            }
-            assert(value_converted(q, b, Type::Guid, Type::Str)(fb)) by {
-                reveal(value_converted);
-            }
-        } else {
-            lemma_conv(q, b, tb, Type::Str, cb, fb);
-        }
-        assert(g);
-    } else if tb == Type::Str {
-        assert(read_beside_of(ta) == met(ta));
-        lemma_conv(q, b, tb, met(ta), cb, fb);
-        assert(g);
-    }
-}
-
-/// What the pair of outcomes that the test reads is among those KQL compares.
-proof fn lemma_covered(
-    q: Asked,
-    written: Text,
-    a: Comes,
-    ta: Type,
-    b: Comes,
-    tb: Type,
-    cb: Option<Value>,
-    ca: Option<Value>,
-    text: bool,
-    x0: Term,
-    y0: Term,
-    fa: Fate<Value>,
-    fb: Fate<Value>,
-)
-    requires
-        ca == constant_in(x0),
-        cb == constant_in(y0),
-        text == (constant_text(y0) is Some),
-        said_of(q, written, a, ta, b, tb, x0, y0),
-        brought_of(q, written, a, ta, b, tb) is Some,
-        left_out(q, a, ta, tb, equality(written), ca)(fa),
-        right_out(q, b, ta, tb, equality(written), cb, text)(fb),
-    ensures
-        ({
-            let (x, y) = brought_of(q, written, a, ta, b, tb)->0;
-            (x(fa) && y(fb)) || (also(written, ta, tb, cb) matches Some(v) && a(fa) && fb == Ok::<
-                Value,
-                Stop,
-            >(v))
-        }),
-{
-    lemma_covered_left(q, written, a, ta, b, tb, ca, fa);
-    lemma_covered_right(q, written, a, ta, b, tb, cb, text, y0, fb);
-    let (x, y) = brought_of(q, written, a, ta, b, tb)->0;
-    if !y(fb) {
-        assert(!loose(ta));
-        assert(a(fa));
-    }
 }
 
 /// A pair of outcomes of the sides, compared by the test, is allowed.
@@ -2464,16 +2656,6 @@ proof fn lemma_holds(
         lemma_value(q, written, shaped, how, missing, both, whole, negated, u, v);
         assert(holds(u, v)(t));
     }
-}
-
-/// The same, where a constant at the right was read as the left's type.
-proof fn lemma_holds_same(q: Asked, written: Text, a: Comes, ta: Type, v: Value, t: Fate<Said>)
-    requires
-        !loose(ta),
-        both_of(a, just(v), |u: Value, v: Value| related_values(q, written, one(u), one(v)))(t),
-    ensures
-        compared_values(q, written, a, ta, just(v), met(ta))(t),
-{
 }
 
 } // verus!
