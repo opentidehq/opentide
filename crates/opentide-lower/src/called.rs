@@ -577,6 +577,7 @@ spec fn texts(of: Seq<Text>) -> Value {
     Value::List(of.map_values(|s: Text| Value::Str(s)))
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_last_function(
     e: Env,
     args: Seq<Value>,

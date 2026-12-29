@@ -38,6 +38,7 @@ with it.
 | `grammar`, `json`, `form`, `canonical`, `ordered` | the JSON a text writes, the module it is, its canonical form and the order of names in it |
 | `defaults`, `address`, `explained` | defaults that are words, addresses as text, and whether a module says why its values are open |
 | `written`, `kept`, `still`, `alike`, `records`, `same` and the `same_*` modules | the theorems of the JSON form: what is written reads back (M2), a canonical form is its own and means the same module (M4) |
+| `shifted`, `anchors`, `same_case` | the reader of RE2's syntax read from a place on is read as the text behind it is (`shifted`); a match of `^(?:p)` starts at 0, a match of `(?:p)$` ends at the end of the text (`anchors`); `(?i)p` under `exact` is `p` under `simple`, and `\A` is `^` where `m` is not a flag (`same_case`) |
 | `spelled`, `stood` | what an evaluator is proved with: a term made of several parts as an equation over them, and that tied keys are one |
 
 ## Invariants

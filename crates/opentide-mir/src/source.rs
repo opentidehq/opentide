@@ -636,3 +636,42 @@ pub(crate) fn read_source(
     proof! { assert(all.take(i as int) =~= all); }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::budget::DEFAULT_BUDGET;
+
+    fn event(n: i64) -> Event {
+        Event {
+            id: format!("e{n}"),
+            source: "events".to_owned(),
+            time: n,
+            arrived: n,
+            fields: vec![("a".to_owned(), Value::Str("x".to_owned()))],
+        }
+    }
+
+    /// Where several runs read a trace, each event's row is made once for all
+    /// of them, up to [`MOST_SHARED`] bytes; a single run makes its own.
+    #[test]
+    fn the_rows_of_a_trace_are_shared_by_the_runs_that_read_it() {
+        let trace = Trace {
+            times: vec![3],
+            events: vec![event(1), event(2)],
+        };
+        for (runs, shares) in [(0, false), (1, false), (2, true), (3, true)] {
+            let budget = Budget::new(DEFAULT_BUDGET);
+            let Ok(all) = shared(&trace, runs, &budget) else {
+                panic!("{runs} runs: the rows are refused");
+            };
+            assert_eq!(all.len(), 2, "{runs} runs");
+            for (shared, event) in all.iter().zip(&trace.events) {
+                assert_eq!(shared.row.is_some(), shares, "{runs} runs");
+                if let Some(row) = &shared.row {
+                    assert_eq!(row.len(), made_row(event).len());
+                }
+            }
+        }
+    }
+}

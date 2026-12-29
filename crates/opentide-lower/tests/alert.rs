@@ -240,3 +240,49 @@ fn a_rule_with_more_than_a_module_holds() {
     assert_eq!(of["schedule"]["every"]["value"], longest);
     assert_eq!(of["schedule"]["lookback"]["value"], json!("1ns"));
 }
+
+/// The columns that an alert reads come from its unit, dedup, consumes, suppression and payload,
+/// each once, in that order: a column that only the payload shows is one of them.
+#[test]
+fn the_columns_of_an_alert_are_each_read_once_from_every_place_that_names_one() {
+    let mut alert = Alert::new(
+        Schedule::new(When::Every(long(HOUR)), None),
+        Unit::Group(names(&["a", "a"])),
+    );
+    assert_eq!(alert.columns(), ["a"]);
+    alert.dedup = Some(Dedup::Open {
+        open_for: long(HOUR),
+        at_most: long(2 * HOUR),
+        by: names(&["b", "a"]),
+    });
+    assert_eq!(alert.columns(), ["a", "b"]);
+    alert.consumes = Some(names(&["c"]));
+    alert.suppression = Some(Suppression {
+        lasts: long(HOUR),
+        by: names(&["d", "c"]),
+        missing_key: Ok(MissingKey::Alone),
+        stops: Stops::Alert,
+    });
+    assert_eq!(alert.columns(), ["a", "b", "c", "d"]);
+    alert.payload = vec![
+        ("title".to_owned(), Shown::Text("e".to_owned())),
+        ("one".to_owned(), Shown::Column("e".to_owned())),
+        ("two".to_owned(), Shown::Column("f".to_owned())),
+        ("again".to_owned(), Shown::Column("a".to_owned())),
+        ("lost".to_owned(), Shown::Unreachable),
+        ("three".to_owned(), Shown::Column("g".to_owned())),
+    ];
+    assert_eq!(alert.columns(), ["a", "b", "c", "d", "e", "f", "g"]);
+    let events = Alert::new(Schedule::new(When::Stream, None), Unit::Event);
+    assert_eq!(events.columns(), Vec::<&str>::new());
+}
+
+/// A setting that the vendor leaves open has the example that the vendor shows, if it shows one.
+#[test]
+fn a_setting_has_the_value_it_is_or_the_example_it_shows() {
+    assert_eq!(Setting::rule(7_u32).value(), Some(&7));
+    assert_eq!(Setting::default(8_u32).value(), Some(&8));
+    assert_eq!(Setting::engine(9_u32).value(), Some(&9));
+    assert_eq!(open("x", Some(5_u32)).value(), Some(&5));
+    assert_eq!(open::<u32>("x", None).value(), None);
+}
