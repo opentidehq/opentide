@@ -3,7 +3,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use super::{test_said, told_truth, truth};
+use super::{Made, made_said, test_said, told_truth, truth};
 #[cfg(verus_keep_ghost)]
 use crate::form::{Predicate, Value as _};
 #[cfg(verus_keep_ghost)]
@@ -11,7 +11,11 @@ use crate::made::{dressed, each_says, lemma_dressed, says};
 #[cfg(verus_keep_ghost)]
 use crate::spl::Lowering;
 #[cfg(verus_keep_ghost)]
+use crate::spl::meaning::values::operators::holds;
+#[cfg(verus_keep_ghost)]
 use crate::spl::meaning::values::typing::refused;
+#[cfg(verus_keep_ghost)]
+use crate::spl::meaning::values::{known, made as meant};
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::{Layout, On};
 #[cfg(verus_keep_ghost)]
@@ -392,6 +396,27 @@ pub(in crate::spl) proof fn lemma_test_said_at(
         ) by {
             lemma_dressed(r.formal(), bare.formal(), p);
         }
+    }
+}
+
+/// A connective as what is made: a condition, told as `test_said` says.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_made_test(me: Lowering, table: Table, of: Expr, r: Predicate)
+    requires
+        of.says matches Says::All(_)
+        |  | of.says matches Says::Any(_)
+        |  | of.says matches Says::Xor(..) || of.says matches Says::Not(_),
+        test_said(me, table, of, r),
+    ensures
+        made_said(me, table, of, Made::Test(r)),
+{
+    let cols = table.layout(me.elements());
+    assert(known(cols, of).kind is Text && !known(cols, of).list);
+    assert forall|on: On, w: World, at: Scope|
+        me.fits(table, on, w, at) && !refused(cols, of) implies meant(on, of).ty is Bool
+        && #[trigger] true_when(w, r, at, holds(meant(on, of))) by {
+        assert(true_when(w, r, at, told_truth(on, of)));
+        reveal(told_truth);
     }
 }
 

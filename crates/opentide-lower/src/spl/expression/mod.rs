@@ -4,6 +4,7 @@
 //! its sides are written: a number asks for numbers, a quoted text for texts,
 //! and two fields are numbers when both read as one.
 
+mod arms;
 mod calls;
 mod conditions;
 mod connected;
@@ -37,8 +38,8 @@ use crate::texts::number as parsed;
 use crate::words::{As, Truth};
 #[cfg(verus_keep_ghost)]
 use connected::{
-    lemma_all_test, lemma_any_test, lemma_not_test, lemma_part_smaller, lemma_test_said_at,
-    lemma_test_said_stays,
+    lemma_all_test, lemma_any_test, lemma_made_test, lemma_not_test, lemma_part_smaller,
+    lemma_test_said_at, lemma_test_said_stays,
 };
 use opentide_mir::Kind as Is;
 #[cfg(verus_keep_ghost)]
@@ -883,103 +884,62 @@ impl Lowering<'_> {
     }
 
     /// An expression with a sign before it.
-    // TEMP(spl): proved by T3
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
+        requires
+            of.says matches Says::Minus(_) || of.says matches Says::Plus(_),
         ensures
             final(self).stays_but_aside(*old(self)),
             cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, r),
     )]
     fn unary(&mut self, of: &Expr, table: &Table) -> Made {
         match &of.says {
-            Says::Minus(inner) => {
-                let value = self.value(inner, table);
-                if let Some(n) = value.integer() {
-                    return Val {
-                        whole: true,
-                        ..Val::made(whole(n.saturating_neg()), Kind::Num)
-                    }
-                    .into();
-                }
-                self.negate(value).into()
-            }
+            Says::Minus(_) => Made::Value(self.minus_arm(of, table)),
             // Splunk: `+lower(n)` is the text itself, `+l` the list.
-            Says::Plus(inner) => match self.made(inner, table) {
-                Made::Value(value) => Made::Value(Val {
-                    term: value.term.at(inner.outer.span, &inner.outer.via),
-                    ..value
-                }),
-                test @ Made::Test(_) => test,
-            },
-            _ => Made::Test(self.test(of, table)),
+            _ => self.plus_arm(of, table),
         }
     }
 
-    /// Operands with operators between them, and the comparisons. It and
-    /// `unary` are apart from `made` to keep each frame of the descent small.
-    // TEMP(spl): proved by T3
-    #[verus_verify(external_body)]
+    /// Operands with operators between them, and the comparisons.
     #[verus_spec(r =>
+        requires
+            of.says matches Says::Chain(..) || of.says matches Says::Among(..)
+                || of.says matches Says::AmongMacro(..) || of.says matches Says::Like(..)
+                || of.says matches Says::Compare(..),
         ensures
             final(self).stays_but_aside(*old(self)),
             cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, r),
     )]
     fn binary(&mut self, of: &Expr, table: &Table) -> Made {
         match &of.says {
-            Says::Chain(first, rest) => {
-                let mut value = self.value(first, table);
-                for (join, side) in rest {
-                    let right = self.value(side, table);
-                    value = self.operate(of.at.span, *join, value, right);
-                    let made = value.term.draft();
-                    if parts(made) > 20_000 || levels(made) > DEEP {
-                        self.session
-                            .cut(of.at.span, "a chain too large for a module");
-                        return self.unknown(of, table).into();
-                    }
-                }
-                value.into()
-            }
-            Says::Among(tested, values) => {
-                let tested = self.value(tested, table);
-                let values = values.iter().map(|v| self.value(v, table)).collect();
-                Made::Test(self.one_of(&tested, values))
-            }
-            Says::AmongMacro(tested, called) => {
-                let tested = self.value(tested, table);
-                let args = vec![Argument::Of(tested.term), Argument::Row];
-                Made::Test(self.unsure(macro_box(called, args)))
-            }
-            Says::Like(left, right) => {
-                let tested = self.value(left, table);
-                let pattern = self.value(right, table);
-                self.like(&tested, &pattern, left, right)
-                    .map_or_else(|| self.unknown(of, table).into(), Made::Test)
-            }
-            Says::Compare(sign, written, left, right) => {
-                let tested = self.value(left, table);
-                let value = self.value(right, table);
-                Made::Test(self.compare(*sign, &tested, value).written(written))
-            }
-            _ => self.unknown(of, table).into(),
+            Says::Chain(..) => self.chain_arm(of, table),
+            Says::Among(..) => self.among_arm(of, table),
+            Says::AmongMacro(..) => self.among_macro_arm(of, table),
+            Says::Like(..) => self.like_arm(of, table),
+            _ => self.compare_arm(of, table),
         }
     }
 
-    // TEMP(spl): proved by T3
-    #[verus_verify(external_body)]
+    /// What an expression gives: a value, or a condition.
     #[verus_spec(r =>
         ensures
             final(self).stays_but_aside(*old(self)),
             cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, r),
     )]
     pub(super) fn made(&mut self, of: &Expr, table: &Table) -> Made {
+        proof! { old(self).lemma_aside_self(); }
         match &of.says {
-            Says::Name(name) => self.names(name, table).into(),
-            Says::Number(number) => constant(number).into(),
-            Says::Field(name) => self.field(name, table).into(),
-            Says::Text(text) => Val::made(Term::text(text), Kind::Str).into(),
+            Says::Name(_) => Made::Value(self.name_arm(of, table)),
+            Says::Number(_) => Made::Value(self.number_arm(of, table)),
+            Says::Field(_) => Made::Value(self.field_arm(of, table)),
+            Says::Text(_) => Made::Value(self.text_arm(of, table)),
             Says::All(_) | Says::Any(_) | Says::Xor(..) | Says::Not(_) => {
-                Made::Test(self.test(of, table))
+                let r = self.test(of, table);
+                proof! {
+                    if cut_free(*self, *old(self)) {
+                        lemma_made_test(*old(self), *table, *of, r);
+                    }
+                }
+                Made::Test(r)
             }
             Says::Minus(_) | Says::Plus(_) => self.unary(of, table),
             Says::Chain(..)
@@ -988,62 +948,9 @@ impl Lowering<'_> {
             | Says::Like(..)
             | Says::Compare(..) => self.binary(of, table),
             Says::Call(name, args) => self.call(name, args, of, table),
-            Says::Macro(called) => {
-                let of = macro_box(called, vec![Argument::Row]);
-                Val::made(Term::boxed(of), Kind::Text).listed(true).into()
-            }
-            Says::Unread(..) => self.unknown(of, table).into(),
+            Says::Macro(_) => Made::Value(self.macro_arm(of, table)),
+            Says::Unread(..) => Made::Value(self.unread_arm(of, table)),
         }
-    }
-
-    /// A name without quotes, in which a point puts two fields together.
-    // TEMP(spl): proved by T3
-    #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        ensures
-            r.kind == if of@.contains('.') {
-                Kind::Str
-            } else {
-                meaning::known_of(table.layout(self.elements()), of@).kind
-            },
-            r.list == if of@.contains('.') {
-                false
-            } else {
-                meaning::known_of(table.layout(self.elements()), of@).list
-            },
-            forall|on: meaning::On, w: World, at: Scope| #[trigger]
-                self.fits(*table, on, w, at) ==> told_val(
-                    r,
-                    w,
-                    at,
-                    meaning::values::name_made(on, of@),
-                ),
-    )]
-    fn names(&self, of: &str, table: &Table) -> Val {
-        // What follows a point is a number where the whole rest reads as one: Splunk
-        // puts `n` and `2.5` together for `n.2.5`, never `n`, `2` and `5`.
-        let Some((first, mut rest)) = of.split_once('.') else {
-            return self.field(of, table);
-        };
-        let mut terms = vec![self.field(first, table).plain()];
-        loop {
-            let number = constant(rest);
-            if number.kind == Kind::Num {
-                terms.push(number.plain());
-                break;
-            }
-            match rest.split_once('.') {
-                Some((part, after)) => {
-                    terms.push(self.field(part, table).plain());
-                    rest = after;
-                }
-                None => {
-                    terms.push(self.field(rest, table).plain());
-                    break;
-                }
-            }
-        }
-        Val::made(Term::call("concat", terms), Kind::Str)
     }
 }
 
