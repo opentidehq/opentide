@@ -39,6 +39,10 @@ use super::names::bare;
 #[cfg(verus_keep_ghost)]
 use super::names::texts_of;
 #[cfg(verus_keep_ghost)]
+use super::stages::parsed::{flags_array_means, param_means};
+#[cfg(verus_keep_ghost)]
+use super::stages::read::calls::{field_function, field_means, is_box};
+#[cfg(verus_keep_ghost)]
 use super::stages::read::columns::spelled;
 #[cfg(verus_keep_ghost)]
 use super::stages::read::fields::*;
@@ -51,6 +55,8 @@ use super::steps::{
 #[cfg(verus_keep_ghost)]
 use super::steps::{as_flags, as_widths, flag_open};
 use crate::esql::value::stored;
+#[cfg(verus_keep_ghost)]
+use crate::told::plans::has_all;
 
 use super::{Columns, Flow, Lowerer};
 use opentide_cql::reading::Call;
@@ -401,6 +407,7 @@ impl Lowerer<'_> {
         ensures
             final(self).query == old(self).query,
             final(self).depth == old(self).depth,
+            final(self).plans() == old(self).plans(),
             r is Some ==> exists|stage: flow::Stage| {
                 &&& #[trigger] repeating_means(*call, stage)
                 &&& flow.may() == flow::behind(flow.may(), stage)
@@ -599,26 +606,114 @@ fn own(name: &str) -> bool {
     !name.is_empty() && !name.starts_with('@') && !name.contains('*')
 }
 
+#[verus_verify]
 impl Lowerer<'_> {
     /// The stages of this module. Whether the call is one of them; one that is
     /// not lowered as written is its box.
+    #[verus_spec(r =>
+        requires
+            old(flow).told(old(self).query@, old(self).plans()),
+            staged(*old(flow)),
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            has_all(final(self).plans(), old(self).plans()),
+            !r ==> *final(flow) == *old(flow) && final(self).plans() == old(self).plans(),
+            r ==> field_function(call.name@) && final(flow).told(final(self).query@, final(self).plans())
+                && staged(*final(flow))
+                && exists|s: flow::Stage|
+                    (field_means(old(self).query@, old(flow).cols.layout(), *call, old(self).depth as nat, s, final(flow).cols.layout())
+                        || is_box(s))
+                        && final(flow).may() == #[trigger] flow::behind(old(flow).may(), s),
+    )]
     pub(super) fn field_step(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
-        let done = match call.name.as_str() {
-            "lowercase" => self.lowercase(call, flow, at),
-            "parseFixedWidth" => self.fixed_width(call, flow, at),
-            "bitfield:extractFlags" => self.extract_flags(call, flow, at),
-            "bitfield:extractFlagsAsArray" => self.flags_array(call, flow, at),
-            "beta:param" => self.parameter_field(call, flow, at),
-            "beta:repeating" => self.repeating(call, flow, at),
-            _ => return false,
+        proof! {
+            reveal_strlit("lowercase");
+            reveal_strlit("parseFixedWidth");
+            reveal_strlit("bitfield:extractFlags");
+            reveal_strlit("bitfield:extractFlagsAsArray");
+            reveal_strlit("beta:param");
+            reveal_strlit("beta:repeating");
+        }
+        proof_decl! {
+            let ghost (query, depth, was, before) = (self.query@, self.depth as nat, flow.may(), flow.cols.layout());
+        }
+        let name = call.name.as_str();
+        let done = if name == "lowercase" {
+            let done = self.lowercase(call, flow, at);
+            proof! {
+                if done is Some {
+                    let s = choose|s: flow::Stage| #[trigger] lowercase_means(query, before, *call, depth, s, flow.cols.layout())
+                        && flow.may() == flow::behind(was, s);
+                    assert(field_means(query, before, *call, depth, s, flow.cols.layout()));
+                }
+            }
+            done
+        } else if name == "parseFixedWidth" {
+            let done = self.fixed_width(call, flow, at);
+            proof! {
+                if done is Some {
+                    let s = choose|s: flow::Stage| #[trigger] fixed_width_means(query, before, *call, depth, s, flow.cols.layout())
+                        && flow.may() == flow::behind(was, s);
+                    assert(field_means(query, before, *call, depth, s, flow.cols.layout()));
+                }
+            }
+            done
+        } else if name == "bitfield:extractFlags" {
+            let done = self.extract_flags(call, flow, at);
+            proof! {
+                if done is Some {
+                    let s = choose|s: flow::Stage| #[trigger] extract_flags_means(query, before, *call, depth, s, flow.cols.layout())
+                        && flow.may() == flow::behind(was, s);
+                    assert(field_means(query, before, *call, depth, s, flow.cols.layout()));
+                }
+            }
+            done
+        } else if name == "bitfield:extractFlagsAsArray" {
+            let done = self.flags_array(call, flow, at);
+            proof! {
+                if done is Some {
+                    let s = choose|s: flow::Stage| #[trigger] flags_array_means(*call, s)
+                        && flow.may() == flow::behind(was, s);
+                    assert(field_means(query, before, *call, depth, s, flow.cols.layout()));
+                }
+            }
+            done
+        } else if name == "beta:param" {
+            let done = self.parameter_field(call, flow, at);
+            proof! {
+                if done is Some {
+                    let s = choose|s: flow::Stage| #[trigger] param_means(*call, s)
+                        && flow.may() == flow::behind(was, s);
+                    assert(field_means(query, before, *call, depth, s, flow.cols.layout()));
+                }
+            }
+            done
+        } else if name == "beta:repeating" {
+            let done = self.repeating(call, flow, at);
+            proof! {
+                if done is Some {
+                    let s = choose|s: flow::Stage| #[trigger] repeating_means(*call, s)
+                        && flow.may() == flow::behind(was, s);
+                    assert(field_means(query, before, *call, depth, s, flow.cols.layout()));
+                }
+            }
+            done
+        } else {
+            return false;
         };
         if done.is_none() {
-            self.box_call(call, flow, at);
+            self.boxed_call(call, flow, at);
+            proof! {
+                let s = choose|s: flow::Stage| is_box(s) && flow.may() == #[trigger] flow::behind(was, s);
+            }
         }
+        proof! { assert(field_function(call.name@)); }
         true
     }
 
     /// Columns made from the same input row, by the names a query gives them.
+    #[verus_verify(external)]
     fn columns(&self, flow: &mut Flow, at: ByteSpan, set: Vec<(String, Term)>) {
         for (name, _) in &set {
             flow.cols.set(name, false);
@@ -632,6 +727,25 @@ impl Lowerer<'_> {
 
     /// `bitfield:extractFlagsAsArray()`: the names of the set flags as an
     /// array, and nothing where the field is missing.
+    ///
+    /// TEMPORARY contract: proved with S-C's arrays.
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        requires
+            old(flow).told(old(self).query@, old(self).plans()),
+            staged(*old(flow)),
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            final(self).plans() == old(self).plans(),
+            r is None ==> *final(flow) == *old(flow),
+            r is Some ==> final(flow).told(final(self).query@, final(self).plans())
+                && staged(*final(flow))
+                && exists|stage: flow::Stage| {
+                    &&& #[trigger] flags_array_means(*call, stage)
+                    &&& final(flow).may() == flow::behind(old(flow).may(), stage)
+                },
+    )]
     fn flags_array(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> Option<()> {
         if !call.only(&["asArray", "field", "flagNames"]) {
             return None;
@@ -658,6 +772,7 @@ impl Lowerer<'_> {
 
     /// The array a stage leaves as it was: an earlier stage's, or the event's
     /// where the query names it.
+    #[verus_verify(external)]
     fn kept_array(&mut self, name: &str, named: bool, cols: &Columns, at: ByteSpan) -> Term {
         if named || cols.lists.contains(name) {
             self.elements(name, cols, (0, None), at)
@@ -667,6 +782,25 @@ impl Lowerer<'_> {
     }
 
     /// `beta:param()`: the value a parameter has when the query runs.
+    ///
+    /// TEMPORARY contract: proved with S-C's arrays and CQL's values.
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        requires
+            old(flow).told(old(self).query@, old(self).plans()),
+            staged(*old(flow)),
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            final(self).plans() == old(self).plans(),
+            r is None ==> *final(flow) == *old(flow),
+            r is Some ==> final(flow).told(final(self).query@, final(self).plans())
+                && staged(*final(flow))
+                && exists|stage: flow::Stage| {
+                    &&& #[trigger] param_means(*call, stage)
+                    &&& final(flow).may() == flow::behind(old(flow).may(), stage)
+                },
+    )]
     fn parameter_field(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> Option<()> {
         if !call.only(&["as", "parameter"]) {
             return None;

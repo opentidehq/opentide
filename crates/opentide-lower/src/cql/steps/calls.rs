@@ -964,7 +964,7 @@ impl Lowerer<'_> {
                 }
             }
             Family::Other => {
-                if self.field_entry(call, flow, at) {
+                if self.field_step(call, flow, at) {
                     proof! {
                         let s = choose|s: Stage| (field_means(query, before, *call, depth, s, flow.cols.layout()) || is_box(s)) && flow.may() == #[trigger] behind(was, s);
                         assert(run_says(0, query, before, *call, depth, s, flow.cols.layout()));
@@ -1015,7 +1015,7 @@ impl Lowerer<'_> {
             staged(*final(flow)),
             exists|s: Stage| is_box(s) && final(flow).may() == #[trigger] behind(old(flow).may(), s),
     )]
-    fn boxed_call(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
+    pub(in crate::cql) fn boxed_call(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         proof_decl! { let ghost was = flow.may(); }
         self.box_call(call, flow, at);
         proof! {

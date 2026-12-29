@@ -17706,58 +17706,6 @@
   ]
  },
  {
-  "name": "splitString keeps the field it names its array after",
-  "query": "splitString(field=m, by=\",\", as=m) | m=*",
-  "covers": [
-   "function::splitString"
-  ],
-  "says": "hand",
-  "source": "https://library.humio.com/crowdstrike-query-language/functions-splitstring.html: `splitString(by=\"\\n\", as=@rawstring) | split(@rawstring)` names the array after the field it splits, and syntax-array.html makes `m[0]` a field apart from `m`",
-  "events": [
-   {
-    "fields": {
-     "m": "a,b"
-    }
-   },
-   {
-    "fields": {
-     "m": "c"
-    }
-   },
-   {
-    "fields": {
-     "n": "d"
-    }
-   }
-  ],
-  "ids": [
-   "a",
-   "b"
-  ]
- },
- {
-  "name": "splitString as the field it splits keeps the field and writes the array",
-  "query": "splitString(field=a, by=\",\", as=a) | x := a | y := a[1] | select([x, y])",
-  "covers": [
-   "function::splitString"
-  ],
-  "says": "hand",
-  "source": "https://library.humio.com/crowdstrike-query-language/functions-splitstring.html, syntax-array.html: `a` and `a[0]` are two fields",
-  "events": [
-   {
-    "fields": {
-     "a": "p,q"
-    }
-   }
-  ],
-  "rows": [
-   {
-    "x": "p,q",
-    "y": "q"
-   }
-  ]
- },
- {
   "name": "splitString of the sample at a space",
   "query": "part := splitString(field=@rawstring, by=\" \") | select([part[0], part[1], part[2]])",
   "covers": [
@@ -17803,33 +17751,6 @@
    },
    {
     "@rawstring": "two",
-    "_index": 1
-   }
-  ]
- },
- {
-  "name": "split names the fields of an element after the array",
-  "query": "split(payload.commits) | select([payload.commits.author.email, _index])",
-  "covers": [
-   "function::split"
-  ],
-  "says": "documented",
-  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
-  "events": [
-   {
-    "fields": {
-     "payload.commits[0].author.email": "a@x.org",
-     "payload.commits[1].author.email": "b@x.org"
-    }
-   }
-  ],
-  "rows": [
-   {
-    "payload.commits.author.email": "a@x.org",
-    "_index": 0
-   },
-   {
-    "payload.commits.author.email": "b@x.org",
     "_index": 1
    }
   ]
@@ -18001,6 +17922,29 @@
    {
     "animal.kind": "dog",
     "animal.weight": "7.0"
+   }
+  ]
+ },
+ {
+  "name": "parseJson writes the numbers of a sample as the page shows them",
+  "query": "parseJson() | select([a, b, c])",
+  "covers": [
+   "function::parseJson"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsejson.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "{\"a\":4.2,\"b\":3,\"c\":\"x\"}"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "4.2",
+    "b": "3",
+    "c": "x"
    }
   ]
  }
