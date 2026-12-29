@@ -13,21 +13,22 @@ use super::cased::is_plain;
 use super::compared::{boolean_written, equal};
 #[cfg(verus_keep_ghost)]
 use super::condition_proof::{
-    joins, lemma_core, lemma_core_dressed, lemma_false_beside, lemma_in_waits, lemma_joined_core,
-    lemma_lone_left_out, lemma_part_gone, lemma_part_read, lemma_read_step, lemma_read_stops,
-    lemma_stays_literal, lemma_stays_not, lemma_stays_present, lemma_stays_truth_of,
-    lemma_truth_as_value, lemma_truth_dressed, lemma_truth_is_null, lemma_truth_kept,
-    lemma_truth_negated, lemma_truth_same, lemma_truth_twice, lemma_unknown, lemma_within_parts,
-    part_read,
+    joins, lemma_asked_at, lemma_asked_push, lemma_core, lemma_core_dressed, lemma_false_beside,
+    lemma_gather_all, lemma_in_waits, lemma_joined_core, lemma_lone_left_out, lemma_part_gone,
+    lemma_part_read, lemma_read_step, lemma_read_stops, lemma_stays_literal, lemma_stays_not,
+    lemma_stays_present, lemma_stays_truth_of, lemma_truth_as_value, lemma_truth_dressed,
+    lemma_truth_is_null, lemma_truth_kept, lemma_truth_negated, lemma_truth_same,
+    lemma_truth_twice, lemma_unknown, lemma_within_parts, part_read,
 };
 use super::expr::{Lower, Stands, pure_of};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    can_read, cols_of, const_agrees, is_a_condition, keeps, order_holds, proved, read_at,
-    seen_constant, seen_constant_of, seen_contradiction, seen_gone, seen_holds,
-    seen_is_null_constant, seen_lone, seen_neutral, seen_null, seen_order, seen_plain, seen_read,
-    seen_same, seen_settled, seen_shares, seen_shares_with, seen_simplified, seen_tested,
-    seen_with_true, seen_within, truth_of,
+    asked_parts, can_read, cols_of, const_agrees, is_a_condition, keeps, order_holds, proved,
+    read_at, seen_ask_one, seen_asks, seen_constant, seen_constant_of, seen_contradiction,
+    seen_gather_one, seen_gather_parts, seen_gone, seen_holds, seen_is_null_constant, seen_lone,
+    seen_neutral, seen_null, seen_order, seen_plain, seen_read, seen_ruled_out, seen_same,
+    seen_settled, seen_shares, seen_shares_with, seen_simplified, seen_tested, seen_with_true,
+    seen_within, truth_of,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning;
@@ -52,7 +53,7 @@ use vstd::prelude::*;
 
 /// A literal, as far as one follows another.
 #[derive(PartialEq, PartialOrd)]
-enum Written {
+pub(super) enum Written {
     Text(String),
     /// A text beside a column of no known type.
     Open(String),
@@ -60,6 +61,17 @@ enum Written {
     /// An address, an IPv4 one as the IPv6 one it maps to.
     Address(Ipv6Addr),
 }
+
+#[cfg(verus_keep_ghost)]
+verus! {
+
+/// What a part asks of an operand: nothing is said of it but what `seen_asks` and
+/// `seen_ruled_out` name.
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExWritten(Written);
+
+} // verus!
 
 #[verus_verify]
 impl Lower<'_> {
@@ -1144,23 +1156,84 @@ impl Lower<'_> {
         Some((of, operator, written))
     }
 
-    /// What the parts of an `AND` ask, those of an `AND` within it among them.
+    /// What a part asks of an operand.
     // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Some(a) => seen_asks(self.text@, cols_of(self.env), *part) == Some((*a.0, a.1, a.2)),
+                None => seen_asks(self.text@, cols_of(self.env), *part) is None,
+            },
+    )]
+    fn asks_of<'a>(&self, part: &'a Expr) -> Option<(&'a Expr, Compare, Written)> {
+        self.asks(part)
+    }
+
+    /// What a part asks, added to what is asked.
+    #[verus_spec(
+        ensures
+            asked_parts(final(asked)@) == asked_parts(old(asked)@) + seen_ask_one(self.text@, cols_of(self.env), *part),
+    )]
+    fn ask_one<'a>(&self, part: &'a Expr, asked: &mut Vec<(&'a Expr, Compare, Written)>) {
+        proof_decl! { let ghost before = asked@; }
+        if let Some(of) = self.asks_of(part) {
+            asked.push(of);
+            proof! { lemma_asked_push(before, asked@.last()); }
+        }
+        proof! {
+            if asked@ == before {
+                assert(asked_parts(asked@) =~= asked_parts(before) + Seq::<(Expr, Compare, Written)>::empty());
+            }
+        }
+    }
+
+    /// What a part of an `AND` asks: `NOT NOT` dropped first, and an `AND` within it
+    /// asked part by part.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(
+        ensures
+            asked_parts(final(asked)@) == asked_parts(old(asked)@) + seen_gather_one(self.text@, cols_of(self.env), *part),
+    )]
+    fn gather_one<'a>(&self, part: &'a Expr, asked: &mut Vec<(&'a Expr, Compare, Written)>) {
+        match &part.says {
+            Says::Not(once) => match &once.says {
+                Says::Not(twice) => self.gather_one(twice, asked),
+                _ => self.ask_one(part, asked),
+            },
+            Says::All(within) => {
+                proof! {
+                    lemma_gather_all(self.text@, cols_of(self.env), *part, within@, within@.len());
+                }
+                self.gather(within, asked);
+            }
+            _ => self.ask_one(part, asked),
+        }
+    }
+
+    /// What the parts of an `AND` ask, those of an `AND` within it among them.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(
+        ensures
+            asked_parts(final(asked)@) == asked_parts(old(asked)@) + seen_gather_parts(self.text@, cols_of(self.env), parts@, parts@.len()),
+    )]
     fn gather<'a>(&self, parts: &'a [Expr], asked: &mut Vec<(&'a Expr, Compare, Written)>) {
         let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= parts@.len(),
+                asked_parts(asked@) == asked_parts(old(asked)@) + seen_gather_parts(self.text@, cols_of(self.env), parts@, i as nat),
+            decreases parts@.len() - i,
+        ))]
         while i < parts.len() {
-            // The engine drops `NOT NOT` before it reads what the parts ask.
-            let mut part = &parts[i];
-            while let Says::Not(once) = &part.says
-                && let Says::Not(twice) = &once.says
-            {
-                part = twice;
-            }
-            if let Says::All(within) = &part.says {
-                self.gather(within, asked);
-            } else if let Some(of) = self.asks(part) {
-                asked.push(of);
+            proof_decl! { let ghost before = asked_parts(asked@); }
+            self.gather_one(&parts[i], asked);
+            proof! {
+                let n = i as int;
+                let left = asked_parts(old(asked)@);
+                let so_far = seen_gather_parts(self.text@, cols_of(self.env), parts@, i as nat);
+                let one = seen_gather_one(self.text@, cols_of(self.env), parts@[n]);
+                assert((left + so_far) + one =~= left + (so_far + one));
             }
             i += 1;
         }
@@ -1169,23 +1242,33 @@ impl Lower<'_> {
     /// Whether the parts of an `AND` ask one operand for two values, or for one
     /// that another part rules out. The engine sees that without reading a row,
     /// so a missing operand gives false too.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             r == seen_contradiction(self.text@, cols_of(self.env), parts@),
     )]
     fn contradict(&self, parts: &[Expr]) -> bool {
+        proof! { reveal(seen_contradiction); }
         let mut asked: Vec<(&Expr, Compare, Written)> = Vec::new();
         self.gather(parts, &mut asked);
+        let mut found = false;
         let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= asked@.len(),
+                asked_parts(asked@) == seen_gather_parts(self.text@, cols_of(self.env), parts@, parts@.len()),
+                found == exists|j: int| 0 <= j < i && (#[trigger] asked_parts(asked@)[j]).1 is Eq && seen_ruled_out(self.text@, asked_parts(asked@)[j], asked_parts(asked@)),
+            decreases asked@.len() - i,
+        ))]
         while i < asked.len() {
-            if matches!(asked[i].1, Compare::Eq) && ruled_out(self.text, &asked[i], &asked) {
-                return true;
+            proof! { lemma_asked_at(asked@, i as int); }
+            if matches!(asked[i].1, Compare::Eq)
+                && ruled_out(self.text, &asked[i], asked.as_slice())
+            {
+                found = true;
             }
             i += 1;
         }
-        false
+        found
     }
 
     /// `IN`, with its values, a query or tuples.
@@ -1573,6 +1656,11 @@ fn fails(operator: Compare, order: Ordering) -> bool {
 
 /// Whether some part rules out the value that one asks its operand for.
 // unproved(pending #5242)
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == seen_ruled_out(text@, (*asked_for.0, asked_for.1, asked_for.2), asked_parts(all@)),
+)]
 fn ruled_out(
     text: &str,
     asked_for: &(&Expr, Compare, Written),

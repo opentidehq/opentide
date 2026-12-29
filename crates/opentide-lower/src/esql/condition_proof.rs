@@ -3,6 +3,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 
+use super::condition::Written;
 use opentide_esql::reading::{Compare, Expr, Says};
 use opentide_semantics::canonical::get;
 use opentide_semantics::env::Scope;
@@ -15,8 +16,9 @@ use vstd::prelude::*;
 
 use super::expr::{Lower, Stands};
 use super::fits::{
-    bare, can_read, cols_of, const_agrees, covered, fits, gives_expr, keeps, proved, read_at,
-    said_of, seen_read, seen_within, steady, steady_under, truth_match, truth_of,
+    asked_parts, bare, can_read, cols_of, const_agrees, covered, fits, gives_expr, keeps, proved,
+    read_at, said_of, seen_gather_parts, seen_gather_upto, seen_read, seen_within, steady,
+    steady_under, truth_match, truth_of,
 };
 use super::meaning::{self, Asked};
 use super::value::{Ty, Val};
@@ -485,6 +487,44 @@ pub(super) proof fn lemma_truth_negated(
                 lemma_truth_negated_at(l, r, of, x, stands, whole, q, w, at);
             }
         }
+    }
+}
+
+/// A part that is asked stands for the part of the query it is.
+pub(super) proof fn lemma_asked_at(held: Seq<(&Expr, Compare, Written)>, i: int)
+    requires
+        0 <= i < held.len(),
+    ensures
+        asked_parts(held).len() == held.len(),
+        asked_parts(held)[i] == (*held[i].0, held[i].1, held[i].2),
+{
+}
+
+/// One more of what is asked is one more of the parts of the query it stands for.
+pub(super) proof fn lemma_asked_push(held: Seq<(&Expr, Compare, Written)>, x: (&Expr, Compare, Written))
+    ensures
+        asked_parts(held.push(x)) == asked_parts(held) + seq![(*x.0, x.1, x.2)],
+{
+    assert(asked_parts(held.push(x)) =~= asked_parts(held) + seq![(*x.0, x.1, x.2)]);
+}
+
+/// What the first `n` parts of an `AND` ask is what `gather` asks of them.
+pub(super) proof fn lemma_gather_all(
+    text: Text,
+    cols: meaning::Columns,
+    of: Expr,
+    within: Seq<Expr>,
+    n: nat,
+)
+    requires
+        of.says matches Says::All(list) && list@ == within,
+        n <= within.len(),
+    ensures
+        seen_gather_upto(text, cols, of, n) == seen_gather_parts(text, cols, within, n),
+    decreases n,
+{
+    if n > 0 {
+        lemma_gather_all(text, cols, of, within, (n - 1) as nat);
     }
 }
 

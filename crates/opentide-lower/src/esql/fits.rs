@@ -71,6 +71,7 @@ use vstd::prelude::*;
 
 use super::cased_proof::{agrees_cased, casing_of};
 use super::compared_proof::plain_address;
+use super::condition::Written;
 use super::expr;
 use super::expr::{Lower, Stands};
 use super::meaning::{self, Asked};
@@ -623,13 +624,117 @@ pub(super) open spec fn agrees_any(of: Expr) -> bool {
         }
 }
 
-/// What `contradict` finds in the parts of an `AND`: a function of the query's
-/// text, the columns and the parts.
-pub(super) uninterp spec fn seen_contradiction(
+/// What a part of an `AND` asks of an operand (`asks`): the operand, the operator
+/// and the literal, read as the type of the operand's column. A function of the
+/// query's text, the columns and the part.
+pub(super) uninterp spec fn seen_asks(
+    text: Text,
+    cols: meaning::Columns,
+    part: Expr,
+) -> Option<(Expr, Compare, Written)>;
+
+/// Whether some part of those that are asked rules out what one asks
+/// (`ruled_out`). A function of the query's text and the two.
+pub(super) uninterp spec fn seen_ruled_out(
+    text: Text,
+    asked_for: (Expr, Compare, Written),
+    all: Seq<(Expr, Compare, Written)>,
+) -> bool;
+
+/// What the lowering holds of what is asked, as the parts of the query it stands for.
+pub(super) open spec fn asked_parts(
+    held: Seq<(&Expr, Compare, Written)>,
+) -> Seq<(Expr, Compare, Written)> {
+    held.map_values(|a: (&Expr, Compare, Written)| (*a.0, a.1, a.2))
+}
+
+/// What one part asks, as a list of none or one.
+pub(super) open spec fn seen_ask_one(
+    text: Text,
+    cols: meaning::Columns,
+    part: Expr,
+) -> Seq<(Expr, Compare, Written)> {
+    match seen_asks(text, cols, part) {
+        Some(asked) => seq![asked],
+        None => Seq::empty(),
+    }
+}
+
+/// What a part of an `AND` asks, `NOT NOT` dropped first, and what an `AND` within
+/// it asks.
+pub(super) open spec fn seen_gather_one(
+    text: Text,
+    cols: meaning::Columns,
+    part: Expr,
+) -> Seq<(Expr, Compare, Written)>
+    decreases part, 2nat, 0nat,
+{
+    match part.says {
+        Says::Not(once) => match once.says {
+            Says::Not(twice) => seen_gather_one(text, cols, *twice),
+            _ => seen_ask_one(text, cols, part),
+        },
+        Says::All(within) => seen_gather_upto(text, cols, part, within@.len()),
+        _ => seen_ask_one(text, cols, part),
+    }
+}
+
+/// What the first `n` parts of an `AND` ask.
+pub(super) open spec fn seen_gather_upto(
+    text: Text,
+    cols: meaning::Columns,
+    of: Expr,
+    n: nat,
+) -> Seq<(Expr, Compare, Written)>
+    decreases of, 1nat, n,
+{
+    match of.says {
+        Says::All(within) => if n == 0 || n > within@.len() {
+            Seq::empty()
+        } else {
+            seen_gather_upto(text, cols, of, (n - 1) as nat) + seen_gather_one(
+                text,
+                cols,
+                within@[n - 1],
+            )
+        },
+        _ => Seq::empty(),
+    }
+}
+
+/// What the first `n` of some parts ask.
+pub(super) open spec fn seen_gather_parts(
     text: Text,
     cols: meaning::Columns,
     parts: Seq<Expr>,
-) -> bool;
+    n: nat,
+) -> Seq<(Expr, Compare, Written)>
+    decreases n,
+{
+    if n == 0 || n > parts.len() {
+        Seq::empty()
+    } else {
+        seen_gather_parts(text, cols, parts, (n - 1) as nat) + seen_gather_one(
+            text,
+            cols,
+            parts[n - 1],
+        )
+    }
+}
+
+/// What `contradict` finds in the parts of an `AND`: one of what they ask is a value
+/// that another rules out. Opaque: of every proof but `contradict`'s it is a fact
+/// about the query.
+#[verifier::opaque]
+pub(super) open spec fn seen_contradiction(
+    text: Text,
+    cols: meaning::Columns,
+    parts: Seq<Expr>,
+) -> bool {
+    let asked = seen_gather_parts(text, cols, parts, parts.len());
+    exists|i: int|
+        0 <= i < asked.len() && (#[trigger] asked[i]).1 is Eq && seen_ruled_out(text, asked[i], asked)
+}
 
 /// What `tested` finds in a part of an `OR`: the casing it tests for equality and
 /// the texts it tests it for. A function of the query's text and the part.
