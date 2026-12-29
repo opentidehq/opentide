@@ -120,6 +120,50 @@ pub(in crate::spl) proof fn lemma_told_at(
 {
 }
 
+/// What each part of an `AND` holds, as one.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_hold_all(on: On, of: Expr, parts: Seq<Expr>, hold: Seq<bool>)
+    requires
+        of.says matches Says::All(all) && all@ == parts,
+        hold.len() == parts.len(),
+        forall|i: int| 0 <= i < hold.len() ==> #[trigger] hold[i] == told_truth(on, parts[i]),
+    ensures
+        (forall|i: int| 0 <= i < hold.len() ==> hold[i]) == told_truth(on, of),
+{
+    lemma_truth_all(on, of, parts);
+    if forall|i: int| 0 <= i < hold.len() ==> hold[i] {
+        assert forall|i: int| 0 <= i < parts.len() implies told_truth(on, parts[i]) by {
+            assert(hold[i]);
+        }
+    }
+    if forall|i: int| 0 <= i < parts.len() ==> told_truth(on, parts[i]) {
+        assert forall|i: int| 0 <= i < hold.len() implies hold[i] by {
+            assert(told_truth(on, parts[i]));
+        }
+    }
+}
+
+/// What the parts of an `OR` hold, as one.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_hold_any(on: On, of: Expr, parts: Seq<Expr>, hold: Seq<bool>)
+    requires
+        of.says matches Says::Any(any) && any@ == parts,
+        hold.len() == parts.len(),
+        forall|i: int| 0 <= i < hold.len() ==> #[trigger] hold[i] == told_truth(on, parts[i]),
+    ensures
+        (exists|i: int| 0 <= i < hold.len() && hold[i]) == told_truth(on, of),
+{
+    lemma_truth_any(on, of, parts);
+    if exists|i: int| 0 <= i < hold.len() && hold[i] {
+        let i = choose|i: int| 0 <= i < hold.len() && hold[i];
+        assert(told_truth(on, parts[i]));
+    }
+    if exists|i: int| 0 <= i < parts.len() && told_truth(on, parts[i]) {
+        let i = choose|i: int| 0 <= i < parts.len() && told_truth(on, parts[i]);
+        assert(hold[i]);
+    }
+}
+
 /// `a AND b`: each part, as it is told.
 #[verifier::spinoff_prover]
 pub(in crate::spl) proof fn lemma_all_test(
@@ -148,10 +192,11 @@ pub(in crate::spl) proof fn lemma_all_test(
         told_truth(on, of),
     ) by {
         let hold = Seq::new(parts.len(), |i: int| told_truth(on, parts[i]));
-        lemma_truth_all(on, of, parts);
-        assert((forall|i: int| 0 <= i < hold.len() ==> hold[i]) == told_truth(on, of)) by {
-            assert(forall|i: int| 0 <= i < hold.len() ==> hold[i] == told_truth(on, parts[i]));
-        }
+        assert forall|i: int| 0 <= i < hold.len() implies #[trigger] hold[i] == told_truth(
+            on,
+            parts[i],
+        ) by {}
+        lemma_hold_all(on, of, parts, hold);
         assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
             w,
             p,
@@ -159,6 +204,7 @@ pub(in crate::spl) proof fn lemma_all_test(
             told_truth(on, of),
         ) by {
             let ps = p->All_0;
+            assert(ps.len() == parts.len());
             assert forall|i: int| 0 <= i < ps.len() implies tells(
                 w,
                 #[trigger] ps[i],
@@ -202,10 +248,11 @@ pub(in crate::spl) proof fn lemma_any_test(
         told_truth(on, of),
     ) by {
         let hold = Seq::new(parts.len(), |i: int| told_truth(on, parts[i]));
-        lemma_truth_any(on, of, parts);
-        assert((exists|i: int| 0 <= i < hold.len() && hold[i]) == told_truth(on, of)) by {
-            assert(forall|i: int| 0 <= i < hold.len() ==> hold[i] == told_truth(on, parts[i]));
-        }
+        assert forall|i: int| 0 <= i < hold.len() implies #[trigger] hold[i] == told_truth(
+            on,
+            parts[i],
+        ) by {}
+        lemma_hold_any(on, of, parts, hold);
         assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
             w,
             p,
@@ -213,6 +260,7 @@ pub(in crate::spl) proof fn lemma_any_test(
             told_truth(on, of),
         ) by {
             let ps = p->Any_0;
+            assert(ps.len() == parts.len());
             assert forall|i: int| 0 <= i < ps.len() implies tells(
                 w,
                 #[trigger] ps[i],
