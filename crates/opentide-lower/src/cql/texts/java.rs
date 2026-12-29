@@ -142,7 +142,8 @@ proof fn lemma_contains_char(t: Text, c: char)
         contains(t, seq![c]) <==> exists|i: int| 0 <= i < t.len() && t[i] == c,
 {
     if contains(t, seq![c]) {
-        let at = choose|at: int| 0 <= at <= t.len() && opentide_semantics::text::starts(t.skip(at), seq![c]);
+        let at = choose|at: int|
+            0 <= at <= t.len() && opentide_semantics::text::starts(t.skip(at), seq![c]);
         assert(t.skip(at).take(1)[0] == c);
         assert(t[at] == c);
     }
@@ -160,11 +161,17 @@ proof fn lemma_special_found(up: bool, points: Seq<u32>, said: Seq<Text>, t: Tex
     requires
         forall|c: char| among(points, c as u32) <==> special(up, c),
         forall|j: int|
-            0 <= j < said.len() ==> (#[trigger] said[j]).len() == 1 && among(points, said[j][0] as u32),
-        forall|c: char|
-            #[trigger] among(points, c as u32) ==> exists|j: int| 0 <= j < said.len() && said[j] == seq![c],
+            0 <= j < said.len() ==> (#[trigger] said[j]).len() == 1 && among(
+                points,
+                said[j][0] as u32,
+            ),
+        forall|c: char| #[trigger]
+            among(points, c as u32) ==> exists|j: int| 0 <= j < said.len() && said[j] == seq![c],
     ensures
-        (exists|j: int| 0 <= j < said.len() && contains(t, #[trigger] said[j])) <==> !java_cased(up, t),
+        (exists|j: int| 0 <= j < said.len() && contains(t, #[trigger] said[j])) <==> !java_cased(
+            up,
+            t,
+        ),
 {
     if exists|j: int| 0 <= j < said.len() && contains(t, #[trigger] said[j]) {
         let j = choose|j: int| 0 <= j < said.len() && contains(t, #[trigger] said[j]);
@@ -187,8 +194,14 @@ proof fn lemma_special_found(up: bool, points: Seq<u32>, said: Seq<Text>, t: Tex
 /// Whether a part holds of a value's text where the text has some characters: the
 /// text of the value has them as the second says.
 spec fn holds_of(read: Term, p: Predicate, x: Text) -> bool {
-    forall|w: World, s: Scope, v: Value| #![trigger worth(w, read, s, v)]
-        worth(w, read, s, v) && one_string(v) ==> true_when(w, p, s, text_is(v, means::Op::Contains, x))
+    forall|w: World, s: Scope, v: Value|
+        #![trigger worth(w, read, s, v)]
+        worth(w, read, s, v) && one_string(v) ==> true_when(
+            w,
+            p,
+            s,
+            text_is(v, means::Op::Contains, x),
+        )
 }
 
 /// The parts of a test say exactly what Java cases otherwise.
@@ -207,20 +220,29 @@ proof fn lemma_told(
     requires
         forall|c: char| #[trigger] among(points, c as u32) <==> special(up, c),
         forall|j: int|
-            0 <= j < said.len() ==> (#[trigger] said[j]).len() == 1 && among(points, said[j][0] as u32),
-        forall|c: char|
-            #[trigger] among(points, c as u32) ==> exists|j: int| 0 <= j < said.len() && said[j] == seq![c],
+            0 <= j < said.len() ==> (#[trigger] said[j]).len() == 1 && among(
+                points,
+                said[j][0] as u32,
+            ),
+        forall|c: char| #[trigger]
+            among(points, c as u32) ==> exists|j: int| 0 <= j < said.len() && said[j] == seq![c],
         each.len() == said.len(),
         forall|j: int| 0 <= j < said.len() ==> holds_of(read, #[trigger] each[j], said[j]),
         worth(w, read, s, v),
         one_string(v),
-        forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> (p matches means::Predicate::Any(ps) && each_says(each, ps)),
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> (p matches means::Predicate::Any(ps) && each_says(each, ps)),
     ensures
         true_when(w, r, s, as_text(v) matches Some(t) && !java_cased(up, t)),
 {
     let hold = Seq::new(said.len(), |j: int| text_is(v, means::Op::Contains, said[j]));
     let found = as_text(v) matches Some(t) && !java_cased(up, t);
-    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, s, found) by {
+    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
+        w,
+        p,
+        s,
+        found,
+    ) by {
         let ps = p->Any_0;
         assert forall|j: int| 0 <= j < ps.len() implies tells(w, #[trigger] ps[j], s, hold[j]) by {
             assert(holds_of(read, each[j], said[j]));
