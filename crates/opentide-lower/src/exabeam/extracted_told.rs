@@ -720,6 +720,7 @@ pub proof fn lemma_value_settled(q: Asked, of: Named)
 
 // ---- The node
 /// With no extraction, the rows are as they were.
+#[verifier::spinoff_prover]
 pub proof fn lemma_adds_no_column(
     j: formal::Json,
     how: How,
