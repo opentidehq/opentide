@@ -98,8 +98,11 @@ pub(super) enum TextOp {
 #[verus_spec(r =>
     ensures
         r == op_named(plain@),
-        r matches Some(op) && is_looking(op) && plain@ != "~"@ ==> (text_operator(plain@) matches Some((looked, cs, negated))
-            && !negated && looks(op, looked, cs)),
+        match r {
+            Some(op) => is_looking(op) && plain@ != "~"@ ==> (text_operator(plain@) matches Some((looked, cs, negated))
+                && !negated && looks(op, looked, cs)),
+            None => true,
+        },
 )]
 pub(super) fn text_op(plain: &str) -> Option<TextOp> {
     proof! { lemma_op_looks(plain@); }
@@ -1865,8 +1868,12 @@ pub(super) open spec fn is_looking(op: TextOp) -> bool {
 /// A name that is an operator that looks for a text is, for the meaning, the same one.
 proof fn lemma_op_looks(plain: Text)
     ensures
-        op_named(plain) matches Some(op) && is_looking(op) && plain != "~"@ ==> (text_operator(plain) matches Some((looked, cs, negated))
-            && !negated && looks(op, looked, cs)),
+        match op_named(plain) {
+            Some(op) => is_looking(op) && plain != "~"@ ==> (text_operator(plain) matches Some(
+                (looked, cs, negated),
+            ) && !negated && looks(op, looked, cs)),
+            None => true,
+        },
 {
     reveal_strlit("=~");
     reveal_strlit("~");

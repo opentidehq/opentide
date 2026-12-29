@@ -2040,7 +2040,7 @@ mod tests {
             text.replace_range(digit..=digit, "-");
             assert!(!is_guid(&text), "a dash at {digit}");
         }
-        assert!(!is_guid(&guid[1..]));
+        assert!(!is_guid(guid.trim_start_matches('7')));
         assert!(!is_guid(&format!("{guid}0")));
     }
 
