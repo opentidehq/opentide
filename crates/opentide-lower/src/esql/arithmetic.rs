@@ -33,9 +33,9 @@ use opentide_semantics::words::Quotient;
 #[cfg(verus_keep_ghost)]
 use super::arithmetic_proof::{
     bare_term, chain_of, is_plain, kept, lemma_boxed_bare, lemma_calendar_steps,
-    lemma_chain_next_proved, lemma_chain_step_at, lemma_chain_unread, lemma_no_division,
-    lemma_no_unsigned, lemma_plain_call, lemma_plain_steps, lemma_plain_term, lowered_unsigned,
-    operation_of, plain_worth, room_spec, steps,
+    lemma_chain_next_proved, lemma_chain_step_at, lemma_chain_unread, lemma_modulo_steps,
+    lemma_no_division, lemma_no_unsigned, lemma_plain_call, lemma_plain_steps, lemma_plain_term,
+    lowered_unsigned, operation_of, plain_worth, room_spec, steps,
 };
 use super::expr::{Lower, Stands, constant, pure, whole};
 #[cfg(verus_keep_ghost)]
@@ -142,6 +142,8 @@ impl Lower<'_> {
             keeps(*old(self), *final(self)),
             filled_row(*final(self), r, "operator"@, name@, args@),
             get(r.term.formal(), "bool"@) is None,
+            get(r.term.formal(), "const"@) is None,
+            get(r.term.formal(), "field"@) is None,
     )]
     pub(super) fn operator_row(&mut self, name: &str, args: Vec<Val>) -> Val {
         let called = if name == "neg" { "-" } else { "%" };
@@ -286,8 +288,29 @@ impl Lower<'_> {
                 }
                 r
             }
-            Sign::Over | Sign::Modulo => {
-                let r = self.quotient_or_rest(left, rv, operator, ty, stands);
+            Sign::Modulo => {
+                proof_decl! {
+                    let ghost kept_left = left;
+                    let ghost kept_right = rv;
+                }
+                let given = vec![left, rv];
+                proof_decl! { let ghost taken = given@; }
+                let of = self.operator_row("mod", given);
+                proof_decl! { let ghost after = *self; }
+                let r = Val::one(of.term, ty);
+                proof! {
+                    assert(taken =~= seq![kept_left, kept_right]);
+                    lemma_modulo_steps(
+                        *old(self), after, kept_left, kept_right, r, *first, operator, *right,
+                        stands, taken,
+                    );
+                    reveal_strlit("operator");
+                    reveal_strlit("mod");
+                }
+                r
+            }
+            Sign::Over => {
+                let r = self.quotient(left, rv, ty);
                 proof! { lemma_no_division(*old(self), left, r, *first, operator, *right, stands); }
                 r
             }
@@ -328,41 +351,27 @@ impl Lower<'_> {
         Val::one(term, if months { Ty::Time } else { Ty::Unknown })
     }
 
-    /// A quotient or a rest.
+    /// A quotient.
     // unproved(pending #5242)
     #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
     )]
-    fn quotient_or_rest(
-        &mut self,
-        left: Val,
-        right: Val,
-        operator: Sign,
-        ty: Ty,
-        stands: Stands,
-    ) -> Val {
-        let _ = stands;
-        let term = match operator {
-            Sign::Modulo => {
-                let of = self.filled("operator", "mod", "%", vec![left, right]);
-                return Val::one(of.term, ty);
+    fn quotient(&mut self, left: Val, right: Val, ty: Ty) -> Val {
+        let term = match ty {
+            Ty::Int => whole_quotient(left, right, i64::from(i32::MIN)),
+            Ty::Long => whole_quotient(left, right, i64::MIN),
+            Ty::Double => divided(&left, &right, "real"),
+            _ => {
+                // One answer for each pair of fields that decide it.
+                let of = undecided(&left, &right);
+                let whole = self.unknown("whole_numbers", Some(&of));
+                let (sides, held) = held(vec![left, right]);
+                let truncated = truncated_quotient(&sides[0], &sides[1], i64::MIN);
+                let quotient = divided(&sides[0], &sides[1], "real");
+                bound(Term::open(&whole, truncated, quotient), held)
             }
-            _ => match ty {
-                Ty::Int => whole_quotient(left, right, i64::from(i32::MIN)),
-                Ty::Long => whole_quotient(left, right, i64::MIN),
-                Ty::Double => divided(&left, &right, "real"),
-                _ => {
-                    // One answer for each pair of fields that decide it.
-                    let of = undecided(&left, &right);
-                    let whole = self.unknown("whole_numbers", Some(&of));
-                    let (sides, held) = held(vec![left, right]);
-                    let truncated = truncated_quotient(&sides[0], &sides[1], i64::MIN);
-                    let quotient = divided(&sides[0], &sides[1], "real");
-                    bound(Term::open(&whole, truncated, quotient), held)
-                }
-            },
         };
         Val::one(term, ty)
     }

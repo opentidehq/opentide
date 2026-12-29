@@ -20,9 +20,9 @@ use super::expr::{Lower, Stands};
 use super::expr_proof::{chain_so_far, lemma_same_chain};
 use super::fits::{
     agrees_chain, agrees_chain_types, agrees_range, agrees_read, agrees_span_text, calendar,
-    chain_step, cols_of, covered, everywhere, fits, gives_chain, gives_expr, int_of, keeps,
-    lowered_sum, of_32_bits, proved, shaped, spans, steady, step_at, typed, uncomputed, unnarrowed,
-    waits, worth_of, written_only,
+    chain_step, cols_of, covered, everywhere, filled_row, fits, gives_chain, gives_expr,
+    holds_values, int_of, keeps, lowered_sum, of_32_bits, proved, rest_row, rows_hold, shaped,
+    spans, steady, step_at, typed, uncomputed, unnarrowed, waits, worth_of, written_only,
 };
 use super::meaning::{self, Asked};
 use super::texts_proof::lemma_whole_value;
@@ -113,12 +113,12 @@ pub(super) open spec fn lowered_unsigned(of: Expr) -> bool
 
 /// Whether a chain of operators is not proved yet: one of its operands is an
 /// `unsigned_long`, which differences leave null below zero, or one of its steps is a
-/// quotient or a rest.
+/// quotient.
 pub(super) open spec fn waits_chain(of: Expr) -> bool {
     of.says matches Says::Chain(first, rest) && (meaning::written_unsigned(*first)
         || lowered_unsigned(*first) || exists|i: int|
         0 <= i < rest@.len() && (meaning::written_unsigned((#[trigger] rest@[i]).1)
-            || lowered_unsigned(rest@[i].1) || rest@[i].0 is Over || rest@[i].0 is Modulo))
+            || lowered_unsigned(rest@[i].1) || rest@[i].0 is Over))
 }
 
 /// A list of one value, read as that value, is read so once.
@@ -294,6 +294,15 @@ pub(super) proof fn lemma_step_facts(
                 );
                 raw is Int || raw is Missing
             }
+            &&& sign is Modulo ==> {
+                let raw = meaning::of_row(
+                    q,
+                    "operator"@,
+                    "mod"@,
+                    seq![one(meaning::chain_value(q, e, m as nat)), one(meaning::value(q, next))],
+                );
+                meaning::narrow(meaning::joined_type(ta, tb), raw) == raw
+            }
         }),
 {
     reveal_with_fuel(everywhere, 2);
@@ -326,6 +335,19 @@ pub(super) proof fn lemma_step_facts(
         let raw = unnarrowed(q, sign, a, ta, name_a, b, tb, name_b);
         assert(raw is Int || raw is Missing);
         assert(raw == arithmetic(operation_of(sign), one(a), one(b)));
+    }
+    if sign is Modulo {
+        let a = meaning::chain_value(q, e, m as nat);
+        let b = meaning::value(q, next);
+        let name_a = if m == 0 {
+            meaning::operand_name(q.cols, first)
+        } else {
+            "?"@
+        };
+        let name_b = meaning::operand_name(q.cols, next);
+        let raw = unnarrowed(q, sign, a, ta, name_a, b, tb, name_b);
+        assert(raw == meaning::of_row(q, "operator"@, "mod"@, seq![one(a), one(b)]));
+        assert(meaning::narrow(meaning::joined_type(ta, tb), raw) == raw);
     }
 }
 
@@ -877,7 +899,7 @@ pub(super) proof fn lemma_no_unsigned(
     }
 }
 
-/// A quotient or a rest is no step of a chain that is proved yet.
+/// A quotient is no step of a chain that is proved yet.
 pub(super) proof fn lemma_no_division(
     l: Lower<'_>,
     left: Val,
@@ -888,7 +910,7 @@ pub(super) proof fn lemma_no_division(
     stands: Stands,
 )
     requires
-        operator is Over || operator is Modulo,
+        operator is Over,
     ensures
         steps(l, left, first, operator, right, r, stands),
 {
@@ -1117,6 +1139,424 @@ pub(super) proof fn lemma_plain_term(
         lemma_arithmetic_call(w.env, operator, a, b);
         lemma_binary_worth(w, call, function_of(operator), lt, rt, at, a, b, v);
     }
+}
+
+/// A rest of two values, which the profile's row of `%` gives, is a step of a chain.
+pub(super) proof fn lemma_modulo_steps(
+    l: Lower<'_>,
+    after: Lower<'_>,
+    left: Val,
+    rv: Val,
+    r: Val,
+    first: Expr,
+    operator: Sign,
+    right: Expr,
+    stands: Stands,
+    given: Seq<Val>,
+)
+    requires
+        keeps(l, after),
+        operator is Modulo,
+        proved(right) ==> gives_expr(l, rv, right, stands),
+        given =~= seq![left, rv],
+        filled_row(after, r, "operator"@, "mod"@, given),
+        bare_term(r.term),
+        r.ty == lowered_sum(left.ty, rv.ty),
+        r.one,
+    ensures
+        steps(l, left, first, operator, right, r, stands),
+{
+    assert forall|e: Expr, m: int| #[trigger]
+        chain_step(e, m, operator, right) && chain_first(e, first) && proved(e) && gives_chain(
+            l,
+            left,
+            e,
+            m,
+            stands,
+        ) implies gives_chain(l, r, e, m + 1, stands) && bare_term(r.term) by {
+        reveal_with_fuel(everywhere, 2);
+        assert(proved(right));
+        lemma_modulo_chain(l, after, left, rv, r, e, m, operator, right, stands, given);
+    }
+}
+
+/// The same of one step of a chain.
+#[verifier::spinoff_prover]
+proof fn lemma_modulo_chain(
+    l: Lower<'_>,
+    after: Lower<'_>,
+    left: Val,
+    rv: Val,
+    r: Val,
+    e: Expr,
+    m: int,
+    sign: Sign,
+    next: Expr,
+    stands: Stands,
+    given: Seq<Val>,
+)
+    requires
+        keeps(l, after),
+        sign is Modulo,
+        chain_step(e, m, sign, next),
+        proved(e),
+        gives_chain(l, left, e, m, stands),
+        gives_expr(l, rv, next, stands),
+        given =~= seq![left, rv],
+        filled_row(after, r, "operator"@, "mod"@, given),
+        bare_term(r.term),
+        r.ty == lowered_sum(left.ty, rv.ty),
+        r.one,
+    ensures
+        gives_chain(l, r, e, m + 1, stands),
+{
+    let cols = cols_of(l.env);
+    let (first, rest) = match e.says {
+        Says::Chain(f, rr) => (*f, rr@),
+        _ => arbitrary(),
+    };
+    if l.aggs is None && typed(cols, e) {
+        reveal_with_fuel(everywhere, 2);
+        assert(agrees_chain_types(cols, e));
+        assert(typed(cols, next));
+        assert(agrees_read(e));
+        assert(!written_only(next));
+        assert(shaped(cols, rv, next));
+        let (sign0, next0) = step_at(rest, m);
+        assert(sign0 == sign && next0 == next);
+        assert(left.ty == meaning::chain_type(cols, e, m as nat));
+        assert(meaning::chain_type(cols, e, (m + 1) as nat) == meaning::joined_type(
+            meaning::chain_type(cols, e, m as nat),
+            meaning::type_of(cols, next),
+        ));
+    }
+    assert forall|q: Asked, w: World, at: Scope|
+        #![trigger stays_worth(w, r.term, at, meaning::chain_value(q, e, (m + 1) as nat))]
+        fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) implies {
+        &&& stays_worth(w, r.term, at, meaning::chain_value(q, e, (m + 1) as nat))
+        &&& r.one ==> !(meaning::chain_value(q, e, (m + 1) as nat) is List)
+    } by {
+        lemma_modulo_question(l, after, left, rv, r, e, m, sign, next, stands, given, q, w, at);
+    }
+}
+
+/// The same of one question.
+#[verifier::spinoff_prover]
+proof fn lemma_modulo_question(
+    l: Lower<'_>,
+    after: Lower<'_>,
+    left: Val,
+    rv: Val,
+    r: Val,
+    e: Expr,
+    m: int,
+    sign: Sign,
+    next: Expr,
+    stands: Stands,
+    given: Seq<Val>,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        keeps(l, after),
+        sign is Modulo,
+        chain_step(e, m, sign, next),
+        proved(e),
+        gives_chain(l, left, e, m, stands),
+        gives_expr(l, rv, next, stands),
+        given =~= seq![left, rv],
+        filled_row(after, r, "operator"@, "mod"@, given),
+        r.one,
+        fits(l, q, w, at),
+        covered(q, stands.choosing, e),
+        steady(q, stands, e),
+    ensures
+        stays_worth(w, r.term, at, meaning::chain_value(q, e, (m + 1) as nat)),
+        r.one ==> !(meaning::chain_value(q, e, (m + 1) as nat) is List),
+{
+    hide(covered);
+    hide(steady);
+    hide(proved);
+    lemma_modulo_values(l, left, rv, e, m, sign, next, stands, q, w, at);
+    let a = meaning::chain_value(q, e, m as nat);
+    let b = meaning::value(q, next);
+    let ta = meaning::chain_type(q.cols, e, m as nat);
+    let tb = meaning::type_of(q.cols, next);
+    let name_a = if m == 0 {
+        meaning::operand_name(q.cols, step_first(e))
+    } else {
+        "?"@
+    };
+    let name_b = meaning::operand_name(q.cols, next);
+    lemma_modulo_row(l, q, w, at, a, ta, name_a, b, tb, name_b);
+    assert(fits(after, q, w, at));
+    lemma_side_facts(l, left, e, m, stands, q, w, at);
+    lemma_next_facts(l, rv, e, m, sign, next, stands, q, w, at);
+    lemma_two_held(w, at, left, rv, a, b);
+    assert(holds_values(w, at, given, seq![a, b]));
+    let row = rest_row(q.env, q.own, q.now, a, b);
+    assert(meaning::of_row(q, "operator"@, "mod"@, seq![a, b]) == row);
+    assert(stays_worth(w, r.term, at, meaning::of_row(q, "operator"@, "mod"@, seq![a, b])));
+    lemma_row_not_list(l, q, w, at, a, b);
+}
+
+/// The first operand of a chain.
+pub(super) open spec fn step_first(of: Expr) -> Expr {
+    match of.says {
+        Says::Chain(f, _) => *f,
+        _ => of,
+    }
+}
+
+/// The rows of `%` give no list.
+#[verifier::spinoff_prover]
+proof fn lemma_row_not_list(l: Lower<'_>, q: Asked, w: World, at: Scope, a: Value, b: Value)
+    requires
+        fits(l, q, w, at),
+    ensures
+        !(rest_row(q.env, q.own, q.now, a, b) is List),
+{
+    assert(rows_hold());
+}
+
+/// What `meaning` says of a rest is what the row gives.
+#[verifier::spinoff_prover]
+proof fn lemma_modulo_row(
+    l: Lower<'_>,
+    q: Asked,
+    w: World,
+    at: Scope,
+    a: Value,
+    ta: Ty,
+    name_a: Text,
+    b: Value,
+    tb: Ty,
+    name_b: Text,
+)
+    requires
+        fits(l, q, w, at),
+        !(ta is Other),
+        !(tb is Other),
+        ({
+            let raw = meaning::of_row(q, "operator"@, "mod"@, seq![one(a), one(b)]);
+            meaning::narrow(meaning::joined_type(ta, tb), raw) == raw
+        }),
+    ensures
+        meaning::operate(q, Sign::Modulo, a, ta, name_a, b, tb, name_b) == rest_row(
+            q.env,
+            q.own,
+            q.now,
+            a,
+            b,
+        ),
+{
+    assert(rows_hold());
+    lemma_operate_rest(q, a, ta, name_a, b, tb, name_b);
+}
+
+/// Two terms with the values they are worth are the arguments of a row.
+proof fn lemma_two_held(w: World, at: Scope, left: Val, rv: Val, a: Value, b: Value)
+    requires
+        plainly(left.term.formal()),
+        plainly(rv.term.formal()),
+        stays_worth(w, left.term, at, a),
+        stays_worth(w, rv.term, at, b),
+        left.one ==> !(a is List),
+        rv.one ==> !(b is List),
+    ensures
+        holds_values(w, at, seq![left, rv], seq![a, b]),
+{
+    let args = seq![left, rv];
+    let values = seq![a, b];
+    assert forall|i: int| 0 <= i < args.len() implies {
+        &&& plainly((#[trigger] args[i]).term.formal())
+        &&& stays_worth(w, args[i].term, at, values[i])
+        &&& args[i].one ==> !(values[i] is List)
+    } by {
+        if i == 0 {
+            assert(args[0] == left && values[0] == a);
+        } else {
+            assert(args[1] == rv && values[1] == b);
+        }
+    }
+}
+
+/// What the step of a rest is, in the words of `meaning`.
+#[verifier::spinoff_prover]
+proof fn lemma_modulo_values(
+    l: Lower<'_>,
+    left: Val,
+    rv: Val,
+    e: Expr,
+    m: int,
+    sign: Sign,
+    next: Expr,
+    stands: Stands,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        sign is Modulo,
+        chain_step(e, m, sign, next),
+        proved(e),
+        gives_chain(l, left, e, m, stands),
+        gives_expr(l, rv, next, stands),
+        fits(l, q, w, at),
+        covered(q, stands.choosing, e),
+        steady(q, stands, e),
+    ensures
+        stays_worth(w, left.term, at, meaning::chain_value(q, e, m as nat)),
+        stays_worth(w, rv.term, at, meaning::value(q, next)),
+        meaning::chain_value(q, e, (m + 1) as nat) == meaning::operate(
+            q,
+            Sign::Modulo,
+            meaning::chain_value(q, e, m as nat),
+            meaning::chain_type(q.cols, e, m as nat),
+            if m == 0 {
+                meaning::operand_name(q.cols, step_first(e))
+            } else {
+                "?"@
+            },
+            meaning::value(q, next),
+            meaning::type_of(q.cols, next),
+            meaning::operand_name(q.cols, next),
+        ),
+        !(meaning::chain_type(q.cols, e, m as nat) is Other),
+        !(meaning::type_of(q.cols, next) is Other),
+        ({
+            let raw = meaning::of_row(
+                q,
+                "operator"@,
+                "mod"@,
+                seq![one(meaning::chain_value(q, e, m as nat)), one(meaning::value(q, next))],
+            );
+            meaning::narrow(
+                meaning::joined_type(
+                    meaning::chain_type(q.cols, e, m as nat),
+                    meaning::type_of(q.cols, next),
+                ),
+                raw,
+            ) == raw
+        }),
+{
+    reveal_with_fuel(everywhere, 2);
+    lemma_step_facts(q, stands.choosing, stands, e, m, sign, next);
+    let cols = cols_of(l.env);
+    let (first, rest) = match e.says {
+        Says::Chain(f, rr) => (*f, rr@),
+        _ => arbitrary(),
+    };
+    let a = meaning::chain_value(q, e, m as nat);
+    let b = meaning::value(q, next);
+    let ta = meaning::chain_type(q.cols, e, m as nat);
+    let tb = meaning::type_of(q.cols, next);
+    assert(typed(cols, e));
+    assert(left.ty == ta);
+    assert(rv.ty == tb);
+    assert(stays_worth(w, left.term, at, a));
+    assert(worth_of(l, rv, next, stands));
+    assert(stays_worth(w, rv.term, at, b));
+    // Nothing of the chain is an `unsigned_long`.
+    assert(!waits(e));
+    assert(!meaning::unsigned_after(first, rest, (m + 1) as nat));
+    meaning::lemma_chain_step(q, e, first, rest, m as nat);
+}
+
+/// What the left side of a step is, of a question.
+#[verifier::spinoff_prover]
+proof fn lemma_side_facts(
+    l: Lower<'_>,
+    left: Val,
+    e: Expr,
+    m: int,
+    stands: Stands,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        gives_chain(l, left, e, m, stands),
+        fits(l, q, w, at),
+        covered(q, stands.choosing, e),
+        steady(q, stands, e),
+    ensures
+        plainly(left.term.formal()),
+        left.one ==> !(meaning::chain_value(q, e, m as nat) is List),
+{
+    assert(stays_worth(w, left.term, at, meaning::chain_value(q, e, m as nat)));
+}
+
+/// What the right side of a step is, of a question.
+#[verifier::spinoff_prover]
+proof fn lemma_next_facts(
+    l: Lower<'_>,
+    rv: Val,
+    e: Expr,
+    m: int,
+    sign: Sign,
+    next: Expr,
+    stands: Stands,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        chain_step(e, m, sign, next),
+        gives_expr(l, rv, next, stands),
+        fits(l, q, w, at),
+        covered(q, stands.choosing, e),
+        steady(q, stands, e),
+    ensures
+        plainly(rv.term.formal()),
+        rv.one ==> !(meaning::value(q, next) is List),
+{
+    hide(covered);
+    hide(steady);
+    lemma_step_facts(q, stands.choosing, stands, e, m, sign, next);
+    assert(covered(q, stands.choosing, next));
+    assert(steady(q, stands, next));
+    assert(worth_of(l, rv, next, stands));
+    assert(stays_worth(w, rv.term, at, meaning::value(q, next)));
+}
+
+/// What `meaning` says of a rest of two values is what the row of `%` gives.
+#[verifier::spinoff_prover]
+proof fn lemma_operate_rest(
+    q: Asked,
+    a: Value,
+    ta: Ty,
+    name_a: Text,
+    b: Value,
+    tb: Ty,
+    name_b: Text,
+)
+    requires
+        rows_hold(),
+        !(ta is Other),
+        !(tb is Other),
+        ({
+            let raw = meaning::of_row(q, "operator"@, "mod"@, seq![one(a), one(b)]);
+            meaning::narrow(meaning::joined_type(ta, tb), raw) == raw
+        }),
+    ensures
+        meaning::operate(q, Sign::Modulo, a, ta, name_a, b, tb, name_b) == rest_row(
+            q.env,
+            q.own,
+            q.now,
+            a,
+            b,
+        ),
+{
+    reveal(meaning::operate);
+    let (x, y) = (one(a), one(b));
+    let row = rest_row(q.env, q.own, q.now, a, b);
+    let row_one = rest_row(q.env, q.own, q.now, x, y);
+    assert(row == row_one);
+    assert(one(a) is Missing || one(a) is List || one(b) is Missing || one(b) is List
+        ==> row is Missing);
+    assert(meaning::of_row(q, "operator"@, "mod"@, seq![x, y]) == row_one);
 }
 
 } // verus!
