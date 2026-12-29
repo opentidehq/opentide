@@ -31,6 +31,7 @@ impl Kql<'_> {
 
     pub(super) fn source(&mut self, of: &Source) -> Table {
         if self.level >= crate::kql::MOST_LEVELS {
+            self.s.too_large(of.at);
             return self.no_table("a table this deep", of.at);
         }
         self.level += 1;
@@ -244,6 +245,7 @@ impl Kql<'_> {
                 Of::Value(value) => {
                     self.uses(one.at);
                     if !self.may_expand() {
+                        self.s.too_large(at);
                         return self.too_many(&one.name, at, Vec::new());
                     }
                     self.enter(&format!("let::{name}"), at);
@@ -273,6 +275,7 @@ impl Kql<'_> {
             return table;
         }
         if !self.may_expand() {
+            self.s.too_large(at);
             return self.too_many(name, at, Vec::new());
         }
         // What it stands for is in no expansion but those its `let` is in.
@@ -504,6 +507,7 @@ impl Kql<'_> {
             return self.too_many(name, at, before);
         };
         if !self.may_expand() {
+            self.s.too_large(at);
             return self.too_many(name, at, before);
         }
         self.enter(name, at);

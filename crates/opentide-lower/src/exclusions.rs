@@ -176,6 +176,7 @@ pub fn named(lowered: Lowered, added: &Added<'_>) -> Result<Named, String> {
             mended: lowered.mended,
             as_drafted: false,
             unread: lowered.unread,
+            large: lowered.large,
         },
         left_out: of_entries,
         same_rows,
@@ -271,6 +272,7 @@ mod tests {
             mended: Vec::new(),
             as_drafted: true,
             unread: Vec::new(),
+            large: Vec::new(),
         };
         named(lowered, &added).unwrap()
     }
