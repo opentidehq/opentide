@@ -171,17 +171,33 @@ pub(in crate::eql) open spec fn reaches(
     }
 }
 
+/// Whether the module reads what each long run is named for. It does where it
+/// reads the script.
+pub(in crate::eql) open spec fn readable(bounds: Seq<Bound>) -> bool {
+    forall|k: int|
+        0 <= k < bounds.len() ==> (#[trigger] bounds[k] matches Bound::SoFar(run) ==> exists|
+            x: means::Term,
+        | #[trigger]
+            says_term(run.formal(), x))
+}
+
 /// Whether what each long run has come to is one value wherever the names before
 /// it stand for theirs.
 pub(in crate::eql) open spec fn sound(w: World, at: Scope, bounds: Seq<Bound>) -> bool {
     forall|k: int, picks: Seq<Value>, here: Scope|
-        0 <= k < bounds.len() && #[trigger] named(w, at, bounds.take(k), picks, here) ==> (
-        bounds[k] matches Bound::SoFar(run) ==> exists|v: Value| #[trigger] worth(w, run, here, v))
+        0 <= k < bounds.len() && readable(bounds.take(k + 1)) && #[trigger] named(
+            w,
+            at,
+            bounds.take(k),
+            picks,
+            here,
+        ) ==> (bounds[k] matches Bound::SoFar(run) ==> exists|v: Value| #[trigger]
+            worth(w, run, here, v))
 }
 
 /// Whether a predicate says `hold` of the picks wherever the names of a script
 /// stand for them, and `hold` is true of none that the script does not go
-/// through.
+/// through, where the module reads what its long runs are named for.
 pub(in crate::eql) open spec fn answers(
     q: Asked,
     w: World,
@@ -191,9 +207,9 @@ pub(in crate::eql) open spec fn answers(
     holds: Predicate,
     hold: spec_fn(Seq<Value>) -> bool,
 ) -> bool {
-    &&& forall|picks: Seq<Value>, here: Scope| #[trigger]
+    &&& readable(bounds) ==> forall|picks: Seq<Value>, here: Scope| #[trigger]
         named(w, at, bounds, picks, here) ==> true_when(w, holds, here, hold(picks))
-    &&& forall|picks: Seq<Value>| #[trigger]
+    &&& readable(bounds) ==> forall|picks: Seq<Value>| #[trigger]
         are_picks(q, fields, picks) && hold(picks) ==> exists|here: Scope| #[trigger]
             named(w, at, bounds, picks, here)
     &&& sound(w, at, bounds)
@@ -210,7 +226,8 @@ pub(in crate::eql) open spec fn of_fields(
     &&& columns(bounds) == fields.map_values(|f: (Text, bool)| column_of(read_as(q.renamed, f.0)))
 }
 
-/// What the rest of a script answers, from the `n`-th name on.
+/// What the rest of a script answers, from the `n`-th name on. A predicate that
+/// is read has read every name from there on.
 pub(in crate::eql) open spec fn answered_from(
     w: World,
     at: Scope,
@@ -219,13 +236,16 @@ pub(in crate::eql) open spec fn answered_from(
     holds: Predicate,
     hold: spec_fn(Seq<Value>) -> bool,
 ) -> bool {
-    forall|picks: Seq<Value>, here: Scope| #[trigger]
-        named(w, at, bounds.take(n), picks, here) ==> true_when(
-            w,
-            holds,
-            here,
-            reaches(w, bounds, n, here, picks, hold),
-        )
+    readable(bounds.take(n)) ==> {
+        &&& forall|picks: Seq<Value>, here: Scope| #[trigger]
+            named(w, at, bounds.take(n), picks, here) ==> true_when(
+                w,
+                holds,
+                here,
+                reaches(w, bounds, n, here, picks, hold),
+            )
+        &&& forall|p: means::Predicate| #[trigger] says(holds.formal(), p) ==> readable(bounds)
+    }
 }
 
 /// What is left of a script from the `n`-th name on answers its part of it.
@@ -273,7 +293,7 @@ pub(in crate::eql) open spec fn ended(bounds: Seq<Bound>, r: Predicate, holds: P
 }
 
 /// Scopes alike give a term the same worth.
-proof fn lemma_worth_alike(w: World, of: Term, a: Scope, b: Scope, v: Value)
+pub(super) proof fn lemma_worth_alike(w: World, of: Term, a: Scope, b: Scope, v: Value)
     requires
         alike(a, b),
         worth(w, of, a, v),
@@ -454,6 +474,187 @@ pub(super) proof fn lemma_named(
                 }
             },
         }
+    }
+}
+
+/// A term that is read has one value.
+pub(super) proof fn lemma_worth_one(
+    w: World,
+    of: Term,
+    at: Scope,
+    x: means::Term,
+    a: Value,
+    b: Value,
+)
+    requires
+        says_term(of.formal(), x),
+        worth(w, of, at, a),
+        worth(w, of, at, b),
+    ensures
+        a == b,
+{
+    reveal(gives);
+    assert(gives(w, x, at, a));
+    assert(gives(w, x, at, b));
+    assert(alike(at, at));
+}
+
+/// The columns of the first bounds are the first columns.
+pub(super) proof fn lemma_columns_prefix(bounds: Seq<Bound>, k: int)
+    requires
+        0 <= k <= bounds.len(),
+    ensures
+        columns(bounds.take(k)).len() <= columns(bounds).len(),
+        columns(bounds).take(columns(bounds.take(k)).len() as int) == columns(bounds.take(k)),
+    decreases bounds.len(),
+{
+    if k == bounds.len() {
+        assert(bounds.take(k) =~= bounds);
+        assert(columns(bounds).take(columns(bounds).len() as int) =~= columns(bounds));
+    } else {
+        let less = bounds.drop_last();
+        assert(less.take(k) =~= bounds.take(k));
+        lemma_columns_prefix(less, k);
+        let few = columns(bounds.take(k)).len() as int;
+        assert(columns(bounds).take(few) =~= columns(less).take(few));
+    }
+}
+
+/// The name of a long run stands for what it has come to where it is named.
+pub(super) proof fn lemma_element_so_far(
+    w: World,
+    at: Scope,
+    bounds: Seq<Bound>,
+    picks: Seq<Value>,
+    here: Scope,
+    k: int,
+)
+    requires
+        named(w, at, bounds, picks, here),
+        0 <= k < bounds.len(),
+        bounds[k] is SoFar,
+    ensures
+        here.elements.contains_key(name_of(k)),
+        columns(bounds.take(k)).len() <= picks.len(),
+        bounds[k] matches Bound::SoFar(run) ==> exists|before: Scope|
+            #![trigger worth(w, run, before, here.elements[name_of(k)])]
+            named(w, at, bounds.take(k), picks.take(columns(bounds.take(k)).len() as int), before)
+                && !(here.elements[name_of(k)] is Missing) && worth(
+                w,
+                run,
+                before,
+                here.elements[name_of(k)],
+            ),
+    decreases bounds.len(),
+{
+    reveal_with_fuel(named, 2);
+    let n = bounds.len() - 1;
+    let less = bounds.take(n);
+    assert(less =~= bounds.drop_last());
+    lemma_named(w, at, bounds, picks, here);
+    lemma_columns_prefix(bounds, k);
+    match bounds[n] {
+        Bound::SoFar(run) => {
+            let (before, v) = choose|before: Scope, v: Value|
+                #![trigger before.element(0, name_of(n), v)]
+                named(w, at, less, picks, before) && !(v is Missing) && worth(w, run, before, v)
+                    && alike(here, before.element(0, name_of(n), v));
+            lemma_named(w, at, less, picks, before);
+            if k < n {
+                assert(less.take(k) =~= bounds.take(k));
+                lemma_element_so_far(w, at, less, picks, before, k);
+                if name_of(k) == name_of(n) {
+                    lemma_name(k, n);
+                }
+                assert(here.elements[name_of(k)] == before.elements[name_of(k)]);
+            } else {
+                assert(picks.take(columns(less).len() as int) =~= picks);
+                assert(less =~= bounds.take(k));
+                assert(here.elements[name_of(k)] == v);
+                assert(worth(w, run, before, here.elements[name_of(k)]));
+            }
+        },
+        _ => {
+            let fewer = picks.drop_last();
+            let element = match bounds[n] {
+                Bound::OrNull(column) => stood_in(column_in(at, column@), picks.last()),
+                _ => picks.last(),
+            };
+            let before = choose|before: Scope|
+                named(w, at, less, fewer, before) && alike(
+                    here,
+                    #[trigger] before.element(0, name_of(n), element),
+                );
+            lemma_named(w, at, less, fewer, before);
+            assert(less.take(k) =~= bounds.take(k));
+            lemma_element_so_far(w, at, less, fewer, before, k);
+            let few = columns(bounds.take(k)).len() as int;
+            assert(fewer.take(few) =~= picks.take(few));
+            if name_of(k) == name_of(n) {
+                lemma_name(k, n);
+            }
+            assert(here.elements[name_of(k)] == before.elements[name_of(k)]);
+        },
+    }
+}
+
+/// The pick of a column that has to have a value is one of it.
+pub(super) proof fn lemma_named_value(
+    w: World,
+    at: Scope,
+    bounds: Seq<Bound>,
+    picks: Seq<Value>,
+    here: Scope,
+    k: int,
+)
+    requires
+        named(w, at, bounds, picks, here),
+        0 <= k < bounds.len(),
+        bounds[k] is Value,
+    ensures
+        columns(bounds.take(k)).len() < picks.len(),
+        bounds[k] matches Bound::Value(column) ==> some_value(
+            column_in(at, column@),
+            is_value(picks[columns(bounds.take(k)).len() as int]),
+        ),
+    decreases bounds.len(),
+{
+    reveal_with_fuel(named, 2);
+    let n = bounds.len() - 1;
+    let less = bounds.take(n);
+    assert(less =~= bounds.drop_last());
+    lemma_named(w, at, bounds, picks, here);
+    lemma_element(w, at, bounds, picks, here, k);
+    match bounds[n] {
+        Bound::SoFar(run) => {
+            let (before, v) = choose|before: Scope, v: Value|
+                #![trigger before.element(0, name_of(n), v)]
+                named(w, at, less, picks, before) && !(v is Missing) && worth(w, run, before, v)
+                    && alike(here, before.element(0, name_of(n), v));
+            assert(less.take(k) =~= bounds.take(k));
+            lemma_named_value(w, at, less, picks, before, k);
+        },
+        _ => {
+            let fewer = picks.drop_last();
+            let element = match bounds[n] {
+                Bound::OrNull(column) => stood_in(column_in(at, column@), picks.last()),
+                _ => picks.last(),
+            };
+            let before = choose|before: Scope|
+                named(w, at, less, fewer, before) && alike(
+                    here,
+                    #[trigger] before.element(0, name_of(n), element),
+                );
+            lemma_named(w, at, less, fewer, before);
+            if k < n {
+                assert(less.take(k) =~= bounds.take(k));
+                lemma_named_value(w, at, less, fewer, before, k);
+            } else {
+                lemma_named(w, at, less, fewer, before);
+                assert(less =~= bounds.take(k));
+                assert(picks[fewer.len() as int] == picks.last());
+            }
+        },
     }
 }
 
@@ -904,6 +1105,7 @@ pub(super) proof fn lemma_answers(
     requires
         of_fields(q, at, bounds, fields),
         answers(q, w, at, bounds, fields, holds, hold),
+        readable(bounds),
     ensures
         reaches(w, bounds, 0, at, Seq::empty(), hold) == exists|picks: Seq<Value>| #[trigger]
             are_picks(q, fields, picks) && hold(picks),
@@ -1018,19 +1220,26 @@ pub(super) proof fn lemma_ended(bounds: Seq<Bound>, all: Predicate, r: Predicate
         at,
         exists|picks: Seq<Value>| #[trigger] are_picks(q, fields, picks) && hold(picks),
     ) by {
-        lemma_answers(q, w, at, bounds, fields, last, hold);
+        let found = exists|picks: Seq<Value>| #[trigger] are_picks(q, fields, picks) && hold(picks);
         assert(bounds.take(0) =~= Seq::<Bound>::empty());
         assert(named(w, at, bounds.take(0), Seq::empty(), at));
-        let holds = reaches(w, bounds, 0, at, Seq::empty(), hold);
-        assert(true_when(w, all, at, holds));
-        if bounds.len() > 0 {
-            assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
-                w,
-                p,
-                at,
-                holds,
-            ) by {
-                lemma_settle_tells(w, *p->Settle_0, at, holds);
+        assert(readable(bounds.take(0)));
+        assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
+            w,
+            p,
+            at,
+            found,
+        ) by {
+            if bounds.len() > 0 {
+                assert(says(all.formal(), *p->Settle_0));
+            } else {
+                assert(says(all.formal(), p));
+            }
+            assert(readable(bounds));
+            lemma_answers(q, w, at, bounds, fields, last, hold);
+            assert(true_when(w, all, at, found));
+            if bounds.len() > 0 {
+                lemma_settle_tells(w, *p->Settle_0, at, found);
             }
         }
     }
@@ -1130,20 +1339,29 @@ proof fn lemma_answered_step(
     ensures
         answered_from(w, at, bounds, n, r, hold),
 {
-    assert forall|picks: Seq<Value>, here: Scope| #[trigger]
-        named(w, at, bounds.take(n), picks, here) implies true_when(
-        w,
-        r,
-        here,
-        reaches(w, bounds, n, here, picks, hold),
-    ) by {
-        assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
+    if readable(bounds.take(n)) {
+        assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies readable(
+            bounds,
+        ) by {
+            let x = p->Some_0;
+            lemma_readable_more(bounds, n, of, x);
+            assert(says(meets.formal(), *p->Some_2));
+        }
+        assert forall|picks: Seq<Value>, here: Scope| #[trigger]
+            named(w, at, bounds.take(n), picks, here) implies true_when(
             w,
-            p,
+            r,
             here,
             reaches(w, bounds, n, here, picks, hold),
         ) by {
-            lemma_answered_one(w, at, bounds, n, of, name, meets, p, picks, here, hold);
+            assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
+                w,
+                p,
+                here,
+                reaches(w, bounds, n, here, picks, hold),
+            ) by {
+                lemma_answered_one(w, at, bounds, n, of, name, meets, p, picks, here, hold);
+            }
         }
     }
 }
@@ -1170,6 +1388,7 @@ proof fn lemma_answered_one(
         p matches means::Predicate::Some(x, element, q) && says_term(of.formal(), x) && element
             == name && says(meets.formal(), *q),
         answered_from(w, at, bounds, n + 1, meets, hold),
+        readable(bounds.take(n)),
         named(w, at, bounds.take(n), picks, here),
     ensures
         tells(w, p, here, reaches(w, bounds, n, here, picks, hold)),
@@ -1177,6 +1396,7 @@ proof fn lemma_answered_one(
     let x = p->Some_0;
     let q = *p->Some_2;
     lemma_named(w, at, bounds.take(n), picks, here);
+    lemma_readable_more(bounds, n, of, x);
     match bounds[n] {
         Bound::Value(column) => {
             let v = column_in(here, column@);
@@ -1306,6 +1526,36 @@ proof fn lemma_answered_one(
     }
 }
 
+/// A name more is read where what it goes through is.
+proof fn lemma_readable_more(bounds: Seq<Bound>, n: int, of: Term, x: means::Term)
+    requires
+        0 <= n < bounds.len(),
+        readable(bounds.take(n)),
+        goes_through(bounds[n], of),
+        says_term(of.formal(), x),
+    ensures
+        readable(bounds.take(n + 1)),
+{
+    let more = bounds.take(n + 1);
+    assert forall|k: int| 0 <= k < more.len() implies (#[trigger] more[k] matches Bound::SoFar(run)
+        ==> exists|y: means::Term| #[trigger] says_term(run.formal(), y)) by {
+        if k < n {
+            assert(more[k] == bounds.take(n)[k]);
+        } else {
+            match more[k] {
+                Bound::SoFar(run) => {
+                    let xs = x->Call_1;
+                    assert(bounds[n] == Bound::SoFar(run));
+                    assert(crate::made::terms_say(crate::made::each(seq![run]), xs));
+                    assert(crate::made::each(seq![run])->List_0[0] == run.formal());
+                    assert(says_term(run.formal(), xs[0]));
+                },
+                _ => {},
+            }
+        }
+    }
+}
+
 /// What `list` keeps of one value.
 proof fn lemma_present_one(v: Value)
     ensures
@@ -1340,6 +1590,7 @@ proof fn lemma_meets(
 )
     requires
         answered_from(w, at, bounds, k, meets, hold),
+        readable(bounds.take(k)),
         says(meets.formal(), q),
     ensures
         named(w, at, bounds.take(k), picks, then) ==> tells(
