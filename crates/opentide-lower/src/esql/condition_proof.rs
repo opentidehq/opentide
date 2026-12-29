@@ -2966,6 +2966,7 @@ proof fn lemma_and_constant(q: Asked, of: Expr, parts: Seq<Expr>)
 
 /// The same of an `OR`.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 proof fn lemma_or_constant(q: Asked, of: Expr, parts: Seq<Expr>)
     requires
         of.says matches Says::Any(list) && list@ == parts,
