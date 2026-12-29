@@ -25,6 +25,10 @@
 //! - a span of months, years, no unit or a number that is not digits, or in a
 //!   text that starts with a sign (`interval`, `span_text`);
 //! - an `integer` column that holds a fraction (`range`);
+//! - a `CASE` of one argument, of `*` or a map as an argument, or of values of two
+//!   types that it does not cast, which Elasticsearch refuses (`case_types`); a first
+//!   value whose type only the mapping says; a list that a `CASE` of a `double`
+//!   casts (`case_values`);
 //! - an `AND`, `OR` or `NOT` where what `shares`, `contradict` and `lone` find is
 //!   not what the meaning does, or where the two see different parts that are
 //!   null or settled before a row is read (`joined`, `left`, `any`, `lone`,
@@ -39,7 +43,8 @@
 //! waits, a premise that no proof holds their callers to: `GREATEST` and
 //! `LEAST`, `SUBSTRING`, `LOCATE`, `REPLACE`, `HASH`, `MV_UNION`, `MV_SORT`,
 //! `MV_SLICE`, `DATE_DIFF`, `DATE_EXTRACT`, `DAY_NAME`, `MONTH_NAME`,
-//! `DATE_TRUNC`, `BUCKET`, `TBUCKET`, `TO_TIMEDURATION`, the comparisons of a
+//! `DATE_TRUNC`, `BUCKET`, `TBUCKET`, `TO_TIMEDURATION`, `CASE` of two arguments or more
+//! (`case_proof`), the comparisons of a
 //! text with `TO_LOWER` or `TO_UPPER` (`recased`, `equal_in_case`) and of two
 //! values (`equal`).
 //!
@@ -295,10 +300,26 @@ pub(super) open spec fn agrees_written_types(of: Expr) -> bool {
     of.says matches Says::Number(s) ==> s@.len() > 0 ==> s@[0] != '-' && s@[0] != '+'
 }
 
-/// `CASE` of one argument: Elasticsearch takes none, and the lowering asks the
-/// engine (`EVAL a = CASE(x)`).
-pub(super) open spec fn agrees_case_types(of: Expr) -> bool {
-    of.says matches Says::Call(c) ==> (c.name@ == "case"@ ==> c.args@.len() > 1)
+/// What Elasticsearch 9.5.6 takes of a `CASE`, and the lowering asks the engine
+/// of the rest (see [`super::case_proof::agrees_case`]).
+///
+/// - One argument or none: it refuses them (`CASE(c)`, `CASE(*)`: "expects at
+///   least two arguments").
+/// - `*` or a map of options as an argument: its parser refuses `*` beside
+///   another argument (`CASE(*, 1, 2)`: "no viable alternative"), and its type
+///   check a map (`CASE(c, i, {"a": 1})`: "found value [{"a": 1}] type
+///   [unsupported]").
+/// - Values that differ in type, but for those it casts: a later `integer` or
+///   `long` beside a first `long` or `double`, as `ImplicitCasting` of
+///   `Analyzer.java` does (`CASE(c, 1.5, 1)` is `1.0` where `c` is false); the
+///   rest it refuses (`CASE(c, 1, 2.5)`: "third argument of [CASE(c, 1, 2.5)]
+///   must be [integer], found value [2.5] type [double]"; `CASE(c, i, a)` of an
+///   `integer` and a `long` column the same). Null among them is accepted.
+/// - A first value whose type only the mapping says, beside another value
+///   (`CASE(c, s, "none")`): the lowering takes the sum of the types, which is
+///   no type for it, and `meaning` the first (`agreed`).
+pub(super) open spec fn agrees_case_types(cols: meaning::Columns, of: Expr) -> bool {
+    super::case_proof::agrees_case(cols, of)
 }
 
 /// `*` and a map of options, which are written for a box as they are.
@@ -353,7 +374,7 @@ pub(super) open spec fn typed(cols: meaning::Columns, of: Expr) -> bool {
                 &&& agrees_chain_types(cols, e)
                 &&& agrees_minus_types(e)
                 &&& agrees_written_types(e)
-                &&& agrees_case_types(e)
+                &&& agrees_case_types(cols, e)
                 &&& agrees_read(e)
                 &&& agrees_interval(e)
                 &&& agrees_span_text(e)
@@ -761,6 +782,7 @@ pub(super) open spec fn covered(q: Asked, choosing: bool, of: Expr) -> bool {
                 &&& agrees_range(q, e)
                 &&& agrees_number(e)
                 &&& agrees_call(q, e)
+                &&& super::case_proof::agrees_case_values(q, e)
                 &&& agrees_any(e)
                 &&& super::like_proof::agrees_like(q, e)
                 &&& agrees_joined(q, e)
@@ -849,9 +871,9 @@ pub(super) open spec fn all_proved(of: Seq<Expr>) -> bool {
 
 /// The functions that [`Lower::coded`] hands to a function that is not proved.
 pub(super) open spec fn unproved_code(name: Text) -> bool {
-    name == "case"@ || name == "match"@ || name == "match_phrase"@ || name == "kql"@ || name
-        == "qstr"@ || name == "log"@ || name == "round"@ || name == "field_extract"@ || name
-        == "date_format"@ || name == "date_parse"@
+    name == "match"@ || name == "match_phrase"@ || name == "kql"@ || name == "qstr"@ || name
+        == "log"@ || name == "round"@ || name == "field_extract"@ || name == "date_format"@ || name
+        == "date_parse"@
 }
 
 /// What the term of a constant says as a condition.
