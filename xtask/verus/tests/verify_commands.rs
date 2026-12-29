@@ -492,9 +492,10 @@ fn a_part_proves_its_modules_alone_and_is_held_to_its_own_budget() {
         "{log}"
     );
     assert!(log.contains("--verify-only-module esql::dates"), "{log}");
+    assert!(log.contains("--verify-only-module eql::machine"), "{log}");
     assert!(
-        log.contains("--verify-only-module exabeam::grouped"),
-        "{log}"
+        !log.contains("--verify-only-module exabeam"),
+        "the other part's: {log}"
     );
     assert!(
         !log.contains("--verify-only-module sigma"),
@@ -524,6 +525,10 @@ fn the_last_part_proves_the_modules_no_other_part_names() {
     assert_eq!(output.status.code(), Some(0), "{}", text(&output));
     let log = fake.log("verus.log");
     assert!(log.contains("--verify-only-module sigma::value"), "{log}");
+    assert!(
+        log.contains("--verify-only-module exabeam::grouped"),
+        "{log}"
+    );
     assert!(log.contains("--verify-only-module told::many"), "{log}");
     assert!(
         !log.contains("--verify-only-module esql"),
@@ -613,13 +618,10 @@ fn the_parts_of_the_pin_are_checked_with_the_pin() {
     let fake = Fake::new("parts-pin");
     let pin = fake.dir.join("root/xtask/verus.toml");
     let text_of = std::fs::read_to_string(&pin).unwrap();
-    assert!(text_of.contains("[\"esql\", \"eql\", \"exabeam\"]"));
+    assert!(text_of.contains("[\"esql\", \"eql\"]"));
     std::fs::write(
         &pin,
-        text_of.replace(
-            "[\"esql\", \"eql\", \"exabeam\"]",
-            "[\"esql\", \"nowhere\"]",
-        ),
+        text_of.replace("[\"esql\", \"eql\"]", "[\"esql\", \"nowhere\"]"),
     )
     .unwrap();
     let output = fake.run(&["--check"]);

@@ -1705,6 +1705,7 @@ proof fn lemma_names()
 
 /// `D | project i, x=tostring(n)` and `x=tolong(r)`: a conversion gives its
 /// argument to the row from the argument's type to its own.
+#[verifier::spinoff_prover]
 proof fn lemma_to_converts(q: Asked, e: Expr, of: Expr, held: Value, v: Value, to_long: bool)
     requires
         calls_of(
