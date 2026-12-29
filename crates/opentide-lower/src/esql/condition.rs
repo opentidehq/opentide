@@ -15,13 +15,13 @@ use super::cased_proof::lemma_in_waits;
 use super::compared::{boolean_written, equal};
 #[cfg(verus_keep_ghost)]
 use super::condition_proof::{
-    joins, lemma_core, lemma_core_dressed, lemma_false_beside, lemma_joined_core,
+    joins, lemma_core, lemma_core_dressed, lemma_false_beside, lemma_in_waits, lemma_joined_core,
     lemma_lone_left_out, lemma_part_gone, lemma_part_read, lemma_stays_literal, lemma_stays_not,
     lemma_stays_present, lemma_stays_truth_of, lemma_truth_as_value, lemma_truth_dressed,
     lemma_truth_is_null, lemma_truth_kept, lemma_truth_negated, lemma_truth_same,
     lemma_truth_twice, lemma_unknown, part_read,
 };
-use super::expr::{Lower, Stands};
+use super::expr::{Lower, Stands, pure_of};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     cols_of, const_agrees, keeps, proved, seen_constant, seen_contradiction, seen_lone, seen_null,
@@ -202,19 +202,7 @@ impl Lower<'_> {
                 under_not: false,
             };
             proof_decl! { let ghost held = *self; }
-            // An `IN` that says one text again is `==` where the `OR` stays.
-            let once = if and {
-                None
-            } else {
-                self.once_beside(parts, &parts[i], among)
-            };
-            let of = if let Some(of) = once {
-                // `IN` is not proved yet: nothing is claimed of it.
-                proof! { if shaped { lemma_in_waits(*expr, parts@, i as int); } }
-                of
-            } else {
-                self.condition(&parts[i], among)
-            };
+            let of = self.part(&parts[i], among);
             proof_decl! {
                 let ghost asked = of;
                 let ghost n = i as int;
@@ -600,7 +588,7 @@ impl Lower<'_> {
                 several: false,
                 under_not: false,
             };
-            let asked = self.condition(twice, plain);
+            let asked = self.part(twice, plain);
             proof_decl! { let ghost given = asked; }
             let once = Predicate::not(asked);
             proof_decl! { let ghost first = once; }
@@ -619,7 +607,7 @@ impl Lower<'_> {
             several: stands.several,
             under_not: true,
         };
-        let asked = self.condition(of, under);
+        let asked = self.part(of, under);
         proof_decl! { let ghost given = asked; }
         let r = Predicate::not(asked);
         proof! {
@@ -715,7 +703,7 @@ impl Lower<'_> {
                 while i < parts.len() {
                     let part = &parts[i];
                     let of = if self.neutral(part, and, stands) {
-                        self.condition(part, plain)
+                        self.part(part, plain)
                     } else {
                         self.beneath(part, stands)
                     };
@@ -746,7 +734,7 @@ impl Lower<'_> {
                     Predicate::not(of.at(self.s.place(part.at), self.s.via()))
                 }
                 // The two `NOT`s cancel.
-                _ => Predicate::not(self.condition(part, plain)),
+                _ => Predicate::not(self.part(part, plain)),
             },
             _ => match compared_with_true(expr) {
                 // The comparison with `true` is in the module as it is.
@@ -756,7 +744,7 @@ impl Lower<'_> {
                         under_not: true,
                         ..plain
                     };
-                    return self.condition(expr, under);
+                    return self.part(expr, under);
                 }
             },
         };
@@ -790,25 +778,6 @@ impl Lower<'_> {
             i += 1;
         }
         false
-    }
-
-    /// Whether a condition is worked out to `to` by what runs before
-    /// `CombineDisjunctions.java`: constant folding and `BooleanSimplification.java`
-    /// (`x AND false` is `false`). What an `AND` says of its columns is
-    /// found after, so `c == 1 AND c == 7` is not `false` here, as it is for
-    /// [`Self::settled`].
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
-    pub(super) fn folded(&self, of: &Expr, to: bool) -> bool {
-        match &of.says {
-            Says::Bool(of) => *of == to,
-            Says::Not(of) => self.folded(of, !to),
-            Says::All(parts) if to => parts.iter().all(|part| self.folded(part, true)),
-            Says::All(parts) => parts.iter().any(|part| self.folded(part, false)),
-            Says::Any(parts) if to => parts.iter().any(|part| self.folded(part, true)),
-            Says::Any(parts) => parts.iter().all(|part| self.folded(part, false)),
-            _ => self.constant_is(of, to),
-        }
     }
 
     /// What a part asks of an operand: it, the operator and the literal, read
@@ -921,6 +890,56 @@ impl Lower<'_> {
                 as_condition(of)
             }
         }
+    }
+
+    /// A part of an `AND`, `OR` or `NOT`: a condition, and an `IN` of a casing
+    /// that says one text twice is the box [`Self::open_in`].
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            proved(*expr) ==> truth_of(*old(self), r, *expr, stands),
+    )]
+    #[expect(clippy::collapsible_if, reason = "the form the proof reads")]
+    fn part(&mut self, expr: &Expr, stands: Stands) -> Predicate {
+        if matches!(expr.says, Says::In(..)) && !stands.several {
+            if let Some(of) = self.open_in(expr, stands) {
+                proof! { lemma_in_waits(*expr); }
+                return of;
+            }
+        }
+        self.condition(expr, stands)
+    }
+
+    /// An `IN` or `NOT IN` of a casing that says one text twice or more, where it
+    /// stands under `AND`, `OR` or `NOT`. The engine may take away what stands
+    /// around it and make `==` of it (`CombineDisjunctions.java`), which ignores
+    /// the case of ASCII, or compute it, and the module does not follow which: it
+    /// asks the engine `"IN in any case"` of the value the casing is of and the
+    /// text (`open_in` of `meaning`). `None` where it is not one.
+    // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+    )]
+    fn open_in(&mut self, expr: &Expr, stands: Stands) -> Option<Predicate> {
+        let Says::In(left, negated, values) = &expr.says else {
+            return None;
+        };
+        if values.len() < 2 {
+            return None;
+        }
+        let (read, _) = self.cased(left)?;
+        let texts = self.strings(values)?;
+        if texts.iter().any(|text| *text != texts[0]) {
+            return None;
+        }
+        let read = self.value(read, stands);
+        let args = vec![Argument::Of(read.term), Argument::Of(Term::text(&texts[0]))];
+        let of = Predicate::truth(Term::boxed(pure_of("IN in any case", args)));
+        let of = negated_if(*negated, of);
+        Some(of.at(self.s.place(expr.at), self.s.via()))
     }
 
     /// What a call of `TO_LOWER` or `TO_UPPER` reads, where an `IN` of it has

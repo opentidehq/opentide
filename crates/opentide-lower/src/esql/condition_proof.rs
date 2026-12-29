@@ -973,6 +973,15 @@ proof fn lemma_other_test(q: Asked, of: Expr)
     reveal(meaning::one_test);
 }
 
+/// An `IN` waits: a part that is one is no part with none that waits.
+pub(super) proof fn lemma_in_waits(of: Expr)
+    requires
+        of.says is In,
+    ensures
+        !proved(of),
+{
+}
+
 /// A part with no part that waits is joined to no other.
 proof fn lemma_plain_part(q: Asked, parts: Seq<Expr>, i: int)
     requires
@@ -981,7 +990,7 @@ proof fn lemma_plain_part(q: Asked, parts: Seq<Expr>, i: int)
     ensures
         !meaning::one_of_several(parts, i),
         !meaning::one_of_several_others(q, parts, i),
-        !meaning::repeated(parts, i),
+        !meaning::lone_in(parts[i]),
 {
     lemma_proved_kind(parts[i]);
     reveal(meaning::one_of_several);
@@ -1111,6 +1120,7 @@ proof fn lemma_negation_twice(q: Asked, of: Expr, x: Expr)
     lemma_no_test(q, of);
     lemma_negation(q, x);
     lemma_not_holds(q, of, x);
+    lemma_proved_kind(x);
     lemma_negation_under(q, of, x);
 }
 
@@ -1120,6 +1130,8 @@ proof fn lemma_negation_under(q: Asked, of: Expr, x: Expr)
     requires
         of.says matches Says::Not(y) && *y == x,
         meaning::one_test(q, of) is None,
+        !meaning::lone_in(x),
+        !meaning::lone_in(of),
     ensures
         meaning::negation_truth(q, of) == meaning::holds(q, x),
 {
@@ -1509,24 +1521,42 @@ proof fn lemma_constant_not(q: Asked, of: Expr, x: Expr)
     }
 }
 
+/// A part of an `AND` that has no part that waits is no `IN` of a casing that
+/// says one text twice (`lone_in`).
+proof fn lemma_part_not_lone(of: Expr, parts: Seq<Expr>, i: int)
+    requires
+        proved(of),
+        of.says matches Says::All(list) && list@ == parts,
+        0 <= i < parts.len(),
+    ensures
+        !meaning::lone_in(parts[i]),
+{
+    lemma_proved_part(of, parts, i);
+    lemma_proved_kind(parts[i]);
+}
+
 /// What a part of an `AND` is to it in a `WHERE`.
 proof fn lemma_filtered_conjunct(q: Asked, of: Expr, parts: Seq<Expr>, i: int)
     requires
+        proved(of),
         of.says matches Says::All(list) && list@ == parts,
         0 <= i < parts.len(),
     ensures
         meaning::filtered_all_part(q, of, i) == meaning::filtered(q, parts[i]),
 {
+    lemma_part_not_lone(of, parts, i);
 }
 
 /// The value of a part of an `AND`, as a condition.
 proof fn lemma_each_holds(q: Asked, of: Expr, parts: Seq<Expr>, i: int)
     requires
+        proved(of),
         of.says matches Says::All(list) && list@ == parts,
         0 <= i < parts.len(),
     ensures
         meaning::as_truth(meaning::value_at(q, of, i)) == meaning::holds(q, parts[i]),
 {
+    lemma_part_not_lone(of, parts, i);
 }
 
 /// The value of an `OR` is `any` of what its parts are to it.
@@ -2093,7 +2123,7 @@ proof fn lemma_part_stands(
         !super::fits::written_only(parts[i]),
         !and ==> {
             &&& among.several == meaning::one_of_several(parts, i)
-            &&& !meaning::repeated(parts, i)
+            &&& !meaning::lone_in(parts[i])
             &&& stands.choosing ==> !meaning::null_for_all(q, parts[i])
         },
 {
@@ -2115,7 +2145,7 @@ proof fn lemma_part_stands(
             parts,
             i,
         ));
-        assert(!meaning::repeated(parts, i));
+        assert(!meaning::lone_in(parts[i]));
         if stands.choosing {
             assert(super::fits::parts_of(of) == parts);
             assert(!meaning::null_for_all(q, part));
@@ -2143,7 +2173,7 @@ proof fn lemma_part_equal(
         and ==> !among.several,
         !and ==> {
             &&& among.several == meaning::one_of_several(parts, i)
-            &&& !meaning::repeated(parts, i)
+            &&& !meaning::lone_in(parts[i])
             &&& stands.choosing ==> !meaning::null_for_all(q, parts[i])
         },
     ensures
@@ -2493,6 +2523,7 @@ proof fn lemma_decided_part(q: Asked, of: Expr, parts: Seq<Expr>, and: bool, i: 
 #[verifier::spinoff_prover]
 proof fn lemma_all_filtered_true(q: Asked, of: Expr, parts: Seq<Expr>)
     requires
+        proved(of),
         of.says matches Says::All(list) && list@ == parts,
         forall|i: int|
             0 <= i < parts.len() ==> meaning::filtered(q, #[trigger] parts[i]) == Truth::True

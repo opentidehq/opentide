@@ -584,12 +584,13 @@ pub(super) open spec fn agrees_call(q: Asked, of: Expr) -> bool {
 }
 
 /// An `OR`: the lowering reads two comparisons of one operand as one `IN` where
-/// they are written `==`, whatever their texts, and no `IN` and no pattern. It
-/// computes an `IN` that says one text twice, where the engine makes `==` of it
-/// that ignores case: `WHERE TO_LOWER(s) IN ("k", "k") OR c == 1`.
+/// they are written `==`, whatever their texts, and no `IN` and no pattern. An
+/// `IN` of a casing that says one text twice is a box that asks the engine
+/// (`open_in` of `meaning`), which the theorem leaves out: `WHERE TO_LOWER(s) IN
+/// ("k", "k") OR c == 1`.
 pub(super) open spec fn agrees_any(of: Expr) -> bool {
     &&& of.says matches Says::Any(parts) ==> forall|i: int|
-        0 <= i < parts@.len() ==> !#[trigger] meaning::repeated(parts@, i)
+        0 <= i < parts@.len() ==> !meaning::lone_in(#[trigger] parts@[i])
     &&& of.says matches Says::Any(parts) ==> forall|i: int, j: int|
         0 <= i < parts@.len() && 0 <= j < parts@.len() && i != j && (#[trigger] meaning::cased_test(
             parts@[i],
@@ -1573,9 +1574,9 @@ pub(super) open spec fn pattern_is_read(q: Asked, c: Call, of: Value) -> bool {
 /// lowering gives as the `not` of the test. The two differ for a text in the
 /// case that the casing does not put it in: `WHERE NOT (TO_LOWER(s) == "A" OR
 /// false)` keeps the rows without `s` too. They differ for an `IN` of one text
-/// said twice, which the lowering computes: `NOT (TO_LOWER(s) IN ("k", "k") OR
-/// false)`. The rest holds of every query: what is settled is what it is settled
-/// to.
+/// said twice, which the lowering asks the engine for (`open_in` of `meaning`):
+/// `NOT (TO_LOWER(s) IN ("k", "k") OR false)`. The rest holds of every query:
+/// what is settled is what it is settled to.
 pub(super) open spec fn agrees_lone(q: Asked, of: Expr) -> bool {
     forall|column: (Seq<Text>, Text), text: Text| #[trigger]
         meaning::where_left_as(q, of, column, text) ==> {

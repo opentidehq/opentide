@@ -261,8 +261,8 @@ pub(super) open spec fn agrees_like(q: Asked, of: Expr) -> bool {
 pub(super) open spec fn like_open(l: Like) -> bool {
     !meaning::patterns_read(l) || (l.is_regex && exists|i: int|
         0 <= i < l.patterns@.len() && regex_all(
-        meaning::text_literal(#[trigger] l.patterns@[i])->0,
-    ) is None)
+            meaning::text_literal(#[trigger] l.patterns@[i])->0,
+        ) is None)
 }
 
 /// What the connectives of `condition` read as more than a value, which their
@@ -289,8 +289,9 @@ pub(super) open spec fn like_waits(l: Like) -> bool {
 /// A `LIKE` that `like` gives a predicate that says what `meaning` does: it waits for
 /// nothing but a casing with one plain text.
 pub(super) open spec fn like_ready(expr: Expr) -> bool {
-    expr.says matches Says::Like(l) && !like_open(l) && (meaning::is_casing(*l.of)
-        ==> plain_like(l)) && proved(*l.of)
+    expr.says matches Says::Like(l) && !like_open(l) && (meaning::is_casing(*l.of) ==> plain_like(
+        l,
+    )) && proved(*l.of)
 }
 
 /// A `LIKE` that waits for nothing is ready.
