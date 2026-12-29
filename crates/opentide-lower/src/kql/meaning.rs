@@ -11,6 +11,11 @@
 //! [`texts`] the operators on texts, [`calls`] the functions, [`times`] the
 //! calendar. `checks` proves what this says of measured cases.
 //!
+//! "Kusto's analyser 12.4.1" is Microsoft's library of KQL's parser and type
+//! checker, the one CI's oracle runs (`scripts/engine/oracles/kusto`): it says
+//! which queries it refuses and of what type an expression is, never a value.
+//! Where Kusto's engine refused a query, the emulator's answer is cited.
+//!
 //! # Known differences
 //!
 //! Where a module is known to differ from KQL and it is not being changed now,
@@ -37,10 +42,11 @@
 //! - past 64 bits KQL's `long` wraps round, where a module gives null, as the
 //!   `arithmetic` rows of the profile say;
 //! - KQL's `==` and `!=` with an `int` on the left read a `long` or a `dynamic`
-//!   at the right by its low 32 bits, where the meaning compares the whole
-//!   number, past an `int`'s range too (`values::met`);
+//!   at the right by its low 32 bits (`int(5) == 4294967301` is true), where a
+//!   module may compare the whole number (`values::compared`); `in` beside an
+//!   `int`, which nobody measured, may be either too;
 //! - there a `real` constant past an `int`'s range is read as the nearest `int`
-//!   by KQL, and by its own value here (`values::met`).
+//!   by KQL, and may be read by its own value (`values::compared_to`).
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
@@ -270,14 +276,17 @@ pub(super) open spec fn type_of(q: Asked, e: Expr) -> Type
         | Says::Among(..)
         | Says::Between(..) => Type::Bool,
         Says::Chain(first, rest) => chain_type(q, e, rest@.len()),
-        // As measured, `-x` of an `int` that the query does not settle is a
-        // `long`.
-        Says::Minus(a) => if type_of(q, *a) == Type::Int && constant(q, *a) is None {
+        // As measured (#5669, 28 December 2026), `-x` of an `int` that the
+        // query does not settle is a `long`; Kusto's analyser 12.4.1 types `+x`
+        // alike: `long` of an `int` column, `int` of `int(5)`.
+        Says::Minus(a) | Says::Plus(a) => if type_of(q, *a) == Type::Int && constant(
+            q,
+            *a,
+        ) is None {
             Type::Long
         } else {
             type_of(q, *a)
         },
-        Says::Plus(a) => type_of(q, *a),
         Says::Member(..) | Says::Index(..) => Type::Dyn,
         Says::Call(c) => call_type(q, e),
         Says::Scalar(t) => {
@@ -606,6 +615,15 @@ pub(super) open spec fn names_column(q: Asked, m: Expr) -> bool {
 /// first member, which decides for the constants after it. Beside a whole
 /// number: a `dynamic` column, and a `dynamic` literal that is neither a list
 /// nor null. What a call gives may be a list, so it is not said.
+///
+/// The refusals are the engine's: Microsoft's Kusto emulator refused
+/// `dynamic in (guid)`, `dynamic in (int)` and `int in (dynamic)` when it was
+/// asked for #5669 (comment 8149406306, item 7, 28 December 2026). Which
+/// members decide (a column, the first literal, a list or null) is how this
+/// reads those answers, not a measurement of each member;
+/// `checks::lemma_first_member_decides` and `lemma_in_a_dynamic_null` state it.
+/// Kusto's analyser 12.4.1 accepts every one of them, so it is no witness
+/// here.
 pub(super) open spec fn refused_member(q: Asked, left: Type, m: Expr, first: bool) -> bool {
     let ty = type_of(q, m);
     ||| left == Type::Dyn && (whole_type(ty) || ty == Type::Guid) && (names_column(q, m) || (first
@@ -678,7 +696,9 @@ pub(super) open spec fn shaped(q: Asked, e: Expr) -> May
             )
         } else if values::equality(op@) && type_of(q, *left) == Type::Dyn && type_of(q, *right)
             == Type::Dyn {
-            // Kusto refuses it.
+            // Kusto refuses it: the emulator, asked for #5669 (comment
+            // 8149406306, item 7, 28 December 2026). Kusto's analyser 12.4.1
+            // accepts `d == d`, so the refusal is the engine's.
             anything_said()
         } else {
             let typed = values::compared_to(
@@ -754,7 +774,9 @@ pub(super) open spec fn shaped(q: Asked, e: Expr) -> May
                     values::compared(q, "<="@, a, ta, hi, thi),
                 ],
             );
-            // Kusto refuses a `dynamic` bound.
+            // Kusto refuses a `dynamic` bound: the emulator (#5669, comment
+            // 8149406306, item 7), and Kusto's analyser 12.4.1 (KS141 of
+            // `i between (d .. 5)` and `i between (1 .. d)`).
             if type_of(q, *low) == Type::Dyn || type_of(q, *high) == Type::Dyn {
                 anything_said()
             } else if op@ == "between"@ {
