@@ -34,6 +34,9 @@ use super::columns::{
 };
 #[cfg(verus_keep_ghost)]
 use super::filters::{Captures, Test, passing, takes};
+// `sort()`, `table()`, `head()` and `tail()`: their reading is in `orders`.
+#[cfg(verus_keep_ghost)]
+pub use super::orders::sort_means;
 
 verus! {
 
@@ -87,16 +90,6 @@ pub open spec fn captured(stage: Stage, query: Text, cols: Layout, of: Captures)
 /// `top()`, `sankey()`, `bucket()`, `timeChart()`, `array:intersection()` and
 /// `appendAggregation()`.
 pub uninterp spec fn aggregate_means(
-    query: Text,
-    before: Layout,
-    call: Call,
-    depth: nat,
-    stage: Stage,
-    after: Layout,
-) -> bool;
-
-/// `sort()`, `table()`, `head()` and `tail()`.
-pub uninterp spec fn sort_means(
     query: Text,
     before: Layout,
     call: Call,
