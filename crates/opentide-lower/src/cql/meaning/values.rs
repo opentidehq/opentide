@@ -42,7 +42,7 @@ use super::times::{format_time_given, parse_timestamp_given, time_given, time_pa
 use super::{
     Asked, DEPTH, ELEMENTS, Ty, arg_truth, arg_value, args_of, argument, array_name, column_of,
     dialect, element, element_field, expr_arg, field, field_named, field_of, flag, form_args,
-    items_of, literal, literal_of, millis, module_flags, open_name, room, unsaid_value,
+    items_of, literal, literal_of, millis, module_flags, open_name, room, ticked, unsaid_value,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::{answer, there};
@@ -532,29 +532,83 @@ pub open spec fn concat_of(values: Seq<Value>) -> Value {
     }
 }
 
-/// Whether a text has a letter of A to Z or a digit.
-#[verifier::opaque]
-pub open spec fn has_alnum(s: Text) -> bool {
-    exists|i: int|
-        0 <= i < s.len() && {
-            let c = #[trigger] s[i];
-            ('a' <= c <= 'z') || ('A' <= c <= 'Z') || ('0' <= c <= '9')
+/// A character that may begin an identifier: "a sequence of alphanumerical
+/// characters that starts with a letter, an underscore (_), @, or #"
+/// (syntax-array). The letters are those of A to Z.
+pub open spec fn begins_name(c: char) -> bool {
+    ('a' <= c <= 'z') || ('A' <= c <= 'Z') || c == '_' || c == '@' || c == '#'
+}
+
+/// A character that may follow in an identifier: a letter, a digit or an
+/// underscore, which field names "can be unquoted if they contain only"
+/// (syntax-datatypes-detail-fieldname).
+pub open spec fn in_name(c: char) -> bool {
+    ('a' <= c <= 'z') || ('A' <= c <= 'Z') || ('0' <= c <= '9') || c == '_'
+}
+
+/// Whether the rest of a text, from `i` on, ends a path of syntax-array's
+/// grammar: "a valid array-prefix followed by a member operator and an
+/// identifier", or "followed by an array entry … an index surrounded by square
+/// brackets". `state` is what has just been read: 0 a `.` or nothing, so that an
+/// identifier is due; 1 a character of an identifier; 2 a `[`; 3 a digit of an
+/// index; 4 a `]`.
+pub open spec fn path_from(s: Text, i: nat, state: nat) -> bool
+    decreases s.len() - i,
+{
+    if i >= s.len() {
+        state == 1 || state == 4
+    } else {
+        let c = s[i as int];
+        let next: Option<nat> = if state == 0 {
+            if begins_name(c) {
+                Some(1)
+            } else {
+                None
+            }
+        } else if state == 1 && in_name(c) {
+            Some(1)
+        } else if (state == 1 || state == 4) && c == '.' {
+            Some(0)
+        } else if (state == 1 || state == 4) && c == '[' {
+            Some(2)
+        } else if (state == 2 || state == 3) && '0' <= c <= '9' {
+            Some(3)
+        } else if state == 3 && c == ']' {
+            Some(4)
+        } else {
+            None
+        };
+        match next {
+            Some(n) => path_from(s, i + 1, n),
+            None => false,
         }
+    }
 }
 
-/// Whether an item is a quoted text with no letter of A to Z and no digit, such
-/// as `"/"`.
-pub open spec fn separator(arg: Arg) -> bool {
-    arg.is matches Given::Expr(x) && (x.is matches Kind::Text(s) && !has_alnum(s@))
+/// Whether a text is a field's path: identifiers joined by `.` and indices in
+/// brackets, as `in.others[1].d`.
+#[verifier::opaque]
+pub open spec fn field_path(s: Text) -> bool {
+    path_from(s, 0, 0)
 }
 
-/// `concat()` (functions-concat): of fields. A quoted item names a field
-/// (`"in.a"`, `"x.key.others[0]"` in the page's examples), but of
-/// `concat([field1,"/",field2], as=combined)` the page says "This will raise an
-/// error": an item such as `"/"`, with no letter and no digit, is the vendor's.
+/// Whether an item is a quoted text that is no field's path, such as `"/"`,
+/// `"http://"`, `" at "` or `"user name"`.
+pub open spec fn no_path(arg: Arg) -> bool {
+    arg.is matches Given::Expr(x) && (x.is matches Kind::Text(s) && !field_path(s@))
+}
+
+/// `concat()` (functions-concat): of fields. "The function is not capable of
+/// combining arbitrary strings, or concatenating strings and fields together":
+/// of `concat([field1,"/",field2], as=combined)` the page says "The following
+/// will not work", and of `concat([dirname,"/",filename],as=pathname)` "This
+/// will raise an error". Yet a quoted item of its worked examples is a field:
+/// `"in.a"`, `"in.b.c"`, `"in.others[1].d"`, `"x.key.others[0]"`, each a path
+/// of syntax-array's grammar. A quoted item is so read as a field where it is
+/// such a path ([`field_path`]), and is the vendor's where it is not.
 pub open spec fn concat_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<Value> {
     let of = all_items(args, "field"@);
-    if exists|i: int| 0 <= i < of.len() && separator(#[trigger] of[i]) {
+    if exists|i: int| 0 <= i < of.len() && no_path(#[trigger] of[i]) {
         None
     } else {
         match listed_fields(q, args, "field"@) {
@@ -754,12 +808,19 @@ pub open spec fn split_string_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<
 /// `getField()` (functions-getfield): "the column a literal names". "It takes
 /// expressions as input", so a bare `getField(a)` reads the field whose name
 /// `a` holds, not `a`; that and every other computed name has a box by the row,
-/// the vendor's answer here.
+/// the vendor's answer here. The page names fields as `"foo"`, `"time-in-ms"` and
+/// `"foo[3]"`, and says nothing of backticks: a name in backticks is the
+/// vendor's, as it is of every function that takes a field
+/// ([`super::plain_name`]).
 pub open spec fn get_field_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<Value> {
     match argument(args, "source"@) {
         Some(arg) => match arg.is {
             Given::Expr(x) => match x.is {
-                Kind::Text(s) => Some(field(q, s@)),
+                Kind::Text(s) => if ticked(s@) {
+                    None
+                } else {
+                    Some(field(q, s@))
+                },
                 _ => None,
             },
             _ => None,
@@ -919,16 +980,23 @@ proof fn fact_a_match_splits()
     assert(segments(s, found, 0) =~= seq![seq!['c'], seq!['d']]);
 }
 
-/// "concat of a separator is the vendor's": `"/"` has no letter and no digit,
-/// `"in.a"` has.
-proof fn fact_a_separator_is_no_field()
+/// "concat of a text that is no path is the vendor's": `in.a`, `x.k[0]` and
+/// `@e[0]` are paths; `/`, `a/b`, ` at `, `a[]`, `1a` and nothing are not.
+proof fn fact_a_path_names_a_field()
     ensures
-        !has_alnum(seq!['/']),
-        !has_alnum(Seq::empty()),
-        has_alnum(seq!['i', 'n', '.', 'a']),
+        field_path(seq!['i', 'n', '.', 'a']),
+        field_path(seq!['x', '.', 'k', '[', '0', ']']),
+        field_path(seq!['@', 'e', '[', '1', '2', ']']),
+        !field_path(seq!['/']),
+        !field_path(seq!['a', '/', 'b']),
+        !field_path(seq![' ', 'a', 't', ' ']),
+        !field_path(seq!['a', '[', ']']),
+        !field_path(seq!['1', 'a']),
+        !field_path(seq!['a', '.']),
+        !field_path(Seq::empty()),
 {
-    reveal(has_alnum);
-    assert(seq!['i', 'n', '.', 'a'][0] == 'i');
+    reveal(field_path);
+    reveal_with_fuel(path_from, 8);
 }
 
 /// "a parameter twice is the vendor's": `field=a, field=b` is no list.

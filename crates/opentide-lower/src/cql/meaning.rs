@@ -1184,8 +1184,10 @@ pub open spec fn ticked(name: Text) -> bool {
     name.len() >= 2 && name[0] == '`' && name.last() == '`'
 }
 
-/// A name without the backticks around it, with which an array's name quotes a
-/// part of itself (syntax-array: ``user.`e-mail`[]``).
+/// A name without the backticks around it, where they are around the whole
+/// name: ``"`x`[]"`` is the array `x`. syntax-array quotes a part of an array's
+/// name so (``user.`e-mail`[]`` is `user.e-mail[0]`, …), which this does not
+/// read: such a name keeps its backticks here (plan task T6, #5245).
 pub open spec fn unticked(name: Text) -> Text {
     if ticked(name) {
         name.subrange(1, name.len() - 1)

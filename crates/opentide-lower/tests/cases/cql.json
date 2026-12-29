@@ -8100,6 +8100,386 @@
   ]
  },
  {
+  "name": "concat of a text that is no field's path is the vendor's",
+  "query": "a := concat([\"http://\", host]) | b := concat([user, \" at \", host]) | c := concat([dir, \"a/b\"]) | table([n, a, b, c])",
+  "covers": [
+   "function::concat"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-concat.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "host": "h",
+     "user": "u",
+     "dir": "d",
+     "a/b": "x"
+    }
+   },
+   {
+    "fields": {
+     "n": "2"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "concat": {
+     "else": "?"
+    }
+   }
+  },
+  "rows": [
+   {
+    "n": "1",
+    "a": "?",
+    "b": "?",
+    "c": "?"
+   },
+   {
+    "n": "2",
+    "a": "?",
+    "b": "?",
+    "c": "?"
+   }
+  ]
+ },
+ {
+  "name": "concat of a quoted path reads that field",
+  "query": "y := concat([\"in.a\", \"in.others[1].d\", b]) | table([n, y])",
+  "covers": [
+   "function::concat"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-concat.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "in.a": "1",
+     "in.others[1].d": "4",
+     "b": "x"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "b": "x"
+    }
+   },
+   {
+    "fields": {
+     "n": "3"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "y": "14x"
+   },
+   {
+    "n": "2",
+    "y": "x"
+   },
+   {
+    "n": "3"
+   }
+  ]
+ },
+ {
+  "name": "getField of a name in backticks is the vendor's",
+  "query": "y := getField(\"`a b`\") | table([n, y])",
+  "covers": [
+   "function::getField"
+  ],
+  "says": "hand",
+  "source": "our reading: https://library.humio.com/crowdstrike-query-language/functions-getfield.html names fields as \"foo\", \"time-in-ms\" and \"foo[3]\" and says nothing of backticks, so whether \"`a b`\" is read as `a b` or as written is the vendor's, as it is of every function that takes a field",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "a b": "1"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "`a b`": "2"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "getField": {
+     "else": "?"
+    }
+   }
+  },
+  "rows": [
+   {
+    "n": "1",
+    "y": "?"
+   },
+   {
+    "n": "2",
+    "y": "?"
+   }
+  ]
+ },
+ {
+  "name": "nested if in then gives a number",
+  "query": "success := if(status < 500, then=if(status!=404, then=1, else=0), else=0) | table([n, success])",
+  "covers": [
+   "function::if"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-if.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "status": "200"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "status": "404"
+    }
+   },
+   {
+    "fields": {
+     "n": "3",
+     "status": "503"
+    }
+   },
+   {
+    "fields": {
+     "n": "4",
+     "status": "500"
+    }
+   },
+   {
+    "fields": {
+     "n": "5",
+     "status": "499"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "success": 1
+   },
+   {
+    "n": "2",
+    "success": 0
+   },
+   {
+    "n": "3",
+    "success": 0
+   },
+   {
+    "n": "4",
+    "success": 0
+   },
+   {
+    "n": "5",
+    "success": 1
+   }
+  ]
+ },
+ {
+  "name": "if with in labels the critical statuses of the page",
+  "query": "critical_status := if((in(status, values=[\"500\", \"404\"])), then=\"Critical\", else=\"Non-Critical\") | table([srcIP, loglevel, status, user, critical_status])",
+  "covers": [
+   "function::if",
+   "function::in"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-if.html (the page's last row reads NonCritical, where the query writes Non-Critical)",
+  "events": [
+   {
+    "fields": {
+     "srcIP": "192.168.1.5",
+     "loglevel": "ERROR",
+     "status": "404",
+     "user": "admin"
+    }
+   },
+   {
+    "fields": {
+     "srcIP": "10.0.0.1",
+     "loglevel": "INFO",
+     "status": "200",
+     "user": "user1"
+    }
+   },
+   {
+    "fields": {
+     "srcIP": "172.16.0.5",
+     "loglevel": "WARN",
+     "status": "422",
+     "user": "user2"
+    }
+   },
+   {
+    "fields": {
+     "srcIP": "192.168.1.15",
+     "loglevel": "ERROR",
+     "status": "500",
+     "user": "admin"
+    }
+   },
+   {
+    "fields": {
+     "srcIP": "10.0.0.12",
+     "loglevel": "DEBUG",
+     "status": "302",
+     "user": "user1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "srcIP": "192.168.1.5",
+    "loglevel": "ERROR",
+    "status": "404",
+    "user": "admin",
+    "critical_status": "Critical"
+   },
+   {
+    "srcIP": "10.0.0.1",
+    "loglevel": "INFO",
+    "status": "200",
+    "user": "user1",
+    "critical_status": "Non-Critical"
+   },
+   {
+    "srcIP": "172.16.0.5",
+    "loglevel": "WARN",
+    "status": "422",
+    "user": "user2",
+    "critical_status": "Non-Critical"
+   },
+   {
+    "srcIP": "192.168.1.15",
+    "loglevel": "ERROR",
+    "status": "500",
+    "user": "admin",
+    "critical_status": "Critical"
+   },
+   {
+    "srcIP": "10.0.0.12",
+    "loglevel": "DEBUG",
+    "status": "302",
+    "user": "user1",
+    "critical_status": "Non-Critical"
+   }
+  ]
+ },
+ {
+  "name": "if by a tag chooses a field",
+  "query": "keyprocess := if(#eventType == \"Spawn\", then=ChildID, else=ProcessID) | table([n, keyprocess])",
+  "covers": [
+   "function::if"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-if.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "#eventType": "Spawn",
+     "ChildID": "c1",
+     "ProcessID": "p1"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "#eventType": "Exit",
+     "ChildID": "c2",
+     "ProcessID": "p2"
+    }
+   },
+   {
+    "fields": {
+     "n": "3",
+     "#eventType": "Spawn",
+     "ProcessID": "p3"
+    }
+   },
+   {
+    "fields": {
+     "n": "4",
+     "ChildID": "c4",
+     "ProcessID": "p4"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "keyprocess": "c1"
+   },
+   {
+    "n": "2",
+    "keyprocess": "p2"
+   },
+   {
+    "n": "3"
+   },
+   {
+    "n": "4",
+    "keyprocess": "p4"
+   }
+  ]
+ },
+ {
+  "name": "lower and upper of tags, joined and counted",
+  "query": "lower(#severity, as=severity) | upper(#category, as=category) | concat([severity, category], as=test) | top(test)",
+  "covers": [
+   "function::lower",
+   "function::upper",
+   "function::concat"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-lower.html",
+  "events": [
+   {
+    "fields": {
+     "#severity": "Info",
+     "#category": "Alert"
+    }
+   },
+   {
+    "fields": {
+     "#severity": "INFO",
+     "#category": "alert"
+    }
+   },
+   {
+    "fields": {
+     "#severity": "Error",
+     "#category": "Alert"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "test": "infoALERT",
+    "_count": 2
+   },
+   {
+    "test": "errorALERT",
+    "_count": 1
+   }
+  ]
+ },
+ {
   "name": "upper of a text that Java cases otherwise is the vendor's",
   "query": "y := upper(x) | table([n, y])",
   "covers": [
