@@ -31,8 +31,9 @@ use super::fits::{said_of, steady_under};
 #[cfg(verus_keep_ghost)]
 use super::like_proof::{
     asks_a_value, each_ascii, every_of, in_the_case_of, lemma_every_none, lemma_filter_push,
-    lemma_like_present_all, lemma_like_proved, lemma_like_tested_all, lemma_plain_push,
-    lemma_stars_push, plain_text, regex_all, special, stars_only, views,
+    lemma_like_cased_one, lemma_like_present_all, lemma_like_proved, lemma_like_tested_all,
+    lemma_plain_push, lemma_read_as, lemma_stars_push, plain_like, plain_text, read_as, regex_all,
+    special, stars_only, views,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
@@ -306,6 +307,7 @@ impl Lower<'_> {
     /// Whether what `read` gives, in the case the call puts it in, is a text.
     /// What `under_not` gives stands under a `not`.
     #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_verify(spinoff_prover)]
     #[verus_spec(r =>
         ensures
@@ -488,11 +490,26 @@ impl Lower<'_> {
             let ghost mine = expr.says == Says::Like(*like) && proved(*expr);
         }
         let patterns = self.strings(like.patterns.as_slice());
-        if let Some(of) = self.like_cased(like, patterns.as_ref(), under_not, stands) {
-            proof! { if mine { lemma_like_proved(*expr, *like); } }
+        proof! {
+            if patterns is Some {
+                let ps = patterns->Some_0;
+                assert(views(ps@).len() == ps@.len());
+                assert(read_as(*like, views(ps@)));
+            }
+        }
+        let cased = self.like_cased(expr, like, patterns.as_ref(), under_not, stands);
+        if let Some(of) = cased {
             return of;
         }
-        proof_decl! { let ghost held = *self; }
+        proof_decl! {
+            let ghost held = *self;
+        }
+        proof! {
+            if mine {
+                lemma_like_proved(*expr, *like);
+                assert(!meaning::is_casing(*like.of) || (whole.several && !whole.under_not));
+            }
+        }
         let of = self.value(&like.of, stands);
         proof_decl! { let ghost given = of; }
         let patterns = match patterns {
@@ -616,51 +633,106 @@ impl Lower<'_> {
         negated_if(like.is_not, of)
     }
 
-    /// `LIKE` of a `TO_LOWER` or a `TO_UPPER` with patterns the query writes.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    /// `LIKE` of a `TO_LOWER` or a `TO_UPPER` with patterns the query writes. A
+    /// pattern of plain characters, or several that are one text, is `==`
+    /// (`ReplaceRegexMatch.java`), which ignores the case of ASCII, where a pattern
+    /// with a meaning is an automaton, which folds as Unicode does.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_verify(spinoff_prover, rlimit(100))]
     #[verus_spec(r =>
+        requires
+            patterns matches Some(ps) ==> read_as(*like, views(ps@)),
+            patterns is None ==> !meaning::patterns_read(*like),
         ensures
             keeps(*old(self), *final(self)),
             r is Some ==> meaning::is_casing(*like.of),
+            (expr.says == Says::Like(*like) && proved(*expr)) ==> (r matches Some(p)
+                ==> truth_of(*old(self), p, *expr, Stands { under_not, ..stands })),
+            r is None && meaning::is_casing(*like.of) && plain_like(*like)
+                ==> stands.several && !under_not,
+    )]
+    #[expect(
+        clippy::question_mark,
+        clippy::manual_let_else,
+        reason = "Verus reads neither `?` nor `let … else`"
     )]
     fn like_cased(
         &mut self,
+        expr: &Expr,
         like: &Like,
         patterns: Option<&Vec<String>>,
         under_not: bool,
         stands: Stands,
     ) -> Option<Predicate> {
-        let patterns = patterns?;
+        proof_decl! {
+            let ghost before = *self;
+            let ghost whole = Stands { under_not, ..stands };
+            let ghost mine = expr.says == Says::Like(*like) && proved(*expr);
+        }
+        let _ = expr;
+        let patterns = match patterns {
+            Some(patterns) => patterns,
+            None => return None,
+        };
+        let plain = one_plain(patterns.as_slice(), like.is_regex);
         // An `IN` of several texts computes the call.
-        if stands.several && one_plain(patterns, like.is_regex).is_some() {
+        if stands.several && !under_not && plain.is_some() {
             return None;
         }
-        let (read, lower) = self.cased(&like.of)?;
-        self.like_in_case(read, lower, patterns, like, under_not, stands)
+        let (read, lower) = match self.cased(&like.of) {
+            Some(cased) => cased,
+            None => return None,
+        };
+        match plain {
+            Some(only) => {
+                let r =
+                    self.equal_in_case(read, lower, only.as_str(), like.is_not, under_not, stands);
+                proof! {
+                    if mine {
+                        lemma_like_proved(*expr, *like);
+                        lemma_read_as(*like, views(patterns@));
+                        assert(only@ == meaning::pattern_texts(*like)[0]);
+                        assert(proved(*read));
+                        lemma_like_cased_one(before, *expr, *like, whole, stands, *read, lower, r);
+                    }
+                }
+                Some(r)
+            }
+            None => {
+                proof! {
+                    if plain_like(*like) {
+                        lemma_read_as(*like, views(patterns@));
+                        assert(patterns@.len() > 0);
+                        assert(plain_text(patterns@[0]@, like.is_regex));
+                        assert forall|i: int| 0 <= i < patterns@.len() implies (#[trigger] patterns@[i])@ == patterns@[0]@ by {
+                            assert(meaning::pattern_texts(*like)[i] == views(patterns@)[i]);
+                        }
+                        assert(false);
+                    }
+                }
+                self.like_in_case(read, lower, patterns.as_slice(), like, under_not, stands)
+            }
+        }
     }
 
     /// `LIKE` and `RLIKE` of a `TO_LOWER` or a `TO_UPPER`. `None` where the
     /// engine computes the call.
     // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+    )]
     fn like_in_case(
         &mut self,
         read: &Expr,
         lower: bool,
         patterns: &[String],
         like: &Like,
-        under_not: bool,
+        _under_not: bool,
         stands: Stands,
     ) -> Option<Predicate> {
         let (negated, regex) = (like.is_not, like.is_regex);
-        // A pattern of plain characters is `==`, and so are several that are one
-        // text: the engine writes `==` of them (`ReplaceRegexMatch.java`), which
-        // ignores the case of ASCII, where a pattern with a meaning is an
-        // automaton, which folds as Unicode does.
-        if let Some(only) = one_plain(patterns, regex) {
-            return Some(self.equal_in_case(read, lower, &only, negated, under_not, stands));
-        }
         if all_in_other_case(patterns, lower) {
             // Nothing reads what the letters are changed of.
             self.s.leave_out(read.outer, IN_THE_OTHER_CASE);
