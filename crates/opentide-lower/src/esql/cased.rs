@@ -209,49 +209,83 @@ impl Lower<'_> {
             let ghost whole = Stands { under_not, ..stands };
             let ghost casing = casing_side(*left, *right);
         }
+        if let Some(text) = self.string(says) {
+            return Some(self.equal_text(
+                expr, operator, left, right, read, lower, says, &text, under_not, stands,
+            ));
+        }
+        // The engine compares with that too, and not with the computed
+        // casing, so it is asked the comparison as the query writes it.
+        // The box is at the comparison, so it holds every part of it.
+        if !matches!(says.says, Says::Null) && !says.has_name {
+            return Some(
+                self.asked_comparison(expr, operator, left, right, says, under_not, stands),
+            );
+        }
+        proof! {
+            if take_right {
+                lemma_none_beside(operator, *left, *right, *left, *right, stands.several, under_not);
+            } else {
+                lemma_none_beside(operator, *right, *left, *left, *right, stands.several, under_not);
+            }
+        }
+        None
+    }
+
+    /// A casing compared with a text, which the engine compares with `read`
+    /// and not with the computed casing (`equal_in_case`).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the contract names the parts of the comparison"
+    )]
+    #[verus_verify(spinoff_prover)]
+    #[verus_spec(r =>
+        requires
+            operator is Eq || operator is Ne,
+            (casing_side(*left, *right) == *left && *says == *right)
+                || (casing_side(*left, *right) == *right && *says == *left),
+            !stands.several || under_not || !(operator is Eq),
+            !meaning::is_casing(*says) || !says.has_name,
+            meaning::is_casing(casing_side(*left, *right)),
+            casing_of(casing_side(*left, *right), lower),
+            reads_under(casing_side(*left, *right), *read),
+            !meaning::is_casing(*read),
+            meaning::text_literal(*says) == Some(text@),
+        ensures
+            keeps(*old(self), *final(self)),
+            compare_of(*expr, operator, *left, *right) && reads_proved(casing_side(*left, *right))
+                ==> truth_of(*old(self), r, *expr, Stands { under_not, ..stands }),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "the contract names them")
+    )]
+    fn equal_text(
+        &mut self,
+        expr: &Expr,
+        operator: Compare,
+        left: &Expr,
+        right: &Expr,
+        read: &Expr,
+        lower: bool,
+        says: &Expr,
+        text: &str,
+        under_not: bool,
+        stands: Stands,
+    ) -> Predicate {
+        proof_decl! {
+            let ghost before = *self;
+            let ghost casing = casing_side(*left, *right);
+        }
         let differ = matches!(operator, Compare::Ne);
-        let of = match self.string(says) {
-            Some(text) => {
-                let of = self.equal_in_case(read, lower, &text, differ, under_not, stands);
-                proof! {
-                    if reads_proved(casing) {
-                        assert(proved(*read));
-                        lemma_recased_text(before, of, *expr, operator, *left, *right, casing, *says, *read, lower, differ, text@, under_not, stands);
-                    }
-                }
-                of
+        let of = self.equal_in_case(read, lower, text, differ, under_not, stands);
+        proof! {
+            if reads_proved(casing) {
+                assert(proved(*read));
+                lemma_recased_text(before, of, *expr, operator, *left, *right, casing, *says, *read, lower, differ, text@, under_not, stands);
             }
-            // The engine compares with that too, and not with the computed
-            // casing, so it is asked the comparison as the query writes it.
-            // The box is at the comparison, so it holds every part of it.
-            None if !matches!(says.says, Says::Null) && !says.has_name => {
-                let asked = self.opaque(expr);
-                proof_decl! { let ghost boxed = asked.term; }
-                let term = asked.term.at(self.s.place(expr.at), self.s.via());
-                proof_decl! { let ghost placed = term; }
-                let of = Predicate::truth(term);
-                proof! {
-                    assert forall|p: means::Predicate| #[trigger] crate::made::says(of.formal(), p) implies (p matches means::Predicate::Truth(x)
-                        && says_term(boxed.formal(), x)) by {
-                        if let means::Predicate::Truth(x) = p {
-                            lemma_dressed_term(placed.formal(), boxed.formal(), x);
-                        }
-                    }
-                    lemma_recased_asked(before, of, boxed, *expr, operator, *left, *right, casing, *says, under_not, stands);
-                }
-                of
-            }
-            None => {
-                proof! {
-                    if take_right {
-                        lemma_none_beside(operator, *left, *right, *left, *right, stands.several, under_not);
-                    } else {
-                        lemma_none_beside(operator, *right, *left, *left, *right, stands.several, under_not);
-                    }
-                }
-                return None;
-            }
-        };
+        }
         proof_decl! { let ghost made = of; }
         let r = of.at(self.s.place(expr.at), self.s.via());
         proof! {
@@ -264,7 +298,77 @@ impl Lower<'_> {
                 lemma_recased_dressed(before, r, made, *expr, operator, *left, *right, under_not, stands);
             }
         }
-        Some(r)
+        r
+    }
+
+    /// The comparison of a casing with what is no text and names no column, as
+    /// the query writes it, which the engine compares with and not with the
+    /// computed casing: a box at the comparison, which holds every part of it.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the contract names the parts of the comparison"
+    )]
+    #[verus_verify(spinoff_prover)]
+    #[verus_spec(r =>
+        requires
+            operator is Eq || operator is Ne,
+            (casing_side(*left, *right) == *left && *says == *right)
+                || (casing_side(*left, *right) == *right && *says == *left),
+            meaning::is_casing(casing_side(*left, *right)),
+            meaning::text_literal(*says) is None,
+            !(says.says is Null),
+            !says.has_name,
+        ensures
+            keeps(*old(self), *final(self)),
+            compare_of(*expr, operator, *left, *right) && reads_proved(casing_side(*left, *right))
+                ==> truth_of(*old(self), r, *expr, Stands { under_not, ..stands }),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "the contract names them")
+    )]
+    fn asked_comparison(
+        &mut self,
+        expr: &Expr,
+        operator: Compare,
+        left: &Expr,
+        right: &Expr,
+        says: &Expr,
+        under_not: bool,
+        stands: Stands,
+    ) -> Predicate {
+        proof_decl! {
+            let ghost before = *self;
+            let ghost casing = casing_side(*left, *right);
+        }
+        let asked = self.opaque(expr);
+        proof_decl! { let ghost boxed = asked.term; }
+        let term = asked.term.at(self.s.place(expr.at), self.s.via());
+        proof_decl! { let ghost placed = term; }
+        let of = Predicate::truth(term);
+        proof! {
+            assert forall|p: means::Predicate| #[trigger] crate::made::says(of.formal(), p) implies (p matches means::Predicate::Truth(x)
+                && says_term(boxed.formal(), x)) by {
+                if let means::Predicate::Truth(x) = p {
+                    lemma_dressed_term(placed.formal(), boxed.formal(), x);
+                }
+            }
+            lemma_recased_asked(before, of, boxed, *expr, operator, *left, *right, casing, *says, under_not, stands);
+        }
+        proof_decl! { let ghost made = of; }
+        let r = of.at(self.s.place(expr.at), self.s.via());
+        proof! {
+            assert forall|w: World, at: Scope, t: Truth|
+                #![trigger stays_truth(w, made, at, t)]
+                stays_truth(w, made, at, t) implies stays_truth(w, r, at, t) by {
+                lemma_stays_dressed(w, r, made, at, t);
+            }
+            if reads_proved(casing) {
+                lemma_recased_dressed(before, r, made, *expr, operator, *left, *right, under_not, stands);
+            }
+        }
+        r
     }
 
     /// Whether what `read` gives, in the case the call puts it in, is a text.
