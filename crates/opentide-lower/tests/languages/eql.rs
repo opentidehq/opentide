@@ -225,6 +225,10 @@ fn a_step_without_brackets_is_a_parse_error() {
 }
 
 /// Whether a query lowers to one box of this name.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a helper of tests: a query that does not lower is a failure"
+)]
 fn is_boxed_as(query: &str, named: &str) -> bool {
     let lowered = lower(query, Context::default()).unwrap();
     lowered
