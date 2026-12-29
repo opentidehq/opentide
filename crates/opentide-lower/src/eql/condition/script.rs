@@ -8549,6 +8549,7 @@ proof fn lemma_calculation_stops(
 }
 
 /// The sign of a call of two numbers.
+#[verifier::spinoff_prover]
 proof fn lemma_calculation_sign(q: Asked, of: Expr, calc: Calc, args: Seq<Expr>, p: Seq<Value>)
     requires
         of.says matches Says::Call { name, args: a, .. } && calc_of(name@) == Some(calc) && a@
