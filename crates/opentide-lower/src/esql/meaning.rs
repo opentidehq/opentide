@@ -66,7 +66,10 @@
 //!   under a `NOT`.
 //! - A column that an `EVAL` gave a constant stands for the constant
 //!   (`PropagateEvalFoldables.java`), and only one of type `null` is seen to be
-//!   one: for a null, under a `NOT`.
+//!   one: for a null, under a `NOT`; and for a letter that is not ASCII, where
+//!   the constant is one that `BooleanSimplification.java` then takes away beside
+//!   a test of a casing (`EVAL f = false | WHERE TO_LOWER(s) IN ("k", "k") OR f`
+//!   computes the `IN`, and this file makes `==` of it).
 //! - A fraction that a document holds for a field whose mapping is `integer` or
 //!   `long`: the index keeps its whole part, cut toward zero (`coerce` of
 //!   `NumberFieldMapper.java`), and this file reads the fraction. Measured on
@@ -75,7 +78,17 @@
 //! - Two parts of an `AND` or `OR` that are one expression written in two ways,
 //!   which `BooleanSimplification.java` takes for one (`semanticEquals`), while
 //!   this file takes two parts for one only where the query writes them the same
-//!   ([`stays_beside`], [`one_in_left`]): for a letter that is not ASCII.
+//!   ([`stays_beside`], [`one_in_left`], [`comes_to`]): for a letter that is not
+//!   ASCII.
+//! - What `BooleanSimplification.java` makes of an `AND` or `OR` past the rules
+//!   [`gone_beside`] says: a common part taken out of two (`(x AND y) OR (x AND
+//!   z)` is `x AND (y OR z)`), and a part absorbed only once a part inside it
+//!   has been rewritten so (`x OR ((x AND y) OR false)`): for a letter that is
+//!   not ASCII.
+//! - The sign of a zero: a `double` of the engine has `-0.0` beside `0.0`, and
+//!   this file one zero. `BUCKET(n, -5)` of -3 is `-0.0` and of 0 is `0.0`, two
+//!   groups of a `STATS` (`TO_STRING` gives `"-0.0"`), and `MV_UNION(0.0, -0.0)`
+//!   keeps both: for a zero below zero.
 #[cfg(verus_keep_ghost)]
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
@@ -1264,13 +1277,16 @@ pub open spec fn repeated(parts: Seq<Expr>, i: int) -> bool {
 
 /// Whether a part of an `OR` is still there beside its part `i` once
 /// `BooleanSimplification.java`, which runs before `CombineDisjunctions.java`, has
-/// been at it: `folded` says that it is a constant `false`, which goes (`x OR
-/// false` is `x`), and a part the query writes as it writes the part `i` is that
-/// part (`x OR x` is `x`). A null stays. Where none is, the `IN` of the part `i`
-/// is left alone and computed: `TO_LOWER(s) IN ("k", "k") OR false` holds of the
-/// Kelvin sign, and `TO_LOWER(s) IN ("k", "k") OR null` does not (cases).
-pub open spec fn stays_beside(q: Asked, parts: Seq<Expr>, i: int, j: int, folded: bool) -> bool {
-    j != i && !folded && source_at(q.text, parts[j].at) != source_at(q.text, parts[i].at)
+/// been at it: `gone` says that it goes ([`gone_beside`] of the part `i`'s text,
+/// in an `OR`), and a part the query writes as it writes the part `i` is that
+/// part (`x OR x` is `x`). A null stays, and so does a part that only
+/// `PropagateEquals.java` finds false, which runs after it: `TO_LOWER(s) IN ("k",
+/// "k") OR (c == 1 AND c == 2)` is `==` (case). Where none stays, the `IN` of the
+/// part `i` is left alone and computed: `TO_LOWER(s) IN ("k", "k") OR false` and
+/// `… OR (c == 1 AND false)` hold of the Kelvin sign, and `TO_LOWER(s) IN ("k",
+/// "k") OR null` does not (cases).
+pub open spec fn stays_beside(q: Asked, parts: Seq<Expr>, i: int, j: int, gone: bool) -> bool {
+    j != i && !gone && source_at(q.text, parts[j].at) != source_at(q.text, parts[i].at)
 }
 
 /// Whether every part of an `AND` or `OR` that tests the casing `column` for
@@ -1325,9 +1341,100 @@ pub open spec fn folds(q: Asked, of: Expr, to: bool) -> bool
     row_free(of) && as_truth(value(q, of)) == said(to)
 }
 
+/// Whether `BooleanSimplification.java` makes the constant `to` of a condition.
+/// It works from the inside out (`TransformDirection.UP`), after
+/// `ConstantFolding.java` ([`folds`]): `NOT` of the other constant, an `AND` with
+/// a `false` part or of `true` parts alone, an `OR` with a `true` part or of
+/// `false` parts alone. So `c == 1 AND false`, `false AND c == 1` and `NOT (c ==
+/// 1 OR true)` are `false` before any rule after it looks (cases). What
+/// `PropagateEquals.java` finds, which runs after it, is not counted.
+pub open spec fn simplified(q: Asked, of: Expr, to: bool) -> bool
+    decreases of, 6nat, 0nat,
+{
+    folds(q, of, to) || match of.says {
+        Says::Not(x) => simplified(q, *x, !to),
+        Says::All(parts) => if to {
+            forall|k: int| 0 <= k < parts@.len() ==> simplified(q, #[trigger] parts@[k], true)
+        } else {
+            exists|k: int| 0 <= k < parts@.len() && simplified(q, #[trigger] parts@[k], false)
+        },
+        Says::Any(parts) => if to {
+            exists|k: int| 0 <= k < parts@.len() && simplified(q, #[trigger] parts@[k], true)
+        } else {
+            forall|k: int| 0 <= k < parts@.len() ==> simplified(q, #[trigger] parts@[k], false)
+        },
+        _ => false,
+    }
+}
+
+/// Whether `BooleanSimplification.java` makes of a condition the one the query
+/// writes as `text`: it is written so, or it is `NOT NOT` of it, or an `AND` of
+/// it with itself and `true`s, or an `OR` of it with itself and `false`s
+/// ([`simplified`]), from the inside out.
+pub open spec fn comes_to(q: Asked, of: Expr, text: Text) -> bool
+    decreases of, 1nat, 0nat,
+{
+    source_at(q.text, of.at) == text || match of.says {
+        Says::Not(x) => match x.says {
+            Says::Not(y) => comes_to(q, *y, text),
+            _ => false,
+        },
+        Says::All(parts) => (exists|k: int|
+            0 <= k < parts@.len() && comes_to(q, #[trigger] parts@[k], text)) && forall|k: int|
+            0 <= k < parts@.len() ==> comes_to(q, #[trigger] parts@[k], text) || simplified(
+                q,
+                parts@[k],
+                true,
+            ),
+        Says::Any(parts) => (exists|k: int|
+            0 <= k < parts@.len() && comes_to(q, #[trigger] parts@[k], text)) && forall|k: int|
+            0 <= k < parts@.len() ==> comes_to(q, #[trigger] parts@[k], text) || simplified(
+                q,
+                parts@[k],
+                false,
+            ),
+        _ => false,
+    }
+}
+
+/// Whether one of the parts that a condition joins, an `AND`'s where `and` and an
+/// `OR`'s else, comes to the condition written `text` ([`comes_to`]), through
+/// `AND`s of `AND`s (`splitAnd` of `Predicates.java`) and `OR`s of `OR`s.
+pub open spec fn holds_part(q: Asked, of: Expr, text: Text, and: bool) -> bool
+    decreases of, 2nat, 0nat,
+{
+    comes_to(q, of, text) || match of.says {
+        Says::All(parts) => and && exists|k: int|
+            0 <= k < parts@.len() && holds_part(q, #[trigger] parts@[k], text, and),
+        Says::Any(parts) => !and && exists|k: int|
+            0 <= k < parts@.len() && holds_part(q, #[trigger] parts@[k], text, and),
+        _ => false,
+    }
+}
+
+/// Whether `BooleanSimplification.java` takes a part of an `AND` (`and`) or of an
+/// `OR` away beside the part written `text`: it is the constant that gives the
+/// other back ([`simplified`]), it comes to that part ([`comes_to`]: `x OR x` is
+/// `x`), or it holds that part the other way round and is absorbed: `x OR (x AND
+/// y)` and `(y AND x) OR x` are `x`, `x AND (x OR y)` is `x` (`inCommon` with
+/// nothing left on one side, `simplifyAndOr`). `TO_LOWER(s) IN ("k", "k") OR
+/// (TO_LOWER(s) IN ("k", "k") AND c == 1)` is the `IN` alone, and computed
+/// (cases).
+pub open spec fn gone_beside(q: Asked, part: Expr, text: Text, and: bool) -> bool
+    decreases part, 7nat, 0nat,
+{
+    simplified(q, part, and) || comes_to(q, part, text) || match part.says {
+        Says::All(parts) => !and && exists|k: int|
+            0 <= k < parts@.len() && holds_part(q, #[trigger] parts@[k], text, true),
+        Says::Any(parts) => and && exists|k: int|
+            0 <= k < parts@.len() && holds_part(q, #[trigger] parts@[k], text, false),
+        _ => false,
+    }
+}
+
 /// [`left_as`], with every part that only gives its `AND` or `OR` back counted
 /// out: a constant that is `true` in an `AND` and `false` in an `OR`
-/// (`BooleanSimplification.java`). A null is not one: `PruneFilters.java`, which
+/// (`BooleanSimplification.java`, [`simplified`]). A null is not one: `PruneFilters.java`, which
 /// drops it, stands after the rule of the casing in `operators()`. Where all that
 /// is left is one `IN` ([`one_in_left`]), it is no test of `==`.
 pub open spec fn where_left_as(q: Asked, of: Expr, column: (Seq<Text>, Text), text: Text) -> bool
@@ -1342,7 +1449,7 @@ pub open spec fn where_left_as(q: Asked, of: Expr, column: (Seq<Text>, Text), te
             0 <= i < parts@.len() && tests_only(#[trigger] parts@[i], column, text)) && forall|
             i: int,
         |
-            0 <= i < parts@.len() ==> tests_only(#[trigger] parts@[i], column, text) || folds(
+            0 <= i < parts@.len() ==> tests_only(#[trigger] parts@[i], column, text) || simplified(
                 q,
                 parts@[i],
                 false,
@@ -1351,7 +1458,7 @@ pub open spec fn where_left_as(q: Asked, of: Expr, column: (Seq<Text>, Text), te
             0 <= i < parts@.len() && tests_only(#[trigger] parts@[i], column, text)) && forall|
             i: int,
         |
-            0 <= i < parts@.len() ==> tests_only(#[trigger] parts@[i], column, text) || folds(
+            0 <= i < parts@.len() ==> tests_only(#[trigger] parts@[i], column, text) || simplified(
                 q,
                 parts@[i],
                 true,
@@ -1413,8 +1520,13 @@ pub open spec fn under_not(t: OneTest) -> OneTest {
 /// What a condition comes down to where it is one test of a casing once the rules
 /// that run before `ReplaceStringCasingWithInsensitiveEquals.java` have been at
 /// it (`operators()` of `LogicalPlanOptimizer.java`): `NOT NOT y` is `y`, a
-/// constant that gives an `AND` or `OR` back is gone, a test said again is said
-/// once, and a condition beside `== true` or `== false` stands for itself.
+/// part that `BooleanSimplification.java` takes away beside the test is gone
+/// ([`gone_beside`]: a constant that gives the `AND` or `OR` back, also one it
+/// works out from the inside, the same test, a part that holds the test and is
+/// absorbed), a test said again is said once, and a condition beside `== true`
+/// or `== false` stands for itself. So `NOT (TO_LOWER(s) == "A" OR (c == 1 AND
+/// false))` is `s IS NOT NULL`, and `NOT (TO_LOWER(s) == "A" OR (c == 1 AND c ==
+/// 2))`, which `PropagateEquals.java` folds only after, keeps every row (cases).
 #[verifier::opaque]
 pub open spec fn one_test(q: Asked, of: Expr) -> Option<OneTest>
     decreases of, 4nat, 0nat,
@@ -1491,22 +1603,42 @@ pub open spec fn one_test(q: Asked, of: Expr) -> Option<OneTest>
         },
         Says::All(parts) => if exists|i: int|
             0 <= i < parts@.len() && one_test(q, #[trigger] parts@[i]) is Some && forall|j: int|
-                0 <= j < parts@.len() && j != i ==> folds(q, #[trigger] parts@[j], true) {
+                0 <= j < parts@.len() && j != i ==> gone_beside(
+                    q,
+                    #[trigger] parts@[j],
+                    source_at(q.text, parts@[i].at),
+                    true,
+                ) {
             let i = choose|i: int|
                 0 <= i < parts@.len() && one_test(q, #[trigger] parts@[i]) is Some && forall|j: int|
 
-                    0 <= j < parts@.len() && j != i ==> folds(q, #[trigger] parts@[j], true);
+                    0 <= j < parts@.len() && j != i ==> gone_beside(
+                        q,
+                        #[trigger] parts@[j],
+                        source_at(q.text, parts@[i].at),
+                        true,
+                    );
             one_test(q, parts@[i])
         } else {
             said_again(q, of)
         },
         Says::Any(parts) => if exists|i: int|
             0 <= i < parts@.len() && one_test(q, #[trigger] parts@[i]) is Some && forall|j: int|
-                0 <= j < parts@.len() && j != i ==> folds(q, #[trigger] parts@[j], false) {
+                0 <= j < parts@.len() && j != i ==> gone_beside(
+                    q,
+                    #[trigger] parts@[j],
+                    source_at(q.text, parts@[i].at),
+                    false,
+                ) {
             let i = choose|i: int|
                 0 <= i < parts@.len() && one_test(q, #[trigger] parts@[i]) is Some && forall|j: int|
 
-                    0 <= j < parts@.len() && j != i ==> folds(q, #[trigger] parts@[j], false);
+                    0 <= j < parts@.len() && j != i ==> gone_beside(
+                        q,
+                        #[trigger] parts@[j],
+                        source_at(q.text, parts@[i].at),
+                        false,
+                    );
             one_test(q, parts@[i])
         } else {
             said_again(q, of)
@@ -2651,8 +2783,8 @@ pub open spec fn as_double(v: Value) -> Value {
 /// literal). So it is a `double` of whole numbers too, and the quotient is
 /// rounded before its floor is taken: `BUCKET(n, 5)` of 7 is 5.0, of 12.0 by 0.1
 /// is 12.0 and of 0.3 by 0.1 is 0.2; by `-5` it is the floor of a negative
-/// quotient, and by 0 null (cases). A zero has no sign here, where the engine
-/// gives -0.0 for a negative product.
+/// quotient, and by 0 null (measured on 9.5.6). A zero has no sign here, where
+/// the engine gives -0.0 for a negative product ("What this leaves out").
 pub open spec fn bucket_of(v: Value, w: Value) -> Value {
     let width = as_double(w);
     match divide(as_double(v), width, Quotient::Real) {
@@ -3426,7 +3558,7 @@ pub open spec fn any_part(q: Asked, of: Expr, i: int) -> Truth
                     parts@,
                     i,
                     j,
-                    folds(q, #[trigger] parts@[j], false),
+                    gone_beside(q, #[trigger] parts@[j], source_at(q.text, parts@[i].at), false),
                 ) {
                 equal_once(q, parts@[i])
             } else {
@@ -3941,7 +4073,7 @@ pub open spec fn filtered_any_part(q: Asked, of: Expr, i: int) -> Truth
                     parts@,
                     i,
                     j,
-                    folds(q, #[trigger] parts@[j], false),
+                    gone_beside(q, #[trigger] parts@[j], source_at(q.text, parts@[i].at), false),
                 ) {
                 equal_once(q, parts@[i])
             } else {
