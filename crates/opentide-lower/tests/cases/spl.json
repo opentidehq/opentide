@@ -7695,5 +7695,180 @@
     ],
     "environment": {"boxes": {"earliest": {"else": {"type": "time", "value": "2026-12-24T20:00:00Z"}}, "latest": {"else": {"type": "time", "value": "2026-12-25T00:00:00Z"}}, "subsearch": {"else": true}}},
     "rows": [{"age": "10"}, {"age": "50"}, {"age": "70"}, {"age": "130"}, {"age": "200"}]
+  },
+  {
+    "name": "window: a tab behind an offset is left out",
+    "query": "index=main sourcetype=t2m latest=\"-1h\t\"",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner, oracle.yml run 52623330517), the run's window as earliest_time and latest_time",
+    "now": "2026-12-29T22:06:00Z",
+    "events": [
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "-1500"}, "time": "2026-12-30T23:04:08Z", "arrived": "2026-12-29T22:05:37Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "-60"}, "time": "2026-12-29T23:04:08Z", "arrived": "2026-12-29T22:04:08Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "10"}, "time": "2026-12-29T21:54:08Z", "arrived": "2026-12-29T22:04:08Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "50"}, "time": "2026-12-29T21:14:08Z", "arrived": "2026-12-29T22:05:37Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "70"}, "time": "2026-12-29T20:54:08Z", "arrived": "2026-12-29T22:04:08Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "130"}, "time": "2026-12-29T19:54:08Z", "arrived": "2026-12-29T22:05:37Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "200"}, "time": "2026-12-29T18:44:08Z", "arrived": "2026-12-29T22:04:08Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "300"}, "time": "2026-12-29T17:04:08Z", "arrived": "2026-12-29T22:05:37Z"}
+    ],
+    "ids": ["e", "f", "g", "h"]
+  },
+  {
+    "name": "window: white space behind an offset after a snap is left out",
+    "query": "index=main sourcetype=t2m latest=\"-1h@h-1m \"",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner, oracle.yml run 52624928275), the run's window as earliest_time and latest_time",
+    "now": "2026-12-29T22:15:48Z",
+    "events": [
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "-1500"}, "time": "2026-12-30T23:13:58Z", "arrived": "2026-12-29T22:15:24Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "-60"}, "time": "2026-12-29T23:13:58Z", "arrived": "2026-12-29T22:13:58Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "10"}, "time": "2026-12-29T22:03:58Z", "arrived": "2026-12-29T22:13:58Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "50"}, "time": "2026-12-29T21:23:58Z", "arrived": "2026-12-29T22:15:24Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "70"}, "time": "2026-12-29T21:03:58Z", "arrived": "2026-12-29T22:13:58Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "130"}, "time": "2026-12-29T20:03:58Z", "arrived": "2026-12-29T22:15:24Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "200"}, "time": "2026-12-29T18:53:58Z", "arrived": "2026-12-29T22:13:58Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "300"}, "time": "2026-12-29T17:13:58Z", "arrived": "2026-12-29T22:15:24Z"}
+    ],
+    "ids": ["f", "g", "h"]
+  },
+  {
+    "name": "window: the last second that Splunk's times hold",
+    "query": "index=main sourcetype=t2m latest=2147483647",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner, oracle.yml run 52623330517), the run's window as earliest_time and latest_time",
+    "now": "2026-12-29T22:06:00Z",
+    "events": [
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "-1500"}, "time": "2026-12-30T23:04:08Z", "arrived": "2026-12-29T22:05:37Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "-60"}, "time": "2026-12-29T23:04:08Z", "arrived": "2026-12-29T22:04:08Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "10"}, "time": "2026-12-29T21:54:08Z", "arrived": "2026-12-29T22:04:08Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "50"}, "time": "2026-12-29T21:14:08Z", "arrived": "2026-12-29T22:05:37Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "70"}, "time": "2026-12-29T20:54:08Z", "arrived": "2026-12-29T22:04:08Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "130"}, "time": "2026-12-29T19:54:08Z", "arrived": "2026-12-29T22:05:37Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "200"}, "time": "2026-12-29T18:44:08Z", "arrived": "2026-12-29T22:04:08Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "300"}, "time": "2026-12-29T17:04:08Z", "arrived": "2026-12-29T22:05:37Z"}
+    ],
+    "ids": ["a", "b", "c", "d", "e", "f", "g", "h"]
+  },
+  {
+    "name": "window: an offset to just before 2038",
+    "query": "index=main sourcetype=t2m latest=+348901387",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner, oracle.yml run 52623330517), the run's window as earliest_time and latest_time",
+    "now": "2026-12-29T22:06:00Z",
+    "events": [
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "-1500"}, "time": "2026-12-30T23:04:08Z", "arrived": "2026-12-29T22:05:37Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "-60"}, "time": "2026-12-29T23:04:08Z", "arrived": "2026-12-29T22:04:08Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "10"}, "time": "2026-12-29T21:54:08Z", "arrived": "2026-12-29T22:04:08Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "50"}, "time": "2026-12-29T21:14:08Z", "arrived": "2026-12-29T22:05:37Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "70"}, "time": "2026-12-29T20:54:08Z", "arrived": "2026-12-29T22:04:08Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "130"}, "time": "2026-12-29T19:54:08Z", "arrived": "2026-12-29T22:05:37Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "200"}, "time": "2026-12-29T18:44:08Z", "arrived": "2026-12-29T22:04:08Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "300"}, "time": "2026-12-29T17:04:08Z", "arrived": "2026-12-29T22:05:37Z"}
+    ],
+    "ids": ["a", "b", "c", "d", "e", "f", "g", "h"]
+  },
+  {
+    "name": "window: a start just after the epoch",
+    "query": "index=main sourcetype=t2m earliest=-1797981960",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner, oracle.yml run 52623330517), the run's window as earliest_time and latest_time",
+    "now": "2026-12-29T22:06:00Z",
+    "events": [
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "-1500"}, "time": "2026-12-30T23:04:08Z", "arrived": "2026-12-29T22:05:37Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "-60"}, "time": "2026-12-29T23:04:08Z", "arrived": "2026-12-29T22:04:08Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "10"}, "time": "2026-12-29T21:54:08Z", "arrived": "2026-12-29T22:04:08Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "50"}, "time": "2026-12-29T21:14:08Z", "arrived": "2026-12-29T22:05:37Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "70"}, "time": "2026-12-29T20:54:08Z", "arrived": "2026-12-29T22:04:08Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "130"}, "time": "2026-12-29T19:54:08Z", "arrived": "2026-12-29T22:05:37Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "200"}, "time": "2026-12-29T18:44:08Z", "arrived": "2026-12-29T22:04:08Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "300"}, "time": "2026-12-29T17:04:08Z", "arrived": "2026-12-29T22:05:37Z"}
+    ],
+    "ids": ["c", "d", "e", "f", "g", "h"]
+  },
+  {
+    "name": "window: earliest beside a subsearch is asked with its word",
+    "query": "index=main sourcetype=t2m earliest=-4h [| makeresults | eval search=\"sourcetype=t2m\" | fields search] | table age",
+    "covers": ["command::search", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner), review 1 of #5752, oracle.yml run 52614667222: the same window under every run; over the events of run 52623330517",
+    "now": "2026-12-29T22:06:00Z",
+    "window": "3h",
+    "events": [
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "-1500"}, "time": "2026-12-30T23:04:08Z", "arrived": "2026-12-29T22:05:37Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "-60"}, "time": "2026-12-29T23:04:08Z", "arrived": "2026-12-29T22:04:08Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "10"}, "time": "2026-12-29T21:54:08Z", "arrived": "2026-12-29T22:04:08Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "50"}, "time": "2026-12-29T21:14:08Z", "arrived": "2026-12-29T22:05:37Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "70"}, "time": "2026-12-29T20:54:08Z", "arrived": "2026-12-29T22:04:08Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "130"}, "time": "2026-12-29T19:54:08Z", "arrived": "2026-12-29T22:05:37Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "200"}, "time": "2026-12-29T18:44:08Z", "arrived": "2026-12-29T22:04:08Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "300"}, "time": "2026-12-29T17:04:08Z", "arrived": "2026-12-29T22:05:37Z"}
+    ],
+    "environment": {"boxes": {"earliest": {"else": {"type": "time", "value": "2026-12-29T18:06:00Z"}}, "latest": {"else": {"type": "time", "value": "2026-12-29T22:06:00Z"}}, "subsearch": {"else": true}}},
+    "rows": [{"age": "10"}, {"age": "50"}, {"age": "70"}, {"age": "130"}, {"age": "200"}]
+  },
+  {
+    "name": "window: latest beside a subsearch is asked with its word",
+    "query": "index=main sourcetype=t2m latest=-4h [| makeresults | eval search=\"sourcetype=t2m\" | fields search] | table age",
+    "covers": ["command::search", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner), review 1 of #5752, oracle.yml run 52614667222: the same window under every run; over the events of run 52623330517",
+    "now": "2026-12-29T22:06:00Z",
+    "window": "3h",
+    "events": [
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "-1500"}, "time": "2026-12-30T23:04:08Z", "arrived": "2026-12-29T22:05:37Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "-60"}, "time": "2026-12-29T23:04:08Z", "arrived": "2026-12-29T22:04:08Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "10"}, "time": "2026-12-29T21:54:08Z", "arrived": "2026-12-29T22:04:08Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "50"}, "time": "2026-12-29T21:14:08Z", "arrived": "2026-12-29T22:05:37Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "70"}, "time": "2026-12-29T20:54:08Z", "arrived": "2026-12-29T22:04:08Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "130"}, "time": "2026-12-29T19:54:08Z", "arrived": "2026-12-29T22:05:37Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "200"}, "time": "2026-12-29T18:44:08Z", "arrived": "2026-12-29T22:04:08Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "300"}, "time": "2026-12-29T17:04:08Z", "arrived": "2026-12-29T22:05:37Z"}
+    ],
+    "environment": {"boxes": {"earliest": {"else": null}, "latest": {"else": {"type": "time", "value": "2026-12-29T18:06:00Z"}}, "subsearch": {"else": true}}},
+    "rows": [{"age": "300"}]
+  },
+  {
+    "name": "window: the start that counts is before the end",
+    "query": "index=main sourcetype=t2m earliest=-1h earliest=-3h latest=-2h",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner, oracle.yml run 52624928275), the run's window as earliest_time and latest_time",
+    "now": "2026-12-29T22:15:48Z",
+    "events": [
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "-1500"}, "time": "2026-12-30T23:13:58Z", "arrived": "2026-12-29T22:15:24Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "-60"}, "time": "2026-12-29T23:13:58Z", "arrived": "2026-12-29T22:13:58Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "10"}, "time": "2026-12-29T22:03:58Z", "arrived": "2026-12-29T22:13:58Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "50"}, "time": "2026-12-29T21:23:58Z", "arrived": "2026-12-29T22:15:24Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "70"}, "time": "2026-12-29T21:03:58Z", "arrived": "2026-12-29T22:13:58Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "130"}, "time": "2026-12-29T20:03:58Z", "arrived": "2026-12-29T22:15:24Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "200"}, "time": "2026-12-29T18:53:58Z", "arrived": "2026-12-29T22:13:58Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "300"}, "time": "2026-12-29T17:13:58Z", "arrived": "2026-12-29T22:15:24Z"}
+    ],
+    "ids": ["f"]
+  },
+  {
+    "name": "window: equal ends find nothing",
+    "query": "index=main sourcetype=t2m earliest=-1h@h latest=-1h@h",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner, oracle.yml run 52624928275), the run's window as earliest_time and latest_time",
+    "now": "2026-12-29T22:15:48Z",
+    "events": [
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "-1500"}, "time": "2026-12-30T23:13:58Z", "arrived": "2026-12-29T22:15:24Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "-60"}, "time": "2026-12-29T23:13:58Z", "arrived": "2026-12-29T22:13:58Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "10"}, "time": "2026-12-29T22:03:58Z", "arrived": "2026-12-29T22:13:58Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "50"}, "time": "2026-12-29T21:23:58Z", "arrived": "2026-12-29T22:15:24Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "70"}, "time": "2026-12-29T21:03:58Z", "arrived": "2026-12-29T22:13:58Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "130"}, "time": "2026-12-29T20:03:58Z", "arrived": "2026-12-29T22:15:24Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "200"}, "time": "2026-12-29T18:53:58Z", "arrived": "2026-12-29T22:13:58Z"},
+      {"fields": {"index": "main", "sourcetype": "t2m", "age": "300"}, "time": "2026-12-29T17:13:58Z", "arrived": "2026-12-29T22:15:24Z"}
+    ],
+    "ids": []
   }
 ]
