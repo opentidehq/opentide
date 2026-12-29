@@ -148,3 +148,30 @@ fn a_rule_that_only_a_box_names_is_left_out_and_a_filter_is_not_one() {
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].1, "a filter for none of these rules");
 }
+
+/// A condition nests only so deep: what it names past that is a part of a box, and the parts of
+/// each connective, above it, are read.
+#[test]
+fn a_search_named_past_the_depth_a_condition_is_read_to_is_a_part_of_a_box() {
+    let rule = |condition: &str| {
+        format!(
+            "title: r\nlogsource:\n  product: t\ndetection:\n  s:\n    f: a\n  u:\n    f: b\n  condition: {condition}\n"
+        )
+    };
+    let unused = ("u:\n    f: b", NONE);
+    let boxed = ("s:\n    f: a", BOXED);
+    assert_eq!(left(&rule("s and u")), owned(&[]));
+    assert_eq!(left(&rule("s or not u")), owned(&[]));
+    let nots = |n: usize| rule(&format!("{}s", "not ".repeat(n)));
+    assert_eq!(left(&nots(12)), owned(&[unused]));
+    assert_eq!(left(&nots(13)), owned(&[boxed, unused]));
+    let groups = |n: usize| {
+        let condition = (0..n).fold("s".to_owned(), |inner, n| {
+            let by = if n % 2 == 0 { "and" } else { "or" };
+            format!("(u {by} {inner})")
+        });
+        rule(&condition)
+    };
+    assert_eq!(left(&groups(12)), owned(&[]));
+    assert_eq!(left(&groups(13)), owned(&[boxed]));
+}
