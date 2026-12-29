@@ -218,6 +218,74 @@ fn a_condition_that_reads_a_variable_of_each_event_is_a_join() {
         "strings.to_lower($a.target.hostname) = strings.to_lower($y)",
     ] {
         let made = module(&rule(condition));
-        assert!(made.contains("\"on\":[[{\"call\":\"lower\""), "{condition}: {made}");
+        assert!(
+            made.contains("\"on\":[[{\"call\":\"lower\""),
+            "{condition}: {made}"
+        );
+    }
+}
+
+/// How many filters a module has.
+fn filters(module: &str) -> usize {
+    module.matches("\"node\":\"filter\"").count()
+}
+
+/// A variable that is equal to a text or a number is also what that says: a condition of a variable
+/// and a literal is a test, and is no definition, whichever line of the variable's definitions it is
+/// beside; nor is `$h = f($h)`. All of them have the filter of the event type, the filter that the
+/// condition makes and the one that tells the zero value of the variable from a value.
+#[test]
+fn a_variable_that_is_equal_to_a_literal_or_to_itself_is_still_defined_by_its_field() {
+    let rule = |events: &str| {
+        format!(
+            "rule r {{ events: $e.metadata.event_type = \"X\"\n{events} match: $v by 5m condition: $e }}"
+        )
+    };
+    for events in [
+        "$v = 5\n$v = $e.principal.port",
+        "$v = $e.principal.port\n$v = 5",
+        "$v = \"x\"\n$v = $e.principal.hostname",
+        "$v = $e.principal.hostname\n$v = \"x\"",
+        "$v = strings.to_lower($v)\n$v = $e.principal.hostname",
+        "$v = $e.principal.hostname\n$v = strings.to_lower($v)",
+    ] {
+        let made = module(&rule(events));
+        assert_eq!(filters(&made), 3, "{events}: {made}");
+    }
+}
+
+/// What a variable holds, its type and its zero value, is the same for those that conditions say
+/// are equal, whichever way round they are written: the zero value of the last is not one of its
+/// values, so it has a filter that leaves that out.
+#[test]
+fn a_variable_copied_from_a_later_line_has_the_zero_value_of_what_it_ends_in() {
+    let rule = |events: &str| {
+        format!(
+            "rule r {{ events: $e.metadata.event_type = \"X\"\n{events} match: $z by 5m condition: $e }}"
+        )
+    };
+    for events in [
+        "$z = $y\n$y = $x\n$x = $e.metadata.event_type\n$z < \"USER_LOGIN\"",
+        "$z = $y\n$y = $x\n$x = $e.principal.port\n$z > 5",
+        "$z = $y\n$y = $x\n$x = $e.principal.port\n$x = $e.target.port\n$z > 5",
+        "$z = $y\n$y = $x\n$x = $e.principal.hostname\n$x = strings.to_lower($e.target.hostname)\n$z != \"a\"",
+        "$z = $y\n$y = $x\n$x = strings.to_lower($e.target.hostname)\n$x = $e.principal.hostname\n$z != \"a\"",
+    ] {
+        let made = module(&rule(events));
+        assert!(made.contains("\"from\":\"engine\""), "{events}: {made}");
+    }
+}
+
+/// A condition of a field of one event and a variable that both define is a condition of one event.
+#[test]
+fn a_condition_of_a_field_and_a_variable_of_two_events_reads_the_events_of_both() {
+    let rule = |condition: &str| {
+        format!(
+            "rule r {{ events: $a.metadata.event_type = \"A\"\n$b.metadata.event_type = \"B\"\n$x = $a.principal.hostname\n$x = $b.principal.hostname\n{condition}\n match: $x by 5m condition: $a and $b }}"
+        )
+    };
+    for condition in ["$b.target.hostname != $x", "$a.target.hostname != $x"] {
+        let made = module(&rule(condition));
+        assert_eq!(filters(&made), 4, "{condition}: {made}");
     }
 }
