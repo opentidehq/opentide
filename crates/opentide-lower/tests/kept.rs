@@ -1024,3 +1024,45 @@ fn a_deep_cql_query_is_lowered_as_drafted() {
         }
     }
 }
+
+/// What a CQL function of numbers gives where the numbers are there and the answer is none (a
+/// whole number past 64 bits, the square root of a negative number) no page says: it is in a box
+/// beside the answer, and a `how` that is no word of the page is the vendor's whole call.
+#[test]
+fn a_cql_function_of_numbers_has_a_box_for_an_answer_past_what_a_number_holds() {
+    for (query, name) in [
+        ("round(a, how=floor, as=y)", "round"),
+        ("round(a, how=ceil, as=y)", "round"),
+        ("round(a, as=y)", "round"),
+        ("math:abs(a, as=y)", "math:abs"),
+        ("math:floor(a, as=y)", "math:floor"),
+        ("math:ceil(a, as=y)", "math:ceil"),
+        ("math:sqrt(a, as=y)", "math:sqrt"),
+        ("math:log(a, as=y)", "math:log"),
+        ("math:log10(a, as=y)", "math:log10"),
+        ("math:log2(a, as=y)", "math:log2"),
+        ("math:arcsin(a, as=y)", "math:arcsin"),
+    ] {
+        let lowered = lower("cql", query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        let module = lowered.module.write();
+        assert!(
+            module.contains(&format!(r#""box":"{name}""#)),
+            "{query}: {module}"
+        );
+        // The box is beside the answer, which is a call of the function.
+        assert!(module.contains(r#""not":{"#), "{query}: {module}");
+    }
+    // A word that is not the page's: the whole call is the vendor's.
+    for query in [
+        "round(a, how=FLOOR, as=y)",
+        "round(a, how=trunc, as=y)",
+        "round(a, how=\"floor\", extra=1, as=y)",
+    ] {
+        let module = lower("cql", query).module.write();
+        assert!(module.contains(r#""box":"round""#), "{query}: {module}");
+        assert!(!module.contains(r#""call":"floor""#), "{query}: {module}");
+        assert!(!module.contains(r#""call":"ceil""#), "{query}: {module}");
+        assert!(!module.contains(r#""call":"round""#), "{query}: {module}");
+    }
+}

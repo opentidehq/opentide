@@ -2,15 +2,15 @@
 //! [`super::values`] for what `x_given` is). Rows are of `functions.toml`,
 //! pages `functions-<name>.html`.
 #[cfg(verus_keep_ghost)]
-use opentide_cql::reading::Arg;
+use opentide_cql::reading::{Arg, arg_written};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::address::read_address;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::as_text;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::{
-    RealFunction, absolute, cast, down, fraction, int_value, modulo, number, power, real_call,
-    round, whole,
+    RealFunction, absolute, cast, down, fraction, int_value, modulo, number, real_call, round,
+    whole,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{decimal, is_number as writes_number, joined, leading, read_number};
@@ -23,7 +23,9 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::values::{all_items, field_value, literal_or, named_value, written_int};
 #[cfg(verus_keep_ghost)]
-use super::{Asked, is_array, items_of, literal, literal_of, open_name, written_number};
+use super::{
+    Asked, argument, field, field_named, is_array, items_of, literal, literal_of, open_name, other,
+};
 
 verus! {
 
@@ -108,15 +110,39 @@ pub open spec fn math_of(name: Text, v: Value) -> Value {
 /// `math:mod` (functions-math-mod): "floor modulus", and "Both the field or
 /// divisor are floor rounded before the calculation".
 pub open spec fn mod_of(v: Value, by: Value) -> Value {
-    modulo(floor_of(v), floor_of(by), Whole::Floor)
+    modulo(floor_of(double(v)), floor_of(double(by)), Whole::Floor)
+}
+
+/// `math:pow`: LogScale computes it on doubles, so a power of whole numbers is a double
+/// too, `2` to `64` is `1.8446744073709552E19` and not a whole number past 64 bits.
+pub open spec fn pow_of(v: Value, by: Value) -> Value {
+    real_call(RealFunction::Pow, double(v), double(by))
+}
+
+/// What a function of numbers gives, or the vendor's answer where the numbers are there and
+/// the answer is no number: "no page says what a function gives past what a double or 64 bits
+/// hold" (profile, "conversion"). A number that is no number has no value.
+pub open spec fn unless_past(inputs: Seq<Value>, r: Value) -> Option<Value> {
+    if (forall|i: int| 0 <= i < inputs.len() ==> !((#[trigger] inputs[i]) is Missing)) && r
+        is Missing {
+        None
+    } else {
+        Some(r)
+    }
 }
 
 /// The second number of `math:mod` and `math:pow`: a number that the query
-/// writes, or the value of the field it names.
+/// writes, taken as the text it is, or the value of the field it names.
 pub open spec fn number_or_field(q: Asked, args: Seq<(Text, Arg)>, name: Text) -> Option<Value> {
-    match literal_of(q, args, name) {
-        Some(s) if writes_number(s) => Some(written_number(s)),
-        _ => named_value(q, args, name),
+    match argument(args, name) {
+        Some(arg) => match arg_written(arg) {
+            Some(s) if writes_number(s) => Some(Value::Str(s)),
+            _ => match field_named(q, arg) {
+                Some(at) => Some(field(q, at)),
+                None => None,
+            },
+        },
+        None => None,
     }
 }
 
@@ -127,59 +153,70 @@ pub open spec fn math_given(q: Asked, name: Text, args: Seq<(Text, Arg)>) -> Opt
     } else if name == "math:arctan2"@ {
         // "atan2 of y and x" (`math:arctan2`).
         match (named_value(q, args, "x"@), named_value(q, args, "y"@)) {
-            (Some(x), Some(y)) => Some(real_call(RealFunction::Atan2, double(y), double(x))),
+            (Some(x), Some(y)) => unless_past(
+                seq![double(y), double(x)],
+                real_call(RealFunction::Atan2, double(y), double(x)),
+            ),
             _ => None,
         }
     } else {
         match named_value(q, args, "field"@) {
             Some(v) => if name == "math:mod"@ {
                 match number_or_field(q, args, "divisor"@) {
-                    Some(by) => Some(mod_of(v, by)),
+                    Some(by) => unless_past(seq![double(v), double(by)], mod_of(v, by)),
                     None => None,
                 }
             } else if name == "math:pow"@ {
                 match number_or_field(q, args, "exponent"@) {
-                    Some(by) => Some(power(v, by)),
+                    Some(by) => unless_past(seq![double(v), double(by)], pow_of(v, by)),
                     None => None,
                 }
             } else {
-                Some(math_of(name, v))
+                unless_past(seq![double(v)], math_of(name, v))
             },
             None => None,
         }
     }
 }
 
-/// Which way a half goes: "No page says which way round() takes a number
-/// exactly half way" (profile, `round_half`). The candidates are taken in the
-/// order of the module language's `half`: away from zero, to even, up.
+/// Which way a half goes. "Positive numbers are rounded up when the decimal is .5 or
+/// greater, and negative numbers follow the \"round half away from zero\" rule" (round), but
+/// the page's table rounds -3.5 to -3: a half of a negative number is open, up or away from
+/// zero (profile, `round_half`); of a positive one both give the same.
 pub open spec fn half_of(q: Asked) -> Half {
-    let nth = (q.env.opened)(open_name("round_half"@)).nth;
-    if nth == 1 {
-        Half::Even
-    } else if nth == 2 {
-        Half::Up
-    } else {
+    if other(q, "round_half"@) {
         Half::Away
+    } else {
+        Half::Up
     }
 }
 
-/// `round()` (functions-round): `how` is `round`, `floor` or `ceil`.
+/// `round()` (functions-round): `how` is `round`, `floor` or `ceil`, of the field as a
+/// double.
 pub open spec fn round_of(q: Asked, how: Text, v: Value) -> Option<Value> {
+    let c = double(v);
     if how == "round"@ {
-        Some(round(v, half_of(q), 0))
+        unless_past(seq![c], round(c, half_of(q), 0))
     } else if how == "floor"@ {
-        Some(floor_of(v))
+        unless_past(seq![c], floor_of(c))
     } else if how == "ceil"@ {
-        Some(ceil_of(v))
+        unless_past(seq![c], ceil_of(c))
     } else {
         None
     }
 }
 
+/// The text of a parameter that is written as a literal, or what it is when left out.
+pub open spec fn written_or(args: Seq<(Text, Arg)>, name: Text, left_out: Text) -> Option<Text> {
+    match argument(args, name) {
+        None => Some(left_out),
+        Some(arg) => arg_written(arg),
+    }
+}
+
 /// The `round()` function.
 pub open spec fn round_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<Value> {
-    match (named_value(q, args, "field"@), literal_or(q, args, "how"@, "round"@)) {
+    match (named_value(q, args, "field"@), written_or(args, "how"@, "round"@)) {
         (Some(v), Some(how)) => round_of(q, how, v),
         _ => None,
     }
@@ -748,15 +785,6 @@ proof fn fact_each_math_name_says_its_function(v: Value)
     assert("math:arcsin"@[8] == 's' && "math:arccos"@[8] == 'c' && "math:arctan"@[8] == 't');
 }
 
-/// "math pow": 8 to the power 2 is 64.
-proof fn fact_a_power_of_whole_numbers()
-    ensures
-        power(Value::Int(8), Value::Int(2)) == Value::Int(64),
-{
-    reveal(vstd::arithmetic::power::pow);
-    reveal_with_fuel(vstd::arithmetic::power::pow, 3);
-}
-
 /// "a duration in milliseconds": `1m` is 60000; a space may stand before the
 /// unit.
 proof fn fact_a_minute_is_in_milliseconds()
@@ -947,9 +975,9 @@ proof fn fact_the_bits_of_1234()
 /// number is below it: `-7` by `2` is 1.
 proof fn fact_a_floored_remainder_is_not_negative()
     ensures
-        mod_of(Value::Int(-7), Value::Int(2)) == Value::Int(1),
-        mod_of(Value::Int(7), Value::Int(2)) == Value::Int(1),
-        mod_of(Value::Int(7), Value::Missing) == Value::Missing,
+        modulo(floor_of(Value::Int(-7)), floor_of(Value::Int(2)), Whole::Floor) == Value::Int(1),
+        modulo(floor_of(Value::Int(7)), floor_of(Value::Int(2)), Whole::Floor) == Value::Int(1),
+        modulo(floor_of(Value::Int(7)), floor_of(Value::Missing), Whole::Floor) == Value::Missing,
 {
     reveal_with_fuel(opentide_semantics::value::one, 2);
     assert(down(-7, 1) == -7) by (nonlinear_arith);
@@ -985,6 +1013,10 @@ proof fn fact_no_number_of_a_missing_field(q: Asked)
 {
     reveal_strlit("round");
     reveal_strlit("floor");
+    reveal_with_fuel(opentide_semantics::value::one, 2);
+    assert(number(Value::Missing) is None);
+    assert(double(Value::Missing) == Value::Missing);
+    assert(seq![Value::Missing][0] is Missing);
 }
 
 /// "geohash of no coordinates": a latitude of 91 is the vendor's answer, one of
