@@ -24,6 +24,7 @@ mod expr;
 mod fields;
 mod filter;
 mod format;
+mod given;
 mod groups;
 #[cfg(verus_keep_ghost)]
 pub mod held;
@@ -44,6 +45,7 @@ mod sequences;
 mod stats;
 mod strings;
 mod text;
+mod texts;
 mod transform;
 mod values;
 mod wide;

@@ -46,9 +46,17 @@
 //! - An `unsigned_long` column, or a column the query made one, which this file
 //!   takes for a `long`: a difference below zero is not null here
 //!   (`NumericUtils.java`). And an `unsigned_long` past a `long`, which this file
-//!   has no value for.
+//!   has no value for. `CASE` makes its later values `unsigned_long` where the
+//!   first is one: measured on 9.5.6, `CASE(c, ul, -1)` is null where `c` is
+//!   false, and this file gives -1.
 //! - An `integer` column whose type the query does not say ("`integer` has 32
 //!   bits"): past a type's range.
+//! - A `CASE` whose first value that is not null is a column whose type only the
+//!   mapping says, and a later value a whole number or another such column: where
+//!   the mapping says `double`, the engine casts the whole number to a double
+//!   (`ImplicitCasting` of `Analyzer.java`), and [`case_value`] does not know the
+//!   type. Measured on 9.5.6: `CASE(c, x, 1)` of a `double` `x` is 1.0 where `c`
+//!   is false: for a whole number.
 //! - A null part of an `AND` or `OR` that a comparison or a function of a `WHERE`
 //!   holds, which the engine drops there too (`PruneFilters.java`): for a null.
 //! - `SUBSTRING` with a negative length, which fails the whole query where a row
@@ -80,9 +88,12 @@
 //!   query writes it ([`comes_to`]). Measured on 9.5.6: `NOT ((TO_LOWER(s) ==
 //!   "A" OR false) AND NOT NOT TO_LOWER(s) == "A")` keeps no row without `s`,
 //!   and this file keeps it: for a null, under a `NOT`.
-//! - Two [`lone_in`]s of one value and one text in one query, one that the engine
-//!   computes and one it makes `==` of: [`open_in`] asks it one question for
-//!   both, for a letter that is not ASCII.
+//! - Two [`lone_in`]s of one value and one text in one query, both `IN` or
+//!   both `NOT IN` once `== true` and the like are taken away, one that the
+//!   engine computes and one it makes `==` of: [`open_in_of`] asks it one
+//!   question for both. For a character that is not ASCII, and, where the
+//!   casing does not leave the text as it is, for a null or a list: there the
+//!   `==` is `false` and the computed one null.
 //! - The sign of a zero: a `double` of the engine has `-0.0` beside `0.0`, and
 //!   this file one zero. `BUCKET(n, -5)` of -3 is `-0.0` and of 0 is `0.0`, two
 //!   groups of a `STATS` (`TO_STRING` gives `"-0.0"`), and `MV_UNION(0.0, -0.0)`
@@ -1262,58 +1273,134 @@ pub open spec fn tests_only(part: Expr, of: (Seq<Text>, Text), text: Text) -> bo
 }
 
 /// Whether a condition is an `IN` or a `NOT IN` of a casing that says one text
-/// twice or more: `TO_LOWER(s) IN ("k", "k")`. Alone, as a whole condition of a
-/// `WHERE` or a field of an `EVAL`, the engine computes it. Under `AND`, `OR` or
-/// `NOT`, at any depth, `BooleanSimplification.java` may take what stands around
-/// it away or not, and where an `OR` is left around it `CombineDisjunctions.java`
-/// makes `==` of it (`createEquals`), which `ReplaceStringCasingWithInsensitiveEquals.java`
-/// then rewrites: which of the two it is depends on rules this file does not
-/// follow one by one ([`open_in`]).
-pub open spec fn lone_in(of: Expr) -> bool {
+/// twice or more: `TO_LOWER(s) IN ("k", "k")`.
+pub open spec fn twice_in(of: Expr) -> bool {
     of.says matches Says::In(x, _, values) && is_casing(*x) && values@.len() > 1 && text_literal(
         values@[0],
     ) is Some && forall|k: int|
         0 <= k < values@.len() ==> text_literal(#[trigger] values@[k]) == text_literal(values@[0])
 }
 
-/// A [`lone_in`] under `AND`, `OR` or `NOT`. Both of its readings are allowed:
-/// the `IN` computed, or the `==` that ignores the case of ASCII. Where they give
-/// the same, this is it; where they may not, the engine is asked, by the value
-/// the casing is of and the text. They may not for a letter that is not ASCII in
-/// the value or the text (the Kelvin sign is `k` to `TO_LOWER` and no `k` to
-/// `==`), for a value that is no text, and, where the casing does not leave the
-/// text as it is, for a null or a list: the `==` is then `false` and the `IN`
-/// null. Measured on 9.5.6: `TO_LOWER(s) IN ("k", "k") AND (TO_LOWER(s) IN ("k",
-/// "k") OR c == 1)` keeps the Kelvin sign and `c == 9 OR (TO_LOWER(s) IN ("k",
-/// "k") AND true)` does not, `TO_UPPER(s) IN ("k", "k") OR c == 9` is false
-/// without `s` (cases).
+/// Whether a condition is a [`twice_in`], or one compared with `true` or `false`
+/// by `==` or `!=`, on either side: `BooleanFunctionEqualsElimination.java`
+/// makes the `IN` of `x == true` and `x != false`, and its `NOT` of `x == false`
+/// and `x != true`, after `LiteralsOnTheRight.java`. Alone, as a whole condition
+/// of a `WHERE` or a field of an `EVAL`, the engine computes it. Under `AND`,
+/// `OR` or `NOT`, at any depth, `BooleanSimplification.java` may take what
+/// stands around it away or not, and where an `OR` is left around an `IN`
+/// `CombineDisjunctions.java` makes `==` of it (`createEquals`), which
+/// `ReplaceStringCasingWithInsensitiveEquals.java` then rewrites: which of the
+/// two it is depends on rules this file does not follow one by one
+/// ([`open_in`]). Measured on 9.5.6: `c == 9 OR ((TO_LOWER(s) IN ("k", "k")) ==
+/// true)` leaves the Kelvin sign out and `(TO_LOWER(s) IN ("k", "k")) == true`
+/// keeps it (cases).
+pub open spec fn lone_in(of: Expr) -> bool {
+    twice_in(of) || match of.says {
+        Says::Compare(op, left, right) => (op is Eq || op is Ne) && ((twice_in(*left)
+            && right.says is Bool) || (twice_in(*right) && left.says is Bool)),
+        _ => false,
+    }
+}
+
+/// Whether a text has a character that is not ASCII. The `==` that ignores case
+/// folds ASCII alone, and `TO_LOWER` and `TO_UPPER` fold every cased character,
+/// also those that are no letter: Ⓐ is ⓐ to `TO_LOWER` and not to `==`
+/// (cases).
+pub open spec fn beyond_ascii(s: Text) -> bool {
+    exists|i: int| 0 <= i < s.len() && (#[trigger] s[i]) as u32 > 127
+}
+
+/// A [`twice_in`] of the casing `x` and the `values`, `NOT IN` where `is_not`,
+/// under `AND`, `OR` or `NOT`. Both of its readings are allowed: the `IN`
+/// computed, or the `==` that ignores the case of ASCII (for a `NOT IN`, `NOT`
+/// of it). Where they give the same, this is it. Where they may not, the engine
+/// is asked, by the value the casing is of and the text, a question of its own
+/// for `IN` and for `NOT IN`:
+/// - for a character that is not ASCII in the value or the text
+///   ([`beyond_ascii`]): the Kelvin sign is `k` to `TO_LOWER` and no `k` to
+///   `==`;
+/// - for a value that is no text;
+/// - where the casing does not leave the text as it is, for a null or a list:
+///   the `==` is then `false` (`ReplaceStringCasingWithInsensitiveEquals.java`
+///   makes `false` of it, and `IS NOT NULL` of its `NOT`) and the `IN` null. So
+///   both an `IN` and a `NOT IN` are `false` or null there, as the answer is
+///   null or not.
+///
+/// Measured on 9.5.6: `TO_LOWER(s) IN ("k", "k") AND (TO_LOWER(s) IN ("k", "k")
+/// OR c == 1)` keeps the Kelvin sign and `c == 9 OR (TO_LOWER(s) IN ("k", "k")
+/// AND true)` does not; `TO_LOWER(s) IN ("ⓐ", "ⓐ") AND true` keeps Ⓐ and `…
+/// OR c == 9` does not; without `s`, `TO_UPPER(s) IN ("k", "k") OR c == 9` is
+/// false and `TO_UPPER(s) NOT IN ("k", "k") OR c == 9` null (cases).
+pub open spec fn open_in_of(q: Asked, x: Expr, is_not: bool, values: Seq<Expr>) -> Truth
+    decreases x, 5nat, 0nat,
+{
+    let text = text_literal(values[0])->0;
+    let v = one(uncased(q, x));
+    let asked = as_truth(
+        boxed(
+            q,
+            if is_not {
+                "NOT IN in any case"@
+            } else {
+                "IN in any case"@
+            },
+            seq![v, Value::Str(text)],
+        ),
+    );
+    if !unchanged(q, x, text) {
+        match v {
+            Value::Str(_) => negate_if(is_not, Truth::False),
+            _ => match asked {
+                Truth::Unknown => Truth::Unknown,
+                _ => Truth::False,
+            },
+        }
+    } else {
+        match v {
+            Value::Missing | Value::List(_) => Truth::Unknown,
+            Value::Str(w) => if beyond_ascii(w) || beyond_ascii(text) {
+                asked
+            } else {
+                negate_if(is_not, said(fold(Case::Ascii, w) == fold(Case::Ascii, text)))
+            },
+            _ => asked,
+        }
+    }
+}
+
+/// A [`lone_in`] under `AND`, `OR` or `NOT` ([`open_in_of`]): one compared with
+/// `true` or `false` is the `IN` or its `NOT`, as
+/// `BooleanFunctionEqualsElimination.java` writes it.
 pub open spec fn open_in(q: Asked, of: Expr) -> Truth
     decreases of, 0nat, 0nat,
 {
     match of.says {
-        Says::In(x, is_not, values) => if lone_in(of) {
-            let text = text_literal(values@[0])->0;
-            let v = one(uncased(q, *x));
-            let asked = as_truth(boxed(q, "IN in any case"@, seq![v, Value::Str(text)]));
-            negate_if(
-                is_not,
-                if !unchanged(q, *x, text) {
-                    match v {
-                        Value::Str(_) => Truth::False,
-                        _ => asked,
-                    }
-                } else {
-                    match v {
-                        Value::Missing | Value::List(_) => Truth::Unknown,
-                        Value::Str(w) => if foreign(w) || foreign(text) {
-                            asked
-                        } else {
-                            said(fold(Case::Ascii, w) == fold(Case::Ascii, text))
-                        },
-                        _ => asked,
-                    }
-                },
-            )
+        Says::In(x, is_not, values) => if twice_in(of) {
+            open_in_of(q, *x, is_not, values@)
+        } else {
+            Truth::Unknown
+        },
+        Says::Compare(op, left, right) => if (op is Eq || op is Ne) && twice_in(*left)
+            && right.says is Bool {
+            match (left.says, right.says) {
+                (Says::In(x, is_not, values), Says::Bool(b)) => open_in_of(
+                    q,
+                    *x,
+                    is_not != ((op is Eq) != b),
+                    values@,
+                ),
+                _ => Truth::Unknown,
+            }
+        } else if (op is Eq || op is Ne) && twice_in(*right) && left.says is Bool {
+            match (right.says, left.says) {
+                (Says::In(x, is_not, values), Says::Bool(b)) => open_in_of(
+                    q,
+                    *x,
+                    is_not != ((op is Eq) != b),
+                    values@,
+                ),
+                _ => Truth::Unknown,
+            }
         } else {
             Truth::Unknown
         },
@@ -2781,8 +2868,8 @@ pub open spec fn date_trunc(q: Asked, c: Call, args: Seq<Value>) -> Value {
     trunc_or_box(q, c, span, args[1], args)
 }
 
-/// A number as the double nearest to it.
-pub open spec fn as_double(v: Value) -> Value {
+/// A number as the double nearest to it, a fraction too.
+pub open spec fn nearest_double(v: Value) -> Value {
     let (n, d) = fraction(v);
     real_value(n, d)
 }
@@ -2795,8 +2882,8 @@ pub open spec fn as_double(v: Value) -> Value {
 /// quotient, and by 0 null (measured on 9.5.6). A zero has no sign here, where
 /// the engine gives -0.0 for a negative product ("What this leaves out").
 pub open spec fn bucket_of(v: Value, w: Value) -> Value {
-    let width = as_double(w);
-    match divide(as_double(v), width, Quotient::Real) {
+    let width = nearest_double(w);
+    match divide(nearest_double(v), width, Quotient::Real) {
         Value::Real(r) => {
             let (n, d) = fraction(Value::Real(r));
             arithmetic(Operation::Multiply, real_value(down(n, d), 1), width)
@@ -3526,7 +3613,8 @@ pub open spec fn chain_value(q: Asked, of: Expr, n: nat) -> Value
 }
 
 /// `CASE` from the argument at `i` on: "the value of the first condition that is
-/// true ... The last argument alone is the `else`."
+/// true ... The last argument alone is the `else`." The value is in the type of
+/// the `CASE` ([`case_value`]).
 pub open spec fn case_from(q: Asked, of: Expr, i: nat) -> Value
     decreases
             of,
@@ -3540,13 +3628,44 @@ pub open spec fn case_from(q: Asked, of: Expr, i: nat) -> Value
         Says::Call(c) => if i >= c.args@.len() {
             Value::Missing
         } else if i == c.args@.len() - 1 {
-            value(q, c.args@[i as int])
+            case_value(type_of(q.cols, of), value(q, c.args@[i as int]))
         } else if as_truth(value(q, c.args@[i as int])) is True {
-            value(q, c.args@[i as int + 1])
+            case_value(type_of(q.cols, of), value(q, c.args@[i as int + 1]))
         } else {
             case_from(q, of, i + 2)
         },
         _ => Value::Missing,
+    }
+}
+
+/// A value of `CASE` whose type is `ty`, the type of its first value that is not
+/// null ([`call_of`]). "If the inputs ... are mixed numeric types, cast the rest
+/// of the numeric field or value to the first numeric data type if applicable,
+/// the same applies to Case" (`ImplicitCasting` of `Analyzer.java`): under a
+/// `double` a whole number is the double nearest to it, each one of a list
+/// (`ToDouble`). Under a `long` an `integer` is the same number. Elasticsearch
+/// refuses a later value of a wider type, and any two other types that differ
+/// (`resolveValueType` of `Case.java`; `keyword` and `text` are one). Measured on
+/// 9.5.6: `CASE(c, 1.5, 1)` is 1.0 where `c` is false, and its text "1.0";
+/// `CASE(c, 1.5, n)` of 9007199254740993 is 9007199254740992.0 and of `[1, 2]`
+/// `[1.0, 2.0]`; `CASE(c, 2147483648, 1)` is 1; `CASE(c, 1, 2147483648)` and
+/// `CASE(c, 1, 2.5)` are refused.
+pub open spec fn case_value(ty: Ty, v: Value) -> Value {
+    if ty is Double {
+        match v {
+            Value::List(items) => Value::List(items.map_values(|x: Value| as_double(x))),
+            _ => as_double(v),
+        }
+    } else {
+        v
+    }
+}
+
+/// A whole number as the double nearest to it, and any other value as it is.
+pub open spec fn as_double(v: Value) -> Value {
+    match v {
+        Value::Int(n) => opentide_semantics::number::real_value(n, 1),
+        _ => v,
     }
 }
 
@@ -4278,9 +4397,12 @@ pub proof fn lemma_case_step(q: Asked, of: Expr, args: Seq<Expr>, i: nat)
         of.says matches Says::Call(c) && c.args@ == args,
     ensures
         i >= args.len() ==> case_from(q, of, i) is Missing,
-        i + 1 == args.len() ==> case_from(q, of, i) == value(q, args[i as int]),
+        i + 1 == args.len() ==> case_from(q, of, i) == case_value(
+            type_of(q.cols, of),
+            value(q, args[i as int]),
+        ),
         i + 1 < args.len() ==> case_from(q, of, i) == if holds(q, args[i as int]) is True {
-            value(q, args[i as int + 1])
+            case_value(type_of(q.cols, of), value(q, args[i as int + 1]))
         } else {
             case_from(q, of, i + 2)
         },
