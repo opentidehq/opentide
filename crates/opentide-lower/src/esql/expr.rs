@@ -838,6 +838,10 @@ impl Lower<'_> {
     /// A list the query writes out, `[1, -2]`: a constant of its items. The
     /// grammar takes numbers, truth values or texts in one, and no other part
     /// ([`agrees_array`]); a list that has another is asked of the engine.
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "the contract is of the value in a state")
+    )]
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         requires
@@ -850,12 +854,18 @@ impl Lower<'_> {
     fn array(&self, expr: &Expr, parts: &[(bool, Expr)], stands: Stands) -> Val {
         // A list of one is that value where it is read as a condition
         // (`WHERE [true]`), so a list of one truth value is that truth value.
-        if parts.len() == 1 && !parts[0].0 {
-            if let Says::Bool(of) = &parts[0].1.says {
-                let r = constant(Constant::Bool(*of), Ty::Bool);
-                proof! { lemma_array_alone(*self, r, *expr, stands); }
-                return r;
+        let truth = if parts.len() == 1 && !parts[0].0 {
+            match &parts[0].1.says {
+                Says::Bool(of) => Some(*of),
+                _ => None,
             }
+        } else {
+            None
+        };
+        if let Some(of) = truth {
+            let r = constant(Constant::Bool(of), Ty::Bool);
+            proof! { lemma_array_alone(*self, r, *expr, stands); }
+            return r;
         }
         let mut items: Vec<Json> = Vec::with_capacity(parts.len());
         let mut ty = Ty::Unknown;
