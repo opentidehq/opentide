@@ -23,9 +23,16 @@ use super::condition_proof::{
 };
 use super::expr::{Lower, Stands, constant, pure};
 #[cfg(verus_keep_ghost)]
-use super::fits::{compare_of, covered, fits, keeps, proved, steady, truth_of, written_only};
+use super::fits::{
+    compare_of, covered, fits, gives_constant, keeps, proved, steady, truth_of, written_only,
+};
 #[cfg(verus_keep_ghost)]
 use super::fits::{said_of, steady_under};
+#[cfg(verus_keep_ghost)]
+use super::like_proof::{
+    asks_a_value, each_ascii, every_of, in_the_case_of, lemma_filter_push, lemma_plain_push,
+    lemma_stars_push, plain_text, regex_all, special, stars_only, views,
+};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
 use super::same::same;
@@ -50,7 +57,7 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Value;
+use opentide_semantics::value::{Text, Value};
 use vstd::prelude::*;
 
 /// Why what `TO_LOWER` or `TO_UPPER` reads is left out.
@@ -608,14 +615,26 @@ impl Lower<'_> {
 
 /// The one text that each of some patterns is, where each is that same text of
 /// itself.
-// unproved(pending #5242)
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        (r is Some) == (patterns@.len() > 0 && plain_text(patterns@[0]@, regex)
+            && forall|i: int| 0 <= i < patterns@.len() ==> (#[trigger] patterns@[i])@ == patterns@[0]@),
+        r matches Some(t) ==> t@ == patterns@[0]@,
+)]
 fn one_plain(patterns: &[String], regex: bool) -> Option<String> {
-    if patterns.is_empty() || !is_plain(&patterns[0], regex) {
+    if patterns.is_empty() || !is_plain(patterns[0].as_str(), regex) {
         return None;
     }
     let mut i = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            1 <= i <= patterns@.len(),
+            forall|j: int| 0 <= j < i ==> (#[trigger] patterns@[j])@ == patterns@[0]@,
+        decreases patterns@.len() - i,
+    ))]
     while i < patterns.len() {
-        if patterns[i] != patterns[0] {
+        if patterns[i].as_str() != patterns[0].as_str() {
             return None;
         }
         i += 1;
@@ -624,25 +643,59 @@ fn one_plain(patterns: &[String], regex: bool) -> Option<String> {
 }
 
 /// The patterns that are in the case that the call puts a text in.
-// unproved(pending #5242)
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        views(r@) == in_the_case_of(views(patterns@), lower),
+)]
 fn in_the_case(patterns: &[String], lower: bool) -> Vec<String> {
     let mut kept = Vec::new();
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= patterns@.len(),
+            views(kept@) == in_the_case_of(views(patterns@.take(i as int)), lower),
+        decreases patterns@.len() - i,
+    ))]
     while i < patterns.len() {
-        if in_case(&patterns[i], lower) {
+        proof_decl! { let ghost old_kept = kept@; }
+        if in_case(patterns[i].as_str(), lower) {
             kept.push(patterns[i].clone());
+        }
+        proof! {
+            let n = i as int;
+            let before = views(patterns@.take(n));
+            assert(patterns@.take(n + 1) =~= patterns@.take(n).push(patterns@[n]));
+            assert(views(patterns@.take(n + 1)) =~= before.push(patterns@[n]@));
+            lemma_filter_push(before, patterns@[n]@, |p: Text| in_case_of(p, lower));
+            if in_case_of(patterns@[n]@, lower) {
+                assert(views(kept@) =~= views(old_kept).push(patterns@[n]@));
+            } else {
+                assert(kept@ == old_kept);
+            }
         }
         i += 1;
     }
+    proof! { assert(patterns@.take(patterns@.len() as int) =~= patterns@); }
     kept
 }
 
 /// Whether every pattern is of ASCII alone.
-// unproved(pending #5242)
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == each_ascii(patterns@, patterns@.len() as int),
+)]
 fn all_ascii(patterns: &[String]) -> bool {
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= patterns@.len(),
+            each_ascii(patterns@, i as int),
+        decreases patterns@.len() - i,
+    ))]
     while i < patterns.len() {
-        if !patterns[i].is_ascii() {
+        if !ascii_only(patterns[i].as_str()) {
             return false;
         }
         i += 1;
@@ -651,10 +704,30 @@ fn all_ascii(patterns: &[String]) -> bool {
 }
 
 /// Each pattern as a constant.
-// unproved(pending #5242)
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r@.len() == patterns@.len(),
+        forall|i: int| 0 <= i < patterns@.len() ==> gives_constant(
+            #[trigger] r@[i],
+            Constant::Text(patterns@[i]),
+            Ty::Text,
+        ),
+)]
 fn texts(patterns: &[String]) -> Vec<Val> {
     let mut values = Vec::new();
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= patterns@.len(),
+            values@.len() == i,
+            forall|j: int| 0 <= j < i ==> gives_constant(
+                #[trigger] values@[j],
+                Constant::Text(patterns@[j]),
+                Ty::Text,
+            ),
+        decreases patterns@.len() - i,
+    ))]
     while i < patterns.len() {
         values.push(constant(Constant::Text(patterns[i].clone()), Ty::Text));
         i += 1;
@@ -688,20 +761,32 @@ fn glob_ignoring_case(patterns: Vec<String>, alone: bool) -> Option<(Op, Vec<Str
 
 /// Whether one of some patterns asks only for a value; `None` where nobody
 /// reads that of a regular expression.
-// unproved(pending #5242)
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == every_of(views(patterns@), regex, patterns@.len()),
+)]
 fn every_text(patterns: &[String], regex: bool) -> Option<bool> {
     let mut every = Some(false);
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= patterns@.len(),
+            every == every_of(views(patterns@), regex, i as nat),
+        decreases patterns@.len() - i,
+    ))]
     while i < patterns.len() {
         let one = if regex {
-            every_of_regex(&patterns[i])
+            every_of_regex(patterns[i].as_str())
         } else {
-            Some(any_text(&patterns[i]))
+            Some(any_text(patterns[i].as_str()))
         };
-        every = match (every, one) {
-            (Some(true), _) | (_, Some(true)) => Some(true),
-            (Some(false), Some(false)) => Some(false),
-            _ => None,
+        every = if every == Some(true) || one == Some(true) {
+            Some(true)
+        } else if every == Some(false) && one == Some(false) {
+            Some(false)
+        } else {
+            None
         };
         i += 1;
     }
@@ -709,30 +794,59 @@ fn every_text(patterns: &[String], regex: bool) -> Option<bool> {
 }
 
 /// Whether a regular expression matches every text, where that is read.
+// unproved(library): `opentide_lucene` builds the automaton and walks it
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == regex_all(pattern@),
+)]
 fn every_of_regex(pattern: &str) -> Option<bool> {
     opentide_lucene::regexp::matches_everything(pattern)
 }
 
 /// Whether `LIKE` of this pattern asks only for a value.
-// unproved(pending #5242)
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == stars_only(pattern@),
+)]
 fn any_text(pattern: &str) -> bool {
-    let bytes = pattern.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] != b'*' {
-            return false;
+    let mut stars = true;
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == pattern@,
+            stars == (forall|i: int| 0 <= i < iter.index() ==> (#[trigger] pattern@[i]) == '*'),
+    ))]
+    for c in pattern.chars() {
+        if c != '*' {
+            stars = false;
         }
-        i += 1;
+        proof! {
+            let n = iter.index() as int;
+            assert(pattern@.take(n + 1) =~= pattern@.take(n).push(c));
+            lemma_stars_push(pattern@.take(n), c);
+            assert forall|i: int| 0 <= i < n implies pattern@.take(n)[i] == pattern@[i] by {}
+        }
     }
-    !bytes.is_empty()
+    stars && !pattern.is_empty()
 }
 
 /// Whether no pattern is in the case that the call puts a text in.
-// unproved(pending #5242)
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == forall|i: int| 0 <= i < patterns@.len() ==> !in_case_of((#[trigger] patterns@[i])@, lower),
+)]
 fn all_in_other_case(patterns: &[String], lower: bool) -> bool {
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= patterns@.len(),
+            forall|j: int| 0 <= j < i ==> !in_case_of((#[trigger] patterns@[j])@, lower),
+        decreases patterns@.len() - i,
+    ))]
     while i < patterns.len() {
-        if in_case(&patterns[i], lower) {
+        if in_case(patterns[i].as_str(), lower) {
             return false;
         }
         i += 1;
@@ -741,15 +855,61 @@ fn all_in_other_case(patterns: &[String], lower: bool) -> bool {
 }
 
 /// Whether a pattern is a text of itself: no character of it has a meaning.
-// unproved(pending #5242)
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == plain_text(pattern@, regex),
+)]
 pub(super) fn is_plain(pattern: &str, regex: bool) -> bool {
+    let mut plain = true;
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == pattern@,
+            plain == plain_text(pattern@.take(iter.index() as int), regex),
+    ))]
+    for c in pattern.chars() {
+        if is_special(c, regex) {
+            plain = false;
+        }
+        proof! {
+            let n = iter.index() as int;
+            assert(pattern@.take(n + 1) =~= pattern@.take(n).push(c));
+            lemma_plain_push(pattern@.take(n), c, regex);
+        }
+    }
+    proof! { assert(pattern@.take(pattern@.len() as int) =~= pattern@); }
+    plain
+}
+
+/// Whether a character of a pattern has a meaning.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == special(c, regex),
+)]
+fn is_special(c: char, regex: bool) -> bool {
     if regex {
-        !pattern.contains([
-            '.', '?', '+', '*', '|', '{', '}', '[', ']', '(', ')', '"', '\\', '#', '@', '&', '<',
-            '>', '~',
-        ])
+        c == '.'
+            || c == '?'
+            || c == '+'
+            || c == '*'
+            || c == '|'
+            || c == '{'
+            || c == '}'
+            || c == '['
+            || c == ']'
+            || c == '('
+            || c == ')'
+            || c == '"'
+            || c == '\\'
+            || c == '#'
+            || c == '@'
+            || c == '&'
+            || c == '<'
+            || c == '>'
+            || c == '~'
     } else {
-        !pattern.contains(['*', '?', '\\'])
+        c == '*' || c == '?' || c == '\\'
     }
 }
 
