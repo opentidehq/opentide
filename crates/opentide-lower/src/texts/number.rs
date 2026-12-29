@@ -9,11 +9,18 @@ use opentide_semantics::address::place;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::{is_finite, ten_to};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::text::decimal;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{
     digits_value, is_exponent, is_number, leading, read_number as formal_read, unsigned,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, scaled, two_to};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::written::lemma_decimal;
+
+#[cfg(verus_keep_ghost)]
+use crate::lucene::meaning::digits_in;
 
 #[cfg(verus_keep_ghost)]
 use vstd::float::FloatBitsProperties;
@@ -519,12 +526,82 @@ pub(crate) fn cut(text: &str) -> Cutting {
     }
 }
 
+/// Whether the double of some bits is past 2 to the 53rd, on either side of 0.
+#[verus_spec(r =>
+    ensures
+        r == (scaled(bits) > 0x20_0000_0000_0000 * two_to(1074) || scaled(bits) < -(0x20_0000_0000_0000 * two_to(1074))),
+)]
+pub(crate) fn past_whole(bits: u64) -> bool {
+    let size = bits & 0x7fff_ffff_ffff_ffff;
+    proof! {
+        assert(bits & 0x7fff_ffff_ffff_ffff == bits % 0x8000_0000_0000_0000) by (bit_vector);
+        assert(two_to(52) == 0x10_0000_0000_0000 && two_to(63) == 0x8000_0000_0000_0000) by (compute_only);
+        assert(two_to(1) == 2 && two_to(2) == 4) by (compute_only);
+        let power = (bits as nat / two_to(52) % 2048) as nat;
+        let digits = bits as nat % two_to(52);
+        assert(power == size / 0x10_0000_0000_0000 && digits == size % 0x10_0000_0000_0000) by {
+            assert(bits / 0x10_0000_0000_0000 % 2048 == (bits % 0x8000_0000_0000_0000) / 0x10_0000_0000_0000) by (bit_vector);
+            assert(bits % 0x10_0000_0000_0000 == (bits % 0x8000_0000_0000_0000) % 0x10_0000_0000_0000) by (bit_vector);
+        }
+        let unit = two_to(1074) as int;
+        lemma_two_to_grows(0, 1074);
+        let end = 0x20_0000_0000_0000 * unit;
+        let magnitude: int = if power == 0 {
+            digits as int
+        } else {
+            ((two_to(52) + digits) * two_to((power - 1) as nat)) as int
+        };
+        assert(scaled(bits) == magnitude || scaled(bits) == -magnitude);
+        if power == 0 {
+            assert(magnitude <= end) by (nonlinear_arith)
+                requires
+                    magnitude == digits,
+                    digits < 0x10_0000_0000_0000,
+                    end == 0x20_0000_0000_0000 * unit,
+                    unit >= 1,
+            ;
+        } else if power <= 1075 {
+            lemma_two_to_grows((power - 1) as nat, 1074);
+            let p = two_to((power - 1) as nat) as int;
+            assert(magnitude <= end) by (nonlinear_arith)
+                requires
+                    magnitude == (0x10_0000_0000_0000 + digits) * p,
+                    digits < 0x10_0000_0000_0000,
+                    0 <= p <= unit,
+                    end == 0x20_0000_0000_0000 * unit,
+            ;
+        } else if power == 1076 {
+            lemma_two_to(1074, 1);
+            assert(magnitude > end <==> digits > 0) by (nonlinear_arith)
+                requires
+                    magnitude == (0x10_0000_0000_0000 + digits) * (unit * 2),
+                    digits >= 0,
+                    end == 0x20_0000_0000_0000 * unit,
+                    unit >= 1,
+            ;
+        } else {
+            lemma_two_to(1074, 2);
+            lemma_two_to_grows(1076, (power - 1) as nat);
+            let p = two_to((power - 1) as nat) as int;
+            assert(magnitude > end) by (nonlinear_arith)
+                requires
+                    magnitude == (0x10_0000_0000_0000 + digits) * p,
+                    digits >= 0,
+                    p >= unit * 4,
+                    end == 0x20_0000_0000_0000 * unit,
+                    unit >= 1,
+            ;
+        }
+    }
+    size > 0x4340_0000_0000_0000
+}
+
 /// Whether the double of some bits has no fraction.
 #[verus_spec(r =>
     ensures
         r == (scaled(bits) % (two_to(1074) as int) == 0),
 )]
-fn no_fraction(bits: u64) -> bool {
+pub(crate) fn no_fraction(bits: u64) -> bool {
     proof! {
         assert(two_to(52) == 0x10_0000_0000_0000) by (compute);
         assert((bits >> 52) & 0x7ff == (bits / 0x10_0000_0000_0000) % 2048) by (bit_vector);
@@ -759,6 +836,61 @@ pub closed spec fn past_all(text: Text) -> bool {
         } else {
             digits_value(digits) >= first * ten_to((-shift) as nat)
         }
+    }
+}
+
+/// No empty text is a number past 64 bits.
+pub proof fn lemma_past_is_written(text: Text)
+    requires
+        past_all(text),
+    ensures
+        text.len() > 0,
+{
+}
+
+/// The digits of a whole number past 64 signed bits are a number past 64 bits, of
+/// more than six digits.
+pub proof fn lemma_past_bits_is_past(n: nat)
+    requires
+        n > i64::MAX,
+    ensures
+        past_all(decimal(n)),
+        digits_in(decimal(n)) > 6,
+{
+    let text = decimal(n);
+    lemma_decimal(n);
+    lemma_all_digits(text);
+    reveal_with_fuel(decimal, 7);
+    assert(text.len() > 6);
+    assert(unsigned(text) == text);
+    assert(text.skip(text.len() as int) =~= Seq::empty());
+    assert(text.take(text.len() as int) =~= text);
+    assert(ten_to(0) == 1);
+    assert(digits_value(text) * ten_to(0) == n);
+}
+
+/// A text of digits leads with all of them, and has that many.
+proof fn lemma_all_digits(text: Text)
+    requires
+        forall|i: int| 0 <= i < text.len() ==> '0' <= #[trigger] text[i] && text[i] <= '9',
+    ensures
+        leading(text) == text.len(),
+        digits_in(text) == text.len(),
+    decreases text.len(),
+{
+    if text.len() > 0 {
+        let (rest, first) = (text.skip(1), text.drop_last());
+        assert forall|i: int| 0 <= i < rest.len() implies '0' <= #[trigger] rest[i] && rest[i]
+            <= '9' by {
+            assert(rest[i] == text[i + 1]);
+        }
+        assert forall|i: int| 0 <= i < first.len() implies '0' <= #[trigger] first[i] && first[i]
+            <= '9' by {
+            assert(first[i] == text[i]);
+        }
+        lemma_all_digits(rest);
+        lemma_all_digits(first);
+        assert(text.last() == text[text.len() - 1]);
     }
 }
 

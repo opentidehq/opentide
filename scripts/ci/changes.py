@@ -478,7 +478,9 @@ def split_shards(crate: str, weights: Mapping[str, float]) -> list[dict[str, str
 
 
 #: The proofs run in the fewest jobs (ci.yml's `verify`), up to PROOF_SHARDS, that each take about
-#: PROOF_TARGET_SECONDS, or little more than the slowest crate where that one takes longer.
+#: PROOF_TARGET_SECONDS, or what the slowest crate takes where that one takes longer: such a crate
+#: is a job of its own, and takes no other crate that would make that job longer than it. The
+#: number of jobs is this plan's alone: ci.yml's matrix reads `proof_names`.
 PROOF_SHARDS = 5
 PROOF_TARGET_SECONDS = 300.0
 #: Each verified crate's proving time on CI's runner. One the file does not name yet takes
@@ -501,7 +503,7 @@ def proof_shards(crates: Iterable[str]) -> list[list[str]]:
     """The verified *crates* in as many shards as the target asks for, each in xtask/verus.toml's
     order: slowest first, each into the shard that is then done first."""
     seconds = {c: PROOF_SECONDS.get(c, DEFAULT_PROOF_SECONDS) for c in crates}
-    target = max([PROOF_TARGET_SECONDS, *(1.1 * s for s in seconds.values())])
+    target = max([PROOF_TARGET_SECONDS, *seconds.values()])
     shards: list[list[str]] = []
     for count in range(1, min(PROOF_SHARDS, len(seconds)) + 1):
         shards = [[] for _ in range(count)]

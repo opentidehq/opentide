@@ -29,6 +29,8 @@ mod asked;
 mod compare;
 mod constant;
 mod exception;
+#[cfg(verus_keep_ghost)]
+pub(crate) mod excluded;
 mod field;
 mod host;
 #[cfg(verus_keep_ghost)]

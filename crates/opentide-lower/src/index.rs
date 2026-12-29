@@ -351,7 +351,7 @@ fn beside_time(of: &Term, op: Op, at: i64) -> Predicate {
         plainly(r.formal()),
         forall|w: World, here: Scope, i: nat, x: Value| #[trigger] worth(w, r, here.element(i, "t"@, x), x),
 )]
-fn element() -> Term {
+pub(crate) fn element() -> Term {
     let r = Term::element("t");
     proof! {
         assert forall|w: World, here: Scope, i: nat, x: Value| #[trigger] worth(w, r, here.element(i, "t"@, x), x) by {
@@ -369,7 +369,7 @@ fn element() -> Term {
         forall|w: World, at: Scope, v: Value, is: spec_fn(Value) -> bool|
             worth(w, *of, at, v) && #[trigger] each_is(w, each, at, v, is) ==> true_when(w, r, at, some_value(v, is)),
 )]
-fn some_is(of: &Term, each: Predicate) -> Predicate {
+pub(crate) fn some_is(of: &Term, each: Predicate) -> Predicate {
     let own = of.again();
     let some = Predicate::some(own, "t", each);
     let r = Predicate::settle(some);
