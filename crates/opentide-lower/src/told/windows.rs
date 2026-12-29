@@ -13,7 +13,7 @@
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::aggregate::{AggregateOf, Item, aggregate, items_of, own_scope};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Site, Table, is_order, picked, shuffled};
+use opentide_semantics::env::{Site, Table, both, is_order, picked, shuffled};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::equation::{expand_is, union_is, window_is};
 #[cfg(verus_keep_ghost)]
@@ -68,10 +68,13 @@ pub proof fn lemma_union_tells(w: World, p: means::Plan, at: Scope)
                 0 <= i < inputs.len() ==> (#[trigger] input_table(w, inputs, at, i)) is Ok)
                 ==> table(w, p, at) == Ok::<Table, Stop>(input_tables(w, inputs, at).flatten())
             &&& forall|i: int|
-                0 <= i < inputs.len() && (#[trigger] input_table(w, inputs, at, i)) is Err
-                    && !(input_table(w, inputs, at, i)->Err_0 is Row) && (forall|j: int|
-                    0 <= j < i ==> (#[trigger] input_table(w, inputs, at, j)) is Ok)
-                    ==> table(w, p, at) == Err::<Table, Stop>(input_table(w, inputs, at, i)->Err_0)
+                0 <= i < inputs.len() && (#[trigger] input_table(w, inputs, at, i)) is Err && !(
+                input_table(w, inputs, at, i)->Err_0 is Row) && (forall|j: int|
+                    0 <= j < i ==> (#[trigger] input_table(w, inputs, at, j)) is Ok) ==> table(
+                    w,
+                    p,
+                    at,
+                ) == Err::<Table, Stop>(input_table(w, inputs, at, i)->Err_0)
         },
 {
     union_is(w, p, at);
@@ -134,18 +137,30 @@ pub proof fn lemma_union_two(w: World, p: means::Plan, at: Scope)
     requires
         p matches means::Plan::Union { inputs, tag } && tag is None && inputs.len() == 2,
     ensures
-        p matches means::Plan::Union { inputs, .. } && table(w, p, at) == match (
+        p matches means::Plan::Union { inputs, .. } && table(w, p, at) == match both(
             table(w, inputs[0], at.part(0)),
             table(w, inputs[1], at.part(1)),
         ) {
-            (Err(stop), _) => Err(stop),
-            (_, Err(stop)) => Err(stop),
-            (Ok(first), Ok(second)) => Ok::<Table, Stop>(first + second),
+            Err(stop) => Err(stop),
+            Ok((first, second)) => Ok::<Table, Stop>(first + second),
         },
 {
     lemma_union_tells(w, p, at);
+    union_is(w, p, at);
     if let means::Plan::Union { inputs, tag } = p {
         let (a, b) = (input_table(w, inputs, at, 0), input_table(w, inputs, at, 1));
+        let n = inputs.len();
+        let f = |i: int|
+            if 0 <= i < inputs.len() {
+                table(w, inputs[i], at.part(i as nat))
+            } else {
+                Ok(Seq::empty())
+            };
+        assert(tables(w, inputs, at) == each(n, f)) by {
+            reveal(opentide_semantics::meaning::tables);
+        }
+        reveal_with_fuel(each, 3);
+        assert(f(0) == a && f(1) == b);
         if a is Ok && b is Ok {
             assert forall|i: int| 0 <= i < inputs.len() implies (#[trigger] input_table(
                 w,
@@ -162,10 +177,6 @@ pub proof fn lemma_union_two(w: World, p: means::Plan, at: Scope)
             Seq::<Table>::empty().push(x).lemma_flatten_push(y);
             assert(Seq::<Table>::empty().flatten() =~= Seq::<Tuple>::empty());
             assert(found.flatten() =~= x + y);
-        } else if a is Err {
-            assert(input_table(w, inputs, at, 0) is Err);
-        } else {
-            assert(input_table(w, inputs, at, 1) is Err);
         }
     }
 }
@@ -569,11 +580,7 @@ pub open spec fn in_span(
     high: Option<Value>,
     edges: Edges,
 ) -> bool {
-    distance(here, there) matches Some(away) && (low matches Some(limit) ==> against(
-        away,
-        limit,
-    ) is After || (against(away, limit) is Tied && first_in(edges))) && (high matches Some(limit)
-        ==> against(away, limit) is Before || (against(away, limit) is Tied && last_in(edges)))
+    opentide_semantics::nodes::near_by(here, there, low, high, edges)
 }
 
 /// The rows of the frame of the row at place `i` of a part, as they stand in the part.
@@ -1720,7 +1727,23 @@ proof fn lemma_made_row(
         let a = aggs[k];
         assert(made[k] == opentide_semantics::meaning::agg(w, a));
         assert(made[k].agg == a);
-        lemma_windowed(w, aggs, k, frame, ways, rows, turn, i, at, here, read, meets, span, good);
+        lemma_windowed(
+            w,
+            aggs,
+            k,
+            frame,
+            ways,
+            rows,
+            turn,
+            i,
+            at,
+            here,
+            top.part(1).site,
+            read,
+            meets,
+            span,
+            good,
+        );
     }
     lemma_each(n, f);
     let said = each(n, f)->Ok_0;
@@ -1767,6 +1790,7 @@ proof fn lemma_windowed(
     i: int,
     at: Scope,
     here: Scope,
+    site: Site,
     read: Seq<Option<spec_fn(Record) -> Value>>,
     meets: Seq<Option<spec_fn(Record) -> bool>>,
     span: spec_fn(Record) -> Value,
@@ -1790,7 +1814,7 @@ proof fn lemma_windowed(
             rows,
             turn,
             i,
-            at.part(1).site,
+            site,
             here,
         ) matches Ok(v) && is_said_at(
             w.env,
@@ -1825,10 +1849,32 @@ proof fn lemma_windowed(
     match a.agg {
         means::Agg::RowNumber => {},
         means::Agg::Lag(n) => {
-            lemma_value_in(w, a, rows, turn, i - n, here, read[k]->Some_0, good);
+            let own = own_scope(a, here.part(1));
+            assert forall|there: Scope|
+                #![trigger within(there, own)]
+                within(there, own) && good(there.row) implies a.of matches Some(x) ==> gives(
+                w,
+                x,
+                there,
+                (read[k]->Some_0)(there.row),
+            ) by {
+                assert(within(there, here));
+            }
+            lemma_value_in(w, a, rows, turn, i - n, own, read[k]->Some_0, good);
         },
         means::Agg::Lead(n) => {
-            lemma_value_in(w, a, rows, turn, i + n, here, read[k]->Some_0, good);
+            let own = own_scope(a, here.part(1));
+            assert forall|there: Scope|
+                #![trigger within(there, own)]
+                within(there, own) && good(there.row) implies a.of matches Some(x) ==> gives(
+                w,
+                x,
+                there,
+                (read[k]->Some_0)(there.row),
+            ) by {
+                assert(within(there, here));
+            }
+            lemma_value_in(w, a, rows, turn, i + n, own, read[k]->Some_0, good);
         },
         _ => {
             assert(within(here.part(0), at));
@@ -1854,17 +1900,7 @@ proof fn lemma_windowed(
             } by {
                 assert(within(there, here));
             }
-            lemma_aggregate_over(
-                w,
-                a,
-                rows,
-                framed,
-                at.part(1).site,
-                here.part(1),
-                read[k],
-                meets[k],
-                good,
-            );
+            lemma_aggregate_over(w, a, rows, framed, site, here.part(1), read[k], meets[k], good);
         },
     }
 }
@@ -1972,6 +2008,7 @@ proof fn lemma_near(part: Seq<int>, from: Option<int>, to: Option<int>, i: int)
     }
 }
 
+// algebra: replace with algebra::seqs::lemma_filter_has, PR 4, once it is in (the plan's statement, a copy here)
 /// And those that something keeps of them.
 proof fn lemma_filtered_rows(some: Seq<int>, part: Seq<int>, keeps: spec_fn(int) -> bool)
     requires
@@ -2012,6 +2049,7 @@ proof fn lemma_filtered_rows(some: Seq<int>, part: Seq<int>, keeps: spec_fn(int)
     }
 }
 
+// algebra: replace with algebra::seqs::lemma_each_row_kept, PR 4, once it is in (the plan's statement, a copy here)
 /// Where each number below `n` gives its item or nothing, the rows are the items
 /// that are kept.
 proof fn lemma_each_kept(
@@ -2132,34 +2170,13 @@ proof fn lemma_framed(
             let f = |k: int|
                 match read_of(here.on(some[k] as nat, rows[some[k]].row)) {
                     Err(stop) => Err(stop),
-                    Ok(there) => match distance(mine, there) {
-                        None => Ok(Seq::empty()),
-                        Some(away) => {
-                            let after = match low {
-                                None => true,
-                                Some(low) => match against(away, low) {
-                                    Order::Before => false,
-                                    Order::Tied => first_in(kind),
-                                    Order::After => true,
-                                },
-                            };
-                            let early = match high {
-                                None => true,
-                                Some(high) => match against(away, high) {
-                                    Order::Before => true,
-                                    Order::Tied => last_in(kind),
-                                    Order::After => false,
-                                },
-                            };
-                            Ok(
-                                if after && early {
-                                    seq![some[k]]
-                                } else {
-                                    Seq::empty()
-                                },
-                            )
+                    Ok(there) => Ok(
+                        if opentide_semantics::nodes::near_by(mine, there, low, high, kind) {
+                            seq![some[k]]
+                        } else {
+                            Seq::empty()
                         },
-                    },
+                    ),
                 };
             assert forall|k: int| 0 <= k < some.len() implies #[trigger] f(k) == Ok::<
                 Seq<int>,
@@ -2958,6 +2975,7 @@ proof fn lemma_read(terms: Seq<Reads>, here: Scope, of: Seq<Value>)
 }
 
 // ---- The engine's pick of some rows
+// algebra: replace with algebra::orders::lemma_is_order, PR 5, once it is in (the plan's statement, a copy here)
 /// An order of all rows has each of them.
 proof fn lemma_order_has(order: Seq<int>, len: nat, x: int)
     requires
@@ -3235,6 +3253,7 @@ proof fn lemma_maps_chain(a: Key, b: Key, c: Key, i: nat)
     }
 }
 
+// algebra: replace with told::rows::lemma_places_order (a public twin), PR 5, once it is in (the plan's statement, a copy here)
 /// How the places of rows stand is an order, which a sort can go by.
 proof fn lemma_places_order(order: Seq<By>, a: Seq<Key>, b: Seq<Key>, c: Seq<Key>, n: nat)
     ensures
@@ -3307,6 +3326,7 @@ proof fn lemma_placed_slot<T>(items: Seq<T>, x: T, by: spec_fn(T, T) -> Order)
     }
 }
 
+// algebra: replace with told::rows::lemma_sorted_order and algebra::orders::lemma_sorted, PR 5, once it is in (the plan's statement, a copy here)
 /// Sorting by an order gives the same items, each once by what `of` tells them
 /// apart by, and none after a later one.
 proof fn lemma_sorted_order<T>(items: Seq<T>, by: spec_fn(T, T) -> Order, of: spec_fn(T) -> int)

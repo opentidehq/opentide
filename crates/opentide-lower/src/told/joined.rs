@@ -250,6 +250,7 @@ proof fn lemma_no_names(row: Record)
         =~= none);
 }
 
+// algebra: replace with algebra::seqs::lemma_filter_all and lemma_filter_none, PR 4, once it is in (the plan's statement, a copy here)
 /// A filter that every column passes leaves a record, and one that none does empties
 /// it.
 proof fn lemma_all_or_none(row: Record, passes: spec_fn((Text, Value)) -> bool, all: bool)
@@ -476,6 +477,7 @@ proof fn lemma_numbers(rows: Table, passes: spec_fn(int) -> bool, holds: spec_fn
     assert(all_rows(rows) =~= Seq::new(rows.len(), |i: int| i));
 }
 
+// algebra: replace with algebra::seqs::lemma_each_row_kept, PR 4, once it is in (the plan's statement, a copy here)
 /// Each number that passes, one after the other, is the numbers that pass.
 proof fn lemma_passed_numbers(
     n: nat,
@@ -519,6 +521,7 @@ proof fn lemma_passed_numbers(
     }
 }
 
+// algebra: replace with algebra::seqs::lemma_filter_some, PR 4, once it is in (the plan's statement, a copy here)
 /// Some rows are kept exactly when one of them is so.
 proof fn lemma_some_kept(rows: Table, holds: spec_fn(Record) -> bool)
     ensures
@@ -1686,6 +1689,7 @@ proof fn lemma_no_keys(rows: Table, names: Seq<Text>, every: Seq<Seq<Value>>)
     }
 }
 
+// algebra: replace with algebra::seqs::lemma_each_row_kept with lemma_filter_map, PR 4, once it is in (the plan's statement, a copy here)
 /// The points that pass give their rows, in the order of the points.
 proof fn lemma_points_given(
     grid: Seq<Value>,

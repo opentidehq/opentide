@@ -2623,6 +2623,7 @@ proof fn lemma_flat_two<T>(a: Seq<Seq<T>>, b: Seq<Seq<T>>)
     }
 }
 
+// algebra: replace with algebra::seqs::lemma_filter_flatten, PR 4, once it is in (the plan's statement, a copy here)
 /// What passes a test among the parts of flattened lists, each made into another.
 proof fn lemma_flat_passing<T, U>(
     parts: Seq<Seq<T>>,
@@ -3028,6 +3029,7 @@ proof fn lemma_slots(s: SequenceOf, n: nat)
     }
 }
 
+// algebra: replace with algebra::seqs::lemma_filter_all, PR 4, once it is in (the plan's statement, a copy here)
 /// Where each passes, a filter leaves all.
 pub proof fn lemma_all_stay<T>(of: Seq<T>, passes: spec_fn(T) -> bool)
     requires
@@ -3298,6 +3300,7 @@ proof fn lemma_output(w: World, p: means::Plan, at: Scope, q: Asked, x: Search, 
     }
 }
 
+// algebra: replace with algebra::seqs::lemma_filter_some (one place passes), PR 4, once it is in (the plan's statement, a copy here)
 /// Where one item alone passes, a filter leaves it.
 proof fn lemma_one_stays(of: Seq<int>, passes: spec_fn(int) -> bool, at: int)
     requires
@@ -3326,6 +3329,7 @@ proof fn lemma_one_stays(of: Seq<int>, passes: spec_fn(int) -> bool, at: int)
     }
 }
 
+// algebra: replace with algebra::seqs::lemma_filter_none, PR 4, once it is in (the plan's statement, a copy here)
 /// Where none passes, a filter leaves none.
 proof fn lemma_none_stay(of: Seq<int>, passes: spec_fn(int) -> bool)
     requires
