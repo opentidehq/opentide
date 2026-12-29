@@ -9,11 +9,13 @@ use opentide_mir::Kind as Is;
 use super::arithmetic::within_32_bits;
 #[cfg(verus_keep_ghost)]
 use super::call_proof::{
-    first_known, given_type, gives_list, gives_maybe_list, gives_scalars, gives_term, gives_terms,
-    is_call, is_mark, lemma_box_shape, lemma_boxed_gives, lemma_call_gives, lemma_plain_box,
-    lemma_same_term, lemma_scalar_box, lemma_word_of_cut, read_ty, reads_event, takes_every,
-    types_of, word_of,
+    given_type, gives_list, gives_maybe_list, gives_scalars, gives_term, gives_terms, is_call,
+    is_mark, lemma_box_shape, lemma_boxed_gives, lemma_call_gives, lemma_first_known_prefix,
+    lemma_plain_box, lemma_same_term, lemma_scalar_box, lemma_word_of_cut, read_ty, reads_event,
+    takes_every, types_of, word_of,
 };
+#[cfg(verus_keep_ghost)]
+use super::case_proof::{first_known, lemma_first_known_push};
 use super::compared::converted;
 use super::expr::{Lower, Stands, constant, pure, pure_of, some_of_it, terms, uppercase, whole};
 #[cfg(verus_keep_ghost)]
@@ -729,33 +731,38 @@ fn type_given(gives: &str, args: &[Val]) -> Ty {
     }
     // That of the first argument that has one.
     let mut i = 0;
-    proof! { assert(types_of(args@).skip(0) =~= types_of(args@)); }
+    proof_decl! { let ghost tys = types_of(args@); }
+    proof! { assert(tys.take(0) =~= Seq::<Ty>::empty()); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= args@.len(),
+            tys == types_of(args@),
             word@ == "same"@,
             word@ == word_of(gives@),
-            first_known(types_of(args@)) == first_known(types_of(args@).skip(i as int)),
+            first_known(tys.take(i as int)) is Null,
             forall|j: int| 0 <= j < i ==> (#[trigger] args@[j]).ty is Null,
         decreases args@.len() - i,
     ))]
     while i < args.len() {
         if !matches!(args[i].ty, Ty::Null) {
             proof! {
-                let tys = types_of(args@);
                 assert(tys.len() == args@.len());
                 assert(tys[i as int] == args@[i as int].ty);
-                assert(tys.skip(i as int)[0] == args@[i as int].ty);
-                assert(first_known(tys.skip(i as int)) == args@[i as int].ty);
+                assert(tys.take(i as int + 1) =~= tys.take(i as int).push(tys[i as int]));
+                lemma_first_known_push(tys.take(i as int), tys[i as int]);
+                lemma_first_known_prefix(tys, i as int + 1);
                 assert(word_of(gives@) == "same"@);
-                assert(first_known(tys) == args@[i as int].ty);
-                assert(given_type(gives@, tys) == first_known(tys));
             }
             return args[i].ty;
         }
-        proof! { assert(types_of(args@).skip(i as int).skip(1) =~= types_of(args@).skip(i as int + 1)); }
+        proof! {
+            assert(tys[i as int] == args@[i as int].ty);
+            assert(tys.take(i as int + 1) =~= tys.take(i as int).push(tys[i as int]));
+            lemma_first_known_push(tys.take(i as int), tys[i as int]);
+        }
         i += 1;
     }
+    proof! { assert(tys.take(args@.len() as int) =~= tys); }
     Ty::Null
 }
 

@@ -12,6 +12,7 @@ use opentide_semantics::module as means;
 use opentide_semantics::value::{Text, Value};
 use vstd::prelude::*;
 
+use super::case_proof::first_known;
 use super::expr::{Lower, Stands};
 use super::expr_proof::lemma_bare_plain;
 use super::fits::{
@@ -100,19 +101,6 @@ pub(super) proof fn lemma_word_of_cut(gives: Text, n: int)
     assert(gives.take(n).drop_last() =~= gives.take(n - 1));
 }
 
-/// The type of the first of some that is not `null`, and `null` where none is.
-pub(super) open spec fn first_known(tys: Seq<Ty>) -> Ty
-    decreases tys.len(),
-{
-    if tys.len() == 0 {
-        Ty::Null
-    } else if tys[0] is Null {
-        first_known(tys.skip(1))
-    } else {
-        tys[0]
-    }
-}
-
 /// The type of what a row gives over arguments of these types: its own, or for
 /// `same`, that of the first argument that has one.
 pub(super) open spec fn given_type(gives: Text, tys: Seq<Ty>) -> Ty {
@@ -120,6 +108,24 @@ pub(super) open spec fn given_type(gives: Text, tys: Seq<Ty>) -> Ty {
         read_ty(word_of(gives))
     } else {
         first_known(tys)
+    }
+}
+
+/// The first type of some that is not `null` is that of a prefix that has one.
+pub(super) proof fn lemma_first_known_prefix(types: Seq<Ty>, k: int)
+    requires
+        0 < k <= types.len(),
+        !(first_known(types.take(k)) is Null),
+    ensures
+        first_known(types) == first_known(types.take(k)),
+    decreases types.len(),
+{
+    if types.len() == k {
+        assert(types.take(k) =~= types);
+    } else {
+        let d = types.drop_last();
+        assert(d.take(k) =~= types.take(k));
+        lemma_first_known_prefix(d, k);
     }
 }
 
