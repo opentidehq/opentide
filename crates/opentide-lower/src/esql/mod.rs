@@ -11,6 +11,8 @@ mod among;
 mod among_proof;
 mod arithmetic;
 mod call;
+#[cfg(verus_keep_ghost)]
+mod case_proof;
 mod cased;
 #[cfg(verus_keep_ghost)]
 mod cased_proof;
@@ -47,6 +49,7 @@ mod texts;
 #[cfg(verus_keep_ghost)]
 mod texts_proof;
 pub(crate) mod value;
+mod widened;
 
 use std::sync::LazyLock;
 

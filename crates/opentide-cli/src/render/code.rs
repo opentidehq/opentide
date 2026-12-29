@@ -142,16 +142,21 @@ pub(super) fn runs(code: &str, language: LanguageId) -> Vec<(Range<usize>, Style
             capture => capture_style(capture),
         };
         let Some(style) = style else { continue };
-        let start = token
-            .span
-            .start
-            .max(found.last().map_or(0, |(run, _)| run.end));
-        let end = token.span.end.min(code.len());
-        if start < end && code.is_char_boundary(start) && code.is_char_boundary(end) {
-            found.push((start..end, style));
+        let taken = found.last().map_or(0, |(run, _)| run.end);
+        if let Some(run) = clipped(code, token.span.start..token.span.end, taken) {
+            found.push((run, style));
         }
     }
     found
+}
+
+/// The part of `span` that a run of `code` may have: past the `taken` bytes the runs before it
+/// cover, within the text, and between two characters. `None` where nothing is left.
+fn clipped(code: &str, span: Range<usize>, taken: usize) -> Option<Range<usize>> {
+    let start = span.start.max(taken);
+    let end = span.end.min(code.len());
+    (start < end && code.is_char_boundary(start) && code.is_char_boundary(end))
+        .then_some(start..end)
 }
 
 /// Whether the token that ends at `end` is a YAML key: a `:` comes next.
@@ -408,7 +413,54 @@ mod tests {
     }
 
     #[test]
+    fn a_capture_of_an_error_is_red() {
+        assert_eq!(capture_style("error"), Some(AnsiColor::Red.on_default()));
+        assert_eq!(capture_style("comment"), Some(Style::new().dimmed()));
+        assert_eq!(capture_style("variable"), None);
+        // Half a query is no mistake of its own: the engine's error tokens have no run.
+        assert!(
+            runs("T | where (", LanguageId::Kql)
+                .iter()
+                .all(|(_, style)| *style != AnsiColor::Red.on_default())
+        );
+    }
+
+    /// A run is what a token has past the runs before it, within the text and between two
+    /// characters.
+    #[test]
+    fn a_run_is_clipped_to_what_is_free_and_on_characters() {
+        // `é` is two bytes, `名` three.
+        let code = "aé名b";
+        assert_eq!(clipped(code, 0..6, 0), Some(0..6));
+        assert_eq!(clipped(code, 1..3, 0), Some(1..3));
+        // Past what the runs before it cover.
+        assert_eq!(clipped(code, 0..6, 3), Some(3..6));
+        assert_eq!(clipped(code, 0..6, 1), Some(1..6));
+        // Nothing is left, or less than nothing.
+        assert_eq!(clipped(code, 0..3, 3), None);
+        assert_eq!(clipped(code, 0..3, 4), None);
+        assert_eq!(clipped(code, 2..2, 0), None);
+        // Within the text: what is past it is cut, and what starts past it is nothing.
+        assert_eq!(clipped(code, 3..99, 0), Some(3..7));
+        assert_eq!(clipped(code, 7..99, 0), None);
+        // Between two characters: inside the `é`, or inside the `名`.
+        assert_eq!(clipped(code, 2..3, 0), None);
+        assert_eq!(clipped(code, 1..2, 0), None);
+        assert_eq!(clipped(code, 3..5, 0), None);
+        assert_eq!(clipped(code, 4..6, 0), None);
+        assert_eq!(clipped(code, 0..6, 2), None);
+    }
+
+    #[test]
     fn a_very_long_message_is_not_searched_for_code() {
+        // 16 KiB, as written: the longest message that is read, and not one byte more.
+        let at = |length: usize| format!("{} 'x'", "a".repeat(length - 4));
+        assert_eq!(
+            marked(&at(16 * 1024), None),
+            format!("{}⟨str|'x'⟩", "a".repeat(16 * 1024 - 4) + " ")
+        );
+        assert_eq!(marked(&at(16 * 1024 + 1), None), at(16 * 1024 + 1));
+
         let long = " \"a".repeat(MAX_MESSAGE / 3 + 1);
         assert_eq!(marked(&format!("{long} 'x'"), None), format!("{long} 'x'"));
         let fits = "a".repeat(MAX_MESSAGE - 4);
@@ -459,6 +511,18 @@ mod tests {
             named(&block(toml, fence_language("toml"))),
             "⟨dim|# top⟩\n⟨kw|[tenants.setup]⟩ # s\n⟨key|url⟩ = ⟨str|\"a # b\"⟩ ⟨dim|# c⟩\n  \
              ⟨key|n⟩ = ⟨num|3⟩\n⟨key|on⟩ = ⟨num|true⟩\n⟨key|x⟩ = [\n"
+        );
+    }
+
+    /// A comment after a value starts where it is written, however many blanks come before.
+    #[test]
+    fn a_comment_after_a_value_starts_where_it_is_written() {
+        assert_eq!(
+            named(&block(
+                "k = 1   # note\nm = \"v\"     # c\n",
+                fence_language("toml")
+            )),
+            "⟨key|k⟩ = ⟨num|1⟩   ⟨dim|# note⟩\n⟨key|m⟩ = ⟨str|\"v\"⟩     ⟨dim|# c⟩\n"
         );
     }
 

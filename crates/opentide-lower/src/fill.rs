@@ -996,3 +996,35 @@ pub(crate) fn fill_row(
     proof! { assert(json(r) == once(template.formal(), element, term, absent)); }
     Some(r)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(text: &str) -> Template {
+        Template::read(text).expect("the text is JSON")
+    }
+
+    /// A row writes its arguments again where it has more holes than arguments, or where it
+    /// maps a list that may be one list or a single value; one argument that is known to
+    /// be a single value is written once.
+    #[test]
+    fn a_row_that_writes_an_argument_twice_is_told() {
+        let once = row(r#"{"call": "lower", "args": [{"arg": 0}]}"#);
+        let twice = row(r#"{"call": "concat", "args": [{"arg": 0}, {"arg": 0}]}"#);
+        let mapped = row(
+            r#"{"call": "list_map", "args": [{"arg": 0}], "as": "it", "do": {"element": "it"}}"#,
+        );
+        for one in [true, false] {
+            assert!(!writes_again(&once, 1, one));
+            assert!(writes_again(&twice, 1, one));
+            assert!(!writes_again(&twice, 2, one));
+        }
+        // A list's mapping is written again for the empty list, where an argument may be one.
+        assert!(!writes_again(&mapped, 1, true));
+        assert!(writes_again(&mapped, 1, false));
+        // Another call under `call` is not a mapping.
+        let other = row(r#"{"call": "list", "args": [{"arg": 0}]}"#);
+        assert!(!writes_again(&other, 1, false));
+    }
+}
