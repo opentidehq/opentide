@@ -176,3 +176,55 @@ fn a_field_that_elasticsearch_may_settle_before_reading_asks_every_pipe() {
         assert!(!boxes(&query).contains(&asked("head", &["1"])), "{query}");
     }
 }
+
+/// The order of each `keep` of a module, as the missing places and directions it writes, from
+/// the outermost `keep` in: `(direction, where a row with no value stands)`.
+#[expect(clippy::unwrap_used, reason = "a test helper: a panic fails the test")]
+fn keep_orders(query: &str) -> Vec<Vec<(String, String)>> {
+    fn walk(of: &serde_json::Value, found: &mut Vec<Vec<(String, String)>>) {
+        match of {
+            serde_json::Value::Object(members) => {
+                if members.get("node").and_then(|n| n.as_str()) == Some("keep") {
+                    let order = members["order"].as_array().unwrap();
+                    let key =
+                        |k: &serde_json::Value, name: &str| k[name].as_str().unwrap().to_owned();
+                    found.push(
+                        order
+                            .iter()
+                            .map(|k| (key(k, "dir"), key(k, "missing")))
+                            .collect(),
+                    );
+                }
+                members.values().for_each(|v| walk(v, found));
+            }
+            serde_json::Value::Array(items) => items.iter().for_each(|v| walk(v, found)),
+            _ => {}
+        }
+    }
+    let lowered = lower(query, Context::default()).unwrap();
+    let module: serde_json::Value = serde_json::from_str(&lowered.module.write()).unwrap();
+    let mut found = Vec::new();
+    walk(&module, &mut found);
+    found
+}
+
+/// The meaning orders the rows of sequences from the earliest, a row with no `last` first
+/// (`ways`), and the latest is that turned: the earliest first for a `head`, `desc` and last for a
+/// `tail`. Each `keep` of a pipe writes the places of that order.
+#[test]
+fn a_keep_of_sequences_writes_the_places_of_the_meaning_s_order() {
+    let both = "sequence [a where true] [a where true]";
+    let asc = ("asc".to_owned(), "first".to_owned());
+    let desc = ("desc".to_owned(), "last".to_owned());
+    assert_eq!(
+        keep_orders(&format!("{both} | head 2")),
+        [vec![asc.clone()]]
+    );
+    assert_eq!(
+        keep_orders(&format!("{both} | tail 2")),
+        [vec![desc.clone()]]
+    );
+    let mut turned = keep_orders(&format!("{both} | head 9 | tail 3"));
+    turned.sort();
+    assert_eq!(turned, [vec![asc], vec![desc]]);
+}
