@@ -247,6 +247,7 @@ pub open spec fn high_constant(q: Asked, of: Expr) -> bool {
 #[verifier::opaque]
 pub open spec fn unsure_text_order(q: Asked, left: Expr, sign: Sign, right: Expr) -> bool {
     &&& is_order(sign)
+    &&& !planned_null(left) && !planned_null(right)
     &&& !(literal_in(left) is Some && literal_in(right) is Some)
     &&& {
         ||| high_constant(q, right) && signed_field(bare(q, left)) is None
@@ -2373,7 +2374,10 @@ pub open spec fn settled(q: Asked, whole: Expr, c: Expr) -> bool
         Says::Among { of, how, values, .. } => {
             ||| !mapped_in(q, c)
             ||| how is In && !is_condition(*of) && lists_null(values@) && forall|i: int|
-                0 <= i < values@.len() ==> listed_null(#[trigger] values@[i])
+                0 <= i < values@.len() ==> listed_null(#[trigger] values@[i]) && !anywhere(
+                    *of,
+                    scaled_field(q),
+                )
         },
         _ => !mapped_in(q, c),
     }
