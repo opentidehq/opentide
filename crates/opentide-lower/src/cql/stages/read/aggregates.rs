@@ -33,7 +33,7 @@ use super::super::{Asked, Events, in_any_order, rows};
 use super::columns::{name_in, names_given, of_parameters, once_each, rows_asked, spelled, switch};
 #[cfg(verus_keep_ghost)]
 use super::orders::{
-    all_dated, all_named, all_sortable, counted, gone_by, keys_asked, limit_given,
+    all_dated, all_named, all_sortable, counted, gone_by, keys_asked, limit_given, plain,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::Ground;
@@ -188,7 +188,15 @@ pub open spec fn one_field_of(name: Text) -> Option<(OneField, Text)> {
     }
 }
 
-/// What a function of one field gives.
+/// Whether every event holds, in a field, what a field of LogScale's holds: none, a bool, a
+/// number or a text, and a whole number that a 64-bit integer holds. A field with a time, an
+/// address or a longer whole number is not one that these pages say anything of, as the
+/// page of `sort()` says nothing of one (`orders::sortable`).
+pub open spec fn plain_in(before: Events, field: Text) -> bool {
+    forall|i: int| 0 <= i < before.len() ==> plain((#[trigger] before[i])(field))
+}
+
+/// What a function of one field gives, of events whose field is `plain_in`.
 pub open spec fn one_field_gives(
     kind: OneField,
     q: Asked,
@@ -197,7 +205,7 @@ pub open spec fn one_field_gives(
     name: Text,
     after: Events,
 ) -> bool {
-    match kind {
+    plain_in(before, field) ==> match kind {
         OneField::Sum => aggregates::sum(q, before, field, name, after),
         OneField::Avg => aggregates::avg(q, before, field, name, after),
         OneField::Min => aggregates::min(q, before, field, name, after),
