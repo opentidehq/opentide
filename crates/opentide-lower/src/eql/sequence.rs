@@ -143,8 +143,7 @@ pub(super) open(super) spec fn is_runs_after_missing(terms: Seq<Written>, n: int
 /// contract of `Work::sequence` says so: the proof holds the box, not only the tests.
 pub(super) open(super) spec fn is_never_said(work: Work, q: Matched) -> bool {
     ||| q.terms@.len() > 0 && q.terms@[0].missing && (q.terms@.last().missing || q.until is Some)
-    ||| work.context.tiebreaker is Some && exists|n: int|
-        is_runs_after_missing(taken_stages(q), n)
+    ||| work.context.tiebreaker is Some && exists|n: int| is_runs_after_missing(taken_stages(q), n)
 }
 
 /// Whether a draft is the box that a sequence is left as: a call by the name `sequence`.
