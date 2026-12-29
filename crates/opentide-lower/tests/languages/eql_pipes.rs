@@ -127,3 +127,26 @@ fn every_pipe_after_a_pipe_that_is_a_box_is_a_box() {
         ]
     );
 }
+
+/// `settled` decides a comparison of two literals only where both are numbers, or both are
+/// `null`, texts or truth values compared for equality. Another, such as `"a" < "b"`,
+/// `null != 1.5` or `1 == "1"`, is one that Elasticsearch settles too (9.5.6: the first two are
+/// true, the third has no answer), but the module does not say what it is, so the query asks
+/// for nothing known and every pipe is asked. The meaning (`meaning::pipes::compared`) says what
+/// each is, so `asks` is not proved against it yet (#5241).
+#[test]
+fn a_comparison_of_literals_that_is_not_settled_asks_every_pipe() {
+    for condition in [r#""a" < "b""#, "null != 1.5", r#"1 == "1""#, "true < false"] {
+        let query = format!("any where {condition} | head 1");
+        assert_eq!(boxes(&query), [asked("head", &["1"])], "{query}");
+    }
+    for condition in [
+        "1.5 == 1.50",
+        "null == null",
+        r#""a" == "a""#,
+        "true != false",
+    ] {
+        let query = format!("any where {condition} | head 1");
+        assert_eq!(boxes(&query), Vec::<String>::new(), "{query}");
+    }
+}
