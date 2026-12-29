@@ -46,6 +46,42 @@ fn gives_a_parameter_twice(call: &Call) -> bool {
         .any(|(i, (name, _))| call.args.iter().skip(i + 1).any(|(other, _)| other == name))
 }
 
+/// What is known of a call's value before there is a row: a number where the function's
+/// name says so, else nothing (`call_kind` of the meaning). A call that is the vendor's is
+/// of that type too.
+fn kind_of(name: &str) -> Ty {
+    let number = (name.len() > 5 && name.starts_with("math:"))
+        || matches!(
+            name,
+            "time:year"
+                | "time:month"
+                | "time:dayOfMonth"
+                | "time:hour"
+                | "time:minute"
+                | "time:second"
+                | "time:millisecond"
+                | "time:dayOfWeek"
+                | "time:dayOfYear"
+                | "time:weekOfYear"
+                | "length"
+                | "text:length"
+                | "text:positionOf"
+                | "text:editDistance"
+                | "hash"
+                | "parseInt"
+                | "round"
+                | "parseTimestamp"
+                | "duration"
+                | "array:length"
+                | "shannonEntropy"
+                | "geography:distance"
+                | "now"
+                | "start"
+                | "end"
+        );
+    if number { Ty::Num } else { Ty::Any }
+}
+
 impl Lowerer<'_> {
     /// The value a call gives.
     pub(super) fn function_value(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
@@ -62,7 +98,7 @@ impl Lowerer<'_> {
         // The pages have no function that takes a parameter twice or a field in backticks:
         // the call is the vendor's (review (a) of #5727, R5 and R6).
         if names_in_backticks(call) || gives_a_parameter_twice(call) {
-            return Some((self.boxed_value(call, cols), Ty::Any));
+            return Some((self.boxed_value(call, cols), kind_of(&call.name)));
         }
         if matches!(row.lowers, Lowers::Term(_)) {
             return self.row_value(call, cols);

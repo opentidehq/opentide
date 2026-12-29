@@ -1203,3 +1203,104 @@ fn a_parameter_given_twice_is_the_vendors_in_every_function_of_texts() {
         }
     }
 }
+
+#[test]
+fn the_box_of_a_call_that_is_asked_before_its_arms_has_the_type_the_meaning_gives() {
+    // A parameter given twice and a field in backticks make the call the vendor's before any
+    // arm reads it, and what the vendor gives is of the type of its function's name: a number
+    // where `call_kind` says so, else of no known type (review (b), round 2, F1 and F2).
+    for (call, number) in [
+        ("lower(field=a, field=b)", false),
+        ("upper(field=a, field=b)", false),
+        (r#"lower("`a`")"#, false),
+        ("concat(field=a, field=b)", false),
+        ("crypto:md5(field=a, field=b)", false),
+        (r#"getField(source="a", source="b")"#, false),
+        ("if(a, then=1, then=2, else=3)", false),
+        ("coalesce(expressions=a, expressions=b)", false),
+        ("text:trim(field=a, field=b)", false),
+        ("urlDecode(field=a, field=b)", false),
+        ("shannonEntropy(field=a, field=b)", true),
+        ("parseInt(field=a, field=b)", true),
+        (r#"parseInt(field="`a`")"#, true),
+        ("round(field=a, field=b)", true),
+        ("math:abs(field=a, field=b)", true),
+        ("length(field=a, field=b)", true),
+        ("text:length(string=a, string=b)", true),
+        ("array:length(array=a, array=b)", true),
+        ("time:hour(field=a, field=b)", true),
+        ("parseTimestamp(field=a, field=b)", true),
+    ] {
+        let query = format!("test({call} == z)");
+        let lowered = module(&query);
+        assert_eq!(
+            lowered.contains("cql:expression_equality"),
+            !number,
+            "{query}: {lowered}"
+        );
+        assert!(lowered.contains("\"box\":"), "{query}: {lowered}");
+    }
+}
+
+#[test]
+fn a_parameter_that_is_no_field_may_hold_backticks() {
+    // Backticks make a name no field's only where the parameter names a field (review (a) of
+    // #5727, R6); a format, a pattern or a replacement is a text (review (b), round 2, F3).
+    for (query, name) in [
+        (r#"y := format("`%s`", field=a)"#, "format"),
+        (r#"y := replace(regex="`", with="`x`", field=a)"#, "replace"),
+        (r#"regex("`a`", field=b)"#, "regex"),
+        (r#"in(field=a, values=["`b`"])"#, "in"),
+        (r#"wildcard(pattern="`a`*", field=b)"#, "wildcard"),
+    ] {
+        let lowered = module(query);
+        assert!(
+            !lowered.contains(&format!("\"box\":\"{name}\"")),
+            "{query}: {lowered}"
+        );
+    }
+}
+
+#[test]
+fn a_parameter_given_twice_is_seen_wherever_the_second_stands() {
+    // Not only right after the first (review (b), round 2, F4).
+    for (name, query) in [
+        ("if", "y := if(a, then=1, else=2, then=3)"),
+        ("if", "y := if(a, then=1, else=2, condition=b)"),
+        ("lower", "y := lower(field=a, as=y, field=b)"),
+        ("crypto:md5", "y := crypto:md5(field=a, as=y, field=b)"),
+        (
+            "coalesce",
+            "y := coalesce(expressions=a, ignoreEmpty=true, expressions=b)",
+        ),
+        ("concat", "y := concat(field=a, as=y, field=b)"),
+        ("getField", r#"y := getField(source="a", as=y, source="b")"#),
+    ] {
+        let lowered = module(query);
+        assert!(
+            lowered.contains(&format!("\"box\":\"{name}\"")),
+            "{query}: {lowered}"
+        );
+        // A box of a value, in the map of its column, not a stage of the plan.
+        assert!(!lowered.contains("\"node\":\"box\""), "{query}: {lowered}");
+    }
+}
+
+#[test]
+fn the_default_of_a_parameter_in_backticks_names_no_field_of_any_function() {
+    // `field_in` proves it of the functions of this part; the others ask `in_backticks`
+    // (review (b), round 2, F5). A function that is not lowered gives the box of a value in
+    // the map of its column, not a stage of the plan, and so it does where the call is asked
+    // before its arms.
+    for (name, query) in [
+        ("shannonEntropy", r#"y := shannonEntropy(?{p="`a b`"})"#),
+        ("parseInt", r#"y := parseInt(?{p="`a b`"}, radix=10)"#),
+    ] {
+        let lowered = module(query);
+        assert!(
+            lowered.contains(&format!("\"box\":\"{name}\"")),
+            "{query}: {lowered}"
+        );
+        assert!(!lowered.contains("\"node\":\"box\""), "{query}: {lowered}");
+    }
+}
