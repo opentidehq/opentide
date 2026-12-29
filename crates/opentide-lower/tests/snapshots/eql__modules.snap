@@ -3936,3 +3936,23 @@ any where f == 16777216 + 1
 ## a double is below what is computed past every number
 any where d < 1e308 * 10
 {"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,24],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"d < 1e308 * 10"}],"at":[10,24],"box":"<","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## a plus before a field below a literal
+any where +process.pid < 5
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,26],"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"missing":false,"op":"lt","test":{"at":[11,22],"field":"process.pid"},"values":[{"const":"5"}]},{"missing":false,"op":"lt","test":{"at":[11,22],"field":"process.pid"},"values":[{"const":5}]}],"at":[10,26]}}},"profile":"eql/1"}
+
+## a plus before a field at or above a literal
+any where +process.pid >= 5
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,27],"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"missing":false,"op":"ge","test":{"at":[11,22],"field":"process.pid"},"values":[{"const":"5"}]},{"missing":false,"op":"ge","test":{"at":[11,22],"field":"process.pid"},"values":[{"const":5}]}],"at":[10,27]}}},"profile":"eql/1"}
+
+## a literal before an order of a field
+any where 5 < process.pid
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"missing":false,"op":"gt","test":{"at":[14,25],"field":"process.pid"},"values":[{"const":"5"}]},{"missing":false,"op":"gt","test":{"at":[14,25],"field":"process.pid"},"values":[{"const":5}]}],"at":[10,25]}}},"profile":"eql/1"}
+
+## an optional field summed with another that an index has
+any where ?process.pid + process.parent.pid == 5
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,48],"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"all":[{"present":{"field":"process.pid"}},{"settle":{"as":"v1","some":{"field":"process.pid"},"where":{"as":"v2","some":{"field":"process.parent.pid"},"where":{"missing":false,"op":"eq","test":{"args":[{"at":[10,22],"element":"v1"},{"at":[25,43],"element":"v2"}],"at":[10,43],"call":"add"},"values":[{"const":5}]}}}}]},{"id":"eql:unmapped:process.pid","open":[{"settle":{"as":"v1","some":{"field":"process.pid"},"where":{"as":"v2","some":{"field":"process.parent.pid"},"where":{"missing":false,"op":"eq","test":{"args":[{"at":[10,22],"element":"v1"},{"at":[25,43],"element":"v2"}],"at":[10,43],"call":"add"},"values":[{"const":5}]}}}},{"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"?process.pid + process.parent.pid == 5"}],"at":[10,48],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"No index has this optional field, or one does and the event has no value: the query does not say, and `not` tells them apart."}],"at":[10,48]}}},"profile":"eql/1"}
+
+## an optional field summed with another that an index has, not equal
+any where ?process.pid + process.parent.pid != 5
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,48],"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"all":[{"present":{"field":"process.pid"}},{"not":{"settle":{"settle":{"as":"v1","some":{"field":"process.pid"},"where":{"as":"v2","some":{"field":"process.parent.pid"},"where":{"missing":false,"op":"eq","test":{"args":[{"at":[10,22],"element":"v1"},{"at":[25,43],"element":"v2"}],"at":[10,43],"call":"add"},"values":[{"const":5}]}}}}}}]},{"id":"eql:unmapped:process.pid","open":[{"not":{"settle":{"settle":{"as":"v1","some":{"field":"process.pid"},"where":{"as":"v2","some":{"field":"process.parent.pid"},"where":{"missing":false,"op":"eq","test":{"args":[{"at":[10,22],"element":"v1"},{"at":[25,43],"element":"v2"}],"at":[10,43],"call":"add"},"values":[{"const":5}]}}}}}},{"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"?process.pid + process.parent.pid != 5"}],"at":[10,48],"box":"!=","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"No index has this optional field, or one does and the event has no value: the query does not say, and `not` tells them apart."}],"at":[10,48]}}},"profile":"eql/1"}
