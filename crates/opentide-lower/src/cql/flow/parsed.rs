@@ -107,7 +107,8 @@ pub proof fn lemma_param_worth(
     ) by {
         let q = asked(ground(w), query, cols, here.row);
         assert(q.env == w.env);
-        assert forall|x: means::Term| #[trigger] says_term(left.formal(), x) implies crate::told::gives(
+        assert forall|x: means::Term| #[trigger]
+            says_term(left.formal(), x) implies crate::told::gives(
             w,
             x,
             here,
