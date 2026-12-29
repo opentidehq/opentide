@@ -23,8 +23,9 @@ use super::condition_proof::{
 use super::expr::{Lower, Stands, pure_of};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    can_read, cols_of, const_agrees, is_a_condition, keeps, proved, read_at, seen_constant,
-    seen_contradiction, seen_gone, seen_holds, seen_lone, seen_neutral, seen_null, seen_read,
+    can_read, cols_of, const_agrees, is_a_condition, keeps, order_holds, proved, read_at,
+    seen_constant, seen_constant_of, seen_contradiction, seen_gone, seen_holds,
+    seen_is_null_constant, seen_lone, seen_neutral, seen_null, seen_order, seen_plain, seen_read,
     seen_same, seen_settled, seen_shares, seen_simplified, seen_with_true, seen_within, truth_of,
 };
 #[cfg(verus_keep_ghost)]
@@ -493,72 +494,128 @@ impl Lower<'_> {
     }
 
     /// Whether [`Self::constant`] reads `to`.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             r == seen_constant(self.text@, cols_of(self.env), *of, to),
     )]
     fn constant_is(&self, of: &Expr, to: bool) -> bool {
-        self.constant(of) == Some(to)
+        proof! { reveal(seen_constant); }
+        match self.constant(of) {
+            Some(read) => read == to,
+            None => false,
+        }
     }
 
     /// What a comparison, an `IN`, an `IS NULL` or a `LIKE` of literals gives.
     /// `None` for anything else, for null, and for what is not read here.
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_spec(r =>
+        ensures
+            r == seen_constant_of(self.text@, cols_of(self.env), *of),
+    )]
+    #[expect(clippy::manual_map, reason = "Verus reads no closure")]
+    #[expect(clippy::question_mark, reason = "Verus reads no `?`")]
     fn constant(&self, of: &Expr) -> Option<bool> {
+        proof! { reveal(seen_constant_of); }
         match &of.says {
-            Says::Compare(operator, left, right) => {
-                let order = self.literal_order(left, right)?;
-                Some(match operator {
-                    Compare::Eq => order.is_eq(),
-                    Compare::Ne => order.is_ne(),
-                    Compare::Lt => order.is_lt(),
-                    Compare::Le => order.is_le(),
-                    Compare::Gt => order.is_gt(),
-                    Compare::Ge => order.is_ge(),
-                })
-            }
+            Says::Compare(operator, left, right) => match self.literal_order(left, right) {
+                Some(order) => Some(order_holds_of(*operator, order)),
+                None => None,
+            },
             Says::In(left, negated, values) => {
+                let mut found = false;
                 let mut every_read = true;
-                for value in values {
-                    match self.literal_order(left, value) {
-                        Some(Ordering::Equal) => return Some(!negated),
+                let mut i = 0;
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        i <= values@.len(),
+                        found == exists|j: int| 0 <= j < i && seen_order(self.text@, **left, #[trigger] values@[j]) == Some(Ordering::Equal),
+                        every_read == forall|j: int| 0 <= j < i ==> seen_order(self.text@, **left, #[trigger] values@[j]) is Some,
+                    decreases values@.len() - i,
+                ))]
+                while i < values.len() {
+                    match self.literal_order(left, &values[i]) {
+                        Some(Ordering::Equal) => found = true,
                         Some(_) => {}
                         None => every_read = false,
                     }
+                    i += 1;
                 }
-                every_read.then_some(*negated)
-            }
-            Says::IsNull(operand, not) => {
-                if self.always_null(operand) {
-                    Some(!not)
+                if found {
+                    Some(!*negated)
+                } else if every_read {
+                    Some(*negated)
                 } else {
-                    (self.literal_order(operand, operand) == Some(Ordering::Equal)).then_some(*not)
+                    None
                 }
             }
+            Says::IsNull(operand, not) => self.constant_null(of, operand, *not),
             Says::Like(like) => {
-                let says = self.string(&like.of)?;
+                let Some(says) = self.string(&like.of) else {
+                    return None;
+                };
                 let mut matched = false;
-                for pattern in &like.patterns {
+                let mut read = true;
+                let mut i = 0;
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        i <= like.patterns@.len(),
+                        read == forall|j: int| 0 <= j < i ==> meaning::text_literal(#[trigger] like.patterns@[j]) is Some
+                            && seen_plain(meaning::text_literal(like.patterns@[j])->0, like.is_regex),
+                        matched == exists|j: int| 0 <= j < i && meaning::text_literal(#[trigger] like.patterns@[j]) == Some(says@),
+                    decreases like.patterns@.len() - i,
+                ))]
+                while i < like.patterns.len() {
                     // A pattern of plain characters matches itself alone.
-                    let pattern = self.string(pattern)?;
-                    if !is_plain(&pattern, like.is_regex) {
-                        return None;
+                    match self.string(&like.patterns[i]) {
+                        Some(pattern) => {
+                            if !plain_pattern(pattern.as_str(), like.is_regex) {
+                                read = false;
+                            }
+                            matched = matched || pattern.as_str() == says.as_str();
+                        }
+                        None => read = false,
                     }
-                    matched = matched || pattern == says;
+                    i += 1;
                 }
-                Some(matched != like.is_not)
+                if read {
+                    Some(matched != like.is_not)
+                } else {
+                    None
+                }
             }
             _ => None,
+        }
+    }
+
+    /// What an `IS NULL` of literals gives: `not` where the operand is null before
+    /// a row is read, and `not` negated where it is a literal that stands beside
+    /// itself.
+    // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r == seen_is_null_constant(self.text@, cols_of(self.env), *of),
+    )]
+    fn constant_null(&self, of: &Expr, operand: &Expr, not: bool) -> Option<bool> {
+        let _ = of;
+        if self.always_null(operand) {
+            Some(!not)
+        } else if let Some(Ordering::Equal) = self.literal_order(operand, operand) {
+            Some(not)
+        } else {
+            None
         }
     }
 
     /// How one literal stands to another: two texts, two numbers, or two
     /// booleans, a text beside a boolean being one.
     // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r == seen_order(self.text@, *left, *right),
+    )]
     fn literal_order(&self, left: &Expr, right: &Expr) -> Option<Ordering> {
         let boolean = |of: &Expr| match &of.says {
             Says::Bool(of) => Some(*of),
@@ -1243,6 +1300,33 @@ fn compared_with_true(of: &Expr) -> Option<&Expr> {
         }
     }
     None
+}
+
+/// Whether a comparison that stands in this order holds.
+#[verus_spec(r =>
+    ensures
+        r == order_holds(operator, order),
+)]
+fn order_holds_of(operator: Compare, order: Ordering) -> bool {
+    match operator {
+        Compare::Eq => matches!(order, Ordering::Equal),
+        Compare::Ne => !matches!(order, Ordering::Equal),
+        Compare::Lt => matches!(order, Ordering::Less),
+        Compare::Le => !matches!(order, Ordering::Greater),
+        Compare::Gt => matches!(order, Ordering::Greater),
+        Compare::Ge => !matches!(order, Ordering::Less),
+    }
+}
+
+/// Whether a pattern is a text of itself.
+// unproved(pending #5242)
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == seen_plain(pattern@, regex),
+)]
+fn plain_pattern(pattern: &str, regex: bool) -> bool {
+    is_plain(pattern, regex)
 }
 
 /// A predicate, or its `not`.

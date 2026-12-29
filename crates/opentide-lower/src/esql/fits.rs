@@ -635,14 +635,100 @@ pub(super) uninterp spec fn seen_contradiction(
 /// query's text, the part and the parts.
 pub(super) uninterp spec fn seen_shares(text: Text, part: Expr, parts: Seq<Expr>) -> bool;
 
-/// What `constant` reads of a condition of literals: a function of the query's
-/// text, the columns and the condition.
-pub(super) uninterp spec fn seen_constant(
+/// How one literal stands to another (`literal_order`): two texts, two numbers or
+/// two booleans, a text beside a boolean being one. A function of the query's
+/// text and the two literals.
+pub(super) uninterp spec fn seen_order(
+    text: Text,
+    left: Expr,
+    right: Expr,
+) -> Option<core::cmp::Ordering>;
+
+/// What `constant` reads of an `IS NULL` of literals (`always_null` of its operand,
+/// or the operand beside itself): a function of the text, the columns and the
+/// condition. Not a definition: it would read `seen_null`, which reads
+/// `seen_settled`, which reads this.
+pub(super) uninterp spec fn seen_is_null_constant(
+    text: Text,
+    cols: meaning::Columns,
+    of: Expr,
+) -> Option<bool>;
+
+/// Whether a pattern is a text of itself (`is_plain`).
+pub(super) uninterp spec fn seen_plain(pattern: Text, regex: bool) -> bool;
+
+/// Whether a comparison that stands in this order holds.
+pub(super) open spec fn order_holds(op: Compare, order: core::cmp::Ordering) -> bool {
+    match op {
+        Compare::Eq => order == core::cmp::Ordering::Equal,
+        Compare::Ne => order != core::cmp::Ordering::Equal,
+        Compare::Lt => order == core::cmp::Ordering::Less,
+        Compare::Le => order != core::cmp::Ordering::Greater,
+        Compare::Gt => order == core::cmp::Ordering::Greater,
+        Compare::Ge => order != core::cmp::Ordering::Less,
+    }
+}
+
+/// What a comparison, an `IN`, an `IS NULL` or a `LIKE` of literals gives
+/// (`constant`): `None` for anything else, for null, and for what is not read.
+/// Opaque: of every proof but `constant`'s it is a fact about the query.
+#[verifier::opaque]
+pub(super) open spec fn seen_constant_of(
+    text: Text,
+    cols: meaning::Columns,
+    of: Expr,
+) -> Option<bool>
+{
+    match of.says {
+        Says::Compare(op, left, right) => match seen_order(text, *left, *right) {
+            Some(order) => Some(order_holds(op, order)),
+            None => None,
+        },
+        Says::In(left, negated, values) => if exists|i: int|
+            0 <= i < values@.len() && seen_order(text, *left, #[trigger] values@[i])
+                == Some(core::cmp::Ordering::Equal) {
+            Some(!negated)
+        } else if forall|i: int|
+            0 <= i < values@.len() ==> seen_order(text, *left, #[trigger] values@[i]) is Some {
+            Some(negated)
+        } else {
+            None
+        },
+        Says::IsNull(..) => seen_is_null_constant(text, cols, of),
+        Says::Like(like) => match meaning::text_literal(*like.of) {
+            Some(says) => if forall|i: int|
+                0 <= i < like.patterns@.len() ==> meaning::text_literal(
+                    #[trigger] like.patterns@[i],
+                ) is Some && seen_plain(
+                    meaning::text_literal(like.patterns@[i])->0,
+                    like.is_regex,
+                ) {
+                Some(
+                    (exists|i: int|
+                        0 <= i < like.patterns@.len() && meaning::text_literal(
+                            #[trigger] like.patterns@[i],
+                        ) == Some(says)) != like.is_not,
+                )
+            } else {
+                None
+            },
+            None => None,
+        },
+        _ => None,
+    }
+}
+
+/// What `constant` reads of a condition of literals is `to`. Opaque: of every
+/// proof but `constant_is`'s it is a fact about the query.
+#[verifier::opaque]
+pub(super) open spec fn seen_constant(
     text: Text,
     cols: meaning::Columns,
     of: Expr,
     to: bool,
-) -> bool;
+) -> bool {
+    seen_constant_of(text, cols, of) == Some(to)
+}
 
 /// Whether the lowering sees of a condition that it is worked out to `to`
 /// before a row is read (`settled`): of `true`, `false`, the connectives and
