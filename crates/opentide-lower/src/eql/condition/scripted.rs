@@ -1040,19 +1040,39 @@ proof fn lemma_nothing_sought(q: Asked, at: ByteSpan, name: Text, folded: bool, 
     ensures
         forall|picks: Seq<Value>| !#[trigger] held_by(q, at, name, folded, args)(picks),
 {
+    assert forall|picks: Seq<Value>| !#[trigger] held_by(q, at, name, folded, args)(picks) by {
+        lemma_nothing_sought_by(q, at, name, folded, args, picks);
+    }
+}
+
+/// The same of one choice of values.
+#[verifier::spinoff_prover]
+proof fn lemma_nothing_sought_by(
+    q: Asked,
+    at: ByteSpan,
+    name: Text,
+    folded: bool,
+    args: Seq<Expr>,
+    picks: Seq<Value>,
+)
+    requires
+        name == "stringContains"@,
+        args.len() == 2,
+        args[1].says matches Says::Text(t) && t@ == Seq::<char>::empty(),
+    ensures
+        !held_by(q, at, name, folded, args)(picks),
+{
     reveal_strlit("stringContains");
     reveal_strlit("cidrMatch");
     reveal_strlit("startsWith");
     reveal_strlit("endsWith");
     assert("startsWith"@.len() == 10 && "endsWith"@.len() == 8 && "stringContains"@.len() == 14
         && "cidrMatch"@.len() == 9);
-    assert forall|picks: Seq<Value>| !#[trigger] held_by(q, at, name, folded, args)(picks) by {
-        let found = all_worked(q, args, picks);
-        lemma_two_values(q, args, picks);
-        assert(literal_in(args[1]) == Some(Written::Text(Seq::empty())));
-        assert(found[1] == Value::Str(Seq::empty()));
-        lemma_empty_is_empty(q);
-    }
+    let found = all_worked(q, args, picks);
+    lemma_two_values(q, args, picks);
+    assert(literal_in(args[1]) == Some(Written::Text(Seq::empty())));
+    assert(found[1] == Value::Str(Seq::empty()));
+    lemma_empty_is_empty(q);
 }
 
 /// What a script asks of `cidrMatch` beside networks written as texts.
