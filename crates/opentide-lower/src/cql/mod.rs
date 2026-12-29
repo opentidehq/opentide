@@ -964,6 +964,19 @@ impl Flow {
     }
 }
 
+/// A flow that is told in the text of one query is told in that of another: what a row is and
+/// the event it makes do not depend on the text. A saved search, which has one of its own, is
+/// lowered over the flow of the statement around it.
+pub(in crate::cql) proof fn lemma_told_text(flow: Flow, q1: Text, q2: Text, names: plans::Names)
+    requires
+        flow.told(q1, names),
+    ensures
+        flow.told(q2, names),
+{
+    flow::branches::lemma_flows_text(flow.plan.formal(), names, flow.shape(q1), q2, flow.said@);
+    assert(flow.shape(q2) == (flow::Shape { query: q2, ..flow.shape(q1) }));
+}
+
 impl Lowerer<'_> {
     /// The plans that have a name by now.
     pub closed spec fn plans(self) -> plans::Names {

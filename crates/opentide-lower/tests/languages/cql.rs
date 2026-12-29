@@ -233,6 +233,26 @@ fn saved_searches_end_and_stay_small() {
     }
 }
 
+/// A call is lowered as the text it is written out to: a parameter is the argument's text, or
+/// its default, and the context is told which search it was. What `expansion` returns is trusted
+/// to be that (`docs/internal/proofs.md`).
+#[test]
+fn a_saved_search_is_lowered_as_the_text_it_is_written_out_to() {
+    let mut definitions = Definitions::default();
+    definitions.saved_searches.insert(
+        "s".to_owned(),
+        r#"name=?{who="nobody"} | x := 1"#.to_owned(),
+    );
+    for (query, who) in [(r#"$s(who="ann")"#, "ann"), ("$s()", "nobody")] {
+        let lowered = lower(query, &definitions).unwrap();
+        assert_eq!(lowered.gave_up, None, "{query}");
+        let module = lowered.module.write();
+        assert!(module.contains(&format!("\"{who}\"")), "{query}: {module}");
+        assert!(!module.contains(r#""box":"saved search""#), "{query}");
+        assert!(module.contains("saved_search::s"), "{query}: {module}");
+    }
+}
+
 /// A link that a saved search holds, or that its argument makes, would be lost
 /// in a query of `correlate()`, so the call is a box.
 #[test]

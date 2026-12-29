@@ -36,7 +36,7 @@ use vstd::prelude::*;
 use crate::told::plans::Ground;
 
 #[cfg(verus_keep_ghost)]
-use super::super::super::flow::{Stage, asked};
+use super::super::super::flow::{May, Stage, asked};
 #[cfg(verus_keep_ghost)]
 use super::super::super::meaning::{
     self, Asked, DEPTH, Layout, args_of, argument, name_length, parameter_text, regex_filter, room,
@@ -45,9 +45,9 @@ use super::super::super::meaning::{
 #[cfg(verus_keep_ghost)]
 use super::super::{Event, Events};
 #[cfg(verus_keep_ghost)]
-use super::calls::{Kinds, binds_field, call_captures, composed, family};
+use super::calls::{Kinds, binds_field, call_captures, family};
 #[cfg(verus_keep_ghost)]
-use super::chain::{reads_chain, step_means};
+use super::chain::{one_after_another, reads_chain, step_means};
 #[cfg(verus_keep_ghost)]
 use super::columns::name_in;
 #[cfg(verus_keep_ghost)]
@@ -56,13 +56,17 @@ use super::filters::{Test, genuine, row_of};
 verus! {
 
 // ---- A pipeline inside a statement
-/// Some stages, one after another; none leaves the events as they are.
+/// Some stages, one after another, each taking what may be behind the ones before it
+/// ([`behind`], which does not tell events apart that hold the same in every field), from
+/// the events given; none leaves the events as they are.
 pub open spec fn piped(stages: Seq<Stage>) -> Stage {
-    if stages.len() == 0 {
-        |g: Ground, before: Events, after: Events| after == before
-    } else {
-        composed(stages)
-    }
+    |g: Ground, before: Events, after: Events|
+        one_after_another(starts(g, before), stages)(g, after)
+}
+
+/// What may be: these events, in this run.
+pub open spec fn starts(g: Ground, events: Events) -> May {
+    |h: Ground, e: Events| h == g && e == events
 }
 
 /// Whether a stage is what the stages of a pipeline make of the events, each stage
@@ -77,8 +81,20 @@ pub open spec fn pipeline_reads(
     decreases room(depth), 1nat,
 {
     depth < DEPTH && exists|stages: Seq<Stage>, end: Layout| #[trigger]
-        reads_chain(step_means(query, depth + 1), before, pipeline.steps@, stages, end) && stage
-            == piped(stages)
+        chain_tried(stages, end) && reads_chain(
+            step_means(query, depth + 1),
+            before,
+            pipeline.steps@,
+            stages,
+            end,
+        ) && stage == piped(stages)
+}
+
+/// What a proof shows of the stages it found for a pipeline, so that the choice of them is a
+/// trigger that the group of definitions around [`pipeline_reads`] does not rewrite (the same
+/// device as the one of `fuel_tried`, where a recursive definition is under an `exists`).
+pub open spec fn chain_tried(stages: Seq<Stage>, end: Layout) -> bool {
+    true
 }
 
 /// Whether a function takes one event at a time, so that what it makes of the events

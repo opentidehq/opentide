@@ -679,6 +679,7 @@ impl Lowerer<'_> {
                 says,
             ),
     )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     fn sort_key(
         &self,
         key: &SortKey,
