@@ -277,6 +277,26 @@ impl Lowering<'_> {
         &&& self.spoken() == of.spoken()
     }
 
+    /// What stays asks the same of a place.
+    pub proof fn lemma_stays_fits(self, of: Self)
+        requires
+            self.stays(of),
+        ensures
+            self.elements() == of.elements(),
+            forall|table: Table, on: meaning::On, w: World, at: Scope| #[trigger]
+                self.fits(table, on, w, at) == of.fits(table, on, w, at),
+    {
+    }
+
+    /// What differs in what has been noted of the window alone stays.
+    pub(in crate::spl) proof fn lemma_stays_noted(self, of: Self)
+        requires
+            self == (Self { timed: self.timed, ..of }),
+        ensures
+            self.stays(of),
+    {
+    }
+
     /// What stays after what stays stays.
     pub proof fn lemma_stays_after(self, mid: Self, of: Self)
         requires

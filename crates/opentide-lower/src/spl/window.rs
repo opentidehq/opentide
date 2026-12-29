@@ -6,7 +6,7 @@ use super::plain::{Search, When};
 use super::search::arrival;
 use super::table::Table;
 use super::time::characters;
-use crate::form::{Constant, Op, Predicate, Reach, Term};
+use crate::form::{Constant, Op, Predicate, Term};
 #[cfg(verus_keep_ghost)]
 use super::meaning::terms::{self, counting};
 #[cfg(verus_keep_ghost)]
@@ -32,10 +32,47 @@ use opentide_semantics::value::Value as Held;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
+use crate::made::nodes::{is_node, lemma_source_plain};
+#[cfg(verus_keep_ghost)]
+use crate::made::{says_plan, says_term};
+#[cfg(verus_keep_ghost)]
+use crate::told::gives;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::time_or_missing;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::Clock;
+#[cfg(verus_keep_ghost)]
+use crate::indexed::compared;
+#[cfg(verus_keep_ghost)]
+use super::windowed::{
+    ends_say, has_index, index_bounds, indexed_one, is_bound, lemma_indexed_hold, lemma_indexed_within,
+    lemma_condition_tells, lemma_indexed_tells, lemma_tested_from, lemma_window_is, noted, plain_source, source_alike, source_in, tested_by, window_is,
+};
+#[cfg(verus_keep_ghost)]
+use super::meaning::{self, field};
+#[cfg(verus_keep_ghost)]
+use super::held::laid_out;
+use crate::index::beside;
+#[cfg(verus_keep_ghost)]
+use crate::made::{each_says, says};
+#[cfg(verus_keep_ghost)]
+use crate::told::{lemma_all_tells, lemma_any_tells, lemma_not_present_tells, tells, there, true_when};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::keys::last_in;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Text;
+#[cfg(verus_keep_ghost)]
+use super::meaning::is_time;
+#[cfg(verus_keep_ghost)]
+use crate::made::lemma_dressed;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::texts;
 use vstd::prelude::*;
 
-use super::expression::is;
 
 /// Whether a text is `0`, `00` and so on, which "indicates that time is not used".
 #[verus_spec(r =>
@@ -222,6 +259,136 @@ fn written_by(times: &[When]) -> (Vec<&When>, bool) {
         i += 1;
     }
     (by, unknown)
+}
+
+/// The end of the window that the run reads.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, sc: Scope| #[trigger] worth(w, r, sc, time_or_missing(w.run.end)),
+)]
+fn run_end() -> Term {
+    let r = Term::edge(false);
+    proof! {
+        assert forall|w: World, sc: Scope| #[trigger] worth(w, r, sc, time_or_missing(w.run.end)) by {
+            assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+                w,
+                x,
+                sc,
+                time_or_missing(w.run.end),
+            ) by {
+                assert(x == means::Term::End);
+                reveal(gives);
+                reveal(opentide_semantics::meaning::term);
+            }
+        }
+    }
+    r
+}
+
+/// The table read through the window that the ends set; where they set none, the run's.
+#[verus_spec(r =>
+    requires
+        plain_source(table.plan.formal()),
+    ensures
+        r.columns == table.columns && r.closed == table.closed && r.clock == table.clock
+            && r.arrival == table.arrival && r.order == table.order,
+        forall|p: means::Plan, q: means::Plan|
+            #![trigger says_plan(r.plan.formal(), p), says_plan(table.plan.formal(), q)]
+            says_plan(r.plan.formal(), p) && says_plan(table.plan.formal(), q) ==> {
+                &&& source_alike(p, q)
+                &&& ends_say(p->Source_window, from, to)
+            },
+)]
+fn reach_of(table: Table, from: Option<Term>, to: Option<Term>) -> Table {
+    proof_decl! { let ghost (gf, gt) = (from, to); }
+    match (from, to) {
+        (None, None) => {
+            proof! {
+                let name = choose|name: formal::Json|
+                    is_node(table.plan.formal(), "source"@, seq![("name"@, name)]);
+                assert forall|p: means::Plan, q: means::Plan|
+                    #![trigger says_plan(table.plan.formal(), p), says_plan(table.plan.formal(), q)]
+                    says_plan(table.plan.formal(), p) && says_plan(table.plan.formal(), q) implies {
+                    &&& source_alike(p, q)
+                    &&& ends_say(p->Source_window, gf, gt)
+                } by {
+                    lemma_source_plain(table.plan.formal(), name, p);
+                    lemma_source_plain(table.plan.formal(), name, q);
+                }
+            }
+            table
+        },
+        (Some(from), None) => {
+            let end = run_end();
+            proof_decl! { let ghost (f, e) = (from, end); }
+            let r = table.reached(from, end);
+            proof! {
+                assert forall|p: means::Plan, q: means::Plan|
+                    #![trigger says_plan(r.plan.formal(), p), says_plan(table.plan.formal(), q)]
+                    says_plan(r.plan.formal(), p) && says_plan(table.plan.formal(), q) implies {
+                    &&& source_alike(p, q)
+                    &&& ends_say(p->Source_window, gf, gt)
+                } by {
+                    assert(source_alike(p, q));
+                    assert(p is Source);
+                    if let means::Reach::Between(x, y) = p->Source_window {
+                        assert(says_term(e.formal(), y));
+                        assert(says_term(f.formal(), x));
+                        assert forall|w: World, sc: Scope|
+                            #[trigger] gives(w, y, sc, time_or_missing(w.run.end)) by {
+                            assert(worth(w, e, sc, time_or_missing(w.run.end)));
+                        }
+                    }
+                }
+            }
+            r
+        },
+        (None, Some(to)) => {
+            let start = no_time();
+            proof_decl! { let ghost (s, t) = (start, to); }
+            let r = table.reached(start, to);
+            proof! {
+                assert forall|p: means::Plan, q: means::Plan|
+                    #![trigger says_plan(r.plan.formal(), p), says_plan(table.plan.formal(), q)]
+                    says_plan(r.plan.formal(), p) && says_plan(table.plan.formal(), q) implies {
+                    &&& source_alike(p, q)
+                    &&& ends_say(p->Source_window, gf, gt)
+                } by {
+                    assert(source_alike(p, q));
+                    assert(p is Source);
+                    if let means::Reach::Between(x, y) = p->Source_window {
+                        assert(says_term(s.formal(), x));
+                        assert(says_term(t.formal(), y));
+                        assert forall|w: World, sc: Scope|
+                            #[trigger] gives(w, x, sc, Held::Missing) by {
+                            assert(worth(w, s, sc, Held::Missing));
+                        }
+                    }
+                }
+            }
+            r
+        },
+        (Some(from), Some(to)) => {
+            proof_decl! { let ghost (f, t) = (from, to); }
+            let r = table.reached(from, to);
+            proof! {
+                assert forall|p: means::Plan, q: means::Plan|
+                    #![trigger says_plan(r.plan.formal(), p), says_plan(table.plan.formal(), q)]
+                    says_plan(r.plan.formal(), p) && says_plan(table.plan.formal(), q) implies {
+                    &&& source_alike(p, q)
+                    &&& ends_say(p->Source_window, gf, gt)
+                } by {
+                    assert(source_alike(p, q));
+                    assert(p is Source);
+                    if let means::Reach::Between(x, y) = p->Source_window {
+                        assert(says_term(f.formal(), x));
+                        assert(says_term(t.formal(), y));
+                    }
+                }
+            }
+            r
+        },
+    }
 }
 
 #[verus_verify]
@@ -457,46 +624,422 @@ impl Lowering<'_> {
     }
 }
 
-impl Lowering<'_> {
-    /// The events in the window that `earliest=` and `latest=` set, for `search` or `tstats`, once
-    /// the other terms are read.
-    // unproved(pending #5244)
-    pub(super) fn window(&mut self, table: Table, of: &Search, tstats: bool) -> Table {
-        let inside: Vec<String> = std::mem::take(&mut self.timed)
-            .into_iter()
-            .map(|(text, _)| text)
-            .collect();
-        let indexed: Vec<&When> = of.times.iter().filter(|t| arrival(t).is_some()).collect();
-        let (from, to) = self.window_ends(of, &inside, tstats);
-        let table = match (from, to) {
-            (None, None) => table,
-            // The run's end still holds where a start alone is written.
-            (Some(from), None) => {
-                table.with(|plan| plan.window_of(Reach::Between(from, Term::edge(false))))
-            }
-            (from, Some(to)) => {
-                let from = from.unwrap_or_else(|| Term::constant(Constant::Missing));
-                table.with(|plan| plan.window_of(Reach::Between(from, to)))
-            }
-        };
-        // Those of the time an event was indexed hold beside it, each of them (measured).
-        let mut all = Vec::new();
-        for one in indexed {
-            let op = if arrival(one) == Some(true) {
-                Op::Ge
-            } else {
-                Op::Lt
-            };
-            let bound = self.end(one);
-            let test = Predicate::some_of(vec![
-                Predicate::not(Predicate::present(bound.again())),
-                is(table.read("_indextime"), op, bound),
-            ]);
-            all.push(test.at(one.at.span, &one.at.via));
+/// The terms of the time of indexing among the terms of a search.
+#[verus_spec(r =>
+    ensures
+        forall|k: int|
+            0 <= k < r@.len() ==> terms::by_index((#[trigger] r@[k]).word@)
+                && exists|pos: int| 0 <= pos < times@.len() && times@[pos] == *r@[k],
+        forall|pos: int|
+            0 <= pos < times@.len() && terms::by_index((#[trigger] times@[pos]).word@)
+                ==> exists|k: int| 0 <= k < r@.len() && *r@[k] == times@[pos],
+)]
+fn collect_indexed(times: &[When]) -> Vec<&When> {
+    let mut indexed: Vec<&When> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= times@.len(),
+            forall|k: int|
+                0 <= k < indexed@.len() ==> terms::by_index((#[trigger] indexed@[k]).word@)
+                    && exists|pos: int| 0 <= pos < i && times@[pos] == *indexed@[k],
+            forall|pos: int|
+                0 <= pos < i && terms::by_index((#[trigger] times@[pos]).word@) ==> exists|
+                    k: int,
+                | 0 <= k < indexed@.len() && *indexed@[k] == times@[pos],
+        decreases times@.len() - i,
+    ))]
+    while i < times.len() {
+        proof_decl! { let ghost before = indexed@; }
+        if arrival(&times[i]).is_some() {
+            indexed.push(&times[i]);
         }
-        if all.is_empty() {
+        proof! {
+            if terms::by_index(times@[i as int].word@) {
+                assert(indexed@.last() == &times@[i as int]);
+                assert(*indexed@[indexed@.len() - 1] == times@[i as int]);
+            } else {
+                assert(indexed@ == before);
+            }
+            assert forall|pos: int|
+                0 <= pos < i + 1 && terms::by_index((#[trigger] times@[pos]).word@) implies exists|
+                k: int,
+            | 0 <= k < indexed@.len() && *indexed@[k] == times@[pos] by {
+                if pos < i {
+                    let k = choose|k: int| 0 <= k < before.len() && *before[k] == times@[pos];
+                    assert(indexed@[k] == before[k]);
+                }
+            }
+        }
+        i += 1;
+    }
+    proof! {
+        assert(i == times@.len());
+        assert forall|k: int| 0 <= k < indexed@.len() implies terms::by_index(
+            (#[trigger] indexed@[k]).word@,
+        ) && exists|pos: int| 0 <= pos < times@.len() && times@[pos] == *indexed@[k] by {
+            let pos = choose|pos: int| 0 <= pos < i && times@[pos] == *indexed@[k];
+            assert(times@[pos] == *indexed@[k]);
+        }
+        assert forall|pos: int|
+            0 <= pos < times@.len() && terms::by_index((#[trigger] times@[pos]).word@) implies exists|
+            k: int,
+        | 0 <= k < indexed@.len() && *indexed@[k] == times@[pos] by {
+            let k = choose|k: int| 0 <= k < indexed@.len() && *indexed@[k] == times@[pos];
+            assert(*indexed@[k] == times@[pos]);
+        }
+    }
+    indexed
+}
+
+#[verus_verify]
+impl Lowering<'_> {
+    /// A predicate for each term of the time of indexing, in the order of the terms.
+    #[verus_spec(r =>
+        requires
+            table.arrival && !table.closed && !table.columns.known().contains_key("_indextime"@),
+            old(self).elements() == Map::<Text, Text>::empty(),
+            forall|k: int| 0 <= k < indexed@.len() ==> terms::by_index((#[trigger] indexed@[k]).word@),
+        ensures
+            final(self).stays(*old(self)),
+            r@.len() == indexed@.len(),
+            forall|k: int|
+                0 <= k < r@.len() ==> tested_by(*old(self), *table, #[trigger] r@[k], *indexed@[k]),
+    )]
+    fn indexed_tests(&mut self, indexed: &[&When], table: &Table) -> Vec<Predicate> {
+        proof_decl! { let ghost me = *self; }
+        let mut tests: Vec<Predicate> = Vec::new();
+        let mut j = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                j <= indexed@.len(),
+                tests@.len() == j,
+                self.stays(me),
+                self.elements() == Map::<Text, Text>::empty(),
+                table.arrival && !table.closed && !table.columns.known().contains_key("_indextime"@),
+                forall|k: int|
+                    0 <= k < indexed@.len() ==> terms::by_index((#[trigger] indexed@[k]).word@),
+                forall|k: int|
+                    0 <= k < j ==> tested_by(me, *table, #[trigger] tests@[k], *indexed@[k]),
+            decreases indexed@.len() - j,
+        ))]
+        while j < indexed.len() {
+            proof_decl! { let ghost mid = *self; }
+            proof! { mid.lemma_stays_fits(me); }
+            let test = self.indexed_test(indexed[j], table);
+            proof! {
+                me.lemma_stays_after(mid, *self);
+                lemma_tested_from(me, mid, *table, test, *indexed@[j as int]);
+            }
+            tests.push(test);
+            j += 1;
+        }
+        tests
+    }
+}
+
+#[verus_verify]
+impl Lowering<'_> {
+    /// What a term of the time of indexing keeps of the events: those that arrived at or after a
+    /// start, or before an end (measured), and all where there is no bound.
+    #[verus_spec(r =>
+        requires
+            terms::by_index(one.word@),
+            table.arrival && !table.closed && !table.columns.known().contains_key("_indextime"@),
+            old(self).elements() == Map::<Text, Text>::empty(),
+        ensures
+            final(self).stays(*old(self)),
+            tested_by(*old(self), *table, r, *one),
+    )]
+    fn indexed_test(&mut self, one: &When, table: &Table) -> Predicate {
+        proof_decl! { let ghost me = *self; }
+        let op = match arrival(one) {
+            Some(true) => Op::Ge,
+            _ => Op::Lt,
+        };
+        let bound = self.end(one);
+        let read = table.read("_indextime");
+        proof_decl! { let ghost (given, reads) = (bound, read); }
+        let none = Predicate::not(Predicate::present(bound.again()));
+        let found = beside(&read, op, bound);
+        proof_decl! { let ghost (g_none, g_found) = (none, found); }
+        let test = Predicate::some_of(vec![none, found]);
+        proof_decl! { let ghost bare = test; }
+        let r = test.at(one.at.span, &one.at.via);
+        proof! {
+            reveal_strlit("_indextime");
+            reveal_strlit("_time");
+            assert forall|on: On, w: World, at: Scope|
+                me.fits(*table, on, w, at) && asked_time(me, on, w, at, one.value@) && is_bound(
+                terms::end_of(on, one.word@, one.value@),
+            ) implies #[trigger] true_when(w, r, at, indexed_one(on, *one)) by {
+                let bv = terms::end_of(on, one.word@, one.value@);
+                assert(worth(w, given, at, bv));
+                let layout = table.layout(Map::empty());
+                assert(meaning::is_arrival(layout, "_indextime"@));
+                assert(meaning::place_of(layout, "_indextime"@) == "$arrived"@);
+                let fv = field(on, "_indextime"@);
+                assert(fv == meaning::read(on, "$arrived"@));
+                assert(worth(w, reads, at, fv));
+                assert(is_time(fv) || fv is Missing);
+                lemma_indexed_hold(on, w, *one, fv, bv);
+                assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
+                    w,
+                    p,
+                    at,
+                    indexed_one(on, *one),
+                ) by {
+                    lemma_dressed(r.formal(), bare.formal(), p);
+                    if let means::Predicate::Any(ps) = p {
+                        assert(ps.len() == 2);
+                        assert(says(g_none.formal(), ps[0]));
+                        assert(says(g_found.formal(), ps[1]));
+                        if let means::Predicate::Not(q) = ps[0] {
+                            if let means::Predicate::Present(x, empty) = *q {
+                                assert(says_term(given.formal(), x));
+                                assert(gives(w, x, at, bv));
+                                lemma_not_present_tells(w, x, at, bv);
+                            }
+                        }
+                        assert(true_when(w, g_found, at, compared(
+                            w.env,
+                            w.module.tokenizers,
+                            if one.word@ == "_index_earliest"@ {
+                                means::Op::Ge
+                            } else {
+                                means::Op::Lt
+                            },
+                            fv,
+                            bv,
+                        )));
+                        lemma_any_tells(
+                            w,
+                            ps,
+                            at,
+                            seq![
+                                !there(bv),
+                                compared(
+                                    w.env,
+                                    w.module.tokenizers,
+                                    if one.word@ == "_index_earliest"@ {
+                                        means::Op::Ge
+                                    } else {
+                                        means::Op::Lt
+                                    },
+                                    fv,
+                                    bv,
+                                ),
+                            ],
+                        );
+                    }
+                }
+            }
+        }
+        r
+    }
+
+    /// The events that arrived as each term of the time of indexing says, beside the window.
+    #[verus_spec(r =>
+        requires
+            table.arrival && !table.closed && !table.columns.known().contains_key("_indextime"@),
+            old(self).elements() == Map::<Text, Text>::empty(),
+        ensures
+            final(self).stays(*old(self)),
+            r.columns == table.columns && r.closed == table.closed && r.clock == table.clock
+                && r.arrival == table.arrival && r.order == table.order,
+            (forall|k: int|
+                0 <= k < of.times@.len() ==> !terms::by_index((#[trigger] of.times@[k]).word@))
+                ==> r.plan.formal() == table.plan.formal(),
+            has_index(*of) ==> forall|p: means::Plan| #[trigger] says_plan(r.plan.formal(), p) ==> {
+                &&& p is Filter
+                &&& says_plan(table.plan.formal(), *p->Filter_input)
+                &&& forall|on: On, w: World, at: Scope|
+                    old(self).fits(table, on, w, at) && window_asked(*old(self), on, w, *of)
+                        && index_bounds(on, *of) ==> tells(
+                        w,
+                        p->Filter_condition,
+                        at,
+                        terms::indexed_within(on, of.times@),
+                    )
+            },
+    )]
+    fn indexed_by(&mut self, table: Table, of: &Search) -> Table {
+        proof_decl! { let ghost me = *self; }
+        let times = of.times.as_slice();
+        let indexed = collect_indexed(times);
+        if indexed.is_empty() {
+            proof! { assert(me.stays(me)); }
             return table;
         }
-        table.with(|plan| plan.filter(Predicate::all(all)))
+        let tests = self.indexed_tests(&indexed, &table);
+        proof_decl! { let ghost kept = tests@; }
+        let all = Predicate::all(tests);
+        proof_decl! { let ghost said = all; }
+        let r = table.filtered(all);
+        proof! {
+            assert(times@ == of.times@);
+            let pos0 = choose|pos: int| 0 <= pos < times@.len() && times@[pos] == *indexed@[0];
+            assert(terms::by_index(of.times@[pos0].word@));
+            assert forall|p: means::Plan| #[trigger] says_plan(r.plan.formal(), p) implies {
+                &&& p is Filter
+                &&& says_plan(table.plan.formal(), *p->Filter_input)
+                &&& forall|on: On, w: World, at: Scope|
+                    me.fits(table, on, w, at) && window_asked(me, on, w, *of) && index_bounds(on, *of)
+                        ==> tells(w, p->Filter_condition, at, terms::indexed_within(on, of.times@))
+            } by {
+                assert(says(said.formal(), p->Filter_condition));
+                lemma_condition_tells(me, table, *of, indexed@, kept, said, p->Filter_condition);
+            }
+        }
+        r
+    }
+}
+
+#[verus_verify]
+impl Lowering<'_> {
+    /// The events in the window that `earliest=` and `latest=` set, for `search` or `tstats`, once
+    /// the other terms are read: those of the source that are in the window, and arrived as the
+    /// terms of the time of indexing say.
+    #[verus_spec(r =>
+        requires
+            plain_source(table.plan.formal()),
+            table.arrival && !table.closed && !table.columns.known().contains_key("_indextime"@),
+            old(self).elements() == Map::<Text, Text>::empty(),
+            noted(old(self).timed@) == inside_values(*of),
+        ensures
+            final(self).stays(*old(self)),
+            final(self).timed@.len() == 0,
+            r.columns == table.columns && r.closed == table.closed && r.clock == table.clock
+                && r.arrival == table.arrival && r.order == table.order,
+            forall|p: means::Plan, q: means::Plan|
+                #![trigger says_plan(r.plan.formal(), p), says_plan(table.plan.formal(), q)]
+                says_plan(r.plan.formal(), p) && says_plan(table.plan.formal(), q)
+                    ==> source_alike(source_in(p), q),
+            forall|on: On, w: World, p: means::Plan, q: means::Plan|
+                #![trigger says_plan(r.plan.formal(), p), says_plan(table.plan.formal(), q), window_asked(*old(self), on, w, *of)]
+                window_asked(*old(self), on, w, *of) && !last_in(w.run.edges)
+                    && says_plan(r.plan.formal(), p) && says_plan(table.plan.formal(), q)
+                    ==> window_is(w, on, *of, tstats, source_in(p)->Source_window),
+            has_index(*of) ==> forall|p: means::Plan| #[trigger] says_plan(r.plan.formal(), p) ==> {
+                &&& p is Filter
+                &&& forall|on: On, w: World, at: Scope|
+                    old(self).fits(table, on, w, at) && window_asked(*old(self), on, w, *of)
+                        && index_bounds(on, *of) ==> tells(
+                        w,
+                        p->Filter_condition,
+                        at,
+                        terms::indexed_within(on, of.times@),
+                    )
+            },
+    )]
+    pub(super) fn window(&mut self, table: Table, of: &Search, tstats: bool) -> Table {
+        proof_decl! { let ghost me = *self; }
+        let mut inside: Vec<String> = Vec::new();
+        let mut i = 0;
+        proof! { assert(inside_held(inside@) =~= Seq::<Held>::empty()); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.timed@.len(),
+                *self == me,
+                inside_held(inside@) == noted(self.timed@.take(i as int)),
+            decreases self.timed@.len() - i,
+        ))]
+        while i < self.timed.len() {
+            proof_decl! { let ghost before = inside@; }
+            inside.push(self.timed[i].0.clone());
+            proof! {
+                assert(self.timed@.take(i as int + 1) =~= self.timed@.take(i as int).push(self.timed@[i as int]));
+                assert(inside_held(inside@) =~= inside_held(before).push(Held::Str(self.timed@[i as int].0@)));
+            }
+            i += 1;
+        }
+        proof! {
+            assert(self.timed@.take(self.timed@.len() as int) =~= self.timed@);
+        }
+        let (from, to) = self.window_ends(of, &inside, tstats);
+        proof_decl! { let ghost (gf, gt) = (from, to); }
+        proof_decl! { let ghost mid = *self; }
+        let reached = reach_of(table, from, to);
+        proof! {
+            mid.lemma_stays_fits(me);
+            assert(mid.elements() == Map::<Text, Text>::empty());
+        }
+        let r = self.indexed_by(reached, of);
+        proof_decl! { let ghost last = *self; }
+        self.timed.clear();
+        proof! {
+            self.lemma_stays_noted(last);
+            me.lemma_stays_after(mid, last);
+            me.lemma_stays_after(last, *self);
+            assert(!has_index(*of) <==> forall|k: int|
+                0 <= k < of.times@.len() ==> !terms::by_index((#[trigger] of.times@[k]).word@));
+            // The source that the plan reads is that of the table.
+            assert forall|p: means::Plan, q: means::Plan|
+                #![trigger says_plan(r.plan.formal(), p), says_plan(table.plan.formal(), q)]
+                says_plan(r.plan.formal(), p) && says_plan(table.plan.formal(), q) implies source_alike(
+                source_in(p),
+                q,
+            ) by {
+                if has_index(*of) {
+                    assert(p is Filter);
+                    assert(says_plan(reached.plan.formal(), *p->Filter_input));
+                } else {
+                    assert(r.plan.formal() == reached.plan.formal());
+                }
+            }
+            // The ends of its window.
+            assert forall|on: On, w: World, p: means::Plan, q: means::Plan|
+                #![trigger says_plan(r.plan.formal(), p), says_plan(table.plan.formal(), q), window_asked(me, on, w, *of)]
+                window_asked(me, on, w, *of) && !last_in(w.run.edges) && says_plan(
+                    r.plan.formal(),
+                    p,
+                ) && says_plan(table.plan.formal(), q) implies window_is(
+                w,
+                on,
+                *of,
+                tstats,
+                source_in(p)->Source_window,
+            ) by {
+                let s = source_in(p);
+                if has_index(*of) {
+                    assert(p is Filter);
+                    assert(says_plan(reached.plan.formal(), *p->Filter_input));
+                } else {
+                    assert(r.plan.formal() == reached.plan.formal());
+                }
+                assert(source_alike(s, q));
+                assert(says_plan(reached.plan.formal(), s));
+                assert(ends_say(s->Source_window, gf, gt));
+                assert((gf is Some) == (terms::window_from(on, *of, tstats) is Some));
+                assert((gt is Some) == (terms::window_to(on, *of, tstats) is Some));
+                lemma_window_is(w, on, *of, tstats, s->Source_window, gf, gt);
+            }
+            // The terms of the time of indexing.
+            assert forall|p: means::Plan| #[trigger] says_plan(r.plan.formal(), p) && has_index(*of)
+                implies {
+                &&& p is Filter
+                &&& forall|on: On, w: World, at: Scope|
+                    me.fits(table, on, w, at) && window_asked(me, on, w, *of) && index_bounds(
+                        on,
+                        *of,
+                    ) ==> tells(w, p->Filter_condition, at, terms::indexed_within(on, of.times@))
+            } by {
+                assert forall|on: On, w: World, at: Scope|
+                    me.fits(table, on, w, at) && window_asked(me, on, w, *of) && index_bounds(
+                        on,
+                        *of,
+                    ) implies tells(
+                    w,
+                    p->Filter_condition,
+                    at,
+                    terms::indexed_within(on, of.times@),
+                ) by {
+                    mid.lemma_stays_timely(me, on, w);
+                    assert(mid.fits(reached, on, w, at));
+                    assert(window_asked(mid, on, w, *of));
+                }
+            }
+        }
+        r
     }
 }

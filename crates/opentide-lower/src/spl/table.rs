@@ -23,6 +23,10 @@ use crate::esql::value::stored;
 use crate::form::Value as _;
 use crate::form::{Choice, Constant, Order, Plan, Term};
 #[cfg(verus_keep_ghost)]
+use crate::made::nodes::{is_node, lemma_reach, lemma_source_plain, lemma_source_windowed};
+#[cfg(verus_keep_ghost)]
+use super::windowed::{plain_source, source_alike};
+#[cfg(verus_keep_ghost)]
 use crate::made::{plainly, says, says_plan, says_term};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
@@ -260,6 +264,53 @@ impl Table {
             plan: self.plan.filter(meets),
             ..self
         }
+    }
+
+    /// The events of a source, read through a window of its own: from a time, included, to one,
+    /// excluded.
+    #[verus_spec(r =>
+        requires
+            plain_source(self.plan.formal()),
+        ensures
+            r.columns == self.columns && r.closed == self.closed && r.clock == self.clock && r.arrival == self.arrival && r.order == self.order,
+            forall|p: means::Plan, q: means::Plan| #![trigger says_plan(r.plan.formal(), p), says_plan(self.plan.formal(), q)] says_plan(r.plan.formal(), p) && says_plan(self.plan.formal(), q) ==> {
+                &&& source_alike(p, q)
+                &&& p->Source_window matches means::Reach::Between(x, y)
+                &&& says_term(from.formal(), x) && says_term(to.formal(), y)
+            },
+    )]
+    pub(super) fn reached(self, from: Term, to: Term) -> Self {
+        proof_decl! { let ghost (f, t) = (from, to); }
+        let reach = crate::form::Reach::Between(from, to);
+        proof_decl! { let ghost said = reach; }
+        let r = Self {
+            plan: self.plan.window_of(reach),
+            ..self
+        };
+        proof! {
+            let name = choose|name: opentide_semantics::json::Json|
+                is_node(self.plan.formal(), "source"@, seq![("name"@, name)]);
+            assert forall|p: means::Plan, q: means::Plan|
+                says_plan(r.plan.formal(), p) && says_plan(self.plan.formal(), q) implies {
+                &&& source_alike(p, q)
+                &&& p->Source_window matches means::Reach::Between(x, y)
+                &&& says_term(f.formal(), x) && says_term(t.formal(), y)
+            } by {
+                assert(is_node(
+                    r.plan.formal(),
+                    "source"@,
+                    seq![("name"@, name)] + seq![("window"@, said.says())],
+                ));
+                assert(seq![("name"@, name)] + seq![("window"@, said.says())]
+                    =~= seq![("name"@, name), ("window"@, said.says())]);
+                lemma_source_windowed(r.plan.formal(), name, said.says(), p);
+                lemma_source_plain(self.plan.formal(), name, q);
+                if let means::Plan::Source { window, .. } = p {
+                    lemma_reach(said, window);
+                }
+            }
+        }
+        r
     }
 
     /// What is known of a column.

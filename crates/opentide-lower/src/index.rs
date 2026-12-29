@@ -292,7 +292,7 @@ pub fn negated(of: Predicate) -> Predicate {
             #![trigger worth(w, *of, at, v), worth(w, value, at, x)]
             worth(w, *of, at, v) && worth(w, value, at, x) && !(x is List) ==> true_when(w, r, at, compared(w.env, w.module.tokenizers, meant(op)->0, v, x)),
 )]
-fn beside(of: &Term, op: Op, value: Term) -> Predicate {
+pub(crate) fn beside(of: &Term, op: Op, value: Term) -> Predicate {
     let own = of.again();
     proof_decl! { let ghost given = seq![value]; }
     let r = test(own, op, vec![value]);

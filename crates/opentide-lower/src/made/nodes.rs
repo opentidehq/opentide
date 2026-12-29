@@ -631,6 +631,56 @@ pub proof fn lemma_source_says(j: formal::Json, p: means::Plan)
     lemma_parts(readers(deep), deep);
 }
 
+/// A `source` with a name alone is read as its names, by an event's time, over the run's window.
+pub proof fn lemma_source_plain(j: formal::Json, name: formal::Json, p: means::Plan)
+    requires
+        is_node(j, "source"@, seq![("name"@, name)]),
+        says_plan(j, p),
+    ensures
+        p matches means::Plan::Source { names, clock, window } && form::one_or_more_names(name)
+            == Some(names) && clock == means::Choice::Set(Clock::Time) && window is Run,
+{
+    letters!["node" "name" "clock" "window" "source"];
+    let all = seq![("node"@, formal::Json::Str("source"@)), ("name"@, name)];
+    assert(seq![("node"@, formal::Json::Str("source"@))] + seq![("name"@, name)] =~= all);
+    lemma_absent(all);
+    lemma_there(all, 0);
+    lemma_there(all, 1);
+    lemma_source_says(j, p);
+}
+
+/// A `source` with a name and a window is read as its names, by an event's time, over that window.
+pub proof fn lemma_source_windowed(
+    j: formal::Json,
+    name: formal::Json,
+    reach: formal::Json,
+    p: means::Plan,
+)
+    requires
+        is_node(j, "source"@, seq![("name"@, name), ("window"@, reach)]),
+        says_plan(j, p),
+    ensures
+        p matches means::Plan::Source { names, clock, window } && form::one_or_more_names(name)
+            == Some(names) && clock == means::Choice::Set(Clock::Time) && says_reach(
+            reach,
+            window,
+        ),
+{
+    letters!["node" "name" "clock" "window" "source"];
+    let all = seq![
+        ("node"@, formal::Json::Str("source"@)),
+        ("name"@, name),
+        ("window"@, reach),
+    ];
+    assert(seq![("node"@, formal::Json::Str("source"@))] + seq![("name"@, name), ("window"@, reach)]
+        =~= all);
+    lemma_absent(all);
+    lemma_there(all, 0);
+    lemma_there(all, 1);
+    lemma_there(all, 2);
+    lemma_source_says(j, p);
+}
+
 /// A table of the environment.
 pub open spec fn reference_says(j: formal::Json, p: means::Plan) -> bool {
     match p {
