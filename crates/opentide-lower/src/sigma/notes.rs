@@ -286,3 +286,162 @@ fn note(searches: &[Search], expr: &Expr, deep: usize, boxed: bool, has: &mut [H
         Expr::Unread(_) => {}
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use opentide_sigma::Dialect;
+    use opentide_sigma::rule;
+
+    use super::*;
+    use crate::sigma::profile;
+
+    /// What the session is told of the file: its stages and connectives, each as the text it is at.
+    fn told(source: &str) -> (Vec<String>, Vec<String>) {
+        let file = rule::read(source, Dialect::Standard).expect("a file that reads");
+        let mut session = Session::new(profile(), source);
+        for document in &file.documents {
+            tell_document(&mut session, document);
+        }
+        let text = |(from, to): (usize, usize)| {
+            source.get(from..to).unwrap_or_default().replace('\n', "/")
+        };
+        let outline = session.outline();
+        let stages = outline.stages.iter().map(|&at| text(at)).collect();
+        let shapes = outline
+            .shapes
+            .iter()
+            .map(|shape| {
+                let parts: Vec<String> = shape.of.iter().map(|&at| text(at)).collect();
+                format!(
+                    "{:?} {} of {}",
+                    shape.what,
+                    text(shape.at),
+                    parts.join(" | ")
+                )
+            })
+            .collect();
+        (stages, shapes)
+    }
+
+    fn rule_of(search: &str, condition: &str) -> String {
+        format!(
+            "title: r\nlogsource:\n  product: t\ndetection:\n  s:\n{search}  condition:{condition}\n"
+        )
+    }
+
+    #[test]
+    fn a_map_is_an_and_of_its_entries_where_it_has_several() {
+        let (_, shapes) = told(&rule_of("    f: a\n    g: b\n", " s"));
+        assert_eq!(shapes, ["All f: a/    g: b of f: a | g: b"]);
+        let (_, shapes) = told(&rule_of("    f: a\n", " s"));
+        assert_eq!(shapes, Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_values_of_an_all_entry_are_an_and_and_those_of_another_are_not() {
+        let (_, shapes) = told(&rule_of("    f|all:\n      - a\n      - b\n", " s"));
+        assert_eq!(shapes, ["All f|all:/      - a/      - b of a | b"]);
+        let (_, shapes) = told(&rule_of("    f|all: a\n", " s"));
+        assert_eq!(shapes, Vec::<String>::new());
+        let (_, shapes) = told(&rule_of("    f|contains:\n      - a\n      - b\n", " s"));
+        assert_eq!(shapes, Vec::<String>::new());
+        // Beside others that are none.
+        let (_, shapes) = told(&rule_of(
+            "    f|contains|all:\n      - a\n      - b\n",
+            " s",
+        ));
+        assert_eq!(shapes, ["All f|contains|all:/      - a/      - b of a | b"]);
+    }
+
+    #[test]
+    fn a_list_of_maps_is_an_or_where_it_has_several_and_each_item_is_told() {
+        let (_, shapes) = told(&rule_of("    - f: a\n    - g: b\n      h: c\n", " s"));
+        assert_eq!(
+            shapes,
+            [
+                "Any - f: a/    - g: b/      h: c of f: a | g: b/      h: c",
+                "All g: b/      h: c of g: b | h: c",
+            ]
+        );
+        // A list of one map has no connective of its own; its map has.
+        let (_, shapes) = told(&rule_of("    - g: b\n      h: c\n", " s"));
+        assert_eq!(shapes, ["All g: b/      h: c of g: b | h: c"]);
+    }
+
+    #[test]
+    fn a_list_of_one_item_is_where_its_item_is() {
+        // A list of one map is where the map's one entry is; one of several items is itself.
+        let (_, shapes) = told(&rule_of("    - - f: a\n    - g: b\n", " s"));
+        assert_eq!(
+            shapes.first().map(String::as_str),
+            Some("Any - - f: a/    - g: b of f: a | g: b")
+        );
+        let (_, shapes) = told(&rule_of("    - - f: a\n      - g: b\n    - h: c\n", " s"));
+        assert_eq!(
+            shapes.first().map(String::as_str),
+            Some("Any - - f: a/      - g: b/    - h: c of - f: a/      - g: b | h: c")
+        );
+    }
+
+    #[test]
+    fn a_map_of_one_entry_is_where_its_entry_is_and_not_where_its_braces_are() {
+        let (_, shapes) = told(&rule_of("    - {f: a}\n    - {g: b, h: c}\n", " s"));
+        assert_eq!(
+            shapes.first().map(String::as_str),
+            Some("Any - {f: a}/    - {g: b, h: c} of f: a | {g: b, h: c}")
+        );
+    }
+
+    #[test]
+    fn each_condition_of_a_rule_is_a_stage_with_its_connectives() {
+        let (stages, shapes) = told(&rule_of("    f: a\n", "\n    - s and not s\n    - s or s"));
+        assert_eq!(stages, ["s and not s", "s or s"]);
+        assert_eq!(
+            shapes,
+            [
+                "All s and not s of s | not s",
+                "Not not s of s",
+                "Any s or s of s | s",
+            ]
+        );
+    }
+
+    fn filter(condition: &str) -> String {
+        format!(
+            "title: f\nlogsource:\n  product: t\nfilter:\n  rules: any\n  a:\n    f: 1\n  condition:{condition}\n"
+        )
+    }
+
+    #[test]
+    fn a_filter_of_one_condition_is_a_stage_of_it_and_one_of_several_is_one_stage() {
+        let (stages, shapes) = told(&filter(" a and a"));
+        assert_eq!(stages, ["a and a"]);
+        assert_eq!(shapes, ["All a and a of a | a"]);
+        let (stages, shapes) = told(&filter("\n    - a\n    - a or a"));
+        assert_eq!(stages, ["- a/    - a or a"]);
+        assert_eq!(shapes, Vec::<String>::new());
+        // A rule of several conditions is a stage for each.
+        let (stages, _) = told(&rule_of("    f: a\n", "\n    - s\n    - s"));
+        assert_eq!(stages, ["s", "s"]);
+    }
+
+    #[test]
+    fn a_part_of_a_collection_and_a_correlation_are_one_stage_each() {
+        let part = format!("action: global\n{}", rule_of("    f: a\n    g: b\n", " s"));
+        let (stages, shapes) = told(&part);
+        assert_eq!(stages.len(), 1);
+        assert!(
+            stages[0].starts_with("action: global/title: r"),
+            "{stages:?}"
+        );
+        assert_eq!(shapes, Vec::<String>::new());
+        let correlation = "title: c\ncorrelation:\n  type: event_count\n  rules: [r]\n  group-by: u\n  timespan: 1m\n  condition:\n    gte: 2\n";
+        let (stages, shapes) = told(correlation);
+        assert_eq!(stages.len(), 1);
+        assert!(
+            stages[0].starts_with("correlation:/  type: event_count"),
+            "{stages:?}"
+        );
+        assert_eq!(shapes, Vec::<String>::new());
+    }
+}

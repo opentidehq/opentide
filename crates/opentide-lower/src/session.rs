@@ -267,6 +267,7 @@ impl Session<'_> {
             final(self).call() == old(self).call(),
             final(self).cut_parts() == old(self).cut_parts(),
             final(self).speaks() == old(self).speaks(),
+            final(self).follows() == old(self).follows(),
     )]
     pub fn leave_out(&mut self, at: ByteSpan, because: &'static str) {
         if self.outside().is_some() {
@@ -337,6 +338,7 @@ impl Session<'_> {
                 old(self).alone()
             },
             refers(r.formal(), name@),
+            final(self).follows() == old(self).follows(),
             final(self).cuts() == old(self).cuts(),
             final(self).set_aside() == old(self).set_aside(),
             final(self).call() == old(self).call(),
@@ -447,6 +449,16 @@ impl<'q> Session<'q> {
             parts: 0,
             cut: Vec::new(),
         }
+    }
+
+    /// The profile it follows.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r == self.follows(),
+    )]
+    pub(crate) const fn followed(&self) -> &'static Profile {
+        self.profile
     }
 
     /// What is made from here to [`Self::leave`] is what a name stands for.
@@ -586,6 +598,11 @@ impl Session<'_> {
 impl Session<'_> {
     #[rustfmt::skip]
     verus! {
+
+/// The profile it follows, which a proof of another module cannot read off the field.
+pub closed spec fn follows(self) -> &'static Profile {
+    self.profile
+}
 
 /// What it left out so far.
 pub closed spec fn set_aside(self) -> Seq<LeftOut> {

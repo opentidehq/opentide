@@ -13,18 +13,16 @@ use super::{gone, items, made_number, nothing, several, text_given, text_in};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{trimmed_end, trimmed_start};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::json::real_halves;
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::number::{
-    RealFunction, absolute, cut_ratio, down, fraction, int_value, real_call, real_value, round,
-    whole,
+    RealFunction, absolute, cut_ratio, down, fraction, int_value, nearest, real_call, real_value,
+    ten_to, whole,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::read_number;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Order, Text, Value, numbers, one, texts};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::words::{Fraction, Half};
+use opentide_semantics::words::Fraction;
 use vstd::prelude::*;
 
 verus! {
@@ -162,28 +160,65 @@ pub open spec fn kept(of: Made, f: spec_fn(Value) -> Value) -> Option<Made> {
     }
 }
 
-/// Whether the shortest decimal of a double ends in a 5 just past the place it is
-/// rounded to. Splunk does not round the double there, nor its decimal by one rule:
-/// `round(1.45,1)` is 1.5, `round(1.15,1)` 1.2, `round(2.675,2)` 2.68 and
-/// `round(8.345,2)` 8.35, where the double is below the half, but `round(1.005,2)` is
-/// 1.00 and `round(0.285,2)` 0.28. Such a call is a box.
-pub open spec fn half_written(x: Value, digits: int) -> bool {
-    digits > 0 && match x {
-        Value::Real(bits) => {
-            let after = real_halves(bits).1;
-            after.len() == digits + 1 && after.last() == '5'
-        },
-        _ => false,
+/// The exact value of the double nearest to `n / d`, as a fraction; none beyond the
+/// greatest double. `d` is above 0.
+pub open spec fn double_of(n: int, d: int) -> Option<(int, int)> {
+    match nearest(n, d) {
+        Some(bits) => Some(fraction(Value::Real(bits))),
+        None => None,
     }
 }
 
-/// `round(x, digits)`: "a half up" (Splunk: `round(-2.5)` is -2, `round(0.125,2)` 0.13,
-/// `round(25,-1)` 30); a box where the decimal ends in a 5 just past the place
-/// ([`half_written`]).
+/// The whole number that Splunk's `round(x, digits)` takes before it puts the point
+/// back: `floor(fl(fl(x * 10^digits) + 0.5))`, where `fl` is the double nearest, half
+/// to even, and `x` is first a double itself. Splunk computes this in doubles, so a
+/// double close to a half goes by the double the product is:
+/// `round(0.44999999999999996,1)` is 0.5 (the product is the double 4.5),
+/// `round(1.005,2)` is 1.00 (100.49999999999999), `round(2.675,2)` 2.68 (267.5),
+/// `round(-0.8500000000000001,1)` -0.8, `round(0.49999999999999994)` 1 (the sum is the
+/// double 1), `round(4503599627370497)` 4503599627370498 (the sum is a tie, to even),
+/// and `round(-2.5)` is -2 (#5728, review 1: 21 rounds measured, all by this). None
+/// where a step is beyond the greatest double.
+pub open spec fn rounded_count(x: Value, digits: nat) -> Option<int> {
+    let (n, d) = fraction(x);
+    match double_of(n, d) {
+        Some((n0, d0)) => match double_of(n0 * (ten_to(digits) as int), d0) {
+            Some((n1, d1)) => match double_of(2 * n1 + d1, 2 * d1) {
+                Some((n2, d2)) => Some(down(n2, d2)),
+                None => None,
+            },
+            None => None,
+        },
+        None => None,
+    }
+}
+
+/// `round(x, digits)`: [`rounded_count`], then the point put back, by a division in
+/// doubles; a whole number for no digits. A box for fewer than none, where Splunk was
+/// asked of two values only, and for more than 22, past which `10^digits` is no exact
+/// double; and where the result does not fit 64 bits or a double.
 pub open spec fn rounded_to(of: Made, digits: int) -> Option<Made> {
-    match as_number(of) {
-        Some(x) if half_written(x, digits) => None,
-        _ => kept(of, |x: Value| round(x, Half::Up, digits)),
+    if digits < 0 || digits > 22 {
+        None
+    } else {
+        match as_number(of) {
+            Some(x) => match rounded_count(x, digits as nat) {
+                Some(k) => {
+                    let v = if digits == 0 {
+                        int_value(k)
+                    } else {
+                        real_value(k, ten_to(digits as nat) as int)
+                    };
+                    if v is Missing {
+                        None
+                    } else {
+                        Some(made_number(v))
+                    }
+                },
+                None => None,
+            },
+            None => Some(nothing(Ty::Num)),
+        }
     }
 }
 

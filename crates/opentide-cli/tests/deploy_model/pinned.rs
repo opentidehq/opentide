@@ -83,7 +83,7 @@ pub struct Fixed {
 /// - take no tuning's copy (`copied_tunings`, `deploy_send/tenant.rs`);
 /// - join a tuning to the policies like a rule (`finish`, `sysdig.rs`);
 /// - list no unfinished rename (`list_unfinished`, `state/fold.rs`).
-pub const FIXED: [Fixed; 76] = [
+pub const FIXED: [Fixed; 77] = [
     Fixed {
         bug: "The daily cleanup deleted a merged rule whose production job had failed (#4643).",
         platforms: &[&ELASTIC, &SPLUNK],
@@ -924,6 +924,21 @@ pub const FIXED: [Fixed; 76] = [
                   merge 1
                   push 1: delete file a
                   next job: request 2 unanswered
+                  merge 1",
+    },
+    Fixed {
+        bug: "Not a bug of a deploy: two names of one HarfangLab retire a rule whose kind changed \
+              from Sigma to YARA. The first deletes the Sigma rule and the second finds it gone, \
+              while the YARA copy of the open pull request stays. The law on reports took the \
+              YARA copy for the rule the second names, and its \"already gone\" for a lie \
+              (nightly #5774).",
+        platforms: &[&HARFANGLAB],
+        layout: Layout::TwoNames,
+        history: "push 1: new a
+                  next job: request 0 refused
+                  merge 1
+                  push 1: toggle field a
+                  push 1: delete file a
                   merge 1",
     },
     Fixed {
