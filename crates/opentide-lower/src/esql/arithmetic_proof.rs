@@ -3,14 +3,14 @@
 //!
 //! Only ghost code: a normal build has none of it.
 
-use opentide_esql::reading::{Expr, Says, Sign};
+use opentide_esql::reading::{Call, Expr, Says, Sign};
 use opentide_semantics::canonical::get;
 use opentide_semantics::env::{Env, Fate, Scope, Stop};
 use opentide_semantics::function::{call, function};
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
-use opentide_semantics::number::{Operation, arithmetic};
+use opentide_semantics::number::{Operation, RealFunction, arithmetic, real_call};
 use opentide_semantics::value::{Text, Value, one};
 use vstd::prelude::*;
 
@@ -19,21 +19,26 @@ use super::dates_proof::lemma_subtract_call;
 use super::expr::{Lower, Stands};
 use super::expr_proof::{chain_so_far, lemma_same_chain};
 use super::fits::{
-    agrees_chain, agrees_chain_types, agrees_range, agrees_read, agrees_span_text, calendar,
+    agrees_chain, agrees_chain_types, agrees_range, agrees_read, agrees_span_text, calendar, calls,
     chain_step, cols_of, covered, everywhere, filled_row, fits, gives_chain, gives_expr,
     holds_values, int_of, keeps, lowered_sum, of_32_bits, proved, rest_row, rows_hold, shaped,
     spans, steady, step_at, typed, uncomputed, unnarrowed, waits, worth_of, written_only,
 };
 use super::meaning::{self, Asked};
-use super::texts_proof::lemma_whole_value;
-use super::texts_proof::{function_names, lemma_add_call};
+use super::texts_proof::{function_names, lemma_add_call, lemma_one_option};
+use super::texts_proof::{
+    lemma_argument, lemma_call_value, lemma_covered_call, lemma_shaped_call, lemma_whole_value,
+};
 use super::value::Length;
 use super::value::{Ty, Val};
-use crate::called::lemma_calls;
 use crate::called::{comes_out, lemma_call_worth, made_call};
-use crate::form::{Boxed, Term, Value as _};
-use crate::made::{call_json, each, lemma_under, plainly, says_function, says_term, terms_say};
+use crate::called::{lemma_called, lemma_calls};
+use crate::form::{Boxed, Constant, Term, Value as _};
+use crate::made::{
+    call_json, each, lemma_under, plainly, put_in, says_function, says_term, terms_say,
+};
 use crate::told::filled::{elsewhere, stays_worth};
+use crate::told::value_in;
 use crate::told::worth;
 
 verus! {
@@ -1557,6 +1562,432 @@ proof fn lemma_operate_rest(
     assert(one(a) is Missing || one(a) is List || one(b) is Missing || one(b) is List
         ==> row is Missing);
     assert(meaning::of_row(q, "operator"@, "mod"@, seq![x, y]) == row_one);
+}
+
+// `LOG` -------------------------------------------------------------------------------
+/// What a `LOG` gives of a value, by its base: e where there is none.
+pub(super) open spec fn logged(base: Option<Value>, x: Value) -> Value {
+    match base {
+        None => real_call(RealFunction::Ln, one(x), one(x)),
+        Some(b) => real_call(RealFunction::Log, one(x), b),
+    }
+}
+
+/// What a call of `log` gives of a value.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_logged_call(e: Env, base: Option<Value>, x: Value)
+    ensures
+        comes_out(e, means::Function::Log { base }, seq![x], logged(base, x)),
+{
+    let f = means::Function::Log { base };
+    let given = seq![x];
+    let args = given.map_values(|v: Value| one(v));
+    assert(args =~= seq![one(x)]);
+    lemma_one_idempotent(x);
+    assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
+        call(e, f, given, false, inner) == Ok::<Value, Stop>(logged(base, x)) by {
+        reveal(call);
+        reveal(function);
+        let y = one(x);
+        assert(args[0] == y);
+        if y is Missing {
+            assert(opentide_semantics::function::some_missing(args));
+        } else if y is List {
+            assert(opentide_semantics::function::some_list(args, 0));
+        } else {
+            assert(!opentide_semantics::function::some_missing(args));
+            assert(!opentide_semantics::function::some_list(args, 0));
+        }
+    }
+}
+
+/// A call of `log` without options is `log` of e.
+pub(super) proof fn lemma_log_call(r: Term, args: Seq<Term>)
+    requires
+        plainly(r.formal()),
+        r.formal() == call_json("log"@, each(args)),
+        forall|x: means::Term| #[trigger]
+            says_term(r.formal(), x) ==> (x matches means::Term::Call(f, xs, false) && terms_say(
+                each(args),
+                xs,
+            ) && says_function(call_json("log"@, each(args)), f)),
+    ensures
+        made_call(r, means::Function::Log { base: None }, args),
+        bare_term(r),
+{
+    function_names!();
+    reveal_strlit("log");
+    reveal_strlit("call");
+    reveal_strlit("args");
+    reveal_strlit("base");
+    lemma_call_bare(r, "log"@, args);
+    lemma_calls("log"@, each(args));
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == means::Function::Log { base: None }
+        && terms_say(each(args), xs)) by {
+        reveal(says_function);
+        reveal(opentide_semantics::form::function_form);
+        reveal(opentide_semantics::form::log_form);
+    }
+}
+
+/// A call of `log` with a base is read as such.
+pub(super) proof fn lemma_log_base_made(
+    first: Term,
+    r: Term,
+    args: Seq<Term>,
+    j: formal::Json,
+    b: Value,
+)
+    requires
+        first.formal() == call_json("log"@, each(args)),
+        plainly(first.formal()),
+        put_in(first.formal(), "base"@, j, r.formal()),
+        opentide_semantics::form::a_number(j) == Some(b),
+    ensures
+        plainly(r.formal()),
+        get(r.formal(), "const"@) is None,
+        get(r.formal(), "field"@) is None,
+        made_call(r, means::Function::Log { base: Some(b) }, args),
+{
+    function_names!();
+    reveal_strlit("base");
+    reveal_strlit("call");
+    reveal_strlit("args");
+    reveal_strlit("lists");
+    reveal_strlit("field");
+    reveal_strlit("const");
+    reveal_strlit("row");
+    lemma_one_option(first.formal(), "log"@, each(args), "base"@, j, r.formal());
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == (means::Function::Log { base: Some(b) })
+        && terms_say(each(args), xs)) by {
+        let deep = lemma_called(r.formal(), "log"@, each(args), x);
+        reveal(opentide_semantics::form::function_form);
+        reveal(opentide_semantics::form::log_form);
+    }
+}
+
+/// The call of `log` with the base of a constant is `log` to the value of that constant.
+pub(super) proof fn lemma_log_base_made_of(
+    first: Term,
+    r: Term,
+    args: Seq<Term>,
+    j: formal::Json,
+    of: Constant,
+)
+    requires
+        first.formal() == call_json("log"@, each(args)),
+        plainly(first.formal()),
+        j == of.says().0,
+        value_in(of) is Some,
+        value_in(of)->0 is Int || value_in(of)->0 is Real,
+        put_in(first.formal(), "base"@, j, r.formal()),
+    ensures
+        plainly(r.formal()),
+        get(r.formal(), "const"@) is None,
+        get(r.formal(), "field"@) is None,
+        made_call(r, means::Function::Log { base: value_in(of) }, args),
+        bare_term(r),
+{
+    reveal_strlit("bool");
+    match of {
+        Constant::Int(n) => {
+            assert(opentide_semantics::form::a_number(j) == Some(value_in(of)->0));
+        },
+        Constant::Real(x) => {
+            assert(opentide_semantics::form::a_number(j) == Some(value_in(of)->0));
+        },
+        _ => {},
+    }
+    lemma_log_base_made(first, r, args, j, value_in(of)->0);
+    lemma_calls("log"@, each(args));
+}
+
+/// The type of a `LOG`.
+pub(super) proof fn lemma_log_typed(cols: meaning::Columns, of: Expr, c: Call)
+    requires
+        of.says == Says::Call(c),
+        c.name@ == "log"@,
+    ensures
+        meaning::type_of(cols, of) == Ty::Double,
+        meaning::single(cols, of),
+{
+    function_names!();
+}
+
+/// What `meaning` says of a `LOG`.
+pub(super) proof fn lemma_log_value(q: Asked, of: Expr, c: Call)
+    requires
+        of.says == Says::Call(c),
+        c.name@ == "log"@,
+        !(c.kind is Aggregate),
+    ensures
+        meaning::value(q, of) == meaning::log(q, c, meaning::values_to(q, of, c.args@.len())),
+{
+    function_names!();
+    lemma_call_value(q, of, c);
+    reveal(meaning::called);
+}
+
+/// A number the query writes is the number that is read of it.
+pub(super) proof fn lemma_number_value(q: Asked, of: Expr, written: Text)
+    requires
+        of.says matches Says::Number(s) && s@ == written,
+    ensures
+        meaning::value(q, of) == meaning::written_number(written, false),
+{
+    reveal_with_fuel(meaning::value, 2);
+}
+
+/// `LOG` of one argument, e being the base, gives the logarithm of what it is given.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_log_one(
+    l: Lower<'_>,
+    args: Seq<Expr>,
+    of: Val,
+    made: Term,
+    r: Val,
+    stands: Stands,
+)
+    requires
+        args.len() == 1,
+        gives_expr(l, of, args[0], stands),
+        made_call(made, means::Function::Log { base: None }, seq![of.term]),
+        bare_term(made),
+        r.term == made,
+        r.ty == Ty::Double,
+        r.one,
+    ensures
+        forall|e: Expr| #[trigger] calls(e, "log"@, args) ==> gives_expr(l, r, e, stands),
+{
+    let cols = cols_of(l.env);
+    assert forall|e: Expr| #[trigger] calls(e, "log"@, args) implies gives_expr(
+        l,
+        r,
+        e,
+        stands,
+    ) by {
+        let c = match e.says {
+            Says::Call(c) => c,
+            _ => arbitrary(),
+        };
+        if typed(cols, e) {
+            lemma_log_typed(cols, e, c);
+            lemma_shaped_call(cols, r, e, c);
+        }
+        assert forall|q: Asked, w: World, at: Scope|
+            #![trigger stays_worth(w, r.term, at, meaning::value(q, e))]
+            fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) ==> {
+                &&& stays_worth(w, r.term, at, meaning::value(q, e))
+                &&& r.one ==> !(meaning::value(q, e) is List)
+            } by {
+            if fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) {
+                lemma_log_one_at(l, args, of, made, stands, e, c, q, w, at);
+            }
+        }
+    }
+}
+
+/// [`lemma_log_one`] where the call is asked.
+#[verifier::spinoff_prover]
+proof fn lemma_log_one_at(
+    l: Lower<'_>,
+    args: Seq<Expr>,
+    of: Val,
+    made: Term,
+    stands: Stands,
+    e: Expr,
+    c: Call,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        args.len() == 1,
+        gives_expr(l, of, args[0], stands),
+        made_call(made, means::Function::Log { base: None }, seq![of.term]),
+        e.says == Says::Call(c),
+        calls(e, "log"@, args),
+        fits(l, q, w, at),
+        covered(q, stands.choosing, e),
+        steady(q, stands, e),
+    ensures
+        stays_worth(w, made, at, meaning::value(q, e)),
+        !(meaning::value(q, e) is List),
+{
+    hide(covered);
+    hide(steady);
+    hide(typed);
+    hide(shaped);
+    hide(meaning::value);
+    lemma_argument(l, l, of, e, c, 0, stands, q, w, at);
+    let v = meaning::value(q, args[0]);
+    lemma_covered_call(q, stands.choosing, e, c);
+    lemma_log_value(q, e, c);
+    let values = meaning::values_to(q, e, c.args@.len());
+    lemma_log_values(q, e, c);
+    assert(values[0] == v);
+    assert(meaning::log(q, c, values) == logged(None, v));
+    let out = logged(None, v);
+    assert(!(out is List));
+    assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(w, made, here, out) by {
+        assert(worth(w, of.term, here, v));
+        lemma_logged_call(w.env, None, v);
+        lemma_call_worth(
+            w,
+            made,
+            means::Function::Log { base: None },
+            seq![of.term],
+            here,
+            seq![v],
+            out,
+        );
+    }
+}
+
+/// The values of the arguments of a call of `log`.
+proof fn lemma_log_values(q: Asked, e: Expr, c: Call)
+    requires
+        e.says == Says::Call(c),
+        c.name@ == "log"@,
+    ensures
+        meaning::values_to(q, e, c.args@.len()).len() == c.args@.len(),
+        forall|i: int|
+            0 <= i < c.args@.len() ==> #[trigger] meaning::values_to(q, e, c.args@.len())[i]
+                == meaning::value(q, c.args@[i]),
+{
+    function_names!();
+    lemma_call_value(q, e, c);
+}
+
+/// `LOG` of two arguments, the first a number the query writes, gives the logarithm
+/// of the second to that base.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_log_two(
+    l: Lower<'_>,
+    args: Seq<Expr>,
+    written: Text,
+    b: Value,
+    of: Val,
+    made: Term,
+    r: Val,
+    stands: Stands,
+)
+    requires
+        args.len() == 2,
+        args[0].says matches Says::Number(s) && s@ == written,
+        meaning::written_number(written, false) == b,
+        b is Int || b is Real,
+        gives_expr(l, of, args[1], stands),
+        made_call(made, means::Function::Log { base: Some(b) }, seq![of.term]),
+        bare_term(made),
+        r.term == made,
+        r.ty == Ty::Double,
+        r.one,
+    ensures
+        forall|e: Expr| #[trigger] calls(e, "log"@, args) ==> gives_expr(l, r, e, stands),
+{
+    let cols = cols_of(l.env);
+    assert forall|e: Expr| #[trigger] calls(e, "log"@, args) implies gives_expr(
+        l,
+        r,
+        e,
+        stands,
+    ) by {
+        let c = match e.says {
+            Says::Call(c) => c,
+            _ => arbitrary(),
+        };
+        if typed(cols, e) {
+            lemma_log_typed(cols, e, c);
+            lemma_shaped_call(cols, r, e, c);
+        }
+        assert forall|q: Asked, w: World, at: Scope|
+            #![trigger stays_worth(w, r.term, at, meaning::value(q, e))]
+            fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) ==> {
+                &&& stays_worth(w, r.term, at, meaning::value(q, e))
+                &&& r.one ==> !(meaning::value(q, e) is List)
+            } by {
+            if fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) {
+                lemma_log_two_at(l, args, written, b, of, made, stands, e, c, q, w, at);
+            }
+        }
+    }
+}
+
+/// [`lemma_log_two`] where the call is asked.
+#[verifier::spinoff_prover]
+proof fn lemma_log_two_at(
+    l: Lower<'_>,
+    args: Seq<Expr>,
+    written: Text,
+    b: Value,
+    of: Val,
+    made: Term,
+    stands: Stands,
+    e: Expr,
+    c: Call,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        args.len() == 2,
+        args[0].says matches Says::Number(s) && s@ == written,
+        meaning::written_number(written, false) == b,
+        b is Int || b is Real,
+        gives_expr(l, of, args[1], stands),
+        made_call(made, means::Function::Log { base: Some(b) }, seq![of.term]),
+        e.says == Says::Call(c),
+        calls(e, "log"@, args),
+        fits(l, q, w, at),
+        covered(q, stands.choosing, e),
+        steady(q, stands, e),
+    ensures
+        stays_worth(w, made, at, meaning::value(q, e)),
+        !(meaning::value(q, e) is List),
+{
+    hide(covered);
+    hide(steady);
+    hide(typed);
+    hide(shaped);
+    hide(meaning::value);
+    lemma_argument(l, l, of, e, c, 1, stands, q, w, at);
+    let v = meaning::value(q, args[1]);
+    lemma_covered_call(q, stands.choosing, e, c);
+    lemma_log_value(q, e, c);
+    let values = meaning::values_to(q, e, c.args@.len());
+    lemma_log_values(q, e, c);
+    lemma_number_value(q, args[0], written);
+    assert(values[0] == b && values[1] == v);
+    assert(meaning::writes_number(c, 0));
+    lemma_base_is_one(b);
+    assert(meaning::log(q, c, values) == logged(Some(b), v));
+    let out = logged(Some(b), v);
+    assert(!(out is List));
+    assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(w, made, here, out) by {
+        assert(worth(w, of.term, here, v));
+        lemma_logged_call(w.env, Some(b), v);
+        lemma_call_worth(
+            w,
+            made,
+            means::Function::Log { base: Some(b) },
+            seq![of.term],
+            here,
+            seq![v],
+            out,
+        );
+    }
+}
+
+/// A number is read as one value.
+proof fn lemma_base_is_one(b: Value)
+    requires
+        b is Int || b is Real,
+    ensures
+        one(b) == b,
+{
 }
 
 } // verus!

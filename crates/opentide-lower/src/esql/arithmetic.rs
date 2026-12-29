@@ -33,17 +33,17 @@ use opentide_semantics::words::Quotient;
 #[cfg(verus_keep_ghost)]
 use super::arithmetic_proof::{
     bare_term, chain_of, is_plain, kept, lemma_boxed_bare, lemma_calendar_steps,
-    lemma_chain_next_proved, lemma_chain_step_at, lemma_chain_unread, lemma_modulo_steps,
-    lemma_no_division, lemma_no_unsigned, lemma_plain_call, lemma_plain_steps, lemma_plain_term,
-    lowered_unsigned, operation_of, plain_worth, room_spec, steps,
+    lemma_chain_next_proved, lemma_chain_step_at, lemma_chain_unread, lemma_log_base_made_of,
+    lemma_log_call, lemma_log_one, lemma_log_two, lemma_modulo_steps, lemma_no_division,
+    lemma_no_unsigned, lemma_plain_call, lemma_plain_steps, lemma_plain_term, lowered_unsigned,
+    operation_of, plain_worth, room_spec, steps,
 };
 use super::expr::{Lower, Stands, constant, pure, whole};
 #[cfg(verus_keep_ghost)]
 use super::expr_proof::{
     chain_so_far, lemma_bare_plain, lemma_chain_end, lemma_chain_start, lemma_opaque,
+    lemma_same_state,
 };
-#[cfg(verus_keep_ghost)]
-use super::fits::of_32_bits;
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     agrees_chain_types, agrees_interval, agrees_minus, agrees_minus_types, agrees_range,
@@ -53,6 +53,8 @@ use super::fits::{
     number_says, proved, refused, representable, rows_hold, shaped, steady, text_of, typed,
     whole_literal, written_only,
 };
+#[cfg(verus_keep_ghost)]
+use super::fits::{all_proved, of_32_bits};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
 use super::once::{bound, held, held_one};
@@ -376,34 +378,75 @@ impl Lower<'_> {
         Val::one(term, ty)
     }
 
-    /// `LOG` of the last argument, to the base of the first of two.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    /// `LOG` of the last argument, to the base of the first of two where the query
+    /// writes it as a number above 0 but 1. A base that is no number written out
+    /// is asked of the engine.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
+        requires
+            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
+            r matches Some(v) ==> gives_call(*old(self), v, "log"@, args@, stands),
     )]
+    #[expect(clippy::manual_let_else, reason = "the form the proof reads")]
     pub(super) fn log(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.len() == 1 {
-            let of = self.value(&args[0], stands).term;
-            return Some(Val::one(Term::call("log", vec![of]), Ty::Double));
+            let of = self.value(&args[0], stands);
+            proof_decl! { let ghost taken = of; }
+            let given = vec![of.term];
+            proof_decl! { let ghost all = given@; }
+            let term = Term::call("log", given);
+            let r = Val::one(term, Ty::Double);
+            proof! {
+                assert(all =~= seq![taken.term]);
+                lemma_log_call(term, all);
+                lemma_log_one(*old(self), args@, taken, term, r, stands);
+            }
+            return Some(r);
         }
         if args.len() != 2 {
             return None;
         }
-        let base = self.value(&args[0], stands);
-        let n = base.number()?;
-        if !is_base(n) {
+        let written = match &args[0].says {
+            Says::Number(written) => written,
+            _ => return None,
+        };
+        // The base is a value of the query like any: it has its place.
+        let _ = self.value(&args[0], stands);
+        let (base, _) = number(written)?;
+        proof_decl! { let ghost constant = base; }
+        let valid = match &base {
+            Constant::Int(n) => *n > 0 && *n != 1,
+            Constant::Real(x) => is_base(*x),
+            _ => false,
+        };
+        if !valid {
             return None;
         }
-        let base = match base.int() {
-            Some(n) => Constant::Int(n),
-            None => Constant::Real(n),
-        };
-        let base = copy(Term::constant(base).as_constant()?.0);
-        let of = self.value(&args[1], stands).term;
-        let term = Term::call("log", vec![of]).with("base", base);
-        Some(Val::one(term, Ty::Double))
+        let holder = Term::constant(base);
+        let json = copy(holder.as_constant()?.0);
+        proof_decl! {
+            let ghost second = *self;
+            let ghost base_json = json;
+        }
+        let of = self.value(&args[1], stands);
+        proof_decl! { let ghost taken = of; }
+        let given = vec![of.term];
+        proof_decl! { let ghost all = given@; }
+        let call = Term::call("log", given);
+        proof_decl! { let ghost first = call; }
+        let term = call.with("base", json);
+        let r = Val::one(term, Ty::Double);
+        proof! {
+            assert(all =~= seq![taken.term]);
+            lemma_same_state(*old(self), second, taken, args@[1], stands);
+            let b = value_in(constant)->0;
+            assert(opentide_mir::json(base_json) == constant.says().0);
+            lemma_log_base_made_of(first, term, all, opentide_mir::json(base_json), constant);
+            lemma_log_two(*old(self), args@, written@, b, taken, term, r, stands);
+        }
+        Some(r)
     }
 
     /// `ROUND`, which the engine computes with numbers of the type it is given.
@@ -533,6 +576,7 @@ proof fn lemma_negative_number(
 }
 
 /// `-` before a span that the query writes is the span the other way round.
+#[verifier::spinoff_prover]
 proof fn lemma_negative_span(l: Lower<'_>, r: Val, of: i64, operand: Expr, stands: Stands)
     requires
         operand.says is Interval || operand.says is Text,
@@ -967,6 +1011,7 @@ proof fn lemma_negative_general(
 }
 
 /// `-` before anything else is the row of `-x` over its value.
+#[verifier::spinoff_prover]
 proof fn lemma_negative_row(
     l: Lower<'_>,
     after: Lower<'_>,
@@ -1000,8 +1045,10 @@ proof fn lemma_negative_row(
         assert(plainly(r.term.formal()));
         lemma_negative_shape(cols, l.aggs is Some, of, r, operand, e);
         assert forall|q: Asked, w: World, at: Scope|
+            #![trigger stays_worth(w, r.term, at, meaning::value(q, e))]
+            #![trigger fits(l, q, w, at), meaning::value(q, e)]
             fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) implies {
-            &&& #[trigger] stays_worth(w, r.term, at, meaning::value(q, e))
+            &&& stays_worth(w, r.term, at, meaning::value(q, e))
             &&& r.one ==> !(meaning::value(q, e) is List)
         } by {
             lemma_negative_worth(l, after, of, negated, r, operand, e, stands, q, w, at);
@@ -1293,6 +1340,7 @@ fn undecided(left: &Val, right: &Val) -> String {
 
 /// Whether a number can be the base of a logarithm.
 // unproved(library): `f64::abs`, which vstd does not specify.
+#[verus_verify(external_body)]
 fn is_base(n: f64) -> bool {
     n > 0.0 && (n - 1.0).abs() > 0.0
 }

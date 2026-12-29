@@ -845,8 +845,8 @@ pub(super) open spec fn all_proved(of: Seq<Expr>) -> bool {
 /// The functions that [`Lower::coded`] hands to a function that is not proved.
 pub(super) open spec fn unproved_code(name: Text) -> bool {
     name == "case"@ || name == "match"@ || name == "match_phrase"@ || name == "kql"@ || name
-        == "qstr"@ || name == "log"@ || name == "round"@ || name == "field_extract"@ || name
-        == "date_format"@ || name == "date_parse"@
+        == "qstr"@ || name == "round"@ || name == "field_extract"@ || name == "date_format"@ || name
+        == "date_parse"@
 }
 
 /// What the term of a constant says as a condition.
@@ -1486,7 +1486,7 @@ pub(super) open spec fn has_code(name: Text) -> bool {
         == "mv_union"@ || name == "mv_slice"@ || name == "mv_sort"@ || name == "greatest"@ || name
         == "least"@ || name == "date_extract"@ || name == "day_name"@ || name == "month_name"@
         || name == "to_dateperiod"@ || name == "to_timeduration"@ || name == "date_diff"@ || name
-        == "date_trunc"@ || name == "bucket"@ || name == "tbucket"@
+        == "date_trunc"@ || name == "bucket"@ || name == "tbucket"@ || name == "log"@
 }
 
 /// The functions of texts are proved for texts, whole numbers and truth values,
