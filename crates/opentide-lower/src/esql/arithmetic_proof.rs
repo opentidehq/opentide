@@ -1231,6 +1231,7 @@ proof fn lemma_modulo_chain(
 
 /// The same of one question.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 proof fn lemma_modulo_question(
     l: Lower<'_>,
     after: Lower<'_>,
