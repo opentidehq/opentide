@@ -32,10 +32,10 @@ mod truth;
 
 #[cfg(test)]
 use self::merged::copy_of;
-#[cfg(test)]
-use self::planned::real;
 #[cfg(verus_keep_ghost)]
 pub(super) use self::planned::lemma_literal_shape;
+#[cfg(test)]
+use self::planned::real;
 pub(super) use self::planned::{Settled, compared_literals, settled};
 pub(super) use self::shape::{fields_in, literal_of};
 #[cfg(test)]

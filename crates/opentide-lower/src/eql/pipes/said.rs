@@ -315,6 +315,21 @@ proof fn lemma_read(node: Expr, decides: bool)
         0 <= i < parts_of(node).len() && said(#[trigger] parts_of(node)[i]) == deciding(decides));
 }
 
+/// What the meaning says of a condition, kept closed where a loop reads it of each part: its
+/// definition unfolds, for every part, the reading of a literal.
+#[verifier::opaque]
+spec fn mark_of(e: Expr) -> Said {
+    said(e)
+}
+
+/// It is what the meaning says.
+proof fn lemma_mark(e: Expr)
+    ensures
+        mark_of(e) == said(e),
+{
+    reveal(mark_of);
+}
+
 /// Parts that are all the same, and none decides, give the other.
 proof fn lemma_plain(node: Expr, decides: bool)
     requires
@@ -356,17 +371,18 @@ fn connected_here(parts: &[Expr], decides: bool) -> Settled {
             n <= parts@.len(),
             parts@ == parts_of(node),
             forall|i: int| 0 <= i < parts_of(node).len() ==> is_smaller_than(#[trigger] parts_of(node)[i], node),
-            found ==> exists|i: int| 0 <= i < n && said(#[trigger] parts_of(node)[i]) == deciding(decides),
+            found ==> exists|i: int| 0 <= i < n && mark_of(#[trigger] parts_of(node)[i]) == deciding(decides),
             !found && !unsure ==> forall|i: int|
-                0 <= i < n ==> said(#[trigger] parts_of(node)[i]) == deciding(!decides) || said(parts_of(node)[i]) is Reads,
-            field ==> exists|i: int| 0 <= i < n && said(#[trigger] parts_of(node)[i]) is Reads,
+                0 <= i < n ==> mark_of(#[trigger] parts_of(node)[i]) == deciding(!decides) || mark_of(parts_of(node)[i]) is Reads,
+            field ==> exists|i: int| 0 <= i < n && mark_of(#[trigger] parts_of(node)[i]) is Reads,
             !found && !unsure && !field ==> forall|i: int|
-                0 <= i < n ==> said(#[trigger] parts_of(node)[i]) == deciding(!decides),
+                0 <= i < n ==> mark_of(#[trigger] parts_of(node)[i]) == deciding(!decides),
         decreases parts@.len() - n,
     ))]
     while n < parts.len() {
         proof! { assert(is_smaller_than(parts_of(node)[n as int], node)); }
         let part = settled_here(&parts[n]);
+        proof! { lemma_mark(parts_of(node)[n as int]); }
         match part {
             Settled::Is(is) if is == decides => found = true,
             Settled::Is(_) => {},
@@ -374,6 +390,13 @@ fn connected_here(parts: &[Expr], decides: bool) -> Settled {
             Settled::No => field = true,
         }
         n += 1;
+    }
+    proof! {
+        assert forall|i: int| 0 <= i < parts_of(node).len() implies mark_of(
+            #[trigger] parts_of(node)[i],
+        ) == said(parts_of(node)[i]) by {
+            lemma_mark(parts_of(node)[i]);
+        }
     }
     if found {
         proof! { lemma_decided(node, decides); }
