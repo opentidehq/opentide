@@ -41,7 +41,8 @@ use opentide_semantics::text as means_text;
 use opentide_semantics::text::fits;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{
-    Asks, digits_value, find, leading, read_pattern, regex_matches, split as split_at_each, starts,
+    Asks, digits_value, find, leading, read_pattern, regex_matches, second, split as split_at_each,
+    starts,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, one};
@@ -60,7 +61,7 @@ use super::meaning::calls::{
 #[cfg(verus_keep_ghost)]
 use super::meaning::texts::text_of as meant;
 #[cfg(verus_keep_ghost)]
-use super::meaning::times::delimiter;
+use super::meaning::times::{delimiter, stamp};
 #[cfg(verus_keep_ghost)]
 use super::meaning::values::{anything, bind, mapped, of_all};
 use super::rows::{given, made};
@@ -89,13 +90,16 @@ use crate::told::outcomes::{
 };
 use crate::words::{Case, Dialect, Truth};
 #[cfg(verus_keep_ghost)]
+use dates::{lemma_run_is, lemma_stamped, letters_of, strf};
+#[cfg(verus_keep_ghost)]
 use opentide_mir::json;
 #[cfg(verus_keep_ghost)]
 use reads::{
     constant_int, constant_text, lemma_between, lemma_comes_all, lemma_comes_through,
     lemma_int_worth, lemma_made_capture, lemma_made_capture_all, lemma_made_coalesce,
-    lemma_made_replace_text, lemma_made_split, lemma_made_substring, lemma_of_values, lemma_single,
-    lemma_text_worth, lemma_three, lemma_two, texts,
+    lemma_made_format_time, lemma_made_replace_text, lemma_made_split, lemma_made_substring,
+    lemma_of_nothing, lemma_of_values, lemma_single, lemma_text_worth, lemma_three, lemma_two,
+    texts,
 };
 
 /// The most points of a `range` that are written out.
@@ -682,12 +686,40 @@ pub(super) fn extract_json(profile: &Profile, path: &Term, of: Term) -> Option<T
 }
 
 /// `format_datetime(of, format)`.
-// unproved(pending #5243): that `format_time` of `strftime`'s letters gives what
-// the meaning's `stamp` does needs `dated::pieces` over the written format and the
-// UTC calendar of `civil` against `date_of`; not shown.
+#[verus_spec(r =>
+    requires
+        plainly(of.formal()),
+    ensures
+        r matches Some(x) ==> plainly(x.formal()) && (constant_text(*format) matches Some(f)
+            && forall|w: World, at: Scope, t: Comes|
+            times_only(t) && #[trigger] worth_any(w, of, at, t) ==> worth_any(
+                w,
+                x,
+                at,
+                formatted(t, f),
+            )),
+)]
 pub(super) fn format_datetime(of: Term, format: &Term) -> Option<Term> {
-    let format = strftime(text_of(format)?)?;
-    Some(Term::call("format_time", vec![of]).with("format", format.as_str()))
+    let written = text_of(format)?;
+    let letters = strftime(written)?;
+    proof_decl! { let ghost (a, f, f2) = (of, written@, letters@); }
+    let given = vec![of];
+    proof_decl! { let ghost args = given@; }
+    let first = Term::call("format_time", given);
+    proof_decl! { let ghost called_as = first; }
+    let r = first.with("format", letters.as_str());
+    proof! {
+        reveal_strlit("format");
+        reveal_strlit("row");
+        assert(args =~= seq![a]);
+        lemma_made_format_time(called_as, r, f2, args);
+        assert forall|w: World, at: Scope, t: Comes|
+            times_only(t) && #[trigger] worth_any(w, a, at, t)
+                implies worth_any(w, r, at, formatted(t, f)) by {
+            lemma_format_worth(w, r, a, at, t, f, f2);
+        }
+    }
+    Some(r)
 }
 
 /// The next name of a bag, as JSON writes it before its value; `None` for one
@@ -1542,6 +1574,88 @@ pub(in crate::kql) open spec fn step_value(c: Constant) -> Value {
     }
 }
 
+/// Whether each value that may come is a time or nothing.
+pub(in crate::kql) open spec fn times_only(may: Comes) -> bool {
+    forall|f: Fate<Value>| #[trigger]
+        may(f) ==> (f matches Ok(v) ==> (one(v) is Time || one(v) is Missing))
+}
+
+/// What `format_datetime` of a format that is a constant gives of times: the text
+/// the meaning's `stamp` writes, and nothing of what is no time.
+pub(in crate::kql) open spec fn formatted(t: Comes, f: Text) -> Comes {
+    bind(
+        t,
+        |v: Value|
+            match one(v) {
+                Value::Time(at) => match stamp(f, at) {
+                    Some(s) => just(Value::Str(s)),
+                    None => anything(),
+                },
+                _ => just(Value::Missing),
+            },
+    )
+}
+
+/// A call of `format_time` in `strftime`'s letters comes to what `format_datetime` of
+/// the format that those letters are says.
+proof fn lemma_format_worth(w: World, x: Term, of: Term, at: Scope, t: Comes, f: Text, f2: Text)
+    requires
+        made_call(
+            x,
+            means::Function::FormatTime { format: f2, zone: means::Choice::Set("UTC"@) },
+            seq![of],
+        ),
+        worth_any(w, of, at, t),
+        times_only(t),
+        strf(f) == Some(f2),
+    ensures
+        worth_any(w, x, at, formatted(t, f)),
+{
+    let fun = means::Function::FormatTime { format: f2, zone: means::Choice::Set("UTC"@) };
+    let parts = seq![t];
+    let more = formatted(t, f);
+    assert forall|out: Fate<Value>| #[trigger]
+        of_each(parts, called(w.env, fun, false))(out) implies more(out) by {
+        let module = called(w.env, fun, false);
+        let fates = choose|fates: Seq<Fate<Value>>| #[trigger]
+            drawn(parts, fates) && out == match in_order(fates) {
+                Ok(values) => module(values),
+                Err(stop) => Err(stop),
+            };
+        assert(parts[0](fates[0]));
+        lemma_single(fates);
+        assert(t(fates[0]));
+        if let Ok(v) = fates[0] {
+            let values = seq![v];
+            assert(values.map_values(|v: Value| one(v))[0] == one(v));
+            if one(v) is Missing {
+                lemma_of_nothing(w.env, fun, values, nothing_own(), 0);
+                assert(just(Value::Missing)(out));
+            } else {
+                lemma_of_values(w.env, fun, values, nothing_own());
+                reveal(function);
+                if let Value::Time(a) = one(v) {
+                    if let Some(s) = stamp(f, a) {
+                        lemma_stamped(f, f2, s, a);
+                        reveal(opentide_semantics::dated::format_time);
+                        reveal_strlit("UTC");
+                        assert(opentide_semantics::zone::ahead("UTC"@, a / second()) == 0);
+                        assert(opentide_semantics::dated::format_time(f2, "UTC"@, a) == s);
+                    }
+                }
+            }
+        }
+    }
+    let given = seq![of];
+    assert forall|i: int| 0 <= i < given.len() implies worth_any(
+        w,
+        #[trigger] given[i],
+        at,
+        parts[i],
+    ) by {}
+    lemma_comes_through(w, x, fun, given, at, parts, more);
+}
+
 /// Whether a step is what stands between the brackets `from` and `to` (the `]`):
 /// a name in `'`, or digits.
 pub(in crate::kql) open spec fn is_bracketed(c: Constant, s: Text, from: int, to: int) -> bool {
@@ -2110,47 +2224,131 @@ fn digits_of(of: &[char], from: usize, to: usize) -> Option<i64> {
 
 /// A format of `format_datetime` in strftime's letters; `None` for one with a
 /// specifier those do not have.
-// unproved(pending #5243): proved with `format_datetime`, as the letters of its
-// specifiers.
+#[verus_spec(r =>
+    ensures
+        r matches Some(t) ==> strf(format@) == Some(t@),
+)]
 fn strftime(format: &str) -> Option<String> {
     let chars = characters(format);
     let mut out = String::new();
     let mut i = 0;
+    proof! { assert(chars@.skip(0) =~= chars@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= chars@.len(),
+            chars@ == format@,
+            strf(chars@.skip(i as int)) is Some ==> strf(chars@) == Some(
+                out@ + strf(chars@.skip(i as int))->0,
+            ),
+        decreases chars@.len() - i,
+    ))]
     while i < chars.len() {
         let c = chars[i];
-        let mut end = i + 1;
-        while end < chars.len() && chars[end] == c {
-            end += 1;
-        }
-        if let Some(letters) = specifier(c, end - i) {
-            out.push_str(letters);
-        } else if stands_for_itself(c) {
-            out.push_str(&text_between(&chars, i, end));
+        proof_decl! { let ghost before = out@; }
+        proof! { reveal_with_fuel(strf, 2); }
+        if stands_for_itself(c) {
+            out.push(c);
+            proof! {
+                assert(out@ =~= before + seq![c]);
+                assert(chars@.skip(i as int).skip(1) =~= chars@.skip(i as int + 1));
+                if strf(chars@.skip(i as int + 1)) is Some {
+                    assert(strf(chars@.skip(i as int)) == Some(
+                        seq![c] + strf(chars@.skip(i as int + 1))->0,
+                    ));
+                    assert(out@ + strf(chars@.skip(i as int + 1))->0 =~= before + (seq![c]
+                        + strf(chars@.skip(i as int + 1))->0));
+                }
+            }
+            i += 1;
         } else {
-            return None;
+            let mut end = i + 1;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i < end <= chars@.len(),
+                    forall|k: int| i <= k < end ==> chars@[k] == c,
+                decreases chars@.len() - end,
+            ))]
+            while end < chars.len() && chars[end] == c {
+                end += 1;
+            }
+            proof! {
+                let sk = chars@.skip(i as int);
+                assert forall|k: int| 0 <= k < (end - i) implies sk[k] == c by {
+                    assert(sk[k] == chars@[i as int + k]);
+                }
+                if end < chars@.len() {
+                    assert(sk[(end - i) as int] == chars@[end as int]);
+                }
+                lemma_run_is(sk, c, (end - i) as nat);
+            }
+            let letters = specifier(c, end - i)?;
+            out.push_str(letters);
+            proof! {
+                let sk = chars@.skip(i as int);
+                assert(sk.skip((end - i) as int) =~= chars@.skip(end as int));
+                if strf(chars@.skip(end as int)) is Some {
+                    assert(strf(sk) == Some(letters@ + strf(chars@.skip(end as int))->0));
+                    assert(out@ + strf(chars@.skip(end as int))->0 =~= before + (letters@
+                        + strf(chars@.skip(end as int))->0));
+                }
+            }
+            i = end;
         }
-        i = end;
+    }
+    proof! {
+        assert(chars@.skip(i as int) =~= Seq::<char>::empty());
+        reveal_with_fuel(strf, 2);
+        assert(strf(chars@.skip(i as int)) == Some(Seq::<char>::empty()));
+        assert(out@ + Seq::<char>::empty() =~= out@);
     }
     if out.is_empty() { None } else { Some(out) }
 }
 
 /// The letters of strftime for a run of one letter.
-// unproved(pending #5243): proved with `format_datetime`.
+#[verus_spec(r =>
+    ensures
+        r matches Some(l) ==> letters_of(letter, run as nat) == Some(l@),
+        r is None ==> letters_of(letter, run as nat) is None,
+)]
 fn specifier(letter: char, run: usize) -> Option<&'static str> {
-    Some(match (letter, run) {
-        ('y', 4) => "%Y",
-        ('y', 2) => "%y",
-        ('M', 2) => "%m",
-        ('d', 2) => "%d",
-        ('H', 2) => "%H",
-        ('h', 2) => "%I",
-        ('m', 2) => "%M",
-        ('s', 2) => "%S",
-        ('t', 2) => "%p",
-        ('f', 3) => "%3f",
-        ('f', 6) => "%6f",
-        _ => return None,
-    })
+    proof! {
+        reveal_strlit("%Y");
+        reveal_strlit("%y");
+        reveal_strlit("%m");
+        reveal_strlit("%d");
+        reveal_strlit("%H");
+        reveal_strlit("%I");
+        reveal_strlit("%M");
+        reveal_strlit("%S");
+        reveal_strlit("%p");
+        reveal_strlit("%3f");
+        reveal_strlit("%6f");
+    }
+    if letter == 'y' && run == 4 {
+        Some("%Y")
+    } else if letter == 'y' && run == 2 {
+        Some("%y")
+    } else if letter == 'M' && run == 2 {
+        Some("%m")
+    } else if letter == 'd' && run == 2 {
+        Some("%d")
+    } else if letter == 'H' && run == 2 {
+        Some("%H")
+    } else if letter == 'h' && run == 2 {
+        Some("%I")
+    } else if letter == 'm' && run == 2 {
+        Some("%M")
+    } else if letter == 's' && run == 2 {
+        Some("%S")
+    } else if letter == 't' && run == 2 {
+        Some("%p")
+    } else if letter == 'f' && run == 3 {
+        Some("%3f")
+    } else if letter == 'f' && run == 6 {
+        Some("%6f")
+    } else {
+        None
+    }
 }
 
 /// Whether a format gives a character as it is.
@@ -2309,6 +2507,19 @@ mod tests {
             Some("%Y-%m-%d %H:%M:%S.%3f")
         );
         assert_eq!(strftime("y-M-d"), None);
+    }
+
+    #[test]
+    fn a_format_writes_each_run_as_its_letters_and_a_delimiter_as_itself() {
+        assert_eq!(
+            strftime("hh:mm tt, [yy]//ffffff.fff--").as_deref(),
+            Some("%I:%M %p, [%y]//%6f.%3f--")
+        );
+        assert_eq!(strftime(""), None);
+        assert_eq!(strftime("yyy"), None);
+        assert_eq!(strftime("yyyyy"), None);
+        assert_eq!(strftime("ff"), None);
+        assert_eq!(strftime("dd%"), None);
     }
 
     #[test]

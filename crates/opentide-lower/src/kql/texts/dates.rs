@@ -117,12 +117,11 @@ pub(in crate::kql) proof fn lemma_run_is(s: Text, c: char, n: nat)
 /// A letter that stands alone after a `%` is a part.
 proof fn lemma_one_letter(x: char, rest: Text, part: Piece)
     requires
-        x == 'Y' && part == Piece::Year || x == 'y' && part == Piece::ShortYear || x == 'm'
-            && part == (Piece::Month { short: false }) || x == 'd' && part == (Piece::Day {
-            short: false,
-        }) || x == 'H' && part == (Piece::Hour { short: false }) || x == 'I' && part
-            == (Piece::Twelve { short: false }) || x == 'M' && part == Piece::Minute || x == 'S'
-            && part == Piece::Second || x == 'p' && part == Piece::Half,
+        x == 'Y' && part == Piece::Year || x == 'y' && part == Piece::ShortYear || x == 'm' && part
+            == (Piece::Month { short: false }) || x == 'd' && part == (Piece::Day { short: false })
+            || x == 'H' && part == (Piece::Hour { short: false }) || x == 'I' && part == (
+        Piece::Twelve { short: false }) || x == 'M' && part == Piece::Minute || x == 'S' && part
+            == Piece::Second || x == 'p' && part == Piece::Half,
     ensures
         pieces(seq!['%', x] + rest) == match pieces(rest) {
             Some(ps) => Some(seq![part] + ps),
@@ -175,8 +174,24 @@ pub(in crate::kql) proof fn lemma_letters_pieces(c: char, many: nat, l: Text, re
     reveal_strlit("%3f");
     reveal_strlit("%6f");
     if c == 'f' {
-        assert(l =~= seq!['%', if many == 3 { '3' } else { '6' }, 'f']);
-        lemma_fraction(if many == 3 { '3' } else { '6' }, rest, piece_of(c, many));
+        assert(l =~= seq![
+            '%',
+            if many == 3 {
+                '3'
+            } else {
+                '6'
+            },
+            'f',
+        ]);
+        lemma_fraction(
+            if many == 3 {
+                '3'
+            } else {
+                '6'
+            },
+            rest,
+            piece_of(c, many),
+        );
     } else {
         let x = l[1];
         assert(l =~= seq!['%', x]);
@@ -236,9 +251,16 @@ pub(in crate::kql) proof fn lemma_written_concat(
         reveal_with_fuel(all_written, 2);
         assert((a + b)[(a.len() + k - 1) as int] == b[k as int - 1]);
         assert(all_written(a, a.len(), c, ahead) + all_written(b, (k - 1) as nat, c, ahead)
-            + opentide_semantics::dated::written(b[k as int - 1], c, ahead)
-            =~= all_written(a, a.len(), c, ahead) + (all_written(b, (k - 1) as nat, c, ahead)
-            + opentide_semantics::dated::written(b[k as int - 1], c, ahead)));
+            + opentide_semantics::dated::written(b[k as int - 1], c, ahead) =~= all_written(
+            a,
+            a.len(),
+            c,
+            ahead,
+        ) + (all_written(b, (k - 1) as nat, c, ahead) + opentide_semantics::dated::written(
+            b[k as int - 1],
+            c,
+            ahead,
+        )));
     }
 }
 

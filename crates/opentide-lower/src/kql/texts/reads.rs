@@ -597,6 +597,47 @@ pub(in crate::kql) proof fn lemma_made_date_part(first: Term, r: Term, args: Seq
     }
 }
 
+/// A call of `format_time` with its format, in UTC.
+pub(in crate::kql) proof fn lemma_made_format_time(
+    first: Term,
+    r: Term,
+    format: Text,
+    args: Seq<Term>,
+)
+    requires
+        first.formal() == call_json("format_time"@, each_written(args)),
+        put_in(first.formal(), "format"@, formal::Json::Str(format), r.formal()),
+    ensures
+        made_call(
+            r,
+            means::Function::FormatTime { format, zone: means::Choice::Set("UTC"@) },
+            args,
+        ),
+{
+    each_reveal!();
+    reveal_strlit("format_time");
+    lemma_calls("format_time"@, each_written(args));
+    lemma_option(
+        first.formal(),
+        "format_time"@,
+        each_written(args),
+        "format"@,
+        formal::Json::Str(format),
+        r.formal(),
+    );
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == (means::Function::FormatTime {
+        format,
+        zone: means::Choice::Set("UTC"@),
+    }) && crate::made::terms_say(each_written(args), xs)) by {
+        let deep = lemma_called(r.formal(), "format_time"@, each_written(args), x);
+        reveal(form::function_form);
+        reveal(form::format_time_form);
+        assert(form::format_time_form(form::readers(deep), r.formal()) is Some);
+        assert(form::a_format(formal::Json::Str(format)) == Some(format));
+    }
+}
+
 /// `date_part` of a part, in UTC.
 pub(in crate::kql) open spec fn date_part_of(part: DatePart) -> means::Function {
     means::Function::DatePart { part, zone: means::Choice::Set("UTC"@) }
