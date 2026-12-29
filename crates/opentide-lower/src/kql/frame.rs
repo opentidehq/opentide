@@ -75,12 +75,7 @@ pub(in crate::kql) open spec fn gives_rows(
 
 /// Whether a table is the one a meaning says: its plan gives rows that it allows, and it has
 /// its columns.
-pub(in crate::kql) open spec fn says_table(
-    r: Table,
-    w: World,
-    at: Scope,
-    said: Tabled,
-) -> bool {
+pub(in crate::kql) open spec fn says_table(r: Table, w: World, at: Scope, said: Tabled) -> bool {
     &&& gives_rows(w, r.plan, at, said.may)
     &&& known(r.columns@) == said.columns
     &&& r.open == said.open
@@ -183,22 +178,10 @@ pub(in crate::kql) open spec fn agrees_in(
     &&& q.stored == Map::<Text, Text>::empty()
     &&& forall|i: int, j: int| 0 <= i < j < k.given@.len() ==> k.given@[i].0 != k.given@[j].0
     &&& forall|i: int|
-        0 <= i < k.given@.len() ==> held_agrees(
-            (#[trigger] k.given@[i]).0,
-            k.given@[i].1,
-            q,
-            w,
-            at,
-        )
+        0 <= i < k.given@.len() ==> held_agrees((#[trigger] k.given@[i]).0, k.given@[i].1, q, w, at)
     &&& forall|i: int, j: int| 0 <= i < j < k.made@.len() ==> k.made@[i].0 != k.made@[j].0
     &&& forall|i: int|
-        0 <= i < k.made@.len() ==> made_agrees(
-            (#[trigger] k.made@[i]).0,
-            k.made@[i].1,
-            q,
-            w,
-            at,
-        )
+        0 <= i < k.made@.len() ==> made_agrees((#[trigger] k.made@[i]).0, k.made@[i].1, q, w, at)
 }
 
 /// Whether a meaning asked of a row is asked what a lowering at work has made.
@@ -207,12 +190,7 @@ pub(in crate::kql) open spec fn agrees(k: Kql, row: Row, q: Asked, w: World, at:
 }
 
 /// The same where there is no row: a table, whose rows no row of an outer table reaches.
-pub(in crate::kql) open spec fn agrees_outside(
-    k: Kql,
-    q: Asked,
-    w: World,
-    at: Scope,
-) -> bool {
+pub(in crate::kql) open spec fn agrees_outside(k: Kql, q: Asked, w: World, at: Scope) -> bool {
     &&& agrees_in(k, Seq::empty(), false, q, w, at)
     &&& q.row == Seq::<(Text, opentide_semantics::value::Value)>::empty()
 }
@@ -230,7 +208,12 @@ pub(in crate::kql) open spec fn asks_outside(q: Asked, w: World, at: Scope) -> b
 
 /// Whether whatever agreed before a step agrees after it: the lowering at work keeps its
 /// frame, in each world that reads what it has made.
-pub(in crate::kql) open spec fn keeps_agreeing(before: Kql, row0: Row, after: Kql, row1: Row) -> bool {
+pub(in crate::kql) open spec fn keeps_agreeing(
+    before: Kql,
+    row0: Row,
+    after: Kql,
+    row1: Row,
+) -> bool {
     forall|q: Asked, w: World, at: Scope|
         #![trigger agrees(before, row0, q, w, at)]
         runs_in(after, w) && agrees(before, row0, q, w, at) ==> agrees(after, row1, q, w, at)
@@ -323,12 +306,7 @@ pub(in crate::kql) open spec fn walks_typed(
         &&& forall|q: Asked, w: World, at: Scope|
             #![trigger agrees(after, row1, q, w, at), asks(q, w, at)]
             is_plain(row0) && runs_in(after, w) && agrees(after, row1, q, w, at) && asks(q, w, at)
-                ==> worth_any(
-                w,
-                r,
-                at,
-                converted(q, meaning::value(q, of), type_of(q, of), to),
-            )
+                ==> worth_any(w, r, at, converted(q, meaning::value(q, of), type_of(q, of), to))
     }
 }
 
@@ -393,12 +371,7 @@ pub(in crate::kql) open spec fn walks_call(
                 && e.says == Says::Call(of) ==> match r {
                 Expressed::Value(t, ty) => worth_any(w, t, at, meaning::call(q, e)) && ty
                     == type_of(q, e),
-                Expressed::Test(p) => may_be(
-                    w,
-                    p,
-                    at,
-                    as_test(meaning::call(q, e)),
-                ),
+                Expressed::Test(p) => may_be(w, p, at, as_test(meaning::call(q, e))),
             }
     }
 }
@@ -429,12 +402,7 @@ pub(in crate::kql) open spec fn walks_function(
                 ==> match r {
                 Expressed::Value(t, ty) => worth_any(w, t, at, meaning::call(q, e)) && ty
                     == type_of(q, e),
-                Expressed::Test(p) => may_be(
-                    w,
-                    p,
-                    at,
-                    as_test(meaning::call(q, e)),
-                ),
+                Expressed::Test(p) => may_be(w, p, at, as_test(meaning::call(q, e))),
             }
     }
 }
@@ -531,15 +499,12 @@ pub(in crate::kql) proof fn lemma_agrees_met(k: Kql, row: Row, w: World, at: Sco
     ensures
         exists|q: Asked| agrees(k, row, q, w, at) && asks(q, w, at),
 {
-    let entry = |n: nat| choose|i: int|
-        0 <= i < k.given@.len() && (#[trigger] k.given@[i]).0 as nat == n;
+    let entry = |n: nat|
+        choose|i: int| 0 <= i < k.given@.len() && (#[trigger] k.given@[i]).0 as nat == n;
     assert forall|i: int, j: int| 0 <= i < j < k.given@.len() implies k.given@[i].0 as nat
         != k.given@[j].0 as nat by {}
     let numbers = k.given@.map_values(|e: (usize, Held)| e.0 as nat);
-    let given = Map::new(
-        numbers.to_set(),
-        |n: nat| bound_of(k.given@[entry(n)].1),
-    );
+    let given = Map::new(numbers.to_set(), |n: nat| bound_of(k.given@[entry(n)].1));
     let q = Asked {
         env: w.env,
         rows: k.s.rows(),
@@ -558,7 +523,13 @@ pub(in crate::kql) proof fn lemma_agrees_met(k: Kql, row: Row, w: World, at: Sco
                 may: |f: Fate<Seq<Record>>| true,
             },
     };
-    assert(at == (Scope { row: q.row, of: Map::empty(), params: Map::empty(), elements: Map::empty(), site: at.site }));
+    assert(at == (Scope {
+        row: q.row,
+        of: Map::empty(),
+        params: Map::empty(),
+        elements: Map::empty(),
+        site: at.site,
+    }));
     assert(asks(q, w, at));
     assert forall|i: int| 0 <= i < k.given@.len() implies held_agrees(
         (#[trigger] k.given@[i]).0,
