@@ -565,6 +565,16 @@ fn an_in_of_one_value_beside_a_casing_is_compared_as_the_engine_does() {
         ),
         (r#"TO_LOWER(s) IN ("k", "a")"#, r#""call":"lower""#),
         (r#"TO_LOWER(s) IN (t)"#, r#""call":"lower""#),
+        // Right under a `NOT` the engine rewrites the test, and the box asks the
+        // `NOT` as well, not the `IN` alone.
+        (
+            r#"NOT TO_LOWER(s) IN (CONCAT("", "K"))"#,
+            r#""box":"NOT (TO_LOWER(s) IN (CONCAT(\"\", \"K\")))""#,
+        ),
+        (
+            r#"NOT (TO_LOWER(s) NOT IN (CONCAT("", "K")))"#,
+            r#""box":"NOT (TO_LOWER(s) NOT IN (CONCAT(\"\", \"K\")))""#,
+        ),
     ] {
         let query = format!("FROM t | WHERE {query}");
         let module = lower(&query, Context::default()).unwrap().module.write();

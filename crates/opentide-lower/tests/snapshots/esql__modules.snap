@@ -687,7 +687,7 @@ FROM t | EVAL z = CASE(null, 1, 2) | SORT id | KEEP id, z
 
 ## CASE(c, 1, null) and CASE(c, null, 1)
 FROM t | EVAL y = CASE(c, 1, null), z = CASE(c, null, 1) | SORT id | KEEP id, y, z
-{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[69,82],"input":{"at":[59,66],"input":{"at":[9,56],"input":{"at":[0,6],"name":"t","node":"source"},"node":"map","set":[["y",{"at":[18,34],"choose":[[{"at":[23,24],"truth":{"at":[23,24],"field":"c"}},{"at":[26,27],"const":1}]],"else":{"at":[29,33],"const":null}}],["z",{"at":[40,56],"choose":[[{"at":[45,46],"truth":{"at":[45,46],"field":"c"}},{"at":[48,52],"const":null}]],"else":{"at":[54,55],"const":1}}]]},"node":"map","set":[["$sort.1",{"id":"esql:mapping:id","open":[{"args":[{"choose":[[{"missing":false,"op":"gt","test":{"args":[{"args":[{"at":[64,66],"field":"id"}],"call":"list_sort"}],"call":"size"},"values":[{"const":0}]},{"args":[{"at":[64,66],"field":"id"}],"call":"list_sort"}]]},{"const":0}],"call":"get"},{"args":[{"at":[64,66],"field":"id"}],"box":"order of the field's type","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}],"reason":"The answer depends on the field's type in the index mapping, which the query does not say."}]]},"keep":["id","y","z","$sort.1"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[{"by":{"field":"$sort.1"},"dir":"asc","missing":"last"}],"per":[]}},"profile":"esql/1"}
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[69,82],"input":{"at":[59,66],"input":{"at":[9,56],"input":{"at":[9,56],"input":{"at":[0,6],"name":"t","node":"source"},"node":"map","set":[["y",{"at":[18,34],"choose":[[{"at":[23,24],"truth":{"at":[23,24],"field":"c"}},{"at":[26,27],"const":1}]],"else":{"at":[29,33],"const":null}}]]},"node":"map","set":[["z",{"at":[40,56],"choose":[[{"at":[45,46],"truth":{"at":[45,46],"field":"c"}},{"at":[48,52],"const":null}]],"else":{"at":[54,55],"const":1}}]]},"node":"map","set":[["$sort.1",{"id":"esql:mapping:id","open":[{"args":[{"choose":[[{"missing":false,"op":"gt","test":{"args":[{"args":[{"at":[64,66],"field":"id"}],"call":"list_sort"}],"call":"size"},"values":[{"const":0}]},{"args":[{"at":[64,66],"field":"id"}],"call":"list_sort"}]]},{"const":0}],"call":"get"},{"args":[{"at":[64,66],"field":"id"}],"box":"order of the field's type","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}],"reason":"The answer depends on the field's type in the index mapping, which the query does not say."}]]},"keep":["id","y","z","$sort.1"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[{"by":{"field":"$sort.1"},"dir":"asc","missing":"last"}],"per":[]}},"profile":"esql/1"}
 
 ## CASE(c, 1, d, 2) has no value where none is true
 FROM t | EVAL z = CASE(c, 1, d, 2) | SORT id | KEEP id, z
@@ -1531,7 +1531,7 @@ FROM t | EVAL z = TO_LOWER(s) IN (CONCAT("", "k")) | KEEP id, z
 
 ## FROM t | WHERE NOT TO_LOWER(s) IN (CONCAT("", "a")) | KEEP id
 FROM t | WHERE NOT TO_LOWER(s) IN (CONCAT("", "a")) | KEEP id
-{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[54,61],"input":{"at":[9,51],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,51],"not":{"at":[19,51],"truth":{"args":[{"row":true}],"at":[19,51],"box":"TO_LOWER(s) IN (CONCAT(\"\", \"a\"))","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[54,61],"input":{"at":[9,51],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,51],"not":{"at":[19,51],"not":{"truth":{"args":[{"row":true}],"at":[19,51],"box":"NOT (TO_LOWER(s) IN (CONCAT(\"\", \"a\")))","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
 
 ## FROM t | WHERE NOT TO_LOWER(s) NOT IN ("a") | KEEP id
 FROM t | WHERE NOT TO_LOWER(s) NOT IN ("a") | KEEP id
@@ -1540,6 +1540,26 @@ FROM t | WHERE NOT TO_LOWER(s) NOT IN ("a") | KEEP id
 ## FROM t | WHERE s IN ("a", "b") | KEEP id
 FROM t | WHERE s IN ("a", "b") | KEEP id
 {"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[33,40],"input":{"at":[9,30],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,30],"elements":"single","missing":"unknown","op":"eq","test":{"at":[15,16],"field":"s"},"values":[{"at":[21,24],"const":"a"},{"at":[26,29],"const":"b"}]}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## FROM t | WHERE NOT TO_LOWER(s) IN (CONCAT("", "K")) | KEEP id
+FROM t | WHERE NOT TO_LOWER(s) IN (CONCAT("", "K")) | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[54,61],"input":{"at":[9,51],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,51],"not":{"at":[19,51],"not":{"truth":{"args":[{"row":true}],"at":[19,51],"box":"NOT (TO_LOWER(s) IN (CONCAT(\"\", \"K\")))","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## FROM t | EVAL z = NOT TO_LOWER(s) IN (CONCAT("", "K")) | KEEP id, z
+FROM t | EVAL z = NOT TO_LOWER(s) IN (CONCAT("", "K")) | KEEP id, z
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[57,67],"input":{"at":[9,54],"input":{"at":[0,6],"name":"t","node":"source"},"node":"map","set":[["z",{"at":[18,54],"bool":{"at":[18,54],"not":{"at":[22,54],"not":{"truth":{"args":[{"row":true}],"at":[22,54],"box":"NOT (TO_LOWER(s) IN (CONCAT(\"\", \"K\")))","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}}]]},"keep":["id","z"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## FROM t | WHERE TO_LOWER(s) NOT IN (CONCAT("", "K")) | KEEP id
+FROM t | WHERE TO_LOWER(s) NOT IN (CONCAT("", "K")) | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[54,61],"input":{"at":[9,51],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,51],"truth":{"args":[{"row":true}],"at":[15,51],"box":"TO_LOWER(s) NOT IN (CONCAT(\"\", \"K\"))","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## FROM t | WHERE NOT (TO_LOWER(s) NOT IN (CONCAT("", "K"))) | KEEP id
+FROM t | WHERE NOT (TO_LOWER(s) NOT IN (CONCAT("", "K"))) | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[60,67],"input":{"at":[9,57],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,57],"not":{"at":[20,56],"not":{"truth":{"args":[{"row":true}],"at":[20,56],"box":"NOT (TO_LOWER(s) NOT IN (CONCAT(\"\", \"K\")))","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## FROM t | EVAL z = NOT TO_LOWER(s) IN (CONCAT("", "k")) | KEEP id, z
+FROM t | EVAL z = NOT TO_LOWER(s) IN (CONCAT("", "k")) | KEEP id, z
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[57,67],"input":{"at":[9,54],"input":{"at":[0,6],"name":"t","node":"source"},"node":"map","set":[["z",{"at":[18,54],"bool":{"at":[18,54],"not":{"at":[22,54],"not":{"truth":{"args":[{"row":true}],"at":[22,54],"box":"NOT (TO_LOWER(s) IN (CONCAT(\"\", \"k\")))","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}}]]},"keep":["id","z"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
 
 ## FROM rv | WHERE STARTS_WITH(TO_LOWER(s),"FOO") | KEEP id
 FROM rv | WHERE STARTS_WITH(TO_LOWER(s),"FOO") | KEEP id

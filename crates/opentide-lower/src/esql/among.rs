@@ -7,19 +7,20 @@ use opentide_esql::reading::{Expr, Pipeline, Says};
 
 #[cfg(verus_keep_ghost)]
 use super::among_proof::{
-    among_stands, in_handled, lemma_proved_among, lemma_truth_in_asked, lemma_truth_in_text,
-    lemma_truth_listed_plain, lemma_truth_tupled, operands_proved,
+    among_stands, casing_reads_proved, in_box, in_handled, lemma_proved_among,
+    lemma_truth_in_asked, lemma_truth_in_asked_not, lemma_truth_in_text, lemma_truth_listed_plain,
+    lemma_truth_tupled, not_asked_text, operands_proved, reads_proved_in,
 };
 use super::compared::equal;
 #[cfg(verus_keep_ghost)]
 use super::compared_proof::lemma_box_asks;
 use super::condition::{as_condition, negated_if};
-use super::expr::{Lower, Stands, pure, terms};
+use super::expr::{Lower, Stands, pure, pure_of, terms};
 #[cfg(verus_keep_ghost)]
-use super::fits::{all_proved, keeps, truth_of};
+use super::fits::{all_proved, keeps, proved, truth_of};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Predicate, Term};
+use crate::form::{Argument, Predicate, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::{lemma_dressed_term, says_term};
 #[cfg(verus_keep_ghost)]
@@ -27,6 +28,23 @@ use crate::told::asks;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 use vstd::prelude::*;
+
+/// The text of the condition `NOT (…)` over a part, which the engine is asked where
+/// an `IN` stands right under a `NOT`.
+#[verus_spec(r =>
+    ensures
+        r@ == not_asked_text(of@),
+)]
+fn not_text(of: &str) -> String {
+    let mut name = "NOT (".to_owned();
+    name.push_str(of);
+    name.push(')');
+    proof! {
+        reveal_strlit("NOT (");
+        assert(name@ =~= "NOT ("@ + of@.push(')'));
+    }
+    name
+}
 
 #[verus_verify]
 impl Lower<'_> {
@@ -36,7 +54,11 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            operands_proved(*expr) && among_stands(*expr, Stands { under_not, ..stands })
+            // What the engine is asked says what `meaning` does, whatever stands in
+            // the `IN`; else what stands in it, and what a casing reads, is proved.
+            in_handled(*expr, stands) && in_box(*expr)
+                ==> truth_of(*old(self), r, *expr, Stands { under_not, ..stands }),
+            reads_proved_in(*expr, stands) && among_stands(*expr, Stands { under_not, ..stands })
                 ==> truth_of(*old(self), r, *expr, Stands { under_not, ..stands }),
     )]
     pub(super) fn one_of(&mut self, expr: &Expr, under_not: bool, stands: Stands) -> Predicate {
@@ -141,7 +163,9 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
-            expr.says is In && operands_proved(*expr)
+            in_handled(*expr, stands) && in_box(*expr)
+                ==> truth_of(*old(self), r, *expr, Stands { under_not, ..stands }),
+            expr.says is In && reads_proved_in(*expr, stands)
                 && among_stands(*expr, Stands { under_not, ..stands })
                 ==> truth_of(*old(self), r, *expr, Stands { under_not, ..stands }),
     )]
@@ -162,7 +186,9 @@ impl Lower<'_> {
         proof_decl! { let ghost made = of; }
         let r = negated_if(*negated, of);
         proof! {
-            if operands_proved(*expr) && among_stands(*expr, Stands { under_not, ..stands }) {
+            if reads_proved_in(*expr, stands)
+                && among_stands(*expr, Stands { under_not, ..stands })
+            {
                 lemma_truth_listed_plain(
                     before, mid, given, vals, made, r, *expr, **left, parts@, *negated, under_not,
                     stands,
@@ -181,6 +207,7 @@ impl Lower<'_> {
     /// the `IN` is not one of these.
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    #[cfg_attr(verus_keep_ghost, verifier::rlimit(200))]
     #[verus_spec(r =>
         requires
             expr.says matches Says::In(xx, n, vv) && *xx == *left && vv@ == parts@ && n == negated,
@@ -188,8 +215,11 @@ impl Lower<'_> {
             keeps(*old(self), *final(self)),
             r matches Some(_) ==> in_handled(*expr, stands),
             r is None ==> !in_handled(*expr, stands),
-            r matches Some(p) ==> (operands_proved(*expr)
-                && among_stands(*expr, Stands { under_not, ..stands })
+            // What the engine is asked says what `meaning` does, whatever stands in
+            // the `IN`; the casing is read where what it reads is proved.
+            r matches Some(p) ==> (in_box(*expr)
+                ==> truth_of(*old(self), p, *expr, Stands { under_not, ..stands })),
+            r matches Some(p) ==> (casing_reads_proved(*expr)
                 ==> truth_of(*old(self), p, *expr, Stands { under_not, ..stands })),
     )]
     fn in_casing(
@@ -219,7 +249,10 @@ impl Lower<'_> {
             Some(text) => {
                 let r = self.equal_in_case(read, lower, &text, negated, under_not, stands);
                 proof! {
-                    if operands_proved(*expr) && among_stands(*expr, Stands { under_not, ..stands }) {
+                    if casing_reads_proved(*expr) {
+                        // What is read under the casing is proved.
+                        assert(proved(*read));
+                        assert(parts@ =~= seq![*right]);
                         lemma_truth_in_text(
                             before, r, *expr, *left, *right, *read, lower, negated, text@,
                             under_not, stands,
@@ -229,6 +262,34 @@ impl Lower<'_> {
                 Some(r)
             }
             None if !matches!(says.says, Says::Null) && !says.has_name => {
+                if under_not {
+                    // Right under a `NOT` the engine rewrites the test (`NOT
+                    // TO_LOWER(s) == "K"` asks whether `s` has a value), which is
+                    // not the `not` of what it answers to the `IN`: it is asked
+                    // the `NOT` too.
+                    let name = not_text(&self.of(expr.at));
+                    let row = vec![Argument::Row];
+                    proof! { assert(row@ =~= seq![Argument::Row]); }
+                    let asked = pure_of(&name, row);
+                    proof_decl! { let ghost call_of = asked; }
+                    let boxed = Term::boxed(asked);
+                    proof_decl! { let ghost boxed_of = boxed; }
+                    let term = boxed.at(self.s.place(expr.at), self.s.via());
+                    proof_decl! { let ghost placed = term; }
+                    let inner = Predicate::truth(term);
+                    proof_decl! { let ghost made = inner; }
+                    let of = Predicate::not(inner);
+                    proof! {
+                        assert forall|p: means::Predicate| #[trigger] crate::made::says(made.formal(), p) implies (p matches means::Predicate::Truth(x)
+                            && says_term(boxed_of.formal(), x)) by {
+                            if let means::Predicate::Truth(x) = p {
+                                lemma_dressed_term(placed.formal(), boxed_of.formal(), x);
+                            }
+                        }
+                        lemma_truth_in_asked_not(before, made, of, boxed_of, call_of, *expr, stands);
+                    }
+                    return Some(of);
+                }
                 let asked = self.opaque(expr);
                 proof_decl! { let ghost boxed = asked.term; }
                 let term = asked.term.at(self.s.place(expr.at), self.s.via());

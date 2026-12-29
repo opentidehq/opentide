@@ -860,11 +860,15 @@ pub(super) open spec fn agrees_compared_casing(
 /// - A comparison: `comparison` is not proved.
 /// - `LIKE` and `RLIKE`: `like` is not proved.
 /// - `:`: `matches` is not proved.
-/// - `IN`, with values or a query: `one_of` proves the `IN` of values of operands that are
-///   proved (`operands_proved`) and stands that `among_stands` says, but `AND` and `OR` read an
-///   `IN` as a test (`facts`, `one_test`, `cased_test`, `one_of_several`), which the proofs of the
-///   connectives do not know, so it waits until they do. An `IN` of a query waits for the whole
-///   query. An `IN` of tuples is proved.
+/// - `IN`, with values or a query: `one_of` keeps `truth_of` of an `IN` of values only where
+///   `reads_proved_in` holds: its operands are `proved` (`operands_proved`), or, of an `IN` of
+///   one value that the lowering gives to the engine's comparison of a casing (`in_casing`), what
+///   stands under the casing is (`casing_reads_proved`), and of the part asked of the engine
+///   (`in_box`) nothing is. A casing is a call, and calls wait, so no `IN` that has one is
+///   `proved` yet. `AND` and `OR` read an `IN` as a test (`facts`, `one_test`, `cased_test`,
+///   `one_of_several`), which the proofs of the connectives do not know, so it waits until they
+///   do. An `IN` of a query waits for the whole query. An `IN` of tuples is proved, and
+///   Elasticsearch 9.5.6 refuses it.
 /// - A list: `array` is not proved.
 /// - A cast: it is lowered by `function`. One to a name that is no type is left
 ///   out already ([`agrees_cast`]).

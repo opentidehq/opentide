@@ -4,13 +4,19 @@
 //! Only ghost code: a normal build has none of it.
 
 #[cfg(verus_keep_ghost)]
+use crate::form::{Argument, Boxed};
+#[cfg(verus_keep_ghost)]
 use crate::form::{Predicate, Term, Value as _};
 #[cfg(verus_keep_ghost)]
-use crate::made::plainly;
+use crate::made::{argument_says, box_says, plainly, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::told::filled::{stays_truth, stays_worth};
 #[cfg(verus_keep_ghost)]
 use crate::told::{answer, asks, gives, lemma_asks_worth, worth};
+#[cfg(verus_keep_ghost)]
+use crate::told::{argument_gives, lemma_box_gives};
+#[cfg(verus_keep_ghost)]
+use crate::words::{Depends, OnFailure, Repeats};
 #[cfg(verus_keep_ghost)]
 use opentide_esql::reading::{Compare, Expr, Says};
 #[cfg(verus_keep_ghost)]
@@ -20,6 +26,8 @@ use opentide_semantics::formed::admits;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::visible;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::{Truth, any, not};
@@ -28,14 +36,16 @@ use opentide_semantics::value::{Text, Value, one};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::cased_proof::{agrees_cased, cased_said, casing_of, reads_under};
+use super::cased_proof::{agrees_cased, cased_said, casing_of, reads_proved, reads_under};
 #[cfg(verus_keep_ghost)]
 use super::compared_proof::{
     agrees_pair, asked, each_compared, equal_premise, equal_truth, held, held_each, lemma_any_one,
     lemma_text_value, outright,
 };
 #[cfg(verus_keep_ghost)]
-use super::condition_proof::{lemma_given_worth, lemma_stays_truth_of, lemma_steady};
+use super::condition_proof::{
+    lemma_given_worth, lemma_stays_not, lemma_stays_truth_of, lemma_steady,
+};
 #[cfg(verus_keep_ghost)]
 use super::expr::Lower;
 #[cfg(verus_keep_ghost)]
@@ -200,6 +210,52 @@ pub(super) open spec fn in_handled(of: Expr, stands: Stands) -> bool {
     }
 }
 
+/// The text of the condition `NOT (…)` over a part, which the engine is asked
+/// where an `IN` stands right under a `NOT`.
+pub(super) open spec fn not_asked_text(src: Text) -> Text {
+    "NOT ("@ + src.push(')')
+}
+
+/// What the engine answers to `NOT (…)` over an `IN`, as it is asked of the row.
+pub(super) open spec fn not_ask(q: Asked, of: Expr) -> Value {
+    meaning::boxed(
+        q,
+        not_asked_text(meaning::source_at(q.text, of.at)),
+        seq![Value::Map(visible(q.row))],
+    )
+}
+
+/// Whether an `IN` of one value takes a part for the engine's comparison of a
+/// casing beside a text, and what stands under that casing is proved. A casing
+/// is a call, and the proofs of calls wait (T3), so [`operands_proved`] holds of
+/// no `IN` that has one: this is what its comparison needs of it alone.
+pub(super) open spec fn casing_reads_proved(of: Expr) -> bool {
+    in_casing_read(of) ==> match of.says {
+        Says::In(x, _, values) => reads_proved(in_casing_side(*x, values@[0])),
+        _ => true,
+    }
+}
+
+/// Whether an `IN` of one value is a casing beside what is no text, which the
+/// engine is asked of as it is written.
+pub(super) open spec fn in_box(of: Expr) -> bool {
+    in_casing_read(of) && match of.says {
+        Says::In(x, _, values) => meaning::text_literal(in_beside(*x, values@[0])) is None,
+        _ => false,
+    }
+}
+
+/// What `one_of` needs of an `IN` for its predicate to be what `meaning` says: of
+/// one that the lowering gives to a casing (`in_handled`), what the casing reads
+/// is proved, and of any other that its operands are.
+pub(super) open spec fn reads_proved_in(of: Expr, stands: Stands) -> bool {
+    if in_handled(of, stands) {
+        casing_reads_proved(of)
+    } else {
+        operands_proved(of)
+    }
+}
+
 /// What the lowering takes of an `IN`, and of the engine.
 ///
 /// - Neither `*` nor a map of options stands in it, which Elasticsearch refuses.
@@ -209,10 +265,15 @@ pub(super) open spec fn in_handled(of: Expr, stands: Stands) -> bool {
 /// - A casing beside a text is as `agrees_cased` says, on either side. Beside
 ///   what is no text of the query and names no column
 ///   (`TO_LOWER(s) IN (CONCAT("", "k"))`), the engine is asked the `IN` as the
-///   query writes it, and it answers as `meaning` does, also under a `NOT`.
+///   query writes it, and it answers as `meaning` does. Right under a `NOT` it is
+///   asked `NOT (…)` over the `IN` (`not_ask`) and answers what `negation_truth`
+///   says: it is not the `not` of its answer to the `IN`, since `NOT
+///   TO_LOWER(s) IN (CONCAT("", "K"))` drops a row without `s`, where the `IN`
+///   alone is false there too.
 /// - Of tuples, `*` and a map are refused as well. Elasticsearch 9.5.6 refuses
-///   the tuples themselves (`WHERE (a, b) IN ((1, 2))`), so what the lowering asks
-///   of them is never answered.
+///   every tuple `IN`, `(a, b) IN ((1, 2))` and `(a, b) IN (FROM …)` alike
+///   (`no viable alternative at input '(a,'`), so what the lowering asks of them
+///   is never answered and the proof of `InTuples` claims nothing of the vendor.
 #[verifier::opaque]
 pub(super) open spec fn agrees_among(q: Asked, of: Expr) -> bool {
     &&& of.says matches Says::In(x, _, values) ==> {
@@ -257,7 +318,7 @@ pub(super) open spec fn agrees_among(q: Asked, of: Expr) -> bool {
                 ==> {
                 &&& takes_row(of)
                 &&& meaning::as_truth(meaning::opaque(q, of)) == meaning::holds(q, of)
-                &&& not(meaning::negation_truth(q, of)) == meaning::holds(q, of)
+                &&& meaning::as_truth(not_ask(q, of)) == meaning::negation_truth(q, of)
             }
         }
     }
@@ -321,6 +382,7 @@ pub(super) proof fn lemma_proved_among(of: Expr, stands: Stands)
         of.says is In || of.says is InQuery || of.says is InTuples,
     ensures
         operands_proved(of),
+        reads_proved_in(of, stands),
         among_stands(of, stands),
 {
     reveal_with_fuel(everywhere, 2);
@@ -553,6 +615,8 @@ proof fn lemma_compared_left(
 }
 
 /// An `IN` of one value says what that value is compared with.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(200)]
 proof fn lemma_plain_lone(q: Asked, x: Expr, v: Expr)
     ensures
         in_plain(q, x, seq![v]) == meaning::compared(
@@ -1246,6 +1310,130 @@ pub(super) proof fn lemma_truth_listed_plain(
 
 /// `IN` of a casing and a text says what the casing does, the engine comparing
 /// as `==` of it does.
+/// What is covered of an `IN` says what it takes of the engine.
+#[verifier::spinoff_prover]
+proof fn lemma_covered_among(q: Asked, choosing: bool, of: Expr)
+    requires
+        covered(q, choosing, of),
+    ensures
+        agrees_among(q, of),
+{
+    reveal_with_fuel(everywhere, 2);
+}
+
+/// What is covered of a casing is covered of what it reads.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(100)]
+proof fn lemma_covered_read(q: Asked, choosing: bool, casing: Expr, read: Expr)
+    requires
+        covered(q, choosing, casing),
+        reads_under(casing, read),
+    ensures
+        covered(q, choosing, read),
+{
+    hide(everywhere);
+    hide(super::fits::agrees_chain);
+    hide(super::fits::agrees_range);
+    hide(super::fits::agrees_chain_types);
+}
+
+/// What an `IN` of a casing beside a text takes of the engine.
+#[verifier::spinoff_prover]
+proof fn lemma_among_cased(q: Asked, of: Expr, text: Text)
+    requires
+        agrees_among(q, of),
+        in_casing_read(of),
+        of.says matches Says::In(x, _, values) && meaning::text_literal(
+            in_beside(*x, values@[0]),
+        ) == Some(text),
+    ensures
+        of.says matches Says::In(x, _, values) && ({
+            let casing = in_casing_side(*x, values@[0]);
+            agrees_cased(q, casing, meaning::uncased(q, casing), text, casing_of(casing, true))
+        }),
+{
+    reveal(agrees_among);
+}
+
+/// [`lemma_truth_in_text`] where the condition is asked.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(300)]
+proof fn lemma_text_at(
+    before: Lower<'_>,
+    r: Predicate,
+    expr: Expr,
+    x: Expr,
+    v: Expr,
+    read: Expr,
+    lower: bool,
+    negated: bool,
+    text: Text,
+    under_not: bool,
+    stands: Stands,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        expr.says matches Says::In(xx, n, vv) && *xx == x && vv@ == seq![v] && n == negated,
+        in_casing_read(expr),
+        !stands.several,
+        meaning::text_literal(in_beside(x, v)) == Some(text),
+        meaning::is_casing(in_casing_side(x, v)),
+        casing_of(in_casing_side(x, v), lower),
+        reads_under(in_casing_side(x, v), read),
+        !meaning::is_casing(read),
+        forall|q2: Asked, w2: World, at2: Scope, c: Expr|
+            #![trigger stays_truth(w2, r, at2, cased_said(q2, c, meaning::value(q2, read), text, negated, under_not))]
+            fits(before, q2, w2, at2) && covered(q2, stands.choosing, read) && steady(
+                q2,
+                stands,
+                read,
+            ) && !written_only(read) && casing_of(c, lower) && agrees_cased(
+                q2,
+                c,
+                meaning::value(q2, read),
+                text,
+                lower,
+            ) ==> stays_truth(
+                w2,
+                r,
+                at2,
+                cased_said(q2, c, meaning::value(q2, read), text, negated, under_not),
+            ),
+        fits(before, q, w, at),
+        covered(q, stands.choosing, expr),
+        steady_under(q, Stands { under_not, ..stands }, expr),
+    ensures
+        stays_truth(w, r, at, said_of(q, expr, Stands { under_not, ..stands })),
+{
+    hide(covered);
+    hide(steady_under);
+    hide(fits);
+    hide(agrees_cased);
+    let whole = Stands { under_not, ..stands };
+    let casing = in_casing_side(x, v);
+    assert(operand_of(expr, casing));
+    lemma_covered_among(q, whole.choosing, expr);
+    lemma_among_cased(q, expr, text);
+    lemma_covered_operand(q, whole.choosing, expr, casing);
+    lemma_steady_operand(q, whole, expr, casing);
+    lemma_covered_read(q, whole.choosing, casing, read);
+    lemma_steady(q, whole, stands, read);
+    let y = meaning::value(q, read);
+    assert(meaning::uncased(q, casing) == y);
+    assert(casing_of(casing, true) == lower) by {
+        reveal_strlit("to_lower");
+        reveal_strlit("to_upper");
+        assert("to_lower"@[3] != "to_upper"@[3]);
+    }
+    lemma_said_cased_in(q, expr, whole);
+    assert(said_of(q, expr, whole) == cased_said(q, casing, y, text, negated, under_not));
+    assert(stays_truth(w, r, at, cased_said(q, casing, y, text, negated, under_not)));
+}
+
+/// `IN` of a casing and a text says what the casing does, the engine comparing
+/// as `==` of it does.
 pub(super) proof fn lemma_truth_in_text(
     before: Lower<'_>,
     r: Predicate,
@@ -1263,7 +1451,7 @@ pub(super) proof fn lemma_truth_in_text(
         expr.says matches Says::In(xx, n, vv) && *xx == x && vv@ == seq![v] && n == negated,
         in_casing_read(expr),
         !stands.several,
-        operands_proved(expr),
+        proved(read),
         meaning::text_literal(in_beside(x, v)) == Some(text),
         meaning::is_casing(in_casing_side(x, v)),
         casing_of(in_casing_side(x, v), lower),
@@ -1287,45 +1475,12 @@ pub(super) proof fn lemma_truth_in_text(
     ensures
         truth_of(before, r, expr, Stands { under_not, ..stands }),
 {
-    hide(covered);
-    hide(steady_under);
-    hide(fits);
-    hide(agrees_cased);
     let whole = Stands { under_not, ..stands };
-    let casing = in_casing_side(x, v);
-    assert(operand_of(expr, casing));
-    assert(proved(casing)) by {
-        reveal_with_fuel(everywhere, 2);
-    }
-    assert(proved(read)) by {
-        assert(reads_under(casing, read));
-    }
     assert forall|q: Asked, w: World, at: Scope|
         #![trigger stays_truth(w, r, at, said_of(q, expr, whole))]
         fits(before, q, w, at) && covered(q, whole.choosing, expr) && steady_under(q, whole, expr)
             && !written_only(expr) implies stays_truth(w, r, at, said_of(q, expr, whole)) by {
-        reveal(covered);
-        assert(agrees_among(q, expr)) by {
-            reveal_with_fuel(everywhere, 2);
-        }
-        reveal(agrees_among);
-        lemma_covered_operand(q, whole.choosing, expr, casing);
-        lemma_steady_operand(q, whole, expr, casing);
-        assert(typed(q.cols, casing));
-        assert(covered(q, whole.choosing, casing));
-        assert(covered(q, whole.choosing, read)) by {
-            assert(everywhere(casing, |e: Expr| true));
-        }
-        lemma_steady(q, whole, stands, read);
-        let y = meaning::value(q, read);
-        assert(meaning::uncased(q, casing) == y);
-        assert(casing_of(casing, true) == lower) by {
-            reveal_strlit("to_lower");
-            reveal_strlit("to_upper");
-            assert("to_lower"@[3] != "to_upper"@[3]);
-        }
-        lemma_said_cased_in(q, expr, whole);
-        assert(said_of(q, expr, whole) == cased_said(q, casing, y, text, negated, under_not));
+        lemma_text_at(before, r, expr, x, v, read, lower, negated, text, under_not, stands, q, w, at);
     }
 }
 
@@ -1341,6 +1496,7 @@ pub(super) proof fn lemma_truth_in_asked(
 )
     requires
         in_handled(expr, stands),
+        !under_not,
         forall|p: means::Predicate| #[trigger]
             crate::made::says(of.formal(), p) ==> (p matches means::Predicate::Truth(x)
                 && crate::made::says_term(boxed.formal(), x)),
@@ -1375,6 +1531,120 @@ pub(super) proof fn lemma_truth_in_asked(
         assert(stays_worth(w, boxed, at, v));
         lemma_stays_truth_of(w, of, boxed, at, v);
         assert(said_of(q, expr, whole) == meaning::as_truth(v));
+    }
+}
+
+/// The box of a text that takes the row has the engine's answer of the text and
+/// the row.
+pub(super) proof fn lemma_row_box(
+    l: Lower<'_>,
+    q: Asked,
+    w: World,
+    at: Scope,
+    b: Boxed,
+    made: Term,
+    name: Text,
+)
+    requires
+        fits(l, q, w, at),
+        b.name@ == name,
+        b.args@ == seq![Argument::Row],
+        b.reads == Some(Depends::Args),
+        b.same_answer == Some(Repeats::Always),
+        b.on_failure == Some(OnFailure::Missing),
+        forall|x: means::Term| #[trigger]
+            says_term(made.formal(), x) ==> (x matches means::Term::Opaque(call) && box_says(
+                b,
+                call,
+            )),
+    ensures
+        stays_worth(w, made, at, meaning::boxed(q, name, seq![Value::Map(visible(q.row))])),
+{
+    assert forall|here: Scope| #[trigger] crate::told::filled::elsewhere(here, at) implies worth(
+        w,
+        made,
+        here,
+        meaning::boxed(q, name, seq![Value::Map(visible(q.row))]),
+    ) by {
+        assert forall|x: means::Term| #[trigger] says_term(made.formal(), x) implies gives(
+            w,
+            x,
+            here,
+            meaning::boxed(q, name, seq![Value::Map(visible(q.row))]),
+        ) by {
+            let call = x->Opaque_0;
+            let args = seq![Value::Map(visible(q.row))];
+            assert(argument_says(b.args@[0], call.args[0]));
+            assert(argument_gives(w, call.args[0], here, args[0]));
+            lemma_box_gives(w, call, here, args);
+        }
+    }
+}
+
+/// `IN` of a casing and what is no text, which names no column, right under a
+/// `NOT`: the engine is asked `NOT (…)` of it, which is not the `not` of its
+/// answer to the `IN`.
+pub(super) proof fn lemma_truth_in_asked_not(
+    before: Lower<'_>,
+    inner: Predicate,
+    r: Predicate,
+    boxed: Term,
+    b: Boxed,
+    expr: Expr,
+    stands: Stands,
+)
+    requires
+        in_handled(expr, stands),
+        b.name@ == not_asked_text(meaning::source_at(before.text@, expr.at)),
+        b.args@ == seq![Argument::Row],
+        b.reads == Some(Depends::Args),
+        b.same_answer == Some(Repeats::Always),
+        b.on_failure == Some(OnFailure::Missing),
+        forall|x: means::Term| #[trigger]
+            says_term(boxed.formal(), x) ==> (x matches means::Term::Opaque(call) && box_says(
+                b,
+                call,
+            )),
+        forall|p: means::Predicate| #[trigger]
+            crate::made::says(inner.formal(), p) ==> (p matches means::Predicate::Truth(x)
+                && says_term(boxed.formal(), x)),
+        forall|p: means::Predicate| #[trigger]
+            crate::made::says(r.formal(), p) ==> (p matches means::Predicate::Not(c)
+                && crate::made::says(inner.formal(), *c)),
+        ({
+            let (x, v) = match expr.says {
+                Says::In(x, _, values) => (*x, values@[0]),
+                _ => arbitrary(),
+            };
+            meaning::text_literal(in_beside(x, v)) is None
+        }),
+    ensures
+        truth_of(before, r, expr, Stands { under_not: true, ..stands }),
+{
+    let whole = Stands { under_not: true, ..stands };
+    assert forall|q: Asked, w: World, at: Scope|
+        #![trigger stays_truth(w, r, at, said_of(q, expr, whole))]
+        fits(before, q, w, at) && covered(q, whole.choosing, expr) && steady_under(q, whole, expr)
+            && !written_only(expr) implies stays_truth(w, r, at, said_of(q, expr, whole)) by {
+        assert(agrees_among(q, expr)) by {
+            reveal_with_fuel(everywhere, 2);
+        }
+        reveal(agrees_among);
+        let v = not_ask(q, expr);
+        lemma_row_box(
+            before,
+            q,
+            w,
+            at,
+            b,
+            boxed,
+            not_asked_text(meaning::source_at(q.text, expr.at)),
+        );
+        assert(q.text == before.text@);
+        assert(stays_worth(w, boxed, at, v));
+        lemma_stays_truth_of(w, inner, boxed, at, v);
+        lemma_stays_not(w, r, inner, at, meaning::as_truth(v));
+        assert(said_of(q, expr, whole) == not(meaning::as_truth(v)));
     }
 }
 
