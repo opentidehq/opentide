@@ -327,21 +327,37 @@ fn a_sample_with_keys_that_are_alike_in_some_steps_only_is_one_box() {
 }
 
 /// Where no key has to have a value, what a step asks of its keys (its category, or a part that
-/// reads nothing else) is asked of the others by how each is written: a sample that does so is
-/// one box.
+/// reads nothing else) is asked of the other steps as Elasticsearch asks it (measured on 9.5.6,
+/// 155 queries): such a sample is read, not a box.
 #[test]
-fn a_sample_that_asks_of_keys_that_may_all_be_missing_is_one_box() {
-    for (query, regular) in [
-        (
-            "sample by ?k [a where k == \"x\"] [b where true]",
-            "sample by k [a where k == \"x\"] [b where true]",
-        ),
-        (
-            "sample by ?event.category [a where true] [b where true]",
-            "sample by event.category [a where true] [b where true]",
-        ),
+fn a_sample_that_asks_of_keys_that_may_all_be_missing_is_read() {
+    for query in [
+        "sample by ?k [a where k == \"x\"] [b where true]",
+        "sample by ?k [a where true] [b where k == null]",
+        "sample by ?event.category [a where true] [b where true]",
     ] {
-        assert!(is_boxed_as(query, "sample"), "{query}");
-        assert!(!is_boxed_as(regular, "sample"), "{regular}");
+        assert!(!is_boxed_as(query, "sample"), "{query}");
+    }
+}
+
+/// A sample that is left out is a call of `sample` over every event of the indices, which gives
+/// any rows, and says why: nothing in the module is left of what its text asks.
+#[test]
+fn the_box_of_a_sample_names_its_input_rows_and_reason() {
+    let lowered = lower(
+        "sample [a where true] by k [b where true]",
+        Context::default(),
+    )
+    .unwrap();
+    let module = lowered.module.write();
+    for part in [
+        r#""box":"sample""#,
+        r#""args":[{"const":"sample [a where true] by k [b where true]"}]"#,
+        r#""inputs":[{"node":"source","name":"events"}]"#,
+        r#""node":"box""#,
+        r#""rows":"any""#,
+        r#""why":"unsupported""#,
+    ] {
+        assert!(module.contains(part), "{part}: {module}");
     }
 }

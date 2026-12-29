@@ -64,7 +64,9 @@ use super::whole::joined::are_read;
 use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Choice, Order, Plan, Sequence, Step, Term, Why};
 #[cfg(verus_keep_ghost)]
-use crate::made::nodes::{lemma_box_says, says_order};
+use crate::kuery::reads_all;
+#[cfg(verus_keep_ghost)]
+use crate::made::nodes::{lemma_box_keys, lemma_box_node, lemma_box_says, says_order};
 #[cfg(verus_keep_ghost)]
 use crate::made::{Reads as _, each as each_of, lemma_dressed_plan, says_plan};
 use crate::words::{BoxRows, Dir, ListKey, PickKind, Place, StepTies};
@@ -72,8 +74,8 @@ use crate::words::{BoxRows, Dir, ListKey, PickKind, Place, StepTies};
 use asks::lemma_step_known;
 #[cfg(verus_keep_ghost)]
 use claims::{
-    asks_of_keys, finds_sample, is_boxed_sample, is_claimed_sample, is_found_sample,
-    is_left_out_sample, is_regular_sample, needs_none,
+    finds_sample, is_boxed_sample, is_claimed_sample, is_found_sample, is_left_out_sample,
+    is_regular_sample,
 };
 #[cfg(verus_keep_ghost)]
 use joined::{is_step_of_sample, lemma_sample_run};
@@ -181,7 +183,8 @@ impl Work<'_, '_> {
             old(self).lower.renamed is None,
         ensures
             final(self).goes_on(*old(self)),
-            is_left_out_sample(*old(self), *sample) && is_boxed_sample(r) || finds_sample(
+            is_left_out_sample(*old(self), *sample) && is_boxed_sample(old(self).names(), r)
+                || finds_sample(
                 *old(self),
                 r,
                 *sample,
@@ -289,26 +292,6 @@ impl Work<'_, '_> {
         let of_keys = of_keys(list, &keys);
         proof_with! { Ghost(shared), Ghost(terms) }
         let categories = self.category_keys(list, &keys);
-        let given = !categories.is_empty() || !of_keys.is_empty();
-        if given && none_needed(&keys) {
-            proof! {
-                assert(needs_none(q)) by {
-                    assert forall|j: int, p: int|
-                        0 <= j < terms.len() && 0 <= p < keys_at(shared, terms[j]).len() implies !(
-                    #[trigger] needed_of(shared, terms, j)[p]) by {
-                        assert(bys[j].needed@ == needed_of(shared, terms, j));
-                    }
-                }
-                assert(asks_of_keys(was, q)) by {
-                    if categories@.len() > 0 {
-                        assert(is_category(categories@[0], field, shared, terms));
-                    } else {
-                        assert(is_part_as(of_keys@[0], shared, terms));
-                    }
-                }
-            }
-            return self.unread_sample(sample, at);
-        }
         let mut steps: Vec<Step> = Vec::new();
         let mut keyed = false;
         proof_decl! {
@@ -460,13 +443,13 @@ impl Work<'_, '_> {
     }
 
     /// A sample that is not lowered: one whose steps read keys that are alike in
-    /// some and not in others, or unlike ones where one may be missing, one that asks
-    /// something of its keys where each may be missing, one irregular, which Elasticsearch
-    /// refuses, one with a missing event, or one with a step that nests too deep.
+    /// some and not in others, or unlike ones where one may be missing, one irregular,
+    /// which Elasticsearch refuses, one with a missing event, or one with a step that nests
+    /// too deep.
     #[verus_spec(r =>
         ensures
             *final(self) == *old(self),
-            is_boxed_sample(r),
+            is_boxed_sample(old(self).names(), r),
     )]
     fn unread_sample(&mut self, sample: &Sample, at: ByteSpan) -> Plan {
         let of = Argument::Of(Term::text(&sample.text));
@@ -479,7 +462,9 @@ impl Work<'_, '_> {
         let r = self.placed(plan, at);
         proof! {
             assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies (
-            p matches means::Plan::Opaque { call, .. } && call.name == "sample"@) by {
+            p matches means::Plan::Opaque { call, inputs, rows, sets } && call.name == "sample"@
+                && call.args.len() == 1 && inputs.len() == 1 && reads_all(inputs[0], self.names())
+                && rows == BoxRows::Any && sets is None) by {
                 lemma_dressed_plan(r.formal(), node.formal(), p);
                 let box_of = called.says().insert(1, ("inputs"@, each_of(over))).push(
                     ("rows"@, BoxRows::Any.formal()),
@@ -493,6 +478,17 @@ impl Work<'_, '_> {
                     node.formal(),
                     p,
                 );
+                BoxRows::Any.lemma_reads();
+                lemma_box_keys(called);
+                lemma_box_node(
+                    called.says(),
+                    each_of(over),
+                    BoxRows::Any.formal(),
+                    None,
+                    node.formal(),
+                );
+                assert(over.len() == 1);
+                assert(each_of(over)->List_0[0] == over[0].formal());
             }
         }
         r
@@ -564,44 +560,6 @@ fn any_deep(all: &[&Written]) -> bool {
         n += 1;
     }
     false
-}
-
-/// Whether no key of any step has to have a value.
-#[verus_spec(r =>
-    ensures
-        r == forall|n: int, p: int|
-            0 <= n < keys@.len() && 0 <= p < keys@[n].needed@.len() ==> !(
-            #[trigger] keys@[n].needed@[p]),
-)]
-fn none_needed(keys: &[By]) -> bool {
-    let mut n = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            n <= keys@.len(),
-            forall|i: int, p: int|
-                0 <= i < n && 0 <= p < keys@[i].needed@.len() ==> !(#[trigger] keys@[i].needed@[p]),
-        decreases keys@.len() - n,
-    ))]
-    while n < keys.len() {
-        let mut p = 0;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                n < keys@.len(),
-                p <= keys@[n as int].needed@.len(),
-                forall|i: int, q: int|
-                    0 <= i < n && 0 <= q < keys@[i].needed@.len() ==> !(#[trigger] keys@[i].needed@[q]),
-                forall|q: int| 0 <= q < p ==> !(#[trigger] keys@[n as int].needed@[q]),
-            decreases keys@[n as int].needed@.len() - p,
-        ))]
-        while p < keys[n].needed.len() {
-            if keys[n].needed[p] {
-                return false;
-            }
-            p += 1;
-        }
-        n += 1;
-    }
-    true
 }
 
 /// The order of a sample: its events by their time, those without one first. It says nothing

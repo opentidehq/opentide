@@ -10,6 +10,7 @@ use opentide_semantics::meaning::{World, table};
 use opentide_semantics::module as means;
 use opentide_semantics::sequence::{Found, Search, rows_of};
 use opentide_semantics::value::{Record, Text};
+use opentide_semantics::words::BoxRows;
 use vstd::prelude::*;
 
 use super::{all_alike, none_alike};
@@ -20,15 +21,14 @@ use crate::eql::meaning::samples::{
     is_untyped,
 };
 use crate::eql::meaning::sequences::Occurrence;
-use crate::eql::meaning::steps::{Log, keys_at, names_of, parts_of, reads_only};
+use crate::eql::meaning::steps::{Log, keys_at};
 use crate::eql::mirrors::{are_apart, are_occurrences};
 use crate::eql::nodes::name_of_step;
 use crate::eql::nodes::tables::are_all_taken_apart;
-use crate::eql::steps::{
-    are_fields, are_paired, asks_no_time, has_optional_key, have_brackets, is_keyed, needed_of,
-};
+use crate::eql::steps::{are_fields, are_paired, asks_no_time, has_optional_key, have_brackets};
 use crate::eql::whole::is_deep;
 use crate::form::{Plan, Value as _};
+use crate::kuery::reads_all;
 use crate::made::says_plan;
 
 verus! {
@@ -86,11 +86,15 @@ pub(in crate::eql) open(in crate::eql) spec fn finds_sample(
         )
 }
 
-/// Whether a draft is the box that a sample is left as: a call by the name `sample`.
-pub(in crate::eql) open(in crate::eql) spec fn is_boxed_sample(of: Plan) -> bool {
+/// Whether a draft is the box that a sample is left as: a call by the name `sample` of one
+/// argument, its text, over every event of the indices, of any rows.
+pub(in crate::eql) open(in crate::eql) spec fn is_boxed_sample(names: Seq<Text>, of: Plan) -> bool {
     forall|p: means::Plan| #[trigger]
-        says_plan(of.formal(), p) ==> (p matches means::Plan::Opaque { call, .. } && call.name
-            == "sample"@)
+        says_plan(of.formal(), p) ==> (p matches means::Plan::Opaque { call, inputs, rows, sets }
+            && call.name == "sample"@ && call.args.len() == 1 && inputs.len() == 1 && reads_all(
+            inputs[0],
+            names,
+        ) && rows == BoxRows::Any && sets is None)
 }
 
 // What the lowering says no module for.
@@ -116,34 +120,11 @@ pub(in crate::eql) open(in crate::eql) spec fn has_optional(q: Sample) -> bool {
     has_optional_key(q.by@, q.terms@)
 }
 
-/// Whether no key of any step has to have a value.
-pub(in crate::eql) open(in crate::eql) spec fn needs_none(q: Sample) -> bool {
-    forall|j: int, p: int|
-        0 <= j < q.terms@.len() && 0 <= p < keys_at(q.by@, q.terms@[j]).len() ==> !(
-        #[trigger] needed_of(q.by@, q.terms@, j)[p])
-}
-
-/// Whether a step with an event asks something of its keys: a category that is one of them, or
-/// a part of its condition that reads nothing else.
-pub(in crate::eql) open(in crate::eql) spec fn asks_of_keys(work: Work, q: Sample) -> bool {
-    exists|j: int|
-        0 <= j < q.terms@.len() && !(#[trigger] q.terms@[j]).missing && (is_keyed(
-            category_field(work.context),
-            q.by@,
-            q.terms@[j],
-        ) || exists|i: int|
-            0 <= i < parts_of(q.terms@[j]).len() && reads_only(
-                #[trigger] parts_of(q.terms@[j])[i].0,
-                names_of(keys_at(q.by@, q.terms@[j])),
-            ))
-}
-
 /// Whether there is a reason to leave a sample out.
 pub(in crate::eql) open(in crate::eql) spec fn is_left_out_sample(work: Work, q: Sample) -> bool {
     ||| !is_regular_sample(work, q)
     ||| exists|n: int| 0 <= n < q.terms@.len() && is_deep(#[trigger] q.terms@[n])
     ||| !all_alike(q) && (has_optional(q) || !none_alike(q))
-    ||| needs_none(q) && asks_of_keys(work, q)
 }
 
 } // verus!
