@@ -8,6 +8,8 @@
 
 mod arithmetic;
 mod call;
+#[cfg(verus_keep_ghost)]
+mod case_proof;
 mod cased;
 #[cfg(verus_keep_ghost)]
 mod cased_proof;
