@@ -7,12 +7,12 @@ use super::meaning::terms;
 use super::meaning::{On, zone_of};
 #[cfg(verus_keep_ghost)]
 use super::times::{
-    a_unit, after_part, along, asked, asked_time, carries, counted, first_part, gives_up, is_mark,
+    a_unit, after_part, along, asked, asked_time, carries, counted, digits_cut, first_part, gives_up, is_mark,
     lemma_along_end, lemma_along_given_up, lemma_along_start, lemma_along_step, lemma_along_unread,
-    lemma_bin_carries, lemma_cut_once, lemma_dates, lemma_day_carries, lemma_digits_word,
+    lemma_bin_carries, lemma_cut_moment, lemma_cut_once, lemma_dates, lemma_day_carries, lemma_digits_word,
     lemma_fold_small, lemma_format_worth, lemma_from_now, lemma_gives_up, lemma_leading_is,
     lemma_move_carries, lemma_now_worth, lemma_one_digit, lemma_parse_worth, lemma_past,
-    lemma_read_value, lemma_seconds_off, lemma_step_parses, lemma_unmarked_is, no_step, parses,
+    lemma_read_value, lemma_seconds_off, lemma_step_parses, lemma_unmarked_is, lemma_whole_digits, no_step, parses,
     reachable, says_step, small, start_in, step_of, takes,
 };
 #[cfg(verus_keep_ghost)]
@@ -739,14 +739,34 @@ impl Lowering<'_> {
             let ghost me = *self;
             let ghost raw = of@;
         }
+        let original = of;
         let cut = cut_behind(of);
         let of = cut.as_str();
+        let unchanged = of == original;
+        let written = characters(of);
+        // Splunk refuses digits with white space behind them: `earliest="1 "` is an error.
+        let whole = !written.is_empty() && digits_from(&written, 0);
         proof! {
             lemma_cut_once(raw);
-            assert forall|on: On| #[trigger] terms::moment(on, raw) == terms::moment(on, of@) by {}
-            assert forall|on: On| #[trigger] reachable(on, raw) == reachable(on, of@) by {}
+            lemma_whole_digits(of@);
+            assert(digits_cut(raw) <==> (whole && !unchanged));
         }
-        let written = characters(of);
+        if whole && !unchanged {
+            proof! {
+                assert forall|on: On| #[trigger] terms::moment(on, raw) is None by {
+                    lemma_cut_moment(on, raw);
+                }
+            }
+            return None;
+        }
+        proof! {
+            assert forall|on: On| #[trigger] terms::moment(on, raw) == terms::moment(on, of@) by {
+                lemma_cut_moment(on, raw);
+            }
+            assert forall|on: On| #[trigger] reachable(on, raw) == reachable(on, of@) by {
+                lemma_cut_moment(on, raw);
+            }
+        }
         let signed = !written.is_empty() && (written[0] == '+' || written[0] == '-');
         // With a sign and no unit, it is so many seconds from now.
         if signed && written.len() > 1 && digits_from(&written, 1) {

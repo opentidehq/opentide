@@ -2260,13 +2260,67 @@ pub(super) proof fn lemma_cut_once(s: Text)
     }
 }
 
+/// A value that is digits with white space behind them: Splunk refuses it
+/// (`earliest="1 "`), so it is no moment.
+pub(super) open spec fn digits_cut(raw: Text) -> bool {
+    let s = terms::without_white_behind(raw);
+    s.len() > 0 && leading(s) == s.len() && s != raw
+}
+
+/// A text is digits alone where it has a first character and each is a digit.
+pub(super) proof fn lemma_whole_digits(s: Text)
+    ensures
+        (s.len() > 0 && leading(s) == s.len()) <==> (s.len() > 0 && forall|i: int|
+            0 <= i < s.len() ==> is_ascii_digit(#[trigger] s[i])),
+{
+    lemma_leading(s);
+    if s.len() > 0 && forall|i: int| 0 <= i < s.len() ==> is_ascii_digit(#[trigger] s[i]) {
+        lemma_leading_is(s, s.len() as int);
+    }
+}
+
+/// White space behind a value changes nothing but for digits alone, which it makes no
+/// moment: what the meaning of the value is, is that of the value without it.
+pub(super) proof fn lemma_cut_moment(on: On, raw: Text)
+    ensures
+        digits_cut(raw) ==> terms::moment(on, raw) is None,
+        !digits_cut(raw) ==> terms::moment(on, raw) == terms::moment(
+            on,
+            terms::without_white_behind(raw),
+        ),
+        !digits_cut(raw) ==> reachable(on, raw) == reachable(
+            on,
+            terms::without_white_behind(raw),
+        ),
+{
+    reveal_strlit("now");
+    reveal_strlit("now()");
+    let cut = terms::without_white_behind(raw);
+    lemma_cut_once(raw);
+    lemma_leading(raw);
+    lemma_leading(cut);
+    // Digits alone have no white space behind them.
+    if raw.len() > 0 && leading(raw) == raw.len() {
+        assert(is_ascii_digit(raw[raw.len() - 1]));
+        assert(!is_white_space(raw.last()));
+        assert(cut == raw);
+    }
+    if digits_cut(raw) {
+        assert(is_ascii_digit(cut[0]));
+        assert(cut != "now"@ && cut != "now()"@) by {
+            assert(cut[0] != 'n');
+        }
+        assert(!(raw.len() > 0 && leading(raw) == raw.len()));
+    }
+}
+
 /// What the value of a word of the window is assumed to stay within, by what it is.
 pub(super) open spec fn reachable(on: On, value: Text) -> bool {
     let s = terms::without_white_behind(value);
     if s == "now"@ || s == "now()"@ {
         true
-    } else if s.len() > 0 && leading(s) == s.len() {
-        fits(digits_value(s) * nanos())
+    } else if value.len() > 0 && leading(value) == value.len() {
+        fits(digits_value(value) * nanos())
     } else if terms::seconds_off(s) is Some {
         seconds_held(on.now, terms::seconds_off(s)->0)
     } else {
