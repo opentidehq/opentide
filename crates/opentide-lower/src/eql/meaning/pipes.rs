@@ -90,11 +90,32 @@ pub ghost enum Settled {
 /// before it reads an event. An optional field doesn't count: it is `null` where no
 /// index has it. A part with `and`, `or` or `not` doesn't count either: `x or true`
 /// is true whatever `x` is.
+///
+/// Measured on 9.5.6, of five events where every condition below holds, with `head 1`
+/// (the earliest where the events are read, the latest where the condition is settled
+/// first, as for `any where true`):
+/// - A sure field read where this looks is read, also where the condition holds of
+///   every event: `n * 0 == 0`, `n + null == null`, `n != null`, `concat(s, null) == null`,
+///   `startsWith(s, "")`, `s like "*"` keep the earliest.
+/// - A condition beside a value is not looked into, as Elasticsearch may settle it first:
+///   `(n > 0 or true) == true`, `(n > 0 and false) == false`, `(n > 0 or true) != false`,
+///   `(n > 0 or true) in (true)` and `string(n > 0 or true) == "true"` keep the latest,
+///   `(n > 0 and true) == true` and `(not n > 0) == false` the earliest.
+/// - Nor are the values of a list: `"a" in~ ("A", s)` and `"a" in~ (s, "a")` keep the
+///   latest, `"a" in~ ("b", s)` and `"a" in~ (s)` the earliest; `in` and `:`, `like`,
+///   `regex` with a field among the values are refused ("Comparisons against fields are
+///   not (currently) supported", or a parse error).
+/// - A field without a name counts as one that is read, as the meaning of a condition
+///   reads it of the event. Elasticsearch refuses every query that has one: `args[0]`
+///   ("Array indexes are not supported") and an empty quoted name ("Unknown column []").
+/// - Lineage, refused ("Process relationships are not supported"), and what has no variant
+///   (`Other`) do not count.
 pub open spec fn reads(e: Expr) -> bool
     decreases e,
 {
     match e.says {
         Says::Field { name, optional } => !optional,
+        Says::Unnamed(_) => true,
         Says::Signed { minus, of } => reads(*of),
         Says::Math(one, rest) => reads(*one) || exists|i: int|
             0 <= i < rest@.len() && reads(#[trigger] rest@[i].1),
