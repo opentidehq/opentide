@@ -501,7 +501,10 @@ pub(super) proof fn lemma_asked_at(held: Seq<(&Expr, Compare, Written)>, i: int)
 }
 
 /// One more of what is asked is one more of the parts of the query it stands for.
-pub(super) proof fn lemma_asked_push(held: Seq<(&Expr, Compare, Written)>, x: (&Expr, Compare, Written))
+pub(super) proof fn lemma_asked_push(
+    held: Seq<(&Expr, Compare, Written)>,
+    x: (&Expr, Compare, Written),
+)
     ensures
         asked_parts(held.push(x)) == asked_parts(held) + seq![(*x.0, x.1, x.2)],
 {

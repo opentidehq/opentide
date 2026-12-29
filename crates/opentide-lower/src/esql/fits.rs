@@ -632,11 +632,9 @@ pub(super) open spec fn agrees_any(of: Expr) -> bool {
 /// What a part of an `AND` asks of an operand (`asks`): the operand, the operator
 /// and the literal, read as the type of the operand's column. A function of the
 /// query's text, the columns and the part.
-pub(super) uninterp spec fn seen_asks(
-    text: Text,
-    cols: meaning::Columns,
-    part: Expr,
-) -> Option<(Expr, Compare, Written)>;
+pub(super) uninterp spec fn seen_asks(text: Text, cols: meaning::Columns, part: Expr) -> Option<
+    (Expr, Compare, Written),
+>;
 
 /// Whether some part of those that are asked rules out what one asks
 /// (`ruled_out`). A function of the query's text and the two.
@@ -647,18 +645,16 @@ pub(super) uninterp spec fn seen_ruled_out(
 ) -> bool;
 
 /// What the lowering holds of what is asked, as the parts of the query it stands for.
-pub(super) open spec fn asked_parts(
-    held: Seq<(&Expr, Compare, Written)>,
-) -> Seq<(Expr, Compare, Written)> {
+pub(super) open spec fn asked_parts(held: Seq<(&Expr, Compare, Written)>) -> Seq<
+    (Expr, Compare, Written),
+> {
     held.map_values(|a: (&Expr, Compare, Written)| (*a.0, a.1, a.2))
 }
 
 /// What one part asks, as a list of none or one.
-pub(super) open spec fn seen_ask_one(
-    text: Text,
-    cols: meaning::Columns,
-    part: Expr,
-) -> Seq<(Expr, Compare, Written)> {
+pub(super) open spec fn seen_ask_one(text: Text, cols: meaning::Columns, part: Expr) -> Seq<
+    (Expr, Compare, Written),
+> {
     match seen_asks(text, cols, part) {
         Some(asked) => seq![asked],
         None => Seq::empty(),
@@ -667,11 +663,9 @@ pub(super) open spec fn seen_ask_one(
 
 /// What a part of an `AND` asks, `NOT NOT` dropped first, and what an `AND` within
 /// it asks.
-pub(super) open spec fn seen_gather_one(
-    text: Text,
-    cols: meaning::Columns,
-    part: Expr,
-) -> Seq<(Expr, Compare, Written)>
+pub(super) open spec fn seen_gather_one(text: Text, cols: meaning::Columns, part: Expr) -> Seq<
+    (Expr, Compare, Written),
+>
     decreases part, 2nat, 0nat,
 {
     match part.says {
@@ -738,7 +732,11 @@ pub(super) open spec fn seen_contradiction(
 ) -> bool {
     let asked = seen_gather_parts(text, cols, parts, parts.len());
     exists|i: int|
-        0 <= i < asked.len() && (#[trigger] asked[i]).1 is Eq && seen_ruled_out(text, asked[i], asked)
+        0 <= i < asked.len() && (#[trigger] asked[i]).1 is Eq && seen_ruled_out(
+            text,
+            asked[i],
+            asked,
+        )
 }
 
 /// What `tested` finds in a part of an `OR`: the casing it tests for equality and
@@ -768,11 +766,9 @@ pub(super) open spec fn seen_shares(text: Text, part: Expr, parts: Seq<Expr>) ->
 /// How one literal stands to another (`literal_order`): two texts, two numbers or
 /// two booleans, a text beside a boolean being one. A function of the query's
 /// text and the two literals.
-pub(super) uninterp spec fn seen_order(
-    text: Text,
-    left: Expr,
-    right: Expr,
-) -> Option<core::cmp::Ordering>;
+pub(super) uninterp spec fn seen_order(text: Text, left: Expr, right: Expr) -> Option<
+    core::cmp::Ordering,
+>;
 
 /// What `constant` reads of an `IS NULL` of literals (`always_null` of its operand,
 /// or the operand beside itself): a function of the text, the columns and the
@@ -803,20 +799,18 @@ pub(super) open spec fn order_holds(op: Compare, order: core::cmp::Ordering) -> 
 /// (`constant`): `None` for anything else, for null, and for what is not read.
 /// Opaque: of every proof but `constant`'s it is a fact about the query.
 #[verifier::opaque]
-pub(super) open spec fn seen_constant_of(
-    text: Text,
-    cols: meaning::Columns,
-    of: Expr,
-) -> Option<bool>
-{
+pub(super) open spec fn seen_constant_of(text: Text, cols: meaning::Columns, of: Expr) -> Option<
+    bool,
+> {
     match of.says {
         Says::Compare(op, left, right) => match seen_order(text, *left, *right) {
             Some(order) => Some(order_holds(op, order)),
             None => None,
         },
         Says::In(left, negated, values) => if exists|i: int|
-            0 <= i < values@.len() && seen_order(text, *left, #[trigger] values@[i])
-                == Some(core::cmp::Ordering::Equal) {
+            0 <= i < values@.len() && seen_order(text, *left, #[trigger] values@[i]) == Some(
+                core::cmp::Ordering::Equal,
+            ) {
             Some(!negated)
         } else if forall|i: int|
             0 <= i < values@.len() ==> seen_order(text, *left, #[trigger] values@[i]) is Some {
