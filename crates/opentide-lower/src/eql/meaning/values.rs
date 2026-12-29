@@ -9,6 +9,8 @@
 #[cfg(verus_keep_ghost)]
 use super::{Asked, kind, open_name, read_as, unread, value_of};
 #[cfg(verus_keep_ghost)]
+use crate::eql::value::is_above_nought;
+#[cfg(verus_keep_ghost)]
 use crate::esql::value::Ty;
 #[cfg(verus_keep_ghost)]
 use crate::glob::{self, Part as Shape};
@@ -19,9 +21,7 @@ use crate::told::{self, one_meets, says_so, second, there};
 #[cfg(verus_keep_ghost)]
 use opentide_eql::reading::{Calc, Expr, How, Says};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::address::{ip_text, read_network};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::function::{between, length};
+use opentide_semantics::function::{all_texts, between, group_text, length};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::{as_text, shortest_digits, shortest_point, zeros};
 #[cfg(verus_keep_ghost)]
@@ -35,6 +35,8 @@ use opentide_semantics::number::{
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::pattern::{Chars, Part as Class, Tree, all_matches};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::test::{compare, compared_with, said};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{
     Asks, contains, digits_value, ends, find, fits, fold, int_text, joined, leading, read_number,
     regex_matches, starts,
@@ -42,9 +44,9 @@ use opentide_semantics::text::{
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::unicode::{Mapping, one_to_one, unicode_lower};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Text, Value, listed, one, scaled, two_to};
+use opentide_semantics::value::{Key, Text, Value, key, keys, listed, one, scaled, two_to};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::words::{Case, Dialect, Half, Quotient, TextUnit, Whole};
+use opentide_semantics::words::{Case, Dialect, Elements, Half, Quotient, TextUnit, Whole};
 use vstd::prelude::*;
 
 verus! {
@@ -280,12 +282,6 @@ pub open spec fn numeric(a: Ty, b: Ty) -> Ty {
     }
 }
 
-/// Whether a function is a condition.
-pub open spec fn is_test(name: Text) -> bool {
-    name == "startsWith"@ || name == "endsWith"@ || name == "stringContains"@ || name
-        == "cidrMatch"@
-}
-
 /// Whether a function is one of arithmetic, and which.
 pub open spec fn calc_of(name: Text) -> Option<Calc> {
     if name == "add"@ {
@@ -332,15 +328,13 @@ pub open spec fn type_in(q: Asked, of: Expr) -> Ty
             Ty::Double
         } else if calc_of(name@) is Some && args@.len() == 2 {
             numeric(type_in(q, args@[0]), type_in(q, args@[1]))
-        } else if is_test(name@) {
-            Ty::Bool
+        } else if name@ == "add"@ || name@ == "subtract"@ || name@ == "multiply"@ {
+            Ty::Long
         } else {
             Ty::Unknown
         },
-        Says::And(_) | Says::Or(_) | Says::Not(_) | Says::Compare(..) | Says::Among { .. } => {
-            Ty::Bool
-        },
-        Says::Unnamed(_) | Says::Lineage { .. } | Says::Other(_) => Ty::Unknown,
+        // A condition in the place of a value is read as a part that is not.
+        _ => Ty::Unknown,
     }
 }
 
@@ -504,55 +498,67 @@ pub open spec fn boxed_name(name: Text, folded: bool) -> Text {
     }
 }
 
-/// An address as Elasticsearch writes it, however the event does:
-/// `0:0:0:0:0:0:0:1` is `::1`, and `::ffff:10.0.0.1` is `10.0.0.1`.
-pub open spec fn address_written(text: Text) -> Text {
-    match read_network(text) {
-        Some((six, n, None)) => if six && n / 0x1_0000_0000 == 0xffff {
-            ip_text(false, n % 0x1_0000_0000)
-        } else {
-            ip_text(six, n)
-        },
-        _ => text,
-    }
+/// Whether the module writes a value of a type as a text itself. It does not
+/// write a `double` or a date, "which it writes in Java's form".
+pub open spec fn writes(ty: Ty) -> bool {
+    ty is Text || ty is Null || ty is Int || ty is Long || ty is Bool || ty is Ip || ty is Unknown
 }
 
-/// How `string` and `concat` write a value of a type. None where nothing here
-/// says it: a `double` or a date, "which it writes in Java's form", and where
-/// the type is not known a value that is a real number or a time.
-pub open spec fn as_written(ty: Ty, v: Value) -> Option<Text> {
-    if ty is Double || ty is Time || ty is Unknown && (v is Real || v is Time) {
-        None
-    } else if ty is Ip {
-        match as_text(v) {
-            Some(text) => Some(address_written(text)),
-            None => None,
-        }
+/// Whether a value is written as IPv6 and may be an IPv4 address, which
+/// Elasticsearch writes as that: `::ffff:10.0.0.1` is `10.0.0.1`.
+pub open spec fn written_as_ipv6(v: Value) -> bool {
+    as_text(v) matches Some(s) && starts(s, "::ffff:"@)
+}
+
+/// How `string` writes one value of such a type. A text is itself. Elasticsearch
+/// says how such an address is written, and where the type is not known also a
+/// real number and a time. A list is neither of these two, also a list of one
+/// that a function made: `type_of` calls it a `list`, and no field reads as one.
+pub open spec fn string_of(q: Asked, ty: Ty, v: Value) -> Value {
+    if ty is Text || ty is Null {
+        v
+    } else if ty is Ip && written_as_ipv6(v) || ty is Unknown && (v is Real || v is Time
+        || written_as_ipv6(v)) {
+        told::answer(q.env, "string"@, seq![v])
     } else {
-        as_text(v)
+        match as_text(v) {
+            Some(s) => Value::Str(s),
+            None => Value::Missing,
+        }
     }
 }
 
-/// Whether one of some values is missing.
-pub open spec fn some_missing(given: Seq<Value>) -> bool {
-    exists|i: int| 0 <= i < given.len() && (#[trigger] given[i]) is Missing
+/// The same of each argument.
+pub open spec fn strings_of(q: Asked, args: Seq<Expr>, given: Seq<Value>) -> Seq<Value> {
+    Seq::new(given.len(), |i: int| string_of(q, type_in(q, args[i]), given[i]))
 }
 
 /// `concat` and `string`: each argument as a text, one after the other; "null
-/// where an argument is".
-pub open spec fn texts_joined(q: Asked, name: Text, args: Seq<Expr>, given: Seq<Value>) -> Value {
-    if some_missing(given) {
-        Value::Missing
-    } else if exists|i: int|
-        0 <= i < given.len() && as_written(type_in(q, args[i]), #[trigger] given[i]) is None {
-        told::answer(q.env, name, given)
+/// where an argument is". `concat()` is the empty text. A box beside a type the
+/// module does not write.
+pub open spec fn texts_joined(
+    q: Asked,
+    name: Text,
+    folded: bool,
+    args: Seq<Expr>,
+    given: Seq<Value>,
+) -> Value {
+    let other = told::answer(q.env, boxed_name(name, folded), given);
+    if name == "string"@ {
+        if writes(type_in(q, args[0])) {
+            string_of(q, type_in(q, args[0]), given[0])
+        } else {
+            other
+        }
+    } else if args.len() == 0 {
+        Value::Str(Seq::empty())
+    } else if forall|i: int| 0 <= i < args.len() ==> writes(#[trigger] type_in(q, args[i])) {
+        match all_texts(strings_of(q, args, given)) {
+            Some(parts) => Value::Str(joined(parts, Seq::empty())),
+            None => Value::Missing,
+        }
     } else {
-        Value::Str(
-            joined(
-                Seq::new(given.len(), |i: int| as_written(type_in(q, args[i]), given[i])->0),
-                Seq::empty(),
-            ),
-        )
+        other
     }
 }
 
@@ -577,22 +583,6 @@ pub open spec fn units(s: Text, at: int) -> int {
     length(s.take(at), TextUnit::Utf16) as int
 }
 
-/// Whether a place in UTF-16 units is between two characters.
-pub open spec fn between_two(s: Text, at: int) -> bool {
-    exists|k: int| 0 <= k <= s.len() && #[trigger] units(s, k) == at
-}
-
-/// The text from one place to another, in UTF-16 units. None where a place is
-/// past the end or "in the middle of a character": Elasticsearch gives half of
-/// it then, which no text here can hold.
-pub open spec fn cut_of(s: Text, from: int, to: int) -> Option<Text> {
-    if from <= to && between_two(s, from) && between_two(s, to) {
-        Some(between(s, TextUnit::Utf16, from, to))
-    } else {
-        None
-    }
-}
-
 /// A place counted from the end where it is negative, and at least 0.
 pub open spec fn from_end(at: int, len: int) -> int {
     if at >= 0 {
@@ -604,30 +594,51 @@ pub open spec fn from_end(at: int, len: int) -> int {
     }
 }
 
+/// The UTF-16 units of a text, and 0 where it has no length.
+pub open spec fn counted(s: Text) -> int {
+    if fits(length(s, TextUnit::Utf16) as int) {
+        length(s, TextUnit::Utf16) as int
+    } else {
+        0
+    }
+}
+
 /// `substring` of a text: from a place to one that is not in it, in UTF-16
-/// units; "a negative place counts from the end".
-pub open spec fn sliced(s: Text, start: int, stop: Option<int>) -> Option<Text> {
-    let len = length(s, TextUnit::Utf16) as int;
+/// units; "a negative place counts from the end". What is past the end is nothing.
+/// Elasticsearch keeps half of a character that a place is in the middle of, which
+/// no text here can hold: this leaves it out, a known difference (#5612).
+///
+/// A text of Elasticsearch is a Java string, whose length an `i32` holds. Here a
+/// text is any sequence: one too long for an `i64` has no length, as `length`
+/// says of it, and a place counted from its end is one counted from 0.
+pub open spec fn sliced(s: Text, start: int, stop: Option<int>) -> Text {
+    let len = counted(s);
     let from = from_end(start, len);
     let to = match stop {
         None => len,
-        Some(stop) => if from_end(stop, len) < len {
-            from_end(stop, len)
-        } else {
-            len
-        },
+        Some(stop) => from_end(stop, len),
     };
     if from >= to {
-        Some(Seq::empty())
+        Seq::empty()
     } else {
-        cut_of(s, from, to)
+        between(s, TextUnit::Utf16, from, to)
+    }
+}
+
+/// [`sliced`] as a value. The rest of a text from a place on is missing where
+/// the text has no length to run to.
+pub open spec fn slice_value(s: Text, start: int, stop: Option<int>) -> Value {
+    if start >= 0 && stop is None && !fits(length(s, TextUnit::Utf16) as int) {
+        Value::Missing
+    } else {
+        Value::Str(sliced(s, start, stop))
     }
 }
 
 /// `substring`. A box where a place is not written as a whole number: "a
 /// missing place reads as a default", which is Elasticsearch's to apply.
-pub open spec fn substring_of(q: Asked, args: Seq<Expr>, given: Seq<Value>) -> Value {
-    let other = told::answer(q.env, "substring"@, given);
+pub open spec fn substring_of(q: Asked, folded: bool, args: Seq<Expr>, given: Seq<Value>) -> Value {
+    let other = told::answer(q.env, boxed_name("substring"@, folded), given);
     let start = place_in(args[1]);
     let ends = args.len() == 3;
     let stop = if ends {
@@ -637,15 +648,10 @@ pub open spec fn substring_of(q: Asked, args: Seq<Expr>, given: Seq<Value>) -> V
     };
     if start is None || ends && stop is None {
         other
-    } else if given[0] is Missing {
-        Value::Missing
     } else {
         match as_text(given[0]) {
-            Some(s) => match sliced(s, start->0, stop) {
-                Some(t) => Value::Str(t),
-                None => other,
-            },
-            None => other,
+            Some(s) => slice_value(s, start->0, stop),
+            None => Value::Missing,
         }
     }
 }
@@ -674,6 +680,16 @@ pub open spec fn first_at(s: Text, v: Text, start: int, k: nat) -> Value
     }
 }
 
+/// [`first_at`] from a place. A rest from a place is missing where the text has
+/// no length, as in [`slice_value`], and nothing is found in it.
+pub open spec fn placed_at(s: Text, v: Text, start: int) -> Value {
+    if start > 0 && !fits(length(s, TextUnit::Utf16) as int) {
+        Value::Missing
+    } else {
+        first_at(s, v, start, 0)
+    }
+}
+
 /// `indexOf`: "null where it is not found"; a negative start is 0. A box "where
 /// the text is empty or not written in the query", as is a start that is not
 /// written.
@@ -685,18 +701,9 @@ pub open spec fn index_of(q: Asked, folded: bool, args: Seq<Expr>, given: Seq<Va
         Some(0int)
     };
     match (text_in(args[1]), start) {
-        (Some(part), Some(start)) => if given[0] is Missing {
-            Value::Missing
-        } else {
-            match as_text(given[0]) {
-                Some(s) => first_at(
-                    lowered_where(folded, s),
-                    lowered_where(folded, part),
-                    start,
-                    0,
-                ),
-                None => other,
-            }
+        (Some(part), Some(start)) => match as_text(given[0]) {
+            Some(s) => placed_at(lowered_where(folded, s), lowered_where(folded, part), start),
+            None => Value::Missing,
         },
         _ => other,
     }
@@ -717,18 +724,19 @@ pub open spec fn last_at(s: Text, v: Text, k: nat) -> Option<nat>
 
 /// What stands between the first `left` of a text and the next `right`, or with
 /// `greedy` the last; "empty where there is none". With `~` the places are
-/// those in the lower case of the three, and the text is cut from the source.
+/// those in the lower case of the three, and the text is cut from the source,
+/// by places [`counted`] in the lower case.
 pub open spec fn found_between(
     s: Text,
     left: Text,
     right: Text,
     greedy: bool,
     folded: bool,
-) -> Option<Text> {
+) -> Text {
     let all = lowered_where(folded, s);
     let (l, r) = (lowered_where(folded, left), lowered_where(folded, right));
     match find(all, l, 0) {
-        None => Some(Seq::empty()),
+        None => Seq::empty(),
         Some(at) => {
             let start = at + l.len();
             let stop = if greedy {
@@ -737,12 +745,18 @@ pub open spec fn found_between(
                 find(all, r, start)
             };
             match stop {
-                Some(stop) if stop >= start => cut_of(
-                    s,
-                    units(all, start as int),
-                    units(all, stop as int),
-                ),
-                _ => Some(Seq::empty()),
+                Some(stop) if stop >= start => if folded {
+                    let from = counted(all.take(start as int));
+                    between(
+                        s,
+                        TextUnit::Utf16,
+                        from,
+                        from + counted(all.subrange(start as int, stop as int)),
+                    )
+                } else {
+                    all.subrange(start as int, stop as int)
+                },
+                _ => Seq::empty(),
             }
         },
     }
@@ -761,16 +775,9 @@ pub open spec fn between_of(q: Asked, folded: bool, args: Seq<Expr>, given: Seq<
         Some(false)
     };
     match (text_in(args[1]), text_in(args[2]), greedy) {
-        (Some(left), Some(right), Some(greedy)) => if given[0] is Missing {
-            Value::Missing
-        } else {
-            match as_text(given[0]) {
-                Some(s) => match found_between(s, left, right, greedy, folded) {
-                    Some(t) => Value::Str(t),
-                    None => other,
-                },
-                None => other,
-            }
+        (Some(left), Some(right), Some(greedy)) => match as_text(given[0]) {
+            Some(s) => Value::Str(found_between(s, left, right, greedy, folded)),
+            None => Value::Missing,
         },
         _ => other,
     }
@@ -783,7 +790,8 @@ pub open spec fn length_of(q: Asked, given: Seq<Value>) -> Value {
     } else {
         match as_text(given[0]) {
             Some(s) => int_value(length(s, TextUnit::Utf16) as int),
-            None => told::answer(q.env, "length"@, given),
+            // A list of several has no length.
+            None => Value::Missing,
         }
     }
 }
@@ -801,11 +809,11 @@ pub open spec fn called(
 ) -> Value {
     let n = args.len();
     if name == "concat"@ || name == "string"@ && n == 1 {
-        texts_joined(q, name, args, given)
-    } else if name == "length"@ && n == 1 {
+        texts_joined(q, name, folded, args, given)
+    } else if name == "length"@ && n == 1 && !folded {
         length_of(q, given)
     } else if name == "substring"@ && (n == 2 || n == 3) {
-        substring_of(q, args, given)
+        substring_of(q, folded, args, given)
     } else if name == "indexOf"@ && (n == 2 || n == 3) {
         index_of(q, folded, args, given)
     } else if name == "between"@ && (n == 3 || n == 4) {
@@ -826,41 +834,118 @@ pub open spec fn called(
 }
 
 // What a script computes -----------------------------------------------------
-/// What a script computes, given one value for each of `reads(of)`, in that
-/// order.
-pub open spec fn computed(q: Asked, of: Expr, picks: Seq<Value>) -> Value
+// The module has one zero. So a script computes a value and, beside it, the
+// sign that Java carries with it. It also has no answer for some picks: it does
+// not run for them.
+/// What one operator gives, as the module computes it.
+pub open spec fn combined(
+    q: Asked,
+    op: Calc,
+    a: Value,
+    b: Value,
+    left: Ty,
+    right: Ty,
+    divisor: Expr,
+) -> Value {
+    if (op is Divide || op is Modulo) && !divides_by_a_literal(divisor) {
+        told::answer(
+            q.env,
+            if op is Divide {
+                "divide"@
+            } else {
+                "modulo"@
+            },
+            seq![a, b],
+        )
+    } else {
+        match op {
+            Calc::Add => arithmetic(Operation::Add, a, b),
+            Calc::Subtract => arithmetic(Operation::Subtract, a, b),
+            Calc::Multiply => arithmetic(Operation::Multiply, a, b),
+            Calc::Divide => divide(a, b, quotient(q, left, right)),
+            Calc::Modulo => modulo(a, b, Whole::Truncate),
+        }
+    }
+}
+
+/// Whether the script names what a run has come to after `n` of its operators: a
+/// run of more than 8 is named after every fourth one.
+pub open spec fn named_after(len: nat, n: nat) -> bool {
+    len > 8 && n % 4 == 0 && n < len
+}
+
+/// What a run has come to after `n` of its operators, "from the left", as the
+/// module computes it. A name a script gives it stands for that very value.
+pub open spec fn run_made(
+    q: Asked,
+    first: Value,
+    ty: Ty,
+    rest: Seq<(Calc, Expr)>,
+    values: Seq<Value>,
+    n: nat,
+) -> Value
+    decreases n,
+{
+    if n == 0 || n > rest.len() || n > values.len() {
+        first
+    } else {
+        let before = (n - 1) as nat;
+        combined(
+            q,
+            rest[before as int].0,
+            run_made(q, first, ty, rest, values, before),
+            values[before as int],
+            run_type(ty, run_types(q, rest.take(before as int))),
+            type_in(q, rest[before as int].1),
+            rest[before as int].1,
+        )
+    }
+}
+
+/// The value the module computes, given one value for each of `reads(of)`, in
+/// that order.
+pub open spec fn worked(q: Asked, of: Expr, picks: Seq<Value>) -> Value
     decreases of,
 {
     if literal_in(of) is Some {
         itself(literal_in(of)->0)
     } else {
         match of.says {
-            Says::Field { .. } => one(picks[0]),
+            Says::Field { .. } => picks[0],
             Says::Signed { minus, of: x } => if minus {
-                negated(computed(q, *x, picks))
+                arithmetic(Operation::Multiply, worked(q, *x, picks), Value::Int(-1))
             } else {
-                computed(q, *x, picks)
+                worked(q, *x, picks)
             },
             Says::Math(first, rest) => if too_long(rest@) {
                 unread(q, of.at)
             } else {
                 let n = reads(*first).len() as int;
-                run_from(
+                run_made(
                     q,
-                    computed(q, *first, picks.take(n)),
+                    worked(q, *first, picks.take(n)),
                     type_in(q, *first),
                     rest@,
-                    run_values(q, rest@, picks.skip(n)),
+                    worked_each(q, rest@, picks.skip(n)),
                     rest@.len(),
                 )
             },
-            Says::Call { name, folded, args } => called(
-                q,
-                name@,
-                folded,
-                args@,
-                all_values(q, args@, picks),
-            ),
+            Says::Call { name, folded, args } => {
+                let given = all_worked(q, args@, picks);
+                if calc_of(name@) is Some && args@.len() == 2 {
+                    combined(
+                        q,
+                        calc_of(name@)->0,
+                        given[0],
+                        given[1],
+                        type_in(q, args@[0]),
+                        type_in(q, args@[1]),
+                        args@[1],
+                    )
+                } else {
+                    called(q, name@, folded, args@, given)
+                }
+            },
             // "An expression in the place of a value that is no value."
             _ => unread(q, of.at),
         }
@@ -868,16 +953,461 @@ pub open spec fn computed(q: Asked, of: Expr, picks: Seq<Value>) -> Value
 }
 
 /// The values of some arguments, each from its own picks.
-pub open spec fn all_values(q: Asked, of: Seq<Expr>, picks: Seq<Value>) -> Seq<Value>
+pub open spec fn all_worked(q: Asked, of: Seq<Expr>, picks: Seq<Value>) -> Seq<Value>
     decreases of,
 {
     if of.len() == 0 {
         Seq::empty()
     } else {
         let n = all_reads(of.drop_last()).len() as int;
-        all_values(q, of.drop_last(), picks.take(n)).push(
-            one(computed(q, of.last(), picks.skip(n))),
+        all_worked(q, of.drop_last(), picks.take(n)).push(worked(q, of.last(), picks.skip(n)))
+    }
+}
+
+/// The same of the operands of a run.
+pub open spec fn worked_each(q: Asked, of: Seq<(Calc, Expr)>, picks: Seq<Value>) -> Seq<Value>
+    decreases of,
+{
+    if of.len() == 0 {
+        Seq::empty()
+    } else {
+        let n = run_reads(of.drop_last()).len() as int;
+        worked_each(q, of.drop_last(), picks.take(n)).push(worked(q, of.last().1, picks.skip(n)))
+    }
+}
+
+/// Whether a value is below 0, as a test of the module finds it.
+pub open spec fn under_zero(q: Asked, v: Value) -> bool {
+    one_meets(q.env, q.own, Op::Lt, Case::Exact, v, seq![Value::Int(0)])
+}
+
+/// Whether what has this type may be minus zero: not a whole number.
+pub open spec fn may_be_signed(q: Asked, ty: Ty) -> bool {
+    ty is Double || !is_whole(ty) && second(q.env, open_name("whole_numbers"@))
+}
+
+/// Whether a number the query writes is above 0.
+pub open spec fn above(literal: Option<Written>) -> bool {
+    literal matches Some(of) && is_above_nought(of)
+}
+
+/// Whether an operator writes a sign, given whether its sides carry one and what
+/// literals they are. "A number above 0 leaves the sign as it is": the sign of
+/// the other side is kept, where it has one or both are literals.
+pub open spec fn may_write(
+    op: Calc,
+    a: bool,
+    b: bool,
+    left: Option<Written>,
+    right: Option<Written>,
+) -> bool {
+    let by_above = above(right) && (a || left is Some);
+    match op {
+        Calc::Multiply => if by_above {
+            a
+        } else if above(left) && (b || right is Some) {
+            b
+        } else {
+            true
+        },
+        Calc::Divide => if by_above {
+            a
+        } else {
+            true
+        },
+        Calc::Modulo => true,
+        Calc::Add => a && b,
+        Calc::Subtract => a,
+    }
+}
+
+/// The same of what it gives: a whole number has no sign.
+pub open spec fn may_after(
+    op: Calc,
+    a: bool,
+    b: bool,
+    left: Option<Written>,
+    right: Option<Written>,
+    ty: Ty,
+) -> bool {
+    !is_whole(ty) && may_write(op, a, b, left, right)
+}
+
+/// Whether a sign is carried beside the value: where it can be minus zero, which
+/// a whole number and a field never are.
+pub open spec fn may(q: Asked, of: Expr) -> bool
+    decreases of,
+{
+    if literal_in(of) is Some {
+        itself(literal_in(of)->0) == Value::Real(0x8000_0000_0000_0000u64)
+    } else {
+        match of.says {
+            Says::Signed { minus, of: x } => if minus {
+                !is_whole(type_in(q, *x))
+            } else {
+                may(q, *x)
+            },
+            Says::Math(first, rest) => !too_long(rest@) && run_may(
+                q,
+                may(q, *first),
+                literal_in(*first),
+                type_in(q, *first),
+                rest@,
+                may_each(q, rest@),
+                rest@.len(),
+            ),
+            Says::Call { name, args, .. } => calc_of(name@) is Some && args@.len() == 2
+                && may_after(
+                calc_of(name@)->0,
+                may_each_of(q, args@)[0],
+                may_each_of(q, args@)[1],
+                literal_in(args@[0]),
+                literal_in(args@[1]),
+                type_in(q, of),
+            ),
+            _ => false,
+        }
+    }
+}
+
+/// The same of each operand of a run.
+pub open spec fn may_each(q: Asked, of: Seq<(Calc, Expr)>) -> Seq<bool>
+    decreases of,
+{
+    if of.len() == 0 {
+        Seq::empty()
+    } else {
+        may_each(q, of.drop_last()).push(may(q, of.last().1))
+    }
+}
+
+/// The same of each argument.
+pub open spec fn may_each_of(q: Asked, of: Seq<Expr>) -> Seq<bool>
+    decreases of,
+{
+    if of.len() == 0 {
+        Seq::empty()
+    } else {
+        may_each_of(q, of.drop_last()).push(may(q, of.last()))
+    }
+}
+
+/// The same of a run after `n` of its operators.
+pub open spec fn run_may(
+    q: Asked,
+    first: bool,
+    literal: Option<Written>,
+    ty: Ty,
+    rest: Seq<(Calc, Expr)>,
+    each: Seq<bool>,
+    n: nat,
+) -> bool
+    decreases n,
+{
+    if n == 0 || n > rest.len() || n > each.len() {
+        first
+    } else {
+        let before = (n - 1) as nat;
+        may_after(
+            rest[before as int].0,
+            run_may(q, first, literal, ty, rest, each, before),
+            each[before as int],
+            if before == 0 {
+                literal
+            } else {
+                None
+            },
+            literal_in(rest[before as int].1),
+            run_type(ty, run_types(q, rest.take(n as int))),
         )
+    }
+}
+
+/// The sign that is carried after an operator, by the signs of its sides and
+/// what it has come to. "A product and a quotient are below 0 where one side is,
+/// a remainder where the dividend is, and two minus zeros make one, as does one
+/// without a zero." Where none is written, the value says whether it is below 0.
+pub open spec fn minus_after(
+    q: Asked,
+    op: Calc,
+    a: bool,
+    b: bool,
+    written: bool,
+    ty: Ty,
+    value: Value,
+) -> bool {
+    if !may_be_signed(q, ty) || !written {
+        under_zero(q, value)
+    } else {
+        match op {
+            Calc::Multiply | Calc::Divide => a != b,
+            Calc::Modulo => a,
+            Calc::Add => under_zero(q, value) || a && b,
+            Calc::Subtract => under_zero(q, value) || a && !b,
+        }
+    }
+}
+
+/// Whether what a script computes has a minus sign as Java carries it, also a
+/// zero.
+pub open spec fn minus(q: Asked, of: Expr, picks: Seq<Value>) -> bool
+    decreases of,
+{
+    if literal_in(of) is Some {
+        match itself(literal_in(of)->0) {
+            Value::Int(n) => n < 0,
+            Value::Real(bits) => bits >= 0x8000_0000_0000_0000,
+            v => under_zero(q, v),
+        }
+    } else {
+        match of.says {
+            Says::Signed { minus: turned, of: x } => if !turned {
+                minus(q, *x, picks)
+            } else if may_be_signed(q, type_in(q, *x)) {
+                !minus(q, *x, picks)
+            } else {
+                under_zero(q, worked(q, of, picks))
+            },
+            Says::Math(first, rest) => if too_long(rest@) {
+                under_zero(q, worked(q, of, picks))
+            } else {
+                let n = reads(*first).len() as int;
+                run_minus(
+                    q,
+                    minus(q, *first, picks.take(n)),
+                    worked(q, *first, picks.take(n)),
+                    may(q, *first),
+                    literal_in(*first),
+                    type_in(q, *first),
+                    rest@,
+                    minus_each(q, rest@, picks.skip(n)),
+                    worked_each(q, rest@, picks.skip(n)),
+                    may_each(q, rest@),
+                    rest@.len(),
+                )
+            },
+            Says::Call { name, args, .. } => if calc_of(name@) is Some && args@.len() == 2 {
+                minus_after(
+                    q,
+                    calc_of(name@)->0,
+                    minus_each_of(q, args@, picks)[0],
+                    minus_each_of(q, args@, picks)[1],
+                    may_write(
+                        calc_of(name@)->0,
+                        may_each_of(q, args@)[0],
+                        may_each_of(q, args@)[1],
+                        literal_in(args@[0]),
+                        literal_in(args@[1]),
+                    ),
+                    type_in(q, of),
+                    worked(q, of, picks),
+                )
+            } else {
+                under_zero(q, worked(q, of, picks))
+            },
+            _ => under_zero(q, worked(q, of, picks)),
+        }
+    }
+}
+
+/// The signs of the operands of a run.
+pub open spec fn minus_each(q: Asked, of: Seq<(Calc, Expr)>, picks: Seq<Value>) -> Seq<bool>
+    decreases of,
+{
+    if of.len() == 0 {
+        Seq::empty()
+    } else {
+        let n = run_reads(of.drop_last()).len() as int;
+        minus_each(q, of.drop_last(), picks.take(n)).push(minus(q, of.last().1, picks.skip(n)))
+    }
+}
+
+/// The signs of some arguments.
+pub open spec fn minus_each_of(q: Asked, of: Seq<Expr>, picks: Seq<Value>) -> Seq<bool>
+    decreases of,
+{
+    if of.len() == 0 {
+        Seq::empty()
+    } else {
+        let n = all_reads(of.drop_last()).len() as int;
+        minus_each_of(q, of.drop_last(), picks.take(n)).push(minus(q, of.last(), picks.skip(n)))
+    }
+}
+
+/// The sign of a run after `n` of its operators.
+pub open spec fn run_minus(
+    q: Asked,
+    first: bool,
+    value: Value,
+    carried: bool,
+    literal: Option<Written>,
+    ty: Ty,
+    rest: Seq<(Calc, Expr)>,
+    signs: Seq<bool>,
+    values: Seq<Value>,
+    carries: Seq<bool>,
+    n: nat,
+) -> bool
+    decreases n,
+{
+    if n == 0 || n > rest.len() || n > values.len() || n > signs.len() || n > carries.len() {
+        first
+    } else {
+        let before = (n - 1) as nat;
+        minus_after(
+            q,
+            rest[before as int].0,
+            run_minus(q, first, value, carried, literal, ty, rest, signs, values, carries, before),
+            signs[before as int],
+            may_write(
+                rest[before as int].0,
+                run_may(q, carried, literal, ty, rest, carries, before),
+                carries[before as int],
+                if before == 0 {
+                    literal
+                } else {
+                    None
+                },
+                literal_in(rest[before as int].1),
+            ),
+            run_type(ty, run_types(q, rest.take(n as int))),
+            run_made(q, value, ty, rest, values, n),
+        )
+    }
+}
+
+/// From which argument on a function reads a place, which may have no value.
+pub open spec fn places_from(name: Text, len: nat) -> nat {
+    if name == "substring"@ {
+        1
+    } else if name == "indexOf"@ {
+        2
+    } else {
+        len
+    }
+}
+
+/// Whether a script does not run for some picks: a field it reads has no value,
+/// other than as a place, or what it names on the way has none.
+pub open spec fn stops(q: Asked, of: Expr, picks: Seq<Value>, place: bool) -> bool
+    decreases of,
+{
+    if literal_in(of) is Some {
+        false
+    } else {
+        match of.says {
+            Says::Field { name, .. } => !place && !there(value_of(q, name@)),
+            Says::Signed { of: x, .. } => stops(q, *x, picks, place),
+            Says::Math(first, rest) => !too_long(rest@) && {
+                let k = reads(*first).len() as int;
+                ||| stops(q, *first, picks.take(k), place)
+                ||| some_operand_stops(q, rest@, picks.skip(k), place)
+                ||| exists|n: nat|
+                    0 < n && named_after(rest@.len(), n) && (#[trigger] run_made(
+                        q,
+                        worked(q, *first, picks.take(k)),
+                        type_in(q, *first),
+                        rest@,
+                        worked_each(q, rest@, picks.skip(k)),
+                        n,
+                    )) is Missing
+            },
+            Says::Call { name, args, .. } => some_argument_stops(
+                q,
+                args@,
+                picks,
+                place,
+                places_from(name@, args@.len()),
+            ),
+            _ => false,
+        }
+    }
+}
+
+/// Whether one of the operands of a run stops it.
+pub open spec fn some_operand_stops(
+    q: Asked,
+    of: Seq<(Calc, Expr)>,
+    picks: Seq<Value>,
+    place: bool,
+) -> bool
+    decreases of,
+{
+    if of.len() == 0 {
+        false
+    } else {
+        let n = run_reads(of.drop_last()).len() as int;
+        some_operand_stops(q, of.drop_last(), picks.take(n), place) || stops(
+            q,
+            of.last().1,
+            picks.skip(n),
+            place,
+        )
+    }
+}
+
+/// The same of some arguments, those from `from` on being places.
+pub open spec fn some_argument_stops(
+    q: Asked,
+    of: Seq<Expr>,
+    picks: Seq<Value>,
+    place: bool,
+    from: nat,
+) -> bool
+    decreases of,
+{
+    if of.len() == 0 {
+        false
+    } else {
+        let n = all_reads(of.drop_last()).len() as int;
+        some_argument_stops(q, of.drop_last(), picks.take(n), place, from) || stops(
+            q,
+            of.last(),
+            picks.skip(n),
+            place || of.len() - 1 >= from,
+        )
+    }
+}
+
+/// A double of 0 with a sign: `-1.5 * 0` is `-0.0`.
+pub open spec fn with_zero(of: Value, minus: bool) -> Value {
+    if of == Value::Real(0u64) || of == Value::Real(0x8000_0000_0000_0000u64) {
+        Value::Real(
+            if minus {
+                0x8000_0000_0000_0000u64
+            } else {
+                0u64
+            },
+        )
+    } else {
+        of
+    }
+}
+
+/// What a script computes, given one value for each of `reads(of)`, in that
+/// order; nothing where it does not run. A field and what a box answers hold no
+/// minus zero.
+pub open spec fn computed(q: Asked, of: Expr, picks: Seq<Value>) -> Value
+    decreases of,
+{
+    if stops(q, of, picks, false) {
+        Value::Missing
+    } else if literal_in(of) is Some {
+        itself(literal_in(of)->0)
+    } else {
+        match of.says {
+            Says::Field { .. } => with_zero(worked(q, of, picks), false),
+            Says::Signed { minus: false, of: x } => computed(q, *x, picks),
+            Says::Call { name, args, .. } if !(calc_of(name@) is Some && args@.len()
+                == 2) => with_zero(worked(q, of, picks), false),
+            _ => if may(q, of) {
+                with_zero(worked(q, of, picks), minus(q, of, picks))
+            } else {
+                // What the module computes, which is -0.0 only where a product
+                // is too small to be told from 0, as Java computes it too.
+                worked(q, of, picks)
+            },
+        }
     }
 }
 
@@ -890,6 +1420,235 @@ pub open spec fn run_values(q: Asked, of: Seq<(Calc, Expr)>, picks: Seq<Value>) 
     } else {
         let n = run_reads(of.drop_last()).len() as int;
         run_values(q, of.drop_last(), picks.take(n)).push(computed(q, of.last().1, picks.skip(n)))
+    }
+}
+
+// Facts of these --------------------------------------------------------------
+/// The type of a literal.
+pub open spec fn type_of_written(of: Written) -> Ty {
+    match of {
+        Written::Null => Ty::Null,
+        Written::Text(_) => Ty::Text,
+        Written::Int(_) => Ty::Long,
+        Written::Real(..) => Ty::Double,
+        Written::Bool(_) => Ty::Bool,
+        _ => Ty::Unknown,
+    }
+}
+
+/// A literal reads no field and has the type it is of.
+pub proof fn lemma_literal_node(q: Asked, of: Expr)
+    requires
+        literal_in(of) is Some,
+    ensures
+        reads(of) == Seq::<(Text, bool)>::empty(),
+        type_in(q, of) == type_of_written(literal_in(of)->0),
+        !names_a_field(of),
+    decreases of,
+{
+    if let Says::Signed { of: x, .. } = of.says {
+        lemma_literal_node(q, *x);
+    }
+}
+
+proof fn lemma_two_to_positive(n: nat)
+    ensures
+        two_to(n) > 0,
+    decreases n,
+{
+    if n > 0 {
+        lemma_two_to_positive((n - 1) as nat);
+    }
+}
+
+/// A double other than minus zero is below 0 where its sign bit is set.
+proof fn lemma_scaled_sign(bits: u64)
+    requires
+        bits != 0x8000_0000_0000_0000u64,
+    ensures
+        scaled(bits) < 0 <==> bits >= 0x8000_0000_0000_0000u64,
+{
+    assert(two_to(63) == 0x8000_0000_0000_0000) by (compute);
+    assert(two_to(52) == 0x10_0000_0000_0000) by (compute);
+    let power = bits as nat / two_to(52) % 2048;
+    let digits = bits as nat % two_to(52);
+    lemma_two_to_positive((power - 1) as nat);
+    if bits > 0x8000_0000_0000_0000u64 {
+        assert(power > 0 || digits > 0) by {
+            assert(bits > 0x8000_0000_0000_0000u64 ==> (bits / 0x10_0000_0000_0000u64) % 2048 > 0
+                || bits % 0x10_0000_0000_0000u64 > 0) by (bit_vector);
+        }
+        if power > 0 {
+            let factor = two_to((power - 1) as nat);
+            assert((two_to(52) + digits) * factor > 0) by (nonlinear_arith)
+                requires
+                    two_to(52) > 0,
+                    factor > 0,
+            ;
+        }
+    }
+}
+
+/// A number other than minus zero is below 0, as a test finds it, where its sign
+/// says so.
+pub proof fn lemma_under_number(q: Asked, v: Value)
+    requires
+        v is Int || v is Real && v != Value::Real(0x8000_0000_0000_0000u64),
+    ensures
+        under_zero(q, v) == match v {
+            Value::Int(n) => n < 0,
+            Value::Real(bits) => bits >= 0x8000_0000_0000_0000u64,
+            _ => false,
+        },
+{
+    let k = two_to(1074) as int;
+    lemma_two_to_positive(1074);
+    reveal_with_fuel(key, 2);
+    reveal_with_fuel(keys, 2);
+    let zero = seq![Value::Int(0)];
+    let lt = told::plain(Op::Lt, Case::Exact);
+    let all = listed(one(v));
+    assert(all =~= seq![v]);
+    let x: int = match v {
+        Value::Int(n) => n * k,
+        Value::Real(bits) => scaled(bits),
+        _ => 0,
+    };
+    assert(key(v) == Key::Number(x));
+    assert(0int * k == 0) by (nonlinear_arith);
+    assert(key(Value::Int(0)) == Key::Number(0));
+    assert(compare(q.env, q.own, lt, all[0], zero[0]) == said(x < 0));
+    match v {
+        Value::Int(n) => {
+            assert(n * k < 0 <==> n < 0) by (nonlinear_arith)
+                requires
+                    k > 0,
+            ;
+        },
+        Value::Real(bits) => {
+            lemma_scaled_sign(bits);
+        },
+        _ => {},
+    }
+}
+
+/// Where no sign is carried beside a value, the value says whether it is below 0.
+pub proof fn lemma_unsigned(q: Asked, of: Expr, picks: Seq<Value>)
+    requires
+        !may(q, of),
+    ensures
+        minus(q, of, picks) == under_zero(q, worked(q, of, picks)),
+    decreases of,
+{
+    if literal_in(of) is Some {
+        let v = itself(literal_in(of)->0);
+        assert(worked(q, of, picks) == v);
+        assert(may(q, of) == (v == Value::Real(0x8000_0000_0000_0000u64)));
+        if v is Int || v is Real {
+            lemma_under_number(q, v);
+        }
+    } else {
+        match of.says {
+            Says::Signed { minus: false, of: x } => {
+                lemma_unsigned(q, *x, picks);
+            },
+            Says::Signed { .. } => {
+                lemma_unsigned_signed(q, of, picks);
+            },
+            Says::Math(first, rest) => {
+                if !too_long(rest@) && rest@.len() == 0 {
+                    lemma_unsigned(q, *first, picks.take(reads(*first).len() as int));
+                }
+                lemma_unsigned_run(q, of, picks);
+            },
+            _ => {
+                lemma_unsigned_other(q, of, picks);
+            },
+        }
+    }
+}
+
+proof fn lemma_unsigned_signed(q: Asked, of: Expr, picks: Seq<Value>)
+    requires
+        !may(q, of),
+        literal_in(of) is None,
+        of.says matches Says::Signed { minus: true, .. },
+    ensures
+        minus(q, of, picks) == under_zero(q, worked(q, of, picks)),
+{
+    hide(under_zero);
+    hide(worked);
+}
+
+proof fn lemma_unsigned_other(q: Asked, of: Expr, picks: Seq<Value>)
+    requires
+        !may(q, of),
+        literal_in(of) is None,
+        !(of.says is Signed),
+        !(of.says is Math),
+    ensures
+        minus(q, of, picks) == under_zero(q, worked(q, of, picks)),
+{
+    hide(under_zero);
+    hide(worked);
+}
+
+proof fn lemma_unsigned_run(q: Asked, of: Expr, picks: Seq<Value>)
+    requires
+        !may(q, of),
+        literal_in(of) is None,
+        of.says matches Says::Math(first, rest) && (too_long(rest@) || rest@.len() > 0 || {
+            let k = reads(*first).len() as int;
+            minus(q, *first, picks.take(k)) == under_zero(q, worked(q, *first, picks.take(k)))
+        }),
+    ensures
+        minus(q, of, picks) == under_zero(q, worked(q, of, picks)),
+{
+    hide(under_zero);
+    hide(combined);
+    if let Says::Math(first, rest) = of.says {
+        if !too_long(rest@) {
+            let k = reads(*first).len() as int;
+            lemma_each_len(q, rest@, picks.skip(k));
+        }
+    }
+}
+
+/// What is read of each operand of a run has one place for each.
+pub proof fn lemma_each_len(q: Asked, of: Seq<(Calc, Expr)>, picks: Seq<Value>)
+    ensures
+        worked_each(q, of, picks).len() == of.len(),
+        minus_each(q, of, picks).len() == of.len(),
+        may_each(q, of).len() == of.len(),
+    decreases of.len(),
+{
+    if of.len() > 0 {
+        let n = run_reads(of.drop_last()).len() as int;
+        lemma_each_len(q, of.drop_last(), picks.take(n));
+    }
+}
+
+/// What a run has come to asks only the operands before it.
+pub proof fn lemma_run_prefix(
+    q: Asked,
+    first: Value,
+    ty: Ty,
+    rest: Seq<(Calc, Expr)>,
+    values: Seq<Value>,
+    more: Seq<Value>,
+    n: nat,
+)
+    requires
+        n <= values.len(),
+        values.len() <= more.len(),
+        more.take(values.len() as int) == values,
+    ensures
+        run_made(q, first, ty, rest, values, n) == run_made(q, first, ty, rest, more, n),
+    decreases n,
+{
+    if n > 0 && n <= rest.len() {
+        assert(values[n - 1] == more.take(values.len() as int)[n - 1]);
+        lemma_run_prefix(q, first, ty, rest, values, more, (n - 1) as nat);
     }
 }
 
@@ -1082,6 +1841,31 @@ pub open spec fn empty_beside(patterns: Seq<Text>) -> bool {
         0 <= i < patterns.len() && (#[trigger] patterns[i]).len() == 0
 }
 
+/// Whether no node says `regex~` of some patterns on a field: a range holds a
+/// letter whose other case Lucene's reading does not write out.
+pub uninterp spec fn not_folded(patterns: Seq<Text>) -> bool;
+
+/// Each expression with its runs of operators made one.
+pub open spec fn each_squashed(patterns: Seq<Text>) -> Seq<Text> {
+    patterns.map_values(|p: Text| squashed(p, 0, 0))
+}
+
+/// Whether the module writes a box for some expressions, not all of every text: an
+/// empty one beside others; several that one text alone matches, for Elasticsearch
+/// reads them as one; one that Java reads otherwise; and `regex~` on a field that
+/// no node says. A pattern that the module's dialect does not read is left as it
+/// is: the module is then not as drafted.
+pub open spec fn unsaid_regex(folded: bool, field: bool, patterns: Seq<Text>) -> bool {
+    ||| empty_beside(patterns)
+    ||| patterns.len() > 1 && one_text_in(union_of(patterns)) is Some
+    ||| patterns.len() > 0 && !(patterns.len() == 1 && one_text_in(patterns[0]) is Some)
+        && if field {
+        folded && not_folded(each_squashed(patterns))
+    } else {
+        exists|i: int| 0 <= i < patterns.len() && java_differs(#[trigger] patterns[i])
+    }
+}
+
 /// What Elasticsearch alone can say of a value and some patterns.
 pub open spec fn regex_box(q: Asked, folded: bool, v: Value, patterns: Seq<Text>) -> bool {
     says_so(
@@ -1217,6 +2001,8 @@ pub open spec fn index_regex(q: Asked, folded: bool, v: Value, patterns: Seq<Tex
     let all = union_of(patterns);
     if patterns.len() == 0 {
         false
+    } else if matches_all(all) {
+        there(v)
     } else if empty_beside(patterns) {
         regex_box(q, folded, v, patterns)
     } else if one_text_in(all) is Some {
@@ -1240,12 +2026,13 @@ pub open spec fn index_regex(q: Asked, folded: bool, v: Value, patterns: Seq<Tex
 /// The same of an expression that more than one text matches, in which a run of
 /// operators is one.
 pub open spec fn index_expression(q: Asked, folded: bool, v: Value, patterns: Seq<Text>) -> bool {
-    let run = patterns.map_values(|p: Text| squashed(p, 0, 0));
+    let run = each_squashed(patterns);
     if matches_all(union_of(run)) {
         there(v)
     } else if exists|i: int|
         0 <= i < run.len() && in_lucene(#[trigger] run[i], folded, Seq::empty()) is None {
-        regex_box(q, folded, v, patterns)
+        // Elasticsearch refuses one it cannot read: no value is no match.
+        there(v) && regex_box(q, folded, v, patterns)
     } else {
         exists|i: int| 0 <= i < run.len() && some_value(v, has_in_lucene(#[trigger] run[i], folded))
     }
@@ -1336,6 +2123,8 @@ pub open spec fn script_regex(
     let ascii = folded && !constant;
     if patterns.len() == 0 {
         false
+    } else if matches_all(all) {
+        there(v)
     } else if empty_beside(patterns) {
         regex_box(q, folded, v, patterns)
     } else if one_text_in(all) is Some {
@@ -1344,14 +2133,7 @@ pub open spec fn script_regex(
         } else {
             s == one_text_in(all)->0
         }
-    } else if matches_all(all) {
-        there(v)
-    } else if exists|i: int|
-        0 <= i < patterns.len() && (java_differs(#[trigger] patterns[i]) || in_java(
-            patterns[i],
-            ascii,
-            Seq::empty(),
-        ) is None) {
+    } else if exists|i: int| 0 <= i < patterns.len() && java_differs(#[trigger] patterns[i]) {
         regex_box(q, folded, v, patterns)
     } else {
         v matches Value::Str(s) && exists|i: int|
@@ -1447,29 +2229,52 @@ pub open spec fn index_holds(
     }
 }
 
+/// What the module's test says of one value beside another, letter for letter:
+/// a list stands for what it has.
+pub open spec fn test_says(q: Asked, op: Op, a: Value, b: Value) -> bool {
+    one_meets(q.env, q.own, op, Case::Exact, a, compared_with(seq![b], Elements::Any))
+}
+
+/// A value as a script compares it: with `~`, as the module's `lower` writes it
+/// with every letter lowered, which for a text is its lower case in Java.
+pub open spec fn compared_in_script(folded: bool, v: Value) -> Value {
+    if !folded {
+        v
+    } else {
+        match one(v) {
+            Value::Missing | Value::List(_) => Value::Missing,
+            x => Value::Str(unicode_lower(group_text(as_text(x)), true)),
+        }
+    }
+}
+
 /// The same of the values a script computed: the source, and then what is looked
-/// for. With `~` both are put in lower case, every letter of them. In a script
-/// `stringContains(s, "")` is false, though `startsWith` and `endsWith` find an
-/// empty text.
+/// for. With `~` both are put in lower case. In a script `stringContains(s, t)`
+/// is false where `t` is empty, though `startsWith` and `endsWith` find an empty
+/// text: over `{s:"abc",t:"b"}`, `{s:"a",t:""}`, Elasticsearch 9.5.6 finds only
+/// the first. A missing value is found nowhere, as the test says. Other kinds of
+/// values than texts are refused by Elasticsearch, and stand as the test has
+/// them.
 pub open spec fn script_holds(q: Asked, name: Text, folded: bool, given: Seq<Value>) -> bool {
-    if given.len() < 2 || some_missing(given) {
+    if given.len() < 2 {
         false
     } else if name == "cidrMatch"@ {
         in_one_of(q.env, q.own, given[0], given.skip(1).map_values(|v: Value| as_text(v)->0), true)
     } else if given.len() == 2 && (name == "startsWith"@ || name == "endsWith"@ || name
         == "stringContains"@) {
-        match (given[0], given[1]) {
-            (Value::Str(s), Value::Str(t)) => {
-                let (s, t) = (lowered_where(folded, s), lowered_where(folded, t));
-                if name == "startsWith"@ {
-                    starts(s, t)
-                } else if name == "endsWith"@ {
-                    ends(s, t)
-                } else {
-                    t.len() > 0 && contains(s, t)
-                }
-            },
-            _ => false,
+        let s = compared_in_script(folded, given[0]);
+        let t = compared_in_script(folded, given[1]);
+        if name == "startsWith"@ {
+            test_says(q, Op::Prefix, s, t)
+        } else if name == "endsWith"@ {
+            test_says(q, Op::Suffix, s, t)
+        } else {
+            test_says(q, Op::Contains, s, t) && !test_says(
+                q,
+                Op::Eq,
+                given[1],
+                Value::Str(Seq::empty()),
+            )
         }
     } else {
         says_so(q.env, boxed_name(name, folded), given)

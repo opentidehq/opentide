@@ -39,13 +39,15 @@
 //!   them only: two columns here.
 //! - Columns of an index that is joined or enriched which no query names: their
 //!   names are the mapping's.
-//! - The first `STATS` of a `TS`, `TOP` with an output column, and every command
-//!   and aggregate that only the engine computes: any answer is allowed.
+//! - The first `STATS` of a `TS`, `TOP` with an output column (but where it
+//!   [`empties`] its `STATS`), and every command and aggregate that only the
+//!   engine computes: any answer is allowed.
 //! - A query the engine refuses, as a `FORK` of more than eight branches, an
 //!   `IN (FROM …)` outside `WHERE`, a `LIMIT` before the first `STATS` of a
 //!   `TS`, an aggregate of a constant that [`empties`] its `STATS` beside a
-//!   `BY`, or `DEDUP`, which 9.5.6 does not read ("mismatched input 'DEDUP'"):
-//!   what is said of it here is never asked.
+//!   `BY`, after `ROW`, `LIMIT` or `FORK`, or in a second `STATS` ("Does not
+//!   support yet aggregations over constants"), or `DEDUP`, which 9.5.6 does not
+//!   read ("mismatched input 'DEDUP'"): what is said of it here is never asked.
 //! - A fault of Elasticsearch 9.5.6: a `WHERE` whose condition the engine folds
 //!   to false or null, before a `STATS` without `BY`, gives every aggregate but
 //!   `COUNT` null, also with an `EVAL` between them (`PropagateEmptyRelation`,
@@ -1227,6 +1229,39 @@ pub open spec fn sum_of(values: Seq<Value>, whole: bool) -> Value {
     }
 }
 
+/// The sum of the whole numbers above 0 among some values, or below it.
+pub open spec fn signed_sum(values: Seq<Value>, above: bool) -> int
+    decreases values.len(),
+{
+    if values.len() == 0 {
+        0
+    } else {
+        signed_sum(values.drop_last(), above) + match values.last() {
+            Value::Int(n) => if (above && n > 0) || (!above && n < 0) {
+                n
+            } else {
+                0
+            },
+            _ => 0,
+        }
+    }
+}
+
+/// `SUM` as the engine adds whole numbers, one at a time with `Math.addExact`,
+/// in an order it picks: a partial sum past a `long` is null with a warning,
+/// even where the whole sum is one. So where some order passes it (those above
+/// 0 together, or those below), the sum is null or the exact one (measured:
+/// `SUM` of 9223372036854775807, 1 and -1 is null).
+pub open spec fn is_sum(values: Seq<Value>, whole: bool, v: Value) -> bool {
+    let exact = sum_of(values, whole);
+    if whole && (signed_sum(values, true) > 0x7fff_ffff_ffff_ffff || signed_sum(values, false)
+        < -0x8000_0000_0000_0000) {
+        v == exact || v is Missing
+    } else {
+        v == exact
+    }
+}
+
 /// `AVG`: their mean, a `double` (`Avg.java`).
 pub open spec fn mean_of(values: Seq<Value>) -> Value {
     if values.len() == 0 {
@@ -1433,14 +1468,28 @@ pub open spec fn constant(t: Told, of: Expr) -> Value {
 /// values, whatever rows there are (`SubstituteSurrogateAggregations.java`):
 /// `COUNT_DISTINCT` is the number of its different values
 /// (`CountDistinct.java`, `MvCount(MvDedupe(field))`, 0 of a null), and `TOP`
-/// of one value is `MIN` or `MAX`, whose surrogate is `MV_MIN` or `MV_MAX`
-/// (`Top.java`). Measured over no rows: `COUNT_DISTINCT(5)` is 1,
-/// `COUNT_DISTINCT([1,1,2])` 2, `TOP(5, 1)` 5 and `TOP([3,1,2], 1, "DESC")` 3.
-pub open spec fn folds(name: Text, second: Value) -> bool {
+/// of one value is `MIN` or `MAX`, whose surrogate is `MV_MIN` or `MV_MAX`,
+/// where [`top_of_one`] (`Top.java`). Measured over no rows: `COUNT_DISTINCT(5)`
+/// is 1, `COUNT_DISTINCT([1,1,2])` 2, `TOP(5, 1)` 5 and `TOP([3,1,2], 1,
+/// "DESC")` 3.
+pub open spec fn folds(t: Told, name: Text, c: Call) -> bool {
     ||| name == "avg"@ || name == "min"@ || name == "max"@ || name == "median"@
     ||| name == "percentile"@ || name == "weighted_avg"@ || name == "median_absolute_deviation"@
     ||| name == "count_distinct"@
-    ||| name == "top"@ && second == Value::Int(1)
+    ||| name == "top"@ && top_of_one(t, c)
+}
+
+/// Whether a `TOP` stands for `MIN` or `MAX`: "`orderField() instanceof
+/// Literal && limitField() instanceof Literal && limitValue() == 1 &&
+/// outputField() == null`" (`Top.java`). The limit is the number 1 as it is
+/// written, the order a text as it is written or none, and there is no output
+/// field. Measured: `TOP(5, 1, "asc")` is 5 over 4 rows, and `TOP(5, 1 + 0)`,
+/// `TOP(5, 1::integer)` and `TOP(5, 1, "asc", id)` are null and empty their
+/// `STATS` ([`empties`]).
+pub open spec fn top_of_one(t: Told, c: Call) -> bool {
+    &&& c.args@.len() == 2 || (c.args@.len() == 3 && c.args@[2].says is Text)
+    &&& c.args@[1].says is Number
+    &&& constant(t, c.args@[1]) == Value::Int(1)
 }
 
 /// Whether the order a `TOP` writes is descending: "desc" in any case.
@@ -1562,7 +1611,7 @@ pub open spec fn aggregate_is(
         } else {
             Value::Missing
         };
-        if row_free(x) && folds(name, second_arg) {
+        if row_free(x) && folds(t, name, c) {
             folded(t, name, read_values(seq![constant(t, x)]), second_arg, third_arg, v)
         } else if row_free(x) && name == "sum"@ {
             // "The sum of the constant, times the number of rows."
@@ -1579,7 +1628,7 @@ pub open spec fn aggregate_is(
         } else if name == "absent"@ {
             v == Value::Bool(values.len() == 0)
         } else if name == "sum"@ {
-            v == sum_of(values, whole_type(type_of(cols, x)))
+            is_sum(values, whole_type(type_of(cols, x)), v)
         } else if name == "avg"@ {
             v == mean_of(values)
         } else if name == "std_dev"@ && n == 1 {
@@ -2037,30 +2086,110 @@ pub open spec fn row_keys_of(
     )
 }
 
-/// Whether an aggregate is of a constant and has nothing to stand for it: a
-/// fault of Elasticsearch 9.5.6 then computes every aggregate of its `STATS`
-/// without `BY` over no rows (measured over 4 rows: `STATS c = COUNT(*), x =
-/// VALUES(5)` gives `c` 0, and so do `PRESENT(5)`, `ABSENT(5)`, `TOP(5, 2)`,
-/// `SAMPLE(5, 2)`, `FIRST(5, id)`, `LAST(5, id)`, `EARLIEST(5)`, `LATEST(5)`,
-/// `STD_DEV(5)`, `VARIANCE(5)` and `VALUES(null + 1)`, also inside
-/// `MV_COUNT(…)`, beside a `WHERE` of its own and in `INLINE STATS`; not
-/// `VALUES(null)`, `FIRST(v, 5)`, `TOP(5, 1)` or the aggregates that [`folds`]
-/// has, nor `SUM`, `COUNT`). With `BY`, and after `ROW`, the engine refuses it.
+/// Whether an expression is what the engine holds as a literal when it plans a
+/// `STATS`, of a type that is not `null`: a literal but `null`, a list, `-` before
+/// a number, a cast, a comparison or arithmetic of such literals (arithmetic
+/// with one that is not `null`). The engine folds these
+/// (`ConstantFolding.java`) and the plan of the data nodes is dropped
+/// (measured: `-5`, `[1, 2]`, `"a"`, `true`, `5 + 1`, `null + 1`, `5::double`,
+/// `"5"::long`, `null::long`, `1 == 1`, `"a" == "a"`).
+pub open spec fn typed_constant(of: Expr) -> bool
+    decreases of,
+{
+    match of.says {
+        Says::Number(_) | Says::Text(Some(_)) | Says::Bool(_) => true,
+        Says::List(items) => items@.len() > 0 && forall|i: int|
+            0 <= i < items@.len() ==> plain_literal((#[trigger] items@[i]).1),
+        Says::Minus(x) => x.says is Number,
+        Says::Cast(x, _) => plain_literal(*x) || x.says is Null,
+        Says::Compare(_, a, b) => plain_literal(*a) && plain_literal(*b),
+        Says::Chain(first, rest) => {
+            &&& plain_literal(*first) || first.says is Null
+            &&& forall|i: int|
+                0 <= i < rest@.len() ==> plain_literal((#[trigger] rest@[i]).1)
+                    || rest@[i].1.says is Null
+            &&& (plain_literal(*first) || exists|i: int|
+                0 <= i < rest@.len() && plain_literal(#[trigger] rest@[i].1))
+        },
+        _ => false,
+    }
+}
+
+/// A number, a text or a boolean as it is written.
+pub open spec fn plain_literal(of: Expr) -> bool {
+    match of.says {
+        Says::Number(_) | Says::Bool(_) => true,
+        Says::Text(Some(_)) => true,
+        _ => false,
+    }
+}
+
+/// Whether an expression is a constant of the type `null`: `null`, `-null`, or
+/// arithmetic of nulls alone. An aggregate of one is its null value, and the
+/// rows stay (`ReplaceStatsFilteredOrNullAggWithEval.java`: the field's type
+/// `isNull`; measured: `VALUES(-null)`, `VALUES(null + null)` and
+/// `PRESENT(-null)` keep the 4 rows).
+pub open spec fn null_constant(of: Expr) -> bool {
+    match of.says {
+        Says::Null => true,
+        Says::Minus(x) => x.says is Null,
+        Says::Chain(first, rest) => first.says is Null && forall|i: int|
+            0 <= i < rest@.len() ==> (#[trigger] rest@[i]).1.says is Null,
+        _ => false,
+    }
+}
+
+/// Whether an aggregate has nothing to stand for it when it is of a constant:
+/// it is computed row by row, and of a literal it is not (`AbstractPhysicalOperationProviders.java`:
+/// "Only count can now support literals - all the other aggs should be
+/// optimized away"). `TOP` is so unless [`top_of_one`].
+pub open spec fn unfolded(t: Told, c: Call) -> bool {
+    let name = c.name@;
+    ||| name == "present"@ || name == "absent"@ || name == "values"@
+    ||| name == "sample"@ || name == "first"@ || name == "last"@
+    ||| name == "earliest"@ || name == "latest"@ || name == "std_dev"@
+    ||| name == "variance"@ || name == "st_centroid_agg"@ || name == "st_extent_agg"@
+    ||| name == "top"@ && !top_of_one(t, c)
+}
+
+/// Whether an aggregate empties its `STATS`: a fault of Elasticsearch 9.5.6. An
+/// aggregate that is [`unfolded`], of a [`typed_constant`], makes every
+/// aggregate of its `STATS` without `BY` be computed over no rows (measured over
+/// 4 rows: `STATS c = COUNT(*), x = VALUES(5)` gives `c` 0, and so do
+/// `PRESENT(5)`, `ABSENT(5)`, `TOP(5, 2)`, `TOP(5, 1 + 0)`, `TOP(5, 1, "asc",
+/// id)`, `SAMPLE(5, 2)`, `FIRST(5, id)`, `LAST(5, id)`, `EARLIEST(5)`,
+/// `LATEST(5)`, `STD_DEV(5)`, `VARIANCE(5)`, also inside `MV_COUNT(…)`, beside a
+/// `WHERE` of its own and in `INLINE STATS`; not `VALUES(null)`, `FIRST(v, 5)`,
+/// `TOP(5, 1)` or the aggregates that [`folds`] has, nor `SUM`, `COUNT`). With
+/// `BY`, after `ROW`, `LIMIT` or `FORK` and in a second `STATS`, the engine
+/// refuses it.
 pub open spec fn empties(t: Told, of: Expr) -> bool {
     match of.says {
         Says::Call(c) => {
-            let name = c.name@;
             &&& c.kind is Aggregate
-            &&& c.args@.len() > 0 && row_free(c.args@[0]) && !(c.args@[0].says is Null)
-            &&& {
-                ||| name == "present"@ || name == "absent"@ || name == "values"@
-                ||| name == "sample"@ || name == "first"@ || name == "last"@
-                ||| name == "earliest"@ || name == "latest"@ || name == "std_dev"@
-                ||| name == "variance"@
-                ||| name == "top"@ && !(c.args@.len() > 1 && constant(t, c.args@[1]) == Value::Int(
-                    1,
-                ))
-            }
+            &&& c.args@.len() > 0 && typed_constant(c.args@[0])
+            &&& unfolded(t, c)
+        },
+        _ => false,
+    }
+}
+
+/// Whether an aggregate may empty its `STATS`, as [`empties`] says, and may not:
+/// one that is [`unfolded`], of a call or another expression that reads no row
+/// and is neither a [`typed_constant`] nor a [`null_constant`]. Which calls the
+/// engine folds before it plans the `STATS` is its own: measured, `ABS(-5)`,
+/// `TO_STRING(null)`, `TO_DOUBLE("5")`, `NOW()`, `CASE(false, 1)` and
+/// `TO_GEOPOINT("POINT(1 2)")` empty it, and `TO_LONG("5")`, `TO_INTEGER("5")`,
+/// `TO_IP("1.1.1.1")`, `TO_LONG(null)`, `ABS(null)` and `COALESCE(null, null)`
+/// do not, the engine having put them in an `EVAL` of their own
+/// (`ReplaceAggregateNestedExpressionWithEval.java`).
+pub open spec fn may_empty(t: Told, of: Expr) -> bool {
+    match of.says {
+        Says::Call(c) => {
+            &&& c.kind is Aggregate
+            &&& c.args@.len() > 0 && row_free(c.args@[0])
+            &&& !typed_constant(c.args@[0]) && !null_constant(c.args@[0])
+            &&& unfolded(t, c)
         },
         _ => false,
     }
@@ -2072,8 +2201,15 @@ pub open spec fn over_constant(t: Told, gives: Seq<Field>) -> bool {
         0 <= i < gives.len() && within(a, (#[trigger] gives[i]).value) && #[trigger] empties(t, a)
 }
 
+/// Whether one of the fields of a `STATS` has an aggregate that [`may_empty`] it.
+pub open spec fn maybe_over_constant(t: Told, gives: Seq<Field>) -> bool {
+    exists|i: int, a: Expr|
+        0 <= i < gives.len() && within(a, (#[trigger] gives[i]).value) && #[trigger] may_empty(t, a)
+}
+
 /// The groups of a `STATS`: by key, and without `BY` one of all rows, also of
-/// none, or of none where [`over_constant`].
+/// none, or of none where [`over_constant`], and of all or none where
+/// [`maybe_over_constant`].
 pub open spec fn stats_groups(
     t: Told,
     cols: Columns,
@@ -2083,16 +2219,15 @@ pub open spec fn stats_groups(
     groups: Seq<Group>,
 ) -> bool {
     if by.len() == 0 {
-        groups == seq![
-            Group {
-                values: Seq::empty(),
-                rows: if over_constant(t, gives) {
-                    Seq::empty()
-                } else {
-                    Seq::new(rows.len(), |i: int| i)
-                },
-            },
-        ]
+        let all = seq![Group { values: Seq::empty(), rows: Seq::new(rows.len(), |i: int| i) }];
+        let none = seq![Group { values: Seq::empty(), rows: Seq::empty() }];
+        if over_constant(t, gives) {
+            groups == none
+        } else if maybe_over_constant(t, gives) {
+            groups == all || groups == none
+        } else {
+            groups == all
+        }
     } else {
         is_grouped(rows, |r: Record| row_keys_of(t, cols, rows, by, r), groups)
     }
@@ -3400,19 +3535,109 @@ proof fn case_stats_over_constant(
     assert(over_constant(t, gives));
 }
 
-/// `VALUES(5)` and `TOP(5, 2)` empty their `STATS`; `TOP(5, 1)` does not.
+/// `VALUES(5)`, `TOP(5, 2)` and `TOP(5, 1 + 0)` empty their `STATS`;
+/// `TOP(5, 1)` does not.
 proof fn case_constants_empty(t: Told, of: Expr, c: Call, limit: Value)
     requires
         of.says == Says::Call(c),
         c.kind is Aggregate,
-        c.args@.len() > 1,
+        c.args@.len() == 2,
         c.args@[0].says is Number,
         constant(t, c.args@[1]) == limit,
     ensures
         c.name@ == "values"@ ==> empties(t, of),
         c.name@ == "top"@ && limit == Value::Int(2) ==> empties(t, of),
-        c.name@ == "top"@ && limit == Value::Int(1) ==> !empties(t, of),
+        c.name@ == "top"@ && c.args@[1].says is Chain ==> empties(t, of),
+        c.name@ == "top"@ && limit == Value::Int(1) && c.args@[1].says is Number ==> !empties(
+            t,
+            of,
+        ),
 {
+}
+
+/// `TOP(5, 1, "asc", id)` has an output field: it empties its `STATS`.
+proof fn case_top_with_output(t: Told, of: Expr, c: Call)
+    requires
+        of.says == Says::Call(c),
+        c.kind is Aggregate,
+        c.name@ == "top"@,
+        c.args@.len() == 4,
+        c.args@[0].says is Number,
+    ensures
+        empties(t, of),
+        !folds(t, c.name@, c),
+{
+}
+
+/// `VALUES(-null)` keeps the rows; `VALUES(ABS(-5))`, a call of a constant, may
+/// keep them or not; `VALUES(null + 1)` empties the `STATS`.
+proof fn case_null_constant(t: Told, of: Expr, c: Call)
+    requires
+        of.says == Says::Call(c),
+        c.kind is Aggregate,
+        c.name@ == "values"@,
+        c.args@.len() == 1,
+    ensures
+        c.args@[0].says matches Says::Minus(x) && x.says is Null ==> !empties(t, of) && !may_empty(
+            t,
+            of,
+        ),
+        c.args@[0].says matches Says::Call(f) && row_free(c.args@[0]) ==> may_empty(t, of)
+            && !empties(t, of),
+        c.args@[0].says matches Says::Chain(first, rest) && first.says is Null && rest@.len() == 1
+            && rest@[0].1.says is Number ==> empties(t, of),
+{
+    match c.args@[0].says {
+        Says::Chain(first, rest) => if rest@.len() == 1 {
+            assert(rest@[0].1.says is Number ==> plain_literal(rest@[0].1));
+        },
+        _ => {},
+    }
+}
+
+/// A `STATS` without `BY` beside an aggregate that may empty it has all its
+/// rows or none.
+proof fn case_may_empty(t: Told, cols: Columns, rows: Table, gives: Seq<Field>, groups: Seq<Group>)
+    requires
+        gives.len() == 1,
+        may_empty(t, gives[0].value),
+        !over_constant(t, gives),
+        stats_groups(t, cols, rows, Seq::empty(), gives, groups),
+    ensures
+        groups.len() == 1,
+        groups[0].rows.len() == 0 || groups[0].rows.len() == rows.len(),
+{
+    assert(within(gives[0].value, gives[0].value));
+    assert(maybe_over_constant(t, gives));
+}
+
+/// Beside an aggregate that may empty it, a `STATS` without `BY` may have no
+/// row, and may have all of them.
+proof fn case_may_be_empty(t: Told, cols: Columns, rows: Table, gives: Seq<Field>)
+    requires
+        gives.len() == 1,
+        may_empty(t, gives[0].value),
+        !over_constant(t, gives),
+    ensures
+        stats_groups(
+            t,
+            cols,
+            rows,
+            Seq::empty(),
+            gives,
+            seq![Group { values: Seq::empty(), rows: Seq::empty() }],
+        ),
+        stats_groups(
+            t,
+            cols,
+            rows,
+            Seq::empty(),
+            gives,
+            seq![Group { values: Seq::empty(), rows: Seq::new(rows.len(), |i: int| i) }],
+        ),
+{
+    assert(within(gives[0].value, gives[0].value));
+    assert(maybe_over_constant(t, gives));
 }
 
 /// An aggregate of a field, or of a null as it is written, empties nothing.
@@ -3420,9 +3645,10 @@ proof fn case_nothing_empties(t: Told, of: Expr, c: Call)
     requires
         of.says == Says::Call(c),
         c.args@.len() > 0,
-        c.args@[0].says is Null || !row_free(c.args@[0]),
+        c.args@[0].says is Null || c.args@[0].says is Name,
     ensures
         !empties(t, of),
+        c.args@[0].says is Null ==> !may_empty(t, of),
 {
 }
 
@@ -3510,19 +3736,46 @@ proof fn case_sum_past_long(values: Seq<Value>)
 {
 }
 
-/// The greatest `long` is a sum; one more is null.
-proof fn case_sum_at_long()
+/// The greatest `long` is a sum (one more is null: [`case_sum_past_long`]).
+proof fn case_sum_at_long(values: Seq<Value>)
+    requires
+        values.len() > 0,
+        total(values) == Value::Int(0x7fff_ffff_ffff_ffff),
     ensures
-        sum_of(seq![Value::Int(0x7fff_ffff_ffff_ffff)], true) == Value::Int(0x7fff_ffff_ffff_ffff),
-        sum_of(seq![Value::Int(0x7fff_ffff_ffff_ffff), Value::Int(1)], true) is Missing,
+        sum_of(values, true) == Value::Int(0x7fff_ffff_ffff_ffff),
 {
-    reveal_with_fuel(opentide_semantics::aggregate::sum, 3);
-    let one = seq![Value::Int(0x7fff_ffff_ffff_ffff)];
-    let two = seq![Value::Int(0x7fff_ffff_ffff_ffff), Value::Int(1)];
-    assert(one.drop_last() =~= Seq::<Value>::empty());
-    assert(two.drop_last() =~= one);
-    assert(opentide_semantics::aggregate::sort_of(one) is Ints);
-    assert(opentide_semantics::aggregate::sort_of(two) is Ints);
+}
+
+/// `SUM` of the greatest `long`, 1 and -1 may be null: a partial sum passes it.
+proof fn case_sum_in_steps()
+    ensures
+        is_sum(
+            seq![Value::Int(0x7fff_ffff_ffff_ffff), Value::Int(1), Value::Int(-1)],
+            true,
+            Value::Missing,
+        ),
+{
+    reveal_with_fuel(signed_sum, 4);
+    let three = seq![Value::Int(0x7fff_ffff_ffff_ffff), Value::Int(1), Value::Int(-1)];
+    assert(three.drop_last().drop_last().drop_last() =~= Seq::<Value>::empty());
+    assert(three.drop_last().drop_last() =~= seq![Value::Int(0x7fff_ffff_ffff_ffff)]);
+    assert(signed_sum(three, true) == 0x8000_0000_0000_0000);
+}
+
+/// A sum that no order passes a `long` with is the exact one, never null.
+proof fn case_sum_without_steps(values: Seq<Value>)
+    requires
+        values == seq![Value::Int(2), Value::Int(-1)],
+        total(values) == Value::Int(1),
+    ensures
+        is_sum(values, true, Value::Int(1)),
+        !is_sum(values, true, Value::Missing),
+{
+    reveal_with_fuel(signed_sum, 3);
+    assert(values.drop_last().drop_last() =~= Seq::<Value>::empty());
+    assert(values.drop_last() =~= seq![Value::Int(2)]);
+    assert(signed_sum(values, true) == 2);
+    assert(signed_sum(values, false) == -1);
 }
 
 /// `VARIANCE` is that of the population: of one value a fraction, where that of
@@ -3565,12 +3818,15 @@ proof fn case_newest_first(a: Tuple, b: Tuple)
 
 /// `COUNT_DISTINCT` and `TOP` of one value of a constant are computed from it
 /// alone; `TOP` of two is not.
-proof fn case_folds(t: Told)
+proof fn case_folds(t: Told, c: Call)
+    requires
+        c.args@.len() == 2,
+        c.args@[1].says is Number,
     ensures
-        folds("count_distinct"@, Value::Missing),
-        folds("top"@, Value::Int(1)),
-        !folds("top"@, Value::Int(2)),
-        !folds("values"@, Value::Missing),
+        folds(t, "count_distinct"@, c),
+        constant(t, c.args@[1]) == Value::Int(1) ==> folds(t, "top"@, c),
+        constant(t, c.args@[1]) == Value::Int(2) ==> !folds(t, "top"@, c),
+        !folds(t, "values"@, c),
         folded(
             t,
             "count_distinct"@,
