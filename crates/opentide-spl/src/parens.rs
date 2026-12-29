@@ -180,7 +180,8 @@ fn is_word_byte(b: u8) -> bool {
 
 /// The raw contents of a directive, as the grammar's `term_text`: up to the
 /// closing `)` (consumed), or to a `|` when it is left open. It
-/// starts at the directive's own `(`, which it steps over like any other byte.
+/// starts at the directive's own `(`, which it steps over like any other byte. A backslash
+/// escapes the byte after it; one that ends the text takes the end, which is then past it.
 // unproved(pending #5394)
 fn end_of_directive(bytes: &[u8], mut i: usize, memo: &mut NoClose) -> usize {
     while i < bytes.len() {
@@ -188,7 +189,9 @@ fn end_of_directive(bytes: &[u8], mut i: usize, memo: &mut NoClose) -> usize {
             b')' => return i + 1,
             b'"' => i = string_end(bytes, i, memo),
             b'|' => return i,
-            b'\\' if bytes.get(i + 1).is_some_and(u8::is_ascii_punctuation) => i += 2,
+            // A backslash takes the byte after it, which is what the rest of the match would
+            // have taken, unless it is one of `)`, `"`, `|` and `\`: then it is not read.
+            b'\\' => i += 2,
             _ => i += 1,
         }
     }
@@ -357,6 +360,56 @@ mod tests {
         assert_eq!(at("index=a TERM(x\n)"), None);
         assert_eq!(at("index=a TERM(x)"), None);
         assert_eq!(at("index=a TERM(x | y)"), Some(18));
+    }
+
+    /// A backslash in a directive takes the byte after it: an escaped `)` does not close it,
+    /// and what follows is read from there.
+    #[test]
+    fn a_backslash_in_a_directive_takes_the_next_byte() {
+        let at = |query: &str| unbalanced(query).map(|(span, _)| span.start);
+        // `\)` is text; the second `)` closes the directive, and the third has no `(`.
+        assert_eq!(at("index=a TERM(x\\)) )"), Some(18));
+        assert_eq!(at("index=a TERM(x\\))"), None);
+        // Before a byte that is no punctuation it is a byte like another.
+        assert_eq!(at("index=a TERM(x\\a) )"), Some(18));
+        assert_eq!(at("index=a TERM(x\\é) )"), Some(19));
+        // An escaped backslash does not escape the `)`.
+        assert_eq!(at("index=a TERM(x\\\\) )"), Some(18));
+        // A string in it hides a `)` and a `|`, as one anywhere does.
+        assert_eq!(at("index=a TERM(\"a)b\") )"), Some(20));
+        assert_eq!(at("index=a TERM(\"a)b\")"), None);
+        assert_eq!(at("index=a TERM(\"a|b\" c | d) )"), Some(24));
+        // Alone at the end of the text, it ends it.
+        assert_eq!(at("index=a TERM(x\\"), None);
+        // An escaped `|` does not end it.
+        assert_eq!(at("index=a TERM(x\\|y)"), None);
+    }
+
+    /// After a comma, `TERM(` is a directive only where a search is read: in a group, and in the
+    /// stage of `tstats`, `mstats` or `inputlookup` (`where` takes a search).
+    #[test]
+    fn a_directive_after_a_comma_is_one_in_the_where_of_a_search_command() {
+        let at = |query: &str| unbalanced(query).map(|(span, _)| span.start);
+        for command in [
+            "tstats",
+            "mstats",
+            "inputlookup",
+            "TSTATS",
+            "Mstats",
+            "inputLookup",
+        ] {
+            assert_eq!(
+                at(&format!("index=a | {command} a,TERM(x")),
+                None,
+                "{command}"
+            );
+        }
+        for command in ["stats", "tstat", "search", "input", "lookup"] {
+            let query = format!("index=a | {command} a,TERM(x");
+            assert_eq!(at(&query), Some(query.len() - 2), "{command}");
+        }
+        // The stage after it reads its own command.
+        assert_eq!(at("index=a | tstats a | stats a,TERM(x"), Some(33));
     }
 
     #[test]
