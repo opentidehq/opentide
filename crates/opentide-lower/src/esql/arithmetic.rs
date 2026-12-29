@@ -34,7 +34,8 @@ use opentide_semantics::words::Quotient;
 use super::compared_proof::{lemma_tests_say_here, tests_these};
 #[cfg(verus_keep_ghost)]
 use super::arithmetic_proof::{
-    eq_truth, lemma_eq_truth, lemma_told_apart, lemma_whole_bound, lemma_wrap_choice, whole_one,
+    eq_truth, lemma_claim_open, lemma_claim_real, lemma_claim_whole, lemma_eq_truth,
+    lemma_open_bound, lemma_told_apart, open_claim, quotient_claim, lemma_whole_bound, lemma_wrap_choice, whole_one,
     whole_value, written_ints,
     lemma_divide_real_call, lemma_divide_truncate_bare, lemma_divided_term,
     bare_term, chain_of, is_plain, kept, lemma_boxed_bare, lemma_calendar_steps,
@@ -44,6 +45,8 @@ use super::arithmetic_proof::{
     operation_of, plain_worth, room_spec, steps,
 };
 use super::expr::{Lower, Stands, constant, pure, whole};
+#[cfg(verus_keep_ghost)]
+use super::expr::open_name;
 #[cfg(verus_keep_ghost)]
 use super::expr_proof::{
     chain_so_far, lemma_bare_plain, lemma_chain_end, lemma_chain_start, lemma_opaque,
@@ -360,29 +363,92 @@ impl Lower<'_> {
         Val::one(term, if months { Ty::Time } else { Ty::Unknown })
     }
 
+    /// A quotient of two sides of which one has no type that is known: the
+    /// quotient of whole numbers or a real one, as the mapping decides it, one
+    /// answer for each pair of fields that decide it.
+    #[verus_spec(r =>
+        ensures
+            bare_term(r),
+            open_claim(left, right, r),
+    )]
+    fn quotient_open(&self, left: Val, right: Val) -> Term {
+        let of = undecided(&left, &right);
+        let whole = self.unknown("whole_numbers", Some(&of));
+        proof_decl! {
+            let ghost first = left;
+            let ghost second = right;
+        }
+        let (sides, held) = held(vec![left, right]);
+        proof_decl! {
+            let ghost kept_sides = sides@;
+            let ghost kept_held = held@;
+        }
+        let truncated = truncated_quotient(&sides[0], &sides[1], i64::MIN);
+        let quotient = divided(&sides[0], &sides[1], true);
+        proof_decl! {
+            let ghost truncated_term = truncated;
+            let ghost quotient_term = quotient;
+        }
+        let open = Term::open(&whole, truncated, quotient);
+        proof_decl! { let ghost open_term = open; }
+        let r = bound(open, held);
+        proof! {
+            lemma_open_bound(
+                first, second, kept_sides, kept_held, truncated_term, quotient_term, open_term,
+                r, whole,
+            );
+            reveal_strlit("whole_numbers");
+            assert(whole.name() == open_name("whole_numbers"@, Some(undecided_names(first, second))));
+        }
+        r
+    }
+
     /// A quotient.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
+            r.ty == ty,
+            r.one,
+            bare_term(r.term),
+            quotient_claim(left, right, ty, r),
     )]
     fn quotient(&mut self, left: Val, right: Val, ty: Ty) -> Val {
-        let term = match ty {
-            Ty::Int => whole_quotient(left, right, i64::from(i32::MIN)),
-            Ty::Long => whole_quotient(left, right, i64::MIN),
-            Ty::Double => divided(&left, &right, true),
-            _ => {
-                // One answer for each pair of fields that decide it.
-                let of = undecided(&left, &right);
-                let whole = self.unknown("whole_numbers", Some(&of));
-                let (sides, held) = held(vec![left, right]);
-                let truncated = truncated_quotient(&sides[0], &sides[1], i64::MIN);
-                let quotient = divided(&sides[0], &sides[1], true);
-                bound(Term::open(&whole, truncated, quotient), held)
+        proof_decl! {
+            let ghost first = left;
+            let ghost second = right;
+        }
+        match ty {
+            Ty::Int => {
+                let r = Val::one(whole_quotient(left, right, -0x8000_0000_i64), ty);
+                proof! { lemma_claim_whole(first, second, ty, r, -0x8000_0000int); }
+                r
             }
-        };
-        Val::one(term, ty)
+            Ty::Long => {
+                let r = Val::one(whole_quotient(left, right, i64::MIN), ty);
+                proof! { lemma_claim_whole(first, second, ty, r, i64::MIN as int); }
+                r
+            }
+            Ty::Double => {
+                let r = Val::one(divided(&left, &right, true), ty);
+                proof! { lemma_claim_real(first, second, ty, r); }
+                r
+            }
+            _ => {
+                if matches!(left.ty, Ty::Double) || matches!(right.ty, Ty::Double) {
+                    let r = Val::one(divided(&left, &right, true), ty);
+                    proof! { lemma_claim_real(first, second, ty, r); }
+                    r
+                } else if !matches!(left.ty, Ty::Unknown) && !matches!(right.ty, Ty::Unknown) {
+                    let r = Val::one(whole_quotient(left, right, i64::MIN), ty);
+                    proof! { lemma_claim_whole(first, second, ty, r, i64::MIN as int); }
+                    r
+                } else {
+                    let r = Val::one(self.quotient_open(left, right), ty);
+                    proof! { lemma_claim_open(first, second, ty, r); }
+                    r
+                }
+            }
+        }
     }
 
     /// `LOG` of the last argument, to the base of the first of two where the query
@@ -1294,7 +1360,7 @@ fn is_unsigned(of: &Expr) -> bool {
                 right,
                 a,
                 b,
-            ) && (left.one ==> !(a is List)) && (right.one ==> !(b is List)) ==> stays_worth(
+            ) ==> stays_worth(
                 w,
                 r,
                 at,

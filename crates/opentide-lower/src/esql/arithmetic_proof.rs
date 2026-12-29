@@ -40,11 +40,15 @@ use super::value::Length;
 use super::value::{Ty, Val};
 use crate::called::{comes_out, lemma_call_worth, made_call};
 use crate::called::{lemma_called, lemma_calls};
-use crate::form::{Boxed, Constant, Predicate, Term, Value as _};
+use crate::form::{Boxed, Constant, Predicate, Term, Unknown, Value as _};
+use opentide_semantics::spelled::lemma_open_term;
+use super::arithmetic::undecided_names;
+use super::expr::open_name;
+use crate::told::second;
 use crate::made::{
     call_json, each, lemma_under, plainly, put_in, says_function, says_term, terms_say,
 };
-use crate::made::{cases_say, each_says, says};
+use crate::made::{cases_say, each_says, says, term_opens};
 use crate::told::filled::{elsewhere, stays_worth};
 use crate::told::exact::{comes_to, lemma_all_only, lemma_only_tells, only};
 use crate::told::{alike, gives, plain, tells};
@@ -2099,7 +2103,9 @@ pub(super) proof fn lemma_divide_real_call(first: Term, r: Term, args: Seq<Term>
             opentide_semantics::form::readers(deep),
             r.formal(),
         ) is Some);
-        assert(Quotient::Real.word() == opentide_semantics::json::value_of(formal::Json::Str("real"@)));
+        assert(Quotient::Real.word() == opentide_semantics::json::value_of(
+            formal::Json::Str("real"@),
+        ));
         assert(opentide_semantics::form::word_of::<Quotient>(formal::Json::Str("real"@)) == Some(
             Quotient::Real,
         ));
@@ -2191,13 +2197,24 @@ pub(super) proof fn lemma_divided_term(
         );
     }
     assert forall|w: World, at: Scope, a: Value, b: Value|
-        stays_worth(w, left.term, at, a) && stays_worth(w, right.term, at, b) implies #[trigger]
-    stays_worth(w, term, at, divide(one(a), one(b), how)) by {
+        stays_worth(w, left.term, at, a) && stays_worth(
+            w,
+            right.term,
+            at,
+            b,
+        ) implies #[trigger] stays_worth(w, term, at, divide(one(a), one(b), how)) by {
         lemma_same_worth(w, left.term, l, at, a);
         lemma_same_worth(w, right.term, r, at, b);
         lemma_divided_call(w.env, how, a, b);
         lemma_binary_worth(
-            w, term, means::Function::Divide { result: means::Choice::Set(how) }, l, r, at, a, b,
+            w,
+            term,
+            means::Function::Divide { result: means::Choice::Set(how) },
+            l,
+            r,
+            at,
+            a,
+            b,
             divide(one(a), one(b), how),
         );
     }
@@ -2237,8 +2254,10 @@ pub(super) proof fn lemma_eq_truth(w: World, v: Value, n: int)
     requires
         whole_one(v),
     ensures
-        compared_any(w.env, w.module.tokenizers, means::Op::Eq, v, seq![Value::Int(n)])
-            == eq_truth(v, n),
+        compared_any(w.env, w.module.tokenizers, means::Op::Eq, v, seq![Value::Int(n)]) == eq_truth(
+            v,
+            n,
+        ),
 {
     let vs = seq![Value::Int(n)];
     let t = compare(
@@ -2300,8 +2319,10 @@ pub(super) proof fn lemma_choose_else_one(
 )
     requires
         forall|x: means::Term| #[trigger]
-            says_term(r.formal(), x) ==> (x matches means::Term::Choose(ps, otherwise)
-                && cases_say(seq![(there, found)], ps) && match otherwise {
+            says_term(r.formal(), x) ==> (x matches means::Term::Choose(ps, otherwise) && cases_say(
+                seq![(there, found)],
+                ps,
+            ) && match otherwise {
                 Some(y) => says_term(other.formal(), *y),
                 None => false,
             }),
@@ -2344,8 +2365,8 @@ pub(super) proof fn lemma_choose_else_one(
         }
         reveal(tells);
         reveal(gives);
-        assert forall|h: Scope| #[trigger] alike(h, here) implies (term(w, x, h) matches Ok(z)
-            && z == out) by {
+        assert forall|h: Scope| #[trigger] alike(h, here) implies (term(w, x, h) matches Ok(z) && z
+            == out) by {
             let first = h.part(0);
             assert(alike(first, here));
             assert(pred(w, ps[0].0, first) matches Ok(t) && (t is True <==> holds));
@@ -2378,8 +2399,10 @@ pub(super) proof fn lemma_wrap_choice(
                 ps,
             )),
         forall|x: means::Term| #[trigger]
-            says_term(r.formal(), x) ==> (x matches means::Term::Choose(ps, otherwise)
-                && cases_say(seq![(asked, least_term)], ps) && match otherwise {
+            says_term(r.formal(), x) ==> (x matches means::Term::Choose(ps, otherwise) && cases_say(
+                seq![(asked, least_term)],
+                ps,
+            ) && match otherwise {
                 Some(y) => says_term(other.formal(), *y),
                 None => false,
             }),
@@ -2399,15 +2422,11 @@ pub(super) proof fn lemma_wrap_choice(
         forall|w: World, here: Scope, v: Value|
             #![trigger worth(w, left.term, here, v)]
             worth(w, left.term, here, v) && whole_one(v) ==> forall|p: means::Predicate| #[trigger]
-                says(both[0].formal(), p) ==> comes_to(
-                    w,
-                    p,
-                    here,
-                    only(eq_truth(v, least as int)),
-                ),
+                says(both[0].formal(), p) ==> comes_to(w, p, here, only(eq_truth(v, least as int))),
         forall|w: World, here: Scope, v: Value|
             #![trigger worth(w, right.term, here, v)]
-            worth(w, right.term, here, v) && whole_one(v) ==> forall|p: means::Predicate| #[trigger]
+            worth(w, right.term, here, v) && whole_one(v) ==> forall|p: means::Predicate|
+             #[trigger]
                 says(both[1].formal(), p) ==> comes_to(w, p, here, only(eq_truth(v, -1int))),
     ensures
         bare_term(r),
@@ -2501,7 +2520,8 @@ pub(super) open spec fn written_ints(left: Val, right: Val, a: Value, b: Value) 
 /// quotient is the sides divided.
 pub(super) proof fn lemma_told_apart(left: Val, right: Val, least: int, a: Value, b: Value)
     requires
-        (int_of(left) matches Some(n) && n != least) || (int_of(right) matches Some(n) && n != -1int),
+        (int_of(left) matches Some(n) && n != least) || (int_of(right) matches Some(n) && n
+            != -1int),
         written_ints(left, right, a, b),
     ensures
         whole_value(least, a, b) == divide(one(a), one(b), Quotient::Truncate),
@@ -2559,8 +2579,9 @@ pub(super) proof fn lemma_whole_bound(
     assert forall|w: World, at: Scope, a: Value, b: Value|
         stays_worth(w, first.term, at, a) && stays_worth(w, second.term, at, b) && plainly(
             first.term.formal(),
-        ) && plainly(second.term.formal()) && whole_one(a) && whole_one(b) implies #[trigger]
-    stays_worth(w, r, at, whole_value(least, a, b)) by {
+        ) && plainly(second.term.formal()) && whole_one(a) && whole_one(
+            b,
+        ) implies #[trigger] stays_worth(w, r, at, whole_value(least, a, b)) by {
         let values = seq![a, b];
         let of = seq![first, second];
         assert forall|i: int| 0 <= i < of.len() implies plainly((#[trigger] of[i]).term.formal())
@@ -2573,8 +2594,13 @@ pub(super) proof fn lemma_whole_bound(
         }
         let kept = lemma_held(w, at, of, sides, held, values);
         let v = whole_value(least, a, b);
-        assert forall|here: Scope| elsewhere(here, at) && holding(here, held, kept) implies #[trigger]
-        worth(w, body, here, v) by {
+        assert forall|here: Scope|
+            elsewhere(here, at) && holding(here, held, kept) implies #[trigger] worth(
+            w,
+            body,
+            here,
+            v,
+        ) by {
             assert(worth(w, sides[0].term, here, values[0]));
             assert(worth(w, sides[1].term, here, values[1]));
         }
@@ -2588,6 +2614,303 @@ pub(super) proof fn lemma_whole_bound(
         }
         assert(premises(w, body, held, at, kept, v));
     }
+}
+
+/// What a quotient that is open between a whole one and a real one is worth.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_open_bound(
+    first: Val,
+    other: Val,
+    sides: Seq<Val>,
+    held: Seq<(String, Term)>,
+    truncated: Term,
+    quotient: Term,
+    open: Term,
+    r: Term,
+    why: Unknown,
+)
+    requires
+        held_as(seq![first, other], sides, held),
+        bare_term(open),
+        forall|x: means::Term| #[trigger]
+            says_term(open.formal(), x) ==> (x matches means::Term::Open(of) && term_opens(
+                of,
+                why,
+                truncated.formal(),
+                quotient.formal(),
+            )),
+        forall|w: World, here: Scope, a: Value, b: Value|
+            #![trigger worth(w, sides[0].term, here, a), worth(w, sides[1].term, here, b)]
+            worth(w, sides[0].term, here, a) && worth(w, sides[1].term, here, b) && whole_one(a)
+                && whole_one(b) ==> worth(w, truncated, here, whole_value(i64::MIN as int, a, b)),
+        forall|w: World, here: Scope, a: Value, b: Value|
+            #![trigger worth(w, sides[0].term, here, a), worth(w, sides[1].term, here, b)]
+            worth(w, sides[0].term, here, a) && worth(w, sides[1].term, here, b) ==> worth(
+                w,
+                quotient,
+                here,
+                divide(one(a), one(b), Quotient::Real),
+            ),
+        plainly(open.formal()) ==> plainly(r.formal()),
+        get(open.formal(), "const"@) is None && get(open.formal(), "field"@) is None ==> get(
+            r.formal(),
+            "const"@,
+        ) is None && get(r.formal(), "field"@) is None,
+        get(open.formal(), "bool"@) is None ==> get(r.formal(), "bool"@) is None,
+        forall|w: World, at: Scope, kept: Seq<Value>, v: Value| #[trigger]
+            premises(w, open, held, at, kept, v) ==> stays_worth(w, r, at, v),
+    ensures
+        bare_term(r),
+        forall|w: World, at: Scope, a: Value, b: Value|
+            #![trigger stays_worth(w, first.term, at, a), stays_worth(w, other.term, at, b)]
+            stays_worth(w, first.term, at, a) && stays_worth(w, other.term, at, b) && plainly(
+                first.term.formal(),
+            ) && plainly(other.term.formal()) && (second(w.env, why.name()) || (whole_one(a)
+                && whole_one(b))) ==> stays_worth(w, r, at, open_value(w, why.name(), a, b)),
+{
+    assert forall|w: World, at: Scope, a: Value, b: Value|
+        stays_worth(w, first.term, at, a) && stays_worth(w, other.term, at, b) && plainly(
+            first.term.formal(),
+        ) && plainly(other.term.formal()) && (second(w.env, why.name()) || (whole_one(a)
+            && whole_one(b))) implies #[trigger] stays_worth(
+        w,
+        r,
+        at,
+        open_value(w, why.name(), a, b),
+    ) by {
+        let values = seq![a, b];
+        let of = seq![first, other];
+        assert forall|i: int| 0 <= i < of.len() implies plainly((#[trigger] of[i]).term.formal())
+            && stays_worth(w, of[i].term, at, values[i]) by {
+            if i == 0 {
+                assert(of[0] == first && values[0] == a);
+            } else {
+                assert(of[1] == other && values[1] == b);
+            }
+        }
+        let kept = lemma_held(w, at, of, sides, held, values);
+        let v = open_value(w, why.name(), a, b);
+        assert forall|here: Scope|
+            elsewhere(here, at) && holding(here, held, kept) implies #[trigger] worth(
+            w,
+            open,
+            here,
+            v,
+        ) by {
+            assert(worth(w, sides[0].term, here, values[0]));
+            assert(worth(w, sides[1].term, here, values[1]));
+            lemma_open_worth(w, open, why, truncated, quotient, here, v);
+        }
+        assert forall|k: int| 0 <= k < held.len() implies (#[trigger] held[k]).0@.len() > 0 by {
+            reveal_strlit("once");
+            let i = choose|i: int|
+                0 <= i < of.len() && held[k].0@ == once_name(i) && held[k].1.formal() == (
+                #[trigger] of[i]).term.formal();
+            assert(held[k].0@ == once_name(i));
+            assert(once_name(i).len() >= 4);
+        }
+        assert(premises(w, open, held, at, kept, v));
+    }
+}
+
+/// What a quotient is where the mapping decides: a real one, or one of whole numbers.
+pub(super) open spec fn open_value(w: World, name: Text, a: Value, b: Value) -> Value {
+    if second(w.env, name) {
+        divide(one(a), one(b), Quotient::Real)
+    } else {
+        whole_value(i64::MIN as int, a, b)
+    }
+}
+
+/// A term that is open between two is worth what the one that is taken is.
+#[verifier::spinoff_prover]
+proof fn lemma_open_worth(
+    w: World,
+    r: Term,
+    why: Unknown,
+    first: Term,
+    other: Term,
+    at: Scope,
+    v: Value,
+)
+    requires
+        forall|x: means::Term| #[trigger]
+            says_term(r.formal(), x) ==> (x matches means::Term::Open(of) && term_opens(
+                of,
+                why,
+                first.formal(),
+                other.formal(),
+            )),
+        if second(w.env, why.name()) {
+            worth(w, other, at, v)
+        } else {
+            worth(w, first, at, v)
+        },
+    ensures
+        worth(w, r, at, v),
+{
+    broadcast use lemma_open_term;
+
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+        w,
+        x,
+        at,
+        v,
+    ) by {
+        let open = x->Open_0;
+        let all = open.candidates->0;
+        reveal(gives);
+        assert forall|here: Scope| #[trigger] alike(here, at) implies (term(w, x, here) matches Ok(
+            u,
+        ) && u == v) by {
+            let nth = (w.env.opened)(why.name()).nth;
+            if second(w.env, why.name()) {
+                assert(gives(w, all[1], at, v));
+                assert(term(w, x, here) == term(w, all[1], here));
+            } else {
+                assert(gives(w, all[0], at, v));
+                assert(term(w, x, here) == term(w, all[0], here));
+            }
+        }
+    }
+}
+
+/// What the lowering does of a quotient, by its type: a real one, a whole one by the
+/// smallest number of a type, or one that the mapping decides.
+pub(super) open spec fn over_value(
+    ty: Ty,
+    left: Val,
+    right: Val,
+    w: World,
+    a: Value,
+    b: Value,
+) -> Value {
+    if ty is Double {
+        divide(one(a), one(b), Quotient::Real)
+    } else if ty is Int {
+        whole_value(-0x8000_0000int, a, b)
+    } else if ty is Long {
+        whole_value(i64::MIN as int, a, b)
+    } else if left.ty is Double || right.ty is Double {
+        divide(one(a), one(b), Quotient::Real)
+    } else if !(left.ty is Unknown) && !(right.ty is Unknown) {
+        whole_value(i64::MIN as int, a, b)
+    } else {
+        open_value(w, open_name("whole_numbers"@, Some(undecided_names(left, right))), a, b)
+    }
+}
+
+/// What the values have to be for a quotient to be of whole numbers.
+pub(super) open spec fn over_premise(
+    ty: Ty,
+    left: Val,
+    right: Val,
+    w: World,
+    a: Value,
+    b: Value,
+) -> bool {
+    if ty is Double {
+        true
+    } else if !(ty is Int) && !(ty is Long) && (left.ty is Double || right.ty is Double) {
+        true
+    } else if ty is Int || ty is Long || (!(left.ty is Unknown) && !(right.ty is Unknown)) {
+        whole_one(a) && whole_one(b)
+    } else {
+        second(w.env, open_name("whole_numbers"@, Some(undecided_names(left, right)))) || (
+        whole_one(a) && whole_one(b))
+    }
+}
+
+/// The contract of the term of a quotient.
+pub(super) open spec fn quotient_claim(left: Val, right: Val, ty: Ty, r: Val) -> bool {
+    forall|w: World, at: Scope, a: Value, b: Value|
+        #![trigger stays_worth(w, left.term, at, a), stays_worth(w, right.term, at, b)]
+        stays_worth(w, left.term, at, a) && stays_worth(w, right.term, at, b) && plainly(
+            left.term.formal(),
+        ) && plainly(right.term.formal()) && written_ints(left, right, a, b) && over_premise(
+            ty,
+            left,
+            right,
+            w,
+            a,
+            b,
+        ) ==> stays_worth(w, r.term, at, over_value(ty, left, right, w, a, b))
+}
+
+/// A real quotient is the claim.
+pub(super) proof fn lemma_claim_real(left: Val, right: Val, ty: Ty, r: Val)
+    requires
+        ty is Double || (!(ty is Int) && !(ty is Long) && (left.ty is Double
+            || right.ty is Double)),
+        forall|w: World, at: Scope, a: Value, b: Value|
+            #![trigger stays_worth(w, left.term, at, a), stays_worth(w, right.term, at, b)]
+            stays_worth(w, left.term, at, a) && stays_worth(w, right.term, at, b) ==> stays_worth(
+                w,
+                r.term,
+                at,
+                divide(one(a), one(b), Quotient::Real),
+            ),
+    ensures
+        quotient_claim(left, right, ty, r),
+{
+}
+
+/// A whole quotient is the claim.
+pub(super) proof fn lemma_claim_whole(left: Val, right: Val, ty: Ty, r: Val, least: int)
+    requires
+        !(ty is Double),
+        ty is Int || ty is Long || (!(left.ty is Double) && !(right.ty is Double) && !(
+        left.ty is Unknown) && !(right.ty is Unknown)),
+        least == if ty is Int {
+            -0x8000_0000int
+        } else {
+            i64::MIN as int
+        },
+        forall|w: World, at: Scope, a: Value, b: Value|
+            #![trigger stays_worth(w, left.term, at, a), stays_worth(w, right.term, at, b)]
+            stays_worth(w, left.term, at, a) && stays_worth(w, right.term, at, b) && plainly(
+                left.term.formal(),
+            ) && plainly(right.term.formal()) && whole_one(a) && whole_one(b) && written_ints(
+                left,
+                right,
+                a,
+                b,
+            ) ==> stays_worth(w, r.term, at, whole_value(least, a, b)),
+    ensures
+        quotient_claim(left, right, ty, r),
+{
+}
+
+/// What the term of a quotient is worth where the mapping decides whether the sides are
+/// whole numbers.
+pub(super) open spec fn open_claim(left: Val, right: Val, r: Term) -> bool {
+    forall|w: World, at: Scope, a: Value, b: Value|
+        #![trigger stays_worth(w, left.term, at, a), stays_worth(w, right.term, at, b)]
+        stays_worth(w, left.term, at, a) && stays_worth(w, right.term, at, b) && plainly(
+            left.term.formal(),
+        ) && plainly(right.term.formal()) && (second(
+            w.env,
+            open_name("whole_numbers"@, Some(undecided_names(left, right))),
+        ) || (whole_one(a) && whole_one(b))) ==> stays_worth(
+            w,
+            r,
+            at,
+            open_value(w, open_name("whole_numbers"@, Some(undecided_names(left, right))), a, b),
+        )
+}
+
+/// A quotient that the mapping decides is the claim.
+pub(super) proof fn lemma_claim_open(left: Val, right: Val, ty: Ty, r: Val)
+    requires
+        !(ty is Double),
+        !(ty is Int),
+        !(ty is Long),
+        !(left.ty is Double) && !(right.ty is Double),
+        left.ty is Unknown || right.ty is Unknown,
+        open_claim(left, right, r.term),
+    ensures
+        quotient_claim(left, right, ty, r),
+{
 }
 
 } // verus!
