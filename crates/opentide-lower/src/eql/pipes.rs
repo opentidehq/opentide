@@ -27,10 +27,16 @@ mod link;
 #[cfg(verus_keep_ghost)]
 mod model;
 #[cfg(verus_keep_ghost)]
+mod multi;
+#[cfg(verus_keep_ghost)]
 mod order;
+#[cfg(verus_keep_ghost)]
+mod rows;
 mod said;
 #[cfg(verus_keep_ghost)]
 mod segment;
+#[cfg(verus_keep_ghost)]
+mod settle;
 #[cfg(verus_keep_ghost)]
 use self::model::{applied, cut, from_latest, lemma_decided, states};
 #[cfg(verus_keep_ghost)]
