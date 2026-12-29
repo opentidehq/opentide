@@ -942,7 +942,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-partiti
 [[row]]
 of = "function"
 names = ["percentage"]
-code = "the events that pass the condition of those there are, times 100; with no event an open value"
+box = { why = "unsupported" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-percentage.html"
 
@@ -1034,7 +1034,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-sample.
 [[row]]
 of = "function"
 names = ["sankey"]
-code = "a group by the source and the target field with a count, or the aggregate of `weight`, as the columns `source`, `target` and `weight`; whether an event without one of them counts is open"
+box = { why = "unsupported" }
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-sankey.html"
 
