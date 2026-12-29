@@ -80,9 +80,12 @@
 //!   query writes it ([`comes_to`]). Measured on 9.5.6: `NOT ((TO_LOWER(s) ==
 //!   "A" OR false) AND NOT NOT TO_LOWER(s) == "A")` keeps no row without `s`,
 //!   and this file keeps it: for a null, under a `NOT`.
-//! - Two [`lone_in`]s of one value and one text in one query, one that the engine
-//!   computes and one it makes `==` of: [`open_in`] asks it one question for
-//!   both, for a letter that is not ASCII.
+//! - Two [`lone_in`]s of one value and one text in one query, both `IN` or
+//!   both `NOT IN` once `== true` and the like are taken away, one that the
+//!   engine computes and one it makes `==` of: [`open_in_of`] asks it one
+//!   question for both. For a character that is not ASCII, and, where the
+//!   casing does not leave the text as it is, for a null or a list: there the
+//!   `==` is `false` and the computed one null.
 //! - The sign of a zero: a `double` of the engine has `-0.0` beside `0.0`, and
 //!   this file one zero. `BUCKET(n, -5)` of -3 is `-0.0` and of 0 is `0.0`, two
 //!   groups of a `STATS` (`TO_STRING` gives `"-0.0"`), and `MV_UNION(0.0, -0.0)`
@@ -1262,58 +1265,134 @@ pub open spec fn tests_only(part: Expr, of: (Seq<Text>, Text), text: Text) -> bo
 }
 
 /// Whether a condition is an `IN` or a `NOT IN` of a casing that says one text
-/// twice or more: `TO_LOWER(s) IN ("k", "k")`. Alone, as a whole condition of a
-/// `WHERE` or a field of an `EVAL`, the engine computes it. Under `AND`, `OR` or
-/// `NOT`, at any depth, `BooleanSimplification.java` may take what stands around
-/// it away or not, and where an `OR` is left around it `CombineDisjunctions.java`
-/// makes `==` of it (`createEquals`), which `ReplaceStringCasingWithInsensitiveEquals.java`
-/// then rewrites: which of the two it is depends on rules this file does not
-/// follow one by one ([`open_in`]).
-pub open spec fn lone_in(of: Expr) -> bool {
+/// twice or more: `TO_LOWER(s) IN ("k", "k")`.
+pub open spec fn twice_in(of: Expr) -> bool {
     of.says matches Says::In(x, _, values) && is_casing(*x) && values@.len() > 1 && text_literal(
         values@[0],
     ) is Some && forall|k: int|
         0 <= k < values@.len() ==> text_literal(#[trigger] values@[k]) == text_literal(values@[0])
 }
 
-/// A [`lone_in`] under `AND`, `OR` or `NOT`. Both of its readings are allowed:
-/// the `IN` computed, or the `==` that ignores the case of ASCII. Where they give
-/// the same, this is it; where they may not, the engine is asked, by the value
-/// the casing is of and the text. They may not for a letter that is not ASCII in
-/// the value or the text (the Kelvin sign is `k` to `TO_LOWER` and no `k` to
-/// `==`), for a value that is no text, and, where the casing does not leave the
-/// text as it is, for a null or a list: the `==` is then `false` and the `IN`
-/// null. Measured on 9.5.6: `TO_LOWER(s) IN ("k", "k") AND (TO_LOWER(s) IN ("k",
-/// "k") OR c == 1)` keeps the Kelvin sign and `c == 9 OR (TO_LOWER(s) IN ("k",
-/// "k") AND true)` does not, `TO_UPPER(s) IN ("k", "k") OR c == 9` is false
-/// without `s` (cases).
+/// Whether a condition is a [`twice_in`], or one compared with `true` or `false`
+/// by `==` or `!=`, on either side: `BooleanFunctionEqualsElimination.java`
+/// makes the `IN` of `x == true` and `x != false`, and its `NOT` of `x == false`
+/// and `x != true`, after `LiteralsOnTheRight.java`. Alone, as a whole condition
+/// of a `WHERE` or a field of an `EVAL`, the engine computes it. Under `AND`,
+/// `OR` or `NOT`, at any depth, `BooleanSimplification.java` may take what
+/// stands around it away or not, and where an `OR` is left around an `IN`
+/// `CombineDisjunctions.java` makes `==` of it (`createEquals`), which
+/// `ReplaceStringCasingWithInsensitiveEquals.java` then rewrites: which of the
+/// two it is depends on rules this file does not follow one by one
+/// ([`open_in`]). Measured on 9.5.6: `c == 9 OR ((TO_LOWER(s) IN ("k", "k")) ==
+/// true)` leaves the Kelvin sign out and `(TO_LOWER(s) IN ("k", "k")) == true`
+/// keeps it (cases).
+pub open spec fn lone_in(of: Expr) -> bool {
+    twice_in(of) || match of.says {
+        Says::Compare(op, left, right) => (op is Eq || op is Ne) && ((twice_in(*left)
+            && right.says is Bool) || (twice_in(*right) && left.says is Bool)),
+        _ => false,
+    }
+}
+
+/// Whether a text has a character that is not ASCII. The `==` that ignores case
+/// folds ASCII alone, and `TO_LOWER` and `TO_UPPER` fold every cased character,
+/// also those that are no letter: Ⓐ is ⓐ to `TO_LOWER` and not to `==`
+/// (cases).
+pub open spec fn beyond_ascii(s: Text) -> bool {
+    exists|i: int| 0 <= i < s.len() && (#[trigger] s[i]) as u32 > 127
+}
+
+/// A [`twice_in`] of the casing `x` and the `values`, `NOT IN` where `is_not`,
+/// under `AND`, `OR` or `NOT`. Both of its readings are allowed: the `IN`
+/// computed, or the `==` that ignores the case of ASCII (for a `NOT IN`, `NOT`
+/// of it). Where they give the same, this is it. Where they may not, the engine
+/// is asked, by the value the casing is of and the text, a question of its own
+/// for `IN` and for `NOT IN`:
+/// - for a character that is not ASCII in the value or the text
+///   ([`beyond_ascii`]): the Kelvin sign is `k` to `TO_LOWER` and no `k` to
+///   `==`;
+/// - for a value that is no text;
+/// - where the casing does not leave the text as it is, for a null or a list:
+///   the `==` is then `false` (`ReplaceStringCasingWithInsensitiveEquals.java`
+///   makes `false` of it, and `IS NOT NULL` of its `NOT`) and the `IN` null. So
+///   both an `IN` and a `NOT IN` are `false` or null there, as the answer is
+///   null or not.
+///
+/// Measured on 9.5.6: `TO_LOWER(s) IN ("k", "k") AND (TO_LOWER(s) IN ("k", "k")
+/// OR c == 1)` keeps the Kelvin sign and `c == 9 OR (TO_LOWER(s) IN ("k", "k")
+/// AND true)` does not; `TO_LOWER(s) IN ("ⓐ", "ⓐ") AND true` keeps Ⓐ and `…
+/// OR c == 9` does not; without `s`, `TO_UPPER(s) IN ("k", "k") OR c == 9` is
+/// false and `TO_UPPER(s) NOT IN ("k", "k") OR c == 9` null (cases).
+pub open spec fn open_in_of(q: Asked, x: Expr, is_not: bool, values: Seq<Expr>) -> Truth
+    decreases x, 5nat, 0nat,
+{
+    let text = text_literal(values[0])->0;
+    let v = one(uncased(q, x));
+    let asked = as_truth(
+        boxed(
+            q,
+            if is_not {
+                "NOT IN in any case"@
+            } else {
+                "IN in any case"@
+            },
+            seq![v, Value::Str(text)],
+        ),
+    );
+    if !unchanged(q, x, text) {
+        match v {
+            Value::Str(_) => negate_if(is_not, Truth::False),
+            _ => match asked {
+                Truth::Unknown => Truth::Unknown,
+                _ => Truth::False,
+            },
+        }
+    } else {
+        match v {
+            Value::Missing | Value::List(_) => Truth::Unknown,
+            Value::Str(w) => if beyond_ascii(w) || beyond_ascii(text) {
+                asked
+            } else {
+                negate_if(is_not, said(fold(Case::Ascii, w) == fold(Case::Ascii, text)))
+            },
+            _ => asked,
+        }
+    }
+}
+
+/// A [`lone_in`] under `AND`, `OR` or `NOT` ([`open_in_of`]): one compared with
+/// `true` or `false` is the `IN` or its `NOT`, as
+/// `BooleanFunctionEqualsElimination.java` writes it.
 pub open spec fn open_in(q: Asked, of: Expr) -> Truth
     decreases of, 0nat, 0nat,
 {
     match of.says {
-        Says::In(x, is_not, values) => if lone_in(of) {
-            let text = text_literal(values@[0])->0;
-            let v = one(uncased(q, *x));
-            let asked = as_truth(boxed(q, "IN in any case"@, seq![v, Value::Str(text)]));
-            negate_if(
-                is_not,
-                if !unchanged(q, *x, text) {
-                    match v {
-                        Value::Str(_) => Truth::False,
-                        _ => asked,
-                    }
-                } else {
-                    match v {
-                        Value::Missing | Value::List(_) => Truth::Unknown,
-                        Value::Str(w) => if foreign(w) || foreign(text) {
-                            asked
-                        } else {
-                            said(fold(Case::Ascii, w) == fold(Case::Ascii, text))
-                        },
-                        _ => asked,
-                    }
-                },
-            )
+        Says::In(x, is_not, values) => if twice_in(of) {
+            open_in_of(q, *x, is_not, values@)
+        } else {
+            Truth::Unknown
+        },
+        Says::Compare(op, left, right) => if (op is Eq || op is Ne) && twice_in(*left)
+            && right.says is Bool {
+            match (left.says, right.says) {
+                (Says::In(x, is_not, values), Says::Bool(b)) => open_in_of(
+                    q,
+                    *x,
+                    is_not != ((op is Eq) != b),
+                    values@,
+                ),
+                _ => Truth::Unknown,
+            }
+        } else if (op is Eq || op is Ne) && twice_in(*right) && left.says is Bool {
+            match (right.says, left.says) {
+                (Says::In(x, is_not, values), Says::Bool(b)) => open_in_of(
+                    q,
+                    *x,
+                    is_not != ((op is Eq) != b),
+                    values@,
+                ),
+                _ => Truth::Unknown,
+            }
         } else {
             Truth::Unknown
         },
