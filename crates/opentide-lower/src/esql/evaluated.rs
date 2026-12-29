@@ -68,6 +68,10 @@ impl Lower<'_> {
                         chained(may, h.t, fields@, flags, fields@.len() as nat),
                     ),
     )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "most of them are its proof")
+    )]
     pub(super) fn eval(
         &mut self,
         plan: Plan,
