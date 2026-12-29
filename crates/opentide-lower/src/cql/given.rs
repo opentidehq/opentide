@@ -14,9 +14,8 @@ use vstd::prelude::*;
 use super::meaning::values::{all_items, listed_fields};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
-    self, Asked, args_of, argument, field, field_named, field_of, literal, other, unticked,
+    self, Asked, args_of, argument, field, field_named, field_of, literal, other, ticked,
 };
-use super::patterns::text_of;
 
 /// What an argument names a field by.
 #[verus_verify]
@@ -115,18 +114,12 @@ spec fn not_hedged(of: Arg) -> bool {
 
 } // verus!
 
-/// A field's name without the backticks around it.
-#[verus_spec(r => ensures r@ == unticked(name@))]
-fn without_ticks(name: &str) -> String {
+/// Whether a name has a backtick at each end, and something between: no field's.
+#[verus_spec(r => ensures r == ticked(name@))]
+pub(super) fn is_ticked(name: &str) -> bool {
     let letters = characters(name);
     let many = letters.len();
-    if many >= 2 && letters[0] == '`' && letters[many - 1] == '`' {
-        text_of(&letters, 1, many - 1)
-    } else {
-        let r = text_of(&letters, 0, many);
-        proof! { assert(name@.subrange(0, many as int) =~= name@); }
-        r
-    }
+    many >= 2 && letters[0] == '`' && letters[many - 1] == '`'
 }
 
 /// The field that an argument names: a literal's text, or a parameter's default.
@@ -144,12 +137,24 @@ pub(super) fn field_in(arg: &Arg) -> Named {
     };
     if let Some(parameter) = parameter {
         return match &parameter.default {
-            Some(of) => Named::Default(without_ticks(of)),
+            Some(of) => {
+                if is_ticked(of) {
+                    Named::Nothing
+                } else {
+                    Named::Default(of.clone())
+                }
+            }
             None => Named::Nothing,
         };
     }
     match arg.literal() {
-        Some(written) => Named::Field(without_ticks(&written)),
+        Some(written) => {
+            if is_ticked(&written) {
+                Named::Nothing
+            } else {
+                Named::Field(written)
+            }
+        }
         None => Named::Nothing,
     }
 }
@@ -275,4 +280,23 @@ pub(super) fn places(call: &Call, name: &str) -> Vec<ByteSpan> {
         i += 1;
     }
     places
+}
+
+/// Whether an argument that names a field does it in backticks, as its text or as
+/// the default of a parameter. Backticks quote a name only in an array's name
+/// (syntax-array), so no page says what such a field is: the vendor's.
+// unproved(pending #5245): `field_in` proves the reading of these names; this asks the same
+// of a call that part 7 proves
+pub(super) fn in_backticks(arg: &Arg) -> bool {
+    let default = match &arg.is {
+        Given::Expr(expr) => match &expr.is {
+            Kind::Parameter(parameter) => Some(&parameter.default),
+            _ => None,
+        },
+        _ => None,
+    };
+    match default {
+        Some(default) => default.as_deref().is_some_and(is_ticked),
+        None => arg.literal().is_some_and(|name| is_ticked(&name)),
+    }
 }
