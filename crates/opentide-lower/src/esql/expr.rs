@@ -7,9 +7,13 @@ use opentide_esql::Catalog;
 use opentide_esql::reading::{Expr, Says, Sign};
 use opentide_mir::Kind as Is;
 #[cfg(verus_keep_ghost)]
+use opentide_mir::json;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
@@ -21,6 +25,11 @@ use opentide_semantics::value::{Text, Value, column, listed, one};
 use vstd::prelude::*;
 
 use super::arithmetic::negated_number;
+#[cfg(verus_keep_ghost)]
+use super::array_proof::{
+    agrees_array, array_item, item_read, item_type, item_value, lemma_array, lemma_array_alone,
+    lemma_array_item, lemma_array_refused, list_items,
+};
 #[cfg(verus_keep_ghost)]
 use super::expr_proof::{
     lemma_bare_plain, lemma_beside_aggregates, lemma_condition_value, lemma_constant_truth,
@@ -39,6 +48,7 @@ use super::fits::{
 use super::lists_proof::lemma_above_none;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
+use super::lists::same_type;
 use super::same::same;
 #[cfg(verus_keep_ghost)]
 use super::texts_proof::lemma_choose_one;
@@ -825,49 +835,112 @@ impl Lower<'_> {
         }
     }
 
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    /// A list the query writes out, `[1, -2]`: a constant of its items. The
+    /// grammar takes numbers, truth values or texts in one, and no other part
+    /// ([`agrees_array`]); a list that has another is asked of the engine.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
+        requires
+            expr.says is List,
+            list_items(*expr) == parts@,
         ensures
-            keeps(*old(self), *final(self)),
+            gives_expr(*self, r, *expr, stands),
+            bare(*self, r, *expr, stands),
     )]
-    fn array(&mut self, expr: &Expr, parts: &[(bool, Expr)], stands: Stands) -> Val {
-        let (mut items, mut ty) = (Vec::new(), Ty::Unknown);
+    fn array(&self, expr: &Expr, parts: &[(bool, Expr)], stands: Stands) -> Val {
+        // A list of one is that value where it is read as a condition
+        // (`WHERE [true]`), so a list of one truth value is that truth value.
+        if parts.len() == 1 && !parts[0].0 {
+            if let Says::Bool(of) = &parts[0].1.says {
+                let r = constant(Constant::Bool(*of), Ty::Bool);
+                proof! { lemma_array_alone(*self, r, *expr, stands); }
+                return r;
+            }
+        }
+        let mut items: Vec<Json> = Vec::with_capacity(parts.len());
+        let mut ty = Ty::Unknown;
         let mut i = 0;
+        #[cfg_attr(
+            verus_keep_ghost,
+            verus_spec(
+                invariant
+                    i <= parts@.len(),
+                    items@.len() == i,
+                    list_items(*expr) == parts@,
+                    expr.says is List,
+                    forall|k: int|
+                        0 <= k < i ==> array_item(#[trigger] parts@[k])
+                            && formal::value_of(json(items@[k])) == item_value(parts@[k]),
+                    agrees_array(cols_of(self.env), *expr) ==> ty == if i == 0 {
+                        Ty::Unknown
+                    } else {
+                        item_type(parts@[0])
+                    },
+                decreases parts@.len() - i,
+            )
+        )]
         while i < parts.len() {
-            let (minus, part) = &parts[i];
-            let of = match &part.says {
-                Says::Number(written) if *minus => number(&negated_number(written)),
-                Says::Number(written) => number(written),
-                _ => {
-                    let of = self.value(part, stands);
-                    match of.term.as_constant() {
-                        Some((json, None)) => Some((Constant::Json(copy(json)), of.ty)),
-                        _ => None,
+            let minus = parts[i].0;
+            let part = &parts[i].1;
+            let read = match &part.says {
+                Says::Number(written) => {
+                    if minus {
+                        let negative = negated_number(written);
+                        number(negative.as_str())
+                    } else {
+                        number(written)
                     }
                 }
+                Says::Bool(of) if !minus => Some((Constant::Bool(*of), Ty::Bool)),
+                Says::Text(Some(of)) if !minus => Some((Constant::Text(of.clone()), Ty::Text)),
+                _ => None,
             };
-            let Some((of, of_ty)) = of else {
+            proof_decl! { let ghost taken = read; }
+            proof! { assert(item_read(parts@[i as int], taken)); }
+            let Some((of, of_ty)) = read else {
+                let r = self.opaque(expr);
+                proof! {
+                    lemma_array_refused(cols_of(self.env), *expr, parts@, i as int);
+                    lemma_opaque(*self, r, *expr, stands);
+                    lemma_bare_plain(*self, r, *expr, stands);
+                }
+                return r;
+            };
+            let term = Term::constant(of);
+            let Some((inner, _)) = term.as_constant() else {
+                proof! { assert(false); }
                 return self.opaque(expr);
             };
-            let of = Term::constant(of);
-            let Some((json, _)) = of.as_constant() else {
-                return self.opaque(expr);
-            };
-            items.push(copy(json));
-            ty = if matches!(ty, Ty::Unknown) {
+            let one = copy(inner);
+            proof! { lemma_array_item(parts@[i as int], taken, json(one)); }
+            items.push(one);
+            ty = if i == 0 {
                 of_ty
+            } else if same_type(ty, of_ty) {
+                ty
             } else {
                 ty.with(of_ty)
             };
+            proof! {
+                if agrees_array(cols_of(self.env), *expr) {
+                    let all = list_items(*expr);
+                    assert(all == parts@);
+                    assert(all[i as int] == parts@[i as int]);
+                    assert(item_type(all[i as int]) == item_type(all[0]));
+                }
+            }
             i += 1;
         }
-        let ty = type_of_items(&items, ty);
-        Val {
-            term: Term::constant(Constant::Json(list(items))),
+        proof_decl! { let ghost kept = items@; }
+        let all = list(items);
+        proof_decl! { let ghost made = Constant::Json(all); }
+        let r = Val {
+            term: Term::constant(Constant::Json(all)),
             ty,
             one: false,
-        }
+        };
+        proof! { lemma_array(*self, r, *expr, parts@, kept, made, stands); }
+        r
     }
 
     /// The nanoseconds of a span a query writes, where it always has as many.
@@ -1172,20 +1245,6 @@ fn named(env: &Env, name: &str) -> Val {
         }
     }
     r
-}
-
-/// The type of a list's elements: that of a text or a truth value where the
-/// first is one.
-// unproved(pending #5242)
-fn type_of_items(items: &[Json], ty: Ty) -> Ty {
-    if items.is_empty() {
-        return ty;
-    }
-    match &items[0].kind {
-        Is::Str(_) => Ty::Text,
-        Is::Bool(_) => Ty::Bool,
-        _ => ty,
-    }
 }
 
 #[cfg(test)]

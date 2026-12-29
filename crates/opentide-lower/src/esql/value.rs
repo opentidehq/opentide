@@ -305,7 +305,7 @@ pub fn stored(name: &str) -> String {
 #[verus_spec(r =>
     ensures
         match r {
-            Some((of, ty)) => number_says(raw@, of, ty),
+            Some((of, ty)) => number_says(raw@, of, ty) && !refused(raw@),
             None => refused(raw@) && !(formal_read(raw@) matches Some(Value::Int(_))),
         },
 )]

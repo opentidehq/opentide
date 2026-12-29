@@ -64,6 +64,7 @@ use opentide_semantics::value::{Text, Value, column, key, listed, one};
 use opentide_semantics::words::{Case, DateCount, DateUnit, Dialect};
 use vstd::prelude::*;
 
+use super::array_proof::agrees_array;
 use super::cased_proof::{agrees_cased, casing_of};
 use super::compared_proof::plain_address;
 use super::expr;
@@ -814,7 +815,6 @@ pub(super) open spec fn agrees_compared_casing(
 /// - `LIKE` and `RLIKE`: `like` is not proved.
 /// - `:`: `matches` is not proved.
 /// - `IN`, with values, a query or tuples: `one_of` is not proved.
-/// - A list: `array` is not proved.
 /// - A cast: it is lowered by `function`. One to a name that is no type is left
 ///   out already ([`agrees_cast`]).
 /// - A chain of operators: `computed` is not proved.
@@ -827,7 +827,6 @@ pub(super) open spec fn waits(of: Expr) -> bool {
         Says::Like(_) => true,
         Says::Match(..) => true,
         Says::In(..) | Says::InQuery(..) | Says::InTuples(..) => true,
-        Says::List(_) => true,
         Says::Cast(..) => true,
         Says::Chain(..) => true,
         Says::Minus(x) => !(x.says matches Says::Number(s) && !refused(seq!['-'] + s@)),
@@ -1624,11 +1623,13 @@ pub(super) open spec fn agrees_left(q: Asked, choosing: bool, of: Expr) -> bool 
 ///   Of a list of one value the lowering says that it is one value and gives a
 ///   list: `EVAL a = MV_SORT(@timestamp)`.
 /// - `GREATEST` and `LEAST` take arguments of one type, which Elasticsearch
-///   refuses to do without: `EVAL a = GREATEST(1, x)`. The lowering types two
-///   texts or two booleans as whole numbers, so those are left out with the
-///   mixed ones: `EVAL a = GREATEST("a", "b")`.
+///   refuses to do without: `EVAL a = GREATEST(1, x)` ("second argument of
+///   [GREATEST(1, x)] must be [integer]", measured on 9.5.6), also of `1` and
+///   `1.0`.
+/// - A list the query writes out: [`agrees_array`].
 pub(super) open spec fn agrees_list_types(cols: meaning::Columns, of: Expr) -> bool {
-    of.says matches Says::Call(c) ==> {
+    &&& agrees_array(cols, of)
+    &&& of.says matches Says::Call(c) ==> {
         &&& c.name@ == "mv_union"@ ==> {
             &&& c.args@.len() == 2
             &&& !written_only(c.args@[0]) && !written_only(c.args@[1])
@@ -1649,10 +1650,6 @@ pub(super) open spec fn agrees_list_types(cols: meaning::Columns, of: Expr) -> b
                     #[trigger] c.args@[i],
                 ) is Null) && !(meaning::type_of(cols, #[trigger] c.args@[j]) is Null)
                     ==> meaning::type_of(cols, c.args@[i]) == meaning::type_of(cols, c.args@[j])
-            &&& forall|i: int|
-                0 <= i < c.args@.len() ==> of_one_type(
-                    meaning::type_of(cols, #[trigger] c.args@[i]),
-                )
         }
         &&& c.name@ == "mv_sort"@ && 1 <= c.args@.len() <= 2 ==> {
             &&& !written_only(c.args@[0])
@@ -1675,12 +1672,6 @@ pub(super) open spec fn agrees_list_functions(q: Asked, c: Call) -> bool {
     )
     &&& c.name@ == "mv_sort"@ && 1 <= c.args@.len() <= 2 ==> agrees_sort(q, c)
     &&& c.name@ == "greatest"@ || c.name@ == "least"@ ==> agrees_furthest(q, c)
-}
-
-/// A type that the lowering keeps where two of it stand together.
-pub(super) open spec fn of_one_type(t: Ty) -> bool {
-    !(t is Bool) && !(t is Text) && !(t is Ip) && !(t is Version) && !(t is Other) && !(t is Vector)
-        && !(t is Summary)
 }
 
 /// An argument of addresses or versions.
