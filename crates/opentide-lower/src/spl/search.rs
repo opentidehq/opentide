@@ -23,13 +23,13 @@ use super::stages::MOST_OF_A_SUBSEARCH;
 use super::table::{Kind, Table, own, whole};
 #[cfg(verus_keep_ghost)]
 use super::windowed::{
-    lemma_inside_group, lemma_inside_leaf, lemma_inside_more, noted, reader_marks, is_marker, is_sep, keeps, lemma_last_piece, lemma_piece, on_row, plain_field, plain_fields,
+    args_of, lemma_inside_group, lemma_inside_leaf, lemma_inside_more, noted, reader_marks, is_marker, is_sep, keeps, lemma_last_piece, lemma_piece, on_row, plain_field, plain_fields,
     returns_fields_of, row_holds, rows_read,
 };
 use super::time::{between, characters};
 #[cfg(verus_keep_ghost)]
 use super::times::{
-    asked_time, asked_word, is_start, is_text, lemma_asked_word, lemma_dressed_worth,
+    asked_time, asked_word, held_args, is_valued, lemma_asked_args, lemma_dressed_worth,
 };
 #[cfg(verus_keep_ghost)]
 use super::words::within;
@@ -61,6 +61,8 @@ use opentide_semantics::meaning::{World, table as plan_table};
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
+#[cfg(verus_keep_ghost)]
+use crate::told::answer;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Value as Held;
 use vstd::prelude::*;
@@ -215,7 +217,11 @@ impl Lowering<'_> {
                 terms::end_of(on, of.word@, of.value@),
             ) by {
                 if moved is None {
-                    assert(worth(w, bare, sc, asked_word(w, of.word@, of.value@)));
+                    assert(worth(w, bare, sc, asked_word(w, of.word@, of.value@))) by {
+                        let by = seq![of];
+                        assert(held_args(args_of(by, Seq::<String>::empty()), w.run.now)
+                            =~= seq![Held::Str(of.value@), Held::Time(w.run.now)]);
+                    }
                 }
                 lemma_dressed_worth(w, r, bare, sc, terms::end_of(on, of.word@, of.value@));
             }
@@ -225,17 +231,15 @@ impl Lowering<'_> {
 
     /// An end of the window that is Splunk's to say, by the terms that set it and what sets it
     /// from within the condition. It is where those terms are, so that a nested search is kept.
+    /// Splunk is asked each of them as it is written, and the start of the run.
     #[verus_spec(r =>
         ensures
-            by@.len() == 1 && by@[0].word@ == name@ && inside@.len() == 0 ==> forall|
-                w: World,
-                sc: Scope,
-            |
+            forall|w: World, sc: Scope|
                 admits(w.module, w.env) ==> #[trigger] worth(
                     w,
                     r,
                     sc,
-                    asked_word(w, name@, by@[0].value@),
+                    answer(w.env, name@, held_args(args_of(by@, inside@), w.run.now)),
                 ),
     )]
     pub(super) fn unsaid(name: &str, by: &[&When], inside: &[String]) -> Term {
@@ -245,7 +249,7 @@ impl Lowering<'_> {
             invariant
                 i <= by@.len(),
                 args@.len() == i,
-                i > 0 && by@[0].word@ == name@ ==> is_text(args@[0], by@[0].value@),
+                forall|k: int| 0 <= k < i ==> is_valued(args@[k], (#[trigger] by@[k]).value@),
             decreases by@.len() - i,
         ))]
         while i < by.len() {
@@ -263,7 +267,9 @@ impl Lowering<'_> {
             invariant
                 j <= inside@.len(),
                 args@.len() == by@.len() + j,
-                by@.len() > 0 && by@[0].word@ == name@ ==> is_text(args@[0], by@[0].value@),
+                forall|k: int| 0 <= k < by@.len() ==> is_valued(args@[k], (#[trigger] by@[k]).value@),
+                forall|k: int|
+                    0 <= k < j ==> is_valued(args@[by@.len() + k], (#[trigger] inside@[k])@),
             decreases inside@.len() - j,
         ))]
         while j < inside.len() {
@@ -279,15 +285,25 @@ impl Lowering<'_> {
         proof_decl! { let ghost made = of; }
         let of = Term::boxed(of);
         proof! {
-            if by@.len() == 1 && by@[0].word@ == name@ && inside@.len() == 0 {
-                assert forall|w: World, sc: Scope| admits(w.module, w.env) implies #[trigger] worth(
-                    w,
-                    of,
-                    sc,
-                    asked_word(w, name@, by@[0].value@),
+            assert forall|w: World, sc: Scope| admits(w.module, w.env) implies #[trigger] worth(
+                w,
+                of,
+                sc,
+                answer(w.env, name@, held_args(args_of(by@, inside@), w.run.now)),
+            ) by {
+                let values = args_of(by@, inside@);
+                assert(made.args@.len() == values.len() + 1);
+                assert forall|k: int| 0 <= k < values.len() implies is_valued(
+                    made.args@[k],
+                    #[trigger] values[k],
                 ) by {
-                    lemma_asked_word(w, of, made, sc, name@, by@[0].value@);
+                    if k < by@.len() {
+                        assert(values[k] == by@[k].value@);
+                    } else {
+                        assert(values[k] == inside@[k - by@.len()]@);
+                    }
                 }
+                lemma_asked_args(w, of, made, sc, values);
             }
         }
         if by.is_empty() {
@@ -301,17 +317,15 @@ impl Lowering<'_> {
         proof_decl! { let ghost bare = of; }
         let r = of.at(span, &first.at.via);
         proof! {
-            if by@.len() == 1 && by@[0].word@ == name@ && inside@.len() == 0 {
-                assert forall|w: World, sc: Scope| admits(w.module, w.env) implies #[trigger] worth(
-                    w,
-                    r,
-                    sc,
-                    asked_word(w, name@, by@[0].value@),
-                ) by {
-                    let v = asked_word(w, name@, by@[0].value@);
-                    assert(worth(w, bare, sc, v));
-                    lemma_dressed_worth(w, r, bare, sc, v);
-                }
+            assert forall|w: World, sc: Scope| admits(w.module, w.env) implies #[trigger] worth(
+                w,
+                r,
+                sc,
+                answer(w.env, name@, held_args(args_of(by@, inside@), w.run.now)),
+            ) by {
+                let v = answer(w.env, name@, held_args(args_of(by@, inside@), w.run.now));
+                assert(worth(w, bare, sc, v));
+                lemma_dressed_worth(w, r, bare, sc, v);
             }
         }
         r

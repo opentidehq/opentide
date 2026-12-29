@@ -13,7 +13,14 @@ use super::Lowering;
 use super::asked::{asked_holds, heard_asked};
 use super::held::{asked_of, laid_out};
 use super::meaning::{On, terms};
-use super::plain::{Asked, Asks, Pipeline};
+use super::plain::{Asked, Asks, Pipeline, Search, When};
+use super::times::{
+    held_args, lemma_leading, lemma_leading_is, lemma_more_digits, lemma_one_digit, reachable,
+};
+use super::asked::lemma_smaller;
+use opentide_semantics::text::{digits_value, leading};
+use opentide_semantics::value::{Order, texts};
+use vstd::std_specs::char::is_ascii_digit;
 use super::table::Table;
 use crate::told::kept;
 use opentide_semantics::env::{Fate, Scope, Stop, Table as Rows};
@@ -253,6 +260,285 @@ pub(in crate::spl) proof fn lemma_last_piece(s: Text, start: int)
     }
     lemma_first_sep(t, t.len() as int);
     assert(t =~= s.subrange(start, s.len() as int));
+}
+
+// ---- `0`, which is no time
+/// Digits that are all `0` write 0.
+proof fn lemma_zero_value(v: Text, n: int)
+    requires
+        0 <= n <= v.len(),
+        forall|k: int| 0 <= k < n ==> v[k] == '0',
+    ensures
+        digits_value(v.take(n)) == 0,
+    decreases n,
+{
+    if n > 0 {
+        lemma_zero_value(v, n - 1);
+        assert(is_ascii_digit(v[n - 1]));
+        lemma_one_digit(v, n - 1);
+    } else {
+        assert(v.take(0) =~= Seq::<char>::empty());
+    }
+}
+
+/// Some `0` alone is the start of time.
+pub(in crate::spl) proof fn lemma_zeros(v: Text)
+    requires
+        v.len() > 0,
+        forall|k: int| 0 <= k < v.len() ==> v[k] == '0',
+    ensures
+        terms::all_time(v),
+{
+    assert forall|k: int| 0 <= k < v.len() implies is_ascii_digit(#[trigger] v[k]) by {}
+    lemma_leading_is(v, v.len() as int);
+    lemma_zero_value(v, v.len() as int);
+    assert(v.take(v.len() as int) =~= v);
+}
+
+/// Where a character is not `0`, the text is no `0` alone.
+pub(in crate::spl) proof fn lemma_not_zero(v: Text, i: int)
+    requires
+        0 <= i < v.len(),
+        v[i] != '0',
+    ensures
+        !terms::all_time(v),
+{
+    lemma_leading(v);
+    if v.len() > 0 && leading(v) == v.len() {
+        assert(is_ascii_digit(v[i]));
+        lemma_one_digit(v, i);
+        lemma_more_digits(v, i + 1, v.len() as int);
+        assert(v.take(v.len() as int) =~= v);
+    }
+}
+
+// ---- The order of texts
+/// A text that is not empty is its first character and the rest.
+pub(in crate::spl) proof fn lemma_texts_head(a: Text, b: Text)
+    requires
+        a.len() > 0,
+        b.len() > 0,
+    ensures
+        texts(a, b) == opentide_semantics::value::then(
+            opentide_semantics::value::numbers(a[0] as int, b[0] as int),
+            texts(a.skip(1), b.skip(1)),
+        ),
+{
+}
+
+/// Where one of two texts has no more, the shorter is before.
+pub(in crate::spl) proof fn lemma_texts_end(a: Text, b: Text)
+    requires
+        a.len() == 0 || b.len() == 0,
+    ensures
+        texts(a, b) == opentide_semantics::value::numbers(a.len() as int, b.len() as int),
+{
+}
+
+// ---- The values that a box of the window is asked
+/// What a box of the window is asked of the terms written and those within the condition.
+pub(in crate::spl) open spec fn args_of(by: Seq<&When>, inside: Seq<String>) -> Seq<Text> {
+    by.map_values(|t: &When| t.value@) + inside.map_values(|s: String| s@)
+}
+
+/// What the terms that stand inside the condition of a search set of the window, as the texts
+/// they are written as.
+pub(in crate::spl) open spec fn inside_values(of: Search) -> Seq<Held> {
+    match of.terms {
+        Some(terms) => terms::inside_setters(terms),
+        None => Seq::empty(),
+    }
+}
+
+/// The texts of some terms, as values.
+pub(in crate::spl) open spec fn inside_held(inside: Seq<String>) -> Seq<Held> {
+    inside.map_values(|s: String| Held::Str(s@))
+}
+
+/// The values of some terms of the window.
+pub(in crate::spl) open spec fn by_held(by: Seq<&When>) -> Seq<Held> {
+    by.map_values(|t: &When| Held::Str(t.value@))
+}
+
+/// What a box of the window is given is the values of what is written, those within the
+/// condition and the start of the run.
+pub(in crate::spl) proof fn lemma_args_held(by: Seq<&When>, inside: Seq<String>, now: int)
+    ensures
+        held_args(args_of(by, inside), now) =~= (by_held(by) + inside_held(inside)).push(
+            Held::Time(now),
+        ),
+{
+    let values = args_of(by, inside);
+    let held = held_args(values, now);
+    let other = (by_held(by) + inside_held(inside)).push(Held::Time(now));
+    assert(held.len() == other.len());
+    assert forall|i: int| 0 <= i < held.len() implies held[i] == other[i] by {
+        if i < by.len() {
+            assert(values[i] == by[i].value@);
+        } else if i < values.len() {
+            assert(values[i] == inside[i - by.len()]@);
+        }
+    }
+}
+
+/// What the lowering asks of a time that a search writes: it starts at a whole second, the
+/// user's time zone is known as the meaning has it, and each value is one that it reads.
+pub(in crate::spl) open spec fn window_asked(
+    me: Lowering,
+    on: On,
+    w: World,
+    of: Search,
+) -> bool {
+    &&& me.timely(on, w)
+    &&& terms::whole_run(on)
+    &&& forall|i: int|
+        0 <= i < of.times@.len() ==> reachable(on, (#[trigger] of.times@[i]).value@)
+}
+
+// ---- What sets the window from within a condition
+/// Whether a term sets the window is whether the texts it sets are none.
+pub(in crate::spl) proof fn lemma_somewhere(of: Asked, so: spec_fn(Asked) -> bool)
+    requires
+        forall|p: Asked| #[trigger] so(p) == terms::sets_window(p),
+    ensures
+        terms::somewhere(of, so) == (terms::inside_setters(of).len() > 0),
+    decreases of, terms::count_inside(of) + 1,
+{
+    match of.asks {
+        Asks::All(parts) => {
+            lemma_group_len(of, so, parts@.len() as int);
+            lemma_inside_group(of);
+        },
+        Asks::Any(parts) => {
+            lemma_group_len(of, so, parts@.len() as int);
+            lemma_inside_group(of);
+        },
+        Asks::Not(part) => {
+            lemma_group_len(of, so, 1);
+            lemma_inside_group(of);
+        },
+        _ => {
+            lemma_inside_leaf(of);
+        },
+    }
+}
+
+/// The same of the first terms of a group.
+proof fn lemma_group_len(of: Asked, so: spec_fn(Asked) -> bool, n: int)
+    requires
+        of.asks is All || of.asks is Any || of.asks is Not,
+        0 <= n <= terms::count_inside(of),
+        forall|p: Asked| #[trigger] so(p) == terms::sets_window(p),
+    ensures
+        (terms::inside_first(of, n).len() > 0) == (match of.asks {
+            Asks::All(parts) => exists|i: int|
+                0 <= i < n && terms::somewhere(#[trigger] parts@[i], so),
+            Asks::Any(parts) => exists|i: int|
+                0 <= i < n && terms::somewhere(#[trigger] parts@[i], so),
+            Asks::Not(part) => n >= 1 && terms::somewhere(*part, so),
+            _ => false,
+        }),
+    decreases of, n,
+{
+    if n > 0 {
+        lemma_group_len(of, so, n - 1);
+        lemma_inside_more(of, n);
+        match of.asks {
+            Asks::All(parts) => {
+                lemma_smaller(of, n - 1);
+                lemma_somewhere(parts@[n - 1], so);
+            },
+            Asks::Any(parts) => {
+                lemma_smaller(of, n - 1);
+                lemma_somewhere(parts@[n - 1], so);
+            },
+            Asks::Not(part) => {
+                lemma_somewhere(*part, so);
+            },
+            _ => {},
+        }
+    } else {
+        assert(terms::inside_first(of, 0) =~= Seq::<Held>::empty());
+    }
+}
+
+/// Where no end is Splunk's to say, the start is what the written `earliest` counts as.
+pub(in crate::spl) proof fn lemma_from_is(on: On, of: Search, last: bool)
+    requires
+        !terms::window_replaced(of),
+        !terms::tstats_unmeasured(of, last),
+    ensures
+        terms::window_from(on, of, last) == match terms::counting(
+            of.times@,
+            "earliest"@,
+            last,
+            of.times@.len() as int,
+        ) {
+            Some(v) => if !terms::all_time(v) {
+                Some(terms::end_of(on, "earliest"@, v))
+            } else if last {
+                None
+            } else {
+                Some(Held::Missing)
+            },
+            None => None,
+        },
+{
+}
+
+/// The same of the end.
+pub(in crate::spl) proof fn lemma_to_is(on: On, of: Search, last: bool)
+    requires
+        !terms::window_replaced(of),
+        !terms::tstats_unmeasured(of, last),
+    ensures
+        terms::window_to(on, of, last) == match terms::counting(
+            of.times@,
+            "latest"@,
+            last,
+            of.times@.len() as int,
+        ) {
+            Some(v) => if last && terms::all_time(v) {
+                Some(Held::Missing)
+            } else {
+                Some(terms::end_of(on, "latest"@, v))
+            },
+            None => match terms::counting(
+                of.times@,
+                "earliest"@,
+                last,
+                of.times@.len() as int,
+            ) {
+                Some(v) => if terms::all_time(v) {
+                    None
+                } else if last {
+                    Some(Held::Missing)
+                } else {
+                    Some(Held::Time(on.now))
+                },
+                None => None,
+            },
+        },
+{
+}
+
+/// A window is replaced where a term that is not read stands among the written ones, or where
+/// some term within the condition sets one.
+pub(in crate::spl) proof fn lemma_replaced(of: Search)
+    ensures
+        terms::window_replaced(of) == ((exists|i: int|
+            0 <= i < of.times@.len() && !terms::known_word((#[trigger] of.times@[i]).word@))
+            || inside_values(of).len() > 0),
+{
+    if let Some(t) = of.terms {
+        assert forall|so: spec_fn(Asked) -> bool|
+            (forall|p: Asked| #[trigger] so(p) == terms::sets_window(p)) implies terms::somewhere(
+            t,
+            so,
+        ) == (terms::inside_setters(t).len() > 0) by {
+            lemma_somewhere(t, so);
+        }
+    }
 }
 
 } // verus!

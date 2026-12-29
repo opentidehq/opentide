@@ -277,6 +277,16 @@ impl Lowering<'_> {
         &&& self.spoken() == of.spoken()
     }
 
+    /// What stays after what stays stays.
+    pub proof fn lemma_stays_after(self, mid: Self, of: Self)
+        requires
+            self.stays(mid),
+            mid.stays(of),
+        ensures
+            self.stays(of),
+    {
+    }
+
     /// What stays keeps who may ask for a time.
     pub proof fn lemma_stays_timely(self, of: Self, on: meaning::On, w: World)
         requires

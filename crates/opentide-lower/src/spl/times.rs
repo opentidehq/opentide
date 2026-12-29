@@ -2534,6 +2534,21 @@ pub(super) open spec fn is_text(of: Argument, value: Text) -> bool {
         says_term(a.formal(), x) ==> x == means::Term::Const(Held::Str(value))
 }
 
+/// Whether a term is a text the query writes.
+pub(super) open spec fn is_text_term(a: Term, value: Text) -> bool {
+    plainly(a.formal()) && forall|x: means::Term| #[trigger]
+        says_term(a.formal(), x) ==> x == means::Term::Const(Held::Str(value))
+}
+
+/// Whether an argument, named or not, is a text the query writes.
+pub(super) open spec fn is_valued(of: Argument, value: Text) -> bool {
+    match of {
+        Argument::Of(a) => is_text_term(a, value),
+        Argument::Named(_, a) => is_text_term(a, value),
+        _ => false,
+    }
+}
+
 /// Whether an argument is the start of the run.
 pub(super) open spec fn is_start(of: Argument) -> bool {
     of matches Argument::Of(a) && plainly(a.formal()) && forall|x: means::Term| #[trigger]
@@ -2543,6 +2558,120 @@ pub(super) open spec fn is_start(of: Argument) -> bool {
 /// What Splunk makes of a value of a word of the window, for a run that starts then.
 pub(super) open spec fn asked_word(w: World, word: Text, value: Text) -> Held {
     answer(w.env, word, seq![Held::Str(value), Held::Time(w.run.now)])
+}
+
+/// What a box of the window is given: the values as texts, and the start of the run.
+pub(super) open spec fn held_args(values: Seq<Text>, now: int) -> Seq<Held> {
+    values.map_values(|t: Text| Held::Str(t)).push(Held::Time(now))
+}
+
+/// The box of some values and the start of the run has Splunk's answer for them.
+pub(super) proof fn lemma_asked_args(
+    w: World,
+    r: Term,
+    of: Boxed,
+    sc: Scope,
+    values: Seq<Text>,
+)
+    requires
+        admits(w.module, w.env),
+        of.args@.len() == values.len() + 1,
+        forall|i: int| 0 <= i < values.len() ==> is_valued(of.args@[i], #[trigger] values[i]),
+        is_start(of.args@[values.len() as int]),
+        of.reads == Some(Depends::Args),
+        of.same_answer == Some(Repeats::Always),
+        of.on_failure == Some(OnFailure::Missing),
+        forall|x: means::Term| #[trigger]
+            says_term(r.formal(), x) ==> (x matches means::Term::Opaque(call) && box_says(
+                of,
+                call,
+            )),
+    ensures
+        worth(
+            w,
+            r,
+            sc,
+            answer(w.env, of.name@, held_args(values, w.run.now)),
+        ),
+{
+    let args = held_args(values, w.run.now);
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+        w,
+        x,
+        sc,
+        answer(w.env, of.name@, args),
+    ) by {
+        let call = x->Opaque_0;
+        assert(call.args.len() == of.args@.len());
+        assert(args.len() == values.len() + 1);
+        assert forall|i: int| 0 <= i < args.len() implies argument_gives(
+            w,
+            #[trigger] call.args[i],
+            sc,
+            args[i],
+        ) by {
+            assert(argument_says(of.args@[i], call.args[i]));
+            if i < values.len() {
+                assert(args[i] == Held::Str(values[i]));
+                lemma_valued_gives(w, of.args@[i], call.args[i], sc, values[i]);
+            } else {
+                assert(args[i] == Held::Time(w.run.now));
+                assert(of.args@[i] == of.args@[values.len() as int]);
+                assert(is_start(of.args@[i]));
+                lemma_start_gives(w, of.args@[i], call.args[i], sc);
+            }
+        }
+        lemma_box_gives(w, call, sc, args);
+    }
+}
+
+/// An argument that is a text the query writes has that text.
+proof fn lemma_valued_gives(w: World, a: Argument, x: means::Argument, sc: Scope, v: Text)
+    requires
+        is_valued(a, v),
+        argument_says(a, x),
+    ensures
+        argument_gives(w, x, sc, Held::Str(v)),
+{
+    match a {
+        Argument::Of(t) => {
+            assert(x is Term);
+            if let means::Argument::Term(_, y) = x {
+                assert(says_term(t.formal(), y));
+                assert(is_text_term(t, v));
+                assert(y == means::Term::Const(Held::Str(v)));
+                lemma_plain_gives(w, y, sc, Held::Str(v));
+            }
+        },
+        Argument::Named(_, t) => {
+            if let means::Argument::Term(_, y) = x {
+                assert(says_term(t.formal(), y));
+                assert(is_text_term(t, v));
+                assert(y == means::Term::Const(Held::Str(v)));
+                lemma_plain_gives(w, y, sc, Held::Str(v));
+            }
+        },
+        _ => {},
+    }
+}
+
+/// An argument that is the start of the run has that time.
+proof fn lemma_start_gives(w: World, a: Argument, x: means::Argument, sc: Scope)
+    requires
+        is_start(a),
+        argument_says(a, x),
+    ensures
+        argument_gives(w, x, sc, Held::Time(w.run.now)),
+{
+    if let Argument::Of(t) = a {
+        assert(x is Term);
+        if let means::Argument::Term(_, y) = x {
+            assert(says_term(t.formal(), y));
+            assert(y == means::Term::Now);
+            reveal(gives);
+            reveal(opentide_semantics::meaning::term);
+        }
+    }
 }
 
 /// The box of a value and the start of the run has Splunk's answer for them.
