@@ -443,7 +443,8 @@ impl Work<'_, '_> {
                 Step::Keep { count, latest } => {
                     let order = if matches!(of, Rows::Sequences) {
                         let by = Term::field("last", None);
-                        Order(vec![(by, towards(latest).into(), Place::Last.into())])
+                        let place = if latest { Place::Last } else { Place::First };
+                        Order(vec![(by, towards(latest).into(), place.into())])
                     } else {
                         self.towards(latest)
                     };
