@@ -601,7 +601,7 @@ pub(crate) fn past_whole(bits: u64) -> bool {
     ensures
         r == (scaled(bits) % (two_to(1074) as int) == 0),
 )]
-fn no_fraction(bits: u64) -> bool {
+pub(crate) fn no_fraction(bits: u64) -> bool {
     proof! {
         assert(two_to(52) == 0x10_0000_0000_0000) by (compute);
         assert((bits >> 52) & 0x7ff == (bits / 0x10_0000_0000_0000) % 2048) by (bit_vector);

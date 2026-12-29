@@ -12,17 +12,28 @@
 //! Verus: pending #5241
 
 mod asked;
+mod before;
+mod calls;
 #[cfg(verus_keep_ghost)]
 pub(super) mod chain;
 mod columns;
+mod compared;
 mod connected;
+mod kinds;
+mod listed;
 mod merged;
+mod nulls;
 mod planned;
 mod script;
+mod scripted;
 mod shape;
+mod texts;
+mod truth;
 
 #[cfg(test)]
 use self::merged::copy_of;
+#[cfg(test)]
+use self::planned::real;
 pub(super) use self::planned::{Settled, settled};
 pub(super) use self::shape::{fields_in, literal_of};
 #[cfg(test)]
@@ -32,7 +43,7 @@ use self::connected::{Cond, all};
 #[cfg(verus_keep_ghost)]
 use self::connected::{answers, lemma_is, lemma_placed, lemma_settled};
 use self::merged::Merged;
-use self::planned::{Part, Planned, holds_of, numbers_in_order, real};
+use self::planned::{Part, Planned, holds_of, numbers_in_order};
 #[cfg(verus_keep_ghost)]
 use self::planned::{
     answers_of, knows, lemma_and_planned, lemma_lowered_parts, lemma_not_planned, lemma_or_planned,
@@ -41,18 +52,18 @@ use self::planned::{
 #[cfg(verus_keep_ghost)]
 use self::shape::any_mapped;
 use self::shape::{
-    Nulls, all_texts, any_text, calculation, constant, has_null, is_arithmetic, is_condition,
-    is_field, is_minus_zero, is_null, is_one_text, is_remainder, literals_of, nulls_in,
-    reads_a_field, reads_a_sure_field, texts_but_null, without_plus, written,
+    Nulls, any_text, calculation, has_null, is_condition, is_field, is_minus_zero, is_null,
+    is_one_text, is_remainder, nulls_in, reads_a_field, reads_a_sure_field, texts_but_null,
+    without_plus,
 };
 use crate::called::plain_call;
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning;
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::{Asked, selects, source_at};
-use crate::eql::value::{Literal, decimal};
-use crate::form::{Constant, Op, Predicate, Term};
-use crate::index::{any_of, pure_of_event, test};
+use crate::eql::value::decimal;
+use crate::form::{Constant, Predicate, Term};
+use crate::index::pure_of_event;
 #[cfg(verus_keep_ghost)]
 use crate::made::{dressed, lemma_dressed_term, plainly, says, says_term};
 use crate::session::Session;
@@ -65,7 +76,7 @@ use crate::words::{Case, Truth};
 #[cfg(verus_keep_ghost)]
 use crate::{made, told};
 use opentide_core::ByteSpan;
-use opentide_eql::reading::{Calc, Expr, How, Says, Sign};
+use opentide_eql::reading::{Calc, Expr, Says, Sign};
 #[cfg(verus_keep_ghost)]
 use opentide_eql::reading::{lemma_parts_smaller, parts_of};
 #[cfg(verus_keep_ghost)]
@@ -313,6 +324,7 @@ impl Lower<'_> {
         &&& self.s.alone() == of.s.alone()
         &&& self.s.cuts() == of.s.cuts()
         &&& self.s.call() == of.s.call()
+        &&& self.s.follows() == of.s.follows()
     }
 }
 
@@ -341,11 +353,16 @@ impl<'q> Lower<'q> {
     }
 
     /// The text of an expression.
-    // unproved(library): it cuts the text at bytes, which the parser gave
-    #[verus_verify(external_body)]
     #[verus_spec(r => ensures r@ == source_at(self.source@, node.at))]
     pub(super) fn text(&self, node: &Expr) -> &'q str {
-        let at = node.at;
+        self.written(node.at)
+    }
+
+    /// What the query writes at a place.
+    // unproved(library): it cuts the text at bytes, which the parser gave
+    #[verus_verify(external_body)]
+    #[verus_spec(r => ensures r@ == source_at(self.source@, at))]
+    fn written(&self, at: ByteSpan) -> &'q str {
         self.source.get(at.start..at.end).unwrap_or_default()
     }
 }
@@ -432,10 +449,18 @@ impl Lower<'_> {
     }
 }
 
+#[verus_verify]
 impl Lower<'_> {
     /// The letter case of a text beside an operator that ignores it. The index
     /// folds ASCII only, a script every letter; a pattern folds ASCII in both.
-    // unproved(pending #5241)
+    #[verus_spec(r =>
+        ensures
+            r == if self.reads.script is Some {
+                Case::Simple
+            } else {
+                Case::Ascii
+            },
+    )]
     pub(super) fn folds(&self) -> Case {
         if self.reads.script.is_some() {
             Case::Simple
@@ -485,6 +510,7 @@ impl Lower<'_> {
                 #![trigger answers(w, r, at, meaning::conditions::answer(q, whole, *node))]
                 old(self).fits(q, w, at) && old(self).merged.is_of(whole)
                     ==> answers(w, r, at, meaning::conditions::answer(q, whole, *node)),
+        decreases node, 4nat,
     )]
     pub(super) fn condition(&mut self, node: &Expr) -> Cond {
         let part = self.part(node);
@@ -510,7 +536,7 @@ impl Lower<'_> {
                 #![trigger lowered_as(w, r, at, q, whole, *node)]
                 old(self).fits(q, w, at) && old(self).merged.is_of(whole)
                     ==> lowered_as(w, r, at, q, whole, *node),
-        decreases node, 1nat,
+        decreases node, 3nat,
     )]
     fn part(&mut self, node: &Expr) -> Part {
         let mark = settled(node);
@@ -682,11 +708,16 @@ impl Lower<'_> {
                 #![trigger answers(w, r, at, meaning::conditions::answer(q, whole, *node))]
                 old(self).fits(q, w, at) && old(self).merged.is_of(whole)
                     ==> answers(w, r, at, meaning::conditions::answer(q, whole, *node)),
+        decreases node, 2nat,
     )]
     fn leaf(&mut self, node: &Expr) -> Cond {
         self.asking = node.at;
         match &node.says {
-            Says::Compare(left, sign, right) => self.comparison(left, *sign, right),
+            Says::Compare(left, sign, right) => {
+                proof! { assert(is_smaller_than(*left, *node) && is_smaller_than(*right, *node)); }
+                proof_with! { Ghost(*node) }
+                self.comparison(left, *sign, right)
+            }
             Says::Among {
                 of,
                 negated,
@@ -722,28 +753,6 @@ impl Lower<'_> {
                 r
             }
         }
-    }
-
-    /// A field as a condition.
-    // unproved(pending #5241)
-    #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        requires
-            node.says is Field,
-            old(self).asking == node.at,
-        ensures
-            final(self).goes_on(*old(self)),
-            final(self).merged == old(self).merged,
-            forall|q: Asked, w: World, at: Scope, whole: Expr|
-                #![trigger answers(w, r, at, meaning::conditions::answer(q, whole, *node))]
-                old(self).fits(q, w, at) && old(self).merged.is_of(whole)
-                    ==> answers(w, r, at, meaning::conditions::answer(q, whole, *node)),
-    )]
-    fn field_holds(&mut self, node: &Expr) -> Cond {
-        self.start(false);
-        let of = self.value(node).term;
-        let holds = test(of, Op::Eq(None), vec![Literal::Bool(true).term()]);
-        self.answered(holds, true)
     }
 
     /// A condition that is not read, as a box where it is written: what is in
@@ -844,268 +853,6 @@ impl Lower<'_> {
             }
         }
         r
-    }
-
-    // Comparisons ------------------------------------------------------------
-
-    // unproved(pending #5241)
-    #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        ensures
-            final(self).goes_on(*old(self)),
-            final(self).merged == old(self).merged,
-            forall|node: Expr, q: Asked, w: World, at: Scope, whole: Expr|
-                #![trigger answers(w, r, at, meaning::conditions::answer(q, whole, node))]
-                node.says matches Says::Compare(l, s, o) && *l == *left && s == sign && *o == *right
-                    && node.at == old(self).asking && old(self).fits(q, w, at)
-                    && old(self).merged.is_of(whole)
-                    ==> answers(w, r, at, meaning::conditions::answer(q, whole, node)),
-    )]
-    fn comparison(&mut self, left: &Expr, sign: Sign, right: &Expr) -> Cond {
-        // `5 < n` is `n > 5`.
-        let (left, right, sign) = if reads_a_field(right) && !reads_a_field(left) {
-            (right, left, mirrored(sign))
-        } else {
-            (left, right, sign)
-        };
-        if reads_a_field(right) {
-            // Elasticsearch refuses a comparison of two fields.
-            return self.not_followed(left, right, sign);
-        }
-        // A function of `null` may give `null` or a value: a box says which.
-        let null = is_null(right);
-        if !null && has_null(right) {
-            return self.not_followed(left, right, sign);
-        }
-        let literal = if null {
-            Some(Literal::Null)
-        } else {
-            literal_of(right)
-        };
-        if let (Some(a), Some(b)) = (literal_of(left), &literal)
-            && let Some(order) = numbers_in_order(&a, b)
-        {
-            return Cond::sure(Predicate::literal(truth(holds_of(sign, order))));
-        }
-        // A text and a number are in no order, and are not unequal either.
-        if let (Some(a), Some(b)) = (literal_of(left), &literal)
-            && !a.is_like(b)
-            && !matches!((&a, b), (Literal::Null, _) | (_, Literal::Null))
-        {
-            self.unasked(left);
-            self.unasked(right);
-            return Cond::none();
-        }
-        if let (Sign::Eq | Sign::Ne, Some(literal)) = (sign, &literal)
-            && is_condition(left)
-        {
-            return self.against_truth(left, literal, sign == Sign::Ne);
-        }
-        if literal == Some(Literal::Null) {
-            return self.with_null(left, sign, right);
-        }
-        // Of a sum with `null` in it, the planner solves for the field, so it
-        // is not before or after anything only where it reads none.
-        if is_null(left)
-            && (!reads_a_field(left) || is_remainder(left))
-            && !matches!(sign, Sign::Eq | Sign::Ne)
-        {
-            self.unasked(right);
-            return Cond::none();
-        }
-        let nulls = nulls_in(left);
-        if !matches!(nulls, Nulls::None) {
-            return self.around_null(&nulls, left, right, sign);
-        }
-        // Another `==` may make a list of it.
-        if matches!(sign, Sign::Eq | Sign::Ne)
-            && (self.merged.twice.iter()).any(|one| one.same(without_plus(left)))
-            && self.is_another_in_a_list(left, right)
-        {
-            return self.not_followed(left, right, sign);
-        }
-        self.compared(left, right, sign, literal)
-    }
-
-    /// A comparison that a box says.
-    // unproved(pending #5241)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
-    pub(super) fn not_followed(&mut self, left: &Expr, right: &Expr, sign: Sign) -> Cond {
-        self.start(false);
-        // What they read decides whether the condition is sure.
-        self.value(left);
-        self.value(right);
-        let holds = self.boxed_part(sign_text(sign));
-        self.answered(holds, false)
-    }
-
-    /// A sum with `null` in it, or with an optional field beside another. The
-    /// planner solves it for the other field, and what comes of that is not
-    /// followed.
-    // unproved(pending #5241)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
-    fn around_null(&mut self, nulls: &Nulls, left: &Expr, right: &Expr, sign: Sign) -> Cond {
-        let boxed = self.not_followed(left, right, sign);
-        let Nulls::Field(name) = nulls else {
-            return boxed;
-        };
-        let literal = literal_of(right);
-        let of = self.compared(left, right, sign, literal);
-        let there = Predicate::all(vec![
-            Predicate::present(self.column(name)),
-            of.holds.again(),
-        ]);
-        let holds = self.by_mapping(name, of.holds, boxed.holds);
-        // An event that has the field is in an index.
-        Cond::sure(any_of(vec![there, holds]))
-    }
-
-    /// A part that no event is asked about, whatever it says.
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
-    pub(super) fn unasked(&mut self, of: &Expr) {
-        self.s
-            .leave_out(of.at, "a comparison with `null` is neither true nor false");
-    }
-
-    // `in`, `:`, `like` and `regex` ------------------------------------------
-
-    // unproved(pending #5241)
-    #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        ensures
-            final(self).goes_on(*old(self)),
-            final(self).merged == old(self).merged,
-            forall|node: Expr, q: Asked, w: World, at: Scope, whole: Expr|
-                #![trigger answers(w, r, at, meaning::conditions::answer(q, whole, node))]
-                (node.says matches Says::Among { of, negated, how: h, values: v } && *of == *left
-                    && negated == negate && h == how && v@ == values@)
-                    && node.at == old(self).asking && old(self).fits(q, w, at)
-                    && old(self).merged.is_of(whole)
-                    ==> answers(w, r, at, meaning::conditions::answer(q, whole, node)),
-    )]
-    fn predicate(&mut self, left: &Expr, negate: bool, how: How, values: &[Expr]) -> Cond {
-        // Elasticsearch drops a `+` before a field.
-        if let Says::Signed { minus: false, of } = &left.says
-            && reads_a_field(of)
-        {
-            return self.predicate(of, negate, how, values);
-        }
-        let script = !is_field(left);
-        let literals = literals_of(values);
-        let texts = literals.as_deref().and_then(texts_but_null);
-        if values.iter().any(|n| matches!(n.says, Says::Null)) {
-            let only = values.iter().all(|n| matches!(n.says, Says::Null));
-            // Elasticsearch takes `null` among the values of `in`, and among
-            // those of `:` and `in~` beside a computed text. Else the query fails.
-            let text = matches!(how, How::Is | How::InFold) && script && !is_condition(left);
-            if how != How::In && !text {
-                self.start(script);
-                self.value(left);
-                let holds = self.boxed_lookup(how, values);
-                let of = self.answered(holds, false);
-                return Self::turned(of, negate);
-            }
-            if only {
-                self.s.leave_out(left.at, "nothing is equal to `null`");
-                // `in` is neither true nor false of `null` alone, and `not in` too, and so
-                // is each of what reads no field.
-                return if how == How::In || !reads_a_field(left) {
-                    Cond::none()
-                } else if !reads_a_sure_field(left) {
-                    self.start(true);
-                    self.value(left);
-                    let of = self.answered(Predicate::literal(Truth::False), true);
-                    Self::turned(of, negate)
-                } else {
-                    Self::turned(Cond::sure(Predicate::literal(Truth::False)), negate)
-                };
-            }
-        }
-        let pattern = matches!(how, How::Is | How::Like | How::LikeFold);
-        let regex = matches!(how, How::Regex | How::RegexFold);
-        let every = texts.as_ref().is_some_and(|texts| {
-            if regex {
-                opentide_lucene::regexp::matches_everything(&texts.join("|")) == Some(true)
-            } else {
-                // The index is asked for each pattern of a list, and so is a constant
-                // but by `like`.
-                let joined = script && (reads_a_field(left) || how == How::Like);
-                let any = joined || texts.len() == 1;
-                pattern && any && texts.iter().any(|t| any_text(t))
-            }
-        });
-        if every {
-            // It has a value, whichever.
-            self.start(script);
-            let holds = Predicate::present(self.value(left).term);
-            let has = self.answered(holds, false);
-            return Self::turned(has, negate);
-        }
-        let equals = is_one_text(how, values);
-        self.start(script);
-        let holds = self.looked_up(left, how, values, literals, texts);
-        let mut of = self.answered(holds, !equals);
-        if !equals {
-            let null = values.iter().any(|n| matches!(n.says, Says::Null));
-            of = self.of_constants(of, &[left], null);
-        }
-        Self::turned(of, negate)
-    }
-
-    /// The same condition where what it asks reads no field: it has no answer
-    /// where one of these is null, nor where it does not hold and is asked of a
-    /// list with `null` in it.
-    // unproved(pending #5241)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
-    pub(super) fn of_constants(&mut self, cond: Cond, of: &[&Expr], null: bool) -> Cond {
-        if of.iter().any(|node| reads_a_field(node)) {
-            return cond;
-        }
-        let mut has = Vec::new();
-        for node in of {
-            match literal_of(node) {
-                Some(Literal::Null) => return Cond::none(),
-                Some(_) => {}
-                None => has.push(Predicate::settle(Predicate::present(self.value(node).term))),
-            }
-        }
-        let holds = Predicate::settle(cond.holds);
-        if null {
-            has.push(holds.again());
-        }
-        Cond {
-            holds,
-            has: (!has.is_empty()).then(|| Predicate::all(has)),
-            safe: true,
-        }
-    }
-
-    // Functions --------------------------------------------------------------
-
-    /// A function as a condition.
-    // unproved(pending #5241)
-    #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        ensures
-            final(self).goes_on(*old(self)),
-            final(self).merged == old(self).merged,
-            forall|node: Expr, q: Asked, w: World, at: Scope, whole: Expr|
-                #![trigger answers(w, r, at, meaning::conditions::answer(q, whole, node))]
-                (node.says matches Says::Call { name: n, folded: f, args: a } && n@ == name@
-                    && f == folded && a@ == args@)
-                    && node.at == old(self).asking && old(self).fits(q, w, at)
-                    && old(self).merged.is_of(whole)
-                    ==> answers(w, r, at, meaning::conditions::answer(q, whole, node)),
-    )]
-    fn called(&mut self, name: &str, folded: bool, args: &[Expr]) -> Cond {
-        let first_is_field = args.first().is_some_and(is_field);
-        let literals = literals_of(args.get(1..).unwrap_or_default());
-        let texts = literals.and_then(all_texts);
-        let script = !(first_is_field && args.iter().skip(1).all(|n| !reads_a_field(n)));
-        self.start(script);
-        let holds = self.call_holds(name, folded, args, texts.as_deref());
-        let of = self.answered(holds, true);
-        self.of_constants(of, &args.iter().collect::<Vec<_>>(), false)
     }
 }
 

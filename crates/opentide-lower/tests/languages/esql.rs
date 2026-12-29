@@ -152,9 +152,15 @@ fn a_plus_before_a_condition_changes_nothing() {
 }
 
 /// The stack of the browser's WASM module. A Windows or coverage build has
-/// larger frames, as `opentide-cql`'s depth tests say.
-#[cfg(not(any(coverage, windows)))]
+/// larger frames, as `opentide-cql`'s depth tests say. So has a debug build for
+/// arm64 macOS: the tightest query here, `1 + (` 540 deep, needs about 1.06 MiB
+/// there (measured by shrinking the stack until it overflowed, #5774) and
+/// under 0.9 MiB before #5657. Twice the browser's stack still shows that the
+/// depth limits hold what is deeper than the reader follows to a box.
+#[cfg(not(any(coverage, windows, target_os = "macos")))]
 const SMALL_STACK: usize = 1 << 20;
+#[cfg(all(target_os = "macos", not(any(coverage, windows))))]
+const SMALL_STACK: usize = 2 << 20;
 #[cfg(any(coverage, windows))]
 const SMALL_STACK: usize = 8 << 20;
 

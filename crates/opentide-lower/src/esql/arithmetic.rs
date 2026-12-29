@@ -1635,3 +1635,19 @@ fn unsigned_difference(left: Val, right: Val) -> Term {
 fn to_nearest(of: Term) -> Term {
     Term::call("round", vec![of]).with("half", "away")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::is_base;
+
+    #[test]
+    fn a_base_is_above_zero_and_not_one() {
+        assert!(is_base(2.0));
+        assert!(is_base(0.5));
+        assert!(is_base(f64::MAX));
+        assert!(!is_base(1.0));
+        assert!(!is_base(0.0));
+        assert!(!is_base(-2.0));
+        assert!(!is_base(f64::NAN));
+    }
+}
