@@ -70,6 +70,8 @@ pub(super) open spec fn is_read(h: How, w: World) -> bool {
     &&& h.t.events == w.run.events
     &&& has_plans(w.module, h.named)
     &&& w.left >= h.named.len()
+    // No plan is evaluated once whatever refers to it: a `FORK` (S3) has to refine this.
+    &&& w.module.once == Set::<Text>::empty()
     &&& rows_hold()
 }
 

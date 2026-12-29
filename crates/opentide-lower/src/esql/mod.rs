@@ -25,6 +25,8 @@ mod condition_proof;
 mod dates;
 #[cfg(verus_keep_ghost)]
 mod dates_proof;
+#[cfg(verus_keep_ghost)]
+mod evaluated_proof;
 mod expr;
 #[cfg(verus_keep_ghost)]
 mod expr_proof;
