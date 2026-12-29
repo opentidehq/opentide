@@ -34,7 +34,8 @@ use opentide_semantics::words::Quotient;
 use super::compared_proof::{lemma_tests_say_here, tests_these};
 #[cfg(verus_keep_ghost)]
 use super::arithmetic_proof::{
-    eq_truth, lemma_eq_truth, lemma_wrap_choice, whole_one, whole_value,
+    eq_truth, lemma_eq_truth, lemma_told_apart, lemma_whole_bound, lemma_wrap_choice, whole_one,
+    whole_value, written_ints,
     lemma_divide_real_call, lemma_divide_truncate_bare, lemma_divided_term,
     bare_term, chain_of, is_plain, kept, lemma_boxed_bare, lemma_calendar_steps,
     lemma_chain_next_proved, lemma_chain_step_at, lemma_chain_unread, lemma_log_base_made_of,
@@ -1281,20 +1282,78 @@ fn is_unsigned(of: &Expr) -> bool {
 /// Two whole numbers divided, cut toward zero. The smallest number of their
 /// type by -1 is itself, which neither `integer` nor the 64 bits of a module
 /// would give.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        bare_term(r),
+        forall|w: World, at: Scope, a: Value, b: Value|
+            #![trigger stays_worth(w, left.term, at, a), stays_worth(w, right.term, at, b)]
+            stays_worth(w, left.term, at, a) && stays_worth(w, right.term, at, b) && plainly(
+                left.term.formal(),
+            ) && plainly(right.term.formal()) && whole_one(a) && whole_one(b) && written_ints(
+                left,
+                right,
+                a,
+                b,
+            ) && (left.one ==> !(a is List)) && (right.one ==> !(b is List)) ==> stays_worth(
+                w,
+                r,
+                at,
+                whole_value(least as int, a, b),
+            ),
+)]
 fn whole_quotient(left: Val, right: Val, least: i64) -> Term {
     if told_apart(&left, &right, least) {
-        return divided(&left, &right, false);
+        let r = divided(&left, &right, false);
+        proof! {
+            assert forall|w: World, at: Scope, a: Value, b: Value|
+                stays_worth(w, left.term, at, a) && stays_worth(w, right.term, at, b)
+                    && written_ints(left, right, a, b) implies #[trigger] stays_worth(
+                w,
+                r,
+                at,
+                whole_value(least as int, a, b),
+            ) by {
+                lemma_told_apart(left, right, least as int, a, b);
+            }
+        }
+        return r;
+    }
+    proof_decl! {
+        let ghost first = left;
+        let ghost second = right;
     }
     let (sides, held) = held(vec![left, right]);
-    bound(truncated_quotient(&sides[0], &sides[1], least), held)
+    proof_decl! {
+        let ghost kept_sides = sides@;
+        let ghost kept_held = held@;
+    }
+    let body = truncated_quotient(&sides[0], &sides[1], least);
+    proof_decl! { let ghost body_term = body; }
+    let r = bound(body, held);
+    proof! {
+        lemma_whole_bound(first, second, kept_sides, kept_held, body_term, r, least as int);
+    }
+    r
 }
 
 /// Whether a number that the query writes says that one side is not the
 /// smallest number or the other not -1.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        r ==> (int_of(*left) matches Some(n) && n != least as int) || (int_of(*right) matches Some(
+            n,
+        ) && n != -1int),
+)]
 fn told_apart(left: &Val, right: &Val, least: i64) -> bool {
-    matches!(left.int(), Some(n) if n != least) || matches!(right.int(), Some(n) if n != -1)
+    let first = match left.int() {
+        Some(n) => n != least,
+        None => false,
+    };
+    let second = match right.int() {
+        Some(n) => n != -1,
+        None => false,
+    };
+    first || second
 }
 
 /// The same of two sides that a module writes as they are: the smallest number of

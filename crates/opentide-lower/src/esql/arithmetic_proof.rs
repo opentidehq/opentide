@@ -20,6 +20,7 @@ use opentide_semantics::words::Case;
 use vstd::prelude::*;
 
 use super::arithmetic::narrowed;
+use super::once::{held_as, holding, lemma_held, once_name, premises};
 use super::compared_proof::{compared_any, compared_to, lemma_any_one, lemma_same_worth, unlisted};
 use super::dates_proof::{lemma_divide_call, lemma_subtract_call};
 use super::expr::{Lower, Stands};
@@ -2487,6 +2488,105 @@ proof fn lemma_wrap_value(a: Value, b: Value, least: int)
                 }
             }
         }
+    }
+}
+
+/// What the numbers that the query writes say of the values of the two sides.
+pub(super) open spec fn written_ints(left: Val, right: Val, a: Value, b: Value) -> bool {
+    &&& int_of(left) matches Some(n) ==> a == Value::Int(n)
+    &&& int_of(right) matches Some(n) ==> b == Value::Int(n)
+}
+
+/// Where a side is a number that is not the smallest one, or the other is not -1, the
+/// quotient is the sides divided.
+pub(super) proof fn lemma_told_apart(left: Val, right: Val, least: int, a: Value, b: Value)
+    requires
+        (int_of(left) matches Some(n) && n != least) || (int_of(right) matches Some(n) && n != -1int),
+        written_ints(left, right, a, b),
+    ensures
+        whole_value(least, a, b) == divide(one(a), one(b), Quotient::Truncate),
+{
+    assert(one(Value::Int(0)) == Value::Int(0));
+    if int_of(left) is Some {
+        let n = int_of(left)->0;
+        assert(one(a) == Value::Int(n));
+    }
+    if int_of(right) is Some {
+        let n = int_of(right)->0;
+        assert(one(b) == Value::Int(n));
+    }
+}
+
+/// The quotient of two sides written once is worth what the sides give.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_whole_bound(
+    first: Val,
+    second: Val,
+    sides: Seq<Val>,
+    held: Seq<(String, Term)>,
+    body: Term,
+    r: Term,
+    least: int,
+)
+    requires
+        held_as(seq![first, second], sides, held),
+        bare_term(body),
+        forall|w: World, here: Scope, a: Value, b: Value|
+            #![trigger worth(w, sides[0].term, here, a), worth(w, sides[1].term, here, b)]
+            worth(w, sides[0].term, here, a) && worth(w, sides[1].term, here, b) && whole_one(a)
+                && whole_one(b) ==> worth(w, body, here, whole_value(least, a, b)),
+        plainly(body.formal()) ==> plainly(r.formal()),
+        get(body.formal(), "const"@) is None && get(body.formal(), "field"@) is None ==> get(
+            r.formal(),
+            "const"@,
+        ) is None && get(r.formal(), "field"@) is None,
+        get(body.formal(), "bool"@) is None ==> get(r.formal(), "bool"@) is None,
+        forall|w: World, at: Scope, kept: Seq<Value>, v: Value| #[trigger]
+            premises(w, body, held, at, kept, v) ==> stays_worth(w, r, at, v),
+    ensures
+        bare_term(r),
+        forall|w: World, at: Scope, a: Value, b: Value|
+            #![trigger stays_worth(w, first.term, at, a), stays_worth(w, second.term, at, b)]
+            stays_worth(w, first.term, at, a) && stays_worth(w, second.term, at, b) && plainly(
+                first.term.formal(),
+            ) && plainly(second.term.formal()) && whole_one(a) && whole_one(b) ==> stays_worth(
+                w,
+                r,
+                at,
+                whole_value(least, a, b),
+            ),
+{
+    assert forall|w: World, at: Scope, a: Value, b: Value|
+        stays_worth(w, first.term, at, a) && stays_worth(w, second.term, at, b) && plainly(
+            first.term.formal(),
+        ) && plainly(second.term.formal()) && whole_one(a) && whole_one(b) implies #[trigger]
+    stays_worth(w, r, at, whole_value(least, a, b)) by {
+        let values = seq![a, b];
+        let of = seq![first, second];
+        assert forall|i: int| 0 <= i < of.len() implies plainly((#[trigger] of[i]).term.formal())
+            && stays_worth(w, of[i].term, at, values[i]) by {
+            if i == 0 {
+                assert(of[0] == first && values[0] == a);
+            } else {
+                assert(of[1] == second && values[1] == b);
+            }
+        }
+        let kept = lemma_held(w, at, of, sides, held, values);
+        let v = whole_value(least, a, b);
+        assert forall|here: Scope| elsewhere(here, at) && holding(here, held, kept) implies #[trigger]
+        worth(w, body, here, v) by {
+            assert(worth(w, sides[0].term, here, values[0]));
+            assert(worth(w, sides[1].term, here, values[1]));
+        }
+        assert forall|k: int| 0 <= k < held.len() implies (#[trigger] held[k]).0@.len() > 0 by {
+            reveal_strlit("once");
+            let i = choose|i: int|
+                0 <= i < of.len() && held[k].0@ == once_name(i) && held[k].1.formal() == (
+                #[trigger] of[i]).term.formal();
+            assert(held[k].0@ == once_name(i));
+            assert(once_name(i).len() >= 4);
+        }
+        assert(premises(w, body, held, at, kept, v));
     }
 }
 
