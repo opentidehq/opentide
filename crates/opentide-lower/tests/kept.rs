@@ -771,6 +771,19 @@ fn an_eql_key_in_anothers_place_asks_for_its_own_mapping() {
     assert!(module.contains("eql:unmapped:y"), "{module}");
 }
 
+/// Elasticsearch asks what a step asks of its keys also where every key may be missing, as a
+/// sample of such keys reads it (measured): these are no box.
+#[test]
+fn an_eql_sample_of_keys_that_may_all_be_missing_is_read() {
+    for sample in [
+        "sample by ?event.category [a where true] [any where true]",
+        "sample by ?k [any where k == 1] [any where true]",
+    ] {
+        let module = lower("eql", sample).module.write();
+        assert!(!module.contains(r#""box":"sample""#), "{sample}: {module}");
+    }
+}
+
 /// Elasticsearch drops what else such a step asks, asks for minus zero, or goes by how a
 /// step is written: no module says so, so each is a box and never another answer.
 #[test]
@@ -835,8 +848,6 @@ fn an_eql_part_no_module_says_is_a_box() {
         "sample",
     ));
     for sample in [
-        "sample by ?event.category [a where true] [any where true]",
-        "sample by ?k [any where k == 1] [any where true]",
         "sample by ?n [any where true] by ?j [any where true] by ?k",
         "sample [a where true] by k [b where true] by ?j",
     ] {
