@@ -1218,8 +1218,103 @@ proof fn lemma_held_of(
     hide(stays_worth);
 }
 
+/// What stands in an `IN` is held and shaped as what it was lowered from.
+#[verifier::spinoff_prover]
+proof fn lemma_held_operand(
+    before: Lower<'_>,
+    mid: Lower<'_>,
+    r: Val,
+    expr: Expr,
+    part: Expr,
+    stands: Stands,
+    whole: Stands,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        operand_of(expr, part),
+        agrees_among(q, expr),
+        whole == (Stands { under_not: whole.under_not, ..stands }),
+        keeps(before, mid),
+        gives_expr(mid, r, part, stands),
+        fits(before, q, w, at),
+        covered(q, whole.choosing, expr),
+        steady_under(q, whole, expr),
+        !written_only(expr),
+    ensures
+        held(w, at, r, meaning::value(q, part)),
+        shaped(q.cols, r, part),
+{
+    hide(everywhere);
+    hide(typed);
+    hide(steady);
+    hide(steady_under);
+    hide(shaped);
+    hide(held);
+    hide(gives_expr);
+    hide(meaning::value);
+    hide(stays_worth);
+    lemma_covered_operand(q, whole.choosing, expr, part);
+    lemma_steady_operand(q, whole, expr, part);
+    lemma_steady(q, whole, stands, part);
+    assert(!written_only(part)) by {
+        reveal(agrees_among);
+    }
+    lemma_same_state(before, mid, r, part, stands);
+    lemma_held_of(before, r, part, stands, q, w, at);
+}
+
+/// The values of an `IN` are held and shaped as what they were lowered from.
+#[verifier::spinoff_prover]
+proof fn lemma_held_listed(
+    before: Lower<'_>,
+    mid: Lower<'_>,
+    vals: Seq<Val>,
+    expr: Expr,
+    x: Expr,
+    values: Seq<Expr>,
+    stands: Stands,
+    whole: Stands,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        expr.says matches Says::In(xx, _, vv) && *xx == x && vv@ == values,
+        whole == (Stands { under_not: whole.under_not, ..stands }),
+        agrees_among(q, expr),
+        keeps(before, mid),
+        gives_each(mid, vals, values, stands),
+        fits(before, q, w, at),
+        covered(q, whole.choosing, expr),
+        steady_under(q, whole, expr),
+        !written_only(expr),
+    ensures
+        vals.len() == values.len(),
+        forall|i: int|
+            0 <= i < values.len() ==> held(w, at, #[trigger] vals[i], in_each(q, values)[i])
+                && shaped(q.cols, vals[i], values[i]),
+{
+    hide(covered);
+    hide(steady_under);
+    hide(fits);
+    hide(keeps);
+    hide(gives_expr);
+    hide(shaped);
+    hide(held);
+    hide(meaning::value);
+    let vs = in_each(q, values);
+    assert forall|i: int| 0 <= i < values.len() implies held(w, at, #[trigger] vals[i], vs[i])
+        && shaped(q.cols, vals[i], values[i]) by {
+        assert(operand_of(expr, values[i]));
+        lemma_held_operand(before, mid, vals[i], expr, values[i], stands, whole, q, w, at);
+    }
+}
+
 /// `IN` of values says what the comparison of the engine does, where the
 /// lowering does not take a casing and a text apart.
+#[verifier::spinoff_prover]
 pub(super) proof fn lemma_truth_listed_plain(
     before: Lower<'_>,
     mid: Lower<'_>,
@@ -1263,7 +1358,6 @@ pub(super) proof fn lemma_truth_listed_plain(
         #![trigger stays_truth(w, r, at, said_of(q, expr, whole))]
         fits(before, q, w, at) && covered(q, whole.choosing, expr) && steady_under(q, whole, expr)
             && !written_only(expr) implies stays_truth(w, r, at, said_of(q, expr, whole)) by {
-        let n = values.len();
         let v = meaning::value(q, x);
         let vs = in_each(q, values);
         assert(agrees_among(q, expr)) by {
@@ -1278,21 +1372,7 @@ pub(super) proof fn lemma_truth_listed_plain(
         lemma_held_of(before, l, x, stands, q, w, at);
         assert(typed(q.cols, x));
         assert(shaped(q.cols, l, x));
-        assert forall|i: int| 0 <= i < n implies held(w, at, #[trigger] vals[i], vs[i]) && shaped(
-            q.cols,
-            vals[i],
-            values[i],
-        ) by {
-            assert(operand_of(expr, values[i]));
-            lemma_covered_operand(q, whole.choosing, expr, values[i]);
-            lemma_steady_operand(q, whole, expr, values[i]);
-            lemma_steady(q, whole, stands, values[i]);
-            assert(!written_only(values[i]));
-            assert(gives_expr(mid, vals[i], values[i], stands));
-            lemma_same_state(before, mid, vals[i], values[i], stands);
-            lemma_held_of(before, vals[i], values[i], stands, q, w, at);
-            assert(typed(q.cols, values[i]));
-        }
+        lemma_held_listed(before, mid, vals, expr, x, values, stands, whole, q, w, at);
         lemma_equal_plain(q, l, vals, x, values);
         assert(held_each(w, at, vals, vs));
         assert forall|i: int| 0 <= i < vals.len() implies agrees_pair(

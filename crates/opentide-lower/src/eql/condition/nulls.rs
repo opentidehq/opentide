@@ -11,6 +11,8 @@ use super::connected::{
     answers, every, lemma_every_of, lemma_is, lemma_negated, lemma_settled, lemma_three,
 };
 #[cfg(verus_keep_ghost)]
+use super::planned::lemma_scaled_none;
+#[cfg(verus_keep_ghost)]
 use super::renamed;
 #[cfg(verus_keep_ghost)]
 use super::script::{
@@ -22,7 +24,7 @@ use super::shape::{any_mapped, lemma_sure_mapped, lemma_unmapped};
 use super::shape::{lemma_names, listed as listed_field, named, null_before};
 #[cfg(verus_keep_ghost)]
 use super::truth_of;
-use super::{Cond, Lower, Nulls, fields_in, literal_of, reads_a_field};
+use super::{Cond, Lower, fields_in, literal_of, reads_a_field};
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::Asked;
 #[cfg(verus_keep_ghost)]
@@ -31,8 +33,9 @@ use crate::eql::meaning::conditions::{
     has_null as nulls_within, has_run, is_condition as is_truth, is_order,
     is_remainder as remainder, is_run, is_zero_written, mapped_in, minus_zero_unknown,
     moves_dividend, moves_factor, named_beside_null, names_on_the_way, nulled, nulled_run,
-    of_condition, of_values, plain_numbers, planned, planned_null, settled, text_of_sign,
-    twice_box, unknown_under_string, unordered, unsure_order, unsure_sum, whole,
+    of_condition, of_values, plain_numbers, planned, planned_null, scaled_beside, settled,
+    text_of_sign, twice_box, unknown_under_string, unordered, unsure_order, unsure_sum,
+    unsure_text_order, whole,
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::{
@@ -79,43 +82,6 @@ use vstd::prelude::*;
 use crate::form::Value as _;
 
 impl Lower<'_> {
-    /// A sum with `null` in it, or with an optional field beside another. The
-    /// planner solves it for the other field, and what comes of that is not
-    /// followed.
-    // unproved(pending #5241)
-    #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        requires
-            !is_truth(*left),
-            names_a_field(*left),
-            !names_a_field(*right),
-            !nulls_within(*right),
-        ensures
-            followed(*old(self), *final(self)),
-            compares(*old(self), r, *left, sign, *right),
-    )]
-    pub(super) fn around_null(
-        &mut self,
-        nulls: &Nulls,
-        left: &Expr,
-        right: &Expr,
-        sign: Sign,
-    ) -> Cond {
-        let boxed = self.not_followed(left, right, sign);
-        let Nulls::Field(name) = nulls else {
-            return boxed;
-        };
-        let literal = literal_of(right);
-        let of = self.compared(left, right, sign, literal);
-        let there = Predicate::all(vec![
-            Predicate::present(self.column(name)),
-            of.holds.again(),
-        ]);
-        let holds = self.by_mapping(name, of.holds, boxed.holds);
-        // An event that has the field is in an index.
-        Cond::sure(any_of(vec![there, holds]))
-    }
-
     /// The same condition where what it asks reads no field: it has no answer
     /// where one of these is null, nor where it does not hold and is asked of a
     /// list with `null` in it.
@@ -1575,9 +1541,14 @@ proof fn lemma_null_unboxed(q: Asked, whole: Expr, of: Expr, sign: Sign, null: E
         !computed_beside(q, of, null),
         !minus_zero_unknown(q, of, null),
         !twice_box(q, whole, null, sign, of),
+        !unsure_text_order(q, of, sign, null),
+        !scaled_beside(q, of, null),
 {
     lemma_planned_as_null(null);
     lemma_planned_literal(null);
+    reveal(unsure_text_order);
+    reveal(scaled_beside);
+    lemma_scaled_none(q, null);
 }
 
 /// What is planned as `null` is written as no other literal.

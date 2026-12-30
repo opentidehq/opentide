@@ -603,6 +603,136 @@ proof fn lemma_until_at(
     }
 }
 
+/// What a cut off of the key is: an `until` of it stands between the first and the last.
+#[verifier::spinoff_prover]
+proof fn lemma_cut_off_found(
+    log: Log,
+    q: Sequence,
+    s: SequenceOf,
+    r: Readings,
+    x: Search,
+    rank: Seq<int>,
+    key: Seq<Joined>,
+    values: Seq<Value>,
+    found: Found,
+)
+    requires
+        is_set(log, q, s, r, x, rank),
+        is_key_of(log, q, key, values),
+        found.len() > 0,
+        each_before(x, found),
+        forall|m: int|
+            0 <= m < found.len() ==> all_of(x).contains(#[trigger] found[m]) && found[m].key
+                == Shared::Is(key),
+        is_start(log, q, event_of(log, found[0])),
+        !(x.seq.until is None),
+    ensures
+        cut_off(x, found) ==> exists|u: int|
+            at_of(log, rank, found[0]) <= u < at_of(log, rank, found.last()) && #[trigger] is_until(
+                log,
+                q,
+                rank,
+                values,
+                u,
+            ),
+{
+    hide(is_told);
+    hide(is_start);
+    hide(crate::told::pending::is_ranked);
+    let (first, last) = (found[0], found.last());
+    assert(all_of(x).contains(found[0]) && all_of(x).contains(found[found.len() - 1]));
+    lemma_row_event(log, q, s, r, x, rank, first);
+    lemma_row_event(log, q, s, r, x, rank, last);
+    lemma_ends(x, s, r, found, x.seq.ties);
+    let (p, end) = (at_of(log, rank, first), at_of(log, rank, last));
+    assert forall|i: int| 0 <= i < x.until.len() implies all_of(x).contains(
+        #[trigger] x.until[i],
+    ) by {
+        assert(x.until.contains(x.until[i]));
+        lemma_in_both(x.tables.flatten(), x.until, x.until[i]);
+    }
+    if cut_off(x, found) {
+        let i = choose|i: int|
+            0 <= i < x.until.len() && {
+                let u = #[trigger] x.until[i];
+                &&& u.key == first.key
+                &&& !(opentide_semantics::sequence::stands(x, x.seq.ties, first, u) is After)
+                &&& opentide_semantics::sequence::stands(x, x.seq.ties, u, last) is Before
+            };
+        let row = x.until[i];
+        assert(all_of(x).contains(row));
+        lemma_stands(log, q, s, r, x, rank, first, row);
+        lemma_stands(log, q, s, r, x, rank, row, last);
+        let u = at_of(log, rank, row);
+        assert(x.until.contains(row));
+        lemma_until_at(log, q, s, r, x, rank, key, values, p, u);
+        assert(is_until(log, q, rank, values, u));
+    }
+}
+
+/// An `until` of the key between the first and the last cuts off.
+#[verifier::spinoff_prover]
+proof fn lemma_cut_off_stands(
+    log: Log,
+    q: Sequence,
+    s: SequenceOf,
+    r: Readings,
+    x: Search,
+    rank: Seq<int>,
+    key: Seq<Joined>,
+    values: Seq<Value>,
+    found: Found,
+)
+    requires
+        is_set(log, q, s, r, x, rank),
+        is_key_of(log, q, key, values),
+        found.len() > 0,
+        each_before(x, found),
+        forall|m: int|
+            0 <= m < found.len() ==> all_of(x).contains(#[trigger] found[m]) && found[m].key
+                == Shared::Is(key),
+        is_start(log, q, event_of(log, found[0])),
+        !(x.seq.until is None),
+    ensures
+        (exists|u: int|
+            at_of(log, rank, found[0]) <= u < at_of(log, rank, found.last()) && #[trigger] is_until(
+                log,
+                q,
+                rank,
+                values,
+                u,
+            )) ==> cut_off(x, found),
+{
+    hide(is_told);
+    hide(is_start);
+    hide(crate::told::pending::is_ranked);
+    let (first, last) = (found[0], found.last());
+    assert(all_of(x).contains(found[0]) && all_of(x).contains(found[found.len() - 1]));
+    lemma_row_event(log, q, s, r, x, rank, first);
+    lemma_row_event(log, q, s, r, x, rank, last);
+    lemma_ends(x, s, r, found, x.seq.ties);
+    let (p, end) = (at_of(log, rank, first), at_of(log, rank, last));
+    assert forall|i: int| 0 <= i < x.until.len() implies all_of(x).contains(
+        #[trigger] x.until[i],
+    ) by {
+        assert(x.until.contains(x.until[i]));
+        lemma_in_both(x.tables.flatten(), x.until, x.until[i]);
+    }
+    if exists|u: int| p <= u < end && #[trigger] is_until(log, q, rank, values, u) {
+        let u = choose|u: int| p <= u < end && #[trigger] is_until(log, q, rank, values, u);
+        lemma_until_at(log, q, s, r, x, rank, key, values, p, u);
+        let row = choose|row: Entry|
+            #![trigger x.until.contains(row)]
+            x.until.contains(row) && row.key == Shared::Is(key) && at_of(log, rank, row) == u;
+        let i = choose|i: int| 0 <= i < x.until.len() && x.until[i] == row;
+        assert(all_of(x).contains(x.until[i]));
+        lemma_stands(log, q, s, r, x, rank, first, row);
+        lemma_stands(log, q, s, r, x, rank, row, last);
+        assert(x.until[i].key == first.key);
+        assert(cut_off(x, found));
+    }
+}
+
 /// The node cuts off some rows of the key just where an `until` of the key stands from the
 /// first of them to before the last.
 #[verifier::spinoff_prover]
@@ -639,52 +769,12 @@ pub proof fn lemma_cut_off(
     hide(is_told);
     hide(is_start);
     hide(crate::told::pending::is_ranked);
-    let (first, last) = (found[0], found.last());
-    assert(all_of(x).contains(found[0]) && all_of(x).contains(found[found.len() - 1]));
-    lemma_row_event(log, q, s, r, x, rank, first);
-    lemma_row_event(log, q, s, r, x, rank, last);
-    lemma_ends(x, s, r, found, x.seq.ties);
-    let (p, end) = (at_of(log, rank, first), at_of(log, rank, last));
-    assert forall|i: int| 0 <= i < x.until.len() implies all_of(x).contains(
-        #[trigger] x.until[i],
-    ) by {
-        assert(x.until.contains(x.until[i]));
-        lemma_in_both(x.tables.flatten(), x.until, x.until[i]);
-    }
     if x.seq.until is None {
         assert(q.until is None);
         assert forall|u: int| !#[trigger] is_until(log, q, rank, values, u) by {}
     } else {
-        if cut_off(x, found) {
-            let i = choose|i: int|
-                0 <= i < x.until.len() && {
-                    let u = #[trigger] x.until[i];
-                    &&& u.key == first.key
-                    &&& !(opentide_semantics::sequence::stands(x, x.seq.ties, first, u) is After)
-                    &&& opentide_semantics::sequence::stands(x, x.seq.ties, u, last) is Before
-                };
-            let row = x.until[i];
-            assert(all_of(x).contains(row));
-            lemma_stands(log, q, s, r, x, rank, first, row);
-            lemma_stands(log, q, s, r, x, rank, row, last);
-            let u = at_of(log, rank, row);
-            assert(x.until.contains(row));
-            lemma_until_at(log, q, s, r, x, rank, key, values, p, u);
-            assert(is_until(log, q, rank, values, u));
-        }
-        if exists|u: int| p <= u < end && #[trigger] is_until(log, q, rank, values, u) {
-            let u = choose|u: int| p <= u < end && #[trigger] is_until(log, q, rank, values, u);
-            lemma_until_at(log, q, s, r, x, rank, key, values, p, u);
-            let row = choose|row: Entry|
-                #![trigger x.until.contains(row)]
-                x.until.contains(row) && row.key == Shared::Is(key) && at_of(log, rank, row) == u;
-            let i = choose|i: int| 0 <= i < x.until.len() && x.until[i] == row;
-            assert(all_of(x).contains(x.until[i]));
-            lemma_stands(log, q, s, r, x, rank, first, row);
-            lemma_stands(log, q, s, r, x, rank, row, last);
-            assert(x.until[i].key == first.key);
-            assert(cut_off(x, found));
-        }
+        lemma_cut_off_found(log, q, s, r, x, rank, key, values, found);
+        lemma_cut_off_stands(log, q, s, r, x, rank, key, values, found);
     }
 }
 
