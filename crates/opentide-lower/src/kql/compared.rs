@@ -304,7 +304,7 @@ fn has_no_fraction(bits: u64) -> bool {
 /// Two values compared. A dynamic one is first converted to the other's type,
 /// and for `==` and `!=` the right side of two types to the left's.
 ///
-/// What it gives is said only where [`said_of`] holds: where the code is not
+/// What it gives is said only where [`said_of2`] holds: where the code is not
 /// known to differ.
 #[verus_spec(r =>
     requires
@@ -1616,7 +1616,7 @@ proof fn lemma_within(
 }
 
 /// What [`compared`] gives: of two sides that come to these, the test comes to
-/// what KQL's comparison does, where [`said_of`] holds.
+/// what KQL's comparison does, where [`said_of2`] holds.
 #[verifier::opaque]
 pub(super) closed spec fn compared_says(
     rows: RowsSay,
