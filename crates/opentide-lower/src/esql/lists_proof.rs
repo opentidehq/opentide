@@ -576,6 +576,8 @@ proof fn lemma_mv_union_at(
     ensures
         stays_worth(w, r.term, at, meaning::value(q, e)),
 {
+    hide(agrees_union);
+    hide(meaning::union_of);
     hide(agrees_slice);
     hide(agrees_sort);
     hide(agrees_furthest);
@@ -1944,6 +1946,7 @@ proof fn lemma_some_unknown(types: Seq<Ty>, i: int) -> (k: int)
 
 /// [`lemma_extreme`] where the call is asked.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 proof fn lemma_extreme_at(
     l: Lower<'_>,
     name: Text,

@@ -889,9 +889,19 @@ proof fn lemma_proved_kind(of: Expr)
         proved(of),
     ensures
         !(of.says is Compare || of.says is In || of.says is InQuery),
-        !(of.says is Like || of.says is Match || of.says is Call || of.says is List),
+        !(of.says is Match || of.says is Call),
         !(of.says is Cast || of.says is Chain),
         of.says matches Says::Minus(x) ==> x.says is Number,
+        of.says matches Says::Like(l) ==> {
+            &&& !meaning::is_casing(*l.of)
+            &&& meaning::patterns_read(l)
+            &&& !meaning::row_free(*l.of)
+            &&& forall|i: int|
+                0 <= i < l.patterns@.len() ==> !meaning::matches_all(
+                    #[trigger] meaning::pattern_texts(l)[i],
+                    l.is_regex,
+                ) && meaning::only_text(meaning::pattern_texts(l)[i], l.is_regex) is None
+        },
 {
 }
 
@@ -948,6 +958,9 @@ proof fn lemma_no_test(q: Asked, of: Expr)
                 lemma_no_test(q, parts@[i]);
             }
             lemma_no_test_parts(q, of, parts@);
+        },
+        Says::Like(_) => {
+            reveal(meaning::one_test);
         },
         _ => {
             lemma_other_test(q, of);
@@ -1141,6 +1154,11 @@ proof fn lemma_no_facts(q: Asked, of: Expr)
                 lemma_no_facts(q, parts@[1]);
             }
         },
+        Says::Like(like) => {
+            if like.patterns@.len() == 1 {
+                assert(meaning::only_text(meaning::pattern_texts(like)[0], like.is_regex) is None);
+            }
+        },
         _ => {},
     }
     assert(meaning::facts(q, of) =~= Seq::<meaning::Fact>::empty());
@@ -1204,6 +1222,13 @@ proof fn lemma_negation_plain(q: Asked, of: Expr)
 {
     lemma_proved_kind(of);
     lemma_no_test(q, of);
+    if let Says::Like(like) = of.says {
+        let under = Stands { choosing: false, several: false, under_not: true };
+        let plain = Stands { choosing: false, several: false, under_not: false };
+        super::like_proof::lemma_like_said(q, of, like, under);
+        super::like_proof::lemma_like_said(q, of, like, plain);
+        assert(meaning::negation_truth(q, of) == not(meaning::holds(q, of)));
+    }
 }
 
 #[verifier::spinoff_prover]
@@ -1324,6 +1349,20 @@ proof fn lemma_constant(q: Asked, of: Expr)
         Says::Null => {},
         Says::IsNull(x, not) => {
             assert(meaning::value(q, of) is Bool);
+        },
+        Says::List(items) => {
+            reveal_with_fuel(super::fits::everywhere, 1);
+            reveal(super::array_proof::plain_list);
+            if items@.len() > 0 {
+                let first = items@[0].1;
+                assert(first.says is Number || first.says is Bool || first.says is Text);
+                assert(!(meaning::type_of(q.cols, first) is Null));
+            }
+            assert(!(meaning::type_of(q.cols, of) is Null));
+        },
+        Says::Like(like) => {
+            assert(!meaning::row_free(*like.of));
+            assert(false);
         },
         _ => {
             assert(!(meaning::type_of(q.cols, of) is Null));
@@ -3187,6 +3226,7 @@ proof fn lemma_or_parts_constant(q: Asked, of: Expr, parts: Seq<Expr>)
 
 /// The same of an `OR`.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 proof fn lemma_or_constant(q: Asked, of: Expr, parts: Seq<Expr>)
     requires
         of.says matches Says::Any(list) && list@ == parts,
