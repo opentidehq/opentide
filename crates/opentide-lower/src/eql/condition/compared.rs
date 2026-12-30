@@ -1852,11 +1852,12 @@ spec fn found(q: Asked, of: Expr, sign: Sign, literal: Written) -> bool {
     of_index(q, field_name(of), type_in(q, of), sign, literal)
 }
 
-/// Whether it is the number -0.0.
+/// Whether it is a text that Java reads as minus zero.
 spec fn is_minus_zero_text(of: Written) -> bool {
     of matches Written::Text(text) && is_text_of_minus_zero(text)
 }
 
+/// Whether it is the number -0.0.
 spec fn is_minus_zero_written(of: Written) -> bool {
     of matches Written::Real(bits, _) && bits == 0x8000_0000_0000_0000u64
 }

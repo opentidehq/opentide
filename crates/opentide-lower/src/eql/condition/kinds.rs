@@ -1306,7 +1306,6 @@ proof fn lemma_solved(divides: bool, n: int, k: int, bits: u64)
 
 } // verus!
 
-#[verus_verify]
 /// Whether it is a function that fails the search for some texts.
 #[verus_spec(r => ensures r == is_risky_text(*node))]
 fn is_risky_function(node: &Expr) -> bool {
@@ -1321,6 +1320,7 @@ fn is_risky_function(node: &Expr) -> bool {
         && !matches!(literal_of(&args[3]), Some(Literal::Bool(false)))
 }
 
+#[verus_verify]
 impl Lower<'_> {
     /// The kind of number an expression gives.
     #[verus_spec(r =>
