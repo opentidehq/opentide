@@ -451,11 +451,18 @@ pub fn read(resource: &Json) -> Result<Remote, Unreadable> {
 }
 
 /// A threshold as read: only `condition`, `timespan`, `group_by` and
-/// `count_by`, an absent list as `[]`. Every other key is not opentide's.
+/// `count_by`, an absent list as `[]`. Every other key is not opentide's. An
+/// object with neither a `condition` nor a `timespan` is no threshold.
 fn read_threshold(threshold: Option<&Json>) -> Json {
     let Some(map) = threshold.and_then(Json::as_object) else {
         return threshold.cloned().unwrap_or(Json::Null);
     };
+    if ["condition", "timespan"]
+        .iter()
+        .all(|key| map.get(*key).is_none_or(Json::is_null))
+    {
+        return Json::Null;
+    }
     let mut out = Object::new();
     for key in ["condition", "timespan", "group_by", "count_by"] {
         let value = map.get(key).filter(|value| !value.is_null()).cloned();

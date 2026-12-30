@@ -66,7 +66,7 @@ opentide validate --fix
 | `1` | Findings (`failure.code` `issues_found`), or warnings under `--strict` |
 | `2` | The command line is wrong, such as two flags that contradict each other |
 
-`--strict` lets one warning through: [`platform_not_enabled`](#platforms-this-workspace-has-not-enabled).
+`--strict` lets through [`platform_not_enabled`](#platforms-this-workspace-has-not-enabled), and `leql_catalogue_not_synced`, which only says that a LEQL check did not run.
 
 ## Options
 

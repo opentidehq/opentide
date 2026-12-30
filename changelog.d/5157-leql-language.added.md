@@ -1,0 +1,3 @@
+- **opentide reads LEQL, Rapid7's Log Entry Query Language** ([#5157](https://github.com/opentidehq/opentide/issues/5157)). `validate` checks the `query` of a `rapid7` block as a detection rule. LEQL support is built from Rapid7's documentation and was not checked on a live tenant.
+  - the event type, key and value checks need a Rapid7 catalogue; without one `validate` says so (`leql_catalogue_not_synced`), which `--strict` does not count
+  - a threshold's `group_by` and `count_by` keys are checked like the query's own

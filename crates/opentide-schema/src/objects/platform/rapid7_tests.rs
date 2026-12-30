@@ -122,6 +122,8 @@ fn a_derived_info_is_refused_only_for_an_investigation_without_a_priority() {
     let investigation = config(json!({"action": "investigation"}));
     assert!(derived_problem(&investigation, "Informational").is_some());
     assert_eq!(derived_problem(&investigation, "Low"), None);
+    // A severity Rapid7 has no priority for is not read as `INFO`.
+    assert_eq!(derived_problem(&investigation, "Urgent"), None);
     for extra in [
         json!({}),
         json!({"action": "notable"}),
@@ -210,4 +212,37 @@ fn a_window_is_whole_minutes_or_hours_up_to_a_day() {
         assert_eq!(window_minutes(text), minutes, "{text}");
         assert_eq!(window_fits(text), fits, "{text}");
     }
+}
+
+#[test]
+fn the_threshold_keys_are_read_against_the_event_type() {
+    let schema = br#"{"properties": {"result": {"type": "string"}, "user": {"type": "string"}}}"#;
+    let catalog = opentide_leql::sync::generate(
+        "2026-01-02",
+        &[("ingress_auth".to_owned(), schema.to_vec())],
+    )
+    .unwrap();
+    let block = block(json!({"threshold": {
+        "min": 2, "within": "5m", "group_by": ["user", "usr"], "count_by": ["reslt"],
+    }}));
+    let node = json_node(&block);
+    let found = super::threshold_key_advisories(node.node(), Some(&catalog));
+    let read: Vec<(&str, String)> = found
+        .iter()
+        .map(|advisory| (advisory.code, advisory.field_path.join(".")))
+        .collect();
+    assert_eq!(
+        read,
+        [
+            (
+                "leql_unknown_key",
+                "configurations.rapid7.threshold.group_by.1".to_owned()
+            ),
+            (
+                "leql_unknown_key",
+                "configurations.rapid7.threshold.count_by.0".to_owned()
+            ),
+        ]
+    );
+    assert!(super::threshold_key_advisories(node.node(), None).is_empty());
 }

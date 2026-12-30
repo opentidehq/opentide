@@ -222,6 +222,19 @@ pub fn findings(source: &str, ctx: &Context<'_>) -> Vec<Finding> {
     check::walk(&root, ctx, |_, _| {})
 }
 
+/// `leql_unknown_key` for each of `keys`, which stand beside the query (a threshold's
+/// `group_by` and `count_by`): read against the event type of `source` as its own keys are.
+/// Each finding comes with the place of its key in `keys`, and has no span. Nothing where the
+/// query does not parse or its event type has no catalogue.
+#[must_use]
+pub fn unknown_keys(source: &str, keys: &[&str], ctx: &Context<'_>) -> Vec<(usize, Finding)> {
+    let (root, parse) = parser::parse(source);
+    if !parse.errors.is_empty() {
+        return Vec::new();
+    }
+    check::other_keys(&root, ctx, keys)
+}
+
 /// The highlight tokens of `source`.
 #[must_use]
 pub fn highlight(spec: &HighlightSpec, source: &str) -> Vec<HighlightToken> {
@@ -235,7 +248,9 @@ pub fn highlight(spec: &HighlightSpec, source: &str) -> Vec<HighlightToken> {
 
 /// Whether `a` and `b` are the same query, as deploy compares the query Rapid7 answers with the
 /// compiled one: the same LEQL tokens, white space between them and quotes around the event
-/// type of `from` aside. A query that does not parse is compared as text.
+/// type of `from` aside. The words of the language (`where`, `AND`, `IN`, function names) are
+/// compared without their ASCII case, as LEQL reads them; keys, values and strings are exact.
+/// A query that does not parse is compared as text.
 #[must_use]
 pub fn same_query(a: &str, b: &str) -> bool {
     same::equal(&reading(a), &reading(b))
@@ -279,6 +294,7 @@ fn reading(source: &str) -> same::Reading<'_> {
             Some(same::Token {
                 text,
                 from_value: Some(range) == from_value,
+                word: (SyntaxKind::FROM_KW..=SyntaxKind::ISTARTS_WITH_ANY_KW).contains(&t.kind()),
             })
         })
         .collect();

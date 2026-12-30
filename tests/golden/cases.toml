@@ -495,6 +495,11 @@ kind = "copy"
 source = "tests/golden/fixtures/deploy-bodies"
 about = "a Datadog workspace whose two tenants tag and notify differently, with a rule in PRODUCTION, one in DISABLED the deployment state records on one tenant only, and one in REMOVED it records on both: the dry run's `bodies` (#2095)"
 
+[fixtures.rapid7-beta]
+kind = "copy"
+source = "tests/golden/fixtures/rapid7-beta"
+about = "a workspace with one Rapid7 SIEM rule: a beta platform, said once a run (`platform_beta`), with no LEQL catalogue synced (`leql_catalogue_not_synced`, which --strict does not count)"
+
 [fixtures.drift-unbound]
 kind = "copy"
 source = "tests/golden/fixtures/drift-unbound"
@@ -1141,6 +1146,14 @@ command = "validate"
 variant = "strict"
 args = ["validate", "--strict"]
 fixtures = ["tide-corpus", "vscode", "fault", "empty", "none"]
+
+# A beta platform's line reaches stderr in a default run, and what LEQL could
+# not check is a warning --strict lets through (rapid7-1.0, Maturity).
+[[case]]
+command = "validate"
+variant = "beta-platform"
+args = ["validate", "--strict"]
+fixtures = ["rapid7-beta"]
 
 # --strict on a workspace with no object: narrowed by --check it passes;
 # a report on stdout (no --output) prints why it failed on stderr.

@@ -321,6 +321,37 @@ fn unknown_keys() {
 }
 
 #[test]
+fn keys_beside_the_query_are_read_against_its_event_type() {
+    let catalog = catalog();
+    let ctx = Context {
+        profile: Profile::Rule,
+        catalog: Some(&catalog),
+        event_types: &[],
+    };
+    let query = "from(event_type = door_entry) where(badge_holder = /(?P<who_cap>.*)/)";
+    let keys = [
+        "badge_holder",
+        "badge_holdr",
+        "#log",
+        "who_cap",
+        "source_json.x",
+        "\"badge_holder\"",
+        "nope",
+    ];
+    let out = crate::unknown_keys(query, &keys, &ctx);
+    let places: Vec<usize> = out.iter().map(|(place, _)| *place).collect();
+    assert_eq!(places, [1, 6], "{out:?}");
+    assert_eq!(out[0].1.code, codes::LEQL_UNKNOWN_KEY);
+    assert_eq!(out[0].1.severity, Severity::Warning);
+    assert_eq!(out[0].1.suggestion.as_deref(), Some("badge_holder"));
+    // No catalogue, no event type or no query: nothing to read them against.
+    assert!(crate::unknown_keys(query, &keys, &Context::default()).is_empty());
+    let other = "from(event_type = nothing) where(a = 1)";
+    assert!(crate::unknown_keys(other, &keys, &ctx).is_empty());
+    assert!(crate::unknown_keys("where(", &keys, &ctx).is_empty());
+}
+
+#[test]
 fn a_search_reads_keys_against_its_log_sets_as_a_warning() {
     let out = run("where(page_count > 1 AND nope = 1)", Profile::Search);
     assert_eq!(out.len(), 1, "{out:?}");
@@ -787,13 +818,25 @@ fn same_query_reads_tokens() {
             "from(event_type = x)\nwhere( a = 1 )",
         ),
         ("where(a", "where(a"),
+        ("where(a = 1 AND b = 2)", "WHERE(a = 1 and b = 2)"),
+        ("where(a = 1 Or NOT b = 2)", "where(a = 1 OR not b = 2)"),
+        ("where(a in [x])", "where(a IN [x])"),
+        (
+            "where(a = 1) groupby(b) calculate(count)",
+            "where(a = 1) GroupBy(b) CALCULATE(COUNT)",
+        ),
     ] {
         assert!(crate::same_query(a, b), "{a} / {b}");
         assert!(crate::same_query(b, a), "{b} / {a}");
     }
     for (a, b) in [
         ("where(a = 1)", "where(a = \"1\")"),
-        ("where(a = 1)", "WHERE(a = 1)"),
+        // Keys, values and strings keep their case, a word used as one too.
+        ("where(a = x)", "where(A = x)"),
+        ("where(a = x)", "where(a = X)"),
+        ("where(a = \"and\")", "where(a = \"AND\")"),
+        ("where(sort = 1)", "where(SORT = 1)"),
+        ("where(a = in)", "where(a = IN)"),
         ("where(a = 1)", "where(a = 1) limit(1)"),
         ("where(a b)", "where(ab)"),
         ("where(a", "where( a"),

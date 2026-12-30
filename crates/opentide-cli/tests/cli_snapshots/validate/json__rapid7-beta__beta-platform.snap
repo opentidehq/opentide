@@ -1,0 +1,102 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: validate/json/rapid7-beta/beta-platform
+---
+args: opentide --json validate --strict
+exit: 0
+
+━━━ stdout · json, 1 lines
+{
+  "checks": {
+    "configuration": {
+      "check": "configuration",
+      "status": "passed"
+    },
+    "id-uniqueness": {
+      "check": "id-uniqueness",
+      "status": "passed"
+    },
+    "queries": {
+      "check": "queries",
+      "status": "passed"
+    },
+    "schema": {
+      "check": "schema",
+      "status": "passed"
+    },
+    "uuid-format": {
+      "check": "uuid-format",
+      "status": "passed"
+    }
+  },
+  "command": "validate",
+  "duration_ms": 0,
+  "exit_code": 0,
+  "failure": null,
+  "message": "Validation passed",
+  "next_actions": [],
+  "ok": true,
+  "report": {
+    "issues": [],
+    "ok": true,
+    "stats": {
+      "id_workers": "<CORES>",
+      "object_workers": "<CORES>",
+      "objects_checked": 1,
+      "parallel": "<CORES>",
+      "queries_checked": 0,
+      "wall_ms": 0.0,
+      "workers": "<CORES>"
+    },
+    "warnings": [
+      {
+        "code": "leql_catalogue_not_synced",
+        "column": 5,
+        "context": {},
+        "end_column": 10,
+        "end_line": 21,
+        "explain": "opentide explain leql_catalogue_not_synced",
+        "field_path": [
+          "configurations",
+          "rapid7",
+          "query"
+        ],
+        "file_path": "<WS>/objects/rules/rapid7-comsvcs.yaml",
+        "fix": null,
+        "help": null,
+        "line": 21,
+        "message": "the event type, key and value checks did not run: no Rapid7 catalogue is synced",
+        "object_type": "rule",
+        "object_uuid": "00000000-0000-4000-8003-000000000138",
+        "path": "objects/rules/rapid7-comsvcs.yaml",
+        "severity": "warning",
+        "suggestion": null,
+        "yaml_line": 20
+      }
+    ]
+  },
+  "schema_version": 1,
+  "status": "passed",
+  "summary": {
+    "errors": 0,
+    "files": 0,
+    "fixable": 0,
+    "objects": 1,
+    "queries": 0,
+    "warning_files": 1,
+    "warnings": 1
+  },
+  "warnings": [
+    "<WS>/objects/rules/rapid7-comsvcs.yaml:21: configurations.rapid7.query: the event type, key and value checks did not run: no Rapid7 catalogue is synced"
+  ],
+  "workspace": "<WS>"
+}
+
+━━━ stderr · json, 1 lines
+{
+  "event": "platform_beta",
+  "level": "warning",
+  "platform": "rapid7",
+  "reason": "built from Rapid7's published sources alone: no request has been sent to a Rapid7 organisation",
+  "timestamp": "0000-00-00 00:00:00"
+}

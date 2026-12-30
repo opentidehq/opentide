@@ -45,7 +45,7 @@ With `--strict`, warnings fail too:
 opentide validate --strict
 ```
 
-`--strict` also fails a full run that finds no objects, unless you pass `--allow-empty`. Some warnings never fail it: [`platform_not_enabled`](./validate.md#platforms-this-workspace-has-not-enabled), `exclusion_expiring` and `exclusion_expired`.
+`--strict` also fails a full run that finds no objects, unless you pass `--allow-empty`. Some warnings never fail it: [`platform_not_enabled`](./validate.md#platforms-this-workspace-has-not-enabled), `exclusion_expiring`, `exclusion_expired` and `leql_catalogue_not_synced`.
 
 `lint --strict` fails on every warning it reports. Set a code's severity in [`lint.toml`](./lint.md#severity-per-code).
 

@@ -166,7 +166,7 @@ A section's document replaces `version` to `platforms` with its own keys. `summa
 | `maturity` | `stable`, or `beta` for a platform never checked on a tenant |
 | `reason` | What was never checked; only a `beta` platform has it |
 
-`validate` and a deploy also log one `platform_beta` line for each beta platform they work on. It is information, shown with `--debug`: it is not a warning, and changes neither `--strict` nor the exit code.
+`validate` and a deploy also log one `platform_beta` line for each beta platform they work on. It is a log line on stderr, hidden only by `--quiet`: it is not a finding, and changes neither `--strict` nor the exit code.
 
 ### Tenants and credentials
 

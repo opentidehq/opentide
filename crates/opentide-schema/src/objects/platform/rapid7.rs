@@ -32,6 +32,7 @@ use opentide_core::codes;
 use opentide_core::duration::{count, decimal_of};
 #[cfg(verus_keep_ghost)]
 use opentide_core::duration::{count_spec, dec, decimal_text, is_digits, lemma_decimal_text};
+use opentide_leql::catalog::Catalog;
 
 use crate::FromNode;
 use crate::error::{ErrorKind, PathSegment};
@@ -601,17 +602,60 @@ fn finding(code: &'static str, path: &[&str]) -> Finding {
     }
 }
 
+/// How the block's query is read, against `catalog`.
+fn rule_context(catalog: Option<&Catalog>) -> opentide_leql::Context<'_> {
+    opentide_leql::Context {
+        profile: opentide_leql::Profile::Rule,
+        catalog,
+        event_types: &[],
+    }
+}
+
 /// What LEQL finds in `query` under profile `rule`, against the installed
 /// catalogue.
 fn leql_findings(query: &str) -> Vec<opentide_leql::Finding> {
     let catalog = opentide_leql::catalog::installed();
-    let context = opentide_leql::Context {
-        profile: opentide_leql::Profile::Rule,
-        catalog: catalog.as_deref(),
-        event_types: &[],
-    };
     // Deploy sends the query trimmed.
-    opentide_leql::findings(query.trim(), &context)
+    opentide_leql::findings(query.trim(), &rule_context(catalog.as_deref()))
+}
+
+/// The keys of `threshold.group_by` and `count_by` the query's event type does
+/// not have, checked as the query's own (rapid7-1.0, Constraints).
+fn threshold_key_advisories(block: Node<'_>, catalog: Option<&Catalog>) -> Vec<super::Advisory> {
+    let (Some(query), Some(threshold)) = (text(field(block, "query")), field(block, "threshold"))
+    else {
+        return Vec::new();
+    };
+    if !matches!(threshold.value(), Value::Map(_)) {
+        return Vec::new();
+    }
+    let mut places = Vec::new();
+    let mut keys = Vec::new();
+    for list in ["group_by", "count_by"] {
+        if let Some(Value::Seq(items)) = field(threshold, list).map(Node::value) {
+            for (at, item) in items.iter().enumerate() {
+                if let Value::Str(key) = item.value() {
+                    places.push((list, at));
+                    keys.push(key);
+                }
+            }
+        }
+    }
+    opentide_leql::unknown_keys(query.trim(), &keys, &rule_context(catalog))
+        .into_iter()
+        .filter_map(|(place, found)| {
+            let (list, at) = places.get(place)?;
+            Some(super::Advisory {
+                code: found.code,
+                field_path: ["configurations", "rapid7", "threshold", list]
+                    .map(str::to_owned)
+                    .into_iter()
+                    .chain([at.to_string()])
+                    .collect(),
+                message: found.message,
+            })
+        })
+        .collect()
 }
 
 /// The LEQL errors of `query`; its warnings are [`advisories`].
@@ -699,43 +743,65 @@ pub fn derived_problem(block: &Rapid7Config, severity: &str) -> Option<&'static 
     if block.priority.is_some() {
         return None;
     }
-    rule_priority(
-        block.action_or_default(),
-        None,
-        Rapid7Priority::of_severity(severity),
-    )
-    .is_err()
-    .then_some(
-        "an investigation never takes INFO, which response.alert_severity Informational (the \
+    // A severity Rapid7 has no priority for derives nothing: compile refuses
+    // it, and it is not read as `INFO`.
+    let derived = Rapid7Priority::of_severity(severity)?;
+    rule_priority(block.action_or_default(), None, Some(derived))
+        .is_err()
+        .then_some(
+            "an investigation never takes INFO, which response.alert_severity Informational (the \
          default) derives: set priority, or a higher severity",
-    )
+        )
 }
 
-/// The block's advisories, warnings that never reject the rule: the LEQL
-/// warnings of `query`, then `rapid7_assess_expires`.
-pub fn advisories(rule: Node<'_>) -> Vec<super::Advisory> {
-    let Some(block) = rule
-        .get("configurations")
+/// The rule's `configurations.rapid7`.
+fn block_of(rule: Node<'_>) -> Option<Node<'_>> {
+    rule.get("configurations")
         .and_then(|configurations| configurations.get("rapid7"))
-    else {
-        return Vec::new();
-    };
-    let at = |key: &str| {
-        ["configurations", "rapid7", key]
-            .map(str::to_owned)
-            .to_vec()
-    };
-    let mut out: Vec<super::Advisory> = text(field(block, "query"))
+}
+
+fn at(key: &str) -> Vec<String> {
+    ["configurations", "rapid7", key]
+        .map(str::to_owned)
+        .to_vec()
+}
+
+/// The LEQL findings of the block's `query` of one severity.
+fn query_advisories(block: Node<'_>, severity: opentide_core::Severity) -> Vec<super::Advisory> {
+    text(field(block, "query"))
         .map(leql_findings)
         .into_iter()
         .flatten()
-        .filter(|found| matches!(found.severity, opentide_core::Severity::Warning))
+        .filter(|found| found.severity == severity)
         .map(|found| super::Advisory {
             code: found.code,
             field_path: at("query"),
             message: found.message,
         })
-        .collect();
+        .collect()
+}
+
+/// What `validate` says of the checks of `query` that did not run
+/// (`leql_catalogue_not_synced`, leql-1.0, Catalogues): information, which
+/// `--strict` does not count.
+pub fn notes(rule: Node<'_>) -> Vec<super::Advisory> {
+    block_of(rule).map_or_else(Vec::new, |block| {
+        query_advisories(block, opentide_core::Severity::Information)
+    })
+}
+
+/// The block's advisories, warnings that never reject the rule: the LEQL
+/// warnings of `query`, those of the threshold's keys, then
+/// `rapid7_assess_expires`.
+pub fn advisories(rule: Node<'_>) -> Vec<super::Advisory> {
+    let Some(block) = block_of(rule) else {
+        return Vec::new();
+    };
+    let mut out = query_advisories(block, opentide_core::Severity::Warning);
+    out.extend(threshold_key_advisories(
+        block,
+        opentide_leql::catalog::installed().as_deref(),
+    ));
     if text(field(block, "action")) == Some("assess") {
         out.push(super::Advisory {
             code: ASSESS_EXPIRES,

@@ -1,0 +1,3 @@
+- **Rapid7 SIEM is a platform, in beta** ([#5160](https://github.com/opentidehq/opentide/issues/5160)). A rule takes a `configurations.rapid7` block (`platform::rapid7::1.0`), which `validate` checks and `info` lists as beta. It is built from Rapid7's documentation and was not checked on a live tenant.
+  - `validate` logs `platform_beta` once a run for it
+  - opentide does not deploy to Rapid7 yet: a deploy leaves its rules out and says so; deploy comes in a later change

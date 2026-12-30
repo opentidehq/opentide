@@ -291,6 +291,7 @@ pub const VALIDATION_CODES: &[&str] = &[
     "invalid_ref",
     "invalid_uuid",
     "invalid_value",
+    "leql_catalogue_not_synced",
     "max_tlp_unknown",
     "microsoft_defender_impacted_asset_identifier",
     "missing_field",
@@ -742,7 +743,7 @@ pub struct Summary {
 }
 
 /// Warning codes `--strict` reports without failing: `platform_not_enabled`,
-/// `exclusion_expiring` and `exclusion_expired`.
+/// `exclusion_expiring`, `exclusion_expired` and `leql_catalogue_not_synced`.
 /// Microsoft Defender's advisories (`microsoft_defender_no_entities`,
 /// `microsoft_defender_impacted_asset_identifier`) fail it as any warning
 /// does (microsoft-defender-1.0, Advisories, 1.6; #3500).
@@ -753,6 +754,9 @@ pub const STRICT_EXEMPT_WARNINGS: &[&str] = &[
     // A date passing never fails a run (RFC 0025, "Dates").
     codes::EXCLUSION_EXPIRING,
     codes::EXCLUSION_EXPIRED,
+    // Information (leql-1.0, Diagnostics): the report has no level below a
+    // warning.
+    codes::LEQL_CATALOGUE_NOT_SYNCED,
 ];
 
 /// The object families `validate --type` takes.

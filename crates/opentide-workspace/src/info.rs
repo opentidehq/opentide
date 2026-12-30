@@ -343,11 +343,11 @@ pub fn platforms(
 
 /// Logs one `platform_beta` line for each beta platform among `touched`, the
 /// keys under `configurations` a run works on. A run (`validate`, a deploy
-/// plan) calls it once. Information only: never a warning, so it is under no
-/// `--strict` and no exit code.
+/// plan) calls it once. A log line at warning level, so a default run shows
+/// it; it is no finding, so it changes neither `--strict` nor the exit code.
 pub fn log_beta_platforms<'a>(touched: impl IntoIterator<Item = &'a str>) {
     for (platform, reason) in beta_among(opentide_schema::platforms::PLATFORMS, touched) {
-        tracing::info!(platform, reason, "platform_beta");
+        tracing::warn!(platform, reason, "platform_beta");
     }
 }
 

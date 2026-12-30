@@ -45,7 +45,7 @@ Byte-for-byte parity with Python is not what they check; what the Rust CLI does 
   its text as written (key order, indentation and final newline included), with control
   characters shown.
 - **Control characters are shown**: ESC as `␛`, so a colour or cursor change is a visible diff.
-- **A file over 64 KiB**: a JSON one (the editor schemas) keeps its structure with strings over
+- **A file over 128 KiB**: a JSON one (the editor schemas) keeps its structure with strings over
   200 characters, then its largest parts (a schema's definitions), replaced by their size and
   SHA-256 until it fits in 16 KiB; any other is its size and SHA-256. Only the case's paths are
   replaced in such a file (the full normaliser takes seconds on megabytes), so it must hold

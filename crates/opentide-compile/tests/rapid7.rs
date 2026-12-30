@@ -424,3 +424,49 @@ fn the_detection_models_techniques_are_sent_too() {
         Some(&Json::parse(r#"["T1110.003", "T1078"]"#).unwrap())
     );
 }
+
+#[test]
+fn a_threshold_read_with_no_condition_and_no_window_is_no_threshold() {
+    for threshold in [
+        r#"{}"#,
+        r#"{"condition": null, "timespan": null, "group_by": [], "count_by": []}"#,
+        r#"{"dynamic_priority_levels": []}"#,
+    ] {
+        let resource = Json::parse(&format!(
+            r#"{{"rrn": "{RRN}", "rule": {{"condition": {{"type": "LEQL", "value": "q"}}, "threshold": {threshold}}}}}"#
+        ))
+        .unwrap();
+        let read = rapid7::read(&resource).unwrap();
+        assert_eq!(
+            read.owned.get("threshold"),
+            Some(&Json::Null),
+            "{threshold}"
+        );
+    }
+    // A rule without a threshold on both sides has nothing to set.
+    let compiled = compiled(&fixture("rule-rapid7-minimal-1.0.yaml"));
+    let mut remote = remote();
+    remote.owned.insert("threshold".into(), Json::Null);
+    let sets_threshold = rapid7::update_events(&compiled, &remote)
+        .iter()
+        .any(|event| event.get("field").and_then(Json::as_str) == Some("threshold"));
+    assert!(!sets_threshold);
+}
+
+#[test]
+fn a_severity_derives_info_only_as_informational_or_left_out() {
+    let minimal = fixture("rule-rapid7-minimal-1.0.yaml");
+    let level = |severity: &str| {
+        compiled(&minimal.replace("alert_severity: High", severity))
+            .body
+            .get("priority_level")
+            .cloned()
+    };
+    // No severity is `INFO`, the rule's default (rapid7-1.0, Priority).
+    assert_eq!(level("procedure: none"), Some("INFO".into()));
+    assert_eq!(level("alert_severity: Low"), Some("LOW".into()));
+    // One Rapid7 has no priority for is refused, never sent as `INFO`.
+    let unknown = minimal.replace("alert_severity: High", "alert_severity: Urgent");
+    let error = with_rule(&unknown, |cx, rule| rapid7::compile(cx, rule).unwrap_err());
+    assert!(error.to_string().contains("Urgent"), "{error}");
+}

@@ -465,6 +465,10 @@ fn summary_lines(version: &str, platforms: &[PlatformInfo]) -> Vec<Text> {
             detail.append("disabled", &dim);
         }
         detail.append(&format!(" {SEPARATOR} "), &dim);
+        if platform.maturity == "beta" {
+            detail.append("beta", &AnsiColor::Yellow.on_default());
+            detail.append(&format!(" {SEPARATOR} "), &dim);
+        }
         let caps = if caps.is_empty() {
             "none".to_owned()
         } else {
@@ -891,6 +895,25 @@ mod tests {
             short[2],
             format!("           {disabled:<width$}  disabled · deploy, query")
         );
+    }
+
+    #[test]
+    fn a_beta_platform_is_marked_in_plain_output() {
+        let platform = |name: &str, maturity: &str| {
+            let mut platform = PlatformInfo::default();
+            platform.name = name.into();
+            platform.maturity = maturity.into();
+            platform
+        };
+        let lines: Vec<String> = summary_lines(
+            "1.0.0",
+            &[platform("sentinel", "stable"), platform("rapid7", "beta")],
+        )
+        .iter()
+        .map(Text::as_plain)
+        .collect();
+        assert!(lines[1].ends_with("disabled · none"), "{}", lines[1]);
+        assert!(lines[2].ends_with("disabled · beta · none"), "{}", lines[2]);
     }
 
     #[test]

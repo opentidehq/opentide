@@ -147,8 +147,18 @@ struct Walker<'c> {
 pub(crate) fn walk(
     root: &SyntaxNode,
     ctx: &Context<'_>,
-    mut highlight: impl FnMut(ByteSpan, Capture),
+    highlight: impl FnMut(ByteSpan, Capture),
 ) -> Vec<Finding> {
+    pass(root, ctx, highlight).finish()
+}
+
+/// The pass of [`walk`] over the tree, before what only its end can say.
+// unproved(no-promise): what each node adds is the checks' own, held by their tests
+fn pass<'c>(
+    root: &SyntaxNode,
+    ctx: &Context<'c>,
+    mut highlight: impl FnMut(ByteSpan, Capture),
+) -> Walker<'c> {
     let mut w = Walker {
         profile: ctx.profile,
         findings: Vec::new(),
@@ -190,7 +200,33 @@ pub(crate) fn walk(
             }
         }
     });
-    w.finish()
+    w
+}
+
+/// [`crate::unknown_keys`] over a tree that parses.
+// unproved(vendor): whether a key is one of an event type's is Rapid7's schema's to say
+pub(crate) fn other_keys(
+    root: &SyntaxNode,
+    ctx: &Context<'_>,
+    keys: &[&str],
+) -> Vec<(usize, Finding)> {
+    let mut w = pass(root, ctx, |_, _| {});
+    w.findings.clear();
+    w.unknown.clear();
+    let mut places = Vec::new();
+    for (place, written) in keys.iter().enumerate() {
+        let name = unquote(written);
+        if name.starts_with('#') || w.captures.contains(&name) || w.events.is_empty() {
+            continue;
+        }
+        let (known, open) = w.lookup(&name);
+        if known.is_empty() && !open {
+            places.push(place);
+            w.unknown.push((name, TextRange::empty(0.into())));
+        }
+    }
+    w.unknown_keys();
+    places.into_iter().zip(w.findings).collect()
 }
 
 #[cfg(test)]
@@ -397,6 +433,21 @@ impl<'c> Walker<'c> {
         }
     }
 
+    /// What the event types say of the key `name`: the catalogue's keys it names, and whether
+    /// it stands below an open subtree of one.
+    fn lookup(&self, name: &str) -> (Vec<&'c Key>, bool) {
+        let mut known = Vec::new();
+        let mut open = false;
+        for &event in &self.events {
+            match event.lookup(name) {
+                Lookup::Known(keys) => known.extend(keys),
+                Lookup::Open => open = true,
+                Lookup::Unknown => {}
+            }
+        }
+        (known, open)
+    }
+
     /// The catalogue's keys that `key` names. An unknown key is kept to be reported; an empty
     /// answer means there is nothing to check.
     fn key(&mut self, key: &ast::Key) -> Vec<&'c Key> {
@@ -412,15 +463,7 @@ impl<'c> Walker<'c> {
         if self.events.is_empty() {
             return Vec::new();
         }
-        let mut known = Vec::new();
-        let mut open = false;
-        for &event in &self.events {
-            match event.lookup(&name) {
-                Lookup::Known(keys) => known.extend(keys),
-                Lookup::Open => open = true,
-                Lookup::Unknown => {}
-            }
-        }
+        let (known, open) = self.lookup(&name);
         if open {
             return Vec::new();
         }

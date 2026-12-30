@@ -707,6 +707,17 @@ fn rule_checks(
                     .at(advisory.field_path)
             }),
     );
+    // What did not run is said, under a code `--strict` does not count.
+    found.warnings.extend(
+        opentide_schema::objects::platform::rapid7::notes(root)
+            .into_iter()
+            .map(|note| {
+                Diagnostic::warning(note.code, note.message)
+                    .object(subject.uuid, "rule")
+                    .file(subject.path)
+                    .at(note.field_path)
+            }),
+    );
     if let Some(anchored) =
         opentide_schema::objects::platform::harfanglab::yara::aliased_signature(root)
     {
