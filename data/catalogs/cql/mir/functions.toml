@@ -153,7 +153,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-avg.htm
 [[row]]
 of = "function"
 names = ["base64Decode"]
-code = "base64 decode with the charset"
+code = "base64 decode with the charset, or the vendor's answer for a text that does not decode"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-base64decode.html"
 
@@ -568,7 +568,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-kvparse
 [[row]]
 of = "function"
 names = ["length"]
-term = '{"call": "length", "args": [{"arg": 0}], "unit": "utf16"}'
+code = "the length in UTF-16 units"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-length.html"
 
@@ -871,7 +871,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-parsefi
 [[row]]
 of = "function"
 names = ["parseHexString"]
-code = "hex decode with the charset"
+code = "hex decode with the charset, or the vendor's answer for a text that does not decode"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-parsehexstring.html"
 
@@ -1414,7 +1414,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-upper.h
 [[row]]
 of = "function"
 names = ["urlDecode"]
-term = '{"call": "url_decode", "args": [{"arg": 0}], "plus": "space"}'
+code = "url decode with `+` a space, or the vendor's answer for a text that does not decode"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-urldecode.html"
 
