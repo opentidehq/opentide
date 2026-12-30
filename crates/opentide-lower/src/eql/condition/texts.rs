@@ -1576,7 +1576,7 @@ pub(super) fn taken_between(of: &Term, literals: &[Option<Literal>], case: Case)
     }
     let greedy = if literals.len() == 4 {
         match &literals[3] {
-            Some(Literal::Bool(greedy)) => *greedy,
+            Some(Literal::Bool(false)) => false,
             _ => return None,
         }
     } else {
