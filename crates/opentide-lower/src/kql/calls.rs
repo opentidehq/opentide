@@ -2646,7 +2646,8 @@ fn part_named(part: &str) -> Option<&'static str> {
     }
 }
 
-/// `datetime_part(part, t)`.
+/// `datetime_part(part, t)`. The part is read in any letter case, and the
+/// contract says what it comes to as `lowered(p)`.
 #[verus_spec(r =>
     requires
         plainly(of.formal()),
@@ -2657,7 +2658,7 @@ fn part_named(part: &str) -> Option<&'static str> {
                 w,
                 x,
                 at,
-                self::part(time, p),
+                self::part(time, lowered(p)),
             )),
 )]
 pub(super) fn date_part(part: &Term, of: Term) -> Option<Term> {
@@ -2679,11 +2680,11 @@ pub(super) fn date_part(part: &Term, of: Term) -> Option<Term> {
         lemma_made_date_part(m0, x, args, part@);
         lemma_part_word(unit, part@);
         assert(made_call(x, date_part_of(part_of_word(part@)), args));
-        lemma_lowered(p);
+        lemma_lowered(unit);
         assert forall|w: World, at: Scope, time: Comes|
             times_fit(time) && #[trigger] worth_any(w, a, at, time)
-                implies worth_any(w, x, at, self::part(time, p)) by {
-            lemma_part(w, x, a, at, time, p, unit, part_of_word(part@));
+                implies worth_any(w, x, at, self::part(time, unit)) by {
+            lemma_part(w, x, a, at, time, unit, unit, part_of_word(part@));
         }
     }
     Some(x)
