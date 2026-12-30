@@ -92,11 +92,15 @@ pub mod folded;
 #[cfg(verus_keep_ghost)]
 pub mod groups;
 #[cfg(verus_keep_ghost)]
+pub mod joined;
+#[cfg(verus_keep_ghost)]
 pub mod lookup;
 #[cfg(verus_keep_ghost)]
 pub mod many;
 #[cfg(verus_keep_ghost)]
 pub mod outcomes;
+#[cfg(verus_keep_ghost)]
+pub mod parts;
 #[cfg(verus_keep_ghost)]
 pub mod pending;
 #[cfg(verus_keep_ghost)]
@@ -109,6 +113,8 @@ pub mod sequences;
 pub mod unordered;
 #[cfg(verus_keep_ghost)]
 pub mod windowed;
+#[cfg(verus_keep_ghost)]
+pub mod windows;
 
 /// The names of functions, letter by letter.
 #[cfg(verus_keep_ghost)]

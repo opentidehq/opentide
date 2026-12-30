@@ -1281,6 +1281,35 @@ fn a_deep_cql_query_is_lowered_as_drafted() {
     }
 }
 
+/// A `correlate()` that has an argument more than it takes, in the call or in one of its
+/// aggregations, is the box of that call: the stages around it are lowered, and the query
+/// is not given up as a whole (the lead's plan for S-D, #5245, said it was).
+#[test]
+fn a_correlate_with_an_argument_too_many_is_a_box_of_the_call() {
+    let queries = [
+        // An attribute of an aggregation beside `after` and `before`.
+        r#"correlate(L: {act=login}, C: {act=checkout | u <=> L.u}, aggregation=[v: {act=view | u <=> L.u | count()} after: "L" before: "C" zz: "L"], sequence=true) | select([L.u])"#,
+        // A parameter that `correlate()` lacks.
+        r#"correlate(L: {act=login}, C: {act=checkout | u <=> L.u}, aggregation=[v: {act=view | u <=> L.u | count()} after: "L" before: "C"], sequence=true, zz=1) | select([L.u])"#,
+        // A parameter that the aggregation's function lacks.
+        r#"correlate(L: {act=login}, C: {act=checkout | u <=> L.u}, aggregation=[v: {act=view | u <=> L.u | count(zz=1)}], sequence=true) | select([L.u])"#,
+        r#"correlate(L: {act=login}, C: {act=checkout | u <=> L.u}, aggregation=[v: {act=view | u <=> L.u | sum(n, as=s, zz=1)}], sequence=true) | select([L.u])"#,
+        // The stages around it.
+        r#"x=1 | correlate(L: {act=login}, C: {act=checkout | u <=> L.u}, aggregation=[v: {act=view | u <=> L.u | count()} zz: "L"], sequence=true) | y=2"#,
+    ];
+    for query in queries {
+        let lowered = lower("cql", query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        assert!(lowered.as_drafted, "{query}");
+        let module = lowered.module.write();
+        assert!(module.contains(r#""box":"correlate""#), "{query}: {module}");
+    }
+    // The same without the argument too many is not a box.
+    let query = r#"correlate(L: {act=login}, C: {act=checkout | u <=> L.u}, aggregation=[v: {act=view | u <=> L.u | count()} after: "L" before: "C"], sequence=true) | select([L.u])"#;
+    let module = lower("cql", query).module.write();
+    assert!(!module.contains(r#""box":"correlate""#), "{module}");
+}
+
 /// What a CQL function of numbers gives where the numbers are there and the answer is none (a
 /// whole number past 64 bits, the square root of a negative number) no page says: it is in a box
 /// beside the answer, and a `how` that is no word of the page is the vendor's whole call.
