@@ -478,7 +478,7 @@ pub(super) open spec fn no_ip(raw: Value) -> bool {
     forall|i: int| 0 <= i < listed(raw).len() ==> !((#[trigger] listed(raw)[i]) is Ip)
 }
 
-/// A type whose match of a text the lowering reads as that type: left out.
+/// A type that only the mapping says, whose match of a text is not proved: left out.
 pub(super) open spec fn read_as_type(t: Ty) -> bool {
     t is Unknown
 }
@@ -491,12 +491,11 @@ pub(super) open spec fn read_as_type(t: Ty) -> bool {
 ///   matches the value that the expression gives, and `meaning` has no rule of it;
 ///   a conversion (`title::keyword : "a b"`) is one;
 /// - the text is no text the query writes, or a list;
-/// - the field has a type that the lowering reads the text as (an address, a date,
-///   a number, and a type that only the mapping says), which is not proved yet
+/// - the field has a type that only the mapping says, which is not proved yet
 ///   (#5242).
 ///
-/// Held, by name: a column holds no list in a list, and a column typed as text,
-/// an address, holds those; what the engine answers of a `MATCH` the lowering asks
+/// Held, by name: a column holds no list in a list, and a column typed as text, a
+/// number, an address or a time holds those; what the engine answers of a `MATCH` the lowering asks
 /// of it is what `matched` says; ECS maps `text` and `match_only_text` fields as
 /// text (`ecs_text`), and a field of another type as no text, which the cases of
 /// `esql.json` with `:` hold; and the words that Kibana's KQL cuts a text into

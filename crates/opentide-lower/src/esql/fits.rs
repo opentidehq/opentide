@@ -11,8 +11,8 @@
 //! `like_proof::like_waits` says, `IN` of values and of a query, a list that holds
 //! more than plain values, casts, chains of operators, and `-x` but before a
 //! number that the lowering reads. `:`, `MATCH`, `MATCH_PHRASE`, `KQL` and `QSTR`
-//! are proved but beside a column of a type that the lowering reads the text as,
-//! which `matched_proof::agrees_matched` leaves out. An expression beside the
+//! are proved but beside a column of a type that only the mapping says, which
+//! `matched_proof::agrees_matched` leaves out. An expression beside the
 //! aggregates of a `STATS` is not covered, nor is `*` or a map of options.
 //!
 //! [`covered`] leaves out each part where the meaning and the lowering are known
