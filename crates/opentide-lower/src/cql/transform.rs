@@ -660,6 +660,7 @@ impl Lowerer<'_> {
     }
 
     /// One key of an order, whose column `read` reads.
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
     // Its own query: beside the rest of the module it is near the limit of the Linux solver.
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]

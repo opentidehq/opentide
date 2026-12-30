@@ -171,10 +171,12 @@ pub open spec fn flag_names(flags: Seq<(nat, Text)>) -> Seq<Text> {
 }
 
 /// What `extractFlags()` makes of an event: what the page says, and for a value whose
-/// bits no module reads, any values in the fields of the flags.
+/// bits no module reads, any values in the fields of the flags. Its page does not say
+/// what an event without the field gives (that of `extractFlagsAsArray()` says "nothing
+/// happens" of its own array): any values in the fields of the flags there too.
 pub open spec fn flags_done(field: Text, flags: Seq<(nat, Text)>, only_true: bool) -> Does {
     |g: Ground, x: Event, y: Event|
-        if there(x(field)) && held_number(x(field)) is None {
+        if !there(x(field)) || held_number(x(field)) is None {
             but_for(x, y, Some(flag_names(flags).to_set()))
         } else {
             rows::extract_flags(rows_asked(g), x, field, flags, only_true, y)

@@ -16,7 +16,11 @@ use crate::placed;
 #[cfg(verus_keep_ghost)]
 use super::flow::boxes::unnumbered;
 #[cfg(verus_keep_ghost)]
+use super::flow::chain::lemma_behind_closed;
+#[cfg(verus_keep_ghost)]
 use super::flow::columns::can_set;
+#[cfg(verus_keep_ghost)]
+use super::flow::drops::lemma_weaker;
 #[cfg(verus_keep_ghost)]
 use super::flow::fields::fields_of;
 #[cfg(verus_keep_ghost)]
@@ -28,29 +32,46 @@ use super::flow::fills::made_by;
 #[cfg(verus_keep_ghost)]
 use super::flow::flags::*;
 #[cfg(verus_keep_ghost)]
+use super::flow::parsed::{
+    lemma_param_sets, lemma_param_worth, param_done, param_given, param_says,
+};
+#[cfg(verus_keep_ghost)]
 use super::flow::sets::{lemma_as_worth, lemma_either, lemma_or_else, or_else};
 #[cfg(verus_keep_ghost)]
 use super::flow::widths::*;
 #[cfg(verus_keep_ghost)]
 use super::flow::{self, holds_field, worth_there};
 #[cfg(verus_keep_ghost)]
-use super::meaning::{Asked, args_of, argument, field, field as field_of};
+use super::lemma_plans_vendors;
+#[cfg(verus_keep_ghost)]
+use super::meaning::{Asked, args_of, argument, field, field as field_of, open_name};
 use super::names::bare;
 #[cfg(verus_keep_ghost)]
 use super::names::texts_of;
+#[cfg(verus_keep_ghost)]
+use super::stages::parsed::{flags_array_means, param_args, param_means};
+#[cfg(verus_keep_ghost)]
+use super::stages::read::calls::{field_function, field_means, is_box};
 #[cfg(verus_keep_ghost)]
 use super::stages::read::columns::spelled;
 #[cfg(verus_keep_ghost)]
 use super::stages::read::fields::*;
 #[cfg(verus_keep_ghost)]
+use super::stages::rows;
+#[cfg(verus_keep_ghost)]
+use super::stages::{Event, Events};
+#[cfg(verus_keep_ghost)]
 use super::steps::staged;
 use super::steps::{
-    Field, all_free, by_bit, each_once, flags_given, given, names_written, own_names_all, switched,
-    text_written, widths_given,
+    Field, all_free, by_bit, each_once, field_written, flags_given, given, names_written,
+    own_names_all, switched, text_written, widths_given,
 };
 #[cfg(verus_keep_ghost)]
 use super::steps::{as_flags, as_widths, flag_open};
-use crate::esql::value::stored;
+#[cfg(verus_keep_ghost)]
+use crate::told::plans::Ground;
+#[cfg(verus_keep_ghost)]
+use crate::told::plans::has_all;
 
 use super::{Columns, Flow, Lowerer};
 use opentide_cql::reading::Call;
@@ -403,6 +424,7 @@ impl Lowerer<'_> {
         ensures
             final(self).query == old(self).query,
             final(self).depth == old(self).depth,
+            final(self).plans() == old(self).plans(),
             r is Some ==> exists|stage: flow::Stage| {
                 &&& #[trigger] repeating_means(*call, stage)
                 &&& flow.may() == flow::behind(flow.may(), stage)
@@ -597,45 +619,134 @@ impl Lowerer<'_> {
     }
 }
 
-/// Whether a name is one the query may write a column of: not one of the
-/// event's own.
-fn own(name: &str) -> bool {
-    !name.is_empty() && !name.starts_with('@') && !name.contains('*')
-}
-
+#[verus_verify]
 impl Lowerer<'_> {
     /// The stages of this module. Whether the call is one of them; one that is
     /// not lowered as written is its box.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(flow).told(old(self).query@, old(self).plans()),
+            staged(*old(flow)),
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            has_all(final(self).plans(), old(self).plans()),
+            !r ==> *final(flow) == *old(flow) && final(self).plans() == old(self).plans(),
+            r ==> field_function(call.name@) && final(flow).told(final(self).query@, final(self).plans())
+                && staged(*final(flow))
+                && exists|s: flow::Stage|
+                    (field_means(old(self).query@, old(flow).cols.layout(), *call, old(self).depth as nat, s, final(flow).cols.layout())
+                        || is_box(s))
+                        && final(flow).may() == #[trigger] flow::behind(old(flow).may(), s),
+    )]
     pub(super) fn field_step(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
-        let done = match call.name.as_str() {
-            "lowercase" => self.lowercase(call, flow, at),
-            "parseFixedWidth" => self.fixed_width(call, flow, at),
-            "bitfield:extractFlags" => self.extract_flags(call, flow, at),
-            "bitfield:extractFlagsAsArray" => self.flags_array(call, flow, at),
-            "beta:param" => self.parameter_field(call, flow, at),
-            "beta:repeating" => self.repeating(call, flow, at),
-            _ => return false,
+        proof! {
+            reveal_strlit("lowercase");
+            reveal_strlit("parseFixedWidth");
+            reveal_strlit("bitfield:extractFlags");
+            reveal_strlit("bitfield:extractFlagsAsArray");
+            reveal_strlit("beta:param");
+            reveal_strlit("beta:repeating");
+        }
+        proof_decl! {
+            let ghost (query, depth, was, before) = (self.query@, self.depth as nat, flow.may(), flow.cols.layout());
+        }
+        let name = call.name.as_str();
+        let done = if name == "lowercase" {
+            let done = self.lowercase(call, flow, at);
+            proof! {
+                if done is Some {
+                    let s = choose|s: flow::Stage| #[trigger] lowercase_means(query, before, *call, depth, s, flow.cols.layout())
+                        && flow.may() == flow::behind(was, s);
+                    assert(field_means(query, before, *call, depth, s, flow.cols.layout()));
+                }
+            }
+            done
+        } else if name == "parseFixedWidth" {
+            let done = self.fixed_width(call, flow, at);
+            proof! {
+                if done is Some {
+                    let s = choose|s: flow::Stage| #[trigger] fixed_width_means(query, before, *call, depth, s, flow.cols.layout())
+                        && flow.may() == flow::behind(was, s);
+                    assert(field_means(query, before, *call, depth, s, flow.cols.layout()));
+                }
+            }
+            done
+        } else if name == "bitfield:extractFlags" {
+            let done = self.extract_flags(call, flow, at);
+            proof! {
+                if done is Some {
+                    let s = choose|s: flow::Stage| #[trigger] extract_flags_means(query, before, *call, depth, s, flow.cols.layout())
+                        && flow.may() == flow::behind(was, s);
+                    assert(field_means(query, before, *call, depth, s, flow.cols.layout()));
+                }
+            }
+            done
+        } else if name == "bitfield:extractFlagsAsArray" {
+            let done = self.flags_array(call, flow, at);
+            proof! {
+                if done is Some {
+                    let s = choose|s: flow::Stage| #[trigger] flags_array_means(*call, s)
+                        && flow.may() == flow::behind(was, s);
+                    assert(field_means(query, before, *call, depth, s, flow.cols.layout()));
+                }
+            }
+            done
+        } else if name == "beta:param" {
+            let done = self.parameter_field(call, flow, at);
+            proof! {
+                if done is Some {
+                    let s = choose|s: flow::Stage| #[trigger] param_means(*call, s)
+                        && flow.may() == flow::behind(was, s);
+                    assert(field_means(query, before, *call, depth, s, flow.cols.layout()));
+                }
+            }
+            done
+        } else if name == "beta:repeating" {
+            let done = self.repeating(call, flow, at);
+            proof! {
+                if done is Some {
+                    let s = choose|s: flow::Stage| #[trigger] repeating_means(*call, s)
+                        && flow.may() == flow::behind(was, s);
+                    assert(field_means(query, before, *call, depth, s, flow.cols.layout()));
+                }
+            }
+            done
+        } else {
+            return false;
         };
         if done.is_none() {
-            self.box_call(call, flow, at);
+            self.boxed_call(call, flow, at);
+            proof! {
+                let s = choose|s: flow::Stage| is_box(s) && flow.may() == #[trigger] flow::behind(was, s);
+            }
         }
+        proof! { assert(field_function(call.name@)); }
         true
     }
 
-    /// Columns made from the same input row, by the names a query gives them.
-    fn columns(&self, flow: &mut Flow, at: ByteSpan, set: Vec<(String, Term)>) {
-        for (name, _) in &set {
-            flow.cols.set(name, false);
-        }
-        let set: Vec<(String, Term)> = set
-            .into_iter()
-            .map(|(name, value)| (stored(&name), value))
-            .collect();
-        self.node(flow, at, |plan| plan.map(set));
-    }
-
     /// `bitfield:extractFlagsAsArray()`: the names of the set flags as an
-    /// array, and nothing where the field is missing.
+    /// array, and nothing where the field is missing. Stated and not proved yet.
+    // unproved(pending #5245): stated under `pending_holds`
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(flow).told(old(self).query@, old(self).plans()),
+            staged(*old(flow)),
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            final(self).plans() == old(self).plans(),
+            r is None ==> *final(flow) == *old(flow),
+            r is Some ==> final(flow).told(final(self).query@, final(self).plans())
+                && staged(*final(flow))
+                && exists|stage: flow::Stage| {
+                    &&& #[trigger] flags_array_means(*call, stage)
+                    &&& final(flow).may() == flow::behind(old(flow).may(), stage)
+                },
+    )]
     fn flags_array(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> Option<()> {
         if !call.only(&["asArray", "field", "flagNames"]) {
             return None;
@@ -662,6 +773,7 @@ impl Lowerer<'_> {
 
     /// The array a stage leaves as it was: an earlier stage's, or the event's
     /// where the query names it.
+    #[verus_verify(external)]
     fn kept_array(&mut self, name: &str, named: bool, cols: &Columns, at: ByteSpan) -> Term {
         if named || cols.lists.contains(name) {
             self.elements(name, cols, (0, None), at)
@@ -670,26 +782,146 @@ impl Lowerer<'_> {
         }
     }
 
-    /// `beta:param()`: the value a parameter has when the query runs.
+    /// `beta:param()`: the value a parameter has when the query runs, and the field as
+    /// it was where the run has none. `None` where it is not lowered, and the flow is
+    /// as it was.
+    #[verus_spec(r =>
+        requires
+            old(flow).told(old(self).query@, old(self).plans()),
+            staged(*old(flow)),
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            final(self).plans() == old(self).plans(),
+            r is None ==> *final(flow) == *old(flow),
+            r is Some ==> final(flow).told(final(self).query@, final(self).plans())
+                && staged(*final(flow))
+                && exists|stage: flow::Stage| {
+                    &&& #[trigger] param_means(*call, stage)
+                    &&& final(flow).may() == flow::behind(old(flow).may(), stage)
+                },
+    )]
+    #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
     fn parameter_field(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> Option<()> {
-        if !call.only(&["as", "parameter"]) {
+        proof! {
+            reveal_strlit("as");
+            reveal_strlit("parameter");
+            reveal_strlit("parameter_value");
+        }
+        let parameters = ["as", "parameter"];
+        if call.stray || !each_once(call, &parameters) {
             return None;
         }
-        let name = bare(&call.literal("as")?);
-        if !own(&name) || !all_free(&flow.cols, std::slice::from_ref(&name)) {
+        proof! { assert(parameters@.map_values(|one: &str| one@) =~= seq!["as"@, "parameter"@]); }
+        let to = given(call, "as")?;
+        let name = field_written(to)?;
+        let parameter = given(call, "parameter")?;
+        text_written(parameter)?;
+        let names = vec![name];
+        if !own_names_all(&names) || !all_free(&flow.cols, &names) {
             return None;
         }
-        call.literal("parameter")?;
-        let parameter = call.get("parameter")?.at;
+        proof_decl! {
+            let ghost (query, cols, plans) = (self.query@, flow.cols.layout(), self.plans());
+            let ghost (depth, was) = (self.depth as nat, *flow);
+            let ghost named = names@[0]@;
+            let ghost says: spec_fn(int) -> flow::Says = |k: int| param_says(named);
+            let ghost does = param_done(named);
+        }
+        proof! {
+            assert(can_set(cols, named));
+            assert(param_args(*call) == Some(named));
+        }
         self.s.leave_out(
-            parameter,
+            parameter.at,
             "the value of a parameter is open, whatever it is called",
         );
-        let any = self.at(Term::any(&self.profile.unknown("parameter_value")), at);
-        // A parameter with no value leaves the field as it was.
-        let old = self.read(&name, &flow.cols, at).0;
-        let value = self.two("coalesce", any, old, at);
-        self.columns(flow, at, vec![(name, value)]);
+        let why = self.unknown("parameter_value");
+        proof_decl! { let ghost taken = why; }
+        let made = Term::any(&why);
+        proof_decl! { let ghost asked_of = made; }
+        let found = placed::term(&self.s, made, at);
+        proof_decl! { let ghost left = found; }
+        proof! {
+            lemma_plans_vendors(*self);
+            lemma_param_worth(plans, query, cols, left, asked_of, taken);
+        }
+        let (old, _) = self.field(names[0].as_str(), &flow.cols, at);
+        proof_decl! { let ghost was_read = old; }
+        let both = vec![found, old];
+        proof! { assert(both@ =~= seq![left, was_read]); }
+        let kept = Term::call("coalesce", both);
+        proof_decl! { let ghost said: flow::Says = |q: Asked| (q.env.opened)(open_name("parameter_value"@)).value; }
+        proof! {
+            lemma_either(plans, query, cols, kept, left, was_read, said, named);
+            lemma_or_else(plans, query, cols, left, said, named, false, false);
+        }
+        let value = placed::term(&self.s, kept, at);
+        proof! {
+            assert(param_says(named) =~= (|q: Asked| or_else(said(q), field(q, named))));
+            lemma_as_worth(plans, query, cols, value, kept, param_says(named));
+        }
+        let set = vec![Field {
+            name: names[0].clone(),
+            value,
+            number: false,
+        }];
+        proof_decl! { let ghost fields = set@; }
+        proof! {
+            assert(fields_of(fields) =~= unnumbered(seq![named]));
+            assert(names@[0]@ == named);
+            lemma_param_sets(plans, flow.shape(query), named);
+            assert(each_of(says, fields.len()) =~= each_of(says, 1));
+            assert forall|k: int| 0 <= k < set@.len() implies {
+                &&& can_set(cols, (#[trigger] set@[k]).name@)
+                &&& worth_there(plans, query, cols, set@[k].value, says(k))
+                &&& holds_field(plans, query, cols, says(k), set@[k].number)
+            } by {
+                assert(k == 0);
+                assert(set@[0].name@ == named);
+            }
+        }
+        proof_decl! {
+            let ghost stage = |g: Ground, before: Events, after: Events|
+                exists|v: Value| #![trigger rows::assigned(before[0], named, v)]
+                    (v is Str || v is Missing) && rows::each(
+                        before,
+                        |x: Event, y: Event| y == rows::assigned(x, named, v),
+                        after,
+                    );
+            let ghost each = flow::each_by(does);
+        }
+        proof_with! { Ghost(says), Ghost(does) }
+        self.put_each(flow, at, set);
+        proof! {
+            assert(param_means(*call, stage));
+            assert forall|g: Ground, a: Events|
+                #[trigger] flow::behind(was.may(), each)(g, a) implies flow::behind(was.may(), stage)(g, a) by {
+                let (before, made) = choose|before: Events, made: Events| #[trigger]
+                    was.may()(g, before) && #[trigger] each(g, before, made) && flow::all_alike(made, a);
+                assert(made.len() == before.len());
+                // With no event, any value of the parameter will do.
+                let v = if before.len() > 0 {
+                    param_given(g)
+                } else {
+                    Value::Missing
+                };
+                if before.len() > 0 {
+                    assert(does(g, before[0], made[0]));
+                }
+                assert(v is Str || v is Missing);
+                assert forall|i: int| 0 <= i < before.len() implies (|x: Event, y: Event| y == rows::assigned(x, named, v))(before[i], #[trigger] made[i]) by {
+                    assert(does(g, before[i], made[i]));
+                }
+                assert(rows::assigned(before[0], named, v) == rows::assigned(before[0], named, v));
+                assert(stage(g, before, made));
+            }
+            lemma_weaker(flow.plan.formal(), plans, flow.shape(query), flow::behind(was.may(), each), flow::behind(was.may(), stage));
+            lemma_behind_closed(was.may(), stage);
+            flow.said@ = flow::behind(was.may(), stage);
+            assert(flow.told(query, plans));
+            assert(staged(*flow));
+        }
         Some(())
     }
 }

@@ -1098,7 +1098,7 @@ impl Lowerer<'_> {
                 }
             }
             Family::Other => {
-                if self.field_entry(call, flow, at) {
+                if self.field_step(call, flow, at) {
                     proof! {
                         let s = choose|s: Stage| (field_means(query, before, *call, depth, s, flow.cols.layout()) || is_box(s)) && flow.may() == #[trigger] behind(was, s);
                         assert(run_says(0, query, before, *call, depth, s, flow.cols.layout()));
