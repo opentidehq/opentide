@@ -13,6 +13,8 @@ use super::shape::lemma_more;
 #[cfg(verus_keep_ghost)]
 use super::shape::{any_mapped, is_condition, is_sure, lemma_sure_mapped, lemma_unmapped};
 use super::shape::{fields_in, literal_of, reads_a_sure_field};
+#[cfg(verus_keep_ghost)]
+use super::shape::{lemma_anywhere_names, lemma_names};
 use super::{Lower, names_of, truth};
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning;
@@ -20,7 +22,7 @@ use crate::eql::meaning;
 use crate::eql::meaning::Asked;
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::conditions::{
-    anywhere, boxed_run, constant as constant_of, constants, mapped_in, optional_beside,
+    anywhere, boxed_run, constant as constant_of, constants, is_order, mapped_in, optional_beside,
     run_with_null, runs, unordered,
 };
 #[cfg(verus_keep_ghost)]
@@ -38,6 +40,8 @@ use opentide_core::ByteSpan;
 use opentide_eql::reading::{Expr, Says, Sign};
 #[cfg(verus_keep_ghost)]
 use opentide_eql::reading::{lemma_parts_smaller, parts_of};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::{by_units, utf16};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
@@ -116,6 +120,7 @@ pub fn settled(node: &Expr) -> Settled {
         r matches Settled::Is(b) ==> literal_in(*left) is Some && literal_in(*right) is Some
             && forall|q: Asked| #[trigger] constants(q, itself(literal_in(*left)->0), sign, itself(literal_in(*right)->0)) == Some(b),
 )]
+#[expect(clippy::collapsible_if, reason = "Verus reads no `let` in a condition")]
 fn compared_literals(left: &Expr, sign: Sign, right: &Expr) -> Settled {
     let (Some(a), Some(b)) = (literal_of(left), literal_of(right)) else {
         return Settled::Unsure;
@@ -127,6 +132,17 @@ fn compared_literals(left: &Expr, sign: Sign, right: &Expr) -> Settled {
             }
         }
         return Settled::Is(holds_of(sign, order));
+    }
+    if !matches!(sign, Sign::Eq | Sign::Ne) {
+        if let (Literal::Text(x), Literal::Text(y)) = (&a, &b) {
+            let order = texts_in_order(x, y);
+            proof! {
+                assert forall|q: Asked| #[trigger] constants(q, itself(a.means()), sign, itself(b.means())) == Some(holds_in(sign, order)) by {
+                    lemma_units(q, x@, sign, y@, order);
+                }
+            }
+            return Settled::Is(holds_of(sign, order));
+        }
     }
     let same = same_of_a_kind(&a, &b);
     proof! {
@@ -176,6 +192,16 @@ pub(super) fn numbers_in_order(left: &Literal, right: &Literal) -> Option<Orderi
         (Literal::Real(a, _), Literal::Real(b, _)) => place(*a).cmp(&place(*b)),
         _ => return None,
     })
+}
+
+/// The order Java puts two texts in, `String.compareTo`: by UTF-16 code units, which is
+/// not the order of code points where a character past U+FFFF stands against one in
+/// U+E000 to U+FFFF.
+// unproved(library): `encode_utf16` is the standard library's; a unit test holds the order
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r == order_of_units(left@, right@))]
+pub(super) fn texts_in_order(left: &str, right: &str) -> Ordering {
+    left.encode_utf16().cmp(right.encode_utf16())
 }
 
 /// The place of a double in Java's order, that of `total_cmp`.
@@ -868,7 +894,8 @@ proof fn lemma_leaf_planned(q: Asked, whole: Expr, c: Expr)
         if how is In && !meaning::conditions::is_condition(*of) && meaning::conditions::lists_null(
             values@,
         ) && forall|i: int|
-            0 <= i < values@.len() ==> meaning::conditions::listed_null(#[trigger] values@[i]) {
+            0 <= i < values@.len() ==> meaning::conditions::listed_null(#[trigger] values@[i])
+                && !meaning::conditions::anywhere(*of, meaning::conditions::scaled_field(q)) {
             lemma_of_nothing(q, whole, c);
         }
     }
@@ -1104,6 +1131,23 @@ proof fn lemma_literal_no_run(q: Asked, of: Expr)
         meaning::conditions::is_run(x) && meaning::conditions::unmapped_in(q, x) && mapped_in(q, x);
     if anywhere(of, beside) {
         lemma_more(of, beside, runs());
+    }
+}
+
+/// A literal divides nothing, and calls nothing.
+proof fn lemma_literal_no_risky(q: Asked, of: Expr)
+    requires
+        literal_in(of) is Some,
+    ensures
+        !anywhere(of, meaning::conditions::risky_division(q)),
+    decreases of,
+{
+    lemma_parts_smaller(of);
+    if let Says::Signed { of: x, .. } = of.says {
+        assert(parts_of(of) =~= seq![*x]);
+        lemma_literal_no_risky(q, *x);
+    } else {
+        assert(parts_of(of) =~= Seq::<Expr>::empty());
     }
 }
 
@@ -1367,6 +1411,7 @@ proof fn lemma_literal_no_field(of: Expr)
 }
 
 /// Nothing boxes a comparison of two literals.
+#[verifier::spinoff_prover]
 proof fn lemma_literals_unboxed(q: Asked, whole: Expr, left: Expr, sign: Sign, right: Expr)
     requires
         literal_in(left) is Some,
@@ -1377,16 +1422,42 @@ proof fn lemma_literals_unboxed(q: Asked, whole: Expr, left: Expr, sign: Sign, r
         !meaning::conditions::twice_box(q, whole, right, sign, left),
         !meaning::conditions::computed_beside(q, left, right),
         !meaning::conditions::minus_zero_unknown(q, left, right),
+        !meaning::conditions::unsure_text_order(q, left, sign, right),
+        !meaning::conditions::scaled_beside(q, left, right),
 {
     hide(literal_in);
+    reveal(meaning::conditions::unsure_text_order);
+    reveal(meaning::conditions::scaled_beside);
+    lemma_literal_no_field(left);
+    lemma_literal_no_field(right);
+    lemma_scaled_none(q, left);
+    lemma_scaled_none(q, right);
     lemma_literal_no_run(q, left);
     lemma_literal_no_run(q, right);
+    lemma_literal_no_risky(q, left);
     lemma_literal_no_field(left);
     lemma_literal_shape(q, left);
     lemma_literal_shape(q, right);
 }
 
+/// What names no field reads no `scaled_float`.
+pub(super) proof fn lemma_scaled_none(q: Asked, of: Expr)
+    requires
+        !names_a_field(of),
+    ensures
+        !meaning::conditions::anywhere(of, meaning::conditions::scaled_field(q)),
+{
+    if meaning::conditions::anywhere(of, meaning::conditions::scaled_field(q)) {
+        assert forall|x: Expr| #[trigger]
+            meaning::conditions::scaled_field(q)(x) implies names_a_field(x) by {
+            lemma_names(x);
+        }
+        lemma_anywhere_names(of, meaning::conditions::scaled_field(q));
+    }
+}
+
 /// Two sides that nothing boxes and no index is asked for.
+#[verifier::spinoff_prover]
 #[verifier::rlimit(20)]
 proof fn lemma_plain_values(
     q: Asked,
@@ -1406,6 +1477,8 @@ proof fn lemma_plain_values(
         !meaning::conditions::names_on_the_way(right),
         !meaning::conditions::computed_beside(q, left, right),
         !meaning::conditions::minus_zero_unknown(q, left, right),
+        !meaning::conditions::unsure_text_order(q, left, sign, right),
+        !meaning::conditions::scaled_beside(q, left, right),
         !mapped_in(q, left),
         !mapped_in(q, right),
     ensures
@@ -1440,6 +1513,26 @@ proof fn lemma_fieldless_sure(q: Asked, left: Expr, sign: Sign, right: Expr)
     hide(meaning::values::names_a_field);
 }
 
+/// The order Java puts two texts in: by their UTF-16 code units.
+pub(super) open(super) spec fn order_of_units(a: Seq<char>, b: Seq<char>) -> Ordering {
+    match by_units(utf16(a), utf16(b)) {
+        opentide_semantics::value::Order::Before => Ordering::Less,
+        opentide_semantics::value::Order::Tied => Ordering::Equal,
+        opentide_semantics::value::Order::After => Ordering::Greater,
+    }
+}
+
+/// Two texts in an order are the constants the planner compares in Java's order.
+pub(super) proof fn lemma_units(q: Asked, a: Seq<char>, sign: Sign, b: Seq<char>, order: Ordering)
+    requires
+        is_order(sign),
+        order == order_of_units(a, b),
+    ensures
+        constants(q, MeansValue::Str(a), sign, MeansValue::Str(b)) == Some(holds_in(sign, order)),
+{
+    reveal(meaning::conditions::units_ordered);
+}
+
 pub(super) proof fn lemma_numbers(
     q: Asked,
     a: MeansValue,
@@ -1455,3 +1548,21 @@ pub(super) proof fn lemma_numbers(
 }
 
 } // verus!
+
+#[cfg(test)]
+mod tests {
+    use super::texts_in_order;
+    use std::cmp::Ordering;
+
+    #[test]
+    fn texts_are_in_the_order_of_utf16_units() {
+        // Code point order puts U+1F600 after U+FF61; its units, D83D DE00, come first.
+        assert_eq!(texts_in_order("\u{1F600}", "\u{FF61}"), Ordering::Less);
+        assert_eq!(texts_in_order("\u{10000}", "\u{E000}"), Ordering::Less);
+        assert_eq!(texts_in_order("\u{FFFF}", "\u{10000}"), Ordering::Greater);
+        assert_eq!(texts_in_order("a\u{1F600}", "a\u{E000}"), Ordering::Less);
+        assert_eq!(texts_in_order("a", "ab"), Ordering::Less);
+        assert_eq!(texts_in_order("ab", "ab"), Ordering::Equal);
+        assert_eq!(texts_in_order("", "a"), Ordering::Less);
+    }
+}

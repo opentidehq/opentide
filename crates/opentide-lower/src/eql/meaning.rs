@@ -113,6 +113,11 @@ pub uninterp spec fn kind(name: Text, ecs: bool) -> Ty;
 /// Whether that type is `float`, which holds a number with 24 bits of it.
 pub uninterp spec fn is_float(name: Text, ecs: bool) -> bool;
 
+/// Whether that type is `scaled_float`, which holds a whole number of a scaling factor
+/// that is the index's: a number beside it is rounded to that factor, and a script
+/// reads the value so rounded.
+pub uninterp spec fn is_scaled(name: Text, ecs: bool) -> bool;
+
 /// The name a field is read by: that of this step's key, where it is a key of the
 /// step whose condition is asked.
 pub open spec fn read_as(renamed: Seq<(Text, Text)>, name: Text) -> Text
