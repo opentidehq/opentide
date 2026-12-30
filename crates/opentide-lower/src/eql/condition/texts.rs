@@ -5,9 +5,9 @@
 
 #[cfg(verus_keep_ghost)]
 use super::script::{
-    lemma_length_out, lemma_operator_made, lemma_operator_out, lemma_operator_worth, lemma_plain_with,
-    lemma_two_to_positive, length_value, operated, sides_sought, sought, text_written,
-    utf16_length,
+    lemma_length_out, lemma_operator_made, lemma_operator_out, lemma_operator_worth,
+    lemma_plain_with, lemma_two_to_positive, length_value, operated, sides_sought, sought,
+    text_written, utf16_length,
 };
 use super::script::{place, utf16, whole};
 use super::scripted::in_lower_case;
