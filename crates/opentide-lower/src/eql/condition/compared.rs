@@ -240,7 +240,7 @@ impl Folded {
 }
 
 fn fold_number(node: &Expr) -> Option<Folded> {
-    const SMALL: i64 = 1 << 24;
+    const SMALL: u64 = 1 << 24;
     let made = match &node.says {
         Says::Signed { minus, of } => {
             let inner = fold_number(of)?;
@@ -289,7 +289,7 @@ fn fold_number(node: &Expr) -> Option<Folded> {
         },
     };
     match made {
-        Folded::Whole(n) if n.abs() >= SMALL => None,
+        Folded::Whole(n) if n.unsigned_abs() >= SMALL => None,
         Folded::Real(x) if !x.is_finite() => None,
         made => Some(made),
     }
