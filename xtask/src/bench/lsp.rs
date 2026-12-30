@@ -336,6 +336,24 @@ fn wait_for(
 /// [`editor_latency`].
 pub const EDITOR_CYCLES: i64 = 10;
 
+/// How long after the workspace pull of the `cycle`th cycle [`editor_latency`]
+/// asks for the completion: 2 ms when the editor is idle, and 2, 4, ... 20 ms
+/// after a keystroke.
+///
+/// The server first checks what the keystroke changed, a few milliseconds.
+/// A completion that comes in that time goes before the pull, and one that
+/// comes just after it waits for the pull. With 2 ms in every cycle, chance
+/// decided which of the two a run saw, and its longest wait was 0.016 s or
+/// 0.041 s for one build at 5,000 rules (#5803). The steps reach past the
+/// check on a fast machine and on a slow one, so every run has the longer wait.
+fn completion_delay(keystroke: Keystroke, cycle: i64) -> Duration {
+    const STEP: Duration = Duration::from_millis(2);
+    match keystroke {
+        Keystroke::None => STEP,
+        Keystroke::Whole | Keystroke::Range => STEP * u32::try_from(cycle + 1).unwrap_or(u32::MAX),
+    }
+}
+
 /// The pulls after the first that [`editor_latency`] leaves unmeasured.
 const SETTLE_PULLS: i64 = 2;
 
@@ -371,7 +389,8 @@ pub struct EditorLatency {
 /// as it runs, and the user presses Ctrl+Space between two pulls or during
 /// one. The run opens `document` in the heavy workspace, pulls its
 /// diagnostics and the workspace's three times, then [`EDITOR_CYCLES`] times pulls
-/// the workspace again and, 2 ms later, asks for a completion: the time that
+/// the workspace again and, [a few milliseconds](completion_delay) later, asks
+/// for a completion: the time that
 /// completion waits is what a server that runs the pull to its end first
 /// makes the user wait for.
 ///
@@ -644,7 +663,7 @@ fn drive_editor(
         request(stdin, pull_id, "workspace/diagnostic", pull.clone())?;
         // The server has the pull by now, as it has two seconds after the
         // client's last answer.
-        std::thread::sleep(Duration::from_millis(2));
+        std::thread::sleep(completion_delay(keystroke, cycle));
         let completion_sent = Instant::now();
         request(
             stdin,
@@ -999,6 +1018,19 @@ done
         assert_eq!(count(&received, "textDocument/didChange"), cycles);
         assert_eq!(count(&received, "textDocument/diagnostic"), 1 + cycles);
         assert_eq!(count(&received, "textDocument/completion"), cycles);
+    }
+
+    #[test]
+    fn a_completion_after_a_keystroke_is_asked_later_in_each_cycle() {
+        let ms = |keystroke| -> Vec<u128> {
+            (0..EDITOR_CYCLES)
+                .map(|cycle| completion_delay(keystroke, cycle).as_millis())
+                .collect()
+        };
+        assert_eq!(ms(Keystroke::None), [2; 10]);
+        for typed in [Keystroke::Whole, Keystroke::Range] {
+            assert_eq!(ms(typed), [2, 4, 6, 8, 10, 12, 14, 16, 18, 20]);
+        }
     }
 
     #[test]
