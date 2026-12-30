@@ -224,6 +224,7 @@ impl Kql<'_> {
         }
         let at = self.s.place(of.at);
         if self.level >= super::MOST_LEVELS {
+            self.s.too_large(of.at);
             return self
                 .lost(of.at, "an expression this deep")
                 .at(at, self.s.via());
@@ -234,6 +235,7 @@ impl Kql<'_> {
         let read = if read.fits() {
             read
         } else {
+            self.s.too_large(of.at);
             self.lost(of.at, "an expression this large")
         };
         read.at(at, self.s.via())
@@ -550,6 +552,7 @@ impl Kql<'_> {
     /// The value of a `let`, as an expansion, or a box where there are too many.
     fn let_value(&mut self, name: &str, value: &Expr, at: ByteSpan) -> Expressed {
         if !self.may_expand() {
+            self.s.too_large(at);
             return self.undefined(unlabelled(name), at);
         }
         self.enter(&convert::joined_name("let", name), at);

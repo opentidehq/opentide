@@ -12,7 +12,7 @@ use vstd::prelude::*;
 use opentide_semantics::text::digits_value;
 
 #[cfg(verus_keep_ghost)]
-use super::meaning::{self, last_open};
+use super::meaning::{self, last_open, unticked};
 
 /// Some names, each once.
 #[verus_verify]
@@ -398,6 +398,46 @@ pub(super) fn text_of(of: &[char], from: usize, to: usize) -> String {
     out
 }
 
+/// Whether a text has this character.
+#[verus_spec(r =>
+    ensures
+        r == of@.contains(c),
+)]
+pub(super) fn has_char(of: &str, c: char) -> bool {
+    let all = chars_of(of);
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= all@.len(),
+            all@ == of@,
+            forall|i: int| 0 <= i < at ==> #[trigger] of@[i] != c,
+        decreases all@.len() - at,
+    ))]
+    while at < all.len() {
+        if all[at] == c {
+            proof! { assert(of@[at as int] == c); }
+            return true;
+        }
+        at += 1;
+    }
+    false
+}
+
+/// A name without the backticks around it, with which a query quotes a field.
+#[verus_spec(r =>
+    ensures
+        r@ == unticked(name@),
+)]
+pub(super) fn bare(name: &str) -> String {
+    let all = chars_of(name);
+    let n = all.len();
+    if n >= 2 && all[0] == '`' && all[n - 1] == '`' {
+        text_of(&all, 1, n - 1)
+    } else {
+        name.to_owned()
+    }
+}
+
 /// The list that a name such as `a[2]` is of: what stands before its last `[`, where
 /// it ends with `]`.
 #[verus_spec(r =>
@@ -545,6 +585,16 @@ pub(super) fn index_of(name: &str) -> Option<i64> {
     }
     proof! { assert(digits.take(next - at) =~= digits); }
     Some(value)
+}
+
+/// Whether a text ends with this character.
+#[verus_spec(r =>
+    ensures
+        r == (of@.len() > 0 && of@.last() == c),
+)]
+pub(super) fn ends_in(of: &str, c: char) -> bool {
+    let all = chars_of(of);
+    !all.is_empty() && all[all.len() - 1] == c
 }
 
 #[verus_verify]

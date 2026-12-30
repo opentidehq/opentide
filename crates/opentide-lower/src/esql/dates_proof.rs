@@ -1043,6 +1043,10 @@ pub(super) proof fn lemma_date_format(
 {
     hide(meaning::value);
     hide(meaning::type_of);
+    hide(covered);
+    hide(fits);
+    hide(steady);
+    hide(typed);
     let cols = cols_of(l.env);
     assert forall|e: Expr| #[trigger] calls(e, "date_format"@, args) implies gives_expr(
         l,
@@ -1058,14 +1062,13 @@ pub(super) proof fn lemma_date_format(
         assert(shaped(cols, r, e));
         assert forall|q: Asked, w: World, at: Scope|
             #![trigger stays_worth(w, r.term, at, meaning::value(q, e))]
-            fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) ==> {
-                &&& stays_worth(w, r.term, at, meaning::value(q, e))
-                &&& r.one ==> !(meaning::value(q, e) is List)
-            } by {
-            if fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) {
-                lemma_date_format_at(l, args, format, stands, of, read, r, e, c, q, w, at);
-            }
+            fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) implies {
+            &&& stays_worth(w, r.term, at, meaning::value(q, e))
+            &&& r.one ==> !(meaning::value(q, e) is List)
+        } by {
+            lemma_date_format_at(l, args, format, stands, of, read, r, e, c, q, w, at);
         }
+        assert(super::fits::worth_of(l, r, e, stands));
     }
 }
 

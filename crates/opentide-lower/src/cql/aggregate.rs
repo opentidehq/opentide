@@ -5,6 +5,7 @@
 
 use opentide_core::ByteSpan;
 
+use crate::esql::value::stored;
 use crate::form::{Agg, Aggregate, Frame, Keys, Op, Order, Plan, Predicate, Term};
 use crate::words::{DropKeep, Maps, MissingKey, OnEmpty, Truth};
 
@@ -74,7 +75,7 @@ impl Lowerer<'_> {
         let hundred = self.whole(100, at);
         let percent = self.two("multiply", part, hundred, at);
         let value = Term::choose(vec![(none, unknown)], Some(percent));
-        folds.after.push((name.clone(), self.at(value, at)));
+        folds.after.push((stored(&name), self.at(value, at)));
         folds.scratch.extend([total, hit]);
         folds.columns.push((name, true));
         folds.counts = true;
@@ -212,7 +213,7 @@ impl Lowerer<'_> {
         flow.cols.made.extend(inner.cols.made.list());
         flow.cols.numbers.keep(&inner.cols.numbers);
         flow.cols.present.keep(&inner.cols.present);
-        flow.cols.sorted.clear();
+        flow.cols.unsorted();
         flow.cols.changed = true;
         flow.cols.event = Event::Lost;
         flow.aggregated = true;

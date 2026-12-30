@@ -1,0 +1,763 @@
+//! The stages that keep, add, take away or put in order the columns and rows of one table: `where`,
+//! `extend`, `project*`, `take`, `top`, `sort`, `distinct`, `as`, `invoke`, `search`.
+//!
+//! Verus: pending #5243
+
+use super::union::fresh;
+use super::{Item, TABLE, reads};
+use crate::form::{Argument as BoxArgument, Boxed, Constant, Frame, Keys, Limit, Plan, Term, Why};
+use crate::kql::convert::{custom, text_of, whole_of};
+use crate::kql::scalar::Row;
+use crate::kql::tree::{Argument, Call, Column, Expr, Gives, Name, Says, Sort, Stands};
+use crate::kql::types::{Columns, Table, Type, order_of};
+use crate::kql::{Held, Kql, tree};
+use crate::words::{BoxRows, Dir, MissingKey, OnEmpty, Place};
+use opentide_core::ByteSpan;
+
+/// The columns `FileProfile` adds, as its page lists them
+/// (<https://learn.microsoft.com/defender-xdr/advanced-hunting-fileprofile-function>).
+pub(super) const PROFILE: &[(&str, Type)] = &[
+    ("SHA1", Type::Str),
+    ("SHA256", Type::Str),
+    ("MD5", Type::Str),
+    ("FileSize", Type::Long),
+    ("GlobalPrevalence", Type::Long),
+    ("GlobalFirstSeen", Type::Time),
+    ("GlobalLastSeen", Type::Time),
+    ("Signer", Type::Str),
+    ("Issuer", Type::Str),
+    ("SignerHash", Type::Str),
+    ("IsCertificateValid", Type::Bool),
+    ("IsRootSignerMicrosoft", Type::Bool),
+    ("SignatureState", Type::Str),
+    ("IsExecutable", Type::Bool),
+    ("ThreatName", Type::Str),
+    ("Publisher", Type::Str),
+    ("SoftwareName", Type::Str),
+    ("ProfileAvailability", Type::Str),
+];
+
+pub(super) fn list_of(names: &[String]) -> crate::form::Json {
+    crate::form::list(names.iter().map(|n| crate::form::text(n)).collect())
+}
+
+/// Whether a condition asks something of every column: `* has "a"`. A `*` stands
+/// at the left of an operator that compares, and nowhere else.
+pub(super) fn reads_all(of: &Expr) -> bool {
+    let mut left = vec![of];
+    while let Some(of) = left.pop() {
+        match &of.says {
+            Says::Star => return true,
+            Says::All(each) | Says::Any(each) => left.extend(each),
+            Says::Compare(_, a, b) => left.extend([&**a, &**b]),
+            Says::Not(call) | Says::Call(call) => {
+                left.extend(call.args.iter().filter_map(|of| match of {
+                    Argument::Of(of) => Some(of),
+                    _ => None,
+                }));
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// The next name Kusto gives a column without one: the first the table lacks.
+pub(super) fn unnamed(row: &Row<'_>, count: &mut usize) -> String {
+    loop {
+        *count += 1;
+        let name = format!("Column{count}");
+        if row.find(&name).is_none() {
+            return name;
+        }
+    }
+}
+
+/// Whether a name is of a pattern, whose `*` is any text.
+pub(super) fn like(pattern: &str, name: &str) -> bool {
+    let mut parts = pattern.split('*');
+    let Some(mut rest) = parts.next().and_then(|first| name.strip_prefix(first)) else {
+        return false;
+    };
+    let mut parts: Vec<&str> = parts.collect();
+    let Some(last) = parts.pop() else {
+        return rest.is_empty();
+    };
+    for part in parts {
+        match rest.split_once(part) {
+            Some((_, after)) => rest = after,
+            None => return false,
+        }
+    }
+    rest.ends_with(last)
+}
+
+impl Kql<'_> {
+    /// `as X`: the rows so far, which the stages after it read as `X`. It has a
+    /// number where something may read it.
+    pub(super) fn named_as(
+        &mut self,
+        at: ByteSpan,
+        name: &str,
+        number: Option<usize>,
+        table: Table,
+    ) -> Table {
+        self.s.leave_out(at, "it names the rows and changes none");
+        let Some(number) = number else {
+            return table;
+        };
+        let plan_name = format!("as::{name}::{}", self.number());
+        let plan = self.s.plan(&plan_name, table.plan, true);
+        let rows = Self::unordered(Table {
+            plan: plan.again(),
+            columns: table.columns.clone(),
+            open: table.open,
+            order: table.order.clone(),
+            split: Vec::new(),
+            copies: table.copies.clone(),
+        });
+        self.give(number, Held::Rows(rows.plan, rows.columns, rows.open));
+        self.bound.insert(name.to_owned());
+        Table { plan, ..table }
+    }
+
+    /// The columns items give, each value reading the row before all of them.
+    pub(super) fn items<'i>(
+        &mut self,
+        of: impl IntoIterator<Item = &'i tree::Item>,
+        row: &mut Row<'_>,
+    ) -> Vec<Item> {
+        let mut out: Vec<Item> = Vec::new();
+        let mut count = 0_usize;
+        for item in of {
+            match &item.gives {
+                Gives::Named(name, value) => {
+                    out.push(self.assignment(name, value.as_ref(), row));
+                }
+                Gives::Unnamed(of) => {
+                    let name = self.title(of, row);
+                    let name = name.unwrap_or_else(|| unnamed(row, &mut count));
+                    let (term, ty) = self.term(of, row);
+                    // `tostring(a)` of a string is the column itself.
+                    let plain = reads(&term, &name)
+                        && (matches!(of.says, Says::Name(_)) || row.find(&name) == Some(ty));
+                    out.push(Item {
+                        name,
+                        term,
+                        ty,
+                        plain,
+                    });
+                }
+                Gives::Several(..) => {
+                    let name = unnamed(row, &mut count);
+                    let made = self.whole_item(item.at, &name);
+                    out.push(made);
+                }
+            }
+        }
+        out
+    }
+
+    pub(super) fn assignment(
+        &mut self,
+        name: &str,
+        value: Option<&Expr>,
+        row: &mut Row<'_>,
+    ) -> Item {
+        let (term, ty) = match value {
+            Some(value) => self.term(value, row),
+            None => (Term::constant(Constant::Missing), Type::Unknown),
+        };
+        // `d=d` is the column itself, and `d=todouble(d)` one of another type.
+        let plain = reads(&term, name) && row.find(name) == Some(ty);
+        Item {
+            name: name.to_owned(),
+            term,
+            ty,
+            plain,
+        }
+    }
+
+    /// An item nobody lowers, as a box.
+    pub(super) fn whole_item(&mut self, at: ByteSpan, name: &str) -> Item {
+        let mut whole = self.whole_text(at);
+        whole.push(BoxArgument::Row);
+        let boxed = Boxed::new("(a, b) =", Why::Unsupported, whole);
+        let term = Term::boxed(boxed).at(self.s.place(at), self.s.via());
+        Item {
+            name: name.to_owned(),
+            term,
+            ty: Type::Unknown,
+            plain: false,
+        }
+    }
+
+    /// The name Kusto gives an expression that has none: a column's own,
+    /// `d_a` for `d.a`, a call's as the catalogue says. `None` for `ColumnN`.
+    pub(in crate::kql) fn title(&self, of: &Expr, row: &Row<'_>) -> Option<String> {
+        match &of.says {
+            Says::Name(name) => Some(name.text.clone()),
+            Says::Side(left, member) => {
+                let side = if *left { "$left" } else { "$right" };
+                Some(format!("{side}_{member}"))
+            }
+            Says::Member(object, member) => {
+                let object = self.title(object, row)?;
+                Some(format!("{object}_{member}"))
+            }
+            Says::Index(object, key) => {
+                let object = self.title(object, row)?;
+                let key = &key.literal()?.key;
+                Some(format!("{object}_{key}"))
+            }
+            Says::Call(call) | Says::Not(call) => self.call_title(call, row),
+            _ => None,
+        }
+    }
+
+    /// The same of a call.
+    fn call_title(&self, of: &Call, row: &Row<'_>) -> Option<String> {
+        use opentide_kql::ColumnName;
+        let name = of.name.as_str();
+        let first = match of.args.first() {
+            Some(Argument::Of(first)) => Some(first),
+            _ => None,
+        };
+        let argument = || first.and_then(|a| self.title(a, row));
+        if row.aggregates.is_some() && self.s.profile.row("aggregate", name).is_some() {
+            let first = argument();
+            if name == "percentile" {
+                let Some(Argument::Of(at)) = of.args.get(1) else {
+                    return None;
+                };
+                let at = self.text(at.outer).replace('.', "_");
+                return Some(format!("percentile_{}_{at}", first.unwrap_or_default()));
+            }
+            return crate::kql::aggregate::aggregate_title(name, first);
+        }
+        let known = self.catalog.function(name)?;
+        let alone = of.args.len() <= 1;
+        let prefix = known.column_prefix.as_deref().unwrap_or(name);
+        match known.column? {
+            ColumnName::Argument => argument(),
+            ColumnName::OnlyArgument if alone => argument(),
+            ColumnName::OnlyArgument => None,
+            ColumnName::NameAndArgument | ColumnName::PrefixAndArgument => {
+                Some(format!("{prefix}_{}", argument().unwrap_or_default()))
+            }
+            ColumnName::Prefix => Some(prefix.to_owned()),
+            ColumnName::ArgumentValue => first?.literal().map(|of| of.strings.clone()),
+        }
+    }
+
+    /// A row with only what items give.
+    pub(super) fn projected(table: Table, items: Vec<Item>) -> Table {
+        let mut keep: Vec<String> = table.order.iter().map(|(n, ..)| n.clone()).collect();
+        let mut set = Vec::new();
+        let mut columns: Columns = Vec::new();
+        for item in items {
+            let name = fresh(&item.name, |n| columns.iter().any(|(c, _)| c == n));
+            columns.push((name.clone(), item.ty));
+            // Set to itself, a column would lose a list of one.
+            if name == item.name && reads(&item.term, &name) {
+                keep.push(name);
+            } else {
+                set.push((name, item.term));
+            }
+        }
+        let (order, mut copies) = (table.order, table.copies);
+        let made = copies.made(&set);
+        let held = copies.after(made, |name| keep.iter().any(|k| k == name));
+        keep.extend(held);
+        let mut out = Table::new(table.plan.project(set, keep), columns, false);
+        (out.order, out.copies) = (order, copies);
+        out
+    }
+
+    /// Something made while reading a table's rows; what it asked of the rows
+    /// before and after is in new columns, which the caller drops.
+    pub(super) fn over<R>(
+        &mut self,
+        table: Table,
+        make: impl FnOnce(&mut Self, &mut Row<'_>) -> R,
+    ) -> (Table, R, Vec<String>) {
+        let mut row = Row::of(&table);
+        row.windows = Some(Vec::new());
+        let result = make(self, &mut row);
+        let windows = row.windows.take().unwrap_or_default();
+        if windows.is_empty() {
+            return (table, result, Vec::new());
+        }
+        let mut gone = Vec::new();
+        let (mut whole, mut running) = (Vec::new(), Vec::new());
+        for (name, agg, runs) in windows {
+            gone.push(name);
+            if runs {
+                running.push(agg);
+            } else {
+                whole.push(agg);
+            }
+        }
+        let by = table.order.clone();
+        let order = || order_of(&by);
+        let table = table.with(|mut plan| {
+            if !whole.is_empty() {
+                plan = plan.window(Keys::None, order(), Frame::All, whole);
+            }
+            if !running.is_empty() {
+                plan = plan.window(Keys::None, order(), Frame::Rows(None, Some(0)), running);
+            }
+            plan
+        });
+        (table, result, gone)
+    }
+
+    /// Without the columns something was put in for a while.
+    pub(super) fn dropped(table: Table, gone: Vec<String>) -> Table {
+        if gone.is_empty() {
+            table
+        } else {
+            table.with(|plan| plan.without(gone))
+        }
+    }
+
+    /// Without the columns that hold the order, and those that the query took away.
+    pub(in crate::kql) fn unordered(table: Table) -> Table {
+        Self::without_order(Self::let_go(table, true))
+    }
+
+    /// Without the columns that hold the order.
+    pub(super) fn without_order(mut table: Table) -> Table {
+        let order = std::mem::take(&mut table.order);
+        Self::dropped(table, order.into_iter().map(|(n, ..)| n).collect())
+    }
+
+    /// Without the columns that are in the rows for a copy of them alone: all of
+    /// them, or those that have no copy left.
+    pub(super) fn let_go(mut table: Table, all: bool) -> Table {
+        let gone = table.copies.let_go(all);
+        Self::dropped(table, gone)
+    }
+
+    /// A stage of which only its name is known: a box over the rows before.
+    pub(super) fn unlowered(
+        &mut self,
+        name: &str,
+        at: ByteSpan,
+        table: Table,
+        rows: BoxRows,
+    ) -> Table {
+        let of = Boxed::new(name, Why::Unsupported, self.whole_text(at));
+        let columns = match rows {
+            BoxRows::Each | BoxRows::Some => table.columns.clone(),
+            BoxRows::Any => Vec::new(),
+        };
+        let table = Self::unordered(table);
+        let at = self.s.place(at);
+        let plan = Plan::boxed(of, vec![table.plan], rows).at(at, self.s.via());
+        Table::new(plan, columns, true)
+    }
+
+    /// `project-rename`: each new name with the old.
+    pub(super) fn renamed(
+        &mut self,
+        table: Table,
+        pairs: &[(String, String)],
+        at: ByteSpan,
+    ) -> Table {
+        let mut set: Vec<(String, Term)> = Vec::new();
+        let mut drop: Vec<String> = Vec::new();
+        for (new, old) in pairs {
+            // Kusto refuses a name, or a column, that is given twice.
+            if set.iter().any(|(n, _)| n == new) || drop.contains(old) {
+                return self.unlowered("project-rename", at, table, BoxRows::Each);
+            }
+            set.push((new.clone(), Term::field(old, None)));
+            drop.push(old.clone());
+        }
+        // It refuses the name of a column that stays too, but takes that
+        // of one renamed beside it: `a=b, b=a`. A column that is here
+        // only because the query names it may not be in the table.
+        let guessed =
+            |name: &str| table.open && name.contains('_') && custom(name) != Type::Unknown;
+        let taken = set
+            .iter()
+            .any(|(new, _)| !drop.contains(new) && !guessed(new) && table.find(new).is_some());
+        if taken {
+            return self.unlowered("project-rename", at, table, BoxRows::Each);
+        }
+        let new_of = |old: &str| {
+            let at = drop.iter().position(|n| n == old)?;
+            set.get(at).map(|(new, _)| new.clone())
+        };
+        let mut columns: Columns = Vec::new();
+        for (name, ty) in &table.columns {
+            match new_of(name) {
+                Some(new) => columns.push((new, *ty)),
+                // One that was guessed, and that this stage makes.
+                None if set.iter().any(|(new, _)| new == name) => {}
+                None => columns.push((name.clone(), *ty)),
+            }
+        }
+        let unknown = drop.iter().filter(|old| table.find(old).is_none());
+        columns.extend(
+            unknown
+                .filter_map(|old| new_of(old))
+                .map(|n| (n, Type::Unknown)),
+        );
+        drop.retain(|old| !set.iter().any(|(new, _)| new == old));
+        let mut table = table;
+        let made = table.copies.made(&set);
+        let held = (table.copies).after(made, |name| !drop.iter().any(|old| old == name));
+        drop.retain(|old| !held.contains(old));
+        let mut table = table.with(|plan| plan.map(set).with("drop", list_of(&drop)));
+        table.columns = columns;
+        table
+    }
+
+    /// `distinct`, with whether it has a `*`.
+    pub(super) fn distinct(
+        &mut self,
+        table: Table,
+        all: bool,
+        of: &[tree::Item],
+        at: ByteSpan,
+    ) -> Table {
+        let mut table = Self::unordered(table);
+        if all {
+            // `distinct *, a`: what the other items name, the star has already, or they
+            // make a column of their own.
+            if table.open || !of.is_empty() {
+                return self.unlowered("distinct", at, table, BoxRows::Some);
+            }
+            let keys = table
+                .columns
+                .iter()
+                .map(|(n, _)| (n.clone(), Term::field(n, None)))
+                .collect();
+            return table.with(|plan| {
+                plan.group(Keys::by(keys, MissingKey::Same), Vec::new(), OnEmpty::None)
+            });
+        }
+        let items = self.items(of, &mut Row::of(&table));
+        let mut columns: Columns = Vec::new();
+        let mut keys = Vec::new();
+        for item in items {
+            let name = fresh(&item.name, |n| columns.iter().any(|(c, _)| c == n));
+            columns.push((name.clone(), item.ty));
+            keys.push((name, item.term));
+        }
+        table.plan = table
+            .plan
+            .group(Keys::by(keys, MissingKey::Same), Vec::new(), OnEmpty::None);
+        Table::new(table.plan, columns, false)
+    }
+
+    /// `sample-distinct n of column`.
+    pub(super) fn sample_distinct(
+        &mut self,
+        table: Table,
+        count: Option<&Expr>,
+        column: Option<&Expr>,
+        at: ByteSpan,
+    ) -> Table {
+        let table = Self::unordered(table);
+        let Some(column) = column else {
+            return self.unlowered("sample-distinct", at, table, BoxRows::Any);
+        };
+        let mut row = Row::of(&table);
+        let name = self
+            .title(column, &row)
+            .unwrap_or_else(|| "Column1".to_owned());
+        let (term, ty) = self.term(column, &mut row);
+        let keys = Keys::by(vec![(name.clone(), term)], MissingKey::Same);
+        let plan = table.plan.group(keys, Vec::new(), OnEmpty::None);
+        let table = Table::new(plan, vec![(name, ty)], false);
+        self.first(table, count, "sample-distinct", at)
+    }
+
+    pub(super) fn filtered(&mut self, table: Table, of: Option<&Expr>) -> Table {
+        let Some(of) = of else { return table };
+        let (table, test, gone) = self.over(table, |kql, row| kql.test(of, row));
+        Self::dropped(table.with(|plan| plan.filter(test)), gone)
+    }
+
+    pub(super) fn extended(&mut self, table: Table, of: &[tree::Item]) -> Table {
+        let (table, items, gone) = self.over(table, |kql, row| kql.items(of, row));
+        Self::given(table, items, gone)
+    }
+
+    /// The rows with what items give, and without some columns.
+    pub(super) fn given(mut table: Table, items: Vec<Item>, gone: Vec<String>) -> Table {
+        let mut columns: Columns = Vec::new();
+        let mut set: Vec<(String, Term)> = Vec::new();
+        for item in items {
+            // Set to itself, a column would lose a list of one.
+            if reads(&item.term, &item.name) {
+                table.typed(&item.name, item.ty);
+                continue;
+            }
+            let name = fresh(&item.name, |n| set.iter().any(|(c, _)| c == n));
+            columns.push((name.clone(), item.ty));
+            set.push((name, item.term));
+        }
+        // What each is a copy of, of the row before all of them.
+        let made = table.copies.made(&set);
+        for (name, ty) in columns {
+            table.set(&name, ty);
+        }
+        table.columns.retain(|(name, _)| !gone.contains(name));
+        let held = (table.copies).after(made, |name| !gone.iter().any(|one| one == name));
+        let gone: Vec<String> = gone.into_iter().filter(|one| !held.contains(one)).collect();
+        table.with(|plan| {
+            let plan = plan.map(set);
+            if gone.is_empty() {
+                plan
+            } else {
+                plan.with("drop", list_of(&gone))
+            }
+        })
+    }
+
+    /// `project-away` and `project-keep`, whose names may be patterns.
+    pub(super) fn fewer(
+        &mut self,
+        mut table: Table,
+        of: &[Column],
+        keeps: bool,
+        at: ByteSpan,
+    ) -> Table {
+        let mut names: Vec<&String> = Vec::new();
+        let mut patterns: Vec<&String> = Vec::new();
+        for one in of {
+            match one {
+                Column::Named(name) => names.push(name),
+                Column::Like(pattern) => patterns.push(pattern),
+            }
+        }
+        let listed =
+            |name: &str| names.iter().any(|n| *n == name) || patterns.iter().any(|p| like(p, name));
+        let columns: Columns = table
+            .columns
+            .iter()
+            .filter(|(n, _)| listed(n) == keeps)
+            .cloned()
+            .collect();
+        if table.open && !patterns.is_empty() {
+            let name = if keeps {
+                "project-keep"
+            } else {
+                "project-away"
+            };
+            let mut table = self.unlowered(name, at, table, BoxRows::Each);
+            table.columns = columns;
+            return table;
+        }
+        let mut list: Vec<String> = if keeps {
+            let order = table.order.iter().map(|(n, ..)| n.clone());
+            let unknown = names.iter().filter(|n| table.find(n).is_none());
+            let unknown = unknown.map(|n| (*n).clone());
+            columns
+                .iter()
+                .map(|(n, _)| n.clone())
+                .chain(unknown)
+                .chain(order)
+                .collect()
+        } else {
+            let known = table
+                .columns
+                .iter()
+                .map(|(n, _)| n)
+                .filter(|n| listed(n))
+                .cloned();
+            let unknown = names.iter().filter(|n| table.find(n).is_none());
+            known.chain(unknown.map(|n| (*n).clone())).collect()
+        };
+        table.columns = columns;
+        let held = (table.copies).after(Vec::new(), |name| {
+            list.iter().any(|one| one == name) == keeps
+        });
+        if keeps {
+            list.extend(held);
+        } else {
+            list.retain(|one| !held.contains(one));
+        }
+        if keeps {
+            table.open = false;
+            table.with(|plan| plan.project(Vec::new(), list))
+        } else {
+            table.with(|plan| plan.without(list))
+        }
+    }
+
+    /// The first rows, in the order there is.
+    pub(super) fn first(
+        &mut self,
+        table: Table,
+        n: Option<&Expr>,
+        name: &str,
+        at: ByteSpan,
+    ) -> Table {
+        let count = n.map(|n| self.term(n, &mut Row::nothing()).0);
+        let n = count
+            .as_ref()
+            .and_then(whole_of)
+            .and_then(|n| u32::try_from(n).ok());
+        let Some(n) = n else {
+            let text = Term::text(self.text(at));
+            let args = [text]
+                .into_iter()
+                .chain(count)
+                .map(BoxArgument::Of)
+                .collect();
+            let of = Boxed::new(name, Why::Unsupported, args);
+            let table = Self::unordered(table);
+            let plan = Plan::boxed(of, vec![table.plan], BoxRows::Some);
+            return Table::new(plan, table.columns, true);
+        };
+        let order = table.order();
+        table.with(|plan| plan.keep(Limit::stated(n), Keys::None, order))
+    }
+
+    /// Rows in an order, whose keys are columns `order::N`.
+    pub(super) fn sorted(&mut self, table: Table, items: &[Sort]) -> Table {
+        let (mut table, set, gone) = self.over(table, |kql, row| {
+            let mut set = Vec::new();
+            for item in items {
+                let Some(of) = &item.by else { continue };
+                let (term, _) = kql.term(of, row);
+                let dir = if item.up { Dir::Asc } else { Dir::Desc };
+                let first = item.nulls_first.unwrap_or(item.up);
+                let place = if first { Place::First } else { Place::Last };
+                set.push((format!("order::{}", set.len() + 1), term, dir, place));
+            }
+            set
+        });
+        let mut gone = gone;
+        gone.extend(
+            table
+                .order
+                .iter()
+                .map(|(n, ..)| n.clone())
+                .filter(|n| !set.iter().any(|(m, ..)| m == n)),
+        );
+        table.order = set
+            .iter()
+            .map(|(n, _, dir, place)| (n.clone(), *dir, *place))
+            .collect();
+        let set = set.into_iter().map(|(n, term, ..)| (n, term)).collect();
+        table.with(|plan| {
+            let plan = plan.map(set);
+            if gone.is_empty() {
+                plan
+            } else {
+                plan.with("drop", list_of(&gone))
+            }
+        })
+    }
+
+    /// `invoke f(…)`.
+    pub(super) fn invoked(&mut self, table: Table, call: &Call, at: ByteSpan) -> Table {
+        let name = call.name.as_str();
+        if call.stands.function().is_some() {
+            let table = Self::unordered(table);
+            return self.table_function(name, at, &call.args, Some(table), &call.stands);
+        }
+        let enriches = name == "FileProfile";
+        let mut given = Vec::new();
+        for arg in &call.args {
+            if let Argument::Of(value) = arg {
+                let (term, _) = self.term(value, &mut Row::of(&table));
+                // Its text names the column whose hashes the function reads.
+                let column = (enriches && given.is_empty()).then(|| text_of(&term));
+                let read = column.flatten().map(|name| Term::field(name, None));
+                given.push(BoxArgument::Of(read.unwrap_or(term)));
+            } else {
+                given.extend(self.whole_text(arg.at()));
+            }
+        }
+        let known = self.catalog.function(name).is_some() || enriches;
+        let why = if known { Why::Closed } else { Why::Unresolved };
+        let table = Self::unordered(table);
+        // Its page adds columns to the rows, and a row past its limit stays with an
+        // empty `ProfileAvailability`. Of the others no page says which rows they keep.
+        let rows = if enriches {
+            BoxRows::Each
+        } else {
+            BoxRows::Any
+        };
+        let plan = Plan::boxed(Boxed::new(name, why, given), vec![table.plan], rows);
+        if !enriches {
+            return self.never_missing(Table::new(plan, table.columns, true));
+        }
+        let sets = PROFILE.iter().map(|(n, _)| (*n).to_owned()).collect();
+        let mut table = Table::new(plan.sets(sets), table.columns, true);
+        for (column, ty) in PROFILE {
+            table.set(column, *ty);
+        }
+        self.never_missing(table)
+    }
+
+    /// The tables a `search` or a `find` reads: those it names, or all.
+    pub(super) fn searched_tables(
+        &mut self,
+        names: &[(String, Name)],
+        (operator, tagged): (&str, bool),
+        at: ByteSpan,
+    ) -> Table {
+        let tag = |table: Table, name: Term| {
+            if tagged {
+                table.with_column(TABLE, name, Type::Str)
+            } else {
+                table
+            }
+        };
+        if names.is_empty() {
+            return tag(self.events("*", "*"), Term::field("$source", None));
+        }
+        let mut columns: Columns = Vec::new();
+        let mut plans = Vec::new();
+        let mut open = false;
+        for (n, (name, table)) in names.iter().enumerate() {
+            let own = !matches!(table.stands, Stands::Nothing);
+            let of = if name.contains('*') {
+                Term::field("$source", None)
+            } else if own {
+                Term::text(&format!("{operator}_arg{n}"))
+            } else {
+                Term::text(&table.text)
+            };
+            let table = if own {
+                self.table_named(&table.text, at, &table.stands)
+            } else {
+                self.events(name, &table.text)
+            };
+            let table = tag(Self::unordered(table), of);
+            self.takes_looked_up(table.columns.len(), columns.len());
+            if self.is_too_much() {
+                return Self::nowhere(Plan::values(Vec::new(), Vec::new()));
+            }
+            for (name, ty) in table.columns {
+                if !columns.iter().any(|(n, _)| *n == name) {
+                    columns.push((name, ty));
+                }
+            }
+            open |= table.open;
+            plans.push(table.plan);
+        }
+        if plans.len() == 1
+            && let Some(one) = plans.pop()
+        {
+            return Table::new(one, columns, open);
+        }
+        self.never_missing(Table::new(Plan::union(plans), columns, open))
+    }
+
+    /// The rows a `search` finds: a text alone is looked for in every column.
+    pub(super) fn searched(&mut self, table: Table, of: &Expr, exact: bool) -> Table {
+        let mut row = Row::of(&table);
+        row.search = Some(exact);
+        let test = self.test(of, &mut row);
+        table.with(|plan| plan.filter(test))
+    }
+}
