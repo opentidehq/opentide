@@ -96,7 +96,10 @@ impl Lowering<'_, '_> {
                         Predicate::test(given.again(), Op::Cidr, vec![item.again()], Truth::False);
                     let pattern = Predicate::test(given, regex, vec![item], Truth::False);
                     let tests = [equal, network, pattern].map(|t| t.at(place, &via));
-                    several(&self.profile.unknown("column_type"), tests.into())
+                    // Each column has a type of its own.
+                    let mut why = self.profile.unknown("column_type");
+                    why.id = format!("{}:{name}.{column}", why.id);
+                    several(&why, tests.into())
                 }
             }
         }

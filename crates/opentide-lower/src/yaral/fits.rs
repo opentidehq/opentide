@@ -389,10 +389,11 @@ pub(super) open spec fn fits_counts(ctx: Ctx, q: Asked, w: World, at: Scope) -> 
 }
 
 /// The host answers a box as the meaning says the vendor does, by its name and
-/// what it is told, and does not fail.
+/// what it is told, and does not fail. A box that says what its answer meets is
+/// left out: the vendor's answer need not meet it, and then no host would fit.
 pub(super) open spec fn answers_boxes(q: Asked, w: World) -> bool {
     forall|ask: Ask|
-        ask.inputs.len() == 0 ==> #[trigger] (w.env.boxes)(ask) == Reply::Gives(
+        ask.inputs.len() == 0 && ask.call.holds is None ==> #[trigger] (w.env.boxes)(ask) == Reply::Gives(
             (q.said)(ask.call.name, ask.args),
         )
 }
@@ -949,6 +950,8 @@ pub(super) open spec fn fits_one(l: Lowering, one: usize, q: Asked, w: World, at
     &&& q.now == w.run.now
     &&& q.search == l.search
     &&& !q.grouped
+    &&& q.query == l.session.source()
+    &&& answers_boxes(q, w)
     &&& l.profile.says().language == "yaral"@
     &&& forall|i: int|
         0 <= i < l.inputs@.len() ==> comes_from(
