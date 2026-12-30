@@ -159,3 +159,19 @@ fn a_correlate_aggregation_has_no_call_of_a_saved_search() {
     assert!(boxed("$s()"));
     assert!(!boxed("x=1"));
 }
+
+/// Each stage that adds all columns of a file has those read after it, also where a later stage
+/// adds all columns of another file.
+#[test]
+fn two_files_of_match_each_have_the_columns_read_after_them() {
+    let made =
+        module("match(file=\"a.csv\", field=x) | match(file=\"b.csv\", field=y) | table([zz])");
+    assert!(
+        made.contains("\"name\":\"a.csv\",\"columns\":[\"x\",\"y\",\"zz\"]"),
+        "{made}"
+    );
+    assert!(
+        made.contains("\"name\":\"b.csv\",\"columns\":[\"y\",\"zz\"]"),
+        "{made}"
+    );
+}

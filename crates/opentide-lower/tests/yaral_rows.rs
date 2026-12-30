@@ -289,3 +289,43 @@ fn a_condition_of_a_field_and_a_variable_of_two_events_reads_the_events_of_both(
         assert_eq!(filters(&made), 4, "{condition}: {made}");
     }
 }
+
+/// A parenthesis in a class of characters is no capture group, so a pattern with one group beside
+/// such a class is a capture and no box.
+#[test]
+fn a_parenthesis_in_a_class_is_no_group() {
+    for pattern in ["[(]a(b)", "a[)](x)", "[a(]b(c)"] {
+        let made = module(&rule(&format!(
+            "re.capture($e.principal.hostname, \"{pattern}\") = \"b\""
+        )));
+        assert!(!made.contains("\"box\":\""), "{pattern}: {made}");
+    }
+}
+
+/// A format of a time is one that `strftime` reads as GoogleSQL does, or the call is a box.
+#[test]
+fn a_format_with_an_element_that_strftime_does_not_have_is_a_box() {
+    let made = |format: &str| {
+        module(&rule(&format!(
+            "timestamp.get_timestamp($e.metadata.event_timestamp.seconds, \"{format}\") = \"b\""
+        )))
+    };
+    let known = made("%Y-%d");
+    assert!(!known.contains("\"box\":\""), "{known}");
+    let unknown = made("%Y-%q");
+    assert!(
+        unknown.contains("\"box\":\"timestamp.get_timestamp\""),
+        "{unknown}"
+    );
+}
+
+/// An aggregate reads the rows of a group, where no element of a list stands, so an `any` under it
+/// is not the test's: the comparison is one box, with no quantifier around it.
+#[test]
+fn an_any_under_an_aggregate_is_not_quantified() {
+    let made = module(&rule("count(any $e.principal.ip) > 1"));
+    assert!(
+        made.contains("\"where\":{\"truth\":{\"box\":\"yaral\""),
+        "{made}"
+    );
+}

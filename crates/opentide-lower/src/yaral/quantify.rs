@@ -158,9 +158,9 @@ impl Lowering<'_, '_> {
             Kind::Compare(..) | Kind::In(..) => {
                 n > 0 && Self::has_quantifier(part) && !only_asks_whether(expr, part)
             }
-            Kind::And(_) | Kind::Or(_) | Kind::Not(_) | Kind::Of(..) => {
-                n > 0 && Self::has_quantifier(part)
-            }
+            // The test itself is a comparison, a list test or a call: none of
+            // these is the first part.
+            Kind::And(_) | Kind::Or(_) | Kind::Not(_) | Kind::Of(..) => Self::has_quantifier(part),
             Kind::If(of) => of.first().is_some_and(Self::has_quantifier),
             _ => false,
         })
