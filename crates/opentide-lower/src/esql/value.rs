@@ -12,11 +12,15 @@ use opentide_mir::{Kind as Is, Value as Read, read_number};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::expr_proof::{lemma_read_digits, lemma_span_text, lemma_span_text_ends};
+use super::dates_proof::{
+    format_piece, lemma_format_step, lemma_run_is, lemma_span_text_signed, quoted, signed_count,
+};
+#[cfg(verus_keep_ghost)]
+use super::expr_proof::{lemma_read_digits, lemma_span_text_ends};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     calendar, column_in, const_of, digits_only, fits_64, int_of, number_says, refused,
-    representable, signed_digits, signed_text, text_of, with_type,
+    representable, signed_digits, text_of, with_type,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning;
@@ -401,30 +405,30 @@ impl Length {
 }
 
 /// A number and a unit: `5 minutes`. The number is digits alone, and neither
-/// has a blank around it.
+/// has a blank around it; `negative` says that a `-` stood before it.
 #[verus_spec(r =>
     ensures
         r matches Some(Length::Months(_)) ==> forall|many: int|
             calendar(#[trigger] meaning::span_parts(many, unit@)),
         r matches Some(Length::Fixed(n)) ==> meaning::span_parts(
-            digits_value(count@) as int,
+            signed_count(negative, count@),
             unit@,
         ) == Some(meaning::Span::Clock(n as int)),
         r matches Some(Length::Days(n)) ==> meaning::span_parts(
-            digits_value(count@) as int,
+            signed_count(negative, count@),
             unit@,
         ) == Some(meaning::Span::Days(n as int)),
         r is None && count@.len() > 0 && digits_only(count@) && representable(
-            meaning::span_parts(digits_value(count@) as int, unit@),
-        ) ==> meaning::span_parts(digits_value(count@) as int, unit@) is None,
+            meaning::span_parts(signed_count(negative, count@), unit@),
+        ) ==> meaning::span_parts(signed_count(negative, count@), unit@) is None,
         count@.len() > 0 && digits_only(count@) && representable(
-            meaning::span_parts(digits_value(count@) as int, unit@),
-        ) && calendar(meaning::span_parts(digits_value(count@) as int, unit@))
+            meaning::span_parts(signed_count(negative, count@), unit@),
+        ) && calendar(meaning::span_parts(signed_count(negative, count@), unit@))
             ==> r matches Some(Length::Months(_)),
 )]
 #[expect(clippy::manual_let_else, reason = "the form the proof reads")]
 #[expect(clippy::manual_map, reason = "the form the proof reads")]
-pub(super) fn length(count: &str, unit: &str) -> Option<Length> {
+pub(super) fn length(count: &str, unit: &str, negative: bool) -> Option<Length> {
     proof! {
         if count@.len() > 0 && digits_only(count@) {
             lemma_read_digits(count@);
@@ -437,6 +441,8 @@ pub(super) fn length(count: &str, unit: &str) -> Option<Length> {
         Some(Read::Int(n)) => n,
         _ => return None,
     };
+    proof! { assert(0 <= n); }
+    let n = if negative { -n } else { n };
     let unit = lowered(unit);
     let unit = unit.as_str();
     if unit == "millisecond" || unit == "milliseconds" || unit == "ms" {
@@ -524,7 +530,8 @@ fn is_space(c: char) -> bool {
     c.is_whitespace()
 }
 
-/// A span in a text: `"5 minutes"`, blanks around the number and the unit.
+/// A span in a text: `"5 minutes"`, `"-3 days"`, blanks around the number and
+/// the unit, a `-` or a `+` before the number.
 #[verus_spec(r =>
     ensures
         ({
@@ -532,12 +539,11 @@ fn is_space(c: char) -> bool {
             &&& r matches Some(Length::Months(_)) ==> calendar(of)
             &&& r matches Some(Length::Fixed(n)) ==> of == Some(meaning::Span::Clock(n as int))
             &&& r matches Some(Length::Days(n)) ==> of == Some(meaning::Span::Days(n as int))
-            &&& !signed_text(text@) && representable(of) && r is None ==> of is None
-            &&& !signed_text(text@) && representable(of) && calendar(of) ==> r matches Some(
-                Length::Months(_),
-            )
+            &&& representable(of) && r is None ==> of is None
+            &&& representable(of) && calendar(of) ==> r matches Some(Length::Months(_))
         }),
 )]
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
 #[expect(clippy::manual_is_ascii_check, reason = "the form the proof reads")]
 pub(super) fn length_of(text: &str) -> Option<Length> {
     let of = characters(text);
@@ -567,11 +573,18 @@ pub(super) fn length_of(text: &str) -> Option<Length> {
     while start < end && is_space(of[start]) {
         start += 1;
     }
-    let mut cut = start;
+    // A sign before the number.
+    let negative = start < end && of[start] == '-';
+    let from = if start < end && (of[start] == '-' || of[start] == '+') {
+        start + 1
+    } else {
+        start
+    };
+    let mut cut = from;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            start <= cut <= end <= of.len(),
-            forall|j: int| start <= j < cut ==> '0' <= #[trigger] of@[j] <= '9',
+            from <= cut <= end <= of.len(),
+            forall|j: int| from <= j < cut ==> '0' <= #[trigger] of@[j] <= '9',
         decreases end - cut,
     ))]
     while cut < end && matches!(of[cut], '0'..='9') {
@@ -587,21 +600,28 @@ pub(super) fn length_of(text: &str) -> Option<Length> {
     while unit < end && is_space(of[unit]) {
         unit += 1;
     }
-    let count = part(&of, start, cut);
+    let count = part(&of, from, cut);
     let unit_text = part(&of, unit, end);
     proof! {
-        lemma_span_text(of@.take(end as int), start as int, cut as int, unit as int);
+        let s = of@.take(end as int);
+        assert(forall|i: int| 0 <= i < start ==> unicode_space(#[trigger] s[i]));
+        assert(forall|i: int| from <= i < cut ==> '0' <= #[trigger] s[i] <= '9');
+        assert(forall|i: int| cut <= i < unit ==> unicode_space(#[trigger] s[i]));
+        assert(start < s.len() ==> s[start as int] == of@[start as int]);
+        assert(cut < s.len() ==> s[cut as int] == of@[cut as int]);
+        assert(unit < s.len() ==> s[unit as int] == of@[unit as int]);
+        lemma_span_text_signed(s, start as int, from as int, cut as int, unit as int);
         lemma_span_text_ends(text@);
         assert(trimmed_end(of@.take(end as int), |c: char| unicode_space(c)) == of@.take(end as int));
         assert(of@.take(end as int).len() > 0 ==> of@.take(end as int).last() == of@[end - 1]);
-        assert(of@.take(end as int).subrange(start as int, cut as int) =~= count@);
+        assert(of@.take(end as int).subrange(from as int, cut as int) =~= count@);
         assert(of@.take(end as int).skip(unit as int) =~= unit_text@);
     }
     // No number is no span, and no unit is one that `length` does not know.
-    if cut == start {
+    if cut == from {
         return None;
     }
-    length(&count, &unit_text)
+    length(&count, &unit_text, negative)
 }
 
 #[cfg(verus_keep_ghost)]
@@ -662,63 +682,184 @@ pub fn versioned(text: &str) -> bool {
 }
 
 /// A Java date format as the MIR writes one, where every letter has one.
+/// Where the format has no quote, it is `meaning::module_format`'s, or none:
+/// `meaning` has no word for what stands between quotes, and the lowering
+/// reads it as the text it is. A `%` is no format here, where `meaning` says
+/// it stands for itself.
+#[verus_spec(r =>
+    ensures
+        r matches Some(g) ==> (!quoted(of@) ==> meaning::module_format(of@) == Some(g@)),
+)]
+#[expect(
+    clippy::too_many_lines,
+    clippy::many_single_char_names,
+    reason = "one loop over the characters, with the names the proof reads"
+)]
 pub fn java_format(of: &str) -> Option<String> {
+    let f = characters(of);
     let mut out = String::new();
-    let mut rest = of;
-    while let Some(c) = rest.chars().next() {
-        let run = rest.len() - rest.trim_start_matches(c).len();
-        let (word, after_word) = rest.split_at(run);
-        match word {
-            "yyyy" => out.push_str("%Y"),
-            "MM" => out.push_str("%m"),
-            "dd" => out.push_str("%d"),
-            "HH" => out.push_str("%H"),
-            "mm" => out.push_str("%M"),
-            "ss" => out.push_str("%S"),
-            "SSS" => out.push_str("%3f"),
-            _ if c == '\'' => {
-                let (literal, after) = rest.strip_prefix(c)?.split_once('\'')?;
-                if literal.is_empty() || literal.contains('%') {
+    let mut i: usize = 0;
+    proof! {
+        assert(f@.skip(0) =~= f@);
+        assert(Seq::<char>::empty() + meaning::module_format(f@)->0 =~= meaning::module_format(f@)->0);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= f.len(),
+            f@ == of@,
+            !quoted(of@) ==> meaning::module_format(of@) == match meaning::module_format(
+                f@.skip(i as int),
+            ) {
+                Some(rest) => Some(out@ + rest),
+                None => None,
+            },
+        decreases f.len() - i,
+    ))]
+    while i < f.len() {
+        let c = f[i];
+        if c == '\'' {
+            proof! { assert(f@[i as int] == '\'' && quoted(of@)); }
+            // A quoted text stands for itself.
+            let mut j = i + 1;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i + 1 <= j <= f.len(),
+                decreases f.len() - j,
+            ))]
+            while j < f.len() && f[j] != '\'' {
+                j += 1;
+            }
+            if j >= f.len() || j == i + 1 {
+                return None;
+            }
+            let mut k = i + 1;
+            let mut literal = String::new();
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i + 1 <= k <= j < f.len(),
+                    f@ == of@,
+                decreases j - k,
+            ))]
+            while k < j {
+                if f[k] == '%' {
                     return None;
                 }
-                out.push_str(literal);
-                rest = after;
-                continue;
+                literal.push(f[k]);
+                k += 1;
             }
-            _ if c.is_ascii_alphabetic() || "%[]{}#".contains(c) => return None,
-            _ => out.push_str(word),
+            out.push_str(literal.as_str());
+            i = j + 1;
+            proof! { assert(quoted(of@)); }
+            continue;
         }
-        rest = after_word;
+        let mut n: usize = 1;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                1 <= n,
+                i + n <= f.len(),
+                f@ == of@,
+                f@[i as int] == c,
+                forall|k: int| 0 <= k < n ==> #[trigger] f@[i + k] == c,
+            decreases f.len() - i - n,
+        ))]
+        while i + n < f.len() && f[i + n] == c {
+            n += 1;
+        }
+        proof! {
+            let s = f@.skip(i as int);
+            assert forall|k: int| 0 <= k < n implies #[trigger] s[k] == c by {
+                assert(s[k] == f@[i + k]);
+            }
+            if (n as int) < s.len() {
+                assert(s[n as int] == f@[i + n]);
+            }
+            lemma_run_is(s, c, n as nat);
+            lemma_format_step(s);
+            assert(s[0] == c);
+            assert(s.skip(n as int) =~= f@.skip((i + n) as int));
+        }
+        proof_decl! {
+            let ghost old_out = out@;
+            let ghost s0 = f@.skip(i as int);
+            let ghost old_i = i;
+            let ghost mut piece: Seq<char> = Seq::empty();
+        }
+        proof! {
+            reveal_strlit("%Y");
+            reveal_strlit("%m");
+            reveal_strlit("%d");
+            reveal_strlit("%H");
+            reveal_strlit("%M");
+            reveal_strlit("%S");
+            reveal_strlit("%3f");
+        }
+        if c == 'y' && n == 4 {
+            out.push_str("%Y");
+            proof! { piece = "%Y"@; }
+        } else if c == 'M' && n == 2 {
+            out.push_str("%m");
+            proof! { piece = "%m"@; }
+        } else if c == 'd' && n == 2 {
+            out.push_str("%d");
+            proof! { piece = "%d"@; }
+        } else if c == 'H' && n == 2 {
+            out.push_str("%H");
+            proof! { piece = "%H"@; }
+        } else if c == 'm' && n == 2 {
+            out.push_str("%M");
+            proof! { piece = "%M"@; }
+        } else if c == 's' && n == 2 {
+            out.push_str("%S");
+            proof! { piece = "%S"@; }
+        } else if c == 'S' && n == 3 {
+            out.push_str("%3f");
+            proof! { piece = "%3f"@; }
+        } else if matches!(c, 'a'..='z' | 'A'..='Z' | '%' | '[' | ']' | '{' | '}' | '#') {
+            return None;
+        } else {
+            let mut k = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    k <= n,
+                    out@ == old_out + Seq::new(k as nat, |_i: int| c),
+                decreases n - k,
+            ))]
+            while k < n {
+                out.push(c);
+                proof! {
+                    assert(Seq::new((k + 1) as nat, |_i: int| c) =~= Seq::new(k as nat, |_i: int| c).push(c));
+                }
+                k += 1;
+            }
+            proof! {
+                assert(Seq::new(n as nat, |_i: int| c) =~= s0.take(n as int)) by {
+                    assert forall|k: int| 0 <= k < n implies Seq::new(n as nat, |_i: int| c)[k] == s0.take(n as int)[k] by {
+                        assert(s0[k] == f@[old_i as int + k]);
+                    }
+                }
+                piece = s0.take(n as int);
+            }
+        }
+        proof! {
+            assert(format_piece(s0, c, n as nat) == Some(piece));
+            assert(out@ == old_out + piece);
+        }
+        i += n;
+        proof! {
+            match meaning::module_format(f@.skip(i as int)) {
+                Some(rest) => {
+                    assert(out@ + rest =~= old_out + (piece + rest));
+                },
+                None => {},
+            }
+        }
+    }
+    proof! {
+        assert(f@.skip(f.len() as int) =~= Seq::<char>::empty());
+        reveal_with_fuel(meaning::module_format, 2);
+        assert(out@ + Seq::<char>::empty() =~= out@);
     }
     Some(out)
-}
-
-/// The texts a format of [`java_format`] reads, as a regular expression.
-pub fn digits_of(format: &str) -> String {
-    let mut out = String::new();
-    let mut rest = format.chars();
-    while let Some(c) = rest.next() {
-        if c == '%' {
-            out.push_str(match rest.next() {
-                Some('Y') => "[0-9]{4}",
-                Some('3') => {
-                    rest.next();
-                    "[0-9]{3}"
-                }
-                _ => "[0-9]{2}",
-            });
-        } else if c.is_alphanumeric() || " _\"',;:<>=@!~`&/-".contains(c) {
-            out.push(c);
-        } else {
-            out.push('[');
-            if "\\^".contains(c) {
-                out.push('\\');
-            }
-            out.push(c);
-            out.push(']');
-        }
-    }
-    out
 }
 
 /// The text of a `GROK` pattern that needs no other, from Elasticsearch's own
@@ -918,11 +1059,57 @@ mod tests {
     }
 
     #[test]
+    fn a_format_is_its_letters_in_runs_and_its_marks_as_they_are() {
+        assert_eq!(java_format("").as_deref(), Some(""));
+        assert_eq!(
+            java_format("yyyy-MM-dd HH:mm:ss.SSS").as_deref(),
+            Some("%Y-%m-%d %H:%M:%S.%3f")
+        );
+        assert_eq!(java_format("dd//MM__").as_deref(), Some("%d//%m__"));
+        // A run of another length is no letter of the language.
+        for no in [
+            "yyy", "yyyyy", "M", "MMM", "ddd", "H", "mmm", "s", "SS", "SSSS",
+        ] {
+            assert_eq!(java_format(no), None, "{no}");
+        }
+        // The marks that a module reads differently, and a quote that is not closed.
+        for no in [
+            "%", "a%", "[", "]", "{", "}", "#", "'", "''", "'a", "'a%b'", "a",
+        ] {
+            assert_eq!(java_format(no), None, "{no}");
+        }
+        assert_eq!(java_format("'yyyy'MM").as_deref(), Some("yyyy%m"));
+    }
+
+    #[test]
     fn spans_have_every_spelling_of_their_units() {
         assert_eq!(length_of("5 minutes"), Some(Length::Fixed(300_000_000_000)));
         assert_eq!(length_of("5m"), length_of("5 min"));
         assert_eq!(length_of("1 week"), Some(Length::Days(7)));
-        assert_eq!(length("1", "QUARTER"), Some(Length::Months(3)));
-        assert_eq!(length("1", "fortnight"), None);
+        assert_eq!(length("1", "QUARTER", false), Some(Length::Months(3)));
+        assert_eq!(length("1", "fortnight", false), None);
+    }
+
+    #[test]
+    fn a_sign_before_the_number_of_a_span_in_a_text_is_its_sign() {
+        assert_eq!(length_of("-3 days"), Some(Length::Days(-3)));
+        assert_eq!(length_of("+3 days"), Some(Length::Days(3)));
+        assert_eq!(
+            length_of(" -2 hours "),
+            Some(Length::Fixed(-7_200_000_000_000))
+        );
+        assert_eq!(
+            length_of("+3 hours "),
+            Some(Length::Fixed(10_800_000_000_000))
+        );
+        assert_eq!(length_of("-1 month"), Some(Length::Months(-1)));
+        assert_eq!(length("3", "days", true), Some(Length::Days(-3)));
+        assert_eq!(length_of("-0 days"), Some(Length::Days(0)));
+        // A sign is no span without a number right after it.
+        assert_eq!(length_of("-"), None);
+        assert_eq!(length_of("- 3 days"), None);
+        assert_eq!(length_of("--3 days"), None);
+        assert_eq!(length_of("+-3 days"), None);
+        assert_eq!(length_of("-3"), None);
     }
 }
