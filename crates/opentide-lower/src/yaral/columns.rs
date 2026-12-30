@@ -54,9 +54,8 @@ impl Lowering<'_, '_> {
     /// A field read, or a data table's column.
     #[verus_spec(r =>
         ensures
-            ctx != Ctx::Grouped ==> forall|path: reading::Path|
-                #[trigger] located(*old(self), path) is Some && expr.is == Kind::Field(path)
-                    ==> grows(*old(self), *final(self)),
+            plainly(r.formal()),
+            expr.is is Field || expr.is is Column ==> grows(*old(self), *final(self)),
             ctx != Ctx::Grouped ==> forall|q: Asked, w: World, s: Scope, path: reading::Path|
                 #![trigger fits(*final(self), ctx, q, w, s), field_value(q, path)]
                 expr.is == Kind::Field(path) && fits(*final(self), ctx, q, w, s) && reads_column(
@@ -84,6 +83,7 @@ impl Lowering<'_, '_> {
                     s,
                     column_value(q, table@, name@),
                 ),
+        decreases *expr, 2nat,
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
@@ -255,6 +255,7 @@ impl Lowering<'_, '_> {
     #[verus_spec(r =>
         ensures
             grows(*old(self), *final(self)),
+            plainly(r.formal()),
             input < old(self).inputs@.len() ==> {
                 let source = old(self).inputs@[input as int].source;
                 let steps = all_said(path.steps@);
@@ -498,7 +499,10 @@ fn str_is(a: &str, b: &str) -> bool {
 }
 
 /// A time as whole seconds since the epoch.
-#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+)]
 fn epoch_seconds(time: Term) -> Term {
     Term::call("cast", vec![time])
         .with("to", "int")
@@ -532,6 +536,7 @@ proof fn lemma_one_grew(was: Lowering, is: Lowering, input: int)
         0 <= input < was.inputs@.len(),
         is.inputs@ == was.inputs@.update(input, is.inputs@[input]),
         input_grows(was.inputs@[input], is.inputs@[input]),
+        is.session.source() == was.session.source(),
         is.search == was.search,
         is.profile == was.profile,
         is.placeholders == was.placeholders,
